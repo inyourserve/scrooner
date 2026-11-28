@@ -1,5 +1,5 @@
 rank,ticker,company_id,cells,PROVEN,REASON,DERIVED,HELD,DISAGREE,UNCHECKED,BLANK,pageless_proven,pageless_reason,pageless_derived,parts_blank,pct_proven_plus_reason,shown_cells,shown_values,open_shown,hidden_rows,hidden_years,pct_shown_values,pageless_shown,parts_blank_shown,gate_ready,verifier_certified,note,as_of
-1,NVDA,2733,552,550,1,0,0,0,0,1,0,0,0,1,99.8,552,549,3,0,0,99.5,0,1,no,no,verifier self-check: 2 opened,2026-11-28T19:48Z
+1,NVDA,2733,552,550,1,0,0,0,0,1,0,0,0,1,99.8,552,549,3,0,0,99.5,0,1,no,no,verifier self-check: 2 opened,2026-11-28T21:03Z
 2,AAPL,3,552,523,10,0,0,0,2,17,0,0,0,0,96.6,552,523,29,0,0,94.7,0,0,no,no,verifier self-check: 9 opened,2026-11-28T20:09Z
 3,GOOG,9,506,465,22,3,0,0,0,16,7,0,0,23,96.8,500,459,41,0,6,91.8,7,23,no,no,verifier self-check: 14 opened,2026-11-28T19:51Z
 4,MSFT,4,552,516,36,0,0,0,0,0,0,0,0,1,100.0,528,515,13,2,0,97.5,0,1,no,no,verifier self-check: 1 opened,2026-11-28T19:30Z
