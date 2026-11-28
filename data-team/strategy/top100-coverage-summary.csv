@@ -3,7 +3,7 @@ rank,ticker,company_id,cells,PROVEN,REASON,DERIVED,HELD,DISAGREE,UNCHECKED,BLANK
 2,AAPL,3,552,523,10,0,0,0,2,17,0,0,0,0,96.6,552,523,29,0,0,94.7,0,0,no,no,verifier self-check: 9 opened,2026-11-28T20:09Z
 3,GOOG,9,506,465,22,3,0,0,0,16,7,0,0,23,96.8,500,459,41,0,6,91.8,7,23,no,no,verifier self-check: 14 opened,2026-11-28T19:51Z
 4,MSFT,4,552,516,36,0,0,0,0,0,0,0,0,1,100.0,528,515,13,2,0,97.5,0,1,no,no,verifier self-check: 1 opened,2026-11-28T19:30Z
-5,AMZN,2328,506,444,36,22,1,1,2,0,8,0,0,9,99.2,470,458,12,3,3,97.4,8,6,no,no,verifier self-check: 8 opened,2026-11-28T19:40Z
+5,AMZN,2328,506,444,36,22,1,1,2,0,6,0,0,9,99.2,470,460,10,3,3,97.9,6,6,no,no,verifier self-check: 6 opened,2026-11-28T21:00Z
 6,META,5050,506,456,38,11,0,0,0,1,1,0,0,4,99.8,470,462,8,2,14,98.3,1,4,no,no,verifier self-check: 5 opened,2026-11-28T20:41Z
 7,AVGO,5116,493,480,1,0,2,4,1,5,7,0,0,0,97.6,493,470,23,0,0,95.3,7,0,no,no,verifier self-check: 8 opened,2026-11-28T20:06Z
 8,TSLA,4945,506,455,41,0,0,0,0,10,0,0,0,0,98.0,465,455,10,3,8,97.8,0,0,no,no,,2026-11-28T21:12Z
