@@ -837,6 +837,57 @@ def _local(tag: str | None) -> str | None:
     return None if tag is None else tag.rsplit(":", 1)[-1]
 
 
+def same_fact_filing_era_rows(
+    d: list[tuple[MapRow, Fact]],
+) -> list[tuple[MapRow, Fact]]:
+    """Rule filing_era_sign (M3-cert, PM other_income_expense_net FY2016): one stored fact can be a candidate of two era
+    rows of the same tag, the period's own-era row and the row of the era of the FILING that printed it (_filing_in_era).
+    When their signs differ, the two served values (+x, -x) read as 'conflicting_values_in_filing' although there is one
+    print. The filing prints the line under the polarity ITS OWN era's row records, so that row decides; the period's
+    own-era row stands down for that fact. Rows that are no other row's duplicate of one fact are untouched."""
+    out = []
+    for r, f in d:
+        twins = [
+            (r2, f2)
+            for r2, f2 in d
+            if f2.fact_id == f.fact_id and f2.source == f.source and r2 is not r
+        ]
+        if (
+            twins
+            and not _filing_in_era(r, f)
+            and any(
+                _filing_in_era(r2, f2) and _mult(r2) != _mult(r) for r2, f2 in twins
+            )
+        ):
+            continue
+        out.append((r, f))
+    return out
+
+
+def drop_part_line_candidates(
+    d: list[tuple[MapRow, Fact]], arcs: dict[str, set[tuple[str, str]]]
+) -> list[tuple[MapRow, Fact]]:
+    """Rule candidate_part_line (M3-cert, PFE revenue FY2021): of several tags the concept's rows list for one cell, a
+    candidate whose tag, in ITS OWN filing's calc tree, is a child of another candidate's tag is a part line, not the
+    cell's line (the FY2023 10-K prints FY2021 'Product revenues' 73,636 under RevenueFromContract..., a child of
+    Revenues; the FY2021 total 81,288 is the Revenues print of the FY2022 10-K, which the newest-filing rule skipped).
+    The part candidate is dropped before the newest-filing choice. Never empties the list."""
+    tags = {_local(r.tag) for r, _ in d}
+    if len(tags) < 2:
+        return d
+    kept = [
+        (r, f)
+        for r, f in d
+        if not any(
+            child == _local(r.tag) and parent in tags and parent != child
+            for parent, child in (
+                (_local(p), _local(c)) for p, c in arcs.get(f.accession, ())
+            )
+        )
+    ]
+    return kept or d
+
+
 def _descendants(arcs: set[tuple[str, str]], tag: str) -> set[str]:
     seen: set[str] = set()
     stack = [tag]
@@ -1312,8 +1363,10 @@ def build_cells(
             # several 'concept' rows may list different tags for one concept (10-Q vs 10-K tags, a mid-year
             # switch; never printed together in one filing): the LATEST filing's value wins, never a sum, never
             # tag order. Two listed tags printing different values in that same latest filing: reasoned blank.
+            d = drop_part_line_candidates(d, arcs)
             newest = max((f.filed or date.min, f.filing_id) for _, f in d)
             d = [(r, f) for r, f in d if (f.filed or date.min, f.filing_id) == newest]
+            d = same_fact_filing_era_rows(d)
             if any(not f.on_face for _, f in d):
                 hold(key, "fsn_value_not_on_face_line")
                 continue
