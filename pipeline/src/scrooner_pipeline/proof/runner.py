@@ -284,6 +284,33 @@ def write_proofs(conn: psycopg.Connection, proofs: list[Proof]) -> int:
     return len(rows)
 
 
+class OlderProofCode(RuntimeError):
+    """The stored proofs were written by newer proof code than this checkout."""
+
+
+def unknown_stored_rules(conn: psycopg.Connection, company_id: int) -> list[str]:
+    """Rule ids recorded on the company's stored proof rows that this code's registry does not know. One indexed read."""
+    rows = conn.execute(
+        "select distinct jsonb_object_keys(checks->'rules') from analytics.cell_proof "
+        "where company_id = %s and rule_id = %s and jsonb_typeof(checks->'rules') = 'object'",
+        (company_id, RULE_ID),
+    ).fetchall()
+    return sorted(r[0] for r in rows if r[0] not in RULES)
+
+
+def refuse_older_code(conn: psycopg.Connection, company_id: int) -> None:
+    """A write from a checkout OLDER than the code that wrote the stored rows would put back verdicts a newer rule fixed:
+    ORCL cost_of_revenue FY2024 was PROVEN at 08:08Z (identity_costs_and_expenses v1) and rewritten DISAGREE at 08:10Z by
+    proof code without that rule (its record {identities, text_stated} names no such rule; 2026-11-29). A stored rule this
+    registry does not know means this code is behind: refuse the company's write (the run logs it as errored)."""
+    unknown = unknown_stored_rules(conn, company_id)
+    if unknown:
+        raise OlderProofCode(
+            f"stored proofs of company {company_id} used rules this code does not know {unknown}: "
+            "the checkout is older than the code that wrote them; run from current main"
+        )
+
+
 def fresh_rules_moved(
     stored: dict[str, int] | None, shown: Any, fresh_checks: dict[str, Any]
 ) -> set[str]:
@@ -501,6 +528,7 @@ def run(
                 identity_breaks.update(id_counts)
                 apply_perimeter(proofs, structures)  # total_debt perimeter (audit R07)
                 if write and proofs:
+                    refuse_older_code(conn, company_id)
                     if scoped:
                         to_write, to_stamp, kept, why = scope_proofs(
                             conn, company_id, proofs, floor

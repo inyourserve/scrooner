@@ -48,6 +48,25 @@ class Rule:
     # "module/path.py:function" implementing the rule, fingerprinted per rule by the pin test
     owners: tuple[str, ...] = ()
     note: str = ""
+    # stored-cell selector: the data points (base names, no _resolved suffix) whose STORED cells the rule can change. A
+    # rule_version re-prove targets the companies holding cells of these data points (orchestrator ProofRuleUsage), not
+    # every company with an open verdict. A check-key-only rule (no `applies`) is recorded on a row only after it ran, so
+    # without this it cannot reach cells judged before it existed. Empty = no selector.
+    data_points: tuple[str, ...] = ()
+
+    def selects(self, data_point_name: str) -> bool:
+        """The stored cell `data_point_name` (e.g. cost_of_revenue_resolved) is one this rule can change. Pure."""
+        base = data_point_name
+        for suffix in ("_sanity_resolved", "_resolved"):
+            if base.endswith(suffix):
+                base = base[: -len(suffix)]
+                break
+        return base in self.data_points
+
+
+def has_stored_cell_selector(rule: Rule) -> bool:
+    """A rule whose affected stored cells are knowable before it runs: an `applies` predicate or a data-point selector."""
+    return rule.applies is not None or bool(rule.data_points)
 
 
 def _component_sum(shown: Any) -> bool:
@@ -166,6 +185,12 @@ RULES: dict[str, Rule] = {
             legacy_version=0,
             check_keys=("identity_costs_and_expenses",),
             owners=("proof/identities.py:opex_includes_cost_of_revenue",),
+            data_points=(
+                "revenue",
+                "cost_of_revenue",
+                "operating_expenses",
+                "operating_income",
+            ),
             note="v1 (ORCL FY2024): with no gross profit cell and the served opex the single CostsAndExpenses total, the "
             "hand fallback is revenue - opex = OI; cost of revenue is inside opex, never a second operand",
         ),
@@ -178,6 +203,7 @@ RULES: dict[str, Rule] = {
                 "proof/perimeter.py:missing_parts",
                 "proof/perimeter.py:stated_tags",
             ),
+            data_points=("total_debt",),
             note="v1 (CRM total_debt FY2018): a text_stated cell is judged on the elements its locator names, and a "
             "claim naming a lease family's total carries the parts printed beside it",
         ),
