@@ -79,3 +79,17 @@ def resolve(conn, ranks: str = "1-100", root: Path = ROOT) -> list[Member]:
 
 def in_rank_source(company_id: int, root: Path = ROOT) -> bool:
     return any(m[2] == company_id for m in summary_members(root))
+
+
+CANARIES = "data-team/tags/line_map/canary/companies.csv"
+
+
+def canary_company_ids(root: Path = ROOT) -> list[int]:
+    """The 10 fixed canary companies (top100_canary.py's file): run first on a resolver or rule change; the rest only
+    after they pass."""
+    with (root / CANARIES).open(newline="", encoding="utf-8") as fh:
+        return [
+            int(r["company_id"])
+            for r in csv.DictReader(fh)
+            if (r.get("company_id") or "").strip().isdigit()
+        ]

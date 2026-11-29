@@ -1,5 +1,11 @@
-name: Top-100 auto trigger (resolver change -> top100-flow for the changed companies)
+name: Top-100 auto trigger (resolver change -> pipeline-orchestrator for the changed companies)
 
+# 2026-11-29 (founder: "fix the bottleneck"): the orchestrator is now the ONLY automatic dispatcher. This workflow no longer
+# dispatches top100-flow (two dispatchers serialized each other behind one slow canary run). On a resolver change it computes
+# the changed companies (for the log) and dispatches pipeline-orchestrator.yml with canary=true: the orchestrator plans the work
+# items from the same git diff, runs the 10 canaries first, compares them (top100_canary.py, fail closed) and runs the rest only
+# on PASS. top100-flow.yml stays dispatchable by hand as a fallback; nothing automatic calls it. The canary notes below describe
+# the gate, which now lives in pipeline-orchestrator.yml (canary-work, canary-gate, work).
 # Kill switch: does nothing unless the repo variable AUTO_LOOP is exactly "true" (default off).
 # Second switch (2026-11-22, SYSTEMS.md interconnection map, the production link resolver release -> flow): the repo
 # variable AUTO_FLOW_ON_RESOLVER == "true" also enables this job on its own, so this one link can stay on if AUTO_LOOP
@@ -54,7 +60,6 @@ jobs:
   trigger:
     outputs:
       ids: ${{ steps.c.outputs.ids }}
-      label: ${{ steps.d.outputs.label }}
     if: github.ref == 'refs/heads/main' && (vars.AUTO_LOOP == 'true' || vars.AUTO_FLOW_ON_RESOLVER == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 355
@@ -80,130 +85,12 @@ jobs:
           echo "company_ids=$IDS"
           echo "ids=$IDS" >> "$GITHUB_OUTPUT"
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
-      - name: Wait until no top100-flow run is active, then dispatch the canary run
+      - name: Dispatch the orchestrator (canary-gated); it plans the work items from the resolver diff itself
         id: d
         if: steps.c.outputs.ids != ''
         env:
           IDS: ${{ steps.c.outputs.ids }}
-          BASE: ${{ steps.c.outputs.base }}
         run: |
           set -eu
-          for i in $(seq 1 165); do
-            N=0
-            for s in queued in_progress waiting pending; do
-              K=$(gh run list --repo "$REPO" --workflow top100-flow.yml --status "$s" --json databaseId --jq 'length')
-              N=$((N + K))
-            done
-            [ "$N" -eq 0 ] && break
-            echo "top100-flow active ($N); waiting"; sleep 120
-          done
-          [ "$N" -eq 0 ] || { echo "::error::top100-flow still active; not dispatching (the next trigger covers this range)"; exit 1; }
-          # canary first: snapshot the canaries' state on the latest main, then dispatch the flow for the canaries only
-          git fetch -q origin main && git checkout -q FETCH_HEAD
-          python3 -I scripts/ci/top100_canary.py snapshot --repo . --base "$BASE" --head "$HEAD_SHA" --out canary-before.json
-          CIDS=$(python3 -I scripts/ci/top100_canary.py ids)
-          LABEL="canary $HEAD_SHA $GITHUB_RUN_ID"
-          gh workflow run top100-flow.yml --repo "$REPO" --ref main -f company_ids="$CIDS" -f parallel=10 -f run_label="$LABEL"
-          echo "label=$LABEL" >> "$GITHUB_OUTPUT"
-          echo "dispatched canary top100-flow for $CIDS (changed companies: $IDS)" | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
-        if: steps.c.outputs.ids != ''
-        with:
-          name: canary-before
-          path: canary-before.json
-
-  canary:
-    # Waits for the canary run, compares before/after, and gates the wide flow. Only this job holds contents: write (to
-    # commit the canary-failures file); it holds no DB secret and runs only scripts/ci/top100_canary.py (python3 -I).
-    needs: trigger
-    if: needs.trigger.outputs.label != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 355
-    permissions:
-      contents: write
-      actions: read
-    env:
-      GH_TOKEN: ${{ github.token }}
-      REPO: ${{ github.repository }}
-      HEAD_SHA: ${{ github.sha }}
-      LABEL: ${{ needs.trigger.outputs.label }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-      - uses: actions/download-artifact@v4
-        with:
-          name: canary-before
-          path: canary
-      - name: Wait for the canary run to complete
-        id: w
-        run: |
-          set -eu
-          RID=""
-          for i in $(seq 1 165); do
-            J=$(gh run list --repo "$REPO" --workflow top100-flow.yml --event workflow_dispatch --limit 30 \
-                  --json databaseId,displayTitle,status --jq "[.[] | select(.displayTitle == \"$LABEL\")][0] // {}")
-            RID=$(printf '%s' "$J" | python3 -I -c "import json,sys; print(json.load(sys.stdin).get('databaseId',''))")
-            ST=$(printf '%s' "$J" | python3 -I -c "import json,sys; print(json.load(sys.stdin).get('status',''))")
-            [ -n "$RID" ] && [ "$ST" = completed ] && break
-            echo "canary run '${RID:-not listed yet}' ${ST:-}; waiting"; sleep 120
-          done
-          [ -n "$RID" ] && [ "$ST" = completed ] || { echo "::error::canary run did not complete in time: no wider flow"; exit 1; }
-          echo "rid=$RID" >> "$GITHUB_OUTPUT"
-          gh run download "$RID" --repo "$REPO" --pattern 'flow-*' --dir canary/art || echo "some canary artifacts missing (a canary without one regresses)"
-      - name: Compare canaries before/after and gate
-        run: |
-          set +e -u  # the gate's exit code decides below (the default shell is bash -eo pipefail)
-          D=$(date -u +%F); S=$(printf '%s' "$HEAD_SHA" | cut -c1-12)
-          F="data-team/tags/line_map/canary-failures/$D-$S.md"
-          python3 -I scripts/ci/top100_canary.py compare --before canary/canary-before.json --artifacts canary/art \
-            --sha "$HEAD_SHA" --date "$D" --out-md "$F" | tee -a "$GITHUB_STEP_SUMMARY"
-          rc=${PIPESTATUS[0]}
-          [ "$rc" -eq 0 ] && { echo "canary PASS (run ${{ steps.w.outputs.rid }}): wide flow allowed"; exit 0; }
-          [ "$rc" -eq 1 ] && [ -f "$F" ] || { echo "::error::canary gate could not run (exit $rc): no wider flow"; exit 1; }
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          cp "$F" "$RUNNER_TEMP/canary.md"
-          for i in $(seq 1 30); do
-            git fetch -q origin main && git reset -q --hard origin/main || { sleep $((RANDOM % 20 + 3)); continue; }
-            mkdir -p "$(dirname "$F")"; cp "$RUNNER_TEMP/canary.md" "$F"; git add "$F"
-            git diff --cached --quiet && break
-            git commit -q -m "Canary regression at $S: wide top100-flow not dispatched (top100-auto-trigger run $GITHUB_RUN_ID)"
-            git push -q origin HEAD:main && break
-            sleep $((RANDOM % 20 + 3))
-          done
-          echo "::error::canary regression: see $F; the wide flow was NOT dispatched"; exit 1
-
-  rest:
-    # Canary passed: dispatch the changed companies that are not canaries (the canaries already ran).
-    needs: [trigger, canary]
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      GH_TOKEN: ${{ github.token }}
-      REPO: ${{ github.repository }}
-      IDS: ${{ needs.trigger.outputs.ids }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          sparse-checkout: |
-            scripts/ci
-            data-team/tags/line_map/canary
-      - name: Dispatch the rest
-        run: |
-          set -eu
-          REST=$(python3 -I scripts/ci/top100_canary.py rest --ids "$IDS")
-          [ -n "$REST" ] || { echo "every changed company is a canary: nothing more to dispatch"; exit 0; }
-          for i in $(seq 1 12); do
-            N=0
-            for s in queued in_progress waiting pending; do
-              K=$(gh run list --repo "$REPO" --workflow top100-flow.yml --status "$s" --json databaseId --jq 'length')
-              N=$((N + K))
-            done
-            [ "$N" -eq 0 ] && break
-            echo "top100-flow active ($N); waiting"; sleep 120
-          done
-          [ "$N" -eq 0 ] || { echo "::error::top100-flow still active; not dispatching the rest"; exit 1; }
-          gh workflow run top100-flow.yml --repo "$REPO" --ref main -f company_ids="$REST"
-          echo "canary passed: dispatched top100-flow for $REST" | tee -a "$GITHUB_STEP_SUMMARY"
+          gh workflow run pipeline-orchestrator.yml --repo "$REPO" --ref main -f ranks=1-100 -f canary=true
+          echo "dispatched pipeline-orchestrator (canary=true) for resolver changes of companies: $IDS" | tee -a "$GITHUB_STEP_SUMMARY"

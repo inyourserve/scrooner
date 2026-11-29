@@ -1240,3 +1240,158 @@ def test_rule_event_never_merges_into_a_flow_item_and_waits_for_it(lake):
     lake.execute("update ops.work_item set status = 'done', finished_at = now()")
     rep = planner.plan_events(lake, usage)
     assert rep.queued >= 1 and any(r[1] == 4 for r in items(lake, "status = 'pending'"))
+
+
+# ---- canary gate (ported from top100-auto-trigger) and the single dispatcher -------------------------------------------
+ROOT_REPO = Path(__file__).parents[3]
+
+
+def _jobs_text(path: Path) -> dict[str, str]:
+    body = path.read_text().split("\njobs:\n", 1)[1]
+    out, name = {}, None
+    for line in body.splitlines():
+        if (
+            line.startswith("  ")
+            and not line.startswith("   ")
+            and line.rstrip().endswith(":")
+            and not line.strip().startswith("#")
+        ):
+            name = line.strip()[:-1]
+            out[name] = ""
+        elif name:
+            out[name] += line + "\n"
+    return out
+
+
+def test_canary_gate_fails_closed_in_the_orchestrator_workflow():
+    jobs = _jobs_text(ROOT_REPO / ".github/workflows/pipeline-orchestrator.yml")
+    work, gate = jobs["work"], jobs["canary-gate"]
+    # the rest of the companies depend on the gate AND require its success; always() must not override it
+    assert "needs: [plan, ingest, canary-gate]" in work
+    assert "needs.canary-gate.result == 'success'" in work
+    # the gate itself fails when canary work did not succeed or the compare exits non-zero (a regression, an error, missing evidence)
+    assert 'needs.canary-work.result }}" = success' in gate and "exit 1" in gate
+    assert "top100_canary.py compare" in gate and '[ "$rc" -eq 0 ] && {' in gate
+    # canary shards run only the canaries, the rest excludes them
+    assert "--canary only" in jobs["canary-work"] and "'exclude'" in work
+
+
+def test_the_orchestrator_is_the_only_automatic_dispatcher_of_the_flow():
+    auto = (ROOT_REPO / ".github/workflows/top100-auto-trigger.yml").read_text()
+    code = "\n".join(ln for ln in auto.splitlines() if not ln.lstrip().startswith("#"))
+    assert (
+        "workflow run top100-flow" not in code
+        and "workflow run pipeline-orchestrator.yml" in code
+    )
+    assert "canary:" not in _jobs_text(
+        ROOT_REPO / ".github/workflows/top100-auto-trigger.yml"
+    ) and "rest" not in _jobs_text(
+        ROOT_REPO / ".github/workflows/top100-auto-trigger.yml"
+    )
+    for wf in (ROOT_REPO / ".github/workflows").glob("*.yml"):
+        if wf.name == "top100-flow.yml":
+            continue
+        text = "\n".join(
+            ln for ln in wf.read_text().splitlines() if not ln.lstrip().startswith("#")
+        )
+        assert "workflow run top100-flow" not in text, wf.name
+    flow = (
+        (ROOT_REPO / ".github/workflows/top100-flow.yml")
+        .read_text()
+        .split("\njobs:\n", 1)[0]
+    )
+    assert "schedule:" not in flow  # the fallback stays hand-dispatched only
+
+
+def test_compare_fails_closed_without_canary_evidence(tmp_path):
+    """No artifacts for the canaries is never a pass (top100_canary.py exit 1): the gate job turns that into a failed gate."""
+    import sys
+
+    script = ROOT_REPO / "scripts/ci/top100_canary.py"
+    before = {"canaries": []}
+    r = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(script),
+            "ids",
+            "--canaries",
+            str(ROOT_REPO / "data-team/tags/line_map/canary/companies.csv"),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=ROOT_REPO,
+    )
+    assert r.returncode == 0 and len(r.stdout.strip().split(",")) == 10
+    snap = tmp_path / "before.json"
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(script),
+            "snapshot",
+            "--canaries",
+            str(ROOT_REPO / "data-team/tags/line_map/canary/companies.csv"),
+            "--repo",
+            str(ROOT_REPO),
+            "--base",
+            "HEAD",
+            "--head",
+            "HEAD",
+            "--out",
+            str(snap),
+        ],
+        check=True,
+        cwd=ROOT_REPO,
+        capture_output=True,
+    )
+    (tmp_path / "art").mkdir()
+    c = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(script),
+            "compare",
+            "--before",
+            str(snap),
+            "--artifacts",
+            str(tmp_path / "art"),
+            "--sha",
+            "x",
+            "--date",
+            "2026-11-29",
+            "--out-md",
+            str(tmp_path / "f.md"),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=ROOT_REPO,
+    )
+    assert c.returncode == 1, c.stdout + c.stderr
+
+
+def test_canary_events_cover_every_canary_company_and_claims_split_them(
+    lake, monkeypatch
+):
+    import argparse
+
+    from scrooner_pipeline.orchestrator import __main__ as cli
+
+    ids = cohort.canary_company_ids()
+    assert len(ids) == 10
+    ms = [
+        cohort.Member(i + 1, f"T{i}", cid, str(5000 + i)) for i, cid in enumerate(ids)
+    ] + [cohort.Member(50, "ZZZ", 99999, "9999")]
+    out = producers.canary_events(lake, ms, "sha1")
+    assert (
+        out["canaries"] == 10
+        and out["events_new"] == 10
+        and producers.canary_events(lake, ms, "sha1")["events_new"] == 0
+    )
+    only = cli._claim_ciks(argparse.Namespace(canary="only"), ms)
+    rest = cli._claim_ciks(argparse.Namespace(canary="exclude"), ms)
+    assert (
+        len(only) == 10
+        and rest == ["9999"]
+        and len(cli._claim_ciks(argparse.Namespace(canary="any"), ms)) == 11
+    )

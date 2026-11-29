@@ -169,6 +169,8 @@ def cmd_plan(a, conn) -> int:
     out["proof_rule_events"], cur_rules, selectorless = producers.proof_rule_versions(
         conn
     )
+    if getattr(a, "canary_label", ""):
+        out["canary"] = producers.canary_events(conn, members, a.canary_label)
     out["new_filing_events"] = producers.new_filings(conn, members)
     out["rank_change_events"] = producers.rank_changes(conn, members, a.ranks)
     if a.base and a.head:
@@ -225,6 +227,16 @@ def _runner(a, conn, members):
     )
 
 
+def _claim_ciks(a, members) -> list[str]:
+    """--canary only: the 10 canary companies (the gate's first pass); exclude: everyone else (after the gate passed)."""
+    mode = getattr(a, "canary", "any")
+    if mode == "any":
+        return [m.cik for m in members]
+    canary = set(cohort.canary_company_ids())
+    want = mode == "only"
+    return [m.cik for m in members if (m.company_id in canary) == want]
+
+
 def cmd_work(a, conn, ingest: bool = False) -> int:
     members = cohort.resolve(conn, a.ranks)
     runner = _runner(a, conn, members)
@@ -237,9 +249,9 @@ def cmd_work(a, conn, ingest: bool = False) -> int:
         conn,
         runner,
         proof_only=getattr(a, "proof_only", False) and not ingest,
-        ciks=[
-            m.cik for m in members
-        ],  # never claim an item outside this run's rank set (it has no member row)
+        ciks=_claim_ciks(
+            a, members
+        ),  # never claim an item outside this run's rank set (it has no member row)
         shard=0 if ingest else a.shard,
         shards=1 if ingest else a.shards,
         ingest_only=ingest,
@@ -331,6 +343,8 @@ def main(argv=None) -> int:
         p.add_argument("--proof-only", action="store_true")
         p.add_argument("--tickers", default="")
         p.add_argument("--label", default="manual")
+        p.add_argument("--canary-label", default="")
+        p.add_argument("--canary", choices=("any", "only", "exclude"), default="any")
         p.add_argument("--resolver-batch", type=int, default=25)
         p.add_argument("--wall-clock", type=int, default=19000)
     sub.add_parser("report")

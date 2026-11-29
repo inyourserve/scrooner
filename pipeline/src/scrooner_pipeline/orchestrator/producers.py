@@ -155,6 +155,32 @@ def proof_rule_versions(
     return new, cur, selectorless
 
 
+def canary_events(
+    conn: psycopg.Connection, members, label: str, root: Path = ROOT
+) -> dict[str, Any]:
+    """A rule_version event for every canary company in the cohort, whether or not it changed: the canary gate compares
+    all 10 before/after and a canary with no run has no evidence, which is never a pass. Idempotent per label."""
+    from . import cohort
+
+    ids = set(cohort.canary_company_ids(root))
+    picked = [m for m in members if m.company_id in ids]
+    new = 0
+    with conn.transaction():
+        for m in picked:
+            new += emit_event(
+                conn,
+                cik=m.cik,
+                cause="rule_version",
+                versions={"canary": label, "from_stage": 3},
+                source="canary",
+            )
+    return {
+        "canaries": len(picked),
+        "missing": sorted(ids - {m.company_id for m in picked}),
+        "events_new": new,
+    }
+
+
 def rank_changes(conn: psycopg.Connection, members, rank_set: str) -> int:
     """Members that have never been served (they entered the rank set) get a rank_change event."""
     served = {

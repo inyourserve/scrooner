@@ -42,6 +42,10 @@ on:
         description: "true = run beside the insert-only FSN bulk load (pipeline-fsn-load-bulk.yml, ranks past 1,000); every other FSN write is still waited for"
         type: boolean
         default: false
+      canary:
+        description: "true = canary gate: the 10 fixed canaries run first, the rest only if top100_canary.py compare passes (fail closed). Set by top100-auto-trigger on a resolver change; a push to main sets it too"
+        type: boolean
+        default: false
       tickers:
         description: "Optional: only these tickers re-run from stage 3 (comma separated); no sweep, no other producer"
         default: ""
@@ -69,6 +73,7 @@ env:
   TICKERS: ${{ inputs.tickers }}
   IGNORE_BULK: ${{ inputs.skip_write_wait && 'pipeline-fsn-load-bulk.yml' || '' }}
   LABEL: ${{ inputs.label || 'manual' }}
+  CANARY: ${{ (github.event_name == 'push' || inputs.canary == true) && inputs.tickers == '' && 'true' || 'false' }}
 
 jobs:
   wait-for-fsn-write:
@@ -109,6 +114,7 @@ jobs:
       shards: ${{ steps.p.outputs.shards }}
       matrix: ${{ steps.p.outputs.matrix }}
       resolver_batch: ${{ steps.p.outputs.resolver_batch }}
+      canary: ${{ steps.p.outputs.canary }}
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       GH_TOKEN: ${{ github.token }}
@@ -136,13 +142,26 @@ jobs:
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then BASE="${BEFORE_SHA:-}"; fi
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then BASE=""; fi
           HEAD=$(git rev-parse HEAD)
-          OUT=$(PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.orchestrator plan --ranks "$RANKS" --shards "$SHARDS_IN" ${BASE:+--base $BASE --head $HEAD} ${TICKERS:+--tickers "$TICKERS" --label "$LABEL"} $DRY | tail -1)
+          # canary gate (SYSTEMS.md #20, ported from top100-auto-trigger): snapshot the 10 canaries' state on main BEFORE any work
+          # runs; the gate job compares it with their run. Needs a git range to know which CHANGELOG rows expect a regression.
+          CAN=false
+          if [ "$CANARY" = true ] && [ -n "$BASE" ] && [ "$DRY" = "" ]; then
+            python3 -I scripts/ci/top100_canary.py snapshot --repo . --base "$BASE" --head "$HEAD" --out canary-before.json
+            CAN=true
+          fi
+          echo "canary=$CAN" >> "$GITHUB_OUTPUT"
+          OUT=$(PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.orchestrator plan --ranks "$RANKS" --shards "$SHARDS_IN" ${BASE:+--base $BASE --head $HEAD} ${TICKERS:+--tickers "$TICKERS" --label "$LABEL"} $([ "$CAN" = true ] && echo "--canary-label $HEAD") $DRY | tail -1)
           echo "$OUT"
           echo "pending=$(echo "$OUT" | jq -r .pending_items)" >> "$GITHUB_OUTPUT"
           echo "shards=$(echo "$OUT" | jq -r '.matrix.shard | length')" >> "$GITHUB_OUTPUT"
           echo "matrix=$(echo "$OUT" | jq -c .matrix)" >> "$GITHUB_OUTPUT"
           echo "resolver_batch=$(echo "$OUT" | jq -r .resolver_batch)" >> "$GITHUB_OUTPUT"
           { echo '### Orchestrator plan'; echo '```json'; echo "$OUT" | jq .; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: steps.p.outputs.canary == 'true'
+        with:
+          name: canary-before
+          path: canary-before.json
 
   resolver:
     name: Resolver batch (stage 3 input for companies with FSN and no resolver file)
@@ -200,11 +219,123 @@ jobs:
           PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.orchestrator ingest \
             --ranks "$RANKS" --wall-clock $((WALL * 60)) $DRY
 
+  canary-work:
+    name: canary shard ${{ matrix.shard }} (the 10 fixed canaries first)
+    needs: [plan, ingest]
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.canary == 'true' && needs.plan.outputs.pending != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        shard: [0, 1, 2, 3, 4]
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+      SCROONER_EDGAR_MAX_RPS: "1"
+      TOP100_CI: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/cache@v4
+        with:
+          path: pipeline/.cache/fsn_reads
+          key: ${{ runner.os }}-fsn-reads-v1-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-fsn-reads-v1-
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: pipeline/uv.lock
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Ensure zsh and zstd
+        run: |
+          if ! command -v zsh >/dev/null || ! command -v zstd >/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq zsh zstd
+          fi
+      - run: uv sync --project pipeline --locked
+      - name: Canary companies only (5 shards over the 10)
+        run: |
+          PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.orchestrator work \
+            --canary only --ranks "$RANKS" --shard ${{ matrix.shard }} --shards 5 --wall-clock $((WALL * 60)) $DRY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: orch-shard-canary-${{ matrix.shard }}
+          include-hidden-files: true
+          path: |
+            .runs/top100_flow/run_c*/coverage/
+            .runs/top100_flow/run_c*/coverage_held/
+            .runs/top100_flow/publish_c*/
+            .runs/top100_flow/flow_results.tsv
+            .runs/orchestrator/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  canary-gate:
+    # FAIL CLOSED: the rest of the companies run only if this job SUCCEEDS. Any other outcome (a regression, an error, a
+    # missing artifact, a canary that did not run) stops them: `work` needs this job and has no always() override for it.
+    # Only this job holds contents: write (to commit the canary-failures file); it holds no DB secret and runs only
+    # scripts/ci/top100_canary.py (python3 -I).
+    name: Canary gate (compare before/after; a regression stops the rest)
+    needs: [plan, canary-work]
+    if: always() && needs.plan.outputs.canary == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    env:
+      HEAD_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/download-artifact@v4
+        with:
+          name: canary-before
+          path: canary
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: orch-shard-canary-*
+          path: canary/art
+      - name: Compare canaries before/after
+        run: |
+          set +e -u  # the gate's exit code decides below (the default shell is bash -eo pipefail)
+          [ "${{ needs.canary-work.result }}" = success ] || { echo "::error::canary work did not succeed (${{ needs.canary-work.result }}): no wider run"; exit 1; }
+          D=$(date -u +%F); S=$(printf '%s' "$HEAD_SHA" | cut -c1-12)
+          F="data-team/tags/line_map/canary-failures/$D-$S.md"
+          python3 -I scripts/ci/top100_canary.py compare --before canary/canary-before.json --artifacts canary/art \
+            --sha "$HEAD_SHA" --date "$D" --out-md "$F" | tee -a "$GITHUB_STEP_SUMMARY"
+          rc=${PIPESTATUS[0]}
+          [ "$rc" -eq 0 ] && { echo "canary PASS: the rest of the companies may run"; exit 0; }
+          [ "$rc" -eq 1 ] && [ -f "$F" ] || { echo "::error::canary gate could not run (exit $rc): no wider run"; exit 1; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp "$F" "$RUNNER_TEMP/canary.md"
+          for i in $(seq 1 30); do
+            git fetch -q origin main && git reset -q --hard origin/main || { sleep $((RANDOM % 20 + 3)); continue; }
+            mkdir -p "$(dirname "$F")"; cp "$RUNNER_TEMP/canary.md" "$F"; git add "$F"
+            git diff --cached --quiet && break
+            git commit -q -m "Canary regression at $S: the rest of the orchestrator run was NOT started (run $GITHUB_RUN_ID)"
+            git push -q origin HEAD:main && break
+            sleep $((RANDOM % 20 + 3))
+          done
+          echo "::error::canary regression: see $F; the rest of the run was NOT started"; exit 1
+
   work:
     name: shard ${{ matrix.shard }}
-    needs: [plan, ingest]
-    # a failed ingest of one company must not stop the others: stage 1 failures are dead letters, not job failures
-    if: always() && needs.plan.outputs.pending != '0' && needs.plan.result == 'success'
+    needs: [plan, ingest, canary-gate]
+    # a failed ingest of one company must not stop the others: stage 1 failures are dead letters, not job failures.
+    # The canary gate is NOT overridden by always(): when it ran (canary=true) its result must be success, else nothing runs.
+    if: always() && needs.plan.outputs.pending != '0' && needs.plan.result == 'success' && (needs.plan.outputs.canary != 'true' || needs.canary-gate.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 345
     strategy:
@@ -246,6 +377,7 @@ jobs:
       - name: Work this shard (stages 2-6 per company; stage 5 only files the request)
         run: |
           PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.orchestrator work \
+            --canary "${{ needs.plan.outputs.canary == 'true' && 'exclude' || 'any' }}" \
             --ranks "$RANKS" --shard ${{ matrix.shard }} --shards ${{ needs.plan.outputs.shards }} --wall-clock $((WALL * 60)) $DRY
       - uses: actions/upload-artifact@v4
         if: always()
@@ -263,7 +395,7 @@ jobs:
 
   publish:
     name: Publish open-shown, coverage rows and certify requests
-    needs: [plan, work]
+    needs: [plan, canary-work, work]
     if: always() && needs.plan.result == 'success' && needs.plan.outputs.pending != '0'
     runs-on: ubuntu-latest
     timeout-minutes: 30
