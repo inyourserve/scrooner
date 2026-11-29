@@ -728,6 +728,53 @@ def _same_at_precision(a: Decimal, b: Decimal, d: int) -> bool:
     )
 
 
+# When the latest face-column filing lacks one of a cell's part tags (a line retagged: BMY's MyoKardiaAssetAcquisitionIPRDCharge became
+# AcquiredIPRD), the cell's TOTAL is rebuilt from that filing by an identity of face totals. First alternative whose tags are all
+# present wins. Operating expenses (everything between gross profit and operating income): the face's own total; gross profit minus
+# operating income; revenue (either tag) minus cost of sales minus operating income (GILD); or, for a filer that prints no operating income and nets
+# other non-operating income inside CostsAndExpenses (BMY): CostsAndExpenses - cost of sales + other non-operating income.
+# Another data point has no identity here yet: REVIEW, never a silent pass. Pending migration 0139 holds the same alternatives.
+RESTATE_IDENTITIES: dict[str, tuple[tuple[tuple[str, int], ...], ...]] = {
+    "operating_expenses": (
+        (("OperatingExpenses", 1),),
+        (("GrossProfit", 1), ("OperatingIncomeLoss", -1)),
+        (
+            ("Revenues", 1),
+            ("CostOfGoodsAndServicesSold", -1),
+            ("OperatingIncomeLoss", -1),
+        ),
+        (
+            ("RevenueFromContractWithCustomerExcludingAssessedTax", 1),
+            ("CostOfGoodsAndServicesSold", -1),
+            ("OperatingIncomeLoss", -1),
+        ),
+        (
+            ("CostsAndExpenses", 1),
+            ("CostOfGoodsAndServicesSold", -1),
+            ("OtherNonoperatingIncomeExpense", 1),
+        ),
+    ),
+}
+
+
+def identity_tags(dp: str) -> list[str]:
+    return sorted({t for alt in RESTATE_IDENTITIES.get(dp, ()) for t, _ in alt})
+
+
+def _identity_total(dp: str, got: dict[str, tuple]) -> tuple[Decimal, int, str] | None:
+    """(total, coarsest dcml of the identity tags present, formula) from the later filing's rows, or None."""
+    for alt in RESTATE_IDENTITIES.get(dp, ()):
+        if all(got.get(t) is not None and got[t][6] is not None for t, _ in alt):
+            total = sum((sg * Decimal(got[t][6]) for t, sg in alt), Decimal(0))
+            d = min(
+                (r[7] if r[7] is not None else 32767)
+                for t, r in got.items()
+                if r[6] is not None and t in identity_tags(dp)
+            )
+            return total, d, " ".join(f"{'+' if sg > 0 else '-'}{t}" for t, sg in alt)
+    return None
+
+
 def restate_findings(
     cells: Iterable[
         tuple[str, str, str, int, str, list[tuple[str, str, int]], Decimal | None]
@@ -737,7 +784,8 @@ def restate_findings(
     """The shared check. cells: (data_point, fiscal_year, period_end, qtrs, accession, [(tag, dims, sign)], shown_value).
     Per cell, the LATEST later periodic filing printing the date as a face column (RESTATE_PRINTS_SQL) rebuilds the cell: the
     signed sum of the same parts (a single tag: its magnitude) against the shown value at the coarser precision. FAIL
-    (shown_is_not_the_authoritative_copy) when it differs. A face filing lacking one of the parts cannot rebuild the cell: INFO.
+    (shown_is_not_the_authoritative_copy) when it differs. A filing lacking one of the parts rebuilds the cell's TOTAL by the
+    data point's identity (RESTATE_IDENTITIES); with none possible: REVIEW (an approver reads), never INFO.
     Cells with a dimensioned key are not this check's (the SQL view still checks those)."""
     todo = []
     for dp, fy, pe, q, acc, keys, shown in cells:
@@ -745,7 +793,11 @@ def restate_findings(
             continue
         todo.append((dp, fy, pe, q, acc, list(dict.fromkeys(keys)), shown))
     allkeys = sorted(
-        {(acc, t, pe, q) for _, _, pe, q, acc, ks, _ in todo for t, _, _ in ks}
+        {
+            (acc, t, pe, q)
+            for dp, _, pe, q, acc, ks, _ in todo
+            for t in [x for x, _, _ in ks] + identity_tags(dp)
+        }
     )
     if not allkeys:
         return []
@@ -755,30 +807,37 @@ def restate_findings(
     out = []
     for dp, fy, pe, q, acc, ks, shown in todo:
         by_filing: dict[str, tuple[Any, dict[str, tuple]]] = {}
-        for t, _, _ in ks:
+        for t in [x for x, _, _ in ks] + identity_tags(dp):
             for r in rows.get((acc, t, pe, q), ()):
                 by_filing.setdefault(r[4], (r[5], {}))[1][t] = r
         if not by_filing:
             continue
         later_acc, (_, got) = max(by_filing.items(), key=lambda kv: kv[1][0])
         missing = [t for t, _, _ in ks if got.get(t) is None or got[t][6] is None]
+        how = f"{'+'.join(t for t, _, _ in ks)} at {pe}"
         if missing:
-            out.append(
-                Finding(
-                    "restate",
-                    dp,
-                    fy,
-                    "INFO",
-                    f"latest face-column filing {later_acc} lacks {', '.join(missing)}: cannot rebuild the cell",
+            ident = _identity_total(dp, got)
+            if ident is None:
+                out.append(
+                    Finding(
+                        "restate",
+                        dp,
+                        fy,
+                        "REVIEW",
+                        f"latest face-column filing {later_acc} lacks {', '.join(missing)} and no identity rebuilds the total: "
+                        "an approver reads the cell",
+                    )
                 )
-            )
-            continue
-        if len(ks) == 1:
+                continue
+            later, d, how = ident[0], ident[1], f"identity {ident[2]} at {pe}"
+            want = shown
+        elif len(ks) == 1:
             later, want = abs(Decimal(got[ks[0][0]][6])), abs(shown)
+            d = got[ks[0][0]][7] if got[ks[0][0]][7] is not None else 32767
         else:
             later = sum((sg * Decimal(got[t][6]) for t, _, sg in ks), Decimal(0))
             want = shown
-        d = min((got[t][7] if got[t][7] is not None else 32767) for t, _, _ in ks)
+            d = min((got[t][7] if got[t][7] is not None else 32767) for t, _, _ in ks)
         if not _same_at_precision(want, later, d):
             out.append(
                 Finding(
@@ -787,7 +846,7 @@ def restate_findings(
                     fy,
                     "FAIL",
                     f"shown_is_not_the_authoritative_copy: shown {want:f}, latest face-column filing {later_acc} "
-                    f"gives {later:f} ({'+'.join(t for t, _, _ in ks)} at {pe})",
+                    f"gives {later:f} ({how})",
                 )
             )
     return out

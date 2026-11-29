@@ -569,3 +569,74 @@ def test_sql_base_name_matches_model_base_name(db):
             (n, n),
         ).fetchone()[0]
         assert got == base_name(n)
+
+
+def test_sync_queues_restated_certified_cells_the_corrected_rule_still_fails(
+    db, tmp_path
+):
+    """MO opex FY2016-18 and BA comprehensive_income FY2016-17: certified cells stamped 'restated' whose latest face-column filing gives a
+    different value need an owned resolver row; a stamp the corrected rule clears (rounding, same total) opens nothing."""
+    import json
+    from decimal import Decimal as D
+
+    from scrooner_pipeline.certification import display_cert as dc
+
+    _proof_stubs(db)
+    db.execute(
+        "create table analytics.display_cell_certificate (company_id bigint, data_point text, period_end date, grain text, "
+        "fiscal_year int, display text, accession text, shown_value numeric, restate_keys jsonb, invalidated_reason text, "
+        "certificate_path text)"
+    )
+    cells = [  # (data point, shown, later face value)
+        (
+            "comprehensive_income",
+            "4020000000",
+            "4159000000",
+        ),  # ASC 606 retrospective: real
+        (
+            "goodwill",
+            "1693000000",
+            "1700000000",
+        ),  # rounding in a later 10-Q: not a restatement
+    ]
+    doc = {"cells": []}
+    rp = []
+    for dp, shown, later in cells:
+        doc["cells"].append(
+            {
+                "data_point": dp,
+                "period_end": "2016-12-31",
+                "accession": "A-16",
+                "tag": f"T{dp}",
+                "parts": [],
+            }
+        )
+        db.execute(
+            "insert into analytics.display_cell_certificate values (7, %s, '2016-12-31', 'FY', 2016, 'SHOWN_VALUE', 'A-16', %s, %s, 'restated', 'certs/c.json')",
+            (dp, shown, json.dumps([{"tag": f"T{dp}", "dims": ""}])),
+        )
+        dcml = -8 if dp == "goodwill" else -6
+        rp.append(
+            ("A-16", f"T{dp}", "2016-12-31", 4, "L1", "2019-02-01", D(later), dcml)
+        )
+    db.commit()
+    root = _tree(tmp_path, [_cov("OPEN", "BLANK", "x", dp="zzz")])
+    (root / "certs").mkdir()
+    (root / "certs/c.json").write_text(json.dumps(doc))
+    src = dc.BundleFactSource({"restate_prints": rp})
+    eq.sync(db, root, restate_source=src)
+    got = db.execute(
+        "select data_point, kind, owner_lane, root_cause_family from ops.exception_queue where cell_key like '%|FY|%' and closed_at is null"
+    ).fetchall()
+    assert got == [("comprehensive_income", "OPEN", "resolver", "RESTATED:face_column")]
+    # the cell is served the latest face-column value and its stamp cleared: the next sync closes the row
+    db.execute(
+        "update analytics.display_cell_certificate set invalidated_reason = null"
+    )
+    db.commit()
+    out = eq.sync(db, root, restate_source=src)
+    assert (
+        _count(db, "root_cause_family = 'RESTATED:face_column' and closed_at is null")
+        == 0
+    )
+    assert out["closed"]["OPEN"] >= 1

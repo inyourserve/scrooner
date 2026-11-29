@@ -639,3 +639,23 @@ def test_restate_sql_in_0139_is_this_template():
     assert (
         "iprx = base.iprx" not in _sql("0139").split("dimensioned keys: unchanged")[0]
     )
+
+
+def test_a_missing_part_rebuilds_the_total_by_identity_in_the_view_and_the_judge(db139):
+    """GILD opex FY2020 (3 parts). The later 10-K prints only two of them (a retagged line) plus gross profit and operating income."""
+    db = db139
+    cert = dl.parse(GILD, ROOT)
+    tags = _seed(db, cert)
+    cell = next(x for x in cert.cells if x.data_point == "operating_expenses" and x.display == "SHOWN_VALUE" and x.period_end.year == 2020)
+    dl.load(db, cert, apply=True)
+    acc = "0000000000-27-000040"
+    _later(db, cert, acc, "2027-02-01", _y(cell, 1))
+    _anchor(db, cert, tags, acc, cell)
+    for t, _ in cell.restate_keys[:-1]:
+        _val(db, cert, tags, acc, t, cell.period_end, 4, 1000000)
+    _val(db, cert, tags, acc, "GrossProfit", cell.period_end, 4, cell.shown_value + 5 * 10**9)
+    _val(db, cert, tags, acc, "OperatingIncomeLoss", cell.period_end, 4, 5 * 10**9)
+    assert _st(db, cell) == "valid" and _py_fails(db, cell) == []  # gross profit - operating income = the shown total
+    db.execute("update fsn.value set value = value + 20000000 where tag_id = %s and filing_id = (select id from fsn.filing where accession = %s)", (tags["OperatingIncomeLoss"], acc))
+    db.commit()
+    assert _st(db, cell) == "stale_restated" and len(_py_fails(db, cell)) == 1

@@ -10,8 +10,15 @@ Revised 2026-11-30 after Ritwik's review (8c12bdad2):
 - (c) the face test is bounded to the later filing's face window (10-K: instants own and prior year-end, flows own and two prior years; 10-Q: instants own date and prior fiscal year-end, no whole-year flow), on top of the face total at that date.
 - Judge: `display_cert.restate_findings`; loader view: pending 0139 (NOT applied); `test_restate_sql_in_0139_is_this_template` ties the view text to the judge's SQL templates.
 
-Read-only live run of the corrected rule over the 21 certificate cells now stamped `restated` (signs from the certificate JSON):
-- would flip back to valid (11): BMY (215) operating_expenses FY2020 (total 39,930 in both 10-Ks); MRK (1182) goodwill and ppe_net FY2019 (note-only); BA (207) total_debt FY2020, FY2021 (rounding); 1263 cash_paid_for_income_taxes and goodwill FY2024 (rounding); 1413 total_debt FY2018 (rounding); 3932 sga_expense FY2016, FY2017 (same total, recast parts).
-- stay restated, real face-column difference (3): 207 comprehensive_income FY2016 and FY2017; 1413 operating_expenses FY2018.
-- cannot be rebuilt, the latest face-column filing lacks a part tag (7 cells; the view does not flag them, the judge says INFO, an approver read decides): BMY operating_expenses FY2021 (FY2023 10-K 0000014272-24-000044 has no MyoKardiaAssetAcquisitionIPRDCharge; the FY2022 10-K does), 1413 operating_expenses FY2016, FY2017, FY2020, 1732 operating_expenses FY2020, FY2021.
-- No certificate row was changed. Un-invalidating waits for 0139 and the approver.
+Revision 3 (Ritwik 2026-11-30, bb5c23c31): a part tag missing in the latest face-column filing rebuilds the cell's TOTAL by an identity
+(`display_cert.RESTATE_IDENTITIES`, operating_expenses: own total; gross profit - operating income; revenue - cost of sales - operating
+income; CostsAndExpenses - cost of sales + other non-operating income); no identity possible is REVIEW, never INFO. Pending 0139 holds the
+same alternatives (parity test). The CostsAndExpenses alternative is arithmetic for BMY, which prints no operating income; an approver
+should confirm it before it is extended to other filers.
+
+Read-only live run over the 19 distinct cells stamped `restated` (signs from the certificate JSON):
+- would be valid (14): BMY opex FY2020, FY2021; MO opex FY2020; GILD opex FY2020, FY2021; MRK goodwill, ppe_net FY2019; BA total_debt FY2020, FY2021; LRCX cash_paid_for_income_taxes, goodwill FY2024; MO total_debt FY2018; MA sga_expense FY2016, FY2017.
+- remain restated, FAIL (5): MO (1413) operating_expenses FY2016 (2,829 vs 2,811), FY2017, FY2018; BA (207) comprehensive_income FY2016 (4,020 vs 4,159), FY2017 (8,444 vs 8,705).
+- REVIEW: none.
+Queue: `exception_queue.live_restated_rows` files an owned OPEN row (family `RESTATED:face_column`, owner resolver) for each stamped cell the corrected rule still FAILS, so the resolver serves the latest face-column values; stamps the older rule set are filtered out.
+No certificate row was changed. Un-invalidating waits for 0139 and the approver.

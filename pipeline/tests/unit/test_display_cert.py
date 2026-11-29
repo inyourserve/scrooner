@@ -1735,7 +1735,7 @@ def test_restate_multi_part_cell_is_rebuilt_as_a_signed_sum_at_its_own_value():
         )
         == 1
     )
-    # a face filing lacking a part cannot rebuild the cell: INFO, never a FAIL
+    # a face filing lacking a part (and no identity for the data point) cannot rebuild the cell: REVIEW, never INFO
     (i,) = _restate(
         [
             _rp("SGA", "7661000000"),
@@ -1746,4 +1746,96 @@ def test_restate_multi_part_cell_is_rebuilt_as_a_signed_sum_at_its_own_value():
         "39930000000",
         parts,
     )
-    assert i.severity == "INFO"
+    assert i.severity == "REVIEW"
+
+
+def _opex(rows, shown, parts):
+    src = dc.BundleFactSource({"restate_prints": rows})
+    return dc.restate_findings(
+        [("operating_expenses", "2016", "2019-12-31", 0, "B0", parts, D(shown))], src
+    )
+
+
+def test_a_missing_part_rebuilds_the_total_by_the_data_points_identity():
+    """MO opex FY2016: shown 2,829; the FY2018 10-K (pension reclassification) gives gross profit 11,572 - operating income 8,761 = 2,811."""
+    mo = [
+        ("AssetImpairmentandBusinessExitCosts", "", 1),
+        ("MarketingAdministrationandResearchCosts", "", 1),
+        ("OtherOperatingExpensesIncomeTaxSharingAgreement", "", 1),
+    ]
+    mo_rows = [
+        _rp("AssetImpairmentandBusinessExitCosts", "149000000"),
+        _rp("MarketingAdministrationandResearchCosts", "2662000000"),
+        _rp("OtherOperatingExpensesIncomeTaxSharingAgreement", None),
+        _rp("GrossProfit", "11572000000"),
+        _rp("OperatingIncomeLoss", "8761000000"),
+    ]
+    (f,) = _opex(mo_rows, "2829000000", mo)
+    assert (
+        f.severity == "FAIL" and "2811000000" in f.detail and "GrossProfit" in f.detail
+    )
+    assert _opex(mo_rows, "2811000000", mo) == []
+    # BMY opex FY2021: the MyoKardia IPRD line was retagged AcquiredIPRD; no gross profit or operating income is printed,
+    # the total is CostsAndExpenses - cost of sales + other non-operating income = 38,287 - 9,940 + 720 = 29,067 in both 10-Ks
+    bmy = [
+        ("SGA", "", 1),
+        ("RD", "", 1),
+        ("Amort", "", 1),
+        ("MyoKardiaAssetAcquisitionIPRDCharge", "", 1),
+    ]
+    bmy_rows = [
+        _rp("SGA", "7690000000"),
+        _rp("RD", "10195000000"),
+        _rp("Amort", "10023000000"),
+        _rp("MyoKardiaAssetAcquisitionIPRDCharge", None),
+        _rp("CostsAndExpenses", "38287000000"),
+        _rp("CostOfGoodsAndServicesSold", "9940000000"),
+        _rp("OtherNonoperatingIncomeExpense", "720000000"),
+    ]
+    assert _opex(bmy_rows, "29067000000", bmy) == []
+    (b,) = _opex(bmy_rows, "29068000000000", bmy)
+    assert b.severity == "FAIL"
+    # no identity tag printed: REVIEW
+    (r,) = _opex(
+        [
+            _rp("SGA", "7690000000"),
+            _rp("RD", None),
+            _rp("Amort", "1"),
+            _rp("MyoKardiaAssetAcquisitionIPRDCharge", None),
+        ],
+        "29067000000",
+        bmy,
+    )
+    assert r.severity == "REVIEW"
+    # another data point has no identity yet: REVIEW
+    src = dc.BundleFactSource({"restate_prints": [_rp("A", "1000000"), _rp("B", None)]})
+    (g,) = dc.restate_findings(
+        [
+            (
+                "goodwill",
+                "2019",
+                "2019-12-31",
+                0,
+                "B0",
+                [("A", "", 1), ("B", "", 1)],
+                D("5000000"),
+            )
+        ],
+        src,
+    )
+    assert g.severity == "REVIEW"
+
+
+def test_gild_opex_rebuilds_from_revenue_cost_of_sales_and_operating_income():
+    """GILD opex FY2020 16,046: the FY2022 10-K retagged R&D lines; revenue 24,689 - cost of sales 4,572 - operating income 4,071 = 16,046."""
+    parts = [("SGA", "", 1), ("RDX", "", 1), ("IPR", "", 1)]
+    rows = [
+        _rp("SGA", "5151000000"),
+        _rp("RDX", "4927000000"),
+        _rp("IPR", None),
+        _rp("RevenueFromContractWithCustomerExcludingAssessedTax", "24689000000"),
+        _rp("CostOfGoodsAndServicesSold", "4572000000"),
+        _rp("OperatingIncomeLoss", "4071000000"),
+    ]
+    assert _opex(rows, "16046000000", parts) == []
+    assert _opex(rows, "16047000000", parts)[0].severity == "FAIL"

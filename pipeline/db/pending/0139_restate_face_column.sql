@@ -67,16 +67,42 @@ select
                         limit 1
                     ) pv on true
                 ) agg
+                -- a part tag missing in the face filing (a retagged line): rebuild the TOTAL by an identity of face totals
+                -- (display_cert.RESTATE_IDENTITIES; operating_expenses only, other data points are a judge REVIEW)
+                cross join lateral (
+                    select (array_agg(v.value order by v.dcml desc nulls last, v.iprx) filter (where t.tag = 'OperatingExpenses'))[1] as opx,
+                           (array_agg(v.value order by v.dcml desc nulls last, v.iprx) filter (where t.tag = 'GrossProfit'))[1] as gp,
+                           (array_agg(v.value order by v.dcml desc nulls last, v.iprx) filter (where t.tag = 'OperatingIncomeLoss'))[1] as oi,
+                           (array_agg(v.value order by v.dcml desc nulls last, v.iprx) filter (where t.tag = 'Revenues'))[1] as rev,
+                           (array_agg(v.value order by v.dcml desc nulls last, v.iprx) filter (where t.tag = 'RevenueFromContractWithCustomerExcludingAssessedTax'))[1] as rfc,
+                           (array_agg(v.value order by v.dcml desc nulls last, v.iprx) filter (where t.tag = 'CostOfGoodsAndServicesSold'))[1] as cogs,
+                           (array_agg(v.value order by v.dcml desc nulls last, v.iprx) filter (where t.tag = 'CostsAndExpenses'))[1] as ca,
+                           (array_agg(v.value order by v.dcml desc nulls last, v.iprx) filter (where t.tag = 'OtherNonoperatingIncomeExpense'))[1] as onoi,
+                           min(coalesce(v.dcml, 32767)) as dcml
+                    from fsn.value v join fsn.tag t on t.id = v.tag_id
+                    where v.filing_id = face.id and v.ddate = c.period_end and v.qtrs = (case c.grain when 'I' then 0 else 4 end) and v.dim_id = 0
+                      and coalesce(v.coreg, '') = '' and v.value is not null and agg.nfound < agg.nkeys
+                      and c.data_point = 'operating_expenses'
+                      and t.tag in ('OperatingExpenses', 'GrossProfit', 'OperatingIncomeLoss', 'Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax',
+                                    'CostOfGoodsAndServicesSold', 'CostsAndExpenses', 'OtherNonoperatingIncomeExpense')
+                ) idn
+                cross join lateral (
+                    select case when agg.nfound = agg.nkeys and (agg.nkeys = 1 or agg.signed) then agg.total
+                                when agg.nfound < agg.nkeys then coalesce(idn.opx, idn.gp - idn.oi, idn.rev - idn.cogs - idn.oi, idn.rfc - idn.cogs - idn.oi,
+                                                                          idn.ca - idn.cogs + idn.onoi) end as total,
+                           case when agg.nfound = agg.nkeys then agg.dcml else idn.dcml end as dcml,
+                           (agg.nkeys = 1 and agg.nfound = 1) as single
+                ) eff
                 where bf.accession = c.accession
                   and not exists (select 1 from jsonb_to_recordset(c.restate_keys) as k2(dims text) where coalesce(k2.dims, '') <> '')
-                  and agg.nkeys > 0 and agg.nfound = agg.nkeys and (agg.nkeys = 1 or agg.signed)
-                  and not (case when least(agg.dcml, 32767) < 0
-                            then round((case when agg.nkeys = 1 then abs(c.shown_value) else c.shown_value end)
-                                       / power(10::numeric, -agg.dcml))
-                               = round((case when agg.nkeys = 1 then abs(agg.total) else agg.total end)
-                                       / power(10::numeric, -agg.dcml))
-                            else (case when agg.nkeys = 1 then abs(c.shown_value) else c.shown_value end)
-                               = (case when agg.nkeys = 1 then abs(agg.total) else agg.total end) end)
+                  and agg.nkeys > 0 and eff.total is not null and (agg.nfound < agg.nkeys or agg.nkeys = 1 or agg.signed)
+                  and not (case when eff.dcml < 0
+                            then round((case when eff.single then abs(c.shown_value) else c.shown_value end)
+                                       / power(10::numeric, -eff.dcml))
+                               = round((case when eff.single then abs(eff.total) else eff.total end)
+                                       / power(10::numeric, -eff.dcml))
+                            else (case when eff.single then abs(c.shown_value) else c.shown_value end)
+                               = (case when eff.single then abs(eff.total) else eff.total end) end)
             )
             -- dimensioned keys: unchanged from 0134 (any later periodic filing with a different value)
             or exists (

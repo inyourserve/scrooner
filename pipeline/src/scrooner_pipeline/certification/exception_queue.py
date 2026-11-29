@@ -356,7 +356,93 @@ def live_disagree_rows(conn) -> list[Row] | None:
     return out
 
 
-def build(root: Path = ROOT, extra: Sequence[Path] = (), conn=None) -> list[Row]:
+RESTATED_SQL = """
+select distinct c.company_id, co.primary_ticker, co.cik, c.data_point, c.grain, c.period_end::text, c.fiscal_year,
+       c.accession, c.shown_value, c.certificate_path
+from analytics.display_cell_certificate c join core.company co on co.id = c.company_id
+where c.invalidated_reason = 'restated' and c.display = 'SHOWN_VALUE'
+order by 1, 4, 6
+"""
+RESTATED_FAMILY = "RESTATED:face_column"
+
+
+def live_restated_rows(conn, root: Path = ROOT, source=None) -> list[Row] | None:
+    """Certified cells stamped 'restated' whose CORRECTED rule (display_cert.restate_findings: the latest face-column filing rebuilds
+    the cell) still FAILS: the resolver must serve the latest face-column value (MO operating_expenses FY2016-18, BA
+    comprehensive_income FY2016-17: ASC 606 retrospective and pension reclassifications). Stamps from the older any-later-print rule
+    are filtered out by the new rule, so no work item is opened for a cell that is in fact right. Signs come from the certificate
+    file. None when the certificate table is absent."""
+    from scrooner_pipeline.certification import display_cert as dc
+
+    with conn.cursor() as cur:
+        cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
+        cur.execute(
+            "select to_regclass('analytics.display_cell_certificate') is not null"
+        )
+        if not cur.fetchone()[0]:
+            return None
+        cur.execute(RESTATED_SQL)
+        got = cur.fetchall()
+    import json
+
+    src = source if source is not None else dc.SqlFactSource(conn)
+    out, cache = [], {}
+    for cid, tick, cik, dp, grain, pe, fy, acc, val, path in got:
+        f = root / path
+        if path not in cache:
+            cache[path] = json.loads(f.read_text()) if f.exists() else None
+        doc = cache[path]
+        cell = next(
+            (
+                x
+                for x in (doc or {}).get("cells", ())
+                if x["data_point"] == dp
+                and x["period_end"] == pe
+                and x["accession"] == acc
+            ),
+            None,
+        )
+        if cell is None:
+            continue
+        parts = cell.get("parts") or [{"tag": cell.get("tag"), "dims": "", "sign": 1}]
+        keys = list(
+            dict.fromkeys(
+                (p["tag"], p.get("dims") or "", int(p.get("sign", 1))) for p in parts
+            )
+        )
+        found = [
+            x
+            for x in dc.restate_findings(
+                [(dp, str(fy), pe, 0 if grain == "I" else 4, acc, keys, Decimal(val))],
+                src,
+            )
+            if x.severity == "FAIL"
+        ]
+        if not found:
+            continue
+        out.append(
+            Row(
+                idempotency_key=f"OPEN|{cid}|{dp}|{grain}|{pe}|restated",
+                kind="OPEN",
+                cell_key=f"{dp}|{grain}|{pe}",
+                root_cause_family=RESTATED_FAMILY,
+                owner_lane="resolver",
+                ticker=tick,
+                cik=cik,
+                company_id=int(cid),
+                data_point=dp,
+                period_end=pe,
+                detail=found[0].detail[:400],
+                source_path=path,
+                evidence_locator=acc,
+            )
+        )
+    return out
+
+
+def build(
+    root: Path = ROOT, extra: Sequence[Path] = (), conn=None, restate_source=None
+) -> list[Row]:
     rows = (
         coverage_rows(root)
         + registry_rows(root)
@@ -375,6 +461,16 @@ def build(root: Path = ROOT, extra: Sequence[Path] = (), conn=None) -> list[Row]
             for r in live_disagree_rows(conn) or []
             if (r.company_id, r.data_point, r.period_end) not in have
         ]  # the file's row wins when it lists the cell
+        have = {
+            (r.company_id, r.data_point, r.period_end)
+            for r in rows
+            if r.kind in ("OPEN", "DISAGREE")
+        }
+        rows += [
+            r
+            for r in live_restated_rows(conn, root, restate_source) or []
+            if (r.company_id, r.data_point, r.period_end) not in have
+        ]
     for p in extra:
         rows += extra_rows(p)
     return list(
@@ -493,9 +589,11 @@ def sync_closed(conn, rows: list[Row]) -> dict[str, int]:
     return out
 
 
-def sync(conn, root: Path = ROOT, extra: Sequence[Path] = ()) -> dict:
+def sync(
+    conn, root: Path = ROOT, extra: Sequence[Path] = (), restate_source=None
+) -> dict:
     """The event-driven refresh: load the sources (upsert; a reappearing cell reopens) then close what they no longer list."""
-    rows = build(root, extra, conn)
+    rows = build(root, extra, conn, restate_source)
     loaded = load(conn, rows, apply=True)
     return {"loaded": loaded, "closed": sync_closed(conn, rows)}
 
