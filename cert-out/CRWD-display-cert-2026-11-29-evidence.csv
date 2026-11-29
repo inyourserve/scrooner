@@ -1,0 +1,434 @@
+check,data_point,fiscal_year,result,served,filing,evidence
+shown,total_liabilities,2023,MATCH,3539106000,3539106000.0000,Liabilities=3539106000.0000@0001535527-23-000008#R3 (fsn reports R3)
+shown,stockholders_equity,2020,MATCH,742107000,742107000.0000,StockholdersEquity=742107000.0000@0001535527-20-000006#R2 (fsn reports R2)
+shown,cash_and_equivalents,2019,MATCH,88408000,88408000.0000,"CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents=88408000.0000@0001535527-20-000006#R2 (fsn reports R2,R8)"
+shown,goodwill,2021,MATCH,83566000,83566000.0000,Goodwill=83566000.0000@0001535527-21-000007#R2 (fsn reports R2)
+shown,cash_and_equivalents,2026,MATCH,5230125000,5230125000.0000,"CashAndCashEquivalentsAtCarryingValue=5230125000.0000@0001535527-26-000010#R3 (fsn reports R3,R8)"
+shown,shares_outstanding,2020,MATCH,0,0.0000,CommonStockSharesOutstanding=0.0000@0001535527-20-000006#R3 (fsn reports R3)
+shown,current_liabilities,2026,MATCH,4184192000,4184192000.0000,LiabilitiesCurrent=4184192000.0000@0001535527-26-000010#R3 (fsn reports R3)
+shown,current_liabilities,2022,MATCH,1406830000,1406830000.0000,LiabilitiesCurrent=1406830000.0000@0001535527-22-000006#R3 (fsn reports R3)
+shown,cash_and_equivalents,2020,MATCH,264798000,264798000.0000,"CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents=264798000.0000@0001535527-20-000006#R2 (fsn reports R2,R8)"
+shown,ppe_net,2022,MATCH,260577000,260577000.0000,PropertyPlantAndEquipmentNet=260577000.0000@0001535527-22-000006#R3 (fsn reports R3)
+shown,total_liabilities,2020,MATCH,662299000,662299000.0000,Liabilities=662299000.0000@0001535527-20-000006#R2 (fsn reports R2)
+shown,ppe_net,2020,MATCH,136078000,136078000.0000,PropertyPlantAndEquipmentNet=136078000.0000@0001535527-20-000006#R2 (fsn reports R2)
+shown,stockholders_equity,2023,MATCH,1463641000,1463641000.0000,StockholdersEquity=1463641000.0000@0001535527-23-000008#R3 (fsn reports R3)
+shown,total_liabilities,2025,MATCH,5382661000,5382661000.0000,Liabilities=5382661000.0000@0001535527-25-000009#R3 (fsn reports R3)
+shown,accounts_receivable,2019,MATCH,92476000,92476000.0000,AccountsReceivableNetCurrent=92476000.0000@0001535527-20-000006#R2 (fsn reports R2)
+shown,goodwill,2023,MATCH,430645000,430645000.0000,Goodwill=430645000.0000@0001535527-23-000008#R3 (fsn reports R3)
+shown,total_liabilities,2021,MATCH,1860659000,1860659000.0000,Liabilities=1860659000.0000@0001535527-21-000007#R2 (fsn reports R2)
+shown,total_liabilities,2019,MATCH,363100000,363100000.0000,Liabilities=363100000.0000@0001535527-20-000006#R2 (fsn reports R2)
+shown,accounts_receivable,2023,MATCH,626181000,626181000.0000,AccountsReceivableNetCurrent=626181000.0000@0001535527-23-000008#R3 (fsn reports R3)
+shown,goodwill,2025,MATCH,912805000,912805000.0000,Goodwill=912805000.0000@0001535527-25-000009#R3 (fsn reports R3)
+shown,ppe_net,2023,MATCH,492335000,492335000.0000,PropertyPlantAndEquipmentNet=492335000.0000@0001535527-23-000008#R3 (fsn reports R3)
+shown,goodwill,2020,MATCH,7722000,7722000.0000,Goodwill=7722000.0000@0001535527-20-000006#R2 (fsn reports R2)
+shown,ppe_net,2019,MATCH,73735000,73735000.0000,PropertyPlantAndEquipmentNet=73735000.0000@0001535527-20-000006#R2 (fsn reports R2)
+shown,accounts_payable,2023,MATCH,45372000,45372000.0000,AccountsPayableCurrent=45372000.0000@0001535527-23-000008#R3 (fsn reports R3)
+shown,stockholders_equity,2025,MATCH,3279494000,3279494000.0000,StockholdersEquity=3279494000.0000@0001535527-25-000009#R3 (fsn reports R3)
+shown,current_assets,2022,MATCH,2570952000,2570952000.0000,AssetsCurrent=2570952000.0000@0001535527-22-000006#R3 (fsn reports R3)
+shown,goodwill,2024,MATCH,638041000,638041000.0000,Goodwill=638041000.0000@0001535527-24-000007#R3 (fsn reports R3)
+shown,current_liabilities,2019,MATCH,281420000,281420000.0000,LiabilitiesCurrent=281420000.0000@0001535527-20-000006#R2 (fsn reports R2)
+shown,accounts_payable,2020,MATCH,1345000,1345000.0000,AccountsPayableCurrent=1345000.0000@0001535527-20-000006#R2 (fsn reports R2)
+shown,current_assets,2024,MATCH,4757307000,4757307000.0000,AssetsCurrent=4757307000.0000@0001535527-24-000007#R3 (fsn reports R3)
+shown,current_liabilities,2023,MATCH,2109072000,2109072000.0000,LiabilitiesCurrent=2109072000.0000@0001535527-23-000008#R3 (fsn reports R3)
+shown,current_liabilities,2025,MATCH,3461050000,3461050000.0000,LiabilitiesCurrent=3461050000.0000@0001535527-25-000009#R3 (fsn reports R3)
+shown,accounts_payable,2025,MATCH,130887000,130887000.0000,AccountsPayableCurrent=130887000.0000@0001535527-25-000009#R3 (fsn reports R3)
+shown,current_liabilities,2021,MATCH,863553000,863553000.0000,LiabilitiesCurrent=863553000.0000@0001535527-21-000007#R2 (fsn reports R2)
+shown,accounts_payable,2022,MATCH,47634000,47634000.0000,AccountsPayableCurrent=47634000.0000@0001535527-22-000006#R3 (fsn reports R3)
+shown,current_assets,2026,MATCH,7419119000,7419119000.0000,AssetsCurrent=7419119000.0000@0001535527-26-000010#R3 (fsn reports R3)
+shown,goodwill,2019,MATCH,7947000,7947000.0000,Goodwill=7947000.0000@0001535527-20-000006#R2 (fsn reports R2)
+shown,accounts_receivable,2021,MATCH,239199000,239199000.0000,AccountsReceivableNetCurrent=239199000.0000@0001535527-21-000007#R2 (fsn reports R2)
+shown,current_assets,2023,MATCH,3640267000,3640267000.0000,AssetsCurrent=3640267000.0000@0001535527-23-000008#R3 (fsn reports R3)
+shown,current_assets,2025,MATCH,6113345000,6113345000.0000,AssetsCurrent=6113345000.0000@0001535527-25-000009#R3 (fsn reports R3)
+shown,accounts_receivable,2024,MATCH,853105000,853105000.0000,AccountsReceivableNetCurrent=853105000.0000@0001535527-24-000007#R3 (fsn reports R3)
+shown,total_liabilities,2024,MATCH,4309431000,4309431000.0000,Liabilities=4309431000.0000@0001535527-24-000007#R3 (fsn reports R3)
+shown,current_assets,2021,MATCH,2292274000,2292274000.0000,AssetsCurrent=2292274000.0000@0001535527-21-000007#R2 (fsn reports R2)
+shown,ppe_net,2026,MATCH,976331000,976331000.0000,PropertyPlantAndEquipmentNet=976331000.0000@0001535527-26-000010#R3 (fsn reports R3)
+shown,accounts_receivable,2025,MATCH,1128564000,1128564000.0000,AccountsReceivableNetCurrent=1128564000.0000@0001535527-25-000009#R3 (fsn reports R3)
+shown,shares_outstanding,2025,MATCH,247872000.0000,247872000.0000,CommonStockSharesOutstanding[ClassOfStock=CommonClassB]=0.0000@0001535527-25-000009#R4 (fsn reports R4); CommonStockSharesOutstanding[ClassOfStock=CommonClassA]=247872000.0000@0001535527-25-000009#R4 (fsn reports R4)
+shown,shares_outstanding,2021,MATCH,223724000.0000,223724000.0000,CommonStockSharesOutstanding[ClassOfStock=CommonClassB]=28685000.0000@0001535527-21-000007#R3 (fsn reports R3); CommonStockSharesOutstanding[ClassOfStock=CommonClassA]=195039000.0000@0001535527-21-000007#R3 (fsn reports R3)
+shown,shares_outstanding,2023,MATCH,235777000.0000,235777000.0000,CommonStockSharesOutstanding[ClassOfStock=CommonClassB]=13018000.0000@0001535527-23-000008#R4 (fsn reports R4); CommonStockSharesOutstanding[ClassOfStock=CommonClassA]=222759000.0000@0001535527-23-000008#R4 (fsn reports R4)
+shown,shares_outstanding,2022,MATCH,230706000.0000,230706000.0000,CommonStockSharesOutstanding[ClassOfStock=CommonClassB]=20710000.0000@0001535527-22-000006#R4 (fsn reports R4); CommonStockSharesOutstanding[ClassOfStock=CommonClassA]=209996000.0000@0001535527-22-000006#R4 (fsn reports R4)
+shown,cash_paid_for_income_taxes,2026,MATCH,51464000,51464000.0000,IncomeTaxesPaidNet=51464000.0000@0001535527-26-000010#R8 (fsn reports R8)
+shown,share_buybacks,2018,MATCH,0,0.0000,PaymentsForRepurchaseOfCommonStock=0.0000@0001535527-20-000006#R8 (fsn reports R8)
+shown,cf_ap_change,2025,MATCH,84939000,84939000.0000,IncreaseDecreaseInAccountsPayable=84939000.0000@0001535527-25-000009#R8 (fsn reports R8)
+shown,cash_paid_for_income_taxes,2018,MATCH,107000,107000.0000,IncomeTaxesPaidNet=107000.0000@0001535527-20-000006#R8 (fsn reports R8)
+shown,cash_paid_for_interest,2019,MATCH,449000,449000.0000,InterestPaidNet=449000.0000@0001535527-20-000006#R8 (fsn reports R8)
+shown,cfo,2021,MATCH,356566000,356566000.0000,NetCashProvidedByUsedInOperatingActivities=356566000.0000@0001535527-21-000007#R8 (fsn reports R8)
+shown,cash_flow_financing,2025,MATCH,107208000,107208000.0000,NetCashProvidedByUsedInFinancingActivities=107208000.0000@0001535527-25-000009#R8 (fsn reports R8)
+shown,cash_paid_for_income_taxes,2021,MATCH,1732000,1732000.0000,IncomeTaxesPaidNet=1732000.0000@0001535527-21-000007#R8 (fsn reports R8)
+shown,cf_ar_change,2023,MATCH,258109000,258109000.0000,IncreaseDecreaseInAccountsReceivable=258109000.0000@0001535527-23-000008#R8 (fsn reports R8)
+shown,share_buybacks,2021,MATCH,0,0.0000,PaymentsForRepurchaseOfCommonStock=0.0000@0001535527-21-000007#R8 (fsn reports R8)
+shown,cash_flow_investing,2022,MATCH,-564516000,564516000.0000,NetCashProvidedByUsedInInvestingActivities=-564516000.0000@0001535527-22-000006#R9 (fsn reports R9)
+shown,sbc,2021,MATCH,149675000,149675000.0000,ShareBasedCompensation=149675000.0000@0001535527-21-000007#R8 (fsn reports R8)
+shown,cf_ap_change,2020,MATCH,-6570000,6570000.0000,IncreaseDecreaseInAccountsPayable=-6570000.0000@0001535527-20-000006#R8 (fsn reports R8)
+shown,cf_ap_change,2022,MATCH,33248000,33248000.0000,IncreaseDecreaseInAccountsPayable=33248000.0000@0001535527-22-000006#R9 (fsn reports R9)
+shown,cash_paid_for_interest,2022,MATCH,13088000,13088000.0000,InterestPaidNet=13088000.0000@0001535527-24-000007#R8 (fsn reports R8)
+shown,cash_flow_financing,2022,MATCH,72531000,72531000.0000,NetCashProvidedByUsedInFinancingActivities=72531000.0000@0001535527-22-000006#R9 (fsn reports R9)
+shown,cash_flow_financing,2021,MATCH,800135000,800135000.0000,NetCashProvidedByUsedInFinancingActivities=800135000.0000@0001535527-21-000007#R8 (fsn reports R8)
+shown,sbc,2023,MATCH,526504000,526504000.0000,ShareBasedCompensation=526504000.0000@0001535527-23-000008#R8 (fsn reports R8)
+shown,cf_ar_change,2026,MATCH,232528000,232528000.0000,IncreaseDecreaseInAccountsReceivable=232528000.0000@0001535527-26-000010#R8 (fsn reports R8)
+shown,cf_ar_change,2021,MATCH,73022000,73022000.0000,IncreaseDecreaseInAccountsReceivable=73022000.0000@0001535527-23-000008#R8 (fsn reports R8)
+shown,cf_ap_change,2023,MATCH,-15463000,15463000.0000,IncreaseDecreaseInAccountsPayable=-15463000.0000@0001535527-23-000008#R8 (fsn reports R8)
+shown,sbc,2026,MATCH,1096679000,1096679000.0000,ShareBasedCompensation=1096679000.0000@0001535527-26-000010#R8 (fsn reports R8)
+shown,cf_ar_change,2018,MATCH,35268000,35268000.0000,IncreaseDecreaseInAccountsReceivable=35268000.0000@0001535527-20-000006#R8 (fsn reports R8)
+shown,cfo,2019,MATCH,-22968000,22968000.0000,NetCashProvidedByUsedInOperatingActivities=-22968000.0000@0001535527-20-000006#R8 (fsn reports R8)
+shown,cash_flow_investing,2024,MATCH,-340650000,340650000.0000,NetCashProvidedByUsedInInvestingActivities=-340650000.0000@0001535527-24-000007#R8 (fsn reports R8)
+shown,sbc,2018,MATCH,12343000,12343000.0000,ShareBasedCompensation=12343000.0000@0001535527-20-000006#R8 (fsn reports R8)
+shown,cash_paid_for_income_taxes,2019,MATCH,1394000,1394000.0000,IncomeTaxesPaidNet=1394000.0000@0001535527-20-000006#R8 (fsn reports R8)
+shown,cash_flow_investing,2026,MATCH,-764479000,764479000.0000,NetCashProvidedByUsedInInvestingActivities=-764479000.0000@0001535527-26-000010#R8 (fsn reports R8)
+shown,cf_ap_change,2026,MATCH,-11267000,11267000.0000,IncreaseDecreaseInAccountsPayable=-11267000.0000@0001535527-26-000010#R8 (fsn reports R8)
+shown,cash_paid_for_income_taxes,2024,MATCH,22608000,22608000.0000,IncomeTaxesPaidNet=22608000.0000@0001535527-24-000007#R8 (fsn reports R8)
+shown,cash_paid_for_income_taxes,2020,MATCH,1862000,1862000.0000,IncomeTaxesPaidNet=1862000.0000@0001535527-20-000006#R8 (fsn reports R8)
+shown,cash_paid_for_interest,2024,MATCH,22500000,22500000.0000,InterestPaidNet=22500000.0000@0001535527-24-000007#R8 (fsn reports R8)
+shown,cash_flow_financing,2020,MATCH,706144000,706144000.0000,NetCashProvidedByUsedInFinancingActivities=706144000.0000@0001535527-20-000006#R8 (fsn reports R8)
+shown,share_buybacks,2020,MATCH,0,0.0000,PaymentsForRepurchaseOfCommonStock=0.0000@0001535527-20-000006#R8 (fsn reports R8)
+shown,cash_paid_for_interest,2026,MATCH,22500000,22500000.0000,InterestPaidNet=22500000.0000@0001535527-26-000010#R8 (fsn reports R8)
+shown,cash_paid_for_interest,2023,MATCH,22551000,22551000.0000,InterestPaidNet=22551000.0000@0001535527-23-000008#R8 (fsn reports R8)
+shown,cfo,2023,MATCH,941007000,941007000.0000,NetCashProvidedByUsedInOperatingActivities=941007000.0000@0001535527-23-000008#R8 (fsn reports R8)
+shown,cash_flow_financing,2019,MATCH,190389000,190389000.0000,NetCashProvidedByUsedInFinancingActivities=190389000.0000@0001535527-20-000006#R8 (fsn reports R8)
+shown,cash_paid_for_interest,2021,MATCH,18000,18000.0000,InterestPaidNet=18000.0000@0001535527-21-000007#R8 (fsn reports R8)
+shown,cfo,2020,MATCH,99943000,99943000.0000,NetCashProvidedByUsedInOperatingActivities=99943000.0000@0001535527-20-000006#R8 (fsn reports R8)
+shown,cash_paid_for_income_taxes,2025,MATCH,19022000,19022000.0000,IncomeTaxesPaidNet=19022000.0000@0001535527-25-000009#R8 (fsn reports R8)
+shown,cfo,2024,MATCH,1166207000,1166207000.0000,NetCashProvidedByUsedInOperatingActivities=1166207000.0000@0001535527-24-000007#R8 (fsn reports R8)
+shown,depreciation_and_amortization,2022,MATCH,68810000.0000,68810000.0000,DepreciationAndAmortizationExcludingIntangibleAssetsAndDeferredContractAcquisitionCosts=55908000.0000@0001535527-24-000007#R8 (fsn reports R8); AmortizationOfIntangibleAssets=12902000.0000@0001535527-24-000007#R8 (fsn reports R8)
+shown,capex,2025,MATCH,313821000,313821000.0000,PaymentsToAcquirePropertyPlantAndEquipment=254852000.0000@0001535527-25-000009#R8 (fsn reports R8); PaymentsToDevelopSoftware=58969000.0000@0001535527-25-000009#R8 (fsn reports R8)
+shown,depreciation_and_amortization,2024,MATCH,145254000.0000,145254000.0000,DepreciationAndAmortizationExcludingIntangibleAssetsAndDeferredContractAcquisitionCosts=126838000.0000@0001535527-26-000010#R8 (fsn reports R8); AmortizationOfIntangibleAssets=18416000.0000@0001535527-26-000010#R8 (fsn reports R8)
+shown,capex,2024,MATCH,225986000,225986000.0000,PaymentsToAcquirePropertyPlantAndEquipment=176529000.0000@0001535527-24-000007#R8 (fsn reports R8); PaymentsToDevelopSoftware=49457000.0000@0001535527-24-000007#R8 (fsn reports R8)
+shown,capex,2022,MATCH,133009000,133009000.0000,PaymentsToAcquirePropertyPlantAndEquipment=112143000.0000@0001535527-22-000006#R9 (fsn reports R9); PaymentsToDevelopSoftware=20866000.0000@0001535527-22-000006#R9 (fsn reports R9)
+shown,depreciation_and_amortization,2026,MATCH,281451000.0000,281451000.0000,DepreciationAndAmortizationExcludingIntangibleAssetsAndDeferredContractAcquisitionCosts=250218000.0000@0001535527-26-000010#R8 (fsn reports R8); AmortizationOfIntangibleAssets=31233000.0000@0001535527-26-000010#R8 (fsn reports R8)
+shown,depreciation_and_amortization,2019,MATCH,15398000.0000,15398000.0000,DepreciationAndAmortizationExcludingIntangibleAssetsAndDeferredContractAcquisitionCosts=14815000.0000@0001535527-21-000007#R8 (fsn reports R8); AmortizationOfIntangibleAssets=583000.0000@0001535527-21-000007#R8 (fsn reports R8)
+shown,capex,2026,MATCH,370859000,370859000.0000,PaymentsToAcquirePropertyPlantAndEquipment=302108000.0000@0001535527-26-000010#R8 (fsn reports R8); PaymentsToDevelopSoftware=68751000.0000@0001535527-26-000010#R8 (fsn reports R8)
+shown,capex,2019,MATCH,42645000,42645000.0000,PaymentsToAcquirePropertyPlantAndEquipment=35851000.0000@0001535527-20-000006#R8 (fsn reports R8); PaymentsToDevelopSoftware=6794000.0000@0001535527-20-000006#R8 (fsn reports R8)
+shown,capex,2023,MATCH,264114000,264114000.0000,PaymentsToAcquirePropertyPlantAndEquipment=235019000.0000@0001535527-23-000008#R8 (fsn reports R8); PaymentsToDevelopSoftware=29095000.0000@0001535527-23-000008#R8 (fsn reports R8)
+shown,basic_eps,2020,MATCH,-0.96,0.9600,EarningsPerShareBasic=-0.9600@0001535527-22-000006#R5 (fsn reports R5)
+shown,net_income,2026,MATCH,-162502000,162502000.0000,NetIncomeLoss=-162502000.0000@0001535527-26-000010#R5 (fsn reports R5)
+shown,research_and_development,2021,MATCH,214670000,214670000.0000,ResearchAndDevelopmentExpense=214670000.0000@0001535527-21-000007#R4 (fsn reports R4)
+shown,cost_of_revenue,2018,MATCH,54486000,54486000.0000,CostOfGoodsAndServicesSold=54486000.0000@0001535527-20-000006#R4 (fsn reports R4)
+shown,net_income,2023,MATCH,-183245000,183245000.0000,NetIncomeLoss=-183245000.0000@0001535527-25-000009#R5 (fsn reports R5)
+shown,cost_of_revenue,2026,MATCH,1218929000,1218929000.0000,CostOfGoodsAndServicesSold=1218929000.0000@0001535527-26-000010#R5 (fsn reports R5)
+shown,cost_of_revenue,2023,MATCH,601231000,601231000.0000,CostOfGoodsAndServicesSold=601231000.0000@0001535527-23-000008#R5 (fsn reports R5)
+shown,income_tax_expense,2023,MATCH,22402000,22402000.0000,IncomeTaxExpenseBenefit=22402000.0000@0001535527-23-000008#R5 (fsn reports R5)
+shown,gross_profit,2026,MATCH,3593076000,3593076000.0000,GrossProfit=3593076000.0000@0001535527-26-000010#R5 (fsn reports R5)
+shown,operating_income,2022,MATCH,-142548000,142548000.0000,OperatingIncomeLoss=-142548000.0000@0001535527-22-000006#R5 (fsn reports R5)
+shown,cost_of_revenue,2022,MATCH,383221000,383221000.0000,CostOfGoodsAndServicesSold=383221000.0000@0001535527-22-000006#R5 (fsn reports R5)
+shown,interest_expense,2018,MATCH,1648000,1648000.0000,InterestExpense=1648000.0000@0001535527-20-000006#R4 (fsn reports R4)
+shown,weighted_basic_shares,2026,MATCH,250576000,250576000.0000,WeightedAverageNumberOfSharesOutstandingBasic=250576000.0000@0001535527-26-000010#R5 (fsn reports R5)
+shown,gross_profit,2019,MATCH,162586000,162586000.0000,GrossProfit=162586000.0000@0001535527-20-000006#R4 (fsn reports R4)
+shown,comprehensive_income,2022,MATCH,-238361000,238361000.0000,ComprehensiveIncomeNetOfTax=-238361000.0000@0001535527-22-000006#R6 (fsn reports R6)
+shown,other_income_expense_net,2021,MATCH,1251000,1251000.0000,OtherNonoperatingIncomeExpense=1251000.0000@0001535527-23-000008#R5 (fsn reports R5)
+shown,operating_expenses,2021,MATCH,737422000,737422000.0000,OperatingExpenses=737422000.0000@0001535527-21-000007#R4 (fsn reports R4)
+shown,cost_of_revenue,2019,MATCH,87238000,87238000.0000,CostOfGoodsAndServicesSold=87238000.0000@0001535527-20-000006#R4 (fsn reports R4)
+shown,net_income,2019,MATCH,-140077000,140077000.0000,"NetIncomeLoss=-140077000.0000@0001535527-20-000006#R4 (fsn reports R4,R5,R6,R8)"
+shown,weighted_basic_shares,2022,MATCH,227142000,227142000.0000,WeightedAverageNumberOfSharesOutstandingBasic=227142000.0000@0001535527-22-000006#R5 (fsn reports R5)
+shown,other_income_expense_net,2023,MATCH,3053000,3053000.0000,OtherNonoperatingIncomeExpense=3053000.0000@0001535527-23-000008#R5 (fsn reports R5)
+shown,weighted_basic_shares,2018,MATCH,41876000,41876000.0000,WeightedAverageNumberOfShareOutstandingBasicAndDiluted=41876000.0000@0001535527-20-000006#R4 (fsn reports R4)
+shown,weighted_diluted_shares,2021,MATCH,217756000,217756000.0000,WeightedAverageNumberOfDilutedSharesOutstanding=217756000.0000@0001535527-22-000006#R5 (fsn reports R5)
+shown,dividends_per_share,2023,LOCATOR,0,None,"text-stated value located by its quote (Rcrwd-20230131.htm Item 5. Market for Registrant’s Common Equity, Dividend Policy of 0001535527-23-000008), no tag: approver reads the quote"
+shown,operating_expenses,2018,MATCH,195706000,195706000.0000,OperatingExpenses=195706000.0000@0001535527-20-000006#R4 (fsn reports R4)
+shown,net_income,2020,MATCH,-141779000,141779000.0000,"NetIncomeLoss=-141779000.0000@0001535527-20-000006#R4 (fsn reports R4,R5,R6,R8)"
+shown,weighted_basic_shares,2020,MATCH,148062000,148062000.0000,WeightedAverageNumberOfSharesOutstandingBasic=148062000.0000@0001535527-22-000006#R5 (fsn reports R5)
+shown,operating_expenses,2019,MATCH,299450000,299450000.0000,OperatingExpenses=299450000.0000@0001535527-20-000006#R4 (fsn reports R4)
+shown,other_income_expense_net,2024,MATCH,1638000,1638000.0000,OtherNonoperatingIncomeExpense=1638000.0000@0001535527-24-000007#R5 (fsn reports R5)
+shown,income_before_tax,2020,MATCH,-139782000,139782000.0000,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=-139782000.0000@0001535527-20-000006#R4 (fsn reports R4)
+shown,revenue,2022,MATCH,1451594000,1451594000.0000,RevenueFromContractWithCustomerIncludingAssessedTax=1451594000.0000@0001535527-22-000006#R5 (fsn reports R5)
+shown,cost_of_revenue,2021,MATCH,229545000,229545000.0000,CostOfGoodsAndServicesSold=229545000.0000@0001535527-21-000007#R4 (fsn reports R4)
+shown,amortization_of_intangibles,2023,MATCH,16565000,16565000.0000,AmortizationOfIntangibleAssets=16565000.0000@0001535527-23-000008#R8 (fsn reports R8)
+shown,diluted_eps,2019,MATCH,-3.12,3.1200,EarningsPerShareBasicAndDiluted=-3.1200@0001535527-20-000006#R4 (fsn reports R4)
+shown,comprehensive_income,2018,MATCH,-134505000,134505000.0000,ComprehensiveIncomeNetOfTax=-134505000.0000@0001535527-20-000006#R5 (fsn reports R5)
+shown,weighted_diluted_shares,2025,MATCH,244750000,244750000.0000,WeightedAverageNumberOfDilutedSharesOutstanding=244750000.0000@0001535527-25-000009#R5 (fsn reports R5)
+shown,weighted_basic_shares,2021,MATCH,217756000,217756000.0000,WeightedAverageNumberOfSharesOutstandingBasic=217756000.0000@0001535527-22-000006#R5 (fsn reports R5)
+shown,other_income_expense_net,2026,MATCH,-645000,645000.0000,OtherNonoperatingIncomeExpense=-645000.0000@0001535527-26-000010#R5 (fsn reports R5)
+shown,gross_profit,2018,MATCH,64266000,64266000.0000,GrossProfit=64266000.0000@0001535527-20-000006#R4 (fsn reports R4)
+shown,basic_eps,2022,MATCH,-1.03,1.0300,EarningsPerShareBasic=-1.0300@0001535527-22-000006#R5 (fsn reports R5)
+shown,research_and_development,2025,MATCH,1075587000,1075587000.0000,ResearchAndDevelopmentExpense=1075587000.0000@0001535527-26-000010#R5 (fsn reports R5)
+shown,interest_income,2022,MATCH,3788000,3788000.0000,InterestIncomeOperating=3788000.0000@0001535527-23-000008#R5 (fsn reports R5)
+shown,amortization_of_intangibles,2019,MATCH,583000,583000.0000,AmortizationOfIntangibleAssets=583000.0000@0001535527-20-000006#R8 (fsn reports R8)
+shown,operating_income,2021,MATCH,-92529000,92529000.0000,OperatingIncomeLoss=-92529000.0000@0001535527-21-000007#R4 (fsn reports R4)
+shown,net_income,2021,MATCH,-92629000,92629000.0000,NetIncomeLoss=-92629000.0000@0001535527-22-000006#R5 (fsn reports R5)
+shown,interest_expense,2019,MATCH,428000,428000.0000,InterestExpense=428000.0000@0001535527-20-000006#R4 (fsn reports R4)
+shown,dividends_per_share,2019,LOCATOR,0,None,"text-stated value located by its quote (Rcrwd-20200131.htm Item 5 (stated_zero (text: never declared or paid)) of 0001535527-20-000006, read FY2019 10-K of 0001535527-20-000006), no tag: approver reads the quote"
+shown,weighted_diluted_shares,2022,MATCH,227142000,227142000.0000,WeightedAverageNumberOfDilutedSharesOutstanding=227142000.0000@0001535527-22-000006#R5 (fsn reports R5)
+shown,operating_expenses,2024,MATCH,2315767000,2315767000.0000,OperatingExpenses=2315767000.0000@0001535527-26-000010#R5 (fsn reports R5)
+shown,income_before_tax,2024,MATCH,105671000,105671000.0000,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=105671000.0000@0001535527-26-000010#R5 (fsn reports R5)
+shown,weighted_diluted_shares,2018,MATCH,41876000,41876000.0000,WeightedAverageNumberOfShareOutstandingBasicAndDiluted=41876000.0000@0001535527-20-000006#R4 (fsn reports R4)
+shown,operating_income,2024,MATCH,-19141000,19141000.0000,OperatingIncomeLoss=-19141000.0000@0001535527-26-000010#R5 (fsn reports R5)
+shown,dividends_per_share,2025,LOCATOR,0,None,"text-stated value located by its quote (Rcrwd-20250131.htm Item 5. Market for Registrant’s Common Equity, Dividend Policy of 0001535527-25-000009), no tag: approver reads the quote"
+shown,interest_expense,2021,MATCH,1559000,1559000.0000,InterestExpense=1559000.0000@0001535527-21-000007#R4 (fsn reports R4)
+shown,income_before_tax,2021,MATCH,-87869000,87869000.0000,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=-87869000.0000@0001535527-21-000007#R4 (fsn reports R4)
+shown,gross_profit,2023,MATCH,1640005000,1640005000.0000,GrossProfit=1640005000.0000@0001535527-23-000008#R5 (fsn reports R5)
+shown,income_before_tax,2019,MATCH,-138710000,138710000.0000,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=-138710000.0000@0001535527-20-000006#R4 (fsn reports R4)
+shown,comprehensive_income,2026,MATCH,-136153000,136153000.0000,ComprehensiveIncomeNetOfTax=-136153000.0000@0001535527-26-000010#R6 (fsn reports R6)
+shown,interest_expense,2023,MATCH,25319000,25319000.0000,InterestExpenseNonoperating=25319000.0000@0001535527-25-000009#R5 (fsn reports R5)
+shown,weighted_basic_shares,2019,MATCH,44863000,44863000.0000,WeightedAverageNumberOfShareOutstandingBasicAndDiluted=44863000.0000@0001535527-20-000006#R4 (fsn reports R4)
+shown,income_before_tax,2026,MATCH,-126989000,126989000.0000,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=-126989000.0000@0001535527-26-000010#R5 (fsn reports R5)
+shown,comprehensive_income,2025,MATCH,-23171000,23171000.0000,ComprehensiveIncomeNetOfTax=-23171000.0000@0001535527-26-000010#R6 (fsn reports R6)
+shown,net_income,2022,MATCH,-234802000,234802000.0000,NetIncomeLoss=-234802000.0000@0001535527-24-000007#R5 (fsn reports R5)
+shown,revenue,2025,MATCH,3953624000,3953624000.0000,RevenueFromContractWithCustomerIncludingAssessedTax=3953624000.0000@0001535527-25-000009#R5 (fsn reports R5)
+shown,gross_profit,2021,MATCH,644893000,644893000.0000,GrossProfit=644893000.0000@0001535527-21-000007#R4 (fsn reports R4)
+shown,interest_expense,2022,MATCH,25231000,25231000.0000,InterestExpense=25231000.0000@0001535527-22-000006#R5 (fsn reports R5)
+shown,diluted_eps,2026,MATCH,-0.65,0.6500,EarningsPerShareDiluted=-0.6500@0001535527-26-000010#R5 (fsn reports R5)
+shown,weighted_diluted_shares,2023,MATCH,233139000,233139000.0000,WeightedAverageNumberOfDilutedSharesOutstanding=233139000.0000@0001535527-23-000008#R5 (fsn reports R5)
+shown,operating_income,2020,MATCH,-146065000,146065000.0000,OperatingIncomeLoss=-146065000.0000@0001535527-20-000006#R4 (fsn reports R4)
+shown,diluted_eps,2024,MATCH,0.3,0.3000,EarningsPerShareDiluted=0.3000@0001535527-26-000010#R5 (fsn reports R5)
+shown,operating_expenses,2026,MATCH,3886368000,3886368000.0000,OperatingExpenses=3886368000.0000@0001535527-26-000010#R5 (fsn reports R5)
+shown,weighted_diluted_shares,2024,MATCH,243635000,243635000.0000,WeightedAverageNumberOfDilutedSharesOutstanding=243635000.0000@0001535527-24-000007#R5 (fsn reports R5)
+shown,amortization_of_intangibles,2020,MATCH,487000,487000.0000,AmortizationOfIntangibleAssets=487000.0000@0001535527-20-000006#R8 (fsn reports R8)
+shown,income_tax_expense,2025,MATCH,71130000,71130000.0000,IncomeTaxExpenseBenefit=71130000.0000@0001535527-25-000009#R5 (fsn reports R5)
+shown,amortization_of_intangibles,2025,MATCH,26004000,26004000.0000,AmortizationOfIntangibleAssets=26004000.0000@0001535527-25-000009#R8 (fsn reports R8)
+shown,weighted_diluted_shares,2020,MATCH,148062000,148062000.0000,WeightedAverageNumberOfDilutedSharesOutstanding=148062000.0000@0001535527-22-000006#R5 (fsn reports R5)
+shown,interest_expense,2024,MATCH,25756000,25756000.0000,InterestExpenseNonoperating=25756000.0000@0001535527-25-000009#R5 (fsn reports R5)
+shown,research_and_development,2026,MATCH,1384770000,1384770000.0000,ResearchAndDevelopmentExpense=1384770000.0000@0001535527-26-000010#R5 (fsn reports R5)
+shown,revenue,2019,MATCH,249824000,249824000.0000,RevenueFromContractWithCustomerIncludingAssessedTax=249824000.0000@0001535527-20-000006#R4 (fsn reports R4)
+shown,basic_eps,2019,MATCH,-3.12,3.1200,EarningsPerShareBasicAndDiluted=-3.1200@0001535527-20-000006#R4 (fsn reports R4)
+shown,operating_income,2026,MATCH,-293292000,293292000.0000,OperatingIncomeLoss=-293292000.0000@0001535527-26-000010#R5 (fsn reports R5)
+shown,revenue,2026,MATCH,4812005000,4812005000.0000,RevenueFromContractWithCustomerIncludingAssessedTax=4812005000.0000@0001535527-26-000010#R5 (fsn reports R5)
+shown,operating_income,2023,MATCH,-190112000,190112000.0000,OperatingIncomeLoss=-190112000.0000@0001535527-23-000008#R5 (fsn reports R5)
+shown,gross_profit,2024,MATCH,2296626000,2296626000.0000,GrossProfit=2296626000.0000@0001535527-26-000010#R5 (fsn reports R5)
+shown,other_income_expense_net,2018,MATCH,-1473000,1473000.0000,OtherNonoperatingIncomeExpense=-1473000.0000@0001535527-20-000006#R4 (fsn reports R4)
+shown,income_tax_expense,2019,MATCH,1367000,1367000.0000,IncomeTaxExpenseBenefit=1367000.0000@0001535527-20-000006#R4 (fsn reports R4)
+shown,weighted_basic_shares,2024,MATCH,238637000,238637000.0000,WeightedAverageNumberOfSharesOutstandingBasic=238637000.0000@0001535527-24-000007#R5 (fsn reports R5)
+shown,gross_profit,2022,MATCH,1068373000,1068373000.0000,GrossProfit=1068373000.0000@0001535527-22-000006#R5 (fsn reports R5)
+shown,operating_expenses,2022,MATCH,1210921000,1210921000.0000,OperatingExpenses=1210921000.0000@0001535527-22-000006#R5 (fsn reports R5)
+shown,income_tax_expense,2021,MATCH,4760000,4760000.0000,IncomeTaxExpenseBenefit=4760000.0000@0001535527-21-000007#R4 (fsn reports R4)
+shown,income_before_tax,2023,MATCH,-159883000,159883000.0000,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=-159883000.0000@0001535527-23-000008#R5 (fsn reports R5)
+shown,dividends_per_share,2020,LOCATOR,0,None,"text-stated value located by its quote (Rcrwd-20200131.htm Item 5. Market for Registrant’s Common Equity, Dividend Policy of 0001535527-20-000006), no tag: approver reads the quote"
+shown,sga_expense,2025,MATCH,2004265000,2004265000.0000,GeneralAndAdministrativeExpense=481264000.0000@0001535527-26-000010#R5 (fsn reports R5); SellingAndMarketingExpense=1523001000.0000@0001535527-26-000010#R5 (fsn reports R5)
+shown,sga_expense,2026,MATCH,2501598000,2501598000.0000,GeneralAndAdministrativeExpense=670344000.0000@0001535527-26-000010#R5 (fsn reports R5); SellingAndMarketingExpense=1831254000.0000@0001535527-26-000010#R5 (fsn reports R5)
+shown,sga_expense,2021,MATCH,522752000,522752000.0000,GeneralAndAdministrativeExpense=121436000.0000@0001535527-21-000007#R4 (fsn reports R4); SellingAndMarketingExpense=401316000.0000@0001535527-21-000007#R4 (fsn reports R4)
+shown,sga_expense,2023,MATCH,1221753000,1221753000.0000,GeneralAndAdministrativeExpense=317344000.0000@0001535527-23-000008#R5 (fsn reports R5); SellingAndMarketingExpense=904409000.0000@0001535527-23-000008#R5 (fsn reports R5)
+shown,sga_expense,2020,MATCH,355663000,355663000.0000,GeneralAndAdministrativeExpense=89068000.0000@0001535527-20-000006#R4 (fsn reports R4); SellingAndMarketingExpense=266595000.0000@0001535527-20-000006#R4 (fsn reports R4)
+shown,sga_expense,2024,MATCH,1535448000,1535448000.0000,GeneralAndAdministrativeExpense=395173000.0000@0001535527-26-000010#R5 (fsn reports R5); SellingAndMarketingExpense=1140275000.0000@0001535527-26-000010#R5 (fsn reports R5)
+derived,capex,2018,MATCH,29448000,29448000.0000,PaymentsToAcquirePropertyPlantAndEquipment=22906000.0000@0001535527-20-000006#R8 (fsn reports R8); PaymentsToDevelopSoftware=6542000.0000@0001535527-20-000006#R8 (fsn reports R8)
+derived,capex,2020,MATCH,87487000,87487000.0000,PaymentsToAcquirePropertyPlantAndEquipment=80198000.0000@0001535527-20-000006#R8 (fsn reports R8); PaymentsToDevelopSoftware=7289000.0000@0001535527-20-000006#R8 (fsn reports R8)
+derived,capex,2021,MATCH,63663000,63663000.0000,PaymentsToAcquirePropertyPlantAndEquipment=52799000.0000@0001535527-21-000007#R8 (fsn reports R8); PaymentsToDevelopSoftware=10864000.0000@0001535527-21-000007#R8 (fsn reports R8)
+derived,depreciation_and_amortization,2018,MATCH,7739000.0000,7739000.0000,DepreciationAndAmortizationExcludingIntangibleAssetsAndDeferredContractAcquisitionCosts=7111000.0000@0001535527-20-000006#R8 (fsn reports R8); AmortizationOfIntangibleAssets=628000.0000@0001535527-20-000006#R8 (fsn reports R8)
+derived,depreciation_and_amortization,2020,MATCH,23513000.0000,23513000.0000,DepreciationAndAmortizationExcludingIntangibleAssetsAndDeferredContractAcquisitionCosts=23026000.0000@0001535527-22-000006#R9 (fsn reports R9); AmortizationOfIntangibleAssets=487000.0000@0001535527-22-000006#R9 (fsn reports R9)
+derived,depreciation_and_amortization,2021,MATCH,40158000.0000,40158000.0000,DepreciationAndAmortizationExcludingIntangibleAssetsAndDeferredContractAcquisitionCosts=38710000.0000@0001535527-23-000008#R8 (fsn reports R8); AmortizationOfIntangibleAssets=1448000.0000@0001535527-23-000008#R8 (fsn reports R8)
+derived,depreciation_and_amortization,2023,MATCH,93810000.0000,93810000.0000,DepreciationAndAmortizationExcludingIntangibleAssetsAndDeferredContractAcquisitionCosts=77245000.0000@0001535527-25-000009#R8 (fsn reports R8); AmortizationOfIntangibleAssets=16565000.0000@0001535527-25-000009#R8 (fsn reports R8)
+derived,depreciation_and_amortization,2025,MATCH,213956000.0000,213956000.0000,DepreciationAndAmortizationExcludingIntangibleAssetsAndDeferredContractAcquisitionCosts=187952000.0000@0001535527-26-000010#R8 (fsn reports R8); AmortizationOfIntangibleAssets=26004000.0000@0001535527-26-000010#R8 (fsn reports R8)
+derived,sga_expense,2018,MATCH,136819000,136819000.0000,GeneralAndAdministrativeExpense=32542000.0000@0001535527-20-000006#R4 (fsn reports R4); SellingAndMarketingExpense=104277000.0000@0001535527-20-000006#R4 (fsn reports R4)
+derived,sga_expense,2019,MATCH,214899000,214899000.0000,GeneralAndAdministrativeExpense=42217000.0000@0001535527-20-000006#R4 (fsn reports R4); SellingAndMarketingExpense=172682000.0000@0001535527-20-000006#R4 (fsn reports R4)
+derived,sga_expense,2022,MATCH,839638000,839638000.0000,GeneralAndAdministrativeExpense=223092000.0000@0001535527-22-000006#R5 (fsn reports R5); SellingAndMarketingExpense=616546000.0000@0001535527-22-000006#R5 (fsn reports R5)
+derived,shares_outstanding,2024,MATCH,241865000.0000,241865000.0000,CommonStockSharesOutstanding[ClassOfStock=CommonClassB]=12485000.0000@0001535527-24-000007#R4 (fsn reports R4); CommonStockSharesOutstanding[ClassOfStock=CommonClassA]=229380000.0000@0001535527-24-000007#R4 (fsn reports R4)
+derived,shares_outstanding,2026,MATCH,253363000.0000,253363000.0000,CommonStockSharesOutstanding[ClassOfStock=CommonClassB]=0.0000@0001535527-26-000010#R4 (fsn reports R4); CommonStockSharesOutstanding[ClassOfStock=CommonClassA]=253363000.0000@0001535527-26-000010#R4 (fsn reports R4)
+total_debt,total_debt,2020,MATCH,0,0.0000,face {'LongTermDebtNoncurrent': Decimal('0.0000')}; lease no lease facts
+total_debt,total_debt,2021,MATCH,738029000,738029000.0000,face {'LongTermDebtNoncurrent': Decimal('738029000.0000')}; lease no lease facts
+total_debt,total_debt,2022,MATCH,739517000,739517000.0000,face {'LongTermDebtNoncurrent': Decimal('739517000.0000')}; lease no lease facts
+total_debt,total_debt,2023,MATCH,741005000,741005000.0000,face {'LongTermDebtNoncurrent': Decimal('741005000.0000')}; lease no lease facts
+total_debt,total_debt,2024,MATCH,742494000,742494000.0000,face {'LongTermDebtNoncurrent': Decimal('742494000.0000')}; lease no lease facts
+total_debt,total_debt,2025,MATCH,743983000,743983000.0000,face {'LongTermDebtNoncurrent': Decimal('743983000.0000')}; lease no lease facts
+total_debt,total_debt,2026,MATCH,745471000,745471000.0000,face {'LongTermDebtNoncurrent': Decimal('745471000.0000')}; lease no lease facts
+draw_check,total_liabilities,2023,AUTO_MATCH,,3539106000.0000,"family; verified_by machine; tier 1: Liabilities=3539106000.0000 (dcml -3, 2023-01-31, qtrs 0)"
+draw_check,stockholders_equity,2020,AUTO_MATCH,,742107000.0000,"family; verified_by machine; tier 1: StockholdersEquity=742107000.0000 (dcml -3, 2020-01-31, qtrs 0)"
+draw_check,cash_and_equivalents,2019,AUTO_MATCH,,88408000.0000,"family; verified_by machine; tier 2: CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents=88408000.0000 (dcml -3, 2019-01-31, qtrs 0)"
+draw_check,goodwill,2021,AUTO_MATCH,,83566000.0000,"family; verified_by machine; tier 1: Goodwill=83566000.0000 (dcml -3, 2021-01-31, qtrs 0)"
+draw_check,cash_and_equivalents,2026,AUTO_MATCH,,5230125000.0000,"family; verified_by machine; tier 1: CashAndCashEquivalentsAtCarryingValue=5230125000.0000 (dcml -3, 2026-01-31, qtrs 0)"
+draw_check,shares_outstanding,2020,AUTO_MATCH,,0.0000,"family; verified_by machine; tier 1: CommonStockSharesOutstanding=0.0000 (dcml 32767, 2020-01-31, qtrs 0)"
+draw_check,current_liabilities,2026,AUTO_MATCH,,4184192000.0000,"family; verified_by machine; tier 1: LiabilitiesCurrent=4184192000.0000 (dcml -3, 2026-01-31, qtrs 0)"
+draw_check,current_liabilities,2022,AUTO_MATCH,,1406830000.0000,"family; verified_by machine; tier 1: LiabilitiesCurrent=1406830000.0000 (dcml -3, 2022-01-31, qtrs 0)"
+draw_check,cash_and_equivalents,2020,AUTO_MATCH,,264798000.0000,"family; verified_by machine; tier 2: CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents=264798000.0000 (dcml -3, 2020-01-31, qtrs 0)"
+draw_check,ppe_net,2022,AUTO_MATCH,,260577000.0000,"family; verified_by machine; tier 1: PropertyPlantAndEquipmentNet=260577000.0000 (dcml -3, 2022-01-31, qtrs 0)"
+draw_check,total_liabilities,2020,AUTO_MATCH,,662299000.0000,"family; verified_by machine; tier 1: Liabilities=662299000.0000 (dcml -3, 2020-01-31, qtrs 0)"
+draw_check,ppe_net,2020,AUTO_MATCH,,136078000.0000,"family; verified_by machine; tier 1: PropertyPlantAndEquipmentNet=136078000.0000 (dcml -3, 2020-01-31, qtrs 0)"
+draw_check,stockholders_equity,2023,AUTO_MATCH,,1463641000.0000,"family; verified_by machine; tier 1: StockholdersEquity=1463641000.0000 (dcml -3, 2023-01-31, qtrs 0)"
+draw_check,total_liabilities,2025,AUTO_MATCH,,5382661000.0000,"family; verified_by machine; tier 1: Liabilities=5382661000.0000 (dcml -3, 2025-01-31, qtrs 0)"
+draw_check,accounts_receivable,2019,AUTO_MATCH,,92476000.0000,"family; verified_by machine; tier 1: AccountsReceivableNetCurrent=92476000.0000 (dcml -3, 2019-01-31, qtrs 0)"
+draw_check,goodwill,2023,AUTO_MATCH,,430645000.0000,"family; verified_by machine; tier 1: Goodwill=430645000.0000 (dcml -3, 2023-01-31, qtrs 0)"
+draw_check,total_liabilities,2021,AUTO_MATCH,,1860659000.0000,"family; verified_by machine; tier 1: Liabilities=1860659000.0000 (dcml -3, 2021-01-31, qtrs 0)"
+draw_check,total_liabilities,2019,AUTO_MATCH,,363100000.0000,"family; verified_by machine; tier 1: Liabilities=363100000.0000 (dcml -3, 2019-01-31, qtrs 0)"
+draw_check,accounts_receivable,2023,AUTO_MATCH,,626181000.0000,"family; verified_by machine; tier 1: AccountsReceivableNetCurrent=626181000.0000 (dcml -3, 2023-01-31, qtrs 0)"
+draw_check,goodwill,2025,AUTO_MATCH,,912805000.0000,"family; verified_by machine; tier 1: Goodwill=912805000.0000 (dcml -3, 2025-01-31, qtrs 0)"
+draw_check,ppe_net,2023,AUTO_MATCH,,492335000.0000,"family; verified_by machine; tier 1: PropertyPlantAndEquipmentNet=492335000.0000 (dcml -3, 2023-01-31, qtrs 0)"
+draw_check,goodwill,2020,AUTO_MATCH,,7722000.0000,"family; verified_by machine; tier 1: Goodwill=7722000.0000 (dcml -3, 2020-01-31, qtrs 0)"
+draw_check,ppe_net,2019,AUTO_MATCH,,73735000.0000,"family; verified_by machine; tier 1: PropertyPlantAndEquipmentNet=73735000.0000 (dcml -3, 2019-01-31, qtrs 0)"
+draw_check,accounts_payable,2023,AUTO_MATCH,,45372000.0000,"family; verified_by machine; tier 1: AccountsPayableCurrent=45372000.0000 (dcml -3, 2023-01-31, qtrs 0)"
+draw_check,stockholders_equity,2025,AUTO_MATCH,,3279494000.0000,"family; verified_by machine; tier 1: StockholdersEquity=3279494000.0000 (dcml -3, 2025-01-31, qtrs 0)"
+draw_check,current_assets,2022,AUTO_MATCH,,2570952000.0000,"family; verified_by machine; tier 1: AssetsCurrent=2570952000.0000 (dcml -3, 2022-01-31, qtrs 0)"
+draw_check,goodwill,2024,AUTO_MATCH,,638041000.0000,"family; verified_by machine; tier 1: Goodwill=638041000.0000 (dcml -3, 2024-01-31, qtrs 0)"
+draw_check,current_liabilities,2019,AUTO_MATCH,,281420000.0000,"family; verified_by machine; tier 1: LiabilitiesCurrent=281420000.0000 (dcml -3, 2019-01-31, qtrs 0)"
+draw_check,accounts_payable,2020,AUTO_MATCH,,1345000.0000,"family; verified_by machine; tier 1: AccountsPayableCurrent=1345000.0000 (dcml -3, 2020-01-31, qtrs 0)"
+draw_check,current_assets,2024,AUTO_MATCH,,4757307000.0000,"family; verified_by machine; tier 1: AssetsCurrent=4757307000.0000 (dcml -3, 2024-01-31, qtrs 0)"
+draw_check,current_liabilities,2023,AUTO_MATCH,,2109072000.0000,"family; verified_by machine; tier 1: LiabilitiesCurrent=2109072000.0000 (dcml -3, 2023-01-31, qtrs 0)"
+draw_check,current_liabilities,2025,AUTO_MATCH,,3461050000.0000,"family; verified_by machine; tier 1: LiabilitiesCurrent=3461050000.0000 (dcml -3, 2025-01-31, qtrs 0)"
+draw_check,accounts_payable,2025,AUTO_MATCH,,130887000.0000,"family; verified_by machine; tier 1: AccountsPayableCurrent=130887000.0000 (dcml -3, 2025-01-31, qtrs 0)"
+draw_check,current_liabilities,2021,AUTO_MATCH,,863553000.0000,"family; verified_by machine; tier 1: LiabilitiesCurrent=863553000.0000 (dcml -3, 2021-01-31, qtrs 0)"
+draw_check,accounts_payable,2022,AUTO_MATCH,,47634000.0000,"family; verified_by machine; tier 1: AccountsPayableCurrent=47634000.0000 (dcml -3, 2022-01-31, qtrs 0)"
+draw_check,current_assets,2026,AUTO_MATCH,,7419119000.0000,"family; verified_by machine; tier 1: AssetsCurrent=7419119000.0000 (dcml -3, 2026-01-31, qtrs 0)"
+draw_check,goodwill,2019,AUTO_MATCH,,7947000.0000,"family; verified_by machine; tier 1: Goodwill=7947000.0000 (dcml -3, 2019-01-31, qtrs 0)"
+draw_check,accounts_receivable,2021,AUTO_MATCH,,239199000.0000,"family; verified_by machine; tier 1: AccountsReceivableNetCurrent=239199000.0000 (dcml -3, 2021-01-31, qtrs 0)"
+draw_check,current_assets,2023,AUTO_MATCH,,3640267000.0000,"family; verified_by machine; tier 1: AssetsCurrent=3640267000.0000 (dcml -3, 2023-01-31, qtrs 0)"
+draw_check,current_assets,2025,AUTO_MATCH,,6113345000.0000,"family; verified_by machine; tier 1: AssetsCurrent=6113345000.0000 (dcml -3, 2025-01-31, qtrs 0)"
+draw_check,accounts_receivable,2024,AUTO_MATCH,,853105000.0000,"family; verified_by machine; tier 1: AccountsReceivableNetCurrent=853105000.0000 (dcml -3, 2024-01-31, qtrs 0)"
+draw_check,total_liabilities,2024,AUTO_MATCH,,4309431000.0000,"family; verified_by machine; tier 1: Liabilities=4309431000.0000 (dcml -3, 2024-01-31, qtrs 0)"
+draw_check,current_assets,2021,AUTO_MATCH,,2292274000.0000,"family; verified_by machine; tier 1: AssetsCurrent=2292274000.0000 (dcml -3, 2021-01-31, qtrs 0)"
+draw_check,ppe_net,2026,AUTO_MATCH,,976331000.0000,"family; verified_by machine; tier 1: PropertyPlantAndEquipmentNet=976331000.0000 (dcml -3, 2026-01-31, qtrs 0)"
+draw_check,accounts_receivable,2025,AUTO_MATCH,,1128564000.0000,"family; verified_by machine; tier 1: AccountsReceivableNetCurrent=1128564000.0000 (dcml -3, 2025-01-31, qtrs 0)"
+draw_check,shares_outstanding,2025,AUTO_MATCH,,247872000.0000,"parts; verified_by machine; 2 parts: +CommonStockSharesOutstanding[ClassOfStock=CommonClassB]=0.0000 (dcml -3, 2025-01-31, qtrs 0) +CommonStockSharesOutstanding[ClassOfStock=CommonClassA]=247872000.0000 (dcml -3, 2025-01-31, qtrs 0)"
+draw_check,shares_outstanding,2021,AUTO_MATCH,,223724000.0000,"parts; verified_by machine; 2 parts: +CommonStockSharesOutstanding[ClassOfStock=CommonClassB]=28685000.0000 (dcml 32767, 2021-01-31, qtrs 0) +CommonStockSharesOutstanding[ClassOfStock=CommonClassA]=195039000.0000 (dcml 32767, 2021-01-31, qtrs 0)"
+draw_check,shares_outstanding,2023,AUTO_MATCH,,235777000.0000,"parts; verified_by machine; 2 parts: +CommonStockSharesOutstanding[ClassOfStock=CommonClassB]=13018000.0000 (dcml 32767, 2023-01-31, qtrs 0) +CommonStockSharesOutstanding[ClassOfStock=CommonClassA]=222759000.0000 (dcml 32767, 2023-01-31, qtrs 0)"
+draw_check,shares_outstanding,2022,AUTO_MATCH,,230706000.0000,"parts; verified_by machine; 2 parts: +CommonStockSharesOutstanding[ClassOfStock=CommonClassB]=20710000.0000 (dcml 32767, 2022-01-31, qtrs 0) +CommonStockSharesOutstanding[ClassOfStock=CommonClassA]=209996000.0000 (dcml 32767, 2022-01-31, qtrs 0)"
+draw_check,cash_paid_for_income_taxes,2026,AUTO_MATCH,,51464000.0000,"family; verified_by machine; tier 1: IncomeTaxesPaidNet=51464000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,share_buybacks,2018,AUTO_MATCH,,0.0000,"family; verified_by machine; tier 1: PaymentsForRepurchaseOfCommonStock=0.0000 (dcml -3, 2018-01-31, qtrs 4)"
+draw_check,cf_ap_change,2025,AUTO_MATCH,,84939000.0000,"family; verified_by machine; tier 1: IncreaseDecreaseInAccountsPayable=84939000.0000 (dcml -3, 2025-01-31, qtrs 4)"
+draw_check,cash_paid_for_income_taxes,2018,AUTO_MATCH,,107000.0000,"family; verified_by machine; tier 1: IncomeTaxesPaidNet=107000.0000 (dcml -3, 2018-01-31, qtrs 4)"
+draw_check,cash_paid_for_interest,2019,AUTO_MATCH,,449000.0000,"family; verified_by machine; tier 1: InterestPaidNet=449000.0000 (dcml -3, 2019-01-31, qtrs 4)"
+draw_check,cfo,2021,AUTO_MATCH,,356566000.0000,"family; verified_by machine; tier 1: NetCashProvidedByUsedInOperatingActivities=356566000.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,cash_flow_financing,2025,AUTO_MATCH,,107208000.0000,"family; verified_by machine; tier 1: NetCashProvidedByUsedInFinancingActivities=107208000.0000 (dcml -3, 2025-01-31, qtrs 4)"
+draw_check,cash_paid_for_income_taxes,2021,AUTO_MATCH,,1732000.0000,"family; verified_by machine; tier 1: IncomeTaxesPaidNet=1732000.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,cf_ar_change,2023,AUTO_MATCH,,258109000.0000,"family; verified_by machine; tier 1: IncreaseDecreaseInAccountsReceivable=258109000.0000 (dcml -3, 2023-01-31, qtrs 4)"
+draw_check,share_buybacks,2021,AUTO_MATCH,,0.0000,"family; verified_by machine; tier 1: PaymentsForRepurchaseOfCommonStock=0.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,cash_flow_investing,2022,AUTO_MATCH,,-564516000.0000,"family; verified_by machine; tier 1: NetCashProvidedByUsedInInvestingActivities=-564516000.0000 (dcml -3, 2022-01-31, qtrs 4)"
+draw_check,sbc,2021,AUTO_MATCH,,149675000.0000,"family; verified_by machine; tier 1: ShareBasedCompensation=149675000.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,cf_ap_change,2020,AUTO_MATCH,,-6570000.0000,"family; verified_by machine; tier 1: IncreaseDecreaseInAccountsPayable=-6570000.0000 (dcml -3, 2020-01-31, qtrs 4)"
+draw_check,cf_ap_change,2022,AUTO_MATCH,,33248000.0000,"family; verified_by machine; tier 1: IncreaseDecreaseInAccountsPayable=33248000.0000 (dcml -3, 2022-01-31, qtrs 4)"
+draw_check,cash_paid_for_interest,2022,AUTO_MATCH,,13088000.0000,"family; verified_by machine; tier 1: InterestPaidNet=13088000.0000 (dcml -3, 2022-01-31, qtrs 4)"
+draw_check,cash_flow_financing,2022,AUTO_MATCH,,72531000.0000,"family; verified_by machine; tier 1: NetCashProvidedByUsedInFinancingActivities=72531000.0000 (dcml -3, 2022-01-31, qtrs 4)"
+draw_check,cash_flow_financing,2021,AUTO_MATCH,,800135000.0000,"family; verified_by machine; tier 1: NetCashProvidedByUsedInFinancingActivities=800135000.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,sbc,2023,AUTO_MATCH,,526504000.0000,"family; verified_by machine; tier 1: ShareBasedCompensation=526504000.0000 (dcml -3, 2023-01-31, qtrs 4)"
+draw_check,cf_ar_change,2026,AUTO_MATCH,,232528000.0000,"family; verified_by machine; tier 1: IncreaseDecreaseInAccountsReceivable=232528000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,cf_ar_change,2021,AUTO_MATCH,,73022000.0000,"family; verified_by machine; tier 1: IncreaseDecreaseInAccountsReceivable=73022000.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,cf_ap_change,2023,AUTO_MATCH,,-15463000.0000,"family; verified_by machine; tier 1: IncreaseDecreaseInAccountsPayable=-15463000.0000 (dcml -3, 2023-01-31, qtrs 4)"
+draw_check,sbc,2026,AUTO_MATCH,,1096679000.0000,"family; verified_by machine; tier 1: ShareBasedCompensation=1096679000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,cf_ar_change,2018,AUTO_MATCH,,35268000.0000,"family; verified_by machine; tier 1: IncreaseDecreaseInAccountsReceivable=35268000.0000 (dcml -3, 2018-01-31, qtrs 4)"
+draw_check,cfo,2019,AUTO_MATCH,,-22968000.0000,"family; verified_by machine; tier 1: NetCashProvidedByUsedInOperatingActivities=-22968000.0000 (dcml -3, 2019-01-31, qtrs 4)"
+draw_check,cash_flow_investing,2024,AUTO_MATCH,,-340650000.0000,"family; verified_by machine; tier 1: NetCashProvidedByUsedInInvestingActivities=-340650000.0000 (dcml -3, 2024-01-31, qtrs 4)"
+draw_check,sbc,2018,AUTO_MATCH,,12343000.0000,"family; verified_by machine; tier 1: ShareBasedCompensation=12343000.0000 (dcml -3, 2018-01-31, qtrs 4)"
+draw_check,cash_paid_for_income_taxes,2019,AUTO_MATCH,,1394000.0000,"family; verified_by machine; tier 1: IncomeTaxesPaidNet=1394000.0000 (dcml -3, 2019-01-31, qtrs 4)"
+draw_check,cash_flow_investing,2026,AUTO_MATCH,,-764479000.0000,"family; verified_by machine; tier 1: NetCashProvidedByUsedInInvestingActivities=-764479000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,cf_ap_change,2026,AUTO_MATCH,,-11267000.0000,"family; verified_by machine; tier 1: IncreaseDecreaseInAccountsPayable=-11267000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,cash_paid_for_income_taxes,2024,AUTO_MATCH,,22608000.0000,"family; verified_by machine; tier 1: IncomeTaxesPaidNet=22608000.0000 (dcml -3, 2024-01-31, qtrs 4)"
+draw_check,cash_paid_for_income_taxes,2020,AUTO_MATCH,,1862000.0000,"family; verified_by machine; tier 1: IncomeTaxesPaidNet=1862000.0000 (dcml -3, 2020-01-31, qtrs 4)"
+draw_check,cash_paid_for_interest,2024,AUTO_MATCH,,22500000.0000,"family; verified_by machine; tier 1: InterestPaidNet=22500000.0000 (dcml -3, 2024-01-31, qtrs 4)"
+draw_check,cash_flow_financing,2020,AUTO_MATCH,,706144000.0000,"family; verified_by machine; tier 1: NetCashProvidedByUsedInFinancingActivities=706144000.0000 (dcml -3, 2020-01-31, qtrs 4)"
+draw_check,share_buybacks,2020,AUTO_MATCH,,0.0000,"family; verified_by machine; tier 1: PaymentsForRepurchaseOfCommonStock=0.0000 (dcml -3, 2020-01-31, qtrs 4)"
+draw_check,cash_paid_for_interest,2026,AUTO_MATCH,,22500000.0000,"family; verified_by machine; tier 1: InterestPaidNet=22500000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,cash_paid_for_interest,2023,AUTO_MATCH,,22551000.0000,"family; verified_by machine; tier 1: InterestPaidNet=22551000.0000 (dcml -3, 2023-01-31, qtrs 4)"
+draw_check,cfo,2023,AUTO_MATCH,,941007000.0000,"family; verified_by machine; tier 1: NetCashProvidedByUsedInOperatingActivities=941007000.0000 (dcml -3, 2023-01-31, qtrs 4)"
+draw_check,cash_flow_financing,2019,AUTO_MATCH,,190389000.0000,"family; verified_by machine; tier 1: NetCashProvidedByUsedInFinancingActivities=190389000.0000 (dcml -3, 2019-01-31, qtrs 4)"
+draw_check,cash_paid_for_interest,2021,AUTO_MATCH,,18000.0000,"family; verified_by machine; tier 1: InterestPaidNet=18000.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,cfo,2020,AUTO_MATCH,,99943000.0000,"family; verified_by machine; tier 1: NetCashProvidedByUsedInOperatingActivities=99943000.0000 (dcml -3, 2020-01-31, qtrs 4)"
+draw_check,cash_paid_for_income_taxes,2025,AUTO_MATCH,,19022000.0000,"family; verified_by machine; tier 1: IncomeTaxesPaidNet=19022000.0000 (dcml -3, 2025-01-31, qtrs 4)"
+draw_check,cfo,2024,AUTO_MATCH,,1166207000.0000,"family; verified_by machine; tier 1: NetCashProvidedByUsedInOperatingActivities=1166207000.0000 (dcml -3, 2024-01-31, qtrs 4)"
+draw_check,depreciation_and_amortization,2022,AUTO_MATCH,,68810000.0000,"parts; verified_by machine; 2 parts: +DepreciationAndAmortizationExcludingIntangibleAssetsAndDeferredContractAcquisitionCosts=55908000.0000 (dcml -3, 2022-01-31, qtrs 4) +AmortizationOfIntangibleAssets=12902000.0000 (dcml -3, 2022-01-31, qtrs 4)"
+draw_check,capex,2025,AUTO_MATCH,,313821000.0000,"parts; verified_by machine; 2 parts: +PaymentsToAcquirePropertyPlantAndEquipment=254852000.0000 (dcml -3, 2025-01-31, qtrs 4) +PaymentsToDevelopSoftware=58969000.0000 (dcml -3, 2025-01-31, qtrs 4)"
+draw_check,depreciation_and_amortization,2024,AUTO_MATCH,,145254000.0000,"parts; verified_by machine; 2 parts: +DepreciationAndAmortizationExcludingIntangibleAssetsAndDeferredContractAcquisitionCosts=126838000.0000 (dcml -3, 2024-01-31, qtrs 4) +AmortizationOfIntangibleAssets=18416000.0000 (dcml -3, 2024-01-31, qtrs 4)"
+draw_check,capex,2024,AUTO_MATCH,,225986000.0000,"parts; verified_by machine; 2 parts: +PaymentsToAcquirePropertyPlantAndEquipment=176529000.0000 (dcml -3, 2024-01-31, qtrs 4) +PaymentsToDevelopSoftware=49457000.0000 (dcml -3, 2024-01-31, qtrs 4)"
+draw_check,capex,2022,AUTO_MATCH,,133009000.0000,"parts; verified_by machine; 2 parts: +PaymentsToAcquirePropertyPlantAndEquipment=112143000.0000 (dcml -3, 2022-01-31, qtrs 4) +PaymentsToDevelopSoftware=20866000.0000 (dcml -3, 2022-01-31, qtrs 4)"
+draw_check,depreciation_and_amortization,2026,AUTO_MATCH,,281451000.0000,"parts; verified_by machine; 2 parts: +DepreciationAndAmortizationExcludingIntangibleAssetsAndDeferredContractAcquisitionCosts=250218000.0000 (dcml -3, 2026-01-31, qtrs 4) +AmortizationOfIntangibleAssets=31233000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,depreciation_and_amortization,2019,AUTO_MATCH,,15398000.0000,"parts; verified_by machine; 2 parts: +DepreciationAndAmortizationExcludingIntangibleAssetsAndDeferredContractAcquisitionCosts=14815000.0000 (dcml -3, 2019-01-31, qtrs 4) +AmortizationOfIntangibleAssets=583000.0000 (dcml -3, 2019-01-31, qtrs 4)"
+draw_check,capex,2026,AUTO_MATCH,,370859000.0000,"parts; verified_by machine; 2 parts: +PaymentsToAcquirePropertyPlantAndEquipment=302108000.0000 (dcml -3, 2026-01-31, qtrs 4) +PaymentsToDevelopSoftware=68751000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,capex,2019,AUTO_MATCH,,42645000.0000,"parts; verified_by machine; 2 parts: +PaymentsToAcquirePropertyPlantAndEquipment=35851000.0000 (dcml -3, 2019-01-31, qtrs 4) +PaymentsToDevelopSoftware=6794000.0000 (dcml -3, 2019-01-31, qtrs 4)"
+draw_check,capex,2023,AUTO_MATCH,,264114000.0000,"parts; verified_by machine; 2 parts: +PaymentsToAcquirePropertyPlantAndEquipment=235019000.0000 (dcml -3, 2023-01-31, qtrs 4) +PaymentsToDevelopSoftware=29095000.0000 (dcml -3, 2023-01-31, qtrs 4)"
+draw_check,basic_eps,2020,AUTO_MATCH,,-0.9600,"family; verified_by machine; tier 1: EarningsPerShareBasic=-0.9600 (dcml 2, 2020-01-31, qtrs 4)"
+draw_check,net_income,2026,AUTO_MATCH,,-162502000.0000,"family; verified_by machine; tier 1: NetIncomeLoss=-162502000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,research_and_development,2021,AUTO_MATCH,,214670000.0000,"family; verified_by machine; tier 1: ResearchAndDevelopmentExpense=214670000.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,cost_of_revenue,2018,AUTO_MATCH,,54486000.0000,"family; verified_by machine; tier 1: CostOfGoodsAndServicesSold=54486000.0000 (dcml -3, 2018-01-31, qtrs 4)"
+draw_check,net_income,2023,AUTO_MATCH,,-183245000.0000,"family; verified_by machine; tier 1: NetIncomeLoss=-183245000.0000 (dcml -3, 2023-01-31, qtrs 4)"
+draw_check,cost_of_revenue,2026,AUTO_MATCH,,1218929000.0000,"family; verified_by machine; tier 1: CostOfGoodsAndServicesSold=1218929000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,cost_of_revenue,2023,AUTO_MATCH,,601231000.0000,"family; verified_by machine; tier 1: CostOfGoodsAndServicesSold=601231000.0000 (dcml -3, 2023-01-31, qtrs 4)"
+draw_check,income_tax_expense,2023,AUTO_MATCH,,22402000.0000,"family; verified_by machine; tier 1: IncomeTaxExpenseBenefit=22402000.0000 (dcml -3, 2023-01-31, qtrs 4)"
+draw_check,gross_profit,2026,AUTO_MATCH,,3593076000.0000,"family; verified_by machine; tier 1: GrossProfit=3593076000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,operating_income,2022,AUTO_MATCH,,-142548000.0000,"family; verified_by machine; tier 1: OperatingIncomeLoss=-142548000.0000 (dcml -3, 2022-01-31, qtrs 4)"
+draw_check,cost_of_revenue,2022,AUTO_MATCH,,383221000.0000,"family; verified_by machine; tier 1: CostOfGoodsAndServicesSold=383221000.0000 (dcml -3, 2022-01-31, qtrs 4)"
+draw_check,interest_expense,2018,AUTO_MATCH,,1648000.0000,"family; verified_by machine; tier 1: InterestExpense=1648000.0000 (dcml -3, 2018-01-31, qtrs 4)"
+draw_check,weighted_basic_shares,2026,AUTO_MATCH,,250576000.0000,"family; verified_by machine; tier 1: WeightedAverageNumberOfSharesOutstandingBasic=250576000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,gross_profit,2019,AUTO_MATCH,,162586000.0000,"family; verified_by machine; tier 1: GrossProfit=162586000.0000 (dcml -3, 2019-01-31, qtrs 4)"
+draw_check,comprehensive_income,2022,AUTO_MATCH,,-238361000.0000,"family; verified_by machine; tier 1: ComprehensiveIncomeNetOfTax=-238361000.0000 (dcml -3, 2022-01-31, qtrs 4)"
+draw_check,other_income_expense_net,2021,AUTO_MATCH,,1251000.0000,"identity; verified_by machine; band: IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=-87869000.0000 (dcml -3, 2021-01-31, qtrs 4) - OperatingIncomeLoss=-92529000.0000 (dcml -3, 2021-01-31, qtrs 4) + 'Interest expense' InterestExpense=1559000.0000 (dcml -3, 2021-01-31, qtrs 4) - 'Interest income' InterestIncomeOperating=4968000.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,operating_expenses,2021,AUTO_MATCH,,737422000.0000,"family; verified_by machine; tier 1: OperatingExpenses=737422000.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,cost_of_revenue,2019,AUTO_MATCH,,87238000.0000,"family; verified_by machine; tier 1: CostOfGoodsAndServicesSold=87238000.0000 (dcml -3, 2019-01-31, qtrs 4)"
+draw_check,net_income,2019,AUTO_MATCH,,-140077000.0000,"family; verified_by machine; tier 1: NetIncomeLoss=-140077000.0000 (dcml -3, 2019-01-31, qtrs 4)"
+draw_check,weighted_basic_shares,2022,AUTO_MATCH,,227142000.0000,"family; verified_by machine; tier 1: WeightedAverageNumberOfSharesOutstandingBasic=227142000.0000 (dcml -3, 2022-01-31, qtrs 4)"
+draw_check,other_income_expense_net,2023,AUTO_MATCH,,3053000.0000,"identity; verified_by machine; band: IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=-159883000.0000 (dcml -3, 2023-01-31, qtrs 4) - OperatingIncomeLoss=-190112000.0000 (dcml -3, 2023-01-31, qtrs 4) + 'Interest expense' InterestExpense=25319000.0000 (dcml -3, 2023-01-31, qtrs 4) - 'Interest income' InterestIncomeOperating=52495000.0000 (dcml -3, 2023-01-31, qtrs 4)"
+draw_check,weighted_basic_shares,2018,AUTO_MATCH,,41876000.0000,"family; verified_by machine; tier 1: WeightedAverageNumberOfShareOutstandingBasicAndDiluted=41876000.0000 (dcml 0, 2018-01-31, qtrs 4)"
+draw_check,weighted_diluted_shares,2021,AUTO_MATCH,,217756000.0000,"family; verified_by machine; tier 1: WeightedAverageNumberOfDilutedSharesOutstanding=217756000.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,dividends_per_share,2023,NEEDS_READ,,,"text; verified_by read:Ritwik (cloud) approver session_01GLmSDz8UUfjBrVex2j8ugb; text-stated value (no tagged fact): read the quote at Rcrwd-20230131.htm Item 5. Market for Registrant’s Common Equity, Dividend Policy of 0001535527-23-000008"
+draw_check,operating_expenses,2018,AUTO_MATCH,,195706000.0000,"family; verified_by machine; tier 1: OperatingExpenses=195706000.0000 (dcml -3, 2018-01-31, qtrs 4)"
+draw_check,net_income,2020,AUTO_MATCH,,-141779000.0000,"family; verified_by machine; tier 1: NetIncomeLoss=-141779000.0000 (dcml -3, 2020-01-31, qtrs 4)"
+draw_check,weighted_basic_shares,2020,AUTO_MATCH,,148062000.0000,"family; verified_by machine; tier 1: WeightedAverageNumberOfSharesOutstandingBasic=148062000.0000 (dcml -3, 2020-01-31, qtrs 4)"
+draw_check,operating_expenses,2019,AUTO_MATCH,,299450000.0000,"family; verified_by machine; tier 1: OperatingExpenses=299450000.0000 (dcml -3, 2019-01-31, qtrs 4)"
+draw_check,other_income_expense_net,2024,AUTO_MATCH,,1638000.0000,"identity; verified_by machine; band: IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=122817000.0000 (dcml -3, 2024-01-31, qtrs 4) - OperatingIncomeLoss=-1995000.0000 (dcml -3, 2024-01-31, qtrs 4) + 'Interest expense' InterestExpense=25756000.0000 (dcml -3, 2024-01-31, qtrs 4) - 'Interest income' InterestIncomeOperating=148930000.0000 (dcml -3, 2024-01-31, qtrs 4)"
+draw_check,income_before_tax,2020,AUTO_MATCH,,-139782000.0000,"family; verified_by machine; tier 1: IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=-139782000.0000 (dcml -3, 2020-01-31, qtrs 4)"
+draw_check,revenue,2022,AUTO_MATCH,,1451594000.0000,"family; verified_by machine; tier 1: RevenueFromContractWithCustomerIncludingAssessedTax=1451594000.0000 (dcml -3, 2022-01-31, qtrs 4)"
+draw_check,cost_of_revenue,2021,AUTO_MATCH,,229545000.0000,"family; verified_by machine; tier 1: CostOfGoodsAndServicesSold=229545000.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,amortization_of_intangibles,2023,AUTO_MATCH,,16565000.0000,"family; verified_by machine; tier 1: AmortizationOfIntangibleAssets=16565000.0000 (dcml -3, 2023-01-31, qtrs 4)"
+draw_check,diluted_eps,2019,AUTO_MATCH,,-3.1200,"family; verified_by machine; tier 1: EarningsPerShareBasicAndDiluted=-3.1200 (dcml 2, 2019-01-31, qtrs 4)"
+draw_check,comprehensive_income,2018,AUTO_MATCH,,-134505000.0000,"family; verified_by machine; tier 1: ComprehensiveIncomeNetOfTax=-134505000.0000 (dcml -3, 2018-01-31, qtrs 4)"
+draw_check,weighted_diluted_shares,2025,AUTO_MATCH,,244750000.0000,"family; verified_by machine; tier 1: WeightedAverageNumberOfDilutedSharesOutstanding=244750000.0000 (dcml -3, 2025-01-31, qtrs 4)"
+draw_check,weighted_basic_shares,2021,AUTO_MATCH,,217756000.0000,"family; verified_by machine; tier 1: WeightedAverageNumberOfSharesOutstandingBasic=217756000.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,other_income_expense_net,2026,AUTO_MATCH,,-645000.0000,"identity; verified_by machine; band: IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=-126989000.0000 (dcml -3, 2026-01-31, qtrs 4) - OperatingIncomeLoss=-293292000.0000 (dcml -3, 2026-01-31, qtrs 4) + 'Interest expense' InterestExpenseNonoperating=28021000.0000 (dcml -3, 2026-01-31, qtrs 4) - 'Interest income' InvestmentIncomeInterest=194969000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,gross_profit,2018,AUTO_MATCH,,64266000.0000,"family; verified_by machine; tier 1: GrossProfit=64266000.0000 (dcml -3, 2018-01-31, qtrs 4)"
+draw_check,basic_eps,2022,AUTO_MATCH,,-1.0300,"family; verified_by machine; tier 1: EarningsPerShareBasic=-1.0300 (dcml 2, 2022-01-31, qtrs 4)"
+draw_check,research_and_development,2025,AUTO_MATCH,,1075587000.0000,"family; verified_by machine; tier 1: ResearchAndDevelopmentExpense=1075587000.0000 (dcml -3, 2025-01-31, qtrs 4)"
+draw_check,interest_income,2022,AUTO_MATCH,,3788000.0000,"family; verified_by machine; tier 2: InterestIncomeOperating=3788000.0000 (dcml -3, 2022-01-31, qtrs 4)"
+draw_check,amortization_of_intangibles,2019,AUTO_MATCH,,583000.0000,"family; verified_by machine; tier 1: AmortizationOfIntangibleAssets=583000.0000 (dcml -3, 2019-01-31, qtrs 4)"
+draw_check,operating_income,2021,AUTO_MATCH,,-92529000.0000,"family; verified_by machine; tier 1: OperatingIncomeLoss=-92529000.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,net_income,2021,AUTO_MATCH,,-92629000.0000,"family; verified_by machine; tier 1: NetIncomeLoss=-92629000.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,interest_expense,2019,AUTO_MATCH,,428000.0000,"family; verified_by machine; tier 1: InterestExpense=428000.0000 (dcml -3, 2019-01-31, qtrs 4)"
+draw_check,dividends_per_share,2019,NEEDS_READ,,,"text; verified_by read:Ritwik (cloud) approver session_01GLmSDz8UUfjBrVex2j8ugb; text-stated value (no tagged fact): read the quote at Rcrwd-20200131.htm Item 5 (stated_zero (text: never declared or paid)) of 0001535527-20-000006, read FY2019 10-K of 0001535527-20-000006"
+draw_check,weighted_diluted_shares,2022,AUTO_MATCH,,227142000.0000,"family; verified_by machine; tier 1: WeightedAverageNumberOfDilutedSharesOutstanding=227142000.0000 (dcml -3, 2022-01-31, qtrs 4)"
+draw_check,operating_expenses,2024,AUTO_MATCH,,2315767000.0000,"family; verified_by machine; tier 1: OperatingExpenses=2315767000.0000 (dcml -3, 2024-01-31, qtrs 4)"
+draw_check,income_before_tax,2024,AUTO_MATCH,,105671000.0000,"family; verified_by machine; tier 1: IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=105671000.0000 (dcml -3, 2024-01-31, qtrs 4)"
+draw_check,weighted_diluted_shares,2018,AUTO_MATCH,,41876000.0000,"family; verified_by machine; tier 1: WeightedAverageNumberOfShareOutstandingBasicAndDiluted=41876000.0000 (dcml 0, 2018-01-31, qtrs 4)"
+draw_check,operating_income,2024,AUTO_MATCH,,-19141000.0000,"family; verified_by machine; tier 1: OperatingIncomeLoss=-19141000.0000 (dcml -3, 2024-01-31, qtrs 4)"
+draw_check,dividends_per_share,2025,NEEDS_READ,,,"text; verified_by read:Ritwik (cloud) approver session_01GLmSDz8UUfjBrVex2j8ugb; text-stated value (no tagged fact): read the quote at Rcrwd-20250131.htm Item 5. Market for Registrant’s Common Equity, Dividend Policy of 0001535527-25-000009"
+draw_check,interest_expense,2021,AUTO_MATCH,,1559000.0000,"family; verified_by machine; tier 1: InterestExpense=1559000.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,income_before_tax,2021,AUTO_MATCH,,-87869000.0000,"family; verified_by machine; tier 1: IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=-87869000.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,gross_profit,2023,AUTO_MATCH,,1640005000.0000,"family; verified_by machine; tier 1: GrossProfit=1640005000.0000 (dcml -3, 2023-01-31, qtrs 4)"
+draw_check,income_before_tax,2019,AUTO_MATCH,,-138710000.0000,"family; verified_by machine; tier 1: IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=-138710000.0000 (dcml -3, 2019-01-31, qtrs 4)"
+draw_check,comprehensive_income,2026,AUTO_MATCH,,-136153000.0000,"family; verified_by machine; tier 1: ComprehensiveIncomeNetOfTax=-136153000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,interest_expense,2023,AUTO_MATCH,,25319000.0000,"family; verified_by machine; tier 1: InterestExpenseNonoperating=25319000.0000 (dcml -3, 2023-01-31, qtrs 4)"
+draw_check,weighted_basic_shares,2019,AUTO_MATCH,,44863000.0000,"family; verified_by machine; tier 1: WeightedAverageNumberOfShareOutstandingBasicAndDiluted=44863000.0000 (dcml 0, 2019-01-31, qtrs 4)"
+draw_check,income_before_tax,2026,AUTO_MATCH,,-126989000.0000,"family; verified_by machine; tier 1: IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=-126989000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,comprehensive_income,2025,AUTO_MATCH,,-23171000.0000,"family; verified_by machine; tier 1: ComprehensiveIncomeNetOfTax=-23171000.0000 (dcml -3, 2025-01-31, qtrs 4)"
+draw_check,net_income,2022,AUTO_MATCH,,-234802000.0000,"family; verified_by machine; tier 1: NetIncomeLoss=-234802000.0000 (dcml -3, 2022-01-31, qtrs 4)"
+draw_check,revenue,2025,AUTO_MATCH,,3953624000.0000,"family; verified_by machine; tier 1: RevenueFromContractWithCustomerIncludingAssessedTax=3953624000.0000 (dcml -3, 2025-01-31, qtrs 4)"
+draw_check,gross_profit,2021,AUTO_MATCH,,644893000.0000,"family; verified_by machine; tier 1: GrossProfit=644893000.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,interest_expense,2022,AUTO_MATCH,,25231000.0000,"family; verified_by machine; tier 1: InterestExpense=25231000.0000 (dcml -3, 2022-01-31, qtrs 4)"
+draw_check,diluted_eps,2026,AUTO_MATCH,,-0.6500,"family; verified_by machine; tier 1: EarningsPerShareDiluted=-0.6500 (dcml 2, 2026-01-31, qtrs 4)"
+draw_check,weighted_diluted_shares,2023,AUTO_MATCH,,233139000.0000,"family; verified_by machine; tier 1: WeightedAverageNumberOfDilutedSharesOutstanding=233139000.0000 (dcml -3, 2023-01-31, qtrs 4)"
+draw_check,operating_income,2020,AUTO_MATCH,,-146065000.0000,"family; verified_by machine; tier 1: OperatingIncomeLoss=-146065000.0000 (dcml -3, 2020-01-31, qtrs 4)"
+draw_check,diluted_eps,2024,AUTO_MATCH,,0.3000,"family; verified_by machine; tier 1: EarningsPerShareDiluted=0.3000 (dcml 2, 2024-01-31, qtrs 4)"
+draw_check,operating_expenses,2026,AUTO_MATCH,,3886368000.0000,"family; verified_by machine; tier 1: OperatingExpenses=3886368000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,weighted_diluted_shares,2024,AUTO_MATCH,,243635000.0000,"family; verified_by machine; tier 1: WeightedAverageNumberOfDilutedSharesOutstanding=243635000.0000 (dcml -3, 2024-01-31, qtrs 4)"
+draw_check,amortization_of_intangibles,2020,AUTO_MATCH,,487000.0000,"family; verified_by machine; tier 1: AmortizationOfIntangibleAssets=487000.0000 (dcml -3, 2020-01-31, qtrs 4)"
+draw_check,income_tax_expense,2025,AUTO_MATCH,,71130000.0000,"family; verified_by machine; tier 1: IncomeTaxExpenseBenefit=71130000.0000 (dcml -3, 2025-01-31, qtrs 4)"
+draw_check,amortization_of_intangibles,2025,AUTO_MATCH,,26004000.0000,"family; verified_by machine; tier 1: AmortizationOfIntangibleAssets=26004000.0000 (dcml -3, 2025-01-31, qtrs 4)"
+draw_check,weighted_diluted_shares,2020,AUTO_MATCH,,148062000.0000,"family; verified_by machine; tier 1: WeightedAverageNumberOfDilutedSharesOutstanding=148062000.0000 (dcml -3, 2020-01-31, qtrs 4)"
+draw_check,interest_expense,2024,AUTO_MATCH,,25756000.0000,"family; verified_by machine; tier 1: InterestExpenseNonoperating=25756000.0000 (dcml -3, 2024-01-31, qtrs 4)"
+draw_check,research_and_development,2026,AUTO_MATCH,,1384770000.0000,"family; verified_by machine; tier 1: ResearchAndDevelopmentExpense=1384770000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,revenue,2019,AUTO_MATCH,,249824000.0000,"family; verified_by machine; tier 1: RevenueFromContractWithCustomerIncludingAssessedTax=249824000.0000 (dcml -3, 2019-01-31, qtrs 4)"
+draw_check,basic_eps,2019,AUTO_MATCH,,-3.1200,"family; verified_by machine; tier 1: EarningsPerShareBasicAndDiluted=-3.1200 (dcml 2, 2019-01-31, qtrs 4)"
+draw_check,operating_income,2026,AUTO_MATCH,,-293292000.0000,"family; verified_by machine; tier 1: OperatingIncomeLoss=-293292000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,revenue,2026,AUTO_MATCH,,4812005000.0000,"family; verified_by machine; tier 1: RevenueFromContractWithCustomerIncludingAssessedTax=4812005000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,operating_income,2023,AUTO_MATCH,,-190112000.0000,"family; verified_by machine; tier 1: OperatingIncomeLoss=-190112000.0000 (dcml -3, 2023-01-31, qtrs 4)"
+draw_check,gross_profit,2024,AUTO_MATCH,,2296626000.0000,"family; verified_by machine; tier 1: GrossProfit=2296626000.0000 (dcml -3, 2024-01-31, qtrs 4)"
+draw_check,other_income_expense_net,2018,AUTO_MATCH,,-1473000.0000,"identity; verified_by machine; band: IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=-134561000.0000 (dcml -3, 2018-01-31, qtrs 4) - OperatingIncomeLoss=-131440000.0000 (dcml -3, 2018-01-31, qtrs 4) + 'Interest expense' InterestExpense=1648000.0000 (dcml -3, 2018-01-31, qtrs 4)"
+draw_check,income_tax_expense,2019,AUTO_MATCH,,1367000.0000,"family; verified_by machine; tier 1: IncomeTaxExpenseBenefit=1367000.0000 (dcml -3, 2019-01-31, qtrs 4)"
+draw_check,weighted_basic_shares,2024,AUTO_MATCH,,238637000.0000,"family; verified_by machine; tier 1: WeightedAverageNumberOfSharesOutstandingBasic=238637000.0000 (dcml -3, 2024-01-31, qtrs 4)"
+draw_check,gross_profit,2022,AUTO_MATCH,,1068373000.0000,"family; verified_by machine; tier 1: GrossProfit=1068373000.0000 (dcml -3, 2022-01-31, qtrs 4)"
+draw_check,operating_expenses,2022,AUTO_MATCH,,1210921000.0000,"family; verified_by machine; tier 1: OperatingExpenses=1210921000.0000 (dcml -3, 2022-01-31, qtrs 4)"
+draw_check,income_tax_expense,2021,AUTO_MATCH,,4760000.0000,"family; verified_by machine; tier 1: IncomeTaxExpenseBenefit=4760000.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,income_before_tax,2023,AUTO_MATCH,,-159883000.0000,"family; verified_by machine; tier 1: IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=-159883000.0000 (dcml -3, 2023-01-31, qtrs 4)"
+draw_check,dividends_per_share,2020,NEEDS_READ,,,"text; verified_by read:Ritwik (cloud) approver session_01GLmSDz8UUfjBrVex2j8ugb; text-stated value (no tagged fact): read the quote at Rcrwd-20200131.htm Item 5. Market for Registrant’s Common Equity, Dividend Policy of 0001535527-20-000006"
+draw_check,sga_expense,2025,AUTO_MATCH,,2004265000.0000,"parts; verified_by machine; 2 parts: +GeneralAndAdministrativeExpense=481264000.0000 (dcml -3, 2025-01-31, qtrs 4) +SellingAndMarketingExpense=1523001000.0000 (dcml -3, 2025-01-31, qtrs 4)"
+draw_check,sga_expense,2026,AUTO_MATCH,,2501598000.0000,"parts; verified_by machine; 2 parts: +GeneralAndAdministrativeExpense=670344000.0000 (dcml -3, 2026-01-31, qtrs 4) +SellingAndMarketingExpense=1831254000.0000 (dcml -3, 2026-01-31, qtrs 4)"
+draw_check,sga_expense,2021,AUTO_MATCH,,522752000.0000,"parts; verified_by machine; 2 parts: +GeneralAndAdministrativeExpense=121436000.0000 (dcml -3, 2021-01-31, qtrs 4) +SellingAndMarketingExpense=401316000.0000 (dcml -3, 2021-01-31, qtrs 4)"
+draw_check,sga_expense,2023,AUTO_MATCH,,1221753000.0000,"parts; verified_by machine; 2 parts: +GeneralAndAdministrativeExpense=317344000.0000 (dcml -3, 2023-01-31, qtrs 4) +SellingAndMarketingExpense=904409000.0000 (dcml -3, 2023-01-31, qtrs 4)"
+draw_check,sga_expense,2020,AUTO_MATCH,,355663000.0000,"parts; verified_by machine; 2 parts: +GeneralAndAdministrativeExpense=89068000.0000 (dcml -3, 2020-01-31, qtrs 4) +SellingAndMarketingExpense=266595000.0000 (dcml -3, 2020-01-31, qtrs 4)"
+draw_check,sga_expense,2024,AUTO_MATCH,,1535448000.0000,"parts; verified_by machine; 2 parts: +GeneralAndAdministrativeExpense=395173000.0000 (dcml -3, 2024-01-31, qtrs 4) +SellingAndMarketingExpense=1140275000.0000 (dcml -3, 2024-01-31, qtrs 4)"
+gate,cash_and_equivalents,2018,FAIL,,,hidden cell carries a value
+hidden_row,cf_inventory_change,*,INFO,,,"no presented, undimensioned, annual ['IncreaseDecreaseInInventories'] fact at a display-year end in any periodic filing"
+hidden_row,dividends_paid,*,INFO,,,"no presented, undimensioned, annual ['PaymentsOfDividends', 'PaymentsOfDividendsCommonStock'] fact at a display-year end in any periodic filing"
+hidden_row,inventory,*,INFO,,,"no presented, undimensioned, annual ['InventoryNet'] fact at a display-year end in any periodic filing"
+hidden_year,cf_inventory_change,2018,INFO,,,"search-evidenced verified absence: 1 periodic filing(s) present 2018-01-31, none prints a cf_inventory_change line"
+hidden_year,cf_inventory_change,2019,INFO,,,"search-evidenced verified absence: 2 periodic filing(s) present 2019-01-31, none prints a cf_inventory_change line"
+hidden_year,interest_income,2018,INFO,,,"search-evidenced verified absence: 1 periodic filing(s) present 2018-01-31, none prints a interest_income line"
+hidden_year,interest_income,2019,INFO,,,"search-evidenced verified absence: 2 periodic filing(s) present 2019-01-31, none prints a interest_income line"
+hidden_year,interest_income,2020,INFO,,,"search-evidenced verified absence: 3 periodic filing(s) present 2020-01-31, none prints a interest_income line"
+hidden_year,share_buybacks,2022,INFO,,,"allowlisted: 3 periodic filing(s) present 2022-01-31, none prints a share_buybacks line"
+hidden_year,share_buybacks,2023,INFO,,,"allowlisted: 3 periodic filing(s) present 2023-01-31, none prints a share_buybacks line"
+hidden_year,share_buybacks,2024,INFO,,,"allowlisted: 3 periodic filing(s) present 2024-01-31, none prints a share_buybacks line"
+hidden_year,share_buybacks,2025,INFO,,,"allowlisted: 2 periodic filing(s) present 2025-01-31, none prints a share_buybacks line"
+hidden_year,share_buybacks,2026,INFO,,,"allowlisted: 1 periodic filing(s) present 2026-01-31, none prints a share_buybacks line"
+hidden_year,total_debt,2019,INFO,,,"allowlisted: 4 periodic filing(s) present 2019-01-31, none prints a total_debt line"
