@@ -179,12 +179,26 @@ def latest_value_reads(fix_files) -> list[dict]:
     return [e for _, e in best.values() if e.get('outcome') == 'VALUE' and _dec(e.get('value')) is not None]
 
 
-def oracle(rdir: Path, reads) -> dict:
-    """{'bad': n, 'checked': n, 'no_period': n, 'bad_cells': [...]} for one resolver directory."""
+def reviewed_skips(path=None) -> dict:
+    """{(ticker, data_point, fiscal_year): reason} of rules/filing_read_skips.csv: reads reviewed against a ruling (or found wrong
+    by their own arithmetic) whose cell keeps the resolver's value. The oracle never counts them BAD (.95)."""
+    out = {}
+    for s in csv.DictReader(open(path or filing_reads.SKIPS, encoding='utf-8-sig')):
+        for fy in re.split(r'[;\s]+', s['fiscal_year']):
+            if fy: out[(s['ticker'], s['data_point'], fy)] = s['reason']
+    return out
+
+
+def oracle(rdir: Path, reads, skips=None) -> dict:
+    """{'bad': n, 'checked': n, 'no_period': n, 'reviewed': n, 'bad_cells': [...]} for one resolver directory. A read listed in
+    rules/filing_read_skips.csv (skips; default the committed file) is a reviewed skip: counted under 'reviewed', never BAD."""
     blank = set(filing_reads.BLANK)
-    res_cache, bad, checked, nop = {}, [], 0, 0
+    skips = reviewed_skips() if skips is None else skips
+    res_cache, bad, checked, nop, rev = {}, [], 0, 0, 0
     for e in reads:
         t = e['ticker']
+        if (t, e['data_point'], str(e['fiscal_year'])) in skips:
+            rev += 1; continue
         if t not in res_cache:
             p = rdir / f'{t}.csv'
             res_cache[t] = read_csv(p) if p.exists() else []
@@ -201,7 +215,7 @@ def oracle(rdir: Path, reads) -> dict:
         ok = bool(vals) and (abs(vals[0] - ev) <= TOL * abs(ev) if ev != 0 else vals[0] == 0)
         if not ok:
             bad.append(f"{t}|{e['data_point']}|{e['fiscal_year']}|read={e['value']}|resolver={vals[0] if vals else 'blank'}")
-    return dict(bad=len(bad), checked=checked, no_period=nop, bad_cells=sorted(bad))
+    return dict(bad=len(bad), checked=checked, no_period=nop, reviewed=rev, bad_cells=sorted(bad))
 
 
 def gate(tests_ok: bool, before: dict, after: dict) -> tuple[bool, list[str]]:
@@ -304,7 +318,7 @@ def cmd_oracle(a):
     reads = latest_value_reads(sorted((repo / 'data-team' / 'strategy' / 'open-shown-fixes').glob('*.csv')))
     out = dict(before=oracle(work / 'before', reads), after=oracle(resolver_dir(repo), reads))
     json.dump(out, open(work / 'oracle.json', 'w'), indent=1)
-    print(f"oracle BAD before {out['before']['bad']} after {out['after']['bad']} (checked {out['after']['checked']})")
+    print(f"oracle BAD before {out['before']['bad']} after {out['after']['bad']} (checked {out['after']['checked']}, reviewed skips {out['after']['reviewed']})")
 
 
 def cmd_gate(a):

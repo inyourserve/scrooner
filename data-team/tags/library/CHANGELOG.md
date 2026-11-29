@@ -2182,3 +2182,7 @@
 - ~ WeightedAverageNumberOfDilutedSharesOutstanding: certified_cells
 - ~ WeightedAverageNumberOfShareOutstandingBasicAndDiluted: certified_cells
 - ~ WeightedAverageNumberOfSharesOutstandingBasic: certified_cells
+
+## 2026-11-29 (resolver-all110-.95): 2 element changes, 28017 rows, coverage 64.6%
+- ~ AmortizationOfIntangibleAssets: rule_id
+- ~ StockholdersEquityNoteStockSplitConversionRatio: rule_id

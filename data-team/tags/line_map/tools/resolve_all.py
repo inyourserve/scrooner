@@ -1086,6 +1086,108 @@ SBC_MEMBER_TAGS = ('AllocatedShareBasedCompensationExpense', 'ShareBasedCompensa
 SBC_SE_TAG = 'AdjustmentsToAdditionalPaidInCapitalSharebasedCompensationRequisiteServicePeriodRecognitionValue'
 
 
+SPLIT_SHARE_DPS = ('weighted_basic_shares', 'weighted_diluted_shares')   # X142: the share counts re-based (EPS is never scaled)
+SPLIT_PAIR_DPS = ('weighted_basic_shares', 'weighted_diluted_shares', 'shares_outstanding')   # a filed pair on a share count proves an event
+SPLIT_RATIO_TAGS = ('StockholdersEquityNoteStockSplitConversionRatio1', 'StockholdersEquityNoteStockSplitConversionRatio')
+SPLITS_CSV = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'stock_splits.csv')
+
+
+def _clean_factor(q):
+    """A whole split ratio n (or 3-for-2) as new/old, or its inverse for a reverse split; None otherwise."""
+    if q <= 0: return None
+    inv = q < 1
+    x = 1 / q if inv else q
+    n = x.to_integral_value()
+    if n >= 2 and abs(x - n) <= n * D('0.02'): f = n
+    elif abs(x - D('1.5')) <= D('0.03'): f = D('1.5')
+    else: return None
+    return 1 / f if inv else f
+
+
+def split_events(rows, filings, notefacts=None, compfacts=None, table=None):
+    """X142 (.95, GOOG ruling generalised): the stock splits of each company, from the filings only. {cik: [event]}, event =
+    dict(factor, lo, hi, evidence): every value a filing FILED on or before `lo` carries is on the pre-split basis, a filing filed
+    on or after `hi` is on the post-split basis (share_basis.py principle: the basis belongs to the source filing, not the period).
+    Evidence, merged per (cik, factor) where the windows overlap (the intersection):
+      pair:  a latest-print share-count cell flagged split_adjusted (X92): the own filing (pre) and the later print (post) of one
+             period differ by the clean ratio;
+      fact:  StockholdersEquityNoteStockSplitConversionRatio(1) in a filing: hi = the first filing of a run of annual filings
+             reporting that ratio, lo = the company's previous annual filing;
+      table: rules/stock_splits.csv (ratio, effective date, the citing 10-K / 8-K accession).
+    Overlapping windows that do not intersect are a conflict: no event."""
+    fd = {f['a']: f['fd'] for f in filings}
+    own = {(f['cik'], str(f['p'])): f['a'] for f in filings}
+    raw = collections.defaultdict(list)
+    for r in rows:
+        if r['data_point'] not in SPLIT_PAIR_DPS or 'split_adjusted' not in (r.get('flags') or ''): continue
+        m = re.search(r'own filing (-?[\d.]+)\)', r.get('why') or '')
+        a, b = own.get((r['cik'], str(r['period_end']))), r.get('accession')
+        if not m or a not in fd or b not in fd or D(m.group(1)) == 0 or r.get('value') in (None, ''): continue
+        f = _clean_factor(D(str(r['value'])) / D(m.group(1)))
+        if f: raw[r['cik']].append(dict(factor=f, lo=fd[a], hi=fd[b], evidence={f"pair:{r['data_point']}:{a}>{b}"}))
+    by_cik = collections.defaultdict(list)
+    for f in filings: by_cik[f['cik']].append(f)
+    for cik, fs in by_cik.items():
+        fs.sort(key=lambda f: f['fd'])
+        prev_ratio = None
+        for i, f in enumerate(fs):
+            rs = set()
+            for src in ((notefacts or {}).get(f['a']), (compfacts or {}).get(f['a'])):
+                for x in (src or '').split('~'):
+                    q = x.split('|')
+                    if len(q) >= 3 and q[0] in SPLIT_RATIO_TAGS:
+                        try: rs.add(D(q[2]))
+                        except Exception: pass
+            ratio = next(iter(rs)) if len(rs) == 1 else None
+            if ratio and ratio != prev_ratio and i > 0 and (fac := _clean_factor(ratio)):
+                raw[cik].append(dict(factor=fac, lo=fs[i - 1]['fd'], hi=f['fd'], evidence={f"fact:{f['a']}"}))
+            prev_ratio = ratio
+    for t in (table if table is not None else (list(csv.DictReader(open(SPLITS_CSV))) if os.path.exists(SPLITS_CSV) else [])):
+        e = date.fromisoformat(t['effective_date'])
+        raw[t['cik']].append(dict(factor=D(t['ratio']), lo=str(date.fromordinal(e.toordinal() - 1)), hi=t['effective_date'], evidence={f"table:{t['accession']}"}))
+    out = {}
+    for cik, evs in raw.items():
+        merged = []
+        for e in sorted(evs, key=lambda e: (e['factor'], e['lo'])):
+            m = next((x for x in merged if x['factor'] == e['factor'] and e['lo'] < x['hi'] and x['lo'] < e['hi']), None)
+            if m is None:
+                merged.append(dict(e, evidence=set(e['evidence'])))
+            else:
+                m.update(lo=max(m['lo'], e['lo']), hi=min(m['hi'], e['hi'])); m['evidence'] |= e['evidence']
+        out[cik] = [e for e in merged if e['lo'] < e['hi']]
+    return out
+
+
+def apply_split_basis(rows, filings, events):
+    """X142 (.95, Stage 3 Resolve / M1; Dhairya GOOG ruling: share counts before the 2022 20-for-1 split are served as derived
+    values, the class sums x 20, on the post-split basis; EPS never scaled): a weighted basic / diluted share count whose SOURCE
+    filing was filed before a split (split_events) is multiplied by the product of the ratios of every later split, status
+    derived, flag split_basis_derived (the share count is no printed figure on that basis). A row filed inside an event's
+    window (between the last pre-split and the first post-split evidence) is left as printed, flag split_basis_open."""
+    fd = {f['a']: f['fd'] for f in filings}
+    for r in rows:
+        if r['data_point'] not in SPLIT_SHARE_DPS or r['status'] not in ('mapped', 'component_sum', 'derived') or r.get('value') in (None, ''): continue
+        evs, F = events.get(r['cik']), fd.get(r.get('accession'))
+        if not evs or not F: continue
+        if any(e['lo'] < F < e['hi'] for e in evs):
+            r['flags'] = ';'.join(x for x in ((r.get('flags') or ''), 'split_basis_open') if x); continue
+        later = [e for e in evs if F <= e['lo']]
+        if not later: continue
+        fac = D(1)
+        for e in later: fac *= e['factor']
+        if fac == 1: continue
+        old = D(str(r['value']))
+        new = old * fac
+        if new != new.to_integral_value(): new = new.to_integral_value()
+        was = r['status']
+        r.update(status='derived', value=new,
+                 why=(r.get('why') or '') + f"; split basis (X142): filed {F} before {len(later)} stock split(s) ("
+                     + ', '.join(f"{e['factor']}-for-1 between {e['lo']} and {e['hi']} [{'; '.join(sorted(e['evidence']))}]" for e in later)
+                     + f"): the {was} value {standard_inputs._plain(old)} x {standard_inputs._plain(fac)} = {standard_inputs._plain(new)} on the post-split basis (derived; EPS is never scaled)")
+        r['flags'] = ';'.join(x for x in ((r.get('flags') or ''), 'split_basis_derived') if x)
+    return rows
+
+
 def apply_sbc_equity_statement(rows, memberfacts):
     """X122 (.89; registry data_points.csv sbc fallback 2, ruling 2026-11-21 (a)): sbc is the cash-flow add-back; a filing that
     prints no add-back (the cell is not_presented, or only a note award-type sum, which is no registry step) takes the equity
@@ -2795,6 +2897,7 @@ if __name__ == '__main__':
     rows = apply_bank_cash(rows, notefacts, compfacts, filings)
     rows = apply_lease_latest_print(rows, compfacts, filings)
     rows = apply_latest_print(rows, compfacts, filings)
+    SPLITS = split_events(rows, filings, notefacts, compfacts)   # X142: from the latest-print pairs, before any later pass rewrites them
     rows = apply_amort_finer_print(rows, compfacts)   # X116
     rows = apply_rounded_share_count(rows, memberfacts)   # X111
     rows = apply_per_share_scale_guard(rows)   # X128
@@ -2810,6 +2913,7 @@ if __name__ == '__main__':
     print('filing reads:', collections.Counter(x[0] for x in _frl), file=sys.stderr)
     rows = apply_read_stated_years(rows)   # X132 (P01): after the reads, before the sbc note step
     rows = apply_sbc_note_expense(rows)   # X127: after the reads (a read replacing an award sum names another row source)
+    rows = apply_split_basis(rows, filings, SPLITS)   # X142: last, over the reads too (a read is on its source filing basis)
     for r in rows:
         if str(r.get('accession', '')).startswith('BEFORE:'): r['accession'] = ''   # a year no 10-K covers and no later column printed
     keys = ['ticker', 'cik', 'accession', 'period_end', 'data_point', 'status', 'tags', 'value', 'r_page', 'nodes', 'why', 'source', 'calc_check', 'flags']
