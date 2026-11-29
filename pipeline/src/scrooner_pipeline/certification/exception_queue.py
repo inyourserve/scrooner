@@ -289,7 +289,67 @@ def extra_rows(path: Path) -> list[Row]:
     return out
 
 
-def build(root: Path = ROOT, extra: Sequence[Path] = ()) -> list[Row]:
+LIVE_DISAGREE_SQL = """
+with latest as (
+    select distinct on (company_id, data_point_name, period_grain, period_end)
+           company_id, data_point_name, period_grain, period_end, verdict, reason_code, shown_value, shown_accession
+    from analytics.cell_proof
+    order by company_id, data_point_name, period_grain, period_end, proved_at desc, id desc
+)
+select l.company_id, c.primary_ticker, c.cik, l.data_point_name, l.period_grain, l.period_end::text, ds.display,
+       l.reason_code, l.shown_value, l.shown_accession
+from latest l
+join analytics.cell_display_state ds
+  on ds.company_id = l.company_id and ds.data_point = l.data_point_name and ds.grain = l.period_grain
+ and ds.period_end = l.period_end
+join core.company c on c.id = l.company_id
+where l.verdict = 'DISAGREE'
+order by l.company_id, l.data_point_name, l.period_end
+"""
+LIVE_SOURCE = "analytics.cell_proof (latest per cell) x analytics.cell_display_state"
+
+
+def live_disagree_rows(conn) -> list[Row] | None:
+    """Template cells (a cell_display_state row exists, whatever its display state: SHOWN_VALUE, OPEN, HIDDEN_ROW,
+    HIDDEN_YEAR) whose LATEST cell_proof verdict is DISAGREE, read from the live database. top100-coverage.csv is rebuilt on a
+    schedule and lists only display = OPEN cells, so a cell proved DISAGREE after the last rebuild (or hidden) never reached the
+    queue (M1 gate re-review 2026-11-29: 24 such cells). None when the proof tables do not exist (a queue-only database)."""
+    with conn.cursor() as cur:
+        cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
+        cur.execute(
+            "select to_regclass('analytics.cell_proof') is not null and to_regclass('analytics.cell_display_state') is not null"
+        )
+        if not cur.fetchone()[0]:
+            return None
+        cur.execute(LIVE_DISAGREE_SQL)
+        got = (
+            cur.fetchall()
+        )  # no rollback: the caller's open transaction is not ours to end
+    out = []
+    for cid, tick, cik, dp, grain, pend, display, code, val, acc in got:
+        v = _dec(str(val)) if val is not None else None
+        out.append(
+            Row(
+                idempotency_key=f"DISAGREE|{cid}|{dp}|{grain}|{pend}",
+                kind="DISAGREE",
+                cell_key=f"{dp}|{grain}|{pend}",
+                root_cause_family=code or "no_reason_code",
+                owner_lane="proof",  # PIPELINE.md section 8: DISAGREE is worked by the proof lane, then the resolver
+                ticker=tick,
+                cik=cik,
+                company_id=int(cid),
+                data_point=dp,
+                period_end=pend,
+                detail=f"latest cell_proof DISAGREE; display={display}"
+                + (f" shown_value={v}" if v else ""),
+                source_path=LIVE_SOURCE,
+                evidence_locator=acc,
+            )
+        )
+    return out
+
+
+def build(root: Path = ROOT, extra: Sequence[Path] = (), conn=None) -> list[Row]:
     rows = (
         coverage_rows(root)
         + registry_rows(root)
@@ -297,6 +357,17 @@ def build(root: Path = ROOT, extra: Sequence[Path] = ()) -> list[Row]:
         + drill_rows(root)
         + failure_rows(root)
     )
+    if conn is not None:
+        have = {
+            (r.company_id, r.data_point, r.period_end)
+            for r in rows
+            if r.kind in ("OPEN", "DISAGREE")
+        }
+        rows += [
+            r
+            for r in live_disagree_rows(conn) or []
+            if (r.company_id, r.data_point, r.period_end) not in have
+        ]  # the file's row wins when it lists the cell
     for p in extra:
         rows += extra_rows(p)
     return list(
@@ -417,7 +488,7 @@ def sync_closed(conn, rows: list[Row]) -> dict[str, int]:
 
 def sync(conn, root: Path = ROOT, extra: Sequence[Path] = ()) -> dict:
     """The event-driven refresh: load the sources (upsert; a reappearing cell reopens) then close what they no longer list."""
-    rows = build(root, extra)
+    rows = build(root, extra, conn)
     loaded = load(conn, rows, apply=True)
     return {"loaded": loaded, "closed": sync_closed(conn, rows)}
 
@@ -516,7 +587,12 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
 
     if a.cmd == "load":
-        rows = build(a.root, a.extra_csv)
+        live = None
+        if a.apply and a.db_url:
+            import psycopg
+
+            live = psycopg.connect(a.db_url)
+        rows = build(a.root, a.extra_csv, live)
         print(format_counts(rows))
         if a.dry_run and not a.db_url:
             print("dry run: files only (no --db-url / DATABASE_URL), nothing written")
@@ -526,6 +602,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         import psycopg
 
+        if live is not None:
+            live.close()
         with psycopg.connect(a.db_url) as conn:
             print(load(conn, rows, apply=a.apply))
             if a.apply and a.sync_closed:

@@ -454,3 +454,93 @@ def test_sync_closes_what_the_sources_no_longer_list_and_fails_closed(db, tmp_pa
         out["closed"]["DRILL_MISS"] == -1
         and _count(db, "kind = 'DRILL_MISS' and closed_at is null") == 1
     )
+
+
+def _proof_stubs(c):
+    """Minimal core/analytics tables with the columns the live DISAGREE source reads (same names as 0114/0130)."""
+    c.execute("create schema if not exists core")
+    c.execute("create schema if not exists analytics")
+    c.execute(
+        "create table core.company (id bigint primary key, cik text, primary_ticker text)"
+    )
+    c.execute(
+        "create table analytics.cell_proof (id bigint generated always as identity primary key, company_id bigint,"
+        " data_point_name text, period_grain text, period_end date, verdict text, reason_code text, shown_value numeric,"
+        " shown_accession text, proved_at timestamptz default now())"
+    )
+    c.execute(
+        "create table analytics.cell_display_state (company_id bigint, data_point text, period_end date, grain text,"
+        " display text)"
+    )
+    c.execute("insert into core.company values (7, '0000000007', 'AAA')")
+    c.commit()
+
+
+def test_sync_queues_every_template_cell_whose_latest_proof_is_disagree(db, tmp_path):
+    """M1 gate 2026-11-29: the sync read only top100-coverage.csv (display OPEN, a stale class), so a cell whose LATEST live proof
+    is DISAGREE never got an owned row when the file still said PROVEN or the cell was hidden. Fails without live_disagree_rows."""
+    _proof_stubs(db)
+    states = {  # dp -> display state of a template cell, each with a latest DISAGREE proof
+        "shown": "SHOWN_VALUE",
+        "open": "OPEN",
+        "hidrow": "HIDDEN_ROW",
+        "hidyear": "HIDDEN_YEAR",
+    }
+    for dp, disp in states.items():
+        db.execute(
+            "insert into analytics.cell_display_state values (7, %s, '2020-12-31', 'FY', %s)",
+            (dp, disp),
+        )
+        # an older PROVEN then the latest DISAGREE
+        db.execute(
+            "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, reason_code, proved_at)"
+            " values (7, %s, 'FY', '2020-12-31', 'PROVEN', null, now() - interval '2 day')",
+            (dp,),
+        )
+        db.execute(
+            "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, reason_code, shown_value)"
+            " values (7, %s, 'FY', '2020-12-31', 'DISAGREE', 'shown_differs_from_printed_line', 12.5)",
+            (dp,),
+        )
+    # a cell whose latest proof is PROVEN (an older DISAGREE) must not be queued; a proof with no display-state row is outside the template
+    db.execute(
+        "insert into analytics.cell_display_state values (7, 'fixed', '2020-12-31', 'FY', 'SHOWN_VALUE')"
+    )
+    db.execute(
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, reason_code, proved_at)"
+        " values (7, 'fixed', 'FY', '2020-12-31', 'DISAGREE', 'x', now() - interval '2 day')"
+    )
+    db.execute(
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, reason_code)"
+        " values (7, 'fixed', 'FY', '2020-12-31', 'PROVEN', null), (7, 'nontemplate', 'FY', '2020-12-31', 'DISAGREE', 'x')"
+    )
+    db.commit()
+    # the coverage file lists 'open' as OPEN/UNCHECKED (kind OPEN, already owned) and 'shown' as PROVEN (no row)
+    root = _tree(
+        tmp_path,
+        [
+            _cov("OPEN", "UNCHECKED", "no_proof_row", dp="open"),
+            _cov("SHOWN_VALUE", "PROVEN", "", dp="shown"),
+        ],
+    )
+    eq.sync(db, root)
+    got = dict(
+        db.execute(
+            "select data_point, kind || '/' || owner_lane from ops.exception_queue where closed_at is null"
+        ).fetchall()
+    )
+    assert got == {
+        "open": "OPEN/resolver",  # file row wins, no duplicate
+        "shown": "DISAGREE/proof",
+        "hidrow": "DISAGREE/proof",
+        "hidyear": "DISAGREE/proof",
+    }
+    # the cell is later proven: the next sync closes its live row
+    db.execute(
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, reason_code)"
+        " values (7, 'hidrow', 'FY', '2020-12-31', 'PROVEN', null)"
+    )
+    db.commit()
+    out = eq.sync(db, root)
+    assert out["closed"]["DISAGREE"] == 1
+    assert _count(db, "kind = 'DISAGREE' and closed_at is null") == 2
