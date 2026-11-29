@@ -19,7 +19,16 @@ from pathlib import Path
 
 import psycopg
 
-from . import certify_status, cohort, planner, producers, stages, versions, worker
+from . import (
+    certify_status,
+    cohort,
+    freshness,
+    planner,
+    producers,
+    stages,
+    versions,
+    worker,
+)
 from .conn import ReconnectingConnection
 from .store import emit_event
 
@@ -275,7 +284,13 @@ def cmd_work(a, conn, ingest: bool = False) -> int:
         wall_clock_s=a.wall_clock,
     )
     proof_tally = None
-    if not ingest and not getattr(a, "proof_only", False) and a.shard < 4:
+    if (
+        not ingest
+        and not getattr(a, "proof_only", False)
+        and getattr(a, "canary", "any")
+        != "only"  # the canary gate must not wait behind proof-rule re-proves
+        and a.shard < 4
+    ):
         # proof-rule re-proves planned by this run's events (stage 4 only): at most 4 shards, modulus 4
         proof_tally = worker.work_loop(
             conn,

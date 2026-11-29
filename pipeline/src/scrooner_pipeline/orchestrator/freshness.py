@@ -22,7 +22,9 @@ FILES = (
 def _git(repo: Path, *a: str) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(["git", *a], cwd=repo, capture_output=True, text=True)
-    except OSError as e:  # no such directory / no git: the caller treats it as "cannot decide"
+    except (
+        OSError
+    ) as e:  # no such directory / no git: the caller treats it as "cannot decide"
         return subprocess.CompletedProcess(["git", *a], 1, "", str(e))
 
 

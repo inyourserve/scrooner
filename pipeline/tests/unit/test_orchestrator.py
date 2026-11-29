@@ -1488,6 +1488,7 @@ def test_rank_source_rows_with_an_exclusion_are_not_planned_unless_marked_keep()
         not ({"AKTX", "TBLA", "RPAY"} & tickers) and "SPCX" in tickers
     )  # SPCX is kept
 
+
 def test_a_shard_stops_before_writing_when_main_has_newer_proof_rules(conn):
     queue(conn, "1")
     queue(conn, "2")
@@ -1550,3 +1551,33 @@ def test_freshness_compares_proof_rule_files_with_origin_main(tmp_path):
     assert (
         freshness.main_proof_code_changed(tmp_path / "nowhere") is False
     )  # cannot decide: proceeds (f1's write guard remains)
+
+
+def test_canary_shards_never_run_the_proof_rule_phase(lake, monkeypatch, capsys):
+    """The 2026-11-29 clean run: canary shards spent 40 minutes on proof-rule re-proves of the whole cohort, so the canary gate
+    (which every other company waits for) never opened. Only `--canary only` skips the phase."""
+    import argparse
+
+    from scrooner_pipeline.orchestrator import __main__ as cli
+
+    ms = [cohort.Member(1, "AAA", 1, "111")]
+    monkeypatch.setattr(cohort, "resolve", lambda conn, ranks, root=None: ms)
+    monkeypatch.setattr(
+        cli,
+        "freshness",
+        type("F", (), {"main_proof_code_changed": staticmethod(lambda: False)}),
+    )
+    loops = []
+    monkeypatch.setattr(
+        cli.worker,
+        "work_loop",
+        lambda conn, runner, **kw: loops.append(kw.get("proof_only", False)) or {},
+    )
+    base = dict(
+        ranks="1-100", shard=0, shards=1, dry_run=False, wall_clock=5, proof_only=False
+    )
+    cli.cmd_work(argparse.Namespace(canary="only", **base), lake)
+    assert loops == [False]  # the main loop only
+    loops.clear()
+    cli.cmd_work(argparse.Namespace(canary="exclude", **base), lake)
+    assert loops == [False, True]  # the proof phase runs after the gate, in the rest
