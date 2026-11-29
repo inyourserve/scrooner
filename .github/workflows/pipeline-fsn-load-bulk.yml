@@ -171,6 +171,7 @@ jobs:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
       CIKS: ${{ matrix.shard.ciks }}
       APPLY: ${{ inputs.apply }}
       PERIODS: ${{ needs.plan.outputs.periods }}
