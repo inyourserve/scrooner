@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from scrooner_pipeline.certification.display_cert import HIDE_FAMILY
+from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.mapper import comparative_guard as cg
 from scrooner_pipeline.mapper import resolver_files as rf
 
@@ -68,7 +69,20 @@ def presenting_column(
     columns: Iterable[cg.Column], period_end: date, instant: bool
 ) -> cg.Column | None:
     """The first column (by accession) of any 10-K / 10-Q that presents the period, else None. Pure."""
+    columns = list(columns)
     hit = cg.presenting(columns, period_end, instant, stmts_for(instant))
+    if not hit and instant:
+        # rule cf_period_column (M3-cert, CRWD cash 2018-01-31): an instant a filing prints on its cash-flow statement
+        # (the reconciliation's end or beginning of period) is presented by that filing; the cash flow holds a few
+        # such lines among its many flow lines, so the column-share guard of a balance-sheet column does not apply
+        hit = sorted(
+            (
+                c
+                for c in columns
+                if c.stmt == "CF" and c.qtrs == 0 and fsn_end_matches(c.ddate, period_end)
+            ),
+            key=lambda c: (c.accession, c.report or 0),
+        )
     return hit[0] if hit else None
 
 

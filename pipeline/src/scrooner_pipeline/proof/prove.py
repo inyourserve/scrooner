@@ -569,6 +569,58 @@ def select_position(
     return chosen, None
 
 
+def cf_instant_line(
+    structure: FilingStructure, ddate: date, cls: str, value: Decimal, scale: int = 0
+) -> tuple[PreLine, NumValue] | None:
+    """A cash-flow statement line of the filing that prints an instant value at `ddate` (the cash reconciliation's
+    beginning or end of period) equal to `value` within the unit slack. The first such line, or None. Pure."""
+    for pre in structure.pre:
+        if pre.stmt != "CF":
+            continue
+        for nv in structure.num.get((pre.tag, ddate, 0), ()):
+            if uom_matches(nv.uom, cls) and same(
+                value, nv.value, slack_for(cls, nv.dcml, scale)
+            ):
+                return pre, nv
+    return None
+
+
+def prove_on_cf_column(
+    p: Proof, shown: Shown, structure: FilingStructure, cls: str, ddate: date
+) -> Proof | None:
+    """Rule cf_period_column (M3-cert, CRWD cash 2018-01-31): an instant cell before the filing's first balance-sheet column
+    whose date the filing's cash-flow statement prints (a three-year cash flow's end- or beginning-of-period cash line) is
+    presented by that filing: proven on the CF line, never a pre-filing year. None when no CF line prints it."""
+    cf_line = cf_instant_line(structure, ddate, cls, shown.value, shown.presentation_scale)
+    if cf_line is None:
+        return None
+    cf_pre, cf_nv = cf_line
+    p.fsn_stmt = "CF"
+    p.position_tag, p.fsn_line, p.fsn_label = cf_pre.tag, cf_pre.line, cf_pre.label
+    p.checks["cf_period_column"] = {
+        "status": "pass",
+        "accession": structure.adsh,
+        "report": cf_pre.report,
+        "line": cf_pre.line,
+        "tag": cf_pre.tag,
+    }
+    p.checks["period_length"] = {"status": "pass", "qtrs": 0}
+    p.checks["statement_face"] = {
+        "status": "pass",
+        "why": f"the cash-flow statement of {structure.adsh} prints a column dated {ddate}",
+    }
+    return _finish(
+        p,
+        shown,
+        cls,
+        cf_nv.value,
+        cf_nv.uom,
+        cf_nv.dcml,
+        1,
+        f"the cash-flow statement's printed {cf_pre.tag} line at {ddate}",
+    )
+
+
 def first_balance_sheet_date(structure: FilingStructure) -> date | None:
     """The earliest balance-sheet column date the filing prints (the dates it values total assets, or total
     liabilities and equity). None when it prints none."""
@@ -1524,6 +1576,11 @@ def _prove_cell(
             # the cash-flow opening balance of an earlier column. A date before every balance sheet column of the
             # filing is a pre-filing period (HIDDEN_YEAR, Dhairya ruling 2026-11-16: a year counts only when a
             # 10-K, 10-Q, 20-F or 40-F presents it), never a value the proof demands.
+            # Rule cf_period_column (M3-cert, CRWD cash 2018-01-31): the cash-flow statement of this very filing prints
+            # the date as a column (a three-year cash flow's end-of-period or beginning-of-period cash line): a
+            # periodic filing presents the period, so it is no pre-filing year and the line is proven there.
+            if (done := prove_on_cf_column(p, shown, structure, cls, ddate)) is not None:
+                return done
             p.verdict, p.reason_code = NOT_PRESENTED, "pre_filing_period"
             p.checks["pre_filing"] = {
                 "status": "n/a",
@@ -1542,6 +1599,14 @@ def _prove_cell(
     face, why_face = on_statement_face(structure, stmt, nv)
     p.checks["statement_face"] = {"status": "pass" if face else "fail", "why": why_face}
     if not face:
+        if (
+            qtrs == 0
+            and (first := first_balance_sheet_date(structure))
+            and ddate < first
+            and (done := prove_on_cf_column(p, shown, structure, cls, ddate))
+            is not None
+        ):
+            return done
         if shown.period_grain == "Q" and not never_derived(shown.data_point_name):
             d = prove_derived(
                 replace(shown, is_derived=True),

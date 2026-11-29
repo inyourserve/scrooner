@@ -126,7 +126,23 @@ RULES: dict[str, Rule] = {
         ),
         Rule("printed_zero", 1, check_keys=("printed_zero",)),
         Rule("restated_history", 1, check_keys=("restated_history",)),
-        Rule("pre_filing", 1, check_keys=("pre_filing",)),
+        Rule(
+            "pre_filing",
+            2,
+            check_keys=("pre_filing",),
+            note="v2 (2026-11-29): a date the filing's cash-flow statement prints is no pre-filing period (rule "
+            "cf_period_column), so every earlier pre_filing verdict is re-proved",
+        ),
+        Rule(
+            "cf_period_column",
+            1,
+            legacy_version=0,
+            check_keys=("cf_period_column",),
+            owners=("proof/prove.py:cf_instant_line", "proof/prove.py:prove_on_cf_column"),
+            note="2026-11-29 (CRWD cash 2018-01-31): a filing whose balance sheet starts later but whose cash-flow "
+            "statement prints the date (end or beginning of period) presents the period; proven on that CF line, "
+            "never hidden as pre_filing_period",
+        ),
         Rule("derivation", 1, check_keys=("derivation", "derivation_attempt")),
         Rule(
             "non_interest_band",

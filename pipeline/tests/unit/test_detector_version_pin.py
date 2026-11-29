@@ -63,7 +63,11 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # identity_costs_and_expenses v1 (its branch in _check_period records the key on the period's cells, ORCL FY2024) and
 # perimeter_family_total v1 (apply_perimeter records the key, CRM total_debt FY2018); legacy_version 0, so the
 # rule-scoped re-prove selects exactly the cells that ran them.
-PINNED_HASH = "e31fa2dd6bf855305ce84753bcaa1c2e4012140491310202f6085dcc76e1f911"
+# 2026-11-29 (Stage 3 Resolve, M3-cert): re-pinned at the same floor; the call sites of the new rule cf_period_column in
+# _prove_cell (pre-filing branch and statement-face failure of an instant cell). The rule changes only cells whose old
+# verdict was NOT_PRESENTED pre_filing_period / value_in_note_not_on_statement_face while the filing's cash flow prints the
+# date (CRWD cash 2018-01-31); pre_filing is bumped to v2 so those rows are re-proved; the rule's legacy_version is 0.
+PINNED_HASH = "d75a8410f8489a682d674110e10fb41c6885fa52d3ab8f1bf3564d528a203f26"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "identity_costs_and_expenses": (
@@ -126,6 +130,10 @@ RULE_PINS = {
         1,
         "4c0d6c12693cd5225b11b41d775bc64af17234db1efd2e27390d14320abd2059",
     ),
+    "cf_period_column": (
+        1,
+        "9484e8892325265ebcf3b0c70e3ac0d78674a8b352f75667f1ab5ae282cf5b91",
+    ),
     "debt_composition": (
         1,
         "ce3fc78c8168e0f76a0d48d45e3c3d398a96879fd32916ce905fe11d16ab8c7b",
@@ -149,7 +157,8 @@ RULE_VERSIONS = {
     "component_parts": 3,
     "printed_zero": 1,
     "restated_history": 1,
-    "pre_filing": 1,
+    "pre_filing": 2,
+    "cf_period_column": 1,
     "derivation": 1,
     "non_interest_band": 1,
     "filer_xbrl_correction": 1,

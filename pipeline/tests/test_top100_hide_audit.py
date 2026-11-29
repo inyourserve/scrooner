@@ -49,6 +49,19 @@ def test_a_10q_balance_sheet_column_presents_the_prior_year_end():
     assert ha.presenting_column([eq], date(2016, 12, 31), instant=True) is None
 
 
+def test_a_cash_flow_instant_column_presents_the_period_never_a_pre_filing_year():
+    # rule cf_period_column (CRWD cash 2018-01-31): the FY2020 10-K prints the date only on its cash flow (end or
+    # beginning of period); a 3-tag CF column of 40 flow tags is under the balance-sheet column share, still presents
+    cf = cg.Column("0001535527-20-000006", "10-K", "CF", date(2018, 1, 31), 0, 8, 1, 40)
+    assert ha.presenting_column([cf], date(2018, 1, 31), instant=True) == cf
+    # a CF instant never presents a DURATION cell, and another date is no presentation
+    assert ha.presenting_column([cf], date(2018, 1, 31), instant=False) is None
+    assert ha.presenting_column([cf], date(2017, 1, 31), instant=True) is None
+    # an equity roll-forward opening balance still is not a column
+    eq = cg.Column("0001535527-20-000006", "10-K", "EQ", date(2018, 1, 31), 0, 6, 1, 40)
+    assert ha.presenting_column([eq], date(2018, 1, 31), instant=True) is None
+
+
 def test_a_pre_filing_year_a_periodic_filing_presents_is_reopened_with_its_accession():
     col = _col("0000012927-17-000010", "10-Q", "BS", date(2016, 12, 31), 0)
     r = _cell(BA, "BA", "total_assets", 2016, _before_first_filing=True)
