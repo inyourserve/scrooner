@@ -920,6 +920,47 @@ def test_text_stated_serves_the_nonzero_value_with_quote_and_rejects_zero_silenc
             assert cells == []
 
 
+@pytest.mark.integration
+def test_stated_claims_quoted_from_a_later_filings_text_serve_from_their_quote(
+    isolated_database_url, tmp_path, monkeypatch
+):
+    """Stage 3 Resolve, M2 (CVX dividends_per_share FY2015-17 quoted from the FY2019 10-K's five-year summary, TMUS
+    FY2015-19 'never paid' from the FY2022 10-K): a text_stated / stated_zero claim is read from text, not a face
+    column, so the face-column authority must not refuse it. It serves from its quote row, the latest filing wins."""
+    head = HEAD.rstrip("\n") + ",quote,locator,quote_period\n"
+    late = "0000000301-23-000009"
+
+    def row(acc, v, flag, q):
+        return f'{CIK},TST,sd_inc,{END},FY,mapped,"",{v},{acc},own,,{flag},r.1,"{q}",Five-Year Summary,{END}\n'
+
+    def write(*rows):
+        p = tmp_path / "resolver-all110-2026-11-29.csv"
+        p.write_text(head + "".join(rows))
+        monkeypatch.setenv(sd.ENV_PATH, str(p))
+        sd._claims_by_cik.cache_clear()
+
+    with psycopg.connect(isolated_database_url) as conn:
+        w = W(conn)
+        w.filing(ACC2, date(2022, 2, 1), date(2021, 12, 31))  # FY2021 10-K: no face column for 2018 either
+        w.filing(late, date(2023, 2, 1), date(2022, 12, 31))  # FY2022 10-K: 2018 is no face column there
+        write(
+            row(ACC2, "4.20", "text_stated", "Dividends per share 2018: $4.20"),
+            row(late, "4.28", "text_stated", "Cash dividends per share 2018 $4.28"),
+        )
+        cells, st = w.cells()
+        (c,) = cells
+        assert c["value"] == Decimal("4.28") and c["value_source"] == "text_stated"
+        assert c["_accession"] == late and "Cash dividends per share 2018 $4.28" in c["serve_note"]
+        assert "Five-Year Summary" in c["serve_note"] and st["rejected"] == []
+        write(row(late, "0", "stated_zero", "We have never paid or declared any cash dividends."))
+        (c,) = w.cells()[0]
+        assert c["value"] == Decimal(0) and c["value_source"] == "stated_zero"
+        # a stated claim with no quote is still silence: nothing served
+        write(row(late, "4.28", "text_stated", ""))
+        cells, st = w.cells()
+        assert cells == []
+
+
 class _FiledConn:
     """A connection stand-in for apply_direct's one filing-date read (no DB)."""
 

@@ -468,7 +468,16 @@ def from_resolver(r: dict[str, str], role_stmt: dict[str, str]) -> dict[str, str
     locs: list[str] = []
     vals: list[str] = []
     stmts: list[str] = []
-    for node in split_nodes(left):
+    nodes = split_nodes(left)
+    # member_face_fact (RULEBOOK X26): the resolver names the member in the node's locator or, in its current
+    # format, only in the why text ("... carries the equity-statement column member EquityComponents=CommonStock: ...",
+    # KO/PG/CVX shares_outstanding). Read from the why text only for a one-node row carrying the flag.
+    why_member = (
+        FACE_MEMBER_RE.search(why)
+        if len(nodes) == 1 and "member_face_fact" in (r.get("flags") or "")
+        else None
+    )
+    for node in nodes:
         m = NODE_RE.match(node.strip())
         if not m:
             tags.append(node.strip())  # rejected downstream as a bad tag
@@ -481,8 +490,8 @@ def from_resolver(r: dict[str, str], role_stmt: dict[str, str]) -> dict[str, str
         if (
             mem is None
         ):  # face fact whose only own-period fact carries one member (member_face_fact)
-            fm = FACE_MEMBER_RE.search(loc0)
-            mem = f"{fm.group(1)}={fm.group(2)}" if fm else None
+            fm = FACE_MEMBER_RE.search(loc0) or why_member
+            mem = f"{fm.group(1)}={fm.group(2).rstrip(':.')}" if fm else None
         tags.append(
             (m.group("neg") or "")
             + (m.group("tax") + ":" if m.group("tax") else "")

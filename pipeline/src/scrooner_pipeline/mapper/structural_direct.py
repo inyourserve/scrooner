@@ -308,6 +308,29 @@ def pick_claim(
     return next(c for c in claims if c.accession == best)
 
 
+def pick_stated(
+    claims: list[sl.Claim],
+    meta: dict[str, tuple[str | None, date | None, str, date | None]],
+) -> sl.Claim | None:
+    """The text_stated / stated_zero claim of a cell that no face-column claim wins. Such a claim is read from the
+    filing's TEXT (a five-year summary, Item 5: "we have never paid a dividend"), never from a face column, so
+    face_column_eligible cannot admit it (CVX dividends_per_share FY2015-17 quoted from the FY2019 10-K, TMUS FY2015-19).
+    Its evidence is its own quote and locator: among the stated claims of a known filing that carry both, the latest
+    filed wins (latest_eligible, ties to the lower accession). Pure."""
+    elig: dict[str, date | None] = {}
+    for c in claims:
+        m = meta.get(c.accession)
+        if (
+            m is not None
+            and sl.stated_kind(c.decision, c.flags)
+            and (c.quote or "").strip()
+            and (c.locator or "").strip()
+        ):
+            elig[c.accession] = m[1]
+    best = latest_eligible(elig)
+    return next((c for c in claims if c.accession == best), None)
+
+
 def _fix_covers(
     rows, concept_id: int, end: date, claim: sl.Claim | None = None
 ) -> bool:
@@ -948,6 +971,10 @@ def direct_cells(
         pid, te = located
         live = [c for c in cs if sl.quarantined(c) is None]
         picked = pick_claim(live, meta, te, periods[pid][2]) if live else None
+        if (
+            picked is None and live
+        ):  # a text_stated / stated_zero claim speaks from its quote, not a face column
+            picked = pick_stated(live, meta)
         if _fix_covers(rows, cid, te, picked):
             stats["fix_won"] += 1
             stats["fix_won_cells"].append(

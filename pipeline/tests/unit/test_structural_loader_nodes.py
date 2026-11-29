@@ -131,6 +131,38 @@ def test_member_face_fact_node_becomes_a_member_part(tmp_path: Path):
     assert claims[0].node_values == ("4366000000",)
 
 
+def test_member_face_fact_member_named_only_in_the_why_text_becomes_a_member_part(
+    tmp_path: Path,
+):
+    """Resolver .93 format (KO/PG/CVX shares_outstanding): the node locator is just [BSP]; the member is named in the
+    why text. Without the member the part reads an undimensioned fact that does not exist and the cell stays open."""
+    why = (
+        "| why: the face line's only own-period fact carries the equity-statement column member "
+        "EquityComponents=CommonStock: the consolidated value (member-only face fact rule)"
+    )
+    rows = [
+        _row(
+            nodes=f"CommonStockSharesOutstanding=4324000000 [BSP] {why}",
+            value="4324000000",
+            decision="mapped",
+            flags="bs_family;note;member_face_fact",
+        ),
+        _row(  # no flag: the why text is not read
+            data_point="revenue",
+            nodes=f"Revenues=5 [R4:1] {why}",
+            value="5",
+            decision="mapped",
+        ),
+    ]
+    claims, rejects, _ = sl.read_claims(_write(tmp_path, *rows))
+    assert rejects == []
+    parts = {c.data_point: [t for _s, _x, t in c.parts] for c in claims}
+    assert parts["operating_expenses"] == [
+        "CommonStockSharesOutstanding[EquityComponents=CommonStock]"
+    ]
+    assert parts["revenue"] == ["Revenues"]
+
+
 def test_a_malformed_member_part_is_rejected(tmp_path: Path):
     nodes = "CostOfGoodsAndServicesSold[a=b=c]=1 [IS face line] | why: x"
     claims, rejects, _ = sl.read_claims(_write(tmp_path, _row(nodes=nodes, value="1")))
