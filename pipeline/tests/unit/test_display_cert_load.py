@@ -655,7 +655,15 @@ def test_a_missing_part_rebuilds_the_total_by_identity_in_the_view_and_the_judge
         _val(db, cert, tags, acc, t, cell.period_end, 4, 1000000)
     _val(db, cert, tags, acc, "GrossProfit", cell.period_end, 4, cell.shown_value + 5 * 10**9)
     _val(db, cert, tags, acc, "OperatingIncomeLoss", cell.period_end, 4, 5 * 10**9)
+    # the base filing (the shown copy's own) reproduces the shown total by the same identity: self-calibration
+    _val(db, cert, tags, cell.accession, "GrossProfit", cell.period_end, 4, cell.shown_value + 5 * 10**9)
+    _val(db, cert, tags, cell.accession, "OperatingIncomeLoss", cell.period_end, 4, 5 * 10**9)
     assert _st(db, cell) == "valid" and _py_fails(db, cell) == []  # gross profit - operating income = the shown total
     db.execute("update fsn.value set value = value + 20000000 where tag_id = %s and filing_id = (select id from fsn.filing where accession = %s)", (tags["OperatingIncomeLoss"], acc))
     db.commit()
     assert _st(db, cell) == "stale_restated" and len(_py_fails(db, cell)) == 1
+    # the identity does NOT reproduce the shown value on the base filing (it also carries other items there): not used, REVIEW only
+    db.execute("update fsn.value set value = value + 7000000 where tag_id = %s and filing_id = (select id from fsn.filing where accession = %s)", (tags["OperatingIncomeLoss"], cell.accession))
+    db.commit()
+    assert _st(db, cell) == "valid"
+    assert _py_fails(db, cell) == []

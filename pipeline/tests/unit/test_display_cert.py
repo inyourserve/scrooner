@@ -1769,12 +1769,16 @@ def test_a_missing_part_rebuilds_the_total_by_the_data_points_identity():
         _rp("OtherOperatingExpensesIncomeTaxSharingAgreement", None),
         _rp("GrossProfit", "11572000000"),
         _rp("OperatingIncomeLoss", "8761000000"),
+        # the base filing (FY2016 10-K): the same identity reproduces the shown 2,829 (self-calibration)
+        _rp("GrossProfit", "11581000000", "B0"),
+        _rp("OperatingIncomeLoss", "8752000000", "B0"),
     ]
     (f,) = _opex(mo_rows, "2829000000", mo)
     assert (
         f.severity == "FAIL" and "2811000000" in f.detail and "GrossProfit" in f.detail
     )
-    assert _opex(mo_rows, "2811000000", mo) == []
+    # a shown value the base filing's own identity does not reproduce is not judged by the later identity: REVIEW
+    assert _opex(mo_rows, "2811000000", mo)[0].severity == "REVIEW"
     # BMY opex FY2021: the MyoKardia IPRD line was retagged AcquiredIPRD; no gross profit or operating income is printed,
     # the total is CostsAndExpenses - cost of sales + other non-operating income = 38,287 - 9,940 + 720 = 29,067 in both 10-Ks
     bmy = [
@@ -1791,10 +1795,14 @@ def test_a_missing_part_rebuilds_the_total_by_the_data_points_identity():
         _rp("CostsAndExpenses", "38287000000"),
         _rp("CostOfGoodsAndServicesSold", "9940000000"),
         _rp("OtherNonoperatingIncomeExpense", "720000000"),
+        _rp("CostsAndExpenses", "38287000000", "B0"),
+        _rp("CostOfGoodsAndServicesSold", "9940000000", "B0"),
+        _rp("OtherNonoperatingIncomeExpense", "720000000", "B0"),
     ]
     assert _opex(bmy_rows, "29067000000", bmy) == []
-    (b,) = _opex(bmy_rows, "29068000000000", bmy)
-    assert b.severity == "FAIL"
+    assert (
+        _opex(bmy_rows, "29068000000", bmy)[0].severity == "REVIEW"
+    )  # not reproduced on the base filing
     # no identity tag printed: REVIEW
     (r,) = _opex(
         [
@@ -1836,6 +1844,40 @@ def test_gild_opex_rebuilds_from_revenue_cost_of_sales_and_operating_income():
         _rp("RevenueFromContractWithCustomerExcludingAssessedTax", "24689000000"),
         _rp("CostOfGoodsAndServicesSold", "4572000000"),
         _rp("OperatingIncomeLoss", "4071000000"),
+        _rp("RevenueFromContractWithCustomerExcludingAssessedTax", "24689000000", "B0"),
+        _rp("CostOfGoodsAndServicesSold", "4572000000", "B0"),
+        _rp("OperatingIncomeLoss", "4071000000", "B0"),
     ]
     assert _opex(rows, "16046000000", parts) == []
-    assert _opex(rows, "16047000000", parts)[0].severity == "FAIL"
+    assert (
+        _opex(rows, "16047000000", parts)[0].severity == "REVIEW"
+    )  # not calibrated on the base filing
+
+
+def test_an_identity_is_used_only_if_it_reproduces_the_shown_value_on_the_base_filing():
+    """Self-calibration: a filer whose total also includes interest or other items fails the identity on its OWN base filing, so the
+    later filing's identity is not trusted: REVIEW, even where it would have said PASS or FAIL."""
+    parts = [("A", "", 1), ("B", "", 1)]
+    later = [
+        _rp("A", "1000000000"),
+        _rp("B", None),
+        _rp("GrossProfit", "9000000000"),
+        _rp("OperatingIncomeLoss", "6000000000"),
+    ]
+    good_base = [
+        _rp("GrossProfit", "9100000000", "B0"),
+        _rp("OperatingIncomeLoss", "6100000000", "B0"),
+    ]  # 3,000 = shown
+    assert _opex(later + good_base, "3000000000", parts) == []
+    # the base filing's gross profit - operating income is 3,400: the identity also carries other items there
+    bad_base = [
+        _rp("GrossProfit", "9500000000", "B0"),
+        _rp("OperatingIncomeLoss", "6100000000", "B0"),
+    ]
+    (f,) = _opex(later + bad_base, "3000000000", parts)
+    assert f.severity == "REVIEW" and "does not reproduce" in f.detail
+    # the later identity would have FAILED a wrong shown value; uncalibrated, it is still only REVIEW
+    assert _opex(later + bad_base, "2900000000", parts)[0].severity == "REVIEW"
+    # the base filing lacks the identity tags altogether: REVIEW
+    (g,) = _opex(later, "3000000000", parts)
+    assert g.severity == "REVIEW" and "absent" in g.detail

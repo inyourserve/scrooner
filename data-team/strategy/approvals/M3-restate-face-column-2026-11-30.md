@@ -22,3 +22,8 @@ Read-only live run over the 19 distinct cells stamped `restated` (signs from the
 - REVIEW: none.
 Queue: `exception_queue.live_restated_rows` files an owned OPEN row (family `RESTATED:face_column`, owner resolver) for each stamped cell the corrected rule still FAILS, so the resolver serves the latest face-column values; stamps the older rule set are filtered out.
 No certificate row was changed. Un-invalidating waits for 0139 and the approver.
+
+Revision 4 (Ritwik 2026-11-30): self-calibration. An identity is used on a later filing only if the same alternative, on the BASE filing the shown
+copy came from, reproduces the shown value at precision; otherwise REVIEW (a filer whose total also carries interest or other items). Judge:
+`_identity_total`; pending 0139: `bidn` / `it` laterals, parity test fails if the calibration is removed. Re-list unchanged: 14 valid, 5 restated,
+0 REVIEW (the BMY, GILD and MO identities all reproduce on their base filings).

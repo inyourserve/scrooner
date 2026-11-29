@@ -700,11 +700,11 @@ RESTATE_PRINTS_SQL = (
 select k.acc, k.tag, k.ddate::text, k.qtrs, lf.accession, lf.accepted, lv.value, lv.dcml
 from unnest(%(acc)s::text[], %(tag)s::text[], %(ddate)s::date[], %(qtrs)s::int[]) as k(acc, tag, ddate, qtrs)
 join fsn.filing bf on bf.accession = k.acc
-join fsn.filing lf on """
+join fsn.filing lf on lf.id = bf.id or ("""
     + FACE_FILING_SQL.format(
         d="k.ddate", q="k.qtrs", inst="%(inst)s::text[]", flow="%(flow)s::text[]"
     )
-    + """
+    + """)
 left join lateral (
     select later.value, later.dcml
     from fsn.tag lt join fsn.value later on later.filing_id = lf.id and later.tag_id = lt.id and later.ddate = k.ddate
@@ -761,18 +761,38 @@ def identity_tags(dp: str) -> list[str]:
     return sorted({t for alt in RESTATE_IDENTITIES.get(dp, ()) for t, _ in alt})
 
 
-def _identity_total(dp: str, got: dict[str, tuple]) -> tuple[Decimal, int, str] | None:
-    """(total, coarsest dcml of the identity tags present, formula) from the later filing's rows, or None."""
+def _alt_total(
+    alt: tuple[tuple[str, int], ...], got: dict[str, tuple], dp: str
+) -> tuple[Decimal, int] | None:
+    """(signed total, coarsest dcml of the identity tags present) when every tag of `alt` has a value in `got`."""
+    if not all(got.get(t) is not None and got[t][6] is not None for t, _ in alt):
+        return None
+    total = sum((sg * Decimal(got[t][6]) for t, sg in alt), Decimal(0))
+    d = min(
+        (r[7] if r[7] is not None else 32767)
+        for t, r in got.items()
+        if r[6] is not None and t in identity_tags(dp)
+    )
+    return total, d
+
+
+def _identity_total(
+    dp: str, got: dict[str, tuple], base_got: dict[str, tuple], shown: Decimal
+) -> tuple:
+    """The identity for a later filing lacking a part. The FIRST alternative whose tags the later filing prints is used, and only
+    if the same alternative, on the BASE filing the shown copy came from, reproduces the shown value at precision (self-calibration:
+    a filer whose total also includes interest or other items fails it). Returns ("ok", total, d, formula), ("uncalibrated", formula,
+    base_total | None) or ("none",)."""
     for alt in RESTATE_IDENTITIES.get(dp, ()):
-        if all(got.get(t) is not None and got[t][6] is not None for t, _ in alt):
-            total = sum((sg * Decimal(got[t][6]) for t, sg in alt), Decimal(0))
-            d = min(
-                (r[7] if r[7] is not None else 32767)
-                for t, r in got.items()
-                if r[6] is not None and t in identity_tags(dp)
-            )
-            return total, d, " ".join(f"{'+' if sg > 0 else '-'}{t}" for t, sg in alt)
-    return None
+        later = _alt_total(alt, got, dp)
+        if later is None:
+            continue
+        formula = " ".join(f"{'+' if sg > 0 else '-'}{t}" for t, sg in alt)
+        base = _alt_total(alt, base_got, dp)
+        if base is None or not _same_at_precision(shown, base[0], base[1]):
+            return ("uncalibrated", formula, None if base is None else base[0])
+        return ("ok", later[0], later[1], formula)
+    return ("none",)
 
 
 def restate_findings(
@@ -807,29 +827,40 @@ def restate_findings(
     out = []
     for dp, fy, pe, q, acc, ks, shown in todo:
         by_filing: dict[str, tuple[Any, dict[str, tuple]]] = {}
+        base_got: dict[
+            str, tuple
+        ] = {}  # the filing the shown copy came from (RESTATE_PRINTS_SQL returns it as lf = bf)
         for t in [x for x, _, _ in ks] + identity_tags(dp):
             for r in rows.get((acc, t, pe, q), ()):
-                by_filing.setdefault(r[4], (r[5], {}))[1][t] = r
+                if r[4] == acc:
+                    base_got[t] = r
+                else:
+                    by_filing.setdefault(r[4], (r[5], {}))[1][t] = r
         if not by_filing:
             continue
         later_acc, (_, got) = max(by_filing.items(), key=lambda kv: kv[1][0])
         missing = [t for t, _, _ in ks if got.get(t) is None or got[t][6] is None]
         how = f"{'+'.join(t for t, _, _ in ks)} at {pe}"
         if missing:
-            ident = _identity_total(dp, got)
-            if ident is None:
+            ident = _identity_total(dp, got, base_got, shown)
+            if ident[0] != "ok":
+                why = (
+                    "no identity rebuilds the total"
+                    if ident[0] == "none"
+                    else f"identity {ident[1]} does not reproduce the shown value on the base filing {acc} "
+                    f"({'absent' if ident[2] is None else f'{ident[2]:f}'} vs {shown:f})"
+                )
                 out.append(
                     Finding(
                         "restate",
                         dp,
                         fy,
                         "REVIEW",
-                        f"latest face-column filing {later_acc} lacks {', '.join(missing)} and no identity rebuilds the total: "
-                        "an approver reads the cell",
+                        f"latest face-column filing {later_acc} lacks {', '.join(missing)} and {why}: an approver reads the cell",
                     )
                 )
                 continue
-            later, d, how = ident[0], ident[1], f"identity {ident[2]} at {pe}"
+            later, d, how = ident[1], ident[2], f"identity {ident[3]} at {pe}"
             want = shown
         elif len(ks) == 1:
             later, want = abs(Decimal(got[ks[0][0]][6])), abs(shown)

@@ -87,9 +87,43 @@ select
                                     'CostOfGoodsAndServicesSold', 'CostsAndExpenses', 'OtherNonoperatingIncomeExpense')
                 ) idn
                 cross join lateral (
+                    select (array_agg(v.value order by v.dcml desc nulls last, v.iprx) filter (where t.tag = 'OperatingExpenses'))[1] as opx,
+                           (array_agg(v.value order by v.dcml desc nulls last, v.iprx) filter (where t.tag = 'GrossProfit'))[1] as gp,
+                           (array_agg(v.value order by v.dcml desc nulls last, v.iprx) filter (where t.tag = 'OperatingIncomeLoss'))[1] as oi,
+                           (array_agg(v.value order by v.dcml desc nulls last, v.iprx) filter (where t.tag = 'Revenues'))[1] as rev,
+                           (array_agg(v.value order by v.dcml desc nulls last, v.iprx) filter (where t.tag = 'RevenueFromContractWithCustomerExcludingAssessedTax'))[1] as rfc,
+                           (array_agg(v.value order by v.dcml desc nulls last, v.iprx) filter (where t.tag = 'CostOfGoodsAndServicesSold'))[1] as cogs,
+                           (array_agg(v.value order by v.dcml desc nulls last, v.iprx) filter (where t.tag = 'CostsAndExpenses'))[1] as ca,
+                           (array_agg(v.value order by v.dcml desc nulls last, v.iprx) filter (where t.tag = 'OtherNonoperatingIncomeExpense'))[1] as onoi,
+                           min(coalesce(v.dcml, 32767)) as dcml
+                    from fsn.value v join fsn.tag t on t.id = v.tag_id
+                    where v.filing_id = bf.id and v.ddate = c.period_end and v.qtrs = (case c.grain when 'I' then 0 else 4 end) and v.dim_id = 0
+                      and coalesce(v.coreg, '') = '' and v.value is not null and agg.nfound < agg.nkeys
+                      and c.data_point = 'operating_expenses'
+                      and t.tag in ('OperatingExpenses', 'GrossProfit', 'OperatingIncomeLoss', 'Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax',
+                                    'CostOfGoodsAndServicesSold', 'CostsAndExpenses', 'OtherNonoperatingIncomeExpense')
+                ) bidn
+                -- self-calibration: the FIRST alternative the face filing prints (alt) is used only if the same alternative on the BASE
+                -- filing reproduces the shown value at precision; otherwise the total is not rebuilt (the judge says REVIEW)
+                cross join lateral (
+                    select case when idn.opx is not null then 1
+                                when idn.gp is not null and idn.oi is not null then 2
+                                when idn.rev is not null and idn.cogs is not null and idn.oi is not null then 3
+                                when idn.rfc is not null and idn.cogs is not null and idn.oi is not null then 4
+                                when idn.ca is not null and idn.cogs is not null and idn.onoi is not null then 5 end as alt
+                ) a
+                cross join lateral (
+                    select case a.alt when 1 then idn.opx when 2 then idn.gp - idn.oi when 3 then idn.rev - idn.cogs - idn.oi
+                                      when 4 then idn.rfc - idn.cogs - idn.oi when 5 then idn.ca - idn.cogs + idn.onoi end as ltotal,
+                           case a.alt when 1 then bidn.opx when 2 then bidn.gp - bidn.oi when 3 then bidn.rev - bidn.cogs - bidn.oi
+                                      when 4 then bidn.rfc - bidn.cogs - bidn.oi when 5 then bidn.ca - bidn.cogs + bidn.onoi end as btotal
+                ) it
+                cross join lateral (
                     select case when agg.nfound = agg.nkeys and (agg.nkeys = 1 or agg.signed) then agg.total
-                                when agg.nfound < agg.nkeys then coalesce(idn.opx, idn.gp - idn.oi, idn.rev - idn.cogs - idn.oi, idn.rfc - idn.cogs - idn.oi,
-                                                                          idn.ca - idn.cogs + idn.onoi) end as total,
+                                when agg.nfound < agg.nkeys and it.btotal is not null
+                                 and (case when bidn.dcml < 0
+                                           then round(c.shown_value / power(10::numeric, -bidn.dcml)) = round(it.btotal / power(10::numeric, -bidn.dcml))
+                                           else c.shown_value = it.btotal end) then it.ltotal end as total,
                            case when agg.nfound = agg.nkeys then agg.dcml else idn.dcml end as dcml,
                            (agg.nkeys = 1 and agg.nfound = 1) as single
                 ) eff
