@@ -74,7 +74,7 @@ from scrooner_pipeline.common.polarity import is_fixed_positive
 if TYPE_CHECKING:  # import cycle: display_cert imports this module
     from scrooner_pipeline.certification.display_cert import Cell
 
-CHECKER_VERSION = "draw_check@5"  # @5: calc children all admitted, claim needs a presented gated label; @4: calc totals, registry period type, claimed element (2026-11-29 reads); @3: three-source agreement; @2: fixes from the 2026-11-24 reads
+CHECKER_VERSION = "draw_check@6"  # @6: compound R-page locators parse; @5: calc children all admitted, claim needs a presented gated label; @4: calc totals, registry period type, claimed element (2026-11-29 reads); @3: three-source agreement; @2: fixes from the 2026-11-24 reads
 AUTO_MATCH = "AUTO_MATCH"
 AUTO_MISMATCH = "AUTO_MISMATCH"
 NEEDS_READ = "NEEDS_READ"
@@ -1420,6 +1420,9 @@ def _calc_total(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck | None:
     )
 
 
+_R_PAGE = re.compile(r"\bR(\d+)\b")
+
+
 def _claimed_element(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck | None:
     """No family fact: the element the cell's claim names (the resolver/FSN structural mapping, a filer extension
     such as qcom_Interestpaidnetofinterestreceived) matches when its undimensioned fact at the period holds the shown
@@ -1429,9 +1432,11 @@ def _claimed_element(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck | None:
     is never checked against itself (@5)."""
     t = _cited_tag(c)
     gate = CLAIM_LABEL_GATE.get(c.data_point)
-    rp = (c.r_page or "").removeprefix("R")
-    if not t or gate is None or not rp.isdigit():
+    # the first R<n> of the locator: a compound one ("R89.htm; ma-20251231.htm#...") names its page first (@6)
+    m = _R_PAGE.search(c.r_page or "")
+    if not t or gate is None or m is None:
         return None
+    rp = m.group(1)
     family = {x for tags in FAMILIES.get(c.data_point, ()) for x in tags}
     names = [t] + ([t.split("_", 1)[1]] if "_" in t else [])
     for name in names:

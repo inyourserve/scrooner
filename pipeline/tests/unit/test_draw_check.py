@@ -2116,4 +2116,20 @@ def test_a_calc_total_with_a_child_outside_the_family_and_allowlist_is_not_cash(
 
 
 def test_checker_version_is_bumped_for_the_approver_review():
-    assert dck.CHECKER_VERSION == "draw_check@5"
+    assert dck.CHECKER_VERSION == "draw_check@6"
+
+
+def test_a_compound_r_page_locator_names_the_cited_page_for_a_claim():
+    # approver 2026-11-29: "R89.htm; ma-20251231.htm#..." never parsed with removeprefix("R").isdigit()
+    pe = "2018-09-30"
+    facts = [ff(QCOM_TAG, "662000000", ddate=pe)]
+    c = dataclasses.replace(
+        cell(dp="cash_paid_for_interest", value="662000000", tag=QCOM_TAG, pe=pe),
+        r_page="R89.htm; qcom-20180930.htm#interest",
+    )
+    a = chk(c, facts, [cfr(QCOM_TAG, QCOM_LABEL, report=89)])
+    assert (a.outcome, a.method) == (dck.AUTO_MATCH, "claim")
+    # the first page decides: the line on another page is not the cited one
+    assert (
+        chk(c, facts, [cfr(QCOM_TAG, QCOM_LABEL, report=4)]).outcome == dck.NEEDS_READ
+    )
