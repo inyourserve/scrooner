@@ -1574,7 +1574,13 @@ def test_canary_shards_never_run_the_proof_rule_phase(lake, monkeypatch, capsys)
         lambda conn, runner, **kw: loops.append(kw.get("proof_only", False)) or {},
     )
     base = dict(
-        ranks="1-100", shard=0, shards=1, dry_run=False, wall_clock=5, proof_only=False
+        ranks="1-100",
+        shard=0,
+        shards=1,
+        dry_run=False,
+        wall_clock=5,
+        proof_only=False,
+        out=".runs/orchestrator",
     )
     cli.cmd_work(argparse.Namespace(canary="only", **base), lake)
     assert loops == [False]  # the main loop only
