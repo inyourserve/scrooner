@@ -1,0 +1,5 @@
+data_point,fiscal_year,verdict,reader,evidence
+dividends_per_share,2019,MATCH,Ritwik (cloud) approver session_01GLmSDz8UUfjBrVex2j8ugb,"FY2020 10-K 0001535527-20-000006 Item 5 Dividend Policy: 'We have never declared or paid any cash dividends on our capital stock'; no nonzero dividend fact of any tag in any CRWD 10-K (fsn); shown 0"
+dividends_per_share,2020,MATCH,Ritwik (cloud) approver session_01GLmSDz8UUfjBrVex2j8ugb,"FY2020 10-K 0001535527-20-000006 Item 5: 'We have never declared or paid any cash dividends on our capital stock'; no nonzero dividend fact in any CRWD 10-K; shown 0"
+dividends_per_share,2023,MATCH,Ritwik (cloud) approver session_01GLmSDz8UUfjBrVex2j8ugb,"FY2023 10-K 0001535527-23-000008 Item 5: 'We have never declared or paid any cash dividends on our capital stock'; no nonzero dividend fact in any CRWD 10-K; shown 0"
+dividends_per_share,2025,MATCH,Ritwik (cloud) approver session_01GLmSDz8UUfjBrVex2j8ugb,"FY2025 10-K 0001535527-25-000009 Item 5: 'We have never declared or paid any cash dividends on our capital stock'; no nonzero dividend fact in any CRWD 10-K; shown 0"
