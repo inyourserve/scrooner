@@ -640,3 +640,39 @@ def test_sync_queues_restated_certified_cells_the_corrected_rule_still_fails(
         == 0
     )
     assert out["closed"]["OPEN"] >= 1
+
+
+def test_sync_closes_open_rows_whose_cell_is_live_not_open(db, tmp_path):
+    """2026-11-30: the committed coverage file is stale (summary-only since 2026-11-21), so an OPEN row whose cell is now
+    SHOWN_VALUE or hidden live stayed open and the gate counted it. Fails without live_not_open_cells/drop_stale_open."""
+    _proof_stubs(db)
+    for dp, disp in (
+        ("shown", "SHOWN_VALUE"),
+        ("hid", "HIDDEN_YEAR"),
+        ("still", "OPEN"),
+    ):
+        db.execute(
+            "insert into analytics.cell_display_state values (7, %s, '2020-12-31', 'FY', %s)",
+            (dp, disp),
+        )
+    db.commit()
+    rows = [
+        _cov("OPEN", "REASON", "structural_not_presented", dp=dp)
+        for dp in ("shown", "hid", "still", "nostate")
+    ]
+    eq.sync(db, _tree(tmp_path, rows))
+    got = {
+        r[0]
+        for r in db.execute(
+            "select data_point from ops.exception_queue where closed_at is null"
+        ).fetchall()
+    }
+    assert got == {"still", "nostate"}  # live OPEN stays; no live row is unknown, not closed
+
+
+def test_drop_stale_open_is_pure_and_keeps_unknown():
+    kw = dict(company_id=7, data_point="x", period_end="2020-12-31", source_path=eq.COVERAGE)
+    a = eq.Row("k1", "OPEN", "c", "f", "resolver", **kw)
+    b = eq.Row("k2", "DISAGREE", "c", "f", "proof", **kw)
+    assert eq.drop_stale_open([a, b], {(7, "x", "2020-12-31")}) == [b]
+    assert eq.drop_stale_open([a, b], None) == [a, b]

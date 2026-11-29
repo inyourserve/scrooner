@@ -440,6 +440,43 @@ def live_restated_rows(conn, root: Path = ROOT, source=None) -> list[Row] | None
     return out
 
 
+LIVE_NOT_OPEN_SQL = """
+select company_id, data_point, period_end::text
+from analytics.cell_display_state
+group by 1, 2, 3
+having not bool_or(display = 'OPEN')
+"""
+
+
+def live_not_open_cells(conn) -> set[tuple[int, str, str]] | None:
+    """Cells whose LIVE display state (analytics.cell_display_state, every grain of the period) is no longer OPEN: shown,
+    hidden row or hidden year. top100-coverage.csv is no longer rebuilt into git (summary only), so its OPEN rows go stale: a
+    cell that is now SHOWN_VALUE or hidden with evidence kept an open queue row and the gate counted it (2026-11-30: 243 of 490
+    structural_not_presented rows were SHOWN_VALUE live). None when the state table does not exist (a queue-only database)."""
+    with conn.cursor() as cur:
+        cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
+        cur.execute("select to_regclass('analytics.cell_display_state') is not null")
+        if not cur.fetchone()[0]:
+            return None
+        cur.execute(LIVE_NOT_OPEN_SQL)
+        return {(int(c), dp, pe) for c, dp, pe in cur.fetchall()}
+
+
+def drop_stale_open(rows: list[Row], not_open: set[tuple[int, str, str]] | None) -> list[Row]:
+    """Remove file-built OPEN rows whose cell is live non-OPEN. A cell with no live state row is kept (unknown is not closed)."""
+    if not not_open:
+        return rows
+    return [
+        r
+        for r in rows
+        if not (
+            r.kind == "OPEN"
+            and r.source_path == COVERAGE
+            and (r.company_id, r.data_point, r.period_end) in not_open
+        )
+    ]
+
+
 def build(
     root: Path = ROOT, extra: Sequence[Path] = (), conn=None, restate_source=None
 ) -> list[Row]:
@@ -451,6 +488,7 @@ def build(
         + failure_rows(root)
     )
     if conn is not None:
+        rows = drop_stale_open(rows, live_not_open_cells(conn))
         have = {
             (r.company_id, r.data_point, r.period_end)
             for r in rows
