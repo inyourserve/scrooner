@@ -121,8 +121,10 @@ class StructureCache:
         is not in the bucket keeps its plain structure, so member parts stay UNCHECKED and plain cells are untouched."""
         out: dict[str, FilingStructure] = {}
         for q, accs in sorted(by_quarter.items()):
-            if q in self.missing_quarters:
-                continue
+            # a quarter the bucket lacks (one filing of one company, filed after the latest set) only closes the FILE
+            # path: a filing the store holds (EDGAR-built, fsn.filing) is still read from the database. Skipping the
+            # whole quarter hid every later company's stored 2026m11 filing as "not in the bucket yet" (2026-11-29).
+            quarter_closed = q in self.missing_quarters
             have = self.loaded.setdefault(q, {})
             need = {a for a in accs if a not in have}
             if dims:
@@ -144,7 +146,7 @@ class StructureCache:
                         accession=a,
                         quarter=q,
                     )
-            if need:
+            if need and not quarter_closed:
                 try:
                     got = None
                     if dims:
