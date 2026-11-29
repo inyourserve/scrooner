@@ -60,10 +60,9 @@ permissions:
   contents: read
   actions: read
 
-# Own queue: never cancels another workflow's run. Beside top100-flow / the refresh it waits (guard step below).
-concurrency:
-  group: pipeline-orchestrator
-  cancel-in-progress: false
+# Own FIFO queue, no `concurrency:` group: a group keeps ONE pending run and cancels the older pending one (a manual tickers run
+# was at risk). Runs wait for their turn in the first job (`wait-for-turn`: no earlier run of this workflow active). Beside
+# top100-flow / the refresh it waits too (guard step below).
 
 env:
   RANKS: ${{ inputs.ranks || '1-100' }}
@@ -101,6 +100,7 @@ jobs:
           HEAVY_GUARD_SELF: pipeline-orchestrator.yml
           HEAVY_GUARD_IGNORE: ${{ env.IGNORE_BULK }}
         run: |
+          scripts/ci/heavy_job_guard.sh wait-for-turn pipeline-orchestrator.yml 330
           scripts/ci/heavy_job_guard.sh wait-for-write 330
           scripts/ci/heavy_job_guard.sh wait-for-idle 330 top100-flow.yml pipeline-refresh.yml pipeline-recompute.yml pipeline-cells-load.yml pipeline-cells-proof.yml
 

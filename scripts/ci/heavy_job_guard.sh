@@ -50,6 +50,12 @@ active_runs() {
   done
 }
 
+active_runs_status() {
+  # one status of one workflow: "<id> <status> <url>" lines; non-zero on an API error
+  gh run list --repo "$GITHUB_REPOSITORY" --workflow "$1" --status "$2" --limit 50 --json databaseId,status,url \
+    --jq '.[] | "\(.databaseId) \(.status) \(.url)"'
+}
+
 refuse_if_heavy() {
   local workflow found=0 runs
   for workflow in "${HEAVY_WORKFLOWS[@]}"; do
@@ -137,9 +143,31 @@ wait_for_idle() {
   done
 }
 
+wait_for_turn() {
+  # wait-for-turn workflow [max_minutes]: FIFO queue for a workflow that must not run beside itself. GitHub's `concurrency:`
+  # keeps ONE pending run and CANCELS the older pending one when another is dispatched (2026-11-29: that cancelled a queued
+  # 75-company re-prove). Without a concurrency group every dispatch is kept; this waits until no run of the workflow with a
+  # LOWER run id (an earlier dispatch) is in progress, queued, pending or waiting. Fails CLOSED on an API error; bounded.
+  local wf=$1 max_minutes=${2:-330} start=$SECONDS runs ids earlier waited
+  : "${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}"
+  while :; do
+    waited=$((SECONDS - start))
+    if runs=$(for st in "${ACTIVE_STATUSES[@]}"; do active_runs_status "$wf" "$st" || exit 1; done); then
+      earlier=$(awk -v me="$GITHUB_RUN_ID" 'NF && $1 + 0 < me + 0 {print $1}' <<<"$runs" | sort -u | tr '\n' ' ')
+      if [ -z "${earlier// /}" ]; then echo "my turn: no earlier $wf run is active"; return 0; fi
+      echo "waiting for earlier $wf runs (${waited}s so far): $earlier"
+    else
+      echo "::warning::could not list $wf runs; treating an earlier run as possibly active"
+    fi
+    if [ "$waited" -ge $((max_minutes * 60)) ]; then echo "::error::after ${max_minutes} minutes an earlier $wf run is still active or unknown"; exit 1; fi
+    sleep "$POLL_SECONDS"
+  done
+}
+
 case "${1:-}" in
+  wait-for-turn) shift; wait_for_turn "$@" ;;
   wait-for-idle) shift; wait_for_idle "$@" ;;
   refuse-if-heavy) refuse_if_heavy ;;
   wait-for-write) shift; wait_for_write "$@" ;;
-  *) echo "usage: $0 refuse-if-heavy | wait-for-write [max_minutes] | wait-for-idle max_minutes workflow..." >&2; exit 2 ;;
+  *) echo "usage: $0 refuse-if-heavy | wait-for-write [max_minutes] | wait-for-idle max_minutes workflow... | wait-for-turn workflow [max_minutes]" >&2; exit 2 ;;
 esac

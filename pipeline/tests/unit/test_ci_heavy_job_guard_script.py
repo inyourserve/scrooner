@@ -184,3 +184,37 @@ def test_wait_for_write_ignores_only_the_named_workflow(tmp_path):
     assert run("a", {bulk: [RUN]}).returncode == 0  # cleared
     assert run("b", {other: [RUN]}).returncode == 1  # not cleared
     assert guard(tmp_path / "c", "wait-for-write", "0", seqs={bulk: [RUN]}).returncode == 1  # no ignore set: waits
+
+
+def _turn(tmp, run_id, seqs):
+    import os as _os
+
+    _os.environ["GITHUB_RUN_ID"] = str(run_id)
+    try:
+        return guard(tmp, "wait-for-turn", "w.yml", "0", seqs=seqs)
+    finally:
+        del _os.environ["GITHUB_RUN_ID"]
+
+
+def test_wait_for_turn_is_fifo_and_never_waits_for_later_or_own_runs(tmp_path):
+    later = "900 queued https://x"
+    own = "500 in_progress https://x"
+    assert _turn(tmp_path / "a", 500, {("w.yml", "in_progress"): [own], ("w.yml", "queued"): [later]}).returncode == 0
+    earlier = "400 in_progress https://x"
+    r = _turn(tmp_path / "b", 500, {("w.yml", "in_progress"): [earlier]})
+    assert r.returncode == 1 and "400" in r.stdout  # an earlier run is active: wait (bounded to 0 min here)
+    assert _turn(tmp_path / "c", 500, {("w.yml", "pending"): ["450 pending https://x"]}).returncode == 1  # an earlier PENDING run counts
+
+
+def test_wait_for_turn_fails_closed_on_an_api_error(tmp_path):
+    r = _turn(tmp_path / "d", 500, {("w.yml", "queued"): ["FAIL"]})
+    assert r.returncode == 1 and "possibly active" in r.stdout
+
+
+def test_reprove_and_orchestrator_have_no_concurrency_group_and_queue_by_turn():
+    root = Path(__file__).parents[3] / ".github/workflows"
+    for name in ("pipeline-orchestrator-reprove.yml", "pipeline-orchestrator.yml"):
+        text = (root / name).read_text()
+        code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+        assert "\nconcurrency:" not in code, name  # a group cancels the older pending run
+        assert f"wait-for-turn {name}" in code, name

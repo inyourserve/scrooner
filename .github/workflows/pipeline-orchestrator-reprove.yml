@@ -35,9 +35,9 @@ permissions:
   contents: read
   actions: read
 
-concurrency:
-  group: pipeline-orchestrator-reprove
-  cancel-in-progress: false
+# No `concurrency:` group on purpose: a group keeps ONE pending run and cancels the older pending one when another is dispatched
+# (2026-11-29 that cancelled a queued 75-company re-prove). Runs queue FIFO through `heavy_job_guard.sh wait-for-turn` instead
+# (a run waits while any earlier run of this workflow is active), so no dispatch is ever dropped and two never run together.
 
 env:
   RANKS: ${{ inputs.ranks }}
@@ -52,9 +52,9 @@ jobs:
   # fsn.* of companies that are already loaded; the bulk FSN loads chain for hours and insert other companies' rows. It still
   # sets statement_timeout per process, runs <= 4 shards and reconnects a dropped pooler connection.
   validate:
-    name: Main only; validate inputs
+    name: Main only; validate inputs and wait for my turn
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 345
     steps:
       - name: Refuse anything but a dispatch on main
         run: |
@@ -64,6 +64,14 @@ jobs:
           printf '%s' "$RANKS" | grep -Eq '^[0-9]{1,4}-[0-9]{1,4}$' || { echo "::error::bad ranks"; exit 1; }
           printf '%s' "$LABEL" | grep -Eq '^[A-Za-z0-9@+._-]{1,60}$' || { echo "::error::bad label"; exit 1; }
           [ -z "$TICKERS" ] || printf '%s' "$TICKERS" | grep -Eq '^[A-Za-z0-9.,-]+$' || { echo "::error::bad tickers"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: scripts/ci
+      - name: Wait for my turn (FIFO; earlier runs of this workflow finish first)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/heavy_job_guard.sh wait-for-turn pipeline-orchestrator-reprove.yml 330
 
   plan:
     name: Counts before, events, plan
