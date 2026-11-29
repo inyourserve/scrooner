@@ -369,7 +369,7 @@ def test_later_filing_of_another_company_is_not_a_restatement(db):
 
 
 
-# ---- 0139: restatement is the latest FACE-COLUMN print (decision 12); parity with display_cert.restated_keys
+# ---- 0139: restatement is the latest FACE-COLUMN filing rebuilding the cell (decision 12); parity with display_cert.restate_findings
 @pytest.fixture
 def db139(db):
     db.execute(_sql("0139"))
@@ -377,59 +377,164 @@ def db139(db):
     return db
 
 
-def _anchor(c, cert, tag_ids, accession, cell, value="1"):
-    """The later filing holds the balance sheet's own total (Assets) at the cell's date: the period is a face column there."""
-    from scrooner_pipeline.certification import display_cert as dc
-
-    tid = tag_ids.get("Assets") or c.execute("insert into fsn.tag (tag, version) values ('Assets', 'v') returning id").fetchone()[0]
-    tag_ids["Assets"] = tid
-    fid = c.execute("select id from fsn.filing where accession = %s", (accession,)).fetchone()[0]
-    q = 0 if cell.grain == "I" else 4
+def _later(c, cert, acc, accepted, period, form="10-K", fye=None):
     c.execute(
-        "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) values (%s, %s, %s, %s, %s, 'USD', 0, %s)",
-        (fid, cert.company_id, tid, cell.period_end, q, value),
+        "insert into fsn.filing (accession, company_id, cik, form, fsn_set, accepted, period, fye) values (%s, %s, 'x', %s, 's', %s, %s, %s)",
+        (acc, cert.company_id, form, accepted, period, fye),
     )
     c.commit()
-    assert "Assets" in dc.RESTATE_ANCHORS_INSTANT
+
+
+def _val(c, cert, tags, acc, tag, ddate, qtrs, value, iprx=0, dcml=None):
+    if tag not in tags:
+        tags[tag] = c.execute(
+            "insert into fsn.tag (tag, version) values (%s, 'v') returning id", (tag,)
+        ).fetchone()[0]
+    fid = c.execute(
+        "select id from fsn.filing where accession = %s", (acc,)
+    ).fetchone()[0]
+    c.execute(
+        "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value, iprx, dcml) "
+        "values (%s, %s, %s, %s, %s, 'USD', 0, %s, %s, %s)",
+        (fid, cert.company_id, tags[tag], ddate, qtrs, value, iprx, dcml),
+    )
+    c.commit()
+
+
+def _st(c, cell):
+    """The target cell's own status (other cells may share the anchor tag)."""
+    return c.execute(
+        "select status from analytics.display_cell_certificate_status where data_point = %s and period_end = %s and grain = %s",
+        (cell.data_point, cell.period_end, cell.grain),
+    ).fetchone()[0]
+
+
+def _anchor(c, cert, tags, acc, cell):
+    _val(
+        c,
+        cert,
+        tags,
+        acc,
+        "Assets" if cell.grain == "I" else "Revenues",
+        cell.period_end,
+        0 if cell.grain == "I" else 4,
+        1,
+    )
 
 
 def _note_cell(cert):
     return next(
-        x for x in cert.cells
-        if x.display == "SHOWN_VALUE" and x.grain == "I" and x.restate_keys and x.restate_keys[0][0] not in ("Assets", "LiabilitiesAndStockholdersEquity")
-        and not x.restate_keys[0][1] and x.shown_value is not None
+        x
+        for x in cert.cells
+        if x.display == "SHOWN_VALUE"
+        and x.grain == "I"
+        and len(x.restate_keys) == 1
+        and x.restate_keys[0][0] not in ("Assets", "LiabilitiesAndStockholdersEquity")
+        and not x.restate_keys[0][1]
+        and x.shown_value is not None
+        and x.shown_value > 0
     )
 
 
-def _py_restated(c, cell):
+def _py_fails(c, cell):
     from scrooner_pipeline.certification import display_cert as dc
 
-    src = dc.SqlFactSource(c)
-    q = 0 if cell.grain == "I" else 4
-    keys = [(cell.accession, t, cell.period_end.isoformat(), q) for t, d in cell.restate_keys if not d]
-    return bool(dc.restated_keys(src.restate_prints(keys)))
+    signs = cell.restate_signs or (1,) * len(cell.restate_keys)
+    row = (
+        cell.data_point,
+        str(cell.fiscal_year),
+        cell.period_end.isoformat(),
+        0 if cell.grain == "I" else 4,
+        cell.accession,
+        [(t, d, sg) for (t, d), sg in zip(cell.restate_keys, signs)],
+        cell.shown_value,
+    )
+    return [
+        f
+        for f in dc.restate_findings([row], dc.SqlFactSource(c))
+        if f.severity == "FAIL"
+    ]
 
 
-def test_note_only_later_print_is_not_a_restatement_but_a_face_column_print_is(db139):
+def _y(cell, years):
+    return cell.period_end.replace(year=cell.period_end.year + years)
+
+
+def test_note_only_and_five_year_table_prints_are_not_face_columns_but_a_face_print_is(
+    db139,
+):
     db = db139
     cert = dl.parse(GILD, ROOT)
     tags = _seed(db, cert)
     cell = _note_cell(cert)
-    _print_value(db, cert, tags, cell, cell.accession, cell.shown_value)
+    key = cell.restate_keys[0][0]
     dl.load(db, cert, apply=True)
-    # a later 10-K prints a different value for the same tag and date, but only in a note (no face total at that date): MRK goodwill
-    _print_value(db, cert, tags, cell, "0000000000-27-000010", cell.shown_value - 1000000, accepted="2027-02-01", new_filing=True)
-    assert _statuses(db) == {"valid": 506}
-    assert _py_restated(db, cell) is False  # the judge agrees
-    # the same filing also prints the face total at that date: the period is a face column there, the value is a restatement
+    # 1. a later 10-K prints a different value for the same tag and date only in a note (no face total at that date): MRK goodwill
+    _later(db, cert, "0000000000-27-000010", "2027-02-01", _y(cell, 1))
+    _val(
+        db,
+        cert,
+        tags,
+        "0000000000-27-000010",
+        key,
+        cell.period_end,
+        0,
+        cell.shown_value - 10**9,
+    )
+    assert _st(db, cell) == "valid" and _py_fails(db, cell) == []
+    # 2. the face total at that date is printed, but the date is outside a 10-K's two-year balance sheet window (a five-year table)
+    _later(db, cert, "0000000000-29-000010", "2029-02-01", _y(cell, 4))
+    _val(
+        db,
+        cert,
+        tags,
+        "0000000000-29-000010",
+        key,
+        cell.period_end,
+        0,
+        cell.shown_value - 10**9,
+    )
+    _anchor(db, cert, tags, "0000000000-29-000010", cell)
+    assert _st(db, cell) == "valid" and _py_fails(db, cell) == []
+    # 3. a face column: the face total is printed at that date inside the window (the prior year-end of the next 10-K)
     _anchor(db, cert, tags, "0000000000-27-000010", cell)
-    assert _statuses(db) == {"valid": 505, "stale_restated": 1}
-    assert _py_restated(db, cell) is True
-    # a still later face-column filing that agrees with the shown copy wins: the latest face print decides
-    _print_value(db, cert, tags, cell, "0000000000-28-000010", cell.shown_value, accepted="2028-02-01", new_filing=True)
+    assert _st(db, cell) == "stale_restated" and len(_py_fails(db, cell)) == 1
+    # 4. a still later face filing that agrees with the shown copy wins: the latest face print decides
+    _later(db, cert, "0000000000-28-000010", "2028-02-01", _y(cell, 1))
+    _val(
+        db,
+        cert,
+        tags,
+        "0000000000-28-000010",
+        key,
+        cell.period_end,
+        0,
+        cell.shown_value,
+    )
     _anchor(db, cert, tags, "0000000000-28-000010", cell)
-    assert _statuses(db) == {"valid": 506}
-    assert _py_restated(db, cell) is False
+    assert _st(db, cell) == "valid" and _py_fails(db, cell) == []
+
+
+def test_a_later_face_copy_with_iprx_1_is_still_found(db139):
+    db = db139
+    cert = dl.parse(GILD, ROOT)
+    tags = _seed(db, cert)
+    cell = _note_cell(cert)
+    dl.load(db, cert, apply=True)
+    _later(db, cert, "0000000000-27-000020", "2027-02-01", _y(cell, 1))
+    _val(
+        db,
+        cert,
+        tags,
+        "0000000000-27-000020",
+        cell.restate_keys[0][0],
+        cell.period_end,
+        0,
+        cell.shown_value - 10**9,
+        iprx=1,
+    )
+    _anchor(db, cert, tags, "0000000000-27-000020", cell)
+    assert _st(db, cell) == "stale_restated" and len(_py_fails(db, cell)) == 1
 
 
 def test_rounding_in_a_later_face_print_is_not_a_restatement(db139):
@@ -437,20 +542,100 @@ def test_rounding_in_a_later_face_print_is_not_a_restatement(db139):
     cert = dl.parse(GILD, ROOT)
     tags = _seed(db, cert)
     cell = _note_cell(cert)
-    _print_value(db, cert, tags, cell, cell.accession, cell.shown_value)
-    db.execute("update fsn.value set dcml = -6")
     dl.load(db, cert, apply=True)
     unit = Decimal(10) ** 8
-    rounded = (cell.shown_value / unit).to_integral_value() * unit  # the later filing prints in hundreds of millions
+    rounded = (
+        cell.shown_value / unit
+    ).to_integral_value() * unit  # the later filing prints in hundreds of millions
     assert rounded != cell.shown_value
-    _print_value(db, cert, tags, cell, "0000000000-27-000011", rounded, accepted="2027-02-01", new_filing=True)
+    _later(db, cert, "0000000000-27-000011", "2027-02-01", _y(cell, 1))
+    _val(
+        db,
+        cert,
+        tags,
+        "0000000000-27-000011",
+        cell.restate_keys[0][0],
+        cell.period_end,
+        0,
+        rounded,
+        dcml=-8,
+    )
     _anchor(db, cert, tags, "0000000000-27-000011", cell)
-    db.execute("update fsn.value set dcml = -8 where filing_id = (select id from fsn.filing where accession = '0000000000-27-000011')")
+    assert _st(db, cell) == "valid" and _py_fails(db, cell) == []
+    db.execute(
+        "update fsn.value set value = %s where tag_id = %s and filing_id = (select id from fsn.filing where accession = '0000000000-27-000011')",
+        (rounded + unit, tags[cell.restate_keys[0][0]]),
+    )
     db.commit()
-    assert _statuses(db) == {"valid": 506}
-    assert _py_restated(db, cell) is False
-    # a real change beyond that precision is still a restatement, in both
-    db.execute("update fsn.value set value = %s where filing_id = (select id from fsn.filing where accession = '0000000000-27-000011') and tag_id = %s", (rounded + unit, tags[cell.restate_keys[0][0]]))
+    assert _st(db, cell) == "stale_restated" and len(_py_fails(db, cell)) == 1
+
+
+def _multi_cell(cert):
+    return next(
+        x
+        for x in cert.cells
+        if x.display == "SHOWN_VALUE"
+        and x.grain == "FY"
+        and len(x.restate_keys) >= 2
+        and -1 in x.restate_signs
+        and not any(d for _, d in x.restate_keys)
+        and x.shown_value is not None
+    )
+
+
+def test_a_multi_part_cell_is_compared_at_its_own_value_with_signs(db139):
+    """BMY opex FY2020: 1,095M moved between two parts, the total is the same in both 10-Ks: not a restatement."""
+    db = db139
+    cert = dl.parse(GILD, ROOT)
+    tags = _seed(db, cert)
+    cell = _multi_cell(cert)
+    n = len(cell.restate_keys)
+    assert (
+        db.execute(
+            "select count(*) from analytics.display_cell_certificate"
+        ).fetchone()[0]
+        == 0
+    )
+    dl.load(db, cert, apply=True)
+    assert db.execute(
+        "select bool_and(k ? 'sign') from analytics.display_cell_certificate c, jsonb_array_elements(c.restate_keys) k where c.data_point = %s and c.period_end = %s",
+        (cell.data_point, cell.period_end),
+    ).fetchone()[0]
+    acc = "0000000000-27-000030"
+    _later(db, cert, acc, "2027-02-01", _y(cell, 1))
+    _anchor(db, cert, tags, acc, cell)
+    # the later filing prints the parts split differently but summing (signed) to the shown value
+    vals = [Decimal(1000) * (i + 1) for i in range(n)]
+    signed = sum(sg * v for sg, v in zip(cell.restate_signs, vals))
+    vals[0] += cell.shown_value - signed
+    if cell.restate_signs[0] < 0:
+        vals[0] = vals[0] * 1
+    signed = sum(sg * v for sg, v in zip(cell.restate_signs, vals))
+    assert signed == cell.shown_value
+    for (t, _), v in zip(cell.restate_keys, vals):
+        _val(db, cert, tags, acc, t, cell.period_end, 4, v)
+    assert _st(db, cell) == "valid" and _py_fails(db, cell) == []
+    # the same split with a changed total IS a restatement; a part moving alone is not
+    db.execute(
+        "update fsn.value set value = value + 10000000000 where tag_id = %s and filing_id = (select id from fsn.filing where accession = %s)",
+        (tags[cell.restate_keys[1][0]], acc),
+    )
     db.commit()
-    assert _statuses(db) == {"valid": 505, "stale_restated": 1}
-    assert _py_restated(db, cell) is True
+    assert _st(db, cell) == "stale_restated" and len(_py_fails(db, cell)) == 1
+
+
+def test_restate_sql_in_0139_is_this_template():
+    """The view text is display_cert's templates with the view's expressions: the judge and the view cannot drift apart silently."""
+    from scrooner_pipeline.certification import display_cert as dc
+
+    q = "(case c.grain when 'I' then 0 else 4 end)"
+    face = dc.FACE_FILING_SQL.format(
+        d="c.period_end",
+        q=q,
+        inst="array['Assets', 'LiabilitiesAndStockholdersEquity']",
+        flow="array['Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'NetIncomeLoss', 'ProfitLoss', 'NetCashProvidedByUsedInOperatingActivities']",
+    )
+    assert face in _sql("0139")
+    assert (
+        "iprx = base.iprx" not in _sql("0139").split("dimensioned keys: unchanged")[0]
+    )

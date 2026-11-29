@@ -1640,79 +1640,110 @@ def test_not_disclosed_search_must_cover_every_presenting_filing():
     ]
 
 
-# ---- restatement census (decision 12, 2026-11-29): the latest FACE-COLUMN print is the authoritative copy
+# ---- restatement census (decision 12, 2026-11-29): the latest FACE-COLUMN filing rebuilds the cell
 def _rp(
-    base,
-    later,
-    face,
-    acc="L1",
+    tag,
+    value,
+    later="L1",
     accepted="2022-02-25",
-    bd=-6,
-    ld=-6,
-    tag="Goodwill",
+    dcml=-6,
     pe="2019-12-31",
     q=0,
+    acc="B0",
 ):
-    # RESTATE_PRINTS_SQL row: base acc, tag, ddate, qtrs, base value, base dcml, later acc, accepted, later value, later dcml, face
-    return ("B0", tag, pe, q, D(base), bd, acc, accepted, D(later), ld, face)
+    # RESTATE_PRINTS_SQL row (face filings only): base acc, tag, ddate, qtrs, later acc, accepted, later value (None: part missing), dcml
+    return (acc, tag, pe, q, later, accepted, None if value is None else D(value), dcml)
 
 
-def _restate(rows, cells=None):
+def _restate(rows, shown, parts):
     src = dc.BundleFactSource({"restate_prints": rows})
-    cells = cells or [("goodwill", "2019", "2019-12-31", 0, "B0", [("Goodwill", "")])]
+    cells = [("g", "2019", "2019-12-31", 0, "B0", parts, D(shown))]
     return dc.restate_findings(cells, src)
 
 
-def test_restate_note_only_print_never_supersedes_but_a_face_column_print_does():
-    # MRK FY2019 goodwill: the FY2021 10-K prints 18,069 only in a note (its face balance sheet has 2020 and 2021)
-    assert _restate([_rp("19425000000", "18069000000", False)]) == []
-    # RTX-like: a later 10-K recasts the period as a face column
-    (f,) = _restate([_rp("19425000000", "18069000000", True)])
+ONE = [("Goodwill", "", 1)]
+
+
+def test_restate_single_tag_cell_fails_only_on_a_face_filing_that_differs():
+    # no face filing at all (MRK FY2019: the FY2021 10-K prints 18,069 only in a note): nothing to compare, no finding
+    assert _restate([], "19425000000", ONE) == []
+    (f,) = _restate([_rp("Goodwill", "18069000000")], "19425000000", ONE)
     assert (f.check, f.severity) == ("restate", "FAIL")
     assert f.detail.startswith("shown_is_not_the_authoritative_copy")
-    # the same value in a face column is no restatement
-    assert _restate([_rp("19425000000", "19425000000", True)]) == []
-    # the LATEST face print decides: an earlier differing face print is superseded by a later agreeing one
+    assert _restate([_rp("Goodwill", "19425000000")], "19425000000", ONE) == []
+    # the LATEST face filing decides, whichever order the rows arrive in
+    older_diff = _rp("Goodwill", "4000000000", "L1", "2021-01-01")
+    newer_same = _rp("Goodwill", "5000000000", "L2", "2022-01-01")
+    assert _restate([older_diff, newer_same], "5000000000", ONE) == []
+    assert _restate([newer_same, older_diff], "5000000000", ONE) == []
+    assert (
+        len(
+            _restate(
+                [
+                    _rp("Goodwill", "5000000000", "L1", "2021-01-01"),
+                    _rp("Goodwill", "4000000000", "L2", "2022-01-01"),
+                ],
+                "5000000000",
+                ONE,
+            )
+        )
+        == 1
+    )
+    # magnitude for a single tag (display sign conventions differ by row)
+    assert _restate([_rp("Goodwill", "-5000000000")], "5000000000", ONE) == []
+    # rounding at the coarser precision is no restatement; a change beyond it is
+    assert _restate([_rp("Goodwill", "1700000000", dcml=-8)], "1693000000", ONE) == []
+    assert (
+        len(_restate([_rp("Goodwill", "1800000000", dcml=-8)], "1693000000", ONE)) == 1
+    )
+    # a dimensioned key is not this check's
+    assert _restate([_rp("Goodwill", "1")], "2", [("Goodwill", "A=B", 1)]) == []
+
+
+def test_restate_multi_part_cell_is_rebuilt_as_a_signed_sum_at_its_own_value():
+    """BMY opex FY2020: 1,095M moved from R&D to Acquired IPRD; the total is 39,930 in both 10-Ks (approver run 46300659748)."""
+    parts = [("SGA", "", 1), ("RD", "", 1), ("IPRD", "", 1), ("Amort", "", 1)]
+    moved = [
+        _rp("SGA", "7661000000"),
+        _rp("RD", "10048000000"),
+        _rp("IPRD", "12533000000"),
+        _rp("Amort", "9688000000"),
+    ]
+    assert _restate(moved, "39930000000", parts) == []
+    changed = [
+        _rp("SGA", "7661000000"),
+        _rp("RD", "10048000000"),
+        _rp("IPRD", "12533000000"),
+        _rp("Amort", "9700000000"),
+    ]
+    assert len(_restate(changed, "39930000000", parts)) == 1
+    # signs: gross profit = revenue - cost
+    gp = [("Rev", "", 1), ("Cost", "", -1)]
     assert (
         _restate(
-            [
-                _rp("5000000000", "4000000000", True, "L1", "2021-01-01"),
-                _rp("5000000000", "5000000000", True, "L2", "2022-01-01"),
-            ]
+            [_rp("Rev", "10000000000"), _rp("Cost", "4000000000")], "6000000000", gp
         )
         == []
     )
     assert (
         len(
             _restate(
-                [
-                    _rp("5000000000", "5000000000", True, "L1", "2021-01-01"),
-                    _rp("5000000000", "4000000000", True, "L2", "2022-01-01"),
-                ]
+                [_rp("Rev", "10000000000"), _rp("Cost", "4000000000")],
+                "14000000000",
+                gp,
             )
         )
         == 1
     )
-    # a later note mention does not undo an earlier face recast, and does not create one
-    assert (
-        len(
-            _restate(
-                [
-                    _rp("5000000000", "4000000000", True, "L1", "2021-01-01"),
-                    _rp("5000000000", "5000000000", False, "L2", "2022-01-01"),
-                ]
-            )
-        )
-        == 1
+    # a face filing lacking a part cannot rebuild the cell: INFO, never a FAIL
+    (i,) = _restate(
+        [
+            _rp("SGA", "7661000000"),
+            _rp("RD", "10048000000"),
+            _rp("IPRD", None),
+            _rp("Amort", "9688000000"),
+        ],
+        "39930000000",
+        parts,
     )
-    # rounding at the coarser precision of the two copies is no restatement; a change beyond it is
-    assert _restate([_rp("1693000000", "1700000000", True, ld=-8)]) == []
-    assert len(_restate([_rp("1693000000", "1800000000", True, ld=-8)])) == 1
-    # dimensioned keys are not this check's; a cell with no key is skipped
-    assert (
-        _restate(
-            [_rp("1", "2", True)],
-            [("g", "2019", "2019-12-31", 0, "B0", [("Goodwill", "A=B")])],
-        )
-        == []
-    )
+    assert i.severity == "INFO"

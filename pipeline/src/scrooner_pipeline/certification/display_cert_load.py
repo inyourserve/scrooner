@@ -55,6 +55,9 @@ class CertCell:
     ]  # (tag, dims) the restatement check compares
     evidence: str
     result: str
+    # sign of each restate key's part in the cell's sum (parallel to restate_keys); () when unknown. Stored in restate_keys so the
+    # restatement check can rebuild a multi-part cell at its own value (0139).
+    restate_signs: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -146,6 +149,16 @@ def _restate_keys(cell: dict) -> tuple[tuple[str, str], ...]:
     return ((cell["tag"], ""),) if cell["tag"] else ()
 
 
+def _restate_signs(cell: dict) -> tuple[int, ...]:
+    """The sign of each _restate_keys entry's part (the first part of a repeated key decides)."""
+    if cell["display"] != "SHOWN_VALUE" or not cell["parts"]:
+        return ()
+    first: dict[tuple[str, str], int] = {}
+    for p in cell["parts"]:
+        first.setdefault((p["tag"], p.get("dims") or ""), int(p.get("sign", 1)))
+    return tuple(first.values())
+
+
 def parse(json_path: Path, repo_root: Path) -> Certificate:
     """Validate one certificate against the schema and its coverage file. Raises ValueError on any disagreement."""
     name = json_path.name
@@ -220,6 +233,7 @@ def parse(json_path: Path, repo_root: Path) -> Certificate:
                 _restate_keys(c),
                 c["evidence"],
                 c["result"],
+                _restate_signs(c),
             )
         )
     drawn = sum(1 for x in cells if x.evidence == "drawn")
@@ -279,7 +293,13 @@ def rows(cert: Certificate) -> list[tuple]:
             c.accession,
             c.r_page,
             c.tag,
-            Jsonb([{"tag": t, "dims": d} for t, d in c.restate_keys]),
+            Jsonb(
+                [
+                    {"tag": t, "dims": d}
+                    | ({"sign": c.restate_signs[i]} if c.restate_signs else {})
+                    for i, (t, d) in enumerate(c.restate_keys)
+                ]
+            ),
             c.evidence,
             c.result,
             cert.sample_hash,

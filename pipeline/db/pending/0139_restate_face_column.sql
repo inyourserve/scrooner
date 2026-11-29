@@ -6,6 +6,9 @@
 -- precision of the two copies. The judge runs the same rule (display_cert.restated_keys / restate_findings; parity test
 -- test_display_cert_load.py). Only the view and function change; certificate rows are NOT touched here: rows already stamped
 -- 'restated' stay stamped until the approver decides (query in M3 note).
+-- Revised 2026-11-30 after the approver review (8c12bdad2): (a) a multi-part cell is compared at its own value (signed sum of the
+-- same parts in the latest face filing), (b) iprx is not compared across filings, (c) the face test is bounded to the later
+-- filing's face window (10-K: instants own and prior year-end, flows own and two prior years; 10-Q: instants own and prior FYE).
 -- ROLLBACK: re-apply the 0134 definitions of the view and function.
 create or replace view analytics.display_cell_certificate_status as
 with latest as (
@@ -23,41 +26,57 @@ select
           or (c.hide_class is not null and ds.hide_class is distinct from c.hide_class) then 'stale_display'::text
         when c.display = 'SHOWN_VALUE' and ds.evidence_accession is distinct from c.accession then 'stale_accession'::text
         when c.display = 'SHOWN_VALUE' and (
-            -- undimensioned keys: the LATEST later periodic filing that prints the period AS A FACE COLUMN (it holds the face
-            -- statement's own total undimensioned at that date and duration) decides; a note, a multi-year table or a recast
-            -- mention that is not a face column never supersedes (decision 12, doc 02, 2026-11-29). A difference below the
-            -- coarser XBRL precision of the two copies is rounding, not a restatement. Mirrors display_cert.restated_keys.
+            -- undimensioned keys (every key of the cell undimensioned): the LATEST later periodic filing that prints the period AS A
+            -- FACE COLUMN (face statement total at that date, date inside that filing's face window) rebuilds the cell: the signed
+            -- sum of the same parts (a single tag: its magnitude) against the shown value, at the coarser XBRL precision. Parts
+            -- are signed by restate_keys.sign (loader >= 2026-11-30); rows without it are skipped for multi-part cells until
+            -- backfilled. Mirrors display_cert.restate_findings; face text = display_cert.FACE_FILING_SQL.
             exists (
                 select 1
-                from jsonb_to_recordset(c.restate_keys) as k(tag text, dims text)
-                join fsn.tag bt on bt.tag = k.tag
-                join fsn.filing bf on bf.accession = c.accession
-                join fsn.value base on base.filing_id = bf.id and base.tag_id = bt.id and base.ddate = c.period_end
-                                   and base.qtrs = case c.grain when 'I' then 0 else 4 end and base.dim_id = 0
+                from fsn.filing bf
                 cross join lateral (
-                    select later.value, later.dcml
-                    from fsn.tag lt
-                    join fsn.value later on later.company_id = c.company_id and later.tag_id = lt.id and later.ddate = base.ddate
-                                        and later.qtrs = base.qtrs and later.dim_id = 0 and later.uom = base.uom
-                                        and later.iprx = base.iprx and later.coreg = base.coreg and later.filing_id <> base.filing_id
-                    join fsn.filing lf on lf.id = later.filing_id and lf.company_id = c.company_id and lf.accepted > bf.accepted
-                                      and lf.form ~ '^(10-K|10-Q|20-F|40-F)'
-                    where lt.tag = bt.tag and later.value is not null
-                      and exists (
-                          select 1 from fsn.value a join fsn.tag at on at.id = a.tag_id
-                          where a.filing_id = lf.id and a.ddate = base.ddate and a.qtrs = base.qtrs and a.dim_id = 0
-                            and coalesce(a.coreg, '') = '' and a.value is not null
-                            and at.tag = any(case when base.qtrs = 0 then array['Assets', 'LiabilitiesAndStockholdersEquity']
-                                else array['Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'NetIncomeLoss',
-                                           'ProfitLoss', 'NetCashProvidedByUsedInOperatingActivities'] end))
+                    select lf.id, lf.accepted from fsn.filing lf
+                    where lf.company_id = bf.company_id and lf.accepted > bf.accepted and lf.form ~ '^(10-K|10-Q|20-F|40-F)'
+  and (case when lf.form ~ '^(10-K|20-F|40-F)' then
+        (case when (case c.grain when 'I' then 0 else 4 end) = 0 then (abs(c.period_end - lf.period) <= 10 or abs(c.period_end - (lf.period - interval '1 year')::date) <= 10)
+              else (abs(c.period_end - lf.period) <= 10 or abs(c.period_end - (lf.period - interval '1 year')::date) <= 10
+                    or abs(c.period_end - (lf.period - interval '2 year')::date) <= 10) end)
+      else ((case c.grain when 'I' then 0 else 4 end) = 0 and (abs(c.period_end - lf.period) <= 10
+              or (lf.fye is not null and to_char(c.period_end, 'MMDD') = lf.fye and c.period_end < lf.period and c.period_end >= lf.period - 366))) end)
+  and exists (select 1 from fsn.value a join fsn.tag at on at.id = a.tag_id
+          where a.filing_id = lf.id and a.ddate = c.period_end and a.qtrs = (case c.grain when 'I' then 0 else 4 end) and a.dim_id = 0
+            and coalesce(a.coreg, '') = '' and a.value is not null
+            and at.tag = any(case when (case c.grain when 'I' then 0 else 4 end) = 0 then array['Assets', 'LiabilitiesAndStockholdersEquity'] else array['Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'NetIncomeLoss', 'ProfitLoss', 'NetCashProvidedByUsedInOperatingActivities'] end))
                     order by lf.accepted desc
                     limit 1
-                ) lat
-                where coalesce(k.dims, '') = ''
-                  and lat.value is distinct from base.value
-                  and not (least(coalesce(base.dcml, 32767), coalesce(lat.dcml, 32767)) < 0
-                           and round(base.value / power(10::numeric, -least(coalesce(base.dcml, 32767), coalesce(lat.dcml, 32767))))
-                             = round(lat.value / power(10::numeric, -least(coalesce(base.dcml, 32767), coalesce(lat.dcml, 32767)))))
+                ) face
+                cross join lateral (
+                    select count(*) as nkeys, count(pv.value) as nfound,
+                           sum(coalesce(k.sign, 1) * pv.value) as total,
+                           min(coalesce(pv.dcml, 32767)) as dcml,
+                           bool_and(k.sign is not null) as signed
+                    from jsonb_to_recordset(c.restate_keys) as k(tag text, dims text, sign int)
+                    left join lateral (
+                        select later.value, later.dcml
+                        from fsn.tag lt
+                        join fsn.value later on later.filing_id = face.id and later.tag_id = lt.id and later.ddate = c.period_end
+                                            and later.qtrs = (case c.grain when 'I' then 0 else 4 end) and later.dim_id = 0 and coalesce(later.coreg, '') = ''
+                                            and later.value is not null
+                        where lt.tag = k.tag
+                        order by later.dcml desc nulls last, later.iprx
+                        limit 1
+                    ) pv on true
+                ) agg
+                where bf.accession = c.accession
+                  and not exists (select 1 from jsonb_to_recordset(c.restate_keys) as k2(dims text) where coalesce(k2.dims, '') <> '')
+                  and agg.nkeys > 0 and agg.nfound = agg.nkeys and (agg.nkeys = 1 or agg.signed)
+                  and not (case when least(agg.dcml, 32767) < 0
+                            then round((case when agg.nkeys = 1 then abs(c.shown_value) else c.shown_value end)
+                                       / power(10::numeric, -agg.dcml))
+                               = round((case when agg.nkeys = 1 then abs(agg.total) else agg.total end)
+                                       / power(10::numeric, -agg.dcml))
+                            else (case when agg.nkeys = 1 then abs(c.shown_value) else c.shown_value end)
+                               = (case when agg.nkeys = 1 then abs(agg.total) else agg.total end) end)
             )
             -- dimensioned keys: unchanged from 0134 (any later periodic filing with a different value)
             or exists (
@@ -73,7 +92,7 @@ select
                                   and lf.form ~ '^(10-K|10-Q|20-F|40-F)'
                 join fsn.value later on later.filing_id = lf.id and later.tag_id = lt.id and later.ddate = base.ddate
                                     and later.qtrs = base.qtrs and later.uom = base.uom and later.dim_id = base.dim_id
-                                    and later.iprx = base.iprx and later.coreg = base.coreg
+                                    and later.coreg = base.coreg
                 where later.value is distinct from base.value
             )
         ) then 'stale_restated'::text

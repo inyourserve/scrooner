@@ -662,8 +662,13 @@ group by 1
 # Decision 12 (doc 02, 2026-11-29): the latest filing that prints the period AS A FACE COLUMN is the authoritative copy. A note,
 # a multi-year table or a recast mention that is not a face column never supersedes. Face-column test (Ritwik 2026-11-30): the
 # later filing holds the face statement's own total undimensioned at that date and duration (Assets for the balance sheet,
-# Revenues / net income / operating cash flow for the flow statements). fsn.value has no column and fsn.line ties a tag to a
-# report, not to a date, so joining value to line would put a note-only date on the face page.
+# Revenues / net income / operating cash flow for the flow statements) AND the date lies in that filing's face window: a 10-K
+# prints instants at its own and the prior year-end and flows for its own and the two prior years; a 10-Q prints instants at its
+# own date and the prior fiscal year-end (and no whole-year flow). Five-year selected-data tables carry Revenues and NetIncomeLoss
+# at older dates, so an anchor alone proves nothing. A cell with parts is compared at ITS OWN value: the signed sum of the same
+# parts in the later face filing against the shown value (BMY opex FY2020: 1,095M moved from R&D to Acquired IPRD, the total is
+# 39,930 in both 10-Ks). fsn.value has no column and fsn.line ties a tag to a report, not to a date. `iprx` marks duplicates
+# WITHIN one filing, so it is never compared across filings.
 RESTATE_ANCHORS_INSTANT = ("Assets", "LiabilitiesAndStockholdersEquity")
 RESTATE_ANCHORS_FLOW = (
     "Revenues",
@@ -672,32 +677,49 @@ RESTATE_ANCHORS_FLOW = (
     "ProfitLoss",
     "NetCashProvidedByUsedInOperatingActivities",
 )
-# keys: unnest of (base accession, tag, ddate, qtrs). Later periodic filings of the SAME company that print the same tag (any
-# taxonomy version) undimensioned at that date and duration; `face` says whether that later filing has the anchor total there.
-RESTATE_PRINTS_SQL = """
-select k.acc, k.tag, k.ddate::text, k.qtrs, base.value, base.dcml, lf.accession, lf.accepted, later.value, later.dcml,
-       exists (select 1 from fsn.value a join fsn.tag at on at.id = a.tag_id
-               where a.filing_id = lf.id and a.ddate = k.ddate and a.qtrs = k.qtrs and a.dim_id = 0
-                 and coalesce(a.coreg, '') = '' and a.value is not null
-                 and at.tag = any(case when k.qtrs = 0 then %(inst)s::text[] else %(flow)s::text[] end)) as face
+# {d}: the cell's date expression, {q}: its duration (0 instant, 4 year); `lf` is the later filing. Pending migration 0139 holds the
+# same text with c.period_end and the grain's qtrs (test_restate_sql_in_0139_is_this_template).
+FACE_WINDOW_SQL = """(case when lf.form ~ '^(10-K|20-F|40-F)' then
+        (case when {q} = 0 then (abs({d} - lf.period) <= 10 or abs({d} - (lf.period - interval '1 year')::date) <= 10)
+              else (abs({d} - lf.period) <= 10 or abs({d} - (lf.period - interval '1 year')::date) <= 10
+                    or abs({d} - (lf.period - interval '2 year')::date) <= 10) end)
+      else ({q} = 0 and (abs({d} - lf.period) <= 10
+              or (lf.fye is not null and to_char({d}, 'MMDD') = lf.fye and {d} < lf.period and {d} >= lf.period - 366))) end)"""
+FACE_ANCHOR_SQL = """exists (select 1 from fsn.value a join fsn.tag at on at.id = a.tag_id
+          where a.filing_id = lf.id and a.ddate = {d} and a.qtrs = {q} and a.dim_id = 0
+            and coalesce(a.coreg, '') = '' and a.value is not null
+            and at.tag = any(case when {q} = 0 then {inst} else {flow} end))"""
+FACE_FILING_SQL = (
+    "lf.company_id = bf.company_id and lf.accepted > bf.accepted and lf.form ~ '^(10-K|10-Q|20-F|40-F)'\n  and "
+    + FACE_WINDOW_SQL
+    + "\n  and "
+    + FACE_ANCHOR_SQL
+)
+RESTATE_PRINTS_SQL = (
+    """
+select k.acc, k.tag, k.ddate::text, k.qtrs, lf.accession, lf.accepted, lv.value, lv.dcml
 from unnest(%(acc)s::text[], %(tag)s::text[], %(ddate)s::date[], %(qtrs)s::int[]) as k(acc, tag, ddate, qtrs)
 join fsn.filing bf on bf.accession = k.acc
-join fsn.tag bt on bt.tag = k.tag
-join fsn.value base on base.filing_id = bf.id and base.tag_id = bt.id and base.ddate = k.ddate and base.qtrs = k.qtrs
-                   and base.dim_id = 0 and coalesce(base.coreg, '') = ''
-join fsn.tag lt on lt.tag = k.tag
-join fsn.value later on later.company_id = bf.company_id and later.tag_id = lt.id and later.ddate = k.ddate
-                    and later.qtrs = k.qtrs and later.dim_id = 0 and later.uom = base.uom and later.iprx = base.iprx
-                    and later.coreg = base.coreg and later.filing_id <> bf.id
-join fsn.filing lf on lf.id = later.filing_id and lf.company_id = bf.company_id and lf.accepted > bf.accepted
-                  and lf.form ~ '^(10-K|10-Q|20-F|40-F)'
-where later.value is not null and base.value is not null
+join fsn.filing lf on """
+    + FACE_FILING_SQL.format(
+        d="k.ddate", q="k.qtrs", inst="%(inst)s::text[]", flow="%(flow)s::text[]"
+    )
+    + """
+left join lateral (
+    select later.value, later.dcml
+    from fsn.tag lt join fsn.value later on later.filing_id = lf.id and later.tag_id = lt.id and later.ddate = k.ddate
+                                        and later.qtrs = k.qtrs and later.dim_id = 0 and coalesce(later.coreg, '') = ''
+                                        and later.value is not null
+    where lt.tag = k.tag
+    order by later.dcml desc nulls last, later.iprx
+    limit 1
+) lv on true
 """
+)
 
 
-def _same_at_precision(a: Decimal, ad, b: Decimal, bd) -> bool:
-    """Equal at the coarser XBRL precision of the two copies (a later 10-Q printing 1.7B for 1,693M is rounding, not a restatement)."""
-    d = min(x for x in (ad, bd, 32767) if x is not None)
+def _same_at_precision(a: Decimal, b: Decimal, d: int) -> bool:
+    """Equal at the coarser XBRL precision d (a later 10-Q printing 1.7B for 1,693M is rounding, not a restatement)."""
     if d >= 0:
         return a == b
     unit = Decimal(10) ** (-d)
@@ -706,57 +728,66 @@ def _same_at_precision(a: Decimal, ad, b: Decimal, bd) -> bool:
     )
 
 
-def restated_keys(rows: Iterable[tuple]) -> dict[tuple[str, str, str, int], str]:
-    """(base accession, tag, ddate, qtrs) -> evidence, for each key whose LATEST face-column print differs from the base copy.
-    `rows` are RESTATE_PRINTS_SQL rows. Non-face prints (notes, multi-year tables) are ignored: they never supersede."""
-    latest: dict[tuple, tuple] = {}
-    for r in rows:
-        if not r[10]:  # not a face column
-            continue
-        key = (r[0], r[1], r[2], int(r[3]))
-        if key not in latest or r[7] > latest[key][7]:
-            latest[key] = r
-    out = {}
-    for key, r in latest.items():
-        if not _same_at_precision(Decimal(r[4]), r[5], Decimal(r[8]), r[9]):
-            out[key] = (
-                f"{r[1]} at {r[2]}: shown copy {Decimal(r[4]):f} ({r[0]}), later face-column print {Decimal(r[8]):f} ({r[6]})"
-            )
-    return out
-
-
-def cell_restate_keys(
-    accession: str, tags: Iterable[str], period_end: str, qtrs: int
-) -> list[tuple[str, str, str, int]]:
-    return [(accession, t, period_end, qtrs) for t in dict.fromkeys(tags) if t]
-
-
 def restate_findings(
-    cells: Iterable[tuple[str, str, str, int, str, list[tuple[str, str]]]],
+    cells: Iterable[
+        tuple[str, str, str, int, str, list[tuple[str, str, int]], Decimal | None]
+    ],
     source,
 ) -> list[Finding]:
-    """The shared check. cells: (data_point, fiscal_year, period_end, qtrs, accession, [(tag, dims)]). One read for all of them.
-    A cell FAILS (shown_is_not_the_authoritative_copy) when a key's latest face-column print differs from the shown copy."""
+    """The shared check. cells: (data_point, fiscal_year, period_end, qtrs, accession, [(tag, dims, sign)], shown_value).
+    Per cell, the LATEST later periodic filing printing the date as a face column (RESTATE_PRINTS_SQL) rebuilds the cell: the
+    signed sum of the same parts (a single tag: its magnitude) against the shown value at the coarser precision. FAIL
+    (shown_is_not_the_authoritative_copy) when it differs. A face filing lacking one of the parts cannot rebuild the cell: INFO.
+    Cells with a dimensioned key are not this check's (the SQL view still checks those)."""
     todo = []
-    for dp, fy, pe, q, acc, keys in cells:
-        ks = cell_restate_keys(acc, [t for t, d in keys if not d], pe, q)
-        if ks:
-            todo.append((dp, fy, ks))
-    allkeys = sorted({k for _, _, ks in todo for k in ks})
+    for dp, fy, pe, q, acc, keys, shown in cells:
+        if shown is None or not keys or any(d for _, d, _ in keys):
+            continue
+        todo.append((dp, fy, pe, q, acc, list(dict.fromkeys(keys)), shown))
+    allkeys = sorted(
+        {(acc, t, pe, q) for _, _, pe, q, acc, ks, _ in todo for t, _, _ in ks}
+    )
     if not allkeys:
         return []
-    hit = restated_keys(source.restate_prints(allkeys))
+    rows: dict[tuple, list[tuple]] = defaultdict(list)
+    for r in source.restate_prints(allkeys):
+        rows[(r[0], r[1], r[2], int(r[3]))].append(r)
     out = []
-    for dp, fy, ks in todo:
-        ev = [hit[k] for k in ks if k in hit]
-        if ev:
+    for dp, fy, pe, q, acc, ks, shown in todo:
+        by_filing: dict[str, tuple[object, dict[str, tuple]]] = {}
+        for t, _, _ in ks:
+            for r in rows.get((acc, t, pe, q), ()):
+                by_filing.setdefault(r[4], (r[5], {}))[1][t] = r
+        if not by_filing:
+            continue
+        later_acc, (_, got) = max(by_filing.items(), key=lambda kv: kv[1][0])
+        missing = [t for t, _, _ in ks if got.get(t) is None or got[t][6] is None]
+        if missing:
+            out.append(
+                Finding(
+                    "restate",
+                    dp,
+                    fy,
+                    "INFO",
+                    f"latest face-column filing {later_acc} lacks {', '.join(missing)}: cannot rebuild the cell",
+                )
+            )
+            continue
+        if len(ks) == 1:
+            later, want = abs(Decimal(got[ks[0][0]][6])), abs(shown)
+        else:
+            later = sum((sg * Decimal(got[t][6]) for t, _, sg in ks), Decimal(0))
+            want = shown
+        d = min((got[t][7] if got[t][7] is not None else 32767) for t, _, _ in ks)
+        if not _same_at_precision(want, later, d):
             out.append(
                 Finding(
                     "restate",
                     dp,
                     fy,
                     "FAIL",
-                    "shown_is_not_the_authoritative_copy: " + "; ".join(ev),
+                    f"shown_is_not_the_authoritative_copy: shown {want:f}, latest face-column filing {later_acc} "
+                    f"gives {later:f} ({'+'.join(t for t, _, _ in ks)} at {pe})",
                 )
             )
     return out
@@ -1957,7 +1988,8 @@ def certify(
                     c.period_end,
                     c.qtrs,
                     c.accession,
-                    [(t.tag, t.dims) for t in terms(c)],
+                    [(t.tag, t.dims, t.sign) for t in terms(c)],
+                    c.value,
                 )
                 for c in p.cells
                 if c.display == SHOWN and (c.tag or c.parts)
