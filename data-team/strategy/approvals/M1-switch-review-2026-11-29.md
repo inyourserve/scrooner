@@ -78,3 +78,11 @@ With CRM cleared, I'd recommend the switch for AMZN, XOM, T and NEE, and for the
 - **No proof rows were lost.** All 19 still have their latest DISAGREE row, under a `_resolved` name: stockholders_equity_resolved for company 251 FY2015 and FY2017-22, cash_flow_financing_resolved and cash_flow_investing_resolved for 85, cash_and_equivalents_resolved for 108 and 1813, depreciation_and_amortization_resolved for 1236, capex_resolved for 3083, total_debt_resolved for 5261, operating_income_resolved for 1196, and gross_profit_resolved for 5203.
 - **Root cause:** `exception_queue.live_disagree_rows` (c00e70b1d) and the requeue note's re-count both join `cell_display_state.data_point = cell_proof.data_point_name` exactly. Most proof rows carry the `_resolved` suffix, so 120 of the 159 template DISAGREE cells never enter the join. That gives the note's "39", and the 19 cells look as if they have no proof row. The test fixtures insert unsuffixed names, so the test couldn't catch it.
 - **Fix:** join on `data_point_name in (data_point, data_point || '_resolved')`, or on the shared `certification.model.base_name`. Then add a fixture row named `<dp>_resolved` that the test must queue, and check that it fails without the fix.
+
+## Fifth re-review after 5c8bae3c1 (2026-11-30, live read-only): gate met, switch recommended
+
+- **Part 1:** 0 served DISAGREE.
+- **Part 2:** I re-counted with my own join (latest proof per company, data point, grain and period, joined on `data_point_name in (data_point, data_point||'_resolved')` and grain). 159 template cells have a latest DISAGREE proof, **0 served and 0 without an owned open queue row**. The requeue note's 167 is a superset of these.
+- **Earlier conditions:** combined badges (ce9954d4f) and proof before serving (all 26 new annual cells PROVEN) still hold.
+
+**Verdict: the restated gate (doc 02, 2026-11-29 item 2) is met, and I recommend the M1 write switch** (`FSN_NIGHTLY_STAGE=write` + `HYBRID_NEW_PATH=on`). This is a review, not an authorization. Flipping it is a production write and needs the founder's own typed words in the session that applies it.
