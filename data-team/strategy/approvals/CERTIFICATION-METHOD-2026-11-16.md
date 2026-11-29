@@ -88,3 +88,7 @@ Founder goal: certify 5,000 companies fast. The drawn cells were read against th
 - The read queue (mismatches first) is `data-team/strategy/certification/draw-check-top100-reads-2026-11-22.csv`, and the per-company counts are in `draw-check-top100-summary-2026-11-22.csv`.
 - The largest mismatch class is accounts_receivable (25: MU, CVX, BMY, VLO, QCOM, ACN). In each case a combined "receivables" face line is shown while the same filing tags the narrow trade receivable, which registry step 2 (X16) prefers.
 - **NOT DISCLOSED year hides (doc 02, Dhairya ruling 2026-11-22, main 850315d0):** a `verified_absent` year for a data point off the allowlist passes only if its quote records a full-text search that found no amount, and the quote names a scope covering every filing that presents the period: the company's CIK and `10-K`, plus `10-Q` for a balance-sheet (instant) data point, since a 10-Q shows the prior year-end column. The printed-line test still applies on top.
+
+
+## Amendment 2026-11-29: cohort sample (founder decision, doc 02)
+A single stratified draw across a cohort may serve as each member company's sample when (a) the pooled 95% upper error bound is at most 1.5%, and (b) each company has at least one drawn cell in every data-point family it shows. Census checks, per-ticker registry rows and approver-only verdicts are unchanged. Any company whose census fails is not certified, whatever the cohort sample shows.
