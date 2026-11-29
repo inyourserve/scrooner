@@ -33,6 +33,7 @@ def cmd_plan(a, conn) -> int:
     members = cohort.resolve(conn, a.ranks)
     out: dict = {"cohort": len(members), "ranks": a.ranks}
     out["templates"] = producers.seed_templates(conn, members, write=not a.dry_run)
+    out["proof_rule_events"], cur_rules = producers.proof_rule_versions(conn)
     out["new_filing_events"] = producers.new_filings(conn, members)
     out["rank_change_events"] = producers.rank_changes(conn, members, a.ranks)
     if a.base and a.head:
@@ -46,7 +47,10 @@ def cmd_plan(a, conn) -> int:
     # ONE batch per run, in rank order: resolver-data-refresh commits once per batch, never once per company
     out["resolver_batch"] = ",".join(m.ticker for m in miss[: a.resolver_batch])
     rep = planner.plan_events(
-        conn, planner.DbRuleUsage(conn), cohort=ciks, dry_run=a.dry_run
+        conn,
+        planner.ProofRuleUsage(conn, cur_rules, planner.DbRuleUsage(conn)),
+        cohort=ciks,
+        dry_run=a.dry_run,
     )
     out["planned"] = {
         k: getattr(rep, k)

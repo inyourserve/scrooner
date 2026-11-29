@@ -61,6 +61,54 @@ class DbRuleUsage:
         return sorted(r[0] for r in rows) or None
 
 
+class ProofRuleUsage:
+    """Companies whose stored proof rows used a proof rule at a version that is no longer current (proof/rules.py): the
+    cells `proof_stale` reports until a scoped re-prove runs. One read-only scan of analytics.cell_proof for ALL rules
+    (cached), so a bump of one rule re-proves only the companies whose rows recorded it at an older version. A rule id
+    is `proof:<rule>`; anything else is delegated to `fallback` (DbRuleUsage). Rows without a rules record (legacy) are
+    stamped by the scoped run itself and are not selected here; a cell that would only now start to use a rule is not
+    knowable from stored rows (the daily sweep and the floor bump cover those)."""
+
+    def __init__(
+        self,
+        conn: psycopg.Connection,
+        current: dict[str, int],
+        fallback: RuleUsage | None = None,
+        timeout: str = "300s",
+    ):
+        self.conn, self.current, self.fallback, self.timeout = (
+            conn,
+            current,
+            fallback,
+            timeout,
+        )
+        self._stale: dict[str, list[str]] | None = None
+
+    def stale(self) -> dict[str, list[str]]:
+        if self._stale is None:
+            self.conn.execute(f"set statement_timeout = '{self.timeout}'")
+            rows = self.conn.execute(
+                """select distinct c.cik, r.key
+                   from analytics.cell_proof p join core.company c on c.id = p.company_id,
+                        jsonb_each_text(p.checks -> 'rules') r
+                   where jsonb_typeof(p.checks -> 'rules') = 'object'
+                     and r.value::int is distinct from (%s::jsonb ->> r.key)::int""",
+                (json.dumps(self.current),),
+            ).fetchall()
+            out: dict[str, list[str]] = {}
+            for cik, rid in rows:
+                out.setdefault(rid, []).append(cik)
+            self._stale = {k: sorted(v) for k, v in out.items()}
+        return self._stale
+
+    def companies(self, rule_id: str) -> list[str] | None:
+        if rule_id.startswith("proof:"):
+            return self.stale().get(
+                rule_id.removeprefix("proof:"), []
+            )  # [] = answered: nobody is stale
+        return self.fallback.companies(rule_id) if self.fallback else None
+
+
 @dataclass
 class PlanReport:
     events: int = 0

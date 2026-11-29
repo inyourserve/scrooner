@@ -125,6 +125,28 @@ def rule_changes(
     }
 
 
+def proof_rule_versions(
+    conn: psycopg.Connection, root: Path = ROOT
+) -> tuple[int, dict[str, int]]:
+    """One rule_version event per registered proof rule at its CURRENT version (idempotent per version: a bump is a new
+    event, an unchanged rule adds nothing). The event is company-agnostic ('*'); the planner scopes it through
+    planner.ProofRuleUsage to the companies whose stored rows are at an older version. Returns (new events, versions)."""
+    from scrooner_pipeline.proof import rules
+
+    cur = {rid: r.version for rid, r in sorted(rules.RULES.items())}
+    new = 0
+    with conn.transaction():
+        for rid, v in cur.items():
+            new += emit_event(
+                conn,
+                cik="*",
+                cause="rule_version",
+                versions={"rule": f"proof:{rid}", "version": v, "from_stage": 3},
+                source="proof_rules",
+            )
+    return new, cur
+
+
 def rank_changes(conn: psycopg.Connection, members, rank_set: str) -> int:
     """Members that have never been served (they entered the rank set) get a rank_change event."""
     served = {

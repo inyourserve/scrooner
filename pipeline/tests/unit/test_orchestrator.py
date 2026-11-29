@@ -593,3 +593,30 @@ def test_resolver_missing_lists_fsn_companies_without_a_file_in_rank_order(lake,
     got = producers.resolver_missing(lake, ms, tmp_path)
     assert [m.ticker for m in got] == ["AAA"]  # BBB has its file; CCC has no FSN yet (blocked_on_ingest, not a resolver job)
     assert producers.resolver_ready(ms, tmp_path) == {"222"}
+
+
+# ---- proof rule bumps: re-prove only the affected companies --------------------------------------------------------
+def test_proof_rule_bump_replans_only_companies_with_stale_rows(lake):
+    from scrooner_pipeline.proof import rules
+
+    lake.execute("create schema if not exists analytics")
+    lake.execute("create table analytics.cell_proof (id bigserial primary key, company_id bigint, checks jsonb)")
+    cur = {rid: r.version for rid, r in rules.RULES.items()}
+    rid = "resolver_beats_combined"
+    stale = {"rules": {rid: cur[rid] - 1, "authority_tag_sum": cur["authority_tag_sum"]}}  # company 1: used rid at the old version
+    fresh = {"rules": {rid: cur[rid]}}                                                       # company 2: at the current version
+    gone = {"rules": {"no_such_rule": 1}}                                                    # company 3: a rule that no longer exists
+    legacy = {}                                                                              # company 4: legacy row, no record
+    for cid, chk in ((1, stale), (2, fresh), (3, gone), (4, legacy)):
+        lake.execute("insert into analytics.cell_proof (company_id, checks) values (%s, %s::jsonb)", (cid, json.dumps(chk)))
+    lake.execute("insert into core.company values (3,'333','CCC'),(4,'444','DDD')")
+    new, versions = producers.proof_rule_versions(lake)
+    assert new == len(rules.RULES) and versions[rid] == cur[rid]
+    assert producers.proof_rule_versions(lake)[0] == 0  # idempotent: an unchanged rule adds no event
+    usage = planner.ProofRuleUsage(lake, versions)
+    assert usage.companies(f"proof:{rid}") == ["111"]  # only company 1 recorded this rule at an older version
+    assert usage.companies("proof:authority_tag_sum") == []  # answered, nobody stale
+    assert usage.stale()["no_such_rule"] == ["333"]
+    rep = planner.plan_events(lake, usage)
+    assert rep.queued == 1 and items(lake) == [("111", 3, "pending", ["rule_version"], False)]
+    assert rep.unscoped == 0
