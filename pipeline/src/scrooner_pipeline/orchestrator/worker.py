@@ -509,11 +509,15 @@ def work_loop(
                 ciks=ciks,
             )
         if item is None:
+            # wait only for an item THIS worker could claim (same eligibility as the claim): an ingest worker waiting on another
+            # phase's retry_wait item sat idle for hours (2026-11-29), and so would a worker on an item with an open dead letter
             nxt = conn.execute(
-                """select extract(epoch from min(next_attempt_at) - now()) from ops.work_item
-                   where status = 'retry_wait' and dry_run = %s and mod(cik::bigint, %s) = %s
-                     and ((versions::text like %s) = %s)""",
-                (dry_run, shards, shard, '%"proof_only": true%', proof_only),
+                f"""select extract(epoch from min(w.next_attempt_at) - now()) from ops.work_item w
+                   where w.status = 'retry_wait' and w.dry_run = %s and ((w.versions::text like %s) = %s)
+                     and (%s::text[] is null or w.cik = any(%s::text[]))
+                     and not exists (select 1 from ops.work_dead_letter d where d.cik = w.cik and d.resolved_at is null)
+                     and ({FILTER_INGEST if ingest_only else FILTER_SHARD})""",
+                (dry_run, '%"proof_only": true%', proof_only, ciks, ciks),
             ).fetchone()[0]
             conn.commit()
             if (

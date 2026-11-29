@@ -1612,3 +1612,32 @@ def test_the_lease_outlasts_the_slowest_flow():
     assert (
         worker.LEASE_SECONDS >= 2 * 3600
     )  # JPM's flow runs ~50 minutes; a 30-minute lease re-queued a running item
+
+
+def test_an_ingest_worker_does_not_wait_for_another_phases_retry(conn):
+    """2026-11-29: the ingest job idled for hours because a stage-3 item sat in retry_wait; it must exit at once when no stage-1 item
+    is waiting. The same holds for an item with an open dead letter (nobody can claim it)."""
+    import time as _t
+
+    queue(conn, "1")  # a stage-3 item
+    conn.execute(
+        "update ops.work_item set status='retry_wait', next_attempt_at=now()+interval '1 hour'"
+    )
+    t0 = _t.monotonic()
+    out = worker.work_loop(
+        conn,
+        Fake(),
+        ingest_only=True,
+        wall_clock_s=60,
+        idle_wait_s=5,
+        log=lambda s: None,
+    )
+    assert _t.monotonic() - t0 < 5 and out["done"] == 0
+    wid = conn.execute("select id from ops.work_item").fetchone()[0]
+    conn.execute(
+        "insert into ops.work_dead_letter (work_item_id, cik, error_class, error, attempts) values (%s,'1','x','e',3)",
+        (wid,),
+    )
+    t0 = _t.monotonic()
+    worker.work_loop(conn, Fake(), wall_clock_s=60, idle_wait_s=5, log=lambda s: None)
+    assert _t.monotonic() - t0 < 5
