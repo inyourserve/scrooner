@@ -22,6 +22,7 @@ from typing import Any, Protocol
 
 import psycopg
 
+from .worker import has_flag
 from .store import (
     DEFAULT_FROM_STAGE,
     STAGE_ORDER,
@@ -75,6 +76,7 @@ class ProofRuleUsage:
         current: dict[str, int],
         fallback: RuleUsage | None = None,
         timeout: str = "300s",
+        selectorless: Collection[str] = (),
     ):
         self.conn, self.current, self.fallback, self.timeout = (
             conn,
@@ -82,7 +84,25 @@ class ProofRuleUsage:
             fallback,
             timeout,
         )
+        # rules proof/rules.py cannot select stored cells for (no `applies` predicate: a check-key-only rule is recorded on a
+        # row only after it has run on it). A NEW such rule never reaches rows judged before it existed, so its affected
+        # companies are every company with an open verdict (DISAGREE / UNCHECKED), re-proved in full. Narrowing this needs a
+        # selector on the rule (scrooner-f1's proof/rules.py); until then this superset is the safe answer.
+        self.selectorless = set(selectorless)
         self._stale: dict[str, list[str]] | None = None
+        self._open: list[str] | None = None
+
+    def open_verdict_companies(self) -> list[str]:
+        if self._open is None:
+            self.conn.execute(f"set statement_timeout = '{self.timeout}'")
+            self._open = sorted(
+                r[0]
+                for r in self.conn.execute(
+                    """select distinct c.cik from analytics.cell_proof p join core.company c on c.id = p.company_id
+                       where p.verdict in ('DISAGREE', 'UNCHECKED')"""
+                ).fetchall()
+            )
+        return self._open
 
     def stale(self) -> dict[str, list[str]]:
         if self._stale is None:
@@ -103,9 +123,11 @@ class ProofRuleUsage:
 
     def companies(self, rule_id: str) -> list[str] | None:
         if rule_id.startswith("proof:"):
-            return self.stale().get(
-                rule_id.removeprefix("proof:"), []
-            )  # [] = answered: nobody is stale
+            rid = rule_id.removeprefix("proof:")
+            out = set(self.stale().get(rid, []))  # [] = answered: nobody is stale
+            if rid in self.selectorless:
+                out |= set(self.open_verdict_companies())
+            return sorted(out)
         return self.fallback.companies(rule_id) if self.fallback else None
 
 
@@ -213,6 +235,8 @@ def plan_events(
                 _plan_one(conn, ev_id, c, cause, versions, dry_run)
                 for c in sorted(set(ciks))
             ]
+            if "deferred" in results:
+                continue  # leave the event unplanned (planned_at stays null): the next plan run retries it
             if unscoped:
                 outcome = "unscoped"
             elif not results:
@@ -267,6 +291,10 @@ def _plan_one(
         outcome = "blocked_on_ingest" if blocked else "queued"
     else:
         wid, old_stage, causes, old_versions, old_status = queued
+        if has_flag(old_versions, "proof_only") != has_flag(ev_versions, "proof_only"):
+            # a re-prove (stage 4 only) and a full flow never share an item: the flow would be skipped or the re-prove
+            # would write served values. The event stays unplanned for the next run, after the queued item is done.
+            return "deferred"
         merged = _merge_versions(old_versions, cause, ev_versions)
         new_stage = min(old_stage, from_stage, key=stage_index)
         if merged != old_versions or new_stage != old_stage:

@@ -906,7 +906,7 @@ def test_proof_rule_bump_replans_only_companies_with_stale_rows(lake):
             (cid, json.dumps(chk)),
         )
     lake.execute("insert into core.company values (3,'333','CCC'),(4,'444','DDD')")
-    new, versions = producers.proof_rule_versions(lake)
+    new, versions, selectorless = producers.proof_rule_versions(lake)
     assert new == len(rules.RULES) and versions[rid] == cur[rid]
     assert (
         producers.proof_rule_versions(lake)[0] == 0
@@ -919,7 +919,7 @@ def test_proof_rule_bump_replans_only_companies_with_stale_rows(lake):
     assert usage.stale()["no_such_rule"] == ["333"]
     rep = planner.plan_events(lake, usage)
     assert rep.queued == 1 and items(lake) == [
-        ("111", 3, "pending", ["rule_version"], False)
+        ("111", 4, "pending", ["rule_version"], False)
     ]
     assert rep.unscoped == 0
 
@@ -1156,3 +1156,87 @@ def test_only_stale_flag_reaches_the_proof_command(lake, monkeypatch, tmp_path, 
         and "--only-stale" in cmds[0]
         and "--full" in cmds[0]
     )
+
+
+def _cell_proof_table(lake):
+    lake.execute("create schema if not exists analytics")
+    lake.execute(
+        "create table if not exists analytics.cell_proof (id bigserial primary key, company_id bigint, checks jsonb, verdict text)"
+    )
+
+
+def test_a_new_rule_reaches_cells_judged_before_it_existed(lake, monkeypatch, tmp_path):
+    """The ORCL/CRM defect (2026-11-29): identity_costs_and_expenses v1 and perimeter_family_total v1 landed, but their cells
+    carry no record of the rule (it never ran on them), so a stale-by-record check selects nothing and `proof --write` rewrote
+    0 cells. A NEW rule must plan a full proof-only re-prove for every company holding an open verdict (the rule has no
+    stored-cell selector), and only those. This fails if the new rule leaves its cells un-reproved."""
+    from scrooner_pipeline.proof import rules
+
+    monkeypatch.setitem(
+        rules.RULES,
+        "brand_new_rule",
+        rules.Rule(
+            "brand_new_rule", 1, legacy_version=0, check_keys=("brand_new_rule",)
+        ),
+    )
+    _cell_proof_table(lake)
+    lake.execute("insert into core.company values (3,'333','CCC'),(4,'444','DDD')")
+    lake.execute("insert into fsn.filing values (91,'333','c-1')")
+    rec = json.dumps({"rules": {"component_sum_authority": 3}})
+    for cid, verdict in (
+        (1, "DISAGREE"),
+        (2, "PROVEN"),
+        (3, "UNCHECKED"),
+        (4, "PROVEN"),
+    ):
+        lake.execute(
+            "insert into analytics.cell_proof (company_id, checks, verdict) values (%s, %s::jsonb, %s)",
+            (cid, rec, verdict),
+        )
+    new, cur, selectorless = producers.proof_rule_versions(lake)
+    assert "brand_new_rule" in selectorless
+    usage = planner.ProofRuleUsage(lake, cur, selectorless=selectorless)
+    assert usage.companies("proof:brand_new_rule") == [
+        "111",
+        "333",
+    ]  # the two with an open verdict; PROVEN-only companies stay out
+    planner.plan_events(lake, usage)
+    got = {r[0]: r[1:] for r in items(lake, "causes = '{rule_version}'")}
+    assert set(got) == {"111", "333"} and all(v[0] == 4 for v in got.values())
+    # the item is a full proof-only re-prove: the runner passes --full and runs no flow
+    cmds = []
+
+    def run_cmd(cmd, *, log, env=None, cwd=None, timeout=0):
+        cmds.append(cmd)
+        return 0, "cell-proof: {}\n"
+
+    members = {
+        "111": cohort.Member(1, "AAA", 1, "111"),
+        "333": cohort.Member(3, "CCC", 3, "333"),
+    }
+    r = stages.FlowRunner(lake, members, tmp_path / "out", root=tmp_path, run=run_cmd)
+    assert loop(lake, r, proof_only=True)["done"] == 2
+    assert all("--full" in c and "--write" in c for c in cmds) and len(cmds) == 2
+
+
+def test_rule_event_never_merges_into_a_flow_item_and_waits_for_it(lake):
+    _cell_proof_table(lake)
+    queue(lake, "111")  # a normal flow item is queued for the company
+    lake.execute(
+        "insert into analytics.cell_proof (company_id, checks, verdict) values (1, '{}'::jsonb, 'DISAGREE')"
+    )
+    new, cur, selectorless = producers.proof_rule_versions(lake)
+    usage = planner.ProofRuleUsage(lake, cur, selectorless=selectorless)
+    planner.plan_events(lake, usage)
+    assert [r[0] for r in items(lake)] == ["111"] and items(lake)[0][3] == [
+        "rule_version"
+    ]  # still ONE item, the flow
+    assert (
+        lake.execute(
+            "select count(*) from ops.pipeline_event where planned_at is null and cik = '*'"
+        ).fetchone()[0]
+        > 0
+    )  # deferred
+    lake.execute("update ops.work_item set status = 'done', finished_at = now()")
+    rep = planner.plan_events(lake, usage)
+    assert rep.queued >= 1 and any(r[1] == 4 for r in items(lake, "status = 'pending'"))

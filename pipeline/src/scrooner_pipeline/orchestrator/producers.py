@@ -127,13 +127,15 @@ def rule_changes(
 
 def proof_rule_versions(
     conn: psycopg.Connection, root: Path = ROOT
-) -> tuple[int, dict[str, int]]:
+) -> tuple[int, dict[str, int], set[str]]:
     """One rule_version event per registered proof rule at its CURRENT version (idempotent per version: a bump is a new
-    event, an unchanged rule adds nothing). The event is company-agnostic ('*'); the planner scopes it through
-    planner.ProofRuleUsage to the companies whose stored rows are at an older version. Returns (new events, versions)."""
+    event, an unchanged rule adds nothing). The event is company-agnostic ('*') and a proof-only, full re-prove (stage 4:
+    a proof rule changes verdicts, never resolver output, so no flow runs and no served value is written); the planner
+    scopes it through planner.ProofRuleUsage. Returns (new events, versions, rule ids without a stored-cell selector)."""
     from scrooner_pipeline.proof import rules
 
     cur = {rid: r.version for rid, r in sorted(rules.RULES.items())}
+    selectorless = {rid for rid, r in rules.RULES.items() if r.applies is None}
     new = 0
     with conn.transaction():
         for rid, v in cur.items():
@@ -141,10 +143,16 @@ def proof_rule_versions(
                 conn,
                 cik="*",
                 cause="rule_version",
-                versions={"rule": f"proof:{rid}", "version": v, "from_stage": 3},
+                versions={
+                    "rule": f"proof:{rid}",
+                    "version": v,
+                    "from_stage": 4,
+                    "proof_only": True,
+                    "full": True,
+                },
                 source="proof_rules",
             )
-    return new, cur
+    return new, cur, selectorless
 
 
 def rank_changes(conn: psycopg.Connection, members, rank_set: str) -> int:

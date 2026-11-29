@@ -166,7 +166,9 @@ def cmd_plan(a, conn) -> int:
         return cmd_plan_tickers(a, conn, members)
     out: dict = {"cohort": len(members), "ranks": a.ranks}
     out["templates"] = producers.seed_templates(conn, members, write=not a.dry_run)
-    out["proof_rule_events"], cur_rules = producers.proof_rule_versions(conn)
+    out["proof_rule_events"], cur_rules, selectorless = producers.proof_rule_versions(
+        conn
+    )
     out["new_filing_events"] = producers.new_filings(conn, members)
     out["rank_change_events"] = producers.rank_changes(conn, members, a.ranks)
     if a.base and a.head:
@@ -181,7 +183,9 @@ def cmd_plan(a, conn) -> int:
     out["resolver_batch"] = ",".join(m.ticker for m in miss[: a.resolver_batch])
     rep = planner.plan_events(
         conn,
-        planner.ProofRuleUsage(conn, cur_rules, planner.DbRuleUsage(conn)),
+        planner.ProofRuleUsage(
+            conn, cur_rules, planner.DbRuleUsage(conn), selectorless=selectorless
+        ),
         cohort=ciks,
         dry_run=a.dry_run,
     )
@@ -243,7 +247,30 @@ def cmd_work(a, conn, ingest: bool = False) -> int:
         served_versions=served,
         wall_clock_s=a.wall_clock,
     )
-    print(json.dumps({"tally": tally, "shard": a.shard, "ingest": ingest}))
+    proof_tally = None
+    if not ingest and not getattr(a, "proof_only", False) and a.shard < 4:
+        # proof-rule re-proves planned by this run's events (stage 4 only): at most 4 shards, modulus 4
+        proof_tally = worker.work_loop(
+            conn,
+            runner,
+            proof_only=True,
+            ciks=[m.cik for m in members],
+            shard=a.shard,
+            shards=4,
+            dry_run=a.dry_run,
+            served_versions=None,
+            wall_clock_s=a.wall_clock,
+        )
+    print(
+        json.dumps(
+            {
+                "tally": tally,
+                "proof_tally": proof_tally,
+                "shard": a.shard,
+                "ingest": ingest,
+            }
+        )
+    )
     return 0
 
 
