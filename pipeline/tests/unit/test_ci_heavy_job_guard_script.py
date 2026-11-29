@@ -225,3 +225,13 @@ def test_reprove_workflow_uses_the_planned_shard_count_for_the_modulus():
     cik % 4 != 0 was never claimed and the run succeeded having done nothing."""
     text = (Path(__file__).parents[3] / ".github/workflows/pipeline-orchestrator-reprove.yml").read_text()
     assert "--shards ${{ needs.plan.outputs.shards }}" in text and "--shards 4 --wall-clock" not in text
+
+
+def test_scheduled_orchestrator_sweeps_5000_companies_with_at_most_4_shards_after_the_nightly():
+    text = (Path(__file__).parents[3] / ".github/workflows/pipeline-orchestrator.yml").read_text()
+    assert "(github.event_name != 'workflow_dispatch' && '1-5000')" in text
+    assert "(github.event_name != 'workflow_dispatch' && '4')" in text  # at most 4 shards on a scheduled or push run
+    assert 'cron: "17 3 * * *"' in text  # after the nightly refresh (12:23Z nominal, observed ends up to 01:34Z)
+    assert "pipeline-refresh.yml" in text.split("wait-for-idle", 1)[1].split("\n", 1)[0]  # never beside a running nightly
+    assert "timeout-minutes: 345" in text and "$((WALL * 60))" in text  # wall-clock capped; leftovers stay queued
+    assert "needs.canary-gate.result == 'success'" in text  # the canary gate stays in place

@@ -1632,7 +1632,9 @@ def test_an_ingest_worker_does_not_wait_for_another_phases_retry(conn):
         idle_wait_s=1,
         log=lambda s: None,
     )
-    assert _t.monotonic() - t0 < 2.5 and out["done"] == 0  # the buggy loop waited out the wall clock
+    assert (
+        _t.monotonic() - t0 < 2.5 and out["done"] == 0
+    )  # the buggy loop waited out the wall clock
     wid = conn.execute("select id from ops.work_item").fetchone()[0]
     conn.execute(
         "insert into ops.work_dead_letter (work_item_id, cik, error_class, error, attempts) values (%s,'1','x','e',3)",
@@ -1641,3 +1643,107 @@ def test_an_ingest_worker_does_not_wait_for_another_phases_retry(conn):
     t0 = _t.monotonic()
     worker.work_loop(conn, Fake(), wall_clock_s=8, idle_wait_s=1, log=lambda s: None)
     assert _t.monotonic() - t0 < 2.5
+
+
+def test_templates_are_seeded_only_for_companies_with_fsn_filings(tmpl):
+    lake, root = tmpl
+    lake.execute(
+        "insert into core.company values (3,'333','CCC')"
+    )  # no fsn.filing row: waiting for ingest
+    ms = [cohort.Member(1, "AAA", 1, "111"), cohort.Member(3, "CCC", 3, "333")]
+    out = producers.seed_templates(lake, ms, root)
+    assert out["missing"] == 1 and out["seeded"] == 1
+    assert (
+        lake.execute(
+            "select count(*) from analytics.company_data_point_template where company_id = 3"
+        ).fetchone()[0]
+        == 0
+    )
+
+
+def test_a_5000_company_sweep_plans_fsn_companies_and_blocks_the_rest(lake):
+    """The scheduled sweep covers ranks 1-5,000 from the universe: companies with an FSN load are planned, the others wait as
+    blocked_on_ingest, and a second sweep plans nothing new."""
+    import time as _t
+
+    n = 600
+    ms = [
+        cohort.Member(1000 + i, f"S{i}", 10_000 + i, str(70_000 + i)) for i in range(n)
+    ]
+    lake.execute(
+        "insert into fsn.filing select 5000 + g, (70000 + g)::text, 'a-' || g from generate_series(0, %s) g where g %% 4 = 0",
+        (n - 1,),
+    )
+    t0 = _t.monotonic()
+    assert producers.rank_changes(lake, ms, "1001-1600") == n
+    rep = planner.plan_events(lake, cohort={m.cik for m in ms})
+    assert rep.queued == n // 4 and rep.blocked_on_ingest == n - n // 4
+    cur = {m.cik: {"detector": "d1", "filings": "f"} for m in ms}
+    again = planner.sweep(lake, cur)
+    assert again.queued == 0  # every company already has a queued or blocked item
+    assert _t.monotonic() - t0 < 60
+    st = dict(
+        lake.execute("select status, count(*) from ops.work_item group by 1").fetchall()
+    )
+    assert st == {"pending": n // 4, "blocked_on_ingest": n - n // 4}
+    # the inputs of a blocked company arrive (an FSN load): the planner releases it
+    lake.execute("insert into fsn.filing values (9999, '70001', 'late')")
+    planner.plan_events(lake)
+    assert (
+        lake.execute("select status from ops.work_item where cik = '70001'").fetchone()[
+            0
+        ]
+        == "pending"
+    )
+
+
+def test_stages_3_and_5_work_for_a_company_of_any_rank(conn, tmp_path):
+    """Stage 3 exports coverage through the 5,000-company rank source and stage 5 files a request for rank 2,500, not only 1-100."""
+    cmds, run_cmd = _gate_repo(tmp_path)
+    (tmp_path / "doc/data-moat/team/top1000/universe_5000.csv").write_text(
+        "rank,ticker,company_id\n2500,ZZZ,77\n"
+    )
+    (tmp_path / "data-team/tags/line_map/resolver/ZZZ.csv").write_text("ticker\nZZZ\n")
+    run = tmp_path / ".runs/top100_flow"
+    (run / "flow_results.tsv").write_text(
+        "10:00Z\t77\tZZZ shown 5/5 100 open=0 GATE_READY\n"
+    )
+    (run / "run_c77/coverage").mkdir(parents=True)
+    (run / "run_c77/coverage/top100-coverage-summary.csv").write_text("a\n")
+    seen = []
+
+    def run2(cmd, *, log, env=None, cwd=None, timeout=0):
+        seen.append((cmd, env))
+        if "top100_gate.py" in " ".join(cmd):
+            pub = Path(cmd[cmd.index("--out-dir") + 1])
+            (pub / "gate.json").write_text(json.dumps({"decision": "PASS"}))
+            (pub / "ZZZ-coverage-2026-11-30.csv").write_text("a\n1\n")
+            (pub / "ZZZ-request-2026-11-30.md").write_text("# r\n")
+            return 0, ""
+        return 0, ""
+
+    m = cohort.Member(2500, "ZZZ", 77, "9")
+    r = stages.FlowRunner(conn, {"9": m}, tmp_path / "out", root=tmp_path, run=run2)
+    queue(conn, "9")
+    wid = conn.execute("select id from ops.work_item").fetchone()[0]
+    item = worker.Item(wid, "9", 3, [], {}, False, 0)
+    r.stage3(item)
+    flow_env = next(e for c, e in seen if "top100_flow.sh" in " ".join(c))
+    assert flow_env["TOP100_RANK_SOURCE"].endswith("universe_5000.csv")
+    _stage4_row(conn, wid, {"held": None})
+    assert r.stage5(item).detail["filed"] is True
+    assert conn.execute("select ticker from ops.certify_request").fetchall() == [
+        ("ZZZ",)
+    ]
+
+
+def test_new_filing_events_are_incremental_only_a_company_with_no_fsn_load_waits_for_the_bulk_loader(
+    lake,
+):
+    lake.execute("insert into core.company values (3,'333','CCC')")
+    lake.execute(
+        "insert into core.filing values (9,3,'c-1','10-K','2024-12-31')"
+    )  # CCC has core filings but no FSN row at all
+    ms = [cohort.Member(1, "AAA", 1, "111"), cohort.Member(3, "CCC", 3, "333")]
+    assert producers.new_filings(lake, ms) == 1  # AAA's missing 10-Q only
+    assert lake.execute("select cik from ops.pipeline_event").fetchall() == [("111",)]

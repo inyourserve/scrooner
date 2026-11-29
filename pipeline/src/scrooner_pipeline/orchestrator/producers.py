@@ -39,7 +39,9 @@ SHARED_RULES = re.compile(r"^data-team/tags/line_map/rules/([^/]+)$")
 
 
 def new_filings(conn: psycopg.Connection, members, since: str = SINCE) -> int:
-    """One new_filing event per company with periodic filings in core.filing and not in fsn.filing."""
+    """One new_filing event per company that HAS an FSN load and periodic filings in core.filing that fsn.filing lacks (an incremental
+    load). A company with no FSN load at all is the bulk loader's job (pipeline-fsn-load-bulk, SEC bulk sets): it waits as
+    blocked_on_ingest instead of costing ~15 SEC requests per filing at 1 request/second (4,379 companies would take days)."""
     conn.execute("set statement_timeout = '120s'")
     ciks = [m.cik for m in members]
     rows = conn.execute(
@@ -47,6 +49,7 @@ def new_filings(conn: psycopg.Connection, members, since: str = SINCE) -> int:
            from core.filing f join core.company c on c.id = f.company_id
            where c.cik = any(%s) and f.form = any(%s) and f.period_of_report >= %s
              and not exists (select 1 from fsn.filing x where x.accession = f.accession_number)
+             and exists (select 1 from fsn.filing y where y.cik = c.cik)
            group by c.cik""",
         (ciks, list(PERIODIC), since),
     ).fetchall()
@@ -204,7 +207,7 @@ def rank_changes(conn: psycopg.Connection, members, rank_set: str) -> int:
 def seed_templates(
     conn: psycopg.Connection, members, root: Path = ROOT, *, write: bool = True
 ) -> dict[str, Any]:
-    """Seed the sector_default template (mapper/sector_templates.py, the catalog plan) for cohort members that have no
+    """Seed the sector_default template (mapper/sector_templates.py, the catalog plan) for cohort members that have FSN filings and no
     analytics.company_data_point_template row, then emit one template_change event each. A company with no template cannot
     be proved or gated (scrooner-36, M6-PREP: ranks 1,001-5,000 are unseeded). One transaction, batched (write_plan); a
     company whose sector group has no template definition is reported in `failed` and gets no event. write=False (dry run)
@@ -217,7 +220,16 @@ def seed_templates(
             "select distinct company_id from analytics.company_data_point_template"
         )
     }
-    todo = [m for m in members if m.company_id not in have]
+    # only companies that HAVE filings in the FSN store can run stages 3-5; a company waiting for ingest is seeded when it lands
+    # (a 5,000-company sweep must not write ~100 template rows for each of 4,000 companies that cannot be proved yet)
+    with_fsn = {
+        r[0]
+        for r in conn.execute(
+            "select distinct cik from fsn.filing where cik = any(%s)",
+            ([m.cik for m in members],),
+        )
+    }
+    todo = [m for m in members if m.company_id not in have and m.cik in with_fsn]
     sics = dict(
         conn.execute(
             "select id, sic_code from core.company where id = any(%s)",

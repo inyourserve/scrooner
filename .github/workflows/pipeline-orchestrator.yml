@@ -18,7 +18,7 @@ name: Pipeline orchestrator (events -> planner -> sharded workers -> certify req
 # variable ORCHESTRATOR_ON is "true" (a dispatch always runs). dry_run=true plans and runs the stages without any write flag.
 on:
   schedule:
-    - cron: "37 6 * * *"
+    - cron: "17 3 * * *"
   push:
     branches: [main]
     paths:
@@ -65,8 +65,11 @@ permissions:
 # top100-flow / the refresh it waits too (guard step below).
 
 env:
-  RANKS: ${{ inputs.ranks || '1-100' }}
-  SHARDS_IN: ${{ inputs.shards || '8' }}
+  # scheduled and push runs sweep ranks 1-5,000 (universe_5000.csv) with at most 4 shards; a dispatch keeps its own inputs (default 1-100, 8)
+  RANKS: ${{ inputs.ranks || (github.event_name != 'workflow_dispatch' && '1-5000') || '1-100' }}
+  SHARDS_IN: ${{ inputs.shards || (github.event_name != 'workflow_dispatch' && '4') || '8' }}
+  SWEEP: ${{ github.event_name == 'schedule' && 'true' || 'false' }}
+  RESOLVER_BATCH: ${{ github.event_name == 'workflow_dispatch' && '25' || '60' }}
   DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
   WALL: ${{ inputs.wall_clock_minutes || '300' }}
   TICKERS: ${{ inputs.tickers }}
@@ -145,12 +148,14 @@ jobs:
           # canary gate (SYSTEMS.md #20, ported from top100-auto-trigger): snapshot the 10 canaries' state on main BEFORE any work
           # runs; the gate job compares it with their run. Needs a git range to know which CHANGELOG rows expect a regression.
           CAN=false
+          # a scheduled sweep runs the canary gate only when resolver rows, rules or the proof code changed since the last run
+          if [ "$SWEEP" = true ] && [ -n "$BASE" ] && [ -n "$(git diff --name-only "$BASE" "$HEAD" -- data-team/tags/line_map pipeline/src/scrooner_pipeline/proof)" ]; then CANARY=true; fi
           if [ "$CANARY" = true ] && [ -n "$BASE" ] && [ "$DRY" = "" ]; then
             python3 -I scripts/ci/top100_canary.py snapshot --repo . --base "$BASE" --head "$HEAD" --out canary-before.json
             CAN=true
           fi
           echo "canary=$CAN" >> "$GITHUB_OUTPUT"
-          OUT=$(PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.orchestrator plan --ranks "$RANKS" --shards "$SHARDS_IN" ${BASE:+--base $BASE --head $HEAD} ${TICKERS:+--tickers "$TICKERS" --label "$LABEL"} $([ "$CAN" = true ] && echo "--canary-label $HEAD") $DRY | tail -1)
+          OUT=$(PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.orchestrator plan --ranks "$RANKS" --shards "$SHARDS_IN" --resolver-batch "$RESOLVER_BATCH" ${BASE:+--base $BASE --head $HEAD} ${TICKERS:+--tickers "$TICKERS" --label "$LABEL"} $([ "$CAN" = true ] && echo "--canary-label $HEAD") $DRY | tail -1)
           echo "$OUT"
           echo "pending=$(echo "$OUT" | jq -r .pending_items)" >> "$GITHUB_OUTPUT"
           echo "shards=$(echo "$OUT" | jq -r '.matrix.shard | length')" >> "$GITHUB_OUTPUT"
