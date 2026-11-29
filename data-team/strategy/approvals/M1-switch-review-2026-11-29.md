@@ -56,3 +56,17 @@ When items 1 and 2 are cleared, I can recommend the switch for every company exc
 With CRM cleared, I'd recommend the switch for AMZN, XOM, T and NEE, and for the rest of the top 100 under the same release note. Turning it on is a production write and needs the founder's own words in the applying session.
 
 **Correction (2026-11-29):** the ORCL cost_of_revenue FY2024 PROVEN proof of 08:08Z was written by stale local code, according to scrooner-79, so it doesn't count. ORCL is open again until the main-code re-prove (run 46243269159) writes PROVEN. Item 1 then has two cells to clear, ORCL and CRM, as before.
+
+## Third re-review against the restated gate (doc 02, 2026-11-29 item 2), live read-only, 2026-11-29
+
+- **ORCL and CRM are PROVEN on main code.** CRM total_debt FY2018 (grain I) was proved at 09:49Z. ORCL cost_of_revenue FY2024 (grain FY) was proved at 09:51Z.
+- **Gate part 1, "0 served DISAGREE": met.** I counted cells whose latest `cell_proof` row (per company, data point, grain and period) is DISAGREE: 34,516 across every company and grain. None of them is SHOWN_VALUE in `cell_display_state`. The join was checked against a positive control: it matches 1,415 served PROVEN cells for ORCL, CRM and T alone.
+- **Gate part 2, "every remaining DISAGREE is an open queue row with an owner": not yet met, though it's a small gap.** 159 template cells (cells with a display-state row) carry a latest DISAGREE proof:
+  - 45 have an open DISAGREE:proof row.
+  - 90 have an open OPEN:resolver row.
+  - **24 have no open queue row of any kind**: 21 OPEN, 2 HIDDEN_YEAR (ORCL gross_profit FY2015-16) and 1 HIDDEN_ROW (company 1196 operating_income FY2016). The list is in `M1-gate-unqueued-disagree-2026-11-29.csv`.
+
+  Non-template DISAGREE proofs (quarterly and companies outside the template) can't be served, and I read them as outside the gate's "remaining DISAGREE". If the founder meant every proof row, the gate needs a different queue design.
+- **Earlier conditions:** combined badges are done (ce9954d4f; XOM, T, AMZN, NEE), and the 26 new values are proven before they serve. Both still hold.
+
+**Verdict: not yet.** It passes as soon as the 24 cells have open, owned rows in `ops.exception_queue` (kind DISAGREE, or OPEN for the 21 OPEN cells) and a re-count shows 0 unqueued. I'll re-run the count when told. A pass is still only my recommendation; turning the switch on needs the founder's own words in the applying session.
