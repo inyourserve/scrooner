@@ -315,7 +315,7 @@ def rows(cert: Certificate) -> list[tuple]:
     ]
 
 
-def load(conn, cert: Certificate, apply: bool) -> int:
+def load(conn, cert: Certificate, apply: bool, verify=None) -> int:
     """Insert (apply) or only count what would be inserted (dry run). Returns rows that are / would be new."""
     data = rows(cert)
     with conn.cursor() as cur:
@@ -345,6 +345,13 @@ def load(conn, cert: Certificate, apply: bool) -> int:
             "select analytics.invalidate_display_cell_certificates(%s)",
             (cert.company_id,),
         )
+    if verify is not None:
+        # Fail closed: a check that raises here rolls the whole company back, nothing of it is committed.
+        try:
+            verify(conn)
+        except BaseException:
+            conn.rollback()
+            raise
     conn.commit()
     return after - before
 
@@ -378,18 +385,25 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     import psycopg
 
-    with psycopg.connect(args.db_url) as conn:
-        n = load(conn, cert, args.apply)
-    print(f"{'inserted' if args.apply else 'would insert'} {n} row(s)")
-    if args.apply:
-        # Registry vs database check after a write (read-only): a stale older certificate must not stay valid.
-        from scrooner_pipeline.certification import registry_check
+    from scrooner_pipeline.certification import registry_check
 
-        with psycopg.connect(args.db_url) as conn:
-            mm = registry_check.check(conn, tickers={cert.ticker.upper()})
+    def verify(conn) -> None:
+        # Registry vs database check INSIDE the write transaction: a mismatch rolls the load back (one transaction per ticker).
+        mm = registry_check.check(conn, tickers={cert.ticker.upper()}, rollback=False)
         for t, k, d in mm:
             print(f"MISMATCH {t} {k}: {d}")
-        return 1 if mm else 0
+        if mm:
+            raise RuntimeError(
+                f"{cert.ticker}: registry_check mismatch, load rolled back"
+            )
+
+    with psycopg.connect(args.db_url) as conn:
+        try:
+            n = load(conn, cert, args.apply, verify if args.apply else None)
+        except RuntimeError as e:
+            print(e)
+            return 1
+    print(f"{'inserted' if args.apply else 'would insert'} {n} row(s)")
     return 0
 
 

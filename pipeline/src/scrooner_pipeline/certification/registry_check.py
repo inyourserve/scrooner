@@ -90,20 +90,59 @@ def read_registry(path: Path = REGISTRY) -> list[dict]:
         return list(csv.DictReader(f))
 
 
-def read_db(conn) -> dict[str, list[str]]:
+def read_db(conn, rollback: bool = True) -> dict[str, list[str]]:
+    """rollback=False keeps the caller's open transaction (the pre-commit check inside display_cert_load)."""
     with conn.cursor() as cur:
         cur.execute("set local statement_timeout = 60000")
         cur.execute(SQL)
         res = {t: list(h) for t, h in cur.fetchall()}
-    conn.rollback()
+    if rollback:
+        conn.rollback()
     return res
 
 
 def check(
-    conn, registry: Path = REGISTRY, tickers: set[str] | None = None
+    conn,
+    registry: Path = REGISTRY,
+    tickers: set[str] | None = None,
+    rollback: bool = True,
 ) -> list[tuple[str, str, str]]:
-    mm = compare(read_db(conn), read_registry(registry))
+    mm = compare(read_db(conn, rollback), read_registry(registry))
     return [m for m in mm if tickers is None or m[0] in tickers]
+
+
+# Withdrawal direction: a DB-valid certificate the latest registry row no longer backs. Never auto-withdrawn (founder's call);
+# the run fails and one ops.exception_queue row per item is opened. The owner lane 'certify' is not allowed by the 0135
+# CHECK (owner_lane), so the row is owned by 'approver' (the registry is the approver's) until a migration adds the lane.
+WITHDRAWAL_KINDS = ("NOT_PASS", "STALE_HASH", "MULTI_HASH", "NO_REGISTRY")
+JUDGE = "registry_check_v1"
+
+
+def exception_rows(mm: list[tuple[str, str, str]], registry_rows: list[dict]):
+    from scrooner_pipeline.certification.exception_queue import Row
+
+    latest = latest_registry(registry_rows)
+    out = []
+    for t, k, d in mm:
+        if k not in WITHDRAWAL_KINDS:
+            continue
+        reg = latest.get(t)
+        sha = (reg or {}).get("coverage_sha256", "").strip() or "no_registry_row"
+        out.append(
+            Row(
+                idempotency_key=f"CERT_WITHDRAWAL|{t}|{k}|{sha}",
+                kind="CENSUS_FAIL",
+                cell_key=f"{t}|{k}",
+                root_cause_family=f"cert_withdrawal:{k}",
+                owner_lane="approver",
+                ticker=t,
+                detail=d,
+                source_sha=sha,
+                source_path="data-team/strategy/approvals/registry.csv",
+                judge_version=JUDGE,
+            )
+        )
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -115,6 +154,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--report-only", action="store_true", help="print mismatches but exit 0"
     )
+    ap.add_argument(
+        "--open-exceptions",
+        action="store_true",
+        help="open an ops.exception_queue row for each withdrawal-direction mismatch (writes the queue only)",
+    )
     args = ap.parse_args(argv)
     if not args.db_url:
         print("DATABASE_URL required", file=sys.stderr)
@@ -125,6 +169,12 @@ def main(argv: list[str] | None = None) -> int:
         args.db_url, options="-c default_transaction_read_only=on"
     ) as conn:
         mm = check(conn, args.registry)
+    rows = exception_rows(mm, read_registry(args.registry))
+    if args.open_exceptions and rows:
+        from scrooner_pipeline.certification import exception_queue
+
+        with psycopg.connect(args.db_url) as wconn:
+            print(f"exception_queue: {exception_queue.load(wconn, rows, True)}")
     for t, k, d in mm:
         print(f"MISMATCH {t} {k}: {d}")
     print(f"registry_check: {len(mm)} mismatch(es)")

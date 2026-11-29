@@ -4,6 +4,9 @@ name: Certificate autoload
 # registry. For each ticker whose LATEST registry row is PASS and whose sample hash is not the valid one in the DB:
 # display_cert_load dry run, then --apply, then registry_check for that ticker (inside display_cert_load --apply).
 # Any other production write still needs typed words. Selection: certification/certificate_autoload.py.
+# Approved identity and conditions: doc 02, "Founder standing approval of 2026-11-30: certificate autoload"
+# (config data-team/strategy/approvals/autoload-approver.json). Withdrawals are never automatic: a DB-valid certificate the
+# registry no longer backs fails the run and opens an ops.exception_queue row.
 on:
   push:
     branches: [main]
@@ -31,6 +34,8 @@ jobs:
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the approver guard reads the Claude-Session trailer of the commit that added each registry row
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -42,5 +47,6 @@ jobs:
       - run: uv sync --project pipeline --locked
       - name: Load latest-PASS certificates not yet valid in the database
         run: uv run --project pipeline python -m scrooner_pipeline.certification.certificate_autoload
-      - name: Registry check (all tickers, must read 0 mismatches)
-        run: uv run --project pipeline python -m scrooner_pipeline.certification.registry_check
+      - name: Registry check, both directions (must read 0 mismatches; opens exception rows for withdrawals)
+        if: always()
+        run: uv run --project pipeline python -m scrooner_pipeline.certification.registry_check --open-exceptions
