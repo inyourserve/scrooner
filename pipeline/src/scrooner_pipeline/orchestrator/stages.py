@@ -245,7 +245,11 @@ class FlowRunner:
         code, tail = self.run_cmd(
             ["zsh", "scripts/top100_flow.sh", str(m.company_id), f"c{m.company_id}"],
             log=log,
-            env={"TOP100_CI": os.environ.get("TOP100_CI", "1")},
+            env={
+                "TOP100_CI": os.environ.get("TOP100_CI", "1"),
+                "TOP100_RANK_SOURCE": os.environ.get("TOP100_RANK_SOURCE")
+                or str(self.root / cohort.SUMMARY),
+            },
             cwd=self.root,
         )
         if code != 0:

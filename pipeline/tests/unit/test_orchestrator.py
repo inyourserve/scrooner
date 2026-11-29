@@ -444,7 +444,7 @@ def _gate_repo(tmp_path, decision="PASS"):
     """A fake repo root: summary file, flow result line, and a run_cmd double that writes the gate's files."""
     (tmp_path / "data-team/strategy").mkdir(parents=True)
     (tmp_path / "doc/data-moat/team/top1000").mkdir(parents=True)
-    (tmp_path / "doc/data-moat/team/top1000/shards.csv").write_text(
+    (tmp_path / "doc/data-moat/team/top1000/universe_5000.csv").write_text(
         "rank,ticker,company_id\n1,AAA,7\n"
     )
     (tmp_path / "data-team/tags/line_map/resolver").mkdir(parents=True)
@@ -1395,3 +1395,16 @@ def test_canary_events_cover_every_canary_company_and_claims_split_them(
         and rest == ["9999"]
         and len(cli._claim_ciks(argparse.Namespace(canary="any"), ms)) == 11
     )
+
+
+def test_rank_source_is_the_5000_universe_and_the_flow_passes_it_to_the_coverage_export():
+    assert (
+        cohort.SUMMARY.endswith("universe_5000.csv")
+        and (ROOT_REPO / cohort.SUMMARY).is_file()
+    )
+    flow = (ROOT_REPO / "scripts/top100_flow.sh").read_text()
+    assert (
+        flow.count("${TOP100_RANK_SOURCE:+--rank-source $TOP100_RANK_SOURCE}") == 2
+    )  # both coverage exports
+    m = cohort.summary_members(ROOT_REPO)
+    assert len(m) >= 4900 and m[0][0] == 1 and max(r[0] for r in m) >= 5000

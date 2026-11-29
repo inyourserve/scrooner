@@ -1,7 +1,7 @@
 """Rank set as an input (PIPELINE.md section 5 cohort ladder): which companies a run covers.
 
 `--ranks 1-100` (default), `101-500`, `1-5000`. Ranks 1..N of the rank source
-(doc/data-moat/team/top1000/shards.csv, the rank source top100_coverage takes by default; its `--rank-source` takes another) come from that file;
+(doc/data-moat/team/top1000/universe_5000.csv, ranks 1-5,000; top100_coverage reads it through `--rank-source`, set by the flow from TOP100_RANK_SOURCE) come from that file;
 beyond it the order is market cap in the latest analytics.company_screening_snapshot dataset (DATA-INFERRED ranking,
 read-only). The cohort only decides WHICH companies are planned; every stage still takes a company id, so the rank set
 does not change a stage. top100_coverage takes any rank set (b2d3956f5, scrooner-f1) from the same rank source; a company
@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
-SUMMARY = "doc/data-moat/team/top1000/shards.csv"  # the rank source top100_coverage reads by default (ranks 1-1014)
+SUMMARY = "doc/data-moat/team/top1000/universe_5000.csv"  # rank source: ranks 1-5,000 (rank, company_id, cik, ticker); top100_coverage reads it through --rank-source
 
 
 @dataclass(frozen=True)
