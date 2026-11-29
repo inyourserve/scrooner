@@ -272,6 +272,7 @@ jobs:
           path: |
             .runs/top100_flow/run_c*/coverage/
             .runs/top100_flow/run_c*/coverage_held/
+            .runs/top100_flow/run_c*/*.txt
             .runs/top100_flow/publish_c*/
             .runs/top100_flow/flow_results.tsv
             .runs/orchestrator/
@@ -387,6 +388,7 @@ jobs:
           path: |
             .runs/top100_flow/run_c*/coverage/
             .runs/top100_flow/run_c*/coverage_held/
+            .runs/top100_flow/run_c*/*.txt
             .runs/top100_flow/publish_c*/
             .runs/top100_flow/flow_results.tsv
             .runs/orchestrator/

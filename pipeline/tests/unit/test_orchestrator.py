@@ -1433,3 +1433,19 @@ def test_every_plan_run_syncs_the_exception_queue(lake, monkeypatch, capsys):
         lake,
     )
     assert calls == [1]  # a dry run writes nothing
+
+
+def test_a_swallowed_coverage_export_failure_names_its_cause(conn, tmp_path):
+    _gate_repo(tmp_path)
+    run = tmp_path / ".runs/top100_flow/run_c7"
+    run.mkdir(parents=True)
+    (run / "coverage.txt").write_text(
+        "psycopg.OperationalError: SSL SYSCALL error: EOF detected"
+    )
+    r = _runner(conn, tmp_path, lambda *a, **k: (0, ""))
+    with pytest.raises(worker.Transient) as e:
+        r.stage4(worker.Item(1, "1", 3, [], {}, False, 0))
+    assert "EOF detected" in str(e.value) and e.value.stage == 4
+    (run / "coverage").mkdir()
+    (run / "coverage/top100-coverage-summary.csv").write_text("a\n")
+    assert r.stage4(worker.Item(1, "1", 3, [], {}, False, 0)).status == "done"

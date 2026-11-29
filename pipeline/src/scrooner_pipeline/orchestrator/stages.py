@@ -276,6 +276,19 @@ class FlowRunner:
             raise Permanent(
                 "the flow exited 0 but wrote no result line", "no_result_line", 4
             )
+        run = self.root / f".runs/top100_flow/run_c{m.company_id}"
+        if not any(
+            (run / d / "top100-coverage-summary.csv").is_file()
+            for d in ("coverage_held", "coverage")
+        ):
+            # the flow swallows a failed coverage export (its own result line is a traceback): name the real cause
+            txt = run / "coverage.txt"
+            tail = (
+                txt.read_text(errors="replace")[-1500:]
+                if txt.is_file()
+                else "no coverage.txt"
+            )
+            raise classify(1, f"coverage export produced no summary: {tail}", 4)
         held = re.search(
             r"HELD_CERTIFIED|RESTORE_FAILED|REPROOF_FAILED|GUARD_ERROR|NOCSV|NO_RESULT_LINE",
             line,
