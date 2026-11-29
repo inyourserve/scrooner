@@ -2382,6 +2382,57 @@ def apply_combined_band_and_dividends(rows):
     return rows
 
 
+# X143 (.96, family REASON:line_presented_combined, founder standard 2026-11-22 "the printed combined line, badged
+# combined:<what it includes>"; reverses the X17 only_combined hide for every data point whose registry general template has a
+# <placeholder> combined step). A cell still `combined` after every split rule (note facts, calc children, narrow elements: X16,
+# X125, X130, X133, X137, X141) whose ONLY printed line is one face node with a stated value is served as that line (mapped),
+# flag combined:<the full printed label read from the filing's own line, never the 60-character why excerpt>. The cell is a valid
+# badged display: the proof checks it against the printed line (a resolver-written concept row beats the company map's old
+# 'combined' veto, proof/shown.resolver_decision_beats_combined). Never on: a data point whose combined step is a fixed label
+# (interest_expense, capex: those labels are rulings of their own) or that has its own rule (other_income_expense_net, dividends_paid:
+# X141), a line that already serves another data point of the same filing and column (one line, one data point: X130), a column
+# other than own, a missing label, a non-positive balance or flow (a *_change data point keeps its printed sign).
+_NODE_ONE = re.compile(r'^(-?)(\w+)=(-?[\d.]+) \[R(\d+)\.htm:(\d+)\]$')
+_COMBINED_SERVE_SKIP = {'other_income_expense_net', 'dividends_paid', 'operating_expenses', 'comprehensive_income'}
+
+
+def combined_placeholder_dps():
+    """The data points whose registry general template has a combined step with a <placeholder>. Pure over the registry."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'pipeline', 'src'))
+    from scrooner_pipeline.metrics import registry
+    return {dp for (dp, sec), d in registry.load_data_points().items()
+            if sec == 'general' and d.applies and sum(b.startswith('combined:') for b in d.badges) == 1
+            and any(b.startswith('combined:') and '<' in b for b in d.badges)} - _COMBINED_SERVE_SKIP
+
+
+def apply_combined_badged_lines(rows, filings):
+    eligible = combined_placeholder_dps()
+    F = {f['a']: f for f in filings}
+    taken = {(r['accession'], r.get('column') or 'own', t): r['data_point'] for r in rows if r.get('status') in ('mapped', 'component_sum')
+             for t in re.findall(r'(?:^|; )-?(\w+)(?:\[[^\]]*\])?=', (r.get('nodes') or '').split(' | why')[0])}
+    for r in rows:
+        dp = r['data_point']
+        if r.get('status') != 'combined' or dp not in eligible or (r.get('column') or 'own') != 'own' or r['accession'] not in F: continue
+        left = (r.get('nodes') or '').split(' | why')[0].strip()
+        m = _NODE_ONE.match(left)
+        if not m: continue
+        neg, tag, num, rep, ln = m.group(1), m.group(2), D(m.group(3)), int(m.group(4)), int(m.group(5))
+        if taken.get((r['accession'], 'own', tag), dp) != dp: continue
+        line = next((l for l in face_positions(F[r['accession']], tag) if l['rep'] == rep and l['ln'] == ln), None)
+        label = ((line or {}).get('lb') or '').strip()
+        if not label: continue
+        v = -num if neg else num
+        if not dp.endswith('_change') and v <= 0: continue
+        badge = _combined_badge(dp, label)
+        if not badge.startswith('combined:'): continue
+        r.update(status='mapped', value=v, tags=tag, nodes=f"{'-' if neg else ''}{tag}={standard_inputs._plain(num)} [R{rep}.htm:{ln}]",
+                 why=f"the only printed line holding {dp} is the combined line '{label}' ({tag}); served as that line with the badge "
+                     f"{badge} (registry {dp} combined step, founder standard 2026-11-22, X143)")
+        r['flags'] = ';'.join([x for x in (r.get('flags') or '').split(';')
+                               if x and x not in ('label_beyond', 'only_combined', 'only_combined_years', 'only_combined_row')] + [badge])
+    return rows
+
+
 # X134 (.93, Dhairya ruling 2026-11-21 (d), confirmed by the draw-check reads cbe7a9da1): other_income_expense_net = every printed
 # income-statement line between operating income and pretax that is not interest income or interest expense (equity-method income,
 # debt extinguishment, pension, FX, gains included). Computed as pretax - operating income - the effect of the printed interest lines
@@ -2907,6 +2958,7 @@ if __name__ == '__main__':
     rows = apply_other_income_band(rows, filings)   # X134 (.93)
     rows = apply_combined_band_and_dividends(rows)   # X141: after X134 (a band it can split is split first)
     rows = apply_cash_less_restricted(rows, notefacts, filings)   # X135 (.93)
+    rows = apply_combined_badged_lines(rows, filings)   # X143 (.96): before the reads, so a read's old 'HIDE line_presented_combined' is reversed (filing_reads)
     import filing_reads   # reviewed full-10-K reads (rules/filing_read_cells.csv): last, the resolver's own agreeing XBRL node always stays (X109)
     _frl = []
     rows = filing_reads.apply(rows, log=_frl, memberfacts=memberfacts, notefacts=notefacts)
