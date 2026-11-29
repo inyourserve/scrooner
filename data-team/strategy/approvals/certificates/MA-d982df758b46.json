@@ -3,16 +3,16 @@
  "ticker": "MA",
  "company_id": 3932,
  "verdict": "PASS",
- "coverage_path": "data-team/strategy/certification/MA-coverage-2026-11-22.csv",
+ "coverage_path": "data-team/strategy/certification/MA-coverage-2026-11-29.csv",
  "coverage_sha256": "d982df758b460799fa2e59b9179b0f5f2d81847b78ff4623429cf9c78da0f0d6",
  "sample_hash": "d982df758b460799fa2e59b9179b0f5f2d81847b78ff4623429cf9c78da0f0d6",
  "seed": "MA-d982df758b46",
  "detector_version": "cell_proof_v21_2026-11-16",
- "resolver": "data-team/tags/line_map/resolver",
- "code_sha": "0d6af17081e730c4afa24cbff3efca63b414a7ef",
+ "resolver": "/home/runner/work/scrooner/scrooner/data-team/tags/line_map/resolver",
+ "code_sha": "6028401afa28279fc81d974793bca5c20e41bd04",
  "method": "data-team/strategy/approvals/CERTIFICATION-METHOD-2026-11-16.md",
  "approver": "Ritwik (cloud)",
- "certified_at": "2026-11-22",
+ "certified_at": "2026-11-29",
  "counts": {
   "HIDDEN_ROW": 77,
   "SHOWN_VALUE": 429
@@ -66,7 +66,7 @@
   ]
  },
  "draw_check": {
-  "checker": "draw_check@1",
+  "checker": "draw_check@6",
   "ran": true,
   "drawn": 199,
   "auto_matched": 196,
@@ -85,20 +85,20 @@
     "evidence": "FY2025 10-K 0001141391-26-000013 tags the interest-paid series as InterestExpenseDebt (undimensioned, not on an R page): 477M (2023) and 571M (2024) equal the FY2024 10-K's InterestPaidNet for the same years (0001141391-25-000011: 477M, 571M) and differ from IS interest expense (575M, 646M), so 680M is FY2025 interest paid; IS interest expense FY2025 is 722M"
    },
    {
-    "data_point": "dividends_per_share",
-    "fiscal_year": "2020",
+    "data_point": "other_income_expense_net",
+    "fiscal_year": "2018",
     "machine": "NEEDS_READ",
     "reader": "Ritwik (cloud) approver session_01GLmSDz8UUfjBrVex2j8ugb",
     "verdict": "MATCH",
-    "evidence": "FY2022 10-K 0001141391-23-000020: CommonStockDividendsPerShareDeclared [EquityComponents=CommonStock] at 2020-12-31 = 1.64 (equity statement common stock column, full precision); 0.40 x 3 + 0.44"
+    "evidence": "FY2018 10-K 0001141391-19-000013 R4 IS line 12 'Other income (expense), net' OtherNonoperatingIncomeExpense = -14M (undimensioned), printed apart from Investment income 122 and Interest expense 186; 122 - 186 - 14 = -78 = printed 'Total other income (expense)'"
    },
    {
-    "data_point": "dividends_per_share",
-    "fiscal_year": "2021",
+    "data_point": "other_income_expense_net",
+    "fiscal_year": "2017",
     "machine": "NEEDS_READ",
     "reader": "Ritwik (cloud) approver session_01GLmSDz8UUfjBrVex2j8ugb",
     "verdict": "MATCH",
-    "evidence": "FY2023 10-K 0001141391-24-000022: CommonStockDividendsPerShareDeclared [EquityComponents=CommonStock] at 2021-12-31 = 1.81 (equity statement common stock column); 0.44 x 3 + 0.49"
+    "evidence": "FY2017 10-K 0001141391-18-000009 R4 IS line 12 'Other income (expense), net' OtherNonoperatingIncomeExpense = -2M (undimensioned), printed apart from Investment income 56 and Interest expense 154; 56 - 154 - 2 = -100 = printed 'Total other income (expense)'"
    }
   ],
   "audit": null
@@ -5039,12 +5039,12 @@
    "result": "MATCH",
    "detail": "CommonStockDividendsPerShareDeclared[EquityComponents=CommonStock]=1.6400@0001141391-23-000020#R94 (fsn reports -)",
    "auto_check": {
-    "outcome": "NEEDS_READ",
+    "outcome": "AUTO_MATCH",
     "method": "family",
-    "filing_value": null,
-    "detail": "no fact of the checker's dividends_per_share family at 2020-12-31 in 0001141391-23-000020 (custom, dimensioned or note-only line): read the filing"
+    "filing_value": "1.6400",
+    "detail": "company-level member CommonStockDividendsPerShareDeclared[EquityComponents=CommonStock]=1.6400 (dcml 32767, 2020-12-31, qtrs 4)"
    },
-   "verified_by": "read:Ritwik (cloud) approver session_01GLmSDz8UUfjBrVex2j8ugb"
+   "verified_by": "machine"
   },
   {
    "data_point": "dividends_per_share",
@@ -5072,12 +5072,12 @@
    "result": "MATCH",
    "detail": "CommonStockDividendsPerShareDeclared[EquityComponents=CommonStock]=1.8100@0001141391-24-000022#R97 (fsn reports -)",
    "auto_check": {
-    "outcome": "NEEDS_READ",
+    "outcome": "AUTO_MATCH",
     "method": "family",
-    "filing_value": null,
-    "detail": "no fact of the checker's dividends_per_share family at 2021-12-31 in 0001141391-24-000022 (custom, dimensioned or note-only line): read the filing"
+    "filing_value": "1.8100",
+    "detail": "company-level member CommonStockDividendsPerShareDeclared[EquityComponents=CommonStock]=1.8100 (dcml 32767, 2021-12-31, qtrs 4)"
    },
-   "verified_by": "read:Ritwik (cloud) approver session_01GLmSDz8UUfjBrVex2j8ugb"
+   "verified_by": "machine"
   },
   {
    "data_point": "dividends_per_share",
@@ -6612,7 +6612,7 @@
     "outcome": "AUTO_MATCH",
     "method": "family",
     "filing_value": "4059000000.0000",
-    "detail": "tier 3: ProfitLoss=4059000000.0000 (dcml -6, 2016-12-31, qtrs 4)"
+    "detail": "tier 2: ProfitLoss=4059000000.0000 (dcml -6, 2016-12-31, qtrs 4)"
    },
    "verified_by": "machine"
   },
@@ -6636,7 +6636,7 @@
     "outcome": "AUTO_MATCH",
     "method": "family",
     "filing_value": "3915000000.0000",
-    "detail": "tier 3: ProfitLoss=3915000000.0000 (dcml -6, 2017-12-31, qtrs 4)"
+    "detail": "tier 2: ProfitLoss=3915000000.0000 (dcml -6, 2017-12-31, qtrs 4)"
    },
    "verified_by": "machine"
   },
@@ -6660,7 +6660,7 @@
     "outcome": "AUTO_MATCH",
     "method": "family",
     "filing_value": "5859000000.0000",
-    "detail": "tier 3: ProfitLoss=5859000000.0000 (dcml -6, 2018-12-31, qtrs 4)"
+    "detail": "tier 2: ProfitLoss=5859000000.0000 (dcml -6, 2018-12-31, qtrs 4)"
    },
    "verified_by": "machine"
   },
@@ -6684,7 +6684,7 @@
     "outcome": "AUTO_MATCH",
     "method": "family",
     "filing_value": "8118000000.0000",
-    "detail": "tier 3: ProfitLoss=8118000000.0000 (dcml -6, 2019-12-31, qtrs 4)"
+    "detail": "tier 2: ProfitLoss=8118000000.0000 (dcml -6, 2019-12-31, qtrs 4)"
    },
    "verified_by": "machine"
   },
@@ -6708,7 +6708,7 @@
     "outcome": "AUTO_MATCH",
     "method": "family",
     "filing_value": "6411000000.0000",
-    "detail": "tier 3: ProfitLoss=6411000000.0000 (dcml -6, 2020-12-31, qtrs 4)"
+    "detail": "tier 2: ProfitLoss=6411000000.0000 (dcml -6, 2020-12-31, qtrs 4)"
    },
    "verified_by": "machine"
   },
@@ -6732,7 +6732,7 @@
     "outcome": "AUTO_MATCH",
     "method": "family",
     "filing_value": "8687000000.0000",
-    "detail": "tier 3: ProfitLoss=8687000000.0000 (dcml -6, 2021-12-31, qtrs 4)"
+    "detail": "tier 2: ProfitLoss=8687000000.0000 (dcml -6, 2021-12-31, qtrs 4)"
    },
    "verified_by": "machine"
   },
@@ -6773,7 +6773,7 @@
     "outcome": "AUTO_MATCH",
     "method": "family",
     "filing_value": "11195000000.0000",
-    "detail": "tier 3: ProfitLoss=11195000000.0000 (dcml -6, 2023-12-31, qtrs 4)"
+    "detail": "tier 2: ProfitLoss=11195000000.0000 (dcml -6, 2023-12-31, qtrs 4)"
    },
    "verified_by": "machine"
   },
@@ -6797,7 +6797,7 @@
     "outcome": "AUTO_MATCH",
     "method": "family",
     "filing_value": "12874000000.0000",
-    "detail": "tier 3: ProfitLoss=12874000000.0000 (dcml -6, 2024-12-31, qtrs 4)"
+    "detail": "tier 2: ProfitLoss=12874000000.0000 (dcml -6, 2024-12-31, qtrs 4)"
    },
    "verified_by": "machine"
   },
@@ -7334,12 +7334,12 @@
    "result": "MATCH",
    "detail": "OtherNonoperatingIncomeExpense=-2000000.0000@0001141391-18-000009#R4 (fsn reports R4)",
    "auto_check": {
-    "outcome": "AUTO_MATCH",
-    "method": "family",
-    "filing_value": "-2000000.0000",
-    "detail": "tier 1: OtherNonoperatingIncomeExpense=-2000000.0000 (dcml -6, 2017-12-31, qtrs 4)"
+    "outcome": "NEEDS_READ",
+    "method": "identity",
+    "filing_value": "54000000.0000",
+    "detail": "the band at 2017-12-31 in 0001141391-18-000009 does not settle it (IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments=6522000000.0000 (dcml -6, 2017-12-31, qtrs 4) - OperatingIncomeLoss=6622000000.0000 (dcml -6, 2017-12-31, qtrs 4) unsplit 'Investment income' InvestmentIncomeNet=56000000.0000 (dcml -6, 2017-12-31, qtrs 4) + 'Interest expense' InterestExpense=154000000.0000 (dcml -6, 2017-12-31, qtrs 4)): read the printed nonoperating lines"
    },
-   "verified_by": "machine"
+   "verified_by": "read:Ritwik (cloud) approver session_01GLmSDz8UUfjBrVex2j8ugb"
   },
   {
    "data_point": "other_income_expense_net",
@@ -7358,12 +7358,12 @@
    "result": "MATCH",
    "detail": "OtherNonoperatingIncomeExpense=-14000000.0000@0001141391-19-000013#R4 (fsn reports R4)",
    "auto_check": {
-    "outcome": "AUTO_MATCH",
-    "method": "family",
-    "filing_value": "-14000000.0000",
-    "detail": "tier 1: OtherNonoperatingIncomeExpense=-14000000.0000 (dcml -6, 2018-12-31, qtrs 4)"
+    "outcome": "NEEDS_READ",
+    "method": "identity",
+    "filing_value": "108000000.0000",
+    "detail": "the band at 2018-12-31 in 0001141391-19-000013 does not settle it (IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments=7204000000.0000 (dcml -6, 2018-12-31, qtrs 4) - OperatingIncomeLoss=7282000000.0000 (dcml -6, 2018-12-31, qtrs 4) unsplit 'Investment income' InvestmentIncomeNet=122000000.0000 (dcml -6, 2018-12-31, qtrs 4) + 'Interest expense' InterestExpense=186000000.0000 (dcml -6, 2018-12-31, qtrs 4)): read the printed nonoperating lines"
    },
-   "verified_by": "machine"
+   "verified_by": "read:Ritwik (cloud) approver session_01GLmSDz8UUfjBrVex2j8ugb"
   },
   {
    "data_point": "other_income_expense_net",
@@ -7798,7 +7798,7 @@
     "outcome": "AUTO_MATCH",
     "method": "family",
     "filing_value": "2006000000.0000",
-    "detail": "tier 1: PropertyPlantAndEquipmentNet=2006000000.0000 (dcml -6, 2022-12-31, qtrs 0)"
+    "detail": "tier 2: PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization=2006000000.0000 (dcml -6, 2022-12-31, qtrs 0)"
    },
    "verified_by": "machine"
   },
@@ -7839,7 +7839,7 @@
     "outcome": "AUTO_MATCH",
     "method": "family",
     "filing_value": "2138000000.0000",
-    "detail": "tier 1: PropertyPlantAndEquipmentNet=2138000000.0000 (dcml -6, 2024-12-31, qtrs 0)"
+    "detail": "tier 2: PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization=2138000000.0000 (dcml -6, 2024-12-31, qtrs 0)"
    },
    "verified_by": "machine"
   },
