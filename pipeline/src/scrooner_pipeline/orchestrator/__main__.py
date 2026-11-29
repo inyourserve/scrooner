@@ -108,8 +108,50 @@ def cmd_reprove(a, conn) -> int:
     return 0
 
 
+def cmd_plan_tickers(a, conn, members) -> int:
+    """Named companies re-run from stage 3 (a resolver refresh or an export said they are ready): one rule_version event
+    per company, idempotent per label, planned for exactly those companies. No sweep, no other producer."""
+    want = {t.strip().upper() for t in a.tickers.split(",") if t.strip()}
+    picked = [m for m in members if m.ticker.upper() in want]
+    missing = sorted(want - {m.ticker.upper() for m in picked})
+    new = 0
+    for m in picked:
+        new += emit_event(
+            conn,
+            cik=m.cik,
+            cause="rule_version",
+            versions={"manual": a.label, "from_stage": 3},
+            source="manual",
+        )
+    unblocked = planner.unblock_resolved(conn, producers.resolver_ready(picked))
+    rep = planner.plan_events(
+        conn, None, cohort={m.cik for m in picked}, dry_run=a.dry_run
+    )
+    pending = conn.execute(
+        "select count(*) from ops.work_item where status in ('pending','retry_wait') and dry_run = %s",
+        (a.dry_run,),
+    ).fetchone()[0]
+    out = {
+        "tickers": sorted(want),
+        "not_in_ranks": missing,
+        "events_new": new,
+        "unblocked_resolver": unblocked,
+        "planned": {
+            k: getattr(rep, k)
+            for k in ("events", "queued", "merged", "already_done", "blocked_on_ingest")
+        },
+        "pending_items": pending,
+        "resolver_batch": "",
+        "matrix": {"shard": list(range(max(1, min(a.shards, pending or 1))))},
+    }
+    print(json.dumps(out))
+    return 0
+
+
 def cmd_plan(a, conn) -> int:
     members = cohort.resolve(conn, a.ranks)
+    if getattr(a, "tickers", ""):
+        return cmd_plan_tickers(a, conn, members)
     out: dict = {"cohort": len(members), "ranks": a.ranks}
     out["templates"] = producers.seed_templates(conn, members, write=not a.dry_run)
     out["proof_rule_events"], cur_rules = producers.proof_rule_versions(conn)
@@ -245,6 +287,8 @@ def main(argv=None) -> int:
         p.add_argument("--head")
         p.add_argument("--out", default=".runs/orchestrator")
         p.add_argument("--proof-only", action="store_true")
+        p.add_argument("--tickers", default="")
+        p.add_argument("--label", default="manual")
         p.add_argument("--resolver-batch", type=int, default=25)
         p.add_argument("--wall-clock", type=int, default=19000)
     sub.add_parser("report")

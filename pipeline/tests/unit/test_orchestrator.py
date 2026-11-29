@@ -1084,3 +1084,29 @@ def test_proof_only_run_leaves_an_open_dead_letter_open(lake):
         lake.execute("select count(*) from ops.company_served_version").fetchone()[0]
         == 0
     )
+
+
+def test_plan_tickers_replans_only_the_named_companies_once_per_label(
+    lake, monkeypatch, capsys
+):
+    import argparse
+
+    from scrooner_pipeline.orchestrator import __main__ as cli
+
+    ms = [cohort.Member(1, "AAA", 1, "111"), cohort.Member(2, "BBB", 2, "222")]
+    monkeypatch.setattr(cohort, "resolve", lambda conn, ranks, root=None: ms)
+    a = argparse.Namespace(
+        ranks="1-100", tickers="aaa,ZZZ", label="bsp-fix", shards=8, dry_run=False
+    )
+    assert cli.cmd_plan(a, lake) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert (
+        out["not_in_ranks"] == ["ZZZ"]
+        and out["planned"]["queued"] == 1
+        and out["matrix"] == {"shard": [0]}
+    )
+    assert items(lake) == [
+        ("111", 3, "pending", ["rule_version"], False)
+    ]  # BBB untouched
+    cli.cmd_plan(a, lake)
+    assert json.loads(capsys.readouterr().out)["events_new"] == 0
