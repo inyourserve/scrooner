@@ -2,17 +2,17 @@
  "schema": "display-certificate/1",
  "ticker": "MO",
  "company_id": 1413,
- "verdict": "PASS",
- "coverage_path": "data-team/strategy/certification/MO-coverage-2026-11-22.csv",
+ "verdict": "FAIL",
+ "coverage_path": "data-team/strategy/certification/MO-coverage-2026-11-28.csv",
  "coverage_sha256": "61b71f5091d2ee2514cf51351204d395f09ae9f5ddcda86f512a434d1306d362",
  "sample_hash": "61b71f5091d2ee2514cf51351204d395f09ae9f5ddcda86f512a434d1306d362",
  "seed": "MO-61b71f5091d2",
  "detector_version": "cell_proof_v21_2026-11-16",
- "resolver": "data-team/tags/line_map/resolver",
- "code_sha": "25d3878e7ec11a20a86dafee6df041c62ec9225d",
+ "resolver": "/home/runner/work/scrooner/scrooner/data-team/tags/line_map/resolver",
+ "code_sha": "8d3930898299049b989bac5fad659eca010f85c1",
  "method": "data-team/strategy/approvals/CERTIFICATION-METHOD-2026-11-16.md",
  "approver": "Ritwik (cloud)",
- "certified_at": "2026-11-22",
+ "certified_at": "2026-11-29",
  "counts": {
   "HIDDEN_ROW": 11,
   "HIDDEN_YEAR": 10,
@@ -61,7 +61,7 @@
   ]
  },
  "draw_check": {
-  "checker": "draw_check@2",
+  "checker": "draw_check@6",
   "ran": true,
   "drawn": 199,
   "auto_matched": 199,
@@ -73,7 +73,62 @@
   "read_cells": [],
   "audit": null
  },
- "gate": [],
+ "gate": [
+  {
+   "data_point": "comprehensive_income",
+   "fiscal_year": "2021",
+   "severity": "INFO",
+   "detail": "latest face-column filing 0000764180-24-000018 lacks ComprehensiveIncomeNetOfTaxIncludingPortionAttributableToNoncontrollingInterest: cannot rebuild the cell"
+  },
+  {
+   "data_point": "operating_expenses",
+   "fiscal_year": "2015",
+   "severity": "INFO",
+   "detail": "latest face-column filing 0000764180-18-000028 lacks RestructuringCharges, OtherOperatingExpenseIncomeTaxSharingAgreement: cannot rebuild the cell"
+  },
+  {
+   "data_point": "operating_expenses",
+   "fiscal_year": "2016",
+   "severity": "INFO",
+   "detail": "latest face-column filing 0000764180-19-000023 lacks OtherOperatingExpensesIncomeTaxSharingAgreement: cannot rebuild the cell"
+  },
+  {
+   "data_point": "operating_expenses",
+   "fiscal_year": "2017",
+   "severity": "INFO",
+   "detail": "latest face-column filing 0000764180-20-000018 lacks OtherOperatingExpensesIncomeTaxSharingAgreement: cannot rebuild the cell"
+  },
+  {
+   "data_point": "operating_expenses",
+   "fiscal_year": "2018",
+   "severity": "FAIL",
+   "detail": "shown_is_not_the_authoritative_copy: shown 3139000000.0000, latest face-column filing 0000764180-21-000037 gives 3142000000.0000 (AssetImpairmentandBusinessExitCosts+MarketingAdministrationandResearchCosts at 2018-12-31)"
+  },
+  {
+   "data_point": "operating_expenses",
+   "fiscal_year": "2020",
+   "severity": "INFO",
+   "detail": "latest face-column filing 0000764180-23-000020 lacks AssetImpairmentandBusinessExitCostsExcludingNetPensionCostCredit: cannot rebuild the cell"
+  },
+  {
+   "data_point": "operating_expenses",
+   "fiscal_year": "2021",
+   "severity": "INFO",
+   "detail": "latest face-column filing 0000764180-24-000018 lacks AssetImpairmentandBusinessExitCostsExcludingNetPensionCostCredit: cannot rebuild the cell"
+  },
+  {
+   "data_point": "other_income_expense_net",
+   "fiscal_year": "2015",
+   "severity": "INFO",
+   "detail": "latest face-column filing 0000764180-18-000028 lacks OtherNonoperatingIncomeExpense: cannot rebuild the cell"
+  },
+  {
+   "data_point": "shares_outstanding",
+   "fiscal_year": "2025",
+   "severity": "INFO",
+   "detail": "latest face-column filing 0000764180-26-000114 lacks CommonStockSharesOutstanding: cannot rebuild the cell"
+  }
+ ],
  "cells": [
   {
    "data_point": "accounts_payable",
@@ -3190,8 +3245,8 @@
    "tag": "ComprehensiveIncomeNetOfTaxIncludingPortionAttributableToNoncontrollingInterest",
    "parts": [],
    "evidence": "drawn",
-   "result": "MATCH",
-   "detail": "ComprehensiveIncomeNetOfTaxIncludingPortionAttributableToNoncontrollingInterest=3760000000.0000@0000764180-22-000019#R6 (fsn reports R6)",
+   "result": "MISMATCH",
+   "detail": "latest face-column filing 0000764180-24-000018 lacks ComprehensiveIncomeNetOfTaxIncludingPortionAttributableToNoncontrollingInterest: cannot rebuild the cell",
    "auto_check": {
     "outcome": "AUTO_MATCH",
     "method": "family",
@@ -6613,8 +6668,8 @@
     }
    ],
    "evidence": "drawn",
-   "result": "MATCH",
-   "detail": "RestructuringCharges=4000000.0000@0000764180-16-000128#R4 (fsn reports R4); MarketingAdministrationandResearchCosts=2708000000.0000@0000764180-16-000128#R4 (fsn reports R4); OtherOperatingExpenseIncomeTaxSharingAgreement=41000000.0000@0000764180-16-000128#R4 (fsn reports R4)",
+   "result": "MISMATCH",
+   "detail": "latest face-column filing 0000764180-18-000028 lacks RestructuringCharges, OtherOperatingExpenseIncomeTaxSharingAgreement: cannot rebuild the cell",
    "auto_check": {
     "outcome": "AUTO_MATCH",
     "method": "parts",
@@ -6662,8 +6717,8 @@
     }
    ],
    "evidence": "drawn",
-   "result": "MATCH",
-   "detail": "AssetImpairmentandBusinessExitCosts=179000000.0000@0000764180-17-000028#R4 (fsn reports R4); MarketingAdministrationandResearchCosts=2650000000.0000@0000764180-17-000028#R4 (fsn reports R4); OtherOperatingExpensesIncomeTaxSharingAgreement=0.0000@0000764180-17-000028#R4 (fsn reports R4)",
+   "result": "MISMATCH",
+   "detail": "latest face-column filing 0000764180-19-000023 lacks OtherOperatingExpensesIncomeTaxSharingAgreement: cannot rebuild the cell",
    "auto_check": {
     "outcome": "AUTO_MATCH",
     "method": "parts",
@@ -6711,8 +6766,8 @@
     }
    ],
    "evidence": "census",
-   "result": "MATCH",
-   "detail": "AssetImpairmentandBusinessExitCosts=33000000.0000@0000764180-18-000028#R4 (fsn reports R4); MarketingAdministrationandResearchCosts=2362000000.0000@0000764180-18-000028#R4 (fsn reports R4); OtherOperatingExpensesIncomeTaxSharingAgreement=0.0000@0000764180-18-000028#R4 (fsn reports R4)"
+   "result": "MISMATCH",
+   "detail": "latest face-column filing 0000764180-20-000018 lacks OtherOperatingExpensesIncomeTaxSharingAgreement: cannot rebuild the cell"
   },
   {
    "data_point": "operating_expenses",
@@ -6745,8 +6800,8 @@
     }
    ],
    "evidence": "census",
-   "result": "MATCH",
-   "detail": "AssetImpairmentandBusinessExitCosts=383000000.0000@0000764180-19-000023#R4 (fsn reports R4); MarketingAdministrationandResearchCosts=2756000000.0000@0000764180-19-000023#R4 (fsn reports R4)"
+   "result": "MISMATCH",
+   "detail": "shown_is_not_the_authoritative_copy: shown 3139000000.0000, latest face-column filing 0000764180-21-000037 gives 3142000000.0000 (AssetImpairmentandBusinessExitCosts+MarketingAdministrationandResearchCosts at 2018-12-31)"
   },
   {
    "data_point": "operating_expenses",
@@ -6813,8 +6868,8 @@
     }
    ],
    "evidence": "census",
-   "result": "MATCH",
-   "detail": "AssetImpairmentandBusinessExitCostsExcludingNetPensionCostCredit=-4000000.0000@0000764180-21-000037#R4 (fsn reports R4); MarketingAdministrationandResearchCosts=2154000000.0000@0000764180-21-000037#R4 (fsn reports R4)"
+   "result": "MISMATCH",
+   "detail": "latest face-column filing 0000764180-23-000020 lacks AssetImpairmentandBusinessExitCostsExcludingNetPensionCostCredit: cannot rebuild the cell"
   },
   {
    "data_point": "operating_expenses",
@@ -6847,8 +6902,8 @@
     }
    ],
    "evidence": "drawn",
-   "result": "MATCH",
-   "detail": "AssetImpairmentandBusinessExitCostsExcludingNetPensionCostCredit=0.0000@0000764180-22-000019#R5 (fsn reports R5); MarketingAdministrationandResearchCosts=2432000000.0000@0000764180-22-000019#R5 (fsn reports R5)",
+   "result": "MISMATCH",
+   "detail": "latest face-column filing 0000764180-24-000018 lacks AssetImpairmentandBusinessExitCostsExcludingNetPensionCostCredit: cannot rebuild the cell",
    "auto_check": {
     "outcome": "AUTO_MATCH",
     "method": "parts",
@@ -7196,8 +7251,8 @@
    "tag": "OtherNonoperatingIncomeExpense",
    "parts": [],
    "evidence": "sampled",
-   "result": "SAMPLED",
-   "detail": "covered by the certificate's bound; not individually checked"
+   "result": "MISMATCH",
+   "detail": "latest face-column filing 0000764180-18-000028 lacks OtherNonoperatingIncomeExpense: cannot rebuild the cell"
   },
   {
    "data_point": "other_income_expense_net",
@@ -8974,8 +9029,8 @@
    "tag": "CommonStockSharesOutstanding",
    "parts": [],
    "evidence": "drawn",
-   "result": "MATCH",
-   "detail": "CommonStockSharesOutstanding=1674318297.0000@0000764180-26-000017#R76 (fsn reports -)",
+   "result": "MISMATCH",
+   "detail": "latest face-column filing 0000764180-26-000114 lacks CommonStockSharesOutstanding: cannot rebuild the cell",
    "auto_check": {
     "outcome": "AUTO_MATCH",
     "method": "family",

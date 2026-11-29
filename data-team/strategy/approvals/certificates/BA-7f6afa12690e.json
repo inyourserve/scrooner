@@ -2,7 +2,7 @@
  "schema": "display-certificate/1",
  "ticker": "BA",
  "company_id": 207,
- "verdict": "PASS",
+ "verdict": "FAIL",
  "coverage_path": "data-team/strategy/certification/BA-coverage-2026-11-28.csv",
  "coverage_sha256": "7f6afa12690ec8a2c0489f51fc1079fad5f2f8c6443353dba3989f0a0f29d7db",
  "sample_hash": "7f6afa12690ec8a2c0489f51fc1079fad5f2f8c6443353dba3989f0a0f29d7db",
@@ -61,7 +61,7 @@
   ]
  },
  "draw_check": {
-  "checker": "draw_check@5",
+  "checker": "draw_check@6",
   "ran": true,
   "drawn": 199,
   "auto_matched": 195,
@@ -106,7 +106,80 @@
   ],
   "audit": null
  },
- "gate": [],
+ "gate": [
+  {
+   "data_point": "amortization_of_intangibles",
+   "fiscal_year": "2015",
+   "severity": "INFO",
+   "detail": "latest face-column filing 0000012927-18-000007 lacks AmortizationOfIntangibleAssets: cannot rebuild the cell"
+  },
+  {
+   "data_point": "amortization_of_intangibles",
+   "fiscal_year": "2016",
+   "severity": "INFO",
+   "detail": "latest face-column filing 0000012927-19-000010 lacks AmortizationOfIntangibleAssets: cannot rebuild the cell"
+  },
+  {
+   "data_point": "amortization_of_intangibles",
+   "fiscal_year": "2017",
+   "severity": "INFO",
+   "detail": "latest face-column filing 0000012927-20-000014 lacks AmortizationOfIntangibleAssets: cannot rebuild the cell"
+  },
+  {
+   "data_point": "amortization_of_intangibles",
+   "fiscal_year": "2018",
+   "severity": "INFO",
+   "detail": "latest face-column filing 0000012927-21-000011 lacks AmortizationOfIntangibleAssets: cannot rebuild the cell"
+  },
+  {
+   "data_point": "amortization_of_intangibles",
+   "fiscal_year": "2019",
+   "severity": "INFO",
+   "detail": "latest face-column filing 0000012927-22-000010 lacks AmortizationOfIntangibleAssets: cannot rebuild the cell"
+  },
+  {
+   "data_point": "amortization_of_intangibles",
+   "fiscal_year": "2020",
+   "severity": "INFO",
+   "detail": "latest face-column filing 0000012927-23-000007 lacks AmortizationOfIntangibleAssets: cannot rebuild the cell"
+  },
+  {
+   "data_point": "amortization_of_intangibles",
+   "fiscal_year": "2021",
+   "severity": "INFO",
+   "detail": "latest face-column filing 0000012927-24-000010 lacks AmortizationOfIntangibleAssets: cannot rebuild the cell"
+  },
+  {
+   "data_point": "amortization_of_intangibles",
+   "fiscal_year": "2022",
+   "severity": "INFO",
+   "detail": "latest face-column filing 0000012927-25-000015 lacks AmortizationOfIntangibleAssets: cannot rebuild the cell"
+  },
+  {
+   "data_point": "amortization_of_intangibles",
+   "fiscal_year": "2023",
+   "severity": "INFO",
+   "detail": "latest face-column filing 0001628280-26-004357 lacks AmortizationOfIntangibleAssets: cannot rebuild the cell"
+  },
+  {
+   "data_point": "comprehensive_income",
+   "fiscal_year": "2016",
+   "severity": "FAIL",
+   "detail": "shown_is_not_the_authoritative_copy: shown 4020000000, latest face-column filing 0000012927-19-000010 gives 4159000000.0000 (ComprehensiveIncomeNetOfTaxIncludingPortionAttributableToNoncontrollingInterest+ComprehensiveIncomeNetOfTaxAttributableToNoncontrollingInterest at 2016-12-31)"
+  },
+  {
+   "data_point": "comprehensive_income",
+   "fiscal_year": "2017",
+   "severity": "FAIL",
+   "detail": "shown_is_not_the_authoritative_copy: shown 8444000000, latest face-column filing 0000012927-20-000014 gives 8705000000.0000 (ComprehensiveIncomeNetOfTaxIncludingPortionAttributableToNoncontrollingInterest+ComprehensiveIncomeNetOfTaxAttributableToNoncontrollingInterest at 2017-12-31)"
+  },
+  {
+   "data_point": "shares_outstanding",
+   "fiscal_year": "2025",
+   "severity": "INFO",
+   "detail": "latest face-column filing 0001628280-26-067508 lacks CommonStockSharesOutstanding: cannot rebuild the cell"
+  }
+ ],
  "cells": [
   {
    "data_point": "accounts_payable",
@@ -559,8 +632,8 @@
    "tag": "AmortizationOfIntangibleAssets",
    "parts": [],
    "evidence": "drawn",
-   "result": "MATCH",
-   "detail": "AmortizationOfIntangibleAssets=224000000.0000@0000012927-16-000099#R58 (fsn reports -)",
+   "result": "MISMATCH",
+   "detail": "latest face-column filing 0000012927-18-000007 lacks AmortizationOfIntangibleAssets: cannot rebuild the cell",
    "auto_check": {
     "outcome": "AUTO_MATCH",
     "method": "family",
@@ -583,8 +656,8 @@
    "tag": "AmortizationOfIntangibleAssets",
    "parts": [],
    "evidence": "sampled",
-   "result": "SAMPLED",
-   "detail": "covered by the certificate's bound; not individually checked"
+   "result": "MISMATCH",
+   "detail": "latest face-column filing 0000012927-19-000010 lacks AmortizationOfIntangibleAssets: cannot rebuild the cell"
   },
   {
    "data_point": "amortization_of_intangibles",
@@ -600,8 +673,8 @@
    "tag": "AmortizationOfIntangibleAssets",
    "parts": [],
    "evidence": "drawn",
-   "result": "MATCH",
-   "detail": "AmortizationOfIntangibleAssets=240000000.0000@0000012927-18-000007#R59 (fsn reports -)",
+   "result": "MISMATCH",
+   "detail": "latest face-column filing 0000012927-20-000014 lacks AmortizationOfIntangibleAssets: cannot rebuild the cell",
    "auto_check": {
     "outcome": "AUTO_MATCH",
     "method": "family",
@@ -624,8 +697,8 @@
    "tag": "AmortizationOfIntangibleAssets",
    "parts": [],
    "evidence": "drawn",
-   "result": "MATCH",
-   "detail": "AmortizationOfIntangibleAssets=272000000.0000@0000012927-19-000010#R66 (fsn reports -)",
+   "result": "MISMATCH",
+   "detail": "latest face-column filing 0000012927-21-000011 lacks AmortizationOfIntangibleAssets: cannot rebuild the cell",
    "auto_check": {
     "outcome": "AUTO_MATCH",
     "method": "family",
@@ -648,8 +721,8 @@
    "tag": "AmortizationOfIntangibleAssets",
    "parts": [],
    "evidence": "sampled",
-   "result": "SAMPLED",
-   "detail": "covered by the certificate's bound; not individually checked"
+   "result": "MISMATCH",
+   "detail": "latest face-column filing 0000012927-22-000010 lacks AmortizationOfIntangibleAssets: cannot rebuild the cell"
   },
   {
    "data_point": "amortization_of_intangibles",
@@ -665,8 +738,8 @@
    "tag": "AmortizationOfIntangibleAssets",
    "parts": [],
    "evidence": "drawn",
-   "result": "MATCH",
-   "detail": "AmortizationOfIntangibleAssets=317000000.0000@0000012927-21-000011#R60 (fsn reports -)",
+   "result": "MISMATCH",
+   "detail": "latest face-column filing 0000012927-23-000007 lacks AmortizationOfIntangibleAssets: cannot rebuild the cell",
    "auto_check": {
     "outcome": "AUTO_MATCH",
     "method": "family",
@@ -689,8 +762,8 @@
    "tag": "AmortizationOfIntangibleAssets",
    "parts": [],
    "evidence": "drawn",
-   "result": "MATCH",
-   "detail": "AmortizationOfIntangibleAssets=284000000.0000@0000012927-22-000010#R58 (fsn reports -)",
+   "result": "MISMATCH",
+   "detail": "latest face-column filing 0000012927-24-000010 lacks AmortizationOfIntangibleAssets: cannot rebuild the cell",
    "auto_check": {
     "outcome": "AUTO_MATCH",
     "method": "family",
@@ -713,8 +786,8 @@
    "tag": "AmortizationOfIntangibleAssets",
    "parts": [],
    "evidence": "sampled",
-   "result": "SAMPLED",
-   "detail": "covered by the certificate's bound; not individually checked"
+   "result": "MISMATCH",
+   "detail": "latest face-column filing 0000012927-25-000015 lacks AmortizationOfIntangibleAssets: cannot rebuild the cell"
   },
   {
    "data_point": "amortization_of_intangibles",
@@ -730,8 +803,8 @@
    "tag": "AmortizationOfIntangibleAssets",
    "parts": [],
    "evidence": "sampled",
-   "result": "SAMPLED",
-   "detail": "covered by the certificate's bound; not individually checked"
+   "result": "MISMATCH",
+   "detail": "latest face-column filing 0001628280-26-004357 lacks AmortizationOfIntangibleAssets: cannot rebuild the cell"
   },
   {
    "data_point": "amortization_of_intangibles",
@@ -3211,8 +3284,8 @@
     }
    ],
    "evidence": "census",
-   "result": "MATCH",
-   "detail": "ComprehensiveIncomeNetOfTaxIncludingPortionAttributableToNoncontrollingInterest=4019000000.0000@0000012927-17-000006#R3 (fsn reports R3); -ComprehensiveIncomeNetOfTaxAttributableToNoncontrollingInterest=-1000000.0000@0000012927-17-000006#R3 (fsn reports R3)"
+   "result": "MISMATCH",
+   "detail": "shown_is_not_the_authoritative_copy: shown 4020000000, latest face-column filing 0000012927-19-000010 gives 4159000000.0000 (ComprehensiveIncomeNetOfTaxIncludingPortionAttributableToNoncontrollingInterest+ComprehensiveIncomeNetOfTaxAttributableToNoncontrollingInterest at 2016-12-31)"
   },
   {
    "data_point": "comprehensive_income",
@@ -3245,8 +3318,8 @@
     }
    ],
    "evidence": "census",
-   "result": "MATCH",
-   "detail": "ComprehensiveIncomeNetOfTaxIncludingPortionAttributableToNoncontrollingInterest=8442000000.0000@0000012927-18-000007#R3 (fsn reports R3); -ComprehensiveIncomeNetOfTaxAttributableToNoncontrollingInterest=-2000000.0000@0000012927-18-000007#R3 (fsn reports R3)"
+   "result": "MISMATCH",
+   "detail": "shown_is_not_the_authoritative_copy: shown 8444000000, latest face-column filing 0000012927-20-000014 gives 8705000000.0000 (ComprehensiveIncomeNetOfTaxIncludingPortionAttributableToNoncontrollingInterest+ComprehensiveIncomeNetOfTaxAttributableToNoncontrollingInterest at 2017-12-31)"
   },
   {
    "data_point": "comprehensive_income",
@@ -9252,8 +9325,8 @@
    "tag": "CommonStockSharesOutstanding",
    "parts": [],
    "evidence": "sampled",
-   "result": "SAMPLED",
-   "detail": "covered by the certificate's bound; not individually checked"
+   "result": "MISMATCH",
+   "detail": "latest face-column filing 0001628280-26-067508 lacks CommonStockSharesOutstanding: cannot rebuild the cell"
   },
   {
    "data_point": "stockholders_equity",
