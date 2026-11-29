@@ -1621,18 +1621,18 @@ def test_an_ingest_worker_does_not_wait_for_another_phases_retry(conn):
 
     queue(conn, "1")  # a stage-3 item
     conn.execute(
-        "update ops.work_item set status='retry_wait', next_attempt_at=now()+interval '1 hour'"
+        "update ops.work_item set status='retry_wait', next_attempt_at=now()+interval '3 seconds'"
     )
     t0 = _t.monotonic()
     out = worker.work_loop(
         conn,
         Fake(),
         ingest_only=True,
-        wall_clock_s=60,
-        idle_wait_s=5,
+        wall_clock_s=8,
+        idle_wait_s=1,
         log=lambda s: None,
     )
-    assert _t.monotonic() - t0 < 5 and out["done"] == 0
+    assert _t.monotonic() - t0 < 2.5 and out["done"] == 0  # the buggy loop waited out the wall clock
     wid = conn.execute("select id from ops.work_item").fetchone()[0]
     conn.execute(
         "insert into ops.work_dead_letter (work_item_id, cik, error_class, error, attempts) values (%s,'1','x','e',3)",
