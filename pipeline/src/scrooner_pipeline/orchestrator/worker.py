@@ -452,6 +452,7 @@ def work_loop(
     dry_run: bool = False,
     proof_only: bool = False,
     ciks: list[str] | None = None,
+    stop_check: Callable[[], bool] | None = None,
     served_versions: Callable[[str], dict[str, Any]] | None = None,
     wall_clock_s: int = 19000,
     max_items: int | None = None,
@@ -473,6 +474,14 @@ def work_loop(
     who = worker_id()
     n = 0
     while time.monotonic() - t0 < wall_clock_s and (max_items is None or n < max_items):
+        if stop_check is not None and stop_check():
+            tally["stopped_stale_code"] = (
+                1  # main's proof rules moved on: write nothing more with this checkout's rules
+            )
+            log(
+                "stopping: main's proof rules or detector are newer than this checkout; items stay queued"
+            )
+            break
         backpressure(conn)
         item = claim(
             conn,

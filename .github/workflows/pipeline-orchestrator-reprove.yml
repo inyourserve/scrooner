@@ -145,10 +145,20 @@ jobs:
       - name: Ensure zstd (proof refuses to run without it)
         run: command -v zstd >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq zstd; }
       - run: uv sync --project pipeline --locked
-      - name: Re-prove this shard's companies (stage 4 only)
+      - name: Re-prove this shard's companies (stage 4 only; stops cleanly if main's proof rules move on)
         run: |
+          set -o pipefail
           PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.orchestrator work \
-            --proof-only --ranks "$RANKS" --shard ${{ matrix.shard }} --shards ${{ needs.plan.outputs.shards }} --wall-clock 19500
+            --proof-only --ranks "$RANKS" --shard ${{ matrix.shard }} --shards ${{ needs.plan.outputs.shards }} --wall-clock 19500 | tee work.out
+          # a shard that stopped because main's proof rules/detector are newer than this checkout leaves a flag for `redispatch`
+          if [ "$(tail -1 work.out | jq -r '[.tally.stopped_stale_code, .proof_tally.stopped_stale_code] | map(. // 0) | add')" != 0 ]; then
+            mkdir -p stale && echo "shard ${{ matrix.shard }} stopped: main proof rules newer" > stale/flag.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('stale/flag.txt') != ''
+        with:
+          name: stale-${{ matrix.shard }}
+          path: stale/flag.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -184,3 +194,28 @@ jobs:
           export PYTHONPATH=pipeline/src
           AFTER=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator proof-counts --ranks "$RANKS" ${TICKERS:+--tickers "$TICKERS"} | tail -1)
           { echo '### Proof verdicts AFTER (newest row per cell)'; echo '```json'; echo "$AFTER" | jq .; echo '```'; echo '```'; uv run --project pipeline python -m scrooner_pipeline.orchestrator report; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  redispatch:
+    # A shard stopped because main moved to newer proof rules: nothing was written with the old ones, the items are still queued.
+    # Dispatch this workflow again with the same inputs (it checks out the new main; events are idempotent per label, so it only
+    # works what is left). Only this job holds actions: write.
+    name: Re-dispatch on the new sha when a shard stopped for newer rules
+    needs: [plan, work]
+    if: always() && needs.plan.result == 'success' && inputs.dry_run != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          set -eu
+          if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].name' | grep -q '^stale-'; then
+            gh workflow run pipeline-orchestrator-reprove.yml --repo "$GITHUB_REPOSITORY" --ref main \
+              -f ranks="$RANKS" -f label="$LABEL" -f tickers="$TICKERS" -f only_stale=${{ inputs.only_stale }} -f full=${{ inputs.full }}
+            echo "a shard stopped for newer proof rules: dispatched this workflow again on the new main" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "no shard stopped for newer rules"
+          fi

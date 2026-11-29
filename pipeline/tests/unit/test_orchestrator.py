@@ -1487,3 +1487,66 @@ def test_rank_source_rows_with_an_exclusion_are_not_planned_unless_marked_keep()
     assert (
         not ({"AKTX", "TBLA", "RPAY"} & tickers) and "SPCX" in tickers
     )  # SPCX is kept
+
+def test_a_shard_stops_before_writing_when_main_has_newer_proof_rules(conn):
+    queue(conn, "1")
+    queue(conn, "2")
+    r = Fake()
+    t = loop(conn, r, stop_check=lambda: True)
+    assert (
+        t.get("stopped_stale_code") == 1 and r.calls == []
+    )  # nothing ran, nothing was written
+    assert (
+        conn.execute(
+            "select count(*) from ops.work_item where status = 'pending'"
+        ).fetchone()[0]
+        == 2
+    )  # still queued
+    calls = []
+
+    def after_first():
+        calls.append(1)
+        return len(calls) > 1  # fresh for the first company, stale before the second
+
+    r2 = Fake()
+    t2 = loop(conn, r2, stop_check=after_first)
+    assert (
+        t2["done"] == 1
+        and t2.get("stopped_stale_code") == 1
+        and len({c for c, _ in r2.calls}) == 1
+    )
+
+
+def test_freshness_compares_proof_rule_files_with_origin_main(tmp_path):
+    from scrooner_pipeline.orchestrator import freshness
+
+    g = lambda cwd, *a: subprocess.run(
+        ["git", *a], cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout.strip()  # noqa: E731
+    origin = tmp_path / "origin.git"
+    g(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    work = tmp_path / "w"
+    g(tmp_path, "clone", "-q", str(origin), str(work))
+    g(work, "config", "user.email", "t@t")
+    g(work, "config", "user.name", "t")
+    for rel in freshness.FILES:
+        (work / rel).parent.mkdir(parents=True, exist_ok=True)
+        (work / rel).write_text("v1\n")
+    g(work, "add", "-A")
+    g(work, "commit", "-qm", "a")
+    g(work, "push", "-q", "origin", "HEAD:main")
+    assert freshness.main_proof_code_changed(work) is False
+    other = tmp_path / "o"
+    g(tmp_path, "clone", "-q", str(origin), str(other))
+    g(other, "config", "user.email", "t@t")
+    g(other, "config", "user.name", "t")
+    (other / freshness.FILES[0]).write_text("v2\n")  # a rule version bump on main
+    g(other, "commit", "-qam", "bump")
+    g(other, "push", "-q", "origin", "HEAD:main")
+    assert freshness.main_proof_code_changed(work) is True
+    unrelated = tmp_path / "o2"
+    g(tmp_path, "clone", "-q", str(origin), str(unrelated))
+    assert freshness.main_proof_code_changed(unrelated) is False  # same code as main
+    assert (
+        freshness.main_proof_code_changed(tmp_path / "nowhere") is False
+    )  # cannot decide: proceeds (f1's write guard remains)
