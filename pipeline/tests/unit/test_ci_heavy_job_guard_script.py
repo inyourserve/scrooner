@@ -235,3 +235,11 @@ def test_scheduled_orchestrator_sweeps_5000_companies_with_at_most_4_shards_afte
     assert "pipeline-refresh.yml" in text.split("wait-for-idle", 1)[1].split("\n", 1)[0]  # never beside a running nightly
     assert "timeout-minutes: 345" in text and "$((WALL * 60))" in text  # wall-clock capped; leftovers stay queued
     assert "needs.canary-gate.result == 'success'" in text  # the canary gate stays in place
+
+
+def test_shards_do_not_wait_for_the_ingest_job():
+    text = (Path(__file__).parents[3] / ".github/workflows/pipeline-orchestrator.yml").read_text()
+    jobs = _jobs(text)
+    for name in ("work", "canary-work"):
+        needs = next(ln for ln in jobs[name].splitlines() if ln.strip().startswith("needs:"))
+        assert "ingest" not in needs, (name, needs)  # 616 stage-1 companies once held every shard for hours

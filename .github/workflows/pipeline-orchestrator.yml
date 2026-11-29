@@ -195,6 +195,8 @@ jobs:
           gh workflow run resolver-data-refresh.yml --repo "$GITHUB_REPOSITORY" --ref main -f tickers="$BATCH"
           echo "dispatched resolver-data-refresh for: $BATCH" | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # ingest runs BESIDE the shards, not before them (2026-11-30: 616 companies needing stage 1 held every other company for hours). Items
+  # waiting for stage 1 are skipped by the shards and picked up by the next run after ingest released them.
   ingest:
     name: Stage 1 ingest (one process, 1 SEC request/second)
     needs: plan
@@ -222,11 +224,11 @@ jobs:
       - name: Stage 1 for the companies still waiting for it (ONE SEC-limited process, 1 request/second)
         run: |
           PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.orchestrator ingest \
-            --ranks "$RANKS" --wall-clock $((WALL * 60)) $DRY
+            --ranks "$RANKS" --wall-clock $((WALL * 30)) $DRY
 
   canary-work:
     name: canary shard ${{ matrix.shard }} (the 10 fixed canaries first)
-    needs: [plan, ingest]
+    needs: [plan]
     if: always() && needs.plan.result == 'success' && needs.plan.outputs.canary == 'true' && needs.plan.outputs.pending != '0'
     runs-on: ubuntu-latest
     timeout-minutes: 345
@@ -339,7 +341,7 @@ jobs:
 
   work:
     name: shard ${{ matrix.shard }}
-    needs: [plan, ingest, canary-gate]
+    needs: [plan, canary-gate]
     # a failed ingest of one company must not stop the others: stage 1 failures are dead letters, not job failures.
     # The canary gate is NOT overridden by always(): when it ran (canary=true) its result must be success, else nothing runs.
     if: always() && needs.plan.outputs.pending != '0' && needs.plan.result == 'success' && (needs.plan.outputs.canary != 'true' || needs.canary-gate.result == 'success')
