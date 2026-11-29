@@ -1606,3 +1606,9 @@ def test_an_idle_shard_steals_work_but_never_a_running_company(conn):
     assert (
         loop(conn, Fake(), shard=0, shards=2)["done"] == 0
     )  # not claimed while the company is running
+
+
+def test_the_lease_outlasts_the_slowest_flow():
+    assert (
+        worker.LEASE_SECONDS >= 2 * 3600
+    )  # JPM's flow runs ~50 minutes; a 30-minute lease re-queued a running item

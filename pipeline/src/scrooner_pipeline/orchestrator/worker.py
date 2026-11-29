@@ -28,7 +28,9 @@ import psycopg
 
 from .store import MAX_ATTEMPTS, STAGE_NAMES, STAGE_ORDER, stage_index
 
-LEASE_SECONDS = 1800
+# a stage (the flow of a large company, JPM about 50 minutes) can run longer than a short lease; another worker's reap_expired then
+# re-queued an item that was still running (MS, 2026-11-29). A crashed worker's item waits this long; workflow jobs time out at 6 h.
+LEASE_SECONDS = 3 * 3600
 BACKOFF_BASE_SECONDS = 60
 
 
