@@ -582,6 +582,8 @@ class FactSource(Protocol):
 
     def face_pages(self, accessions: Iterable[str]) -> dict[str, set[str]]: ...
 
+    def report_pages(self, accessions: Iterable[str]) -> dict[str, set[str]]: ...
+
 
 FACT_SQL = """
 select f.accession, t.tag, v.ddate::text, v.qtrs, coalesce(d.segments, '') as segments, v.value,
@@ -639,6 +641,15 @@ FACE_PAGES_SQL = """
 select f.accession, array_agg(distinct 'R' || l.report)
 from fsn.filing f join fsn.line l on l.filing_id = f.id
 where f.accession = any(%(acc)s) and l.report is not null
+group by 1
+"""
+
+
+# Every R page the filing has (fsn.report: statements and notes): a cited note page must be one of them.
+REPORT_PAGES_SQL = """
+select f.accession, array_agg(distinct 'R' || r.report)
+from fsn.filing f join fsn.report r on r.filing_id = f.id
+where f.accession = any(%(acc)s)
 group by 1
 """
 
@@ -733,6 +744,10 @@ class SqlFactSource:
         )
         return {acc: set(t) for acc, t in rows}
 
+    def report_pages(self, accessions):
+        rows = self._q(REPORT_PAGES_SQL, {"acc": sorted(set(accessions))})
+        return {acc: set(p) for acc, p in rows}
+
     def face_pages(self, accessions):
         rows = self._q(FACE_PAGES_SQL, {"acc": sorted(set(accessions))})
         return {acc: set(p) for acc, p in rows}
@@ -793,6 +808,12 @@ class BundleFactSource:
     def face_pages(self, accessions):
         acc = set(accessions)
         return {k: set(v) for k, v in self.b.get("face_pages", {}).items() if k in acc}
+
+    def report_pages(self, accessions):
+        acc = set(accessions)
+        return {
+            k: set(v) for k, v in self.b.get("report_pages", {}).items() if k in acc
+        }
 
     def filing_facts(self, accessions, period_ends):
         return dck.bundle_filing_facts(self.b, accessions)
@@ -863,7 +884,10 @@ class CellCheck:
 
 
 def check_cell(
-    c: Cell, facts: list[Fact], face_pages: dict[str, set[str]] | None = None
+    c: Cell,
+    facts: list[Fact],
+    face_pages: dict[str, set[str]] | None = None,
+    report_pages: dict[str, set[str]] | None = None,
 ) -> CellCheck:
     """A single-tag cell matches on magnitude (display sign conventions differ by row); a summed
     cell must match part by part, as filed, and its signed sum must equal the shown value.
@@ -897,7 +921,10 @@ def check_cell(
             )
         if t.r_page and f.reports and t.r_page not in f.reports:
             faces = (face_pages or {}).get(t.accession) or set()
-            note_located = bool(faces) and t.dims == "" and t.r_page not in faces
+            exists = t.r_page in ((report_pages or {}).get(t.accession) or set())
+            note_located = (
+                bool(faces) and t.dims == "" and t.r_page not in faces and exists
+            )  # the cited note page must exist in the filing (R999 is a wrong locator)
             if not note_located:
                 locator_ok = False
         if t.claimed is not None and t.claimed != f.value:
@@ -1826,15 +1853,13 @@ def certify(
                 "fact source returned no facts for the drawn filings: source broken",
             )
         )
-    face = (
-        source.face_pages(need_acc | {t.accession for c in p.cells for t in terms(c)})
-        if hasattr(source, "face_pages")
-        else None
-    )
+    _acc = need_acc | {t.accession for c in p.cells for t in terms(c)}
+    face = source.face_pages(_acc) if hasattr(source, "face_pages") else None
+    rpages = source.report_pages(_acc) if hasattr(source, "report_pages") else None
     run.shown = [
         check_derived(c, p.cells, facts)
         if is_derived(c)
-        else check_cell(c, facts, face)
+        else check_cell(c, facts, face, rpages)
         for c in p.sample
     ]
     run.debt = [check_debt(c, facts) for c in p.debt]
@@ -1860,7 +1885,7 @@ def certify(
     run.derived = [
         check_derived(c, p.cells, facts)
         if is_derived(c)
-        else check_cell(c, facts, face)
+        else check_cell(c, facts, face, rpages)
         for c in derived_census
     ]
     year_ends = source.periodic_year_ends(cik)

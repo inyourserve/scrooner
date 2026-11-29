@@ -289,22 +289,29 @@ def extra_rows(path: Path) -> list[Row]:
     return out
 
 
-LIVE_DISAGREE_SQL = """
-with latest as (
-    select distinct on (company_id, data_point_name, period_grain, period_end)
-           company_id, data_point_name, period_grain, period_end, verdict, reason_code, shown_value, shown_accession
-    from analytics.cell_proof
-    order by company_id, data_point_name, period_grain, period_end, proved_at desc, id desc
+# cell_proof names most cells `<dp>_resolved` (model.base_name); cell_display_state uses the base name. Normalize in SQL the way
+# base_name does, then take the latest proof per (company, base data point, grain, period): a base row and a _resolved row of one
+# cell are one cell (Ritwik, 2026-11-30: 120 of 159 template DISAGREE cells were missing from the exact-name join).
+BASE_NAME_SQL = (
+    "case when data_point_name = 'revenue_sanity_resolved' then 'revenue' "
+    "else regexp_replace(data_point_name, '_resolved$', '') end"
 )
-select l.company_id, c.primary_ticker, c.cik, l.data_point_name, l.period_grain, l.period_end::text, ds.display,
+LIVE_DISAGREE_SQL = f"""
+with latest as (
+    select distinct on (company_id, {BASE_NAME_SQL}, period_grain, period_end)
+           company_id, {BASE_NAME_SQL} as dp, period_grain, period_end, verdict, reason_code, shown_value, shown_accession
+    from analytics.cell_proof
+    order by company_id, {BASE_NAME_SQL}, period_grain, period_end, proved_at desc, id desc
+)
+select l.company_id, c.primary_ticker, c.cik, l.dp, l.period_grain, l.period_end::text, ds.display,
        l.reason_code, l.shown_value, l.shown_accession
 from latest l
 join analytics.cell_display_state ds
-  on ds.company_id = l.company_id and ds.data_point = l.data_point_name and ds.grain = l.period_grain
+  on ds.company_id = l.company_id and ds.data_point = l.dp and ds.grain = l.period_grain
  and ds.period_end = l.period_end
 join core.company c on c.id = l.company_id
 where l.verdict = 'DISAGREE'
-order by l.company_id, l.data_point_name, l.period_end
+order by l.company_id, l.dp, l.period_end
 """
 LIVE_SOURCE = "analytics.cell_proof (latest per cell) x analytics.cell_display_state"
 

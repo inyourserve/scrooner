@@ -502,6 +502,14 @@ def test_sync_queues_every_template_cell_whose_latest_proof_is_disagree(db, tmp_
             " values (7, %s, 'FY', '2020-12-31', 'DISAGREE', 'shown_differs_from_printed_line', 12.5)",
             (dp,),
         )
+    # most proof rows are named <dp>_resolved (model.base_name) while cell_display_state holds the base name
+    db.execute(
+        "insert into analytics.cell_display_state values (7, 'equity', '2020-12-31', 'I', 'OPEN')"
+    )
+    db.execute(
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, reason_code)"
+        " values (7, 'equity_resolved', 'I', '2020-12-31', 'DISAGREE', 'r')"
+    )
     # a cell whose latest proof is PROVEN (an older DISAGREE) must not be queued; a proof with no display-state row is outside the template
     db.execute(
         "insert into analytics.cell_display_state values (7, 'fixed', '2020-12-31', 'FY', 'SHOWN_VALUE')"
@@ -534,6 +542,7 @@ def test_sync_queues_every_template_cell_whose_latest_proof_is_disagree(db, tmp_
         "shown": "DISAGREE/proof",
         "hidrow": "DISAGREE/proof",
         "hidyear": "DISAGREE/proof",
+        "equity": "DISAGREE/proof",
     }
     # the cell is later proven: the next sync closes its live row
     db.execute(
@@ -543,4 +552,20 @@ def test_sync_queues_every_template_cell_whose_latest_proof_is_disagree(db, tmp_
     db.commit()
     out = eq.sync(db, root)
     assert out["closed"]["DISAGREE"] == 1
-    assert _count(db, "kind = 'DISAGREE' and closed_at is null") == 2
+    assert _count(db, "kind = 'DISAGREE' and closed_at is null") == 3
+
+
+def test_sql_base_name_matches_model_base_name(db):
+    from scrooner_pipeline.certification.model import base_name
+
+    for n in (
+        "revenue_sanity_resolved",
+        "total_debt_resolved",
+        "capex",
+        "x_resolved_y",
+    ):
+        got = db.execute(
+            "select " + eq.BASE_NAME_SQL.replace("data_point_name", "%s::text"),
+            (n, n),
+        ).fetchone()[0]
+        assert got == base_name(n)

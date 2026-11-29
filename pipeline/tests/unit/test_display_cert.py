@@ -128,7 +128,19 @@ def test_note_page_part_counts_as_located_when_its_undimensioned_fact_exists():
     faces = {
         ACC: {"R2", "R3", "R4", "R7"}
     }  # R98 is not a face page of the filing: it is a note page
-    assert dc.check_cell(c, facts, faces).result == "MATCH"
+    rp = {ACC: {"R2", "R3", "R4", "R7", "R98"}}
+    assert dc.check_cell(c, facts, faces, rp).result == "MATCH"
+    # a cited page the filing does not have (R999) is a wrong locator, not a note page
+    ghost = dataclasses.replace(
+        c,
+        parts=c.parts[:1]
+        + (dataclasses.replace(c.parts[1], r_page="R999"),)
+        + c.parts[2:],
+    )
+    assert dc.check_cell(ghost, facts, faces, rp).result == "LOCATOR"
+    assert (
+        dc.check_cell(c, facts, faces).result == "LOCATOR"
+    )  # no page list: cannot tell
     # the source cannot tell the pages apart: unchanged, LOCATOR
     assert dc.check_cell(c, facts).result == "LOCATOR"
     assert dc.check_cell(c, facts, {}).result == "LOCATOR"
@@ -139,11 +151,11 @@ def test_note_page_part_counts_as_located_when_its_undimensioned_fact_exists():
         + (dataclasses.replace(c.parts[1], r_page="R7"),)
         + c.parts[2:],
     )
-    assert dc.check_cell(wrong, facts, faces).result == "LOCATOR"
+    assert dc.check_cell(wrong, facts, faces, rp).result == "LOCATOR"
     # a note part whose fact does not exist at that period is NOT_FOUND, never located by the page alone
     assert (
         dc.check_cell(
-            dataclasses.replace(c, period_end="2022-12-31"), facts, faces
+            dataclasses.replace(c, period_end="2022-12-31"), facts, faces, rp
         ).result
         == "NOT_FOUND"
     )
@@ -155,10 +167,10 @@ def test_note_page_part_counts_as_located_when_its_undimensioned_fact_exists():
         + c.parts[2:],
     )
     facts2 = facts + [fact("InterestExpense", "893", dims="A=B", reports=("R4",))]
-    assert dc.check_cell(dimmed, facts2, faces).result == "LOCATOR"
+    assert dc.check_cell(dimmed, facts2, faces, rp).result == "LOCATOR"
     # the note rule never rescues a wrong value
     assert (
-        dc.check_cell(dataclasses.replace(c, value="491"), facts, faces).result
+        dc.check_cell(dataclasses.replace(c, value="491"), facts, faces, rp).result
         == "MISMATCH"
     )
 
