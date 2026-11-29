@@ -396,6 +396,10 @@ def gate(cells: list[Cell]) -> list[Finding]:
     for c in cells:
         if c.display == OPEN:
             out.append(Finding("gate", *c.key, "FAIL", "OPEN cell"))
+        elif c.display in (HIDDEN_ROW, HIDDEN_YEAR) and c.value is not None:
+            # display_cert_load refuses such a certificate; the judge refuses it first (CRWD cash FY2018 hidden
+            # pre_filing with 63,179,000, 2026-11-29): a hidden cell is blank, or it is shown
+            out.append(Finding("gate", *c.key, "FAIL", "hidden cell carries a value"))
         elif c.display == SHOWN:
             if c.value is None:
                 out.append(Finding("gate", *c.key, "FAIL", "shown cell has no value"))

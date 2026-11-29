@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import dataclasses
 import csv
+import dataclasses
 from decimal import Decimal as D
 from pathlib import Path
 
@@ -106,6 +106,17 @@ def test_gate_fails_open_missing_locator_and_bad_parts_sum():
 def test_gate_fails_row_hidden_and_shown():
     cells = [cell(dp="sbc", display=dc.HIDDEN_ROW), cell(dp="sbc")]
     assert [f.severity for f in dc.gate(cells)] == ["FAIL"]
+
+
+def test_gate_fails_a_hidden_cell_that_carries_a_value():
+    """CRWD cash_and_equivalents FY2018 (2026-11-29): HIDDEN_YEAR pre_filing with 63,179,000; the judge passed it and
+    display_cert_load refused the certificate. A hidden cell is blank, or it is shown."""
+    hid = dataclasses.replace(
+        cell(dp="cash_and_equivalents", display=dc.HIDDEN_YEAR),
+        value=D("63179000"),
+    )
+    assert [f.detail for f in dc.gate([hid])] == ["hidden cell carries a value"]
+    assert dc.gate([dataclasses.replace(hid, value=None)]) == []
 
 
 # ---------------------------------------------------------------- shown cells
