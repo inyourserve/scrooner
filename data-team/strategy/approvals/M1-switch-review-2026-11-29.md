@@ -45,3 +45,12 @@ Checked live (read-only), 2026-11-29.
 6. **Exception queue:** 155 DISAGREE open, all with an owner lane. That part of the gate holds.
 
 When items 1 and 2 are cleared, I can recommend the switch for every company except NEE, pending the badge fix. Turning it on is still a production write that needs the founder's own words in the applying session.
+
+## Second re-review after ce9954d4f (2026-11-29, live read-only checks)
+
+- **Item 2 closed.** The 21 "removals" came from the dry-run diff script, not the plan. That fits the live state: T total_liabilities FY2016-25 are text-stated, SHOWN and PROVEN, and the loader doesn't touch them. The corrected dry run plans 0 removed, 0 added and 0 over a PROVEN cell.
+- **Item 4 closed.** NEE now badges as `combined:Current assets` (registry.badge_label, mutation-checked test).
+- **Condition 3 met.** All 26 new annual cells are SHOWN with a PROVEN FY proof: AMZN cf_ar_change 11, XOM cf_ap_change 11, T cf_inventory_change FY2022-25 4. Their DISAGREE and NOT_PRESENTED rows are quarter-grain (Q) proofs of quarterly cells. Correction to my own check: a join on period_end alone, ignoring `period_grain`, at first paired the AMZN FY2023 and T FY2024 annual cells with their Q4 proofs.
+- **Item 1: 1 served DISAGREE left.** ORCL cost_of_revenue FY2024 now has a PROVEN FY proof (2026-11-29 08:08Z). CRM total_debt FY2018 (grain I) still has only its DISAGREE proof (2026-11-28 19:42Z) and is SHOWN_VALUE. The gate is met when CRM re-proves PROVEN or is opened.
+
+With CRM cleared, I'd recommend the switch for AMZN, XOM, T and NEE, and for the rest of the top 100 under the same release note. Turning it on is a production write and needs the founder's own words in the applying session.
