@@ -65,6 +65,9 @@ def proof_counts(members, chunk: int = 20) -> dict:
 
 def cmd_counts(a, conn) -> int:
     members = cohort.resolve(conn, a.ranks)
+    if a.tickers:
+        want = {t.strip().upper() for t in a.tickers.split(",") if t.strip()}
+        members = [m for m in members if m.ticker.upper() in want]
     print(json.dumps(proof_counts(members)))
     return 0
 
@@ -72,13 +75,21 @@ def cmd_counts(a, conn) -> int:
 def cmd_reprove(a, conn) -> int:
     """Stage-4-only job: one rule_version event per company {proof_only}, planned for this cohort only."""
     members = cohort.resolve(conn, a.ranks)
+    if a.tickers:
+        want = {t.strip().upper() for t in a.tickers.split(",") if t.strip()}
+        members = [m for m in members if m.ticker.upper() in want]
     new = 0
     for m in members:
         new += emit_event(
             conn,
             cik=m.cik,
             cause="rule_version",
-            versions={"reprove": a.label, "proof_only": True, "from_stage": 4},
+            versions={
+                "reprove": a.label,
+                "proof_only": True,
+                "from_stage": 4,
+                **({"only_stale": True} if a.only_stale else {}),
+            },
             source="reprove",
         )
     ciks = {m.cik for m in members}
@@ -221,6 +232,9 @@ def cmd_work(a, conn, ingest: bool = False) -> int:
         conn,
         runner,
         proof_only=getattr(a, "proof_only", False) and not ingest,
+        ciks=[
+            m.cik for m in members
+        ],  # never claim an item outside this run's rank set (it has no member row)
         shard=0 if ingest else a.shard,
         shards=1 if ingest else a.shards,
         ingest_only=ingest,
@@ -296,6 +310,8 @@ def main(argv=None) -> int:
         p = sub.add_parser(name)
         p.add_argument("--ranks", default="101-1000")
         p.add_argument("--label", default="reprove")
+        p.add_argument("--tickers", default="")
+        p.add_argument("--only-stale", action="store_true")
         p.add_argument("--shards", type=int, default=4)
         p.add_argument("--dry-run", action="store_true")
     r = sub.add_parser("resolve-dead-letter")

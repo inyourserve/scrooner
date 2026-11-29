@@ -941,7 +941,12 @@ def _reprove(lake, monkeypatch, n_members=6, shards=9, dry=False):
             "insert into fsn.filing values (%s, %s, %s)", (900 + i, m.cik, f"acc-{i}")
         )
     a = argparse.Namespace(
-        ranks="101-1000", label="r13+debt_composition@1", shards=shards, dry_run=dry
+        ranks="101-1000",
+        label="r13+debt_composition@1",
+        shards=shards,
+        dry_run=dry,
+        tickers="",
+        only_stale=False,
     )
     return ms, a, cli
 
@@ -1110,3 +1115,39 @@ def test_plan_tickers_replans_only_the_named_companies_once_per_label(
     ]  # BBB untouched
     cli.cmd_plan(a, lake)
     assert json.loads(capsys.readouterr().out)["events_new"] == 0
+
+
+def test_worker_claims_only_ciks_of_its_cohort(conn):
+    queue(conn, "1")
+    queue(conn, "2")
+    r = Fake()
+    assert loop(conn, r, ciks=["2"])["done"] == 1 and {c for c, _ in r.calls} == {"2"}
+
+
+def test_only_stale_flag_reaches_the_proof_command(lake, monkeypatch, tmp_path, capsys):
+    import argparse
+
+    from scrooner_pipeline.orchestrator import __main__ as cli
+
+    ms, _, _ = _reprove(lake, monkeypatch, n_members=2)
+    a = argparse.Namespace(
+        ranks="1-100",
+        label="stale",
+        shards=4,
+        dry_run=False,
+        tickers="t0",
+        only_stale=True,
+    )
+    cli.cmd_reprove(a, lake)
+    out = json.loads(capsys.readouterr().out)
+    assert out["cohort"] == 1  # tickers filter: only T0
+    cmds = []
+
+    def run_cmd(cmd, *, log, env=None, cwd=None, timeout=0):
+        cmds.append(cmd)
+        return 0, "cell-proof: {}\n"
+
+    r = stages.FlowRunner(
+        lake, {m.cik: m for m in ms}, tmp_path / "out", root=tmp_path, run=run_cmd
+    )
+    assert loop(lake, r, proof_only=True)["done"] == 1 and "--only-stale" in cmds[0]

@@ -15,6 +15,13 @@ on:
       label:
         description: "Label of this re-prove (events are idempotent per label)"
         default: "r13+debt_composition@1"
+      tickers:
+        description: "Optional: only these tickers (comma separated) inside the rank range"
+        default: ""
+      only_stale:
+        description: "true = scrooner-proof --only-stale (companies holding a row at an older rule version)"
+        type: boolean
+        default: false
       dry_run:
         description: "true = plan only (dry-run items), run nothing"
         type: boolean
@@ -31,13 +38,18 @@ concurrency:
 env:
   RANKS: ${{ inputs.ranks }}
   LABEL: ${{ inputs.label }}
+  TICKERS: ${{ inputs.tickers }}
+  ONLY_STALE: ${{ inputs.only_stale && '--only-stale' || '' }}
   DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
 
 jobs:
-  wait-for-fsn-write:
-    name: Main only; wait for FSN writes
+  # Deliberately NO wait for FSN writes (decision 2026-11-29, data engineer): this job writes analytics.cell_proof only and reads
+  # fsn.* of companies that are already loaded; the bulk FSN loads chain for hours and insert other companies' rows. It still
+  # sets statement_timeout per process, runs <= 4 shards and reconnects a dropped pooler connection.
+  validate:
+    name: Main only; validate inputs
     runs-on: ubuntu-latest
-    timeout-minutes: 340
+    timeout-minutes: 10
     steps:
       - name: Refuse anything but a dispatch on main
         run: |
@@ -46,18 +58,11 @@ jobs:
           fi
           printf '%s' "$RANKS" | grep -Eq '^[0-9]{1,4}-[0-9]{1,4}$' || { echo "::error::bad ranks"; exit 1; }
           printf '%s' "$LABEL" | grep -Eq '^[A-Za-z0-9@+._-]{1,60}$' || { echo "::error::bad label"; exit 1; }
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          sparse-checkout: scripts/ci
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          HEAVY_GUARD_SELF: pipeline-orchestrator-reprove.yml
-        run: scripts/ci/heavy_job_guard.sh wait-for-write 330
+          printf '%s' "$TICKERS" | grep -Eq '^[A-Za-z0-9.,-]*$' || { echo "::error::bad tickers"; exit 1; }
 
   plan:
     name: Counts before, events, plan
-    needs: wait-for-fsn-write
+    needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
@@ -81,8 +86,8 @@ jobs:
         run: |
           set -eu
           export PYTHONPATH=pipeline/src
-          BEFORE=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator proof-counts --ranks "$RANKS" | tail -1)
-          OUT=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator reprove --ranks "$RANKS" --label "$LABEL" --shards 4 $DRY | tail -1)
+          BEFORE=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator proof-counts --ranks "$RANKS" ${TICKERS:+--tickers "$TICKERS"} | tail -1)
+          OUT=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator reprove --ranks "$RANKS" --label "$LABEL" --shards 4 ${TICKERS:+--tickers "$TICKERS"} $ONLY_STALE $DRY | tail -1)
           echo "pending=$(echo "$OUT" | jq -r .pending_items)" >> "$GITHUB_OUTPUT"
           echo "matrix=$(echo "$OUT" | jq -c .matrix)" >> "$GITHUB_OUTPUT"
           { echo '### Re-prove plan'; echo '```json'; echo "$OUT" | jq .; echo '```'; echo '### Proof verdicts BEFORE (newest row per cell)'; echo '```json'; echo "$BEFORE" | jq .; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -155,5 +160,5 @@ jobs:
       - run: uv sync --project pipeline --locked
       - run: |
           export PYTHONPATH=pipeline/src
-          AFTER=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator proof-counts --ranks "$RANKS" | tail -1)
+          AFTER=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator proof-counts --ranks "$RANKS" ${TICKERS:+--tickers "$TICKERS"} | tail -1)
           { echo '### Proof verdicts AFTER (newest row per cell)'; echo '```json'; echo "$AFTER" | jq .; echo '```'; echo '```'; uv run --project pipeline python -m scrooner_pipeline.orchestrator report; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

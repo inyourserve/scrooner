@@ -28,7 +28,15 @@ from pathlib import Path
 
 from . import cohort
 from .versions import detector_version
-from .worker import Blocked, Item, Permanent, StageResult, Transient, is_proof_only
+from .worker import (
+    Blocked,
+    Item,
+    Permanent,
+    StageResult,
+    Transient,
+    has_flag,
+    is_proof_only,
+)
 
 ROOT = Path(__file__).resolve().parents[4]
 TRANSIENT = re.compile(
@@ -136,6 +144,7 @@ class FlowRunner:
                 "--write",
                 "--statement-timeout",
                 "5min",
+                *(["--only-stale"] if has_flag(item.versions, "only_stale") else []),
             ],
             log=log,
             env={"PGOPTIONS": "-c statement_timeout=900000"},

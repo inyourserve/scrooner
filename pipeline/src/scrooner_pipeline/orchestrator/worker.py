@@ -32,6 +32,17 @@ LEASE_SECONDS = 1800
 BACKOFF_BASE_SECONDS = 60
 
 
+def has_flag(versions: Any, flag: str) -> bool:
+    """True when any event merged into the item carries {flag: true}."""
+    if isinstance(versions, dict):
+        return versions.get(flag) is True or any(
+            has_flag(v, flag) for v in versions.values()
+        )
+    if isinstance(versions, list):
+        return any(has_flag(v, flag) for v in versions)
+    return False
+
+
 def is_proof_only(versions: Any) -> bool:
     """True when any event merged into the item says {"proof_only": true}: a stage-4-only job (re-prove), which never
     runs the loader/flow, never writes served values and never touches served versions or dead letters."""
@@ -110,6 +121,7 @@ with c as (
       and not exists (select 1 from ops.work_item r where r.cik = w.cik and r.status = 'running')
       and ({stage_filter})
       and ((w.versions::text like %(pat)s) = %(proof)s)
+      and (%(ciks)s::text[] is null or w.cik = any(%(ciks)s::text[]))
     order by w.id limit 1 for update skip locked)
 update ops.work_item w set status = 'running', locked_by = %(who)s, updated_at = now(),
        lease_expires_at = now() + make_interval(secs => %(lease)s)
@@ -192,6 +204,7 @@ def claim(
     ingest_only: bool = False,
     dry_run: bool = False,
     proof_only: bool = False,
+    ciks: list[str] | None = None,
     lease_s: int = LEASE_SECONDS,
 ) -> Item | None:
     _need_autocommit(conn)
@@ -207,6 +220,7 @@ def claim(
             "lease": lease_s,
             "pat": '%"proof_only": true%',
             "proof": proof_only,
+            "ciks": ciks,
         },
     ).fetchone()
     conn.commit()
@@ -437,6 +451,7 @@ def work_loop(
     ingest_only: bool = False,
     dry_run: bool = False,
     proof_only: bool = False,
+    ciks: list[str] | None = None,
     served_versions: Callable[[str], dict[str, Any]] | None = None,
     wall_clock_s: int = 19000,
     max_items: int | None = None,
@@ -467,6 +482,7 @@ def work_loop(
             ingest_only=ingest_only,
             dry_run=dry_run,
             proof_only=proof_only,
+            ciks=ciks,
         )
         if item is None:
             nxt = conn.execute(
