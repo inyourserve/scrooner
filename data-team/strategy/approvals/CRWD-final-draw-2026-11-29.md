@@ -1,13 +1,13 @@
-# CRWD display certification (Ritwik (cloud), approver, 2026-11-29): PASS
+# CRWD display certification (Ritwik (cloud), approver, 2026-11-29): FAIL
 
 Coverage `data-team/strategy/certification/CRWD-coverage-2026-11-28.csv` (sha256 `75245c4497d24891959477da904024948ce1afdb4322652ddfbdf5ebc96d55a1`). Cells by display class: HIDDEN_ROW=24, HIDDEN_YEAR=24, SHOWN_VALUE=366. Seed `CRWD-75245c4497d2`.
 Method: CERTIFICATION-METHOD-2026-11-16.md. Each shown value is matched to SEC's Financial Statement and Notes data set for the cited filing (fsn.*): same tag, period end, duration and dimensions, presented on the cited R page.
 
 | Check | Result |
 |---|---|
-| Gate (no OPEN; value, accession and R page on every shown cell and part; parts sum) | 0 failing |
+| Gate (no OPEN; value, accession and R page on every shown cell and part; parts sum) | 1 failing |
 | 199 random shown cells (stratified, 6 strata of 359 shown) | 195 match, 0 wrong, 4 locator only |
-| Automated draw checker (draw_check@5, the filing's own facts) | 195 auto-matched, 0 auto-mismatched, 4 need a read; 4 read, 0 pending |
+| Automated draw checker (draw_check@6, the filing's own facts) | 195 auto-matched, 0 auto-mismatched, 4 need a read; 4 read, 0 pending |
 | total_debt census (7 years) | 7 match, 0 wrong, 0 for review |
 | Derived cells census (13 undrawn) | 13 match, 0 wrong, 0 for review |
 | Hidden rows and years | 0 failing, 0 for review, 14 evidenced |
@@ -25,6 +25,7 @@ Draw by stratum (statement | badge class: drawn of shown): balance_sheet|as_prin
 
 ## Findings
 
+- **FAIL** gate cash_and_equivalents 2018: hidden cell carries a value
 - **LOCATOR** dividends_per_share FY2023: served 0, filing None. text-stated value located by its quote (Rcrwd-20230131.htm Item 5. Market for Registrant’s Common Equity, Dividend Policy of 0001535527-23-000008), no tag: approver reads the quote
 - **LOCATOR** dividends_per_share FY2019: served 0, filing None. text-stated value located by its quote (Rcrwd-20200131.htm Item 5 (stated_zero (text: never declared or paid)) of 0001535527-20-000006, read FY2019 10-K of 0001535527-20-000006), no tag: approver reads the quote
 - **LOCATOR** dividends_per_share FY2025: served 0, filing None. text-stated value located by its quote (Rcrwd-20250131.htm Item 5. Market for Registrant’s Common Equity, Dividend Policy of 0001535527-25-000009), no tag: approver reads the quote

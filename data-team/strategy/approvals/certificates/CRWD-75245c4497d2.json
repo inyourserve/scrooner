@@ -2,7 +2,7 @@
  "schema": "display-certificate/1",
  "ticker": "CRWD",
  "company_id": 2726,
- "verdict": "PASS",
+ "verdict": "FAIL",
  "coverage_path": "data-team/strategy/certification/CRWD-coverage-2026-11-28.csv",
  "coverage_sha256": "75245c4497d24891959477da904024948ce1afdb4322652ddfbdf5ebc96d55a1",
  "sample_hash": "75245c4497d24891959477da904024948ce1afdb4322652ddfbdf5ebc96d55a1",
@@ -67,7 +67,7 @@
   ]
  },
  "draw_check": {
-  "checker": "draw_check@5",
+  "checker": "draw_check@6",
   "ran": true,
   "drawn": 199,
   "auto_matched": 195,
@@ -112,7 +112,14 @@
   ],
   "audit": null
  },
- "gate": [],
+ "gate": [
+  {
+   "data_point": "cash_and_equivalents",
+   "fiscal_year": "2018",
+   "severity": "FAIL",
+   "detail": "hidden cell carries a value"
+  }
+ ],
  "cells": [
   {
    "data_point": "accounts_payable",
@@ -1200,8 +1207,8 @@
    "tag": "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
    "parts": [],
    "evidence": "census",
-   "result": "MATCH",
-   "detail": "pre-filing year: no periodic filing presents this period"
+   "result": "MISMATCH",
+   "detail": "hidden cell carries a value"
   },
   {
    "data_point": "cash_and_equivalents",
