@@ -83,7 +83,7 @@ jobs:
           case "$SHARDS_IN" in ''|*[!0-9]*) echo "::error::shards must be a number"; exit 1;; esac
           [ "$SHARDS_IN" -ge 1 ] && [ "$SHARDS_IN" -le 20 ] || { echo "::error::shards must be 1..20"; exit 1; }
           case "$WALL" in ''|*[!0-9]*) echo "::error::wall_clock_minutes must be a number"; exit 1;; esac
-          printf '%s' "$TICKERS" | grep -Eq '^[A-Za-z0-9.,-]*$' || { echo "::error::bad tickers"; exit 1; }
+          [ -z "$TICKERS" ] || printf '%s' "$TICKERS" | grep -Eq '^[A-Za-z0-9.,-]+$' || { echo "::error::bad tickers"; exit 1; }
           printf '%s' "$LABEL" | grep -Eq '^[A-Za-z0-9@+._-]{1,60}$' || { echo "::error::bad label"; exit 1; }
           [ "$WALL" -le 330 ] || { echo "::error::wall_clock_minutes at most 330"; exit 1; }
       - env:

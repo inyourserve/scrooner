@@ -58,7 +58,7 @@ jobs:
           fi
           printf '%s' "$RANKS" | grep -Eq '^[0-9]{1,4}-[0-9]{1,4}$' || { echo "::error::bad ranks"; exit 1; }
           printf '%s' "$LABEL" | grep -Eq '^[A-Za-z0-9@+._-]{1,60}$' || { echo "::error::bad label"; exit 1; }
-          printf '%s' "$TICKERS" | grep -Eq '^[A-Za-z0-9.,-]*$' || { echo "::error::bad tickers"; exit 1; }
+          [ -z "$TICKERS" ] || printf '%s' "$TICKERS" | grep -Eq '^[A-Za-z0-9.,-]+$' || { echo "::error::bad tickers"; exit 1; }
 
   plan:
     name: Counts before, events, plan
