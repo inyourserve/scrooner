@@ -381,6 +381,15 @@ def main(argv: list[str] | None = None) -> int:
     with psycopg.connect(args.db_url) as conn:
         n = load(conn, cert, args.apply)
     print(f"{'inserted' if args.apply else 'would insert'} {n} row(s)")
+    if args.apply:
+        # Registry vs database check after a write (read-only): a stale older certificate must not stay valid.
+        from scrooner_pipeline.certification import registry_check
+
+        with psycopg.connect(args.db_url) as conn:
+            mm = registry_check.check(conn, tickers={cert.ticker.upper()})
+        for t, k, d in mm:
+            print(f"MISMATCH {t} {k}: {d}")
+        return 1 if mm else 0
     return 0
 
 

@@ -233,6 +233,11 @@ jobs:
       - name: Enforce freshness and dead-letter health
         if: always()
         run: uv run --project pipeline scrooner-operations --fail-on-alert
+      - name: Certificate registry check (report-only until it reads clean)
+        # Valid analytics.display_cell_certificate hash per company must equal the latest PASS in the approver
+        # registry (certification/registry_check.py). Report-only first; drop --report-only once clean.
+        if: always()
+        run: uv run --project pipeline python -m scrooner_pipeline.certification.registry_check --report-only
       - name: Refresh filing-line evidence (does each concept's line appear in the latest filing?)
         # Added 2026-10-13. Independent evidence for "this line does not exist for
         # this company" vs "it is in the filing and we missed it": reads each
