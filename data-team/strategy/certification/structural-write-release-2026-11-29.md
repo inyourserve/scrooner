@@ -93,9 +93,27 @@ combined:...), so XOM gets a combined badge too.
 AMZN, XOM, T and NEE resolver files. The results: 2,591 claims, 177 rejects, 0 blocked. **The 26 value rows of
 section 3 are already live**: top100-flow wrote them on 2026-11-28 after the measurement in section 3, and every
 company_tag_map structural row carries created_at 2026-11-28. Their cell_proof rows are still to come (condition 3).
-The dry run now plans 21 row removals in these four companies, none of them in the 34 cells: T total_liabilities
-not_presented FY2016-25 (10 rows) and XOM operating_expenses not_in_template FY2015-25 (11 rows). The resolver
-ticker XOM now resolves to CIK 0002115436 (ExxonMobil Holdings Corp, company 5351). The planned badge per cell:
+**Correction (re-review, 2026-11-29).** The "21 row removals" in the first version of this section were an error in
+my diff script, not in the plan. The script compared the live structural rows with the loader's inserts, but the
+loader only deletes rows whose (company, concept) pair is in the load (`plan.own_delete` + `plan.deletes`; any other
+row is kept as it is). T total_liabilities and XOM operating_expenses carry only text_stated filing reads now
+(T-2026-11-21, XOM-2026-11-22). Those reads never get a map row (`stated_zero_direct_only`; served by structural_direct
+with their quote), so neither pair is in the load and their live rows are never touched:
+- T FY2016-25 keep their reason rows and their values, served text_stated and PROVEN.
+- XOM FY2015-25 keep their `line_presented_combined` rows, and the cells stay OPEN.
+There is no user-visible change for either. Re-run with the corrected diff (deleted rows not re-inserted the same,
+compared on concept, decision, reason class, tag, sign and era; the stored statement code UN vs the loader's CI is the
+same row): **0 rows removed, 0 added, 0 over a PROVEN cell** in AMZN, XOM, T and NEE (2,591 claims, 177 rejects,
+0 blocked). The resolver ticker XOM resolves to CIK 0002115436 (ExxonMobil Holdings Corp, company 5351), which Ritwik
+confirmed is correct.
+
+**NEE badge label (re-review item 4).** The FY2016-25 filing read wrote `badge=combined:Current assets. From the FY2016
+10-K NEE prints ...`, so the reader's note leaked into the badge. Fix: `registry.badge_label` ends the label at the
+first sentence break (a period after a lowercase letter or ')' and before a capitalised word, so 'U.S. Treasury' keeps
+its abbreviation). badge_for applies it to every combined: flag, and filing_reads.badge_flag uses it for new reads.
+NEE cf_ar_change FY2016-25 now badge as `combined:Current assets`.
+
+The planned badge per cell:
 
 | Cell | Value | Printed line (serving 10-K) | Planned badge |
 |---|---|---|---|
@@ -133,3 +151,13 @@ ticker XOM now resolves to CIK 0002115436 (ExxonMobil Holdings Corp, company 535
 | T cf_inventory_change FY2024 | 383000000 | Inventories, prepaid and other current assets (0000732717-25-000013) | `combined:Inventories, prepaid and other current assets` |
 | T cf_inventory_change FY2025 | 460000000 | Inventories, prepaid and other current assets (0000732717-26-000120) | `combined:Inventories, prepaid and other current assets` |
 | NEE cf_ar_change FY2015 | -90000000 | Customer and other receivables (0000753308-16-000337) | `combined:Customer and other receivables` |
+| NEE cf_ar_change FY2016 | 146000000 | filing read, text_stated (0000753308-19-000039) | `combined:Current assets` |
+| NEE cf_ar_change FY2017 | 333000000 | filing read, text_stated (0000753308-20-000021) | `combined:Current assets` |
+| NEE cf_ar_change FY2018 | 631000000 | filing read, text_stated (0000753308-20-000021) | `combined:Current assets` |
+| NEE cf_ar_change FY2019 | -123000000 | filing read, text_stated (0000753308-20-000021) | `combined:Current assets` |
+| NEE cf_ar_change FY2020 | 364000000 | filing read, text_stated (0000753308-23-000019) | `combined:Current assets` |
+| NEE cf_ar_change FY2021 | 1267000000 | filing read, text_stated (0000753308-23-000019) | `combined:Current assets` |
+| NEE cf_ar_change FY2022 | 1340000000 | filing read, text_stated (0000753308-23-000019) | `combined:Current assets` |
+| NEE cf_ar_change FY2023 | -58000000 | filing read, text_stated (0000753308-26-000015) | `combined:Current assets` |
+| NEE cf_ar_change FY2024 | 382000000 | filing read, text_stated (0000753308-26-000015) | `combined:Current assets` |
+| NEE cf_ar_change FY2025 | 920000000 | filing read, text_stated (0000753308-26-000015) | `combined:Current assets` |

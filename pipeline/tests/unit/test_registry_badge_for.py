@@ -442,3 +442,19 @@ def test_a_plain_label_a_within_label_or_a_note_fact_stays_as_printed():
     assert reg.badge_for("revenue", "general", row("Revenues=5 [R2.htm:2]", "Sales and other operating revenues")) == "as_printed"
     # a note fact: the quoted label is the face line the note fact was chosen over, not the served line (DELL interest)
     assert reg.badge_for("interest_expense", "general", row("InterestExpense=5 [NOTE]", "Interest and other, net")) == "as_printed"
+
+
+def test_a_reader_note_after_the_combined_label_is_not_part_of_the_badge():
+    """NEE cf_ar_change FY2016-25 (filing read NEE-2026-11-22.csv): 'badge=combined:Current assets. From the FY2016 10-K
+    NEE prints working-capital changes only as ...' put the reader's note into the badge. The label ends at the first
+    sentence break; an abbreviation stays. Mutation: drop badge_label in badge_for and the note comes back."""
+    flag = (
+        "combined:Current assets. From the FY2016 10-K NEE prints working-capital changes only as Current assets / "
+        "Noncurrent assets / Current liabilities / Noncurrent liabilities"
+    )
+    row = {"decision": "mapped", "flags": f"cf_family;filing_read;text_stated;{flag}", "nodes": ""}
+    assert reg.badge_for("cf_ar_change", "utility", row) == "combined:Current assets"
+    assert reg.badge_label("Purchases of U.S. Treasury and other securities") == (
+        "Purchases of U.S. Treasury and other securities"
+    )
+    assert reg.badge_label("Customer and other receivables") == "Customer and other receivables"

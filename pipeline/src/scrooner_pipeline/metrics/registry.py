@@ -586,6 +586,17 @@ WITHIN = {
 _ONE_FACE_NODE = re.compile(r"^-?\w+(?:\[[^\]]*\])?=-?[\d.]+ \[R\d+\.htm:\d+\]$")
 
 
+# a reader's badge label may run on into its note ('badge=combined:Current assets. From the FY2016 10-K NEE prints
+# working-capital changes only as ...'): the label ends at the first sentence break, a period after a lowercase letter
+# or ')' followed by a capitalised word ('U.S. Treasury' keeps its abbreviation)
+_LABEL_NOTE_BREAK = re.compile(r"(?<=[a-z)])\.\s+(?=[A-Z])")
+
+
+def badge_label(text: str) -> str:
+    """The printed label of a combined badge without any reader note that follows it. Pure."""
+    return _LABEL_NOTE_BREAK.split(text or "", maxsplit=1)[0].strip()
+
+
 def label_names_beyond(dp: str, label: str) -> bool:
     """The printed label names items beyond the data point (OTHER_BEYOND, unless WITHIN[dp] says the 'other' items are
     the data point's own). Pure."""
@@ -706,10 +717,12 @@ def badge_for(
     # the flag `combined:<printed label>`; the cell is that combined step, never as_printed (JNJ cf_ap_change FY2014-25
     # serves 'Increase in accounts payable and accrued liabilities'; badged as_printed, the 2026-11-22 re-cert failed).
     combined = [
-        f[len("combined:") :]
-        .replace("%3B", ";")
-        .replace("%2C", ",")
-        .replace("%25", "%")
+        badge_label(
+            f[len("combined:") :]
+            .replace("%3B", ";")
+            .replace("%2C", ",")
+            .replace("%25", "%")
+        )
         for f in sorted(flags)
         if f.startswith("combined:") and f[len("combined:") :].strip()
     ]

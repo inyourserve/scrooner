@@ -43,7 +43,10 @@ def badge_flag(t):
     Flags are split on ';' and ',' downstream, so those two characters inside the label are percent-encoded (%3B, %2C)."""
     m = BADGE_RE.match(t.get('rule_proposal') or '')
     if not m: return ''
-    label = m.group(2).strip().replace('%', '%25').replace(';', '%3B').replace(',', '%2C')
+    # the label ends where the reader's note starts (NEE 'Current assets. From the FY2016 10-K ...'): one rule, the registry's
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'pipeline', 'src'))
+    from scrooner_pipeline.metrics.registry import badge_label
+    label = badge_label(m.group(2)).replace('%', '%25').replace(';', '%3B').replace(',', '%2C')
     return f"{m.group(1)}:{label}" if label else ''
 
 
