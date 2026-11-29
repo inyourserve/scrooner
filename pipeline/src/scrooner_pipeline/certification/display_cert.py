@@ -580,6 +580,8 @@ class FactSource(Protocol):
 
     def presented_lines(self, cik: str, tags: Iterable[str]) -> dict[str, set[str]]: ...
 
+    def face_pages(self, accessions: Iterable[str]) -> dict[str, set[str]]: ...
+
 
 FACT_SQL = """
 select f.accession, t.tag, v.ddate::text, v.qtrs, coalesce(d.segments, '') as segments, v.value,
@@ -627,6 +629,16 @@ select f.accession, array_agg(distinct t.tag)
 from fsn.filing f join fsn.line l on l.filing_id = f.id
 join fsn.tag t on t.id = l.tag_id
 where f.cik = lpad(ltrim(%(cik)s, '0'), 10, '0') and f.form = any(%(forms)s) and t.tag = any(%(tags)s)
+group by 1
+"""
+
+
+# Every report page fsn.line holds for a filing: the face statements only (a note page, e.g. MRK's R98 interest note, is
+# never in it). A cited page outside this set is a note page.
+FACE_PAGES_SQL = """
+select f.accession, array_agg(distinct 'R' || l.report)
+from fsn.filing f join fsn.line l on l.filing_id = f.id
+where f.accession = any(%(acc)s) and l.report is not null
 group by 1
 """
 
@@ -721,6 +733,10 @@ class SqlFactSource:
         )
         return {acc: set(t) for acc, t in rows}
 
+    def face_pages(self, accessions):
+        rows = self._q(FACE_PAGES_SQL, {"acc": sorted(set(accessions))})
+        return {acc: set(p) for acc, p in rows}
+
     def filing_facts(self, accessions, period_ends):
         """The automated draw checker's own read of the cited filings (draw_check.FILING_FACT_SQL)."""
         return dck.sql_filing_facts(self._qc, accessions, period_ends)
@@ -773,6 +789,10 @@ class BundleFactSource:
     def presented_lines(self, cik, tags):
         tg = set(tags)
         return {k: set(v) & tg for k, v in self.b.get("lines", {}).items()}
+
+    def face_pages(self, accessions):
+        acc = set(accessions)
+        return {k: set(v) for k, v in self.b.get("face_pages", {}).items() if k in acc}
 
     def filing_facts(self, accessions, period_ends):
         return dck.bundle_filing_facts(self.b, accessions)
@@ -842,9 +862,18 @@ class CellCheck:
     evidence: str
 
 
-def check_cell(c: Cell, facts: list[Fact]) -> CellCheck:
+def check_cell(
+    c: Cell, facts: list[Fact], face_pages: dict[str, set[str]] | None = None
+) -> CellCheck:
     """A single-tag cell matches on magnitude (display sign conventions differ by row); a summed
-    cell must match part by part, as filed, and its signed sum must equal the shown value."""
+    cell must match part by part, as filed, and its signed sum must equal the shown value.
+
+    Claim check for note pages (MRK other_income_expense_net FY2019/FY2021, interest parts citing R98): fsn.line holds
+    face statements only, so a part citing a NOTE page never appears in a fact's `reports`. `face_pages` (accession ->
+    every report page fsn.line holds for it) tells a note page from a wrong face page: a cited page that is not a face
+    page of that filing is a note page, and the part counts as located when its undimensioned fact exists in the cited
+    filing at the period (it was just found by _pick). A cited FACE page that does not carry the tag stays LOCATOR, and
+    so does every cell when `face_pages` is None (the source cannot tell)."""
     if not c.tag and not c.parts:
         # printed (badge) but untagged: a sentence located by its quote; no fact to match, the approver reads it
         return CellCheck(
@@ -867,7 +896,10 @@ def check_cell(c: Cell, facts: list[Fact]) -> CellCheck:
                 f"no fsn fact {t.tag}[{t.dims}] qtrs={c.qtrs} near {c.period_end} in {t.accession}",
             )
         if t.r_page and f.reports and t.r_page not in f.reports:
-            locator_ok = False
+            faces = (face_pages or {}).get(t.accession)
+            note_located = bool(faces) and t.dims == "" and t.r_page not in faces
+            if not note_located:
+                locator_ok = False
         if t.claimed is not None and t.claimed != f.value:
             part_ok = False
         total += abs(f.value) if len(ts) == 1 and not c.parts else t.sign * f.value
@@ -1794,8 +1826,15 @@ def certify(
                 "fact source returned no facts for the drawn filings: source broken",
             )
         )
+    face = (
+        source.face_pages(need_acc | {t.accession for c in p.cells for t in terms(c)})
+        if hasattr(source, "face_pages")
+        else None
+    )
     run.shown = [
-        check_derived(c, p.cells, facts) if is_derived(c) else check_cell(c, facts)
+        check_derived(c, p.cells, facts)
+        if is_derived(c)
+        else check_cell(c, facts, face)
         for c in p.sample
     ]
     run.debt = [check_debt(c, facts) for c in p.debt]
@@ -1819,7 +1858,9 @@ def certify(
     # Census, not sample: every derived cell is checked against its identity (founder 2026-11-17
     # allows derived instants; each one is a computation the filing does not print).
     run.derived = [
-        check_derived(c, p.cells, facts) if is_derived(c) else check_cell(c, facts)
+        check_derived(c, p.cells, facts)
+        if is_derived(c)
+        else check_cell(c, facts, face)
         for c in derived_census
     ]
     year_ends = source.periodic_year_ends(cik)

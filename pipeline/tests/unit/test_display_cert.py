@@ -103,6 +103,71 @@ def test_gate_fails_open_missing_locator_and_bad_parts_sum():
     assert sum("signed parts sum" in f for f in fails) == 1
 
 
+def _mrk_like():
+    """MRK other_income_expense_net FY2019 shape: a face line plus interest parts the proof cites on the note page R98."""
+    parts = (
+        dc.Part("OtherNonoperatingIncomeExpense", "", D("-129"), ACC, "R3", 1),
+        dc.Part("InterestExpense", "", D("893"), ACC, "R98", 1),
+        dc.Part("InvestmentIncomeInterest", "", D("274"), ACC, "R98", -1),
+    )
+    facts = [
+        fact("OtherNonoperatingIncomeExpense", "-129", reports=("R3",)),
+        # the interest tags also sit on a face page (R4) in fsn.line, so `reports` is non-empty and excludes R98
+        fact("InterestExpense", "893", reports=("R4",)),
+        fact("InvestmentIncomeInterest", "274", reports=("R4",)),
+    ]
+    return cell(
+        dp="other_income_expense_net", value="490", tag="", parts=parts, r="R3"
+    ), facts
+
+
+def test_note_page_part_counts_as_located_when_its_undimensioned_fact_exists():
+    """Stage 5 claim check (MRK FY2019/FY2021): a part citing a note page is located by the fact itself; fsn.line holds
+    face statements only, so R98 is never in a fact's reports."""
+    c, facts = _mrk_like()
+    faces = {
+        ACC: {"R2", "R3", "R4", "R7"}
+    }  # R98 is not a face page of the filing: it is a note page
+    assert dc.check_cell(c, facts, faces).result == "MATCH"
+    # the source cannot tell the pages apart: unchanged, LOCATOR
+    assert dc.check_cell(c, facts).result == "LOCATOR"
+    assert dc.check_cell(c, facts, {}).result == "LOCATOR"
+    # a cited FACE page that does not carry the tag is still a wrong locator
+    wrong = dataclasses.replace(
+        c,
+        parts=c.parts[:1]
+        + (dataclasses.replace(c.parts[1], r_page="R7"),)
+        + c.parts[2:],
+    )
+    assert dc.check_cell(wrong, facts, faces).result == "LOCATOR"
+    # a note part whose fact does not exist at that period is NOT_FOUND, never located by the page alone
+    assert (
+        dc.check_cell(
+            dataclasses.replace(c, period_end="2022-12-31"), facts, faces
+        ).result
+        == "NOT_FOUND"
+    )
+    # a dimensioned fact is never located by the note-page rule
+    dimmed = dataclasses.replace(
+        c,
+        parts=c.parts[:1]
+        + (dataclasses.replace(c.parts[1], dims="A=B"),)
+        + c.parts[2:],
+    )
+    facts2 = facts + [fact("InterestExpense", "893", dims="A=B", reports=("R4",))]
+    assert dc.check_cell(dimmed, facts2, faces).result == "LOCATOR"
+    # the note rule never rescues a wrong value
+    assert (
+        dc.check_cell(dataclasses.replace(c, value="491"), facts, faces).result
+        == "MISMATCH"
+    )
+
+
+def test_face_pages_come_from_the_source_and_reach_the_run_checks():
+    b = dc.BundleFactSource({"face_pages": {ACC: ["R2", "R3"], "other": ["R9"]}})
+    assert b.face_pages([ACC]) == {ACC: {"R2", "R3"}}
+
+
 def test_gate_fails_row_hidden_and_shown():
     cells = [cell(dp="sbc", display=dc.HIDDEN_ROW), cell(dp="sbc")]
     assert [f.severity for f in dc.gate(cells)] == ["FAIL"]
