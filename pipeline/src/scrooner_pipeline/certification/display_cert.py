@@ -896,7 +896,7 @@ def check_cell(
                 f"no fsn fact {t.tag}[{t.dims}] qtrs={c.qtrs} near {c.period_end} in {t.accession}",
             )
         if t.r_page and f.reports and t.r_page not in f.reports:
-            faces = (face_pages or {}).get(t.accession)
+            faces = (face_pages or {}).get(t.accession) or set()
             note_located = bool(faces) and t.dims == "" and t.r_page not in faces
             if not note_located:
                 locator_ok = False
