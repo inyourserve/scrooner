@@ -15,6 +15,12 @@ on:
       sets:
         description: "FSN sets, comma separated (empty = every set in the bucket)"
         default: ""
+      ranks:
+        description: "universe_5000.csv rank range FROM-TO: its CIKs are used instead of ciks (4,000 CIKs do not fit an input)"
+        default: ""
+      prefix:
+        description: "Bucket folder to upload to (default predecessors/; the universe uses universe5k/)"
+        default: "predecessors/"
       apply:
         description: "Upload to fsn-notes/predecessors/ (default false = extract and report only)"
         type: boolean
@@ -66,6 +72,8 @@ jobs:
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
       CIKS: ${{ inputs.ciks }}
+      RANKS: ${{ inputs.ranks }}
+      FSN_EXTRACT_PREFIX: ${{ inputs.prefix }}
       CHUNK: ${{ matrix.chunk }}
       APPLY: ${{ inputs.apply }}
     steps:
@@ -77,5 +85,9 @@ jobs:
       - name: Extract
         run: |
           set -eu
+          if [ -n "$RANKS" ]; then
+            printf '%s' "$RANKS" | grep -Eq '^[0-9]{1,4}-[0-9]{1,4}$' || { echo "::error::ranks FROM-TO"; exit 1; }
+            CIKS=$(python3 -c "import csv,sys; lo,hi=map(int,sys.argv[1].split('-')); print(','.join(r['cik'].zfill(10) for r in csv.DictReader(open('doc/data-moat/team/top1000/universe_5000.csv')) if lo<=int(r['rank'])<=hi and not r['excluded']))" "$RANKS")
+          fi
           mode="--plan"; if [ "$APPLY" = "true" ]; then mode="--apply"; fi
           uv run --project pipeline scrooner-fsn extract-sec --ciks "$CIKS" --sets "$CHUNK" $mode

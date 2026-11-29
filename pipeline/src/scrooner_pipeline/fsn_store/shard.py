@@ -370,7 +370,11 @@ def run(
         else {"done": [], "stats": {}}
     )
     writer = Writer(out)
-    extra = set(list_periods(PREDECESSOR_PREFIX))
+    # predecessor registrants' extracts, plus the universe extracts of FSN_EXTRA_PREFIX (extract_sec.PREFIX)
+    extra_prefixes = [PREDECESSOR_PREFIX] + (
+        [os.environ["FSN_EXTRA_PREFIX"]] if os.environ.get("FSN_EXTRA_PREFIX") else []
+    )
+    extra = {pre: set(list_periods(pre)) for pre in extra_prefixes}
     for p in periods:
         if p in prog["done"]:
             continue
@@ -382,11 +386,11 @@ def run(
             break
         t0 = time.time()
         stats = shard_period(p, set(targets), cache, writer, "", alias, exclude)
-        if p in extra:  # predecessor registrants' filings for this set
-            more = shard_period(
-                p, set(targets), cache, writer, PREDECESSOR_PREFIX, alias, exclude
-            )
-            stats = {**stats, **{f"predecessor_{k}": v for k, v in more.items()}}
+        for pre in extra_prefixes:
+            if p in extra[pre]:  # the extra registrants' filings for this set
+                more = shard_period(p, set(targets), cache, writer, pre, alias, exclude)
+                tag = "predecessor" if pre == PREDECESSOR_PREFIX else pre.strip("/")
+                stats = {**stats, **{f"{tag}_{k}": v for k, v in more.items()}}
         prog["done"].append(p)
         prog["stats"][p] = {**stats, "seconds": round(time.time() - t0, 1)}
         prog_path.write_text(json.dumps(prog, indent=1))

@@ -26,7 +26,9 @@ from scrooner_pipeline.common import sec_rate
 
 TABLES = ("sub", "pre", "num", "cal", "ren", "tag", "dim")
 SEC_BASE = "https://www.sec.gov/files/dera/data/financial-statement-notes-data-sets"
-PREFIX = "predecessors/"
+# FSN_EXTRACT_PREFIX: another folder for a different CIK family (the top-5,000 universe), so the predecessor
+# extracts are never overwritten; fsn_store.shard reads it through FSN_EXTRA_PREFIX
+PREFIX = os.environ.get("FSN_EXTRACT_PREFIX") or "predecessors/"
 
 
 def sec_url(fsn_set: str) -> str:
