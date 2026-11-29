@@ -19,6 +19,7 @@ Pure helpers are unit-tested; the DB reads are `read_presenting_columns` and `lo
 from __future__ import annotations
 
 import csv
+import hashlib
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable
@@ -245,13 +246,33 @@ def load_line_hits(
 ) -> list[tuple[int, LineHit]]:
     """(company id, line) for every line of a 10-K / 10-Q (period on or after `since`) whose tag or printed label is
     in the vocabulary and that carries an undimensioned value in that filing. Read-only."""
+    from scrooner_pipeline.common import fsn_read_cache as rc
+
     out: list[tuple[int, LineHit]] = []
     tags, labels = vocab.all_tags(), vocab.all_labels()
-    for i in range(0, len(company_ids), chunk):
-        ids = company_ids[i : i + chunk]
-        for cid, acc, form, stmt, rep, ln, tag, plabel, custom in conn.execute(
-            _LINE_SQL, (ids, list(PRESENTING_FORMS), since, tags, labels)
-        ).fetchall():
+    # Egress fix (2026-11-29): per-company rows come from the local read cache while the company's filings'
+    # src_sha256 are unchanged (common/fsn_read_cache); the key carries every query parameter.
+    extra = hashlib.sha256(
+        repr((sorted(PRESENTING_FORMS), str(since), sorted(tags), sorted(labels))).encode()
+    ).hexdigest()
+    try:
+        fps = rc.company_shas(conn, list(company_ids)) if rc.enabled() else {}
+    except Exception:
+        fps = {}
+
+    def fetch(missing):
+        by: dict = {}
+        for i in range(0, len(missing), chunk):
+            ids = missing[i : i + chunk]
+            for r in conn.execute(
+                _LINE_SQL, (ids, list(PRESENTING_FORMS), since, tags, labels)
+            ).fetchall():
+                by.setdefault(r[0], []).append(r)
+        return by
+
+    got = rc.rows_by_key("hide_lines", extra, list(company_ids), fps, fetch)
+    for cid in company_ids:
+        for _c, acc, form, stmt, rep, ln, tag, plabel, custom in got.get(cid, []):
             out.append(
                 (
                     cid,

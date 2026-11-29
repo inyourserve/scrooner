@@ -89,3 +89,35 @@ def company_shas(conn: Any, company_ids: list[int]) -> dict[int, str | None]:
         else:
             out[cid] = hashlib.sha256(repr(sorted(lst)).encode()).hexdigest()
     return out
+
+
+def rows_by_key(
+    kind: str,
+    extra: str,
+    keys: list,
+    fingerprints: dict,
+    fetch: Any,
+) -> dict:
+    """key -> row list, from the cache while the key's fingerprint (filing_shas / company_shas) is unchanged.
+
+    fetch(missing_keys) -> {key: rows} runs the real query once for the keys not served from disk (a key it omits
+    gets []). A key with no fingerprint is always fetched and never stored. `extra` names the query shape and its
+    parameters (anything that changes the rows must be in it)."""
+    out: dict = {}
+    miss: list = []
+    for k in keys:
+        fp = fingerprints.get(k)
+        got = get(kind, f"{k}|{extra}", fp) if fp else None
+        if got is None:
+            miss.append(k)
+        else:
+            out[k] = got
+    if miss:
+        fetched = fetch(miss)
+        for k in miss:
+            rows = fetched.get(k, [])
+            out[k] = rows
+            fp = fingerprints.get(k)
+            if fp:
+                put(kind, f"{k}|{extra}", fp, rows)
+    return out

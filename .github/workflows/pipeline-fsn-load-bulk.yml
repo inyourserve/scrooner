@@ -180,6 +180,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+      - name: Restore the Storage download cache (FSN quarter files, immutable; checked by size and etag in code)
+        uses: actions/cache@v4
+        with:
+          path: pipeline/.cache/storage
+          key: ${{ runner.os }}-fsn-quarters-v1-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-fsn-quarters-v1-
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true

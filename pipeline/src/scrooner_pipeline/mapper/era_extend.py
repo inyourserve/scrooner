@@ -97,8 +97,18 @@ def fetch(
         )
         for acc, period in cur.fetchall():
             periods.setdefault(period, []).append(acc)
-        cur.execute(
-            """select f.accession, t.tag, l.stmt, coalesce(l.prole, ''), coalesce(l.plabel, ''),
+        # Egress fix (2026-11-29): the company's printed lines (no query parameter but the company) come from the
+        # local read cache while its filings' src_sha256 are unchanged (common/fsn_read_cache).
+        from scrooner_pipeline.common import fsn_read_cache as rc
+
+        try:
+            fps = rc.company_shas(conn, [company_id]) if rc.enabled() else {}
+        except Exception:
+            fps = {}
+
+        def fetch(_missing):
+            cur.execute(
+                """select f.accession, t.tag, l.stmt, coalesce(l.prole, ''), coalesce(l.plabel, ''),
                       coalesce(array_agg(distinct pt.tag) filter (where pt.tag is not null), '{}')
                from fsn.filing f
                join fsn.line l on l.filing_id = f.id
@@ -107,9 +117,14 @@ def fetch(
                left join fsn.tag pt on pt.id = a.parent_tag_id
                where f.company_id = %s and f.form in ('10-K', '10-K/A', '20-F', '20-F/A', '40-F', '40-F/A')
                group by f.accession, t.tag, l.stmt, l.prole, l.plabel, l.report, l.line""",
-            (company_id,),
-        )
-        for acc, tag, stmt, prole, plabel, parents in cur.fetchall():
+                (company_id,),
+            )
+            return {company_id: cur.fetchall()}
+
+        line_rows = rc.rows_by_key(
+            "era_lines", "annual-lines-v1", [company_id], fps, fetch
+        )[company_id]
+        for acc, tag, stmt, prole, plabel, parents in line_rows:
             label = _norm(plabel)
             by_label.setdefault(acc, {}).setdefault((stmt, label), set()).add(tag)
             if tag in tags:
