@@ -54,3 +54,5 @@ When items 1 and 2 are cleared, I can recommend the switch for every company exc
 - **Item 1: 1 served DISAGREE left.** ORCL cost_of_revenue FY2024 now has a PROVEN FY proof (2026-11-29 08:08Z). CRM total_debt FY2018 (grain I) still has only its DISAGREE proof (2026-11-28 19:42Z) and is SHOWN_VALUE. The gate is met when CRM re-proves PROVEN or is opened.
 
 With CRM cleared, I'd recommend the switch for AMZN, XOM, T and NEE, and for the rest of the top 100 under the same release note. Turning it on is a production write and needs the founder's own words in the applying session.
+
+**Correction (2026-11-29):** the ORCL cost_of_revenue FY2024 PROVEN proof of 08:08Z was written by stale local code, according to scrooner-79, so it doesn't count. ORCL is open again until the main-code re-prove (run 46243269159) writes PROVEN. Item 1 then has two cells to clear, ORCL and CRM, as before.
