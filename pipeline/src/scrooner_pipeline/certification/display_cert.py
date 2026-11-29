@@ -44,7 +44,7 @@ from fractions import Fraction
 from functools import lru_cache
 from math import comb
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from scrooner_pipeline.certification import draw_check as dck
 
@@ -754,7 +754,7 @@ def restate_findings(
         rows[(r[0], r[1], r[2], int(r[3]))].append(r)
     out = []
     for dp, fy, pe, q, acc, ks, shown in todo:
-        by_filing: dict[str, tuple[object, dict[str, tuple]]] = {}
+        by_filing: dict[str, tuple[Any, dict[str, tuple]]] = {}
         for t, _, _ in ks:
             for r in rows.get((acc, t, pe, q), ()):
                 by_filing.setdefault(r[4], (r[5], {}))[1][t] = r
