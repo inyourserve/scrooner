@@ -381,13 +381,14 @@ def test_expired_lease_is_reaped_and_counts_an_attempt(conn):
 def test_shards_are_company_disjoint_and_dry_run_is_not_served(conn):
     for c in ("10", "11", "12", "13"):
         queue(conn, c)
-    a, b = Fake(), Fake()
-    loop(conn, a, shard=0, shards=2)
+    a = Fake()
+    loop(
+        conn, a, shard=0, shards=2, max_items=2
+    )  # its own modulus first: 10 and 12, never 11/13 while it has its own
+    assert [c for c, _ in a.calls if _ == 3] == ["10", "12"]
+    b = Fake()
     loop(conn, b, shard=1, shards=2)
-    assert {c for c, _ in a.calls} == {"10", "12"} and {c for c, _ in b.calls} == {
-        "11",
-        "13",
-    }
+    assert {c for c, _ in b.calls} == {"11", "13"}
     queue(conn, "20", dry=True)
     d = Fake()
     assert loop(conn, d, dry_run=True)["done"] == 1
@@ -1587,3 +1588,21 @@ def test_canary_shards_never_run_the_proof_rule_phase(lake, monkeypatch, capsys)
     loops.clear()
     cli.cmd_work(argparse.Namespace(canary="exclude", **base), lake)
     assert loops == [False, True]  # the proof phase runs after the gate, in the rest
+
+
+def test_an_idle_shard_steals_work_but_never_a_running_company(conn):
+    for c in ("11", "13", "15"):  # all odd: shard 1 of 2 owns them
+        queue(conn, c)
+    r = Fake()
+    t = loop(
+        conn, r, shard=0, shards=2
+    )  # shard 0 owns none of them: it steals instead of exiting
+    assert t["done"] == 3 and {c for c, _ in r.calls} == {"11", "13", "15"}
+    queue(conn, "17")
+    conn.execute(
+        "update ops.work_item set status='running', locked_by='w', lease_expires_at=now()+interval '1 hour' where cik='17'"
+    )
+    queue(conn, "17")  # a second item for a company that is running elsewhere
+    assert (
+        loop(conn, Fake(), shard=0, shards=2)["done"] == 0
+    )  # not claimed while the company is running

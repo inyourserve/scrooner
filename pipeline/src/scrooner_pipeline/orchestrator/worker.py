@@ -493,6 +493,19 @@ def work_loop(
             proof_only=proof_only,
             ciks=ciks,
         )
+        if item is None and shards > 1 and not ingest_only:
+            # work stealing: this shard's modulus is empty while other shards still have a queue (a static modulus left one shard
+            # with a 60-minute tail, 2026-11-29). The claim stays company-disjoint (skip locked, one running item per company).
+            item = claim(
+                conn,
+                who=who,
+                shard=0,
+                shards=1,
+                ingest_only=False,
+                dry_run=dry_run,
+                proof_only=proof_only,
+                ciks=ciks,
+            )
         if item is None:
             nxt = conn.execute(
                 """select extract(epoch from min(next_attempt_at) - now()) from ops.work_item
