@@ -81,6 +81,7 @@ jobs:
     outputs:
       pending: ${{ steps.p.outputs.pending }}
       matrix: ${{ steps.p.outputs.matrix }}
+      shards: ${{ steps.p.outputs.shards }}
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -106,6 +107,7 @@ jobs:
           OUT=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator reprove --ranks "$RANKS" --label "$LABEL" --shards 4 ${TICKERS:+--tickers "$TICKERS"} $ONLY_STALE $FULL $DRY | tail -1)
           echo "pending=$(echo "$OUT" | jq -r .pending_items)" >> "$GITHUB_OUTPUT"
           echo "matrix=$(echo "$OUT" | jq -c .matrix)" >> "$GITHUB_OUTPUT"
+          echo "shards=$(echo "$OUT" | jq -r '.matrix.shard | length')" >> "$GITHUB_OUTPUT"
           { echo '### Re-prove plan'; echo '```json'; echo "$OUT" | jq .; echo '```'; echo '### Proof verdicts BEFORE (newest row per cell)'; echo '```json'; echo "$BEFORE" | jq .; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   work:
@@ -146,7 +148,7 @@ jobs:
       - name: Re-prove this shard's companies (stage 4 only)
         run: |
           PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.orchestrator work \
-            --proof-only --ranks "$RANKS" --shard ${{ matrix.shard }} --shards 4 --wall-clock 19500
+            --proof-only --ranks "$RANKS" --shard ${{ matrix.shard }} --shards ${{ needs.plan.outputs.shards }} --wall-clock 19500
       - uses: actions/upload-artifact@v4
         if: always()
         with:

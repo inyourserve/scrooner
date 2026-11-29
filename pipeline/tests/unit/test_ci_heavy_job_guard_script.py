@@ -218,3 +218,10 @@ def test_reprove_and_orchestrator_have_no_concurrency_group_and_queue_by_turn():
         code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
         assert "\nconcurrency:" not in code, name  # a group cancels the older pending run
         assert f"wait-for-turn {name}" in code, name
+
+
+def test_reprove_workflow_uses_the_planned_shard_count_for_the_modulus():
+    """Regression 2026-11-29: the matrix had 1 shard (1 pending item) but the work step hardcoded --shards 4, so a company whose
+    cik % 4 != 0 was never claimed and the run succeeded having done nothing."""
+    text = (Path(__file__).parents[3] / ".github/workflows/pipeline-orchestrator-reprove.yml").read_text()
+    assert "--shards ${{ needs.plan.outputs.shards }}" in text and "--shards 4 --wall-clock" not in text
