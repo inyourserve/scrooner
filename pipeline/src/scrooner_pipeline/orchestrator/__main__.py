@@ -89,6 +89,7 @@ def cmd_reprove(a, conn) -> int:
                 "proof_only": True,
                 "from_stage": 4,
                 **({"only_stale": True} if a.only_stale else {}),
+                **({"full": True} if getattr(a, "full", False) else {}),
             },
             source="reprove",
         )
@@ -312,6 +313,7 @@ def main(argv=None) -> int:
         p.add_argument("--label", default="reprove")
         p.add_argument("--tickers", default="")
         p.add_argument("--only-stale", action="store_true")
+        p.add_argument("--full", action="store_true")
         p.add_argument("--shards", type=int, default=4)
         p.add_argument("--dry-run", action="store_true")
     r = sub.add_parser("resolve-dead-letter")

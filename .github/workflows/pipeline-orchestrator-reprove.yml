@@ -22,6 +22,10 @@ on:
         description: "true = scrooner-proof --only-stale (companies holding a row at an older rule version)"
         type: boolean
         default: false
+      full:
+        description: "true = scrooner-proof --full (write every cell's verdict: needed when a NEW rule changes verdicts of cells whose stored rows were not selected by the rule-scoped run)"
+        type: boolean
+        default: false
       dry_run:
         description: "true = plan only (dry-run items), run nothing"
         type: boolean
@@ -40,6 +44,7 @@ env:
   LABEL: ${{ inputs.label }}
   TICKERS: ${{ inputs.tickers }}
   ONLY_STALE: ${{ inputs.only_stale && '--only-stale' || '' }}
+  FULL: ${{ inputs.full && '--full' || '' }}
   DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
 
 jobs:
@@ -90,7 +95,7 @@ jobs:
           set -eu
           export PYTHONPATH=pipeline/src
           BEFORE=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator proof-counts --ranks "$RANKS" ${TICKERS:+--tickers "$TICKERS"} | tail -1)
-          OUT=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator reprove --ranks "$RANKS" --label "$LABEL" --shards 4 ${TICKERS:+--tickers "$TICKERS"} $ONLY_STALE $DRY | tail -1)
+          OUT=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator reprove --ranks "$RANKS" --label "$LABEL" --shards 4 ${TICKERS:+--tickers "$TICKERS"} $ONLY_STALE $FULL $DRY | tail -1)
           echo "pending=$(echo "$OUT" | jq -r .pending_items)" >> "$GITHUB_OUTPUT"
           echo "matrix=$(echo "$OUT" | jq -c .matrix)" >> "$GITHUB_OUTPUT"
           { echo '### Re-prove plan'; echo '```json'; echo "$OUT" | jq .; echo '```'; echo '### Proof verdicts BEFORE (newest row per cell)'; echo '```json'; echo "$BEFORE" | jq .; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

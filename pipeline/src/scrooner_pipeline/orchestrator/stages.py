@@ -145,6 +145,7 @@ class FlowRunner:
                 "--statement-timeout",
                 "5min",
                 *(["--only-stale"] if has_flag(item.versions, "only_stale") else []),
+                *(["--full"] if has_flag(item.versions, "full") else []),
             ],
             log=log,
             env={"PGOPTIONS": "-c statement_timeout=900000"},

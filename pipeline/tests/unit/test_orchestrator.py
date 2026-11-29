@@ -1137,6 +1137,7 @@ def test_only_stale_flag_reaches_the_proof_command(lake, monkeypatch, tmp_path, 
         dry_run=False,
         tickers="t0",
         only_stale=True,
+        full=True,
     )
     cli.cmd_reprove(a, lake)
     out = json.loads(capsys.readouterr().out)
@@ -1150,4 +1151,8 @@ def test_only_stale_flag_reaches_the_proof_command(lake, monkeypatch, tmp_path, 
     r = stages.FlowRunner(
         lake, {m.cik: m for m in ms}, tmp_path / "out", root=tmp_path, run=run_cmd
     )
-    assert loop(lake, r, proof_only=True)["done"] == 1 and "--only-stale" in cmds[0]
+    assert (
+        loop(lake, r, proof_only=True)["done"] == 1
+        and "--only-stale" in cmds[0]
+        and "--full" in cmds[0]
+    )
