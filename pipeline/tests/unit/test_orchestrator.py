@@ -1639,5 +1639,5 @@ def test_an_ingest_worker_does_not_wait_for_another_phases_retry(conn):
         (wid,),
     )
     t0 = _t.monotonic()
-    worker.work_loop(conn, Fake(), wall_clock_s=60, idle_wait_s=5, log=lambda s: None)
-    assert _t.monotonic() - t0 < 5
+    worker.work_loop(conn, Fake(), wall_clock_s=8, idle_wait_s=1, log=lambda s: None)
+    assert _t.monotonic() - t0 < 2.5
