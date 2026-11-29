@@ -53,7 +53,7 @@ FLOW_PERMANENT = {2: "no_worktree", 13: "no_filing_check_failed", 90: "zstd_miss
 
 def classify(code: int, tail: str, stage: int) -> Exception:
     """Transient when the log shows a network/pooler/rate-limit signature, else Permanent with the exit code."""
-    msg = f"exit {code}: {tail.strip()[-600:]}"
+    msg = f"exit {code}: {tail.strip()[-1500:]}"
     if code in FLOW_PERMANENT:
         return Permanent(msg, FLOW_PERMANENT[code], stage)
     if TRANSIENT.search(tail):
