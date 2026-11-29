@@ -58,3 +58,78 @@ met: 129 remain, although only 2 of them serve a value.
 
 Ritwik: review the one switch (`FSN_NIGHTLY_STAGE=write` + `HYBRID_NEW_PATH=on`) against sections 2 and 3. Separately,
 the 70 era_unmapped cells need a serve and guard fix (era-guard and structural_direct), not this switch.
+
+## 5. Prerequisites for the approver's conditions 1 and 2 (2026-11-29, Stage 3 Resolve, M1)
+
+**Condition 1, the two served DISAGREE cells. Both served values are right; the proof was wrong.** Read on sec.gov:
+- ORCL cost_of_revenue FY2024 = 15,143,000,000. FY2024 10-K 0000950170-24-075605 R4: cost lines 9,427 + 891 + 4,825 =
+  15,143, inside "Total operating expenses 37,608" (us-gaap:CostsAndExpenses, the served opex); OI 15,353 = 52,961 - 37,608.
+  The hand-fallback identity took revenue - cost of revenue - opex and subtracted the cost lines twice (210 vs 15,353).
+  Fix: `proof/identities.py` uses revenue - opex = OI, with no cost-of-revenue operand, when the served opex is the single
+  CostsAndExpenses total (the live population with no GP: 6 such cells tie that way, 0 the other way).
+- CRM total_debt FY2018 = 2,233,015,000. FY2018 10-K 0001108524-18-000011: R2 debt 1,024,717 + 694,781 = 1,719,498
+  (R67); R96 "Present value of capital lease obligations 295,317"; R79 "Capital lease obligation, current 102,539"
+  is a part of the 295,317; financing obligation 218,200 (text). The perimeter judged the map claim (LTD current +
+  noncurrent) and not the text_stated read, so it called the current lease part missing. Fix: `proof/perimeter.py`
+  adds the elements the text_stated locator names, and a claim that names a lease family's total carries its parts.
+- Both fixes are new proof rules, `identity_costs_and_expenses` v1 and `perimeter_family_total` v1 (legacy_version
+  0), so a rule-scoped `proof --write --only-stale` re-proves only the cells that ran them. I ran the proof read-only
+  for ORCL and CRM. With origin code, both cells were DISAGREE. With the fix, CRM total_debt FY2018 and all four ORCL
+  FY2024 IS cells (revenue, cost of revenue, opex, OI) are PROVEN, and no other verdict changed.
+- Display path: `top100_coverage.apply_display` no longer shows a stated or text-stated value whose proof says DISAGREE.
+  The cell is OPEN until the proof agrees. Until someone runs `proof --write` for ORCL and CRM (not done here: no DB
+  writes), the two cells export as OPEN. After that run they are PROVEN and show again.
+
+**Condition 2, badges.** `metrics/registry.badge_for` now applies the structural rule (ruling 2026-11-14,
+OTHER_BEYOND / WITHIN, now one copy in the registry that the resolver's `apply_label_beyond` imports). If a mapped
+value is one printed face line and its label names more than the data point, the badge is
+`combined:<printed label>`, whether or not the row has a combined: flag. A note fact or a multi-node value is
+excluded, so a quoted face label can't badge a different line. The live resolver output changes 0 badges. With
+the combined: flags stripped, the rule gives the same badge on all 27 value cells below. **XOM is not the plain
+line.** Every XOM 10-K since FY2014 prints "Accounts and other payables" (fsn.line plabel; resolver flag
+combined:...), so XOM gets a combined badge too.
+
+**Dry run** (`structural_loader.load(apply=False)` with origin/main code, read-only session, 2026-11-29). Input: the
+AMZN, XOM, T and NEE resolver files. The results: 2,591 claims, 177 rejects, 0 blocked. **The 26 value rows of
+section 3 are already live**: top100-flow wrote them on 2026-11-28 after the measurement in section 3, and every
+company_tag_map structural row carries created_at 2026-11-28. Their cell_proof rows are still to come (condition 3).
+The dry run now plans 21 row removals in these four companies, none of them in the 34 cells: T total_liabilities
+not_presented FY2016-25 (10 rows) and XOM operating_expenses not_in_template FY2015-25 (11 rows). The resolver
+ticker XOM now resolves to CIK 0002115436 (ExxonMobil Holdings Corp, company 5351). The planned badge per cell:
+
+| Cell | Value | Printed line (serving 10-K) | Planned badge |
+|---|---|---|---|
+| AMZN cf_ar_change FY2015 | 1755000000 | Accounts receivable, net and other (0001018724-16-000172) | `combined:Accounts receivable, net and other` |
+| AMZN cf_ar_change FY2016 | 3367000000 | Accounts receivable, net and other (0001018724-17-000011) | `combined:Accounts receivable, net and other` |
+| AMZN cf_ar_change FY2017 | 4786000000 | Accounts receivable, net and other (0001018724-18-000005) | `combined:Accounts receivable, net and other` |
+| AMZN cf_ar_change FY2018 | 4615000000 | Accounts receivable, net and other (0001018724-19-000004) | `combined:Accounts receivable, net and other` |
+| AMZN cf_ar_change FY2019 | 7681000000 | Accounts receivable, net and other (0001018724-20-000004) | `combined:Accounts receivable, net and other` |
+| AMZN cf_ar_change FY2020 | 8169000000 | Accounts receivable, net and other (0001018724-21-000004) | `combined:Accounts receivable, net and other` |
+| AMZN cf_ar_change FY2021 | 18163000000 | Accounts receivable, net and other (0001018724-22-000005) | `combined:Accounts receivable, net and other` |
+| AMZN cf_ar_change FY2022 | 21897000000 | Accounts receivable, net and other (0001018724-23-000004) | `combined:Accounts receivable, net and other` |
+| AMZN cf_ar_change FY2023 | 8348000000 | Accounts receivable, net and other (0001018724-24-000008) | `combined:Accounts receivable, net and other` |
+| AMZN cf_ar_change FY2024 | 3249000000 | Accounts receivable, net and other (0001018724-25-000004) | `combined:Accounts receivable, net and other` |
+| AMZN cf_ar_change FY2025 | 7333000000 | Accounts receivable, net and other (0001018724-26-000004) | `combined:Accounts receivable, net and other` |
+| XOM cf_ap_change FY2015 | -7471000000 | Increase/(reduction) - Accounts and other payables (0000034088-16-000065) | `combined:Increase/(reduction) - Accounts and other payables` |
+| XOM cf_ap_change FY2016 | 915000000 | Increase/(reduction) - Accounts and other payables (0000034088-17-000017) | `combined:Increase/(reduction) - Accounts and other payables` |
+| XOM cf_ap_change FY2017 | 5104000000 | Increase/(reduction) - Accounts and other payables (0000034088-18-000015) | `combined:Increase/(reduction) - Accounts and other payables` |
+| XOM cf_ap_change FY2018 | 2321000000 | Increase/(reduction) - Accounts and other payables (0000034088-19-000010) | `combined:Increase/(reduction) - Accounts and other payables` |
+| XOM cf_ap_change FY2019 | 3725000000 | Increase/(reduction) - Accounts and other payables (0000034088-20-000016) | `combined:Increase/(reduction) - Accounts and other payables` |
+| XOM cf_ap_change FY2020 | -7142000000 | Increase/(reduction) - Accounts and other payables (0000034088-21-000012) | `combined:Increase/(reduction) - Accounts and other payables` |
+| XOM cf_ap_change FY2021 | 16820000000 | Increase/(reduction) - Accounts and other payables (0000034088-22-000011) | `combined:Increase/(reduction) - Accounts and other payables` |
+| XOM cf_ap_change FY2022 | 18460000000 | Accounts and other payables increase/(reduction) (0000034088-23-000020) | `combined:Accounts and other payables increase/(reduction)` |
+| XOM cf_ap_change FY2023 | -4727000000 | Accounts and other payables increase/(reduction) (0000034088-24-000018) | `combined:Accounts and other payables increase/(reduction)` |
+| XOM cf_ap_change FY2024 | 5627000000 | Accounts and other payables increase/(reduction) (0000034088-25-000010) | `combined:Accounts and other payables increase/(reduction)` |
+| XOM cf_ap_change FY2025 | -222000000 | Accounts and other payables increase/(reduction) (0000034088-26-000045) | `combined:Accounts and other payables increase/(reduction)` |
+| T cf_inventory_change FY2015 | - | - (0000732717-16-000147) | `none (OPEN: not_presented reason refused, no value)` |
+| T cf_inventory_change FY2016 | - | - (0000732717-17-000021) | `none (OPEN: not_presented reason refused, no value)` |
+| T cf_inventory_change FY2017 | - | - (0000732717-18-000009) | `none (OPEN: not_presented reason refused, no value)` |
+| T cf_inventory_change FY2018 | - | - (0001193125-19-045608) | `none (OPEN: not_presented reason refused, no value)` |
+| T cf_inventory_change FY2019 | - | - (0001562762-20-000064) | `none (OPEN: not_presented reason refused, no value)` |
+| T cf_inventory_change FY2020 | - | - (0000732717-21-000012) | `none (OPEN: not_presented reason refused, no value)` |
+| T cf_inventory_change FY2021 | - | - (0000732717-22-000015) | `none (OPEN: not_presented reason refused, no value)` |
+| T cf_inventory_change FY2022 | 674000000 | Inventories, prepaid and other current assets (0000732717-25-000013) | `combined:Inventories, prepaid and other current assets` |
+| T cf_inventory_change FY2023 | 642000000 | Inventories, prepaid and other current assets (0000732717-25-000013) | `combined:Inventories, prepaid and other current assets` |
+| T cf_inventory_change FY2024 | 383000000 | Inventories, prepaid and other current assets (0000732717-25-000013) | `combined:Inventories, prepaid and other current assets` |
+| T cf_inventory_change FY2025 | 460000000 | Inventories, prepaid and other current assets (0000732717-26-000120) | `combined:Inventories, prepaid and other current assets` |
+| NEE cf_ar_change FY2015 | -90000000 | Customer and other receivables (0000753308-16-000337) | `combined:Customer and other receivables` |

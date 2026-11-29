@@ -152,6 +152,37 @@ def test_operating_income_without_gross_profit():
     assert verdicts(bad) == [DISAGREE] * 4
 
 
+def test_costs_and_expenses_total_holds_cost_of_revenue():
+    """ORCL FY2024 10-K (0000950170-24-075605, R4): revenues 52,961; 'Total operating expenses' 37,608
+    (us-gaap:CostsAndExpenses) holds the three cost lines 9,427 + 891 + 4,825 = 15,143; operating income 15,353. The
+    served opex is that total, so OI = revenue - opex and cost of revenue is no second operand (it was subtracted twice:
+    210 vs 15,353, the only served DISAGREE of the M1 review). Mutation: drop the branch and the cost cell breaks."""
+
+    def ps(oi, opex_tags=("CostsAndExpenses",)):
+        return [
+            mk("revenue_sanity_resolved", 52_961 * M),
+            mk("cost_of_revenue_resolved", 15_143 * M),
+            mk("operating_expenses_resolved", 37_608 * M, tags=opex_tags),
+            mk("operating_income_resolved", oi * M),
+        ]
+
+    ok = ps(15_353)
+    assert apply_identities(ok) == {}
+    assert verdicts(ok) == [PROVEN] * 4
+    bad = ps(15_100)
+    assert apply_identities(bad) == {"operating_income": 1}
+    # cost of revenue is not a member of revenue - total costs = OI
+    assert verdicts(bad) == [DISAGREE, PROVEN, DISAGREE, DISAGREE]
+    assert set(bad[0].checks["identity"]["members"]) == {
+        "revenue",
+        "operating_expenses",
+        "operating_income",
+    }
+    # a derived opex (several tags) is not the printed total: the cost line stays an operand
+    derived = ps(15_353, ("CostsAndExpenses", "CostOfRevenue"))
+    assert apply_identities(derived) == {"operating_income": 1}
+
+
 def bs(a, liab, eq, tags=()):
     return [
         mk("total_assets_resolved", a * M, INST),
@@ -483,3 +514,17 @@ def test_failing_unlifted_is_the_copy_authority_test():
     tag = ("NetCashProvidedByUsedInOperatingActivities",)
     assert failing_unlifted(_cf_rows(False, True)[("acc", FY[2], 4)], "cfo", tag) == []
     assert failing_unlifted(_cf_rows(False, False)[("acc", FY[2], 4)], "cfo", tag)
+
+
+def test_costs_and_expenses_branch_records_its_rule_on_the_cost_cell():
+    """The rule-scoped re-prove selects a cell by the rules it ran; the ORCL cost cell must carry the new rule's key."""
+    from scrooner_pipeline.proof.rules import rules_used
+
+    ps = [
+        mk("revenue_sanity_resolved", 52_961 * M),
+        mk("cost_of_revenue_resolved", 15_143 * M),
+        mk("operating_expenses_resolved", 37_608 * M, tags=("CostsAndExpenses",)),
+        mk("operating_income_resolved", 15_353 * M),
+    ]
+    apply_identities(ps)
+    assert all("identity_costs_and_expenses" in rules_used(p.shown, p.checks) for p in ps)

@@ -109,7 +109,7 @@ def _cell(**kw):
         "data_point": "dividends_paid",
         "company_id": 1,
         "period_end": "2022-12-31",
-        "class": "DISAGREE",
+        "class": "PROVEN",  # the stated_zero proof rule passed (a DISAGREE proof leaves the cell OPEN)
         "shown_value": "0",
         "_family": tc.STATED_ZERO_FAMILY,
         "accession": "",

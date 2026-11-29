@@ -298,3 +298,62 @@ def test_ibm_fy2021_lease_named_tag_and_label_only_case_resolve_by_name():
     # size alone is no evidence: a debt total above the lease with no equal lease-including element stays flagged
     p, n = run_m(IBM_PARTS, IBM22_FACE, {"FinanceLeaseLiability": 239})
     assert (p.verdict, p.reason_code) == (DISAGREE, REASON)
+
+
+@pytest.mark.unit
+def test_crm_fy2018_text_stated_total_carries_its_capital_lease_total():
+    """CRM FY2018 10-K (0001108524-18-000011): served total_debt 2,233,015 thousand is a text_stated read = carrying
+    debt 1,719,498 (R67; face 1,024,717 + 694,781) + 'Present value of capital lease obligations 295,317' (R96) +
+    financing obligation 218,200. R79 prints 'Capital lease obligation, current 102,539', a PART of the 295,317. The map
+    claim is LongTermDebtCurrent + LongTermDebtNoncurrent; the perimeter judged it and called the current part missing.
+    Mutation: drop stated_tags or the family-total rule and the cell is DISAGREE again."""
+    K = 1_000
+    s = FilingStructure(ADSH, "0001108524", "10-K", date(2018, 3, 9), END)
+    face = {"LongTermDebtCurrent": 1_024_717, "LongTermDebtNoncurrent": 694_781}
+    for i, tag in enumerate(face):
+        s.pre.append(PreLine(2, i, "BS", tag, "us-gaap/2017", tag, False))
+    for tag, v in {**face, "CapitalLeaseObligationsCurrent": 102_539}.items():
+        s.num[(tag, END, 0)].append(
+            NumValue(tag, "us-gaap/2017", END, 0, "USD", Decimal(v * K), -3)
+        )
+    loc = (
+        "R67.htm+R96.htm+notes (text) (us-gaap:LongTermDebt + us-gaap:CapitalLeaseObligations + text_stated "
+        "financing obligation) of 0001108524-18-000011, read FY2018 10-K"
+    )
+
+    def cell(stated: bool) -> Proof:
+        parts = ("LongTermDebtCurrent", "LongTermDebtNoncurrent")
+        sh = Shown(
+            1,
+            "total_debt_resolved",
+            "I",
+            END,
+            END,
+            Decimal(2_233_015 * K),
+            (),
+            ADSH,
+            (),
+            claim=Claim("component", "BS", parts=tuple((1, t) for t in parts)),
+            text_stated=stated,
+            text_stated_evidence=(
+                "Total = 1,719,498 + 295,317 + 218,200",
+                loc,
+                ADSH,
+                END.isoformat(),
+                Decimal(2_233_015 * K),
+            ),
+        )
+        return Proof(sh, PROVEN, position_accession=ADSH)
+
+    ok = cell(True)
+    assert apply_perimeter([ok], {ADSH: s}) == 0
+    assert ok.verdict == PROVEN and ok.checks["perimeter"]["status"] == "pass"
+    # recorded under rule perimeter_family_total, so the rule-scoped re-prove selects the cell
+    assert ok.checks["perimeter_family_total"] == {
+        "stated_tags": ["CapitalLeaseObligations", "LongTermDebt"],
+        "family_total": ["CapitalLeaseObligations"],
+    }
+    # the same value without the text_stated read: the map claim alone omits the capital leases
+    bare = cell(False)
+    assert apply_perimeter([bare], {ADSH: s}) == 1
+    assert bare.checks["perimeter"]["missing"][0]["tag"] == "CapitalLeaseObligationsCurrent"

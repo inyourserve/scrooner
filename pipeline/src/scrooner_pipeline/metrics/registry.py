@@ -569,6 +569,39 @@ def resolver_flags(row: dict) -> set[str]:
     return {f.strip() for f in (row.get("flags") or "").split(";") if f.strip()}
 
 
+# Ruling 2026-11-14 (Dhairya; MSFT certified by Ritwik): a printed line whose label names items beyond the data point is
+# a combined line ('Accounts receivable, net and other', 'Accounts and other payables', 'Inventories, prepaid and other
+# current assets'). 'Other X' where X is the data point itself stays within it. ONE copy: the resolver's
+# apply_label_beyond (data-team/tags/line_map/tools/resolve_all.py) reads these from here.
+OTHER_BEYOND = re.compile(r"(?i)\b(and|&|,)\s+other\b|\bothers?\s*$")
+WITHIN = {
+    "revenue": r"other (operating )?(revenues?|sales)",
+    "intangible_assets": r"other intangible",
+    "ppe_net": r"other property",
+    "capex": r"other property",
+    "depreciation_and_amortization": r"other amortization",
+    "goodwill": r"other intangible",
+}
+# the value is ONE printed face line: 'Tag=123 [R2.htm:20]' (a note fact, [NOTE], or several nodes is no printed line)
+_ONE_FACE_NODE = re.compile(r"^-?\w+(?:\[[^\]]*\])?=-?[\d.]+ \[R\d+\.htm:\d+\]$")
+
+
+def label_names_beyond(dp: str, label: str) -> bool:
+    """The printed label names items beyond the data point (OTHER_BEYOND, unless WITHIN[dp] says the 'other' items are
+    the data point's own). Pure."""
+    return bool(
+        label
+        and OTHER_BEYOND.search(label)
+        and not (dp in WITHIN and re.search(WITHIN[dp], label, re.I))
+    )
+
+
+def serves_one_face_line(row: dict) -> bool:
+    """The resolver row's value is one printed face line (its first node is an R page line, nothing else). Pure."""
+    left = str(row.get("nodes") or "").split(" | why", 1)[0].strip()
+    return bool(_ONE_FACE_NODE.match(left))
+
+
 def printed_label(row: dict) -> str:
     """The printed line label the resolver quotes in its `why:` evidence (first quoted text), or ''."""
     nodes = row.get("nodes") or ""
@@ -689,6 +722,19 @@ def badge_for(
         combined = [c for c in combined if " " in c[len("combined:") :].strip()]
     if decision == "mapped" and len(combined) == 1:
         return combined[0]
+    if (
+        decision == "mapped"
+        and not combined
+        and not stepped
+        and serves_one_face_line(resolver_row)
+    ):
+        # structural rule (M1 review 2026-11-29): a value that IS one printed line whose label names more than the data
+        # point is that combined line, flag or no flag; it is never as_printed (AMZN cf_ar_change 'Accounts
+        # receivable, net and other', T cf_inventory_change 'Inventories, prepaid and other current assets')
+        label = printed_label(resolver_row)
+        steps = [b for b in d.badges if b.startswith("combined:")]
+        if label_names_beyond(dp, label) and badge_matches(f"combined:{label}", steps):
+            return f"combined:{label}"
     # no combined flag, a label the data point's combined steps do not name (other_income_expense_net 'Other
     # income/(expense), net' vs its only step 'combined:interest income'), or no single label: the mapped rule decides
     if decision == "derived_not_printed" or "DERIVED" in flags:

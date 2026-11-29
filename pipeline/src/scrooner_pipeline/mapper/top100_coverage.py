@@ -2636,7 +2636,12 @@ def apply_display(rows: list[dict[str, Any]]) -> None:
         )
         no_period = before or reason_hc == HC_PRE_FILING
         hc: str | None = None
-        if r["class"] in ("PROVEN", "DERIVED") or r.get("_stated_zero"):
+        if r["class"] in ("PROVEN", "DERIVED") or (
+            r.get("_stated_zero") and r["class"] != "DISAGREE"
+        ):
+            # a stated / text-stated value is shown on its quote, but never against its own proof: a DISAGREE verdict
+            # (identity break, perimeter) leaves the cell OPEN until the proof agrees (founder 2026-11-16; M1 review
+            # 2026-11-29: ORCL cost_of_revenue FY2024 and CRM total_debt FY2018 served while DISAGREE)
             r["display"] = SHOWN_VALUE
         elif r.get("_reader_hide") and (
             r["_reader_hide"] != HC_VERIFIED_ABSENT

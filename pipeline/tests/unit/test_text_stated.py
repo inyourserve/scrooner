@@ -81,6 +81,24 @@ def test_coverage_shows_a_text_stated_cell_with_the_same_value_only(tmp_path):
     assert rec[4] == Decimal("74000000")
 
 
+def test_a_text_stated_cell_whose_proof_disagrees_is_open_not_shown(tmp_path):
+    """M1 review 2026-11-29: ORCL cost_of_revenue FY2024 and CRM total_debt FY2018 were text_stated values shown while
+    their cell_proof said DISAGREE (identity break, perimeter). The quote alone never outranks the proof: the cell is
+    OPEN until the proof agrees. Mutation: drop the class test in apply_display and the cell is SHOWN_VALUE."""
+    _write(tmp_path, TS)
+    sz = tc.load_stated_zero(tmp_path)
+    row = _cell(
+        data_point="research_and_development",
+        shown_value="74000000",
+        _family=tc.TEXT_STATED_FAMILY,
+        **{"class": "DISAGREE"},
+    )
+    tc.attach_stated_zero([row], sz)
+    assert row["_stated_zero"]
+    tc.apply_display([row])
+    assert row["display"] == tc.OPEN
+
+
 def test_a_tagged_statement_carries_its_tag_as_one_part_so_it_is_not_read_as_derived():
     """MA cash_paid_for_interest FY2025 / DPS FY2020-21 (2026-11-22): the locator names the R page and the element
     tagging the sentence; the export writes it as the cell's one-filing part. Mutation: drop the part and the cell has

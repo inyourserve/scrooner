@@ -294,6 +294,14 @@ def missing_parts(
                     owed.append((t, v))
         if not owed:
             continue
+        if _names(claim_tags, total):
+            # the claim carries the family's TOTAL (Current + Noncurrent by definition): a part printed beside it is
+            # inside it, never owed again (CRM FY2018: capital leases 295,317 named, the current 102,539 is part of it)
+            if resolved is not None:
+                resolved.append(
+                    {"resolved_by": FAMILY_TOTAL, "tag": total, "value": ""}
+                )
+            continue
         # the claim names every printed part of the family and the parts add up to the printed total (WMT: Current
         # 551M + Noncurrent 5,816M = CapitalLeaseObligations 6,367M): the total is carried through its parts
         if tv is not None and _parts_carry_total(
@@ -320,6 +328,20 @@ def missing_parts(
     return out
 
 
+FAMILY_TOTAL = "lease_family_total"
+_LOCATOR_TAG = re.compile(r"\b(?:us-gaap|ifrs-full):([A-Z][A-Za-z0-9]+)")
+
+
+def stated_tags(sh: Any) -> set[str]:
+    """The elements a text_stated cell's locator names as its parts ('... (us-gaap:LongTermDebt +
+    us-gaap:CapitalLeaseObligations + text_stated financing obligation) of ...'). The served value is that read, not the
+    map's claim rows, so the perimeter judges what the value holds (CRM total_debt FY2018). Empty for any other cell."""
+    ev = getattr(sh, "text_stated_evidence", None)
+    if not getattr(sh, "text_stated", False) or not ev:
+        return set()
+    return set(_LOCATOR_TAG.findall(str(ev[1] or "")))
+
+
 def apply_perimeter(
     proofs: list[Proof],
     structures: dict[str, FilingStructure],
@@ -338,7 +360,8 @@ def apply_perimeter(
         if s is None:
             continue
         c = sh.claim
-        claim_tags = set(c.tags) | {t for _sg, t in c.parts}
+        stated = stated_tags(sh)
+        claim_tags = set(c.tags) | {t for _sg, t in c.parts} | stated
         resolved: list[dict[str, str]] = []
         missing = missing_parts(
             s,
@@ -348,6 +371,13 @@ def apply_perimeter(
             instance,
             resolved,
         )
+        carried = [x["tag"] for x in resolved if x["resolved_by"] == FAMILY_TOTAL]
+        if stated or carried:
+            # rule perimeter_family_total (proof/rules.py): recorded so the rule-scoped re-prove selects this cell
+            p.checks["perimeter_family_total"] = {
+                "stated_tags": sorted(stated),
+                "family_total": carried,
+            }
         if not missing:
             p.checks["perimeter"] = {"status": "pass"}
             if resolved:

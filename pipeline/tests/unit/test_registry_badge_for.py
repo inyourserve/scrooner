@@ -411,3 +411,34 @@ def test_award_type_and_jurisdiction_sums_take_their_registry_step(sector, dp, f
     assert reg.badge_for(dp, sector, row) == badge
     # the printed line keeps its own step
     assert reg.badge_for(dp, sector, {"decision": "mapped", "flags": "cf_family", "nodes": "X=1 [R8.htm:3]"}) == "as_printed"
+
+
+@pytest.mark.parametrize(
+    "dp,tag,label",
+    [
+        # AMZN 0001018724-26-000004 R3:11, T 0000732717-26-000120 R8:14, XOM 0000034088-26-000045 R7:13 (fsn.line plabel)
+        ("cf_ar_change", "IncreaseDecreaseInAccountsReceivableAndOtherOperatingAssets", "Accounts receivable, net and other"),
+        ("cf_inventory_change", "IncreaseDecreaseInOtherOperatingAssets", "Inventories, prepaid and other current assets"),
+        ("cf_ap_change", "IncreaseDecreaseInAccountsPayable", "Accounts and other payables increase/(reduction)"),
+    ],
+)
+def test_one_printed_line_whose_label_names_more_than_the_data_point_is_combined_without_a_flag(dp, tag, label):
+    """Structural rule (M1 review 2026-11-29): the value IS one printed line, and its label names items beyond the data
+    point, so the badge is combined:<printed label> even when the resolver row carries no combined: flag. Mutation: drop
+    the rule in badge_for and these come back as_printed."""
+    row = {
+        "decision": "mapped",
+        "flags": "cf_family",
+        "nodes": f"{tag}=7333000000 [R3.htm:11] | why: the only printed line holding {dp} is '{label}'",
+    }
+    assert reg.badge_for(dp, "general", row) == f"combined:{label}"
+
+
+def test_a_plain_label_a_within_label_or_a_note_fact_stays_as_printed():
+    def row(nodes, label):
+        return {"decision": "mapped", "flags": "roles", "nodes": f"{nodes} | why: face prints '{label}'"}
+
+    assert reg.badge_for("cf_ap_change", "general", row("IncreaseDecreaseInAccountsPayable=5 [R7.htm:13]", "Accounts payable")) == "as_printed"
+    assert reg.badge_for("revenue", "general", row("Revenues=5 [R2.htm:2]", "Sales and other operating revenues")) == "as_printed"
+    # a note fact: the quoted label is the face line the note fact was chosen over, not the served line (DELL interest)
+    assert reg.badge_for("interest_expense", "general", row("InterestExpense=5 [NOTE]", "Interest and other, net")) == "as_printed"

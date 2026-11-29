@@ -139,6 +139,29 @@ RULES: dict[str, Rule] = {
         Rule("perimeter", 1, check_keys=("perimeter",)),
         # the cross-cell identities run over every served cell of a period (apply_identities)
         Rule("identities", 1, check_keys=("identity",), applies=_always),
+        # M1 review 2026-11-29: narrow rules, so the rule-scoped re-prove selects only the cells they judged (a bump of
+        # identities or perimeter would mark every cell that ran them stale)
+        Rule(
+            "identity_costs_and_expenses",
+            1,
+            legacy_version=0,
+            check_keys=("identity_costs_and_expenses",),
+            owners=("proof/identities.py:opex_includes_cost_of_revenue",),
+            note="v1 (ORCL FY2024): with no gross profit cell and the served opex the single CostsAndExpenses total, the "
+            "hand fallback is revenue - opex = OI; cost of revenue is inside opex, never a second operand",
+        ),
+        Rule(
+            "perimeter_family_total",
+            1,
+            legacy_version=0,
+            check_keys=("perimeter_family_total",),
+            owners=(
+                "proof/perimeter.py:missing_parts",
+                "proof/perimeter.py:stated_tags",
+            ),
+            note="v1 (CRM total_debt FY2018): a text_stated cell is judged on the elements its locator names, and a "
+            "claim naming a lease family's total carries the parts printed beside it",
+        ),
         # v22 (2026-11-16): the FIRST rule-scoped changes
         Rule(
             "component_sum_authority",

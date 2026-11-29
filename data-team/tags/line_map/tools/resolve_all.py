@@ -1656,9 +1656,13 @@ def derive_gross_profit(rows):
             if verdict == 'DISAGREE': r['flags'] += ';gp_corroboration_disagree'
             elif verdict != 'ok': r['flags'] += ';gp_filer_fact_excludes_da'
     return rows
-OTHER_BEYOND = re.compile(r'(?i)\b(and|&|,)\s+other\b|\bothers?\s*$')
-WITHIN = {'revenue': r'other (operating )?(revenues?|sales)', 'intangible_assets': r'other intangible', 'ppe_net': r'other property',
-          'capex': r'other property', 'depreciation_and_amortization': r'other amortization', 'goodwill': r'other intangible'}
+def _label_rule():
+    """The label-beyond rule lives once, in the pipeline registry (metrics/registry.OTHER_BEYOND / WITHIN); the badge path
+    reads the same copy (M1 review 2026-11-29)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'pipeline', 'src'))
+    from scrooner_pipeline.metrics import registry
+    return registry.OTHER_BEYOND, registry.WITHIN
+OTHER_BEYOND, WITHIN = _label_rule()
 II_BEYOND_TAG = re.compile(r'^(InvestmentIncomeNet|InvestmentIncomeInterestAndDividend|InterestAndDividendIncome\w*|InvestmentIncomeNonoperating)$')
 def apply_label_beyond(rows, filings, only=None):
     """Ruling 2026-11-14 (Dhairya; MSFT certified by Ritwik): a line whose label (or, for a note fact, whose element) names

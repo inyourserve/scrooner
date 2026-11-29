@@ -59,9 +59,21 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # call site of the new rule debt_composition in _prove_cell. The call returns None (old path unchanged) for every cell
 # the rule does not select (total_debt_resolved without a claim, composition tags only); the verdicts that change are
 # the rule's (legacy_version 0, so the rule-scoped re-prove selects exactly them).
-PINNED_HASH = "aeb09f6fecca9763c2fe44aaff97796c3847ff1e93f3bda6aae338df44f116b9"
+# 2026-11-29 (Stage 3 Resolve, M1 review): re-pinned at the same floor; two new rules own the changed verdicts:
+# identity_costs_and_expenses v1 (its branch in _check_period records the key on the period's cells, ORCL FY2024) and
+# perimeter_family_total v1 (apply_perimeter records the key, CRM total_debt FY2018); legacy_version 0, so the
+# rule-scoped re-prove selects exactly the cells that ran them.
+PINNED_HASH = "e31fa2dd6bf855305ce84753bcaa1c2e4012140491310202f6085dcc76e1f911"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "identity_costs_and_expenses": (
+        1,
+        "eea6416c29998f9bffd18687f809ae125ac00ff74d4d6fc9d37951da627347cd",
+    ),
+    "perimeter_family_total": (
+        1,
+        "03e3274e280bcde99105237b485b91f2fdab85d902fbf8a5e9196417d428efc9",
+    ),
     "identity_tie": (
         1,
         "b94e6b59a25fcc2327c812959fa1e8f4711efac36d91e3b7af754131cde88734",
@@ -154,6 +166,8 @@ RULE_VERSIONS = {
     "stated_zero": 1,
     "text_stated": 1,
     "debt_composition": 1,
+    "identity_costs_and_expenses": 1,
+    "perimeter_family_total": 1,
 }
 
 

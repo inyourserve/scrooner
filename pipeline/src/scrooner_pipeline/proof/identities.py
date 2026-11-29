@@ -279,6 +279,22 @@ def _covered(rows: list[CheckRow], identity: str) -> bool:
     return any(r.check_id.startswith(c) for r in rows for c in FALLBACK_COVER[identity])
 
 
+# us-gaap elements whose definition is the total of cost of revenue AND operating expenses ("Total costs of sales and
+# operating expenses for the period"). OperatingCostsAndExpenses excludes the costs related to production: not here.
+OPEX_INCLUDING_COST_OF_REVENUE_TAGS = frozenset({"CostsAndExpenses"})
+
+
+def opex_includes_cost_of_revenue(p: Proof | None) -> bool:
+    """The served operating_expenses cell is ONE printed costs-and-expenses total (a single tag of
+    OPEX_INCLUDING_COST_OF_REVENUE_TAGS), so cost of revenue sits inside it. A list of tags (a derivation, e.g.
+    CostsAndExpenses minus the cost lines) is not that total. Pure."""
+    return (
+        p is not None
+        and len(p.shown.tags) == 1
+        and p.shown.tags[0] in OPEX_INCLUDING_COST_OF_REVENUE_TAGS
+    )
+
+
 def _usable(p: Proof | None) -> bool:
     """A member that may enter an identity: served, line presented, not a combined line."""
     return (
@@ -451,6 +467,36 @@ def _check_period(
                         "operating_income",
                         m,
                         v(m, "gross_profit") - v(m, "operating_expenses"),
+                        v(m, "operating_income"),
+                    ),
+                    m,
+                )
+        elif cells.get("gross_profit") is None and opex_includes_cost_of_revenue(
+            cells.get("operating_expenses")
+        ):
+            # the served operating expenses are the filer's total costs and expenses, cost of revenue inside them (ORCL
+            # FY2024 'Total operating expenses' 37,608 holds its three cost lines 15,143): revenue - opex = OI, and
+            # cost of revenue is no second operand (it was subtracted twice: 210 vs 15,353)
+            m = get("revenue", "operating_expenses", "operating_income")
+            if m and uncovered("operating_income", "operating_income"):
+                # rule identity_costs_and_expenses (proof/rules.py): recorded on the period's cells, the cost cell too,
+                # so the rule-scoped re-prove selects them
+                for dp in (
+                    "revenue",
+                    "cost_of_revenue",
+                    "operating_expenses",
+                    "operating_income",
+                ):
+                    if cells.get(dp) is not None:
+                        cells[dp].checks["identity_costs_and_expenses"] = {
+                            "relation": "revenue - operating_expenses = operating_income",
+                            "opex_tag": "CostsAndExpenses",
+                        }
+                add(
+                    _evaluate(
+                        "operating_income",
+                        m,
+                        v(m, "revenue") - v(m, "operating_expenses"),
                         v(m, "operating_income"),
                     ),
                     m,
