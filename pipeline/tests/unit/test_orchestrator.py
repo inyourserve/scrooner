@@ -7,7 +7,15 @@ from pathlib import Path
 
 import psycopg
 import pytest
-from scrooner_pipeline.orchestrator import cohort, planner, producers, stages, store, versions, worker
+from scrooner_pipeline.orchestrator import (
+    cohort,
+    planner,
+    producers,
+    stages,
+    store,
+    versions,
+    worker,
+)
 
 DB = Path(__file__).parents[2] / "db"
 SQL135 = (DB / "pending/0135_exception_queue.sql").read_text()
@@ -23,49 +31,81 @@ def conn(isolated_database_url):
         c.execute("drop schema if exists ops, core, fsn, analytics cascade")
         c.execute(SQL135)
         c.execute(SQL136)
-        c.execute("create schema fsn; create table fsn.filing (id bigint primary key, cik text, accession text)")
-        c.execute("insert into fsn.filing select 1000 + n, cik, 'ingested-' || cik "
-                  "from unnest(array['1','2','3','10','20']) with ordinality as t(cik, n)")
+        c.execute(
+            "create schema fsn; create table fsn.filing (id bigint primary key, cik text, accession text)"
+        )
+        c.execute(
+            "insert into fsn.filing select 1000 + n, cik, 'ingested-' || cik "
+            "from unnest(array['1','2','3','10','20']) with ordinality as t(cik, n)"
+        )
         c.commit()
     with psycopg.connect(isolated_database_url, autocommit=True) as c:
         yield c
 
 
 def ev(conn, cik="1", cause="rule_version", **v):
-    assert store.emit_event(conn, cik=cik, cause=cause, versions=v or {"rule": "r1"}, source="test") in (True, False)
+    assert store.emit_event(
+        conn, cik=cik, cause=cause, versions=v or {"rule": "r1"}, source="test"
+    ) in (True, False)
 
 
 def items(conn, where="true"):
-    return conn.execute(f"select cik, from_stage, status, causes, dry_run from ops.work_item where {where} order by id").fetchall()
+    return conn.execute(
+        f"select cik, from_stage, status, causes, dry_run from ops.work_item where {where} order by id"
+    ).fetchall()
 
 
 # ---- migration ---------------------------------------------------------------------------------------------------
 def test_event_idempotent_and_star_scope(conn):
-    assert store.emit_event(conn, cik="1", cause="rule_version", versions={"a": 1}, source="t") is True
-    assert store.emit_event(conn, cik="1", cause="rule_version", versions={"a": 1}, source="t") is False
+    assert (
+        store.emit_event(
+            conn, cik="1", cause="rule_version", versions={"a": 1}, source="t"
+        )
+        is True
+    )
+    assert (
+        store.emit_event(
+            conn, cik="1", cause="rule_version", versions={"a": 1}, source="t"
+        )
+        is False
+    )
     with pytest.raises(psycopg.errors.CheckViolation):  # new_filing must name a company
-        store.emit_event(conn, cik="*", cause="new_filing", versions={"a": 1}, source="t")
+        store.emit_event(
+            conn, cik="*", cause="new_filing", versions={"a": 1}, source="t"
+        )
     with pytest.raises(ValueError):
         store.emit_event(conn, cik="1", cause="nope", versions={}, source="t")
 
 
 def test_one_queued_and_one_running_per_company(conn):
-    conn.execute("insert into ops.work_item (cik, from_stage, causes, versions, versions_hash) values ('1',3,'{}','{}',repeat('a',64))")
+    conn.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash) values ('1',3,'{}','{}',repeat('a',64))"
+    )
     with pytest.raises(psycopg.errors.UniqueViolation):
-        conn.execute("insert into ops.work_item (cik, from_stage, causes, versions, versions_hash) values ('1',3,'{}','{}',repeat('b',64))")
+        conn.execute(
+            "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash) values ('1',3,'{}','{}',repeat('b',64))"
+        )
     with pytest.raises(psycopg.errors.CheckViolation):  # running needs a lease
-        conn.execute("insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status) values ('2',3,'{}','{}',repeat('a',64),'running')")
+        conn.execute(
+            "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status) values ('2',3,'{}','{}',repeat('a',64),'running')"
+        )
 
 
 # ---- planner -----------------------------------------------------------------------------------------------------
-def test_duplicate_and_overlapping_events_collapse_to_one_item_with_earliest_stage(conn):
+def test_duplicate_and_overlapping_events_collapse_to_one_item_with_earliest_stage(
+    conn,
+):
     ev(conn, "1", "rule_version", rule="a")
     ev(conn, "1", "rule_version", rule="a")  # duplicate: the event row is not repeated
     ev(conn, "1", "new_filing", accessions=["x"], from_stage=1)
     rep = planner.plan_events(conn)
     assert rep.events == 2 and rep.queued == 1 and rep.merged == 1
     (row,) = items(conn)
-    assert row[1] == 1 and row[2] == "pending" and sorted(row[3]) == ["new_filing", "rule_version"]
+    assert (
+        row[1] == 1
+        and row[2] == "pending"
+        and sorted(row[3]) == ["new_filing", "rule_version"]
+    )
     assert conn.execute("select count(*) from ops.work_item_event").fetchone()[0] == 2
     assert planner.plan_events(conn).events == 0  # planned events are not planned again
 
@@ -82,19 +122,37 @@ def test_rule_event_targets_only_affected_companies_and_never_fans_out(conn):
     ev(conn, "*", "rule_version", rule="R1")
     ev(conn, "*", "rule_version", rule="R2")
     rep = planner.plan_events(conn, Usage({"R1": ["10", "20"], "R2": None}))
-    assert items(conn) == [("10", 3, "pending", ["rule_version"], False), ("20", 3, "pending", ["rule_version"], False)]
-    assert rep.unscoped == 1  # R2: the index cannot say, so nothing is queued for anyone
-    assert conn.execute("select plan_outcome from ops.pipeline_event where versions->>'rule'='R2'").fetchone()[0] == "unscoped"
+    assert items(conn) == [
+        ("10", 3, "pending", ["rule_version"], False),
+        ("20", 3, "pending", ["rule_version"], False),
+    ]
+    assert (
+        rep.unscoped == 1
+    )  # R2: the index cannot say, so nothing is queued for anyone
+    assert (
+        conn.execute(
+            "select plan_outcome from ops.pipeline_event where versions->>'rule'='R2'"
+        ).fetchone()[0]
+        == "unscoped"
+    )
 
 
 def test_rule_event_for_a_company_not_ingested_is_blocked_on_ingest(conn):
-    ev(conn, "99", "rule_version", rule="a")  # 99 has no fsn.filing row: stage 3 cannot run yet
+    ev(
+        conn, "99", "rule_version", rule="a"
+    )  # 99 has no fsn.filing row: stage 3 cannot run yet
     ev(conn, "1", "rule_version", rule="a")
     rep = planner.plan_events(conn)
     assert rep.blocked_on_ingest == 1 and rep.queued == 1
-    assert items(conn) == [("99", 3, "blocked_on_ingest", ["rule_version"], False), ("1", 3, "pending", ["rule_version"], False)]
+    assert items(conn) == [
+        ("99", 3, "blocked_on_ingest", ["rule_version"], False),
+        ("1", 3, "pending", ["rule_version"], False),
+    ]
     conn.execute("insert into fsn.filing values (9999, '99', 'z-1')")
-    assert planner.unblock_ingested(conn) == 1 and items(conn, "cik='99'")[0][2] == "pending"
+    assert (
+        planner.unblock_ingested(conn) == 1
+        and items(conn, "cik='99'")[0][2] == "pending"
+    )
 
 
 def test_cohort_leaves_other_events_unplanned(conn):
@@ -102,7 +160,12 @@ def test_cohort_leaves_other_events_unplanned(conn):
     ev(conn, "2", "rank_change", rank_set="1-2")
     planner.plan_events(conn, cohort={"1"})
     assert [r[0] for r in items(conn)] == ["1"]
-    assert conn.execute("select count(*) from ops.pipeline_event where planned_at is null").fetchone()[0] == 1
+    assert (
+        conn.execute(
+            "select count(*) from ops.pipeline_event where planned_at is null"
+        ).fetchone()[0]
+        == 1
+    )
     planner.plan_events(conn, cohort={"2"})
     assert [r[0] for r in items(conn)] == ["1", "2"]
 
@@ -111,29 +174,47 @@ def test_already_done_is_not_planned_again(conn):
     ev(conn, "1", "rule_version", rule="a")
     planner.plan_events(conn)
     conn.execute("update ops.work_item set status='done', finished_at=now()")
-    store.emit_event(conn, cik="1", cause="rule_version", versions={"rule": "a", "n": 2}, source="t")
+    store.emit_event(
+        conn, cik="1", cause="rule_version", versions={"rule": "a", "n": 2}, source="t"
+    )
     assert planner.plan_events(conn).queued == 1  # different versions: new work
-    conn.execute("update ops.work_item set status='done', finished_at=now() where status='pending'")
+    conn.execute(
+        "update ops.work_item set status='done', finished_at=now() where status='pending'"
+    )
 
 
 def test_sweep_plans_lagging_companies_once(conn):
     cur = {"1": {"d": "v2"}, "2": {"d": "v2"}, "3": {"d": "v2"}}
     for cik in ("2",):  # 2 is served at the current versions
-        conn.execute("insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at) "
-                     "values (%s,3,'{}','{}',repeat('c',64),'done',now())", (cik,))
+        conn.execute(
+            "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at) "
+            "values (%s,3,'{}','{}',repeat('c',64),'done',now())",
+            (cik,),
+        )
         wid = conn.execute("select max(id) from ops.work_item").fetchone()[0]
-        conn.execute("insert into ops.company_served_version (cik, versions, versions_hash, work_item_id) values (%s,%s,%s,%s)",
-                     (cik, json.dumps(cur[cik]), store.versions_hash(cur[cik]), wid))
-    conn.execute("insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at) "
-                 "values ('3',3,'{}','{}',repeat('d',64),'dead',now())")
+        conn.execute(
+            "insert into ops.company_served_version (cik, versions, versions_hash, work_item_id) values (%s,%s,%s,%s)",
+            (cik, json.dumps(cur[cik]), store.versions_hash(cur[cik]), wid),
+        )
+    conn.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at) "
+        "values ('3',3,'{}','{}',repeat('d',64),'dead',now())"
+    )
     wid3 = conn.execute("select max(id) from ops.work_item").fetchone()[0]
-    conn.execute("insert into ops.work_dead_letter (work_item_id, cik, error_class, error, attempts) values (%s,'3','x','e',3)", (wid3,))
+    conn.execute(
+        "insert into ops.work_dead_letter (work_item_id, cik, error_class, error, attempts) values (%s,'3','x','e',3)",
+        (wid3,),
+    )
     rep = planner.sweep(conn, cur)
     assert rep.queued == 1
-    assert [r[0] for r in items(conn, "status='pending'")] == ["1"]  # 2 is current, 3 waits for its dead letter owner
+    assert [r[0] for r in items(conn, "status='pending'")] == [
+        "1"
+    ]  # 2 is current, 3 waits for its dead letter owner
     assert planner.sweep(conn, cur).queued == 0  # idempotent
     conn.execute("update ops.work_dead_letter set resolved_at = now()")
-    assert planner.sweep(conn, cur).queued == 1  # resolving the dead letter re-opens the company to the sweep
+    assert (
+        planner.sweep(conn, cur).queued == 1
+    )  # resolving the dead letter re-opens the company to the sweep
 
 
 # ---- worker ------------------------------------------------------------------------------------------------------
@@ -153,26 +234,47 @@ class Fake:
 
 
 def queue(conn, cik, from_stage=3, dry=False):
-    conn.execute("insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, dry_run) "
-                 "values (%s,%s,'{rule_version}','{}',%s,%s)", (cik, from_stage, store.versions_hash({"c": cik}), dry))
+    conn.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, dry_run) "
+        "values (%s,%s,'{rule_version}','{}',%s,%s)",
+        (cik, from_stage, store.versions_hash({"c": cik}), dry),
+    )
 
 
 def loop(conn, runner, **kw):
-    return worker.work_loop(conn, runner, backoff_base=0, idle_wait_s=0, wall_clock_s=30, log=lambda s: None,
-                            served_versions=lambda cik: {"served": cik}, **kw)
+    return worker.work_loop(
+        conn,
+        runner,
+        backoff_base=0,
+        idle_wait_s=0,
+        wall_clock_s=30,
+        log=lambda s: None,
+        served_versions=lambda cik: {"served": cik},
+        **kw,
+    )
 
 
 def test_stages_run_in_order_and_certify_is_last(conn):
     queue(conn, "1", from_stage=1)
     queue(conn, "2", from_stage=3)
     r = Fake()
-    assert loop(conn, r, shards=1, ingest_only=False)["done"] == 1  # item 1 still waits for stage 1: a shard leaves it
-    assert [c for c in r.calls if c[0] == "2"] == [("2", 3), ("2", 4), ("2", 6), ("2", 5)]
+    assert (
+        loop(conn, r, shards=1, ingest_only=False)["done"] == 1
+    )  # item 1 still waits for stage 1: a shard leaves it
+    assert [c for c in r.calls if c[0] == "2"] == [
+        ("2", 3),
+        ("2", 4),
+        ("2", 6),
+        ("2", 5),
+    ]
     t = loop(conn, r, ingest_only=True)
     assert t["released"] == 1 and ("1", 1) in r.calls and ("1", 2) not in r.calls
     loop(conn, r)
     assert [c[1] for c in r.calls if c[0] == "1"] == [1, 2, 3, 4, 6, 5]
-    assert conn.execute("select count(*) from ops.company_served_version").fetchone()[0] == 2
+    assert (
+        conn.execute("select count(*) from ops.company_served_version").fetchone()[0]
+        == 2
+    )
 
 
 def test_resume_runs_only_unfinished_stages(conn):
@@ -180,37 +282,68 @@ def test_resume_runs_only_unfinished_stages(conn):
     r1 = Fake({("1", 6, 1): worker.Transient("pooler dropped")})
     loop(conn, r1, max_items=1)
     assert [c[1] for c in r1.calls] == [3, 4, 6]
-    assert conn.execute("select status, attempts from ops.work_item").fetchone() == ("retry_wait", 1)
+    assert conn.execute("select status, attempts from ops.work_item").fetchone() == (
+        "retry_wait",
+        1,
+    )
     r2 = Fake()
     assert loop(conn, r2)["done"] == 1
-    assert [c[1] for c in r2.calls] == [6, 5]  # 3 and 4 were checkpointed and are not run again
+    assert [c[1] for c in r2.calls] == [
+        6,
+        5,
+    ]  # 3 and 4 were checkpointed and are not run again
 
 
 def test_transient_retried_three_times_then_dead_lettered_with_queue_row(conn):
     queue(conn, "1")
     queue(conn, "2")
-    fails = {("1", 3, n): worker.Transient("503 Service Unavailable") for n in (1, 2, 3)}
+    fails = {
+        ("1", 3, n): worker.Transient("503 Service Unavailable") for n in (1, 2, 3)
+    }
     r = Fake(fails)
     t = loop(conn, r)
-    assert conn.execute("select status, attempts, error_class from ops.work_item where cik='1'").fetchone() == ("dead", 3, "transient")
-    assert [c for c in r.calls if c[0] == "1"] == [("1", 3)] * 3  # tried exactly 3 times
-    assert conn.execute("select status from ops.work_item where cik='2'").fetchone()[0] == "done"  # never blocked
+    assert conn.execute(
+        "select status, attempts, error_class from ops.work_item where cik='1'"
+    ).fetchone() == ("dead", 3, "transient")
+    assert [c for c in r.calls if c[0] == "1"] == [
+        ("1", 3)
+    ] * 3  # tried exactly 3 times
+    assert (
+        conn.execute("select status from ops.work_item where cik='2'").fetchone()[0]
+        == "done"
+    )  # never blocked
     assert t["dead"] == 1 and t["done"] == 1
-    dl = conn.execute("select cik, stage, owner, resolved_at from ops.work_dead_letter").fetchall()
+    dl = conn.execute(
+        "select cik, stage, owner, resolved_at from ops.work_dead_letter"
+    ).fetchall()
     assert dl == [("1", 3, "data_engineer", None)]
-    q = conn.execute("select kind, owner_lane, root_cause_family from ops.exception_queue").fetchall()
+    q = conn.execute(
+        "select kind, owner_lane, root_cause_family from ops.exception_queue"
+    ).fetchall()
     assert q == [("DEAD_LETTER", "data_engineer", "orchestrator:transient")]
 
 
 def test_permanent_error_dead_letters_at_once_and_rerun_resolves(conn):
     queue(conn, "1")
     loop(conn, Fake({("1", 3, 1): worker.Permanent("exit 31", "exit_31")}))
-    assert conn.execute("select status, attempts from ops.work_item").fetchone() == ("dead", 1)
-    queue(conn, "1")  # a rerun is planned while the dead letter is open: the claim skips it
+    assert conn.execute("select status, attempts from ops.work_item").fetchone() == (
+        "dead",
+        1,
+    )
+    queue(
+        conn, "1"
+    )  # a rerun is planned while the dead letter is open: the claim skips it
     assert loop(conn, Fake())["done"] == 0
-    conn.execute("update ops.work_dead_letter set resolved_at = now(), resolution = 'fixed rule'")
+    conn.execute(
+        "update ops.work_dead_letter set resolved_at = now(), resolution = 'fixed rule'"
+    )
     assert loop(conn, Fake())["done"] == 1
-    assert conn.execute("select count(*) from ops.work_dead_letter where resolved_at is null").fetchone()[0] == 0
+    assert (
+        conn.execute(
+            "select count(*) from ops.work_dead_letter where resolved_at is null"
+        ).fetchone()[0]
+        == 0
+    )
 
 
 def test_clean_rerun_auto_resolves_the_dead_letter(conn):
@@ -218,19 +351,31 @@ def test_clean_rerun_auto_resolves_the_dead_letter(conn):
     loop(conn, Fake({("1", 4, 1): worker.Permanent("x", "exit_31")}))
     conn.execute("update ops.work_dead_letter set resolved_at = null")
     # a run that finishes clean resolves it
-    conn.execute("insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, locked_by, lease_expires_at) "
-                 "values ('1',3,'{}','{}',repeat('e',64),'running','w',now()+interval '1 hour') returning id")
+    conn.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, locked_by, lease_expires_at) "
+        "values ('1',3,'{}','{}',repeat('e',64),'running','w',now()+interval '1 hour') returning id"
+    )
     wid = conn.execute("select max(id) from ops.work_item").fetchone()[0]
     worker.finish(conn, worker.Item(wid, "1", 3, [], {}, False, 0), {"v": 1})
-    assert conn.execute("select resolution, resolved_at is not null from ops.work_dead_letter").fetchone() == ("rerun_passed", True)
+    assert conn.execute(
+        "select resolution, resolved_at is not null from ops.work_dead_letter"
+    ).fetchone() == ("rerun_passed", True)
 
 
 def test_expired_lease_is_reaped_and_counts_an_attempt(conn):
-    conn.execute("insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, locked_by, lease_expires_at, attempts) "
-                 "values ('1',3,'{}','{}',repeat('a',64),'running','w',now()-interval '1 minute',2)")
+    conn.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, locked_by, lease_expires_at, attempts) "
+        "values ('1',3,'{}','{}',repeat('a',64),'running','w',now()-interval '1 minute',2)"
+    )
     assert worker.reap_expired(conn) == 1
-    assert conn.execute("select status, attempts from ops.work_item").fetchone() == ("dead", 3)
-    assert conn.execute("select error_class from ops.work_dead_letter").fetchone()[0] == "lease_expired"
+    assert conn.execute("select status, attempts from ops.work_item").fetchone() == (
+        "dead",
+        3,
+    )
+    assert (
+        conn.execute("select error_class from ops.work_dead_letter").fetchone()[0]
+        == "lease_expired"
+    )
 
 
 def test_shards_are_company_disjoint_and_dry_run_is_not_served(conn):
@@ -239,17 +384,28 @@ def test_shards_are_company_disjoint_and_dry_run_is_not_served(conn):
     a, b = Fake(), Fake()
     loop(conn, a, shard=0, shards=2)
     loop(conn, b, shard=1, shards=2)
-    assert {c for c, _ in a.calls} == {"10", "12"} and {c for c, _ in b.calls} == {"11", "13"}
+    assert {c for c, _ in a.calls} == {"10", "12"} and {c for c, _ in b.calls} == {
+        "11",
+        "13",
+    }
     queue(conn, "20", dry=True)
     d = Fake()
     assert loop(conn, d, dry_run=True)["done"] == 1
-    assert conn.execute("select count(*) from ops.company_served_version where cik='20'").fetchone()[0] == 0
+    assert (
+        conn.execute(
+            "select count(*) from ops.company_served_version where cik='20'"
+        ).fetchone()[0]
+        == 0
+    )
 
 
 def test_worker_bug_is_dead_lettered_not_raised(conn):
     queue(conn, "1")
     loop(conn, Fake({("1", 3, 1): KeyError("boom")}))
-    assert conn.execute("select error_class from ops.work_item").fetchone()[0] == "worker_bug"
+    assert (
+        conn.execute("select error_class from ops.work_item").fetchone()[0]
+        == "worker_bug"
+    )
 
 
 def test_autocommit_is_required(isolated_database_url, conn):
@@ -261,14 +417,24 @@ def test_autocommit_is_required(isolated_database_url, conn):
 def test_backpressure_waits_while_connections_exceed_the_threshold(conn):
     slept = []
     assert worker.backpressure(conn, limit=10_000, sleep=slept.append) == 0
-    n = worker.backpressure(conn, limit=0, sleep=slept.append, max_waits=3)  # always above: bounded, never forever
+    n = worker.backpressure(
+        conn, limit=0, sleep=slept.append, max_waits=3
+    )  # always above: bounded, never forever
     assert n == 3 and len(slept) == 3
 
 
 # ---- stage runner --------------------------------------------------------------------------------------------------
 def test_classify_transient_vs_permanent():
-    assert isinstance(stages.classify(31, "psycopg.OperationalError: server closed the connection unexpectedly", 4), worker.Transient)
-    assert isinstance(stages.classify(1, "HTTP 503 Service Unavailable from sec.gov", 1), worker.Transient)
+    assert isinstance(
+        stages.classify(
+            31, "psycopg.OperationalError: server closed the connection unexpectedly", 4
+        ),
+        worker.Transient,
+    )
+    assert isinstance(
+        stages.classify(1, "HTTP 503 Service Unavailable from sec.gov", 1),
+        worker.Transient,
+    )
     p = stages.classify(11, "KeyError: 'cik'", 3)
     assert isinstance(p, worker.Permanent) and p.error_class == "exit_11"
     assert stages.classify(90, "zstd missing", 3).error_class == "zstd_missing"
@@ -278,20 +444,28 @@ def _gate_repo(tmp_path, decision="PASS"):
     """A fake repo root: summary file, flow result line, and a run_cmd double that writes the gate's files."""
     (tmp_path / "data-team/strategy").mkdir(parents=True)
     (tmp_path / "doc/data-moat/team/top1000").mkdir(parents=True)
-    (tmp_path / "doc/data-moat/team/top1000/shards.csv").write_text("rank,ticker,company_id\n1,AAA,7\n")
+    (tmp_path / "doc/data-moat/team/top1000/shards.csv").write_text(
+        "rank,ticker,company_id\n1,AAA,7\n"
+    )
     (tmp_path / "data-team/tags/line_map/resolver").mkdir(parents=True)
     (tmp_path / "data-team/tags/line_map/resolver/AAA.csv").write_text("ticker\nAAA\n")
     (tmp_path / ".runs/top100_flow").mkdir(parents=True)
-    (tmp_path / ".runs/top100_flow/flow_results.tsv").write_text("10:00Z\t7\tAAA shown 5/5 100 open=0 GATE_READY\n")
+    (tmp_path / ".runs/top100_flow/flow_results.tsv").write_text(
+        "10:00Z\t7\tAAA shown 5/5 100 open=0 GATE_READY\n"
+    )
     (tmp_path / "pipeline/src/scrooner_pipeline/proof").mkdir(parents=True)
-    (tmp_path / "pipeline/src/scrooner_pipeline/proof/prove.py").write_text('DETECTOR_VERSION = "dv1"\n')
+    (tmp_path / "pipeline/src/scrooner_pipeline/proof/prove.py").write_text(
+        'DETECTOR_VERSION = "dv1"\n'
+    )
     cmds = []
 
     def run_cmd(cmd, *, log, env=None, cwd=None, timeout=0):
         cmds.append(cmd)
         if "top100_gate.py" in " ".join(cmd):
             pub = Path(cmd[cmd.index("--out-dir") + 1])
-            (pub / "gate.json").write_text(json.dumps({"decision": decision, "reason": "r"}))
+            (pub / "gate.json").write_text(
+                json.dumps({"decision": decision, "reason": "r"})
+            )
             if decision == "PASS":
                 (pub / "AAA-coverage-2026-11-29.csv").write_text("a,b\n1,2\n")
                 (pub / "AAA-request-2026-11-29.md").write_text("# req\n")
@@ -303,12 +477,16 @@ def _gate_repo(tmp_path, decision="PASS"):
 
 def _runner(conn, tmp_path, run_cmd):
     m = cohort.Member(1, "AAA", 7, "1")
-    return stages.FlowRunner(conn, {"1": m}, tmp_path / "out", root=tmp_path, run=run_cmd)
+    return stages.FlowRunner(
+        conn, {"1": m}, tmp_path / "out", root=tmp_path, run=run_cmd
+    )
 
 
 def _stage4_row(conn, wid, detail):
-    conn.execute("insert into ops.work_item_stage (work_item_id, stage, stage_name, status, attempt, detail) values (%s,4,'prove','done',0,%s::jsonb)",
-                 (wid, json.dumps(detail)))
+    conn.execute(
+        "insert into ops.work_item_stage (work_item_id, stage, stage_name, status, attempt, detail) values (%s,4,'prove','done',0,%s::jsonb)",
+        (wid, json.dumps(detail)),
+    )
 
 
 def test_certify_stage_files_one_request_and_never_a_verdict(conn, tmp_path):
@@ -319,13 +497,29 @@ def test_certify_stage_files_one_request_and_never_a_verdict(conn, tmp_path):
     _stage4_row(conn, wid, {"held": None})
     r = _runner(conn, tmp_path, run_cmd)
     res = r.stage5(item)
-    assert res.detail["filed"] is True and res.detail["request_path"].endswith("AAA-request-2026-11-29.md")
-    assert r.stage5(item).detail["filed"] is False  # same ticker + coverage sha + judge: filed once
-    assert conn.execute("select ticker, judge_version from ops.certify_request").fetchall() == [("AAA", "dv1+gate@1")]
+    assert res.detail["filed"] is True and res.detail["request_path"].endswith(
+        "AAA-request-2026-11-29.md"
+    )
+    assert (
+        r.stage5(item).detail["filed"] is False
+    )  # same ticker + coverage sha + judge: filed once
+    assert conn.execute(
+        "select ticker, judge_version from ops.certify_request"
+    ).fetchall() == [("AAA", "dv1+gate@1")]
     # read-only: the only commands are the open-shown extract and the gate; nothing records a verdict or a certificate
-    assert all(("certify_display" not in " ".join(c) and "record_verdict" not in " ".join(c)) for c in cmds)
-    tables = {t for (t,) in conn.execute("select table_name from information_schema.tables where table_schema='ops'")}
-    assert not any("certificate" in t or "verdict" in t or "registry" in t for t in tables)
+    assert all(
+        ("certify_display" not in " ".join(c) and "record_verdict" not in " ".join(c))
+        for c in cmds
+    )
+    tables = {
+        t
+        for (t,) in conn.execute(
+            "select table_name from information_schema.tables where table_schema='ops'"
+        )
+    }
+    assert not any(
+        "certificate" in t or "verdict" in t or "registry" in t for t in tables
+    )
 
 
 def test_certify_stage_files_nothing_on_gate_fail_or_held_or_dry_run(conn, tmp_path):
@@ -336,14 +530,22 @@ def test_certify_stage_files_nothing_on_gate_fail_or_held_or_dry_run(conn, tmp_p
     _stage4_row(conn, wid, {"held": None})
     assert r.stage5(worker.Item(wid, "1", 3, [], {}, False, 0)).detail["filed"] is False
     assert r.stage5(worker.Item(wid, "1", 3, [], {}, True, 0)).status == "skipped"
-    conn.execute("update ops.work_item_stage set detail = '{\"held\": \"HELD_CERTIFIED\"}'")
+    conn.execute(
+        'update ops.work_item_stage set detail = \'{"held": "HELD_CERTIFIED"}\''
+    )
     assert r.stage5(worker.Item(wid, "1", 3, [], {}, False, 0)).status == "skipped"
     assert conn.execute("select count(*) from ops.certify_request").fetchone()[0] == 0
 
 
 def test_flow_stage_refuses_a_company_outside_the_summary_file(conn, tmp_path):
     cmds, run_cmd = _gate_repo(tmp_path)
-    r = stages.FlowRunner(conn, {"9": cohort.Member(150, "ZZZ", 999, "9")}, tmp_path / "out", root=tmp_path, run=run_cmd)
+    r = stages.FlowRunner(
+        conn,
+        {"9": cohort.Member(150, "ZZZ", 999, "9")},
+        tmp_path / "out",
+        root=tmp_path,
+        run=run_cmd,
+    )
     with pytest.raises(worker.Permanent) as e:
         r.stage3(worker.Item(1, "9", 3, [], {}, False, 0))
     assert e.value.error_class == "cohort_unsupported" and not cmds
@@ -383,13 +585,17 @@ def test_ingest_load_failure_is_classified_not_swallowed(conn, tmp_path):
         return 1, "HTTP 503 Service Unavailable"
 
     with pytest.raises(worker.Transient) as e:
-        _runner(conn, tmp_path, run_cmd).stage1(worker.Item(1, "1", 1, [], {}, False, 0))
+        _runner(conn, tmp_path, run_cmd).stage1(
+            worker.Item(1, "1", 1, [], {}, False, 0)
+        )
     assert e.value.stage == 1
 
 
 # ---- cohort, versions, producers ----------------------------------------------------------------------------------
 def test_parse_ranks():
-    assert cohort.parse_ranks("1-100") == (1, 100) and cohort.parse_ranks("101-500") == (101, 500)
+    assert cohort.parse_ranks("1-100") == (1, 100) and cohort.parse_ranks(
+        "101-500"
+    ) == (101, 500)
     for bad in ("0-5", "5-1", "1-6000", "x", ""):
         with pytest.raises(ValueError):
             cohort.parse_ranks(bad)
@@ -411,18 +617,26 @@ def test_resolver_rows_sha_ignores_resolver_version_only(tmp_path):
 @pytest.fixture
 def lake(conn):
     conn.execute("create schema if not exists core; create schema if not exists fsn;")
-    conn.execute("create table core.company (id bigint primary key, cik text, primary_ticker text)")
-    conn.execute("create table core.filing (id bigint primary key, company_id bigint, accession_number text, form text, period_of_report date)")
+    conn.execute(
+        "create table core.company (id bigint primary key, cik text, primary_ticker text)"
+    )
+    conn.execute(
+        "create table core.filing (id bigint primary key, company_id bigint, accession_number text, form text, period_of_report date)"
+    )
     conn.execute("insert into core.company values (1,'111','AAA'),(2,'222','BBB')")
-    conn.execute("insert into core.filing values (1,1,'a-1','10-K','2024-12-31'),(2,1,'a-2','10-Q','2025-03-31'),"
-                 "(3,2,'b-1','10-K','2024-12-31'),(4,2,'b-0','10-K','2010-12-31'),(5,1,'a-3','8-K','2025-04-01')")
+    conn.execute(
+        "insert into core.filing values (1,1,'a-1','10-K','2024-12-31'),(2,1,'a-2','10-Q','2025-03-31'),"
+        "(3,2,'b-1','10-K','2024-12-31'),(4,2,'b-0','10-K','2010-12-31'),(5,1,'a-3','8-K','2025-04-01')"
+    )
     conn.execute("insert into fsn.filing values (1,'111','a-1'),(2,'222','b-1')")
     return conn
 
 
 def test_new_filing_producer_only_missing_periodic_filings(lake):
     ms = [cohort.Member(1, "AAA", 1, "111"), cohort.Member(2, "BBB", 2, "222")]
-    assert producers.new_filings(lake, ms) == 1  # AAA's 10-Q only: 8-K is not periodic, BBB's 2010 10-K is before 2014
+    assert (
+        producers.new_filings(lake, ms) == 1
+    )  # AAA's 10-Q only: 8-K is not periodic, BBB's 2010 10-K is before 2014
     assert producers.new_filings(lake, ms) == 0  # idempotent
     v = lake.execute("select cik, versions from ops.pipeline_event").fetchall()
     assert v == [("111", {"accessions": ["a-2"], "from_stage": 1})]
@@ -430,8 +644,12 @@ def test_new_filing_producer_only_missing_periodic_filings(lake):
 
 def test_rank_change_producer_skips_served_companies_and_versions_current(lake):
     ms = [cohort.Member(1, "AAA", 1, "111"), cohort.Member(2, "BBB", 2, "222")]
-    lake.execute("insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at) values ('111',3,'{}','{}',repeat('a',64),'done',now())")
-    lake.execute("insert into ops.company_served_version (cik, versions, versions_hash, work_item_id) select '111','{}',repeat('a',64),id from ops.work_item")
+    lake.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at) values ('111',3,'{}','{}',repeat('a',64),'done',now())"
+    )
+    lake.execute(
+        "insert into ops.company_served_version (cik, versions, versions_hash, work_item_id) select '111','{}',repeat('a',64),id from ops.work_item"
+    )
     assert producers.rank_changes(lake, ms, "1-2") == 1
     assert lake.execute("select cik from ops.pipeline_event").fetchone()[0] == "222"
     fs = versions.filings_sha(lake, ["111", "222", "333"])
@@ -443,21 +661,33 @@ def test_rule_changes_emits_only_changed_companies(lake, tmp_path):
     # a throwaway git repo with the real script: AAA's resolver rows change in the second commit, BBB's do not
     r = tmp_path / "r"
     (r / "scripts/ci").mkdir(parents=True)
-    (r / "scripts/ci/top100_changed.py").write_text((root / "scripts/ci/top100_changed.py").read_text())
+    (r / "scripts/ci/top100_changed.py").write_text(
+        (root / "scripts/ci/top100_changed.py").read_text()
+    )
     (r / "data-team/strategy").mkdir(parents=True)
-    (r / "data-team/strategy/top100-coverage-summary.csv").write_text("rank,ticker,company_id\n1,AAA,1\n2,BBB,2\n")
+    (r / "data-team/strategy/top100-coverage-summary.csv").write_text(
+        "rank,ticker,company_id\n1,AAA,1\n2,BBB,2\n"
+    )
     rd = r / "data-team/tags/line_map/resolver"
     rd.mkdir(parents=True)
     hdr = "cik,ticker,data_point,period_end,grain,value,resolver_version\n"
     (rd / "AAA.csv").write_text(hdr + "111,AAA,x,2024-12-31,FY,1,.92\n")
     (rd / "BBB.csv").write_text(hdr + "222,BBB,x,2024-12-31,FY,1,.92\n")
-    g = lambda *a: subprocess.run(["git", *a], cwd=r, check=True, capture_output=True, text=True).stdout.strip()  # noqa: E731
-    g("init", "-q"); g("config", "user.email", "t@t"); g("config", "user.name", "t")
-    g("add", "-A"); g("commit", "-qm", "a")
+    g = lambda *a: subprocess.run(
+        ["git", *a], cwd=r, check=True, capture_output=True, text=True
+    ).stdout.strip()  # noqa: E731
+    g("init", "-q")
+    g("config", "user.email", "t@t")
+    g("config", "user.name", "t")
+    g("add", "-A")
+    g("commit", "-qm", "a")
     base = g("rev-parse", "HEAD")
     (rd / "AAA.csv").write_text(hdr + "111,AAA,x,2024-12-31,FY,2,.93\n")  # value change
-    (rd / "BBB.csv").write_text(hdr + "222,BBB,x,2024-12-31,FY,1,.93\n")  # version bump only
-    g("add", "-A"); g("commit", "-qm", "b")
+    (rd / "BBB.csv").write_text(
+        hdr + "222,BBB,x,2024-12-31,FY,1,.93\n"
+    )  # version bump only
+    g("add", "-A")
+    g("commit", "-qm", "b")
     ms = [cohort.Member(1, "AAA", 1, "111"), cohort.Member(2, "BBB", 2, "222")]
     out = producers.rule_changes(lake, ms, base, g("rev-parse", "HEAD"), r)
     assert out["company_events"] == 1
@@ -468,7 +698,10 @@ def test_rule_changes_emits_only_changed_companies(lake, tmp_path):
 def _load_publish():
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location("orchestrator_publish", Path(__file__).parents[3] / "scripts/ci/orchestrator_publish.py")
+    spec = importlib.util.spec_from_file_location(
+        "orchestrator_publish",
+        Path(__file__).parents[3] / "scripts/ci/orchestrator_publish.py",
+    )
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
@@ -476,17 +709,24 @@ def _load_publish():
 
 def test_publish_commits_only_named_files_and_retries_the_push(tmp_path):
     pub_mod = _load_publish()
-    g = lambda cwd, *a: subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()  # noqa: E731
+    g = lambda cwd, *a: subprocess.run(
+        ["git", *a], cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout.strip()  # noqa: E731
     bare = tmp_path / "origin.git"
     g(tmp_path, "init", "-q", "--bare", "-b", "main", str(bare))
     repo = tmp_path / "repo"
     g(tmp_path, "clone", "-q", str(bare), str(repo))
-    g(repo, "config", "user.email", "t@t"); g(repo, "config", "user.name", "t")
+    g(repo, "config", "user.email", "t@t")
+    g(repo, "config", "user.name", "t")
     (repo / "scripts/ci").mkdir(parents=True)
     root = Path(__file__).parents[3]
-    (repo / "scripts/ci/top100_coverage_merge.py").write_text((root / "scripts/ci/top100_coverage_merge.py").read_text())
+    (repo / "scripts/ci/top100_coverage_merge.py").write_text(
+        (root / "scripts/ci/top100_coverage_merge.py").read_text()
+    )
     (repo / "keep.txt").write_text("unrelated")
-    g(repo, "add", "-A"); g(repo, "commit", "-qm", "base"); g(repo, "push", "-q", "origin", "HEAD:main")
+    g(repo, "add", "-A")
+    g(repo, "commit", "-qm", "base")
+    g(repo, "push", "-q", "origin", "HEAD:main")
     parts = tmp_path / "parts/orch-shard-0/.runs/top100_flow/publish_c7"
     parts.mkdir(parents=True)
     (parts / "gate.json").write_text(json.dumps({"decision": "PASS"}))
@@ -497,22 +737,33 @@ def test_publish_commits_only_named_files_and_retries_the_push(tmp_path):
     (repo / "stray.txt").write_text("must not be committed")
     # a competing push lands between our fetch and push: the first attempt is rejected, the retry resets and re-applies
     other = tmp_path / "other"
-    g(tmp_path, "clone", "-q", str(bare), str(other)); g(other, "config", "user.email", "t@t"); g(other, "config", "user.name", "t")
+    g(tmp_path, "clone", "-q", str(bare), str(other))
+    g(other, "config", "user.email", "t@t")
+    g(other, "config", "user.name", "t")
     calls = {"n": 0}
     real_git = pub_mod.git
 
     def racing_git(repo_, *a, check=True):
-        if a[:1] == ("add",):  # an unrelated untracked file is present at every attempt (a reset removes the committed copy)
+        if (
+            a[:1] == ("add",)
+        ):  # an unrelated untracked file is present at every attempt (a reset removes the committed copy)
             (repo / "stray.txt").write_text("must not be committed")
         if a[:1] == ("push",) and calls["n"] == 0:
             calls["n"] += 1
-            (other / "race.txt").write_text("x"); g(other, "add", "-A"); g(other, "commit", "-qm", "race"); g(other, "push", "-q", "origin", "HEAD:main")
+            (other / "race.txt").write_text("x")
+            g(other, "add", "-A")
+            g(other, "commit", "-qm", "race")
+            g(other, "push", "-q", "origin", "HEAD:main")
         return real_git(repo_, *a, check=check)
 
     pub_mod.git = racing_git
-    out = pub_mod.publish(repo, tmp_path / "parts", "run-url", retries=3, sleep=lambda s: None)
+    out = pub_mod.publish(
+        repo, tmp_path / "parts", "run-url", retries=3, sleep=lambda s: None
+    )
     assert out == "pushed" and calls["n"] == 1
-    files = g(other, "pull", "-q", "origin", "main") or g(other, "ls-tree", "-r", "--name-only", "HEAD").split("\n")
+    files = g(other, "pull", "-q", "origin", "main") or g(
+        other, "ls-tree", "-r", "--name-only", "HEAD"
+    ).split("\n")
     assert "data-team/strategy/certification/AAA-coverage-2026-11-29.csv" in files
     assert "data-team/strategy/approvals/requests/AAA-request-2026-11-29.md" in files
     assert "data-team/strategy/open-shown/AAA.csv" in files and "stray.txt" not in files
@@ -524,7 +775,9 @@ def test_company_without_fsn_is_blocked_not_run_or_dead_lettered_and_unblocks(la
     ev(lake, "111", "rank_change", rank_set="1-9")  # 111 has one
     rep = planner.plan_events(lake)
     assert rep.blocked_on_ingest == 1 and rep.queued == 1
-    assert items(lake, "cik='333'") == [("333", 3, "blocked_on_ingest", ["rank_change"], False)]
+    assert items(lake, "cik='333'") == [
+        ("333", 3, "blocked_on_ingest", ["rank_change"], False)
+    ]
     r = Fake()
     t = loop(lake, r)  # the worker claims only the runnable one
     assert {c for c, _ in r.calls} == {"111"} and t["done"] == 1
@@ -534,7 +787,9 @@ def test_company_without_fsn_is_blocked_not_run_or_dead_lettered_and_unblocks(la
     planner.plan_events(lake)
     assert items(lake, "cik='333'")[0][1:3] == (1, "pending")
     # and when filings simply appear, a blocked item is unblocked by the planner
-    lake.execute("update ops.work_item set status='blocked_on_ingest', from_stage=3 where cik='333'")
+    lake.execute(
+        "update ops.work_item set status='blocked_on_ingest', from_stage=3 where cik='333'"
+    )
     lake.execute("insert into fsn.filing values (99,'333','z-1')")
     planner.plan_events(lake)
     assert items(lake, "cik='333'")[0][2] == "pending"
@@ -545,9 +800,11 @@ def tmpl(lake, tmp_path):
     lake.execute("alter table core.company add column sic_code text")
     lake.execute("update core.company set sic_code = '3571' where id = 1")
     lake.execute("create schema if not exists analytics")
-    lake.execute("create table analytics.company_data_point_template (company_id bigint, data_point text, in_template boolean, "
-                 "reason text, effective_from date, template text, source text, template_version text, "
-                 "seeded_at timestamptz default now())")
+    lake.execute(
+        "create table analytics.company_data_point_template (company_id bigint, data_point text, in_template boolean, "
+        "reason text, effective_from date, template text, source text, template_version text, "
+        "seeded_at timestamptz default now())"
+    )
     cat = tmp_path / "data-team/47-fsn-store/company_tag_map"
     cat.mkdir(parents=True)
     (cat / "concepts_catalog.csv").write_text("name\nrevenue\ntotal_assets\n")
@@ -557,41 +814,73 @@ def tmpl(lake, tmp_path):
 def test_seed_templates_seeds_only_missing_companies_and_is_idempotent(tmpl):
     lake, root = tmpl
     ms = [cohort.Member(1, "AAA", 1, "111"), cohort.Member(2, "BBB", 2, "222")]
-    lake.execute("insert into analytics.company_data_point_template (company_id, data_point, in_template, effective_from, template, source, template_version) "
-                 "values (2,'revenue',true,'2026-11-13','x','y','z')")
+    lake.execute(
+        "insert into analytics.company_data_point_template (company_id, data_point, in_template, effective_from, template, source, template_version) "
+        "values (2,'revenue',true,'2026-11-13','x','y','z')"
+    )
     dry = producers.seed_templates(lake, ms, root, write=False)
     assert dry["missing"] == 1 and dry["seeded"] == 0
-    assert lake.execute("select count(*) from analytics.company_data_point_template where company_id = 1").fetchone()[0] == 0
+    assert (
+        lake.execute(
+            "select count(*) from analytics.company_data_point_template where company_id = 1"
+        ).fetchone()[0]
+        == 0
+    )
     out = producers.seed_templates(lake, ms, root)
     assert out["seeded"] == 1 and out["events"] == 1 and not out["failed"]
-    assert lake.execute("select count(*), min(source) from analytics.company_data_point_template where company_id = 1").fetchone() == (2, "sector_default")
-    assert lake.execute("select count(*) from analytics.company_data_point_template where company_id = 2").fetchone()[0] == 1  # untouched
+    assert lake.execute(
+        "select count(*), min(source) from analytics.company_data_point_template where company_id = 1"
+    ).fetchone() == (2, "sector_default")
+    assert (
+        lake.execute(
+            "select count(*) from analytics.company_data_point_template where company_id = 2"
+        ).fetchone()[0]
+        == 1
+    )  # untouched
     again = producers.seed_templates(lake, ms, root)
     assert again["missing"] == 0 and again["events"] == 0
 
 
-def test_missing_resolver_file_blocks_the_item_without_an_attempt_or_dead_letter_then_unblocks(conn, tmp_path):
+def test_missing_resolver_file_blocks_the_item_without_an_attempt_or_dead_letter_then_unblocks(
+    conn, tmp_path
+):
     _gate_repo(tmp_path)
     (tmp_path / "data-team/tags/line_map/resolver/AAA.csv").unlink()
     r = _runner(conn, tmp_path, lambda *a, **k: (0, ""))
     queue(conn, "1")
     t = loop(conn, r)
     assert t["blocked_on_resolver"] == 1
-    assert conn.execute("select status, attempts from ops.work_item").fetchone() == ("blocked_on_resolver", 0)
+    assert conn.execute("select status, attempts from ops.work_item").fetchone() == (
+        "blocked_on_resolver",
+        0,
+    )
     assert conn.execute("select count(*) from ops.work_dead_letter").fetchone()[0] == 0
-    assert loop(conn, r)["blocked_on_resolver"] == 0  # a blocked item is not claimed again
-    assert planner.unblock_resolved(conn, {"2"}) == 0 and planner.unblock_resolved(conn, {"1"}) == 1
+    assert (
+        loop(conn, r)["blocked_on_resolver"] == 0
+    )  # a blocked item is not claimed again
+    assert (
+        planner.unblock_resolved(conn, {"2"}) == 0
+        and planner.unblock_resolved(conn, {"1"}) == 1
+    )
     assert items(conn)[0][2] == "pending"
 
 
-def test_resolver_missing_lists_fsn_companies_without_a_file_in_rank_order(lake, tmp_path):
-    ms = [cohort.Member(5, "BBB", 2, "222"), cohort.Member(2, "AAA", 1, "111"), cohort.Member(9, "CCC", 3, "333")]
+def test_resolver_missing_lists_fsn_companies_without_a_file_in_rank_order(
+    lake, tmp_path
+):
+    ms = [
+        cohort.Member(5, "BBB", 2, "222"),
+        cohort.Member(2, "AAA", 1, "111"),
+        cohort.Member(9, "CCC", 3, "333"),
+    ]
     d = tmp_path / "data-team/tags/line_map/resolver"
     d.mkdir(parents=True)
     (d / "BBB.csv").write_text("x\n")
     lake.execute("insert into core.company values (3,'333','CCC')")
     got = producers.resolver_missing(lake, ms, tmp_path)
-    assert [m.ticker for m in got] == ["AAA"]  # BBB has its file; CCC has no FSN yet (blocked_on_ingest, not a resolver job)
+    assert [m.ticker for m in got] == [
+        "AAA"
+    ]  # BBB has its file; CCC has no FSN yet (blocked_on_ingest, not a resolver job)
     assert producers.resolver_ready(ms, tmp_path) == {"222"}
 
 
@@ -600,23 +889,198 @@ def test_proof_rule_bump_replans_only_companies_with_stale_rows(lake):
     from scrooner_pipeline.proof import rules
 
     lake.execute("create schema if not exists analytics")
-    lake.execute("create table analytics.cell_proof (id bigserial primary key, company_id bigint, checks jsonb)")
+    lake.execute(
+        "create table analytics.cell_proof (id bigserial primary key, company_id bigint, checks jsonb)"
+    )
     cur = {rid: r.version for rid, r in rules.RULES.items()}
     rid = "resolver_beats_combined"
-    stale = {"rules": {rid: cur[rid] - 1, "authority_tag_sum": cur["authority_tag_sum"]}}  # company 1: used rid at the old version
-    fresh = {"rules": {rid: cur[rid]}}                                                       # company 2: at the current version
-    gone = {"rules": {"no_such_rule": 1}}                                                    # company 3: a rule that no longer exists
-    legacy = {}                                                                              # company 4: legacy row, no record
+    stale = {
+        "rules": {rid: cur[rid] - 1, "authority_tag_sum": cur["authority_tag_sum"]}
+    }  # company 1: used rid at the old version
+    fresh = {"rules": {rid: cur[rid]}}  # company 2: at the current version
+    gone = {"rules": {"no_such_rule": 1}}  # company 3: a rule that no longer exists
+    legacy = {}  # company 4: legacy row, no record
     for cid, chk in ((1, stale), (2, fresh), (3, gone), (4, legacy)):
-        lake.execute("insert into analytics.cell_proof (company_id, checks) values (%s, %s::jsonb)", (cid, json.dumps(chk)))
+        lake.execute(
+            "insert into analytics.cell_proof (company_id, checks) values (%s, %s::jsonb)",
+            (cid, json.dumps(chk)),
+        )
     lake.execute("insert into core.company values (3,'333','CCC'),(4,'444','DDD')")
     new, versions = producers.proof_rule_versions(lake)
     assert new == len(rules.RULES) and versions[rid] == cur[rid]
-    assert producers.proof_rule_versions(lake)[0] == 0  # idempotent: an unchanged rule adds no event
+    assert (
+        producers.proof_rule_versions(lake)[0] == 0
+    )  # idempotent: an unchanged rule adds no event
     usage = planner.ProofRuleUsage(lake, versions)
-    assert usage.companies(f"proof:{rid}") == ["111"]  # only company 1 recorded this rule at an older version
+    assert usage.companies(f"proof:{rid}") == [
+        "111"
+    ]  # only company 1 recorded this rule at an older version
     assert usage.companies("proof:authority_tag_sum") == []  # answered, nobody stale
     assert usage.stale()["no_such_rule"] == ["333"]
     rep = planner.plan_events(lake, usage)
-    assert rep.queued == 1 and items(lake) == [("111", 3, "pending", ["rule_version"], False)]
+    assert rep.queued == 1 and items(lake) == [
+        ("111", 3, "pending", ["rule_version"], False)
+    ]
     assert rep.unscoped == 0
+
+
+# ---- re-prove job (ranks 101-1000): stage 4 only, no served values, <= 4 shards, resilient connection ----------------
+def _reprove(lake, monkeypatch, n_members=6, shards=9, dry=False):
+    import argparse
+
+    from scrooner_pipeline.orchestrator import __main__ as cli
+
+    ms = [
+        cohort.Member(100 + i, f"T{i}", 50 + i, str(1000 + i)) for i in range(n_members)
+    ]
+    monkeypatch.setattr(cohort, "resolve", lambda conn, ranks, root=None: ms)
+    for i, m in enumerate(
+        ms
+    ):  # companies with filings (a company without any is blocked_on_ingest, tested above)
+        lake.execute(
+            "insert into fsn.filing values (%s, %s, %s)", (900 + i, m.cik, f"acc-{i}")
+        )
+    a = argparse.Namespace(
+        ranks="101-1000", label="r13+debt_composition@1", shards=shards, dry_run=dry
+    )
+    return ms, a, cli
+
+
+def test_reprove_plans_proof_only_items_with_at_most_four_shards(
+    lake, monkeypatch, capsys
+):
+    ms, a, cli = _reprove(lake, monkeypatch)
+    assert cli.cmd_reprove(a, lake) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert (
+        out["queued"] == 6
+        and out["shards"] == 4
+        and out["matrix"] == {"shard": [0, 1, 2, 3]}
+    )  # asked for 9: capped at 4
+    assert {r[1] for r in items(lake)} == {4}  # enters at stage 4
+    cli.cmd_reprove(a, lake)
+    assert json.loads(capsys.readouterr().out)["events_new"] == 0  # idempotent
+
+
+def test_proof_only_items_run_stage_4_only_and_write_no_served_values(
+    lake, monkeypatch, tmp_path, capsys
+):
+    ms, a, cli = _reprove(lake, monkeypatch, n_members=2)
+    cli.cmd_reprove(a, lake)
+    cmds = []
+
+    def run_cmd(cmd, *, log, env=None, cwd=None, timeout=0):
+        cmds.append(cmd)
+        return 0, 'cell-proof: {"cells": 3}\n'
+
+    members = {m.cik: m for m in ms}
+    r = stages.FlowRunner(lake, members, tmp_path / "out", root=tmp_path, run=run_cmd)
+    # a normal worker never claims them
+    assert loop(lake, r, shards=1)["done"] == 0
+    lake.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at) values ('1000',3,'{}','{}',repeat('f',64),'dead',now())"
+    )
+    t = loop(lake, r, shards=1, proof_only=True)
+    assert t["done"] == 2
+    assert (
+        all("scrooner-proof" in c and "--write" in c and "run" in c for c in cmds)
+        and len(cmds) == 2
+    )
+    assert not any(
+        "top100_flow.sh" in " ".join(c) or "scrooner-fsn" in " ".join(c) for c in cmds
+    )
+    assert (
+        lake.execute("select count(*) from ops.company_served_version").fetchone()[0]
+        == 0
+    )
+    st = lake.execute(
+        "select stage, status, count(*) from ops.work_item_stage group by 1,2 order by 1"
+    ).fetchall()
+    assert st == [(4, "done", 2), (5, "skipped", 2), (6, "skipped", 2)]
+    assert lake.execute("select count(*) from ops.certify_request").fetchone()[0] == 0
+
+
+def test_proof_failure_with_ssl_drop_is_transient_and_retried(
+    lake, monkeypatch, tmp_path
+):
+    ms, a, cli = _reprove(lake, monkeypatch, n_members=1)
+    cli.cmd_reprove(a, lake)
+    n = {"c": 0}
+
+    def run_cmd(cmd, *, log, env=None, cwd=None, timeout=0):
+        n["c"] += 1
+        return (
+            (1, "psycopg.OperationalError: SSL SYSCALL error: EOF detected")
+            if n["c"] == 1
+            else (0, "cell-proof: {}\n")
+        )
+
+    r = stages.FlowRunner(
+        lake, {m.cik: m for m in ms}, tmp_path / "out", root=tmp_path, run=run_cmd
+    )
+    assert loop(lake, r, proof_only=True)["done"] == 1 and n["c"] == 2
+
+
+def test_reconnecting_connection_survives_a_dropped_backend(
+    lake, isolated_database_url
+):
+    from scrooner_pipeline.orchestrator.conn import ReconnectingConnection
+
+    rc = ReconnectingConnection(
+        lambda: psycopg.connect(isolated_database_url, autocommit=True)
+    )
+    pid = rc.execute("select pg_backend_pid()").fetchone()[0]
+    lake.execute("select pg_terminate_backend(%s)", (pid,))
+    assert rc.execute("select 1").fetchone()[0] == 1 and rc.reconnects == 1
+    assert rc.autocommit is True
+    rc.close()
+
+
+def test_proof_counts_take_the_newest_row_per_cell(lake):
+    from scrooner_pipeline.orchestrator import __main__ as cli
+
+    lake.execute("create schema if not exists analytics")
+    lake.execute(
+        "create table analytics.cell_proof (id bigserial primary key, company_id bigint, data_point_name text, period_grain text, "
+        "period_start date, period_end date, basis text, verdict text, reason_code text, proved_at timestamptz default now())"
+    )
+    ins = "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_start, period_end, basis, verdict, reason_code, proved_at) values (1,'debt','FY','2024-01-01','2024-12-31','x',%s,%s,%s)"
+    lake.execute(ins, ("DISAGREE", "restated_copies_disagree", "2026-10-31"))  # old
+    lake.execute(
+        ins, ("PROVEN", None, "2026-11-29")
+    )  # newest: this is the cell's verdict
+    lake.execute(
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_start, period_end, basis, verdict, reason_code) values (1,'cash','I',null,'2024-12-31','x','UNCHECKED','no_fsn')"
+    )
+    got = {(v, r): n for v, r, n in lake.execute(cli.COUNTS_SQL, ([1],)).fetchall()}
+    assert got == {("PROVEN", ""): 1, ("UNCHECKED", "no_fsn"): 1}
+
+
+def test_proof_only_run_leaves_an_open_dead_letter_open(lake):
+    queue(lake, "1")
+    wid = lake.execute("select id from ops.work_item").fetchone()[0]
+    lake.execute(
+        "insert into ops.work_dead_letter (work_item_id, cik, error_class, error, attempts) values (%s,'1','x','e',3)",
+        (wid,),
+    )
+    lake.execute(
+        "update ops.work_item set status='running', locked_by='w', lease_expires_at=now()+interval '1 hour'"
+    )
+    item = worker.Item(
+        wid,
+        "1",
+        4,
+        ["rule_version"],
+        {"rule_version": [{"proof_only": True}]},
+        False,
+        0,
+    )
+    assert worker.run_item(lake, item, Fake(), lambda c: {"v": 1}) == "done"
+    assert (
+        lake.execute("select resolved_at from ops.work_dead_letter").fetchone()[0]
+        is None
+    )  # a re-prove is not a rerun of the flow
+    assert (
+        lake.execute("select count(*) from ops.company_served_version").fetchone()[0]
+        == 0
+    )

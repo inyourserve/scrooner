@@ -32,6 +32,18 @@ LEASE_SECONDS = 1800
 BACKOFF_BASE_SECONDS = 60
 
 
+def is_proof_only(versions: Any) -> bool:
+    """True when any event merged into the item says {"proof_only": true}: a stage-4-only job (re-prove), which never
+    runs the loader/flow, never writes served values and never touches served versions or dead letters."""
+    if isinstance(versions, dict):
+        return versions.get("proof_only") is True or any(
+            is_proof_only(v) for v in versions.values()
+        )
+    if isinstance(versions, list):
+        return any(is_proof_only(v) for v in versions)
+    return False
+
+
 class StageError(Exception):
     error_class = "error"
 
@@ -97,6 +109,7 @@ with c as (
       and not exists (select 1 from ops.work_dead_letter d where d.cik = w.cik and d.resolved_at is null)
       and not exists (select 1 from ops.work_item r where r.cik = w.cik and r.status = 'running')
       and ({stage_filter})
+      and ((w.versions::text like %(pat)s) = %(proof)s)
     order by w.id limit 1 for update skip locked)
 update ops.work_item w set status = 'running', locked_by = %(who)s, updated_at = now(),
        lease_expires_at = now() + make_interval(secs => %(lease)s)
@@ -178,13 +191,23 @@ def claim(
     shards: int = 1,
     ingest_only: bool = False,
     dry_run: bool = False,
+    proof_only: bool = False,
     lease_s: int = LEASE_SECONDS,
 ) -> Item | None:
     _need_autocommit(conn)
     reap_expired(conn)
     sql = CLAIM.format(stage_filter=FILTER_INGEST if ingest_only else FILTER_SHARD)
     row = conn.execute(
-        sql, {"dry": dry_run, "n": shards, "i": shard, "who": who, "lease": lease_s}
+        sql,
+        {
+            "dry": dry_run,
+            "n": shards,
+            "i": shard,
+            "who": who,
+            "lease": lease_s,
+            "pat": '%"proof_only": true%',
+            "proof": proof_only,
+        },
     ).fetchone()
     conn.commit()
     if row is None:
@@ -302,7 +325,9 @@ def fail(
     return status
 
 
-def finish(conn, item: Item, served_versions: dict[str, Any] | None) -> None:
+def finish(
+    conn, item: Item, served_versions: dict[str, Any] | None, resolve_dead: bool = True
+) -> None:
     """Mark done; a real (non-dry) run records the versions it served and resolves an open dead letter."""
     from .store import versions_hash
 
@@ -326,11 +351,12 @@ def finish(conn, item: Item, served_versions: dict[str, Any] | None) -> None:
                         item.id,
                     ),
                 )
-            conn.execute(
-                """update ops.work_dead_letter set resolved_at = now(), resolution = 'rerun_passed'
-                   where cik = %s and resolved_at is null""",
-                (item.cik,),
-            )
+            if resolve_dead:
+                conn.execute(
+                    """update ops.work_dead_letter set resolved_at = now(), resolution = 'rerun_passed'
+                       where cik = %s and resolved_at is null""",
+                    (item.cik,),
+                )
 
 
 def run_item(
@@ -363,7 +389,15 @@ def run_item(
                 )
                 conn.commit()
                 return "released"
-        finish(conn, item, served_versions(item.cik) if served_versions else None)
+        po = is_proof_only(
+            item.versions
+        )  # a re-prove writes proofs only: no served versions, no dead-letter resolution
+        finish(
+            conn,
+            item,
+            None if po or not served_versions else served_versions(item.cik),
+            resolve_dead=not po,
+        )
         return "done"
     except Blocked as e:
         conn.execute(
@@ -402,6 +436,7 @@ def work_loop(
     shards: int = 1,
     ingest_only: bool = False,
     dry_run: bool = False,
+    proof_only: bool = False,
     served_versions: Callable[[str], dict[str, Any]] | None = None,
     wall_clock_s: int = 19000,
     max_items: int | None = None,
@@ -431,12 +466,14 @@ def work_loop(
             shards=shards,
             ingest_only=ingest_only,
             dry_run=dry_run,
+            proof_only=proof_only,
         )
         if item is None:
             nxt = conn.execute(
                 """select extract(epoch from min(next_attempt_at) - now()) from ops.work_item
-                   where status = 'retry_wait' and dry_run = %s and mod(cik::bigint, %s) = %s""",
-                (dry_run, shards, shard),
+                   where status = 'retry_wait' and dry_run = %s and mod(cik::bigint, %s) = %s
+                     and ((versions::text like %s) = %s)""",
+                (dry_run, shards, shard, '%"proof_only": true%', proof_only),
             ).fetchone()[0]
             conn.commit()
             if (

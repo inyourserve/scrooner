@@ -28,7 +28,7 @@ from pathlib import Path
 
 from . import cohort
 from .versions import detector_version
-from .worker import Blocked, Item, Permanent, StageResult, Transient
+from .worker import Blocked, Item, Permanent, StageResult, Transient, is_proof_only
 
 ROOT = Path(__file__).resolve().parents[4]
 TRANSIENT = re.compile(
@@ -98,6 +98,7 @@ class FlowRunner:
             run,
         )
         self.fsn = fsn_cmd or ["uv", "run", "--project", "pipeline", "scrooner-fsn"]
+        self.proof_cmd = ["uv", "run", "--project", "pipeline", "scrooner-proof"]
         self.run_url = run_url
 
     def member(self, item: Item) -> cohort.Member:
@@ -109,7 +110,49 @@ class FlowRunner:
         return m
 
     def run(self, stage: int, item: Item) -> StageResult:
+        if is_proof_only(
+            item.versions
+        ):  # a re-prove job: stage 4 only, nothing else runs or is filed
+            if stage == 4:
+                return self.proof_only(item)
+            return StageResult("skipped", {"reason": "proof_only job: stage 4 only"})
         return getattr(self, f"stage{stage}")(item)
+
+    def proof_only(self, item: Item) -> StageResult:
+        """scrooner-proof run --ciks <cik> --write: rule-scoped (only cells with no current row or a changed rule are
+        written; DISAGREE rows of an old detector version are re-judged). Writes analytics.cell_proof only: no canonical_fact,
+        no display state, no served versions. One process and one DB connection per company."""
+        m = self.member(item)
+        log = self.out / f"proof-{m.company_id}.log"
+        rep = self.out / f"proof-{m.company_id}.jsonl"
+        code, tail = self.run_cmd(
+            [
+                *self.proof_cmd,
+                "run",
+                "--ciks",
+                m.cik,
+                "--report",
+                str(rep),
+                "--write",
+                "--statement-timeout",
+                "5min",
+            ],
+            log=log,
+            env={"PGOPTIONS": "-c statement_timeout=900000"},
+            cwd=self.root,
+        )
+        if code != 0:
+            raise classify(code, tail, 4)
+        line = next(
+            (ln for ln in reversed(tail.splitlines()) if "cell-proof:" in ln), ""
+        )
+        if not line:
+            raise Permanent(
+                "proof exited 0 without a cell-proof summary line",
+                "no_proof_summary",
+                4,
+            )
+        return StageResult("done", {"summary": line[:400]})
 
     # --- stages -----------------------------------------------------------------------------------------------
     def stage1(self, item: Item) -> StageResult:

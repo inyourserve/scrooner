@@ -20,6 +20,8 @@ from pathlib import Path
 import psycopg
 
 from . import cohort, planner, producers, stages, versions, worker
+from .conn import ReconnectingConnection
+from .store import emit_event
 
 
 def connect(timeout_ms: int = 120_000) -> psycopg.Connection:
@@ -27,6 +29,83 @@ def connect(timeout_ms: int = 120_000) -> psycopg.Connection:
     c = psycopg.connect(url, autocommit=True, connect_timeout=30)
     c.execute(f"set statement_timeout = {timeout_ms}")
     return c
+
+
+def connect_resilient(timeout_ms: int = 120_000) -> ReconnectingConnection:
+    return ReconnectingConnection(lambda: connect(timeout_ms))
+
+
+COUNTS_SQL = """
+select verdict, coalesce(reason_code, ''), count(*) from (
+  select distinct on (company_id, data_point_name, period_grain, period_start, period_end, basis) verdict, reason_code
+  from analytics.cell_proof where company_id = any(%s)
+  order by company_id, data_point_name, period_grain, period_start, period_end, basis, proved_at desc, id desc) t
+group by 1, 2"""
+
+
+def proof_counts(members, chunk: int = 20) -> dict:
+    """Newest verdict per cell for these companies, by verdict and reason. Read-only, a NEW short connection per chunk of
+    companies (the pooler dropped a long read overnight), statement_timeout 240s each."""
+    tot: dict[str, int] = {}
+    reasons: dict[str, int] = {}
+    ids = [m.company_id for m in members]
+    for i in range(0, len(ids), chunk):
+        with connect(240_000) as c:
+            c.execute("set default_transaction_read_only = on")
+            for verdict, reason, n in c.execute(
+                COUNTS_SQL, (ids[i : i + chunk],)
+            ).fetchall():
+                tot[verdict] = tot.get(verdict, 0) + n
+                if verdict in ("DISAGREE", "UNCHECKED"):
+                    k = f"{verdict}:{reason}"
+                    reasons[k] = reasons.get(k, 0) + n
+    top = dict(sorted(reasons.items(), key=lambda kv: -kv[1])[:12])
+    return {"companies": len(ids), "verdicts": tot, "top_reasons": top}
+
+
+def cmd_counts(a, conn) -> int:
+    members = cohort.resolve(conn, a.ranks)
+    print(json.dumps(proof_counts(members)))
+    return 0
+
+
+def cmd_reprove(a, conn) -> int:
+    """Stage-4-only job: one rule_version event per company {proof_only}, planned for this cohort only."""
+    members = cohort.resolve(conn, a.ranks)
+    new = 0
+    for m in members:
+        new += emit_event(
+            conn,
+            cik=m.cik,
+            cause="rule_version",
+            versions={"reprove": a.label, "proof_only": True, "from_stage": 4},
+            source="reprove",
+        )
+    ciks = {m.cik for m in members}
+    rep = planner.plan_events(conn, None, cohort=ciks, dry_run=a.dry_run)
+    pending = conn.execute(
+        "select count(*) from ops.work_item where status in ('pending','retry_wait') and dry_run = %s "
+        "and versions::text like %s",
+        (a.dry_run, '%"proof_only": true%'),
+    ).fetchone()[0]
+    shards = max(
+        1, min(a.shards, 4, pending or 1)
+    )  # at most 4 shards (founder/coordinator 2026-11-29)
+    print(
+        json.dumps(
+            {
+                "cohort": len(members),
+                "events_new": new,
+                "queued": rep.queued,
+                "merged": rep.merged,
+                "already_done": rep.already_done,
+                "pending_items": pending,
+                "shards": shards,
+                "matrix": {"shard": list(range(shards))},
+            }
+        )
+    )
+    return 0
 
 
 def cmd_plan(a, conn) -> int:
@@ -99,6 +178,7 @@ def cmd_work(a, conn, ingest: bool = False) -> int:
     tally = worker.work_loop(
         conn,
         runner,
+        proof_only=getattr(a, "proof_only", False) and not ingest,
         shard=0 if ingest else a.shard,
         shards=1 if ingest else a.shards,
         ingest_only=ingest,
@@ -164,15 +244,26 @@ def main(argv=None) -> int:
         p.add_argument("--base")
         p.add_argument("--head")
         p.add_argument("--out", default=".runs/orchestrator")
+        p.add_argument("--proof-only", action="store_true")
         p.add_argument("--resolver-batch", type=int, default=25)
         p.add_argument("--wall-clock", type=int, default=19000)
     sub.add_parser("report")
+    for name in ("reprove", "proof-counts"):
+        p = sub.add_parser(name)
+        p.add_argument("--ranks", default="101-1000")
+        p.add_argument("--label", default="reprove")
+        p.add_argument("--shards", type=int, default=4)
+        p.add_argument("--dry-run", action="store_true")
     r = sub.add_parser("resolve-dead-letter")
     r.add_argument("--id", type=int, required=True)
     r.add_argument("--by", required=True)
     r.add_argument("--note", required=True)
     a = ap.parse_args(argv)
-    conn = connect()
+    conn = connect_resilient() if a.cmd in ("work", "ingest") else connect()
+    if a.cmd == "reprove":
+        return cmd_reprove(a, conn)
+    if a.cmd == "proof-counts":
+        return cmd_counts(a, conn)
     if a.cmd == "plan":
         return cmd_plan(a, conn)
     if a.cmd == "ingest":

@@ -1,0 +1,159 @@
+name: Orchestrator re-prove (stage 4 only, a rank range, <= 4 shards, no served values)
+
+# Founder-approved 2026-11-29: re-prove ranks 101-1000 on current main so the stale cell_proof rows (all 72,858
+# restated_copies_disagree rows are cell_proof_v1_2026-10-31, never re-proved) are re-judged by the current rules (R13, debt_composition v1).
+# It runs ONLY stage 4 (`scrooner-proof run --ciks <cik> --write`, rule-scoped) through the orchestrator's work items
+# (proof_only): no loader, no canonical_fact, no display state, no served versions, no certify request. At most 4 shards;
+# each company is one short-lived proof process with its own statement_timeout, and the worker's own connection reconnects
+# if the pooler drops it. The DISAGREE / UNCHECKED counts (newest verdict per cell) are printed before and after in the summary.
+on:
+  workflow_dispatch:
+    inputs:
+      ranks:
+        description: "Rank range of the rank source (doc/data-moat/team/top1000/shards.csv)"
+        default: "101-1000"
+      label:
+        description: "Label of this re-prove (events are idempotent per label)"
+        default: "r13+debt_composition@1"
+      dry_run:
+        description: "true = plan only (dry-run items), run nothing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pipeline-orchestrator-reprove
+  cancel-in-progress: false
+
+env:
+  RANKS: ${{ inputs.ranks }}
+  LABEL: ${{ inputs.label }}
+  DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
+
+jobs:
+  wait-for-fsn-write:
+    name: Main only; wait for FSN writes
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - name: Refuse anything but a dispatch on main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ] || [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
+            echo "::error::runs only from workflow_dispatch on main"; exit 1
+          fi
+          printf '%s' "$RANKS" | grep -Eq '^[0-9]{1,4}-[0-9]{1,4}$' || { echo "::error::bad ranks"; exit 1; }
+          printf '%s' "$LABEL" | grep -Eq '^[A-Za-z0-9@+._-]{1,60}$' || { echo "::error::bad label"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: scripts/ci
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          HEAVY_GUARD_SELF: pipeline-orchestrator-reprove.yml
+        run: scripts/ci/heavy_job_guard.sh wait-for-write 330
+
+  plan:
+    name: Counts before, events, plan
+    needs: wait-for-fsn-write
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      pending: ${{ steps.p.outputs.pending }}
+      matrix: ${{ steps.p.outputs.matrix }}
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: pipeline/uv.lock
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --project pipeline --locked
+      - id: p
+        run: |
+          set -eu
+          export PYTHONPATH=pipeline/src
+          BEFORE=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator proof-counts --ranks "$RANKS" | tail -1)
+          OUT=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator reprove --ranks "$RANKS" --label "$LABEL" --shards 4 $DRY | tail -1)
+          echo "pending=$(echo "$OUT" | jq -r .pending_items)" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(echo "$OUT" | jq -c .matrix)" >> "$GITHUB_OUTPUT"
+          { echo '### Re-prove plan'; echo '```json'; echo "$OUT" | jq .; echo '```'; echo '### Proof verdicts BEFORE (newest row per cell)'; echo '```json'; echo "$BEFORE" | jq .; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  work:
+    name: shard ${{ matrix.shard }}
+    needs: plan
+    if: needs.plan.outputs.pending != '0' && inputs.dry_run != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/cache@v4
+        with:
+          path: pipeline/.cache/fsn_reads
+          key: ${{ runner.os }}-fsn-reads-v1-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-fsn-reads-v1-
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: pipeline/uv.lock
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Ensure zstd (proof refuses to run without it)
+        run: command -v zstd >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq zstd; }
+      - run: uv sync --project pipeline --locked
+      - name: Re-prove this shard's companies (stage 4 only)
+        run: |
+          PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.orchestrator work \
+            --proof-only --ranks "$RANKS" --shard ${{ matrix.shard }} --shards 4 --wall-clock 19500
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reprove-shard-${{ matrix.shard }}
+          path: .runs/orchestrator/proof-*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  report:
+    name: Counts after
+    needs: [plan, work]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: pipeline/uv.lock
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --project pipeline --locked
+      - run: |
+          export PYTHONPATH=pipeline/src
+          AFTER=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator proof-counts --ranks "$RANKS" | tail -1)
+          { echo '### Proof verdicts AFTER (newest row per cell)'; echo '```json'; echo "$AFTER" | jq .; echo '```'; echo '```'; uv run --project pipeline python -m scrooner_pipeline.orchestrator report; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

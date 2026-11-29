@@ -31,6 +31,7 @@ HEAVY_WORKFLOWS=(
   onboard-company-identity.yml
   onboard-company-filings.yml
   pipeline-orchestrator.yml
+  pipeline-orchestrator-reprove.yml
 )
 # FSN-write marker: wait-for-write waits on every workflow listed here. pipeline-fsn-load-filings.yml
 # (the filing loader, fsn.* only) is one, so the top-100 flow and the nightly jobs wait for it. A workflow
