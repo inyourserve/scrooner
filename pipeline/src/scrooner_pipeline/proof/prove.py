@@ -591,7 +591,9 @@ def prove_on_cf_column(
     """Rule cf_period_column (M3-cert, CRWD cash 2018-01-31): an instant cell before the filing's first balance-sheet column
     whose date the filing's cash-flow statement prints (a three-year cash flow's end- or beginning-of-period cash line) is
     presented by that filing: proven on the CF line, never a pre-filing year. None when no CF line prints it."""
-    cf_line = cf_instant_line(structure, ddate, cls, shown.value, shown.presentation_scale)
+    cf_line = cf_instant_line(
+        structure, ddate, cls, shown.value, shown.presentation_scale
+    )
     if cf_line is None:
         return None
     cf_pre, cf_nv = cf_line
@@ -1579,7 +1581,9 @@ def _prove_cell(
             # Rule cf_period_column (M3-cert, CRWD cash 2018-01-31): the cash-flow statement of this very filing prints
             # the date as a column (a three-year cash flow's end-of-period or beginning-of-period cash line): a
             # periodic filing presents the period, so it is no pre-filing year and the line is proven there.
-            if (done := prove_on_cf_column(p, shown, structure, cls, ddate)) is not None:
+            if (
+                done := prove_on_cf_column(p, shown, structure, cls, ddate)
+            ) is not None:
                 return done
             p.verdict, p.reason_code = NOT_PRESENTED, "pre_filing_period"
             p.checks["pre_filing"] = {

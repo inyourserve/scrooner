@@ -79,7 +79,9 @@ def presenting_column(
             (
                 c
                 for c in columns
-                if c.stmt == "CF" and c.qtrs == 0 and fsn_end_matches(c.ddate, period_end)
+                if c.stmt == "CF"
+                and c.qtrs == 0
+                and fsn_end_matches(c.ddate, period_end)
             ),
             key=lambda c: (c.accession, c.report or 0),
         )

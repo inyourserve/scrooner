@@ -138,7 +138,10 @@ RULES: dict[str, Rule] = {
             1,
             legacy_version=0,
             check_keys=("cf_period_column",),
-            owners=("proof/prove.py:cf_instant_line", "proof/prove.py:prove_on_cf_column"),
+            owners=(
+                "proof/prove.py:cf_instant_line",
+                "proof/prove.py:prove_on_cf_column",
+            ),
             note="2026-11-29 (CRWD cash 2018-01-31): a filing whose balance sheet starts later but whose cash-flow "
             "statement prints the date (end or beginning of period) presents the period; proven on that CF line, "
             "never hidden as pre_filing_period",
