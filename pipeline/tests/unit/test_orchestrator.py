@@ -1476,3 +1476,14 @@ def test_flow_passes_the_rank_source_as_two_zsh_arguments():
         text=True,
     )
     assert unset.stdout.strip() == "0"
+
+
+def test_rank_source_rows_with_an_exclusion_are_not_planned_unless_marked_keep():
+    assert cohort.excluded("excluded:wrong mcap: ADS ratio (true $0.016B)") is True
+    assert cohort.excluded("wrong mcap: filer diluted shares 1000x") is True
+    assert cohort.excluded("excluded:keep: mcap UNDERSTATED (true ~$1.92T)") is False
+    assert cohort.excluded("") is False and cohort.excluded(None) is False
+    tickers = {t for _, t, _ in cohort.summary_members(ROOT_REPO)}
+    assert (
+        not ({"AKTX", "TBLA", "RPAY"} & tickers) and "SPCX" in tickers
+    )  # SPCX is kept

@@ -38,12 +38,26 @@ def parse_ranks(text: str) -> tuple[int, int]:
     return lo, hi
 
 
+def excluded(text: str | None) -> bool:
+    """A rank-source row with an exclusion reason (wrong market cap, not a company of the cohort) is not planned, exactly as
+    top100_coverage.load_top treats it; a reason that starts with `keep` ("excluded:keep: mcap understated") stays in."""
+    t = (text or "").strip()
+    if not t:
+        return False
+    t = t.removeprefix("excluded:").strip()
+    return not t.lower().startswith("keep")
+
+
 def summary_members(root: Path = ROOT) -> list[tuple[int, str, int]]:
     out = []
     src = os.environ.get("TOP100_RANK_SOURCE") or str(root / SUMMARY)
     with Path(src).open(newline="", encoding="utf-8") as fh:
         for r in csv.DictReader(fh):
-            if r["rank"].isdigit() and r["company_id"].isdigit():
+            if (
+                r["rank"].isdigit()
+                and r["company_id"].isdigit()
+                and not excluded(r.get("excluded"))
+            ):
                 out.append((int(r["rank"]), r["ticker"].strip(), int(r["company_id"])))
     return sorted(out)
 
