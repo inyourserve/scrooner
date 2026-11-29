@@ -137,3 +137,19 @@ The SEC budget isn't the constraint. **The constraints are the exceptions rate a
 **Plan.** (1) Landed: loader, parity tests (views equal `predict.load_kb` K['lib'] and K['ov'], `resolve_all.ROLES`/`POLARITY`), contradiction check against the reviewed baseline (new conflict fails CI, closed one must leave the list). (2) Next: predict.load_kb reads through the loader (VERSION hash must stay identical; `parity_v6_v7`-style row diff = 0). (3) Resolver release .94: `resolve_*.py` and `common/polarity.py` read through the loader; resolve each SOFT baseline row (decide the right store), then delete the baseline. (4) Move the side files into `store/` with `test_id`; old paths become generated views. (5) `filing_reads.py` writes RULE rows as `proposed` rows; drill/verifier intake feed the same file.
 
 **Rule for every session:** name the stage and step (M1-M6) your work moves. Don't build anything outside it. Report movement in the section 6 metrics, not in activity.
+
+## 8. Owners: who works which queue (founder, 2026-11-29: "add everyone in the pipeline")
+Every person or session works from the pipeline's own queues, not from relayed messages. A queue row is closed only by a rule, a fix with a test, or a recorded verdict.
+
+| Owner | Stage | Works from | Closes by |
+|---|---|---|---|
+| Orchestrator (pipeline-orchestrator.yml) | all | `ops.pipeline_event`, `ops.work_item` | running stages 1-6 per company; dead letters go to `ops.exception_queue` |
+| Ritwik (approver) | 5 Certify | `ops.certify_request` (status open) | verdict, registry row, certificate; the DB load needs the founder's words |
+| Tag Expert | 2 Know | `ops.exception_queue` kind DRILL_MISS; `tags/rules/inbox/drill-auto.csv` | rule body plus backtest, or rejected with a reason |
+| scrooner-f1 (proof and certification code) | 4 Prove | kinds OPEN (display families) and CENSUS_FAIL | rule plus mutation-checked test in proof/ or certification/ |
+| scrooner-36 (resolver and DISAGREE) | 3 Resolve | kind DISAGREE | resolver rule plus test, through the gated refresh |
+| Verifier (scrooner-data-verifier agents) | 5 Certify | kind NEEDS_READ | a filing read recorded in the request's reads file |
+| CI owner (scrooner-f4 or successor) | all | failing CI on main | fix plus test; nobody pushes without the DB tests they touch |
+| Coordinator (scrooner-79 / Dhairya) | all | the section 6 metrics | assigns unowned families; routes founder decisions |
+
+Query any queue: `select kind, owner, status, count(*) from ops.exception_queue group by 1,2,3;` and `select status, count(*) from ops.certify_request group by 1;`.
