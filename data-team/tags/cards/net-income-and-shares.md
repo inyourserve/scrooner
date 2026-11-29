@@ -148,8 +148,8 @@ Resolver resolver-all110-.95. 19 elements named in this card have library knowle
 - **Data point:** weighted_basic_shares; role weighted_basic_shares:primary#1
 - **Rules:** none
 - **Evidence:** 110 companies, 1316 served, 4583 proven, 146 certified cells; last verified 2026-11-15
-- **Known problems:** filer XBRL error 0000063908-24-000072: MCD FY2023 10-K consolidated statement of income ($ in millions, shares in millions): weighted-average basic shares 727.9;  the XBRL fact is 727.9 shares (scale ; filer XBRL error 0000063908-25-000012: MCD FY2024 10-K consolidated statement of income ($ in millions, shares in millions): weighted-average basic shares 718.3;  the XBRL fact is 718.3 shares (scale  (+4 more)
-- **Pattern hits:** P03 (5); P04 (3)
+- **Known problems:** filer XBRL error 0000063908-24-000072: MCD FY2023 10-K consolidated statement of income ($ in millions, shares in millions): weighted-average basic shares 727.9;  the XBRL fact is 727.9 shares (scale ; filer XBRL error 0000063908-25-000012: MCD FY2024 10-K consolidated statement of income ($ in millions, shares in millions): weighted-average basic shares 718.3;  the XBRL fact is 718.3 shares (scale  (+5 more)
+- **Pattern hits:** P08 (12); P03 (5); P04 (3)
 - **Deprecation:** replaces WeightedAverageNumberOfShareOutstandingBasicAndDiluted@2022
 
 ### `WeightedAverageNumberOfDilutedSharesOutstanding`
@@ -158,8 +158,8 @@ Resolver resolver-all110-.95. 19 elements named in this card have library knowle
 - **Data point:** weighted_diluted_shares; role weighted_diluted_shares:primary#1
 - **Rules:** none
 - **Evidence:** 108 companies, 1244 served, 4539 proven, 146 certified cells; last verified 2026-11-15
-- **Known problems:** filer XBRL error 0000063908-24-000072: MCD FY2023 10-K consolidated statement of income ($ in millions, shares in millions): weighted-average diluted shares 732.3;  the XBRL fact is 732.3 shares (scal; filer XBRL error 0000063908-25-000012: MCD FY2024 10-K consolidated statement of income ($ in millions, shares in millions): weighted-average diluted shares 721.9;  the XBRL fact is 721.9 shares (scal (+4 more)
-- **Pattern hits:** P03 (5); P04 (3)
+- **Known problems:** filer XBRL error 0000063908-24-000072: MCD FY2023 10-K consolidated statement of income ($ in millions, shares in millions): weighted-average diluted shares 732.3;  the XBRL fact is 732.3 shares (scal; filer XBRL error 0000063908-25-000012: MCD FY2024 10-K consolidated statement of income ($ in millions, shares in millions): weighted-average diluted shares 721.9;  the XBRL fact is 721.9 shares (scal (+5 more)
+- **Pattern hits:** P08 (10); P03 (5); P04 (3)
 - **Deprecation:** replaces WeightedAverageNumberOfShareOutstandingBasicAndDiluted@2022
 
 ### `EarningsPerShareBasic`

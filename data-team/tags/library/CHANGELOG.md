@@ -2186,3 +2186,8 @@
 ## 2026-11-29 (resolver-all110-.95): 2 element changes, 28017 rows, coverage 64.6%
 - ~ AmortizationOfIntangibleAssets: rule_id
 - ~ StockholdersEquityNoteStockSplitConversionRatio: rule_id
+
+## 2026-11-29 (resolver-all110-.95): 3 element changes, 28017 rows, coverage 64.6%
+- ~ StockholdersEquityNoteStockSplitConversionRatio: rule_id
+- ~ WeightedAverageNumberOfDilutedSharesOutstanding: known_problems
+- ~ WeightedAverageNumberOfSharesOutstandingBasic: known_problems

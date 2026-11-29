@@ -528,6 +528,16 @@ P08,GE,gross_profit,2016-12-31,,0000040545-17-000010,export,export,derived - val
 P08,GE,gross_profit,2017-12-31,,0000040545-18-000014,export,export,derived - value 56140000000: no parts
 P08,GE,gross_profit,2024-12-31,,0000040545-25-000015,export,export,derived - value 14394000000.0000: no parts
 P08,GE,gross_profit,2025-12-31,,0000040545-26-000008,export,export,derived - value 16887000000.0000: no parts
+P08,GE,weighted_basic_shares,2014-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0000040545-15-000030,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GE,weighted_basic_shares,2015-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0000040545-16-000145,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GE,weighted_basic_shares,2016-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0000040545-17-000010,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GE,weighted_basic_shares,2017-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0000040545-18-000014,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GE,weighted_basic_shares,2018-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0000040545-19-000014,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GE,weighted_diluted_shares,2014-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000040545-15-000030,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GE,weighted_diluted_shares,2015-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000040545-16-000145,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GE,weighted_diluted_shares,2016-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000040545-17-000010,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GE,weighted_diluted_shares,2017-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000040545-18-000014,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GE,weighted_diluted_shares,2018-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000040545-19-000014,resolver,resolver,derived_not_printed with a node off the printed pages
 P08,GILD,gross_profit,2015-12-31,,0000882095-16-000039,export,export,derived - value 28633000000.0000: no parts
 P08,GILD,gross_profit,2016-12-31,,0000882095-19-000006,export,export,derived - value 26129000000: no parts
 P08,GILD,gross_profit,2017-12-31,,0000882095-19-000006,export,export,derived - value 21736000000: no parts
@@ -561,6 +571,18 @@ P08,GOOG,gross_profit,2022-12-31,,0001652044-23-000016,export,export,derived - v
 P08,GOOG,gross_profit,2023-12-31,,0001652044-26-000018,export,export,derived - value 174062000000: no parts
 P08,GOOG,gross_profit,2024-12-31,,0001652044-26-000018,export,export,derived - value 203712000000: no parts
 P08,GOOG,gross_profit,2025-12-31,,0001652044-26-000018,export,export,derived - value 240301000000: no parts
+P08,GOOG,weighted_basic_shares,2015-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001652044-16-000012,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GOOG,weighted_basic_shares,2016-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001652044-17-000008,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GOOG,weighted_basic_shares,2017-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001652044-18-000007,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GOOG,weighted_basic_shares,2018-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001652044-19-000004,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GOOG,weighted_basic_shares,2019-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001652044-20-000008,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GOOG,weighted_basic_shares,2020-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001652044-21-000010,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GOOG,weighted_basic_shares,2021-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001652044-22-000019,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GOOG,weighted_diluted_shares,2015-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001652044-16-000012,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GOOG,weighted_diluted_shares,2016-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001652044-17-000008,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GOOG,weighted_diluted_shares,2017-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001652044-18-000007,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GOOG,weighted_diluted_shares,2018-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001652044-19-000004,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GOOG,weighted_diluted_shares,2019-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001652044-20-000008,resolver,resolver,derived_not_printed with a node off the printed pages
 P08,INTC,total_liabilities,2016-12-31,,0000050863-17-000012,export,export,derived - value 46219000000: no parts
 P08,INTC,total_liabilities,2018-12-29,,0000050863-19-000007,export,export,derived - value 52981000000: no parts
 P08,INTC,total_liabilities,2019-12-28,,0000050863-20-000011,export,export,derived - value 58865000000: no parts
