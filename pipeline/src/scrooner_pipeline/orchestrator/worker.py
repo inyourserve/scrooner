@@ -138,6 +138,40 @@ FILTER_INGEST = f"w.from_stage = 1 and not {_STAGE1_DONE}"
 PAUSE_ABOVE = 80  # doc 02 (founder 2026-11-13): pause while pg_stat_activity exceeds this; data loads stay within 70
 
 
+ADMIT_LIMIT = 70  # doc 02 (founder 2026-11-13 and 2026-11-30 "increase connection"): all our jobs together stay at 70 or below
+SHARD_CONNS = 4  # one orchestrator connection plus the flow/proof subprocess connections of one company
+PEAK = {
+    "connections": 0
+}  # highest pg_stat_activity count any check of this process saw (reported at the end of a run)
+
+
+def _client_backends(conn) -> int:
+    n = conn.execute(
+        "select count(*) from pg_stat_activity where backend_type = 'client backend'"
+    ).fetchone()[0]
+    PEAK["connections"] = max(PEAK["connections"], n)
+    return n
+
+
+def admit(
+    conn,
+    *,
+    shard_conns: int = SHARD_CONNS,
+    limit: int = ADMIT_LIMIT,
+    sleep: Callable[[float], None] = time.sleep,
+    wait_s: float = 30,
+    max_waits: int = 120,
+) -> bool:
+    """Adaptive shard start: begin only when client backends + this shard's connections stay within the budget; otherwise wait
+    (bounded). False = never admitted: the shard exits and its items stay queued for the next run."""
+    for attempt in range(max_waits + 1):
+        if _client_backends(conn) + shard_conns <= limit:
+            return True
+        if attempt < max_waits:
+            sleep(wait_s)
+    return False
+
+
 def backpressure(
     conn,
     *,
@@ -149,9 +183,7 @@ def backpressure(
     """Block (bounded) while client backends exceed the pause threshold. Returns how many waits it took."""
     waits = 0
     while waits < max_waits:
-        n = conn.execute(
-            "select count(*) from pg_stat_activity where backend_type = 'client backend'"
-        ).fetchone()[0]
+        n = _client_backends(conn)
         if n <= limit:
             break
         waits += 1

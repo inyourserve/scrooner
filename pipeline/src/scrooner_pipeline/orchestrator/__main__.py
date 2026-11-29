@@ -110,8 +110,8 @@ def cmd_reprove(a, conn) -> int:
         (a.dry_run, '%"proof_only": true%'),
     ).fetchone()[0]
     shards = max(
-        1, min(a.shards, 4, pending or 1)
-    )  # at most 4 shards (founder/coordinator 2026-11-29)
+        1, min(a.shards, 12, pending or 1)
+    )  # at most 12 shards (founder 2026-11-30: increase connection; admission keeps total connections <= 70)
     print(
         json.dumps(
             {
@@ -261,6 +261,18 @@ def _claim_ciks(a, members) -> list[str]:
 
 
 def cmd_work(a, conn, ingest: bool = False) -> int:
+    if not ingest and not getattr(a, "dry_run", False) and not worker.admit(conn):
+        # adaptive shard start: the connection budget (70, doc 02) has no room for this shard; its items stay queued
+        print(
+            json.dumps(
+                {
+                    "tally": {"not_admitted": 1},
+                    "shard": a.shard,
+                    "peak_connections": worker.PEAK["connections"],
+                }
+            )
+        )
+        return 0
     members = cohort.resolve(conn, a.ranks)
     runner = _runner(a, conn, members)
     by_cik = {m.cik: m for m in members}
@@ -299,7 +311,7 @@ def cmd_work(a, conn, ingest: bool = False) -> int:
             proof_only=True,
             ciks=[m.cik for m in members],
             shard=a.shard,
-            shards=min(4, a.shards),
+            shards=min(12, a.shards),
             dry_run=a.dry_run,
             served_versions=None,
             wall_clock_s=a.wall_clock,
@@ -308,6 +320,7 @@ def cmd_work(a, conn, ingest: bool = False) -> int:
         json.dumps(
             {
                 "tally": tally,
+                "peak_connections": worker.PEAK["connections"],
                 "proof_tally": proof_tally,
                 "shard": a.shard,
                 "ingest": ingest,

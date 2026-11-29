@@ -65,9 +65,9 @@ permissions:
 # top100-flow / the refresh it waits too (guard step below).
 
 env:
-  # scheduled and push runs sweep ranks 1-5,000 (universe_5000.csv) with at most 4 shards; a dispatch keeps its own inputs (default 1-100, 8)
+  # scheduled and push runs sweep ranks 1-5,000 (universe_5000.csv) with up to 12 shards (each starts only if total connections stay <= 70); a dispatch keeps its own inputs (default 1-100, 8)
   RANKS: ${{ inputs.ranks || (github.event_name != 'workflow_dispatch' && '1-5000') || '1-100' }}
-  SHARDS_IN: ${{ inputs.shards || (github.event_name != 'workflow_dispatch' && '4') || '8' }}
+  SHARDS_IN: ${{ inputs.shards || (github.event_name != 'workflow_dispatch' && '12') || '8' }}
   SWEEP: ${{ github.event_name == 'schedule' && 'true' || 'false' }}
   RESOLVER_BATCH: ${{ github.event_name == 'workflow_dispatch' && '25' || '60' }}
   DRY: ${{ inputs.dry_run && '--dry-run' || '' }}

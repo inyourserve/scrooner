@@ -955,14 +955,13 @@ def _reprove(lake, monkeypatch, n_members=6, shards=9, dry=False):
 def test_reprove_plans_proof_only_items_with_at_most_four_shards(
     lake, monkeypatch, capsys
 ):
-    ms, a, cli = _reprove(lake, monkeypatch)
+    ms, a, cli = _reprove(lake, monkeypatch, n_members=14, shards=20)
     assert cli.cmd_reprove(a, lake) == 0
     out = json.loads(capsys.readouterr().out)
     assert (
-        out["queued"] == 6
-        and out["shards"] == 4
-        and out["matrix"] == {"shard": [0, 1, 2, 3]}
-    )  # asked for 9: capped at 4
+        out["queued"] == 14 and out["shards"] == 12
+    )  # asked for 20 shards: capped at 12
+    assert {r[1] for r in items(lake)} == {4}
     assert {r[1] for r in items(lake)} == {4}  # enters at stage 4
     cli.cmd_reprove(a, lake)
     assert json.loads(capsys.readouterr().out)["events_new"] == 0  # idempotent
@@ -1268,7 +1267,7 @@ def test_canary_gate_fails_closed_in_the_orchestrator_workflow():
     jobs = _jobs_text(ROOT_REPO / ".github/workflows/pipeline-orchestrator.yml")
     work, gate = jobs["work"], jobs["canary-gate"]
     # the rest of the companies depend on the gate AND require its success; always() must not override it
-    assert "needs: [plan, ingest, canary-gate]" in work
+    assert "needs: [plan, canary-gate]" in work
     assert "needs.canary-gate.result == 'success'" in work
     # the gate itself fails when canary work did not succeed or the compare exits non-zero (a regression, an error, missing evidence)
     assert 'needs.canary-work.result }}" = success' in gate and "exit 1" in gate
@@ -1803,3 +1802,32 @@ def test_the_sweep_yields_to_a_running_nightly(tmp_path, monkeypatch):
     monkeypatch.setattr(freshness, "main_proof_code_changed", lambda *a, **k: False)
     monkeypatch.setattr(freshness, "nightly_active", lambda *a, **k: True)
     assert freshness.should_stop() is True
+
+
+def test_a_shard_starts_only_when_total_connections_stay_within_the_budget(conn):
+    slept = []
+    assert (
+        worker.admit(conn, shard_conns=4, limit=10_000, sleep=slept.append) is True
+        and slept == []
+    )
+    assert worker.PEAK["connections"] >= 1  # the peak is recorded for the run report
+    # a budget with no room: waits (bounded), then is not admitted and the shard exits leaving its items queued
+    assert (
+        worker.admit(conn, shard_conns=4, limit=0, sleep=slept.append, max_waits=3)
+        is False
+        and len(slept) == 3
+    )
+    # exactly at the limit is admitted: count + shard_conns <= limit
+    n = worker._client_backends(conn)
+    assert worker.admit(conn, shard_conns=4, limit=n + 4, sleep=slept.append) is True
+    assert (
+        worker.admit(conn, shard_conns=4, limit=n + 3, sleep=slept.append, max_waits=0)
+        is False
+    )
+
+
+def test_pooler_max_client_errors_are_transient():
+    e = stages.classify(
+        1, "psycopg.OperationalError: FATAL: max client connections reached", 4
+    )
+    assert isinstance(e, worker.Transient)

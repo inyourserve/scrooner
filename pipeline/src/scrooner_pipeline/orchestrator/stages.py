@@ -41,7 +41,7 @@ from .worker import (
 ROOT = Path(__file__).resolve().parents[4]
 TRANSIENT = re.compile(
     r"server closed the connection|connection (?:reset|refused|timed out|to server)|could not connect|"
-    r"too many clients|remaining connection slots|SSL SYSCALL|terminating connection|"
+    r"too many clients|remaining connection slots|max client connections|MaxClientsInSessionMode|SSL SYSCALL|terminating connection|"
     r"\b(?:429|500|502|503|504)\b|Too Many Requests|Service Unavailable|Gateway Time-?out|"
     r"ReadTimeout|ConnectTimeout|temporarily unavailable|canceling statement due to statement timeout|"
     r"OperationalError|PoolTimeout",
