@@ -408,3 +408,49 @@ def test_cli_dry_run_and_apply_like_a_human(db, isolated_database_url, tmp_path)
         check=True,
     )
     assert "open items: 2" in rep.stdout
+
+
+def test_sync_closes_what_the_sources_no_longer_list_and_fails_closed(db, tmp_path):
+    head = "rule_id,version,namespace,data_point,scope,era,kind,when,then,precedence,evidence,author,date,note,proposed_by,finding\n"
+    drill = head + "".join(
+        f"R{i},1,ns,dp,s,e,proposal_open,w,t,p,ev,a,d,cells={i + 1} element=E{i},x,f\n"
+        for i in range(3)
+    )
+    open_status = "proposal_file,rule_id,status,backtest_delta,date,note\n" + "".join(
+        f"f,R{i},open,0,d,n\n" for i in range(3)
+    )
+    root = _tree(
+        tmp_path, [_cov("OPEN", "BLANK", "x", dp="a")], drill=drill, status=open_status
+    )
+    eq.sync(db, root)
+    assert _count(db, "kind = 'DRILL_MISS' and closed_at is null") == 3
+    # the Tag Expert closes R1 and R2 in the file; one orchestrator sync closes them in the DB, R0 stays open
+    closed_status = "proposal_file,rule_id,status,backtest_delta,date,note\nf,R0,open,0,d,n\nf,R1,accepted,0,d,n\nf,R2,rejected,0,d,n\n"
+    (root / eq.STATUS).write_text(closed_status)
+    out = eq.sync(db, root)
+    assert out["closed"]["DRILL_MISS"] == 2
+    got = dict(
+        db.execute(
+            "select cell_key, closed_at is not null from ops.exception_queue where kind = 'DRILL_MISS'"
+        ).fetchall()
+    )
+    assert got == {"R0": False, "R1": True, "R2": True}
+    row = db.execute(
+        "select close_rule_id, close_test_path, closed_by from ops.exception_queue where cell_key = 'R1'"
+    ).fetchone()
+    assert row == (eq.SYNC_CLOSE_RULE, eq.SYNC_CLOSE_TEST, "exception_queue.sync")
+    # a dead letter (orchestrator-owned) is never closed by the sync
+    db.execute(
+        "insert into ops.exception_queue (idempotency_key, kind, cell_key, root_cause_family, owner_lane, cik) values ('DEAD_LETTER|1|1','DEAD_LETTER','cik:1','x','data_engineer','1')"
+    )
+    eq.sync(db, root)
+    assert _count(db, "kind = 'DEAD_LETTER' and closed_at is null") == 1
+    # fail closed: sources with NO drill row at all (an unreadable or emptied file) never mass-close the kind
+    (root / eq.STATUS).write_text(
+        "proposal_file,rule_id,status,backtest_delta,date,note\n"
+    )
+    out = eq.sync(db, root)
+    assert (
+        out["closed"]["DRILL_MISS"] == -1
+        and _count(db, "kind = 'DRILL_MISS' and closed_at is null") == 1
+    )

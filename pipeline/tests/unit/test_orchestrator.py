@@ -1408,3 +1408,28 @@ def test_rank_source_is_the_5000_universe_and_the_flow_passes_it_to_the_coverage
     )  # both coverage exports
     m = cohort.summary_members(ROOT_REPO)
     assert len(m) >= 4900 and m[0][0] == 1 and max(r[0] for r in m) >= 5000
+
+
+def test_every_plan_run_syncs_the_exception_queue(lake, monkeypatch, capsys):
+    import argparse
+
+    from scrooner_pipeline.orchestrator import __main__ as cli
+
+    calls = []
+    monkeypatch.setattr(
+        cli, "sync_exception_queue", lambda conn: calls.append(1) or {"closed": {}}
+    )
+    ms = [cohort.Member(1, "AAA", 1, "111")]
+    monkeypatch.setattr(cohort, "resolve", lambda conn, ranks, root=None: ms)
+    a = argparse.Namespace(
+        ranks="1-100", tickers="AAA", label="q", shards=1, dry_run=False
+    )
+    cli.cmd_plan(a, lake)
+    assert calls == [1]
+    cli.cmd_plan(
+        argparse.Namespace(
+            ranks="1-100", tickers="AAA", label="q2", shards=1, dry_run=True
+        ),
+        lake,
+    )
+    assert calls == [1]  # a dry run writes nothing

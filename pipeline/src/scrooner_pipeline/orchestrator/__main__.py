@@ -160,11 +160,25 @@ def cmd_plan_tickers(a, conn, members) -> int:
     return 0
 
 
+def sync_exception_queue(conn) -> dict:
+    """Every plan run refreshes ops.exception_queue from the repo files (loads, reopens, and closes what the sources no longer list)."""
+    from scrooner_pipeline.certification import exception_queue as eq
+
+    return eq.sync(conn)
+
+
 def cmd_plan(a, conn) -> int:
     members = cohort.resolve(conn, a.ranks)
+    queue_sync = (
+        None if a.dry_run else sync_exception_queue(conn)
+    )  # every plan run, tickers runs included
     if getattr(a, "tickers", ""):
         return cmd_plan_tickers(a, conn, members)
-    out: dict = {"cohort": len(members), "ranks": a.ranks}
+    out: dict = {
+        "cohort": len(members),
+        "ranks": a.ranks,
+        "exception_queue": queue_sync,
+    }
     out["templates"] = producers.seed_templates(conn, members, write=not a.dry_run)
     out["proof_rule_events"], cur_rules, selectorless = producers.proof_rule_versions(
         conn

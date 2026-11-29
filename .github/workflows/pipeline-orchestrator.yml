@@ -439,5 +439,5 @@ jobs:
       - name: Refresh the exceptions queue from the committed files (idempotent) and report
         run: |
           export PYTHONPATH=pipeline/src
-          uv run --project pipeline python -m scrooner_pipeline.certification.exception_queue load --apply --db-url "$DATABASE_URL" | head -8
+          uv run --project pipeline python -m scrooner_pipeline.certification.exception_queue load --apply --sync-closed --db-url "$DATABASE_URL" | head -8
           { echo '### Orchestrator state'; echo '```'; uv run --project pipeline python -m scrooner_pipeline.orchestrator report; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

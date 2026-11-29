@@ -1,0 +1,46 @@
+name: Exceptions queue sync (source files changed -> ops.exception_queue)
+
+# PIPELINE.md M5, event-driven: the queue's source files (drill proposals + STATUS, approvals registry and reads, open-shown census,
+# coverage export, resolver refresh failures) are the truth; when one changes on main the DB rows follow without anyone running the
+# loader. Loads (upserts; a reappearing cell reopens) and closes the open rows the sources no longer list (fails closed per kind: a
+# kind with no source row at all is never mass-closed). One connection, idempotent, no heavy-job interlock. The orchestrator's plan
+# step runs the same sync on every run (`orchestrator plan`), so a missed push is covered by the next run.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "data-team/tags/rules/inbox/**"
+      - "data-team/strategy/approvals/**"
+      - "data-team/strategy/open-shown/**"
+      - "data-team/strategy/top100-coverage.csv"
+      - "data-team/tags/line_map/refresh-failures/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: exception-queue-sync
+  cancel-in-progress: true  # idempotent and always reads main's latest files, so a newer run supersedes an older one
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: pipeline/uv.lock
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --project pipeline --locked
+      - run: |
+          PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.certification.exception_queue load --apply --sync-closed --db-url "$DATABASE_URL" | tee -a "$GITHUB_STEP_SUMMARY" | head -12

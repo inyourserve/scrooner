@@ -376,6 +376,52 @@ def load(conn, rows: list[Row], apply: bool) -> dict[str, int]:
     return {"rows": len(rows), "new": len(rows) - existing, "existing": existing}
 
 
+# kinds built from files in the repo: a row of these kinds whose key is no longer in the source is closed by the sync.
+# DEAD_LETTER (the orchestrator owns it) and CENSUS_FAIL (arrives through --extra-csv) are never closed by it.
+SYNCED_KINDS = ("OPEN", "DISAGREE", "SAMPLE_FAIL", "NEEDS_READ", "DRILL_MISS")
+SYNC_CLOSE_RULE = "source_closed"
+SYNC_CLOSE_TEST = "pipeline/tests/unit/test_exception_queue.py"
+
+
+def sync_closed(conn, rows: list[Row]) -> dict[str, int]:
+    """Close open rows of the file-built kinds whose key the current sources no longer list (a drill proposal closed in
+    STATUS.csv, a cell now PROVEN, a registry verdict superseded). Fails CLOSED per kind: when the sources produced no row of a
+    kind at all while the table holds open rows of it, that kind is skipped (a missing or unreadable file must never mass-close
+    the queue). Returns {kind: closed} for the kinds it closed (skipped kinds: {kind: -1})."""
+    present: dict[str, list[str]] = defaultdict(list)
+    for r in rows:
+        present[r.kind].append(r.idempotency_key)
+    out: dict[str, int] = {}
+    with conn.cursor() as cur:
+        cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
+        for kind in SYNCED_KINDS:
+            cur.execute(
+                "select count(*) from ops.exception_queue where kind = %s and closed_at is null",
+                (kind,),
+            )
+            open_n = cur.fetchone()[0]
+            if not open_n:
+                continue
+            if not present[kind]:
+                out[kind] = -1
+                continue
+            cur.execute(
+                "update ops.exception_queue set closed_at = now(), closed_by = 'exception_queue.sync', close_rule_id = %s, "
+                "close_test_path = %s where kind = %s and closed_at is null and idempotency_key <> all(%s)",
+                (SYNC_CLOSE_RULE, SYNC_CLOSE_TEST, kind, present[kind]),
+            )
+            out[kind] = cur.rowcount
+    conn.commit()
+    return out
+
+
+def sync(conn, root: Path = ROOT, extra: Sequence[Path] = ()) -> dict:
+    """The event-driven refresh: load the sources (upsert; a reappearing cell reopens) then close what they no longer list."""
+    rows = build(root, extra)
+    loaded = load(conn, rows, apply=True)
+    return {"loaded": loaded, "closed": sync_closed(conn, rows)}
+
+
 def close_item(
     conn,
     key: str,
@@ -454,6 +500,11 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--apply", action="store_true")
     ld.add_argument("--extra-csv", action="append", default=[], type=Path)
     ld.add_argument("--root", type=Path, default=ROOT)
+    ld.add_argument(
+        "--sync-closed",
+        action="store_true",
+        help="with --apply: also close open rows the sources no longer list (fails closed per kind)",
+    )
     rp.add_argument("--days", type=int, default=14)
     rp.add_argument("--top", type=int, default=25)
     cl.add_argument("key")
@@ -477,6 +528,8 @@ def main(argv: list[str] | None = None) -> int:
 
         with psycopg.connect(a.db_url) as conn:
             print(load(conn, rows, apply=a.apply))
+            if a.apply and a.sync_closed:
+                print("sync-closed:", sync_closed(conn, rows))
         return 0
     if not a.db_url:
         print("--db-url or DATABASE_URL required", file=sys.stderr)
