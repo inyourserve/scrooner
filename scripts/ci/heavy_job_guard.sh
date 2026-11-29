@@ -78,6 +78,10 @@ write_listing() {
   local workflow out=""
   for workflow in "${WRITE_WORKFLOWS[@]}"; do
     [ "$workflow" = "${HEAVY_GUARD_SELF:-}" ] && continue
+    # HEAVY_GUARD_IGNORE (space separated): write workflows this caller has been cleared to run beside (scrooner-79 decision
+    # 2026-11-29: the top-100 stages may run beside the insert-only FSN bulk load, which writes fsn.* of companies past rank
+    # 1,000). Every other FSN write is still waited for.
+    case " ${HEAVY_GUARD_IGNORE:-} " in *" $workflow "*) continue;; esac
     out+="$(active_runs "$workflow")"$'\n' || return 1
   done
   printf '%s' "$out"

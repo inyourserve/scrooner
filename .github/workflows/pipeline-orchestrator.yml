@@ -38,6 +38,10 @@ on:
         description: "true = plan and run stages without write flags; nothing is served or filed"
         type: boolean
         default: false
+      skip_write_wait:
+        description: "true = run beside the insert-only FSN bulk load (pipeline-fsn-load-bulk.yml, ranks past 1,000); every other FSN write is still waited for"
+        type: boolean
+        default: false
       tickers:
         description: "Optional: only these tickers re-run from stage 3 (comma separated); no sweep, no other producer"
         default: ""
@@ -63,6 +67,7 @@ env:
   DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
   WALL: ${{ inputs.wall_clock_minutes || '300' }}
   TICKERS: ${{ inputs.tickers }}
+  IGNORE_BULK: ${{ inputs.skip_write_wait && 'pipeline-fsn-load-bulk.yml' || '' }}
   LABEL: ${{ inputs.label || 'manual' }}
 
 jobs:
@@ -89,6 +94,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           HEAVY_GUARD_SELF: pipeline-orchestrator.yml
+          HEAVY_GUARD_IGNORE: ${{ env.IGNORE_BULK }}
         run: |
           scripts/ci/heavy_job_guard.sh wait-for-write 330
           scripts/ci/heavy_job_guard.sh wait-for-idle 330 top100-flow.yml pipeline-refresh.yml pipeline-recompute.yml pipeline-cells-load.yml pipeline-cells-proof.yml

@@ -165,3 +165,22 @@ def test_wait_for_idle_is_bounded_and_fails_closed(tmp_path):
     # a workflow does not wait for itself
     assert guard(tmp_path / "s", "wait-for-idle", "0", "top100-flow.yml", seqs={("top100-flow.yml", "in_progress"): [RUN]},
                  self_workflow="top100-flow.yml").returncode == 0
+
+
+def test_wait_for_write_ignores_only_the_named_workflow(tmp_path):
+    """HEAVY_GUARD_IGNORE clears one write workflow (the insert-only bulk load); any other write is still waited for."""
+    import os as _os
+
+    bulk = ("pipeline-fsn-load-bulk.yml", "in_progress")
+    other = ("pipeline-fsn-write.yml", "in_progress")
+
+    def run(sub, seqs):
+        _os.environ["HEAVY_GUARD_IGNORE"] = "pipeline-fsn-load-bulk.yml"
+        try:
+            return guard(tmp_path / sub, "wait-for-write", "0", seqs=seqs)
+        finally:
+            del _os.environ["HEAVY_GUARD_IGNORE"]
+
+    assert run("a", {bulk: [RUN]}).returncode == 0  # cleared
+    assert run("b", {other: [RUN]}).returncode == 1  # not cleared
+    assert guard(tmp_path / "c", "wait-for-write", "0", seqs={bulk: [RUN]}).returncode == 1  # no ignore set: waits
