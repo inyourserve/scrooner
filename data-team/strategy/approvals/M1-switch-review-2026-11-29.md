@@ -70,3 +70,11 @@ With CRM cleared, I'd recommend the switch for AMZN, XOM, T and NEE, and for the
 - **Earlier conditions:** combined badges are done (ce9954d4f; XOM, T, AMZN, NEE), and the 26 new values are proven before they serve. Both still hold.
 
 **Verdict: not yet.** It passes as soon as the 24 cells have open, owned rows in `ops.exception_queue` (kind DISAGREE, or OPEN for the 21 OPEN cells) and a re-count shows 0 unqueued. I'll re-run the count when told. A pass is still only my recommendation; turning the switch on needs the founder's own words in the applying session.
+
+## Fourth re-review: the requeue (2253ba283, c00e70b1d), 2026-11-30, live read-only
+
+**Gate part 2 is still not met: 19 template DISAGREE cells have no owned open queue row**, out of 159. Part 1 still holds: 0 of the 159 are served.
+
+- **No proof rows were lost.** All 19 still have their latest DISAGREE row, under a `_resolved` name: stockholders_equity_resolved for company 251 FY2015 and FY2017-22, cash_flow_financing_resolved and cash_flow_investing_resolved for 85, cash_and_equivalents_resolved for 108 and 1813, depreciation_and_amortization_resolved for 1236, capex_resolved for 3083, total_debt_resolved for 5261, operating_income_resolved for 1196, and gross_profit_resolved for 5203.
+- **Root cause:** `exception_queue.live_disagree_rows` (c00e70b1d) and the requeue note's re-count both join `cell_display_state.data_point = cell_proof.data_point_name` exactly. Most proof rows carry the `_resolved` suffix, so 120 of the 159 template DISAGREE cells never enter the join. That gives the note's "39", and the 19 cells look as if they have no proof row. The test fixtures insert unsuffixed names, so the test couldn't catch it.
+- **Fix:** join on `data_point_name in (data_point, data_point || '_resolved')`, or on the shared `certification.model.base_name`. Then add a fixture row named `<dp>_resolved` that the test must queue, and check that it fails without the fix.
