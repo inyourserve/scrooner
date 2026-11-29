@@ -1638,3 +1638,81 @@ def test_not_disclosed_search_must_cover_every_presenting_filing():
     assert [f.severity for f in dc.check_hidden_years(inst, ye, {}, "882095")] == [
         "FAIL"
     ]
+
+
+# ---- restatement census (decision 12, 2026-11-29): the latest FACE-COLUMN print is the authoritative copy
+def _rp(
+    base,
+    later,
+    face,
+    acc="L1",
+    accepted="2022-02-25",
+    bd=-6,
+    ld=-6,
+    tag="Goodwill",
+    pe="2019-12-31",
+    q=0,
+):
+    # RESTATE_PRINTS_SQL row: base acc, tag, ddate, qtrs, base value, base dcml, later acc, accepted, later value, later dcml, face
+    return ("B0", tag, pe, q, D(base), bd, acc, accepted, D(later), ld, face)
+
+
+def _restate(rows, cells=None):
+    src = dc.BundleFactSource({"restate_prints": rows})
+    cells = cells or [("goodwill", "2019", "2019-12-31", 0, "B0", [("Goodwill", "")])]
+    return dc.restate_findings(cells, src)
+
+
+def test_restate_note_only_print_never_supersedes_but_a_face_column_print_does():
+    # MRK FY2019 goodwill: the FY2021 10-K prints 18,069 only in a note (its face balance sheet has 2020 and 2021)
+    assert _restate([_rp("19425000000", "18069000000", False)]) == []
+    # RTX-like: a later 10-K recasts the period as a face column
+    (f,) = _restate([_rp("19425000000", "18069000000", True)])
+    assert (f.check, f.severity) == ("restate", "FAIL")
+    assert f.detail.startswith("shown_is_not_the_authoritative_copy")
+    # the same value in a face column is no restatement
+    assert _restate([_rp("19425000000", "19425000000", True)]) == []
+    # the LATEST face print decides: an earlier differing face print is superseded by a later agreeing one
+    assert (
+        _restate(
+            [
+                _rp("5000000000", "4000000000", True, "L1", "2021-01-01"),
+                _rp("5000000000", "5000000000", True, "L2", "2022-01-01"),
+            ]
+        )
+        == []
+    )
+    assert (
+        len(
+            _restate(
+                [
+                    _rp("5000000000", "5000000000", True, "L1", "2021-01-01"),
+                    _rp("5000000000", "4000000000", True, "L2", "2022-01-01"),
+                ]
+            )
+        )
+        == 1
+    )
+    # a later note mention does not undo an earlier face recast, and does not create one
+    assert (
+        len(
+            _restate(
+                [
+                    _rp("5000000000", "4000000000", True, "L1", "2021-01-01"),
+                    _rp("5000000000", "5000000000", False, "L2", "2022-01-01"),
+                ]
+            )
+        )
+        == 1
+    )
+    # rounding at the coarser precision of the two copies is no restatement; a change beyond it is
+    assert _restate([_rp("1693000000", "1700000000", True, ld=-8)]) == []
+    assert len(_restate([_rp("1693000000", "1800000000", True, ld=-8)])) == 1
+    # dimensioned keys are not this check's; a cell with no key is skipped
+    assert (
+        _restate(
+            [_rp("1", "2", True)],
+            [("g", "2019", "2019-12-31", 0, "B0", [("Goodwill", "A=B")])],
+        )
+        == []
+    )

@@ -39,7 +39,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
 from functools import lru_cache
 from math import comb
@@ -584,6 +584,10 @@ class FactSource(Protocol):
 
     def report_pages(self, accessions: Iterable[str]) -> dict[str, set[str]]: ...
 
+    def restate_prints(
+        self, keys: Iterable[tuple[str, str, str, int]]
+    ) -> list[tuple]: ...
+
 
 FACT_SQL = """
 select f.accession, t.tag, v.ddate::text, v.qtrs, coalesce(d.segments, '') as segments, v.value,
@@ -652,6 +656,110 @@ from fsn.filing f join fsn.report r on r.filing_id = f.id
 where f.accession = any(%(acc)s)
 group by 1
 """
+
+
+# ---- restatement: ONE rule shared by the judge (census) and the certificate loader (display_cert_load).
+# Decision 12 (doc 02, 2026-11-29): the latest filing that prints the period AS A FACE COLUMN is the authoritative copy. A note,
+# a multi-year table or a recast mention that is not a face column never supersedes. Face-column test (Ritwik 2026-11-30): the
+# later filing holds the face statement's own total undimensioned at that date and duration (Assets for the balance sheet,
+# Revenues / net income / operating cash flow for the flow statements). fsn.value has no column and fsn.line ties a tag to a
+# report, not to a date, so joining value to line would put a note-only date on the face page.
+RESTATE_ANCHORS_INSTANT = ("Assets", "LiabilitiesAndStockholdersEquity")
+RESTATE_ANCHORS_FLOW = (
+    "Revenues",
+    "RevenueFromContractWithCustomerExcludingAssessedTax",
+    "NetIncomeLoss",
+    "ProfitLoss",
+    "NetCashProvidedByUsedInOperatingActivities",
+)
+# keys: unnest of (base accession, tag, ddate, qtrs). Later periodic filings of the SAME company that print the same tag (any
+# taxonomy version) undimensioned at that date and duration; `face` says whether that later filing has the anchor total there.
+RESTATE_PRINTS_SQL = """
+select k.acc, k.tag, k.ddate::text, k.qtrs, base.value, base.dcml, lf.accession, lf.accepted, later.value, later.dcml,
+       exists (select 1 from fsn.value a join fsn.tag at on at.id = a.tag_id
+               where a.filing_id = lf.id and a.ddate = k.ddate and a.qtrs = k.qtrs and a.dim_id = 0
+                 and coalesce(a.coreg, '') = '' and a.value is not null
+                 and at.tag = any(case when k.qtrs = 0 then %(inst)s::text[] else %(flow)s::text[] end)) as face
+from unnest(%(acc)s::text[], %(tag)s::text[], %(ddate)s::date[], %(qtrs)s::int[]) as k(acc, tag, ddate, qtrs)
+join fsn.filing bf on bf.accession = k.acc
+join fsn.tag bt on bt.tag = k.tag
+join fsn.value base on base.filing_id = bf.id and base.tag_id = bt.id and base.ddate = k.ddate and base.qtrs = k.qtrs
+                   and base.dim_id = 0 and coalesce(base.coreg, '') = ''
+join fsn.tag lt on lt.tag = k.tag
+join fsn.value later on later.company_id = bf.company_id and later.tag_id = lt.id and later.ddate = k.ddate
+                    and later.qtrs = k.qtrs and later.dim_id = 0 and later.uom = base.uom and later.iprx = base.iprx
+                    and later.coreg = base.coreg and later.filing_id <> bf.id
+join fsn.filing lf on lf.id = later.filing_id and lf.company_id = bf.company_id and lf.accepted > bf.accepted
+                  and lf.form ~ '^(10-K|10-Q|20-F|40-F)'
+where later.value is not null and base.value is not null
+"""
+
+
+def _same_at_precision(a: Decimal, ad, b: Decimal, bd) -> bool:
+    """Equal at the coarser XBRL precision of the two copies (a later 10-Q printing 1.7B for 1,693M is rounding, not a restatement)."""
+    d = min(x for x in (ad, bd, 32767) if x is not None)
+    if d >= 0:
+        return a == b
+    unit = Decimal(10) ** (-d)
+    return (a / unit).to_integral_value(ROUND_HALF_UP) == (b / unit).to_integral_value(
+        ROUND_HALF_UP
+    )
+
+
+def restated_keys(rows: Iterable[tuple]) -> dict[tuple[str, str, str, int], str]:
+    """(base accession, tag, ddate, qtrs) -> evidence, for each key whose LATEST face-column print differs from the base copy.
+    `rows` are RESTATE_PRINTS_SQL rows. Non-face prints (notes, multi-year tables) are ignored: they never supersede."""
+    latest: dict[tuple, tuple] = {}
+    for r in rows:
+        if not r[10]:  # not a face column
+            continue
+        key = (r[0], r[1], r[2], int(r[3]))
+        if key not in latest or r[7] > latest[key][7]:
+            latest[key] = r
+    out = {}
+    for key, r in latest.items():
+        if not _same_at_precision(Decimal(r[4]), r[5], Decimal(r[8]), r[9]):
+            out[key] = (
+                f"{r[1]} at {r[2]}: shown copy {Decimal(r[4]):f} ({r[0]}), later face-column print {Decimal(r[8]):f} ({r[6]})"
+            )
+    return out
+
+
+def cell_restate_keys(
+    accession: str, tags: Iterable[str], period_end: str, qtrs: int
+) -> list[tuple[str, str, str, int]]:
+    return [(accession, t, period_end, qtrs) for t in dict.fromkeys(tags) if t]
+
+
+def restate_findings(
+    cells: Iterable[tuple[str, str, str, int, str, list[tuple[str, str]]]],
+    source,
+) -> list[Finding]:
+    """The shared check. cells: (data_point, fiscal_year, period_end, qtrs, accession, [(tag, dims)]). One read for all of them.
+    A cell FAILS (shown_is_not_the_authoritative_copy) when a key's latest face-column print differs from the shown copy."""
+    todo = []
+    for dp, fy, pe, q, acc, keys in cells:
+        ks = cell_restate_keys(acc, [t for t, d in keys if not d], pe, q)
+        if ks:
+            todo.append((dp, fy, ks))
+    allkeys = sorted({k for _, _, ks in todo for k in ks})
+    if not allkeys:
+        return []
+    hit = restated_keys(source.restate_prints(allkeys))
+    out = []
+    for dp, fy, ks in todo:
+        ev = [hit[k] for k in ks if k in hit]
+        if ev:
+            out.append(
+                Finding(
+                    "restate",
+                    dp,
+                    fy,
+                    "FAIL",
+                    "shown_is_not_the_authoritative_copy: " + "; ".join(ev),
+                )
+            )
+    return out
 
 
 def _fact(row) -> Fact:
@@ -744,6 +852,20 @@ class SqlFactSource:
         )
         return {acc: set(t) for acc, t in rows}
 
+    def restate_prints(self, keys):
+        ks = sorted(set(keys))
+        return self._q(
+            RESTATE_PRINTS_SQL,
+            {
+                "acc": [k[0] for k in ks],
+                "tag": [k[1] for k in ks],
+                "ddate": [k[2] for k in ks],
+                "qtrs": [k[3] for k in ks],
+                "inst": list(RESTATE_ANCHORS_INSTANT),
+                "flow": list(RESTATE_ANCHORS_FLOW),
+            },
+        )
+
     def report_pages(self, accessions):
         rows = self._q(REPORT_PAGES_SQL, {"acc": sorted(set(accessions))})
         return {acc: set(p) for acc, p in rows}
@@ -808,6 +930,14 @@ class BundleFactSource:
     def face_pages(self, accessions):
         acc = set(accessions)
         return {k: set(v) for k, v in self.b.get("face_pages", {}).items() if k in acc}
+
+    def restate_prints(self, keys):
+        ks = set(keys)
+        return [
+            r
+            for r in self.b.get("restate_prints", [])
+            if (r[0], r[1], r[2], int(r[3])) in ks
+        ]
 
     def report_pages(self, accessions):
         acc = set(accessions)
@@ -1818,6 +1948,22 @@ def certify(
     run.strata = p.strata
     run.mechanical = mechanical
     run.hides += check_hide_reasons(p.cells)
+    if hasattr(source, "restate_prints"):
+        run.gate += restate_findings(
+            [
+                (
+                    c.data_point,
+                    c.fiscal_year,
+                    c.period_end,
+                    c.qtrs,
+                    c.accession,
+                    [(t.tag, t.dims) for t in terms(c)],
+                )
+                for c in p.cells
+                if c.display == SHOWN and (c.tag or c.parts)
+            ],
+            source,
+        )
     run.gate += check_badges(p.cells)
     need_tags = (
         {t.tag for c in p.sample for t in terms(c)}

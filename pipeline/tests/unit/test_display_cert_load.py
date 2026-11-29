@@ -366,3 +366,91 @@ def test_later_filing_of_another_company_is_not_a_restatement(db):
     )
     db.commit()
     assert _statuses(db) == {"valid": 506}
+
+
+
+# ---- 0139: restatement is the latest FACE-COLUMN print (decision 12); parity with display_cert.restated_keys
+@pytest.fixture
+def db139(db):
+    db.execute(_sql("0139"))
+    db.commit()
+    return db
+
+
+def _anchor(c, cert, tag_ids, accession, cell, value="1"):
+    """The later filing holds the balance sheet's own total (Assets) at the cell's date: the period is a face column there."""
+    from scrooner_pipeline.certification import display_cert as dc
+
+    tid = tag_ids.get("Assets") or c.execute("insert into fsn.tag (tag, version) values ('Assets', 'v') returning id").fetchone()[0]
+    tag_ids["Assets"] = tid
+    fid = c.execute("select id from fsn.filing where accession = %s", (accession,)).fetchone()[0]
+    q = 0 if cell.grain == "I" else 4
+    c.execute(
+        "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) values (%s, %s, %s, %s, %s, 'USD', 0, %s)",
+        (fid, cert.company_id, tid, cell.period_end, q, value),
+    )
+    c.commit()
+    assert "Assets" in dc.RESTATE_ANCHORS_INSTANT
+
+
+def _note_cell(cert):
+    return next(
+        x for x in cert.cells
+        if x.display == "SHOWN_VALUE" and x.grain == "I" and x.restate_keys and x.restate_keys[0][0] not in ("Assets", "LiabilitiesAndStockholdersEquity")
+        and not x.restate_keys[0][1] and x.shown_value is not None
+    )
+
+
+def _py_restated(c, cell):
+    from scrooner_pipeline.certification import display_cert as dc
+
+    src = dc.SqlFactSource(c)
+    q = 0 if cell.grain == "I" else 4
+    keys = [(cell.accession, t, cell.period_end.isoformat(), q) for t, d in cell.restate_keys if not d]
+    return bool(dc.restated_keys(src.restate_prints(keys)))
+
+
+def test_note_only_later_print_is_not_a_restatement_but_a_face_column_print_is(db139):
+    db = db139
+    cert = dl.parse(GILD, ROOT)
+    tags = _seed(db, cert)
+    cell = _note_cell(cert)
+    _print_value(db, cert, tags, cell, cell.accession, cell.shown_value)
+    dl.load(db, cert, apply=True)
+    # a later 10-K prints a different value for the same tag and date, but only in a note (no face total at that date): MRK goodwill
+    _print_value(db, cert, tags, cell, "0000000000-27-000010", cell.shown_value - 1000000, accepted="2027-02-01", new_filing=True)
+    assert _statuses(db) == {"valid": 506}
+    assert _py_restated(db, cell) is False  # the judge agrees
+    # the same filing also prints the face total at that date: the period is a face column there, the value is a restatement
+    _anchor(db, cert, tags, "0000000000-27-000010", cell)
+    assert _statuses(db) == {"valid": 505, "stale_restated": 1}
+    assert _py_restated(db, cell) is True
+    # a still later face-column filing that agrees with the shown copy wins: the latest face print decides
+    _print_value(db, cert, tags, cell, "0000000000-28-000010", cell.shown_value, accepted="2028-02-01", new_filing=True)
+    _anchor(db, cert, tags, "0000000000-28-000010", cell)
+    assert _statuses(db) == {"valid": 506}
+    assert _py_restated(db, cell) is False
+
+
+def test_rounding_in_a_later_face_print_is_not_a_restatement(db139):
+    db = db139
+    cert = dl.parse(GILD, ROOT)
+    tags = _seed(db, cert)
+    cell = _note_cell(cert)
+    _print_value(db, cert, tags, cell, cell.accession, cell.shown_value)
+    db.execute("update fsn.value set dcml = -6")
+    dl.load(db, cert, apply=True)
+    unit = Decimal(10) ** 8
+    rounded = (cell.shown_value / unit).to_integral_value() * unit  # the later filing prints in hundreds of millions
+    assert rounded != cell.shown_value
+    _print_value(db, cert, tags, cell, "0000000000-27-000011", rounded, accepted="2027-02-01", new_filing=True)
+    _anchor(db, cert, tags, "0000000000-27-000011", cell)
+    db.execute("update fsn.value set dcml = -8 where filing_id = (select id from fsn.filing where accession = '0000000000-27-000011')")
+    db.commit()
+    assert _statuses(db) == {"valid": 506}
+    assert _py_restated(db, cell) is False
+    # a real change beyond that precision is still a restatement, in both
+    db.execute("update fsn.value set value = %s where filing_id = (select id from fsn.filing where accession = '0000000000-27-000011') and tag_id = %s", (rounded + unit, tags[cell.restate_keys[0][0]]))
+    db.commit()
+    assert _statuses(db) == {"valid": 505, "stale_restated": 1}
+    assert _py_restated(db, cell) is True
