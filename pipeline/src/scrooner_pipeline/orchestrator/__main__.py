@@ -272,7 +272,7 @@ def cmd_work(a, conn, ingest: bool = False) -> int:
         conn,
         runner,
         proof_only=getattr(a, "proof_only", False) and not ingest,
-        stop_check=None if (a.dry_run or ingest) else freshness.main_proof_code_changed,
+        stop_check=None if (a.dry_run or ingest) else freshness.should_stop,
         ciks=_claim_ciks(
             a, members
         ),  # never claim an item outside this run's rank set (it has no member row)
@@ -295,7 +295,7 @@ def cmd_work(a, conn, ingest: bool = False) -> int:
         proof_tally = worker.work_loop(
             conn,
             runner,
-            stop_check=None if a.dry_run else freshness.main_proof_code_changed,
+            stop_check=None if a.dry_run else freshness.should_stop,
             proof_only=True,
             ciks=[m.cik for m in members],
             shard=a.shard,

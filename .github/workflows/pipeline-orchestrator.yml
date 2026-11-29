@@ -242,6 +242,7 @@ jobs:
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
       SCROONER_EDGAR_MAX_RPS: "1"
       TOP100_CI: "1"
+      GH_TOKEN: ${{ github.token }}  # the worker yields to a running nightly refresh (freshness.nightly_active)
     steps:
       - uses: actions/checkout@v4
         with:
@@ -355,6 +356,7 @@ jobs:
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
       SCROONER_EDGAR_MAX_RPS: "1"
       TOP100_CI: "1"
+      GH_TOKEN: ${{ github.token }}  # the worker yields to a running nightly refresh (freshness.nightly_active)
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - uses: actions/checkout@v4

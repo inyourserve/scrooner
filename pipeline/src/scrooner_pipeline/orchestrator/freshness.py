@@ -47,3 +47,41 @@ def main_proof_code_changed(
         if here.stdout.strip() != there.stdout.strip():
             return True
     return False
+
+
+NIGHTLY = "pipeline-refresh.yml"
+
+
+def nightly_active(workflow: str = NIGHTLY) -> bool:
+    """True while the nightly refresh has a run in progress (the sweep never runs beside it: a worker checks before each company
+    and yields, leaving its items queued for the next run). `gh` needs GH_TOKEN and GITHUB_REPOSITORY (set in the workflow); when it
+    cannot answer the worker proceeds, the guard job at the start of the run already waited for an in-progress nightly."""
+    try:
+        r = subprocess.run(
+            [
+                "gh",
+                "run",
+                "list",
+                "--workflow",
+                workflow,
+                "--status",
+                "in_progress",
+                "--limit",
+                "5",
+                "--json",
+                "databaseId",
+                "--jq",
+                "length",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0 and r.stdout.strip() not in ("", "0")
+
+
+def should_stop() -> bool:
+    """The worker's stop check: main's proof rules moved on, or the nightly refresh started."""
+    return main_proof_code_changed() or nightly_active()

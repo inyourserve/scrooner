@@ -1566,7 +1566,7 @@ def test_canary_shards_never_run_the_proof_rule_phase(lake, monkeypatch, capsys)
     monkeypatch.setattr(
         cli,
         "freshness",
-        type("F", (), {"main_proof_code_changed": staticmethod(lambda: False)}),
+        type("F", (), {"should_stop": staticmethod(lambda: False)}),
     )
     loops = []
     monkeypatch.setattr(
@@ -1774,3 +1774,32 @@ def test_planning_is_chunked_and_committed_per_chunk(lake, monkeypatch):
         == 1
     )  # the deferred one
     assert planner._FSN_CIKS is None  # cache cleared after the run
+
+
+def test_the_sweep_yields_to_a_running_nightly(tmp_path, monkeypatch):
+    import os as _os
+    import stat
+
+    from scrooner_pipeline.orchestrator import freshness
+
+    def stub(out, rc=0):
+        d = tmp_path / f"bin{out}{rc}"
+        d.mkdir(exist_ok=True)
+        gh = d / "gh"
+        gh.write_text(f"#!/bin/sh\necho {out}\nexit {rc}\n")
+        gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
+        return f"{d}:{_os.environ['PATH']}"
+
+    monkeypatch.setenv("PATH", stub(1))
+    assert (
+        freshness.nightly_active() is True
+    )  # one run in progress: stop before the next company
+    monkeypatch.setenv("PATH", stub(0))
+    assert freshness.nightly_active() is False
+    monkeypatch.setenv("PATH", stub(1, 1))
+    assert (
+        freshness.nightly_active() is False
+    )  # gh cannot answer: proceed (the start-of-run guard already waited)
+    monkeypatch.setattr(freshness, "main_proof_code_changed", lambda *a, **k: False)
+    monkeypatch.setattr(freshness, "nightly_active", lambda *a, **k: True)
+    assert freshness.should_stop() is True
