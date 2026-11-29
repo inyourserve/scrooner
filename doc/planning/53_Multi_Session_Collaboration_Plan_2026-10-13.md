@@ -41,7 +41,7 @@ Weakest sector in the top 1,000: Financials (71.4%), then Real Estate (77.3%). B
 
 ### Migration claims
 
-**Next free number: 0138.** 0102-0110 and 0112 are permanently skipped (decision of scrooner-0f, 2026-11-01): they are listed with a reason in `pipeline/db/migrations/SKIPPED.txt`, `scripts/check_migrations.py` accepts exactly those gaps, and any other gap still fails CI. Claims on those numbers are released: anyone writing that work takes the next free number above 0113. 0111 (applied in production) and 0113 (NOT applied) are now files on main. Claim a number here BEFORE writing the file.
+**Next free number: 0139.** 0102-0110 and 0112 are permanently skipped (decision of scrooner-0f, 2026-11-01): they are listed with a reason in `pipeline/db/migrations/SKIPPED.txt`, `scripts/check_migrations.py` accepts exactly those gaps, and any other gap still fails CI. Claims on those numbers are released: anyone writing that work takes the next free number above 0113. 0111 (applied in production) and 0113 (NOT applied) are now files on main. Claim a number here BEFORE writing the file.
 
 | Number | Owner | Purpose | State |
 |---|---|---|---|
@@ -91,6 +91,7 @@ Weakest sector in the top 1,000: Financials (71.4%), then Real Estate (77.3%). B
 | 0135 | Data Engineer (PIPELINE.md M5) | `ops.exception_queue`: one exceptions queue (kind OPEN/DISAGREE/CENSUS_FAIL/SAMPLE_FAIL/NEEDS_READ/DRILL_MISS/DEAD_LETTER, root_cause_family, owner lane, idempotency key, close needs rule id + test path or evidenced hide) | file `pipeline/db/pending/0135_exception_queue.sql`; replayed in CI; NOT applied; needs the founder's typed words |
 | 0136 | Data Engineer (PIPELINE.md M4, orchestrator support) | `ops.pipeline_event`, `ops.work_item`, `ops.work_item_stage` (per-stage checkpoint), `ops.work_dead_letter`; events dedupe on (cik, cause, versions_hash), work items on (cik, from_stage, versions_hash) | file `pipeline/db/pending/0136_pipeline_event_work_items.sql`; NOT applied (founder's typed words) |
 | 0137 | Data Engineer (normalizer write load) | drop `core.idx_fact_unit_id` (0.9 GB, 55.7K scans); `idx_fact_company_concept_period` is kept (20.2M scans). Plain `drop index` under `lock_timeout` because the ledger path is one transaction (CONCURRENTLY alternative in the file header) | file `pipeline/db/pending/0137_drop_idx_fact_unit_id.sql` (branch work/egress/normalizer-copy); **APPLIED to dev Supabase 2026-11-29 07:18 UTC** (founder typed approval 2026-11-28 in Dhairya's session) via the CONCURRENTLY alternative in the file header, because the plain drop kept hitting lock_timeout behind long reads; ledger row 137 recorded; the file stays in pending/ until 0129-0136 are contiguous in migrations/ |
+| 0138 | Data Engineer (Stage 5 certify support) | `ops.certify_request` gains `status` (open / verdict_pass / verdict_fail / superseded, default open), `verdict_commit`, `verdict_at` plus a shape CHECK and index, so the approver can query open requests; `scrooner_pipeline.orchestrator.certify_status` mirrors `approvals/registry.csv` into it | file `pipeline/db/pending/0138_certify_request_status.sql`; **APPLIED to dev Supabase 2026-11-29** (founder: "everything is approve"), by file in one transaction with ledger row 138; file stays in pending/ until 0129-0136 are contiguous; depends on 0136 |
 
 ### Applying a migration (ledger rule, 0131)
 

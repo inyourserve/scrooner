@@ -19,7 +19,7 @@ from pathlib import Path
 
 import psycopg
 
-from . import cohort, planner, producers, stages, versions, worker
+from . import certify_status, cohort, planner, producers, stages, versions, worker
 from .conn import ReconnectingConnection
 from .store import emit_event
 
@@ -307,6 +307,10 @@ def cmd_report(a, conn) -> int:
     print(
         "certify requests filed:", q("select count(*) from ops.certify_request")[0][0]
     )
+    repo = Path(__file__).resolve().parents[4]
+    reg = repo / certify_status.REGISTRY
+    if reg.is_file():  # mirror the approver's verdicts into ops.certify_request.status (migration 0138)
+        print("certify_request status:", certify_status.sync(conn, reg, repo))
     print(
         "served companies:", q("select count(*) from ops.company_served_version")[0][0]
     )
