@@ -1747,3 +1747,30 @@ def test_new_filing_events_are_incremental_only_a_company_with_no_fsn_load_waits
     ms = [cohort.Member(1, "AAA", 1, "111"), cohort.Member(3, "CCC", 3, "333")]
     assert producers.new_filings(lake, ms) == 1  # AAA's missing 10-Q only
     assert lake.execute("select cik from ops.pipeline_event").fetchall() == [("111",)]
+
+
+def test_planning_is_chunked_and_committed_per_chunk(lake, monkeypatch):
+    """A 5,000-event plan was one transaction of ~30,000 round trips (the 2026-11-30 sweep plan ran past 10 minutes); it now commits
+    per chunk and asks the database about FSN once. Deferred events stay unplanned and never loop."""
+    monkeypatch.setattr(planner, "CHUNK", 5)
+    for i in range(23):
+        ev(lake, str(300 + i), "rank_change", rank_set="1-99")
+    queue(
+        lake, "399"
+    )  # a flow item: a proof_only event for it is deferred, not looped on
+    store.emit_event(
+        lake,
+        cik="399",
+        cause="rule_version",
+        versions={"rule": "proof:x", "proof_only": True, "from_stage": 4},
+        source="t",
+    )
+    rep = planner.plan_events(lake)
+    assert rep.events == 24 and rep.blocked_on_ingest + rep.queued == 23
+    assert (
+        lake.execute(
+            "select count(*) from ops.pipeline_event where planned_at is null"
+        ).fetchone()[0]
+        == 1
+    )  # the deferred one
+    assert planner._FSN_CIKS is None  # cache cleared after the run

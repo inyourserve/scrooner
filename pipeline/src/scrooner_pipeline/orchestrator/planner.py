@@ -143,8 +143,16 @@ class PlanReport:
     outcomes: dict[int, str] = field(default_factory=dict)
 
 
+_FSN_CIKS: set[str] | None = (
+    None  # set by plan_events for its run: ONE query instead of two per company (5,000-company sweeps)
+)
+CHUNK = 400  # events per transaction: progress is committed and visible, a failure loses one chunk, not the whole plan
+
+
 def _has_fsn(conn: psycopg.Connection, cik: str) -> bool:
     """True when fsn.filing holds a row for the company (or the table is absent, as in a bare test database)."""
+    if _FSN_CIKS is not None:
+        return cik in _FSN_CIKS
     if conn.execute("select to_regclass('fsn.filing')").fetchone()[0] is None:
         return True
     return (
@@ -201,57 +209,81 @@ def plan_events(
     limit: int = 5000,
 ) -> PlanReport:
     """Plan every unplanned event in one transaction. Safe to run concurrently (rows are locked skip-locked)."""
+    global _FSN_CIKS
     report = PlanReport()
     unblock_ingested(conn)
-    with conn.transaction():
-        # an event of a company outside the cohort stays unplanned: another rank set's run will take it
-        events = conn.execute(
-            """select id, cik, cause, versions from ops.pipeline_event
-               where planned_at is null and (%s::text[] is null or cik = '*' or cik = any(%s::text[]))
-               order by id limit %s for update skip locked""",
-            (
-                sorted(cohort) if cohort is not None else None,
-                sorted(cohort) if cohort is not None else None,
-                limit,
-            ),
-        ).fetchall()
-        for ev_id, cik, cause, versions in events:
-            report.events += 1
-            unscoped = False
-            if cik == "*":
-                rule_id = versions.get("rule") or versions.get("template")
-                ciks = (
-                    usage.companies(str(rule_id))
-                    if (usage is not None and rule_id)
-                    else None
-                )
-                if ciks is None:
-                    unscoped, ciks = True, []
-            else:
-                ciks = [cik]
-            if cohort is not None:
-                ciks = [c for c in ciks if c in cohort]
-            results = [
-                _plan_one(conn, ev_id, c, cause, versions, dry_run)
-                for c in sorted(set(ciks))
-            ]
-            if "deferred" in results:
-                continue  # leave the event unplanned (planned_at stays null): the next plan run retries it
-            if unscoped:
-                outcome = "unscoped"
-            elif not results:
-                outcome = "no_companies"
-            elif "queued" in results or "blocked_on_ingest" in results:
-                outcome = "queued" if "queued" in results else "blocked_on_ingest"
-            else:
-                outcome = "merged" if "merged" in results else "already_done"
-            conn.execute(
-                "update ops.pipeline_event set planned_at = now(), plan_outcome = %s where id = %s",
-                (outcome, ev_id),
-            )
-            report.outcomes[ev_id] = outcome
-            setattr(report, outcome, getattr(report, outcome) + 1)
+    if conn.execute("select to_regclass('fsn.filing')").fetchone()[0] is not None:
+        _FSN_CIKS = {r[0] for r in conn.execute("select distinct cik from fsn.filing")}
+    try:
+        remaining = limit
+        while remaining > 0:
+            with conn.transaction():
+                # an event of a company outside the cohort stays unplanned: another rank set's run will take it
+                events = conn.execute(
+                    """select id, cik, cause, versions from ops.pipeline_event
+                       where planned_at is null and (%s::text[] is null or cik = '*' or cik = any(%s::text[]))
+                         and id > %s
+                       order by id limit %s for update skip locked""",
+                    (
+                        sorted(cohort) if cohort is not None else None,
+                        sorted(cohort) if cohort is not None else None,
+                        _last_id.get(id(conn), 0),
+                        min(CHUNK, remaining),
+                    ),
+                ).fetchall()
+                if not events:
+                    break
+                _plan_chunk(conn, events, usage, cohort, dry_run, report)
+                _last_id[id(conn)] = events[-1][0]
+            remaining -= len(events)
+    finally:
+        _FSN_CIKS = None
+        _last_id.pop(id(conn), None)
     return report
+
+
+_last_id: dict[
+    int, int
+] = {}  # per connection: highest event id seen this run (deferred events stay unplanned, so paginate by id)
+
+
+def _plan_chunk(conn, events, usage, cohort, dry_run, report) -> None:
+    for ev_id, cik, cause, versions in events:
+        report.events += 1
+        unscoped = False
+        if cik == "*":
+            rule_id = versions.get("rule") or versions.get("template")
+            ciks = (
+                usage.companies(str(rule_id))
+                if (usage is not None and rule_id)
+                else None
+            )
+            if ciks is None:
+                unscoped, ciks = True, []
+        else:
+            ciks = [cik]
+        if cohort is not None:
+            ciks = [c for c in ciks if c in cohort]
+        results = [
+            _plan_one(conn, ev_id, c, cause, versions, dry_run)
+            for c in sorted(set(ciks))
+        ]
+        if "deferred" in results:
+            continue  # leave the event unplanned (planned_at stays null): the next plan run retries it
+        if unscoped:
+            outcome = "unscoped"
+        elif not results:
+            outcome = "no_companies"
+        elif "queued" in results or "blocked_on_ingest" in results:
+            outcome = "queued" if "queued" in results else "blocked_on_ingest"
+        else:
+            outcome = "merged" if "merged" in results else "already_done"
+        conn.execute(
+            "update ops.pipeline_event set planned_at = now(), plan_outcome = %s where id = %s",
+            (outcome, ev_id),
+        )
+        report.outcomes[ev_id] = outcome
+        setattr(report, outcome, getattr(report, outcome) + 1)
 
 
 def _plan_one(
