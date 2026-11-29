@@ -71,25 +71,15 @@ def list_periods(prefix: str = "") -> list[str]:
 
 
 def download(period: str, table: str, cache: Path, prefix: str = "") -> Path:
-    base, h = _storage()
+    from scrooner_pipeline.common import storage_cache
+
     target = cache / prefix / period / f"{period}_{table}.tsv.zst"
     if target.exists():
         return target
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix(".part")
-    with httpx.stream(
-        "GET",
-        f"{base}/object/{BUCKET}/{prefix}{period}/{period}_{table}.tsv.zst",
-        headers=h,
-        timeout=900,
-    ) as resp:
-        if resp.status_code != 200:
-            raise FileNotFoundError(f"{period}/{table}: HTTP {resp.status_code}")
-        with tmp.open("wb") as fh:
-            for chunk in resp.iter_bytes():
-                fh.write(chunk)
-    tmp.rename(target)
-    return target
+    # cached across jobs for the immutable quarter files; predecessors/ is never cached (storage_cache.cacheable)
+    return storage_cache.fetch_to(
+        BUCKET, f"{prefix}{period}/{period}_{table}.tsv.zst", target
+    )
 
 
 def free_gb(path: Path) -> float:

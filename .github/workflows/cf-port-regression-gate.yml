@@ -49,6 +49,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.code_ref }}
+      - name: Restore the Storage download cache (FSN quarter files, immutable; checked by size and etag in code)
+        uses: actions/cache@v4
+        with:
+          path: pipeline/.cache/storage
+          key: ${{ runner.os }}-fsn-quarters-v1-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-fsn-quarters-v1-
       - uses: astral-sh/setup-uv@v6
       - name: Tools
         run: |
@@ -68,8 +75,8 @@ jobs:
       - name: Cohort mode (run 7 pipeline)
         run: |
           set -euo pipefail
-          get() { curl -sSf -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
-                    -o "$3" "$SUPABASE_URL/storage/v1/object/fsn-notes/$1/$1_$2.tsv.zst"; }
+          # quarter files come through the shared Storage download cache (pipeline/.cache/storage, restored above)
+          get() { "$PWD/pipeline/.venv/bin/python" -m scrooner_pipeline.common.storage_cache fsn-notes "$1/$1_$2.tsv.zst" "$3"; }
           mkdir -p heads one gate
           while read -r p; do mkdir -p heads/$p; get $p sub heads/$p/${p}_sub.tsv.zst; get $p pre heads/$p/${p}_pre.tsv.zst; done < periods.txt
           python3 -I $S/cf_face_rows.py heads cohort.csv gate/face.jsonl.gz CF,IS | tail -1

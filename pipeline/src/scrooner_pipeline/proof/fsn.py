@@ -210,27 +210,12 @@ def ensure_quarter(
     missing = [f for f in files if not (d / f"{period}_{f}.tsv.zst").exists()]
     if not missing:
         return d
-    base = os.environ["SUPABASE_URL"].rstrip("/") + "/storage/v1"
-    key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
-    headers = {"Authorization": f"Bearer {key}", "apikey": key}
+    from scrooner_pipeline.common import storage_cache
+
     for f in missing:
         name = f"{period}_{f}.tsv.zst"
-        tmp = d / (name + ".part")
-        with httpx.stream(
-            "GET",
-            f"{base}/object/{BUCKET}/{period}/{name}",
-            headers=headers,
-            timeout=900,
-        ) as resp:
-            if resp.status_code != 200:
-                # 404 (absent) or 400 (a period the SEC has not published yet): not in the bucket
-                raise FileNotFoundError(
-                    f"{BUCKET}/{period}/{name}: HTTP {resp.status_code}"
-                )
-            with tmp.open("wb") as fh:
-                for chunk in resp.iter_bytes():
-                    fh.write(chunk)
-        tmp.rename(d / name)
+        # 404 (absent) or 400 (a period the SEC has not published yet) raise FileNotFoundError: not in the bucket
+        storage_cache.fetch_to(BUCKET, f"{period}/{name}", d / name)
     return d
 
 

@@ -659,6 +659,38 @@ class SqlFactSource:
             cur.execute(sql, params)
             return cur.fetchall()
 
+    def _qc(self, sql: str, params: dict):
+        """_q for the draw checker's three per-filing reads: rows come from the local read cache (egress fix,
+        common/fsn_read_cache) while the filing's fsn.filing.src_sha256 is unchanged. The rows depend only on the
+        accession (and the period ends for the fact read, which are part of the key); other SQL goes straight to _q."""
+        if sql not in (
+            dck.FILING_FACT_SQL,
+            dck.FILING_LINE_SQL,
+            dck.FILING_CALC_SQL,
+        ):
+            return self._q(sql, params)
+        from scrooner_pipeline.common import fsn_read_cache as rc
+
+        acc = list(params["acc"])
+        if not rc.enabled():
+            return self._q(sql, params)
+        try:
+            shas = rc.filing_shas(self.conn, acc)
+        except Exception:
+            return self._q(sql, params)
+        extra = hashlib.sha256(
+            (sql + "|" + ",".join(params.get("pe", ()))).encode()
+        ).hexdigest()
+
+        def fetch(missing):
+            by: dict = {}
+            for r in self._q(sql, {**params, "acc": missing}):
+                by.setdefault(r[0], []).append(r)
+            return by
+
+        got = rc.rows_by_key("draw_check", extra, acc, shas, fetch)
+        return [r for a in acc for r in got.get(a, [])]
+
     def facts(self, accessions, tags):
         return [
             _fact(r)
@@ -691,11 +723,11 @@ class SqlFactSource:
 
     def filing_facts(self, accessions, period_ends):
         """The automated draw checker's own read of the cited filings (draw_check.FILING_FACT_SQL)."""
-        return dck.sql_filing_facts(self._q, accessions, period_ends)
+        return dck.sql_filing_facts(self._qc, accessions, period_ends)
 
     def filing_calc(self, accessions):
         """The cited filings' calculation arcs (draw_check.FILING_CALC_SQL)."""
-        return dck.sql_filing_calc(self._q, accessions)
+        return dck.sql_filing_calc(self._qc, accessions)
 
     def identity_facts(self, cik, tags):
         """The identity web's operands: the company's own undimensioned facts of `tags` (any duration) and the first

@@ -96,18 +96,30 @@ class SupabaseStorageClient:
                 return None
             raise
 
+    def download(self, object_path: str, expected_sha256: str | None = None) -> bytes:
+        """Returns the full object bytes, through the local immutable-object
+        cache (common/storage_cache: raw `sec/...` paths only; size+etag
+        checked against head(), plus sha256 when the caller knows it; any
+        cache problem falls back to the download below). integrity.py's
+        existence check deliberately uses head(), never this.
+        """
+        from scrooner_pipeline.common import storage_cache
+
+        return storage_cache.read_bytes(
+            BUCKET,
+            object_path,
+            download=lambda: self._download_uncached(object_path),
+            info=lambda: self.head(object_path),
+            expected_sha256=expected_sha256,
+        )
+
     @retry(
         retry=HTTP_RETRY,
         stop=stop_after_attempt(5),
         wait=wait_exponential(multiplier=1, min=1, max=30),
         reraise=True,
     )
-    def download(self, object_path: str) -> bytes:
-        """Downloads and returns the full object bytes. Used only by
-        integrity.py's hash-reverification path -- deliberately NOT used by
-        the existence check (head(), above), so confirming a multi-MB
-        companyfacts payload still exists never requires transferring it.
-        """
+    def _download_uncached(self, object_path: str) -> bytes:
         response = self._client.get(f"/object/{BUCKET}/{object_path}")
         response.raise_for_status()
         return response.content
