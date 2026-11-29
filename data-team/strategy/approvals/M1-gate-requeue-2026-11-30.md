@@ -38,3 +38,11 @@ where l.verdict = 'DISAGREE';
 ```
 The query is my reconstruction of Ritwik's join (latest proof per company, data point, grain, period; display-state row = template); the numbers
 differ from his 159 because proofs have moved since. The exception-queue workflow and every orchestrator plan run now keep it at 0.
+
+## Correction 2026-11-30 (Ritwik's review e674652aa): the `_resolved` names
+The first join matched `cell_display_state.data_point = cell_proof.data_point_name` exactly, but most proof rows are named `<dp>_resolved`
+(`certification.model.base_name`), so most template DISAGREE cells never entered it. Fix 5c8bae3c1: `live_disagree_rows` and the count both
+normalize the proof name with the same expression (`exception_queue.BASE_NAME_SQL`, parity-tested against `base_name`), latest proof per
+(company, base name, grain, period). Fixture: a `equity_resolved` proof must queue (fails without the regexp). Live re-sync: 19 new rows,
+none closed. Re-count with the corrected join: **167 latest-DISAGREE template cells, 0 unqueued.**
+Replace `data_point_name` in the query above by `case when data_point_name = 'revenue_sanity_resolved' then 'revenue' else regexp_replace(data_point_name, '_resolved$', '') end` in the `distinct on` and select.
