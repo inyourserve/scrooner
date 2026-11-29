@@ -39,6 +39,7 @@ from scrooner_pipeline.proof.identities import (
 from scrooner_pipeline.proof.perimeter import apply_perimeter
 from scrooner_pipeline.proof.prove import DETECTOR_VERSION, RULE_ID, Proof, prove_cell
 from scrooner_pipeline.proof.rules import (
+    RULES,
     RULES_KEY,
     reproof_rules,
     rules_used,
@@ -283,6 +284,20 @@ def write_proofs(conn: psycopg.Connection, proofs: list[Proof]) -> int:
     return len(rows)
 
 
+def fresh_rules_moved(
+    stored: dict[str, int] | None, shown: Any, fresh_checks: dict[str, Any]
+) -> set[str]:
+    """Rules the fresh proof used at a version the stored row did not run (a legacy row ran each at its
+    legacy_version). Pure."""
+    used = rules_used(shown, fresh_checks)
+    eff = (
+        dict(stored)
+        if stored is not None
+        else {rid: RULES[rid].legacy_version for rid in used}
+    )
+    return {rid for rid, v in used.items() if eff.get(rid) != v}
+
+
 def scope_proofs(
     conn: psycopg.Connection,
     company_id: int,
@@ -320,6 +335,9 @@ def scope_proofs(
         rid, _dv, checks = row
         rec = stored_rules(checks)
         reasons = reproof_rules(rec, s, checks)
+        # a rule the FRESH proof ran that the stored row did not run at that version (a new check-key rule such as
+        # identity_costs_and_expenses: its key exists only in the fresh checks, so the stored checks never name it)
+        reasons = sorted(set(reasons) | fresh_rules_moved(rec, s, p.checks))
         if reasons:
             to_write.append(p)
             why.update(reasons)
