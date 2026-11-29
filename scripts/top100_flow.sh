@@ -30,6 +30,9 @@ ln -s $REPO/pipeline/.venv $W/pipeline/.venv; cd $W
 set -a; source $REPO/pipeline/.env; set +a
 }
 [ -n "$CI_MODE" ] && { W=$REPO; cd $W; }
+# optional rank source for the coverage export (any CSV with rank, ticker, company_id): an ARRAY, because zsh does not word-split an
+# unquoted ${VAR:+--flag $VAR} (the flag and its value arrived as one argument)
+RANK_SRC=(); [ -n "${TOP100_RANK_SOURCE:-}" ] && RANK_SRC=(--rank-source "$TOP100_RANK_SOURCE")
 export SCROONER_RULES_ENABLED=company_tag_map.select@1 PYTHONPATH=pipeline/src
 PY=$W/pipeline/.venv/bin/python
 echo "code: $(git rev-parse --short HEAD)"
@@ -70,7 +73,7 @@ plan b; proof b
 # transaction per exported company. The held re-export below writes it again so the table matches the final state.
 # --company-ids: this job exports ONLY its own company (scale plan 2026-11-17 section 6 item 1; the full export was ~5 of
 # the 8 chain minutes and O(N^2) over a run). The publish job merges the rows into the committed files on main.
-mkdir -p $O/coverage; PYTHONPATH=pipeline/src $PY pipeline/scripts/top100_coverage.py $O/coverage --write-display-state --company-ids $IDS ${TOP100_RANK_SOURCE:+--rank-source $TOP100_RANK_SOURCE} > $O/coverage.txt 2>&1
+mkdir -p $O/coverage; PYTHONPATH=pipeline/src $PY pipeline/scripts/top100_coverage.py $O/coverage --write-display-state --company-ids $IDS ${RANK_SRC[@]} > $O/coverage.txt 2>&1
 # Certified-company regression guard: a certified company (approvals/<TICKER>-certificate-*.md on main) must keep every
 # certified cell (PROVEN/REASON/DERIVED, same shown_value). On a regression its rows are restored from the first
 # rewrite's before-image (bi_a), the proof is re-run so verdicts match, and the flow line says HELD_CERTIFIED.
@@ -93,7 +96,7 @@ for c in ${(s:,:)IDS}; do
     PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map restore-before-image --company-id $c --dir $O/bi_a --apply > $O/restore_$c.txt 2>&1 || { tail -3 $O/restore_$c.txt; HELD[$c]=RESTORE_FAILED; continue; }
     cut -c1-220 $O/restore_$c.txt
     PGOPTIONS=$PG $PY -c "import sys; from scrooner_pipeline.jobs.proof import app; sys.argv=['p','run','--ciks','$ck','--report','$O/proof_held_$ck.jsonl','--write']; app()" > $O/proof_held_$ck.log 2>&1 || { tail -2 $O/proof_held_$ck.log; HELD[$c]=REPROOF_FAILED; continue; }
-    mkdir -p $O/coverage_held; PYTHONPATH=pipeline/src $PY pipeline/scripts/top100_coverage.py $O/coverage_held --write-display-state --company-ids $IDS ${TOP100_RANK_SOURCE:+--rank-source $TOP100_RANK_SOURCE} > $O/coverage_held.txt 2>&1
+    mkdir -p $O/coverage_held; PYTHONPATH=pipeline/src $PY pipeline/scripts/top100_coverage.py $O/coverage_held --write-display-state --company-ids $IDS ${RANK_SRC[@]} > $O/coverage_held.txt 2>&1
     HELD[$c]=HELD_CERTIFIED
   elif [ $g -ne 0 ]; then HELD[$c]=GUARD_ERROR; fi
 done

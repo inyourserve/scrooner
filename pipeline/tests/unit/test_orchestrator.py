@@ -1403,9 +1403,7 @@ def test_rank_source_is_the_5000_universe_and_the_flow_passes_it_to_the_coverage
         and (ROOT_REPO / cohort.SUMMARY).is_file()
     )
     flow = (ROOT_REPO / "scripts/top100_flow.sh").read_text()
-    assert (
-        flow.count("${TOP100_RANK_SOURCE:+--rank-source $TOP100_RANK_SOURCE}") == 2
-    )  # both coverage exports
+    assert flow.count("${RANK_SRC[@]}") == 2  # both coverage exports
     m = cohort.summary_members(ROOT_REPO)
     assert len(m) >= 4900 and m[0][0] == 1 and max(r[0] for r in m) >= 5000
 
@@ -1449,3 +1447,32 @@ def test_a_swallowed_coverage_export_failure_names_its_cause(conn, tmp_path):
     (run / "coverage").mkdir()
     (run / "coverage/top100-coverage-summary.csv").write_text("a\n")
     assert r.stage4(worker.Item(1, "1", 3, [], {}, False, 0)).status == "done"
+
+
+def test_flow_passes_the_rank_source_as_two_zsh_arguments():
+    """Regression 2026-11-29: `${VAR:+--rank-source $VAR}` is ONE word in zsh, so the coverage export died with
+    'unknown option --rank-source /path' and five companies dead-lettered."""
+    import shutil
+    import subprocess as sp
+
+    zsh = shutil.which("zsh")
+    if not zsh:
+        pytest.skip("zsh not installed")
+    flow = (ROOT_REPO / "scripts/top100_flow.sh").read_text()
+    line = next(ln for ln in flow.splitlines() if ln.startswith("RANK_SRC=()"))
+    out = sp.run(
+        [
+            zsh,
+            "-c",
+            f'TOP100_RANK_SOURCE="/a b/u.csv"; {line}; printf "%s|" "${{RANK_SRC[@]}}"',
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert out.stdout == "--rank-source|/a b/u.csv|", out.stdout + out.stderr
+    unset = sp.run(
+        [zsh, "-c", f"unset TOP100_RANK_SOURCE; {line}; echo ${{#RANK_SRC[@]}}"],
+        capture_output=True,
+        text=True,
+    )
+    assert unset.stdout.strip() == "0"
