@@ -274,7 +274,7 @@ def reap_expired(conn: psycopg.Connection) -> int:
     ]
     n = 0
     for wid in ids:
-        row = {}
+        row: dict[str, Any] = {}
 
         def upd(wid=wid, row=row):
             r = conn.execute(
@@ -519,7 +519,7 @@ def run_item(
                     raise
                 _checkpoint(conn, item, stage, res)
             if only_through is not None and stage == only_through:
-                res = _guarded(
+                released = _guarded(
                     conn,
                     item.id,
                     lambda: conn.execute(
@@ -529,7 +529,7 @@ def run_item(
                     ),
                 )
                 conn.commit()
-                return res or "released"
+                return released or "released"
         po = is_proof_only(
             item.versions
         )  # a re-prove writes proofs only: no served versions, no dead-letter resolution
@@ -541,7 +541,7 @@ def run_item(
         )
         return "done"
     except Blocked as e:
-        res = _guarded(
+        blocked = _guarded(
             conn,
             item.id,
             lambda: conn.execute(
@@ -550,7 +550,7 @@ def run_item(
                 (e.status, str(e)[:4000], item.id),
             ),
         )
-        return res or e.status
+        return blocked or e.status
     except StageError as e:
         return fail(conn, item, e, e.stage or stage, backoff_base=backoff_base)
     except (
