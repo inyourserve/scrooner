@@ -307,19 +307,25 @@ def _plan_one(
             ).fetchone()
         ):
             return "already_done"
-        wid = conn.execute(
-            """insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, dry_run, status)
-               values (%s, %s, %s, %s::jsonb, %s, %s, %s) returning id""",
-            (
-                cik,
-                from_stage,
-                [cause],
-                json.dumps(cand, sort_keys=True),
-                versions_hash(cand),
-                dry_run,
-                "blocked_on_ingest" if blocked else "pending",
-            ),
-        ).fetchone()[0]
+        try:
+            with conn.transaction():  # savepoint: a concurrent planner may insert the same company's queued item between our select and insert
+                wid = conn.execute(
+                    """insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, dry_run, status)
+                       values (%s, %s, %s, %s::jsonb, %s, %s, %s) returning id""",
+                    (
+                        cik,
+                        from_stage,
+                        [cause],
+                        json.dumps(cand, sort_keys=True),
+                        versions_hash(cand),
+                        dry_run,
+                        "blocked_on_ingest" if blocked else "pending",
+                    ),
+                ).fetchone()[0]
+        except psycopg.errors.UniqueViolation:
+            return _plan_one(
+                conn, ev_id, cik, cause, ev_versions, dry_run
+            )  # the queued item exists now: merge into it
         outcome = "blocked_on_ingest" if blocked else "queued"
     else:
         wid, old_stage, causes, old_versions, old_status = queued

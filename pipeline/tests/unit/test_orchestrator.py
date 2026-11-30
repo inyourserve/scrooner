@@ -1831,3 +1831,181 @@ def test_pooler_max_client_errors_are_transient():
         1, "psycopg.OperationalError: FATAL: max client connections reached", 4
     )
     assert isinstance(e, worker.Transient)
+
+
+# ---- a second dispatch for a company that already has a queued item merges, never crashes (2026-11-30) ------------------
+def _two_items(conn, cik="1", sibling_status="pending"):
+    """An EXPIRED running item and, for the same company, a queued sibling (what a re-dispatch leaves behind)."""
+    conn.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, locked_by, lease_expires_at) "
+        "values (%s, 4, '{rule_version}', %s::jsonb, repeat('a',64), 'running', 'w', now() - interval '1 minute')",
+        (
+            cik,
+            json.dumps(
+                {
+                    "rule_version": [
+                        {"reprove": "old", "proof_only": True, "from_stage": 4}
+                    ]
+                }
+            ),
+        ),
+    )
+    conn.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status) "
+        "values (%s, 4, '{rule_version}', %s::jsonb, repeat('b',64), %s)",
+        (
+            cik,
+            json.dumps(
+                {
+                    "rule_version": [
+                        {"reprove": "new", "proof_only": True, "from_stage": 4}
+                    ]
+                }
+            ),
+            sibling_status,
+        ),
+    )
+    return conn.execute(
+        "select id from ops.work_item where status = 'running'"
+    ).fetchone()[0]
+
+
+def test_reaping_an_expired_item_whose_company_has_a_queued_item_folds_instead_of_crashing(
+    conn,
+):
+    old = _two_items(conn)
+    assert (
+        worker.reap_expired(conn) == 1
+    )  # was psycopg.errors.UniqueViolation on every shard
+    st = dict(conn.execute("select id, status from ops.work_item").fetchall())
+    assert st[old] == "dead" and sorted(st.values()) == ["dead", "pending"]
+    labels = conn.execute(
+        "select versions from ops.work_item where status = 'pending'"
+    ).fetchone()[0]["rule_version"]
+    assert {v["reprove"] for v in labels} == {
+        "old",
+        "new",
+    }  # both labels survive in the one queued row
+    assert (
+        conn.execute(
+            "select error_class from ops.work_item where id = %s", (old,)
+        ).fetchone()[0]
+        == "superseded"
+    )
+    assert (
+        conn.execute("select count(*) from ops.work_dead_letter").fetchone()[0] == 0
+    )  # not a failure
+
+
+def test_a_transient_failure_release_and_block_fold_into_the_queued_item(conn):
+    for mode in ("fail", "release", "blocked"):
+        conn.execute("delete from ops.work_item")
+        old = _two_items(conn, sibling_status="retry_wait")
+        conn.execute(
+            "update ops.work_item set lease_expires_at = now() + interval '1 hour' where id = %s",
+            (old,),
+        )
+        it = worker.Item(old, "1", 4, ["rule_version"], {}, False, 0)
+        if mode == "fail":
+            assert (
+                worker.fail(conn, it, worker.Transient("503"), 4, backoff_base=0)
+                == "superseded"
+            )
+        elif mode == "release":
+
+            class R:
+                def run(self, stage, item):
+                    return worker.StageResult("done", {})
+
+            assert worker.run_item(conn, it, R(), only_through=4) == "superseded"
+        else:
+
+            class B:
+                def run(self, stage, item):
+                    raise worker.Blocked("no resolver", "blocked_on_resolver")
+
+            assert worker.run_item(conn, it, B()) == "superseded"
+        assert (
+            conn.execute(
+                "select count(*) from ops.work_item where status in ('pending','retry_wait','blocked_on_resolver')"
+            ).fetchone()[0]
+            == 1
+        ), mode
+
+
+def test_a_concurrent_planner_that_wins_the_insert_race_makes_the_loser_merge(conn):
+    """Two re-proves dispatched at once: both select 'no queued item', one inserts first; the other must merge, not crash."""
+    import threading
+
+    ev(conn, "5", "rule_version", reprove="a", proof_only=True, from_stage=4)
+    ev(conn, "5", "rule_version", reprove="b", proof_only=True, from_stage=4)
+    ids = [
+        r[0]
+        for r in conn.execute(
+            "select id from ops.pipeline_event order by id"
+        ).fetchall()
+    ]
+    real = conn.execute
+    inserted = []
+
+    class Racing:
+        """Wraps the connection: right after the loser's select it lets the 'other planner' insert the sibling."""
+
+        def __init__(self, c):
+            self.c = c
+
+        def transaction(self):
+            return self.c.transaction()
+
+        def execute(self, sql, *a, **k):
+            r = self.c.execute(sql, *a, **k)
+            if "from ops.work_item" in sql and "for update" in sql and not inserted:
+                inserted.append(1)
+                other = (
+                    psycopg.connect(
+                        self.c.info.dsn.replace("password=", "password="),
+                        autocommit=True,
+                    )
+                    if False
+                    else None
+                )
+                self.c.execute(
+                    "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash) values ('5',4,'{rule_version}', %s::jsonb, repeat('c',64))",
+                    (
+                        json.dumps(
+                            {
+                                "rule_version": [
+                                    {
+                                        "reprove": "winner",
+                                        "proof_only": True,
+                                        "from_stage": 4,
+                                    }
+                                ]
+                            }
+                        ),
+                    ),
+                )
+            return r
+
+    out = planner._plan_one(
+        Racing(conn),
+        ids[0],
+        "5",
+        "rule_version",
+        {"reprove": "a", "proof_only": True, "from_stage": 4},
+        False,
+    )
+    assert out == "merged"
+    assert (
+        conn.execute(
+            "select count(*) from ops.work_item where cik = '5' and status = 'pending'"
+        ).fetchone()[0]
+        == 1
+    )
+    labels = {
+        v["reprove"]
+        for v in conn.execute(
+            "select versions from ops.work_item where cik = '5'"
+        ).fetchone()[0]["rule_version"]
+    }
+    assert labels == {"winner", "a"}

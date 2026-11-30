@@ -195,31 +195,114 @@ def worker_id() -> str:
     return f"{socket.gethostname()}:{os.getpid()}:{os.environ.get('GITHUB_RUN_ID', 'local')}"
 
 
-def reap_expired(conn: psycopg.Connection) -> int:
-    """A running item whose lease ran out (crashed worker) counts as one failed attempt and goes back to the queue."""
-    cur = conn.execute(
-        """update ops.work_item set
-              status = case when attempts + 1 >= %s then 'dead' else 'retry_wait' end,
-              attempts = attempts + 1, locked_by = null, lease_expires_at = null, updated_at = now(),
-              last_error = 'lease expired (worker crashed or timed out)', error_class = 'lease_expired',
-              next_attempt_at = now()
-           where status = 'running' and lease_expires_at < now() returning id, cik, status, attempts""",
-        (MAX_ATTEMPTS,),
+QUEUED = ("pending", "retry_wait", "blocked_on_ingest", "blocked_on_resolver")
+
+
+def _merge_versions(a: dict, b: dict) -> dict:
+    out = {k: list(v) if isinstance(v, list) else v for k, v in a.items()}
+    for k, v in b.items():
+        if isinstance(v, list):
+            cur = out.setdefault(k, [])
+            for x in v:
+                if x not in cur:
+                    cur.append(x)
+            cur.sort(key=lambda d: json.dumps(d, sort_keys=True))
+        else:
+            out.setdefault(k, v)
+    return out
+
+
+def _fold(conn, wid: int) -> int | None:
+    """A company has ONE queued item (index work_item_one_queued_per_cik). When this item would become a second one (a re-dispatch
+    while a queued item exists, a reaped or failed item whose company was re-planned), its labels and stages are merged into the
+    queued one and this item is retired as `superseded` (dead, no dead letter): never a crash, never a lost request."""
+    from .store import versions_hash
+
+    me = conn.execute(
+        "select cik, dry_run, from_stage, causes, versions from ops.work_item where id = %s",
+        (wid,),
+    ).fetchone()
+    if me is None:
+        return None
+    cik, dry, stage, causes, vers = me
+    sib = conn.execute(
+        """select id, from_stage, causes, versions from ops.work_item
+           where cik = %s and dry_run = %s and id <> %s and status = any(%s) order by id limit 1 for update""",
+        (cik, dry, wid, list(QUEUED)),
+    ).fetchone()
+    if sib is not None:
+        sid, sstage, scauses, svers = sib
+        merged = _merge_versions(svers, vers)
+        new_stage = min(sstage, stage, key=stage_index)
+        conn.execute(
+            "update ops.work_item set versions = %s::jsonb, versions_hash = %s, from_stage = %s, causes = %s, updated_at = now() where id = %s",
+            (
+                json.dumps(merged, sort_keys=True),
+                versions_hash(merged),
+                new_stage,
+                sorted(set(scauses) | set(causes)),
+                sid,
+            ),
+        )
+    conn.execute(
+        """update ops.work_item set status = 'dead', error_class = 'superseded', last_error = %s, locked_by = null,
+              lease_expires_at = null, finished_at = now(), updated_at = now() where id = %s""",
+        (f"folded into queued item {sib[0] if sib else '?'}", wid),
     )
-    rows = cur.fetchall()
-    for wid, cik, status, attempts in rows:
-        if status == "dead":
-            _dead_letter(
-                conn,
-                wid,
-                cik,
-                None,
-                "lease_expired",
-                "lease expired (worker crashed or timed out)",
-                attempts,
-            )
+    return sib[0] if sib else None
+
+
+def _guarded(conn, wid: int, update: Callable[[], Any]) -> str | None:
+    """Run a status update that may make this item a second queued one; fold on the unique violation. None = it applied."""
+    try:
+        with conn.transaction():
+            update()
+        return None
+    except psycopg.errors.UniqueViolation:
+        _fold(conn, wid)
+        return "superseded"
+
+
+def reap_expired(conn: psycopg.Connection) -> int:
+    """A running item whose lease ran out (crashed worker) counts as one failed attempt and goes back to the queue (or is folded
+    into the queued item the company already has)."""
+    ids = [
+        r[0]
+        for r in conn.execute(
+            "select id from ops.work_item where status = 'running' and lease_expires_at < now() order by id"
+        ).fetchall()
+    ]
+    n = 0
+    for wid in ids:
+        row = {}
+
+        def upd(wid=wid, row=row):
+            r = conn.execute(
+                """update ops.work_item set
+                      status = case when attempts + 1 >= %s then 'dead' else 'retry_wait' end,
+                      attempts = attempts + 1, locked_by = null, lease_expires_at = null, updated_at = now(),
+                      last_error = 'lease expired (worker crashed or timed out)', error_class = 'lease_expired',
+                      next_attempt_at = now()
+                   where id = %s and status = 'running' and lease_expires_at < now() returning cik, status, attempts""",
+                (MAX_ATTEMPTS, wid),
+            ).fetchone()
+            row["r"] = r
+
+        if _guarded(conn, wid, upd) is None and row.get("r"):
+            cik, status, attempts = row["r"]
+            if status == "dead":
+                _dead_letter(
+                    conn,
+                    wid,
+                    cik,
+                    None,
+                    "lease_expired",
+                    "lease expired (worker crashed or timed out)",
+                    attempts,
+                )
+        n += 1
     conn.commit()
-    return len(rows)
+    return n
 
 
 def _need_autocommit(conn) -> None:
@@ -359,12 +442,18 @@ def fail(
     status = "dead" if dead else "retry_wait"
     delay = backoff_base * 4 ** (attempts - 1)
     conn.rollback()
-    conn.execute(
-        """update ops.work_item set status = %s, attempts = %s, last_error = %s, error_class = %s, locked_by = null,
-              lease_expires_at = null, updated_at = now(), finished_at = case when %s then now() else null end,
-              next_attempt_at = now() + make_interval(secs => %s) where id = %s""",
-        (status, attempts, str(exc)[:4000], cls, dead, delay, item.id),
+    res = _guarded(
+        conn,
+        item.id,
+        lambda: conn.execute(
+            """update ops.work_item set status = %s, attempts = %s, last_error = %s, error_class = %s, locked_by = null,
+                  lease_expires_at = null, updated_at = now(), finished_at = case when %s then now() else null end,
+                  next_attempt_at = now() + make_interval(secs => %s) where id = %s""",
+            (status, attempts, str(exc)[:4000], cls, dead, delay, item.id),
+        ),
     )
+    if res == "superseded":
+        return res  # the company was re-planned meanwhile: this item's labels now live in the queued one
     if dead:
         _dead_letter(conn, item.id, item.cik, stage, cls, str(exc), attempts)
     conn.commit()
@@ -430,13 +519,17 @@ def run_item(
                     raise
                 _checkpoint(conn, item, stage, res)
             if only_through is not None and stage == only_through:
-                conn.execute(
-                    "update ops.work_item set status = 'pending', locked_by = null, lease_expires_at = null, "
-                    "updated_at = now() where id = %s",
-                    (item.id,),
+                res = _guarded(
+                    conn,
+                    item.id,
+                    lambda: conn.execute(
+                        "update ops.work_item set status = 'pending', locked_by = null, lease_expires_at = null, "
+                        "updated_at = now() where id = %s",
+                        (item.id,),
+                    ),
                 )
                 conn.commit()
-                return "released"
+                return res or "released"
         po = is_proof_only(
             item.versions
         )  # a re-prove writes proofs only: no served versions, no dead-letter resolution
@@ -448,12 +541,16 @@ def run_item(
         )
         return "done"
     except Blocked as e:
-        conn.execute(
-            "update ops.work_item set status = %s, locked_by = null, lease_expires_at = null, updated_at = now(), "
-            "last_error = %s where id = %s",
-            (e.status, str(e)[:4000], item.id),
+        res = _guarded(
+            conn,
+            item.id,
+            lambda: conn.execute(
+                "update ops.work_item set status = %s, locked_by = null, lease_expires_at = null, updated_at = now(), "
+                "last_error = %s where id = %s",
+                (e.status, str(e)[:4000], item.id),
+            ),
         )
-        return e.status
+        return res or e.status
     except StageError as e:
         return fail(conn, item, e, e.stage or stage, backoff_base=backoff_base)
     except (
@@ -504,6 +601,7 @@ def work_loop(
         "dead": 0,
         "blocked_on_ingest": 0,
         "blocked_on_resolver": 0,
+        "superseded": 0,
     }
     who = worker_id()
     n = 0
