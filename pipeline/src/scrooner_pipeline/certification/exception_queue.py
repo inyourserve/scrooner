@@ -56,6 +56,9 @@ CHUNK = 1000
 STATEMENT_TIMEOUT_MS = 120_000
 UNRECORDED_JUDGE = "unrecorded"  # registry.csv has no judge-version column yet
 COVERAGE = "data-team/strategy/top100-coverage.csv"
+# per-company OPEN cells, rewritten by every flow/orchestrator run (the per-cell COVERAGE file is no longer committed: its
+# last commit on main is 2026-11-16, so 100% of the OPEN rows loaded from it on 2026-11-29 were two weeks old)
+OPEN_SHOWN = "data-team/strategy/open-shown"
 REGISTRY = "data-team/strategy/approvals/registry.csv"
 READS = "data-team/strategy/approvals/reads"
 DRILL = "data-team/tags/rules/inbox/drill-auto.csv"
@@ -102,39 +105,49 @@ def _dec(v) -> str | None:
         return None
 
 
+def _open_cell_row(r: dict, sha: str, path: str) -> Row:
+    disagree = r["class"] == "DISAGREE"
+    kind = "DISAGREE" if disagree else "OPEN"
+    code = r["reason_code"] or "no_reason_code"
+    family = code if disagree else f"{r['class']}:{code}"
+    cell = f"{r['data_point']}|{r['fiscal_year']}|{r['period_end']}"
+    loc = " ".join(x for x in (r["accession"], r["r_page"]) if x) or None
+    val = _dec(r["shown_value"])
+    detail = f"proof_verdict={r['proof_verdict']}" if "proof_verdict" in r else f"work={r.get('work', '')}"
+    return Row(
+        idempotency_key=f"{kind}|{r['company_id']}|{cell}",
+        kind=kind,
+        cell_key=cell,
+        root_cause_family=family,
+        owner_lane="proof" if disagree else "resolver",
+        ticker=r["ticker"],
+        company_id=int(r["company_id"]),
+        data_point=r["data_point"],
+        period_end=r["period_end"] or None,
+        detail=detail + (f" shown_value={val}" if val else ""),
+        source_sha=sha,
+        source_path=path,
+        evidence_locator=loc,
+    )
+
+
 def coverage_rows(root: Path = ROOT) -> list[Row]:
+    """OPEN and DISAGREE cells. Source: the per-company open-shown files when that directory has any (the flow and the
+    orchestrator rewrite one per company; a company without a file has no open cell), else the legacy per-cell export."""
+    files = sorted((root / OPEN_SHOWN).glob("*.csv")) if (root / OPEN_SHOWN).is_dir() else []
+    out: list[Row] = []
+    if files:
+        for f in files:
+            sha, rel = _sha(f), f"{OPEN_SHOWN}/{f.name}"
+            with f.open(newline="", encoding="utf-8") as fh:
+                out.extend(_open_cell_row(r, sha, rel) for r in csv.DictReader(fh))
+        return out
     path = root / COVERAGE
     sha = _sha(path)
-    out: list[Row] = []
     with path.open(newline="", encoding="utf-8") as fh:
         for r in csv.DictReader(fh):
-            if r["display"] != "OPEN":
-                continue
-            disagree = r["class"] == "DISAGREE"
-            kind = "DISAGREE" if disagree else "OPEN"
-            code = r["reason_code"] or "no_reason_code"
-            family = code if disagree else f"{r['class']}:{code}"
-            cell = f"{r['data_point']}|{r['fiscal_year']}|{r['period_end']}"
-            loc = " ".join(x for x in (r["accession"], r["r_page"]) if x) or None
-            val = _dec(r["shown_value"])
-            out.append(
-                Row(
-                    idempotency_key=f"{kind}|{r['company_id']}|{cell}",
-                    kind=kind,
-                    cell_key=cell,
-                    root_cause_family=family,
-                    owner_lane="proof" if disagree else "resolver",
-                    ticker=r["ticker"],
-                    company_id=int(r["company_id"]),
-                    data_point=r["data_point"],
-                    period_end=r["period_end"] or None,
-                    detail=f"proof_verdict={r['proof_verdict']}"
-                    + (f" shown_value={val}" if val else ""),
-                    source_sha=sha,
-                    source_path=COVERAGE,
-                    evidence_locator=loc,
-                )
-            )
+            if r["display"] == "OPEN":
+                out.append(_open_cell_row(r, sha, COVERAGE))
     return out
 
 

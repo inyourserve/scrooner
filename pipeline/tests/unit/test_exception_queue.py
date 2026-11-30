@@ -456,6 +456,49 @@ def test_sync_closes_what_the_sources_no_longer_list_and_fails_closed(db, tmp_pa
     )
 
 
+def test_open_cells_come_from_the_per_company_open_shown_files_not_the_stale_export(
+    tmp_path,
+):
+    """2026-11-30: every OPEN row was loaded from top100-coverage.csv, whose last commit on main is 2026-11-16 (the hourly
+    job no longer commits it); 103 of 117 no_value_no_reason cells had been resolved since. When
+    data-team/strategy/open-shown/*.csv exists it is the only OPEN/DISAGREE source: a cell only the old export lists is
+    not queued, and a company with no file has no open cell."""
+    head = "work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts\n"
+    root = _tree(
+        tmp_path,
+        [
+            _cov("OPEN", "BLANK", "no_value_no_reason", dp="stale_dp", cid="7"),
+            _cov(
+                "OPEN",
+                "UNCHECKED",
+                "no_proof_row",
+                dp="gone_company",
+                cid="8",
+                ticker="BBB",
+            ),
+        ],
+    )
+    d = root / eq.OPEN_SHOWN
+    d.mkdir(parents=True)
+    (d / "AAA.csv").write_text(
+        head
+        + "proof,1,AAA,7,revenue,2020,2020-12-31,UNCHECKED,proof_is_for_another_value,,1500,0001-20-1,R4.htm,\n"
+        + "verifier,1,AAA,7,capex,2020,2020-12-31,DISAGREE,identity_break,,20,0001-20-1,R8.htm,\n"
+    )
+    got = {(r.kind, r.root_cause_family, r.data_point) for r in eq.coverage_rows(root)}
+    assert got == {
+        ("OPEN", "UNCHECKED:proof_is_for_another_value", "revenue"),
+        ("DISAGREE", "identity_break", "capex"),
+    }
+    # no open-shown files: the legacy export is the source again
+    for f in d.glob("*.csv"):
+        f.unlink()
+    assert {r.data_point for r in eq.coverage_rows(root)} == {
+        "stale_dp",
+        "gone_company",
+    }
+
+
 def _proof_stubs(c):
     """Minimal core/analytics tables with the columns the live DISAGREE source reads (same names as 0114/0130)."""
     c.execute("create schema if not exists core")
