@@ -1267,11 +1267,93 @@ def direct_cells(
                 "_filed": meta[c.accession][1],
                 "_dcml_keys": [],
                 "_structural_direct": True,
+                # the authority rule's input (cell_rules): undimensioned SEC-fact parts only, never a fix / dropped / printed-zero one
+                "_restate": (
+                    (
+                        name.removesuffix("_resolved"),
+                        str(te.year),
+                        te.isoformat(),
+                        0 if grain == "I" else 4,
+                        c.accession,
+                        [
+                            (p[1], "", (1 if c.decision == "mapped" else signs[i]))
+                            for i, p in enumerate(parts)
+                        ],
+                        served,
+                    )
+                    if not (fix_src or drop_src or zero_src)
+                    and not any("[" in p[1] for p in parts)
+                    and c.decision in ("mapped", "component_sum")
+                    else None
+                ),
             }
         )
+    apply_authoritative_copy(conn, cells, meta, stats)
     stats["served"] = len(cells)
     stats["no_claim_row"] = unclaimed(rows, cells, periods, concept_info)
     return cells, stats
+
+
+def apply_authoritative_copy(conn, cells: list[dict], meta: dict, stats: dict) -> None:
+    """Decision 12 (2026-11-29), once, in mapper/cell_rules: a served cell shows the value of the LATEST filing that prints its
+    period as a face column, badge `restated`. Cells that carry `_restate` are judged in one batch; a differing latest copy replaces
+    value, filing and fact ids, and the note starts with the `restated` marker. Cells with no face filing, a note-only figure or no
+    identity keep their value. Listed in stats['restated']."""
+    from scrooner_pipeline.certification import display_cert as dc
+    from scrooner_pipeline.mapper import cell_rules as cr
+
+    todo = [c for c in cells if c.get("_restate")]
+    if not todo:
+        return
+    won = cr.authoritative_copies([c["_restate"] for c in todo], dc.SqlFactSource(conn))
+    if not won:
+        return
+    accs = sorted({w.accession for w in won.values()} - set(meta))
+    with conn.cursor() as cur:
+        if accs:
+            cur.execute(
+                "select accession_number, id, filing_date, form, period_of_report from core.filing where accession_number = any(%s)",
+                (accs,),
+            )
+            for a, i, fd, form, por in cur.fetchall():
+                meta[a] = (i, fd, form, por)
+            gone = sorted(set(accs) - set(meta))
+            if gone:
+                cur.execute(
+                    "select accession, id, accepted, form, period from fsn.filing where accession = any(%s)",
+                    (gone,),
+                )
+                for a, i, acc, form, per in cur.fetchall():
+                    meta[a] = (-i, acc.date() if acc else None, form, per)
+    done = []
+    for c in todo:
+        w = won.get(c["_restate"][:5])
+        if w is None or w.accession not in meta:
+            continue
+        ids = cr.fsn_value_ids(conn, w)
+        if len({t for t, _ in w.used}) != len(ids):
+            continue  # a part of the later copy has no fsn row to cite: the shown value stays
+        done.append(
+            {
+                "concept": w.key[0],
+                "period_end": w.key[2],
+                "was": str(c["value"]),
+                "now": str(w.value),
+                "accession": w.accession,
+            }
+        )
+        c.update(
+            value=w.value,
+            value_source="fsn_xbrl",
+            source_fact_ids=[],
+            source_value_ids=ids,
+            serve_note=f"{w.note}; {c['serve_note']}",
+            _filing_id=meta[w.accession][0],
+            _accession=w.accession,
+            _filed=meta[w.accession][1],
+            _restated=True,
+        )
+    stats["restated"] = done
 
 
 def apply_direct(

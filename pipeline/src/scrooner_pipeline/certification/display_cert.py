@@ -795,12 +795,27 @@ def _identity_total(
     return ("none",)
 
 
-def restate_findings(
+@dataclass(frozen=True)
+class RestateDecision:
+    """One cell's restate verdict. FAIL: the latest face-column filing `later_acc` gives `later` (signed like the shown value),
+    rebuilt from `used` = (tag, sign) parts or identity parts. REVIEW: nothing rebuilds it (later is None). key = (data_point,
+    fiscal_year, period_end, qtrs, base accession)."""
+
+    key: tuple
+    severity: str
+    later_acc: str
+    later: Decimal | None
+    shown: Decimal
+    detail: str
+    used: tuple
+
+
+def restate_decisions(
     cells: Iterable[
         tuple[str, str, str, int, str, list[tuple[str, str, int]], Decimal | None]
     ],
     source,
-) -> list[Finding]:
+) -> list["RestateDecision"]:
     """The shared check. cells: (data_point, fiscal_year, period_end, qtrs, accession, [(tag, dims, sign)], shown_value).
     Per cell, the LATEST later periodic filing printing the date as a face column (RESTATE_PRINTS_SQL) rebuilds the cell: the
     signed sum of the same parts (a single tag: its magnitude) against the shown value at the coarser precision. FAIL
@@ -840,6 +855,7 @@ def restate_findings(
             continue
         later_acc, (_, got) = max(by_filing.items(), key=lambda kv: kv[1][0])
         missing = [t for t, _, _ in ks if got.get(t) is None or got[t][6] is None]
+        used = tuple((t, sg) for t, _, sg in ks)
         how = f"{'+'.join(t for t, _, _ in ks)} at {pe}"
         if missing:
             ident = _identity_total(dp, got, base_got, shown)
@@ -851,36 +867,59 @@ def restate_findings(
                     f"({'absent' if ident[2] is None else f'{ident[2]:f}'} vs {shown:f})"
                 )
                 out.append(
-                    Finding(
-                        "restate",
-                        dp,
-                        fy,
+                    RestateDecision(
+                        (dp, fy, pe, q, acc),
                         "REVIEW",
+                        later_acc,
+                        None,
+                        shown,
                         f"latest face-column filing {later_acc} lacks {', '.join(missing)} and {why}: an approver reads the cell",
+                        (),
                     )
                 )
                 continue
             later, d, how = ident[1], ident[2], f"identity {ident[3]} at {pe}"
             want = shown
+            used = tuple(
+                (t, sg)
+                for alt in RESTATE_IDENTITIES.get(dp, ())
+                if " ".join(f"{'+' if sg > 0 else '-'}{t}" for t, sg in alt) == ident[3]
+                for t, sg in alt
+            )
         elif len(ks) == 1:
             later, want = abs(Decimal(got[ks[0][0]][6])), abs(shown)
+            if shown < 0:
+                later, want = -later, shown
             d = got[ks[0][0]][7] if got[ks[0][0]][7] is not None else 32767
         else:
             later = sum((sg * Decimal(got[t][6]) for t, _, sg in ks), Decimal(0))
             want = shown
             d = min((got[t][7] if got[t][7] is not None else 32767) for t, _, _ in ks)
-        if not _same_at_precision(want, later, d):
+        if not _same_at_precision(
+            *((abs(want), abs(later)) if len(ks) == 1 else (want, later)), d
+        ):
             out.append(
-                Finding(
-                    "restate",
-                    dp,
-                    fy,
+                RestateDecision(
+                    (dp, fy, pe, q, acc),
                     "FAIL",
+                    later_acc,
+                    later,
+                    want,
                     f"shown_is_not_the_authoritative_copy: shown {want:f}, latest face-column filing {later_acc} "
                     f"gives {later:f} ({how})",
+                    used,
                 )
             )
     return out
+
+
+def restate_findings(cells, source) -> list[Finding]:
+    """The shared check as findings. The decision itself is restate_decisions: the resolver's authority rule
+    (mapper/cell_rules) reads that same one, never a copy."""
+    return [
+        Finding("restate", x.key[0], x.key[1], x.severity, x.detail)
+        for x in restate_decisions(cells, source)
+    ]
 
 
 def _fact(row) -> Fact:
