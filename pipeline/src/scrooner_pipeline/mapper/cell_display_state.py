@@ -12,6 +12,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from scrooner_pipeline.common.cell_contract import base_name_sql
 from scrooner_pipeline.mapper import resolver_files as rf
 from scrooner_pipeline.mapper import top100_coverage as t100
 
@@ -32,11 +33,17 @@ COLUMNS = (
 )
 # One-display-path plan 2026-11-22 step 2: a shown cell also carries its badge (metrics/registry.badge_for of the
 # resolver step), its value and the canonical_fact row it shows. state_rows appends these after COLUMNS; the table gets
-# them with migration 0135 (proposed, not claimed or applied). Until then the writer inserts COLUMNS only.
+# them with migration 0140 (pending, not applied). The writer inserts COLUMNS only while the table lacks them.
 BADGE_COLUMNS = ("badge", "value", "canonical_fact_id")
-# Flip to True in the same change that applies 0135 (and only together with the shown_cell switch: 0135's CHECK
-# requires a badge on every SHOWN_VALUE cell, so a shown cell without one must first be OPEN work).
-WRITE_BADGE_COLUMNS = False
+# True = write the badge columns whenever the table has them (write_display_state asks information_schema), and a SHOWN_VALUE
+# cell without a badge is demoted to OPEN (demote_unbadged): the later badge_iff_shown CHECK (0142) requires a badge on every
+# shown cell, so a shown cell that cannot name its step is OPEN work, never a row the database would refuse.
+WRITE_BADGE_COLUMNS = True
+NO_BADGE = "no_badge"
+BADGE_TABLE_COLUMNS_SQL = (
+    "select count(*) from information_schema.columns where table_schema = 'analytics' "
+    "and table_name = 'cell_display_state' and column_name = any(%s)"
+)
 HIDDEN = (t100.HIDDEN_ROW, t100.HIDDEN_YEAR)
 # the hide classes apply_display can assign (HIDE_ELIGIBLE's values plus HC_VERIFIED_ABSENT, which apply_display
 # assigns directly for VERIFIED_ABSENT_HIDE data points); the table's CHECK holds the same set
@@ -137,17 +144,50 @@ def state_rows(
     return list(out.values())
 
 
+def demote_unbadged(table_rows: list[tuple]) -> tuple[list[tuple], int]:
+    """A SHOWN_VALUE row whose badge is None becomes an OPEN row with the reason `no_badge` (and no badge, value or fact id):
+    no SHOWN row is ever written without a badge. Rows are COLUMNS + BADGE_COLUMNS tuples. Returns (rows, demoted count). Pure."""
+    i_disp, i_hc, i_ev, i_badge = (
+        COLUMNS.index("display"),
+        COLUMNS.index("hide_class"),
+        COLUMNS.index("evidence"),
+        len(COLUMNS),
+    )
+    out: list[tuple] = []
+    n = 0
+    for t in table_rows:
+        if t[i_disp] == t100.SHOWN_VALUE and t[i_badge] is None:
+            r = list(t)
+            r[i_disp], r[i_hc] = t100.OPEN, None
+            r[i_ev] = (
+                f"{NO_BADGE}: the resolver step of the shown value names no badge; the cell is open work, not a shown value"
+            )
+            r[i_badge:] = [None] * (len(r) - i_badge)
+            t = tuple(r)
+            n += 1
+        out.append(t)
+    return out, n
+
+
+def badge_columns_present(conn: Any) -> bool:
+    """True when analytics.cell_display_state has the badge columns (migration 0140 applied)."""
+    with conn.cursor() as cur:
+        cur.execute(BADGE_TABLE_COLUMNS_SQL, (list(BADGE_COLUMNS),))
+        return cur.fetchone()[0] == len(BADGE_COLUMNS)
+
+
 def write_display_state(
     conn: Any, table_rows: list[tuple], with_badges: bool | None = None
 ) -> dict[int, int]:
     """Scoped delete-then-insert, one transaction per company. Returns {company_id: rows written}. The caller passes a
-    connection that is not read-only. Writes COLUMNS, plus BADGE_COLUMNS when with_badges (default
-    WRITE_BADGE_COLUMNS; the table has them only after migration 0135)."""
-    cols = COLUMNS + (
-        BADGE_COLUMNS
-        if (WRITE_BADGE_COLUMNS if with_badges is None else with_badges)
-        else ()
-    )
+    connection that is not read-only. Writes COLUMNS, plus BADGE_COLUMNS when with_badges (default: WRITE_BADGE_COLUMNS and
+    the table has them, i.e. migration 0140 is applied). With the badge columns a SHOWN cell without a badge is demoted to
+    OPEN first (demote_unbadged); without them nothing about the written rows changes."""
+    if with_badges is None:
+        with_badges = WRITE_BADGE_COLUMNS and badge_columns_present(conn)
+    if with_badges:
+        table_rows, _demoted = demote_unbadged(table_rows)
+    cols = COLUMNS + (BADGE_COLUMNS if with_badges else ())
     sql = insert_sql(cols)
     table_rows = [t[: len(cols)] for t in table_rows]
     by_company: dict[int, list[tuple]] = {}
@@ -210,6 +250,15 @@ with latest_proof as (
     from analytics.cell_proof
     where basis = 'latest'
     order by company_id, data_point_name, period_grain, period_start, period_end, proved_at desc, id desc
+), latest_base_proof as (
+    -- a base row and its `<dp>_resolved` row are ONE cell (the exceptions queue's rule, common/cell_contract.base_name_sql):
+    -- most NOT_PRESENTED proofs are named <dp>_resolved (MRK, BMY: 67 of 80)
+    select distinct on (company_id, {base_name_sql("data_point_name")}, period_grain, period_start, period_end)
+           id as proof_id, company_id, {base_name_sql("data_point_name")} as data_point_name, period_grain, period_start,
+           period_end, verdict, shown_value
+    from analytics.cell_proof
+    where basis = 'latest'
+    order by company_id, {base_name_sql("data_point_name")}, period_grain, period_start, period_end, proved_at desc, id desc
 )
 select d.company_id, d.data_point, d.period_end, d.grain, 'value'::text as cell_state,
        f.canonical_concept_id, c.name as concept_name, f.period_id, p.start_date, p.fiscal_period, p.period_type,
@@ -229,7 +278,7 @@ select d.company_id, d.data_point, d.period_end, d.grain, 'not_presented'::text 
        null::numeric, '{{}}'::bigint[], null::text, d.evidence_accession, d.r_page, lp.proof_id, lp.verdict
 from analytics.cell_display_state d
 join analytics.canonical_concept c on c.name = d.data_point
-join latest_proof lp
+join latest_base_proof lp
   on lp.company_id = d.company_id and lp.data_point_name = d.data_point and lp.period_grain = d.grain
  and lp.period_end = d.period_end
 join core.period p
@@ -244,18 +293,31 @@ def proposed_0135_sql() -> str:
     metric_value.badge, and the analytics.shown_cell view. Rollback: drop view analytics.shown_cell; drop the four
     columns."""
     return f"""-- 0140_shown_cell_badges (rendered by cell_display_state.proposed_0135_sql(); depends on 0130 and 0133; adds the `restated` kind, decision 12)
+-- Apply order: this file is safe beside the current writer (no badge_iff_shown here; that CHECK is 0142, applied only after
+-- the writer, which writes the badge columns and demotes an unbadged SHOWN cell to OPEN, has run clean).
 -- ROLLBACK: drop view analytics.shown_cell; alter table analytics.metric_value drop column badge;
 --           alter table analytics.cell_display_state drop column badge, drop column value, drop column canonical_fact_id;
+-- canonical_fact_id has no foreign key on purpose: the loader replaces analytics.canonical_fact rows per company (delete then
+-- insert), so a FK would block every reload or force cascading deletes of display rows. analytics.shown_cell joins
+-- f.id = d.canonical_fact_id and f.value = d.value, so a stale id or a changed value drops the cell from the view (fail closed).
 alter table analytics.cell_display_state
     add column if not exists badge text,
     add column if not exists value numeric,
     add column if not exists canonical_fact_id bigint;
 alter table analytics.cell_display_state add constraint {BADGE_CHECK_NAME}
     check ({badge_check_sql()});
-alter table analytics.cell_display_state add constraint cell_display_state_badge_iff_shown
-    check ((badge is not null) = (display = 'SHOWN_VALUE')) not valid;
 alter table analytics.cell_display_state add constraint cell_display_state_value_only_shown
     check (display = 'SHOWN_VALUE' or (value is null and canonical_fact_id is null));
 alter table analytics.metric_value add column if not exists badge text;
 {SHOWN_CELL_VIEW_SQL};
+"""
+
+
+def proposed_0142_sql() -> str:
+    """0142: the badge-iff-shown CHECK, applied only after the writer has run clean on 0140 (every SHOWN cell badged, an unbadged
+    one demoted to OPEN). NOT VALID: existing rows are skipped, every new write is checked."""
+    return """-- 0142_badge_iff_shown (rendered by cell_display_state.proposed_0142_sql(); depends on 0140 and a clean writer run)
+-- ROLLBACK: alter table analytics.cell_display_state drop constraint cell_display_state_badge_iff_shown;
+alter table analytics.cell_display_state add constraint cell_display_state_badge_iff_shown
+    check ((badge is not null) = (display = 'SHOWN_VALUE')) not valid;
 """

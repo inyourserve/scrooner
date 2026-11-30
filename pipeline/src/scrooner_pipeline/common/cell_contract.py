@@ -15,6 +15,16 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
+
+def base_name_sql(col: str = "data_point_name") -> str:
+    """SQL expression for the BASE data point of a proof row: a base row and its `<dp>_resolved` row are one cell, and
+    revenue_sanity_resolved is revenue. The one rule for the exceptions queue and analytics.shown_cell (Ritwik 2026-11-30)."""
+    return (
+        f"case when {col} = 'revenue_sanity_resolved' then 'revenue' "
+        f"else regexp_replace({col}, '_resolved$', '') end"
+    )
+
+
 # Register section 1: the eight cell states.
 STATES = frozenset(
     {

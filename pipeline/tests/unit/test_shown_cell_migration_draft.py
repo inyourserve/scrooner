@@ -26,6 +26,13 @@ def _filled(badge: str) -> str:
     return re.sub(r"<[^>]*>", "Accounts payable and accrued liabilities", badge)
 
 
+def test_pending_files_are_the_rendered_sql_and_0140_has_no_iff_check():
+    assert _file("0140") == cds.proposed_0135_sql()
+    assert _file("0142") == cds.proposed_0142_sql()
+    assert "add constraint cell_display_state_badge_iff_shown" not in _file("0140")
+    assert "add constraint cell_display_state_badge_iff_shown" in _file("0142")
+
+
 def test_draft_check_admits_exactly_the_registry_badge_kinds():
     assert cds.badge_kinds_in_check(cds.proposed_0135_sql()) == reg.BADGE_KINDS
 
@@ -47,6 +54,7 @@ def db(isolated_database_url):
         c.execute(_file("0130"))
         c.execute(_file("0133"))
         c.execute(cds.proposed_0135_sql())
+        c.execute(cds.proposed_0142_sql())  # badge_iff_shown, the later migration
         cid = c.execute(
             "insert into core.company (cik, company_name) values ('0000000135', 'BADGE TEST') returning id"
         ).fetchone()[0]
@@ -80,7 +88,11 @@ def test_every_data_points_badge_is_accepted_on_a_shown_cell(db):
         ("SHOWN_VALUE", "printed", None),  # not a kind
         ("SHOWN_VALUE", "combined:", None),  # a kind with nothing named
         ("SHOWN_VALUE", "derived:  ", None),
-        ("SHOWN_VALUE", "as_printed: ", None),  # as_printed:<source> needs the source named (as_printed:note is valid)
+        (
+            "SHOWN_VALUE",
+            "as_printed: ",
+            None,
+        ),  # as_printed:<source> needs the source named (as_printed:note is valid)
         ("SHOWN_VALUE", "printed:x", None),  # an unknown kind with text
         ("OPEN", "as_printed", None),  # a badge only on a shown cell
         ("HIDDEN_ROW", "as_printed", "structural_not_presented"),

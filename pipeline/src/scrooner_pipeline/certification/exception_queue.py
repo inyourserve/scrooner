@@ -41,6 +41,8 @@ from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from scrooner_pipeline.common.cell_contract import base_name_sql
+
 ROOT = Path(__file__).resolve().parents[4]
 KINDS = (
     "OPEN",
@@ -313,10 +315,7 @@ def extra_rows(path: Path) -> list[Row]:
 # cell_proof names most cells `<dp>_resolved` (model.base_name); cell_display_state uses the base name. Normalize in SQL the way
 # base_name does, then take the latest proof per (company, base data point, grain, period): a base row and a _resolved row of one
 # cell are one cell (Ritwik, 2026-11-30: 120 of 159 template DISAGREE cells were missing from the exact-name join).
-BASE_NAME_SQL = (
-    "case when data_point_name = 'revenue_sanity_resolved' then 'revenue' "
-    "else regexp_replace(data_point_name, '_resolved$', '') end"
-)
+BASE_NAME_SQL = base_name_sql("data_point_name")
 LIVE_DISAGREE_SQL = f"""
 with latest as (
     select distinct on (company_id, {BASE_NAME_SQL}, period_grain, period_end)

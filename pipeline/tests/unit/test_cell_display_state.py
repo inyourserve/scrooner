@@ -301,7 +301,9 @@ def test_attach_badges_reads_the_cells_own_evidence_when_the_resolver_names_no_s
 
 
 def test_writer_writes_the_0130_columns_until_0135():
-    assert cds.WRITE_BADGE_COLUMNS is False
+    assert (
+        cds.WRITE_BADGE_COLUMNS is True
+    )  # gated on the columns existing (badge_columns_present)
     assert "badge" not in cds.INSERT_SQL
 
 
