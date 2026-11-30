@@ -162,7 +162,60 @@ class FlowRunner:
                 "no_proof_summary",
                 4,
             )
-        return StageResult("done", {"summary": line[:400]})
+        refreshed = self.refresh_display(m)
+        return StageResult(
+            "done", {"summary": line[:400], "display_refresh": refreshed}
+        )
+
+    def refresh_display(self, m: cohort.Member) -> str:
+        """A re-prove changes verdicts, and cell_display_state, the open-shown file and the exceptions queue are derived from
+        them: without this the counts never move (2026-11-30: a proof-only run wrote cell_proof and left every UNCHECKED cell
+        listed as open). Rebuilds this company's coverage (read-only on its own connection), upserts analytics.cell_display_state,
+        and writes its open-shown file into .runs/top100_flow/publish_c<id>/ for the publish step; the queue follows
+        cell_display_state / open-shown (exception_queue sync). Idempotent; a failure is retried like any stage 4 failure."""
+        cov = self.out / f"coverage-{m.company_id}"
+        cov.mkdir(parents=True, exist_ok=True)
+        rank_src = os.environ.get("TOP100_RANK_SOURCE")
+        code, tail = self.run_cmd(
+            [
+                "uv",
+                "run",
+                "--project",
+                "pipeline",
+                "python",
+                "pipeline/scripts/top100_coverage.py",
+                str(cov),
+                "--write-display-state",
+                "--company-ids",
+                str(m.company_id),
+                *(["--rank-source", rank_src] if rank_src else []),
+            ],
+            log=self.out / f"coverage-{m.company_id}.log",
+            env={
+                "PYTHONPATH": "pipeline/src",
+                "PGOPTIONS": "-c statement_timeout=900000",
+            },
+            cwd=self.root,
+        )
+        if code != 0:
+            raise classify(code, tail, 4)
+        pub = self.root / f".runs/top100_flow/publish_c{m.company_id}"
+        pub.mkdir(parents=True, exist_ok=True)
+        code, tail = self.run_cmd(
+            [
+                "python3",
+                "-I",
+                "scripts/ci/top100_open_shown.py",
+                str(cov),
+                str(m.company_id),
+                str(pub),
+            ],
+            log=pub / "open_shown.log",
+            cwd=self.root,
+        )
+        if code != 0:
+            raise classify(code, tail, 4)
+        return (tail.strip().splitlines() or [""])[-1][:200]
 
     # --- stages -----------------------------------------------------------------------------------------------
     def stage1(self, item: Item) -> StageResult:

@@ -987,10 +987,17 @@ def test_proof_only_items_run_stage_4_only_and_write_no_served_values(
     )
     t = loop(lake, r, shards=1, proof_only=True)
     assert t["done"] == 2
-    assert (
-        all("scrooner-proof" in c and "--write" in c and "run" in c for c in cmds)
-        and len(cmds) == 2
-    )
+    proofs = [c for c in cmds if "scrooner-proof" in c]
+    assert len(proofs) == 2 and all("--write" in c and "run" in c for c in proofs)
+    # a re-prove ends with the company's coverage + display-state refresh and its open-shown file, in that order,
+    # so the open counts follow the new verdicts (2026-11-30: they did not)
+    cov = [c for c in cmds if "pipeline/scripts/top100_coverage.py" in c]
+    osh = [c for c in cmds if "scripts/ci/top100_open_shown.py" in c]
+    assert len(cov) == 2 and all("--write-display-state" in c for c in cov)
+    assert len(osh) == 2
+    assert [
+        ("p" if "scrooner-proof" in c else "c" if c in cov else "o") for c in cmds
+    ] == list("pcopco")
     assert not any(
         "top100_flow.sh" in " ".join(c) or "scrooner-fsn" in " ".join(c) for c in cmds
     )
@@ -1003,6 +1010,22 @@ def test_proof_only_items_run_stage_4_only_and_write_no_served_values(
     ).fetchall()
     assert st == [(4, "done", 2), (5, "skipped", 2), (6, "skipped", 2)]
     assert lake.execute("select count(*) from ops.certify_request").fetchone()[0] == 0
+
+
+def test_proof_only_fails_when_the_display_refresh_fails(lake, monkeypatch, tmp_path):
+    """A re-prove that wrote verdicts but could not refresh cell_display_state is not done: the counts would not move."""
+    ms, a, cli = _reprove(lake, monkeypatch, n_members=1)
+    cli.cmd_reprove(a, lake)
+
+    def run_cmd(cmd, *, log, env=None, cwd=None, timeout=0):
+        if "pipeline/scripts/top100_coverage.py" in cmd:
+            return 1, "ValueError: bad input"
+        return 0, "cell-proof: {}\n"
+
+    r = stages.FlowRunner(
+        lake, {m.cik: m for m in ms}, tmp_path / "out", root=tmp_path, run=run_cmd
+    )
+    assert loop(lake, r, proof_only=True)["done"] == 0
 
 
 def test_proof_failure_with_ssl_drop_is_transient_and_retried(
@@ -1023,7 +1046,9 @@ def test_proof_failure_with_ssl_drop_is_transient_and_retried(
     r = stages.FlowRunner(
         lake, {m.cik: m for m in ms}, tmp_path / "out", root=tmp_path, run=run_cmd
     )
-    assert loop(lake, r, proof_only=True)["done"] == 1 and n["c"] == 2
+    assert (
+        loop(lake, r, proof_only=True)["done"] == 1 and n["c"] == 4
+    )  # proof x2, coverage, open-shown
 
 
 def test_reconnecting_connection_survives_a_dropped_backend(
@@ -1216,7 +1241,8 @@ def test_a_new_rule_reaches_cells_judged_before_it_existed(lake, monkeypatch, tm
     }
     r = stages.FlowRunner(lake, members, tmp_path / "out", root=tmp_path, run=run_cmd)
     assert loop(lake, r, proof_only=True)["done"] == 2
-    assert all("--full" in c and "--write" in c for c in cmds) and len(cmds) == 2
+    proofs = [c for c in cmds if "scrooner-proof" in c]
+    assert all("--full" in c and "--write" in c for c in proofs) and len(proofs) == 2
 
 
 def test_rule_event_never_merges_into_a_flow_item_and_waits_for_it(lake):
