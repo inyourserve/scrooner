@@ -448,6 +448,20 @@ def test_annual_dps_is_the_sum_of_four_quarterly_facts_of_the_same_filing():
     assert 'A23' not in standard_inputs.quarterly_dps(nf, {'A23': cf['A23'].rsplit('~', 1)[0]}, f)   # only three quarters
 
 
+def test_annual_dps_is_the_sum_of_four_instant_dated_payments_of_the_same_filing():
+    # ACN FY2026 (per 2026-08-31): four CommonStockDividendsPerShareCashPaid facts of 1.63 tagged qtrs 0 at the payment month-ends
+    import standard_inputs
+    f = [dict(a='A26', p='2026-08-31')]
+    pay = '~'.join(f'CommonStockDividendsPerShareCashPaid|0|1.63|{d}' for d in ('2025-10-31', '2026-01-31', '2026-04-30', '2026-07-31'))
+    x = standard_inputs.quarterly_dps({'A26': pay}, {}, f)['A26']
+    assert x['value'] == D('6.52') and len(x['parts']) == 4
+    three = pay.rsplit('~', 1)[0]
+    assert 'A26' not in standard_inputs.quarterly_dps({'A26': three}, {}, f)   # only three payments
+    assert 'A26' not in standard_inputs.quarterly_dps({'A26': pay + '~CommonStockDividendsPerShareCashPaid|4|6.52|2026-08-31'}, {}, f)   # an annual fact exists
+    stale = [dict(a='A26', p='2027-08-31')]
+    assert 'A26' not in standard_inputs.quarterly_dps({'A26': pay}, {}, stale)   # last payment more than 62 days before the year end
+
+
 # ---- Dhairya 2026-11-16 (second filing-checked sample, 8 of 20 face hides wrong)
 def _ov(lines, dp, notes=''):
     f = dict(filing(lines), a='A22')

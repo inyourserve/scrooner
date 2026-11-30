@@ -592,9 +592,13 @@ def quarterly_dps(notefacts, compfacts, filings):
     for f in filings:
         a = f['a']; per = date.fromisoformat(f['p'])
         q = {}
+        inst = {}  # ACN FY2026 (2026-11-30): the four payments are tagged as instants (qtrs 0) at the payment month-ends
         for raw in (notefacts.get(a), compfacts.get(a)):
             for x in (raw or '').split('~'):
                 p = x.split('|')
+                if len(p) >= 4 and p[0].startswith('CommonStockDividendsPerShare') and p[1] == '0':
+                    dd = date.fromisoformat(p[3])
+                    if 0 <= (per - dd).days < 360: inst.setdefault(p[0], {})[dd] = D(p[2])
                 if len(p) >= 3 and p[0].startswith('CommonStockDividendsPerShare') and p[1] == '1':
                     dd = date.fromisoformat(p[3]) if len(p) > 3 else per
                     if 0 <= (per - dd).days < 360: q.setdefault(p[0], {})[dd] = D(p[2])
@@ -604,6 +608,12 @@ def quarterly_dps(notefacts, compfacts, filings):
             d = q.get(t, {})
             if len(d) == 4 and per in d:
                 out[a] = dict(tag=t, value=sum(d.values()), parts={k.isoformat(): v for k, v in sorted(d.items())}); break
+        else:
+            # instant-dated payments: exactly four distinct dates inside the fiscal year, the last within 62 days of its end
+            for t in ('CommonStockDividendsPerShareDeclared', 'CommonStockDividendsPerShareCashPaid'):
+                d = inst.get(t, {})
+                if len(d) == 4 and (per - max(d)).days <= 62:
+                    out[a] = dict(tag=t, value=sum(d.values()), parts={k.isoformat(): v for k, v in sorted(d.items())}); break
     return out
 
 
