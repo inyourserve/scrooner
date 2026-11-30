@@ -503,6 +503,11 @@ def _proof_stubs(c):
     """Minimal core/analytics tables with the columns the live DISAGREE source reads (same names as 0114/0130)."""
     c.execute("create schema if not exists core")
     c.execute("create schema if not exists analytics")
+    # CI clones a fully migrated database (core.company, analytics.cell_proof and cell_display_state already exist);
+    # a dev database may not have them. Drop first so the stub columns below are the ones under test in both.
+    c.execute(
+        "drop table if exists analytics.cell_display_state, analytics.cell_proof, core.company cascade"
+    )
     c.execute(
         "create table core.company (id bigint primary key, cik text, primary_ticker text)"
     )
