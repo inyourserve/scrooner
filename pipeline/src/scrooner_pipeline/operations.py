@@ -229,8 +229,6 @@ def fsn_freshness_note(env: Mapping[str, str] | None = None) -> str:
     )
 
 
-
-
 def load_fsn_cohort_ids(path: Path = SHARDS_CSV) -> list[int]:
     """company_ids of the ranked cohort: shards.csv rows with a blank `excluded` column."""
     with path.open(newline="") as fh:
