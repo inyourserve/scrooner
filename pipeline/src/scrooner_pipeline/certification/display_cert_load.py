@@ -356,6 +356,27 @@ def load(conn, cert: Certificate, apply: bool, verify=None) -> int:
     return after - before
 
 
+def make_verify(cert: Certificate, registry=None):
+    """The pre-commit check: registry_check for this ticker INSIDE the write transaction; a mismatch raises, load() rolls back."""
+    from scrooner_pipeline.certification import registry_check
+
+    def verify(conn) -> None:
+        mm = registry_check.check(
+            conn,
+            registry or registry_check.REGISTRY,
+            tickers={cert.ticker.upper()},
+            rollback=False,
+        )
+        for t, k, d in mm:
+            print(f"MISMATCH {t} {k}: {d}")
+        if mm:
+            raise RuntimeError(
+                f"{cert.ticker}: registry_check mismatch, load rolled back"
+            )
+
+    return verify
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -385,21 +406,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     import psycopg
 
-    from scrooner_pipeline.certification import registry_check
-
-    def verify(conn) -> None:
-        # Registry vs database check INSIDE the write transaction: a mismatch rolls the load back (one transaction per ticker).
-        mm = registry_check.check(conn, tickers={cert.ticker.upper()}, rollback=False)
-        for t, k, d in mm:
-            print(f"MISMATCH {t} {k}: {d}")
-        if mm:
-            raise RuntimeError(
-                f"{cert.ticker}: registry_check mismatch, load rolled back"
-            )
-
     with psycopg.connect(args.db_url) as conn:
         try:
-            n = load(conn, cert, args.apply, verify if args.apply else None)
+            n = load(conn, cert, args.apply, make_verify(cert) if args.apply else None)
         except RuntimeError as e:
             print(e)
             return 1

@@ -667,3 +667,61 @@ def test_a_missing_part_rebuilds_the_total_by_identity_in_the_view_and_the_judge
     db.commit()
     assert _st(db, cell) == "valid"
     assert _py_fails(db, cell) == []
+
+
+# --- autoload: in-transaction registry_check (rollback) and the withdrawal exception-row write ---------------------------
+_REG_HEAD = "ticker,date,verdict,coverage_sha256,seed,n,errors,upper_bound_95,approver\n"
+
+
+def _registry(tmp_path, cert, verdict, sha=None):
+    p = tmp_path / "registry.csv"
+    p.write_text(_REG_HEAD + f"{cert.ticker},2026-11-30,{verdict},{sha or cert.sample_hash},s,199,0,0.01,Ritwik (cloud)\n")
+    return p
+
+
+def _ticker_col(db, cert):
+    db.execute("alter table core.company add column primary_ticker text")
+    db.execute("update core.company set primary_ticker = %s where id = %s", (cert.ticker, cert.company_id))
+    db.commit()
+
+
+def _rows(db, cert):
+    return db.execute("select count(*) from analytics.display_cell_certificate where company_id = %s", (cert.company_id,)).fetchone()[0]
+
+
+def test_registry_mismatch_rolls_the_whole_ticker_back(db, tmp_path):
+    cert = dl.parse(GILD, ROOT)
+    _seed(db, cert)
+    _ticker_col(db, cert)
+    reg = _registry(tmp_path, cert, "FAIL")  # latest registry row is not a PASS on this hash
+    with pytest.raises(RuntimeError, match="rolled back"):
+        dl.load(db, cert, apply=True, verify=dl.make_verify(cert, reg))
+    assert _rows(db, cert) == 0  # nothing of the ticker survived
+
+
+def test_registry_match_commits_the_load(db, tmp_path):
+    cert = dl.parse(GILD, ROOT)
+    _seed(db, cert)
+    _ticker_col(db, cert)
+    reg = _registry(tmp_path, cert, "PASS")
+    assert dl.load(db, cert, apply=True, verify=dl.make_verify(cert, reg)) == 506
+    assert _rows(db, cert) == 506
+
+
+def test_withdrawal_opens_an_exception_row_idempotently(db, isolated_database_url, tmp_path):
+    from scrooner_pipeline.certification import registry_check as rc
+
+    cert = dl.parse(GILD, ROOT)
+    _seed(db, cert)
+    _ticker_col(db, cert)
+    dl.load(db, cert, apply=True)
+    db.execute("create schema if not exists ops")
+    db.execute(_sql("0135").replace("create schema if not exists ops;", ""))
+    db.commit()
+    reg = _registry(tmp_path, cert, "FAIL")  # DB-valid certificate, latest row FAIL: a withdrawal
+    args = ["--registry", str(reg), "--db-url", isolated_database_url, "--open-exceptions"]
+    assert rc.main(args) == 1  # fails loudly, and does not withdraw
+    assert rc.main(args) == 1
+    q = db.execute("select kind, owner_lane, ticker, root_cause_family, closed_at from ops.exception_queue").fetchall()
+    assert q == [("CENSUS_FAIL", "approver", cert.ticker, "cert_withdrawal:NOT_PASS", None)]
+    assert _statuses(db) == {"valid": 506}  # never auto-withdrawn
