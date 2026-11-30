@@ -9,6 +9,8 @@ Mismatch kinds:
   NOT_PASS         valid DB certificate, but the latest registry row is not PASS (FAIL / withdrawn)
   NO_REGISTRY      valid DB certificate, no registry row at all
   NOT_LOADED       latest registry row is PASS, but no valid DB certificate
+  STALE_CELLS      a valid certificate cell whose analytics.display_cell_certificate_status is stale_display or stale_accession
+                   (the live cell_display_state no longer shows what was certified; e.g. LRCX share counts OPEN after a split recast)
 Read-only, statement_timeout set. Exit 1 on any mismatch unless --report-only.
 """
 
@@ -30,6 +32,75 @@ join core.company c on c.id = d.company_id
 where d.invalidated_at is null
 group by 1
 """
+
+
+# Statuses of analytics.display_cell_certificate_status that mean "certified cell no longer matches the live display".
+# stale_restated and superseded are stamped by invalidate_display_cell_certificates; these two are not (until migration 0140).
+STALE_STATUSES = ("stale_display", "stale_accession")
+# The view analytics.display_cell_certificate_status takes minutes (its restatement subplans run for every row; a live probe did
+# not finish), so the two display branches are read directly. This MIRRORS the branches of that view in the same order
+# (invalidated, superseded, unverifiable_accession, then stale_display, stale_accession; 0139). test_display_cert_load.py asserts
+# the result equals the view's own status on a drifted fixture, so the two cannot diverge unnoticed.
+STALE_SQL = """
+with latest as (
+    select distinct on (company_id) company_id, sample_hash
+    from analytics.display_cell_certificate
+    order by company_id, certified_at desc, id desc
+), drift as (
+    select c.company_id, c.data_point, c.fiscal_year, c.sample_hash,
+           case
+               when ds.display is distinct from c.display
+                 or (c.hide_class is not null and ds.hide_class is distinct from c.hide_class) then 'stale_display'
+               when c.display = 'SHOWN_VALUE' and ds.evidence_accession is distinct from c.accession then 'stale_accession'
+           end as status
+    from analytics.display_cell_certificate c
+    join latest l on l.company_id = c.company_id and c.sample_hash = l.sample_hash
+    left join core.filing f on f.accession_number = c.accession
+    left join analytics.cell_display_state ds
+           on ds.company_id = c.company_id and ds.data_point = c.data_point
+          and ds.period_end = c.period_end and ds.grain = c.grain
+    where c.invalidated_at is null
+      and not (c.display = 'SHOWN_VALUE' and f.id is null)
+)
+select upper(co.primary_ticker), d.status, d.data_point, d.sample_hash, count(*), min(d.fiscal_year), max(d.fiscal_year)
+from drift d
+join core.company co on co.id = d.company_id
+where d.status = any(%s)
+group by 1, 2, 3, 4
+order by 1, 2, 3
+"""
+
+
+def read_stale(conn, rollback: bool = True) -> list[tuple]:
+    """(ticker, status, data_point, sample_hash, cells, fy_min, fy_max) for valid cells that drifted from the live display."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "set local statement_timeout = 600000"
+        )  # the status view's restatement subplans are slow (minutes)
+        cur.execute(STALE_SQL, (list(STALE_STATUSES),))
+        res = cur.fetchall()
+    if rollback:
+        conn.rollback()
+    return res
+
+
+def stale_mismatches(stale: list[tuple]) -> list[tuple[str, str, str]]:
+    """One STALE_CELLS mismatch per ticker and status: cell count and the data points (with fiscal-year span)."""
+    by: dict[tuple[str, str], list[tuple]] = {}
+    for r in stale:
+        by.setdefault((r[0], r[1]), []).append(r)
+    out = []
+    for (t, st), rs in sorted(by.items()):
+        n = sum(r[4] for r in rs)
+        dps = ", ".join(f"{r[2]} FY{r[5]}-{r[6]} x{r[4]}" for r in rs)
+        out.append(
+            (
+                t,
+                "STALE_CELLS",
+                f"{st}: {n} cell(s) of certificate {rs[0][3][:12]}: {dps}",
+            )
+        )
+    return out
 
 
 def latest_registry(rows: list[dict]) -> dict[str, dict]:
@@ -106,15 +177,24 @@ def check(
     registry: Path = REGISTRY,
     tickers: set[str] | None = None,
     rollback: bool = True,
+    with_stale: bool = True,
 ) -> list[tuple[str, str, str]]:
     mm = compare(read_db(conn, rollback), read_registry(registry))
+    if with_stale:
+        mm += stale_mismatches(read_stale(conn, rollback))
     return [m for m in mm if tickers is None or m[0] in tickers]
 
 
 # Withdrawal direction: a DB-valid certificate the latest registry row no longer backs. Never auto-withdrawn (founder's call);
 # the run fails and one ops.exception_queue row per item is opened. The owner lane 'certify' is not allowed by the 0135
 # CHECK (owner_lane), so the row is owned by 'approver' (the registry is the approver's) until a migration adds the lane.
-WITHDRAWAL_KINDS = ("NOT_PASS", "STALE_HASH", "MULTI_HASH", "NO_REGISTRY")
+WITHDRAWAL_KINDS = (
+    "NOT_PASS",
+    "STALE_HASH",
+    "MULTI_HASH",
+    "NO_REGISTRY",
+    "STALE_CELLS",
+)
 JUDGE = "registry_check_v1"
 
 
@@ -128,12 +208,20 @@ def exception_rows(mm: list[tuple[str, str, str]], registry_rows: list[dict]):
             continue
         reg = latest.get(t)
         sha = (reg or {}).get("coverage_sha256", "").strip() or "no_registry_row"
+        n = 1
+        family = f"cert_withdrawal:{k}"
+        if k == "STALE_CELLS":  # "<status>: <n> cell(s) of certificate ..."
+            status, rest = d.split(": ", 1)
+            n = max(1, int(rest.split(" ", 1)[0]))
+            family = f"cert_stale:{status}"
+            k = f"{k}:{status}"
         out.append(
             Row(
                 idempotency_key=f"CERT_WITHDRAWAL|{t}|{k}|{sha}",
                 kind="CENSUS_FAIL",
                 cell_key=f"{t}|{k}",
-                root_cause_family=f"cert_withdrawal:{k}",
+                root_cause_family=family,
+                cells_affected=n,
                 owner_lane="approver",
                 ticker=t,
                 detail=d,

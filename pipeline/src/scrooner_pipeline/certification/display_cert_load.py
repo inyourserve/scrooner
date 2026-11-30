@@ -366,6 +366,7 @@ def make_verify(cert: Certificate, registry=None):
             registry or registry_check.REGISTRY,
             tickers={cert.ticker.upper()},
             rollback=False,
+            with_stale=False,  # the status view is minutes slow; stale cells are the workflow check's job
         )
         for t, k, d in mm:
             print(f"MISMATCH {t} {k}: {d}")

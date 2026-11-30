@@ -725,3 +725,87 @@ def test_withdrawal_opens_an_exception_row_idempotently(db, isolated_database_ur
     q = db.execute("select kind, owner_lane, ticker, root_cause_family, closed_at from ops.exception_queue").fetchall()
     assert q == [("CENSUS_FAIL", "approver", cert.ticker, "cert_withdrawal:NOT_PASS", None)]
     assert _statuses(db) == {"valid": 506}  # never auto-withdrawn
+
+
+# --- drift: a certified cell whose live display state no longer matches (LRCX shares OPEN 2026-11-29) -------------------
+def _drifted(db, tmp_path, isolated_database_url, **set_clause):
+    cert = dl.parse(GILD, ROOT)
+    _seed(db, cert)
+    _ticker_col(db, cert)
+    dl.load(db, cert, apply=True)
+    cells = [c for c in cert.cells if c.display == "SHOWN_VALUE"][:3]
+    for c in cells:
+        sets = ", ".join(f"{k} = %s" for k in set_clause)
+        db.execute(
+            f"update analytics.cell_display_state set {sets} where company_id = %s and data_point = %s "
+            "and period_end = %s and grain = %s",
+            (*set_clause.values(), cert.company_id, c.data_point, c.period_end, c.grain),
+        )
+    db.commit()
+    return cert, cells
+
+
+def test_stale_display_cells_are_reported_and_queued(db, isolated_database_url, tmp_path):
+    from scrooner_pipeline.certification import registry_check as rc
+
+    cert, cells = _drifted(db, tmp_path, isolated_database_url, display="OPEN")
+    db.execute("create schema if not exists ops")
+    db.execute(_sql("0135").replace("create schema if not exists ops;", ""))
+    db.commit()
+    reg = _registry(tmp_path, cert, "PASS")  # registry and hash agree: the only finding is the drift
+    assert [m[:2] for m in rc.check(db, reg)] == [(cert.ticker, "STALE_CELLS")]
+    args = ["--registry", str(reg), "--db-url", isolated_database_url, "--open-exceptions"]
+    assert rc.main(args) == 1
+    q = db.execute("select kind, owner_lane, root_cause_family, cells_affected from ops.exception_queue").fetchall()
+    assert q == [("CENSUS_FAIL", "approver", "cert_stale:stale_display", 3)]
+
+
+def test_stale_accession_cells_are_reported(db, isolated_database_url, tmp_path):
+    from scrooner_pipeline.certification import registry_check as rc
+
+    cert, _ = _drifted(db, tmp_path, isolated_database_url, evidence_accession="0000000000-99-999999")
+    mm = rc.check(db, _registry(tmp_path, cert, "PASS"))
+    assert len(mm) == 1 and mm[0][1] == "STALE_CELLS" and mm[0][2].startswith("stale_accession: 3 cell(s)")
+
+
+def test_no_drift_is_clean(db, tmp_path):
+    from scrooner_pipeline.certification import registry_check as rc
+
+    cert = dl.parse(GILD, ROOT)
+    _seed(db, cert)
+    _ticker_col(db, cert)
+    dl.load(db, cert, apply=True)
+    assert rc.check(db, _registry(tmp_path, cert, "PASS")) == []
+
+
+def test_migration_0141_invalidates_stale_display_and_accession(db, isolated_database_url, tmp_path):
+    cert, _ = _drifted(db, tmp_path, isolated_database_url, display="OPEN")
+    assert db.execute("select analytics.invalidate_display_cell_certificates(%s)", (cert.company_id,)).fetchone()[0] == 0  # 0134: not stamped
+    db.execute(_sql("0141"))
+    assert db.execute("select analytics.invalidate_display_cell_certificates(%s)", (cert.company_id,)).fetchone()[0] == 3
+    assert db.execute(
+        "select invalidated_reason, count(*) from analytics.display_cell_certificate where invalidated_at is not null group by 1"
+    ).fetchall() == [("display", 3)]
+
+
+def test_light_stale_query_equals_the_status_view(db, isolated_database_url, tmp_path):
+    """registry_check reads the two display branches directly (the view is minutes slow); they must agree with the view."""
+    from scrooner_pipeline.certification import registry_check as rc
+
+    cert, cells = _drifted(db, tmp_path, isolated_database_url, display="OPEN")
+    _, c2 = (None, [c for c in cert.cells if c.display == "SHOWN_VALUE"][3:5])
+    for c in c2:
+        db.execute(
+            "update analytics.cell_display_state set evidence_accession = '0000000000-99-999999' where company_id = %s "
+            "and data_point = %s and period_end = %s and grain = %s",
+            (cert.company_id, c.data_point, c.period_end, c.grain),
+        )
+    db.commit()
+    view = db.execute(
+        "select status, count(*) from analytics.display_cell_certificate_status where status in ('stale_display','stale_accession') "
+        "and invalidated_at is null group by 1"
+    ).fetchall()
+    light = {}
+    for t, st, dp, h, n, lo, hi in rc.read_stale(db):
+        light[st] = light.get(st, 0) + n
+    assert dict(view) == light and light == {"stale_display": 3, "stale_accession": 2}
