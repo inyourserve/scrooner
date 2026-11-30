@@ -500,6 +500,62 @@ def drop_stale_open(
     ]
 
 
+LIVE_OPEN_SQL = """
+select ds.company_id, c.primary_ticker, c.cik, ds.data_point, ds.grain, ds.period_end::text,
+       l.verdict, l.reason_code, l.shown_accession
+from analytics.cell_display_state ds
+join core.company c on c.id = ds.company_id
+left join lateral (
+    select p.verdict, p.reason_code, p.shown_accession from analytics.cell_proof p
+    where p.company_id = ds.company_id and p.data_point_name in (ds.data_point, ds.data_point || '_resolved')
+      and p.period_grain = ds.grain and p.period_end = ds.period_end
+    order by p.proved_at desc, p.id desc limit 1
+) l on true
+where ds.display = 'OPEN'
+order by ds.company_id, ds.data_point, ds.period_end
+"""
+
+
+def live_open_rows(conn) -> list[Row] | None:
+    """The queue's primary OPEN source: every template cell the LIVE display state says is OPEN (analytics.cell_display_state),
+    with the family from its latest cell_proof verdict and reason. top100-coverage.csv is no longer rebuilt into git, so it can
+    only enrich (build keeps the file's richer resolver family where the file lists the same cell). A cell whose latest proof is
+    DISAGREE is the DISAGREE kind's (live_disagree_rows), never queued twice. None without the state/proof tables."""
+    with conn.cursor() as cur:
+        cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
+        cur.execute(
+            "select to_regclass('analytics.cell_proof') is not null and to_regclass('analytics.cell_display_state') is not null"
+            " and to_regclass('core.company') is not null"
+        )
+        if not cur.fetchone()[0]:
+            return None
+        cur.execute(LIVE_OPEN_SQL)
+        got = cur.fetchall()
+    out = []
+    for cid, tick, cik, dp, grain, pend, verdict, code, acc in got:
+        if verdict == "DISAGREE":
+            continue
+        family = f"LIVE:{verdict or 'no_proof_row'}" + (f":{code}" if code else "")
+        out.append(
+            Row(
+                idempotency_key=f"OPEN|{cid}|{dp}|{grain}|{pend}",
+                kind="OPEN",
+                cell_key=f"{dp}|{grain}|{pend}",
+                root_cause_family=family,
+                owner_lane="resolver",
+                ticker=tick,
+                cik=cik,
+                company_id=int(cid),
+                data_point=dp,
+                period_end=pend,
+                detail=f"live display OPEN; latest proof={verdict or 'none'}",
+                source_path=LIVE_SOURCE,
+                evidence_locator=acc,
+            )
+        )
+    return out
+
+
 def build(
     root: Path = ROOT, extra: Sequence[Path] = (), conn=None, restate_source=None
 ) -> list[Row]:
@@ -512,6 +568,14 @@ def build(
     )
     if conn is not None:
         rows = drop_stale_open(rows, live_not_open_cells(conn))
+        have = {
+            (r.company_id, r.data_point, r.period_end) for r in rows if r.kind == "OPEN"
+        }
+        rows += [
+            r
+            for r in live_open_rows(conn) or []
+            if (r.company_id, r.data_point, r.period_end) not in have
+        ]  # the file's richer family wins where it lists the same cell
         have = {
             (r.company_id, r.data_point, r.period_end)
             for r in rows

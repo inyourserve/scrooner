@@ -729,3 +729,42 @@ def test_drop_stale_open_is_pure_and_keeps_unknown():
     b = eq.Row("k2", "DISAGREE", "c", "f", "proof", **kw)
     assert eq.drop_stale_open([a, b], {(7, "x", "2020-12-31")}) == [b]
     assert eq.drop_stale_open([a, b], None) == [a, b]
+
+
+def test_sync_queues_live_open_cells_without_the_coverage_file(db, tmp_path):
+    """2026-11-30 (coordinator): the queue's OPEN source is live cell_display_state, not the stale committed CSV. A live OPEN cell
+    the file does not list gets an owned row (family from its latest proof); the file's family wins where it lists the cell; a
+    live DISAGREE cell is not queued twice; a non-OPEN cell is not queued. Fails without live_open_rows."""
+    _proof_stubs(db)
+    for dp, disp in (
+        ("nofile", "OPEN"),
+        ("infile", "OPEN"),
+        ("dis", "OPEN"),
+        ("shown", "SHOWN_VALUE"),
+    ):
+        db.execute(
+            "insert into analytics.cell_display_state values (7, %s, '2020-12-31', 'FY', %s)",
+            (dp, disp),
+        )
+    db.execute(
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, reason_code)"
+        " values (7, 'nofile_resolved', 'FY', '2020-12-31', 'NOT_PRESENTED', 'line_not_presented_on_statement'),"
+        " (7, 'dis', 'FY', '2020-12-31', 'DISAGREE', 'identity_break')"
+    )
+    db.commit()
+    root = _tree(
+        tmp_path,
+        [_cov("OPEN", "REASON", "structural_not_presented", dp="infile")],
+    )
+    eq.sync(db, root)
+    got = {
+        r[0]: (r[1], r[2])
+        for r in db.execute(
+            "select data_point, kind, root_cause_family from ops.exception_queue where closed_at is null"
+        ).fetchall()
+    }
+    assert got == {
+        "nofile": ("OPEN", "LIVE:NOT_PRESENTED:line_not_presented_on_statement"),
+        "infile": ("OPEN", "REASON:structural_not_presented"),
+        "dis": ("DISAGREE", "identity_break"),
+    }
