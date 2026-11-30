@@ -243,7 +243,7 @@ def proposed_0135_sql() -> str:
     """The full proposed 0135 (plan section 4): badge/value/canonical_fact_id on cell_display_state with their CHECKs,
     metric_value.badge, and the analytics.shown_cell view. Rollback: drop view analytics.shown_cell; drop the four
     columns."""
-    return f"""-- 0135_shown_cell_badges (PROPOSED; rendered by cell_display_state.proposed_0135_sql(); depends on 0130 and 0133)
+    return f"""-- 0140_shown_cell_badges (rendered by cell_display_state.proposed_0135_sql(); depends on 0130 and 0133; adds the `restated` kind, decision 12)
 -- ROLLBACK: drop view analytics.shown_cell; alter table analytics.metric_value drop column badge;
 --           alter table analytics.cell_display_state drop column badge, drop column value, drop column canonical_fact_id;
 alter table analytics.cell_display_state

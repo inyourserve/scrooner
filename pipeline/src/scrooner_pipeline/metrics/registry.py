@@ -184,7 +184,14 @@ DATA_POINT_STATEMENTS = {"income_statement", "balance_sheet", "cash_flow"}
 # other cell is a filter-exclusion reason, never a blank or zero; Dhairya 2026-11-22).
 # "as_printed:" = a printed figure from a named source other than the statement line (resolver .90: as_printed:note,
 # sbc fallback 3). It is a kind here, not a special case in _badge_ok, so the DB badge CHECK admits it too.
-BADGE_KINDS = ("as_printed", "as_printed:", "combined:", "derived:", "perimeter:")
+BADGE_KINDS = (
+    "as_printed",
+    "restated",
+    "as_printed:",
+    "combined:",
+    "derived:",
+    "perimeter:",
+)
 CELL_STATES = ("not_applicable", "not_disclosed", "included_in:")
 
 

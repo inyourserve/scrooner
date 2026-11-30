@@ -1379,6 +1379,11 @@ def apply_direct(
                 (accs,),
             )
             filed = dict(cur.fetchall())
+    # a direct cell's own filing date (core.filing or, for a filing the SEC API never loaded, fsn.filing.accepted): the authority
+    # rule serves the LATEST face-column filing, which may exist only in fsn.*; enforce_resolver must still see it as later
+    for d in direct:
+        if d.get("_accession") and d.get("_filed"):
+            filed.setdefault(d["_accession"], d["_filed"])
     stats["_filed_by_accession"] = filed
     use: list[dict] = []
     kept: list[dict] = []
