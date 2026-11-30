@@ -932,7 +932,8 @@ if __name__ == "__main__":
     app()
 
 
-NIGHTLY_COHORT = Path("data-team/strategy/data/cohort_v1_1_proposal_2026-10-24.csv")
+# the top-5,000 universe (founder 2026-11-29); the nightly covered only the 1,000 of cohort_v1_1_proposal before
+NIGHTLY_COHORT = Path("doc/data-moat/team/top1000/universe_5000.csv")
 
 
 @app.command("nightly")

@@ -8,6 +8,7 @@ without a subcommand by CI.
 
 import csv
 import sys
+from pathlib import Path
 
 import typer
 
@@ -18,6 +19,9 @@ from scrooner_pipeline.operations import (
     load_fsn_cohort_ids,
 )
 
+UNIVERSE_CSV = (
+    Path(__file__).resolve().parents[4] / "doc/data-moat/team/top1000/universe_5000.csv"
+)
 app = typer.Typer()
 
 
@@ -29,11 +33,15 @@ def main(
     accessions_only: bool = typer.Option(
         False, help="Print one accession per line instead of CSV."
     ),
+    cohort_csv: Path = typer.Option(
+        UNIVERSE_CSV,
+        help="Company list with company_id and excluded columns (default: the top-5,000 universe; shards.csv for the 1,000).",
+    ),
 ) -> None:
     """Print the missing accession list; performs no writes."""
     with get_connection() as conn:
         conn.execute("set transaction read only")
-        rows = fetch_fsn_missing_filings(conn, load_fsn_cohort_ids())
+        rows = fetch_fsn_missing_filings(conn, load_fsn_cohort_ids(cohort_csv))
     rows = [r for r in rows if not bucket or age_bucket(int(r[5])) == bucket]
     if accessions_only:
         for r in rows:
