@@ -398,6 +398,19 @@ def attach_line_hits(
     lines of filings that print a column for ITS period (hit_presents_period); without, every line of the row. Pure."""
     for r in rows:
         got = hits.get((r["company_id"], r["data_point"]), [])
+        if got and r.get("_reader_hide"):
+            # a full 10-K read lists the statement's lines and rules each one in or out: a printed line whose label the
+            # read's own evidence quotes was judged by the reader (BLK "General and administration expense" is a G&A
+            # component, not SG&A; read 2026-11-14 with a full-text search quote), so it does not reopen that hide
+            ev = norm_label(r.get("evidence"))
+            got = [
+                h
+                for h in got
+                if not (
+                    len(norm_label(h.plabel).split()) >= MIN_LABEL_WORDS
+                    and norm_label(h.plabel) in ev
+                )
+            ]
         if columns is not None and got:
             end = date.fromisoformat(r["period_end"])
             inst = r["data_point"] in instant_dps

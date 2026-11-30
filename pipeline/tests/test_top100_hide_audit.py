@@ -288,6 +288,49 @@ def test_a_line_a_filing_prints_for_that_year_reopens_only_that_year():
     assert cells[2015]["display"] == t100.HIDDEN_ROW
 
 
+def test_a_line_the_full_read_quotes_and_rules_out_does_not_reopen_its_hide():
+    """BLK sga_expense 2026-11-30: the read lists 'General and administration expense' as a G&A component and hides SG&A;
+    the audit's learned label must not reopen it. A line the read does not quote still reopens."""
+    quoted = ha.LineHit(
+        "0000764180-17-000001",
+        **{
+            **_HIT_LINE,
+            "form": "10-K",
+            "stmt": "IS",
+            "plabel": "General and administration expense",
+        },
+    )
+    other = ha.LineHit(
+        "0000764180-17-000001",
+        **{
+            **_HIT_LINE,
+            "form": "10-K",
+            "stmt": "IS",
+            "plabel": "Selling and marketing",
+        },
+    )
+    ev = 'expenses by nature: "Employee compensation; General and administration expense; Total expense"'
+
+    def run(hit):
+        cells = [
+            _cell(
+                MO,
+                "MO",
+                "other_income_expense_net",
+                2016,
+                reason_code="structural_not_presented",
+                _presented=True,
+                _reader_hide=t100.HC_STRUCTURAL,
+                evidence=ev,
+            )
+        ]
+        ha.attach_line_hits(cells, {(MO, "other_income_expense_net"): [hit]})
+        return cells[0]["_line_hits"]
+
+    assert run(quoted) == []
+    assert run(other) == [other]
+
+
 def test_a_hit_in_a_filing_with_unknown_columns_still_reopens():
     h = ha.LineHit(
         "0000764180-17-000001", **{**_HIT_LINE, "form": "10-K", "stmt": "IS"}
