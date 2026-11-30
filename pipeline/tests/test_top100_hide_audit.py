@@ -237,6 +237,65 @@ def test_a_never_reported_row_with_a_printed_line_is_reopened_citing_the_line():
     assert s["per_company"] == {f"MO:{ha.RULE_ROW}": 2}
 
 
+def _scoped_cells(hits, columns):
+    cells = [
+        _cell(
+            MO,
+            "MO",
+            "other_income_expense_net",
+            fy,
+            reason_code="structural_not_presented",
+            _presented=True,
+        )
+        for fy in (2015, 2016)
+    ]
+    ha.attach_line_hits(
+        cells, {(MO, "other_income_expense_net"): hits}, {MO: columns}, frozenset()
+    )
+    t100.apply_display(cells)
+    return cells
+
+
+_HIT_LINE = dict(
+    form="10-Q",
+    stmt="CF",
+    report=7,
+    line=11,
+    tag="OtherNonoperatingIncomeExpense",
+    plabel="Other income, net",
+    basis="tag",
+)
+
+
+def test_a_line_a_filing_prints_for_other_years_does_not_reopen_a_never_reported_year():
+    """SHOP buybacks / GOOG inventory change 2026-11-30: a 2026 10-Q that starts printing a line says nothing about FY2015-16.
+    Fails without the period scope in attach_line_hits."""
+    h = ha.LineHit("0000764180-26-000001", **_HIT_LINE)
+    q = _col("0000764180-26-000001", "10-Q", "CF", date(2026, 3, 31), 1)
+    cells = _scoped_cells([h], [q])
+    assert all(c["display"] == t100.HIDDEN_ROW for c in cells)
+    assert all(c["hide_class"] == t100.HC_STRUCTURAL for c in cells)
+
+
+def test_a_line_a_filing_prints_for_that_year_reopens_only_that_year():
+    h = ha.LineHit(
+        "0000764180-17-000001", **{**_HIT_LINE, "form": "10-K", "stmt": "IS"}
+    )
+    k = _col("0000764180-17-000001", "10-K", "IS", date(2016, 12, 31), 4)
+    cells = {c["fiscal_year"]: c for c in _scoped_cells([h], [k])}
+    assert cells[2016]["display"] == t100.OPEN
+    assert cells[2016]["_reopen_rule"] == ha.RULE_ROW
+    assert cells[2015]["display"] == t100.HIDDEN_ROW
+
+
+def test_a_hit_in_a_filing_with_unknown_columns_still_reopens():
+    h = ha.LineHit(
+        "0000764180-17-000001", **{**_HIT_LINE, "form": "10-K", "stmt": "IS"}
+    )
+    cells = _scoped_cells([h], [])
+    assert all(c["display"] == t100.OPEN for c in cells)
+
+
 def test_a_never_reported_row_with_no_printed_line_stays_hidden():
     cells = _row_cells([])
     assert all(c["display"] == t100.HIDDEN_ROW for c in cells)

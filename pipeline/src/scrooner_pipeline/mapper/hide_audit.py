@@ -376,12 +376,34 @@ def attach_period_presence(
         )
 
 
+def hit_presents_period(
+    hit: LineHit, columns: Iterable[cg.Column], period_end: date, instant: bool
+) -> bool:
+    """A printed line contradicts a never-reported year only when ITS filing prints a column for that year (own or
+    comparative). A 10-Q that starts printing a repurchase line in 2026 says nothing about FY2015-2024 (SHOP buybacks,
+    GOOG inventory change, 2026-11-30). A filing whose columns are unknown keeps the hit: unknown never hides. Pure."""
+    mine = [c for c in columns if c.accession == hit.accession]
+    if not mine:
+        return True
+    return bool(cg.presenting(mine, period_end, instant, stmts_for(instant)))
+
+
 def attach_line_hits(
-    rows: list[dict[str, Any]], hits: dict[tuple[int, str], list[LineHit]]
+    rows: list[dict[str, Any]],
+    hits: dict[tuple[int, str], list[LineHit]],
+    columns: dict[int, list[cg.Column]] | None = None,
+    instant_dps: set[str] | frozenset[str] = frozenset(),
 ) -> None:
-    """Set `_line_hits` (the lines of any filing that report the cell's data point). Pure."""
+    """Set `_line_hits` (the lines of any filing that report the cell's data point). With `columns`, a cell keeps only the
+    lines of filings that print a column for ITS period (hit_presents_period); without, every line of the row. Pure."""
     for r in rows:
-        r["_line_hits"] = hits.get((r["company_id"], r["data_point"]), [])
+        got = hits.get((r["company_id"], r["data_point"]), [])
+        if columns is not None and got:
+            end = date.fromisoformat(r["period_end"])
+            inst = r["data_point"] in instant_dps
+            cols = columns.get(r["company_id"], ())
+            got = [h for h in got if hit_presents_period(h, cols, end, inst)]
+        r["_line_hits"] = got
 
 
 def reopen(r: dict[str, Any], rule: str, prior: str, acc: str, evidence: str) -> None:

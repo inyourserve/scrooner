@@ -1504,6 +1504,8 @@ def build_rows(
             {(r["company_id"], r["data_point"]) for r in rows},
             INSTANT_DPS,
         ),
+        periodic_columns,
+        INSTANT_DPS,
     )
     attach_stated_zero(rows, load_stated_zero())
     apply_display(rows)
@@ -2739,19 +2741,23 @@ def apply_display(rows: list[dict[str, Any]]) -> None:
             # every year is a hidden year (before the first filing, verified absent, comparative-only): nothing of this
             # row can be shown, so it is one hidden row, with a ROW class (whole_row_hide_class)
             collapse_to_hidden_row(cells)
-        hits = next((c["_line_hits"] for c in cells if c.get("_line_hits")), None)
-        if hits:
-            # hide audit rule 2: a row hidden as never reported is wrong when any filing of the company prints a line
-            # the resolver or tag library maps to the data point (or a learned label of it): open, citing the line
-            for c in cells:
-                if c["display"] == HIDDEN_ROW and c.get("hide_class") == HC_STRUCTURAL:
-                    ha.reopen(
-                        c,
-                        ha.RULE_ROW,
-                        HC_STRUCTURAL,
-                        hits[0].accession,
-                        ha.row_evidence(hits),
-                    )
+        # hide audit rule 2: a row hidden as never reported is wrong for a year when a filing that prints a column for THAT
+        # year has a line the resolver or tag library maps to the data point (or a learned label of it): open, citing the
+        # line. Each cell carries only the lines of filings presenting its own period (ha.attach_line_hits).
+        for c in cells:
+            hits = c.get("_line_hits")
+            if (
+                hits
+                and c["display"] == HIDDEN_ROW
+                and c.get("hide_class") == HC_STRUCTURAL
+            ):
+                ha.reopen(
+                    c,
+                    ha.RULE_ROW,
+                    HC_STRUCTURAL,
+                    hits[0].accession,
+                    ha.row_evidence(hits),
+                )
         if any(c.get("_family_hit") for c in cells):
             # a row hidden as never reported must have no year whose own filing prints the line (MO other income FY2015):
             # a row with any printed year is not a hidden row; its cells are judged per year (open until filled).
