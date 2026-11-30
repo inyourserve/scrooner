@@ -362,8 +362,10 @@ def load_company(
                         _int(r.get("parentreport")),
                         _int(r.get("ultparentrpt")),
                     )
-                    for r in data["ren"]
-                    if r["adsh"] in own
+                    for r in _first_per_key(
+                        (r for r in data["ren"] if r["adsh"] in own),
+                        lambda r: (r["adsh"], _int(r["report"])),
+                    )
                 ],
             )
             # --- lines ---
@@ -501,6 +503,18 @@ def load_company(
                 )
     logger.info("fsn_load.company", cik=cik, **counts)
     return {"cik": cik, "company_id": company_id, "skipped": False, **counts}
+
+
+def _first_per_key(rows, key):
+    """The first row of each key, in order: an accession published in two SEC sets repeats its report rows
+    (CIK 0000030554, 2026-11-30: UniqueViolation report_pkey). Pure."""
+    seen = set()
+    for r in rows:
+        k = key(r)
+        if k in seen:
+            continue
+        seen.add(k)
+        yield r
 
 
 def run(

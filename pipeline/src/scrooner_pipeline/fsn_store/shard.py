@@ -372,7 +372,9 @@ def run(
     writer = Writer(out)
     # predecessor registrants' extracts, plus the universe extracts of FSN_EXTRA_PREFIX (extract_sec.PREFIX)
     extra_prefixes = [PREDECESSOR_PREFIX] + (
-        [os.environ["FSN_EXTRA_PREFIX"]] if os.environ.get("FSN_EXTRA_PREFIX") else []
+        [p for p in os.environ["FSN_EXTRA_PREFIX"].split(",") if p]
+        if os.environ.get("FSN_EXTRA_PREFIX")
+        else []
     )
     extra = {pre: set(list_periods(pre)) for pre in extra_prefixes}
     for p in periods:

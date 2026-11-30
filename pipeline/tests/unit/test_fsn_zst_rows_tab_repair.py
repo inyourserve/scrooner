@@ -26,3 +26,10 @@ def test_zst_rows_reads_a_dim_row_with_a_tab_in_segments(tmp_path: Path):
         {"dimhash": "h1", "segments": "Axis=Mem ber", "segt": "0"},
         {"dimhash": "h2", "segments": "Axis=Ok", "segt": "0"},
     ]
+
+
+def test_first_per_key_drops_a_repeated_report_row():
+    from scrooner_pipeline.fsn_store.load import _first_per_key
+
+    rows = [{"adsh": "a", "report": "21", "n": 1}, {"adsh": "a", "report": "21", "n": 2}, {"adsh": "a", "report": "22", "n": 3}]
+    assert [r["n"] for r in _first_per_key(rows, lambda r: (r["adsh"], r["report"]))] == [1, 3]
