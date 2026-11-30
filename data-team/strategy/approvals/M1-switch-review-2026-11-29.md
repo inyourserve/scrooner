@@ -86,3 +86,10 @@ With CRM cleared, I'd recommend the switch for AMZN, XOM, T and NEE, and for the
 - **Earlier conditions:** combined badges (ce9954d4f) and proof before serving (all 26 new annual cells PROVEN) still hold.
 
 **Verdict: the restated gate (doc 02, 2026-11-29 item 2) is met, and I recommend the M1 write switch** (`FSN_NIGHTLY_STAGE=write` + `HYBRID_NEW_PATH=on`). This is a review, not an authorization. Flipping it is a production write and needs the founder's own typed words in the session that applies it.
+
+## After the first nightly with the write (pipeline-refresh 46308059205), 2026-11-30, live read-only
+
+- **The gate still holds.** 159 template latest-DISAGREE cells, 0 served, 0 without an owned open queue row.
+- **What the write touched:** `analytics.canonical_fact` has 116,307 rows resolved since the switch, 2026-11-29 22:36Z to 2026-11-30 00:46Z, across 506 companies. **None of them belongs to the 6 certified companies** (BMY 215, GILD 1732, JNJ 1164, LRCX 1263, MA 3932, MRK 1182); each company's last resolve predates the switch. Their certified cells are unchanged by the write, so no re-draw is needed.
+- **A finding unrelated to the write: LRCX's certificate has drifted from what's served.** 16 cells, weighted_basic_shares and weighted_diluted_shares FY2015-22, are SHOWN_VALUE in certificate c623fcf8ff31 but OPEN in `cell_display_state` since 2026-11-29 10:32Z, probably share counts recast for the 2024 10-for-1 split. Nothing wrong is served, because the cells are open. But 16 certificate rows stay valid for cells that are no longer shown, and registry_check didn't flag them. Proposed: registry_check (and the invalidation function) also compares each valid certificate cell's display with the live display, and invalidates any that differs (reason `stale_display`). LRCX then needs a new coverage and request to be re-certified.
+- **Not verified here:** whether the FSN step that timed out left any company half-written. The other lane is checking.
