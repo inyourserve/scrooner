@@ -462,7 +462,9 @@ def live_not_open_cells(conn) -> set[tuple[int, str, str]] | None:
         return {(int(c), dp, pe) for c, dp, pe in cur.fetchall()}
 
 
-def drop_stale_open(rows: list[Row], not_open: set[tuple[int, str, str]] | None) -> list[Row]:
+def drop_stale_open(
+    rows: list[Row], not_open: set[tuple[int, str, str]] | None
+) -> list[Row]:
     """Remove file-built OPEN rows whose cell is live non-OPEN. A cell with no live state row is kept (unknown is not closed)."""
     if not not_open:
         return rows

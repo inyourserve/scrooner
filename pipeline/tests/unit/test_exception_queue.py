@@ -667,11 +667,16 @@ def test_sync_closes_open_rows_whose_cell_is_live_not_open(db, tmp_path):
             "select data_point from ops.exception_queue where closed_at is null"
         ).fetchall()
     }
-    assert got == {"still", "nostate"}  # live OPEN stays; no live row is unknown, not closed
+    assert got == {
+        "still",
+        "nostate",
+    }  # live OPEN stays; no live row is unknown, not closed
 
 
 def test_drop_stale_open_is_pure_and_keeps_unknown():
-    kw = dict(company_id=7, data_point="x", period_end="2020-12-31", source_path=eq.COVERAGE)
+    kw = dict(
+        company_id=7, data_point="x", period_end="2020-12-31", source_path=eq.COVERAGE
+    )
     a = eq.Row("k1", "OPEN", "c", "f", "resolver", **kw)
     b = eq.Row("k2", "DISAGREE", "c", "f", "proof", **kw)
     assert eq.drop_stale_open([a, b], {(7, "x", "2020-12-31")}) == [b]
