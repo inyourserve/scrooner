@@ -20,6 +20,16 @@ Doc 02 says a year a filing prints is never hidden: a printed value or dash must
 
 Resolver resolver-all110-.95. 2 elements named in this card have library knowledge. Every element: `data-team/tags/library/library.csv` or `browser.html`.
 
+### `InvestmentIncomeNet`
+- **Meaning:** Investment Income, Net (us-gaap, duration, credit). Amount after accretion (amortization) of discount (premium), and investment expense, of interest income and dividend income on nonoperating securities.
+- **Data point definition:** interest_income: Consolidated interest income for the period (X94).
+- **Data point:** interest_income; polarity interest_income:signed; role interest_income:primary#6
+- **Rules:** X93; I27; I26; resolver functions apply_label_beyond
+- **Evidence:** 9 companies, 32 served, 119 proven, 0 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P05 comparative_only_year_hidden: 6 open hit(s) at 3 companies, e.g. AMAT interest_income 2021-10-31 (export) (pattern_hits.csv); pattern P06 own_10k_year_hidden: 58 open hit(s) at 8 companies, e.g. AMAT interest_income 2023-10-29 (export) (pattern_hits.csv)
+- **Pattern hits:** P06 (58); P05 (6)
+- **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToInvestmentIncomeNet@2013; CashFlowHedgeGainReclassifiedToInvestmentIncome@2013; CashFlowHedgeLossReclassifiedToInvestmentIncome@2013
+
 ### `CostOfServices`
 - **Meaning:** Cost of Services (Deprecated 2018-01-31) (us-gaap, duration, debit). Total costs related to services rendered by an entity during the reporting period.
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+1 more)
@@ -29,14 +39,4 @@ Resolver resolver-all110-.95. 2 elements named in this card have library knowled
 - **Known problems:** pattern P06 own_10k_year_hidden: 4 open hit(s) at 1 companies, e.g. ORCL cost_of_revenue 2015-05-31 (export) (pattern_hits.csv)
 - **Pattern hits:** P06 (4)
 - **Deprecation:** replaced by CostOfGoodsAndServicesSold@2018; [ServiceMember@2018; srt:ProductOrServiceAxis]@2018
-
-### `InvestmentIncomeNet`
-- **Meaning:** Investment Income, Net (us-gaap, duration, credit). Amount after accretion (amortization) of discount (premium), and investment expense, of interest income and dividend income on nonoperating securities.
-- **Data point definition:** interest_income: Consolidated interest income for the period (X94).
-- **Data point:** interest_income; polarity interest_income:signed; role interest_income:primary#6
-- **Rules:** X93; I27; I26; resolver functions apply_label_beyond
-- **Evidence:** 9 companies, 26 served, 119 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P05 comparative_only_year_hidden: 6 open hit(s) at 3 companies, e.g. AMAT interest_income 2021-10-31 (export) (pattern_hits.csv); pattern P06 own_10k_year_hidden: 58 open hit(s) at 8 companies, e.g. AMAT interest_income 2023-10-29 (export) (pattern_hits.csv)
-- **Pattern hits:** P06 (58); P05 (6)
-- **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToInvestmentIncomeNet@2013; CashFlowHedgeGainReclassifiedToInvestmentIncome@2013; CashFlowHedgeLossReclassifiedToInvestmentIncome@2013
 <!-- END GENERATED: tag library rows -->

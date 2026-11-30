@@ -97,7 +97,7 @@ Resolver resolver-all110-.95. 8 elements named in this card have library knowled
 - **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
 - **Data point:** cash_and_equivalents; role cash_and_equivalents:primary#1
 - **Rules:** B05; B06; B07; B08; family resolve_all.NARROW[cash_and_equivalents]
-- **Evidence:** 103 companies, 1156 served, 22866 proven, 137 certified cells; last verified 2026-11-15
+- **Evidence:** 103 companies, 1156 served, 22866 proven, 165 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 2 companies, e.g. DELL cash_and_equivalents 2015-01-30 (export) (pattern_hits.csv)
 - **Pattern hits:** P05 (2)
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseCashAndCashEquivalents@2021; PostconfirmationCashAndCashEquivalents@2021; PreconfirmationCashAndCashEquivalents@2021
@@ -117,6 +117,15 @@ Resolver resolver-all110-.95. 8 elements named in this card have library knowled
 - **Data point:** cash_and_equivalents; role cash_and_equivalents:primary#4
 - **Rules:** B05; B06; B07; B08
 - **Evidence:** 4 companies, 21 served, 91 proven, 0 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `CashCashEquivalentsAndShortTermInvestments`
+- **Meaning:** Cash, Cash Equivalents, and Short-Term Investments (us-gaap, instant, debit). Cash includes currency on hand as well as demand deposits with banks or financial institutions. It also includes other kinds of accounts that have the general characteristics of demand deposits in that the customer may deposit additional fu...
+- **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
+- **Data point:** cash_and_equivalents; role cash_and_equivalents:combined#1
+- **Rules:** B05; B06; B07; B08
+- **Evidence:** 1 companies, 6 served, 0 proven, 0 certified cells; last verified 2026-11-02
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -152,15 +161,6 @@ Resolver resolver-all110-.95. 8 elements named in this card have library knowled
 - **Data point:** none (the resolver never serves it)
 - **Rules:** none
 - **Evidence:** 0 companies, 0 served, 0 proven, 0 certified cells; last verified 2026-11-02
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `CashCashEquivalentsAndShortTermInvestments`
-- **Meaning:** Cash, Cash Equivalents, and Short-Term Investments (us-gaap, instant, debit). Cash includes currency on hand as well as demand deposits with banks or financial institutions. It also includes other kinds of accounts that have the general characteristics of demand deposits in that the customer may deposit additional fu...
-- **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
-- **Data point:** cash_and_equivalents; role cash_and_equivalents:combined#1
-- **Rules:** B05; B06; B07; B08
-- **Evidence:** 1 companies, 0 served, 0 proven, 0 certified cells; last verified 2026-11-02
 - **Known problems:** none recorded
 - **Pattern hits:** none
 <!-- END GENERATED: tag library rows -->
