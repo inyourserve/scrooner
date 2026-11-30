@@ -113,7 +113,11 @@ def _open_cell_row(r: dict, sha: str, path: str) -> Row:
     cell = f"{r['data_point']}|{r['fiscal_year']}|{r['period_end']}"
     loc = " ".join(x for x in (r["accession"], r["r_page"]) if x) or None
     val = _dec(r["shown_value"])
-    detail = f"proof_verdict={r['proof_verdict']}" if "proof_verdict" in r else f"work={r.get('work', '')}"
+    detail = (
+        f"proof_verdict={r['proof_verdict']}"
+        if "proof_verdict" in r
+        else f"work={r.get('work', '')}"
+    )
     return Row(
         idempotency_key=f"{kind}|{r['company_id']}|{cell}",
         kind=kind,
@@ -134,7 +138,11 @@ def _open_cell_row(r: dict, sha: str, path: str) -> Row:
 def coverage_rows(root: Path = ROOT) -> list[Row]:
     """OPEN and DISAGREE cells. Source: the per-company open-shown files when that directory has any (the flow and the
     orchestrator rewrite one per company; a company without a file has no open cell), else the legacy per-cell export."""
-    files = sorted((root / OPEN_SHOWN).glob("*.csv")) if (root / OPEN_SHOWN).is_dir() else []
+    files = (
+        sorted((root / OPEN_SHOWN).glob("*.csv"))
+        if (root / OPEN_SHOWN).is_dir()
+        else []
+    )
     out: list[Row] = []
     if files:
         for f in files:
