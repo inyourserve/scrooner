@@ -494,7 +494,7 @@ def drop_stale_open(
         for r in rows
         if not (
             r.kind == "OPEN"
-            and r.source_path == COVERAGE
+            and (r.source_path or "").startswith((COVERAGE, OPEN_SHOWN))
             and (r.company_id, r.data_point, r.period_end) in not_open
         )
     ]
