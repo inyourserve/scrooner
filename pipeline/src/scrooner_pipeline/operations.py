@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 import csv
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+import os
+from collections.abc import Mapping
 from typing import Iterable
 from numbers import Number
 
@@ -202,12 +204,31 @@ select (select count(*) from cohort),
        max(n.core_newest - x.fsn_newest) filter (where n.core_newest > x.fsn_newest)
 from core_newest n left join fsn_newest x using (company_id)
 """
-FSN_FRESHNESS_NOTE = (
-    "FSN freshness is report-only unless --fsn-freshness-alert is set. The FSN nightly stage "
-    "is still off (founder gate), so a green run does not yet prove the FSN path. Cohort is the "
-    "ranked top-1,000 (shards.csv, excluded rows removed); missing_filings counts core 10-K/10-Q "
-    "filings since 2015-01-01 with no fsn.filing accession, by age since filing."
-)
+FSN_STAGE_TEXT = {
+    "off": "off (nothing built or written)",
+    "build": "build (filings fetched and converted; nothing loaded or written)",
+    "load": "load (fsn.* loaded; no canonical value written)",
+    "write": "write (tag-mapped companies are written; a company is skipped by the old path only after its write committed)",
+}
+
+
+def fsn_freshness_note(env: Mapping[str, str] | None = None) -> str:
+    """The note reads the stage the job was given (FSN_NIGHTLY_STAGE, HYBRID_NEW_PATH), never a fixed claim."""
+    e = os.environ if env is None else env
+    raw = (e.get("FSN_NIGHTLY_STAGE") or "").strip().lower()
+    if not raw:
+        stage = "unknown (FSN_NIGHTLY_STAGE is not set in this job, so this report cannot say)"
+    else:
+        stage = FSN_STAGE_TEXT.get(raw, f"unrecognised value {raw!r}")
+    hybrid = (e.get("HYBRID_NEW_PATH") or "off").strip().lower()
+    return (
+        "FSN freshness is report-only unless --fsn-freshness-alert is set. "
+        f"FSN nightly stage: {stage}; HYBRID_NEW_PATH: {hybrid}. "
+        "Cohort is the ranked top-1,000 (shards.csv, excluded rows removed); missing_filings counts core "
+        "10-K/10-Q filings since 2015-01-01 with no fsn.filing accession, by age since filing."
+    )
+
+
 
 
 def load_fsn_cohort_ids(path: Path = SHARDS_CSV) -> list[int]:
@@ -269,7 +290,7 @@ def load_fsn_freshness(
         return {
             "available": False,
             "reason": "fsn.filing does not exist",
-            "note": FSN_FRESHNESS_NOTE,
+            "note": fsn_freshness_note(),
         }
     if cohort_ids is None:
         try:
@@ -278,7 +299,7 @@ def load_fsn_freshness(
             return {
                 "available": False,
                 "reason": f"cohort source unreadable: {exc}",
-                "note": FSN_FRESHNESS_NOTE,
+                "note": fsn_freshness_note(),
             }
     with conn.cursor() as cur:
         cur.execute(f"set statement_timeout = '{FSN_FRESHNESS_STATEMENT_TIMEOUT}'")
@@ -297,7 +318,7 @@ def load_fsn_freshness(
         "missing_filings": len(missing),
         "missing_filings_by_age": buckets,
         "companies_with_missing": len({r[0] for r in missing}),
-        "note": FSN_FRESHNESS_NOTE,
+        "note": fsn_freshness_note(),
     }
 
 

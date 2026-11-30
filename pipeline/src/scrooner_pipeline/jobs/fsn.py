@@ -1015,6 +1015,24 @@ def nightly_cmd(
     )
 
 
+@app.command("handoff")
+def handoff_cmd(
+    report: str = typer.Option(..., help="The nightly's report JSON (nightly.json)."),
+    pilot_left: str = typer.Option(
+        "", help="File of comma-separated CIKs the budgeted pilot did not reach."
+    ),
+) -> None:
+    """Record what the nightly did not finish (deferred, failed or unloaded filings; companies the budgeted pilot
+    skipped) as orchestrator events, so the next orchestrator run owns them (fsn_store/handoff.py). Exit 1 on a
+    failed write: leftovers must never be dropped silently."""
+    from scrooner_pipeline.db.connection import get_connection
+    from scrooner_pipeline.fsn_store import handoff
+
+    with get_connection() as conn:
+        res = handoff.run(conn, Path(report), Path(pilot_left) if pilot_left else None)
+    typer.echo("fsn nightly handoff: " + json.dumps(res))
+
+
 @app.command("new-path-ciks")
 def new_path_ciks_cmd(
     out: str = typer.Option(

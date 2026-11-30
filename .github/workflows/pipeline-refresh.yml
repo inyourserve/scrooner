@@ -88,13 +88,15 @@ jobs:
       # the day's new 10-K/10-Q filings of the cohort, built from their own XBRL on EDGAR and run through
       # the hybrid build, before the old mapper. Off unless the FSN_NIGHTLY_STAGE repository variable (or
       # the dispatch input) says build / load / write; load and write are production writes and need the
-      # founder's typed words first. It never fails the night (continue-on-error, and the script exits 0).
-      - name: FSN nightly incremental (flag, off by default)
+      # founder's typed words first. It no longer hides a timeout: the script enforces its own wall cap
+      # (FSN_NIGHTLY_WALL_MIN, 45), hands leftovers to the orchestrator (ops.pipeline_event) and exits 1 with
+      # ::error on a timeout or a failed phase, so the run is red; later steps still run (if: always()).
+      - name: FSN nightly incremental (FSN_NIGHTLY_STAGE; off unless set)
         if: always()
-        continue-on-error: true
-        # 45 on the nightly; a dispatched backfill with its own fetch budget gets 170 (expressions have no arithmetic)
-        timeout-minutes: ${{ inputs.fsn_nightly_max_minutes && 170 || 45 }}
+        # wall cap + 5 on the nightly; a dispatched backfill with its own fetch budget gets 170 (no arithmetic in expressions)
+        timeout-minutes: ${{ inputs.fsn_nightly_max_minutes && 170 || 50 }}
         env:
+          FSN_NIGHTLY_WALL_MIN: ${{ inputs.fsn_nightly_max_minutes && '165' || '45' }}
           FSN_NIGHTLY_STAGE: ${{ inputs.fsn_nightly_stage || vars.FSN_NIGHTLY_STAGE || 'off' }}
           FSN_NIGHTLY_SINCE: ${{ inputs.fsn_nightly_since }}
           FSN_NIGHTLY_MAX_MINUTES: ${{ inputs.fsn_nightly_max_minutes || '25' }}
@@ -232,6 +234,9 @@ jobs:
         run: uv run --project pipeline scrooner-company-master update-market-price --all-active
       - name: Enforce freshness and dead-letter health
         if: always()
+        env:
+          FSN_NIGHTLY_STAGE: ${{ vars.FSN_NIGHTLY_STAGE || 'off' }}
+          HYBRID_NEW_PATH: ${{ vars.HYBRID_NEW_PATH || 'off' }}
         run: uv run --project pipeline scrooner-operations --fail-on-alert
       - name: Certificate registry check (report-only until it reads clean)
         # Valid analytics.display_cell_certificate hash per company must equal the latest PASS in the approver

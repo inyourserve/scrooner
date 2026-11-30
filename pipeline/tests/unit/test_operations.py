@@ -390,3 +390,13 @@ def test_fsn_cohort_is_the_ranked_rows_minus_excluded(tmp_path) -> None:
     assert (
         len(load_fsn_cohort_ids(SHARDS_CSV)) == 986
     )  # the real cohort file: 1,000 ranked less 14 excluded
+
+
+def test_fsn_freshness_note_reads_the_actual_stage() -> None:
+    from scrooner_pipeline.operations import fsn_freshness_note
+
+    w = fsn_freshness_note({"FSN_NIGHTLY_STAGE": "write", "HYBRID_NEW_PATH": "on"})
+    assert "write" in w and "HYBRID_NEW_PATH: on" in w and "still off" not in w
+    assert "off (nothing" in fsn_freshness_note({"FSN_NIGHTLY_STAGE": "off"})
+    unk = fsn_freshness_note({})
+    assert "unknown" in unk and "still off" not in unk
