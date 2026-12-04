@@ -66,7 +66,7 @@ Resolver resolver-all110-.95. 42 elements named in this card have library knowle
 - **Data point definition:** goodwill: Goodwill at period end as printed.
 - **Data point:** goodwill; role goodwill:primary#1
 - **Rules:** X78; B20
-- **Evidence:** 105 companies, 1206 served, 4387 proven, 178 certified cells; last verified 2026-11-15
+- **Evidence:** 105 companies, 1206 served, 4387 proven, 189 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces BusinessCombinationGoodwillRecognizedSegmentAllocation@2013; FreshStartAdjustmentIncreaseDecreaseGoodwill@2021; FreshStartAdjustmentIncreaseDecreaseReorganizationValueInExcessOfAmountsAllocableToIdentifiableAssets@2021; PostconfirmationGoodwill@2021 (+2 more)
@@ -76,7 +76,7 @@ Resolver resolver-all110-.95. 42 elements named in this card have library knowle
 - **Data point definition:** stockholders_equity: Equity attributable to the parent at period end.
 - **Data point:** stockholders_equity
 - **Rules:** X78; C06; resolver functions resolve
-- **Evidence:** 104 companies, 1190 served, 22897 proven, 156 certified cells; last verified 2026-11-15
+- **Evidence:** 104 companies, 1190 served, 22897 proven, 167 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces CommonStockholdersEquity@2013; EquityMethodInvestmentSummarizedFinancialInformationEquityOrCapital@2020; FreshStartAdjustmentIncreaseDecreaseStockholdersEquity@2021; PostconfirmationStockholdersEquity@2021 (+1 more)
@@ -96,7 +96,7 @@ Resolver resolver-all110-.95. 42 elements named in this card have library knowle
 - **Data point definition:** sbc: Stock-based compensation add-back on the cash-flow statement (pre-tax).
 - **Data point:** sbc; polarity sbc:positive; role sbc:primary#1
 - **Rules:** X66; K24; K25; resolver functions apply_sbc_award_members; member_facts; resolve_cf
-- **Evidence:** 91 companies, 1047 served, 4504 proven, 133 certified cells; last verified 2026-11-15
+- **Evidence:** 91 companies, 1047 served, 4504 proven, 144 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 

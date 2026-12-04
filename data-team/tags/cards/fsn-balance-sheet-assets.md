@@ -206,7 +206,7 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** goodwill: Goodwill at period end as printed.
 - **Data point:** goodwill; role goodwill:primary#1
 - **Rules:** X78; B20
-- **Evidence:** 105 companies, 1206 served, 4387 proven, 178 certified cells; last verified 2026-11-15
+- **Evidence:** 105 companies, 1206 served, 4387 proven, 189 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces BusinessCombinationGoodwillRecognizedSegmentAllocation@2013; FreshStartAdjustmentIncreaseDecreaseGoodwill@2021; FreshStartAdjustmentIncreaseDecreaseReorganizationValueInExcessOfAmountsAllocableToIdentifiableAssets@2021; PostconfirmationGoodwill@2021 (+2 more)
@@ -216,7 +216,7 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
 - **Data point:** cash_and_equivalents; role cash_and_equivalents:primary#1
 - **Rules:** B05; B06; B07; B08; family resolve_all.NARROW[cash_and_equivalents]
-- **Evidence:** 103 companies, 1156 served, 22866 proven, 165 certified cells; last verified 2026-11-15
+- **Evidence:** 103 companies, 1156 served, 22866 proven, 176 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 2 companies, e.g. DELL cash_and_equivalents 2015-01-30 (export) (pattern_hits.csv)
 - **Pattern hits:** P05 (2)
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseCashAndCashEquivalents@2021; PostconfirmationCashAndCashEquivalents@2021; PreconfirmationCashAndCashEquivalents@2021
@@ -236,7 +236,7 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** ppe_net: Property, plant and equipment net of accumulated depreciation at period end (incl. finance-lease ROU only where the filer prints them together).
 - **Data point:** ppe_net; role ppe_net:primary#1
 - **Rules:** B22
-- **Evidence:** 106 companies, 1096 served, 32159 proven, 154 certified cells; last verified 2026-11-15
+- **Evidence:** 106 companies, 1096 served, 32159 proven, 160 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FlightEquipmentOwnedNet@2016; FreshStartAdjustmentIncreaseDecreasePropertyAndEquipmentNet@2021; PostconfirmationPropertyAndEquipmentNet@2021; PreconfirmationPropertyAndEquipmentNet@2021
@@ -283,7 +283,7 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** ppe_net: Property, plant and equipment net of accumulated depreciation at period end (incl. finance-lease ROU only where the filer prints them together).
 - **Data point:** ppe_net; role ppe_net:primary#2
 - **Rules:** B22
-- **Evidence:** 31 companies, 135 served, 478 proven, 20 certified cells; last verified 2026-11-15
+- **Evidence:** 31 companies, 135 served, 478 proven, 25 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -380,6 +380,16 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
+### `OtherAssets`
+- **Meaning:** Other Assets (us-gaap, instant, debit). Amount of assets classified as other.
+- **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
+- **Data point:** accounts_receivable
+- **Rules:** X100
+- **Evidence:** 1 companies, 8 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseOtherAssets@2021; PledgedAssetsNotSeparatelyReportedOtherFinancialInstruments@2022; PostconfirmationOtherAssets@2021; PreconfirmationOtherAssets@2021
+
 ### `CashCashEquivalentsAndShortTermInvestments`
 - **Meaning:** Cash, Cash Equivalents, and Short-Term Investments (us-gaap, instant, debit). Cash includes currency on hand as well as demand deposits with banks or financial institutions. It also includes other kinds of accounts that have the general characteristics of demand deposits in that the customer may deposit additional fu...
 - **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
@@ -415,14 +425,4 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Evidence:** 2 companies, 0 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
-
-### `OtherAssets`
-- **Meaning:** Other Assets (us-gaap, instant, debit). Amount of assets classified as other.
-- **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
-- **Data point:** accounts_receivable
-- **Rules:** X100
-- **Evidence:** 1 companies, 0 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseOtherAssets@2021; PledgedAssetsNotSeparatelyReportedOtherFinancialInstruments@2022; PostconfirmationOtherAssets@2021; PreconfirmationOtherAssets@2021
 <!-- END GENERATED: tag library rows -->
