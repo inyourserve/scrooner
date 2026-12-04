@@ -67,7 +67,10 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # _prove_cell (pre-filing branch and statement-face failure of an instant cell). The rule changes only cells whose old
 # verdict was NOT_PRESENTED pre_filing_period / value_in_note_not_on_statement_face while the filing's cash flow prints the
 # date (CRWD cash 2018-01-31); pre_filing is bumped to v2 so those rows are re-proved; the rule's legacy_version is 0.
-PINNED_HASH = "d75a8410f8489a682d674110e10fb41c6885fa52d3ab8f1bf3564d528a203f26"
+# 2026-12-05: re-pinned at the same floor; shown.py gains load_nci_parts (owned by authority_copy_role v3) and its call in
+# load_shown, which passes the cell period's NCI parts to authority_skips: only cells whose authoritative copy is an
+# including-NCI total equal to shown + NCI change verdict (rule-scoped re-prove: VZ/PG/T parent equity).
+PINNED_HASH = "5822a09ff043285814a7482c53513104153b71fc151b4076cf7ec597be8432d8"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "identity_costs_and_expenses": (
@@ -99,16 +102,16 @@ RULE_PINS = {
         "749f4d585ca3f87988255c6e2fc9720f404403f8192015a983e7480ea6eef2f7",
     ),
     "resolver_beats_combined": (
-        5,
-        "9d34e1d7692dcb371412e2b86f1902ff0c25fbb098ed711b795261c41e71d009",
+        6,
+        "9ec92926c5cb7ffb09835bcd2108f895c94f161cf023c951ebbb73ab5b743b11",
     ),
     "authority_tag_sum": (
         2,
         "ef75b7c7fa50f6417eca3ad6d71c4a319188d1e8caaeb91b26a9e0c5ded4a1ba",
     ),
     "authority_copy_role": (
-        2,
-        "04a1ead1625b23ec30ab025219f28028df5e8362f49d95b8443051a68d8e7334",
+        3,
+        "103c04c276612aeb9a2e29e864f109925f4bcf20708c859258ef729e8d1c7725",
     ),
     "printed_zero_note": (
         1,
@@ -166,9 +169,9 @@ RULE_VERSIONS = {
     "perimeter": 1,
     "identities": 1,
     "component_sum_authority": 3,
-    "resolver_beats_combined": 5,
+    "resolver_beats_combined": 6,
     "authority_tag_sum": 2,
-    "authority_copy_role": 2,
+    "authority_copy_role": 3,
     "printed_zero_note": 1,
     "element_family": 1,
     "split_parts": 2,

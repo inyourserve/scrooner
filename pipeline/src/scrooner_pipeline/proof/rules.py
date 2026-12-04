@@ -225,7 +225,7 @@ RULES: dict[str, Rule] = {
         ),
         Rule(
             "resolver_beats_combined",
-            5,
+            6,
             legacy_version=0,
             applies=_has_splits,
             owners=(
@@ -240,7 +240,7 @@ RULES: dict[str, Rule] = {
             "(2026-11-23, resolver .90): load_shown calls the authority_tag_sum and authority_copy_role helpers; the cells "
             "whose verdict can change are selected by those two rules. v4 (2026-11-28): load_shown applies rule "
             "authority_tag_sum only when the source tags sum to the shown value (authority_tag_sum v2 selects the cells). v5 (2026-11-29): load_shown vetoes an absent-part zero when the "
-            "column prints the part's line under a renamed component tag (component_sum_authority v3 selects the cells)",
+            "column prints the part's line under a renamed component tag (component_sum_authority v3 selects the cells). v6 (2026-12-05): load_shown passes the period's NCI parts to authority_skips (authority_copy_role v3 selects the cells)",
         ),
         # close-out 2026-11-23 (resolver .90): cells decided by a filing read but left open by the proof
         Rule(
@@ -257,15 +257,19 @@ RULES: dict[str, Rule] = {
         ),
         Rule(
             "authority_copy_role",
-            2,
+            3,
             legacy_version=0,
             applies=_authority_skips,
-            owners=("proof/shown.py:authority_skips", "proof/shown.py:_print_unit"),
+            owners=(
+                "proof/shown.py:authority_skips",
+                "proof/shown.py:_print_unit",
+                "proof/shown.py:load_nci_parts",
+            ),
             note="v1: a disagreeing copy is no authority when it is a coarser print of the shown figure (ruling 15: LRCX "
             "goodwill FY2024, MRK amortization FY2021-22), a per-share copy at the filer's monetary scale (STX DPS), or a "
             "part line of its filing (its tag a calc child of another copy of the cell there: PFE 'Product revenues' FY2021). v2 "
             "(2026-11-29): a copy equal to minus the shown value is no disagreement (sign_only; QCOM cf_inventory_change FY2017-19, "
-            "DIS interest_expense FY2021-22); the printed-line check judges the value and sign",
+            "DIS interest_expense FY2021-22); the printed-line check judges the value and sign. v3 (2026-12-05): a copy tagged with the including-NCI variant of a parent measure (equity incl NCI, ProfitLoss, comprehensive income incl NCI) that equals the shown value plus an NCI part of the same filing and period is the consolidated total, no authority (nci_inclusive_total; VZ/PG/T parent equity, ruling 2026-11-21 pm)",
         ),
         Rule(
             "printed_zero_note",

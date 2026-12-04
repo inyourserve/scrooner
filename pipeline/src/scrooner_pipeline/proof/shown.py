@@ -626,12 +626,55 @@ def _print_unit(v: Decimal) -> Decimal:
     return u
 
 
+# rule authority_copy_role v3 (nci_inclusive_total, 2026-12-05): a copy tagged with the including-NCI variant of a parent
+# measure is the consolidated total, not the parent's figure; the cell shows the parent measure (ruling 2026-11-21 pm:
+# parent equity = total equity minus NCI; net income attributable to the parent). {including tag: its NCI part tags}
+NCI_INCLUSIVE_TAGS: dict[str, tuple[str, ...]] = {
+    "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest": (
+        "MinorityInterest",
+        "NonredeemableNoncontrollingInterest",
+        "StockholdersEquityAttributableToNoncontrollingInterest",
+    ),
+    "ProfitLoss": ("NetIncomeLossAttributableToNoncontrollingInterest",),
+    "ComprehensiveIncomeNetOfTax": (
+        "ComprehensiveIncomeNetOfTaxAttributableToNoncontrollingInterest",
+    ),
+}
+_NCI_PART_TAGS = tuple({t for ts in NCI_INCLUSIVE_TAGS.values() for t in ts})
+
+
+def load_nci_parts(
+    conn: psycopg.Connection, company_id: int, floor: date
+) -> dict[tuple[str, int], dict[str, set[Decimal]]]:
+    """(accession, period_id) -> {NCI part tag: values} of the company's periodic filings (rule nci_inclusive_total)."""
+    out: dict[tuple[str, int], dict[str, set[Decimal]]] = defaultdict(
+        lambda: defaultdict(set)
+    )
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select fl.accession_number, f.period_id, c.tag, f.value
+            from core.fact f
+            join core.filing fl on fl.id = f.filing_id
+            join core.period p on p.id = f.period_id
+            join core.concept c on c.id = f.concept_id
+            where f.company_id = %s and not f.is_derived and fl.form = any(%s) and p.end_date >= %s
+              and c.tag = any(%s)
+            """,
+            (company_id, list(PERIODIC_FORMS), floor, list(_NCI_PART_TAGS)),
+        )
+        for acc, pid, tag, val in cur.fetchall():
+            out[(acc, pid)][tag].add(Decimal(val))
+    return out
+
+
 def authority_skips(
     disagreeing: list[tuple[str, str]],
     shown_value: Decimal,
     name: str,
     cell_triples: list[tuple[str, Decimal, str]],
     parents: dict[str, set[str]],
+    nci_parts: dict[str, dict[str, set[Decimal]]] | None = None,
 ) -> tuple[list[tuple[str, str]], tuple[tuple[str, str, str], ...]]:
     """Rule authority_copy_role (close-out 2026-11-23): the disagreeing copies that are no authority for the cell, split off
     with the reason. Pure. A copy is skipped when it is
@@ -642,7 +685,10 @@ def authority_skips(
       sub_line       a copy whose tag, in its own filing, sits under another copy of the cell as a calc child: the copy is
                      a part line, not the cell's line (PFE revenue FY2021: the FY2023 10-K tags 'Product revenues' 73,636
                      with the element FY2021's 'Total revenues' used; that filing's Revenues line holds the cell);
-      sign_only      the copy equals minus the shown value (v2): never a disagreement, the printed-line check judges."""
+      sign_only      the copy equals minus the shown value (v2): never a disagreement, the printed-line check judges;
+      nci_inclusive_total  (v3) the copy is tagged with the including-NCI variant of the parent measure and equals the shown
+                     value plus an NCI part printed in the same filing and period (VZ/PG/T parent equity, ruling 2026-11-21 pm).
+                     `nci_parts` = {accession: {part tag: values}} of this cell's period."""
     from scrooner_pipeline.common.per_share_guard import is_per_share
 
     tags_at: dict[str, set[str]] = defaultdict(set)
@@ -659,6 +705,16 @@ def authority_skips(
         unit = _print_unit(v)
         if unit >= 100 * _print_unit(shown_value) and abs(v - shown_value) <= unit / 2:
             why = "coarser_print"
+        elif any(
+            t in NCI_INCLUSIVE_TAGS
+            and any(
+                v - n == shown_value
+                for pt in NCI_INCLUSIVE_TAGS[t]
+                for n in (nci_parts or {}).get(a, {}).get(pt, ())
+            )
+            for t in tag_of.get((a, vs), ())
+        ):
+            why = "nci_inclusive_total"
         elif shown_value != 0 and v == -shown_value:
             # sign_only (v2, 2026-11-29): the copy is the shown figure with the opposite sign (a later filing's
             # presentation sign, QCOM IncreaseDecreaseInInventories FY2017-19, DIS InterestExpense FY2021-22); the cell's
@@ -835,6 +891,7 @@ def load_shown(
     copy_parents = load_calc_parents(
         conn, company_id, sorted({t for cs in copies_by.values() for _a, _v, t in cs})
     )
+    nci_all = load_nci_parts(conn, company_id, floor)
     for name, ptype, fp, start, end, value, src, period_id, src_vals, family in rows:
         if name not in names:
             continue
@@ -1014,7 +1071,12 @@ def load_shown(
                     disagreeing = [(acc_w, str(total_w))]
         # rule authority_copy_role: a coarser print, a filer-scale per-share copy or a part line is no authority
         disagreeing, skips = authority_skips(
-            disagreeing, shown_value, name, all_copies, copy_parents
+            disagreeing,
+            shown_value,
+            name,
+            all_copies,
+            copy_parents,
+            {a: tv for (a, pid), tv in nci_all.items() if pid == period_id},
         )
         # the authoritative (latest accepted periodic filing) copy is what the cell must show; an
         # earlier copy that differs is restated history (audit R13)
