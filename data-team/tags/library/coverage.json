@@ -1,11 +1,11 @@
 {
  "built": "2026-12-04",
  "resolver_version": "resolver-all110-.95",
- "rows": 28030,
- "rows_with_usage": 578,
+ "rows": 28034,
+ "rows_with_usage": 580,
  "rows_full": 116,
  "taxonomy_elements": 22756,
- "served_cells": 56686,
+ "served_cells": 56687,
  "served_cells_all_elements_full": 36678,
  "coverage_pct": 64.7,
  "pattern_hits": {
