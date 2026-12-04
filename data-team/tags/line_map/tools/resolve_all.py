@@ -2055,6 +2055,68 @@ def expand_text_years(T, rows):
     return T
 
 
+def _custom_successor_rule(path=None):
+    """The shared rule store's body for X144 (data-team/tags/rules/structure.csv): its parameters, or None when the row is absent."""
+    p = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'rules', 'structure.csv')
+    if not os.path.exists(p): return None
+    for r in csv.DictReader(open(p, newline='')):
+        if r['rule_id'] == 'structure.custom_successor.same_line' and r['kind'] == 'procedure': return json.loads(r['when'] or '{}')
+    return None
+
+
+_LB_NORM = lambda s: re.sub(r'[^a-z0-9]+', ' ', (s or '').lower()).strip()
+_SUCC_NODE = re.compile(r'^(\w+)=(-?[\d.]+) \[R(\d+)\.htm:(\d+)(?:@(\d{10}-\d{2}-\d{6}))?\]$')
+
+
+def apply_custom_successor(rows, filings, compfacts, rule=None):
+    """X144 (Tag Expert ruling 2026-12-04, WELL FY2025 income_before_tax): a filer that swaps a standard element for its own
+    extension on the SAME printed face line keeps the line's role. The prior year's cell is one face line (element E, label L);
+    the new filing prints no E, prints exactly one line of the same statement whose label normalizes to L under another element
+    E', and E' reports for every prior year the new filing presents the value served for that year (at least one). Then the
+    cell is E' on that line, flag custom_successor. A changed label, a coexisting E, two candidates or any differing year (a
+    recast) leaves the cell as it was."""
+    rule = _custom_successor_rule() if rule is None else rule
+    if not rule: return rows
+    statuses = set(rule.get('statuses') or ('no_role', 'not_presented'))
+    F = {f['a']: f for f in filings}
+    lines = lambda a: [x.split('|') for x in ((F.get(a) or {}).get('lines') or '').split('~') if x.count('|') >= 8]
+    by = collections.defaultdict(list)
+    for r in rows:
+        if (r.get('column') or 'own') == 'own': by[(str(r['cik']), r['data_point'])].append(r)
+    for (ck, dp), lst in by.items():
+        lst.sort(key=lambda r: str(r['period_end']))
+        served = {str(r['period_end']): r for r in lst if r['status'] == 'mapped' and r.get('value') not in (None, '')}
+        for i, r in enumerate(lst):
+            if r['status'] not in statuses or i == 0 or r['accession'] not in F: continue
+            prev = lst[i - 1]
+            if prev['status'] != 'mapped' or prev.get('value') in (None, ''): continue
+            if re.search(r'fallback', (prev.get('flags') or '') + ' ' + (prev.get('source') or '')): continue   # only a proven role carries forward (C FY2020 'cost of revenue' was a fallback on a provisions line)
+            m = _SUCC_NODE.match(str(prev.get('nodes') or '').split(' | ')[0])
+            if not m: continue
+            old, rep, ln, at = m.group(1), m.group(3), m.group(4), m.group(5) or prev['accession']
+            src = next((x for x in lines(at) if x[1] == rep and x[2] == ln and x[3] == old), None)
+            if src is None: continue
+            st, label = src[0], _LB_NORM(src[7])
+            new_face = [x for x in lines(r['accession']) if x[0] == st]
+            if any(x[3] == old for x in new_face): continue   # the old element still prints: no swap
+            cand = [x for x in new_face if x[3] != old and _LB_NORM(x[7]) == label and x[8] not in ('', None)]
+            if rule.get('new_element_custom', True) and not (len(cand) == 1 and cand[0][4] == '1'): continue   # a filer extension only: a standard-to-standard swap is another element's meaning
+            if len(cand) != 1: continue
+            c = cand[0]; q = '0' if st == 'BS' else '4'
+            cols = collections.defaultdict(set)
+            for t, qq, v, dd in standard_inputs._facts(compfacts.get(r['accession']), 4):
+                if t == c[3] and qq == q and dd < str(r['period_end']): cols[dd].add(D(v))
+            bridge = [(dd, vs) for dd, vs in cols.items() if dd in served]
+            if len(bridge) < int(rule.get('min_bridge_years', 1)) or any(vs != {D(served[dd]['value'])} for dd, vs in bridge): continue
+            if not any(served[dd] is prev for dd, _ in bridge): continue   # the bridge must reach the year just before
+            v = D(c[8])
+            r.update(status='mapped', value=v, tags=c[3], r_page=f'R{c[1]}.htm', nodes=f'{c[3]}={v} [R{c[1]}.htm:{c[2]}]',
+                     why=f"X144 custom successor: the filing prints '{src[7]}' (R{c[1]}.htm:{c[2]}) under {c[3]}, replacing {old} on the same line; "
+                         f"{c[3]} reports " + ', '.join(f'{dd} = {standard_inputs._plain(D(served[dd]["value"]))}' for dd, _ in sorted(bridge)) + ", the values served for those years")
+            r['flags'] = ';'.join(x for x in ((r.get('flags') or ''), 'custom_successor') if x)
+    return rows
+
+
 def apply_text_disclosures(rows, path=None):
     """Amounts and explicit zeros the filing states only in prose (text_disclosure.py read -> rules/text_disclosures.csv, reviewed).
     Fills a cell only when it has no XBRL fact and no face line (status in TEXT_OK, never mapped/component_sum/combined/not_in_template)
@@ -2939,6 +3001,7 @@ if __name__ == '__main__':
     rows = apply_absent_in_own_filing(rows, filings, notefacts, compfacts)
     rows = apply_bank_template(rows, filings)
     rows = apply_line_continuity(rows, notefacts, compfacts)
+    rows = apply_custom_successor(rows, filings, compfacts)
     rows = apply_text_disclosures(rows)
     rows = apply_net_ie_not_of_income(rows)
     rows = apply_scale_flags(rows)

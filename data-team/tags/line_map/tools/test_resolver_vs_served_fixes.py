@@ -1179,3 +1179,44 @@ def test_class_sum_leaves_out_a_member_that_totals_named_classes():
     assert sum(v for v, _ in out.values()) == D(1800) and 'ClassOfStock=CommonClassB1B2AndB3' not in out   # V FY2026
     cls['ClassOfStock=CommonClassB1B2AndB3'] = (D(64), 'R4.htm:14')   # not the parts' sum: kept
     assert 'ClassOfStock=CommonClassB1B2AndB3' in resolve_bs.drop_combined_members(cls)
+
+
+# --- X144 custom successor on the same printed line (Tag Expert ruling 2026-12-04; fixture: WELL FY2025 income_before_tax) ---
+_STD = 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments'
+_CUS = 'IncomeLossFromContinuingOperationsPreTaxBookBeforeEquityMethodInvestmentsIncomeTaxesNoncontrollingInterest'
+_LB = 'Income (loss) from continuing operations before income taxes'
+_RULE = dict(statuses=['no_role', 'not_presented'], new_element_custom=True, min_bridge_years=1)
+
+
+def _x144(new_tag=_CUS, new_lb=_LB, cus='1', old_still=False, bridge='524442000', prev_flags='core', rule=_RULE):
+    a24, a25 = '0000766704-25-000009', '0000766704-26-000010'
+    ln = lambda tag, c, lb, v: f'IS|4|18|{tag}|{c}|0|totalLabel|{lb}|{v}'
+    filings = [dict(a=a24, cik='766704', p='2024-12-31', lines=ln(_STD, '0', _LB, '524442000')),
+               dict(a=a25, cik='766704', p='2025-12-31', lines='~'.join([ln(new_tag, cus, new_lb, '-480025000')] + ([ln(_STD, '0', _LB, '1')] if old_still else [])))]
+    comp = {a25: f'{new_tag}|4|{bridge}|2024-12-31~{new_tag}|4|350047000|2023-12-31'}
+    mk = lambda pe, acc, st, v, nodes, fl: dict(cik='766704', ticker='WELL', data_point='income_before_tax', period_end=pe, accession=acc,
+                                                status=st, value=v, nodes=nodes, flags=fl, column='own')
+    rows = [mk('2023-12-31', '0000766704-24-000008', 'mapped', D(350047000), f'{_STD}=350047000 [R4.htm:18]', 'core'),
+            mk('2024-12-31', a24, 'mapped', D(524442000), f'{_STD}=524442000 [R4.htm:18]', prev_flags),
+            mk('2025-12-31', a25, 'no_role', '', '', 'core')]
+    return resolve_all.apply_custom_successor(rows, filings, comp, rule)[2]
+
+
+def test_x144_custom_successor_keeps_the_role_of_the_same_printed_line():
+    r = _x144()
+    assert r['status'] == 'mapped' and r['value'] == D(-480025000) and 'custom_successor' in r['flags']
+    assert all(resolve_all.NODE_GRAMMAR.match(p) for p in r['nodes'].split('; ')), r['nodes']
+
+
+def test_x144_guards_leave_the_cell_open():
+    assert _x144(new_lb='Income before income taxes and gains on real estate')['status'] == 'no_role'   # the label changed
+    assert _x144(old_still=True)['status'] == 'no_role'          # the old element still prints: no swap
+    assert _x144(bridge='524000000')['status'] == 'no_role'      # a prior year differs: a recast, not a rename
+    assert _x144(cus='0')['status'] == 'no_role'                 # standard-to-standard swap: another element's meaning
+    assert _x144(prev_flags='core_fallback')['status'] == 'no_role'   # only a proven role carries forward
+    assert _x144(rule={})['status'] == 'no_role'                 # no rule body in the store: nothing applies
+
+
+def test_x144_rule_body_is_in_the_shared_rule_store():
+    w = resolve_all._custom_successor_rule()
+    assert w and w['new_element_custom'] is True and w['min_bridge_years'] == 1 and 'no_role' in w['statuses']
