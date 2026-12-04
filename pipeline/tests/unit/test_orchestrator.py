@@ -1393,7 +1393,7 @@ def test_compare_fails_closed_without_canary_evidence(tmp_path):
         text=True,
         cwd=ROOT_REPO,
     )
-    assert c.returncode == 1, c.stdout + c.stderr
+    assert c.returncode == 3, c.stdout + c.stderr  # no evidence at all: infrastructure, fail-closed (not 0)
 
 
 def test_canary_events_cover_every_canary_company_and_claims_split_them(
@@ -2035,3 +2035,56 @@ def test_a_concurrent_planner_that_wins_the_insert_race_makes_the_loser_merge(co
         ).fetchone()[0]["rule_version"]
     }
     assert labels == {"winner", "a"}
+
+
+def test_a_canary_event_promotes_a_queued_reprove_to_a_full_flow_other_full_events_still_defer(
+    lake,
+):
+    """2026-11-30..12-05: six canaries held a pending proof_only item, the canary event was deferred, the canary run had no
+    evidence for them and the gate blocked every run. A canary event now promotes the item (a full flow includes stage 4)."""
+    queue(lake, "1", from_stage=4)
+    lake.execute(
+        "update ops.work_item set versions = %s::jsonb where cik = '1'",
+        ('{"rule_version": [{"reprove": "x@1", "proof_only": true, "from_stage": 4}]}',),
+    )
+    store.emit_event(
+        lake,
+        cik="1",
+        cause="rule_version",
+        versions={"rule": "resolver:AAA", "from_stage": 3},
+        source="t",
+    )  # an ordinary full-flow event still defers
+    rep = planner.plan_events(lake)
+    assert rep.events == 1 and lake.execute(
+        "select count(*) from ops.pipeline_event where planned_at is null"
+    ).fetchone()[0] == 1
+    store.emit_event(
+        lake,
+        cik="1",
+        cause="rule_version",
+        versions={"canary": "sha1", "from_stage": 3},
+        source="canary",
+    )
+    planner.plan_events(lake)
+    row = lake.execute(
+        "select from_stage, status, versions from ops.work_item where cik = '1'"
+    ).fetchone()
+    assert row[0] == 3 and row[1] == "pending"
+    assert not worker.has_flag(row[2], "proof_only")
+    assert "sha1" in json.dumps(row[2])
+    assert "x@1" in json.dumps(row[2])  # the re-prove request stays as history
+
+
+def test_canary_infrastructure_failure_opens_one_idempotent_exception_row(conn):
+    from scrooner_pipeline.orchestrator import canary_infra
+
+    if True:
+        c = conn
+        for _ in range(2):  # idempotent per run head
+            canary_infra.open_row(
+                c, sha="f340da624a0c5e9a", report="r.md", run_url="u", detail="d"
+            )
+        rows = c.execute(
+            "select kind, owner_lane, root_cause_family, closed_at from ops.exception_queue where idempotency_key like 'DEAD_LETTER|canary_infra|%'"
+        ).fetchall()
+    assert rows == [("DEAD_LETTER", "data_engineer", "INFRA:canary_flow_no_result", None)]

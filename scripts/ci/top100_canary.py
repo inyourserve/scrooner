@@ -22,7 +22,9 @@ when the run left no open-shown file or no flow line for it (no evidence is neve
 Expected regressions: a resolver CHANGELOG row (data-team/tags/line_map/CHANGELOG.md) added in BASE..HEAD may carry
 `canary-expected: JPM:open_shown, XOM:*` (metric one of open_shown, self_check_fail, draw_check_mismatch, or *).
 Those count as expected and do not block, EXCEPT on a company that was certified before: a certified company
-regressing always blocks, whatever the CHANGELOG says. Exit codes of compare: 0 pass, 1 regression, 2 error.
+regressing always blocks, whatever the CHANGELOG says. Exit codes of compare: 0 pass, 1 data regression, 2 error,
+3 infrastructure: every blocking item is missing evidence (the canary flow did not run or left no result) and no number went
+up. 3 is still fail-closed (the gate blocks the run); it only tells the workflow to retry once and open an ops exception.
 """
 
 from __future__ import annotations
@@ -211,6 +213,16 @@ def render_md(res: dict, sha: str, date: str, base: str) -> str:
     return "\n".join(out)
 
 
+def is_infrastructure_failure(res: dict) -> bool:
+    """True when every blocking canary is blocked ONLY by missing evidence (no open-shown file / no flow line / chain exited
+    early): the flow failed to run, which is not a data regression. A blocking company with any number going up, a lost
+    certificate or a guard marker is a regression, so one real regression makes the whole result a regression."""
+    blocking = [r for r in res.values() if r["blocking"]]
+    return bool(blocking) and all(
+        x["metric"] == "evidence" for r in blocking for x in r["regressions"] if not x["expected"]
+    )
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=("ids", "rest", "snapshot", "compare"))
@@ -253,11 +265,15 @@ def main() -> int:
             + "".join(f"; {x['metric']} {x['before']} -> {x['after']}{' (expected)' if x['expected'] else ''}" for x in r["regressions"])
         )
     if any(r["blocking"] for r in res.values()):
+        infra = is_infrastructure_failure(res)
         if a.out_md:
             p = Path(a.out_md)
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(render_md(res, a.sha, a.date, before.get("base", "")))
             print(f"canary FAIL: wrote {p}")
+        if infra:
+            print("canary INFRASTRUCTURE: the flow did not run for the companies above (missing evidence); no data regression")
+            return 3
         return 1
     print("canary PASS")
     return 0

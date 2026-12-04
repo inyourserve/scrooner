@@ -189,6 +189,19 @@ def _event_from_stage(cause: str, versions: dict[str, Any]) -> int:
     return stage
 
 
+def _strip_flag(v: Any, flag: str) -> Any:
+    """A copy of an item's versions with every {flag: true} key removed (an item promoted from a re-prove to a full flow)."""
+    if isinstance(v, dict):
+        return {
+            k: _strip_flag(x, flag)
+            for k, x in v.items()
+            if not (k == flag and x is True)
+        }
+    if isinstance(v, list):
+        return [_strip_flag(x, flag) for x in v]
+    return v
+
+
 def _merge_versions(
     base: dict[str, Any], cause: str, ev_versions: dict[str, Any]
 ) -> dict[str, Any]:
@@ -332,10 +345,21 @@ def _plan_one(
         if has_flag(old_versions, "proof_only") != has_flag(ev_versions, "proof_only"):
             # a re-prove (stage 4 only) and a full flow never share an item: the flow would be skipped or the re-prove
             # would write served values. The event stays unplanned for the next run, after the queued item is done.
-            return "deferred"
+            if not (
+                cause == "rule_version"
+                and "canary" in ev_versions
+                and has_flag(old_versions, "proof_only")
+                and not has_flag(ev_versions, "proof_only")
+            ):
+                return "deferred"
+            # A canary event meeting a queued re-prove: the canary gate needs a FULL flow result for this company, and the
+            # re-prove can only run after the gate (deadlock: 2026-11-30 .. 12-05 every canary run had no evidence for the
+            # 6 canaries holding a stale proof_only item). A full flow from stage 3 includes stage 4, so it satisfies the
+            # re-prove: promote the item (drop the proof_only flag, keep the re-prove entries as history).
+            old_versions = _strip_flag(old_versions, "proof_only")
         merged = _merge_versions(old_versions, cause, ev_versions)
         new_stage = min(old_stage, from_stage, key=stage_index)
-        if merged != old_versions or new_stage != old_stage:
+        if merged != queued[3] or new_stage != old_stage:
             conn.execute(
                 """update ops.work_item set versions = %s::jsonb, versions_hash = %s, from_stage = %s,
                           causes = %s, updated_at = now() where id = %s""",

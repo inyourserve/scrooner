@@ -199,7 +199,18 @@ def test_missing_evidence_blocks(repo, tmp_path, rows, line):
     elif line.startswith("NO_RESULT"):
         (d / "flow_results.tsv").write_text(f"10:00Z\t11\t{line}\n")
     p, md = compare(r, snap(r, base, base, tmp_path), tmp_path / "art", tmp_path)
-    assert p.returncode == 1 and "evidence" in md.read_text()
+    # missing evidence only = the flow did not run (infrastructure, exit 3), still blocking and still written
+    assert p.returncode == 3 and "evidence" in md.read_text()
+    assert "INFRASTRUCTURE" in p.stdout
+
+
+def test_missing_evidence_beside_a_real_regression_is_a_regression_not_infrastructure(repo, tmp_path):
+    r, base = repo
+    all_ok(tmp_path)
+    art(tmp_path, 11, os_rows("AAA", 11, plain=3, selfcheck=1), "AAA open=x NOT_GATE_READY")  # open_shown 3 -> 4
+    (tmp_path / "art" / "flow-33" / "publish_c33" / "open-shown.csv").unlink()  # ZZZ: no evidence
+    p, md = compare(r, snap(r, base, base, tmp_path), tmp_path / "art", tmp_path)
+    assert p.returncode == 1 and "INFRASTRUCTURE" not in p.stdout
 
 
 def test_unreadable_before_is_an_error_not_a_pass(repo, tmp_path):
