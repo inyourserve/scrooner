@@ -146,3 +146,49 @@ def test_shown_cell_serves_a_not_presented_proof_named_resolved(db0140):
         ("inventory", "not_presented"),
         ("research_and_development", "not_presented"),
     ]
+
+
+def _queue_sql():
+    from tests.unit.test_exception_queue import SQL
+
+    return SQL
+
+
+def test_demoted_and_no_registry_step_cells_get_an_open_exception_row(db0140):
+    """The writer opens one OPEN ops.exception_queue row per demoted cell (DEMOTED:no_badge) and per no_registry_step cell
+    (DEMOTED:no_registry_step:<issue>), owner resolver, in the company's own transaction. Mutation: drop the upsert in
+    write_display_state and this fails."""
+    c, cid, _k = db0140
+    c.execute(cds.proposed_0142_sql())
+    c.execute("drop schema if exists ops cascade")
+    c.execute(_queue_sql())
+    c.commit()
+    nr = _row(cid, "net_income", t100.OPEN, None)
+    nr["reason"] = "shown value fits no registry step: badge_undecided: x"
+    rows = cds.state_rows(
+        [
+            _row(cid, "revenue", t100.SHOWN_VALUE, "as_printed"),
+            _row(cid, "gross_profit", t100.SHOWN_VALUE, None),
+            nr,
+        ],
+        [],
+        "r",
+        "v",
+    )
+    w = cds.write_display_state(c, rows)
+    assert w.demoted == [(cid, "gross_profit", "2024-12-31", "FY")] and w.queued == 2
+    got = c.execute(
+        "select cell_key, kind, root_cause_family, owner_lane, closed_at is null from ops.exception_queue order by 1"
+    ).fetchall()
+    assert got == [
+        ("gross_profit|FY|2024-12-31", "OPEN", "DEMOTED:no_badge", "resolver", True),
+        (
+            "net_income|FY|2024-12-31",
+            "OPEN",
+            "DEMOTED:no_registry_step:badge_undecided",
+            "resolver",
+            True,
+        ),
+    ]
+    cds.write_display_state(c, rows)  # idempotent
+    assert c.execute("select count(*) from ops.exception_queue").fetchone()[0] == 2

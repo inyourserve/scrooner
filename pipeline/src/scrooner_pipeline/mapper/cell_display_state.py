@@ -176,24 +176,93 @@ def badge_columns_present(conn: Any) -> bool:
         return cur.fetchone()[0] == len(BADGE_COLUMNS)
 
 
+NO_REGISTRY_PREFIX = "shown value fits no registry step"
+QUEUE_TABLE_SQL = "select to_regclass('ops.exception_queue') is not null"
+
+
+class Written(dict):
+    """{company_id: rows written}, plus .demoted (cell keys demote_unbadged turned OPEN) and .queued (exception rows upserted)."""
+
+    demoted: list[tuple]
+    queued: int
+
+
+def queue_rows(table_rows: list[tuple], demoted_keys: set[tuple] = frozenset()) -> list[Any]:
+    """One OPEN exception_queue Row (exception_queue's own Row, key and cell_key shape as live_open_rows) for every cell the
+    writer turned OPEN for want of a badge: a demoted SHOWN cell (family DEMOTED:no_badge) and a no_registry_step cell
+    (family DEMOTED:no_registry_step:<badge issue>, from the evidence text attach_badges wrote). Owner resolver. Pure."""
+    from scrooner_pipeline.certification.exception_queue import Row
+
+    i = {c: COLUMNS.index(c) for c in COLUMNS}
+    out = []
+    for t in table_rows:
+        if t[i["display"]] != t100.OPEN:
+            continue
+        key = (t[i["company_id"]], t[i["data_point"]], t[i["period_end"]], t[i["grain"]])
+        ev = t[i["evidence"]] or ""
+        if key in demoted_keys:
+            family = f"DEMOTED:{NO_BADGE}"
+        elif ev.startswith(NO_REGISTRY_PREFIX):
+            issue = ev.split(":", 1)[1].strip() if ":" in ev else ""
+            family = f"DEMOTED:no_registry_step:{issue.split(':', 1)[0] or 'none'}"
+        else:
+            continue
+        cid, dp, pend, grain = key
+        out.append(
+            Row(
+                idempotency_key=f"OPEN|{cid}|{dp}|{grain}|{pend}",
+                kind="OPEN",
+                cell_key=f"{dp}|{grain}|{pend}",
+                root_cause_family=family,
+                owner_lane="resolver",
+                company_id=int(cid),
+                data_point=dp,
+                period_end=str(pend),
+                detail=ev[:500] or None,
+                source_path="cell_display_state.write_display_state",
+                evidence_locator=t[i["evidence_accession"]],
+            )
+        )
+    return out
+
+
 def write_display_state(
     conn: Any, table_rows: list[tuple], with_badges: bool | None = None
-) -> dict[int, int]:
-    """Scoped delete-then-insert, one transaction per company. Returns {company_id: rows written}. The caller passes a
-    connection that is not read-only. Writes COLUMNS, plus BADGE_COLUMNS when with_badges (default: WRITE_BADGE_COLUMNS and
-    the table has them, i.e. migration 0140 is applied). With the badge columns a SHOWN cell without a badge is demoted to
-    OPEN first (demote_unbadged); without them nothing about the written rows changes."""
+) -> Written:
+    """Scoped delete-then-insert, one transaction per company. Returns {company_id: rows written} (a Written dict).
+    The caller passes a connection that is not read-only. Writes COLUMNS, plus BADGE_COLUMNS when with_badges (default:
+    WRITE_BADGE_COLUMNS and the table has them, i.e. migration 0140 is applied). With the badge columns a SHOWN cell without
+    a badge is demoted to OPEN first (demote_unbadged). Every demoted cell, and every no_registry_step OPEN cell, gets an
+    OPEN ops.exception_queue row (exception_queue.UPSERT) in the same company transaction, so no demotion is silent."""
+    from scrooner_pipeline.certification import exception_queue as eq
+
     if with_badges is None:
         with_badges = WRITE_BADGE_COLUMNS and badge_columns_present(conn)
+    demoted: list[tuple] = []
     if with_badges:
-        table_rows, _demoted = demote_unbadged(table_rows)
+        before = table_rows
+        table_rows, _n = demote_unbadged(table_rows)
+        iD, nk = COLUMNS.index("display"), 4
+        demoted = [
+            (a[0], a[1], a[2], a[3])
+            for a, b in zip(before, table_rows)
+            if a[iD] == t100.SHOWN_VALUE and b[iD] == t100.OPEN
+        ]
+    with conn.cursor() as cur:
+        cur.execute(QUEUE_TABLE_SQL)
+        has_queue = cur.fetchone()[0]
+    qrows = queue_rows(table_rows, set(demoted)) if has_queue else []
+    q_by: dict[int, list[Any]] = {}
+    for q in qrows:
+        q_by.setdefault(q.company_id, []).append(q)
     cols = COLUMNS + (BADGE_COLUMNS if with_badges else ())
     sql = insert_sql(cols)
     table_rows = [t[: len(cols)] for t in table_rows]
     by_company: dict[int, list[tuple]] = {}
     for t in table_rows:
         by_company.setdefault(t[0], []).append(t)
-    written: dict[int, int] = {}
+    written = Written()
+    written.demoted, written.queued = demoted, 0
     for cid, rs in sorted(by_company.items()):
         with conn.transaction(), conn.cursor() as cur:
             cur.execute(
@@ -202,6 +271,10 @@ def write_display_state(
             )
             for i in range(0, len(rs), BATCH):
                 cur.executemany(sql, rs[i : i + BATCH])
+            qs = q_by.get(cid, [])
+            if qs:
+                cur.executemany(eq.UPSERT, [eq._params(q) for q in qs])
+                written.queued += len(qs)
         written[cid] = len(rs)
     return written
 
