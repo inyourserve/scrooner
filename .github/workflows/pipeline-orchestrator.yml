@@ -139,7 +139,7 @@ jobs:
       - run: uv sync --project pipeline --locked
       - id: p
         run: |
-          set -eu
+          set -euo pipefail  # a crashed plan must fail the job: `OUT=$(plan | tail -1)` hid a traceback and the run went on with pending=""
           # diff base for rule events: the head of the last successful run of this workflow (a replaced run is covered by the next)
           BASE=$(gh run list --repo "$REPO" --workflow pipeline-orchestrator.yml --status success --limit 1 --json headSha --jq '.[0].headSha // ""' || true)
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then BASE="${BEFORE_SHA:-}"; fi

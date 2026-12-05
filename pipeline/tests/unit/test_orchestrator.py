@@ -2088,3 +2088,18 @@ def test_canary_infrastructure_failure_opens_one_idempotent_exception_row(conn):
             "select kind, owner_lane, root_cause_family, closed_at from ops.exception_queue where idempotency_key like 'DEAD_LETTER|canary_infra|%'"
         ).fetchall()
     assert rows == [("DEAD_LETTER", "data_engineer", "INFRA:canary_flow_no_result", None)]
+
+
+def test_db_rule_usage_reads_the_live_company_tag_map_rule_id_column(conn):
+    """The 2026-12-04 plan crashed (`column m.rule_ids does not exist`) and the job still passed with pending=''."""
+    conn.execute(
+        "create schema if not exists analytics; create schema if not exists core;"
+        "create table core.company (id bigint primary key, cik text);"
+        "create table analytics.cell_proof (company_id bigint, checks jsonb);"
+        "create table analytics.company_tag_map (company_id bigint, rule_id text);"
+        "insert into core.company values (1,'111'),(2,'222');"
+        "insert into analytics.company_tag_map values (2,'company_tag_map.structural@1');"
+    )
+    u = planner.DbRuleUsage(conn)
+    assert u.companies("company_tag_map.structural@1") == ["222"]
+    assert u.companies("resolver:NOPE") is None

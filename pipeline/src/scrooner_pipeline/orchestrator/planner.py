@@ -41,7 +41,7 @@ class DbRuleUsage:
     """Usage from what the DB records today (there is no maintained, indexed rule -> company index yet).
 
     analytics.cell_proof.checks->'rules' holds {rule_id: version} per proof row (proof/rules.py), and
-    analytics.company_tag_map.rule_ids (0128) lists the mapping rules per company. Neither is indexed for this lookup:
+    analytics.company_tag_map.rule_id (the live column; there is no rule_ids) names the mapping rule per row. Neither is indexed for this lookup:
     a query scans them, so it is read-only under its own statement_timeout. Shared resolver rules (line_map/rules/*)
     leave no company key anywhere else, so a rule seen in neither place returns None, not [].
     """
@@ -56,7 +56,7 @@ class DbRuleUsage:
                where p.checks->'rules' ? %s
                union
                select distinct c.cik from analytics.company_tag_map m join core.company c on c.id = m.company_id
-               where m.rule_ids @> array[%s]::text[]""",
+               where m.rule_id = %s""",
             (rule_id, rule_id),
         ).fetchall()
         return sorted(r[0] for r in rows) or None
