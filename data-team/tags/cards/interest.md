@@ -293,7 +293,7 @@ Resolver resolver-all110-.95. 31 elements named in this card have library knowle
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+1 more)
 - **Data point:** interest_expense; interest_income; other_income_expense_net; polarity interest_expense:positive; role interest_expense:primary#4
 - **Rules:** I21; I20; I22; I23; I24; resolver functions resolve_band
-- **Evidence:** 8 companies, 81 served, 228 proven, 22 certified cells; last verified 2026-11-15
+- **Evidence:** 8 companies, 76 served, 228 proven, 22 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 

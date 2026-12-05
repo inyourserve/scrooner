@@ -2443,3 +2443,8 @@
 - ~ StockholdersEquity: served_cells
 - ~ WeightedAverageNumberOfDilutedSharesOutstanding: served_cells
 - ~ WeightedAverageNumberOfSharesOutstandingBasic: served_cells
+
+## 2026-12-05 (resolver-all110-.95): 3 element changes, 28034 rows, coverage 64.7%
+- ~ CostOfRevenue: served_cells
+- ~ InterestAndDebtExpense: served_cells
+- ~ Revenues: served_cells

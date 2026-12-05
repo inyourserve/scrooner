@@ -5,8 +5,8 @@
  "rows_with_usage": 580,
  "rows_full": 116,
  "taxonomy_elements": 22756,
- "served_cells": 56766,
- "served_cells_all_elements_full": 36729,
+ "served_cells": 56754,
+ "served_cells_all_elements_full": 36717,
  "coverage_pct": 64.7,
  "pattern_hits": {
   "P01": {
