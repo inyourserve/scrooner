@@ -86,6 +86,11 @@ for c in ${(s:,:)IDS}; do
   # (N) on an array glob: no certificate -> empty array -> skip (a bare `ls` of an empty glob lists the cwd instead)
   certs=(data-team/strategy/approvals/${tk}-certificate-*.md(N)); cert=${certs[-1]:-}
   [ -n "$cert" ] || continue
+  # certified = the LATEST registry.csv verdict is PASS (certified_guard.is_certified, the summary's verifier_certified
+  # rule); a superseded or FAIL-latest certificate md does not hold the company (MSFT canary false hold 2026-12-05)
+  # a failed check is GUARD_ERROR (fail closed), never a silent skip of a certified company
+  cs=$($PY -c 'import sys; from scrooner_pipeline.mapper.certified_guard import is_certified; print("yes" if is_certified(sys.argv[1]) else "no")' "$tk" 2> $O/certified_$c.err) || { tail -2 $O/certified_$c.err; HELD[$c]=GUARD_ERROR; continue; }
+  [ "$cs" = yes ] || { echo "certificate $cert: latest registry verdict is not PASS, not guarded"; continue; }
   tok=$(python3 -I scripts/ci/recert_token.py --ticker "$tk" 2>/dev/null) && [ -n "$tok" ] && { echo "certified $tk: re-cert token $tok, guard skipped once"; HELD[$c]="RECERT_TOKEN=$tok"; continue; }
   ccsv=$(grep -oE "data-team/strategy/certification/$tk-coverage-[0-9-]+\.csv" $cert | head -1)
   [ -n "$ccsv" ] && [ -f "$ccsv" ] || { echo "certified $tk: certified csv not found in $cert"; HELD[$c]=NOCSV; continue; }

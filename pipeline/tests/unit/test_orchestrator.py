@@ -534,7 +534,12 @@ def test_certify_stage_files_nothing_on_gate_fail_or_held_or_dry_run(conn, tmp_p
     conn.execute(
         'update ops.work_item_stage set detail = \'{"held": "HELD_CERTIFIED"}\''
     )
+    cmds.clear()
     assert r.stage5(worker.Item(wid, "1", 3, [], {}, False, 0)).status == "skipped"
+    # a held company still writes its open-shown evidence (the canary gate reads it), but runs no gate
+    joined = [" ".join(c) for c in cmds]
+    assert any("top100_open_shown.py" in c and c.endswith("publish_c7") for c in joined)
+    assert not any("top100_gate.py" in c for c in joined)
     assert conn.execute("select count(*) from ops.certify_request").fetchone()[0] == 0
 
 

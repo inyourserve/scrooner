@@ -122,3 +122,26 @@ def test_restore_puts_exact_rows_back_only_for_that_company_and_is_idempotent(is
         assert _state(conn, co2) == other_damaged != other_before  # another company untouched
         cg.restore_before_image(conn, co, tmp_path / "bi", apply=True)
         assert _state(conn, co) == before  # idempotent
+
+
+def test_is_certified_only_when_the_latest_registry_verdict_is_pass(tmp_path):
+    reg = tmp_path / "registry.csv"
+    reg.write_text(
+        "ticker,date,verdict\n"
+        "MA,2026-11-22,PASS\nMA,2026-11-29,PASS\n"
+        "BA,2026-11-29,PASS\nBA,2026-11-30,FAIL\n"
+    )
+    assert cg.is_certified("MA", reg) is True
+    assert cg.is_certified("BA", reg) is False  # latest verdict FAIL
+    # MSFT: a pre-registry certificate md, no registry row -> not certified (canary 2026-12-05 false HELD_CERTIFIED)
+    assert cg.is_certified("MSFT", reg) is False
+
+
+def test_flow_guards_only_registry_certified_companies():
+    """top100_flow.sh must ask is_certified before the guard can restore a company holding only a certificate md."""
+    from pathlib import Path
+
+    flow = (Path(__file__).resolve().parents[3] / "scripts/top100_flow.sh").read_text()
+    guard_at = flow.index("certified-guard --company-id")
+    check_at = flow.find("is_certified(sys.argv[1])")
+    assert 0 <= check_at < guard_at

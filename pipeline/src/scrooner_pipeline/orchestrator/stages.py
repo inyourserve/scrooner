@@ -372,15 +372,12 @@ class FlowRunner:
             (item.id,),
         ).fetchone()
         d4 = (s4[0] if s4 else {}) or {}
-        if d4.get("held"):
-            return StageResult(
-                "skipped",
-                {"reason": f"flow line {d4['held']}: a held company files no request"},
-            )
         o = self.root / f".runs/top100_flow/run_c{m.company_id}"
         cv = o / "coverage_held" if (o / "coverage_held").is_dir() else o / "coverage"
         pub = self.root / f".runs/top100_flow/publish_c{m.company_id}"
         pub.mkdir(parents=True, exist_ok=True)
+        # the open-shown file is evidence, written for a held company too (its export is the restored state): the canary
+        # gate reads it, and a missing file blocked a held company as "no evidence" (canary 2026-12-05 8a42f6a88e90)
         self.run_cmd(
             [
                 "python3",
@@ -393,6 +390,11 @@ class FlowRunner:
             log=pub / "open_shown.log",
             cwd=self.root,
         )  # exit 2 = no export: reported by the gate below
+        if d4.get("held"):
+            return StageResult(
+                "skipped",
+                {"reason": f"flow line {d4['held']}: a held company files no request"},
+            )
         res = self.root / "data-team/tags/line_map/resolver"
         code, tail = self.run_cmd(
             [

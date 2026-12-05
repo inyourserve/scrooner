@@ -43,6 +43,20 @@ BEFORE_TABLES = (
 )
 
 
+def is_certified(ticker: str, registry: Path | None = None) -> bool:
+    """The guard's one test of "certified": the company's LATEST approvals/registry.csv verdict is PASS, the same rule
+    as the coverage summary's verifier_certified (top100_coverage.load_verifier_verdicts) and the canary's "certified".
+    A certificate md alone is not enough: a superseded pre-registry certificate (MSFT-certificate-2026-11-14) or one
+    whose latest registry verdict is FAIL (BA, MO) must not hold the company and restore its rows (canary 2026-12-05
+    8a42f6a88e90: MSFT HELD_CERTIFIED while certified no -> no)."""
+    from scrooner_pipeline.mapper.top100_coverage import (
+        CERT_REGISTRY,
+        load_verifier_verdicts,
+    )
+
+    return load_verifier_verdicts(registry or CERT_REGISTRY).get(ticker) == "PASS"
+
+
 class _Rollback(Exception):
     pass
 
