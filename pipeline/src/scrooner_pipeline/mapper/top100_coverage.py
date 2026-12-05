@@ -3087,7 +3087,11 @@ def _display_state(
     from scrooner_pipeline.mapper import cell_display_state as cds
 
     run_id = "top100_coverage-" + now.strftime("%Y%m%dT%H%MZ")
-    table_rows = cds.state_rows(rows, out_cells, run_id, cds.resolver_version())
+    # per company: a refresh rewrites only changed files, so the first file's version is not every company's version
+    versions = cds.resolver_versions()
+    if not versions:
+        versions = {"": cds.resolver_version() or ""}
+    table_rows = cds.state_rows(rows, out_cells, run_id, versions)
     counts: dict[str, int] = {}
     for t in table_rows:
         counts[t[4]] = counts.get(t[4], 0) + 1

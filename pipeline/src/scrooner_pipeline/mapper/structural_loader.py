@@ -1129,6 +1129,9 @@ class Plan:
 LINE_MAP_SOURCE = "source=line_map"
 
 
+COMBINED_FIX_CLASSES = frozenset({"line_presented_combined", "combined"})
+
+
 def hand_fix_wins(rule_id: str, serve_note: str | None) -> bool:
     """THE predicate (loader and direct serving): a docmap_fix@1 row not generated from an earlier structural run wins
     its cell. Pure."""
@@ -1137,6 +1140,30 @@ def hand_fix_wins(rule_id: str, serve_note: str | None) -> bool:
 
 def is_hand_fix(r: dict) -> bool:
     return hand_fix_wins(r["rule_id"], r.get("serve_note"))
+
+
+def combined_badge_supersedes_fix(
+    fixes: Iterable[tuple[str | None, str | None]], claim: Claim | None
+) -> bool:
+    """THE predicate (loader and direct serving, resolver X143 / founder standard 2026-11-22): the resolver's current claim
+    of the cell is a `mapped` value carrying the `combined:<label>` badge flag (the only printed line holding the item is a
+    combined line, served as that line with its badge), and every covering hand fix is a combined-class reason (decision
+    combined, or not_in_template with reason_class line_presented_combined / combined). Such a fix is the older answer to
+    the question the claim now answers with a value and a badge, so it does not win the cell (MSFT D&A FY2015-24: the
+    2026-11-13 reader fix said combined, the .96 resolver serves the line with the badge, and the cell stayed OPEN). A fix
+    that maps a tag or a different reason still wins. `fixes` = (decision, reason_class) of each covering fix row. Pure."""
+    if claim is None or claim.decision != "mapped":
+        return False
+    if not any(
+        f.strip().startswith("combined:") for f in (claim.flags or "").split(";")
+    ):
+        return False
+    fx = list(fixes)
+    return bool(fx) and all(
+        d == "combined"
+        or (d == "not_in_template" and (rc or "") in COMBINED_FIX_CLASSES)
+        for d, rc in fx
+    )
 
 
 def sum_supersedes_fix(fix_tags: Iterable[str | None], claim: Claim | None) -> bool:
@@ -1177,6 +1204,10 @@ def plan_company(
     superseded_fixes: list[
         dict
     ] = []  # hand fix rows a component_sum claim supersedes (sum_supersedes_fix)
+    # combined-class fix rows a badged combined claim supersedes (combined_badge_supersedes_fix): reason rows, cut
+    # around the claim's own era only (the value spans never reach a reason row)
+    badge_fixes: list[dict] = []
+    badge_spans: list[tuple[Any, date, date]] = []
     for claim, a, b, rows in sorted(cells, key=lambda x: (_key(x[3][0]), x[1])):
         k = _key(rows[0])
         dp_name = names_by_id.get(k or 0, "")
@@ -1207,8 +1238,18 @@ def plan_company(
             for g in _groups([r for r in fixes if _key(r) == k])
             if _overlap(a, b, g[0]["era_from"], g[0]["era_to"])
         ]
+        badge_sup = [
+            g
+            for g in fix_hit
+            if combined_badge_supersedes_fix(
+                ((r["decision"], r.get("reason_class")) for r in g), claim
+            )
+        ]
         superseded = [
-            g for g in fix_hit if sum_supersedes_fix((r["tag"] for r in g), claim)
+            g
+            for g in fix_hit
+            if sum_supersedes_fix((r["tag"] for r in g), claim)
+            or any(g is x for x in badge_sup)
         ]
         fix_hit = [g for g in fix_hit if not any(g is x for x in superseded)]
         for g in superseded:
@@ -1228,6 +1269,9 @@ def plan_company(
                 )
             )
             superseded_fixes.extend(g)
+            if any(g is x for x in badge_sup):
+                badge_fixes.extend(g)
+                badge_spans.append((k, a, b or date.max))
         for g in fix_hit:
             plan.exceptions.append(
                 info(
@@ -1351,12 +1395,28 @@ def plan_company(
     clippable = (
         machine
         + [r for r in library if _key(r) is not None]
-        + [r for r in fixes if any(r is x for x in superseded_fixes)]
+        + [
+            r
+            for r in fixes
+            if any(r is x for x in superseded_fixes)
+            and not any(r is x for x in badge_fixes)
+        ]
+        + badge_fixes
     )
     kept_other = [r for r in rest if r not in clippable]
     out_rows: list[dict] = []
+    if badge_fixes:
+        ks, ups, dels, extras = dl.clip_rows(badge_fixes, badge_spans)  # type: ignore[arg-type]
+        plan.updates += ups
+        plan.deletes += dels
+        plan.inserts += extras
+        out_rows += ks + extras
     for knd in ("value", "reason"):
-        sub = [r for r in clippable if _kind(r) == knd]
+        sub = [
+            r
+            for r in clippable
+            if _kind(r) == knd and not any(r is x for x in badge_fixes)
+        ]
         ks, ups, dels, extras = dl.clip_rows(sub, spans[knd])  # type: ignore[arg-type]
         plan.updates += ups
         plan.deletes += dels

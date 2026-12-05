@@ -97,6 +97,21 @@ def resolver_version(line_map_dir: Path = LINE_MAP_DIR) -> str | None:
     return None
 
 
+def resolver_versions(line_map_dir: Path = LINE_MAP_DIR) -> dict[str, str]:
+    """ticker -> resolver_version of the first data row of that company's own file. A data refresh rewrites only the
+    files whose values changed, so the directory holds several versions at once and the first file's version
+    (`resolver_version`) is not the version a given company was resolved at. Empty when the output is one single file."""
+    out: dict[str, str] = {}
+    for p in split_files(line_map_dir):
+        with p.open(newline="") as fh:
+            for r in csv.DictReader(fh):
+                v = (r.get("resolver_version") or "").strip()
+                if v:
+                    out[p.stem] = v
+                break
+    return out
+
+
 def conflict(line_map_dir: Path = LINE_MAP_DIR) -> list[Path]:
     """Single files that coexist with a non-empty per-company directory (they are stale copies: the directory wins)."""
     return all110_files(line_map_dir) if split_files(line_map_dir) else []

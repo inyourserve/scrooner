@@ -345,7 +345,13 @@ def _fix_covers(
         and concept_id in (r.canonical_concept_id, r.parent_concept_id)
         and era_holds(r.era_from, r.era_to, end)
     ]
-    return bool(fixes) and not sl.sum_supersedes_fix((r.tag for r in fixes), claim)
+    return (
+        bool(fixes)
+        and not sl.sum_supersedes_fix((r.tag for r in fixes), claim)
+        and not sl.combined_badge_supersedes_fix(
+            ((r.decision, r.reason_class) for r in fixes), claim
+        )
+    )
 
 
 # a map row that says the company's filing prints this line as part of a combined line, or that the concept is not in

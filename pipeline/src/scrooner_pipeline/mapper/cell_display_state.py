@@ -7,7 +7,7 @@ delete-then-insert by company_id (other companies are untouched), executemany in
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -74,6 +74,11 @@ def resolver_version(resolver_dir: Path = t100.RESOLVER_DIR) -> str | None:
     return rf.resolver_version(resolver_dir)
 
 
+def resolver_versions(resolver_dir: Path = t100.RESOLVER_DIR) -> dict[str, str]:
+    """ticker -> resolver_version of that company's own resolver file (a refresh leaves a mixed-version directory)."""
+    return rf.resolver_versions(resolver_dir)
+
+
 def grain_of(data_point: str) -> str:
     return "I" if data_point in t100.INSTANT_DPS else "FY"
 
@@ -104,7 +109,7 @@ def state_rows(
     rows: Iterable[dict[str, Any]],
     out_rows: Iterable[dict[str, Any]],
     run_id: str,
-    version: str | None,
+    version: str | Mapping[str, str] | None,
 ) -> list[tuple]:
     """Table rows (tuples in COLUMNS + BADGE_COLUMNS order). A cell present twice for one key keeps the last (the key is
     the PK). hide_class is set exactly for hidden cells; a hidden cell whose class is outside HIDE_ELIGIBLE raises.
@@ -137,7 +142,9 @@ def state_rows(
             None if disp == OUT else _evidence_accession(r, disp),
             evidence or None,
             None if disp == OUT else (r.get("r_page") or None),
-            version,
+            version.get(r["ticker"]) or version.get("")
+            if isinstance(version, Mapping)
+            else version,
             run_id,
             *_shown_fields(r, disp),
         )
