@@ -887,15 +887,17 @@ def test_other_income_line_holding_interest_is_split_by_its_own_breakdown():
     assert rows[0]['nodes'] == 'OtherNonoperatingIncomeExpense=1158 [R2.htm:2]; -InvestmentIncomeInterest=449 [NOTE]; InterestExpense=1166 [NOTE]'
     assert rows[1]['status'] == 'mapped' and rows[1]['value'] == D(449)   # the interest part serves interest_income
     assert rows[2]['value'] == D(1166)                                    # an interest row already served is kept
-    assert run('InvestmentIncomeInterest|4|449', 'combined')[1]['value'] == D(449)
-    # no breakdown value: the line is served under the label rule
+    # X146 (approver FAIL LLY 2026-11-29): the breakdown names InterestExpense too and this filing has no fact for it: never a partial
+    # split and never the printed line (it holds interest); the cell is open
+    rows = run('InvestmentIncomeInterest|4|449', 'combined')
+    assert rows[0]['status'] == 'no_role' and rows[0]['value'] is None and 'interest_inside_unsplit' in rows[0]['flags']
     rows = run('GainLossOnInvestments|4|700')
-    assert rows[0]['status'] == 'mapped' and rows[0]['value'] == D(1158) and rows[1]['status'] == 'not_presented'
+    assert rows[0]['status'] == 'no_role' and rows[1]['status'] == 'not_presented'
     # the line served with its calc-weight sign (-1): the split keeps that sign
     g = dict(base, data_point='other_income_expense_net', status='mapped', value=D(-1158), tags='OtherNonoperatingIncomeExpense', nodes='OtherNonoperatingIncomeExpense=1158 [R2.htm:2]')
-    r = resolve_all.apply_other_income_split([g], [f], {f['a']: 'InvestmentIncomeInterest|4|449'})[0]
-    assert r['value'] == D(-709)
-    assert run('InvestmentIncomeInterest|4|0')[0]['status'] == 'mapped'   # a zero interest part: nothing to split
+    r = resolve_all.apply_other_income_split([g], [f], {f['a']: 'InvestmentIncomeInterest|4|449~InterestExpense|4|1166'})[0]
+    assert r['value'] == D(-1875)
+    assert run('InvestmentIncomeInterest|4|0~InterestExpense|4|0')[0]['status'] == 'mapped'   # zero interest parts: nothing to split
     rows = run('InvestmentIncomeInterest|4|449~InterestExpense|4|1166')
     rows2 = resolve_all.apply_other_income_split([dict(rows[0], status='mapped', value=D(1158), nodes='OtherNonoperatingIncomeExpense=1158 [R2.htm:2]'),
                                                    dict(base, data_point='interest_expense', status='mapped', value=D(1100), tags='X', nodes='X=1100 [R2.htm:9]')], [f], {f['a']: 'InterestExpense|4|1166'})
