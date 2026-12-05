@@ -1,0 +1,93 @@
+{% extends "review/base.html" %}{% load review_tags %}
+{% block title %}{{ cell.ticker }} {{ cell.data_point }} {{ cell.period_end|date:"Y-m-d" }}{% endblock %}
+{% block content %}
+<header class="ops-page-header">
+  <p><a href="{% url 'review:company' company_id %}?view=cells">{{ cell.ticker }} · {{ cell.company_name }}</a>{% if batch %} · batch “{{ batch.name }}”{% endif %}</p>
+  <h1>{{ cell.display_label|default:cell.data_point|human|capfirst }}<small>{% if cell.grain == "I" %}As of{% else %}Fiscal year ending{% endif %} {{ cell.period_end|date:"Y-m-d" }}</small></h1>
+  <span>{{ cell.statement|human|capfirst }} · data point <code>{{ cell.data_point }}</code> · grain {{ cell.grain }}{% if not served %} · <b>not served</b> ({{ cell.display|lower }}{% if cell.hide_class %}: {{ cell.hide_class|human }}{% endif %}){% endif %}</span>
+</header>
+<div class="rv-split">
+  <div class="rv-stack">
+    <section class="ops-panel">
+      <div class="ops-panel__header"><div><h2>Our served value</h2><p>What the website shows for this cell</p></div></div>
+      <dl class="rv-kv">
+        <dt>Value (full units)</dt><dd class="rv-big">{{ cell.shown_value|num }}{% if uom %} <span class="ops-muted" style="font-size: var(--ds-font-size-13)">{{ uom }}</span>{% endif %}</dd>
+        <dt>As the filer prints it</dt><dd>{% if dcml is not None %}{{ cell.shown_value|mm }} {% if cell.shown_value|mm != cell.shown_value|num %}(millions){% endif %} · filer precision {{ dcml|scale_word }} (decimals {{ dcml }}){% else %}{{ cell.shown_value|mm }}{% endif %}</dd>
+        <dt>Period</dt><dd>{% if cell.grain == "I" %}Instant, balance sheet date {{ cell.period_end|date:"Y-m-d" }}{% else %}{{ cell.period_start|date:"Y-m-d" }} to {{ cell.period_end|date:"Y-m-d" }} (fiscal year){% endif %}</dd>
+        <dt>Source filing</dt><dd>{{ cell.evidence_accession|default:cell.shown_accession }}{% if cell.r_page %} · {{ cell.r_page }}{% endif %}</dd>
+        <dt>XBRL tag served</dt><dd><code>{{ cell.shown_tag|default:"—" }}</code></dd>
+        {% if cell.badge %}<dt>Badge</dt><dd>{{ cell.badge }}</dd>{% endif %}
+      </dl>
+      <div class="rv-links">
+        {% if links.index %}<a class="rv-btn rv-btn--ghost" href="{{ links.index }}" target="_blank" rel="noopener">EDGAR filing index ↗</a>{% endif %}
+        {% if links.r_page %}<a class="rv-btn rv-btn--ghost" href="{{ links.r_page }}" target="_blank" rel="noopener">Statement page {{ cell.r_page|default:neighbours.report.r_page }} ↗</a>{% endif %}
+        {% if links.viewer %}<a class="rv-btn rv-btn--ghost" href="{{ links.viewer }}" target="_blank" rel="noopener">Interactive viewer ↗</a>{% endif %}
+        {% if proof_links.index %}<a class="rv-btn rv-btn--ghost" href="{{ proof_links.index }}" target="_blank" rel="noopener">Value's own filing ↗</a>{% endif %}
+      </div>
+    </section>
+
+    <section class="ops-panel">
+      <div class="ops-panel__header"><div><h2>Position in the filing's statement (FSN)</h2><p>{{ cell.fsn_stmt|default:"—" }} line {{ cell.fsn_line|default:"—" }}{% if neighbours.report %} · report {{ neighbours.report.number }} “{{ neighbours.report.shortname }}”{% endif %}</p></div></div>
+      <dl class="rv-kv">
+        <dt>Printed label</dt><dd>{{ cell.fsn_label|default:"—" }}</dd>
+        <dt>Calc parent</dt><dd><code>{{ cell.fsn_calc_parent|default:"—" }}</code></dd>
+        <dt>Value at that line</dt><dd>{{ cell.position_value|num }} <span class="ops-muted">({{ cell.position_source|default:"" }} · {{ cell.position_accession|default:"" }})</span></dd>
+        {% if cell.face_value is not None %}<dt>Printed face sample</dt><dd>{{ cell.face_value|num }} · {{ cell.face_label }} · {{ cell.face_report }}{% if cell.face_scale %} · scale {{ cell.face_scale|num }}{% endif %}</dd>{% endif %}
+      </dl>
+      {% if neighbours.lines %}
+      <div class="ds-table-container"><table class="ds-table"><thead><tr><th>#</th><th>Neighbouring lines (as filed)</th><th class="rv-num">Value this period</th></tr></thead><tbody>
+        {% for l in neighbours.lines %}<tr {% if l.is_anchor %}class="rv-anchor"{% endif %}><td>{{ l.line }}</td><td>{{ l.plabel }}<span class="rv-sub">{{ l.tag }}</span></td><td class="rv-num">{{ l.value|num }}</td></tr>{% endfor %}
+      </tbody></table></div>
+      {% else %}<p class="ops-muted" style="padding: 0 var(--ds-space-5) var(--ds-space-5)">No FSN position recorded for this cell; use the filing links.</p>{% endif %}
+    </section>
+  </div>
+
+  <div class="rv-stack">
+    <section class="ops-panel">
+      <div class="ops-panel__header"><div><h2>Your verdict</h2><p>Is the served value equal to the filing at the filer's precision and scale, for the right period, with the right sign, on the right line?</p></div></div>
+      {% if served %}
+      <form method="post" class="rv-verdict" data-verdict-form data-next="{% url 'review:next_cell' company_id %}?after={{ cell.data_point }}|{{ cell.grain }}|{{ cell.period_end|date:'Y-m-d' }}">{% csrf_token %}
+        {% if batch %}<input type="hidden" name="batch" value="{{ batch.pk }}">{% endif %}
+        {% if form.non_field_errors %}<p class="rv-errors">{{ form.non_field_errors|join:" " }}</p>{% endif %}
+        <div class="rv-verdict-options" role="radiogroup" aria-label="Verdict">
+          {% for value, label in form.fields.outcome.choices %}
+          <label><input type="radio" name="outcome" value="{{ value }}" {% if form.outcome.value == value %}checked{% endif %} required>{{ label }}<kbd>{% if value == "correct" %}C{% elif value == "wrong" %}W{% elif value == "unsure" %}U{% else %}X{% endif %}</kbd></label>
+          {% endfor %}
+        </div>
+        <div class="rv-wrong-fields" data-wrong-fields hidden>
+          <label class="rv-field">Reason {{ form.reason }}{% if form.reason.errors %}<span class="rv-errors">{{ form.reason.errors|join:" " }}</span>{% endif %}</label>
+          <label class="rv-field">Value you believe is right (full units) {{ form.reviewer_value }}{% if form.reviewer_value.errors %}<span class="rv-errors">{{ form.reviewer_value.errors|join:" " }}</span>{% endif %}</label>
+        </div>
+        <label class="rv-field">Where in the filing (page / table / line) {{ form.location_note }}</label>
+        <label class="rv-field">Note {{ form.note }}</label>
+        <div style="display:flex; gap: var(--ds-space-3); align-items:center"><button class="rv-btn" type="submit">Save verdict ⏎</button>
+          {% if not batch %}<a href="{% url 'review:next_cell' company_id %}?after={{ cell.data_point }}|{{ cell.grain }}|{{ cell.period_end|date:'Y-m-d' }}">Skip (N) →</a>{% else %}<a href="/review/queue/?go=next">Next in queue →</a>{% endif %}</div>
+        <p class="rv-hint">Shortcuts: C correct · W wrong · U unsure · X can't verify · Enter save · N next. A new verdict never overwrites the old one; the history is kept.</p>
+      </form>
+      {% else %}<p class="ops-muted" style="padding: 0 var(--ds-space-5) var(--ds-space-5)">This cell is not served on the website, so it takes no verdict. If the filing prints a value, <a href="{% url 'review:addition_new' company_id %}?data_point={{ cell.data_point }}&period_end={{ cell.period_end|date:'Y-m-d' }}&grain={{ cell.grain }}&statement={{ cell.statement }}">add it as a reviewer addition</a>.</p>{% endif %}
+    </section>
+
+    <section class="ops-panel">
+      <div class="ops-panel__header"><div><h2>Pipeline proof</h2><p>{% if hide_verdict %}Hidden while you review, to avoid anchoring (a lead can change this).{% else %}{{ cell.rule_id }} · {{ cell.detector_version }} · {{ cell.proved_at|date:"Y-m-d H:i" }}{% endif %}</p></div></div>
+      {% if not hide_verdict %}
+      <dl class="rv-kv">
+        <dt>Pipeline verdict</dt><dd><span class="rv-status rv-status--{% if cell.pipeline_verdict == 'PROVEN' %}correct{% elif cell.pipeline_verdict == 'DISAGREE' %}wrong{% else %}unsure{% endif %}">{{ cell.pipeline_verdict|default:"no proof row" }}</span>{% if cell.reason_code %} · {{ cell.reason_code }}{% endif %}</dd>
+        {% if cell.reason_text %}<dt>Reason</dt><dd>{{ cell.reason_text }}</dd>{% endif %}
+        {% for name, check in cell.checks.items %}{% if name != "rules" and name != "claim" %}<dt>{{ name|human }}</dt><dd><span class="rv-status rv-status--{% if check.status == 'pass' %}correct{% elif check.status == 'fail' %}wrong{% else %}excluded{% endif %}">{{ check.status|default:"" }}</span> <span class="ops-muted">{% for k, v in check.items %}{% if k != "status" %}{{ k }}={{ v }} {% endif %}{% endfor %}</span></dd>{% endif %}{% endfor %}
+        {% if certificate %}<dt>Certificate</dt><dd>{{ certificate.evidence }} · {{ certificate.result|default:"" }} · {{ certificate.certified_at|date:"Y-m-d" }}{% if certificate.invalidated_at %} · invalidated ({{ certificate.invalidated_reason }}){% endif %}</dd>{% endif %}
+      </dl>
+      {% endif %}
+    </section>
+
+    <section class="ops-panel">
+      <div class="ops-panel__header"><div><h2>{% if is_lead %}All verdicts on this cell{% else %}Your verdict history{% endif %}</h2><p>Append-only; newest first{% if is_lead %} · <a href="/review/lead/">adjudicate in the lead queue</a>{% endif %}</p></div></div>
+      <div class="ds-table-container"><table class="ds-table"><thead><tr><th>When</th><th>Who</th><th>Verdict</th><th class="rv-num">On value</th><th>Detail</th></tr></thead><tbody>
+      {% for v in history %}<tr><td>{{ v.created_at|date:"Y-m-d H:i" }}</td><td>{{ v.reviewer.get_username }}</td><td><span class="rv-status rv-status--{{ v.outcome }}">{{ v.get_outcome_display }}</span></td><td class="rv-num">{{ v.served_value|num }}{% if v.served_value != cell.shown_value %}<span class="rv-sub rv-served-diff">value changed since</span>{% endif %}</td>
+        <td>{% if v.reason %}{{ v.get_reason_display }}{% endif %}{% if v.reviewer_value is not None %} → {{ v.reviewer_value|num }}{% endif %}{% if v.location_note %}<span class="rv-sub">{{ v.location_note }}</span>{% endif %}{% if v.note %}<span class="rv-sub">{{ v.note }}</span>{% endif %}</td></tr>
+      {% empty %}<tr><td colspan="5">No verdict yet.</td></tr>{% endfor %}
+      {% for a in adjudications %}<tr><td>{{ a.created_at|date:"Y-m-d H:i" }}</td><td>{{ a.lead.get_username }} (lead)</td><td><span class="rv-status rv-status--{{ a.outcome }}">final: {{ a.get_outcome_display }}</span></td><td class="rv-num">{{ a.served_value|num }}</td><td>{{ a.get_reason_display }}{% if a.correct_value is not None %} → {{ a.correct_value|num }}{% endif %}<span class="rv-sub">{{ a.note }}</span></td></tr>{% endfor %}
+      </tbody></table></div>
+    </section>
+  </div>
+</div>
+{% endblock %}

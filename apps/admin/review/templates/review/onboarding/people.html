@@ -1,0 +1,49 @@
+{% extends "review/base.html" %}
+{% block title %}People — Reviewer Desk{% endblock %}
+{% block content %}
+<header class="ops-page-header"><p>People</p><h1>Review team</h1>
+<span>Invite, resend, revoke, change role or deactivate. Deactivated people cannot sign in; their work stays on record.</span></header>
+<section class="ops-panel">
+  <div class="ops-panel__header"><div><h2>Invite someone</h2><p>Email backend: {{ email_backend }}.{% if email_backend != "smtp" %} Emails are not really sent (local backend); tick "Also show me the link" to copy it.{% endif %}</p></div></div>
+  {% include "review/onboarding/_invite_form.html" %}
+</section>
+<section class="ops-panel">
+  <div class="ops-panel__header"><div><h2>Team</h2><p>{{ rows|length }} {{ rows|length|pluralize:"person,people" }}.</p></div><a href="{% url 'review:audit' %}">Audit log →</a></div>
+  <div class="ds-table-container"><table class="ds-table">
+    <thead><tr><th>Person</th><th>Role</th><th>Status</th><th>Last active</th><th>Cells reviewed</th><th>Mapping reviews</th><th>Proposals</th><th>Additions</th><th>Actions</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td><strong>{{ r.user.get_full_name|default:r.user.get_username }}</strong><br><span class="ops-muted">{{ r.user.email }}</span></td>
+        <td>{{ r.role|default:"—" }}</td>
+        <td><span class="ops-badge{% if r.state == 'active' %} ops-badge--succeeded{% elif r.state == 'revoked' or r.state == 'deactivated' or r.state == 'expired' %} ops-badge--failed{% endif %}">{{ r.state }}</span>
+          {% if r.invitation and not r.invitation.accepted_at %}<br><span class="ops-muted">sent {{ r.invitation.created_at|date:"Y-m-d H:i" }}</span>{% endif %}</td>
+        <td>{% if r.last_active %}{{ r.last_active|date:"Y-m-d H:i" }}{% else %}never{% endif %}</td>
+        <td>{{ r.cells_reviewed }}</td>
+        <td>{{ r.mapping_reviews }}</td>
+        <td>{{ r.proposals }}</td>
+        <td>{{ r.additions }}</td>
+        <td>
+          {% if r.user != request.user and not r.user.is_staff and not r.user.is_superuser %}
+          <form method="post" action="{% url 'review:people_action' r.user.pk 'role' %}" style="display:inline">{% csrf_token %}
+            <select name="role" aria-label="Role for {{ r.user.email }}">{% for role in roles %}<option value="{{ role }}"{% if role == r.role %} selected{% endif %}>{{ role }}</option>{% endfor %}</select>
+            <button class="rv-btn rv-btn--ghost" type="submit">Set role</button></form>
+          {% if r.state == "invited" or r.state == "expired" or r.state == "revoked" %}
+            <form method="post" action="{% url 'review:people_action' r.user.pk 'resend' %}" style="display:inline">{% csrf_token %}<button type="submit">Resend</button></form>
+          {% endif %}
+          {% if r.state == "invited" or r.state == "expired" %}
+            <form method="post" action="{% url 'review:people_action' r.user.pk 'revoke' %}" style="display:inline">{% csrf_token %}<button type="submit">Revoke</button></form>
+          {% elif r.state == "active" %}
+            <form method="post" action="{% url 'review:people_action' r.user.pk 'deactivate' %}" style="display:inline" onsubmit="return confirm('Deactivate {{ r.user.email|escapejs }}? They will be signed out and cannot sign in.')">{% csrf_token %}<button class="rv-btn rv-btn--ghost" type="submit">Deactivate</button></form>
+          {% elif r.state == "deactivated" %}
+            <form method="post" action="{% url 'review:people_action' r.user.pk 'activate' %}" style="display:inline">{% csrf_token %}<button type="submit">Reactivate</button></form>
+          {% endif %}
+          {% else %}<span class="ops-muted">{% if r.user == request.user %}you{% else %}managed in /admin/{% endif %}</span>{% endif %}
+        </td>
+      </tr>
+    {% empty %}<tr><td colspan="9" class="ops-empty">Nobody yet. Invite the first reviewer above.</td></tr>
+    {% endfor %}
+    </tbody></table></div>
+  <p class="ops-footnote">Cells reviewed counts distinct cells with at least one verdict (a revised verdict counts once). Last active is the later of the last sign-in and the last recorded desk action.</p>
+</section>
+{% endblock %}

@@ -1,0 +1,32 @@
+{% extends "review/base.html" %}{% block title %}Sign off {{ company.ticker }}{% endblock %}{% block content %}
+<header class="ops-page-header"><p>Company sign-off · <a href="{% url 'review:company' company.company_id %}">{{ company.ticker|default:company.company_id }}</a></p><h1>{{ company.company_name }}</h1>
+<span>{% if complete %}<span class="rv-status rv-status--done">Ready to sign off</span>{% else %}<span class="rv-status rv-status--in_progress">Outstanding items</span>{% endif %}
+{% if history %} · last signed {{ history.0.created_at|date:"Y-m-d" }} by {{ history.0.lead.get_username }} {% if current_signoff_valid %}<span class="rv-status rv-status--signed_off">matches today's served cells</span>{% else %}<span class="rv-status rv-status--wrong">served cells changed since</span>{% endif %}{% endif %}</span></header>
+<section class="ops-score-grid">
+<article><small>Served cells</small><strong>{{ cells|length }}</strong></article>
+<article><small>Final</small><strong>{{ counts.final|default:0 }}</strong></article>
+<article><small>Unreviewed</small><strong>{{ counts.unreviewed|default:0 }}</strong></article>
+<article><small>In review (awaiting 2nd reviewer)</small><strong>{{ counts.in_review|default:0 }}</strong></article>
+<article><small>Needs lead</small><strong>{{ counts.needs_lead|default:0 }}</strong></article>
+<article><small>Open additions / proposals</small><strong>{{ open_items|length }}</strong></article>
+<article><small>Error rate (95% upper, exact)</small><strong>{{ rate.rate_pct|default_if_none:"—" }}%</strong><span class="rv-sub">≤ {{ rate.cp_upper_pct|default_if_none:"—" }}% · {{ rate.errors }}/{{ rate.n }}</span></article>
+</section>
+{% if stale %}<p class="ops-callout">{{ stale }} unreviewed cell(s) had a verdict on a value we no longer serve; they need a fresh review.</p>{% endif %}
+<div class="rv-two">
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Cells not final</h2><p>Up to 200 per state.</p></div></div><div class="ds-table-container rv-scroll"><table class="ds-table"><tbody>
+{% for c in needs_lead %}<tr><td><span class="rv-status rv-status--needs_lead">needs lead</span></td><td>{{ c.data_point }}</td><td>{{ c.grain }} {{ c.period_end|date:"Y-m-d" }}</td><td><a href="{{ c.url }}">Adjudicate</a></td></tr>{% endfor %}
+{% for c in in_review %}<tr><td><span class="rv-status rv-status--in_review">in review</span></td><td>{{ c.data_point }}</td><td>{{ c.grain }} {{ c.period_end|date:"Y-m-d" }}</td><td></td></tr>{% endfor %}
+{% for c in unreviewed %}<tr><td><span class="rv-status rv-status--unreviewed">unreviewed</span></td><td>{{ c.data_point }}</td><td>{{ c.grain }} {{ c.period_end|date:"Y-m-d" }}</td><td></td></tr>{% endfor %}
+{% if not needs_lead and not in_review and not unreviewed %}<tr><td>Every served cell is final.</td></tr>{% endif %}
+</tbody></table></div></section>
+<div class="rv-stack">
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Open lead decisions</h2></div></div><div class="ds-table-container"><table class="ds-table"><tbody>
+{% for kind, row, url in open_items %}<tr><td>{{ kind }}</td><td>{% if kind == "addition" %}{{ row.label }}{% else %}{{ row.plabel|default:row.tag }}{% endif %}</td><td>{{ row.reviewer.get_username }}</td><td><a href="{{ url }}">Decide</a></td></tr>{% empty %}<tr><td>None.</td></tr>{% endfor %}
+</tbody></table></div></section>
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Sign off</h2><p>Ties the sign-off to a fingerprint of today's served cells and values.</p></div></div>
+<form method="post" class="rv-form">{% csrf_token %}<label class="rv-field">Note <textarea name="note" rows="2"></textarea></label>
+<button class="rv-btn" type="submit" {% if not complete %}disabled{% endif %}>Sign off {{ company.ticker }}</button>{% if not complete %}<span class="rv-hint">Clear the outstanding items first.</span>{% endif %}</form></section>
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Sign-off history</h2></div></div><div class="ds-table-container"><table class="ds-table"><tbody>
+{% for s in history %}<tr><td>{{ s.created_at|date:"Y-m-d H:i" }}</td><td>{{ s.lead.get_username }}</td><td class="rv-num">{{ s.reviewed_cells }}/{{ s.served_cells }} · {{ s.wrong_cells }} wrong · {{ s.additions }} added</td><td><code title="{{ s.population_sha }}">{{ s.population_sha|slice:":12" }}</code></td><td>{{ s.note }}</td></tr>{% empty %}<tr><td>Never signed off.</td></tr>{% endfor %}
+</tbody></table></div></section>
+</div></div>{% endblock %}

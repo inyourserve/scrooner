@@ -1,0 +1,73 @@
+{% extends "review/base.html" %}{% load review_tags %}
+{% block title %}{{ company.ticker }} line {{ row.line }}{% endblock %}
+{% block content %}
+<header class="ops-page-header">
+  <p><a href="{% url 'review:company' company_id %}?filing={{ filing.accession }}#l-{{ row.report }}-{{ row.line }}">{{ company.ticker }} · {{ filing.form }} {{ filing.fp }} {{ filing.fy }}</a> · {{ statement.stmt_name }} · report {{ row.report }} line {{ row.line }}</p>
+  <h1>{{ row.plabel|default:row.tag }}</h1>
+  <span><code>{{ row.tag }}</code>{% if row.custom %} · company custom tag{% endif %}{% if row.calc_parent %} · calc parent <code>{{ row.calc_parent }}</code>{% endif %}{% if row.negating %} · printed negated{% endif %} · <a href="{{ statement.r_link }}" target="_blank" rel="noopener">{{ statement.r_page }} on SEC ↗</a></span>
+</header>
+<div class="rv-split">
+  <div class="rv-stack">
+    <section class="ops-panel">
+      <div class="ops-panel__header"><div><h2>Three layers for this line</h2><p>The filing's value (FSN) · the SEC company-API value we hold · our served cell</p></div></div>
+      <div class="ds-table-container"><table class="ds-table"><thead><tr><th>Period</th><th class="rv-num">FSN (as filed)</th><th class="rv-num">SEC company API</th><th class="rv-num">Ours (served)</th><th>State</th></tr></thead><tbody>
+      {% for pair in cells_with_columns %}<tr><td>{{ pair.0.label }}</td><td class="rv-num">{{ pair.1.fsn|num }}</td>
+        <td class="rv-num {% if pair.1.sec_state == 'differs' %}rv-sec-differs{% endif %}">{{ pair.1.sec|num }}{% if pair.1.sec_authoritative is False %}<span class="rv-sub">non-authoritative</span>{% endif %}</td>
+        <td class="rv-num">{% if pair.1.served %}<a href="{% cell_url company_id pair.1.served %}" {% if pair.1.served_role == "line" and not pair.1.served_matches %}class="rv-served-diff"{% endif %}>{{ pair.1.served.shown_value|num }}</a>{% if pair.1.served_role == "component_of" %}<span class="rv-sub">total {{ pair.1.served.data_point }} (this line is a component)</span>{% endif %}{% else %}—{% endif %}</td>
+        <td><span class="rv-status rv-status--{{ pair.1.sec_state }}">{{ pair.1.sec_state|human }}</span>{% if pair.1.served and not hide_verdict %}<span class="rv-sub">{{ pair.1.served.pipeline_verdict|default:"" }} · {{ pair.1.served.display|lower }}</span>{% endif %}</td></tr>{% endfor %}
+      </tbody></table></div>
+    </section>
+    <section class="ops-panel">
+      <div class="ops-panel__header"><div><h2>Our mapping</h2><p>analytics.company_tag_map decision for this tag in the filing's era</p></div></div>
+      <div class="ds-table-container"><table class="ds-table"><thead><tr><th>Decision</th><th>Data point</th><th>Sign</th><th>Era</th><th>Reason / note</th></tr></thead><tbody>
+      {% for m in row.mapping %}<tr><td><span class="rv-status rv-status--{% if m.decision == 'excluded' %}excluded{% else %}mapped{% endif %}">{{ m.decision }}</span>{% if m.stmt != row.stmt %}<span class="rv-sub">on {{ m.stmt }}</span>{% endif %}</td>
+        <td>{% if m.decision == "component" %}component of {{ m.parent_data_point }}{% elif m.decision == "combined" %}{{ m.components|join:", " }}{% else %}{{ m.data_point|default:"—" }}{% endif %}</td><td>{{ m.sign }}</td>
+        <td>{{ m.era_from|date:"Y-m-d" }} → {{ m.era_to|date:"Y-m-d"|default:"open" }}</td><td>{{ m.reason_class|default:"" }} {{ m.reason|default:"" }} {{ m.serve_note|default:"" }}<span class="rv-sub">{{ m.rule_id }} · {{ m.decided_by }}</span></td></tr>
+      {% empty %}<tr><td colspan="5"><span class="rv-status rv-status--unmapped">unmapped</span> No Scrooner data point uses this line. Propose one on the right.</td></tr>{% endfor %}
+      </tbody></table></div>
+    </section>
+  </div>
+  <div class="rv-stack">
+    {% if row.status == "mapped" or row.status == "excluded" %}
+    <section class="ops-panel">
+      <div class="ops-panel__header"><div><h2>Is our mapping right?</h2><p>{% if row.status == "mapped" %}This line → {{ row.data_points|join:", " }}{% else %}We excluded this line{% endif %}</p></div></div>
+      <form method="post" class="rv-form">{% csrf_token %}<input type="hidden" name="action" value="review">
+        {% if review_form.non_field_errors %}<p class="rv-errors">{{ review_form.non_field_errors|join:" " }}</p>{% endif %}
+        <div>{{ review_form.outcome }}</div>
+        <label class="rv-field">If wrong, it should be {{ review_form.right_target_kind }}</label>
+        <label class="rv-field">Right data point {{ review_form.right_data_point }}</label>
+        <label class="rv-field">Note {{ review_form.note }}</label>
+        <div><button class="rv-btn" type="submit">Save mapping review</button></div>
+      </form>
+    </section>
+    {% endif %}
+    {% if row.status != "mapped" %}
+    <section class="ops-panel">
+      <div class="ops-panel__header"><div><h2>Propose a mapping</h2><p>Map this line to one of our data points, a desk custom field, or a new field. Goes to the lead queue; nothing is written to the pipeline.</p></div></div>
+      <form method="post" class="rv-form">{% csrf_token %}<input type="hidden" name="action" value="propose">
+        {% if proposal_form.non_field_errors %}<p class="rv-errors">{{ proposal_form.non_field_errors|join:" " }}</p>{% endif %}
+        <div>{{ proposal_form.kind }}</div>
+        <label class="rv-field">Existing data point {{ proposal_form.data_point }}</label>
+        <label class="rv-field">Desk custom field {{ proposal_form.custom_field }}</label>
+        <div class="rv-two" style="gap: var(--ds-space-3)">
+          <label class="rv-field">New field name {{ proposal_form.new_field_name }}</label>
+          <label class="rv-field">Statement {{ proposal_form.statement }}</label>
+          <label class="rv-field rv-field--wide">Definition {{ proposal_form.definition }}</label>
+          <label class="rv-field">Unit {{ proposal_form.unit }}</label>
+        </div>
+        <label class="rv-field">Note {{ proposal_form.note }}</label>
+        <div><button class="rv-btn" type="submit">Submit proposal</button></div>
+      </form>
+    </section>
+    {% endif %}
+    <section class="ops-panel">
+      <div class="ops-panel__header"><div><h2>{% if is_lead %}All reviews and proposals{% else %}Your history on this line{% endif %}</h2><p>Append-only; a new entry supersedes your previous one</p></div></div>
+      <div class="ds-table-container"><table class="ds-table"><tbody>
+      {% for r in my_reviews %}<tr><td>{{ r.created_at|date:"Y-m-d H:i" }}</td><td>{{ r.reviewer.get_username }}</td><td><span class="rv-status rv-status--{{ r.outcome }}">mapping {{ r.get_outcome_display|lower }}</span></td><td>{{ r.get_right_target_kind_display }} {{ r.right_data_point }}<span class="rv-sub">{{ r.note }}</span></td></tr>{% endfor %}
+      {% for p in my_proposals %}<tr><td>{{ p.created_at|date:"Y-m-d H:i" }}</td><td>{{ p.reviewer.get_username }}</td><td><span class="rv-status rv-status--proposed">proposal</span></td><td>{{ p.target_label }}<span class="rv-sub">{{ p.definition }} {{ p.note }}</span></td></tr>{% endfor %}
+      {% if not my_reviews and not my_proposals %}<tr><td>Nothing recorded yet.</td></tr>{% endif %}
+      </tbody></table></div>
+    </section>
+  </div>
+</div>
+{% endblock %}

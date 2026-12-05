@@ -24,6 +24,7 @@ INSTALLED_APPS = [
     "cockpit",
     "coverage",
     "operations",
+    "review",
 ]
 
 MIDDLEWARE = [
@@ -34,6 +35,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "review.middleware.DeskUserBoundaryMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -117,3 +119,22 @@ LOGGING = {
     "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "jsonish"}},
     "root": {"handlers": ["console"], "level": os.getenv("DJANGO_LOG_LEVEL", "INFO")},
 }
+
+# ---- Reviewer Desk (review app) ----------------------------------------------------------------------------------
+# Outside reviewers log in at /review/login/ and are never is_staff, so the staff-only cockpit refuses them.
+REVIEW_WAREHOUSE_TIMEOUT_MS = max(1000, min(int(os.getenv("REVIEW_WAREHOUSE_TIMEOUT_MS", "25000")), 30000))
+REVIEW_DESK_BASE_URL = os.getenv("REVIEW_DESK_BASE_URL", "http://localhost:8100")
+REVIEW_INVITE_TIMEOUT_DAYS = int(os.getenv("REVIEW_INVITE_TIMEOUT_DAYS", "7"))
+PASSWORD_RESET_TIMEOUT = REVIEW_INVITE_TIMEOUT_DAYS * 24 * 3600
+
+# Local default prints invitation emails to the console; set EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
+# plus the EMAIL_* variables for a real deployment.
+EMAIL_BACKEND = os.getenv("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
+EMAIL_HOST = os.getenv("EMAIL_HOST", "localhost")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "true").lower() == "true"
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "Scrooner Reviewer Desk <review@localhost>")
+
+CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "scrooner-admin"}}

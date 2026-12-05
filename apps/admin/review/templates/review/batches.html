@@ -1,0 +1,11 @@
+{% extends "review/base.html" %}{% block title %}Sample batches{% endblock %}{% block content %}
+<header class="ops-page-header"><p>Secondary tool</p><h1>Random sample batches</h1><span>A stratified random sample of served cells, stored with its seed (same seed + same served population = same cells). A share goes to two reviewers blind.</span></header>
+<div class="rv-two">
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>New batch</h2></div></div>
+<form method="post" class="rv-form">{% csrf_token %}{% if form.non_field_errors %}<p class="rv-errors">{{ form.non_field_errors|join:" " }}</p>{% endif %}
+{% for f in form %}<label class="rv-field">{{ f.label }} {{ f }}{% if f.help_text %}<span class="rv-hint">{{ f.help_text }}</span>{% endif %}{% if f.errors %}<span class="rv-errors">{{ f.errors|join:" " }}</span>{% endif %}</label>{% endfor %}
+<div><button class="rv-btn" type="submit">Draw sample</button></div></form></section>
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Batches</h2></div></div><div class="ds-table-container"><table class="ds-table"><thead><tr><th>Name</th><th>Cells</th><th>Seed</th><th>Population</th><th>Status</th></tr></thead><tbody>
+{% for b in batches %}<tr><td><a href="{% url 'review:batch' b.pk %}">{{ b.name }}</a><span class="rv-sub">{{ b.created_at|date:"Y-m-d H:i" }}</span></td><td>{{ b.sample_size }}</td><td><code>{{ b.seed }}</code></td><td>{{ b.population_count }}<span class="rv-sub">{{ b.population_sha|slice:":12" }}</span></td><td>{{ b.status }}</td></tr>{% empty %}<tr><td colspan="5">No batches yet.</td></tr>{% endfor %}
+</tbody></table></div></section></div>
+{% endblock %}

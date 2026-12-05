@@ -1,0 +1,12 @@
+{% extends "review/base.html" %}{% block title %}Sign in{% endblock %}{% block content %}
+<section class="ops-panel rv-login">
+  <div class="ops-panel__header"><div><h2>Reviewer Desk sign in</h2><p>Use the email and password from your invitation.</p></div></div>
+  <form method="post" class="rv-form">{% csrf_token %}
+    {% if form.errors %}<p class="rv-errors">Email or password did not match, or the account is inactive.</p>{% endif %}
+    <label class="rv-field">Email<input name="username" type="text" autocomplete="username" autofocus required value="{{ form.username.value|default:'' }}"></label>
+    <label class="rv-field">Password<input name="password" type="password" autocomplete="current-password" required></label>
+    <input type="hidden" name="next" value="{{ next }}">
+    <button class="rv-btn" type="submit">Sign in</button>
+  </form>
+</section>
+{% endblock %}

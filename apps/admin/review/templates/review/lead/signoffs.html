@@ -1,0 +1,10 @@
+{% extends "review/base.html" %}{% block title %}Company sign-off{% endblock %}{% block content %}
+<header class="ops-page-header"><p>Lead reviewer</p><h1>Company sign-off</h1><span>Companies the desk has assigned or reviewed. A company can be signed off when every served cell is final and nothing waits for a lead.</span></header>
+{% if error %}<p class="ops-callout">Pipeline data unavailable ({{ error }}); served-cell counts are missing.</p>{% endif %}
+<section class="ops-panel"><div class="ds-table-container rv-scroll"><table class="ds-table">
+<thead><tr><th>Company</th><th>Status</th><th class="rv-num">Served</th><th class="rv-num">Final</th><th>Progress</th><th class="rv-num">Needs lead</th><th class="rv-num">Wrong</th><th>Last sign-off</th><th></th></tr></thead>
+<tbody>{% for r in rows %}<tr><td><strong>{{ r.ticker|default:r.company_id }}</strong><span class="rv-sub">{{ r.name }}</span></td><td><span class="rv-status rv-status--{{ r.status }}">{{ r.status }}</span></td>
+<td class="rv-num">{{ r.progress.served }}</td><td class="rv-num">{{ r.progress.final }}</td><td><div class="rv-progress" title="{{ r.progress.pct }}%"><span style="width: {{ r.progress.pct }}%"></span></div></td>
+<td class="rv-num">{{ r.progress.needs_lead }}</td><td class="rv-num">{{ r.progress.wrong }}</td><td>{% if r.signoff %}{{ r.signoff.created_at|date:"Y-m-d" }} · {{ r.signoff.lead.get_username }}{% else %}—{% endif %}</td>
+<td><a class="rv-btn rv-btn--ghost" href="{% url 'review:company_signoff' r.company_id %}">Outstanding</a></td></tr>{% empty %}<tr><td colspan="9">No company has been assigned or reviewed yet.</td></tr>{% endfor %}</tbody>
+</table></div></section>{% endblock %}

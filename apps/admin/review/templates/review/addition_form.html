@@ -1,0 +1,20 @@
+{% extends "review/base.html" %}{% block title %}Add a value · {{ company.ticker }}{% endblock %}{% block content %}
+<header class="ops-page-header"><p><a href="{% url 'review:company' company_id %}?view=additions">{{ company.ticker }} · {{ company.company_name }}</a></p>
+<h1>{% if previous %}Revise your addition{% else %}Add a value the pipeline does not have{% endif %}</h1>
+<span>For something printed in the filing that is absent from our FSN statements, or a period we leave blank. It stays in the desk (reviewer-added, not in pipeline) until a lead confirms it; it leaves only via the additions export.</span></header>
+<section class="ops-panel"><form method="post" class="rv-form">{% csrf_token %}
+  {% if form.non_field_errors %}<p class="rv-errors">{{ form.non_field_errors|join:" " }}</p>{% endif %}
+  <div>{{ form.kind }}</div>
+  <div class="rv-two" style="gap: var(--ds-space-3)">
+    {% for f in form %}{% if f.name in "label statement maps_to_data_point custom_field unit scale accession location xbrl_tag" %}
+    <label class="rv-field">{{ f.label }} {{ f }}{% if f.errors %}<span class="rv-errors">{{ f.errors|join:" " }}</span>{% endif %}{% if f.help_text %}<span class="rv-hint">{{ f.help_text }}</span>{% endif %}</label>
+    {% endif %}{% endfor %}
+  </div>
+  <h3 style="margin: var(--ds-space-3) 0 0; font-size: var(--ds-font-size-14)">Periods and values (as printed; the scale above converts to full units)</h3>
+  <div class="rv-period-rows">{% for end, grain, value in form.period_rows %}{% if not previous or forloop.first %}
+    <label class="rv-field">Period end {{ end }}</label><label class="rv-field">Grain {{ grain }}</label><label class="rv-field">Value as printed {{ value }}{% if value.errors %}<span class="rv-errors">{{ value.errors|join:" " }}</span>{% endif %}</label>
+  {% endif %}{% endfor %}</div>
+  <label class="rv-field">Note {{ form.note }}</label>
+  <div><button class="rv-btn" type="submit">{% if previous %}Save revision{% else %}Add for lead review{% endif %}</button></div>
+</form></section>
+{% endblock %}

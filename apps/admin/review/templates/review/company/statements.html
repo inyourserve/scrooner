@@ -1,0 +1,51 @@
+{% load review_tags %}
+{% if not view %}
+<section class="ops-empty"><h2>No FSN filing stored for this company</h2><p>The FSN store has no 10-K / 10-Q for this company yet, so its statements cannot be shown. Served cells (if any) are under “Served cells”; you can still add values you find in the filing under “Reviewer additions”.</p></section>
+{% else %}
+{% if view_name == "statements" %}
+<div class="rv-toolbar"><span class="ops-muted">Show</span><div class="rv-chips">
+  {% for key, label in line_filters %}<a href="?view=statements&filing={{ filing.accession }}&show={{ key }}" {% if line_filter == key %}class="is-active"{% endif %}>{{ label }}</a>{% endfor %}
+</div>
+<span class="rv-hint">Each period cell shows: the filing's own value (FSN) · the SEC company-API value we hold · our served value when the line maps to a served cell. Values in millions when ≥ 100,000; open a line for exact numbers.</span></div>
+{% else %}
+<p class="ops-muted">FSN lines of this filing that do not feed any Scrooner data point. “Unmapped” = no decision yet; “excluded” = we decided not to use it. Open a line to propose a mapping to an existing data point or a new field.</p>
+{% endif %}
+<div class="rv-stack">
+{% for st in view.statements %}{% if st.rows %}
+<section class="ops-panel" id="r{{ st.report }}">
+  <div class="ops-panel__header"><div><h2>{{ st.stmt_name }} <span class="ops-muted">· {{ st.shortname }}</span></h2><p>Report {{ st.report }} · {{ st.rows|length }} lines in presentation order</p></div>
+    <a href="{{ st.r_link }}" target="_blank" rel="noopener">{{ st.r_page }} on SEC ↗</a></div>
+  <div class="ds-table-container rv-scroll"><table class="ds-table rv-fsn"><thead><tr>
+    <th>#</th><th>Line as filed · tag</th>
+    {% for col in st.columns %}<th class="rv-num">{{ col.label }}</th>{% endfor %}
+    <th>Our mapping</th><th>Review</th><th></th></tr></thead><tbody>
+  {% for r in st.rows %}
+    <tr id="l-{{ r.report }}-{{ r.line }}" {% if r.status == "heading" %}class="rv-heading"{% endif %}>
+      <td class="ops-muted">{{ r.line }}</td>
+      <td class="rv-label"><div class="rv-indent-{{ r.depth }}">{{ r.plabel|default:r.tag }}{% if r.negating %} <span class="rv-hint" title="printed with the sign flipped">(negated)</span>{% endif %}
+        <span class="rv-tag">{{ r.tag }}{% if r.custom %} · custom{% endif %}{% if r.calc_parent %} · ⊂ {{ r.calc_parent }}{% endif %}</span></div></td>
+      {% for c in r.cells %}<td class="rv-num">
+        {% if c.fsn is not None %}{{ c.fsn|mm }}{% endif %}
+        {% if r.status != "heading" %}
+          {% if c.sec_state == "match" %}<span class="rv-sub">SEC ✓</span>
+          {% elif c.sec_state == "differs" %}<span class="rv-sub rv-sec-differs">SEC {{ c.sec|mm }}</span>
+          {% elif c.sec_state == "sec_only" %}<span class="rv-sub">SEC {{ c.sec|mm }}</span>
+          {% elif c.sec_state == "missing" %}<span class="rv-sub">SEC —</span>{% endif %}
+          {% if c.served_role == "component_of" %}<a href="{% cell_url company_id c.served %}" class="rv-sub" title="This line is a component of {{ c.served.data_point }}; our served total">in {{ c.served.data_point|human }} {{ c.served.shown_value|mm }}</a>
+          {% elif c.served %}<a href="{% cell_url company_id c.served %}" class="rv-sub {% if not c.served_matches %}rv-served-diff{% endif %}" title="Our served value ({{ c.served.data_point }})">ours {{ c.served.shown_value|mm }}{% if not hide_verdict and c.served.pipeline_verdict %} · {{ c.served.pipeline_verdict|lower }}{% endif %}</a>{% endif %}
+        {% endif %}
+      </td>{% endfor %}
+      <td>{% if r.status != "heading" %}<span class="rv-status rv-status--{{ r.status }}">{{ r.status }}</span>
+        {% for dp in r.data_points %}<span class="rv-sub">→ {{ dp }}</span>{% endfor %}
+        {% if r.status == "excluded" %}{% for m in r.mapping|slice:":1" %}<span class="rv-sub">{{ m.reason_class|default:m.decision }}</span>{% endfor %}{% endif %}
+        {% if r.other_stmt %}<span class="rv-sub">mapped on another statement</span>{% endif %}{% endif %}</td>
+      <td>{% if r.review %}<span class="rv-status rv-status--{{ r.review.outcome }}">{{ r.review.get_outcome_display }}</span>{% if r.review.right_data_point %}<span class="rv-sub">→ {{ r.review.right_data_point }}</span>{% endif %}{% endif %}
+          {% if r.proposal %}<span class="rv-status rv-status--proposed">proposed</span><span class="rv-sub">→ {{ r.proposal.target_label }}</span>{% endif %}</td>
+      <td>{% if r.status != "heading" %}<a href="{% url 'review:fsn_line' company_id filing.accession r.report r.line %}">{% if r.status == "mapped" or r.status == "excluded" and view_name == "statements" %}check{% else %}propose{% endif %}</a>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody></table></div>
+</section>
+{% endif %}{% empty %}<section class="ops-empty"><h2>No statements in this filing</h2></section>{% endfor %}
+</div>
+{% endif %}

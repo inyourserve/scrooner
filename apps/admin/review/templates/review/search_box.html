@@ -1,0 +1,4 @@
+<form class="rv-search" action="{% url 'review:search' %}" method="get" data-company-search="{% url 'review:company_search_api' %}" role="search">
+  <input name="q" value="{{ query|default:'' }}" placeholder="Search any company: ticker, name or CIK (e.g. AAPL, Apple, 320193)" autocomplete="off" aria-label="Search companies" {% if autofocus %}autofocus{% endif %}>
+  <ul class="rv-suggest" hidden></ul>
+</form>

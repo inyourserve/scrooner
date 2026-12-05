@@ -1,0 +1,12 @@
+{% load review_tags %}
+<div class="rv-toolbar"><a class="rv-btn" href="{% url 'review:addition_new' company_id %}">+ Add a value the pipeline does not have</a>
+<span class="rv-hint">Use this only for things absent from the FSN statements (for FSN lines, propose a mapping from “What more can be mapped”). Reviewer-added, not in pipeline: these never reach the website; a lead confirms them and they leave only via export.</span></div>
+<section class="ops-panel"><div class="ds-table-container rv-scroll"><table class="ds-table"><thead><tr><th>Line</th><th>Kind</th><th>Maps to</th><th>Period</th><th class="rv-num">As printed</th><th class="rv-num">Full units</th><th>Filing location</th><th>By</th><th>Lead</th><th></th></tr></thead><tbody>
+{% for a in additions %}<tr><td><strong>{{ a.label }}</strong><span class="rv-sub">reviewer-added, not in pipeline · {{ a.get_statement_display }}</span></td><td>{{ a.get_kind_display }}</td>
+  <td>{{ a.maps_to_data_point|default:"" }}{% if a.custom_field %}custom: {{ a.custom_field.name }}{% endif %}{% if not a.maps_to_data_point and not a.custom_field %}new field{% endif %}</td>
+  <td>{{ a.period_end|date:"Y-m-d" }} {{ a.grain }}</td><td class="rv-num">{{ a.value_as_printed|num }}<span class="rv-sub">× {{ a.scale|num }} {{ a.unit }}</span></td><td class="rv-num">{{ a.value|num }}</td>
+  <td>{{ a.accession }}<span class="rv-sub">{{ a.location }}{% if a.xbrl_tag %} · {{ a.xbrl_tag }}{% endif %}</span></td><td>{{ a.reviewer.get_username }}<span class="rv-sub">{{ a.created_at|date:"Y-m-d H:i" }}{% if a.supersedes_id %} · revision{% endif %}</span></td>
+  <td>{% if a.decision %}<span class="rv-status rv-status--{% if a.decision.decision == 'rejected' %}wrong{% else %}correct{% endif %}">{{ a.decision.get_decision_display }}</span>{% else %}<span class="rv-status rv-status--pending">pending</span>{% endif %}</td>
+  <td>{% if a.reviewer_id == request.user.id and not a.decision %}<a href="{% url 'review:addition_revise' company_id a.pk %}">revise</a>{% endif %}</td></tr>
+{% empty %}<tr><td colspan="10">No reviewer additions for this company yet.</td></tr>{% endfor %}
+</tbody></table></div></section>

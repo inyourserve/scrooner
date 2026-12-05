@@ -1,0 +1,26 @@
+{% extends "review/base.html" %}{% block title %}Lead queue{% endblock %}{% block content %}
+<header class="ops-page-header"><p>Lead reviewer</p><h1>Lead queue</h1><span>Every Wrong verdict, double-review disagreement, reviewer-added value, mapping and new-field proposal waiting for a decision. Oldest first. Decisions are new rows; history is kept.</span></header>
+<section class="ops-score-grid">
+  {% for value, label, n in type_counts %}<article><small>{{ label }}</small><strong>{{ n }}</strong></article>{% endfor %}
+</section>
+<form class="rv-toolbar" method="get" aria-label="Filter the lead queue">
+  <label>Company <input name="company" value="{{ params.company }}" placeholder="Ticker or id" size="10"></label>
+  <label>Type <select name="type"><option value="">All types</option>{% for value, label in types %}<option value="{{ value }}" {% if params.type == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <label>Reviewer <select name="reviewer"><option value="">Anyone</option>{% for u in reviewers %}<option value="{{ u.pk }}" {% if params.reviewer == u.pk|stringformat:"s" %}selected{% endif %}>{{ u.get_username }}</option>{% endfor %}</select></label>
+  <label>Age <select name="age">{% for value, label in ages %}<option value="{{ value }}" {% if params.age == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <button class="rv-btn" type="submit">Filter</button> <a class="rv-btn rv-btn--ghost" href="{% url 'review:lead' %}">Clear</a>
+  <span class="rv-hint">{{ total }} item(s){% if truncated %}, first 500 shown{% endif %}</span>
+  <a class="rv-btn rv-btn--ghost" href="{% url 'review:lead_companies' %}">Company sign-off</a>
+  {% if perms.review.export_findings %}<a class="rv-btn rv-btn--ghost" href="{% url 'review:export_wrong' %}">wrong_values.csv</a><a class="rv-btn rv-btn--ghost" href="{% url 'review:export_proposals' %}">mapping_proposals.csv</a><a class="rv-btn rv-btn--ghost" href="{% url 'review:export_additions' %}">additions.csv</a>{% endif %}
+</form>
+<section class="ops-panel"><div class="ds-table-container rv-scroll"><table class="ds-table">
+<thead><tr><th>Type</th><th>Company</th><th>Item</th><th>What was said</th><th>Reviewer(s)</th><th class="rv-num">Waiting</th><th></th></tr></thead>
+<tbody>{% for i in items %}<tr>
+  <td><span class="rv-status rv-status--{% if i.type == 'wrong' or i.type == 'disagreement' or i.type == 'mapping_review' %}wrong{% else %}proposed{% endif %}">{% for value, label in types %}{% if value == i.type %}{{ label }}{% endif %}{% endfor %}</span></td>
+  <td><strong>{{ i.ticker|default:i.company_id }}</strong><span class="rv-sub">{{ i.statement }}</span></td>
+  <td>{{ i.label }}</td><td>{{ i.detail }}</td><td>{{ i.reviewers|join:", " }}</td>
+  <td class="rv-num">{{ i.age }} d<span class="rv-sub">{{ i.since|date:"Y-m-d H:i" }}</span></td>
+  <td><a class="rv-btn" href="{{ i.url }}?next={{ request.get_full_path|urlencode }}">Decide</a></td>
+</tr>{% empty %}<tr><td colspan="7">Nothing waiting for a lead{% if params.company or params.type or params.reviewer or params.age %} with these filters{% endif %}.</td></tr>{% endfor %}</tbody>
+</table></div></section>
+{% endblock %}

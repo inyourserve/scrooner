@@ -13,4 +13,5 @@ urlpatterns = [
     path("", include("cockpit.urls")),
     path("coverage/", include("coverage.urls")),
     path("ops/", include("operations.urls")),
+    path("review/", include("review.urls")),
 ]

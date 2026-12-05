@@ -1,0 +1,31 @@
+{% extends "review/base.html" %}{% block title %}Decide {{ type_label }}{% endblock %}{% block content %}
+<header class="ops-page-header"><p>Lead decision · {{ type_label }} · {{ target.ticker|default:target.company_id }}</p><h1>{% if target_type == "addition" %}{{ target.label }}{% else %}{{ target.plabel|default:target.tag }}{% endif %}</h1>
+<span>{% if current_decision %}Current decision: <span class="rv-status rv-status--{% if current_decision.decision == 'rejected' %}wrong{% else %}final{% endif %}">{{ current_decision.get_decision_display }}</span> by {{ current_decision.lead.get_username }}{% else %}<span class="rv-status rv-status--pending">Awaiting decision</span>{% endif %}</span></header>
+{% if newer %}<p class="ops-callout">The reviewer revised this row. <a href="{% url 'review:lead_item' target_type newer.pk %}">Open the newest version</a>.</p>{% endif %}
+<div class="rv-split"><div class="rv-stack">
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>What the reviewer submitted</h2></div></div><dl class="rv-kv">
+{% if target_type == "addition" %}
+<dt>Kind</dt><dd>{{ target.get_kind_display }}</dd><dt>Statement</dt><dd>{{ target.get_statement_display }}</dd><dt>Maps to</dt><dd>{{ target.maps_to_data_point|default:"new field" }}{% if target.custom_field_id %} (custom: {{ target.custom_field.name }}){% endif %}</dd>
+<dt>Period</dt><dd>{{ target.grain }} {{ target.period_end|date:"Y-m-d" }}</dd><dt>Value</dt><dd class="rv-big">{{ target.value }} {{ target.unit }}</dd><dt>As printed</dt><dd>{{ target.value_as_printed }} × {{ target.scale }}</dd>
+<dt>Filing</dt><dd>{{ target.accession }} · {{ target.location }}</dd><dt>XBRL tag</dt><dd>{{ target.xbrl_tag|default:"—" }}</dd>
+{% else %}
+<dt>Filing line</dt><dd>{{ target.accession }} · {{ target.stmt }} R{{ target.report }} line {{ target.line }}</dd><dt>Tag</dt><dd>{{ target.tag }}</dd><dt>Period</dt><dd>{{ target.period|date:"Y-m-d"|default:"—" }}</dd>
+{% if target_type == "proposal" %}<dt>Proposal</dt><dd>{{ target.get_kind_display }}: <strong>{{ target.target_label }}</strong></dd>{% if target.definition %}<dt>Definition</dt><dd>{{ target.definition }}</dd><dt>Statement / unit</dt><dd>{{ target.get_statement_display }} · {{ target.unit }}</dd>{% endif %}
+{% else %}<dt>Our mapping</dt><dd>{{ target.our_decision|default:"—" }} {{ target.our_data_point }}</dd><dt>Reviewer says</dt><dd>{{ target.get_outcome_display }} → {{ target.get_right_target_kind_display }} {{ target.right_data_point }}</dd>{% endif %}
+{% endif %}
+<dt>Reviewer</dt><dd>{{ target.reviewer.get_username }} · {{ target.created_at|date:"Y-m-d H:i" }}</dd><dt>Note</dt><dd>{{ target.note|default:"—" }}</dd></dl></section>
+{% if group_rows %}<section class="ops-panel"><div class="ops-panel__header"><div><h2>Entered together</h2></div></div><div class="ds-table-container"><table class="ds-table"><tbody>{% for g in group_rows %}<tr><td>{{ g.grain }} {{ g.period_end|date:"Y-m-d" }}</td><td class="rv-num">{{ g.value }}</td><td><a href="{% url 'review:lead_item' 'addition' g.pk %}">Open</a></td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>History</h2><p>The reviewer's edit chain and every lead decision, oldest first.</p></div></div><div class="ds-table-container"><table class="ds-table"><tbody>
+{% for r in chain %}<tr><td>{{ r.created_at|date:"Y-m-d H:i" }}</td><td>{{ r.reviewer.get_username }}</td><td>{% if r.pk == target.pk %}<strong>Version #{{ r.pk }} (this)</strong>{% else %}Version #{{ r.pk }}{% endif %}</td><td>{{ r.note }}</td></tr>{% endfor %}
+{% for d in decisions %}<tr><td>{{ d.created_at|date:"Y-m-d H:i" }}</td><td>{{ d.lead.get_username }}</td><td><strong>{{ d.get_decision_display }}</strong>{% if d.corrected_value is not None %} value {{ d.corrected_value }}{% endif %}{% if d.corrected_target %} target {{ d.corrected_target }}{% endif %}</td><td>{{ d.note }}</td></tr>{% endfor %}
+</tbody></table></div></section>
+</div>
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Decide</h2><p>Confirm, reject (needs a note) or confirm with correction (needs the corrected {% if target_type == "addition" %}value{% else %}target{% endif %} and a note).</p></div></div>
+<form method="post" class="rv-form">{% csrf_token %}<input type="hidden" name="next" value="{{ next }}">
+{% if form.non_field_errors %}<div class="rv-errors">{{ form.non_field_errors }}</div>{% endif %}
+<label class="rv-field">Decision {{ form.decision }}</label>
+{% if target_type == "addition" %}<label class="rv-field">{{ form.corrected_value.label }} {{ form.corrected_value }}{% if form.corrected_value.errors %}<span class="rv-errors">{{ form.corrected_value.errors }}</span>{% endif %}</label>
+{% else %}<label class="rv-field">{{ form.corrected_target.label }} {{ form.corrected_target }}{% if form.corrected_target.errors %}<span class="rv-errors">{{ form.corrected_target.errors }}</span>{% endif %}</label>{% endif %}
+<label class="rv-field">Note {{ form.note }}{% if form.note.errors %}<span class="rv-errors">{{ form.note.errors }}</span>{% endif %}</label>
+<button class="rv-btn" type="submit" {% if newer %}disabled{% endif %}>Record decision</button></form></section>
+</div>{% endblock %}

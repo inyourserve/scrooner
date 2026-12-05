@@ -1,0 +1,23 @@
+{% extends "review/base.html" %}{% load review_tags %}{% block title %}Companies{% endblock %}{% block content %}
+<header class="ops-page-header"><p>Reviewer Desk</p><h1>Check a company against its filing</h1><span>Search any company, open its statements as filed, and check every line, our mapping and every value we serve.</span></header>
+{% include "review/search_box.html" with autofocus=True %}
+{% if error %}<p class="rv-errors">{{ error }}</p>{% endif %}
+<div class="ops-score-grid" style="margin-top: var(--ds-space-6)">
+  <article><small>Companies assigned to you</small><strong>{{ assigned|length }}</strong></article>
+  <article><small>Sample cells waiting</small><strong>{{ pending_batch }}</strong></article>
+  <article><small>Verdicts you recorded (recent)</small><strong>{{ recent|length }}</strong></article>
+  <article><small>Start with</small><strong style="font-size: var(--ds-font-size-14)"><a href="/review/guide/">Read the guide</a></strong></article>
+</div>
+<section class="ops-panel">
+  <div class="ops-panel__header"><div><h2>Your companies</h2><p>Assigned by a lead. You can also open any company from the search box.</p></div></div>
+  <div class="ds-table-container"><table class="ds-table"><thead><tr><th>Company</th><th>Status</th><th>Progress</th><th class="rv-num">Reviewed / served</th><th class="rv-num">Wrong</th><th class="rv-num">Additions</th><th class="rv-num">Proposals</th></tr></thead><tbody>
+  {% for row in assigned %}
+    <tr><td><a href="{% url 'review:company' row.assignment.company_id %}"><strong>{{ row.assignment.ticker|default:row.assignment.company_id }}</strong></a> <span class="ops-muted">{{ row.assignment.company_name }}</span></td>
+      <td><span class="rv-status rv-status--{{ row.status }}">{{ row.status|human }}</span></td>
+      <td><div class="rv-progress"><span style="width: {{ row.progress.pct }}%"></span></div></td>
+      <td class="rv-num">{{ row.progress.reviewed }} / {{ row.progress.served }}</td><td class="rv-num">{{ row.progress.wrong }}</td>
+      <td class="rv-num">{{ row.progress.additions }}</td><td class="rv-num">{{ row.progress.proposals }}</td></tr>
+  {% empty %}<tr><td colspan="7">No company assigned to you yet. Search for one above.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endblock %}

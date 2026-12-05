@@ -1,0 +1,12 @@
+{% extends "review/base.html" %}{% block title %}Desk settings{% endblock %}{% block content %}
+<header class="ops-page-header"><p>Lead</p><h1>Desk settings</h1></header>
+<div class="rv-two">
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Pipeline verdict visibility</h2><p>Reviewers judge the value against the filing; showing the pipeline's own verdict first anchors them.</p></div></div>
+<form method="post" class="rv-form">{% csrf_token %}<input type="hidden" name="action" value="verdict">
+<label><input type="checkbox" name="hide_pipeline_verdict" {% if setting.hide_pipeline_verdict %}checked{% endif %}> Hide the pipeline verdict and checks from reviewers (leads always see them)</label>
+<div><button class="rv-btn" type="submit">Save</button></div></form></section>
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Desk custom fields</h2><p>Fields reviewers can fill per company even though we do not serve them.</p></div></div>
+<div class="ds-table-container"><table class="ds-table"><tbody>{% for f in fields %}<tr><td><strong>{{ f.name }}</strong><span class="rv-sub">{{ f.definition }}</span></td><td>{{ f.get_statement_display }}</td><td>{{ f.unit }}</td><td><form method="post">{% csrf_token %}<input type="hidden" name="action" value="toggle_field"><input type="hidden" name="field_id" value="{{ f.pk }}"><button class="rv-btn rv-btn--ghost" type="submit">{% if f.active %}Deactivate{% else %}Activate{% endif %}</button></form></td></tr>{% empty %}<tr><td>No custom fields yet.</td></tr>{% endfor %}</tbody></table></div>
+<form method="post" class="rv-form">{% csrf_token %}<input type="hidden" name="action" value="field">{% for f in field_form %}<label class="rv-field">{{ f.label }} {{ f }}{% if f.errors %}<span class="rv-errors">{{ f.errors|join:" " }}</span>{% endif %}</label>{% endfor %}<div><button class="rv-btn" type="submit">Add field</button></div></form></section>
+</div>
+{% endblock %}

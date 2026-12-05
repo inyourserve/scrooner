@@ -1,0 +1,63 @@
+{% extends "review/base.html" %}{% load review_tags %}
+{% block title %}{{ company.ticker|default:company.company_name }}{% endblock %}
+{% block content %}
+<header class="ops-page-header">
+  <p>Company · CIK {{ company.cik }}</p>
+  <h1>{{ company.ticker|default:"" }}<small>{{ company.company_name }}</small></h1>
+  <span><span class="rv-status rv-status--{{ progress.status }}">{{ progress.status|human }}</span>
+    {% if signoff %} · signed off by {{ signoff.lead.get_username }} on {{ signoff.created_at|date:"Y-m-d" }}{% if signoff_stale %} <b class="rv-sec-differs">(served cells changed since)</b>{% endif %}{% endif %}</span>
+</header>
+{% include "review/search_box.html" %}
+<div class="ops-score-grid" style="margin-top: var(--ds-space-5); grid-template-columns: repeat(6, minmax(0, 1fr));">
+  <article><small>Served cells reviewed</small><strong>{{ progress.reviewed }} / {{ progress.served }}</strong><div class="rv-progress" style="margin-top:6px"><span style="width: {{ progress.pct }}%"></span></div></article>
+  <article><small>Final</small><strong>{{ progress.final }}</strong></article>
+  <article><small>Confirmed wrong</small><strong>{{ progress.wrong }}</strong></article>
+  <article><small>Waiting for lead</small><strong>{{ progress.needs_lead }}</strong></article>
+  <article><small>Reviewer additions</small><strong>{{ progress.additions }}</strong></article>
+  <article><small>Mapping proposals</small><strong>{{ progress.proposals }}</strong></article>
+</div>
+
+{% if view %}
+<div class="rv-toolbar">
+  <form method="get" class="rv-toolbar" style="margin:0">
+    <input type="hidden" name="view" value="{{ view_name }}">
+    <label for="filing">Filing</label>
+    <select id="filing" name="filing" onchange="this.form.submit()">
+      {% for f in filings %}<option value="{{ f.accession }}" {% if f.accession == filing.accession %}selected{% endif %}>{{ f.form }} · {{ f.fp }} {{ f.fy }} · period {{ f.period|date:"Y-m-d" }} · {{ f.accession }}</option>{% endfor %}
+    </select>
+    <noscript><button class="rv-btn" type="submit">Open</button></noscript>
+  </form>
+  <a class="rv-btn rv-btn--ghost" href="{{ view.links.index }}" target="_blank" rel="noopener">EDGAR filing index ↗</a>
+  <a class="rv-btn rv-btn--ghost" href="{{ view.links.viewer }}" target="_blank" rel="noopener">SEC interactive viewer ↗</a>
+  <span class="ops-muted">FSN lines: <b>{{ view.counts.total }}</b> · mapped <b>{{ view.counts.mapped }}</b> · excluded <b>{{ view.counts.excluded }}</b> · unmapped <b>{{ view.counts.unmapped }}</b> · proposed <b>{{ view.counts.proposed }}</b>{% if view.counts.reviewed %} · mapping reviewed <b>{{ view.counts.reviewed }}</b>{% endif %}</span>
+</div>
+{% endif %}
+
+<nav class="rv-tabs" aria-label="Company views">
+  <a href="?view=statements{% if filing %}&filing={{ filing.accession }}{% endif %}" {% if view_name == "statements" %}class="is-active"{% endif %}>Statements as filed (FSN · SEC · our mapping)</a>
+  <a href="?view=unmapped{% if filing %}&filing={{ filing.accession }}{% endif %}" {% if view_name == "unmapped" %}class="is-active"{% endif %}>What more can be mapped{% if view %} ({{ view.counts.unmapped }}){% endif %}</a>
+  <a href="?view=cells" {% if view_name == "cells" %}class="is-active"{% endif %}>Served cells ({{ progress.served }})</a>
+  <a href="?view=additions" {% if view_name == "additions" %}class="is-active"{% endif %}>Reviewer additions ({{ progress.additions }})</a>
+</nav>
+
+{% if view_name == "statements" or view_name == "unmapped" %}{% include "review/company/statements.html" %}{% endif %}
+{% if view_name == "cells" %}{% include "review/company/cells.html" %}{% endif %}
+{% if view_name == "additions" %}{% include "review/company/additions.html" %}{% endif %}
+
+{% if is_lead %}
+<section class="ops-panel" style="margin-top: var(--ds-space-6)">
+  <div class="ops-panel__header"><div><h2>Lead: assignment and sign-off</h2><p>Two or more reviewers on a company = blind double review of every served cell.</p></div></div>
+  <div class="rv-two" style="padding: 0 var(--ds-space-5) var(--ds-space-5)">
+    <form method="post" action="{% url 'review:company_assign' company_id %}" class="rv-form" style="padding:0">{% csrf_token %}
+      <ul>{% for u in desk_reviewers %}<li><label><input type="checkbox" name="reviewers" value="{{ u.pk }}" {% for a in assignments %}{% if a.reviewer_id == u.pk %}checked{% endif %}{% endfor %}> {{ u.get_username }}</label></li>{% empty %}<li>No desk users yet.</li>{% endfor %}</ul>
+      <div><button class="rv-btn" type="submit">Save assignment</button></div>
+    </form>
+    <form method="post" action="/review/c/{{ company_id }}/signoff/" class="rv-form" style="padding:0">{% csrf_token %}
+      <p class="ops-muted" style="margin:0">Sign-off needs every served cell final (agreed or adjudicated) and nothing waiting for a lead. It records the exact served population (sha256) signed off.</p>
+      <textarea name="note" rows="2" placeholder="Sign-off note (optional)"></textarea>
+      <div><button class="rv-btn" type="submit" {% if not can_sign_off %}disabled title="Not every served cell is final yet"{% endif %}>Sign off company</button></div>
+    </form>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

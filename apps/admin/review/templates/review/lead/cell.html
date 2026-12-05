@@ -1,0 +1,24 @@
+{% extends "review/base.html" %}{% block title %}Adjudicate {{ ticker }} {{ key.1 }}{% endblock %}{% block content %}
+<header class="ops-page-header"><p>Lead adjudication · {% if company_url %}<a href="{{ company_url }}">{{ ticker|default:key.0 }}</a>{% else %}{{ ticker|default:key.0 }}{% endif %}</p><h1>{{ key.1 }} · {{ key.2 }} · {{ key.3|date:"Y-m-d" }}</h1><span>Current state: <span class="rv-status rv-status--{{ state }}">{{ state }}</span>{% if final_outcome %} → <span class="rv-status rv-status--{{ final_outcome }}">{{ final_outcome }}</span>{% endif %}</span></header>
+<div class="rv-split">
+<div class="rv-stack">
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Cell</h2></div></div>
+<dl class="rv-kv"><dt>Served value</dt><dd class="rv-big">{{ served_value|default:"—" }}</dd><dt>Statement</dt><dd>{{ statement|default:"—" }}</dd><dt>Pipeline verdict</dt><dd>{{ pipeline_verdict|default:"—" }}</dd>
+{% if current_adj %}<dt>Current adjudication</dt><dd>{{ current_adj.get_outcome_display }}{% if current_adj.reason %} ({{ current_adj.get_reason_display }}){% endif %}{% if current_adj.correct_value is not None %}, correct value {{ current_adj.correct_value }}{% endif %} by {{ current_adj.lead.get_username }}</dd>{% endif %}</dl></section>
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Current reviews</h2><p>Newest verdict per reviewer.</p></div></div><div class="ds-table-container"><table class="ds-table">
+<thead><tr><th>Reviewer</th><th>Outcome</th><th>Reason</th><th class="rv-num">Their value</th><th>Where</th><th>Note</th></tr></thead>
+<tbody>{% for v in live %}<tr><td>{{ v.reviewer.get_username }}</td><td><span class="rv-status rv-status--{{ v.outcome }}">{{ v.get_outcome_display }}</span></td><td>{{ v.get_reason_display|default:"—" }}</td><td class="rv-num">{{ v.reviewer_value|default:"—" }}</td><td>{{ v.location_note|default:"—" }}</td><td>{{ v.note }}</td></tr>{% empty %}<tr><td colspan="6">No live reviews.</td></tr>{% endfor %}</tbody></table></div></section>
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Full history</h2><p>Every verdict and adjudication row, oldest first. Nothing is overwritten.</p></div></div><div class="ds-table-container"><table class="ds-table">
+<thead><tr><th>When</th><th>Who</th><th>Kind</th><th>Outcome</th><th>Reason</th><th class="rv-num">Value</th><th class="rv-num">Served then</th><th>Note</th></tr></thead>
+<tbody>{% for v in verdicts %}<tr><td>{{ v.created_at|date:"Y-m-d H:i" }}</td><td>{{ v.reviewer.get_username }}</td><td>Verdict</td><td>{{ v.get_outcome_display }}</td><td>{{ v.get_reason_display|default:"" }}</td><td class="rv-num">{{ v.reviewer_value|default:"" }}</td><td class="rv-num">{{ v.served_value|default:"" }}</td><td>{{ v.note }}</td></tr>{% endfor %}
+{% for a in adjudications %}<tr><td>{{ a.created_at|date:"Y-m-d H:i" }}</td><td>{{ a.lead.get_username }}</td><td><strong>Adjudication</strong></td><td>{{ a.get_outcome_display }}</td><td>{{ a.get_reason_display|default:"" }}</td><td class="rv-num">{{ a.correct_value|default:"" }}</td><td class="rv-num">{{ a.served_value|default:"" }}</td><td>{{ a.note }}</td></tr>{% endfor %}</tbody></table></div></section>
+</div>
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Decide</h2><p>Confirm a reviewer's verdict (pre-filled from the newest Wrong), reject it (Correct), or amend with a note. Each decision is a new row.</p></div></div>
+<form method="post" class="rv-form">{% csrf_token %}<input type="hidden" name="next" value="{{ next }}">
+{% if form.non_field_errors %}<div class="rv-errors">{{ form.non_field_errors }}</div>{% endif %}
+<div class="rv-field"><span>Outcome</span>{{ form.outcome }}{% if form.outcome.errors %}<div class="rv-errors">{{ form.outcome.errors }}</div>{% endif %}</div>
+<label class="rv-field">Reason (for Wrong) {{ form.reason }}{% if form.reason.errors %}<span class="rv-errors">{{ form.reason.errors }}</span>{% endif %}</label>
+<label class="rv-field">{{ form.reviewer_value.label }} {{ form.reviewer_value }}{% if form.reviewer_value.errors %}<span class="rv-errors">{{ form.reviewer_value.errors }}</span>{% endif %}</label>
+<label class="rv-field">Note (required when amending) {{ form.note }}{% if form.note.errors %}<span class="rv-errors">{{ form.note.errors }}</span>{% endif %}</label>
+<button class="rv-btn" type="submit">Record adjudication</button></form></section>
+</div>{% endblock %}

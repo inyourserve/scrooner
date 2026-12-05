@@ -1,0 +1,42 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Reviewer Desk{% endblock %} · Scrooner Reviewer Desk</title>
+  <link rel="stylesheet" href="{% static 'tokens.css' %}">
+  <link rel="stylesheet" href="{% static 'foundation.css' %}">
+  <link rel="stylesheet" href="{% static 'primitives.css' %}">
+  <link rel="stylesheet" href="{% static 'cockpit/cockpit.css' %}">
+  <link rel="stylesheet" href="{% static 'review/review.css' %}">
+</head>
+<body>
+  <a class="ds-skip-link" href="#main-content">Skip to content</a>
+  <header class="ops-header">
+    <a class="ops-brand" href="/review/">Scrooner <span>Reviewer Desk</span></a>
+    {% if request.user.is_authenticated %}
+    {% with p=request.path %}
+    <nav class="rv-nav" aria-label="Reviewer desk navigation">
+      <a href="/review/" {% if p == "/review/" %}class="is-active"{% endif %}>Companies</a>
+      <a href="/review/queue/" {% if p == "/review/queue/" %}class="is-active"{% endif %}>My queue</a>
+      <a href="/review/guide/" {% if p == "/review/guide/" %}class="is-active"{% endif %}>Guide</a>
+      {% if perms.review.lead_review %}
+      <a href="/review/lead/" {% if "/review/lead/" in p %}class="is-active"{% endif %}>Lead queue</a>
+      <a href="/review/dashboard/" {% if "/review/dashboard/" in p %}class="is-active"{% endif %}>Dashboard</a>
+      <a href="/review/batches/" {% if "/review/batches/" in p %}class="is-active"{% endif %}>Sample batches</a>
+      <a href="/review/settings/" {% if p == "/review/settings/" %}class="is-active"{% endif %}>Settings</a>
+      {% endif %}
+      {% if perms.review.admin_desk %}<a href="/review/people/" {% if p == "/review/people/" %}class="is-active"{% endif %}>People</a>
+      <a href="/review/audit/" {% if p == "/review/audit/" %}class="is-active"{% endif %}>Audit</a>{% endif %}
+    </nav>
+    {% endwith %}
+    <div class="ops-user"><span>{{ request.user.get_username }}</span><form action="{% url 'review:logout' %}" method="post">{% csrf_token %}<button type="submit">Sign out</button></form></div>
+    {% endif %}
+  </header>
+  <main class="ops-main" id="main-content">
+    {% if messages %}<ul class="rv-messages">{% for m in messages %}<li class="{{ m.tags }}">{{ m }}</li>{% endfor %}</ul>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+  <script src="{% static 'review/review.js' %}" defer></script>
+</body>
+</html>

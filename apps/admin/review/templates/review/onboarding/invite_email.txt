@@ -1,0 +1,16 @@
+{% autoescape off %}Hello{% if user.first_name %} {{ user.first_name }}{% endif %},
+
+{{ inviter }} has invited you to the Scrooner Reviewer Desk as {{ invitation.role }}.
+
+The desk is where you check our numbers for US companies against the companies' own SEC filings. Set your password with this one-time link:
+
+{{ link }}
+
+The link works once and expires in {{ days }} day{{ days|pluralize }}. If it has expired, ask the person who invited you to send a new one.
+
+After you set your password you can sign in at any time at the desk's login page with this email address. Read the Guide first: it explains what each verdict means.
+
+If you were not expecting this email, ignore it; nothing happens unless the link is used.
+
+Scrooner
+{% endautoescape %}

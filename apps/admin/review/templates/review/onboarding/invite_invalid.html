@@ -1,0 +1,10 @@
+{% extends "review/base.html" %}
+{% block title %}Invitation link not valid — Reviewer Desk{% endblock %}
+{% block content %}
+<header class="ops-page-header"><p>Reviewer Desk</p><h1>This invitation link no longer works</h1>
+<span>Links work once and expire after a few days. A link also stops working when a newer invitation is sent or the invitation is withdrawn.</span></header>
+<section class="ops-panel">
+  <p>Ask the person who invited you to send a new invitation from the desk's People page.</p>
+  <p>Already set your password? <a href="{% url 'review:login' %}">Sign in</a>.</p>
+</section>
+{% endblock %}
