@@ -960,10 +960,17 @@ class SqlFactSource:
         self.timeout_ms = timeout_ms
 
     def _q(self, sql: str, params: dict):
+        """One read under this source's statement_timeout; the caller's own timeout is restored afterwards, so a resolver
+        connection that set 900s (tagmap-plan) is not left at this source's cap for its remaining statements and companies."""
         with self.conn.cursor() as cur:
+            cur.execute("select current_setting('statement_timeout')")
+            prev = cur.fetchone()[0]
             cur.execute(f"set statement_timeout = {int(self.timeout_ms)}")
             cur.execute(sql, params)
-            return cur.fetchall()
+            rows = cur.fetchall()
+            # on success only: a failed read raises, and inside a transaction its rollback reverts the SET
+            cur.execute("select set_config('statement_timeout', %s, false)", (prev,))
+            return rows
 
     def _qc(self, sql: str, params: dict):
         """_q for the draw checker's three per-filing reads: rows come from the local read cache (egress fix,

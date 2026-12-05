@@ -1311,7 +1311,10 @@ def apply_authoritative_copy(conn, cells: list[dict], meta: dict, stats: dict) -
     todo = [c for c in cells if c.get("_restate")]
     if not todo:
         return
-    won = cr.authoritative_copies([c["_restate"] for c in todo], dc.SqlFactSource(conn))
+    won = cr.authoritative_copies(
+        [c["_restate"] for c in todo],
+        dc.SqlFactSource(conn, timeout_ms=cr.AUTHORITY_READ_TIMEOUT_MS),
+    )
     if not won:
         return
     accs = sorted({w.accession for w in won.values()} - set(meta))

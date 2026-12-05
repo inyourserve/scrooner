@@ -19,6 +19,11 @@ from scrooner_pipeline.certification import display_cert as dc
 
 RESTATED = "restated"
 BADGE_FLAG = "restated"  # serve_note marker; the stored display badge needs a registry kind plus a migration (not in this change)
+# the resolver's authority read is ONE batch per company (every served cell's keys; PSX 594 keys, ~25s on the shared pooler): the
+# certificate source's 15s per-read cap (display_cert.SqlFactSource) cancelled it, and tagmap-plan rolled the whole company back,
+# so no top-110 canonical_fact write landed after 2026-11-30 (exception queue, 2026-12-06). The resolver's own statement_timeout
+# (900s in top100_flow.sh) stays the outer bound; the source restores it after the read.
+AUTHORITY_READ_TIMEOUT_MS = 300_000
 
 
 @dataclass(frozen=True)
