@@ -11,6 +11,6 @@ Automatic, from the top100-flow workflow gate. Method: CERTIFICATION-METHOD-2026
 - resolver file: `/home/runner/work/scrooner/scrooner/data-team/tags/line_map/resolver/LLY.csv`
 - resolver_version: `resolver-all110-.95`
 - resolver sha256: `04f170a8f2dfbfbc4470062b3a15e674d53be76a3449cc0e292a21cabc401d7b`
-- code: `9424fdb016a6d17f9ae3a991eba3339a75dbba8b`
-- run: https://github.com/inyourserve/scrooner/actions/runs/47487993300
+- code: `e8a802db5d1fafa3cbbbb5234034d255ba85c0f9`
+- run: https://github.com/inyourserve/scrooner/actions/runs/47488938096
 - gate: 0 OPEN; every shown cell and part has an accession and R page; no no_public_filing_for_period or before_first_10k on a shown cell.
