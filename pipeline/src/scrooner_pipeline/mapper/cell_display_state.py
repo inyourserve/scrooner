@@ -187,7 +187,9 @@ class Written(dict):
     queued: int
 
 
-def queue_rows(table_rows: list[tuple], demoted_keys: set[tuple] = frozenset()) -> list[Any]:
+def queue_rows(
+    table_rows: list[tuple], demoted_keys: set[tuple] | frozenset[tuple] = frozenset()
+) -> list[Any]:
     """One OPEN exception_queue Row (exception_queue's own Row, key and cell_key shape as live_open_rows) for every cell the
     writer turned OPEN for want of a badge: a demoted SHOWN cell (family DEMOTED:no_badge) and a no_registry_step cell
     (family DEMOTED:no_registry_step:<badge issue>, from the evidence text attach_badges wrote). Owner resolver. Pure."""
@@ -198,7 +200,12 @@ def queue_rows(table_rows: list[tuple], demoted_keys: set[tuple] = frozenset()) 
     for t in table_rows:
         if t[i["display"]] != t100.OPEN:
             continue
-        key = (t[i["company_id"]], t[i["data_point"]], t[i["period_end"]], t[i["grain"]])
+        key = (
+            t[i["company_id"]],
+            t[i["data_point"]],
+            t[i["period_end"]],
+            t[i["grain"]],
+        )
         ev = t[i["evidence"]] or ""
         if key in demoted_keys:
             family = f"DEMOTED:{NO_BADGE}"
