@@ -1,0 +1,132 @@
+{
+ "run_id": "47497932360",
+ "code_sha": "50d9351b3e15a2e70c720d2944685d10dd7eaa4e",
+ "ciks": "63908,64040,101829,1707925",
+ "n_ciks": 4,
+ "files": {
+  "bs.jsonl": {
+   "rows": 48,
+   "sha256": "02bbbd088797dd93fe864a99b24aa09e9f5a0bc0ebbd6404b59b0e16088e3c21",
+   "bytes": 367306
+  },
+  "clines.json": {
+   "rows": 48,
+   "sha256": "4602b98e02caa87bd42602b8bdd092ee123e340d615ca07bdffcac9e2ac1f5cc",
+   "bytes": 17516
+  },
+  "compfacts.json": {
+   "rows": 48,
+   "sha256": "072877004432eb9fd33af32e31dda77cbbf8f94f2ea7a93e7abd166ddac3074d",
+   "bytes": 789780
+  },
+  "face.jsonl": {
+   "rows": 48,
+   "sha256": "7ad11b0ba45d60fbfaaf24412e84116852f476cd16c52ef8f55e6e4d5eb16d61",
+   "bytes": 572005
+  },
+  "filings.json": {
+   "rows": 48,
+   "sha256": "f4b06c56c7a38ea80be0f2063884179115fb4271186a17cbd14d046ca77f988b",
+   "bytes": 1077780
+  },
+  "lentity.json": {
+   "rows": 0,
+   "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+   "bytes": 2
+  },
+  "lines.jsonl": {
+   "rows": 48,
+   "sha256": "573c9aff6c427276116aa4aeac825bf61e95e0d43dc059a12d646624a5d96daf",
+   "bytes": 1057310
+  },
+  "memberfacts.json": {
+   "rows": 47,
+   "sha256": "f2589f1c05817e2ea562f1c56b533047f566e6c47ef55fc4ee3444d00d408cba",
+   "bytes": 28743
+  },
+  "notefacts.json": {
+   "rows": 48,
+   "sha256": "c25f2beedc73caf6d12d652c8cc548a62250859c2dc789205a0a00fc00e90332",
+   "bytes": 411231
+  },
+  "notes.jsonl": {
+   "rows": 48,
+   "sha256": "6fb1fd6ad640271b6e5768ba155e3a5b220dfcd60ef5e98486ab67186f1cf71d",
+   "bytes": 676786
+  },
+  "retries.json": {
+   "rows": 4,
+   "sha256": "29060c91b78e81a5a1b24e2f0c9ebc571218c79feb4e56eba87708dfc9800a07",
+   "bytes": 649
+  },
+  "zlines.json": {
+   "rows": 3,
+   "sha256": "7665f87ab2b8d9d90aa8b1823ffebd3d97ccd7f54f695c584aacf0d3f62213b5",
+   "bytes": 477
+  }
+ },
+ "retries": [
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "63908",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 0
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "64040",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 1
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "101829",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 2
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1707925",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 3
+  }
+ ],
+ "shards": {
+  "0": {
+   "lines": 12,
+   "bs": 12,
+   "notes": 12,
+   "face": 12
+  },
+  "1": {
+   "lines": 12,
+   "bs": 12,
+   "notes": 12,
+   "face": 12
+  },
+  "2": {
+   "lines": 12,
+   "bs": 12,
+   "notes": 12,
+   "face": 12
+  },
+  "3": {
+   "lines": 12,
+   "bs": 12,
+   "notes": 12,
+   "face": 12
+  }
+ }
+}
