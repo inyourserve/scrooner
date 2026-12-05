@@ -179,7 +179,15 @@ def test_attach_badges_reads_the_resolver_step_and_records_undecided_cells():
         ],
     }
     rows = [
-        _cell(1, "gross_profit", "2024-12-31", t100.SHOWN_VALUE, _sector="general"),
+        # a derived cell carries its parts (approver 2026-11-29, LLY); without them it is opened (test_derived_parts_recorded)
+        _cell(
+            1,
+            "gross_profit",
+            "2024-12-31",
+            t100.SHOWN_VALUE,
+            _sector="general",
+            parts="Revenues=3@0001-24-000001#R2;-CostOfRevenue=1@0001-24-000001#R2",
+        ),
         _cell(1, "revenue", "2024-09-28", t100.SHOWN_VALUE, _sector="general"),
         _cell(
             1,

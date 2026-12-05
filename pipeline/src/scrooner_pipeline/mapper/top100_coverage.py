@@ -34,11 +34,19 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from functools import lru_cache
+from itertools import islice, product
 from pathlib import Path
 from typing import Any
 
 from scrooner_pipeline.certification.display_cert import (
     HIDE_FAMILY,
+    TEMP_EQUITY_TAGS,
+    TOTAL_EQUITY_TAGS,
+    Term,
+    _pick,
+    norm_dims,
+)
+from scrooner_pipeline.certification.display_cert import (
     PERIODIC_FORMS as CERT_PERIODIC_FORMS,
 )
 from scrooner_pipeline.common import instance_facts
@@ -1509,6 +1517,7 @@ def build_rows(
     )
     attach_stated_zero(rows, load_stated_zero())
     apply_display(rows)
+    record_derived_parts(rows, load_derived_part_facts(conn, rows))
     attach_badges(rows, load_resolver_steps())
     note: dict[int, str] = {}
     for c in companies:
@@ -2509,12 +2518,17 @@ def attach_badges(
                     r["_badge_issue"] = ""
                 except reg.BadgeUndecided as exc:
                     r["_badge_issue"] += f"; proof step: {exc}"
-        if (r["_badge"] or "").startswith("derived:sum(") and not str(
-            r.get("parts") or ""
-        ).strip():
-            # verifier 2026-11-22 (BMY opex FY2017-18): a summed cell is shown only with the printed parts it adds
+        badge, no_parts = r["_badge"] or "", not str(r.get("parts") or "").strip()
+        if no_parts and (
+            badge.startswith("derived:sum(")
+            or (badge.startswith("derived:") and not str(r.get("tag") or "").strip())
+        ):
+            # verifier 2026-11-22 (BMY opex FY2017-18): a summed cell is shown only with the printed parts it adds; approver
+            # 2026-11-29 (LLY shares_outstanding derived:issued-treasury-employee_benefit_trust, 11 cells): so is every derived
+            # cell that has no printed fact of its own (record_derived_parts states the parts from the filing's facts where it
+            # can). A derived-badged cell carrying one printed tag is matched to that fact (BA total_liabilities FY2019-23).
+            r["_badge_issue"] = f"{badge} badge without parts"
             r["_badge"], r["badge"] = None, ""
-            r["_badge_issue"] = "derived:sum badge without parts"
         if not r["_badge"]:
             # founder 2026-11-22 (badges): a shown cell carries the registry step that produced it. A value that fits no
             # step is open work with the reason, never a shown cell with a blank badge.
@@ -2522,6 +2536,196 @@ def attach_badges(
             r["hide_class"] = ""
             r["reason_code"] = NO_REGISTRY_STEP
             r["reason"] = f"shown value fits no registry step: {r['_badge_issue']}"
+
+
+# A derived badge carries its parts (approver FAIL LLY 2026-11-29: 11 shares_outstanding cells badged
+# derived:issued-treasury-employee_benefit_trust with no parts; the census could not rebuild them). A shown cell with a
+# derivation and no parts gets them from the filing's own facts: the elements its locator formula names ('R6.htm; R64.htm
+# (us-gaap:SharesIssued [EquityComponents=CommonStock] - us-gaap:SharesIssued [EquityComponents=TreasuryStock] -
+# us-gaap:CommonStockSharesHeldInEmployeeTrustShares) of <acc>'), else the registry identity of total_liabilities
+# (liabilities and equity - total equity - temporary equity). A cell whose parts cannot be stated exactly stays without
+# them and attach_badges opens it.
+_FORMULA_LOC = re.compile(
+    r"^\s*(?P<pages>R\d+\.htm(?:\s*[;,]\s*R\d+\.htm)*)\s*\((?:derived:\s*)?(?P<body>[^()]*)(?:\([^()]*\)\s*)?\)\s+of\s+(?P<acc>\d{10}-\d{2}-\d{6})"
+)
+_FORMULA_EL = re.compile(
+    r"\s*(?P<sign>[-+])?\s*(?:[a-z][\w-]*):(?P<tag>[A-Za-z0-9_]+)(?:\s*\[(?P<dims>[^\]]+)\])?\s*"
+)
+
+
+def formula_terms(
+    locator: str,
+) -> tuple[str, list[str], list[tuple[int, str, str]]] | None:
+    """(accession, R pages, [(sign, tag, dims)]) of a locator that names a computation of two or more elements and
+    nothing else (no values, no operators but + and -), or None. Pure."""
+    m = _FORMULA_LOC.match(locator or "")
+    if not m:
+        return None
+    body, pos = m["body"], 0
+    out: list[tuple[int, str, str]] = []
+    while pos < len(body):
+        e = _FORMULA_EL.match(body, pos)
+        if not e or e.end() == pos or (out and not e["sign"]):
+            return None
+        out.append(
+            (
+                -1 if e["sign"] == "-" else 1,
+                e["tag"],
+                norm_dims((e["dims"] or "").replace(",", ";")),
+            )
+        )
+        pos = e.end()
+    if len(out) < 2:
+        return None
+    pages = [p.strip().removesuffix(".htm") for p in re.split(r"[;,]", m["pages"])]
+    return m["acc"], pages, out
+
+
+def _identity_terms(
+    r: dict[str, Any], facts: list[Any]
+) -> list[tuple[int, str, str]] | None:
+    """total_liabilities = liabilities and equity (else assets) - total equity - temporary equity, every element an
+    undimensioned fact of the cell's own filing (registry badge derived:liabilities_and_equity-total_equity-temporary_equity)."""
+    if r["data_point"] != "total_liabilities":
+        return None
+    have = {f.tag for f in facts if f.accession == r.get("accession") and f.dims == ""}
+    top = next(
+        (t for t in ("LiabilitiesAndStockholdersEquity", "Assets") if t in have), None
+    )
+    eq = next((t for t in TOTAL_EQUITY_TAGS if t in have), None)
+    if top is None or eq is None:
+        return None
+    return [(1, top, ""), (-1, eq, "")] + [
+        (-1, t, "") for t in TEMP_EQUITY_TAGS if t in have
+    ]
+
+
+def _facts_at(
+    facts: list[Any], acc: str, tag: str, dims: str, period_end: str, qtrs: int
+) -> list[Any]:
+    """The facts of one element in one filing at a period end (within 7 days), nearest date and most precise first, one per
+    value. Pure."""
+    best = _pick(facts, Term(tag, dims, acc, ""), period_end, qtrs)
+    if best is None:
+        return []
+    out, seen = [best], {best.value}
+    for f in facts:
+        if (
+            f.accession == acc
+            and f.tag == tag
+            and f.dims == dims
+            and f.qtrs == qtrs
+            and abs((date.fromisoformat(f.ddate) - date.fromisoformat(period_end)).days)
+            <= 7
+            and f.value not in seen
+        ):
+            out.append(f)
+            seen.add(f.value)
+    return out
+
+
+def derived_parts_needs(rows: list[dict[str, Any]]) -> tuple[set[str], set[str]]:
+    """(accessions, tags) record_derived_parts reads for the shown cells that have a derivation and no parts. Pure."""
+    accs: set[str] = set()
+    tags: set[str] = set()
+    for r in rows:
+        if (
+            r.get("display") != SHOWN_VALUE
+            or r.get("tag")
+            or str(r.get("parts") or "").strip()
+        ):
+            continue
+        ft = formula_terms(str(r.get("r_page") or ""))
+        if ft:
+            accs.add(ft[0])
+            tags |= {t for _s, t, _d in ft[2]}
+        elif r["data_point"] == "total_liabilities" and r.get("accession"):
+            accs.add(r["accession"])
+            tags |= {
+                "LiabilitiesAndStockholdersEquity",
+                "Assets",
+                *TOTAL_EQUITY_TAGS,
+                *TEMP_EQUITY_TAGS,
+            }
+    return accs, tags
+
+
+def record_derived_parts(rows: list[dict[str, Any]], facts: list[Any]) -> None:
+    """In place: a shown cell with no tag and no parts whose derivation is stated (formula_terms, or the total_liabilities
+    identity) gets parts `[-]Tag[dims]=value@accession#R<page>` from the filing's own facts, when every element has a fact at
+    the cell's period end in that filing and the signed sum equals the shown value exactly. A part's page is the R page the
+    fact is presented on (one the locator names first), else the one locator page no other part is presented on. Pure."""
+    for r in rows:
+        if (
+            r.get("display") != SHOWN_VALUE
+            or r.get("tag")
+            or str(r.get("parts") or "").strip()
+        ):
+            continue
+        if r.get("shown_value", "") in ("", None):
+            continue
+        ft = formula_terms(str(r.get("r_page") or ""))
+        if ft:
+            acc, pages, ts = ft
+        else:
+            ids = _identity_terms(r, facts)
+            page = re.match(r"^R?(\d+)", str(r.get("r_page") or ""))
+            if not ids or not page:
+                continue
+            acc, pages, ts = r["accession"], [f"R{page.group(1)}"], ids
+        qtrs = 0 if r["data_point"] in INSTANT_DPS else 4
+        # every element's facts of that filing at the period end (a filing can tag one element twice: BA FY2019 total
+        # equity -8,300 on the face and -8,462 elsewhere); the first combination whose signed sum is the shown value
+        cands = [
+            _facts_at(facts, acc, tag, dims, r["period_end"], qtrs)
+            for _s, tag, dims in ts
+        ]
+        shown = Decimal(str(r["shown_value"]))
+        hit = next(
+            (
+                combo
+                for combo in islice(product(*cands), 64)
+                if sum(
+                    (sg * f.value for (sg, _t, _d), f in zip(ts, combo, strict=True)),
+                    Decimal(0),
+                )
+                == shown
+            ),
+            None,
+        )
+        if hit is None:
+            continue
+        got = [(sg, tag, dims, f) for (sg, tag, dims), f in zip(ts, hit, strict=True)]
+        used = {p for *_x, f in got for p in f.reports}
+        free = [p for p in pages if p not in used]
+        out = []
+        for sg, tag, dims, f in got:
+            pg = next((p for p in pages if p in f.reports), None) or (
+                f.reports[0] if f.reports else None
+            )
+            if pg is None:
+                pg = (
+                    free[0]
+                    if len(free) == 1
+                    else (pages[0] if len(pages) == 1 else None)
+                )
+            if pg is None:
+                break
+            out.append(
+                f"{'-' if sg < 0 else ''}{tag}{'[' + dims + ']' if dims else ''}={_num(f.value)}@{acc}#{pg}"
+            )
+        if len(out) == len(got):
+            r["parts"] = ";".join(out)
+
+
+def load_derived_part_facts(conn: Any, rows: list[dict[str, Any]]) -> list[Any]:
+    """The filing facts record_derived_parts reads (display_cert.SqlFactSource, read-only, statement_timeout set)."""
+    from scrooner_pipeline.certification.display_cert import SqlFactSource
+
+    accs, tags = derived_parts_needs(rows)
+    if not accs:
+        return []
+    return SqlFactSource(conn, timeout_ms=60000).facts(accs, tags)
 
 
 NO_REGISTRY_STEP = "no_registry_step"
