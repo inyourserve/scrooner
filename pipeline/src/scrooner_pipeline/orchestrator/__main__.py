@@ -163,6 +163,7 @@ def cmd_plan_tickers(a, conn, members) -> int:
         },
         "pending_items": pending,
         "resolver_batch": "",
+        "resolver_queue": "",
         "matrix": {"shard": list(range(max(1, min(a.shards, pending or 1))))},
     }
     print(json.dumps(out))
@@ -219,8 +220,11 @@ def cmd_plan(a, conn) -> int:
     )
     miss = producers.resolver_missing(conn, members)
     out["resolver_missing"] = len(miss)
-    # ONE batch per run, in rank order: resolver-data-refresh commits once per batch, never once per company
-    out["resolver_batch"] = ",".join(m.ticker for m in miss[: a.resolver_batch])
+    # ONE batch per dispatch, in rank order: resolver-data-refresh commits once per batch, never once per company, and drains
+    # resolver_queue itself, one batch after another (the orchestrator no longer paces the backlog)
+    out["resolver_batch"], out["resolver_queue"] = producers.resolver_dispatch(
+        miss, a.resolver_batch
+    )
     rep = planner.plan_events(
         conn,
         planner.ProofRuleUsage(

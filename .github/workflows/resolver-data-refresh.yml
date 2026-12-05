@@ -24,6 +24,17 @@ name: Resolver data refresh (new fix files or new extract -> resolver with curre
 # (its own switches AUTO_LOOP / AUTO_FLOW_ON_RESOLVER still decide) and tag-library-auto-rebuild explicitly.
 # Logic and tests: data-team/tags/line_map/tools/data_refresh.py, test_data_refresh.py. No database secret.
 # Kill switch: repo variable AUTO_RESOLVER_REFRESH = "false" stops the automatic runs (unset = on); dispatch still works.
+# Backlog drain (2026-12-06; 1,655 blocked_on_resolver items at ONE 60-company batch per daily orchestrator run = ~28 days):
+#   the orchestrator dispatches the first batch with `queue` = the rest of its rank-ordered list; after a run that ends clean
+#   (committed, or nothing changed) this run dispatches itself for the next `batch` of the queue (data_refresh.py next-batch
+#   drops tickers that got a file meanwhile), until the queue is empty. A refused gate or a failed extract stops the chain (red
+#   run); the next orchestrator run starts it again from a fresh list.
+#   no covering extract: dispatch pipeline-standard-extract (up to 12 company-disjoint shards, one read-only connection each,
+#   statement_timeout 15 min, pause while pg_stat_activity > 80) and WAIT for it in this run (cap 150 min), so the queue is never
+#   lost on a workflow_run hop; the hop's own refresh later is a no-op or is replaced by the chained dispatch (one pending run
+#   per group). While a run fetches SEC evidence it also dispatches the NEXT batch's extract (prefetch), so the next link finds
+#   it done. SEC: this runner takes 1 request/second (SCROONER_SEC_RUNNER_RPS, common/sec_rate.py), the orchestrator's ingest
+#   the other 1: 2/s in total. Pace: ~10 annual filings x 2 requests per new company = ~20 s each, ~150 companies an hour.
 on:
   push:
     branches: [main]
@@ -40,6 +51,12 @@ on:
       extract_run_id:
         description: "Run id of a successful standard-extract run (empty = the newest that covers the scope)"
         default: ""
+      queue:
+        description: "Backlog drain: tickers still to onboard after this batch, rank order (each later run takes the next batch)"
+        default: ""
+      batch:
+        description: "Backlog drain: companies per chained run (1..300)"
+        default: "150"
 
 permissions:
   contents: write
@@ -56,7 +73,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' || vars.AUTO_RESOLVER_REFRESH != 'false') &&
       (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'))
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 300
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
@@ -69,6 +86,10 @@ jobs:
       HEAD_SHA: ${{ github.sha }}
       IN_TICKERS: ${{ inputs.tickers }}
       IN_EXTRACT: ${{ inputs.extract_run_id || github.event.workflow_run.id }}
+      IN_QUEUE: ${{ inputs.queue }}
+      BATCH: ${{ inputs.batch || '150' }}
+      # this runner's share of the 2/s SEC total (the orchestrator's ingest holds the other 1/s); sec_rate.wait() reads it
+      SCROONER_SEC_RUNNER_RPS: "1"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -86,6 +107,10 @@ jobs:
         run: |
           set -eu
           mkdir -p "$W"
+          case "$BATCH" in ''|*[!0-9]*) echo "::error::batch must be a number"; exit 1;; esac
+          [ "$BATCH" -ge 1 ] && [ "$BATCH" -le 300 ] || { echo "::error::batch must be 1..300"; exit 1; }
+          [ -z "$IN_QUEUE" ] || printf '%s' "$IN_QUEUE" | grep -Eq '^[A-Za-z0-9.,-]+$' || { echo "::error::bad queue"; exit 1; }
+          [ -z "$IN_TICKERS" ] || printf '%s' "$IN_TICKERS" | grep -Eq '^[A-Za-z0-9., -]+$' || { echo "::error::bad tickers"; exit 1; }
           case "$EV" in push) MODE=push;; workflow_run) MODE=extract;; *) MODE=dispatch;; esac
           CHANGED=""
           if [ "$MODE" = push ] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
@@ -103,33 +128,68 @@ jobs:
           echo "mode $MODE; scope: ${SCOPE:-none}"
           { echo "mode=$MODE"; echo "changed=$CHANGED"; echo "xciks=$XCIKS"; echo "scope=$SCOPE"; echo "sciks=$SCIKS"; } >> "$GITHUB_OUTPUT"
           echo "mode $MODE; scope: ${SCOPE:-none}" >> "$GITHUB_STEP_SUMMARY"
-      - name: Extract covering the scope
+      - name: Extract covering the scope (dispatch and wait when none does; prefetch the next batch's)
         id: x
         if: steps.s.outputs.scope != ''
         env:
           SCIKS: ${{ steps.s.outputs.sciks }}
+          MODE: ${{ steps.s.outputs.mode }}
         run: |
           set -eu
+          EXW=pipeline-standard-extract.yml
+          busy() {  # an extract run that is not finished yet (a prefetch, or one another lane dispatched)
+            for st in in_progress queued waiting pending requested; do
+              n=$(gh run list --repo "$REPO" --workflow "$EXW" --status "$st" --limit 5 --json databaseId --jq length)
+              [ "$n" = 0 ] || return 0
+            done
+            return 1
+          }
           RUN=""
           if [ -n "$IN_EXTRACT" ]; then
             [ -d "$W/ext-$IN_EXTRACT" ] || gh run download "$IN_EXTRACT" --repo "$REPO" -n "standard-extract-$IN_EXTRACT" -D "$W/ext-$IN_EXTRACT"
             python3 "$T" covers "$W/ext-$IN_EXTRACT/manifest.json" "$SCIKS" && RUN=$IN_EXTRACT
+            if [ -z "$RUN" ]; then echo "::error::extract run $IN_EXTRACT does not hold every scope CIK ($SCIKS)"; exit 1; fi
           else
-            for id in $(gh run list --repo "$REPO" --workflow pipeline-standard-extract.yml --branch main --status success --limit 8 --json databaseId --jq '.[].databaseId'); do
+            # wait (cap 120 min) for an unfinished extract first: it is usually this batch's prefetch
+            for i in $(seq 1 120); do busy || break; [ "$i" = 1 ] && echo "an extract run is unfinished: waiting for it"; sleep 60; done
+            for id in $(gh run list --repo "$REPO" --workflow "$EXW" --branch main --status success --limit 8 --json databaseId --jq '.[].databaseId'); do
               gh run download "$id" --repo "$REPO" -n "standard-extract-$id" -D "$W/ext-$id" 2>/dev/null || { echo "run $id: artifact gone"; continue; }
               if python3 "$T" covers "$W/ext-$id/manifest.json" "$SCIKS"; then RUN=$id; break; fi
               echo "run $id does not hold every scope CIK"; rm -rf "$W/ext-$id"
             done
           fi
           if [ -z "$RUN" ]; then
-            if [ -n "$IN_EXTRACT" ]; then echo "::error::extract run $IN_EXTRACT does not hold every scope CIK ($SCIKS)"; exit 1; fi
-            N=$(echo "$SCIKS" | tr ',' '\n' | wc -l); SHARDS=$(( N < 4 ? N : 4 ))
-            gh workflow run pipeline-standard-extract.yml --repo "$REPO" --ref main -f ciks="$SCIKS" -f shards="$SHARDS"
-            echo "no extract covers the scope: dispatched pipeline-standard-extract for $SCIKS; its completion runs this refresh again" | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "run=" >> "$GITHUB_OUTPUT"; exit 0
+            # dispatch the extract and WAIT for it here (the queue of a backlog drain lives only in this run's inputs)
+            N=$(echo "$SCIKS" | tr ',' '\n' | wc -l); SHARDS=$(( N < 12 ? N : 12 ))
+            OUT=$(gh workflow run "$EXW" --repo "$REPO" --ref main -f ciks="$SCIKS" -f shards="$SHARDS" 2>&1); echo "$OUT"
+            XID=$(printf '%s' "$OUT" | grep -oE 'actions/runs/[0-9]+' | tail -1 | cut -d/ -f3 || true)
+            if [ -z "$XID" ]; then
+              sleep 15
+              XID=$(gh run list --repo "$REPO" --workflow "$EXW" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')
+            fi
+            echo "dispatched $EXW run $XID for ${N} companies, ${SHARDS} shards; waiting (cap 150 min)" | tee -a "$GITHUB_STEP_SUMMARY"
+            ST=""
+            for i in $(seq 1 150); do
+              ST=$(gh run view "$XID" --repo "$REPO" --json status,conclusion --jq '.status + "/" + .conclusion' || echo "unknown/")
+              case "$ST" in completed/*) break;; esac
+              sleep 60
+            done
+            [ "$ST" = completed/success ] || { echo "::error::extract run $XID ended $ST (cap 150 min)"; exit 1; }
+            gh run download "$XID" --repo "$REPO" -n "standard-extract-$XID" -D "$W/ext-$XID"
+            python3 "$T" covers "$W/ext-$XID/manifest.json" "$SCIKS" || { echo "::error::extract run $XID does not hold every scope CIK"; exit 1; }
+            RUN=$XID
           fi
           echo "extract run $RUN" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "run=$RUN" >> "$GITHUB_OUTPUT"
+          # prefetch: the next batch's extract runs (DB) while this run fetches SEC evidence; never fatal
+          if [ "$MODE" = dispatch ] && [ -n "$IN_QUEUE" ] && ! busy; then
+            NX=$(python3 "$T" next-batch --queue "$IN_QUEUE" --size "$BATCH" | python3 -c "import json,sys; print(json.load(sys.stdin)['ciks'])" || true)
+            if [ -n "$NX" ]; then
+              N=$(echo "$NX" | tr ',' '\n' | wc -l); SHARDS=$(( N < 12 ? N : 12 ))
+              gh workflow run "$EXW" --repo "$REPO" --ref main -f ciks="$NX" -f shards="$SHARDS" \
+                && echo "prefetch: dispatched $EXW for the next ${N} companies" | tee -a "$GITHUB_STEP_SUMMARY" || true
+            fi
+          fi
       - name: Refresh, test, gate, commit (recomputed on every push try, up to 30)
         id: r
         if: steps.x.outputs.run != ''
@@ -197,6 +257,17 @@ jobs:
           gh workflow run top100-auto-trigger.yml --repo "$REPO" --ref main
           gh workflow run tag-library-auto-rebuild.yml --repo "$REPO" --ref main
           echo "dispatched top100-auto-trigger and tag-library-auto-rebuild" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Backlog drain, next batch (only after a clean run; a refused gate or a failed extract stops the chain)
+        if: success() && steps.s.outputs.mode == 'dispatch' && inputs.queue != ''
+        run: |
+          set -eu
+          git fetch -q origin main && git reset -q --hard origin/main   # files committed meanwhile leave the queue
+          NB=$(python3 "$T" next-batch --queue "$IN_QUEUE" --size "$BATCH")
+          NEXT=$(printf '%s' "$NB" | python3 -c "import json,sys; print(json.load(sys.stdin)['batch'])")
+          REST=$(printf '%s' "$NB" | python3 -c "import json,sys; print(json.load(sys.stdin)['rest'])")
+          if [ -z "$NEXT" ]; then echo "backlog drain: queue empty, chain ends" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          gh workflow run resolver-data-refresh.yml --repo "$REPO" --ref main -f tickers="$NEXT" -f queue="$REST" -f batch="$BATCH"
+          echo "backlog drain: dispatched the next $(echo "$NEXT" | tr ',' '\n' | wc -l) companies; $(echo "$REST" | tr ',' '\n' | grep -c . || true) left after them" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

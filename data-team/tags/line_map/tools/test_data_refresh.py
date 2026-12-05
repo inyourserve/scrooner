@@ -199,3 +199,28 @@ def test_resolve_writes_the_first_file_of_an_onboarded_company(tmp_path, monkeyp
     dr.cmd_resolve(types.SimpleNamespace(repo=str(repo), work=str(work), version='.96.d9'))
     assert (rdir / 'NEWCO.csv').is_file()
     assert json.load(open(work / 'changed.json')) == dict(changed=['NEWCO'], values_changed=1)
+
+
+def test_next_batch_drains_the_queue_in_order_and_skips_what_cannot_be_onboarded():
+    """The backlog drain (2026-12-06). Mutations: drop the `t in tick_cik` skip -> GHI (already has a file; the rank source
+    names another cik) takes a batch slot and is re-refreshed; drop the shared-cik skip -> GOOGX onboards as a second company under GHI's cik; drop the rank-source
+    check -> NOPE (no cik) is dispatched and can never be onboarded; drop the dedupe -> NEWCO is dispatched twice; return
+    keep[:size] for the rest -> the queue never shrinks."""
+    rs = dict(RS) | {'N2': '0000000020', 'N3': '0000000030', 'N4': '0000000040', 'GHI': '0000000099'}   # a file's cik wins
+    q = ['GHI', 'ABC', 'NEWCO', 'GOOGX', 'NOPE', 'NEWCO', 'N2', 'bad$', ' N3 ', '', 'N4']
+    assert dr.next_batch(q, TC, rs, 2) == (['NEWCO', 'N2'], ['N3', 'N4'])
+    assert dr.next_batch(q, TC, rs, 10) == (['NEWCO', 'N2', 'N3', 'N4'], [])
+    assert dr.next_batch([''], TC, rs, 5) == ([], [])
+
+
+def test_next_batch_cli_reads_the_resolver_files_and_rank_source(tmp_path, capsys):
+    """Mutation: build tick_cik from the rank source instead of the resolver files -> NEWCO counts as having a file and the
+    drain stops with an empty batch while the backlog is still there."""
+    import json
+    repo = tmp_path / 'repo'
+    rdir = repo / 'data-team' / 'tags' / 'line_map' / 'resolver'; rdir.mkdir(parents=True)
+    with open(rdir / 'ABC.csv', 'w', newline='') as fh:
+        w = csv.DictWriter(fh, fieldnames=COLS); w.writeheader(); w.writerow({c: '' for c in COLS} | _row('0000000001', '2023-12-31', 'a1') | {'ticker': 'ABC'})
+    rs = tmp_path / 'u.csv'; rs.write_text('rank,company_id,cik,ticker\n1,4,0000000001,ABC\n2,5,0000000009,NEWCO\n3,6,0000000010,N2\n')
+    dr.main(['next-batch', '--repo', str(repo), '--queue', 'ABC,NEWCO,N2', '--size', '1', '--rank-source', str(rs)])
+    assert json.loads(capsys.readouterr().out) == dict(batch='NEWCO', rest='N2', ciks='9')

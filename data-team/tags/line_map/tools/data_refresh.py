@@ -13,6 +13,8 @@ Subcommands (paths are repo-relative unless absolute; nothing here touches a dat
                                             companies with no resolver file through the rank source (universe_5000.csv)
   covers MANIFEST.json CIKS                 exit 0 when the extract's manifest holds every CIK
   next-version                              the next data-refresh version from CHANGELOG.md (.89 -> .89.d1, .89.d1 -> .89.d2)
+  next-batch --queue T,T,... --size N       the resolver backlog drain (2026-12-06): the next N queue tickers that still have no
+                                            resolver file and can be onboarded -> JSON {batch, rest, ciks} (comma lists, queue order)
   prepare / resolve / oracle / gate / changelog   the steps of one attempt (see the workflow)
 
 The oracle (the lane's: VALUE reads vs resolver, 0.06%): every latest-dated VALUE read of every open-shown-fixes file is
@@ -161,6 +163,27 @@ def scope(mode: str, tick_cik: dict[str, str], changed_paths=(), old_cells=(), n
 def scope_ciks(sc, tick_cik: dict[str, str], onboard: dict[str, str]) -> dict[str, str]:
     """ticker -> cik for the scope: a resolver file's cik wins over the rank source's."""
     return {t: tick_cik.get(t) or onboard[t] for t in sc}
+
+
+TICKER_RE = re.compile(r'^[A-Z0-9][A-Z0-9.\-]{0,11}$')
+
+
+def next_batch(queue, tick_cik: dict[str, str], onboard: dict[str, str], size: int) -> tuple[list[str], list[str]]:
+    """The resolver backlog drain (2026-12-06; 1,655 blocked_on_resolver items drained at one 60-company batch per daily
+    orchestrator run): split the orchestrator's queue (FSN companies with no resolver file, rank order) into the next batch
+    and the rest. A ticker is kept only while it can still be onboarded, the same rule as scope(): no resolver file yet, a
+    rank-source cik, no existing file sharing that cik; duplicates and malformed tickers are dropped; queue order is kept."""
+    if size < 1:
+        raise ValueError('size must be >= 1')
+    have = set(tick_cik.values())
+    seen, keep = set(), []
+    for t in queue:
+        t = t.strip()
+        if not t or t in seen or not TICKER_RE.match(t): continue
+        seen.add(t)
+        if t in tick_cik or t not in onboard or onboard[t] in have: continue
+        keep.append(t)
+    return keep[:size], keep[size:]
 
 
 def covers(manifest_ciks: str, need) -> bool:
@@ -391,6 +414,8 @@ def main(argv=None):
     s = sub.add_parser('fsn-new-ciks'); s.add_argument('fsn_rows'); s.add_argument('--repo', default=str(REPO))
     s = sub.add_parser('covers'); s.add_argument('manifest'); s.add_argument('ciks')
     s = sub.add_parser('next-version'); s.add_argument('--repo', default=str(REPO))
+    s = sub.add_parser('next-batch'); s.add_argument('--repo', default=str(REPO)); s.add_argument('--queue', default='')
+    s.add_argument('--size', type=int, required=True); s.add_argument('--rank-source', default='')
     for name in ('prepare', 'resolve', 'oracle', 'gate', 'changelog'):
         s = sub.add_parser(name)
         s.add_argument('--repo', default=str(REPO)); s.add_argument('--work', required=True)
@@ -404,6 +429,11 @@ def main(argv=None):
         print(','.join(c.lstrip('0') for c in new_filing_ciks(latest_by_cik(resolver_dir(Path(a.repo))), read_csv(Path(a.fsn_rows)))))
     elif a.cmd == 'covers':
         sys.exit(0 if covers(json.load(open(a.manifest))['ciks'], [c for c in a.ciks.split(',') if c.strip()]) else 1)
+    elif a.cmd == 'next-batch':
+        repo = Path(a.repo)
+        onboard = rank_source_ciks(Path(a.rank_source) if a.rank_source else repo / RANK_SOURCE.relative_to(REPO))
+        b, rest = next_batch(a.queue.split(','), ticker_ciks(resolver_dir(repo)), onboard, a.size)
+        print(json.dumps(dict(batch=','.join(b), rest=','.join(rest), ciks=','.join(onboard[t].lstrip('0') for t in b))))
     elif a.cmd == 'next-version':
         print(next_version((Path(a.repo) / 'data-team' / 'tags' / 'line_map' / 'CHANGELOG.md').read_text()))
     else:

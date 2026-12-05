@@ -911,6 +911,17 @@ def test_resolver_missing_lists_fsn_companies_without_a_file_in_rank_order(
     assert producers.resolver_ready(ms, tmp_path) == {"222"}
 
 
+def test_resolver_dispatch_hands_the_refresh_one_batch_and_the_rest_as_its_queue():
+    """The backlog drain (2026-12-06: 1,655 blocked_on_resolver items at one 60-company batch per orchestrator run).
+    Mutations: drop the queue (return "") -> the refresh never chains and the backlog waits one orchestrator run per
+    batch again; start the queue at 0 -> the batch's companies are dispatched twice; drop the cap -> the dispatch input
+    grows without bound."""
+    miss = [cohort.Member(i, f"T{i}", i, str(i)) for i in range(1, 8)]
+    assert producers.resolver_dispatch(miss, 2, cap=3) == ("T1,T2", "T3,T4,T5")
+    assert producers.resolver_dispatch(miss, 10) == ("T1,T2,T3,T4,T5,T6,T7", "")
+    assert producers.resolver_dispatch([], 5) == ("", "")
+
+
 # ---- proof rule bumps: re-prove only the affected companies --------------------------------------------------------
 def test_proof_rule_bump_replans_only_companies_with_stale_rows(lake):
     from scrooner_pipeline.proof import rules
@@ -1419,7 +1430,9 @@ def test_compare_fails_closed_without_canary_evidence(tmp_path):
         text=True,
         cwd=ROOT_REPO,
     )
-    assert c.returncode == 3, c.stdout + c.stderr  # no evidence at all: infrastructure, fail-closed (not 0)
+    assert c.returncode == 3, (
+        c.stdout + c.stderr
+    )  # no evidence at all: infrastructure, fail-closed (not 0)
 
 
 def test_canary_events_cover_every_canary_company_and_claims_split_them(
@@ -2071,7 +2084,9 @@ def test_a_canary_event_promotes_a_queued_reprove_to_a_full_flow_other_full_even
     queue(lake, "1", from_stage=4)
     lake.execute(
         "update ops.work_item set versions = %s::jsonb where cik = '1'",
-        ('{"rule_version": [{"reprove": "x@1", "proof_only": true, "from_stage": 4}]}',),
+        (
+            '{"rule_version": [{"reprove": "x@1", "proof_only": true, "from_stage": 4}]}',
+        ),
     )
     store.emit_event(
         lake,
@@ -2081,9 +2096,13 @@ def test_a_canary_event_promotes_a_queued_reprove_to_a_full_flow_other_full_even
         source="t",
     )  # an ordinary full-flow event still defers
     rep = planner.plan_events(lake)
-    assert rep.events == 1 and lake.execute(
-        "select count(*) from ops.pipeline_event where planned_at is null"
-    ).fetchone()[0] == 1
+    assert (
+        rep.events == 1
+        and lake.execute(
+            "select count(*) from ops.pipeline_event where planned_at is null"
+        ).fetchone()[0]
+        == 1
+    )
     store.emit_event(
         lake,
         cik="1",
@@ -2113,7 +2132,9 @@ def test_canary_infrastructure_failure_opens_one_idempotent_exception_row(conn):
         rows = c.execute(
             "select kind, owner_lane, root_cause_family, closed_at from ops.exception_queue where idempotency_key like 'DEAD_LETTER|canary_infra|%'"
         ).fetchall()
-    assert rows == [("DEAD_LETTER", "data_engineer", "INFRA:canary_flow_no_result", None)]
+    assert rows == [
+        ("DEAD_LETTER", "data_engineer", "INFRA:canary_flow_no_result", None)
+    ]
 
 
 def test_db_rule_usage_reads_the_live_company_tag_map_rule_id_column(conn):

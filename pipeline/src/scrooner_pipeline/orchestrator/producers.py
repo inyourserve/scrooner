@@ -283,6 +283,19 @@ def resolver_missing(conn: psycopg.Connection, members, root: Path = ROOT) -> li
     ]
 
 
+RESOLVER_QUEUE_CAP = 3000  # tickers handed to resolver-data-refresh as its drain queue (~6 chars each, one dispatch input)
+
+
+def resolver_dispatch(
+    miss, batch: int, cap: int = RESOLVER_QUEUE_CAP
+) -> tuple[str, str]:
+    """(first batch, the rest) of resolver_missing's rank-ordered list, as comma lists: resolver-data-refresh runs the batch and
+    then dispatches itself for the next one from the rest (the backlog drain, 2026-12-06), so the backlog no longer waits one
+    orchestrator run per batch. The rest is capped at `cap` tickers; whatever is past the cap waits for the next plan."""
+    tickers = [m.ticker for m in miss]
+    return ",".join(tickers[:batch]), ",".join(tickers[batch : batch + cap])
+
+
 def resolver_ready(members, root: Path = ROOT) -> set[str]:
     return {
         m.cik
