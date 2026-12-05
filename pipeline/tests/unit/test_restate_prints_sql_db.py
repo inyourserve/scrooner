@@ -3,7 +3,8 @@
 2026-12-05 canary: the per-tag form (`join fsn.filing lf on lf.id = bf.id or (<face test>)`) took 161s on LLY's 459 keys
 (38 distinct periods) against the 15s statement_timeout, so the verifier self-check errored for all 10 canaries and LLY
 and MA at 0 OPEN stayed NOT_GATE_READY. The rewrite returns the same rows (the old text is kept here as the oracle) in
-about 2s. Real SQL (CI: Postgres 16)."""
+about 2s. The later-value lateral then reads by tag id (2026-12-06: PFE 17.1s -> 2.2s, SCHW 18.2s -> 2.4s, TMO
+17.8s -> 2.8s). Real SQL (CI: Postgres 16)."""
 
 from __future__ import annotations
 
@@ -52,6 +53,12 @@ def test_face_test_runs_per_distinct_period_not_per_tag_key():
     )
     assert "select distinct k.acc, k.ddate, k.qtrs" in head
     assert "lf.id = bf.id or" not in sql
+    # the later value is read by (filing_id, tag_id, ddate, qtrs) on the value key index: tag ids resolved once per key.
+    # Joining fsn.tag by name inside the lateral scanned every value of the filing at that date (PFE/SCHW/TMO 17-19s
+    # against the 15s timeout, display-certify run 47562389254); by tag id: about 2s.
+    assert "later.tag_id = any(k.tag_ids)" in sql
+    assert "array(select t.id from fsn.tag t where t.tag = u.tag) as tag_ids" in sql
+    assert "lt.tag = k.tag" not in sql
 
 
 class Fsn:

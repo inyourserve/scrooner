@@ -700,10 +700,15 @@ FACE_FILING_SQL = (
 # `lf.id = bf.id or (...)` join no index can serve, ran past the 15s statement_timeout on every canary (2026-12-05: the
 # verifier self-check errored for all 10, so LLY and MA at 0 OPEN stayed NOT_GATE_READY). The base filing is its own row
 # (UNION ALL: the face test needs lf.accepted > bf.accepted, so the two arms never return the same filing).
+# Each key's tag ids (fsn.tag has one row per tag and taxonomy version) are resolved once, so the later value is read on the
+# (filing_id, tag_id, ddate, qtrs, ...) key index. Joining fsn.tag by name inside the lateral read every value of the filing
+# at that date and filtered by name: PFE 17.1s, SCHW 18.2s, TMO 17.8s against the 15s timeout (display-certify run
+# 47562389254); now 2.2s, 2.4s, 2.8s (0.9s of it server time for TMO), same rows. No index needed.
 RESTATE_PRINTS_SQL = (
     """
 with k as (
-    select * from unnest(%(acc)s::text[], %(tag)s::text[], %(ddate)s::date[], %(qtrs)s::int[]) as k(acc, tag, ddate, qtrs)
+    select u.*, array(select t.id from fsn.tag t where t.tag = u.tag) as tag_ids
+    from unnest(%(acc)s::text[], %(tag)s::text[], %(ddate)s::date[], %(qtrs)s::int[]) as u(acc, tag, ddate, qtrs)
 ), p as (
     select distinct k.acc, k.ddate, k.qtrs, bf.id as bf_id from k join fsn.filing bf on bf.accession = k.acc
 ), f as (
@@ -722,10 +727,9 @@ select k.acc, k.tag, k.ddate::text, k.qtrs, lf.accession, lf.accepted, lv.value,
 from k join f as lf on lf.acc = k.acc and lf.ddate = k.ddate and lf.qtrs = k.qtrs
 left join lateral (
     select later.value, later.dcml
-    from fsn.tag lt join fsn.value later on later.filing_id = lf.id and later.tag_id = lt.id and later.ddate = k.ddate
-                                        and later.qtrs = k.qtrs and later.dim_id = 0 and coalesce(later.coreg, '') = ''
-                                        and later.value is not null
-    where lt.tag = k.tag
+    from fsn.value later
+    where later.filing_id = lf.id and later.tag_id = any(k.tag_ids) and later.ddate = k.ddate and later.qtrs = k.qtrs
+      and later.dim_id = 0 and coalesce(later.coreg, '') = '' and later.value is not null
     order by later.dcml desc nulls last, later.iprx
     limit 1
 ) lv on true
