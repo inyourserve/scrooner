@@ -2103,3 +2103,21 @@ def test_db_rule_usage_reads_the_live_company_tag_map_rule_id_column(conn):
     u = planner.DbRuleUsage(conn)
     assert u.companies("company_tag_map.structural@1") == ["222"]
     assert u.companies("resolver:NOPE") is None
+
+
+def test_a_failing_exception_queue_sync_does_not_stop_the_plan(monkeypatch, capsys):
+    """2026-12-05: a 15 s statement timeout in the sync's restate scan crashed `plan`, so no canary and no sweep ran."""
+    from scrooner_pipeline.certification import exception_queue as eq
+    from scrooner_pipeline.orchestrator import __main__ as om
+
+    class C:
+        def rollback(self):
+            pass
+
+    def boom(conn):
+        raise RuntimeError("canceling statement due to statement timeout")
+
+    monkeypatch.setattr(eq, "sync", boom)
+    out = om.sync_exception_queue(C())
+    assert "statement timeout" in out["error"]
+    assert "WARNING exception_queue sync failed" in capsys.readouterr().err

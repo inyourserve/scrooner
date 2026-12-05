@@ -173,7 +173,22 @@ def sync_exception_queue(conn) -> dict:
     """Every plan run refreshes ops.exception_queue from the repo files (loads, reopens, and closes what the sources no longer list)."""
     from scrooner_pipeline.certification import exception_queue as eq
 
-    return eq.sync(conn)
+    try:
+        return eq.sync(conn)
+    except Exception as e:  # noqa: BLE001 -- the refresh is reporting, not planning: a statement timeout in its restate scan
+        # (2026-12-05) must not stop the plan, the canary and the sweep. It is loud (stderr + the plan JSON), and the
+        # "Exceptions queue refresh" job at the end of the run repeats it.
+        import sys
+
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        print(
+            f"WARNING exception_queue sync failed: {type(e).__name__}: {e}",
+            file=sys.stderr,
+        )
+        return {"error": f"{type(e).__name__}: {e}"[:300]}
 
 
 def cmd_plan(a, conn) -> int:
