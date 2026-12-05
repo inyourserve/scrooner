@@ -557,6 +557,25 @@ def test_flow_stage_refuses_a_company_outside_the_summary_file(conn, tmp_path):
     assert e.value.error_class == "cohort_unsupported" and not cmds
 
 
+def test_flow_stage_dead_letters_a_member_without_a_ticker(conn, tmp_path):
+    """A rank-source row with no ticker asked for resolver/.csv and sat in blocked_on_resolver forever (17 items,
+    2026-12-06). Mutation: drop the ticker check -> Blocked('blocked_on_resolver') instead of the cohort_no_ticker dead letter."""
+    cmds, run_cmd = _gate_repo(tmp_path)
+    (tmp_path / "doc/data-moat/team/top1000/universe_5000.csv").write_text(
+        "rank,ticker,company_id\n1,AAA,7\n2,,8\n"
+    )
+    r = stages.FlowRunner(
+        conn,
+        {"8": cohort.Member(2, "", 8, "8")},
+        tmp_path / "out",
+        root=tmp_path,
+        run=run_cmd,
+    )
+    with pytest.raises(worker.Permanent) as e:
+        r.stage3(worker.Item(1, "8", 3, [], {}, False, 0))
+    assert e.value.error_class == "cohort_no_ticker" and not cmds
+
+
 def test_flow_stage_maps_exit_codes_to_stage_and_class(conn, tmp_path):
     _, _ = _gate_repo(tmp_path)
 
@@ -883,6 +902,8 @@ def test_resolver_missing_lists_fsn_companies_without_a_file_in_rank_order(
     d.mkdir(parents=True)
     (d / "BBB.csv").write_text("x\n")
     lake.execute("insert into core.company values (3,'333','CCC')")
+    # FSN but no ticker: never a batch slot (stage 3 dead-letters it)
+    ms.append(cohort.Member(1, "", 4, "111"))
     got = producers.resolver_missing(lake, ms, tmp_path)
     assert [m.ticker for m in got] == [
         "AAA"

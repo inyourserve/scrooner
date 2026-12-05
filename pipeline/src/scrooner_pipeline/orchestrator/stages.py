@@ -287,6 +287,15 @@ class FlowRunner:
                 "cohort_unsupported",
                 3,
             )
+        if not m.ticker.strip():
+            # a resolver file is named by its ticker, so a rank-source row without one can never leave blocked_on_resolver
+            # (17 items asked for "resolver/.csv", 2026-12-06): a visible dead letter that names the missing input instead
+            raise Permanent(
+                f"company {m.company_id} (cik {m.cik}) rank {m.rank} has no ticker in the rank source ({cohort.SUMMARY}); "
+                "the resolver names its output by ticker",
+                "cohort_no_ticker",
+                3,
+            )
         if not (
             self.root / f"data-team/tags/line_map/resolver/{m.ticker}.csv"
         ).is_file():

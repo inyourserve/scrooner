@@ -278,6 +278,7 @@ def resolver_missing(conn: psycopg.Connection, members, root: Path = ROOT) -> li
         m
         for m in sorted(members, key=lambda m: m.rank)
         if m.cik in have_fsn
+        and m.ticker.strip()  # no ticker: stage 3 dead-letters it (cohort_no_ticker); a batch slot would be wasted
         and not (root / f"data-team/tags/line_map/resolver/{m.ticker}.csv").is_file()
     ]
 
