@@ -1685,15 +1685,20 @@ def _prove_cell(
 
 
 def _role_label_misfit(p: Any, shown: Shown, line: PreLine) -> bool:
-    """X145: the located line carries the concept's element but its own label names another line (a filer mistag, C
-    'Total provisions for credit losses and for benefits and claims' tagged CostOfRevenue): a tag match alone never proves.
-    The same function the resolver's fallback calls (common/role_label.py). Sets the DISAGREE verdict when it fires."""
-    if not role_label.label_misfit(shown.data_point_name, line.label):
+    """X145 (rule role_label_fit): the located line carries the concept's element but its own label names another line (a
+    filer mistag, C 'Total provisions for credit losses and for benefits and claims' tagged CostOfRevenue): a tag match
+    alone never proves. The same function the resolver's fallback calls (common/role_label.py). A no-op for a data point
+    without a roles.csv label rule. Sets the DISAGREE verdict when it fires."""
+    if not role_label.has_rule(shown.data_point_name):
         return False
+    if not role_label.label_misfit(shown.data_point_name, line.label):
+        p.checks["role_label_fit"] = {"status": "pass", "label": line.label}
+        return False
+    p.checks["role_label_fit"] = {"status": "fail", "label": line.label}
     p.verdict, p.reason_code = DISAGREE, "role_label_misfit"
     p.reason_text = (
         f"the printed {line.tag} line '{line.label}' does not fit the {shown.data_point_name} role "
-        "(rules/roles.csv fallback_label): a filer mistag, not the concept"
+        "(rules/roles.csv fallback_label_not): a filer mistag, not the concept"
     )
     return True
 

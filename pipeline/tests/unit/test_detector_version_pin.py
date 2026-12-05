@@ -70,9 +70,16 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # 2026-12-05: re-pinned at the same floor; shown.py gains load_nci_parts (owned by authority_copy_role v3) and its call in
 # load_shown, which passes the cell period's NCI parts to authority_skips: only cells whose authoritative copy is an
 # including-NCI total equal to shown + NCI change verdict (rule-scoped re-prove: VZ/PG/T parent equity).
-PINNED_HASH = "5822a09ff043285814a7482c53513104153b71fc151b4076cf7ec597be8432d8"
+# 2026-12-05 (X145): re-pinned at the same floor; prove.py gains the call sites of the new rule role_label_fit (owner
+# _role_label_misfit) in _prove_cell and prove_derived. The call is a no-op for every data point without a roles.csv label
+# rule (only cost_of_revenue has one); the verdicts that change are the rule's (legacy_version 0: rule-scoped re-prove).
+PINNED_HASH = "7fbcdbb26777d99214a68c908318d326f819c36b3f65a0dbe05a85091ebc14e2"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "role_label_fit": (
+        1,
+        "dd7817ee82dd21ce700d544020b373eeb9cf5a9c3f2111e9f3d6d87ec060c112",
+    ),
     "identity_costs_and_expenses": (
         1,
         "eea6416c29998f9bffd18687f809ae125ac00ff74d4d6fc9d37951da627347cd",
@@ -151,6 +158,7 @@ RULE_PINS = {
 # So a bump is not done when this pin is re-set: it is done when the re-prove has run (the component_parts v1->v3 bumps
 # left ~460 PROVEN cells reported as missing proof, open shown 1,485 -> 1,648, values unchanged).
 RULE_VERSIONS = {
+    "role_label_fit": 1,
     "claim": 1,
     "period_length": 1,
     "statement_face": 1,

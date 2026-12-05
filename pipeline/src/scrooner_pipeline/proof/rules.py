@@ -173,6 +173,17 @@ RULES: dict[str, Rule] = {
             owners=("proof/prove.py:non_interest_band",),
         ),
         Rule("filer_xbrl_correction", 1, check_keys=("filer_xbrl_correction",)),
+        Rule(
+            "role_label_fit",
+            1,
+            legacy_version=0,
+            check_keys=("role_label_fit",),
+            owners=("proof/prove.py:_role_label_misfit",),
+            data_points=("cost_of_revenue",),
+            note="v1 (X145, C cost_of_revenue FY2017-20): the located line's own label must fit the role "
+            "(roles.csv fallback_label / fallback_label_not, common/role_label.py, the resolver's function); "
+            "a tag match alone never proves",
+        ),
         Rule("quarantine_lifted", 1, check_keys=("quarantine_lifted",)),
         Rule("perimeter", 1, check_keys=("perimeter",)),
         # the cross-cell identities run over every served cell of a period (apply_identities)
