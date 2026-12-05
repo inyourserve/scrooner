@@ -287,13 +287,27 @@ RESOLVER_QUEUE_CAP = 3000  # tickers handed to resolver-data-refresh as its drai
 
 
 def resolver_dispatch(
-    miss, batch: int, cap: int = RESOLVER_QUEUE_CAP
+    miss,
+    batch: int,
+    cap: int = RESOLVER_QUEUE_CAP,
+    waiting: frozenset[str] = frozenset(),
 ) -> tuple[str, str]:
     """(first batch, the rest) of resolver_missing's rank-ordered list, as comma lists: resolver-data-refresh runs the batch and
     then dispatches itself for the next one from the rest (the backlog drain, 2026-12-06), so the backlog no longer waits one
-    orchestrator run per batch. The rest is capped at `cap` tickers; whatever is past the cap waits for the next plan."""
-    tickers = [m.ticker for m in miss]
+    orchestrator run per batch. Companies whose work items already wait in blocked_on_resolver (`waiting`, ciks) go first,
+    rank order kept within each group. The rest is capped at `cap` tickers; whatever is past it waits for the next plan."""
+    tickers = [m.ticker for m in sorted(miss, key=lambda m: m.cik not in waiting)]
     return ",".join(tickers[:batch]), ",".join(tickers[batch : batch + cap])
+
+
+def resolver_waiting(conn: psycopg.Connection) -> frozenset[str]:
+    """ciks with a work item in blocked_on_resolver (read-only, indexed by status)."""
+    return frozenset(
+        r[0]
+        for r in conn.execute(
+            "select distinct cik from ops.work_item where status = 'blocked_on_resolver'"
+        )
+    )
 
 
 def resolver_ready(members, root: Path = ROOT) -> set[str]:

@@ -883,6 +883,7 @@ def test_missing_resolver_file_blocks_the_item_without_an_attempt_or_dead_letter
     assert (
         loop(conn, r)["blocked_on_resolver"] == 0
     )  # a blocked item is not claimed again
+    assert producers.resolver_waiting(conn) == {"1"}  # the drain puts it first
     assert (
         planner.unblock_resolved(conn, {"2"}) == 0
         and planner.unblock_resolved(conn, {"1"}) == 1
@@ -920,6 +921,11 @@ def test_resolver_dispatch_hands_the_refresh_one_batch_and_the_rest_as_its_queue
     assert producers.resolver_dispatch(miss, 2, cap=3) == ("T1,T2", "T3,T4,T5")
     assert producers.resolver_dispatch(miss, 10) == ("T1,T2,T3,T4,T5,T6,T7", "")
     assert producers.resolver_dispatch([], 5) == ("", "")
+    # items already waiting in blocked_on_resolver go first, rank order kept (mutation: ignore `waiting` -> T1,T2 first)
+    assert producers.resolver_dispatch(miss, 2, waiting=frozenset({"6", "4"})) == (
+        "T4,T6",
+        "T1,T2,T3,T5,T7",
+    )
 
 
 # ---- proof rule bumps: re-prove only the affected companies --------------------------------------------------------
