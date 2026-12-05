@@ -1989,7 +1989,9 @@ class Run:
             or self.pending_reads
             or any(d.result == "REVIEW" for d in self.debt)
             or any(d.result in ("LOCATOR", "NOT_FOUND") for d in self.derived)
-            or any(f.severity == "REVIEW" for f in self.hides)
+            # every REVIEW finding of every finding list (gate holds the restate check, badges and the source
+            # controls; hides the hide checks): PFE 2026-12-06 printed PASS over 6 REVIEW restate findings in gate
+            or any(f.severity == "REVIEW" for f in self.gate + self.hides)
         ):
             return "REVIEW"
         return "PASS"

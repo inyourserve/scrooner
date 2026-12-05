@@ -289,6 +289,24 @@ def test_hidden_row_unknown_family_needs_review():
     )
 
 
+def test_review_finding_in_any_list_makes_the_verdict_review():
+    """PFE 2026-12-06: six REVIEW restate findings sit in run.gate; the verdict printed PASS because it read REVIEW only
+    from run.hides. Any REVIEW finding, in any finding list, is REVIEW; FAIL still wins."""
+
+    def run(gate=(), hides=()):
+        return dc.Run("PFE", "cov.csv", "0" * 64, "s", {}, gate=list(gate), hides=list(hides))
+
+    review = dc.Finding("restate", "revenue", "2022", "REVIEW", "no rebuild of the later print")
+    fail = dc.Finding("gate", "revenue", "2023", "FAIL", "OPEN cell")
+    info = dc.Finding("restate", "revenue", "2021", "INFO", "same value")
+    assert run().verdict == "PASS"
+    assert run(gate=[info]).verdict == "PASS"
+    assert run(gate=[review]).verdict == "REVIEW"
+    assert run(hides=[review]).verdict == "REVIEW"
+    assert run(gate=[review, fail]).verdict == "FAIL"
+    assert run(gate=[review], hides=[fail]).verdict == "FAIL"
+
+
 def test_hidden_year_fails_when_any_periodic_filing_presents_it():
     # revenue is not on the hide allowlist: only a pre-filing year may be hidden
     cells = [cell(display=dc.HIDDEN_YEAR, pe="2019-12-31")]
