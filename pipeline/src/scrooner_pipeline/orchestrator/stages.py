@@ -18,6 +18,7 @@ Exit codes of top100_flow.sh: 11 docmap-load, 12 structural-load, 21 tagmap-plan
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import os
@@ -372,6 +373,18 @@ class FlowRunner:
             },
         )
 
+    @staticmethod
+    def _summary_note(cv: Path, company_id: int) -> str:
+        """The company's coverage-summary note (the verifier self-check writes why it is not gate-ready there)."""
+        p = cv / "top100-coverage-summary.csv"
+        if not p.is_file():
+            return "flow line NOT_GATE_READY (no coverage summary)"
+        with open(p, newline="") as fh:
+            for r in csv.DictReader(fh):
+                if r.get("company_id") == str(company_id):
+                    return "flow line NOT_GATE_READY: " + (r.get("note") or "")
+        return "flow line NOT_GATE_READY (company not in the coverage summary)"
+
     def stage5(self, item: Item) -> StageResult:
         m = self.member(item)
         if item.dry_run:
@@ -434,6 +447,18 @@ class FlowRunner:
                 {
                     "decision": decision,
                     "reason": gate.get("reason", "")[:300],
+                    "filed": False,
+                },
+            )
+        if not d4.get("gate_ready"):
+            # the file gate passed but the flow line says NOT_GATE_READY: the verifier self-check opened cells, found a
+            # company-level failure or could not run. A request then sends the approver evidence the verifier's own
+            # checks never cleared (29 such PASS rows by 2026-12-06, LLY's among them), so nothing is filed.
+            return StageResult(
+                "done",
+                {
+                    "decision": "NOT_GATE_READY",
+                    "reason": self._summary_note(cv, m.company_id)[:300],
                     "filed": False,
                 },
             )

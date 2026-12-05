@@ -495,7 +495,7 @@ def test_certify_stage_files_one_request_and_never_a_verdict(conn, tmp_path):
     queue(conn, "1")
     wid = conn.execute("select id from ops.work_item").fetchone()[0]
     item = worker.Item(wid, "1", 3, [], {}, False, 0)
-    _stage4_row(conn, wid, {"held": None})
+    _stage4_row(conn, wid, {"held": None, "gate_ready": True})
     r = _runner(conn, tmp_path, run_cmd)
     res = r.stage5(item)
     assert res.detail["filed"] is True and res.detail["request_path"].endswith(
@@ -523,12 +523,43 @@ def test_certify_stage_files_one_request_and_never_a_verdict(conn, tmp_path):
     )
 
 
+def test_certify_stage_files_nothing_when_the_flow_line_is_not_gate_ready(
+    conn, tmp_path
+):
+    """The file gate passes but the verifier self-check left the company NOT_GATE_READY (LLY 2026-12-05: the self-check
+    errored on a statement timeout): no request, and the summary note says why."""
+    _, run_cmd = _gate_repo(tmp_path)
+    cv = tmp_path / ".runs/top100_flow/run_c7/coverage"
+    cv.mkdir(parents=True)
+    (cv / "top100-coverage-summary.csv").write_text(
+        "company_id,gate_ready,note\n"
+        '7,no,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout"\n'
+    )
+    queue(conn, "1")
+    wid = conn.execute("select id from ops.work_item").fetchone()[0]
+    _stage4_row(conn, wid, {"held": None, "gate_ready": False})
+    res = _runner(conn, tmp_path, run_cmd).stage5(
+        worker.Item(wid, "1", 3, [], {}, False, 0)
+    )
+    assert res.detail["filed"] is False and res.detail["decision"] == "NOT_GATE_READY"
+    assert "QueryCanceled" in res.detail["reason"]
+    assert conn.execute("select count(*) from ops.certify_request").fetchone()[0] == 0
+    # the same company once the self-check clears: filed
+    conn.execute(
+        """update ops.work_item_stage set detail = '{"held": null, "gate_ready": true}'"""
+    )
+    res = _runner(conn, tmp_path, run_cmd).stage5(
+        worker.Item(wid, "1", 3, [], {}, False, 0)
+    )
+    assert res.detail["filed"] is True
+
+
 def test_certify_stage_files_nothing_on_gate_fail_or_held_or_dry_run(conn, tmp_path):
     cmds, run_cmd = _gate_repo(tmp_path, "FAIL")
     queue(conn, "1")
     wid = conn.execute("select id from ops.work_item").fetchone()[0]
     r = _runner(conn, tmp_path, run_cmd)
-    _stage4_row(conn, wid, {"held": None})
+    _stage4_row(conn, wid, {"held": None, "gate_ready": True})
     assert r.stage5(worker.Item(wid, "1", 3, [], {}, False, 0)).detail["filed"] is False
     assert r.stage5(worker.Item(wid, "1", 3, [], {}, True, 0)).status == "skipped"
     conn.execute(
@@ -1800,7 +1831,7 @@ def test_stages_3_and_5_work_for_a_company_of_any_rank(conn, tmp_path):
     r.stage3(item)
     flow_env = next(e for c, e in seen if "top100_flow.sh" in " ".join(c))
     assert flow_env["TOP100_RANK_SOURCE"].endswith("universe_5000.csv")
-    _stage4_row(conn, wid, {"held": None})
+    _stage4_row(conn, wid, {"held": None, "gate_ready": True})
     assert r.stage5(item).detail["filed"] is True
     assert conn.execute("select ticker from ops.certify_request").fetchall() == [
         ("ZZZ",)

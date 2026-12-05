@@ -695,16 +695,31 @@ FACE_FILING_SQL = (
     + "\n  and "
     + FACE_ANCHOR_SQL
 )
+# The face-column filings depend on (base filing, date, duration) only, never on the tag: they are found once per distinct
+# period (p, ~40 for a company) and then joined to every tag key (k, ~460). Evaluating the face test per tag key, behind an
+# `lf.id = bf.id or (...)` join no index can serve, ran past the 15s statement_timeout on every canary (2026-12-05: the
+# verifier self-check errored for all 10, so LLY and MA at 0 OPEN stayed NOT_GATE_READY). The base filing is its own row
+# (UNION ALL: the face test needs lf.accepted > bf.accepted, so the two arms never return the same filing).
 RESTATE_PRINTS_SQL = (
     """
-select k.acc, k.tag, k.ddate::text, k.qtrs, lf.accession, lf.accepted, lv.value, lv.dcml
-from unnest(%(acc)s::text[], %(tag)s::text[], %(ddate)s::date[], %(qtrs)s::int[]) as k(acc, tag, ddate, qtrs)
-join fsn.filing bf on bf.accession = k.acc
-join fsn.filing lf on lf.id = bf.id or ("""
+with k as (
+    select * from unnest(%(acc)s::text[], %(tag)s::text[], %(ddate)s::date[], %(qtrs)s::int[]) as k(acc, tag, ddate, qtrs)
+), p as (
+    select distinct k.acc, k.ddate, k.qtrs, bf.id as bf_id from k join fsn.filing bf on bf.accession = k.acc
+), f as (
+    select p.acc, p.ddate, p.qtrs, bf.id, bf.accession, bf.accepted
+    from p join fsn.filing bf on bf.id = p.bf_id
+    union all
+    select k.acc, k.ddate, k.qtrs, lf.id, lf.accession, lf.accepted
+    from p as k join fsn.filing bf on bf.id = k.bf_id
+    join fsn.filing lf on """
     + FACE_FILING_SQL.format(
         d="k.ddate", q="k.qtrs", inst="%(inst)s::text[]", flow="%(flow)s::text[]"
     )
-    + """)
+    + """
+)
+select k.acc, k.tag, k.ddate::text, k.qtrs, lf.accession, lf.accepted, lv.value, lv.dcml
+from k join f as lf on lf.acc = k.acc and lf.ddate = k.ddate and lf.qtrs = k.qtrs
 left join lateral (
     select later.value, later.dcml
     from fsn.tag lt join fsn.value later on later.filing_id = lf.id and later.tag_id = lt.id and later.ddate = k.ddate
