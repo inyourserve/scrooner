@@ -541,16 +541,20 @@ def run_item(
         )
         return "done"
     except Blocked as e:
+        blocked_status, blocked_error = (
+            e.status,
+            str(e)[:4000],
+        )  # bound now: the lambda below must not read the except variable (ruff F821)
         blocked = _guarded(
             conn,
             item.id,
             lambda: conn.execute(
                 "update ops.work_item set status = %s, locked_by = null, lease_expires_at = null, updated_at = now(), "
                 "last_error = %s where id = %s",
-                (e.status, str(e)[:4000], item.id),
+                (blocked_status, blocked_error, item.id),
             ),
         )
-        return blocked or e.status
+        return blocked or blocked_status
     except StageError as e:
         return fail(conn, item, e, e.stage or stage, backoff_base=backoff_base)
     except (
