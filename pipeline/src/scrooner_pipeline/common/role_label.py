@@ -65,4 +65,6 @@ def label_misfit(
 
 def has_rule(data_point: str, roles_csv: Path | None = None) -> bool:
     """The data point carries a label rule in roles.csv (the proof records the check as having run only then)."""
-    return data_point.removesuffix("_resolved") in _patterns(str(roles_csv or ROLES_CSV))
+    return data_point.removesuffix("_resolved") in _patterns(
+        str(roles_csv or ROLES_CSV)
+    )
