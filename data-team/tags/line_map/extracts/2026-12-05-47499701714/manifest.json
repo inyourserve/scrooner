@@ -1,0 +1,102 @@
+{
+ "run_id": "47499701714",
+ "code_sha": "11133369306b22e524e75b9d8a7e4aa78689bdab",
+ "ciks": "831001,1707925",
+ "n_ciks": 2,
+ "files": {
+  "bs.jsonl": {
+   "rows": 24,
+   "sha256": "e5fecb70e2466a4e77af52457b5010f33635f87e6e0780cc0e4fb0af5d0da056",
+   "bytes": 288894
+  },
+  "clines.json": {
+   "rows": 24,
+   "sha256": "6f49a0152b977c2185456f37003b149e29966c6d387ace81176fc4658c11fd08",
+   "bytes": 8067
+  },
+  "compfacts.json": {
+   "rows": 24,
+   "sha256": "5da41e5b365c5d55c51449b0ca30646b8e9d98b870ba3109de41d51b8b8f42c6",
+   "bytes": 609582
+  },
+  "face.jsonl": {
+   "rows": 24,
+   "sha256": "e69a8bf595fcd3db66dd802de252dc3d9ff1e0094759a9ab9ea705be5643cf78",
+   "bytes": 463702
+  },
+  "filings.json": {
+   "rows": 24,
+   "sha256": "ad9d50517f5543d674f33ccf712159ba75e952c0113228b6092d75554bb647b3",
+   "bytes": 828790
+  },
+  "lentity.json": {
+   "rows": 0,
+   "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+   "bytes": 2
+  },
+  "lines.jsonl": {
+   "rows": 24,
+   "sha256": "3da0f0f92a14a9a66176bc8d0e9b8681c97bd2257d7ec61bd1e43e435d1dc84c",
+   "bytes": 812344
+  },
+  "memberfacts.json": {
+   "rows": 24,
+   "sha256": "67d60104b53729d1da61d16be78706533ba8af6a938b0681c97cf1df3f4a290e",
+   "bytes": 11335
+  },
+  "notefacts.json": {
+   "rows": 24,
+   "sha256": "8d8e94709c81f4bcfefa5e33185258e161cdd07ee42d05459ed8b79e8da1e91c",
+   "bytes": 323120
+  },
+  "notes.jsonl": {
+   "rows": 24,
+   "sha256": "60007815ad80c523e4b61e7c7a3773350d96cbe62abfab0eabe0f9fc8e9ca659",
+   "bytes": 489038
+  },
+  "retries.json": {
+   "rows": 2,
+   "sha256": "62fb7de0c9a758c12da93b114d32448a270d63c41a6e208179588d6b4d999d6a",
+   "bytes": 327
+  },
+  "zlines.json": {
+   "rows": 1,
+   "sha256": "e085b949b41145f8868d842687f0fbbe7528afc7071d508352ea04af3f9efe45",
+   "bytes": 114
+  }
+ },
+ "retries": [
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "831001",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 0
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1707925",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 1
+  }
+ ],
+ "shards": {
+  "0": {
+   "lines": 12,
+   "bs": 12,
+   "notes": 12,
+   "face": 12
+  },
+  "1": {
+   "lines": 12,
+   "bs": 12,
+   "notes": 12,
+   "face": 12
+  }
+ }
+}
