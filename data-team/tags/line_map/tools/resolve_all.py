@@ -2486,6 +2486,23 @@ def combined_placeholder_dps():
             and any(b.startswith('combined:') and '<' in b for b in d.badges)} - _COMBINED_SERVE_SKIP
 
 
+def _label_direction_rule(path=None):
+    """X146 rule body (data-team/tags/rules/structure.csv structure.label_direction.no_income_role_for_expense_line), or None."""
+    p = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'rules', 'structure.csv')
+    if not os.path.exists(p): return None
+    for r in csv.DictReader(open(p, newline='')):
+        if r['rule_id'] == 'structure.label_direction.no_income_role_for_expense_line' and r['kind'] == 'procedure': return json.loads(r['when'] or '{}')
+    return None
+
+
+def expense_line_for_income_role(dp, label, rule=None):
+    """X146: True when an income data point would be served from a line whose label names only an expense (LIN 'Interest expense -
+    net' as interest_income). Such a line is never that income, in sign or meaning."""
+    rule = _label_direction_rule() if rule is None else rule
+    if not rule or dp not in set(rule.get('income_roles') or ()): return False
+    return bool(re.search(rule['expense_label'], label or '')) and not re.search(rule['income_label'], label or '')
+
+
 def apply_combined_badged_lines(rows, filings):
     eligible = combined_placeholder_dps()
     F = {f['a']: f for f in filings}
@@ -2504,6 +2521,10 @@ def apply_combined_badged_lines(rows, filings):
         if not label: continue
         v = -num if neg else num
         if not dp.endswith('_change') and v <= 0: continue
+        if expense_line_for_income_role(dp, label):   # X146: 'Interest expense - net' is no interest income (LIN FY2014-18)
+            r['why'] = (r.get('why') or '') + f" | X146: '{label}' names an expense only; it never serves {dp}"
+            r['flags'] = ';'.join(x for x in ((r.get('flags') or ''), 'label_direction') if x)
+            continue
         badge = _combined_badge(dp, label)
         if not badge.startswith('combined:'): continue
         r.update(status='mapped', value=v, tags=tag, nodes=f"{'-' if neg else ''}{tag}={standard_inputs._plain(num)} [R{rep}.htm:{ln}]",

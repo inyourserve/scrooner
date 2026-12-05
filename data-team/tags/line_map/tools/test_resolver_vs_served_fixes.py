@@ -1220,3 +1220,31 @@ def test_x144_guards_leave_the_cell_open():
 def test_x144_rule_body_is_in_the_shared_rule_store():
     w = resolve_all._custom_successor_rule()
     assert w and w['new_element_custom'] is True and w['min_bridge_years'] == 1 and 'no_role' in w['statuses']
+
+
+# --- X146 an expense line never takes an income role (Tag Expert ruling 2026-12-05; LIN FY2014 'Interest expense - net') ---
+def test_x146_expense_label_never_serves_an_income_data_point():
+    f = resolve_all.expense_line_for_income_role
+    for lb in ('Interest expense - net', 'Interest expense, net', 'Interest Expense, net', 'Interest expense, net of capitalized interest'):
+        assert f('interest_income', lb), lb
+    assert not f('interest_income', 'Interest and dividend income')
+    assert not f('interest_income', 'Interest income (expense), net')     # names income too: a two-way line, not this rule
+    assert not f('interest_expense', 'Interest expense - net')          # the expense role is untouched
+    assert f('revenue', 'Cost of sales and other charges') and not f('revenue', 'Total revenues')
+    assert not f('interest_income', 'Interest expense - net', rule={})  # no rule body in the store: nothing applies
+
+
+def test_x146_rule_body_is_in_the_shared_rule_store():
+    w = resolve_all._label_direction_rule()
+    assert w and 'interest_income' in w['income_roles'] and w['expense_label'] and w['income_label']
+
+
+def test_x146_combined_badged_lines_leave_an_expense_line_out_of_interest_income():
+    from test_pr4_lane_rules import _lp_face
+    acc = '0000884905-15-000016'
+    f = dict(_lp_face('X')[0], a=acc, calc='', lines='IS|2|9|InterestAndDebtExpense|0|0|terseLabel|Interest expense - net|213000000')
+    row = lambda dp: dict(cik='1', ticker='LIN', data_point=dp, period_end='2014-12-31', accession=acc, status='combined', value='',
+                          nodes='InterestAndDebtExpense=213000000 [R2.htm:9] | why: only combined', flags='only_combined', column='own')
+    assert 'interest_income' in resolve_all.combined_placeholder_dps()
+    r = resolve_all.apply_combined_badged_lines([row('interest_income')], [f])[0]
+    assert r['status'] == 'combined' and 'label_direction' in r['flags']
