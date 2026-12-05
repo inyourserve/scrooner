@@ -371,6 +371,24 @@ jobs:
             --sha "${{ github.sha }}" --report "${{ needs.canary-gate.outputs.report }}" \
             --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
 
+  release-queue:
+    # Founder 2026-12-06: a failed canary gate must not leave the run's other long jobs (ingest, about 150 min) holding the
+    # orchestrator's FIFO queue. Runs AFTER the gate (its failure report is already committed) and after canary-infra (its
+    # exception row is already opened), then cancels the rest of this run. Jobs with always() (publish, report) still run.
+    name: Release the queue (cancel the rest of the run on a failed canary gate)
+    needs: [canary-gate, canary-infra]
+    if: always() && needs.canary-gate.result == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "canary gate failed: cancelling the rest of run $GITHUB_RUN_ID so the orchestrator queue is released" | tee -a "$GITHUB_STEP_SUMMARY"
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
   work:
     name: shard ${{ matrix.shard }}
     needs: [plan, canary-gate]
