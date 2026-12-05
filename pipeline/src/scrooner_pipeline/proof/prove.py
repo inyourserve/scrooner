@@ -32,7 +32,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
-from scrooner_pipeline.common import instance_facts
+from scrooner_pipeline.common import instance_facts, role_label
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.common.polarity import apply_polarity
 from scrooner_pipeline.common.tag_aliases import with_aliases
@@ -1527,6 +1527,8 @@ def _prove_cell(
             p.reason_text = f"every candidate {shown.data_point_name} line on the {stmt} is a component of another candidate"
         return p
     p.position_tag, p.fsn_line, p.fsn_label = line.tag, line.line, line.label
+    if _role_label_misfit(p, shown, line):
+        return p
     if line.tag in shown.combined:
         p.verdict, p.reason_code = DISAGREE, "combined_line_shown_as_concept"
         p.reason_text = (
@@ -1682,6 +1684,20 @@ def _prove_cell(
 # ---- derived cells (Q4 and interim quarters built by subtraction) --------------
 
 
+def _role_label_misfit(p: Any, shown: Shown, line: PreLine) -> bool:
+    """X145: the located line carries the concept's element but its own label names another line (a filer mistag, C
+    'Total provisions for credit losses and for benefits and claims' tagged CostOfRevenue): a tag match alone never proves.
+    The same function the resolver's fallback calls (common/role_label.py). Sets the DISAGREE verdict when it fires."""
+    if not role_label.label_misfit(shown.data_point_name, line.label):
+        return False
+    p.verdict, p.reason_code = DISAGREE, "role_label_misfit"
+    p.reason_text = (
+        f"the printed {line.tag} line '{line.label}' does not fit the {shown.data_point_name} role "
+        "(rules/roles.csv fallback_label): a filer mistag, not the concept"
+    )
+    return True
+
+
 def prove_derived(
     shown: Shown,
     structure: FilingStructure | None,
@@ -1739,6 +1755,8 @@ def prove_derived(
             p.reason_text = "the standard line sits under a filer-extension total"
         return p
     p.position_tag, p.fsn_line, p.fsn_label = line.tag, line.line, line.label
+    if _role_label_misfit(p, shown, line):
+        return p
     # 0114 allows slot_record / fsn_pre_calc / face_total: the inputs' line is located through the
     # filing's pre/calc structure; the derivation itself is recorded in checks["derivation"]
     p.position_source = "fsn_pre_calc"

@@ -2208,11 +2208,11 @@ def fallback_label_misfit(R, L, r):
     from a note fact has no printed label and is not judged here."""
     fit, notfit = (R.get('fallback_label') or '').strip(), (R.get('fallback_label_not') or '').strip()
     if not (fit or notfit) or r.get('r_page') == 'NOTE': return None
+    from scrooner_pipeline.common import role_label   # the ONE label-fit function, shared with the cell proof (proof/prove.py)
     locs = set(re.findall(r'\[R(\d+)\.htm:(\d+)\]', r.get('nodes') or ''))
     for l in face(L, R['stmt']):
         if (str(l['rep']), str(l['ln'])) not in locs: continue
-        lb = norm_label(l['lb'])
-        if (fit and not re.search(fit, lb, re.I)) or (notfit and re.search(notfit, lb, re.I)):
+        if role_label.misfit(fit, notfit, l['lb']):
             return f"the line '{l['lb']}' (R{l['rep']}.htm:{l['ln']}, {l['tag']}) does not fit the {R['data_point']} role (rules/roles.csv fallback_label); the element name alone does not make it the role"
     return None
 
