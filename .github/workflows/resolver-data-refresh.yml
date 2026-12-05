@@ -7,6 +7,8 @@ name: Resolver data refresh (new fix files or new extract -> resolver with curre
 #   scope   push of data-team/strategy/open-shown-fixes/**: the tickers of the changed files + every ticker whose imported read
 #           cells differ from the committed rules/filing_read_cells.csv (so a run GitHub replaced while pending loses nothing);
 #           a successful standard extract on main: the extract's companies; dispatch: the given tickers (empty = all)
+#           extract and dispatch also ONBOARD a company with no resolver file yet, its cik from the rank source
+#           (universe_5000.csv): the orchestrator's resolver batch is exactly those companies (blocked_on_resolver)
 #   extract the triggering / given run's artifact standard-extract-<id>, else the newest successful run on main whose manifest
 #           holds every scope CIK; if none does, it dispatches pipeline-standard-extract for the scope and stops (that run's
 #           completion starts this workflow again)

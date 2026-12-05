@@ -128,3 +128,74 @@ def test_next_version_suffixes_the_latest_rule_release():
 def test_fix_file_tickers_reads_dotted_tickers():
     assert dr.fix_file_tickers(['data-team/strategy/open-shown-fixes/BRK.B-2026-11-23.csv', 'x/open-shown-fixes/AAPL-2026-11-17.csv',
                                 'data-team/strategy/open-shown-fixes/_notes.csv']) == {'BRK.B', 'AAPL'}
+
+
+# ---------------------------------------------------------------- onboarding (2026-12-06)
+# The orchestrator dispatches this refresh for FSN companies with NO resolver file (ops.work_item blocked_on_resolver). Scope kept
+# only tickers that had a file, so every such batch became an empty scope and ~1,650 items never drained.
+TC = {'ABC': '0000000001', 'GHI': '0000000003'}
+RS = {'ABC': '0000000001', 'NEWCO': '0000000009', 'GOOGX': '0000000003'}   # GOOGX shares GHI's cik: never onboarded
+
+
+def test_dispatch_and_extract_onboard_rank_source_companies_without_a_file():
+    """Mutation: drop `or t in onboard` in scope -> NEWCO is dropped again (the empty-scope bug); drop the shared-cik filter ->
+    GOOGX is resolved as a second company under GHI's cik."""
+    assert dr.scope('dispatch', TC, tickers=['NEWCO', 'GOOGX', 'NOPE', 'ABC'], onboard=RS) == ['ABC', 'NEWCO']
+    assert dr.scope('extract', TC, extract_ciks=['9', '3', '77'], onboard=RS) == ['GHI', 'NEWCO']
+    assert dr.scope('dispatch', TC, tickers=[''], onboard=RS) == ['ABC', 'GHI']   # an empty dispatch is a refresh, not onboarding
+
+
+def test_push_of_a_fix_file_never_onboards():
+    """Mutation: let push mode fall through to the onboarding filter -> NEWCO's fix file onboards it."""
+    changed = ['data-team/strategy/open-shown-fixes/NEWCO-2026-12-06.csv', 'data-team/strategy/open-shown-fixes/ABC-2026-12-06.csv']
+    assert dr.scope('push', TC, changed_paths=changed, onboard=RS) == ['ABC']
+
+
+def test_rank_source_ciks_skips_rows_without_a_ticker(tmp_path):
+    """Mutation: keep blank tickers -> '' maps to a cik and a file 'resolver/.csv' is asked for (17 such work items)."""
+    p = tmp_path / 'u.csv'
+    p.write_text('rank,company_id,cik,ticker,name\n1,5,0000000009,NEWCO,N\n2,6,0000000010,,BLANK\n3,7,11,ABC,dup\n')
+    assert dr.rank_source_ciks(p) == {'NEWCO': '0000000009', 'ABC': '0000000011'}
+
+
+def test_prepare_puts_an_onboarded_company_into_scope_ciks_tk_and_filings(tmp_path):
+    """Mutation: build the scope ciks or tk.csv from the resolver files only -> NEWCO's cik and filings are missing, so the
+    extract never covers it and the resolver names none of its rows."""
+    import json
+    repo = tmp_path / 'repo'
+    rdir = repo / 'data-team' / 'tags' / 'line_map' / 'resolver'; rdir.mkdir(parents=True)
+    (repo / 'data-team' / 'tags' / 'line_map' / 'rules').mkdir()
+    with open(rdir / 'ABC.csv', 'w', newline='') as fh:
+        w = csv.DictWriter(fh, fieldnames=COLS); w.writeheader(); w.writerow({c: '' for c in COLS} | _row('0000000001', '2023-12-31', 'a1') | {'ticker': 'ABC'})
+    rs = tmp_path / 'u.csv'; rs.write_text('rank,company_id,cik,ticker\n1,5,0000000009,NEWCO\n')
+    ext = tmp_path / 'ext'; ext.mkdir()
+    (ext / 'filings.json').write_text(json.dumps([dict(cik='9', a='n1'), dict(cik='1', a='a1'), dict(cik='5', a='z')]))
+    work = tmp_path / 'w'
+    dr.main(['prepare', '--repo', str(repo), '--work', str(work), '--mode', 'dispatch', '--tickers', 'NEWCO,ABC',
+             '--extract', str(ext), '--rank-source', str(rs)])
+    sc = json.load(open(work / 'scope.json'))
+    assert sc == dict(tickers=['ABC', 'NEWCO'], ciks=['0000000001', '0000000009'], new=['NEWCO'])
+    assert sorted(f['a'] for f in json.load(open(work / 'x' / 'filings.json'))) == ['a1', 'n1']
+    assert [f['a'] for f in json.load(open(work / 'filings-new.json'))] == ['n1']
+    assert sorted(csv.reader(open(work / 'x' / 'tk.csv'))) == [['ABC', '0000000001'], ['NEWCO', '0000000009']]
+
+
+def test_resolve_writes_the_first_file_of_an_onboarded_company(tmp_path, monkeypatch):
+    """Mutation: read the old file unconditionally -> FileNotFoundError and the whole batch fails."""
+    import json, types
+    repo = tmp_path / 'repo'
+    rdir = repo / 'data-team' / 'tags' / 'line_map' / 'resolver'; rdir.mkdir(parents=True)
+    work = tmp_path / 'w'; (work / 'x').mkdir(parents=True)
+    json.dump(dict(tickers=['NEWCO'], ciks=['0000000009'], new=['NEWCO']), open(work / 'scope.json', 'w'))
+    monkeypatch.setattr(dr.subprocess, 'run', lambda *a, **k: None)
+    import scrooner_pipeline.mapper.resolver_files as rf
+
+    def split(src, out, prune=False):
+        out.mkdir(parents=True)
+        with open(out / 'NEWCO.csv', 'w', newline='') as fh:
+            w = csv.DictWriter(fh, fieldnames=COLS); w.writeheader(); w.writerow({c: '' for c in COLS} | _row('0000000009', '2024-12-31', 'n1') | {'ticker': 'NEWCO'})
+        return {'NEWCO': 1}
+    monkeypatch.setattr(rf, 'split_all110', split)
+    dr.cmd_resolve(types.SimpleNamespace(repo=str(repo), work=str(work), version='.96.d9'))
+    assert (rdir / 'NEWCO.csv').is_file()
+    assert json.load(open(work / 'changed.json')) == dict(changed=['NEWCO'], values_changed=1)

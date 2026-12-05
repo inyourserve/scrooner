@@ -9,7 +9,8 @@ resolver/<TICKER>.csv and rules/filing_read_cells.csv for the companies in scope
 Subcommands (paths are repo-relative unless absolute; nothing here touches a database or sec.gov):
   fsn-new-ciks FSN_ROWS.csv                 companies of the resolver set with an FSN annual filing newer than their resolver
                                             output (FSN_ROWS.csv: cik,accession,form,period from fsn.filing) -> comma list
-  scope --mode push|extract|dispatch ...    the tickers to refresh -> JSON {tickers, ciks}
+  scope --mode push|extract|dispatch ...    the tickers to refresh -> JSON {tickers, ciks, new}; extract and dispatch onboard
+                                            companies with no resolver file through the rank source (universe_5000.csv)
   covers MANIFEST.json CIKS                 exit 0 when the extract's manifest holds every CIK
   next-version                              the next data-refresh version from CHANGELOG.md (.89 -> .89.d1, .89.d1 -> .89.d2)
   prepare / resolve / oracle / gate / changelog   the steps of one attempt (see the workflow)
@@ -47,6 +48,7 @@ FIX_RE = re.compile(r'(?:^|/)open-shown-fixes/([A-Z0-9][A-Z0-9.\-]{0,11})-\d{4}-
 ANNUAL_FORMS = ('10-K', '20-F', '40-F')   # the extract's annual forms (tools/extract.sql: form in ('10-K','20-F','40-F'))
 MIN_PERIOD = '2014-06-01'                 # the extract's window (same line)
 TOL = D('0.0006')                         # the oracle tolerance, 0.06% of the read
+RANK_SOURCE = REPO / 'doc' / 'data-moat' / 'team' / 'top1000' / 'universe_5000.csv'   # orchestrator/cohort.py SUMMARY
 VER_RE = re.compile(r'^\|\s*\.(\d+)(?:\.d(\d+))?\s*\|')
 
 
@@ -120,21 +122,45 @@ def cells_changed_tickers(old_rows, new_rows) -> set[str]:
     return {t for t in set(o) | set(n) if o.get(t) != n.get(t)}
 
 
-def scope(mode: str, tick_cik: dict[str, str], changed_paths=(), old_cells=(), new_cells=(), extract_ciks=(), tickers=()) -> list[str]:
-    """The tickers to refresh. Only tickers with a resolver file are in scope (a new company is onboarding, not a refresh).
-      push:     tickers of the changed fix files + tickers whose imported read cells changed
+def rank_source_ciks(path: Path = None) -> dict[str, str]:
+    """ticker -> company cik (10 digits) from the orchestrator's rank source (rank,company_id,cik,ticker,...). The ticker map of
+    a company that has no resolver file yet; rows without a ticker are left out (a resolver file is named by its ticker)."""
+    p = Path(path) if path else RANK_SOURCE
+    if not p.is_file(): return {}
+    out = {}
+    for r in read_csv(p):
+        t, c = (r.get('ticker') or '').strip(), (r.get('cik') or '').strip()
+        if t and c.isdigit(): out.setdefault(t, c.zfill(10))
+    return out
+
+
+def scope(mode: str, tick_cik: dict[str, str], changed_paths=(), old_cells=(), new_cells=(), extract_ciks=(), tickers=(),
+          onboard: dict[str, str] | None = None) -> list[str]:
+    """The tickers to refresh.
+      push:     tickers of the changed fix files + tickers whose imported read cells changed (resolver companies only)
       extract:  tickers whose company cik is in the extract's CIK list
-      dispatch: the given tickers, all when none"""
+      dispatch: the given tickers, all resolver companies when none
+    Onboarding (2026-12-06): in extract and dispatch mode a company without a resolver file is in scope when `onboard` (the rank
+    source's ticker -> cik) names it. Before, scope kept only tickers that already had a file, so the orchestrator's resolver
+    batch (FSN companies with NO file, ops.work_item blocked_on_resolver) was dropped to an empty scope on every run and
+    ~1,650 items never drained. A push of a fix file never onboards (a read of a company the resolver has not seen waits)."""
+    onboard = {t: c for t, c in (onboard or {}).items() if t not in tick_cik and c not in set(tick_cik.values())}
     if mode == 'push':
         want = fix_file_tickers(changed_paths) | cells_changed_tickers(old_cells, new_cells)
-    elif mode == 'extract':
+        return sorted(t for t in want if t in tick_cik)
+    if mode == 'extract':
         ck = {str(c).strip().zfill(10) for c in extract_ciks if str(c).strip()}
-        want = {t for t, c in tick_cik.items() if c in ck}
+        want = {t for t, c in tick_cik.items() if c in ck} | {t for t, c in onboard.items() if c in ck}
     elif mode == 'dispatch':
         want = {t.strip() for t in tickers if t.strip()} or set(tick_cik)
     else:
         raise ValueError(mode)
-    return sorted(t for t in want if t in tick_cik)
+    return sorted(t for t in want if t in tick_cik or t in onboard)
+
+
+def scope_ciks(sc, tick_cik: dict[str, str], onboard: dict[str, str]) -> dict[str, str]:
+    """ticker -> cik for the scope: a resolver file's cik wins over the rank source's."""
+    return {t: tick_cik.get(t) or onboard[t] for t in sc}
 
 
 def covers(manifest_ciks: str, need) -> bool:
@@ -262,24 +288,28 @@ def cmd_prepare(a):
     rdir, rules = resolver_dir(repo), repo / 'data-team' / 'tags' / 'line_map' / 'rules'
     work.mkdir(parents=True, exist_ok=True)
     tick_cik = ticker_ciks(rdir)
+    onboard = rank_source_ciks(Path(a.rank_source) if a.rank_source else repo / RANK_SOURCE.relative_to(REPO))
     fix_files = sorted(str(p) for p in (repo / 'data-team' / 'strategy' / 'open-shown-fixes').glob('*.csv'))
     kept, skipped = filing_reads.import_files(str(rdir), fix_files)
     old_cells = read_csv(rules / 'filing_read_cells.csv') if (rules / 'filing_read_cells.csv').exists() else []
     new_cells = [{k: ('' if v is None else str(v)) for k, v in r.items()} for r in kept]
     sc = scope(a.mode, tick_cik, changed_paths=(a.changed or '').split(','), old_cells=old_cells, new_cells=new_cells,
-               extract_ciks=(a.extract_ciks or '').split(','), tickers=(a.tickers or '').split(','))
+               extract_ciks=(a.extract_ciks or '').split(','), tickers=(a.tickers or '').split(','), onboard=onboard)
+    sck = scope_ciks(sc, tick_cik, onboard)
+    new_cos = sorted(t for t in sc if t not in tick_cik)
     _write_csv(rules / 'filing_read_cells.csv', merge_cells(old_cells, new_cells, sc), filing_reads.OUT_COLS)
     _write_csv(work / 'skipped.csv', skipped, filing_reads.OUT_COLS + ['reason'])
     shutil.rmtree(work / 'before', ignore_errors=True); shutil.copytree(rdir, work / 'before')
-    json.dump(dict(tickers=sc, ciks=sorted({tick_cik[t] for t in sc})), open(work / 'scope.json', 'w'))
-    print(json.dumps(dict(tickers=len(sc), scope=sc if len(sc) <= 25 else f'{len(sc)} companies')))
+    json.dump(dict(tickers=sc, ciks=sorted(set(sck.values())), new=new_cos), open(work / 'scope.json', 'w'))
+    print(json.dumps(dict(tickers=len(sc), new=len(new_cos), scope=sc if len(sc) <= 25 else f'{len(sc)} companies')))
     if a.extract:   # the resolver input: the extract restricted to the scope's companies, and the filings the resolver has not seen
         ext, x = Path(a.extract), work / 'x'
         shutil.rmtree(x, ignore_errors=True); shutil.copytree(ext, x, ignore=shutil.ignore_patterns('*.jsonl'))
-        ck = {tick_cik[t] for t in sc}
+        ck = set(sck.values())
         filings = [f for f in json.load(open(ext / 'filings.json')) if str(f['cik']).zfill(10) in ck]
         json.dump(filings, open(x / 'filings.json', 'w'))
-        with open(x / 'tk.csv', 'w', newline='') as fh: csv.writer(fh).writerows(sorted((t, c) for t, c in tick_cik.items()))
+        tk = dict(tick_cik) | {t: sck[t] for t in new_cos}   # the resolver names a company's rows by this map (tk.csv: ticker,cik)
+        with open(x / 'tk.csv', 'w', newline='') as fh: csv.writer(fh).writerows(sorted((t, c) for t, c in tk.items()))
         known = {acc for _, accs in latest_by_cik(rdir).values() for acc in accs}
         json.dump([f for f in filings if f['a'] not in known], open(work / 'filings-new.json', 'w'))
         print(f"{len(filings)} filings in scope, {sum(1 for f in filings if f['a'] not in known)} new to the resolver")
@@ -304,7 +334,8 @@ def cmd_resolve(a):
     for t in sc:
         if t not in counts:
             print(f'::warning::{t}: no resolver rows from this extract; its file is kept'); continue
-        new, old = read_csv(work / 'split' / f'{t}.csv'), read_csv(rdir / f'{t}.csv')
+        new = read_csv(work / 'split' / f'{t}.csv')
+        old = read_csv(rdir / f'{t}.csv') if (rdir / f'{t}.csv').is_file() else []   # onboarding: no file yet
         if rows_key(new) == rows_key(old): continue
         ov = {(r['data_point'], r['period_end'], r.get('grain'), r.get('column')): r.get('value') for r in old}
         nvals += sum(1 for r in new if ov.get((r['data_point'], r['period_end'], r.get('grain'), r.get('column'))) != r.get('value'))
@@ -367,6 +398,7 @@ def main(argv=None):
         s.add_argument('--changed', default=''); s.add_argument('--extract-ciks', default=''); s.add_argument('--tickers', default='')
         s.add_argument('--extract', default=''); s.add_argument('--version', default=''); s.add_argument('--run-id', default='local')
         s.add_argument('--extract-run', default=''); s.add_argument('--tests', default=''); s.add_argument('--failure', default=''); s.add_argument('--tests-log', default='')
+        s.add_argument('--rank-source', default='', help='ticker -> cik of companies without a resolver file (default: the orchestrator rank source)')
     a = ap.parse_args(argv)
     if a.cmd == 'fsn-new-ciks':
         print(','.join(c.lstrip('0') for c in new_filing_ciks(latest_by_cik(resolver_dir(Path(a.repo))), read_csv(Path(a.fsn_rows)))))
