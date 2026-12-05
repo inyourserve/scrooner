@@ -411,6 +411,7 @@ def fill_printed_zero_and_comparative(rows, td):
     pz = dict(EXT.get('pz', {}))
     cf = {}
     for (own_a, dp), c in EXT.get('cf', {}).items():   # loc = where the later filing itself resolved the data point
+        if any(x['accession'] == c['accession'] and x['data_point'] == dp and 'fallback_label_rejected' in (x.get('flags') or '').split(';') for x in rows): continue   # X145: the later filing's fallback line is a mistag; its comparative column is the same line
         nodes_loc = next((x.get('nodes') or '' for x in rows if x['accession'] == c['accession'] and x['data_point'] == dp), '')
         m = re.search(r'\[(R[^\]]*|NOTE|BSP|BS parenthetical[^\]]*)\]', nodes_loc)
         cf[(own_a, dp)] = dict(c, loc=c.get('loc') or (m.group(1) if m else 'NOTE'))   # a FY-2 instant is not on the balance-sheet line the later filing resolves
@@ -2198,6 +2199,24 @@ def apply_bank_template(rows, filings):
 NONBANK_DPS = {'accounts_receivable'}   # Dhairya 2026-11-16, confirmed (a) after the ~60 served values (AXP card receivables, C, GS, JPM, SCHW, WFC) were shown: comparability
 
 
+def fallback_label_misfit(R, L, r):
+    """X145 (Stage 3 Resolve, 2026-12-05; Tag Expert ruling X144 finding: C FY2017-20 cost_of_revenue). A roles.csv fallback=Y row serves
+    the element a filer tagged for the role, by element name alone; a filer's mistag (C tags its face line 'Total provisions for credit
+    losses and for benefits and claims' CostOfRevenue) then serves another line's value. The fallback line's own normalized label must
+    fit the role: it matches roles.csv `fallback_label` and does not match `fallback_label_not` (both blank = no label check, the other
+    fallback roles until a ruling adds theirs). Returns the reason text when the printed line does not fit, else None. A fallback read
+    from a note fact has no printed label and is not judged here."""
+    fit, notfit = (R.get('fallback_label') or '').strip(), (R.get('fallback_label_not') or '').strip()
+    if not (fit or notfit) or r.get('r_page') == 'NOTE': return None
+    locs = set(re.findall(r'\[R(\d+)\.htm:(\d+)\]', r.get('nodes') or ''))
+    for l in face(L, R['stmt']):
+        if (str(l['rep']), str(l['ln'])) not in locs: continue
+        lb = norm_label(l['lb'])
+        if (fit and not re.search(fit, lb, re.I)) or (notfit and re.search(notfit, lb, re.I)):
+            return f"the line '{l['lb']}' (R{l['rep']}.htm:{l['ln']}, {l['tag']}) does not fit the {R['data_point']} role (rules/roles.csv fallback_label); the element name alone does not make it the role"
+    return None
+
+
 def role(f, L, arcs, notes, R):
     dp, stmt = R['data_point'], R['stmt']
     if dp in BANK_ONLY and not bank_face(L):
@@ -2788,6 +2807,11 @@ def run(filings, notefacts, tick, td_rows):
                 if c is None or c['status'] != 'no_role': continue      # the tree decided; the role rule is only a fallback
                 r = role(f, L, arcs, notes, R)
                 if r['status'] == 'not_presented': continue
+                bad = fallback_label_misfit(R, L, r)
+                if bad:   # X145: the fallback line's own label does not fit the role (a filer mistag): the cell stays no_role, with the reason
+                    c['flags'] = ';'.join(x for x in (c.get('flags', ''), 'fallback_label_rejected') if x)
+                    c['why'] = f"{c['why']}; X145 fallback rejected: {bad}"
+                    continue
                 c.update(dict(status=r['status'], tags=r['tags'], value=r['value'], r_page=r['r_page'], nodes=r.get('nodes', r['tags']), why='FALLBACK (no calc node): ' + r['why'], source='core_fallback'))
                 continue
             if R['data_point'] in fam:
@@ -2848,6 +2872,7 @@ def run(filings, notefacts, tick, td_rows):
         isread = any(o['data_point'] == 'revenue' and o['status'] in ('mapped', 'component_sum') for o in out if o['accession'] == f['a'])
         for o in out:
             if o['accession'] == f['a'] and o['status'] == 'no_role' and isread and o['data_point'] in ('gross_profit', 'operating_expenses', 'operating_income', 'cost_of_revenue'):
+                if 'fallback_label_rejected' in (o.get('flags') or '').split(';'): continue   # X145: the filer DID print a line under the role's element; 'no line holds the role' would be false: the cell stays open with the reason
                 o.update(status='not_presented', why=f"the income statement of this filing has no {o['data_point']} node (no line holds the role in the filer's tree; rulings C1/S12)", flags='rule:not_printed_statement_role')
     return out
 if __name__ == '__main__':

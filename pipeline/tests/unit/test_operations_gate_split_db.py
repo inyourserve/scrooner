@@ -175,7 +175,10 @@ def _fsn_seed(conn):
     return [a, b], c
 
 
-def test_fsn_freshness_counts_missing_filings_by_age_over_the_cohort_only(conn):
+def test_fsn_freshness_counts_missing_filings_by_age_over_the_cohort_only(conn, monkeypatch):
+    # The note reads the stage the job was given (operations.fsn_freshness_note, e82ae822f), never a fixed claim: set the stage here.
+    monkeypatch.setenv("FSN_NIGHTLY_STAGE", "load")
+    monkeypatch.setenv("HYBRID_NEW_PATH", "off")
     cohort, _outsider = _fsn_seed(conn)
     fsn = load_fsn_freshness(conn, cohort, today=TODAY)
     assert (fsn["cohort_companies"], fsn["companies_behind"], fsn["max_lag_days"]) == (
@@ -197,7 +200,12 @@ def test_fsn_freshness_counts_missing_filings_by_age_over_the_cohort_only(conn):
         "A2",
         "A5",
     ]  # the list the CLI emits, oldest first
-    assert "does not yet prove the FSN path" in fsn["note"]
+    assert "FSN nightly stage: load (fsn.* loaded; no canonical value written)" in fsn["note"]
+    assert "HYBRID_NEW_PATH: off" in fsn["note"]
+    assert "ranked top-1,000" in fsn["note"] and "no fsn.filing accession" in fsn["note"]
+    monkeypatch.delenv("FSN_NIGHTLY_STAGE")
+    unset = load_fsn_freshness(conn, cohort, today=TODAY)["note"]
+    assert "FSN nightly stage: unknown (FSN_NIGHTLY_STAGE is not set in this job" in unset  # a job without the stage cannot claim one
 
 
 def test_fsn_freshness_alert_only_behind_flag(conn):
