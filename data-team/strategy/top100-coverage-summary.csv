@@ -1,24 +1,24 @@
 rank,ticker,company_id,cells,PROVEN,REASON,DERIVED,HELD,DISAGREE,UNCHECKED,BLANK,pageless_proven,pageless_reason,pageless_derived,parts_blank,pct_proven_plus_reason,shown_cells,shown_values,open_shown,hidden_rows,hidden_years,pct_shown_values,pageless_shown,parts_blank_shown,gate_ready,verifier_certified,note,as_of
 1,NVDA,2733,552,523,1,0,0,0,27,1,0,0,0,1,94.9,551,515,36,0,1,93.5,0,1,no,no,,2026-12-05T04:23Z
 2,AAPL,3,552,496,16,0,0,0,29,11,0,0,0,0,92.8,543,493,50,0,9,90.8,0,0,no,no,,2026-12-05T04:23Z
-3,GOOG,9,506,457,22,3,0,0,1,23,0,0,0,0,95.3,484,460,24,1,11,95.0,0,0,no,no,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout",2026-12-05T09:06Z
+3,GOOG,9,506,457,22,3,0,0,1,23,0,0,0,0,95.3,484,460,24,1,11,95.0,0,0,no,no,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout",2026-12-05T09:45Z
 4,MSFT,4,552,516,36,0,0,0,0,0,0,0,0,0,100.0,540,516,24,1,0,95.6,0,0,no,no,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout",2026-12-05T06:30Z
 5,AMZN,2328,506,435,36,22,1,2,0,10,6,0,0,9,97.4,470,457,13,3,3,97.2,6,6,no,no,,2026-12-05T04:23Z
 6,META,5050,506,429,38,11,0,0,27,1,0,0,0,0,94.5,470,440,30,2,14,93.6,0,0,no,no,,2026-12-05T04:23Z
 7,AVGO,5116,493,469,1,0,2,7,1,13,0,0,0,0,95.3,493,464,29,0,0,94.1,0,0,no,no,,2026-12-05T04:23Z
 8,TSLA,4945,506,436,41,0,0,0,11,18,0,0,0,0,94.3,465,435,30,3,8,93.5,0,0,no,no,,2026-12-05T04:23Z
 9,AKTX,2781,506,0,0,0,0,0,0,506,0,0,0,0,0.0,506,0,506,0,0,0.0,0,0,no,no,TEMPLATE_FROM_REGISTRY (no docmap); excluded: wrong mcap: ADS ratio (true $0.016B),2026-12-05T04:23Z
-10,LLY,666,506,460,27,19,0,0,0,0,0,0,0,0,100.0,479,479,0,2,5,100.0,0,0,no,no,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout",2026-12-05T09:00Z
+10,LLY,666,506,460,27,19,0,0,0,0,0,0,0,0,100.0,479,479,0,2,5,100.0,0,0,no,no,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout",2026-12-05T09:39Z
 11,TBLA,2766,401,0,0,0,0,0,0,401,0,0,0,0,0.0,335,0,335,0,66,0.0,0,0,no,no,TEMPLATE_FROM_REGISTRY (no docmap); excluded: wrong mcap: filer diluted shares 1000x (true $0.93B),2026-12-05T04:23Z
 12,MU,1321,539,523,12,0,1,1,0,2,0,0,0,0,99.3,528,522,6,0,11,98.9,0,0,no,no,,2026-12-05T04:23Z
-13,WMT,1134,552,484,44,23,0,0,1,0,0,0,0,0,99.8,508,500,8,3,8,98.4,0,0,no,no,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout",2026-12-05T08:59Z
-14,JPM,1,407,352,47,0,0,1,0,7,0,0,0,0,98.0,363,352,11,4,0,97.0,0,0,no,no,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout",2026-12-05T09:25Z
+13,WMT,1134,552,484,44,23,0,0,1,0,0,0,0,0,99.8,508,500,8,3,8,98.4,0,0,no,no,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout",2026-12-05T09:40Z
+14,JPM,1,407,352,47,0,0,1,0,7,0,0,0,0,98.0,363,352,11,4,0,97.0,0,0,no,no,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout",2026-12-05T10:04Z
 15,AMD,85,506,455,26,11,2,8,2,2,0,0,0,0,97.2,480,466,14,2,4,97.1,0,0,no,no,,2026-12-05T04:23Z
-16,XOM,5351,506,394,110,0,2,0,0,0,1,0,0,0,99.6,418,394,24,8,0,94.3,1,0,no,no,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout",2026-12-05T09:03Z
+16,XOM,5351,506,394,110,0,2,0,0,0,1,0,0,0,99.6,418,394,24,8,0,94.3,1,0,no,no,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout",2026-12-05T09:43Z
 17,V,5718,552,430,105,0,11,0,0,6,0,0,0,0,96.9,447,430,17,8,9,96.2,0,0,no,no,,2026-12-05T04:23Z
 18,SPCX,4257,39,0,0,0,0,0,0,39,0,0,0,0,0.0,39,0,39,0,0,0.0,0,0,no,no,"TEMPLATE_FROM_REGISTRY (no docmap); excluded: keep: mcap UNDERSTATED (true ~$1.92T, ~rank 6)",2026-12-05T04:23Z
 19,JNJ,1164,506,473,22,11,0,0,0,0,0,0,0,0,100.0,484,484,0,2,0,100.0,0,0,yes,yes,,2026-12-05T04:23Z
-20,MA,3932,506,429,77,0,0,0,0,0,0,0,0,0,100.0,429,429,0,7,0,100.0,0,0,no,yes,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout",2026-12-05T08:59Z
+20,MA,3932,506,429,77,0,0,0,0,0,0,0,0,0,100.0,429,429,0,7,0,100.0,0,0,no,yes,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout",2026-12-05T09:40Z
 21,ABBV,2848,506,415,0,27,0,6,58,0,0,0,0,0,87.4,506,442,64,0,0,87.4,0,0,no,no,,2026-12-05T04:23Z
 22,INTC,643,506,482,6,11,0,0,7,0,0,0,0,0,98.6,504,493,11,0,2,97.8,0,0,no,no,,2026-12-05T04:23Z
 23,CVX,1086,506,441,44,13,0,0,7,1,0,0,0,0,98.4,462,454,8,4,0,98.3,0,0,no,no,,2026-12-05T04:23Z
@@ -32,7 +32,7 @@ rank,ticker,company_id,cells,PROVEN,REASON,DERIVED,HELD,DISAGREE,UNCHECKED,BLANK
 31,MRK,1182,506,430,11,31,0,0,34,0,0,0,0,0,93.3,495,462,33,1,0,93.3,0,0,no,yes,,2026-12-05T04:23Z
 32,BAC,716,407,335,67,0,0,1,4,0,0,0,0,0,98.8,341,335,6,6,0,98.2,0,0,no,no,,2026-12-05T04:23Z
 33,RPAY,5007,414,0,0,0,0,0,0,414,0,0,0,0,0.0,414,0,414,0,0,0.0,0,0,no,no,TEMPLATE_FROM_REGISTRY (no docmap); excluded: wrong mcap: filer diluted shares 1000x (true $0.37B),2026-12-05T04:23Z
-34,CAT,251,506,470,0,20,0,5,0,11,0,0,0,0,96.8,495,490,5,1,0,99.0,0,0,no,no,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout",2026-12-05T09:01Z
+34,CAT,251,506,470,0,20,0,5,0,11,0,0,0,0,96.8,495,490,5,1,0,99.0,0,0,no,no,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout",2026-12-05T09:41Z
 35,LRCX,1263,552,549,2,0,0,0,1,0,0,0,0,0,99.8,550,541,9,0,2,98.4,0,0,no,yes,,2026-12-05T04:23Z
 36,GE,608,506,429,49,5,0,1,9,13,2,0,0,0,95.5,460,425,35,2,24,92.4,2,0,no,no,,2026-12-05T04:23Z
 37,AMAT,134,506,473,9,0,0,0,22,2,0,0,0,0,95.3,497,473,24,0,9,95.2,0,0,no,no,,2026-12-05T04:23Z
@@ -76,7 +76,7 @@ rank,ticker,company_id,cells,PROVEN,REASON,DERIVED,HELD,DISAGREE,UNCHECKED,BLANK
 75,PFE,1030,506,463,23,18,0,0,2,0,0,0,0,0,99.6,483,481,2,2,1,99.6,0,0,no,no,,2026-12-05T04:23Z
 76,SCCO,2124,506,452,29,17,7,0,1,0,0,0,0,0,98.4,477,469,8,2,7,98.3,0,0,no,no,,2026-12-05T04:23Z
 77,NEE,1400,484,416,33,3,0,1,3,28,0,0,0,0,93.4,451,417,34,3,0,92.5,0,0,no,no,,2026-12-05T04:23Z
-78,WELL,1421,473,383,78,0,0,3,0,9,0,0,0,0,97.5,397,383,14,6,10,96.5,0,0,no,no,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout",2026-12-05T09:03Z
+78,WELL,1421,473,383,78,0,0,3,0,9,0,0,0,0,97.5,397,383,14,6,10,96.5,0,0,no,no,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout",2026-12-05T09:42Z
 79,TJX,1158,552,470,48,22,2,1,2,7,0,0,0,4,97.8,504,492,12,4,0,97.6,0,4,no,no,,2026-12-05T04:23Z
 80,DHR,1190,506,479,15,11,0,0,0,1,0,0,0,0,99.8,491,490,1,1,4,99.8,0,0,no,no,,2026-12-05T04:23Z
 81,T,1359,506,451,22,15,0,11,3,4,0,0,0,0,96.4,491,463,28,1,4,94.3,0,0,no,no,,2026-12-05T04:23Z
@@ -88,7 +88,7 @@ rank,ticker,company_id,cells,PROVEN,REASON,DERIVED,HELD,DISAGREE,UNCHECKED,BLANK
 87,STX,3886,552,540,0,12,0,0,0,0,0,0,0,0,100.0,552,551,1,0,0,99.8,0,0,no,no,,2026-12-05T04:23Z
 88,UBER,2787,414,362,39,9,0,0,2,2,0,0,0,2,99.0,384,371,13,2,14,96.6,0,2,no,no,,2026-12-05T04:23Z
 89,ACN,5943,552,494,31,24,0,0,2,1,0,0,0,0,99.5,521,517,4,2,7,99.2,0,0,no,no,,2026-12-05T04:23Z
-90,CB,1813,407,357,41,0,0,9,0,0,6,0,0,12,97.8,385,357,28,2,0,92.7,6,12,no,no,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout",2026-12-05T09:05Z
+90,CB,1813,407,357,41,0,0,9,0,0,6,0,0,12,97.8,385,357,28,2,0,92.7,6,12,no,no,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout",2026-12-05T09:45Z
 91,MPC,2376,506,470,14,17,0,3,1,1,0,0,0,0,99.0,494,486,8,1,1,98.4,0,0,no,no,,2026-12-05T04:23Z
 92,VLO,2529,506,438,34,32,0,0,0,2,0,0,0,0,99.6,473,470,3,3,0,99.4,0,0,no,no,,2026-12-05T04:23Z
 93,LMT,1975,506,472,22,0,11,0,1,0,0,0,0,0,97.6,484,472,12,2,0,97.5,0,0,no,no,,2026-12-05T04:23Z
