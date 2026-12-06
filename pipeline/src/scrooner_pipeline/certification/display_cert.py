@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from scrooner_pipeline.certification import draw_check as dck
+from scrooner_pipeline.certification import tag_equivalence as teq
 
 SHOWN = "SHOWN_VALUE"
 HIDDEN_ROW = "HIDDEN_ROW"
@@ -588,6 +589,10 @@ class FactSource(Protocol):
         self, keys: Iterable[tuple[str, str, str, int]]
     ) -> list[tuple]: ...
 
+    def face_lines(
+        self, accessions: Iterable[str], tags: Iterable[str]
+    ) -> list[tuple]: ...
+
 
 FACT_SQL = """
 select f.accession, t.tag, v.ddate::text, v.qtrs, coalesce(d.segments, '') as segments, v.value,
@@ -737,6 +742,21 @@ left join lateral (
 )
 
 
+# The face lines of a filing's elements (fsn.line holds the face statements only), each with its own calc parents in that filing:
+# the evidence tag_equivalence.face_successor reads to accept a renamed element as the same printed line.
+FACE_LINES_SQL = """
+select f.accession, t.tag, l.stmt, l.report, l.line, coalesce(l.plabel, ''),
+       coalesce(array_agg(distinct pt.tag || ':' || ca.weight) filter (where pt.tag is not null), '{}')
+from fsn.filing f
+join fsn.line l on l.filing_id = f.id
+join fsn.tag t on t.id = l.tag_id
+left join fsn.calc_arc ca on ca.filing_id = f.id and ca.child_tag_id = l.tag_id
+left join fsn.tag pt on pt.id = ca.parent_tag_id
+where f.accession = any(%(acc)s) and t.tag = any(%(tags)s)
+group by 1, 2, 3, 4, 5, 6
+"""
+
+
 def _same_at_precision(a: Decimal, b: Decimal, d: int) -> bool:
     """Equal at the coarser XBRL precision d (a later 10-Q printing 1.7B for 1,693M is rounding, not a restatement)."""
     if d >= 0:
@@ -850,7 +870,9 @@ def restate_decisions(
         {
             (acc, t, pe, q)
             for dp, _, pe, q, acc, ks, _ in todo
-            for t in [x for x, _, _ in ks] + identity_tags(dp)
+            for t in [x for x, _, _ in ks]
+            + [e for x, _, _ in ks for e in teq.successors(x)]
+            + identity_tags(dp)
         }
     )
     if not allkeys:
@@ -858,13 +880,17 @@ def restate_decisions(
     rows: dict[tuple, list[tuple]] = defaultdict(list)
     for r in source.restate_prints(allkeys):
         rows[(r[0], r[1], r[2], int(r[3]))].append(r)
-    out = []
+    prepared = []
     for dp, fy, pe, q, acc, ks, shown in todo:
         by_filing: dict[str, tuple[Any, dict[str, tuple]]] = {}
         base_got: dict[
             str, tuple
         ] = {}  # the filing the shown copy came from (RESTATE_PRINTS_SQL returns it as lf = bf)
-        for t in [x for x, _, _ in ks] + identity_tags(dp):
+        for t in (
+            [x for x, _, _ in ks]
+            + [e for x, _, _ in ks for e in teq.successors(x)]
+            + identity_tags(dp)
+        ):
             for r in rows.get((acc, t, pe, q), ()):
                 if r[4] == acc:
                     base_got[t] = r
@@ -873,9 +899,28 @@ def restate_decisions(
         if not by_filing:
             continue
         later_acc, (_, got) = max(by_filing.items(), key=lambda kv: kv[1][0])
+        prepared.append((dp, fy, pe, q, acc, ks, shown, later_acc, got, base_got))
+    renamed = _renamed_parts(prepared, source)
+    out = []
+    for dp, fy, pe, q, acc, ks, shown, later_acc, got, base_got in prepared:
+        ren = renamed.get((acc, later_acc), {})
+        mine = {t for t, _, _ in ks}
+        swap = {
+            t: ren[t]
+            for t, _, _ in ks
+            if (got.get(t) is None or got[t][6] is None)
+            and t in ren
+            and ren[t] not in mine
+            and got.get(ren[t]) is not None
+            and got[ren[t]][6] is not None
+        }
+        if len(set(swap.values())) < len(swap):
+            swap = {}  # two parts onto one renamed line: never double count
+        if swap:
+            got = {**got, **{t: got[e] for t, e in swap.items()}}
         missing = [t for t, _, _ in ks if got.get(t) is None or got[t][6] is None]
-        used = tuple((t, sg) for t, _, sg in ks)
-        how = f"{'+'.join(t for t, _, _ in ks)} at {pe}"
+        used = tuple((swap.get(t, t), sg) for t, _, sg in ks)
+        how = f"{'+'.join(t + (f'=>{swap[t]}' if t in swap else '') for t, _, _ in ks)} at {pe}"
         if missing:
             ident = _identity_total(dp, got, base_got, shown)
             if ident[0] != "ok":
@@ -929,6 +974,44 @@ def restate_decisions(
                     used,
                 )
             )
+    return out
+
+
+def _renamed_parts(
+    prepared: list[tuple], source
+) -> dict[tuple[str, str], dict[str, str]]:
+    """(base accession, later accession) -> {old part tag: the one successor element (tag_equivalence map) the two filings'
+    face lines show to be the same printed line}. Only parts the later filing lacks, with a map successor it prints, are
+    asked; a source without face_lines (an older bundle) renames nothing and the cell stays REVIEW."""
+    want: dict[tuple[str, str], dict[str, tuple[str, ...]]] = {}
+    for _dp, _fy, _pe, _q, acc, ks, _shown, later_acc, got, _base in prepared:
+        for t, _, _ in ks:
+            if got.get(t) is not None and got[t][6] is not None:
+                continue
+            cands = tuple(
+                e
+                for e in teq.successors(t)
+                if got.get(e) is not None and got[e][6] is not None
+            )
+            if cands:
+                want.setdefault((acc, later_acc), {})[t] = cands
+    if not want or not hasattr(source, "face_lines"):
+        return {}
+    accs = sorted({a for pair in want for a in pair})
+    tags = sorted({x for m in want.values() for t, cs in m.items() for x in (t, *cs)})
+    lines: dict[str, dict[str, list[teq.FaceLine]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for r in source.face_lines(accs, tags):
+        lines[r[0]][r[1]].append(
+            (str(r[2]), int(r[3]), int(r[4]), str(r[5] or ""), frozenset(r[6] or ()))
+        )
+    out: dict[tuple[str, str], dict[str, str]] = {}
+    for (acc, later_acc), m in want.items():
+        for t, cs in m.items():
+            new = teq.face_successor(t, cs, lines[acc], lines[later_acc])
+            if new is not None:
+                out.setdefault((acc, later_acc), {})[t] = new
     return out
 
 
@@ -1052,6 +1135,11 @@ class SqlFactSource:
             },
         )
 
+    def face_lines(self, accessions, tags):
+        return self._q(
+            FACE_LINES_SQL, {"acc": sorted(set(accessions)), "tags": sorted(set(tags))}
+        )
+
     def report_pages(self, accessions):
         rows = self._q(REPORT_PAGES_SQL, {"acc": sorted(set(accessions))})
         return {acc: set(p) for acc, p in rows}
@@ -1124,6 +1212,10 @@ class BundleFactSource:
             for r in self.b.get("restate_prints", [])
             if (r[0], r[1], r[2], int(r[3])) in ks
         ]
+
+    def face_lines(self, accessions, tags):
+        acc, tg = set(accessions), set(tags)
+        return [r for r in self.b.get("face_lines", []) if r[0] in acc and r[1] in tg]
 
     def report_pages(self, accessions):
         acc = set(accessions)

@@ -42,6 +42,7 @@ This is the only tag library. `build_library.py` is the only builder; everything
 | `coverage.json` | Row counts and coverage (below). |
 | `learn_from_filings.py`, `learned_elements.csv`, `learned_labels.csv` | The learning step above. |
 | `proof_by_tag.csv` / `proof_by_tag.sql` | analytics.cell_proof aggregated by shown tag. The SQL refreshes it (read-only). |
+| `tag-equivalence.csv` | Hand-curated, one row per filer retag (old element, new element, the face line that evidences it). With every successor in `taxonomy/deprecations.csv` it is the ONE tag-equivalence map (`certification/tag_equivalence.py`) the restate check (`display_cert.restate_decisions`, so also the resolver's authority rule) uses when the latest face-column filing renamed a part; a pair counts for a cell only when the two filings print it as the same face line (label, or line position and calc parent). |
 
 ## Columns (matching the DB schema: element, taxonomy, data_point, rule_id, polarity, family, deprecated_by, replaces, statements and positions, companies, proven_cells, certified_cells, known_problems, links, last_verified)
 
