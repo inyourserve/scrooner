@@ -252,6 +252,22 @@ def test_debt_does_not_double_count_leases_inside_face_tag():
     assert dc.check_debt(debt_cell("100"), facts).result == "MATCH"
 
 
+def test_debt_lease_inside_a_face_line_by_the_filings_calc_is_not_added():
+    # SCHW FY2020 (approver census 'wrong' a1637b23c): 0000316709-21-000012 calc LongTermDebt = SeniorNotes
+    # + FinanceLeaseLiability - discounts; the 6 lease is inside the face LongTermDebt 13,632
+    facts = [
+        fact("LongTermDebt", "13632", qtrs=0),
+        fact("FinanceLeaseLiability", "6", qtrs=0, reports=()),
+    ]
+    arc = dc.dck.CalcArc(ACC, 4, "LongTermDebt", "FinanceLeaseLiability", 1)
+    r = dc.check_debt(debt_cell("13632"), facts, [arc])
+    assert r.result == "MATCH" and "FinanceLeaseLiability in LongTermDebt" in r.evidence
+    # without the calc arc (or an arc of another filing) the note lease is added, as before
+    assert dc.check_debt(debt_cell("13632"), facts).result == "MISMATCH"
+    other = dc.dck.CalcArc("0000000000-00-000000", 4, "LongTermDebt", "FinanceLeaseLiability", 1)
+    assert dc.check_debt(debt_cell("13632"), facts, [other]).result == "MISMATCH"
+
+
 def test_debt_prefers_components_over_longtermdebt_total():
     facts = [
         fact("LongTermDebt", "110", qtrs=0),

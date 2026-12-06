@@ -1456,10 +1456,14 @@ class DebtCheck:
     evidence: str
 
 
-def check_debt(c: Cell, facts: list[Fact]) -> DebtCheck:
+def check_debt(
+    c: Cell, facts: list[Fact], calc: list[dck.CalcArc] | None = None
+) -> DebtCheck:
     """Rebuild total_debt from the cited filing's own facts at the year end: every undimensioned
     face debt-family fact presented on the balance sheet, plus the lease total from the notes
-    unless the face debt tags already include leases or carry the lease lines themselves."""
+    unless the face debt tags already include leases or carry the lease lines themselves, or the
+    filing's own calculation tree puts the lease inside a face debt line (`calc`: SCHW FY2020
+    LongTermDebt 13,632 = SeniorNotes + FinanceLeaseLiability 6 - discounts, 0000316709-21-000012)."""
     acc = c.parts[0].accession if c.parts else c.accession
     at = [
         f
@@ -1495,7 +1499,21 @@ def check_debt(c: Cell, facts: list[Fact]) -> DebtCheck:
         if (set(face) & (LEASE_INCLUSIVE_FACE | LEASE_TAGS))
         else "no lease facts"
     )
-    if not set(face) & (LEASE_INCLUSIVE_FACE | LEASE_TAGS):
+    inside = sorted(
+        {
+            (a.child, a.parent)
+            for a in calc or ()
+            if a.accession == acc
+            and a.parent in face
+            and a.child in LEASE_TAGS
+            and a.weight > 0
+        }
+    )
+    if inside and not set(face) & (LEASE_INCLUSIVE_FACE | LEASE_TAGS):
+        lease_ev = "leases inside face lines by the filing's calc: " + ", ".join(
+            f"{ch} in {pa}" for ch, pa in inside
+        )
+    elif not set(face) & (LEASE_INCLUSIVE_FACE | LEASE_TAGS):
         tot = sorted(
             (
                 f
@@ -2197,7 +2215,9 @@ def certify(
         else check_cell(c, facts, face, rpages)
         for c in p.sample
     ]
-    run.debt = [check_debt(c, facts) for c in p.debt]
+    debt_acc = {c.parts[0].accession if c.parts else c.accession for c in p.debt}
+    debt_calc = dck.read_calc(source, {a for a in debt_acc if a})
+    run.debt = [check_debt(c, facts, debt_calc) for c in p.debt]
     run.reads = dict(reads or {})
     try:
         run.auto = auto_check(p.sample, source)
