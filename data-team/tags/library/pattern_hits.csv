@@ -95,6 +95,11 @@ P01,XOM,accounts_receivable,2025-12-31,,0000034088-24-000018,resolver,resolver,"
 P01,XOM,accounts_receivable,2026-12-31,,0000034088-25-000010,resolver,resolver,"quote states 162 (x1000000) for about FY2026; no served cell carries it; quote: FY2024 10-K 0000034088-25-000010 R66.htm Additional Working Capital Information, Schedule of Notes and Accounts Receivable ($ in millions, Dec. 31, 2024 | Dec. "
 P01,XOM,accounts_receivable,2027-12-31,,0000034088-26-000045,resolver,resolver,"quote states 270 (x1000000) for about FY2027; no served cell carries it; quote: FY2025 10-K 0000034088-26-000045 R84.htm Additional Working Capital Information, Schedule of Notes and Accounts Receivable ($ in millions, Dec. 31, 2025 | Dec. "
 P01,XOM,sbc,2013-12-31,,0000034088-15-000013,resolver,resolver,"quote states 854 (x1000000) for about FY2013; no served cell carries it; quote: The compensation cost charged against income for the restricted stock and restricted stock units was $831 million, $854 million and $854 million for 2014, 2013 "
+P03,BMNR,shares_outstanding,2024-08-31,CommonStockSharesOutstanding,0001493152-25-024679,resolver,resolver,shares_outstanding=2495 vs net income/basic EPS = 2494320: off by 10^-3
+P03,BMNR,weighted_basic_shares,2022-08-31,WeightedAverageNumberOfSharesOutstandingBasic,0001683168-22-008295,resolver,resolver,weighted_basic_shares=108 vs net income/basic EPS = 40104660: off by 10^-6
+P03,BMNR,weighted_basic_shares,2023-08-31,WeightedAverageNumberOfSharesOutstandingBasic,0001683168-23-008832,resolver,resolver,weighted_basic_shares=123 vs net income/basic EPS = 49297680: off by 10^-6
+P03,BMNR,weighted_diluted_shares,2022-08-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001683168-22-008295,resolver,resolver,weighted_diluted_shares=108 vs net income/basic EPS = 40104660: off by 10^-6
+P03,BMNR,weighted_diluted_shares,2023-08-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001683168-23-008832,resolver,resolver,weighted_diluted_shares=123 vs net income/basic EPS = 49297680: off by 10^-6
 P03,COP,weighted_basic_shares,2015-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001193125-16-472901,export,export,weighted_basic_shares=1241919 vs net income/basic EPS = 1236871508: off by 10^-3
 P03,COP,weighted_basic_shares,2016-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001193125-17-050077,export,export,weighted_basic_shares=1245440 vs net income/basic EPS = 1242268041: off by 10^-3
 P03,COP,weighted_basic_shares,2017-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001193125-18-049729,export,export,weighted_basic_shares=1221038 vs net income/basic EPS = 1221428571: off by 10^-3
@@ -120,14 +125,25 @@ P03,EG,weighted_diluted_shares,2019-12-31,WeightedAverageNumberOfDilutedSharesOu
 P03,EG,weighted_diluted_shares,2020-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001095073-21-000006,resolver,resolver,weighted_diluted_shares=39734 vs net income/basic EPS = 20434817: off by 10^-3
 P03,EG,weighted_diluted_shares,2021-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001095073-22-000005,resolver,resolver,weighted_diluted_shares=39304 vs net income/basic EPS = 32236526: off by 10^-3
 P03,EXE,shares_outstanding,2019-12-31,CommonStockSharesIssued,0000895126-20-000061,resolver,resolver,shares_outstanding=1949314008 vs net income/basic EPS = 6163698: off by 10^3
+P03,FRHC,weighted_basic_shares,2021-03-31,WeightedAverageNumberOfSharesOutstandingBasic,0001654954-21-006880,resolver,resolver,weighted_basic_shares=58388445000 vs net income/basic EPS = 58457031: off by 10^3
+P03,FRHC,weighted_basic_shares,2023-03-31,WeightedAverageNumberOfSharesOutstandingBasic,0000924805-23-000076,resolver,resolver,weighted_basic_shares=58629580000 vs net income/basic EPS = 58611429: off by 10^3
+P03,FRHC,weighted_basic_shares,2024-03-31,WeightedAverageNumberOfSharesOutstandingBasic,0000924805-24-000041,resolver,resolver,weighted_basic_shares=58958363000 vs net income/basic EPS = 58959098: off by 10^3
+P03,FRHC,weighted_diluted_shares,2021-03-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001654954-21-006880,resolver,resolver,weighted_diluted_shares=58442921000 vs net income/basic EPS = 58457031: off by 10^3
+P03,FRHC,weighted_diluted_shares,2023-03-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000924805-23-000076,resolver,resolver,weighted_diluted_shares=59504811000 vs net income/basic EPS = 58611429: off by 10^3
+P03,FRHC,weighted_diluted_shares,2024-03-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000924805-24-000041,resolver,resolver,weighted_diluted_shares=59362982000 vs net income/basic EPS = 58959098: off by 10^3
 P03,HIG,shares_outstanding,2015-12-31,CommonStockSharesOutstanding,0000874766-16-000046,resolver,resolver,shares_outstanding=401821000000 vs net income/basic EPS = 415308642: off by 10^3
 P03,HIG,shares_outstanding,2016-12-31,CommonStockSharesOutstanding,0000874766-17-000010,resolver,resolver,shares_outstanding=373949000000 vs net income/basic EPS = 387878788: off by 10^3
 P03,IDXX,shares_outstanding,2014-12-31,CommonStockOtherSharesOutstanding,0000874716-15-000003,resolver,resolver,shares_outstanding=118000 vs net income/basic EPS = 99948352: off by 10^-3
 P03,IDXX,shares_outstanding,2015-12-31,CommonStockOtherSharesOutstanding,0000874716-16-000020,resolver,resolver,shares_outstanding=240000 vs net income/basic EPS = 92791304: off by 10^-3
 P03,IDXX,shares_outstanding,2016-12-31,CommonStockOtherSharesOutstanding,0000874716-17-000004,resolver,resolver,shares_outstanding=231000 vs net income/basic EPS = 89896761: off by 10^-3
 P03,IDXX,shares_outstanding,2017-12-31,CommonStockOtherSharesOutstanding,0000874716-18-000005,resolver,resolver,shares_outstanding=229000 vs net income/basic EPS = 87714667: off by 10^-3
+P03,MDGL,weighted_basic_shares,2014-12-31,WeightedAverageNumberOfShareOutstandingBasicAndDiluted,0001047469-15-002022,resolver,resolver,weighted_basic_shares=167 vs net income/basic EPS = 99035632: off by 10^-6
+P03,MDGL,weighted_diluted_shares,2014-12-31,WeightedAverageNumberOfShareOutstandingBasicAndDiluted,0001047469-15-002022,resolver,resolver,weighted_diluted_shares=167 vs net income/basic EPS = 99035632: off by 10^-6
 P03,NTNX,weighted_diluted_shares,2025-07-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001193125-25-213801,resolver,resolver,weighted_diluted_shares=294083 vs net income/basic EPS = 269094286: off by 10^-3
 P03,NTNX,weighted_diluted_shares,2026-07-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001193125-26-394793,resolver,resolver,weighted_diluted_shares=292183 vs net income/basic EPS = 268598396: off by 10^-3
+P03,OHI,weighted_diluted_shares,2015-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001571049-16-012234,resolver,resolver,weighted_diluted_shares=180508 vs net income/basic EPS = 172710769: off by 10^-3
+P03,RGEN,weighted_diluted_shares,2018-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001193125-19-060645,resolver,resolver,weighted_diluted_shares=45471 vs net income/basic EPS = 43728947: off by 10^-3
+P03,RGEN,weighted_diluted_shares,2022-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000950170-23-003793,resolver,resolver,weighted_diluted_shares=57455 vs net income/basic EPS = 55510149: off by 10^-3
 P03,RTX,shares_outstanding,2015-12-31,,0000101829-16-000050,export,export,shares_outstanding=838344 vs net income/basic EPS = 872477064: off by 10^-3
 P03,RTX,shares_outstanding,2016-12-31,,0000101829-17-000007,export,export,shares_outstanding=808701 vs net income/basic EPS = 817961165: off by 10^-3
 P03,RTX,shares_outstanding,2017-12-31,,0000101829-18-000005,export,export,shares_outstanding=799130 vs net income/basic EPS = 790277778: off by 10^-3
@@ -170,6 +186,7 @@ P04,BMY,shares_outstanding,2023-12-31,CommonStockSharesIssued,0000014272-24-0000
 P04,BMY,shares_outstanding,2024-12-31,CommonStockSharesIssued,0000014272-25-000039,resolver,resolver,CommonStockSharesIssued=2900000000.0000 at R6.htm:9 is an exact multiple of 100M
 P04,BMY,shares_outstanding,2025-12-31,CommonStockSharesIssued,0000014272-26-000004,resolver,resolver,CommonStockSharesIssued=2900000000.0000 at R6.htm:9 is an exact multiple of 100M
 P04,CAH,weighted_basic_shares,2019-06-30,WeightedAverageNumberOfSharesOutstandingBasic,0000721371-19-000090,resolver,resolver,WeightedAverageNumberOfSharesOutstandingBasic=300000000.0000 at R2.htm:23 is an exact multiple of 100M
+P04,COO,weighted_diluted_shares,2025-10-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001628280-25-055615,resolver,resolver,WeightedAverageNumberOfDilutedSharesOutstanding=200000000.0000 at R3.htm:18 is an exact multiple of 100M
 P04,CSX,weighted_basic_shares,2020-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0000277948-23-000006,resolver,resolver,WeightedAverageNumberOfSharesOutstandingBasic=2300000000.0000 at R3.htm:21 is an exact multiple of 100M
 P04,CVS,shares_outstanding,2022-12-31,CommonStockSharesOutstanding,0000064803-23-000009,resolver,resolver,CommonStockSharesOutstanding=1300000000.0000 at BSP is an exact multiple of 100M
 P04,DUK,shares_outstanding,2016-12-31,CommonStockSharesOutstanding,0001326160-17-000016,resolver,resolver,CommonStockSharesOutstanding=700000000.0000 at BSP is an exact multiple of 100M
@@ -195,6 +212,7 @@ P04,GM,shares_outstanding,2023-12-31,CommonStockSharesOutstanding,0001467858-24-
 P04,HPQ,weighted_diluted_shares,2023-10-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000047217-23-000100,resolver,resolver,WeightedAverageNumberOfDilutedSharesOutstanding=1000000000.0000 at R3.htm:21 is an exact multiple of 100M
 P04,MSFT,weighted_basic_shares,2018-06-30,WeightedAverageNumberOfSharesOutstandingBasic,0001564590-18-019062,resolver,resolver,WeightedAverageNumberOfSharesOutstandingBasic=7700000000.0000 at R2.htm:23 is an exact multiple of 100M
 P04,NEM,shares_outstanding,2020-12-31,CommonStockSharesOutstanding,0001164727-21-000027,resolver,resolver,CommonStockSharesOutstanding=800000000.0000 at BSP is an exact multiple of 100M
+P04,OGE,weighted_diluted_shares,2017-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001021635-18-000015,resolver,resolver,WeightedAverageNumberOfDilutedSharesOutstanding=200000000.0000 at R2.htm:29 is an exact multiple of 100M
 P04,ORCL,weighted_basic_shares,2022-05-31,WeightedAverageNumberOfSharesOutstandingBasic,0001564590-22-023675,resolver,resolver,WeightedAverageNumberOfSharesOutstandingBasic=2700000000.0000 at R4.htm:28 is an exact multiple of 100M
 P04,PEG,weighted_diluted_shares,2023-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001628280-24-006885,resolver,resolver,WeightedAverageNumberOfDilutedSharesOutstanding=500000000.0000 at R2.htm:25 is an exact multiple of 100M
 P04,PEG,weighted_diluted_shares,2024-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000950170-25-026874,resolver,resolver,WeightedAverageNumberOfDilutedSharesOutstanding=500000000.0000 at R2.htm:24 is an exact multiple of 100M
@@ -432,12 +450,74 @@ P06,V,interest_income,2023-09-30,InvestmentIncomeNet,0001403161-23-000099,export
 P06,V,interest_income,2024-09-30,InvestmentIncomeInterestAndDividend,0001403161-24-000058,export,previous:fsn,HIDDEN_ROW (line_presented_combined) but its own 10-K 0001403161-24-000058 presents InvestmentIncomeInterestAndDividend at 2024-09-30
 P06,V,interest_income,2025-09-30,InvestmentIncomeInterestAndDividend,0001403161-25-000089,export,previous:fsn,HIDDEN_ROW (line_presented_combined) but its own 10-K 0001403161-25-000089 presents InvestmentIncomeInterestAndDividend at 2025-09-30
 P06,V,interest_income,2026-09-30,InvestmentIncomeNet,0001403161-26-000134,export,previous:fsn,HIDDEN_ROW (structural_not_presented) but its own 10-K 0001403161-26-000134 presents InvestmentIncomeNet at 2026-09-30
+P07,AFG,income_before_tax,2014-12-31,OperatingIncomeLoss,0001042046-15-000015,resolver,resolver,OperatingIncomeLoss at R4.htm:23 also serves operating_income (mapped)
+P07,AFG,income_before_tax,2015-12-31,OperatingIncomeLoss,0001042046-16-000074,resolver,resolver,OperatingIncomeLoss at R4.htm:23 also serves operating_income (mapped)
+P07,AFG,income_before_tax,2016-12-31,OperatingIncomeLoss,0001042046-17-000014,resolver,resolver,OperatingIncomeLoss at R4.htm:23 also serves operating_income (mapped)
+P07,AFG,income_before_tax,2017-12-31,OperatingIncomeLoss,0001042046-18-000014,resolver,resolver,OperatingIncomeLoss at R4.htm:23 also serves operating_income (mapped)
+P07,AFG,income_before_tax,2018-12-31,OperatingIncomeLoss,0001042046-19-000014,resolver,resolver,OperatingIncomeLoss at R4.htm:23 also serves operating_income (mapped)
+P07,AFG,income_before_tax,2019-12-31,OperatingIncomeLoss,0001042046-22-000010,resolver,resolver,OperatingIncomeLoss at R5.htm:19 also serves operating_income (mapped)
+P07,AFG,income_before_tax,2020-12-31,OperatingIncomeLoss,0001042046-23-000009,resolver,resolver,OperatingIncomeLoss at R5.htm:19 also serves operating_income (mapped)
+P07,AFG,income_before_tax,2021-12-31,OperatingIncomeLoss,0001042046-22-000010,resolver,resolver,OperatingIncomeLoss at R5.htm:19 also serves operating_income (mapped)
+P07,AFG,income_before_tax,2022-12-31,OperatingIncomeLoss,0001042046-23-000009,resolver,resolver,OperatingIncomeLoss at R5.htm:19 also serves operating_income (mapped)
+P07,AFG,income_before_tax,2023-12-31,OperatingIncomeLoss,0001042046-24-000009,resolver,resolver,OperatingIncomeLoss at R5.htm:19 also serves operating_income (mapped)
+P07,AFG,income_before_tax,2024-12-31,OperatingIncomeLoss,0001042046-25-000011,resolver,resolver,OperatingIncomeLoss at R5.htm:19 also serves operating_income (mapped)
+P07,AFG,income_before_tax,2025-12-31,OperatingIncomeLoss,0001042046-26-000010,resolver,resolver,OperatingIncomeLoss at R5.htm:19 also serves operating_income (mapped)
+P07,AFG,operating_income,2014-12-31,OperatingIncomeLoss,0001042046-15-000015,resolver,resolver,OperatingIncomeLoss at R4.htm:23 also serves income_before_tax (mapped)
+P07,AFG,operating_income,2015-12-31,OperatingIncomeLoss,0001042046-16-000074,resolver,resolver,OperatingIncomeLoss at R4.htm:23 also serves income_before_tax (mapped)
+P07,AFG,operating_income,2016-12-31,OperatingIncomeLoss,0001042046-17-000014,resolver,resolver,OperatingIncomeLoss at R4.htm:23 also serves income_before_tax (mapped)
+P07,AFG,operating_income,2017-12-31,OperatingIncomeLoss,0001042046-18-000014,resolver,resolver,OperatingIncomeLoss at R4.htm:23 also serves income_before_tax (mapped)
+P07,AFG,operating_income,2018-12-31,OperatingIncomeLoss,0001042046-19-000014,resolver,resolver,OperatingIncomeLoss at R4.htm:23 also serves income_before_tax (mapped)
+P07,AFG,operating_income,2019-12-31,OperatingIncomeLoss,0001042046-22-000010,resolver,resolver,OperatingIncomeLoss at R5.htm:19 also serves income_before_tax (mapped)
+P07,AFG,operating_income,2020-12-31,OperatingIncomeLoss,0001042046-23-000009,resolver,resolver,OperatingIncomeLoss at R5.htm:19 also serves income_before_tax (mapped)
+P07,AFG,operating_income,2021-12-31,OperatingIncomeLoss,0001042046-22-000010,resolver,resolver,OperatingIncomeLoss at R5.htm:19 also serves income_before_tax (mapped)
+P07,AFG,operating_income,2022-12-31,OperatingIncomeLoss,0001042046-23-000009,resolver,resolver,OperatingIncomeLoss at R5.htm:19 also serves income_before_tax (mapped)
+P07,AFG,operating_income,2023-12-31,OperatingIncomeLoss,0001042046-24-000009,resolver,resolver,OperatingIncomeLoss at R5.htm:19 also serves income_before_tax (mapped)
+P07,AFG,operating_income,2024-12-31,OperatingIncomeLoss,0001042046-25-000011,resolver,resolver,OperatingIncomeLoss at R5.htm:19 also serves income_before_tax (mapped)
+P07,AFG,operating_income,2025-12-31,OperatingIncomeLoss,0001042046-26-000010,resolver,resolver,OperatingIncomeLoss at R5.htm:19 also serves income_before_tax (mapped)
+P07,AGNC,interest_income,2024-12-31,InterestIncomeOperating,0001423689-25-000007,resolver,resolver,InterestIncomeOperating at R4.htm:3 also serves revenue (mapped)
+P07,AGNC,interest_income,2025-12-31,InterestIncomeOperating,0001423689-26-000043,resolver,resolver,InterestIncomeOperating at R4.htm:3 also serves revenue (mapped)
+P07,AGNC,net_income,2015-12-31,NetIncomeLoss,0001423689-16-000053,resolver,resolver,NetIncomeLoss at R4.htm:13 also serves other_income_expense_net (mapped)
+P07,AGNC,other_income_expense_net,2015-12-31,NetIncomeLoss,0001423689-16-000053,resolver,resolver,NetIncomeLoss at R4.htm:13 also serves net_income (mapped)
+P07,AGNC,other_income_expense_net,2021-12-31,NonoperatingIncomeExpense,0001423689-22-000014,resolver,resolver,NonoperatingIncomeExpense at R4.htm:8 also serves revenue (mapped)
+P07,AGNC,other_income_expense_net,2022-12-31,NonoperatingIncomeExpense,0001423689-23-000017,resolver,resolver,NonoperatingIncomeExpense at R4.htm:7 also serves revenue (mapped)
+P07,AGNC,other_income_expense_net,2023-12-31,NonoperatingIncomeExpense,0001423689-24-000005,resolver,resolver,NonoperatingIncomeExpense at R4.htm:7 also serves revenue (mapped)
+P07,AGNC,revenue,2021-12-31,NonoperatingIncomeExpense,0001423689-22-000014,resolver,resolver,NonoperatingIncomeExpense at R4.htm:8 also serves other_income_expense_net (mapped)
+P07,AGNC,revenue,2022-12-31,NonoperatingIncomeExpense,0001423689-23-000017,resolver,resolver,NonoperatingIncomeExpense at R4.htm:7 also serves other_income_expense_net (mapped)
+P07,AGNC,revenue,2023-12-31,NonoperatingIncomeExpense,0001423689-24-000005,resolver,resolver,NonoperatingIncomeExpense at R4.htm:7 also serves other_income_expense_net (mapped)
+P07,AGNC,revenue,2024-12-31,InterestIncomeOperating,0001423689-25-000007,resolver,resolver,InterestIncomeOperating at R4.htm:3 also serves interest_income (mapped)
+P07,AGNC,revenue,2025-12-31,InterestIncomeOperating,0001423689-26-000043,resolver,resolver,InterestIncomeOperating at R4.htm:3 also serves interest_income (mapped)
+P07,ALLY,net_income,2016-12-31,NetIncomeLoss,0000040729-17-000067,resolver,resolver,NetIncomeLoss at R2.htm:6 also serves revenue (mapped)
+P07,ALLY,revenue,2016-12-31,NetIncomeLoss,0000040729-17-000067,resolver,resolver,NetIncomeLoss at R2.htm:6 also serves net_income (mapped)
+P07,AMH,operating_expenses,2021-12-31,OperatingExpenses,0001562401-22-000039,resolver,resolver,OperatingExpenses at R5.htm:15 also serves revenue (mapped)
+P07,AMH,revenue,2021-12-31,OperatingExpenses,0001562401-22-000039,resolver,resolver,OperatingExpenses at R5.htm:15 also serves operating_expenses (mapped)
 P07,ARES,operating_expenses,2018-12-31,OperatingExpenses,0001628280-19-001988,resolver,resolver,OperatingExpenses at R4.htm:27 also serves revenue (mapped)
 P07,ARES,operating_expenses,2019-12-31,OperatingExpenses,0001628280-20-002489,resolver,resolver,OperatingExpenses at R4.htm:25 also serves revenue (mapped)
 P07,ARES,revenue,2018-12-31,OperatingExpenses,0001628280-19-001988,resolver,resolver,OperatingExpenses at R4.htm:27 also serves operating_expenses (mapped)
 P07,ARES,revenue,2019-12-31,OperatingExpenses,0001628280-20-002489,resolver,resolver,OperatingExpenses at R4.htm:25 also serves operating_expenses (mapped)
+P07,BMNR,operating_expenses,2021-08-31,OperatingExpenses,0001683168-21-006222,resolver,resolver,OperatingExpenses at R4.htm:4 also serves revenue (mapped)
+P07,BMNR,revenue,2021-08-31,OperatingExpenses,0001683168-21-006222,resolver,resolver,OperatingExpenses at R4.htm:4 also serves operating_expenses (mapped)
+P07,BPOP,provision_for_credit_losses,2014-12-31,ProvisionForLoanAndLeaseLosses,0001193125-15-073457,resolver,resolver,ProvisionForLoanAndLeaseLosses at R4.htm:25 also serves revenue (mapped)
+P07,BPOP,provision_for_credit_losses,2015-12-31,ProvisionForLoanAndLeaseLosses,0001193125-16-485443,resolver,resolver,ProvisionForLoanAndLeaseLosses at R4.htm:23 also serves revenue (mapped)
+P07,BPOP,revenue,2014-12-31,ProvisionForLoanAndLeaseLosses,0001193125-15-073457,resolver,resolver,ProvisionForLoanAndLeaseLosses at R4.htm:25 also serves provision_for_credit_losses (mapped)
+P07,BPOP,revenue,2015-12-31,ProvisionForLoanAndLeaseLosses,0001193125-16-485443,resolver,resolver,ProvisionForLoanAndLeaseLosses at R4.htm:23 also serves provision_for_credit_losses (mapped)
 P07,CNP,depreciation_and_amortization,2019-12-31,DepreciationDepletionAndAmortization,0001130310-22-000023,resolver,resolver,DepreciationDepletionAndAmortization at R9.htm:4 also serves operating_expenses (component_sum)
 P07,CNP,operating_expenses,2019-12-31,DepreciationDepletionAndAmortization,0001130310-22-000023,resolver,resolver,DepreciationDepletionAndAmortization at R9.htm:4 also serves depreciation_and_amortization (mapped)
+P07,CR,cost_of_revenue,2024-12-31,CostOfGoodsAndServicesSold,0001628280-25-008728,resolver,resolver,CostOfGoodsAndServicesSold at R3.htm:2 also serves revenue (mapped)
+P07,CR,revenue,2024-12-31,CostOfGoodsAndServicesSold,0001628280-25-008728,resolver,resolver,CostOfGoodsAndServicesSold at R3.htm:2 also serves cost_of_revenue (mapped)
+P07,DOC,depreciation_and_amortization,2018-12-31,DepreciationAndAmortization,0001628280-21-001804,resolver,resolver,DepreciationAndAmortization at R4.htm:9 also serves operating_expenses (component_sum)
+P07,DOC,depreciation_and_amortization,2019-12-31,DepreciationAndAmortization,0001628280-22-002117,resolver,resolver,DepreciationAndAmortization at R5.htm:9 also serves operating_expenses (component_sum)
+P07,DOC,depreciation_and_amortization,2020-12-31,DepreciationAndAmortization,0001628280-21-001804,resolver,resolver,DepreciationAndAmortization at R4.htm:9 also serves operating_expenses (component_sum)
+P07,DOC,depreciation_and_amortization,2021-12-31,DepreciationAndAmortization,0001628280-22-002117,resolver,resolver,DepreciationAndAmortization at R5.htm:9 also serves operating_expenses (component_sum)
+P07,DOC,depreciation_and_amortization,2022-12-31,DepreciationAndAmortization,0001628280-23-002794,resolver,resolver,DepreciationAndAmortization at R5.htm:9 also serves operating_expenses (component_sum)
+P07,DOC,depreciation_and_amortization,2023-12-31,DepreciationAndAmortization,0001628280-24-004094,resolver,resolver,DepreciationAndAmortization at R5.htm:9 also serves operating_expenses (component_sum)
+P07,DOC,depreciation_and_amortization,2024-12-31,DepreciationAndAmortization,0001628280-25-003748,resolver,resolver,DepreciationAndAmortization at R5.htm:9 also serves operating_expenses (component_sum)
+P07,DOC,operating_expenses,2018-12-31,DepreciationAndAmortization,0001628280-21-001804,resolver,resolver,DepreciationAndAmortization at R4.htm:9 also serves depreciation_and_amortization (mapped)
+P07,DOC,operating_expenses,2019-12-31,DepreciationAndAmortization,0001628280-22-002117,resolver,resolver,DepreciationAndAmortization at R5.htm:9 also serves depreciation_and_amortization (mapped)
+P07,DOC,operating_expenses,2020-12-31,DepreciationAndAmortization,0001628280-21-001804,resolver,resolver,DepreciationAndAmortization at R4.htm:9 also serves depreciation_and_amortization (mapped)
+P07,DOC,operating_expenses,2021-12-31,DepreciationAndAmortization,0001628280-22-002117,resolver,resolver,DepreciationAndAmortization at R5.htm:9 also serves depreciation_and_amortization (mapped)
+P07,DOC,operating_expenses,2022-12-31,DepreciationAndAmortization,0001628280-23-002794,resolver,resolver,DepreciationAndAmortization at R5.htm:9 also serves depreciation_and_amortization (mapped)
+P07,DOC,operating_expenses,2023-12-31,DepreciationAndAmortization,0001628280-24-004094,resolver,resolver,DepreciationAndAmortization at R5.htm:9 also serves depreciation_and_amortization (mapped)
+P07,DOC,operating_expenses,2024-12-31,DepreciationAndAmortization,0001628280-25-003748,resolver,resolver,DepreciationAndAmortization at R5.htm:9 also serves depreciation_and_amortization (mapped)
 P07,DRI,basic_eps,2015-05-31,EarningsPerShareBasic,0000940944-15-000039,resolver,resolver,EarningsPerShareBasic at R2.htm:3 also serves revenue (mapped)
 P07,DRI,net_income,2015-05-31,NetIncomeLoss,0000940944-15-000039,resolver,resolver,NetIncomeLoss at R2.htm:20 also serves other_income_expense_net (component_sum)
 P07,DRI,other_income_expense_net,2015-05-31,NetIncomeLoss,0000940944-15-000039,resolver,resolver,NetIncomeLoss at R2.htm:20 also serves net_income (mapped)
@@ -540,6 +620,20 @@ P07,LH,sga_expense,2019-12-31,SellingGeneralAndAdministrativeExpense,0000920148-
 P07,LH,sga_expense,2020-12-31,SellingGeneralAndAdministrativeExpense,0000920148-21-000018,resolver,resolver,SellingGeneralAndAdministrativeExpense at R3.htm:8 also serves other_income_expense_net (component_sum)
 P07,LHX,revenue,2025-12-31,SellingGeneralAndAdministrativeExpense,0000202058-26-000015,resolver,resolver,SellingGeneralAndAdministrativeExpense at R3.htm:11 also serves sga_expense (mapped)
 P07,LHX,sga_expense,2025-12-31,SellingGeneralAndAdministrativeExpense,0000202058-26-000015,resolver,resolver,SellingGeneralAndAdministrativeExpense at R3.htm:11 also serves revenue (mapped)
+P07,MDGL,operating_expenses,2014-12-31,OperatingExpenses,0001047469-15-002022,resolver,resolver,OperatingExpenses at R4.htm:7 also serves revenue (mapped)
+P07,MDGL,operating_expenses,2015-12-31,OperatingExpenses,0001047469-17-002260,resolver,resolver,OperatingExpenses at R4.htm:4 also serves revenue (mapped)
+P07,MDGL,operating_expenses,2016-12-31,OperatingExpenses,0001047469-19-000725,resolver,resolver,OperatingExpenses at R4.htm:4 also serves revenue (mapped)
+P07,MDGL,operating_expenses,2017-12-31,OperatingExpenses,0001047469-18-001557,resolver,resolver,OperatingExpenses at R4.htm:4 also serves revenue (mapped)
+P07,MDGL,operating_expenses,2018-12-31,OperatingExpenses,0001047469-19-000725,resolver,resolver,OperatingExpenses at R4.htm:4 also serves revenue (mapped)
+P07,MDGL,operating_expenses,2019-12-31,OperatingExpenses,0001193125-20-049021,resolver,resolver,OperatingExpenses at R4.htm:4 also serves revenue (mapped)
+P07,MDGL,operating_expenses,2022-12-31,OperatingExpenses,0001193125-23-045575,resolver,resolver,OperatingExpenses at R4.htm:6 also serves revenue (mapped)
+P07,MDGL,revenue,2014-12-31,OperatingExpenses,0001047469-15-002022,resolver,resolver,OperatingExpenses at R4.htm:7 also serves operating_expenses (mapped)
+P07,MDGL,revenue,2015-12-31,OperatingExpenses,0001047469-17-002260,resolver,resolver,OperatingExpenses at R4.htm:4 also serves operating_expenses (mapped)
+P07,MDGL,revenue,2016-12-31,OperatingExpenses,0001047469-19-000725,resolver,resolver,OperatingExpenses at R4.htm:4 also serves operating_expenses (mapped)
+P07,MDGL,revenue,2017-12-31,OperatingExpenses,0001047469-18-001557,resolver,resolver,OperatingExpenses at R4.htm:4 also serves operating_expenses (mapped)
+P07,MDGL,revenue,2018-12-31,OperatingExpenses,0001047469-19-000725,resolver,resolver,OperatingExpenses at R4.htm:4 also serves operating_expenses (mapped)
+P07,MDGL,revenue,2019-12-31,OperatingExpenses,0001193125-20-049021,resolver,resolver,OperatingExpenses at R4.htm:4 also serves operating_expenses (mapped)
+P07,MDGL,revenue,2022-12-31,OperatingExpenses,0001193125-23-045575,resolver,resolver,OperatingExpenses at R4.htm:6 also serves operating_expenses (mapped)
 P07,MPLX,stockholders_equity,2014-12-31,Liabilities,0001552000-15-000006,resolver,resolver,Liabilities at R3.htm:38 also serves total_liabilities (mapped)
 P07,MPLX,stockholders_equity,2015-12-31,Liabilities,0001552000-17-000012,resolver,resolver,Liabilities at R4.htm:50 also serves total_liabilities (mapped)
 P07,MPLX,stockholders_equity,2016-12-31,Liabilities,0001552000-18-000020,resolver,resolver,Liabilities at R4.htm:53 also serves total_liabilities (mapped)
@@ -588,6 +682,28 @@ P07,NI,gross_profit,2019-12-31,GrossProfit,0001111711-20-000013,resolver,resolve
 P07,NI,revenue,2017-12-31,GrossProfit,0001111711-18-000008,resolver,resolver,GrossProfit at R2.htm:10 also serves gross_profit (mapped)
 P07,NI,revenue,2018-12-31,GrossProfit,0001111711-19-000008,resolver,resolver,GrossProfit at R2.htm:8 also serves gross_profit (mapped)
 P07,NI,revenue,2019-12-31,GrossProfit,0001111711-20-000013,resolver,resolver,GrossProfit at R2.htm:8 also serves gross_profit (mapped)
+P07,NLY,interest_income,2016-12-31,InterestIncomeOperating,0001157523-17-000612,resolver,resolver,InterestIncomeOperating at R4.htm:2 also serves revenue (mapped)
+P07,NLY,interest_income,2022-12-31,InterestIncomeOperating,0001628280-23-003895,resolver,resolver,InterestIncomeOperating at R5.htm:2 also serves revenue (mapped)
+P07,NLY,interest_income,2023-12-31,InterestIncomeOperating,0001628280-24-005115,resolver,resolver,InterestIncomeOperating at R5.htm:2 also serves revenue (mapped)
+P07,NLY,net_interest_income,2015-12-31,InterestIncomeExpenseNet,0001157523-16-004749,resolver,resolver,InterestIncomeExpenseNet at R4.htm:8 also serves revenue (mapped)
+P07,NLY,net_interest_income,2017-12-31,InterestIncomeExpenseNet,0001628280-18-001815,resolver,resolver,InterestIncomeExpenseNet at R4.htm:4 also serves revenue (mapped)
+P07,NLY,net_interest_income,2018-12-31,InterestIncomeExpenseNet,0001628280-19-001442,resolver,resolver,InterestIncomeExpenseNet at R4.htm:4 also serves revenue (mapped)
+P07,NLY,net_interest_income,2019-12-31,InterestIncomeExpenseNet,0001628280-20-001548,resolver,resolver,InterestIncomeExpenseNet at R4.htm:4 also serves revenue (mapped)
+P07,NLY,net_interest_income,2020-12-31,InterestIncomeExpenseNet,0001628280-21-002510,resolver,resolver,InterestIncomeExpenseNet at R4.htm:4 also serves revenue (mapped)
+P07,NLY,net_interest_income,2021-12-31,InterestIncomeExpenseNet,0001628280-22-003099,resolver,resolver,InterestIncomeExpenseNet at R5.htm:4 also serves revenue (mapped)
+P07,NLY,net_interest_income,2024-12-31,InterestIncomeExpenseNet,0001628280-25-005451,resolver,resolver,InterestIncomeExpenseNet at R5.htm:4 also serves revenue (mapped)
+P07,NLY,net_interest_income,2025-12-31,InterestIncomeExpenseNet,0001043219-26-000013,resolver,resolver,InterestIncomeExpenseNet at R5.htm:4 also serves revenue (mapped)
+P07,NLY,revenue,2015-12-31,InterestIncomeExpenseNet,0001157523-16-004749,resolver,resolver,InterestIncomeExpenseNet at R4.htm:8 also serves net_interest_income (mapped)
+P07,NLY,revenue,2016-12-31,InterestIncomeOperating,0001157523-17-000612,resolver,resolver,InterestIncomeOperating at R4.htm:2 also serves interest_income (mapped)
+P07,NLY,revenue,2017-12-31,InterestIncomeExpenseNet,0001628280-18-001815,resolver,resolver,InterestIncomeExpenseNet at R4.htm:4 also serves net_interest_income (mapped)
+P07,NLY,revenue,2018-12-31,InterestIncomeExpenseNet,0001628280-19-001442,resolver,resolver,InterestIncomeExpenseNet at R4.htm:4 also serves net_interest_income (mapped)
+P07,NLY,revenue,2019-12-31,InterestIncomeExpenseNet,0001628280-20-001548,resolver,resolver,InterestIncomeExpenseNet at R4.htm:4 also serves net_interest_income (mapped)
+P07,NLY,revenue,2020-12-31,InterestIncomeExpenseNet,0001628280-21-002510,resolver,resolver,InterestIncomeExpenseNet at R4.htm:4 also serves net_interest_income (mapped)
+P07,NLY,revenue,2021-12-31,InterestIncomeExpenseNet,0001628280-22-003099,resolver,resolver,InterestIncomeExpenseNet at R5.htm:4 also serves net_interest_income (mapped)
+P07,NLY,revenue,2022-12-31,InterestIncomeOperating,0001628280-23-003895,resolver,resolver,InterestIncomeOperating at R5.htm:2 also serves interest_income (mapped)
+P07,NLY,revenue,2023-12-31,InterestIncomeOperating,0001628280-24-005115,resolver,resolver,InterestIncomeOperating at R5.htm:2 also serves interest_income (mapped)
+P07,NLY,revenue,2024-12-31,InterestIncomeExpenseNet,0001628280-25-005451,resolver,resolver,InterestIncomeExpenseNet at R5.htm:4 also serves net_interest_income (mapped)
+P07,NLY,revenue,2025-12-31,InterestIncomeExpenseNet,0001043219-26-000013,resolver,resolver,InterestIncomeExpenseNet at R5.htm:4 also serves net_interest_income (mapped)
 P07,NVR,income_before_tax,2025-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic,0000906163-26-000018,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic at R5.htm:12 also serves revenue (mapped)
 P07,NVR,interest_expense,2014-12-31,InterestExpense,0001564590-15-000764,resolver,resolver,InterestExpense at R4.htm:15 also serves revenue (mapped)
 P07,NVR,interest_expense,2015-12-31,InterestExpense,0001564590-16-012809,resolver,resolver,InterestExpense at R4.htm:15 also serves revenue (mapped)
@@ -632,6 +748,14 @@ P07,PAG,depreciation_and_amortization,2024-12-31,Depreciation,0001628280-26-0128
 P07,PAG,operating_expenses,2014-12-31,Depreciation,0001558370-17-001005,resolver,resolver,Depreciation at R7.htm:10 also serves depreciation_and_amortization (mapped)
 P07,PAG,operating_expenses,2023-12-31,Depreciation,0001628280-26-012830,resolver,resolver,Depreciation at R7.htm:4 also serves depreciation_and_amortization (mapped)
 P07,PAG,operating_expenses,2024-12-31,Depreciation,0001628280-26-012830,resolver,resolver,Depreciation at R7.htm:4 also serves depreciation_and_amortization (mapped)
+P07,PBF,cost_of_revenue,2014-12-31,GeneralAndAdministrativeExpense,0001534504-17-000017,resolver,resolver,GeneralAndAdministrativeExpense at R4.htm:5 also serves sga_expense (mapped)
+P07,PBF,cost_of_revenue,2015-12-31,GeneralAndAdministrativeExpense,0001534504-16-000118,resolver,resolver,GeneralAndAdministrativeExpense at R4.htm:5 also serves sga_expense (mapped)
+P07,PBF,income_before_tax,2014-12-31,OperatingIncomeLoss,0001534504-17-000017,resolver,resolver,OperatingIncomeLoss at R4.htm:9 also serves operating_income (mapped)
+P07,PBF,income_before_tax,2015-12-31,OperatingIncomeLoss,0001534504-16-000118,resolver,resolver,OperatingIncomeLoss at R4.htm:9 also serves operating_income (mapped)
+P07,PBF,operating_income,2014-12-31,OperatingIncomeLoss,0001534504-17-000017,resolver,resolver,OperatingIncomeLoss at R4.htm:9 also serves income_before_tax (mapped)
+P07,PBF,operating_income,2015-12-31,OperatingIncomeLoss,0001534504-16-000118,resolver,resolver,OperatingIncomeLoss at R4.htm:9 also serves income_before_tax (mapped)
+P07,PBF,sga_expense,2014-12-31,GeneralAndAdministrativeExpense,0001534504-17-000017,resolver,resolver,GeneralAndAdministrativeExpense at R4.htm:5 also serves cost_of_revenue (component_sum)
+P07,PBF,sga_expense,2015-12-31,GeneralAndAdministrativeExpense,0001534504-16-000118,resolver,resolver,GeneralAndAdministrativeExpense at R4.htm:5 also serves cost_of_revenue (component_sum)
 P07,PCAR,income_before_tax,2014-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments,0001193125-15-065702,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments at R2.htm:20 also serves revenue (mapped)
 P07,PCAR,income_before_tax,2015-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest,0001193125-16-465258,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest at R2.htm:20 also serves revenue (mapped)
 P07,PCAR,income_before_tax,2016-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest,0001193125-17-050405,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest at R2.htm:21 also serves revenue (mapped)
@@ -646,6 +770,18 @@ P07,PCAR,revenue,2018-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesE
 P07,PCAR,revenue,2019-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest,0001564590-20-005276,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest at R2.htm:20 also serves income_before_tax (mapped)
 P07,PCAR,revenue,2024-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest,0000950170-25-023145,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest at R2.htm:20 also serves income_before_tax (mapped)
 P07,PCAR,revenue,2025-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest,0001193125-26-057025,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest at R2.htm:20 also serves income_before_tax (mapped)
+P07,REG,basic_eps,2017-12-31,IncomeLossFromContinuingOperationsPerBasicShare,0001564590-20-004859,resolver,resolver,IncomeLossFromContinuingOperationsPerBasicShare at R4.htm:37 also serves other_income_expense_net (component_sum)
+P07,REG,basic_eps,2018-12-31,IncomeLossFromContinuingOperationsPerBasicShare,0001564590-20-004859,resolver,resolver,IncomeLossFromContinuingOperationsPerBasicShare at R4.htm:37 also serves other_income_expense_net (component_sum)
+P07,REG,basic_eps,2019-12-31,IncomeLossFromContinuingOperationsPerBasicShare,0001564590-20-004859,resolver,resolver,IncomeLossFromContinuingOperationsPerBasicShare at R4.htm:37 also serves other_income_expense_net (component_sum)
+P07,REG,diluted_eps,2017-12-31,IncomeLossFromContinuingOperationsPerDilutedShare,0001564590-20-004859,resolver,resolver,IncomeLossFromContinuingOperationsPerDilutedShare at R4.htm:38 also serves other_income_expense_net (component_sum)
+P07,REG,diluted_eps,2018-12-31,IncomeLossFromContinuingOperationsPerDilutedShare,0001564590-20-004859,resolver,resolver,IncomeLossFromContinuingOperationsPerDilutedShare at R4.htm:38 also serves other_income_expense_net (component_sum)
+P07,REG,diluted_eps,2019-12-31,IncomeLossFromContinuingOperationsPerDilutedShare,0001564590-20-004859,resolver,resolver,IncomeLossFromContinuingOperationsPerDilutedShare at R4.htm:38 also serves other_income_expense_net (component_sum)
+P07,REG,other_income_expense_net,2017-12-31,IncomeLossFromContinuingOperationsPerBasicShare,0001564590-20-004859,resolver,resolver,IncomeLossFromContinuingOperationsPerBasicShare at R4.htm:37 also serves basic_eps (mapped)
+P07,REG,other_income_expense_net,2017-12-31,IncomeLossFromContinuingOperationsPerDilutedShare,0001564590-20-004859,resolver,resolver,IncomeLossFromContinuingOperationsPerDilutedShare at R4.htm:38 also serves diluted_eps (mapped)
+P07,REG,other_income_expense_net,2018-12-31,IncomeLossFromContinuingOperationsPerBasicShare,0001564590-20-004859,resolver,resolver,IncomeLossFromContinuingOperationsPerBasicShare at R4.htm:37 also serves basic_eps (mapped)
+P07,REG,other_income_expense_net,2018-12-31,IncomeLossFromContinuingOperationsPerDilutedShare,0001564590-20-004859,resolver,resolver,IncomeLossFromContinuingOperationsPerDilutedShare at R4.htm:38 also serves diluted_eps (mapped)
+P07,REG,other_income_expense_net,2019-12-31,IncomeLossFromContinuingOperationsPerBasicShare,0001564590-20-004859,resolver,resolver,IncomeLossFromContinuingOperationsPerBasicShare at R4.htm:37 also serves basic_eps (mapped)
+P07,REG,other_income_expense_net,2019-12-31,IncomeLossFromContinuingOperationsPerDilutedShare,0001564590-20-004859,resolver,resolver,IncomeLossFromContinuingOperationsPerDilutedShare at R4.htm:38 also serves diluted_eps (mapped)
 P07,RF,noninterest_income,2020-12-31,NoninterestIncome,0001281761-21-000012,resolver,resolver,NoninterestIncome at R4.htm:27 also serves revenue (mapped)
 P07,RF,revenue,2020-12-31,NoninterestIncome,0001281761-21-000012,resolver,resolver,NoninterestIncome at R4.htm:27 also serves noninterest_income (mapped)
 P07,RJF,income_before_tax,2014-09-30,RevenuesNetOfInterestExpense,0000720005-14-000077,resolver,resolver,RevenuesNetOfInterestExpense at R4.htm:11 also serves revenue (mapped)
@@ -666,6 +802,26 @@ P07,RVTY,interest_income,2024-12-31,InvestmentIncomeInterest,0000031791-25-00000
 P07,RVTY,interest_income,2025-12-31,InvestmentIncomeInterest,0000031791-26-000012,resolver,resolver,InvestmentIncomeInterest at R12.htm:7 also serves revenue (mapped)
 P07,RVTY,revenue,2024-12-31,InvestmentIncomeInterest,0000031791-25-000009,resolver,resolver,InvestmentIncomeInterest at R12.htm:7 also serves interest_income (mapped)
 P07,RVTY,revenue,2025-12-31,InvestmentIncomeInterest,0000031791-26-000012,resolver,resolver,InvestmentIncomeInterest at R12.htm:7 also serves interest_income (mapped)
+P07,SMMT,operating_expenses,2025-12-31,OperatingExpenses,0001599298-26-000015,resolver,resolver,OperatingExpenses at R5.htm:5 also serves revenue (mapped)
+P07,SMMT,revenue,2025-12-31,OperatingExpenses,0001599298-26-000015,resolver,resolver,OperatingExpenses at R5.htm:5 also serves operating_expenses (mapped)
+P07,SWKS,amortization_of_intangibles,2014-09-30,OtherDepreciationAndAmortization,0000004127-14-000046,resolver,resolver,OtherDepreciationAndAmortization at R6.htm:8 also serves depreciation_and_amortization (mapped)
+P07,SWKS,amortization_of_intangibles,2015-09-30,OtherDepreciationAndAmortization,0000004127-15-000037,resolver,resolver,OtherDepreciationAndAmortization at R6.htm:6 also serves depreciation_and_amortization (mapped)
+P07,SWKS,amortization_of_intangibles,2016-09-30,OtherDepreciationAndAmortization,0000004127-16-000068,resolver,resolver,OtherDepreciationAndAmortization at R6.htm:6 also serves depreciation_and_amortization (mapped)
+P07,SWKS,amortization_of_intangibles,2017-09-30,OtherDepreciationAndAmortization,0000004127-17-000033,resolver,resolver,OtherDepreciationAndAmortization at R6.htm:6 also serves depreciation_and_amortization (mapped)
+P07,SWKS,amortization_of_intangibles,2018-09-30,OtherDepreciationAndAmortization,0000004127-18-000046,resolver,resolver,OtherDepreciationAndAmortization at R6.htm:6 also serves depreciation_and_amortization (mapped)
+P07,SWKS,amortization_of_intangibles,2019-09-30,OtherDepreciationAndAmortization,0000004127-19-000049,resolver,resolver,OtherDepreciationAndAmortization at R6.htm:6 also serves depreciation_and_amortization (mapped)
+P07,SWKS,amortization_of_intangibles,2020-09-30,OtherDepreciationAndAmortization,0000004127-20-000058,resolver,resolver,OtherDepreciationAndAmortization at R6.htm:6 also serves depreciation_and_amortization (mapped)
+P07,SWKS,amortization_of_intangibles,2021-09-30,OtherDepreciationAndAmortization,0000004127-21-000058,resolver,resolver,OtherDepreciationAndAmortization at R6.htm:6 also serves depreciation_and_amortization (mapped)
+P07,SWKS,amortization_of_intangibles,2022-09-30,OtherDepreciationAndAmortization,0000004127-22-000038,resolver,resolver,OtherDepreciationAndAmortization at R7.htm:6 also serves depreciation_and_amortization (mapped)
+P07,SWKS,depreciation_and_amortization,2014-09-30,OtherDepreciationAndAmortization,0000004127-14-000046,resolver,resolver,OtherDepreciationAndAmortization at R6.htm:8 also serves amortization_of_intangibles (mapped)
+P07,SWKS,depreciation_and_amortization,2015-09-30,OtherDepreciationAndAmortization,0000004127-15-000037,resolver,resolver,OtherDepreciationAndAmortization at R6.htm:6 also serves amortization_of_intangibles (mapped)
+P07,SWKS,depreciation_and_amortization,2016-09-30,OtherDepreciationAndAmortization,0000004127-16-000068,resolver,resolver,OtherDepreciationAndAmortization at R6.htm:6 also serves amortization_of_intangibles (mapped)
+P07,SWKS,depreciation_and_amortization,2017-09-30,OtherDepreciationAndAmortization,0000004127-17-000033,resolver,resolver,OtherDepreciationAndAmortization at R6.htm:6 also serves amortization_of_intangibles (mapped)
+P07,SWKS,depreciation_and_amortization,2018-09-30,OtherDepreciationAndAmortization,0000004127-18-000046,resolver,resolver,OtherDepreciationAndAmortization at R6.htm:6 also serves amortization_of_intangibles (mapped)
+P07,SWKS,depreciation_and_amortization,2019-09-30,OtherDepreciationAndAmortization,0000004127-19-000049,resolver,resolver,OtherDepreciationAndAmortization at R6.htm:6 also serves amortization_of_intangibles (mapped)
+P07,SWKS,depreciation_and_amortization,2020-09-30,OtherDepreciationAndAmortization,0000004127-20-000058,resolver,resolver,OtherDepreciationAndAmortization at R6.htm:6 also serves amortization_of_intangibles (mapped)
+P07,SWKS,depreciation_and_amortization,2021-09-30,OtherDepreciationAndAmortization,0000004127-21-000058,resolver,resolver,OtherDepreciationAndAmortization at R6.htm:6 also serves amortization_of_intangibles (mapped)
+P07,SWKS,depreciation_and_amortization,2022-09-30,OtherDepreciationAndAmortization,0000004127-22-000038,resolver,resolver,OtherDepreciationAndAmortization at R7.htm:6 also serves amortization_of_intangibles (mapped)
 P07,SYF,net_interest_income,2019-12-31,InterestIncomeExpenseNet,0001601712-20-000038,resolver,resolver,InterestIncomeExpenseNet at R2.htm:15 also serves revenue (mapped)
 P07,SYF,net_interest_income,2020-12-31,InterestIncomeExpenseNet,0001601712-21-000057,resolver,resolver,InterestIncomeExpenseNet at R2.htm:15 also serves revenue (mapped)
 P07,SYF,net_interest_income,2021-12-31,InterestIncomeExpenseNet,0001601712-22-000053,resolver,resolver,InterestIncomeExpenseNet at R2.htm:15 also serves revenue (mapped)
@@ -766,6 +922,8 @@ P08,ACN,total_liabilities,2023-08-31,,0001467373-23-000324,export,export,derived
 P08,ACN,total_liabilities,2024-08-31,,0001467373-24-000278,export,export,derived - value 26764115000: no parts
 P08,ACN,total_liabilities,2025-08-31,,0001467373-25-000217,export,export,derived - value 33153930000: no parts
 P08,ACN,total_liabilities,2026-08-31,,0001467373-26-000049,export,export,derived - value 40340676000: no parts
+P08,AHR,weighted_basic_shares,2015-12-31,WeightedAverageNumberOfShareOutstandingBasicAndDiluted,0001566912-16-000186,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,AHR,weighted_diluted_shares,2015-12-31,WeightedAverageNumberOfShareOutstandingBasicAndDiluted,0001566912-16-000186,resolver,resolver,derived_not_printed with a node off the printed pages
 P08,AMCR,weighted_basic_shares,2017-06-30,WeightedAverageNumberOfSharesOutstandingBasic,0001748790-19-000003,resolver,resolver,derived_not_printed with a node off the printed pages
 P08,AMCR,weighted_basic_shares,2018-06-30,WeightedAverageNumberOfSharesOutstandingBasic,0001748790-20-000025,resolver,resolver,derived_not_printed with a node off the printed pages
 P08,AMCR,weighted_basic_shares,2019-06-30,WeightedAverageNumberOfSharesOutstandingBasic,0001748790-21-000031,resolver,resolver,derived_not_printed with a node off the printed pages
@@ -835,6 +993,10 @@ P08,BA,total_liabilities,2015-12-31,,0000012927-16-000099,export,export,derived 
 P08,BA,total_liabilities,2016-12-31,,0000012927-17-000006,export,export,derived - value 89120000000: no parts
 P08,BA,total_liabilities,2017-12-31,,0000012927-19-000010,export,export,derived - value 110649000000: no parts
 P08,BA,total_liabilities,2018-12-31,,0000012927-19-000010,export,export,derived - value 116949000000: no parts
+P08,BMNR,weighted_basic_shares,2022-08-31,WeightedAverageNumberOfSharesOutstandingBasic,0001683168-22-008295,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,BMNR,weighted_basic_shares,2023-08-31,WeightedAverageNumberOfSharesOutstandingBasic,0001683168-23-008832,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,BMNR,weighted_diluted_shares,2022-08-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001683168-22-008295,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,BMNR,weighted_diluted_shares,2023-08-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001683168-23-008832,resolver,resolver,derived_not_printed with a node off the printed pages
 P08,BMY,gross_profit,2016-12-31,,0000014272-19-000047,export,export,derived - value 14458000000: no parts
 P08,BMY,gross_profit,2021-12-31,,0000014272-22-000051,export,export,derived - value 36445000000: no parts
 P08,BMY,gross_profit,2022-12-31,,0000014272-23-000046,export,export,derived - value 36022000000: no parts
@@ -933,6 +1095,7 @@ P08,GE,weighted_diluted_shares,2015-12-31,WeightedAverageNumberOfDilutedSharesOu
 P08,GE,weighted_diluted_shares,2016-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000040545-17-000010,resolver,resolver,derived_not_printed with a node off the printed pages
 P08,GE,weighted_diluted_shares,2017-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000040545-18-000014,resolver,resolver,derived_not_printed with a node off the printed pages
 P08,GE,weighted_diluted_shares,2018-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000040545-19-000014,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,GGG,weighted_diluted_shares,2014-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000950123-15-002691,resolver,resolver,derived_not_printed with a node off the printed pages
 P08,GILD,gross_profit,2015-12-31,,0000882095-16-000039,export,export,derived - value 28633000000.0000: no parts
 P08,GILD,gross_profit,2016-12-31,,0000882095-19-000006,export,export,derived - value 26129000000: no parts
 P08,GILD,gross_profit,2017-12-31,,0000882095-19-000006,export,export,derived - value 21736000000: no parts
@@ -1054,6 +1217,14 @@ P08,META,gross_profit,2022-12-31,,0001326801-23-000013,export,export,derived - v
 P08,META,gross_profit,2023-12-31,,0001326801-24-000012,export,export,derived - value 108943000000: no parts
 P08,META,gross_profit,2024-12-31,,0001326801-25-000017,export,export,derived - value 134340000000: no parts
 P08,META,gross_profit,2025-12-31,,0001628280-26-003942,export,export,derived - value 164791000000: no parts
+P08,MKC,weighted_basic_shares,2014-11-30,WeightedAverageNumberOfSharesOutstandingBasic,0000063754-15-000013,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,MKC,weighted_basic_shares,2015-11-30,WeightedAverageNumberOfSharesOutstandingBasic,0000063754-16-000063,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,MKC,weighted_basic_shares,2016-11-30,WeightedAverageNumberOfSharesOutstandingBasic,0000063754-17-000014,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,MKC,weighted_basic_shares,2017-11-30,WeightedAverageNumberOfSharesOutstandingBasic,0000063754-18-000008,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,MKC,weighted_diluted_shares,2014-11-30,WeightedAverageNumberOfDilutedSharesOutstanding,0000063754-15-000013,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,MKC,weighted_diluted_shares,2015-11-30,WeightedAverageNumberOfDilutedSharesOutstanding,0000063754-16-000063,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,MKC,weighted_diluted_shares,2016-11-30,WeightedAverageNumberOfDilutedSharesOutstanding,0000063754-17-000014,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,MKC,weighted_diluted_shares,2017-11-30,WeightedAverageNumberOfDilutedSharesOutstanding,0000063754-18-000008,resolver,resolver,derived_not_printed with a node off the printed pages
 P08,MPC,gross_profit,2019-12-31,,0001510295-22-000011,export,export,derived - value 11920000000: no parts
 P08,MPC,gross_profit,2020-12-31,,0001510295-21-000027,export,export,derived - value 4046000000.0000: no parts
 P08,MPC,gross_profit,2021-12-31,,0001510295-22-000011,export,export,derived - value 9975000000: no parts

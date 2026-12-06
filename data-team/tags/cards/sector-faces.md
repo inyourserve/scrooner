@@ -28,14 +28,14 @@ Relay from the certification lead (scrooner-9a), with the Verifier's filing read
 <!-- BEGIN GENERATED: tag library rows (build_library.py from library.csv, resolver-all110-.95). Do not edit by hand: the next build rewrites this block. -->
 ## From the tag library (generated)
 
-Resolver resolver-all110-.95. 7 elements named in this card have library knowledge. Every element: `data-team/tags/library/library.csv` or `browser.html`.
+Resolver resolver-all110-.95. 8 elements named in this card have library knowledge. Every element: `data-team/tags/library/library.csv` or `browser.html`.
 
 ### `InterestExpense`
 - **Meaning:** Interest Expense, Operating and Nonoperating (us-gaap, duration, debit). Amount of interest expense classified as operating and nonoperating. Includes, but is not limited to, cost of borrowing accounted for as interest expense.
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+4 more)
 - **Data point:** interest_expense; other_income_expense_net; interest_income; operating_expenses; revenue; polarity interest_expense:positive; role interest_expense:primary#1
 - **Rules:** X115; I21; I20; I22; I23; I24; resolver functions resolve_band; family resolve_all.NARROW[interest_expense]
-- **Evidence:** 412 companies, 4052 served, 24594 proven, 110 certified cells; last verified 2026-11-15
+- **Evidence:** 531 companies, 5178 served, 24594 proven, 110 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 1 companies, e.g. META interest_expense 2021-12-31 (export) (pattern_hits.csv); pattern P07 line_double_count: 8 open hit(s) at 1 companies, e.g. NVR interest_expense 2014-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (8); P05 (2)
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToInterestExpenseNet@2013; CashFlowHedgeGainReclassifiedToInterestExpense@2013; CashFlowHedgeLossReclassifiedToInterestExpense@2013; InterestExpenseRelatedParty@2023
@@ -45,17 +45,17 @@ Resolver resolver-all110-.95. 7 elements named in this card have library knowled
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+5 more)
 - **Data point:** interest_expense; net_interest_income; interest_income; other_income_expense_net; revenue; operating_expenses; polarity interest_expense:positive; net_interest_income:signed; role interest_expense:combined#2; net_interest_income:primary#1
 - **Rules:** X90; X125; I20; I21; I22; I23; I24
-- **Evidence:** 81 companies, 717 served, 686 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P07 line_double_count: 34 open hit(s) at 2 companies, e.g. MTB net_interest_income 2014-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P07 (34)
+- **Evidence:** 104 companies, 962 served, 686 proven, 0 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 50 open hit(s) at 3 companies, e.g. MTB net_interest_income 2014-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (50)
 - **Deprecation:** replaces InterestRevenueExpense@2012
 
 ### `InterestExpenseDebt`
 - **Meaning:** Interest Expense, Debt (us-gaap, duration, debit). Amount of the cost of borrowed funds accounted for as interest expense for debt.
-- **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
-- **Data point:** interest_expense; other_income_expense_net; polarity interest_expense:positive; role interest_expense:primary#3
+- **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income. (+1 more)
+- **Data point:** interest_expense; other_income_expense_net; operating_expenses; polarity interest_expense:positive; role interest_expense:primary#3
 - **Rules:** I20; I21; I22; I23; I24; family resolve_all.NARROW[interest_expense]
-- **Evidence:** 65 companies, 510 served, 1434 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 82 companies, 594 served, 1434 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces DebtInstrumentConvertibleInterestExpense@2013
@@ -65,7 +65,7 @@ Resolver resolver-all110-.95. 7 elements named in this card have library knowled
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+2 more)
 - **Data point:** interest_expense; other_income_expense_net; interest_income; operating_expenses; polarity interest_expense:positive; role interest_expense:combined#1
 - **Rules:** I20; I21; I22; I23; I24
-- **Evidence:** 90 companies, 390 served, 51 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 114 companies, 486 served, 51 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -74,16 +74,16 @@ Resolver resolver-all110-.95. 7 elements named in this card have library knowled
 - **Data point definition:** deposits: Total deposits at period end. [not applicable: general,insurer,equity_reit,utility,bdc]
 - **Data point:** deposits; role deposits:primary#1
 - **Rules:** none
-- **Evidence:** 25 companies, 279 served, 355 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 30 companies, 339 served, 355 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
 ### `InterestExpenseOperating`
 - **Meaning:** Interest Expense, Operating (us-gaap, duration, debit). Amount of interest expense classified as operating.
-- **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).
-- **Data point:** interest_expense; polarity interest_expense:positive; role interest_expense:primary#5
+- **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
+- **Data point:** interest_expense; other_income_expense_net; polarity interest_expense:positive; role interest_expense:primary#5
 - **Rules:** I20; I21; I22; I23; I24
-- **Evidence:** 39 companies, 78 served, 142 proven, 4 certified cells; last verified 2026-11-15
+- **Evidence:** 52 companies, 105 served, 142 proven, 4 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -96,4 +96,13 @@ Resolver resolver-all110-.95. 7 elements named in this card have library knowled
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces OtherNoninterestExpenseMember@2013
+
+### `Receivables`
+- **Meaning:** (no taxonomy label) (us-gaap?)
+- **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
+- **Data point:** accounts_receivable
+- **Rules:** X100; X137
+- **Evidence:** 1 companies, 7 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
 <!-- END GENERATED: tag library rows -->

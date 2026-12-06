@@ -53,7 +53,7 @@ Resolver resolver-all110-.95. 6 elements named in this card have library knowled
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+3 more)
 - **Data point:** revenue; gross_profit; other_income_expense_net; income_before_tax
 - **Rules:** X123
-- **Evidence:** 340 companies, 3504 served, 12391 proven, 94 certified cells; last verified 2026-11-15
+- **Evidence:** 430 companies, 4248 served, 12391 proven, 94 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 8 open hit(s) at 2 companies, e.g. LH other_income_expense_net 2018-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (8)
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToRevenueNet@2013; CashFlowHedgeGainReclassifiedToRevenue@2013; CashFlowHedgeLossReclassifiedToRevenue@2013; DevelopmentStageEnterpriseCumulativeRevenue@2012 (+10 more)
@@ -63,7 +63,7 @@ Resolver resolver-all110-.95. 6 elements named in this card have library knowled
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income. (+2 more)
 - **Data point:** gross_profit; revenue; operating_expenses
 - **Rules:** none
-- **Evidence:** 307 companies, 2976 served, 16994 proven, 99 certified cells; last verified 2026-11-15
+- **Evidence:** 390 companies, 3780 served, 16994 proven, 99 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces InitialFranchiseFees@2026; PropertyManagementFeeRevenue@2026; RevenueRecognitionMilestoneMethodRevenueRecognized@2026
@@ -73,7 +73,7 @@ Resolver resolver-all110-.95. 6 elements named in this card have library knowled
 - **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
 - **Data point:** operating_expenses; polarity operating_expenses:positive; role operating_expenses:primary#2
 - **Rules:** I14; I09; I10; I11; I12; I13
-- **Evidence:** 21 companies, 220 served, 101 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 27 companies, 274 served, 101 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -82,7 +82,7 @@ Resolver resolver-all110-.95. 6 elements named in this card have library knowled
 - **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
 - **Data point:** operating_expenses
 - **Rules:** none
-- **Evidence:** 3 companies, 25 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 4 companies, 28 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaced by PolicyholderBenefitsAndClaimsIncurredNet@2024; [HealthInsuranceProductLineMember@2024; srt:ProductOrServiceAxis@2024; srt:ProductsAndServicesDomain]@2024
@@ -92,7 +92,7 @@ Resolver resolver-all110-.95. 6 elements named in this card have library knowled
 - **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
 - **Data point:** operating_expenses
 - **Rules:** none
-- **Evidence:** 4 companies, 15 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 5 companies, 17 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces IncurredClaimsFinancialGuaranteeInsuranceContracts@2024; IncurredClaimsPropertyCasualtyAndLiability@2024; PolicyholderBenefitsAndClaimsIncurredHealthCare@2024; PolicyholderBenefitsAndClaimsIncurredLifeAndAnnuity@2024 (+2 more)

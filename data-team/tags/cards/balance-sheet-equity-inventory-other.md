@@ -59,14 +59,14 @@ Not FSN-write data points today; balance-sheet families are held. FSN `stockhold
 <!-- BEGIN GENERATED: tag library rows (build_library.py from library.csv, resolver-all110-.95). Do not edit by hand: the next build rewrites this block. -->
 ## From the tag library (generated)
 
-Resolver resolver-all110-.95. 50 elements named in this card have library knowledge; the 30 most served are below. Every element: `data-team/tags/library/library.csv` or `browser.html`.
+Resolver resolver-all110-.95. 54 elements named in this card have library knowledge; the 30 most served are below. Every element: `data-team/tags/library/library.csv` or `browser.html`.
 
 ### `StockholdersEquity`
 - **Meaning:** Equity, Attributable to Parent (us-gaap, instant, credit). Amount of equity (deficit) attributable to parent. Excludes temporary equity and equity attributable to noncontrolling interest.
 - **Data point definition:** stockholders_equity: Equity attributable to the parent at period end.; total_liabilities: Total liabilities as printed.
 - **Data point:** stockholders_equity; total_liabilities
 - **Rules:** X78; C06; resolver functions resolve
-- **Evidence:** 530 companies, 5717 served, 22897 proven, 189 certified cells; last verified 2026-11-15
+- **Evidence:** 676 companies, 7259 served, 22897 proven, 189 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces CommonStockholdersEquity@2013; EquityMethodInvestmentSummarizedFinancialInformationEquityOrCapital@2020; FreshStartAdjustmentIncreaseDecreaseStockholdersEquity@2021; PostconfirmationStockholdersEquity@2021 (+1 more)
@@ -76,7 +76,7 @@ Resolver resolver-all110-.95. 50 elements named in this card have library knowle
 - **Data point definition:** goodwill: Goodwill at period end as printed.
 - **Data point:** goodwill; role goodwill:primary#1
 - **Rules:** X78; B20
-- **Evidence:** 519 companies, 5579 served, 4387 proven, 211 certified cells; last verified 2026-11-15
+- **Evidence:** 650 companies, 6954 served, 4387 proven, 211 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces BusinessCombinationGoodwillRecognizedSegmentAllocation@2013; FreshStartAdjustmentIncreaseDecreaseGoodwill@2021; FreshStartAdjustmentIncreaseDecreaseReorganizationValueInExcessOfAmountsAllocableToIdentifiableAssets@2021; PostconfirmationGoodwill@2021 (+2 more)
@@ -86,7 +86,7 @@ Resolver resolver-all110-.95. 50 elements named in this card have library knowle
 - **Data point definition:** current_assets: Total current assets as printed on a classified balance sheet. [not applicable: bank,insurer,bdc]
 - **Data point:** current_assets
 - **Rules:** X39; C09; B01; B04; resolver functions resolve; regions; resolve_family
-- **Evidence:** 471 companies, 5226 served, 32318 proven, 200 certified cells; last verified 2026-11-15
+- **Evidence:** 589 companies, 6509 served, 32318 proven, 200 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces EquityMethodInvestmentSummarizedFinancialInformationCurrentAssets@2020; FreshStartAdjustmentIncreaseDecreaseCurrentAssets@2021; PostconfirmationCurrentAssets@2021; PreconfirmationCurrentAssets@2021 (+3 more)
@@ -96,16 +96,16 @@ Resolver resolver-all110-.95. 50 elements named in this card have library knowle
 - **Data point definition:** sbc: Stock-based compensation add-back on the cash-flow statement (pre-tax).
 - **Data point:** sbc; polarity sbc:positive; role sbc:primary#1
 - **Rules:** X66; K24; K25; resolver functions apply_sbc_award_members; member_facts; resolve_cf
-- **Evidence:** 480 companies, 5083 served, 4504 proven, 166 certified cells; last verified 2026-11-15
+- **Evidence:** 614 companies, 6508 served, 4504 proven, 166 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
 ### `AccountsPayableCurrent`
 - **Meaning:** Accounts Payable, Current (us-gaap, instant, credit). Carrying value as of the balance sheet date of liabilities incurred (and for which invoices have typically been received) and payable to vendors for goods and services received that are used in an entity's business. Used to reflect the curr...
-- **Data point definition:** accounts_payable: Trade accounts payable at period end. [not applicable: bank]
-- **Data point:** accounts_payable; role accounts_payable:primary#1
+- **Data point definition:** accounts_payable: Trade accounts payable at period end. [not applicable: bank]; total_liabilities: Total liabilities as printed.
+- **Data point:** accounts_payable; total_liabilities; role accounts_payable:primary#1
 - **Rules:** B16; B17; B18; B19; family resolve_all.NARROW[accounts_payable]
-- **Evidence:** 404 companies, 4352 served, 3404 proven, 197 certified cells; last verified 2026-11-15
+- **Evidence:** 508 companies, 5418 served, 3404 proven, 197 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces AccountsPayableRelatedPartiesCurrent@2023; FreshStartAdjustmentIncreaseDecreaseAccountsPayable@2021; PostconfirmationAccountsPayable@2021; PreconfirmationAccountsPayable@2021
@@ -115,7 +115,7 @@ Resolver resolver-all110-.95. 50 elements named in this card have library knowle
 - **Data point definition:** inventory: Inventories at period end as printed. [not applicable: bank,lender,broker_am,insurer,equity_reit,bdc]
 - **Data point:** inventory; role inventory:primary#1
 - **Rules:** B15; B14; resolver functions inventory_header_sum
-- **Evidence:** 341 companies, 3631 served, 3308 proven, 170 certified cells; last verified 2026-11-15
+- **Evidence:** 425 companies, 4499 served, 3308 proven, 170 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseInventories@2021; PostconfirmationInventories@2021; PreconfirmationInventories@2021
@@ -125,7 +125,7 @@ Resolver resolver-all110-.95. 50 elements named in this card have library knowle
 - **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.; research_and_development: Research and development expense for the period (incl. acquired IPR&D only when the filer prints it inside the R&D line). [not applicable: bank,broker_am,insurer,equity_reit,utility,bdc]
 - **Data point:** research_and_development; operating_expenses; polarity research_and_development:positive; role research_and_development:primary#1
 - **Rules:** I19
-- **Evidence:** 255 companies, 3474 served, 2774 proven, 146 certified cells; last verified 2026-11-15
+- **Evidence:** 326 companies, 4455 served, 2774 proven, 146 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -134,7 +134,7 @@ Resolver resolver-all110-.95. 50 elements named in this card have library knowle
 - **Data point definition:** cf_ap_change: Cash-flow change in accounts payable, raw XBRL sign.
 - **Data point:** cf_ap_change; polarity cf_ap_change:raw; role cf_ap_change:combined#1
 - **Rules:** none; family resolve_cf.WC[cf_ap_change]
-- **Evidence:** 181 companies, 1832 served, 1 proven, 22 certified cells; last verified 2026-11-15
+- **Evidence:** 229 companies, 2325 served, 1 proven, 22 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -143,15 +143,15 @@ Resolver resolver-all110-.95. 50 elements named in this card have library knowle
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+4 more)
 - **Data point:** operating_expenses; revenue; other_income_expense_net; cost_of_revenue; gross_profit; polarity operating_expenses:positive; role operating_expenses:primary#1
 - **Rules:** I14; I09; I10; I11; I12; I13; family resolve_all.NARROW[operating_expenses]
-- **Evidence:** 174 companies, 1482 served, 11930 proven, 32 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P07 line_double_count: 14 open hit(s) at 3 companies, e.g. ARES operating_expenses 2018-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P07 (14)
+- **Evidence:** 225 companies, 1933 served, 11930 proven, 32 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 34 open hit(s) at 7 companies, e.g. AMH operating_expenses 2021-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (34)
 
 ### `FiniteLivedIntangibleAssetsNet`
 - **Meaning:** Intangible Asset, Finite-Lived, after Accumulated Amortization (us-gaap, instant, debit). Amount, after accumulated amortization, of finite-lived intangible asset. Excludes goodwill and capitalized cost for software to be sold, leased, or marketed.
 - **Data point:** intangible_assets; role intangible_assets:primary#2
 - **Rules:** B21
-- **Evidence:** 175 companies, 1353 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 224 companies, 1667 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FiniteLivedIntangibleAssetsFutureAmortizationExpense@2012; FreshStartAdjustmentIncreaseDecreaseAmortizableIntangibleAssets@2021; PostconfirmationAmortizableIntangibleAssets@2021; PreconfirmationAmortizableIntangibleAssetsNet@2021
@@ -161,55 +161,55 @@ Resolver resolver-all110-.95. 50 elements named in this card have library knowle
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
 - **Data point:** total_debt
 - **Rules:** none
-- **Evidence:** 141 companies, 1117 served, 4 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 157 companies, 1215 served, 4 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
-
-### `AllocatedShareBasedCompensationExpense`
-- **Meaning:** Share-Based Payment Arrangement, Expense (us-gaap, duration, debit). Amount of expense for award under share-based payment arrangement. Excludes amount capitalized.
-- **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.; sbc: Stock-based compensation add-back on the cash-flow statement (pre-tax).
-- **Data point:** sbc; operating_expenses; polarity sbc:positive; role sbc:primary#2
-- **Rules:** X66; K24; K25; resolver functions apply_sbc_award_members; member_facts
-- **Evidence:** 101 companies, 919 served, 183 proven, 34 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces ShareBasedCompensationArrangementByShareBasedPaymentAwardCompensationCost@2012
 
 ### `OtherLiabilitiesNoncurrent`
 - **Meaning:** Other Liabilities, Noncurrent (us-gaap, instant, credit). Amount of liabilities classified as other, due after one year or the normal operating cycle, if longer.
 - **Data point definition:** total_liabilities: Total liabilities as printed.
 - **Data point:** total_liabilities
 - **Rules:** none
-- **Evidence:** 94 companies, 889 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 119 companies, 1128 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces DueToAffiliateNoncurrent@2023; DueToEmployeesNoncurrent@2023; DueToOfficersOrStockholdersNoncurrent@2023; DueToOtherRelatedPartiesNoncurrent@2023 (+5 more)
+
+### `AllocatedShareBasedCompensationExpense`
+- **Meaning:** Share-Based Payment Arrangement, Expense (us-gaap, duration, debit). Amount of expense for award under share-based payment arrangement. Excludes amount capitalized.
+- **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.; sbc: Stock-based compensation add-back on the cash-flow statement (pre-tax).
+- **Data point:** sbc; operating_expenses; polarity sbc:positive; role sbc:primary#2
+- **Rules:** X66; K24; K25; resolver functions apply_sbc_award_members; member_facts
+- **Evidence:** 122 companies, 1065 served, 183 proven, 34 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaces ShareBasedCompensationArrangementByShareBasedPaymentAwardCompensationCost@2012
 
 ### `ReceivablesNetCurrent`
 - **Meaning:** Receivables, Net, Current (us-gaap, instant, debit). The total amount due to the entity within one year of the balance sheet date (or one operating cycle, if longer) from outside sources, including trade accounts receivable, notes and loans receivable, as well as any other types of receivable...
 - **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
 - **Data point:** accounts_receivable; role accounts_receivable:primary#2
 - **Rules:** B09; B10; B11; B12; B13; B30
-- **Evidence:** 89 companies, 819 served, 498 proven, 23 certified cells; last verified 2026-11-15
+- **Evidence:** 109 companies, 996 served, 498 proven, 23 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseReceivablesNet@2021; PostconfirmationReceivablesNet@2021; PreconfirmationReceivablesNet@2021
 
 ### `NonoperatingIncomeExpense`
 - **Meaning:** Nonoperating Income (Expense) (us-gaap, duration, credit). The aggregate amount of income or expense from ancillary business-related activities (that is to say, excluding major activities considered part of the normal operations of the business).
-- **Data point definition:** income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax).; interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter). (+3 more)
-- **Data point:** other_income_expense_net; interest_income; interest_expense; operating_expenses; income_before_tax; polarity other_income_expense_net:signed; role other_income_expense_net:primary#1
+- **Data point definition:** income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax).; interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter). (+5 more)
+- **Data point:** other_income_expense_net; revenue; interest_income; interest_expense; operating_expenses; income_before_tax; polarity other_income_expense_net:signed; role other_income_expense_net:primary#1
 - **Rules:** I29; I28; I30; I31; I32; I33; I34; I35; resolver functions resolve_band
-- **Evidence:** 97 companies, 653 served, 242 proven, 15 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
+- **Evidence:** 122 companies, 795 served, 242 proven, 15 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 6 open hit(s) at 1 companies, e.g. AGNC other_income_expense_net 2021-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (6)
 
 ### `AccountsPayableTradeCurrent`
 - **Meaning:** Accounts Payable, Trade, Current (us-gaap, instant, credit). Carrying value as of the balance sheet date of obligations incurred (and for which invoices have typically been received) and payable to vendors for goods and services received that are used in an entity's business. Used to reflect the curr...
 - **Data point definition:** accounts_payable: Trade accounts payable at period end. [not applicable: bank]
 - **Data point:** accounts_payable; role accounts_payable:primary#2
 - **Rules:** B16; B17; B18; B19; family resolve_all.NARROW[accounts_payable]
-- **Evidence:** 53 companies, 540 served, 301 proven, 1 certified cells; last verified 2026-11-15
+- **Evidence:** 64 companies, 650 served, 301 proven, 1 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -218,7 +218,7 @@ Resolver resolver-all110-.95. 50 elements named in this card have library knowle
 - **Data point definition:** stockholders_equity: Equity attributable to the parent at period end.; total_liabilities: Total liabilities as printed.
 - **Data point:** stockholders_equity; total_liabilities
 - **Rules:** none
-- **Evidence:** 92 companies, 476 served, 2197 proven, 12 certified cells; last verified 2026-11-15
+- **Evidence:** 122 companies, 594 served, 2197 proven, 12 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces CumulativeEffectOfNewAccountingPrincipleInPeriodOfAdoption@2020; EquityMethodInvestmentSummarizedFinancialInformationEquity@2020; ImpactOfRestatementOnOpeningRetainedEarningsNetOfTax@2020; StockholdersEquityIncludingPortionAttributableToNoncontrollingInterestAdjustedBalance1@2020
@@ -228,7 +228,7 @@ Resolver resolver-all110-.95. 50 elements named in this card have library knowle
 - **Data point definition:** stockholders_equity: Equity attributable to the parent at period end.; total_liabilities: Total liabilities as printed.
 - **Data point:** total_liabilities; stockholders_equity
 - **Rules:** none
-- **Evidence:** 60 companies, 372 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 74 companies, 470 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseDeferredIncomeTaxLiabilitiesCurrent@2021; FreshStartAdjustmentIncreaseDecreaseDeferredIncomeTaxLiabilitiesNoncurrent@2021; PostconfirmationDeferredIncomeTaxLiabilitiesCurrent@2021; PostconfirmationDeferredIncomeTaxLiabilitiesNoncurrent@2021 (+2 more)
@@ -238,16 +238,7 @@ Resolver resolver-all110-.95. 50 elements named in this card have library knowle
 - **Data point definition:** total_liabilities: Total liabilities as printed.
 - **Data point:** total_liabilities
 - **Rules:** none
-- **Evidence:** 56 companies, 331 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `IncreaseDecreaseInAccountsAndNotesReceivable`
-- **Meaning:** Increase (Decrease) in Accounts and Notes Receivable (us-gaap, duration, credit). The increase (decrease) during the reporting period of the sum of amounts due within one year (or one business cycle) from customers for the credit sale of goods and services; and from note holders for outstanding loans.
-- **Data point definition:** cf_ar_change: Cash-flow change in accounts receivable, raw XBRL sign.
-- **Data point:** cf_ar_change; polarity cf_ar_change:raw; role cf_ar_change:primary#4
-- **Rules:** K30; family resolve_cf.WC[cf_ar_change]
-- **Evidence:** 26 companies, 250 served, 103 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 67 companies, 406 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -256,16 +247,16 @@ Resolver resolver-all110-.95. 50 elements named in this card have library knowle
 - **Data point definition:** total_liabilities: Total liabilities as printed.
 - **Data point:** total_liabilities
 - **Rules:** none
-- **Evidence:** 60 companies, 246 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 75 companies, 312 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
-### `AccountsNotesAndLoansReceivableNetCurrent`
-- **Meaning:** Accounts and Financing Receivable, after Allowance for Credit Loss, Current (us-gaap, instant, debit). Amount, after allowance for credit loss, of accounts and financing receivables, classified as current. Includes, but is not limited to, notes and loan receivable.
-- **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
-- **Data point:** accounts_receivable; role accounts_receivable:primary#3
-- **Rules:** B09; B10; B11; B12; B13; B30
-- **Evidence:** 21 companies, 194 served, 159 proven, 0 certified cells; last verified 2026-11-15
+### `IncreaseDecreaseInAccountsAndNotesReceivable`
+- **Meaning:** Increase (Decrease) in Accounts and Notes Receivable (us-gaap, duration, credit). The increase (decrease) during the reporting period of the sum of amounts due within one year (or one business cycle) from customers for the credit sale of goods and services; and from note holders for outstanding loans.
+- **Data point definition:** cf_ar_change: Cash-flow change in accounts receivable, raw XBRL sign.
+- **Data point:** cf_ar_change; polarity cf_ar_change:raw; role cf_ar_change:primary#4
+- **Rules:** K30; family resolve_cf.WC[cf_ar_change]
+- **Evidence:** 31 companies, 297 served, 103 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -274,17 +265,36 @@ Resolver resolver-all110-.95. 50 elements named in this card have library knowle
 - **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
 - **Data point:** accounts_receivable; role accounts_receivable:primary#4
 - **Rules:** X100; B09; B10; B11; B12; B13; B30
-- **Evidence:** 19 companies, 155 served, 141 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 28 companies, 246 served, 141 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces AccountsReceivableRelatedParties@2023
+
+### `AccountsNotesAndLoansReceivableNetCurrent`
+- **Meaning:** Accounts and Financing Receivable, after Allowance for Credit Loss, Current (us-gaap, instant, debit). Amount, after allowance for credit loss, of accounts and financing receivables, classified as current. Includes, but is not limited to, notes and loan receivable.
+- **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
+- **Data point:** accounts_receivable; role accounts_receivable:primary#3
+- **Rules:** B09; B10; B11; B12; B13; B30
+- **Evidence:** 24 companies, 207 served, 159 proven, 0 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `AccountsPayableCurrentAndNoncurrent`
+- **Meaning:** Accounts Payable (us-gaap, instant, credit). Carrying value as of the balance sheet date of liabilities incurred (and for which invoices have typically been received) and payable to vendors for goods and services received that are used in an entity's business.
+- **Data point definition:** accounts_payable: Trade accounts payable at period end. [not applicable: bank]
+- **Data point:** accounts_payable; role accounts_payable:primary#3
+- **Rules:** B16; B17; B18; B19
+- **Evidence:** 23 companies, 189 served, 98 proven, 0 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaces AccountsPayableRelatedPartiesCurrentAndNoncurrent@2023
 
 ### `ProvisionForLoanLeaseAndOtherLosses`
 - **Meaning:** Provision for Loan, Lease, and Other Losses (us-gaap, duration, debit). Amount of expense related loan transactions, lease transactions, credit loss from transactions other than loan and lease transactions, and other loss based on assessment of uncollectability from the counterparty to reduce the account to the...
 - **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.; provision_for_credit_losses: Provision for credit losses (loan losses pre-CECL) as printed (+3 more)
 - **Data point:** provision_for_credit_losses; revenue; operating_expenses; polarity provision_for_credit_losses:signed; role provision_for_credit_losses:primary#1
 - **Rules:** none
-- **Evidence:** 21 companies, 152 served, 287 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 25 companies, 183 served, 287 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FinancingReceivableAllowanceForCreditLossesProvisions@2012
@@ -294,7 +304,7 @@ Resolver resolver-all110-.95. 50 elements named in this card have library knowle
 - **Data point definition:** stockholders_equity: Equity attributable to the parent at period end.
 - **Data point:** stockholders_equity
 - **Rules:** none
-- **Evidence:** 22 companies, 140 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 30 companies, 169 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces EquityMethodInvestmentSummarizedFinancialInformationMinorityInterest@2020; NoncontrollingInterestBalanceSheetLocation@2016
@@ -304,26 +314,25 @@ Resolver resolver-all110-.95. 50 elements named in this card have library knowle
 - **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
 - **Data point:** accounts_receivable; role accounts_receivable:primary#5
 - **Rules:** B09; B10; B11; B12; B13; B30
-- **Evidence:** 21 companies, 139 served, 95 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 23 companies, 148 served, 95 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
-
-### `AccountsPayableCurrentAndNoncurrent`
-- **Meaning:** Accounts Payable (us-gaap, instant, credit). Carrying value as of the balance sheet date of liabilities incurred (and for which invoices have typically been received) and payable to vendors for goods and services received that are used in an entity's business.
-- **Data point definition:** accounts_payable: Trade accounts payable at period end. [not applicable: bank]
-- **Data point:** accounts_payable; role accounts_payable:primary#3
-- **Rules:** B16; B17; B18; B19
-- **Evidence:** 16 companies, 117 served, 98 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces AccountsPayableRelatedPartiesCurrentAndNoncurrent@2023
 
 ### `FinancingReceivableExcludingAccruedInterestAfterAllowanceForCreditLoss`
 - **Meaning:** Financing Receivable, Excluding Accrued Interest, after Allowance for Credit Loss (us-gaap, instant, debit). Amortized cost excluding accrued interest, after allowance for credit loss, of financing receivable. Excludes net investment in lease.
 - **Data point definition:** loans_net: Loans net of the allowance for credit losses at period end. [not applicable: general,insurer,equity_reit,utility,bdc]
 - **Data point:** loans_net; role loans_net:primary#2
 - **Rules:** B28
-- **Evidence:** 19 companies, 66 served, 89 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 22 companies, 79 served, 89 proven, 0 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `AccountsReceivableGrossCurrent`
+- **Meaning:** Accounts Receivable, before Allowance for Credit Loss, Current (us-gaap, instant, debit). Amount, before allowance for credit loss, of right to consideration from customer for product sold and service rendered in normal course of business, classified as current.
+- **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
+- **Data point:** accounts_receivable; role accounts_receivable:primary#7
+- **Rules:** B09; B10; B11; B12; B13; B30
+- **Evidence:** 10 companies, 61 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -333,15 +342,6 @@ Resolver resolver-all110-.95. 50 elements named in this card have library knowle
 - **Data point:** inventory; role inventory:primary#6
 - **Rules:** B14; B15
 - **Evidence:** 5 companies, 49 served, 47 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `InventoryFinishedGoodsNetOfReserves`
-- **Meaning:** Inventory, Finished Goods, Net of Reserves (us-gaap, instant, debit). Carrying amount, net of valuation reserves and adjustments, as of the balance sheet date of merchandise or goods held by the company that are readily available for sale.
-- **Data point definition:** inventory: Inventories at period end as printed. [not applicable: bank,lender,broker_am,insurer,equity_reit,bdc]
-- **Data point:** inventory; role inventory:primary#2
-- **Rules:** B14; B15
-- **Evidence:** 3 companies, 38 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 <!-- END GENERATED: tag library rows -->

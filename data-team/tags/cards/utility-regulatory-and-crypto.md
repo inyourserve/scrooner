@@ -65,7 +65,7 @@ Resolver resolver-all110-.95. 1 elements named in this card have library knowled
 - **Data point definition:** other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
 - **Data point:** other_income_expense_net
 - **Rules:** none
-- **Evidence:** 1 companies, 2 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 2 companies, 3 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 <!-- END GENERATED: tag library rows -->

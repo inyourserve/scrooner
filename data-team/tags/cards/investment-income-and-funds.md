@@ -83,26 +83,26 @@ Population checks (core.fact, same company and period, both authoritative, since
 <!-- BEGIN GENERATED: tag library rows (build_library.py from library.csv, resolver-all110-.95). Do not edit by hand: the next build rewrites this block. -->
 ## From the tag library (generated)
 
-Resolver resolver-all110-.95. 9 elements named in this card have library knowledge. Every element: `data-team/tags/library/library.csv` or `browser.html`.
+Resolver resolver-all110-.95. 10 elements named in this card have library knowledge. Every element: `data-team/tags/library/library.csv` or `browser.html`.
 
 ### `StockholdersEquity`
 - **Meaning:** Equity, Attributable to Parent (us-gaap, instant, credit). Amount of equity (deficit) attributable to parent. Excludes temporary equity and equity attributable to noncontrolling interest.
 - **Data point definition:** stockholders_equity: Equity attributable to the parent at period end.; total_liabilities: Total liabilities as printed.
 - **Data point:** stockholders_equity; total_liabilities
 - **Rules:** X78; C06; resolver functions resolve
-- **Evidence:** 530 companies, 5717 served, 22897 proven, 189 certified cells; last verified 2026-11-15
+- **Evidence:** 676 companies, 7259 served, 22897 proven, 189 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces CommonStockholdersEquity@2013; EquityMethodInvestmentSummarizedFinancialInformationEquityOrCapital@2020; FreshStartAdjustmentIncreaseDecreaseStockholdersEquity@2021; PostconfirmationStockholdersEquity@2021 (+1 more)
 
 ### `NetIncomeLoss`
 - **Meaning:** Net Income (Loss) Attributable to Parent (us-gaap, duration, credit). The portion of profit or loss for the period, net of income taxes, which is attributable to the parent.
-- **Data point definition:** net_income: Net income attributable to the parent (common and preferred holders) as printed.; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
-- **Data point:** net_income; other_income_expense_net; role net_income:primary#1
+- **Data point definition:** net_income: Net income attributable to the parent (common and preferred holders) as printed.; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d). (+2 more)
+- **Data point:** net_income; other_income_expense_net; revenue; role net_income:primary#1
 - **Rules:** X77; X140; C29; resolver functions resolve
-- **Evidence:** 530 companies, 5604 served, 28185 proven, 185 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P07 line_double_count: 2 open hit(s) at 1 companies, e.g. DRI net_income 2015-05-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P07 (2)
+- **Evidence:** 670 companies, 7075 served, 28185 proven, 185 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 6 open hit(s) at 3 companies, e.g. AGNC net_income 2015-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (6)
 - **Deprecation:** replaces InvestmentCompanyNetAssetsFromOperationsIncreaseDecrease@2023; RestatementOfPriorYearIncomeNetOfTax@2020
 
 ### `InvestmentIncomeInterest`
@@ -110,7 +110,7 @@ Resolver resolver-all110-.95. 9 elements named in this card have library knowled
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+4 more)
 - **Data point:** interest_income; other_income_expense_net; revenue; interest_expense; operating_expenses; polarity interest_income:signed; role interest_income:primary#2
 - **Rules:** I26; I27; family resolve_all.NARROW[interest_income]
-- **Evidence:** 226 companies, 2219 served, 1444 proven, 118 certified cells; last verified 2026-11-15
+- **Evidence:** 283 companies, 2664 served, 1444 proven, 118 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 4 open hit(s) at 3 companies, e.g. AMGN interest_income 2021-12-31 (export) (pattern_hits.csv); pattern P06 own_10k_year_hidden: 5 open hit(s) at 1 companies, e.g. CRM interest_income 2015-01-31 (export) (pattern_hits.csv); pattern P07 line_double_count: 4 open hit(s) at 1 companies, e.g. RVTY interest_income 2024-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P06 (5); P05 (4); P07 (4)
 
@@ -119,7 +119,7 @@ Resolver resolver-all110-.95. 9 elements named in this card have library knowled
 - **Data point definition:** interest_income: Consolidated interest income for the period (X94).; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d). (+3 more)
 - **Data point:** interest_income; total_interest_income; revenue; other_income_expense_net; polarity interest_income:signed; role interest_income:primary#1; total_interest_income:primary#1
 - **Rules:** I26; I27
-- **Evidence:** 33 companies, 550 served, 985 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 45 companies, 695 served, 985 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P06 own_10k_year_hidden: 12 open hit(s) at 2 companies, e.g. C interest_income 2023-12-31 (export) (pattern_hits.csv); pattern P07 line_double_count: 2 open hit(s) at 1 companies, e.g. FCNCA revenue 2022-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P06 (12); P07 (2)
 
@@ -128,26 +128,17 @@ Resolver resolver-all110-.95. 9 elements named in this card have library knowled
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+1 more)
 - **Data point:** interest_income; other_income_expense_net; interest_expense; polarity interest_income:signed; role interest_income:primary#6
 - **Rules:** X93; I27; I26; resolver functions apply_label_beyond
-- **Evidence:** 46 companies, 234 served, 119 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 56 companies, 277 served, 119 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 6 open hit(s) at 3 companies, e.g. AMAT interest_income 2021-10-31 (export) (pattern_hits.csv); pattern P06 own_10k_year_hidden: 58 open hit(s) at 8 companies, e.g. AMAT interest_income 2023-10-29 (export) (pattern_hits.csv)
 - **Pattern hits:** P06 (58); P05 (6)
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToInvestmentIncomeNet@2013; CashFlowHedgeGainReclassifiedToInvestmentIncome@2013; CashFlowHedgeLossReclassifiedToInvestmentIncome@2013
-
-### `InvestmentIncomeInvestmentExpense`
-- **Meaning:** Investment Income, Investment Expense (us-gaap, duration, debit). Amount of expenses related to the generation of investment income.
-- **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).
-- **Data point:** interest_expense
-- **Rules:** none
-- **Evidence:** 1 companies, 12 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** none recorded
-- **Pattern hits:** none
 
 ### `Revenue`
 - **Meaning:** (no taxonomy label) (unknown)
 - **Data point definition:** revenue: Total revenues (net sales) for the period as printed: the top line of the income statement, after returns and allowances;  excise follows the filer's own presentation (X56).
 - **Data point:** revenue
 - **Rules:** C14; C17; resolver functions resolve
-- **Evidence:** 3 companies, 10 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 5 companies, 17 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -156,18 +147,36 @@ Resolver resolver-all110-.95. 9 elements named in this card have library knowled
 - **Data point definition:** other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).; revenue: Total revenues (net sales) for the period as printed: the top line of the income statement, after returns and allowances (+1 more)
 - **Data point:** other_income_expense_net; revenue
 - **Rules:** none
-- **Evidence:** 2 companies, 8 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 3 companies, 13 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces NetInvestmentIncomeInsuranceEntity@2013; NetInvestmentIncomeInsuranceEntityEquitySecurities@2013; NetInvestmentIncomeInsuranceEntityFixedMaturities@2013; NetInvestmentIncomeInsuranceEntityInvestmentRealEstate@2013 (+4 more)
+
+### `InvestmentIncomeInvestmentExpense`
+- **Meaning:** Investment Income, Investment Expense (us-gaap, duration, debit). Amount of expenses related to the generation of investment income.
+- **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
+- **Data point:** operating_expenses; interest_expense
+- **Rules:** none
+- **Evidence:** 2 companies, 12 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
 
 ### `DebtAndEquitySecuritiesGainLoss`
 - **Meaning:** Debt and Equity Securities, Gain (Loss) (us-gaap, duration, credit). Amount of unrealized and realized gain (loss) on investment in debt and equity securities.
 - **Data point definition:** other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
 - **Data point:** other_income_expense_net
 - **Rules:** none
-- **Evidence:** 1 companies, 0 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 3 companies, 10 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces GainLossOnSaleOfSecuritiesNet@2018
+
+### `GrossInvestmentIncomeOperating`
+- **Meaning:** Gross Investment Income, Operating (us-gaap, duration, credit). Amount, before investment expense, of income earned from investments in securities and real estate. Includes, but is not limited to, real estate investment, policy loans, dividends, and interest. Excludes realized gain (loss) on investments...
+- **Data point definition:** revenue: Total revenues (net sales) for the period as printed: the top line of the income statement, after returns and allowances;  excise follows the filer's own presentation (X56).
+- **Data point:** revenue
+- **Rules:** none
+- **Evidence:** 1 companies, 6 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
 <!-- END GENERATED: tag library rows -->
