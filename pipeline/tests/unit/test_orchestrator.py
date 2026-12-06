@@ -2205,3 +2205,183 @@ def test_a_failing_exception_queue_sync_does_not_stop_the_plan(monkeypatch, caps
     out = om.sync_exception_queue(C())
     assert "statement timeout" in out["error"]
     assert "WARNING exception_queue sync failed" in capsys.readouterr().err
+
+
+# ---- tagmap-plan per-company errors (2026-12-06) ----------------------------------------------------------------
+# company_tag_map_plan.run rolls back one company on an exception, prints "  <cid>: ERROR ..." and exits 0. The flow only
+# echoed that line, so stage 3 recorded "done" while canonical_fact was never written (all 112 display-state companies,
+# 2026-11-30..12-06). Now the flow exits 22 for such a company and stage 3 fails it with the error text.
+UNIQUE_TAIL = (
+    "TAGMAP_ERROR: tagmap-plan wrote nothing for 7\n"
+    'TAGMAP_ERROR 7: ERROR UniqueViolation: duplicate key value violates unique constraint "canonical_fact_company_id_'
+    'canonical_concept_id_period_id_key"\n'
+)
+
+
+_ZENV = {
+    "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin",
+    "LC_ALL": "C",
+}
+
+
+def _flow_block(start: str, end: str) -> str:
+    flow = (ROOT_REPO / "scripts/top100_flow.sh").read_text()
+    i = flow.index(start)
+    return flow[i : flow.index(end, i) + len(end)]
+
+
+def _zsh_plan(tmp_path, ids: str, plan_out: str):
+    import shutil
+    import subprocess as sp
+
+    zsh = shutil.which("zsh")
+    if not zsh:
+        pytest.skip("zsh not installed")
+    fake = tmp_path / "py"
+    (tmp_path / "plan_out.txt").write_text(plan_out)
+    fake.write_text(f'#!/bin/sh\ncat "{tmp_path}/plan_out.txt"\n')
+    fake.chmod(0o755)
+    block = _flow_block("plan_errors() {", "exit 22; }; }")
+    script = (
+        f"set -u; IDS={ids}; O={tmp_path}/o; R=r; PG=; PY={fake}; mkdir -p $O\n{block}\n"
+        'plan a; echo "continued errors=${(kj:,:)PLAN_ERR}"\n'
+    )
+    return sp.run(
+        [zsh, "-f", "-c", script],
+        capture_output=True,
+        text=True,
+        env=_ZENV,
+        check=False,
+    )
+
+
+def test_flow_plan_stops_with_exit_22_when_every_company_errored(tmp_path):
+    """Mutation: restore the old `grep ": ERROR" ... || true` in plan() -> exit 0 and 'continued' (the silent done)."""
+    out = _zsh_plan(
+        tmp_path,
+        "7",
+        "tagmap-plan [apply]\n  7: ERROR UniqueViolation: duplicate key value violates unique constraint\n",
+    )
+    assert out.returncode == 22, out.stdout + out.stderr
+    assert "continued" not in out.stdout
+    assert (
+        out.stdout.strip()
+        .splitlines()[-1]
+        .startswith("TAGMAP_ERROR 7: ERROR UniqueViolation")
+    )
+
+
+def test_flow_plan_lets_the_other_companies_finish_and_records_the_failed_one(
+    tmp_path,
+):
+    out = _zsh_plan(
+        tmp_path,
+        "7,8",
+        "tagmap-plan [apply]\n  7: ERROR QueryCanceled: canceling statement due to statement timeout\n"
+        "  8: expected 10 valued 10 blank 0\n",
+    )
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "continued errors=7" in out.stdout
+    clean = _zsh_plan(
+        tmp_path, "7,8", "tagmap-plan [apply]\n  7: expected 1 valued 1 blank 0\n"
+    )
+    assert clean.returncode == 0 and "continued errors=\n" in clean.stdout + "\n"
+
+
+def test_flow_exits_22_at_the_end_when_a_company_errored(tmp_path):
+    """The partial-error case must not end in DONE: the last check fails the run with the error lines last."""
+    import shutil
+    import subprocess as sp
+
+    zsh = shutil.which("zsh")
+    if not zsh:
+        pytest.skip("zsh not installed")
+    flow = (ROOT_REPO / "scripts/top100_flow.sh").read_text()
+    end = next(
+        ln for ln in flow.splitlines() if ln.startswith("[ ${#PLAN_ERR} -eq 0 ]")
+    )
+    (tmp_path / "plan_errors.txt").write_text(
+        "tagmap-plan a 7: ERROR X\ntagmap-plan b 7: ERROR UniqueViolation: dup\n"
+    )
+
+    def run(pre: str) -> sp.CompletedProcess:
+        return sp.run(
+            [
+                zsh,
+                "-f",
+                "-c",
+                f"set -u; O={tmp_path}; typeset -A PLAN_ERR; {pre}\n{end}\necho DONE",
+            ],
+            capture_output=True,
+            text=True,
+            env=_ZENV,
+            check=False,
+        )
+
+    bad = run("PLAN_ERR[7]=TAGMAP_ERROR")
+    assert bad.returncode == 22 and "DONE" not in bad.stdout
+    assert (
+        bad.stdout.strip().splitlines()[-1]
+        == "TAGMAP_ERROR 7: ERROR UniqueViolation: dup"
+    )
+    ok = run("")
+    assert ok.returncode == 0 and "DONE" in ok.stdout
+
+
+class _Stage3Only:
+    """Real FlowRunner.stage3, every other stage a no-op 'done'."""
+
+    def __init__(self, flow):
+        self.flow = flow
+
+    def run(self, stage, item):
+        if stage == 3:
+            return self.flow.stage3(item)
+        return worker.StageResult("done", {"s": stage})
+
+
+def test_a_tagmap_plan_error_dead_letters_that_company_only_with_a_queue_row(
+    conn, tmp_path
+):
+    """Mutation: drop 22 from FLOW_ERROR_CLASS -> root cause family orchestrator:exit_22; drop the flow exit -> 'done'."""
+    _gate_repo(tmp_path)
+    (tmp_path / "doc/data-moat/team/top1000/universe_5000.csv").write_text(
+        "rank,ticker,company_id\n1,AAA,7\n2,BBB,8\n"
+    )
+    (tmp_path / "data-team/tags/line_map/resolver/BBB.csv").write_text("ticker\nBBB\n")
+
+    def run_cmd(cmd, *, log, env=None, cwd=None, timeout=0):
+        return (22, UNIQUE_TAIL) if cmd[2] == "7" else (0, "DONE")
+
+    members = {
+        "1": cohort.Member(1, "AAA", 7, "1"),
+        "2": cohort.Member(2, "BBB", 8, "2"),
+    }
+    flow = stages.FlowRunner(
+        conn, members, tmp_path / "out", root=tmp_path, run=run_cmd
+    )
+    queue(conn, "1")
+    queue(conn, "2")
+    t = loop(conn, _Stage3Only(flow))
+    assert t["dead"] == 1 and t["done"] == 1, conn.execute(
+        "select cik, status, last_error from ops.work_item"
+    ).fetchall()
+    st, cls, err = conn.execute(
+        "select status, error_class, last_error from ops.work_item where cik='1'"
+    ).fetchone()
+    assert (st, cls) == ("dead", "tagmap_plan_error") and "UniqueViolation" in err
+    assert conn.execute(
+        "select kind, owner_lane, root_cause_family from ops.exception_queue"
+    ).fetchall() == [("DEAD_LETTER", "data_engineer", "orchestrator:tagmap_plan_error")]
+    assert conn.execute(
+        "select status from ops.work_item where cik='2'"
+    ).fetchone() == ("done",)
+
+
+def test_a_timed_out_tagmap_plan_is_retried_not_done(conn, tmp_path):
+    _gate_repo(tmp_path)
+    tail = "TAGMAP_ERROR 7: ERROR QueryCanceled: canceling statement due to statement timeout\n"
+    r = _runner(conn, tmp_path, lambda cmd, **k: (22, tail))
+    with pytest.raises(worker.Transient) as e:
+        r.stage3(worker.Item(1, "1", 3, [], {}, False, 0))
+    assert e.value.stage == 3 and "QueryCanceled" in str(e.value)

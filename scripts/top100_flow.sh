@@ -60,7 +60,20 @@ if [ -n "$RES" ]; then
   PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map structural-load $RES --company-ids $IDS --conflicts-out $O/s_conflicts.csv --exceptions-out $O/s_exceptions.csv --rejects-out $O/s_rejects.csv --apply > $O/1s.txt 2>&1 || { tail -3 $O/1s.txt; exit 12; }
   grep -iE "structural-load|written|exceptions" $O/1s.txt | head -2 | cut -c1-220
 fi
-plan() { mkdir -p $O/bi_$1; PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map tagmap-plan --company-ids $IDS --statement-timeout 900s --apply --coverage-gate --coverage-gate-scope concept --docmap-reads $R --before-image-dir $O/bi_$1 > $O/plan_$1.txt 2> $O/plan_$1.err || { tail -3 $O/plan_$1.err; exit 21; }; grep -h ": ERROR" $O/plan_$1.txt | cut -c1-220 || true; }
+# tagmap-plan rolls back ONE company's transaction on an exception, prints "  <cid>: ERROR <class>: <msg>" and still exits 0
+# (one company never hides the others). That line was only echoed, so a company whose plan failed every run reported
+# "done" while canonical_fact was never written (2026-11-30..12-06: all 112 display-state companies). plan_errors lists
+# those lines; plan() records the companies in PLAN_ERR (reset each pass: the last pass decides). When every company of
+# the run errored the chain stops at once (exit 22); otherwise the others finish and the flow exits 22 at the end with
+# the error lines last, so the orchestrator's stage 3 fails that company (Transient on a timeout, else a dead letter).
+plan_errors() { grep -hE '^ *[0-9]+: ERROR' "$1" | sed -E 's/^ +//' | cut -c1-600; }
+typeset -A PLAN_ERR
+plan() { mkdir -p $O/bi_$1; PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map tagmap-plan --company-ids $IDS --statement-timeout 900s --apply --coverage-gate --coverage-gate-scope concept --docmap-reads $R --before-image-dir $O/bi_$1 > $O/plan_$1.txt 2> $O/plan_$1.err || { tail -3 $O/plan_$1.err; exit 21; }
+  PLAN_ERR=(); local errs; errs=$(plan_errors $O/plan_$1.txt)
+  [ -z "$errs" ] && return 0
+  print -r -- "$errs" | sed "s/^/tagmap-plan $1 /" | tee -a $O/plan_errors.txt
+  for c in ${(f)"$(print -r -- "$errs" | cut -d: -f1)"}; do PLAN_ERR[$c]=TAGMAP_ERROR; done
+  [ ${#PLAN_ERR} -lt ${#${(s:,:)IDS}} ] || { echo "TAGMAP_ERROR: tagmap-plan wrote nothing for any company of $IDS"; print -r -- "$errs" | sed 's/^/TAGMAP_ERROR /'; exit 22; }; }
 # proof --write is rule-scoped by default (ONE-PATH step 1, proof/rules.py): it writes only cells with no current row or
 # whose recorded rules changed, and stamps untouched legacy rows with their rule record. `--full` rewrites every cell.
 # So after a rule bump the cells the export would report as proof_stale are re-proved here, before the export below.
@@ -122,7 +135,9 @@ import csv
 for r in csv.DictReader(open('$CV/top100-coverage-summary.csv')):
     if r['company_id']=='$c':
         print(r['ticker'], 'shown %s/%s %s open=%s' % (r['shown_values'], r['shown_cells'], r['pct_shown_values'] or '-', r['open_shown']), ('GATE_READY' if r['gate_ready']=='yes' else 'NOT_GATE_READY') + (' VERIFIER_CERTIFIED' if r['verifier_certified']=='yes' else ''))" 2>&1)
-  echo "$(date -u +%H:%MZ)\t$c\t$line${HELD[$c]:+ ${HELD[$c]}}" | tee -a $S/flow_results.tsv
+  echo "$(date -u +%H:%MZ)\t$c\t$line${HELD[$c]:+ ${HELD[$c]}}${PLAN_ERR[$c]:+ ${PLAN_ERR[$c]}}" | tee -a $S/flow_results.tsv
 done
 [ -z "$CI_MODE" ] && { cd $REPO && git worktree remove --force $W 2>/dev/null; git worktree prune; }
+# a company whose last tagmap-plan pass errored fails the flow: its error lines go last (the orchestrator reads the tail)
+[ ${#PLAN_ERR} -eq 0 ] || { echo "TAGMAP_ERROR: tagmap-plan wrote nothing for ${(kj:,:)PLAN_ERR}"; grep -hE "^tagmap-plan b " $O/plan_errors.txt | sed 's/^tagmap-plan b /TAGMAP_ERROR /'; exit 22; }
 echo DONE

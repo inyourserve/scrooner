@@ -12,7 +12,8 @@
              certificate: only the approver does (display_cert.record_verdict).
 
 `dry_run` items run no stage that writes: stages 1 and 3 are skipped with the reason, nothing is filed.
-Exit codes of top100_flow.sh: 11 docmap-load, 12 structural-load, 21 tagmap-plan (stage 3); 31 proof, 41 era-guard
+Exit codes of top100_flow.sh: 11 docmap-load, 12 structural-load, 21 tagmap-plan, 22 tagmap-plan rolled back a company
+(its "<cid>: ERROR" line: nothing written; stage 3); 31 proof, 41 era-guard
 (stage 4); 2 no worktree, 13 no-filing check, 90 zstd missing (permanent).
 """
 
@@ -48,7 +49,9 @@ TRANSIENT = re.compile(
     r"OperationalError|PoolTimeout",
     re.I,
 )
-FLOW_STAGE = {11: 3, 12: 3, 21: 3, 31: 4, 41: 4}
+FLOW_STAGE = {11: 3, 12: 3, 21: 3, 22: 3, 31: 4, 41: 4}
+# a flow exit whose permanent error class is named (not exit_<n>): the exception queue groups by it
+FLOW_ERROR_CLASS = {22: "tagmap_plan_error"}
 FLOW_PERMANENT = {2: "no_worktree", 13: "no_filing_check_failed", 90: "zstd_missing"}
 
 
@@ -59,7 +62,7 @@ def classify(code: int, tail: str, stage: int) -> Exception:
         return Permanent(msg, FLOW_PERMANENT[code], stage)
     if TRANSIENT.search(tail):
         return Transient(msg, "transient", stage)
-    return Permanent(msg, f"exit_{code}", stage)
+    return Permanent(msg, FLOW_ERROR_CLASS.get(code, f"exit_{code}"), stage)
 
 
 def sh(
