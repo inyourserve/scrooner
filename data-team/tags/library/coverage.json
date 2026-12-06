@@ -1,12 +1,12 @@
 {
- "built": "2026-12-05",
+ "built": "2026-12-06",
  "resolver_version": "resolver-all110-.95",
- "rows": 28034,
- "rows_with_usage": 580,
- "rows_full": 116,
+ "rows": 28347,
+ "rows_with_usage": 1079,
+ "rows_full": 117,
  "taxonomy_elements": 22756,
- "served_cells": 56754,
- "served_cells_all_elements_full": 36717,
+ "served_cells": 127400,
+ "served_cells_all_elements_full": 82376,
  "coverage_pct": 64.7,
  "pattern_hits": {
   "P01": {
@@ -18,12 +18,12 @@
    "cells": 0
   },
   "P03": {
-   "companies": 2,
-   "cells": 14
+   "companies": 4,
+   "cells": 18
   },
   "P04": {
-   "companies": 12,
-   "cells": 27
+   "companies": 20,
+   "cells": 48
   },
   "P05": {
    "companies": 16,
@@ -34,12 +34,12 @@
    "cells": 187
   },
   "P07": {
-   "companies": 0,
-   "cells": 0
+   "companies": 8,
+   "cells": 58
   },
   "P08": {
-   "companies": 48,
-   "cells": 542
+   "companies": 52,
+   "cells": 582
   }
  }
 }

@@ -58,7 +58,14 @@ Population (any filer with both): `CryptoAssetFairValue` vs Current + Noncurrent
 <!-- BEGIN GENERATED: tag library rows (build_library.py from library.csv, resolver-all110-.95). Do not edit by hand: the next build rewrites this block. -->
 ## From the tag library (generated)
 
-Resolver resolver-all110-.95. 0 elements named in this card have library knowledge. Every element: `data-team/tags/library/library.csv` or `browser.html`.
+Resolver resolver-all110-.95. 1 elements named in this card have library knowledge. Every element: `data-team/tags/library/library.csv` or `browser.html`.
 
-No element named in this card has a data point, ruling, served cell or known problem in the library.
+### `CryptoAssetRealizedAndUnrealizedGainLossNonoperating`
+- **Meaning:** Crypto Asset, Realized and Unrealized Gain (Loss), Nonoperating (us-gaap, duration, credit). Amount of realized and unrealized gain (loss) from remeasurement of crypto asset, classified as nonoperating. Excludes crypto asset held for platform user.
+- **Data point definition:** other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
+- **Data point:** other_income_expense_net
+- **Rules:** none
+- **Evidence:** 1 companies, 2 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
 <!-- END GENERATED: tag library rows -->

@@ -132,43 +132,43 @@ Relayed lessons processed (FILING-CHECKED by the named role unless marked; not r
 <!-- BEGIN GENERATED: tag library rows (build_library.py from library.csv, resolver-all110-.95). Do not edit by hand: the next build rewrites this block. -->
 ## From the tag library (generated)
 
-Resolver resolver-all110-.95. 27 elements named in this card have library knowledge. Every element: `data-team/tags/library/library.csv` or `browser.html`.
+Resolver resolver-all110-.95. 29 elements named in this card have library knowledge. Every element: `data-team/tags/library/library.csv` or `browser.html`.
 
 ### `AssetsCurrent`
 - **Meaning:** Assets, Current (us-gaap, instant, debit). Amount of asset recognized for present right to economic benefit, classified as current.
 - **Data point definition:** current_assets: Total current assets as printed on a classified balance sheet. [not applicable: bank,insurer,bdc]
 - **Data point:** current_assets
 - **Rules:** X39; C09; B01; B04; resolver functions resolve; regions; resolve_family
-- **Evidence:** 95 companies, 1119 served, 32318 proven, 200 certified cells; last verified 2026-11-15
+- **Evidence:** 226 companies, 2595 served, 32318 proven, 200 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces EquityMethodInvestmentSummarizedFinancialInformationCurrentAssets@2020; FreshStartAdjustmentIncreaseDecreaseCurrentAssets@2021; PostconfirmationCurrentAssets@2021; PreconfirmationCurrentAssets@2021 (+3 more)
-
-### `CostOfGoodsAndServicesSold`
-- **Meaning:** Cost of Product and Service Sold (us-gaap, duration, debit). The aggregate costs related to goods produced and sold and services rendered by an entity during the reporting period. This excludes costs incurred during the reporting period related to financial services rendered and other revenue generat...
-- **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+1 more)
-- **Data point:** cost_of_revenue; gross_profit; operating_expenses; polarity cost_of_revenue:positive; role cost_of_revenue:primary#2
-- **Rules:** I02; I03; I04
-- **Evidence:** 65 companies, 955 served, 16174 proven, 132 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces AdvertisingRevenueCost@2018; AssetManagementCosts@2018; CasinoExpenses@2018; ConcessionsCosts@2018 (+62 more)
 
 ### `OperatingIncomeLoss`
 - **Meaning:** Operating Income (Loss) (us-gaap, duration, credit). The net result for the period of deducting operating expenses from operating revenues.
 - **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.; operating_income: Operating income: revenue minus all operating costs (COR, opex, restructuring and impairment), before interest, other non-operating items, equity-method income and tax. [not applicable: bank] (+1 more)
 - **Data point:** operating_income; operating_expenses; other_income_expense_net
 - **Rules:** C13; resolver functions resolve
-- **Evidence:** 80 companies, 950 served, 34797 proven, 149 certified cells; last verified 2026-11-15
+- **Evidence:** 199 companies, 2292 served, 34797 proven, 149 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
+
+### `CostOfGoodsAndServicesSold`
+- **Meaning:** Cost of Product and Service Sold (us-gaap, duration, debit). The aggregate costs related to goods produced and sold and services rendered by an entity during the reporting period. This excludes costs incurred during the reporting period related to financial services rendered and other revenue generat...
+- **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+1 more)
+- **Data point:** cost_of_revenue; gross_profit; operating_expenses; polarity cost_of_revenue:positive; role cost_of_revenue:primary#2
+- **Rules:** I02; I03; I04
+- **Evidence:** 147 companies, 2168 served, 16174 proven, 132 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaces AdvertisingRevenueCost@2018; AssetManagementCosts@2018; CasinoExpenses@2018; ConcessionsCosts@2018 (+62 more)
 
 ### `InterestExpense`
 - **Meaning:** Interest Expense, Operating and Nonoperating (us-gaap, duration, debit). Amount of interest expense classified as operating and nonoperating. Includes, but is not limited to, cost of borrowing accounted for as interest expense.
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+2 more)
-- **Data point:** interest_expense; other_income_expense_net; operating_expenses; interest_income; polarity interest_expense:positive; role interest_expense:primary#1
+- **Data point:** interest_expense; other_income_expense_net; interest_income; operating_expenses; polarity interest_expense:positive; role interest_expense:primary#1
 - **Rules:** X115; I21; I20; I22; I23; I24; resolver functions resolve_band; family resolve_all.NARROW[interest_expense]
-- **Evidence:** 88 companies, 941 served, 24594 proven, 110 certified cells; last verified 2026-11-15
+- **Evidence:** 198 companies, 2009 served, 24594 proven, 110 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 1 companies, e.g. META interest_expense 2021-12-31 (export) (pattern_hits.csv)
 - **Pattern hits:** P05 (2)
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToInterestExpenseNet@2013; CashFlowHedgeGainReclassifiedToInterestExpense@2013; CashFlowHedgeLossReclassifiedToInterestExpense@2013; InterestExpenseRelatedParty@2023
@@ -178,17 +178,17 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; revenue: Total revenues (net sales) for the period as printed: the top line of the income statement, after returns and allowances (+1 more)
 - **Data point:** revenue; gross_profit
 - **Rules:** X123
-- **Evidence:** 69 companies, 706 served, 12391 proven, 94 certified cells; last verified 2026-11-15
+- **Evidence:** 164 companies, 1695 served, 12391 proven, 94 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToRevenueNet@2013; CashFlowHedgeGainReclassifiedToRevenue@2013; CashFlowHedgeLossReclassifiedToRevenue@2013; DevelopmentStageEnterpriseCumulativeRevenue@2012 (+10 more)
 
 ### `RevenueFromContractWithCustomerExcludingAssessedTax`
 - **Meaning:** Revenue from Contract with Customer, Excluding Assessed Tax (us-gaap, duration, credit). Amount, excluding tax collected from customer, of revenue from satisfaction of performance obligation by transferring promised good or service to customer. Tax collected from customer is tax assessed by governmental authority that is both i...
-- **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; revenue: Total revenues (net sales) for the period as printed: the top line of the income statement, after returns and allowances (+1 more)
-- **Data point:** revenue; gross_profit
+- **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income. (+2 more)
+- **Data point:** gross_profit; revenue; operating_expenses
 - **Rules:** none
-- **Evidence:** 64 companies, 650 served, 16994 proven, 99 certified cells; last verified 2026-11-15
+- **Evidence:** 147 companies, 1502 served, 16994 proven, 99 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces InitialFranchiseFees@2026; PropertyManagementFeeRevenue@2026; RevenueRecognitionMilestoneMethodRevenueRecognized@2026
@@ -198,7 +198,7 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Data point definition:** interest_income: Consolidated interest income for the period (X94).; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
 - **Data point:** interest_income; other_income_expense_net; polarity interest_income:signed; role interest_income:primary#2
 - **Rules:** I26; I27; family resolve_all.NARROW[interest_income]
-- **Evidence:** 50 companies, 616 served, 1444 proven, 118 certified cells; last verified 2026-11-15
+- **Evidence:** 112 companies, 1192 served, 1444 proven, 118 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 4 open hit(s) at 3 companies, e.g. AMGN interest_income 2021-12-31 (export) (pattern_hits.csv); pattern P06 own_10k_year_hidden: 5 open hit(s) at 1 companies, e.g. CRM interest_income 2015-01-31 (export) (pattern_hits.csv)
 - **Pattern hits:** P06 (5); P05 (4)
 
@@ -207,17 +207,26 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+1 more)
 - **Data point:** cost_of_revenue; gross_profit; operating_expenses; polarity cost_of_revenue:positive; role cost_of_revenue:primary#1
 - **Rules:** X145; I02; I03; I04
-- **Evidence:** 31 companies, 422 served, 7811 proven, 37 certified cells; last verified 2026-11-15
+- **Evidence:** 66 companies, 815 served, 7811 proven, 37 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces EquityMethodInvestmentSummarizedFinancialInformationCostOfSales@2020; RelatedPartyCosts@2023
 
 ### `OperatingExpenses`
 - **Meaning:** Operating Expenses (us-gaap, duration, debit). Generally recurring costs associated with normal operations except for the portion of these expenses which can be clearly related to production and included in cost of sales or services. Includes selling, general and administrative expense.
-- **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
-- **Data point:** operating_expenses; polarity operating_expenses:positive; role operating_expenses:primary#1
+- **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
+- **Data point:** operating_expenses; other_income_expense_net; polarity operating_expenses:positive; role operating_expenses:primary#1
 - **Rules:** I14; I09; I10; I11; I12; I13; family resolve_all.NARROW[operating_expenses]
-- **Evidence:** 36 companies, 352 served, 11930 proven, 32 certified cells; last verified 2026-11-15
+- **Evidence:** 85 companies, 750 served, 11930 proven, 32 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `SalesRevenueNet`
+- **Meaning:** Revenue, Net (Deprecated 2018-01-31) (us-gaap, duration, credit). Total revenue from sale of goods and services rendered during the reporting period, in the normal course of business, reduced by sales returns and allowances, and sales discounts.
+- **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; revenue: Total revenues (net sales) for the period as printed: the top line of the income statement, after returns and allowances (+1 more)
+- **Data point:** gross_profit; revenue
+- **Rules:** X57; X87
+- **Evidence:** 100 companies, 461 served, 3796 proven, 10 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -226,88 +235,89 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Data point definition:** noninterest_expense: Total noninterest expense as printed. [not applicable: general,insurer,equity_reit,utility,bdc]; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
 - **Data point:** noninterest_expense; operating_expenses; polarity noninterest_expense:positive; operating_expenses:positive; role noninterest_expense:primary#1; operating_expenses:primary#3
 - **Rules:** C28; I14; I09; I10; I11; I12; I13; resolver functions resolve
-- **Evidence:** 9 companies, 215 served, 919 proven, 11 certified cells; last verified 2026-11-15
+- **Evidence:** 16 companies, 371 served, 919 proven, 11 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces NoninterestExpenseMember@2013
 
-### `SalesRevenueNet`
-- **Meaning:** Revenue, Net (Deprecated 2018-01-31) (us-gaap, duration, credit). Total revenue from sale of goods and services rendered during the reporting period, in the normal course of business, reduced by sales returns and allowances, and sales discounts.
-- **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; revenue: Total revenues (net sales) for the period as printed: the top line of the income statement, after returns and allowances (+1 more)
-- **Data point:** revenue; gross_profit
-- **Rules:** X57; X87
-- **Evidence:** 46 companies, 205 served, 3796 proven, 10 certified cells; last verified 2026-11-15
+### `InterestIncomeExpenseNet`
+- **Meaning:** Interest Income (Expense), Operating (us-gaap, duration, credit). Amount of interest income (expense) classified as operating.
+- **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+4 more)
+- **Data point:** interest_expense; net_interest_income; interest_income; other_income_expense_net; revenue; polarity interest_expense:positive; net_interest_income:signed; role interest_expense:combined#2; net_interest_income:primary#1
+- **Rules:** X90; X125; I20; I21; I22; I23; I24
+- **Evidence:** 39 companies, 339 served, 686 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
+- **Deprecation:** replaces InterestRevenueExpense@2012
 
 ### `InterestAndDividendIncomeOperating`
 - **Meaning:** Interest and Dividend Income, Operating (us-gaap, duration, credit). Represents the total of interest and dividend income, including any amortization and accretion (as applicable) of discounts and premiums, earned from (1) loans and leases whether held-for-sale or held-in-portfolio; (2) investment securities...
 - **Data point definition:** interest_income: Consolidated interest income for the period (X94).; total_interest_income: Total interest income as printed. [not applicable: general,insurer,equity_reit,utility,bdc]
 - **Data point:** interest_income; total_interest_income; polarity interest_income:signed; role interest_income:primary#1; total_interest_income:primary#1
 - **Rules:** I26; I27
-- **Evidence:** 8 companies, 179 served, 985 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 16 companies, 318 served, 985 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P06 own_10k_year_hidden: 12 open hit(s) at 2 companies, e.g. C interest_income 2023-12-31 (export) (pattern_hits.csv)
 - **Pattern hits:** P06 (12)
-
-### `InterestIncomeExpenseNet`
-- **Meaning:** Interest Income (Expense), Operating (us-gaap, duration, credit). Amount of interest income (expense) classified as operating.
-- **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+4 more)
-- **Data point:** interest_expense; net_interest_income; other_income_expense_net; revenue; interest_income; polarity interest_expense:positive; net_interest_income:signed; role interest_expense:combined#2; net_interest_income:primary#1
-- **Rules:** X90; X125; I20; I21; I22; I23; I24
-- **Evidence:** 14 companies, 149 served, 686 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces InterestRevenueExpense@2012
 
 ### `CostOfGoodsSold`
 - **Meaning:** Cost of Goods Sold (Deprecated 2018-01-31) (us-gaap, duration, debit). Total costs related to goods produced and sold during the reporting period.
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+1 more)
 - **Data point:** cost_of_revenue; gross_profit; operating_expenses; polarity cost_of_revenue:positive; role cost_of_revenue:primary#3
 - **Rules:** I02; I03; I04
-- **Evidence:** 29 companies, 141 served, 2199 proven, 8 certified cells; last verified 2026-11-15
+- **Evidence:** 53 companies, 264 served, 2199 proven, 8 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaced by CostOfGoodsAndServicesSold@2018; [ProductMember@2018; srt:ProductOrServiceAxis]@2018; replaces CashFlowHedgeGainLossReclassifiedToCostOfSalesNet@2013; CashFlowHedgeGainReclassifiedToCostOfSales@2013; CashFlowHedgeLossReclassifiedToCostOfSales@2013
-
-### `LongTermDebt`
-- **Meaning:** Long-Term Debt (us-gaap, instant, credit). Amount, after deduction of unamortized premium (discount) and debt issuance cost, of long-term debt. Excludes lease obligation.
-- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
-- **Data point:** total_debt; total_liabilities
-- **Rules:** D11; resolver functions run
-- **Evidence:** 15 companies, 119 served, 68 proven, 2 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseLongTermDebt@2021; NonRecourseDebt@2022; PostconfirmationLongTermDebt@2021; PreconfirmationLongTermDebt@2021
 
 ### `InterestExpenseDebt`
 - **Meaning:** Interest Expense, Debt (us-gaap, duration, debit). Amount of the cost of borrowed funds accounted for as interest expense for debt.
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
 - **Data point:** interest_expense; other_income_expense_net; polarity interest_expense:positive; role interest_expense:primary#3
 - **Rules:** I20; I21; I22; I23; I24; family resolve_all.NARROW[interest_expense]
-- **Evidence:** 10 companies, 113 served, 1434 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 31 companies, 254 served, 1434 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces DebtInstrumentConvertibleInterestExpense@2013
+
+### `LongTermDebt`
+- **Meaning:** Long-Term Debt (us-gaap, instant, credit). Amount, after deduction of unamortized premium (discount) and debt issuance cost, of long-term debt. Excludes lease obligation.
+- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
+- **Data point:** total_debt; total_liabilities
+- **Rules:** D11; resolver functions run
+- **Evidence:** 34 companies, 236 served, 68 proven, 2 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseLongTermDebt@2021; NonRecourseDebt@2022; PostconfirmationLongTermDebt@2021; PreconfirmationLongTermDebt@2021
 
 ### `CostsAndExpenses`
 - **Meaning:** Costs and Expenses (us-gaap, duration, debit). Total costs of sales and operating expenses for the period.
 - **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
 - **Data point:** operating_expenses
 - **Rules:** X117; I09; resolver functions apply_cost_and_opex
-- **Evidence:** 21 companies, 96 served, 190 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 51 companies, 222 served, 190 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces DevelopmentStageEnterpriseCumulativeExpense@2012
 
 ### `ProvisionForLoanLeaseAndOtherLosses`
 - **Meaning:** Provision for Loan, Lease, and Other Losses (us-gaap, duration, debit). Amount of expense related loan transactions, lease transactions, credit loss from transactions other than loan and lease transactions, and other loss based on assessment of uncollectability from the counterparty to reduce the account to the...
-- **Data point definition:** provision_for_credit_losses: Provision for credit losses (loan losses pre-CECL) as printed;  a release is a real negative. [not applicable: general,insurer,equity_reit,utility,bdc]
-- **Data point:** provision_for_credit_losses; polarity provision_for_credit_losses:signed; role provision_for_credit_losses:primary#1
+- **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.; provision_for_credit_losses: Provision for credit losses (loan losses pre-CECL) as printed (+3 more)
+- **Data point:** provision_for_credit_losses; revenue; operating_expenses; polarity provision_for_credit_losses:signed; role provision_for_credit_losses:primary#1
 - **Rules:** none
-- **Evidence:** 8 companies, 58 served, 287 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 15 companies, 110 served, 287 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FinancingReceivableAllowanceForCreditLossesProvisions@2012
+
+### `RevenueFromContractWithCustomerIncludingAssessedTax`
+- **Meaning:** Revenue from Contract with Customer, Including Assessed Tax (us-gaap, duration, credit). Amount, including tax collected from customer, of revenue from satisfaction of performance obligation by transferring promised good or service to customer. Tax collected from customer is tax assessed by governmental authority that is both i...
+- **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; revenue: Total revenues (net sales) for the period as printed: the top line of the income statement, after returns and allowances (+1 more)
+- **Data point:** gross_profit; revenue
+- **Rules:** none
+- **Evidence:** 12 companies, 95 served, 2029 proven, 9 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaces AdministrativeServicesRevenue@2018; AdmissionsRevenue@2018; AdvertisingRevenue@2018; AssetManagementFees1@2018 (+99 more)
 
 ### `RevenuesNetOfInterestExpense`
 - **Meaning:** Revenues, Net of Interest Expense (us-gaap, duration, credit). Amount of revenue recognized from goods sold, services rendered, insurance premiums, or other activities that constitute an earning process. Includes, but is not limited to, investment and interest income after deduction of interest expense...
@@ -318,22 +328,12 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
-### `RevenueFromContractWithCustomerIncludingAssessedTax`
-- **Meaning:** Revenue from Contract with Customer, Including Assessed Tax (us-gaap, duration, credit). Amount, including tax collected from customer, of revenue from satisfaction of performance obligation by transferring promised good or service to customer. Tax collected from customer is tax assessed by governmental authority that is both i...
-- **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; revenue: Total revenues (net sales) for the period as printed: the top line of the income statement, after returns and allowances (+1 more)
-- **Data point:** revenue; gross_profit
-- **Rules:** none
-- **Evidence:** 3 companies, 42 served, 2029 proven, 9 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces AdministrativeServicesRevenue@2018; AdmissionsRevenue@2018; AdvertisingRevenue@2018; AssetManagementFees1@2018 (+99 more)
-
 ### `SalesRevenueGoodsNet`
 - **Meaning:** Sales Revenue, Goods, Net (Deprecated 2018-01-31) (us-gaap, duration, credit). Aggregate revenue during the period from the sale of goods in the normal course of business, after deducting returns, allowances and discounts.
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; revenue: Total revenues (net sales) for the period as printed: the top line of the income statement, after returns and allowances (+1 more)
-- **Data point:** gross_profit; revenue
+- **Data point:** revenue; gross_profit
 - **Rules:** none
-- **Evidence:** 7 companies, 35 served, 40 proven, 3 certified cells; last verified 2026-11-15
+- **Evidence:** 10 companies, 49 served, 40 proven, 3 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaced by RevenueFromContractWithCustomerIncludingAssessedTax@2018; [ProductMember@2018; srt:ProductOrServiceAxis]@2018
@@ -343,17 +343,26 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Data point definition:** interest_income: Consolidated interest income for the period (X94).
 - **Data point:** interest_income; polarity interest_income:signed; role interest_income:primary#5
 - **Rules:** I26; I27
-- **Evidence:** 4 companies, 33 served, 140 proven, 13 certified cells; last verified 2026-11-15
+- **Evidence:** 7 companies, 45 served, 140 proven, 13 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 1 companies, e.g. NFLX interest_income 2022-12-31 (export) (pattern_hits.csv); pattern P06 own_10k_year_hidden: 1 open hit(s) at 1 companies, e.g. NFLX interest_income 2024-12-31 (export) (pattern_hits.csv)
 - **Pattern hits:** P05 (2); P06 (1)
 - **Deprecation:** replaces InterestIncomeRelatedParty@2023; InvestmentsInAndAdvancesToAffiliatesDividendOrInterestCreditedToIncome@2023; InvestmentsInAndAdvancesToAffiliatesDividendsOrInterest@2023
+
+### `RegulatedAndUnregulatedOperatingRevenue`
+- **Meaning:** Regulated and Unregulated Operating Revenue (us-gaap, duration, credit). The total amount of operating revenues recognized during the period.
+- **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; revenue: Total revenues (net sales) for the period as printed: the top line of the income statement, after returns and allowances (+1 more)
+- **Data point:** gross_profit; revenue
+- **Rules:** none
+- **Evidence:** 3 companies, 35 served, 45 proven, 0 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
 
 ### `ProvisionForLoanLossesExpensed`
 - **Meaning:** Financing Receivable, Credit Loss, Expense (Reversal) (us-gaap, duration, debit). Amount of credit loss expense (reversal of expense) for financing receivable.
 - **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.; provision_for_credit_losses: Provision for credit losses (loan losses pre-CECL) as printed (+1 more)
 - **Data point:** provision_for_credit_losses; operating_expenses; polarity provision_for_credit_losses:signed; role provision_for_credit_losses:primary#4
 - **Rules:** none
-- **Evidence:** 5 companies, 25 served, 132 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 6 companies, 26 served, 132 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -362,17 +371,26 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; revenue: Total revenues (net sales) for the period as printed: the top line of the income statement, after returns and allowances (+1 more)
 - **Data point:** revenue; gross_profit
 - **Rules:** none
-- **Evidence:** 3 companies, 13 served, 14 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 6 companies, 24 served, 14 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaced by RevenueFromContractWithCustomerIncludingAssessedTax@2018; [ServiceMember@2018; srt:ProductOrServiceAxis]@2018
 
-### `RegulatedAndUnregulatedOperatingRevenue`
-- **Meaning:** Regulated and Unregulated Operating Revenue (us-gaap, duration, credit). The total amount of operating revenues recognized during the period.
+### `Product`
+- **Meaning:** (no taxonomy label) (unknown)
+- **Data point definition:** inventory: Inventories at period end as printed. [not applicable: bank,lender,broker_am,insurer,equity_reit,bdc]
+- **Data point:** inventory
+- **Rules:** I02; resolver functions apply_cost_and_opex; product_service_cor
+- **Evidence:** 1 companies, 10 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `Revenue`
+- **Meaning:** (no taxonomy label) (unknown)
 - **Data point definition:** revenue: Total revenues (net sales) for the period as printed: the top line of the income statement, after returns and allowances;  excise follows the filer's own presentation (X56).
 - **Data point:** revenue
-- **Rules:** none
-- **Evidence:** 1 companies, 12 served, 45 proven, 0 certified cells; last verified 2026-11-15
+- **Rules:** C14; C17; resolver functions resolve
+- **Evidence:** 2 companies, 9 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 

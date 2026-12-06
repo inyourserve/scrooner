@@ -33,9 +33,9 @@ Resolver resolver-all110-.95. 6 elements named in this card have library knowled
 ### `InterestExpense`
 - **Meaning:** Interest Expense, Operating and Nonoperating (us-gaap, duration, debit). Amount of interest expense classified as operating and nonoperating. Includes, but is not limited to, cost of borrowing accounted for as interest expense.
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+2 more)
-- **Data point:** interest_expense; other_income_expense_net; operating_expenses; interest_income; polarity interest_expense:positive; role interest_expense:primary#1
+- **Data point:** interest_expense; other_income_expense_net; interest_income; operating_expenses; polarity interest_expense:positive; role interest_expense:primary#1
 - **Rules:** X115; I21; I20; I22; I23; I24; resolver functions resolve_band; family resolve_all.NARROW[interest_expense]
-- **Evidence:** 88 companies, 941 served, 24594 proven, 110 certified cells; last verified 2026-11-15
+- **Evidence:** 198 companies, 2009 served, 24594 proven, 110 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 1 companies, e.g. META interest_expense 2021-12-31 (export) (pattern_hits.csv)
 - **Pattern hits:** P05 (2)
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToInterestExpenseNet@2013; CashFlowHedgeGainReclassifiedToInterestExpense@2013; CashFlowHedgeLossReclassifiedToInterestExpense@2013; InterestExpenseRelatedParty@2023
@@ -43,9 +43,9 @@ Resolver resolver-all110-.95. 6 elements named in this card have library knowled
 ### `InterestIncomeExpenseNet`
 - **Meaning:** Interest Income (Expense), Operating (us-gaap, duration, credit). Amount of interest income (expense) classified as operating.
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+4 more)
-- **Data point:** interest_expense; net_interest_income; other_income_expense_net; revenue; interest_income; polarity interest_expense:positive; net_interest_income:signed; role interest_expense:combined#2; net_interest_income:primary#1
+- **Data point:** interest_expense; net_interest_income; interest_income; other_income_expense_net; revenue; polarity interest_expense:positive; net_interest_income:signed; role interest_expense:combined#2; net_interest_income:primary#1
 - **Rules:** X90; X125; I20; I21; I22; I23; I24
-- **Evidence:** 14 companies, 149 served, 686 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 39 companies, 339 served, 686 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces InterestRevenueExpense@2012
@@ -55,7 +55,7 @@ Resolver resolver-all110-.95. 6 elements named in this card have library knowled
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
 - **Data point:** interest_expense; other_income_expense_net; polarity interest_expense:positive; role interest_expense:primary#3
 - **Rules:** I20; I21; I22; I23; I24; family resolve_all.NARROW[interest_expense]
-- **Evidence:** 10 companies, 113 served, 1434 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 31 companies, 254 served, 1434 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces DebtInstrumentConvertibleInterestExpense@2013
@@ -65,16 +65,16 @@ Resolver resolver-all110-.95. 6 elements named in this card have library knowled
 - **Data point definition:** deposits: Total deposits at period end. [not applicable: general,insurer,equity_reit,utility,bdc]
 - **Data point:** deposits; role deposits:primary#1
 - **Rules:** none
-- **Evidence:** 9 companies, 108 served, 355 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 15 companies, 167 served, 355 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
 ### `InterestIncomeExpenseNonoperatingNet`
 - **Meaning:** Interest Income (Expense), Nonoperating (us-gaap, duration, credit). Amount of interest income (expense) classified as nonoperating.
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+1 more)
-- **Data point:** interest_expense; interest_income; other_income_expense_net; polarity interest_expense:positive; role interest_expense:combined#1
+- **Data point:** interest_expense; other_income_expense_net; interest_income; polarity interest_expense:positive; role interest_expense:combined#1
 - **Rules:** I20; I21; I22; I23; I24
-- **Evidence:** 9 companies, 22 served, 51 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 37 companies, 163 served, 51 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -83,7 +83,7 @@ Resolver resolver-all110-.95. 6 elements named in this card have library knowled
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).
 - **Data point:** interest_expense; polarity interest_expense:positive; role interest_expense:primary#5
 - **Rules:** I20; I21; I22; I23; I24
-- **Evidence:** 11 companies, 20 served, 142 proven, 4 certified cells; last verified 2026-11-15
+- **Evidence:** 21 companies, 41 served, 142 proven, 4 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 <!-- END GENERATED: tag library rows -->

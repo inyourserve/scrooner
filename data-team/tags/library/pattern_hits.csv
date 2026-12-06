@@ -105,10 +105,15 @@ P03,COP,weighted_diluted_shares,2016-12-31,WeightedAverageNumberOfDilutedSharesO
 P03,COP,weighted_diluted_shares,2017-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001193125-18-049729,export,export,weighted_diluted_shares=1221038 vs net income/basic EPS = 1221428571: off by 10^-3
 P03,COP,weighted_diluted_shares,2018-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001193125-19-043841,export,export,weighted_diluted_shares=1175538 vs net income/basic EPS = 1167350746: off by 10^-3
 P03,COP,weighted_diluted_shares,2019-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001193125-20-039954,export,export,weighted_diluted_shares=1123536 vs net income/basic EPS = 1118040435: off by 10^-3
+P03,DLR,weighted_basic_shares,2022-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001558370-23-002087,resolver,resolver,weighted_basic_shares=286334 vs net income/basic EPS = 320071186: off by 10^-3
+P03,DLR,weighted_diluted_shares,2022-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001558370-23-002087,resolver,resolver,weighted_diluted_shares=297919 vs net income/basic EPS = 320071186: off by 10^-3
 P03,RTX,shares_outstanding,2015-12-31,,0000101829-16-000050,export,export,shares_outstanding=838344 vs net income/basic EPS = 872477064: off by 10^-3
 P03,RTX,shares_outstanding,2016-12-31,,0000101829-17-000007,export,export,shares_outstanding=808701 vs net income/basic EPS = 817961165: off by 10^-3
 P03,RTX,shares_outstanding,2017-12-31,,0000101829-18-000005,export,export,shares_outstanding=799130 vs net income/basic EPS = 790277778: off by 10^-3
 P03,RTX,shares_outstanding,2018-12-31,,0000101829-19-000007,export,export,shares_outstanding=861482 vs net income/basic EPS = 800759878: off by 10^-3
+P03,TEVA,weighted_basic_shares,2018-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001193125-19-043564,resolver,resolver,weighted_basic_shares=1021 vs net income/basic EPS = 914893617: off by 10^-6
+P03,TEVA,weighted_diluted_shares,2018-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001193125-19-043564,resolver,resolver,weighted_diluted_shares=1021 vs net income/basic EPS = 914893617: off by 10^-6
+P04,A,weighted_diluted_shares,2022-10-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001090872-22-000026,resolver,resolver,WeightedAverageNumberOfDilutedSharesOutstanding=300000000.0000 at R3.htm:26 is an exact multiple of 100M
 P04,AMZN,weighted_diluted_shares,2018-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001018724-19-000004,resolver,resolver,WeightedAverageNumberOfDilutedSharesOutstanding=500000000.0000 at R3.htm:29 is an exact multiple of 100M
 P04,BMY,shares_outstanding,2014-12-31,CommonStockSharesIssued,0000014272-15-000055,resolver,resolver,CommonStockSharesIssued=2200000000.0000 at R5.htm:8 is an exact multiple of 100M
 P04,BMY,shares_outstanding,2015-12-31,CommonStockSharesIssued,0000014272-16-000288,resolver,resolver,CommonStockSharesIssued=2200000000.0000 at R5.htm:8 is an exact multiple of 100M
@@ -122,17 +127,37 @@ P04,BMY,shares_outstanding,2022-12-31,CommonStockSharesIssued,0000014272-23-0000
 P04,BMY,shares_outstanding,2023-12-31,CommonStockSharesIssued,0000014272-24-000044,resolver,resolver,CommonStockSharesIssued=2900000000.0000 at R6.htm:9 is an exact multiple of 100M
 P04,BMY,shares_outstanding,2024-12-31,CommonStockSharesIssued,0000014272-25-000039,resolver,resolver,CommonStockSharesIssued=2900000000.0000 at R6.htm:9 is an exact multiple of 100M
 P04,BMY,shares_outstanding,2025-12-31,CommonStockSharesIssued,0000014272-26-000004,resolver,resolver,CommonStockSharesIssued=2900000000.0000 at R6.htm:9 is an exact multiple of 100M
+P04,CAH,weighted_basic_shares,2019-06-30,WeightedAverageNumberOfSharesOutstandingBasic,0000721371-19-000090,resolver,resolver,WeightedAverageNumberOfSharesOutstandingBasic=300000000.0000 at R2.htm:23 is an exact multiple of 100M
+P04,CSX,weighted_basic_shares,2020-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0000277948-23-000006,resolver,resolver,WeightedAverageNumberOfSharesOutstandingBasic=2300000000.0000 at R3.htm:21 is an exact multiple of 100M
 P04,CVS,shares_outstanding,2022-12-31,CommonStockSharesOutstanding,0000064803-23-000009,resolver,resolver,CommonStockSharesOutstanding=1300000000.0000 at BSP is an exact multiple of 100M
+P04,DUK,shares_outstanding,2016-12-31,CommonStockSharesOutstanding,0001326160-17-000016,resolver,resolver,CommonStockSharesOutstanding=700000000.0000 at BSP is an exact multiple of 100M
+P04,DUK,shares_outstanding,2017-12-31,CommonStockSharesOutstanding,0001326160-18-000034,resolver,resolver,CommonStockSharesOutstanding=700000000.0000 at BSP is an exact multiple of 100M
+P04,DUK,weighted_basic_shares,2017-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001326160-18-000034,resolver,resolver,WeightedAverageNumberOfSharesOutstandingBasic=700000000.0000 at R2.htm:61 is an exact multiple of 100M
+P04,DUK,weighted_diluted_shares,2017-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001326160-18-000034,resolver,resolver,WeightedAverageNumberOfDilutedSharesOutstanding=700000000.0000 at R2.htm:62 is an exact multiple of 100M
 P04,GLW,shares_outstanding,2021-12-31,CommonStockSharesIssued,0001437749-22-003247,resolver,resolver,CommonStockSharesIssued=1800000000.0000 at R5.htm:12 is an exact multiple of 100M
 P04,GLW,shares_outstanding,2022-12-31,CommonStockSharesIssued,0001437749-23-003123,resolver,resolver,CommonStockSharesIssued=1800000000.0000 at R5.htm:9 is an exact multiple of 100M
 P04,GLW,shares_outstanding,2023-12-31,CommonStockSharesIssued,0001437749-24-003735,resolver,resolver,CommonStockSharesIssued=1800000000.0000 at R5.htm:7 is an exact multiple of 100M
 P04,GLW,shares_outstanding,2024-12-31,CommonStockSharesIssued,0001628280-25-005347,resolver,resolver,CommonStockSharesIssued=1800000000.0000 at R6.htm:5 is an exact multiple of 100M
 P04,GLW,shares_outstanding,2025-12-31,CommonStockSharesIssued,0000024741-26-000124,resolver,resolver,CommonStockSharesIssued=1800000000.0000 at R6.htm:5 is an exact multiple of 100M
+P04,GM,shares_outstanding,2014-12-31,CommonStockSharesOutstanding,0001467858-15-000036,resolver,resolver,CommonStockSharesOutstanding=1600000000.0000 at BSP is an exact multiple of 100M
+P04,GM,shares_outstanding,2015-12-31,CommonStockSharesOutstanding,0001467858-16-000255,resolver,resolver,CommonStockSharesOutstanding=1500000000.0000 at BSP is an exact multiple of 100M
+P04,GM,shares_outstanding,2016-12-31,CommonStockSharesOutstanding,0001467858-17-000028,resolver,resolver,CommonStockSharesOutstanding=1500000000.0000 at BSP is an exact multiple of 100M
+P04,GM,shares_outstanding,2017-12-31,CommonStockSharesOutstanding,0001467858-18-000022,resolver,resolver,CommonStockSharesOutstanding=1400000000.0000 at BSP is an exact multiple of 100M
+P04,GM,shares_outstanding,2018-12-31,CommonStockSharesOutstanding,0001467858-19-000033,resolver,resolver,CommonStockSharesOutstanding=1400000000.0000 at BSP is an exact multiple of 100M
+P04,GM,shares_outstanding,2019-12-31,CommonStockSharesOutstanding,0001467858-20-000028,resolver,resolver,CommonStockSharesOutstanding=1400000000.0000 at BSP is an exact multiple of 100M
+P04,GM,shares_outstanding,2020-12-31,CommonStockSharesOutstanding,0001467858-21-000037,resolver,resolver,CommonStockSharesOutstanding=1400000000.0000 at BSP is an exact multiple of 100M
+P04,GM,shares_outstanding,2021-12-31,CommonStockSharesOutstanding,0001467858-22-000034,resolver,resolver,CommonStockSharesOutstanding=1500000000.0000 at BSP is an exact multiple of 100M
+P04,GM,shares_outstanding,2022-12-31,CommonStockSharesOutstanding,0001467858-23-000029,resolver,resolver,CommonStockSharesOutstanding=1400000000.0000 at BSP is an exact multiple of 100M
+P04,GM,shares_outstanding,2023-12-31,CommonStockSharesOutstanding,0001467858-24-000031,resolver,resolver,CommonStockSharesOutstanding=1200000000.0000 at BSP is an exact multiple of 100M
 P04,MSFT,weighted_basic_shares,2018-06-30,WeightedAverageNumberOfSharesOutstandingBasic,0001564590-18-019062,resolver,resolver,WeightedAverageNumberOfSharesOutstandingBasic=7700000000.0000 at R2.htm:23 is an exact multiple of 100M
 P04,NEM,shares_outstanding,2020-12-31,CommonStockSharesOutstanding,0001164727-21-000027,resolver,resolver,CommonStockSharesOutstanding=800000000.0000 at BSP is an exact multiple of 100M
 P04,ORCL,weighted_basic_shares,2022-05-31,WeightedAverageNumberOfSharesOutstandingBasic,0001564590-22-023675,resolver,resolver,WeightedAverageNumberOfSharesOutstandingBasic=2700000000.0000 at R4.htm:28 is an exact multiple of 100M
 P04,PEP,shares_outstanding,2025-12-31,TreasuryStockCommonShares,0000077476-26-000007,resolver,resolver,TreasuryStockCommonShares=500000000.0000 at R7.htm:4 is an exact multiple of 100M
 P04,PFE,weighted_diluted_shares,2024-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000078003-25-000054,resolver,resolver,WeightedAverageNumberOfDilutedSharesOutstanding=5700000000.0000 at R3.htm:34 is an exact multiple of 100M
+P04,PNC,weighted_diluted_shares,2016-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001193125-17-062524,resolver,resolver,WeightedAverageNumberOfDilutedSharesOutstanding=500000000.0000 at R2.htm:40 is an exact multiple of 100M
+P04,PNC,weighted_diluted_shares,2024-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000713676-25-000027,resolver,resolver,WeightedAverageNumberOfDilutedSharesOutstanding=400000000.0000 at R3.htm:44 is an exact multiple of 100M
+P04,PYPL,shares_outstanding,2017-12-31,CommonStockSharesOutstanding,0001633917-18-000029,resolver,resolver,CommonStockSharesOutstanding=1200000000.0000 at BSP is an exact multiple of 100M
+P04,SLB,weighted_basic_shares,2021-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001564590-22-002421,resolver,resolver,WeightedAverageNumberOfSharesOutstandingBasic=1400000000.0000 at R2.htm:25 is an exact multiple of 100M
 P04,TMO,weighted_basic_shares,2019-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0000097745-20-000009,resolver,resolver,WeightedAverageNumberOfSharesOutstandingBasic=400000000.0000 at R4.htm:31 is an exact multiple of 100M
 P04,TSLA,shares_outstanding,2021-12-31,CommonStockSharesOutstanding,0000950170-23-001409,resolver,resolver,CommonStockSharesOutstanding=3100000000.0000 at NOTE is an exact multiple of 100M
 P04,VLO,weighted_diluted_shares,2015-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001035002-16-000069,resolver,resolver,WeightedAverageNumberOfDilutedSharesOutstanding=500000000.0000 at R4.htm:35 is an exact multiple of 100M
@@ -351,6 +376,64 @@ P06,V,interest_income,2023-09-30,InvestmentIncomeNet,0001403161-23-000099,export
 P06,V,interest_income,2024-09-30,InvestmentIncomeInterestAndDividend,0001403161-24-000058,export,previous:fsn,HIDDEN_ROW (line_presented_combined) but its own 10-K 0001403161-24-000058 presents InvestmentIncomeInterestAndDividend at 2024-09-30
 P06,V,interest_income,2025-09-30,InvestmentIncomeInterestAndDividend,0001403161-25-000089,export,previous:fsn,HIDDEN_ROW (line_presented_combined) but its own 10-K 0001403161-25-000089 presents InvestmentIncomeInterestAndDividend at 2025-09-30
 P06,V,interest_income,2026-09-30,InvestmentIncomeNet,0001403161-26-000134,export,previous:fsn,HIDDEN_ROW (structural_not_presented) but its own 10-K 0001403161-26-000134 presents InvestmentIncomeNet at 2026-09-30
+P07,DUK,cost_of_revenue,2016-12-31,CostOfGoodsSoldDepreciationDepletionAndAmortization,0001326160-17-000016,resolver,resolver,CostOfGoodsSoldDepreciationDepletionAndAmortization at R2.htm:21 also serves depreciation_and_amortization (mapped)
+P07,DUK,cost_of_revenue,2017-12-31,CostOfGoodsSoldDepreciationDepletionAndAmortization,0001326160-18-000034,resolver,resolver,CostOfGoodsSoldDepreciationDepletionAndAmortization at R2.htm:22 also serves depreciation_and_amortization (mapped)
+P07,DUK,depreciation_and_amortization,2016-12-31,CostOfGoodsSoldDepreciationDepletionAndAmortization,0001326160-17-000016,resolver,resolver,CostOfGoodsSoldDepreciationDepletionAndAmortization at R2.htm:21 also serves cost_of_revenue (component_sum)
+P07,DUK,depreciation_and_amortization,2017-12-31,CostOfGoodsSoldDepreciationDepletionAndAmortization,0001326160-18-000034,resolver,resolver,CostOfGoodsSoldDepreciationDepletionAndAmortization at R2.htm:22 also serves cost_of_revenue (component_sum)
+P07,EPD,current_liabilities,2014-12-31,LiabilitiesCurrent,0001061219-15-000007,resolver,resolver,LiabilitiesCurrent at R2.htm:29 also serves stockholders_equity (mapped)
+P07,EPD,current_liabilities,2015-12-31,LiabilitiesCurrent,0001061219-16-000058,resolver,resolver,LiabilitiesCurrent at R2.htm:31 also serves stockholders_equity (mapped)
+P07,EPD,current_liabilities,2016-12-31,LiabilitiesCurrent,0001061219-17-000008,resolver,resolver,LiabilitiesCurrent at R2.htm:32 also serves stockholders_equity (mapped)
+P07,EPD,current_liabilities,2017-12-31,LiabilitiesCurrent,0001061219-18-000008,resolver,resolver,LiabilitiesCurrent at R2.htm:31 also serves stockholders_equity (mapped)
+P07,EPD,current_liabilities,2019-12-31,LiabilitiesCurrent,0001061219-20-000014,resolver,resolver,LiabilitiesCurrent at R2.htm:30 also serves stockholders_equity (mapped)
+P07,EPD,current_liabilities,2023-12-31,LiabilitiesCurrent,0001061219-24-000006,resolver,resolver,LiabilitiesCurrent at R2.htm:33 also serves stockholders_equity (mapped)
+P07,EPD,stockholders_equity,2014-12-31,LiabilitiesCurrent,0001061219-15-000007,resolver,resolver,LiabilitiesCurrent at R2.htm:29 also serves current_liabilities (mapped)
+P07,EPD,stockholders_equity,2015-12-31,LiabilitiesCurrent,0001061219-16-000058,resolver,resolver,LiabilitiesCurrent at R2.htm:31 also serves current_liabilities (mapped)
+P07,EPD,stockholders_equity,2016-12-31,LiabilitiesCurrent,0001061219-17-000008,resolver,resolver,LiabilitiesCurrent at R2.htm:32 also serves current_liabilities (mapped)
+P07,EPD,stockholders_equity,2017-12-31,LiabilitiesCurrent,0001061219-18-000008,resolver,resolver,LiabilitiesCurrent at R2.htm:31 also serves current_liabilities (mapped)
+P07,EPD,stockholders_equity,2019-12-31,LiabilitiesCurrent,0001061219-20-000014,resolver,resolver,LiabilitiesCurrent at R2.htm:30 also serves current_liabilities (mapped)
+P07,EPD,stockholders_equity,2023-12-31,LiabilitiesCurrent,0001061219-24-000006,resolver,resolver,LiabilitiesCurrent at R2.htm:33 also serves current_liabilities (mapped)
+P07,ET,depreciation_and_amortization,2015-12-31,DepreciationAndAmortization,0001276187-18-000011,resolver,resolver,DepreciationAndAmortization at R7.htm:17 also serves operating_expenses (component_sum)
+P07,ET,depreciation_and_amortization,2016-12-31,DepreciationAndAmortization,0001276187-19-000011,resolver,resolver,DepreciationAndAmortization at R7.htm:16 also serves operating_expenses (component_sum)
+P07,ET,operating_expenses,2015-12-31,DepreciationAndAmortization,0001276187-18-000011,resolver,resolver,DepreciationAndAmortization at R7.htm:17 also serves depreciation_and_amortization (mapped)
+P07,ET,operating_expenses,2016-12-31,DepreciationAndAmortization,0001276187-19-000011,resolver,resolver,DepreciationAndAmortization at R7.htm:16 also serves depreciation_and_amortization (mapped)
+P07,KKR,stockholders_equity,2016-12-31,Liabilities,0001404912-17-000005,resolver,resolver,Liabilities at R2.htm:26 also serves total_liabilities (mapped)
+P07,KKR,stockholders_equity,2017-12-31,Liabilities,0001404912-18-000005,resolver,resolver,Liabilities at R2.htm:26 also serves total_liabilities (mapped)
+P07,KKR,total_liabilities,2016-12-31,Liabilities,0001404912-17-000005,resolver,resolver,Liabilities at R2.htm:26 also serves stockholders_equity (mapped)
+P07,KKR,total_liabilities,2017-12-31,Liabilities,0001404912-18-000005,resolver,resolver,Liabilities at R2.htm:26 also serves stockholders_equity (mapped)
+P07,LHX,revenue,2025-12-31,SellingGeneralAndAdministrativeExpense,0000202058-26-000015,resolver,resolver,SellingGeneralAndAdministrativeExpense at R3.htm:11 also serves sga_expense (mapped)
+P07,LHX,sga_expense,2025-12-31,SellingGeneralAndAdministrativeExpense,0000202058-26-000015,resolver,resolver,SellingGeneralAndAdministrativeExpense at R3.htm:11 also serves revenue (mapped)
+P07,MPLX,stockholders_equity,2014-12-31,Liabilities,0001552000-15-000006,resolver,resolver,Liabilities at R3.htm:38 also serves total_liabilities (mapped)
+P07,MPLX,stockholders_equity,2015-12-31,Liabilities,0001552000-17-000012,resolver,resolver,Liabilities at R4.htm:50 also serves total_liabilities (mapped)
+P07,MPLX,stockholders_equity,2016-12-31,Liabilities,0001552000-18-000020,resolver,resolver,Liabilities at R4.htm:53 also serves total_liabilities (mapped)
+P07,MPLX,stockholders_equity,2017-12-31,Liabilities,0001552000-18-000020,resolver,resolver,Liabilities at R4.htm:53 also serves total_liabilities (mapped)
+P07,MPLX,stockholders_equity,2019-12-31,Liabilities,0001552000-20-000007,resolver,resolver,Liabilities at R5.htm:50 also serves total_liabilities (mapped)
+P07,MPLX,stockholders_equity,2020-12-31,Liabilities,0001552000-21-000017,resolver,resolver,Liabilities at R6.htm:56 also serves total_liabilities (mapped)
+P07,MPLX,stockholders_equity,2021-12-31,Liabilities,0001552000-22-000007,resolver,resolver,Liabilities at R6.htm:52 also serves total_liabilities (mapped)
+P07,MPLX,total_liabilities,2014-12-31,Liabilities,0001552000-15-000006,resolver,resolver,Liabilities at R3.htm:38 also serves stockholders_equity (mapped)
+P07,MPLX,total_liabilities,2015-12-31,Liabilities,0001552000-17-000012,resolver,resolver,Liabilities at R4.htm:50 also serves stockholders_equity (mapped)
+P07,MPLX,total_liabilities,2016-12-31,Liabilities,0001552000-18-000020,resolver,resolver,Liabilities at R4.htm:53 also serves stockholders_equity (mapped)
+P07,MPLX,total_liabilities,2017-12-31,Liabilities,0001552000-18-000020,resolver,resolver,Liabilities at R4.htm:53 also serves stockholders_equity (mapped)
+P07,MPLX,total_liabilities,2019-12-31,Liabilities,0001552000-20-000007,resolver,resolver,Liabilities at R5.htm:50 also serves stockholders_equity (mapped)
+P07,MPLX,total_liabilities,2020-12-31,Liabilities,0001552000-21-000017,resolver,resolver,Liabilities at R6.htm:56 also serves stockholders_equity (mapped)
+P07,MPLX,total_liabilities,2021-12-31,Liabilities,0001552000-22-000007,resolver,resolver,Liabilities at R6.htm:52 also serves stockholders_equity (mapped)
+P07,PCAR,income_before_tax,2014-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments,0001193125-15-065702,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments at R2.htm:20 also serves revenue (mapped)
+P07,PCAR,income_before_tax,2015-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest,0001193125-16-465258,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest at R2.htm:20 also serves revenue (mapped)
+P07,PCAR,income_before_tax,2016-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest,0001193125-17-050405,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest at R2.htm:21 also serves revenue (mapped)
+P07,PCAR,income_before_tax,2018-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest,0001564590-19-003670,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest at R2.htm:21 also serves revenue (mapped)
+P07,PCAR,income_before_tax,2019-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest,0001564590-20-005276,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest at R2.htm:20 also serves revenue (mapped)
+P07,PCAR,income_before_tax,2024-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest,0000950170-25-023145,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest at R2.htm:20 also serves revenue (mapped)
+P07,PCAR,income_before_tax,2025-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest,0001193125-26-057025,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest at R2.htm:20 also serves revenue (mapped)
+P07,PCAR,revenue,2014-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments,0001193125-15-065702,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments at R2.htm:20 also serves income_before_tax (mapped)
+P07,PCAR,revenue,2015-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest,0001193125-16-465258,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest at R2.htm:20 also serves income_before_tax (mapped)
+P07,PCAR,revenue,2016-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest,0001193125-17-050405,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest at R2.htm:21 also serves income_before_tax (mapped)
+P07,PCAR,revenue,2018-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest,0001564590-19-003670,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest at R2.htm:21 also serves income_before_tax (mapped)
+P07,PCAR,revenue,2019-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest,0001564590-20-005276,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest at R2.htm:20 also serves income_before_tax (mapped)
+P07,PCAR,revenue,2024-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest,0000950170-25-023145,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest at R2.htm:20 also serves income_before_tax (mapped)
+P07,PCAR,revenue,2025-12-31,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest,0001193125-26-057025,resolver,resolver,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest at R2.htm:20 also serves income_before_tax (mapped)
+P07,UPS,operating_expenses,2014-12-31,OtherCostAndExpenseOperating,0001090727-15-000008,resolver,resolver,OtherCostAndExpenseOperating at R4.htm:9 also serves other_income_expense_net (mapped)
+P07,UPS,operating_expenses,2015-12-31,OtherCostAndExpenseOperating,0001090727-16-000053,resolver,resolver,OtherCostAndExpenseOperating at R4.htm:9 also serves other_income_expense_net (mapped)
+P07,UPS,other_income_expense_net,2014-12-31,OtherCostAndExpenseOperating,0001090727-15-000008,resolver,resolver,OtherCostAndExpenseOperating at R4.htm:9 also serves operating_expenses (component_sum)
+P07,UPS,other_income_expense_net,2015-12-31,OtherCostAndExpenseOperating,0001090727-16-000053,resolver,resolver,OtherCostAndExpenseOperating at R4.htm:9 also serves operating_expenses (component_sum)
 P08,ABBV,gross_profit,2015-12-31,,0001047469-16-010239,export,export,derived - value 18359000000.0000: no parts
 P08,ABBV,gross_profit,2016-12-31,,0001551152-19-000008,export,export,derived - value 19806000000: no parts
 P08,ABBV,gross_profit,2017-12-31,,0001551152-19-000008,export,export,derived - value 21174000000: no parts
@@ -476,6 +559,8 @@ P08,CAT,gross_profit,2022-12-31,,0000018230-23-000011,export,export,derived - va
 P08,CAT,gross_profit,2023-12-31,,0000018230-24-000009,export,export,derived - value 24293000000: no parts
 P08,CAT,gross_profit,2024-12-31,,0000018230-25-000008,export,export,derived - value 24610000000: no parts
 P08,CAT,gross_profit,2025-12-31,,0000018230-26-000008,export,export,derived - value 22837000000: no parts
+P08,CMCSA,weighted_basic_shares,2014-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001193125-15-068526,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CMCSA,weighted_diluted_shares,2014-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001193125-15-068526,resolver,resolver,derived_not_printed with a node off the printed pages
 P08,COP,gross_profit,2016-12-31,,0001193125-19-043841,export,export,derived - value 13699000000: no parts
 P08,COP,gross_profit,2017-12-31,,0001193125-19-043841,export,export,derived - value 16631000000: no parts
 P08,COP,gross_profit,2018-12-31,,0001193125-19-043841,export,export,derived - value 22123000000: no parts
@@ -484,6 +569,22 @@ P08,COP,gross_profit,2022-12-31,,0001163165-23-000006,export,export,derived - va
 P08,COP,gross_profit,2023-12-31,,0001163165-24-000010,export,export,derived - value 34166000000: no parts
 P08,COP,gross_profit,2024-12-31,,0001163165-25-000012,export,export,derived - value 34733000000: no parts
 P08,COP,gross_profit,2025-12-31,,0001163165-26-000009,export,export,derived - value 36619000000: no parts
+P08,CTAS,weighted_basic_shares,2015-05-31,WeightedAverageNumberOfSharesOutstandingBasic,0000723254-15-000017,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CTAS,weighted_basic_shares,2016-05-31,WeightedAverageNumberOfSharesOutstandingBasic,0000723254-16-000050,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CTAS,weighted_basic_shares,2017-05-31,WeightedAverageNumberOfSharesOutstandingBasic,0000723254-17-000020,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CTAS,weighted_basic_shares,2018-05-31,WeightedAverageNumberOfSharesOutstandingBasic,0000723254-18-000015,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CTAS,weighted_basic_shares,2019-05-31,WeightedAverageNumberOfSharesOutstandingBasic,0000723254-19-000021,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CTAS,weighted_basic_shares,2020-05-31,WeightedAverageNumberOfSharesOutstandingBasic,0000723254-20-000025,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CTAS,weighted_basic_shares,2021-05-31,WeightedAverageNumberOfSharesOutstandingBasic,0000723254-21-000021,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CTAS,weighted_basic_shares,2022-05-31,WeightedAverageNumberOfSharesOutstandingBasic,0000723254-22-000019,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CTAS,weighted_diluted_shares,2015-05-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000723254-15-000017,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CTAS,weighted_diluted_shares,2016-05-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000723254-16-000050,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CTAS,weighted_diluted_shares,2017-05-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000723254-17-000020,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CTAS,weighted_diluted_shares,2018-05-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000723254-18-000015,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CTAS,weighted_diluted_shares,2019-05-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000723254-19-000021,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CTAS,weighted_diluted_shares,2020-05-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000723254-20-000025,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CTAS,weighted_diluted_shares,2021-05-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000723254-21-000021,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CTAS,weighted_diluted_shares,2022-05-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000723254-22-000019,resolver,resolver,derived_not_printed with a node off the printed pages
 P08,CVX,gross_profit,2018-12-31,,0000093410-19-000008,export,export,derived - value 64324000000: no parts
 P08,CVX,gross_profit,2019-12-31,,0000093410-20-000010,export,export,derived - value 59752000000: no parts
 P08,CVX,gross_profit,2022-12-31,,0000093410-23-000009,export,export,derived - value 90301000000: no parts
@@ -683,6 +784,18 @@ P08,MRK,total_liabilities,2023-12-31,,0001628280-24-006850,export,export,derived
 P08,MRK,total_liabilities,2024-12-31,,0001628280-25-007732,export,export,derived - value 70734000000: no parts
 P08,MRK,total_liabilities,2025-12-31,,0000310158-26-000063,export,export,derived - value 84204000000: no parts
 P08,MRVL,gross_profit,2015-01-31,,0001628280-17-002968,export,export,derived - value 1837781000: no parts
+P08,NDAQ,weighted_basic_shares,2014-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001120193-15-000003,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,NDAQ,weighted_basic_shares,2015-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001120193-16-000020,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,NDAQ,weighted_basic_shares,2016-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001120193-17-000003,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,NDAQ,weighted_basic_shares,2017-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001120193-18-000003,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,NDAQ,weighted_basic_shares,2018-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001120193-19-000002,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,NDAQ,weighted_basic_shares,2019-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0001120193-20-000004,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,NDAQ,weighted_diluted_shares,2014-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001120193-15-000003,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,NDAQ,weighted_diluted_shares,2015-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001120193-16-000020,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,NDAQ,weighted_diluted_shares,2016-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001120193-17-000003,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,NDAQ,weighted_diluted_shares,2017-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001120193-18-000003,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,NDAQ,weighted_diluted_shares,2018-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001120193-19-000002,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,NDAQ,weighted_diluted_shares,2019-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001120193-20-000004,resolver,resolver,derived_not_printed with a node off the printed pages
 P08,NEE,total_liabilities,2015-12-31,,0000753308-16-000337,export,export,derived - value 59367000000: no parts
 P08,NEE,total_liabilities,2017-12-31,,0000753308-19-000039,export,export,derived - value 68432000000: no parts
 P08,NEE,total_liabilities,2018-12-31,,0000753308-19-000039,export,export,derived - value 65821000000: no parts
@@ -777,6 +890,16 @@ P08,SHOP,total_liabilities,2022-12-31,,0001594805-24-000007,export,export,derive
 P08,SHOP,total_liabilities,2023-12-31,,0001594805-24-000007,export,export,derived - value 2233000000: no parts
 P08,SHOP,total_liabilities,2024-12-31,,0001594805-25-000012,export,export,derived - value 2366000000: no parts
 P08,SHOP,total_liabilities,2025-12-31,,0001594805-26-000007,export,export,derived - value 1716000000: no parts
+P08,SHW,weighted_basic_shares,2014-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0000089800-15-000004,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,SHW,weighted_basic_shares,2015-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0000089800-16-000026,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,SHW,weighted_basic_shares,2016-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0000089800-17-000005,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,SHW,weighted_basic_shares,2017-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0000089800-18-000004,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,SHW,weighted_basic_shares,2018-12-31,WeightedAverageNumberOfSharesOutstandingBasic,0000089800-19-000004,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,SHW,weighted_diluted_shares,2014-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000089800-17-000005,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,SHW,weighted_diluted_shares,2015-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000089800-18-000004,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,SHW,weighted_diluted_shares,2016-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000089800-17-000005,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,SHW,weighted_diluted_shares,2017-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000089800-18-000004,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,SHW,weighted_diluted_shares,2018-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0000089800-19-000004,resolver,resolver,derived_not_printed with a node off the printed pages
 P08,SPGI,gross_profit,2016-12-31,,0000064040-19-000059,export,export,derived - value 3888000000: no parts
 P08,SPGI,gross_profit,2023-12-31,,0000064040-24-000071,export,export,derived - value 8356000000: no parts
 P08,SPGI,gross_profit,2024-12-31,,0000064040-26-000013,export,export,derived - value 9847000000: no parts
