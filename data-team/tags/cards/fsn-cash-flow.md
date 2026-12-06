@@ -323,14 +323,14 @@ Libraries read: the Mac library `origin/work/tag-library/ranks-1-50` at aea0cf4 
 <!-- BEGIN GENERATED: tag library rows (build_library.py from library.csv, resolver-all110-.95). Do not edit by hand: the next build rewrites this block. -->
 ## From the tag library (generated)
 
-Resolver resolver-all110-.95. 35 elements named in this card have library knowledge; the 30 most served are below. Every element: `data-team/tags/library/library.csv` or `browser.html`.
+Resolver resolver-all110-.95. 36 elements named in this card have library knowledge; the 30 most served are below. Every element: `data-team/tags/library/library.csv` or `browser.html`.
 
 ### `IncomeTaxExpenseBenefit`
 - **Meaning:** Income Tax Expense (Benefit) (us-gaap, duration, debit). Amount of current income tax expense (benefit) and deferred income tax expense (benefit) pertaining to continuing operations.
 - **Data point definition:** income_tax_expense: Income tax expense (benefit) for the period, as printed;  a benefit is a real negative. (+1 more)
 - **Data point:** income_tax_expense; other_income_expense_net; polarity income_tax_expense:signed; role income_tax_expense:primary#1
 - **Rules:** none
-- **Evidence:** 409 companies, 4587 served, 44905 proven, 215 certified cells; last verified 2026-11-15
+- **Evidence:** 554 companies, 6188 served, 44905 proven, 215 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 2 open hit(s) at 1 companies, e.g. LH income_tax_expense 2023-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (2)
 - **Deprecation:** replaces IncomeTaxExpenseBenefitContinuingOperations@2013; RestatementOfPriorYearIncomeTaxEffects@2020
@@ -340,7 +340,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** cash_flow_financing: Net cash provided by (used in) financing activities as printed.
 - **Data point:** cash_flow_financing; polarity cash_flow_financing:signed; role cash_flow_financing:primary#1
 - **Rules:** none
-- **Evidence:** 409 companies, 4121 served, 42499 proven, 205 certified cells; last verified 2026-11-15
+- **Evidence:** 557 companies, 5564 served, 42499 proven, 205 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -349,7 +349,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** cash_flow_investing: Net cash provided by (used in) investing activities as printed.
 - **Data point:** cash_flow_investing; polarity cash_flow_investing:signed; role cash_flow_investing:primary#1
 - **Rules:** none
-- **Evidence:** 409 companies, 4103 served, 42135 proven, 205 certified cells; last verified 2026-11-15
+- **Evidence:** 557 companies, 5546 served, 42135 proven, 205 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -358,7 +358,16 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** cfo: Net cash provided by (used in) operating activities as printed.
 - **Data point:** cfo; polarity cfo:signed; role cfo:primary#1
 - **Rules:** X84
-- **Evidence:** 407 companies, 4083 served, 40731 proven, 205 certified cells; last verified 2026-11-15
+- **Evidence:** 554 companies, 5521 served, 40731 proven, 205 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `ShareBasedCompensation`
+- **Meaning:** Share-Based Payment Arrangement, Noncash Expense (us-gaap, duration, debit). Amount of noncash expense for share-based payment arrangement.
+- **Data point definition:** sbc: Stock-based compensation add-back on the cash-flow statement (pre-tax).
+- **Data point:** sbc; polarity sbc:positive; role sbc:primary#1
+- **Rules:** X66; K24; K25; resolver functions apply_sbc_award_members; member_facts; resolve_cf
+- **Evidence:** 480 companies, 5083 served, 4504 proven, 166 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -367,34 +376,16 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** share_buybacks: Cash repurchases of the company's own common stock;  excludes tax-withholding shares, excise tax, employee-plan purchases, subsidiary buybacks and swaps (founder 2026-11-04).
 - **Data point:** share_buybacks; polarity share_buybacks:positive; role share_buybacks:primary#1
 - **Rules:** K10; K11; K12; K13; K14; K15; K16; resolver functions resolve_cf; family resolve_all.NARROW[share_buybacks]
-- **Evidence:** 374 companies, 3761 served, 29887 proven, 198 certified cells; last verified 2026-11-15
+- **Evidence:** 505 companies, 5041 served, 29887 proven, 198 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P06 own_10k_year_hidden: 1 open hit(s) at 1 companies, e.g. AXP share_buybacks 2018-12-31 (export) (pattern_hits.csv)
 - **Pattern hits:** P06 (1)
-
-### `ShareBasedCompensation`
-- **Meaning:** Share-Based Payment Arrangement, Noncash Expense (us-gaap, duration, debit). Amount of noncash expense for share-based payment arrangement.
-- **Data point definition:** sbc: Stock-based compensation add-back on the cash-flow statement (pre-tax).
-- **Data point:** sbc; polarity sbc:positive; role sbc:primary#1
-- **Rules:** X66; K24; K25; resolver functions apply_sbc_award_members; member_facts; resolve_cf
-- **Evidence:** 347 companies, 3699 served, 4504 proven, 166 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
 
 ### `OperatingIncomeLoss`
 - **Meaning:** Operating Income (Loss) (us-gaap, duration, credit). The net result for the period of deducting operating expenses from operating revenues.
 - **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.; operating_income: Operating income: revenue minus all operating costs (COR, opex, restructuring and impairment), before interest, other non-operating items, equity-method income and tax. [not applicable: bank] (+1 more)
 - **Data point:** operating_income; operating_expenses; other_income_expense_net
 - **Rules:** C13; resolver functions resolve
-- **Evidence:** 318 companies, 3612 served, 34797 proven, 149 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `InterestPaidNet`
-- **Meaning:** Interest Paid, Excluding Capitalized Interest, Operating Activity (us-gaap, duration, credit). Amount of cash paid for interest, excluding capitalized interest, classified as operating activity. Includes, but is not limited to, payment to settle zero-coupon bond for accreted interest of debt discount and debt instrument with insignif...
-- **Data point definition:** cash_paid_for_interest: Cash paid for interest, net of amounts capitalized (InterestPaidNet).
-- **Data point:** cash_paid_for_interest; polarity cash_paid_for_interest:positive; role cash_paid_for_interest:primary#1
-- **Rules:** K35
-- **Evidence:** 363 companies, 3248 served, 1627 proven, 158 certified cells; last verified 2026-11-15
+- **Evidence:** 434 companies, 4947 served, 34797 proven, 149 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -403,7 +394,16 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** capex: Payments for property, plant and equipment incl. capitalized software, leased fleets, turnarounds, construction in progress and REIT tenant improvements;  excludes oil and gas property and acreage acquisitions (founder 2026-11-04). [not applicable: insurer,bdc]
 - **Data point:** capex; polarity capex:positive; role capex:primary#1
 - **Rules:** K03; K04; K05; K06; K07; K08; K09; K40; family resolve_cf.CAPEX; resolve_all.NARROW[capex]
-- **Evidence:** 311 companies, 3245 served, 17784 proven, 148 certified cells; last verified 2026-11-15
+- **Evidence:** 419 companies, 4352 served, 17784 proven, 148 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `InterestPaidNet`
+- **Meaning:** Interest Paid, Excluding Capitalized Interest, Operating Activity (us-gaap, duration, credit). Amount of cash paid for interest, excluding capitalized interest, classified as operating activity. Includes, but is not limited to, payment to settle zero-coupon bond for accreted interest of debt discount and debt instrument with insignif...
+- **Data point definition:** cash_paid_for_interest: Cash paid for interest, net of amounts capitalized (InterestPaidNet).
+- **Data point:** cash_paid_for_interest; polarity cash_paid_for_interest:positive; role cash_paid_for_interest:primary#1
+- **Rules:** K35
+- **Evidence:** 491 companies, 4350 served, 1627 proven, 158 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -412,7 +412,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** cash_paid_for_income_taxes: Cash paid for income taxes, net of refunds, as printed.
 - **Data point:** cash_paid_for_income_taxes; polarity cash_paid_for_income_taxes:signed; role cash_paid_for_income_taxes:primary#1
 - **Rules:** K32; K34; K33
-- **Evidence:** 387 companies, 3077 served, 1547 proven, 123 certified cells; last verified 2026-11-15
+- **Evidence:** 526 companies, 4257 served, 1547 proven, 123 certified cells; last verified 2026-11-15
 - **Known problems:** filer XBRL error 0000040545-17-000010: GE FY2016 10-K R7.htm statement of cash flows: Cash recovered (paid) during the year for income taxes (7,469): 7,469 paid;  IncomeTaxesPaidNet is positive for ta; filer XBRL error 0000040545-16-000145: GE FY2016 10-K R7.htm (0000040545-17-000010) prints the FY2015 column: Cash recovered (paid) during the year for income taxes (2,486): 2,486 paid;  the FY2015 10 (+2 more)
 - **Pattern hits:** none
 
@@ -421,16 +421,16 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** cf_inventory_change: Cash-flow change in inventories, raw XBRL sign.
 - **Data point:** cf_inventory_change; polarity cf_inventory_change:raw; role cf_inventory_change:primary#1
 - **Rules:** none; family resolve_cf.WC[cf_inventory_change]
-- **Evidence:** 244 companies, 2698 served, 2794 proven, 172 certified cells; last verified 2026-11-15
+- **Evidence:** 334 companies, 3672 served, 2794 proven, 172 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
 ### `DepreciationDepletionAndAmortization`
 - **Meaning:** Depreciation, Depletion and Amortization (us-gaap, duration, debit). The aggregate expense recognized in the current period that allocates the cost of tangible assets, intangible assets, or depleting assets to periods that benefit from use of the assets.
-- **Data point definition:** depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers).; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income. (+1 more)
-- **Data point:** depreciation_and_amortization; operating_expenses; other_income_expense_net; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:primary-part#1; depreciation_and_amortization:primary#4
+- **Data point definition:** amortization_of_intangibles: Amortization of acquired finite-lived intangible assets for the period (face line, cash-flow line or note).; depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers). (+2 more)
+- **Data point:** depreciation_and_amortization; operating_expenses; amortization_of_intangibles; other_income_expense_net; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:primary-part#1; depreciation_and_amortization:primary#4
 - **Rules:** I43; I44; I45; I46; I47; I48; I49; I50; family resolve_all.NARROW[depreciation_and_amortization]
-- **Evidence:** 231 companies, 2489 served, 10498 proven, 94 certified cells; last verified 2026-11-15
+- **Evidence:** 329 companies, 3523 served, 10498 proven, 94 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P06 own_10k_year_hidden: 12 open hit(s) at 1 companies, e.g. CSCO depreciation_and_amortization 2015-07-25 (export) (pattern_hits.csv); pattern P07 line_double_count: 2 open hit(s) at 1 companies, e.g. CNP depreciation_and_amortization 2019-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P06 (12); P07 (2)
 
@@ -439,7 +439,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** cf_ar_change: Cash-flow change in accounts receivable, raw XBRL sign.
 - **Data point:** cf_ar_change; polarity cf_ar_change:raw; role cf_ar_change:primary#1
 - **Rules:** K30; family resolve_cf.WC[cf_ar_change]; resolve_all.NARROW[cf_ar_change]
-- **Evidence:** 237 companies, 2489 served, 2643 proven, 133 certified cells; last verified 2026-11-15
+- **Evidence:** 328 companies, 3468 served, 2643 proven, 133 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P06 own_10k_year_hidden: 1 open hit(s) at 1 companies, e.g. NEE cf_ar_change 2015-12-31 (export) (pattern_hits.csv)
 - **Pattern hits:** P06 (1)
 
@@ -448,7 +448,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** cf_ap_change: Cash-flow change in accounts payable, raw XBRL sign.
 - **Data point:** cf_ap_change; polarity cf_ap_change:raw; role cf_ap_change:primary#1
 - **Rules:** none; family resolve_cf.WC[cf_ap_change]; resolve_all.NARROW[cf_ap_change]
-- **Evidence:** 192 companies, 1994 served, 2226 proven, 133 certified cells; last verified 2026-11-15
+- **Evidence:** 258 companies, 2686 served, 2226 proven, 133 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -457,7 +457,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** dividends_paid: Cash dividends paid to common shareholders.
 - **Data point:** dividends_paid; polarity dividends_paid:positive; role dividends_paid:primary#1
 - **Rules:** K23; K17; K18; K19; K20; K21; K22; resolver functions apply_note_split; family resolve_all.NARROW[dividends_paid]
-- **Evidence:** 192 companies, 1957 served, 18541 proven, 82 certified cells; last verified 2026-11-15
+- **Evidence:** 262 companies, 2655 served, 18541 proven, 82 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -466,7 +466,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** cf_ap_change: Cash-flow change in accounts payable, raw XBRL sign.
 - **Data point:** cf_ap_change; polarity cf_ap_change:raw; role cf_ap_change:combined#1
 - **Rules:** none; family resolve_cf.WC[cf_ap_change]
-- **Evidence:** 128 companies, 1315 served, 1 proven, 22 certified cells; last verified 2026-11-15
+- **Evidence:** 181 companies, 1832 served, 1 proven, 22 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -475,7 +475,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** dividends_paid: Cash dividends paid to common shareholders.
 - **Data point:** dividends_paid; polarity dividends_paid:positive; role dividends_paid:primary#2
 - **Rules:** X141; K17; K18; K19; K20; K21; K22; K23
-- **Evidence:** 142 companies, 1282 served, 11139 proven, 96 certified cells; last verified 2026-11-15
+- **Evidence:** 187 companies, 1661 served, 11139 proven, 96 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces DividendPaymentRestrictionsScheduleAmountsPaid@2013
@@ -485,34 +485,16 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers).; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
 - **Data point:** depreciation_and_amortization; operating_expenses; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:primary-part#7; depreciation_and_amortization:primary-part#8; depreciation_and_amortization:primary#10
 - **Rules:** X86; I44; I49; I43; I45; I46; I47; I48; I50; resolver functions resolve_da; apply_label_beyond
-- **Evidence:** 90 companies, 868 served, 449 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 1 companies, e.g. GOOG depreciation_and_amortization 2021-12-31 (export) (pattern_hits.csv); pattern P06 own_10k_year_hidden: 26 open hit(s) at 3 companies, e.g. ACN depreciation_and_amortization 2020-08-31 (export) (pattern_hits.csv)
-- **Pattern hits:** P06 (26); P05 (2)
+- **Evidence:** 114 companies, 1097 served, 449 proven, 0 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 1 companies, e.g. GOOG depreciation_and_amortization 2021-12-31 (export) (pattern_hits.csv); pattern P06 own_10k_year_hidden: 26 open hit(s) at 3 companies, e.g. ACN depreciation_and_amortization 2020-08-31 (export) (pattern_hits.csv); pattern P07 line_double_count: 6 open hit(s) at 1 companies, e.g. PAG depreciation_and_amortization 2014-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P06 (26); P07 (6); P05 (2)
 
 ### `PaymentsToAcquireProductiveAssets`
 - **Meaning:** Payments to Acquire Productive Assets (us-gaap, duration, credit). The cash outflow for purchases of and capital improvements on property, plant and equipment (capital expenditures), software, and other intangible assets.
 - **Data point definition:** capex: Payments for property, plant and equipment incl. capitalized software, leased fleets, turnarounds, construction in progress and REIT tenant improvements;  excludes oil and gas property and acreage acquisitions (founder 2026-11-04). [not applicable: insurer,bdc]
 - **Data point:** capex; polarity capex:positive; role capex:primary#2
 - **Rules:** K40; K03; K04; K05; K06; K07; K08; K09; family resolve_cf.CAPEX
-- **Evidence:** 89 companies, 753 served, 3309 proven, 25 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `NonoperatingIncomeExpense`
-- **Meaning:** Nonoperating Income (Expense) (us-gaap, duration, credit). The aggregate amount of income or expense from ancillary business-related activities (that is to say, excluding major activities considered part of the normal operations of the business).
-- **Data point definition:** income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax).; interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter). (+3 more)
-- **Data point:** other_income_expense_net; interest_income; interest_expense; operating_expenses; income_before_tax; polarity other_income_expense_net:signed; role other_income_expense_net:primary#1
-- **Rules:** I29; I28; I30; I31; I32; I33; I34; I35; resolver functions resolve_band
-- **Evidence:** 76 companies, 553 served, 242 proven, 15 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `AdjustmentForAmortization`
-- **Meaning:** Amortization (us-gaap, duration, debit). The aggregate amount of recurring noncash expense charged against earnings in the period to allocate the cost of assets over their estimated remaining economic lives.
-- **Data point definition:** amortization_of_intangibles: Amortization of acquired finite-lived intangible assets for the period (face line, cash-flow line or note).; depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers). (+1 more)
-- **Data point:** depreciation_and_amortization; amortization_of_intangibles; operating_expenses; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:primary-part#7; depreciation_and_amortization:primary-part#9
-- **Rules:** I43; I44; I45; I46; I47; I48; I49; I50
-- **Evidence:** 37 companies, 438 served, 137 proven, 18 certified cells; last verified 2026-11-15
+- **Evidence:** 120 companies, 1002 served, 3309 proven, 25 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -521,17 +503,35 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
 - **Data point:** other_income_expense_net; operating_expenses
 - **Rules:** none
-- **Evidence:** 87 companies, 438 served, 8 proven, 3 certified cells; last verified 2026-11-15
+- **Evidence:** 134 companies, 671 served, 8 proven, 3 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces GainLossOnNonRecourseDebt@2022; GainsLossesOnRecourseDebt@2022
+
+### `NonoperatingIncomeExpense`
+- **Meaning:** Nonoperating Income (Expense) (us-gaap, duration, credit). The aggregate amount of income or expense from ancillary business-related activities (that is to say, excluding major activities considered part of the normal operations of the business).
+- **Data point definition:** income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax).; interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter). (+3 more)
+- **Data point:** other_income_expense_net; interest_income; interest_expense; operating_expenses; income_before_tax; polarity other_income_expense_net:signed; role other_income_expense_net:primary#1
+- **Rules:** I29; I28; I30; I31; I32; I33; I34; I35; resolver functions resolve_band
+- **Evidence:** 97 companies, 653 served, 242 proven, 15 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
 
 ### `DepreciationAmortizationAndAccretionNet`
 - **Meaning:** Depreciation, Amortization and Accretion, Net (us-gaap, duration, debit). The aggregate net amount of depreciation, amortization, and accretion recognized during an accounting period. As a noncash item, the net amount is added back to net income when calculating cash provided by or used in operations using the in...
 - **Data point definition:** depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers).; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
 - **Data point:** depreciation_and_amortization; operating_expenses; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:combined#1
 - **Rules:** I43; I44; I45; I46; I47; I48; I49; I50
-- **Evidence:** 47 companies, 386 served, 943 proven, 20 certified cells; last verified 2026-11-15
+- **Evidence:** 65 companies, 556 served, 943 proven, 20 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `AdjustmentForAmortization`
+- **Meaning:** Amortization (us-gaap, duration, debit). The aggregate amount of recurring noncash expense charged against earnings in the period to allocate the cost of assets over their estimated remaining economic lives.
+- **Data point definition:** amortization_of_intangibles: Amortization of acquired finite-lived intangible assets for the period (face line, cash-flow line or note).; depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers). (+1 more)
+- **Data point:** depreciation_and_amortization; amortization_of_intangibles; operating_expenses; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:primary-part#7; depreciation_and_amortization:primary-part#9
+- **Rules:** I43; I44; I45; I46; I47; I48; I49; I50
+- **Evidence:** 44 companies, 525 served, 137 proven, 18 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -540,7 +540,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+1 more)
 - **Data point:** operating_expenses; cost_of_revenue; gross_profit
 - **Rules:** X117; I09; resolver functions apply_cost_and_opex
-- **Evidence:** 80 companies, 376 served, 190 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 109 companies, 491 served, 190 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces DevelopmentStageEnterpriseCumulativeExpense@2012
@@ -550,7 +550,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** dividends_paid: Cash dividends paid to common shareholders.
 - **Data point:** dividends_paid; polarity dividends_paid:positive; role dividends_paid:primary#3
 - **Rules:** K17; K18; K19; K20; K21; K22; K23
-- **Evidence:** 26 companies, 149 served, 268 proven, 22 certified cells; last verified 2026-11-15
+- **Evidence:** 38 companies, 218 served, 268 proven, 22 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P06 own_10k_year_hidden: 20 open hit(s) at 2 companies, e.g. BAC dividends_paid 2015-12-31 (export) (pattern_hits.csv)
 - **Pattern hits:** P06 (20)
 - **Deprecation:** replaces DividendPaidMember@2025
@@ -560,44 +560,44 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** net_income: Net income attributable to the parent (common and preferred holders) as printed.; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
 - **Data point:** net_income; other_income_expense_net
 - **Rules:** X77; X140; F03; F04; resolver functions run
-- **Evidence:** 22 companies, 124 served, 1314 proven, 11 certified cells; last verified 2026-11-15
+- **Evidence:** 30 companies, 151 served, 1314 proven, 11 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToEarningsNet@2013; CashFlowHedgeGainReclassifiedToEarnings@2013; CashFlowHedgeLossReclassifiedToEarnings@2013; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemAdjustmentAmount@2012 (+8 more)
-
-### `OtherDepreciationAndAmortization`
-- **Meaning:** Other Depreciation and Amortization (us-gaap, duration, debit). Amount of expense charged against earnings to allocate the cost of tangible and intangible assets over their remaining economic lives, classified as other.
-- **Data point definition:** amortization_of_intangibles: Amortization of acquired finite-lived intangible assets for the period (face line, cash-flow line or note).; depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers). (+2 more)
-- **Data point:** depreciation_and_amortization; operating_expenses; other_income_expense_net; amortization_of_intangibles; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:primary-part#9; depreciation_and_amortization:primary#11
-- **Rules:** I43; I44; I45; I46; I47; I48; I49; I50
-- **Evidence:** 17 companies, 100 served, 56 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P06 own_10k_year_hidden: 1 open hit(s) at 1 companies, e.g. ACN depreciation_and_amortization 2026-08-31 (export) (pattern_hits.csv)
-- **Pattern hits:** P06 (1)
-
-### `PaymentsForRepurchaseOfEquity`
-- **Meaning:** Payments for Repurchase of Equity (us-gaap, duration, credit). The cash outflow to reacquire common and preferred stock.
-- **Data point definition:** share_buybacks: Cash repurchases of the company's own common stock;  excludes tax-withholding shares, excise tax, employee-plan purchases, subsidiary buybacks and swaps (founder 2026-11-04).
-- **Data point:** share_buybacks; polarity share_buybacks:positive; role share_buybacks:primary#2
-- **Rules:** K10; K11; K12; K13; K14; K15; K16
-- **Evidence:** 19 companies, 87 served, 6 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `PaymentsForProceedsFromProductiveAssets`
-- **Meaning:** Payments for (Proceeds from) Productive Assets (us-gaap, duration, credit). The net cash outflow or inflow from purchases, sales and disposals of property, plant and equipment and other productive assets, including intangibles.
-- **Data point definition:** capex: Payments for property, plant and equipment incl. capitalized software, leased fleets, turnarounds, construction in progress and REIT tenant improvements;  excludes oil and gas property and acreage acquisitions (founder 2026-11-04). [not applicable: insurer,bdc]
-- **Data point:** capex; polarity capex:positive
-- **Rules:** K03; K04; K05; K06; K07; K08; K09; K40; family resolve_cf.CAPEX
-- **Evidence:** 11 companies, 67 served, 61 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
 
 ### `PaymentsForCapitalImprovements`
 - **Meaning:** Payments for Capital Improvements (us-gaap, duration, credit). The cash outflow for acquisition of or capital improvements to properties held for investment (operating, managed, leased) or for use.
 - **Data point definition:** capex: Payments for property, plant and equipment incl. capitalized software, leased fleets, turnarounds, construction in progress and REIT tenant improvements;  excludes oil and gas property and acreage acquisitions (founder 2026-11-04). [not applicable: insurer,bdc]
 - **Data point:** capex; polarity capex:positive; role capex:primary#4
 - **Rules:** K03; K04; K05; K06; K07; K08; K09; K40; family resolve_cf.CAPEX
-- **Evidence:** 9 companies, 62 served, 32 proven, 0 certified cells; last verified 2026-11-14
+- **Evidence:** 19 companies, 134 served, 32 proven, 0 certified cells; last verified 2026-11-14
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `PaymentsForRepurchaseOfEquity`
+- **Meaning:** Payments for Repurchase of Equity (us-gaap, duration, credit). The cash outflow to reacquire common and preferred stock.
+- **Data point definition:** share_buybacks: Cash repurchases of the company's own common stock;  excludes tax-withholding shares, excise tax, employee-plan purchases, subsidiary buybacks and swaps (founder 2026-11-04).
+- **Data point:** share_buybacks; polarity share_buybacks:positive; role share_buybacks:primary#2
+- **Rules:** K10; K11; K12; K13; K14; K15; K16
+- **Evidence:** 26 companies, 133 served, 6 proven, 0 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `OtherDepreciationAndAmortization`
+- **Meaning:** Other Depreciation and Amortization (us-gaap, duration, debit). Amount of expense charged against earnings to allocate the cost of tangible and intangible assets over their remaining economic lives, classified as other.
+- **Data point definition:** amortization_of_intangibles: Amortization of acquired finite-lived intangible assets for the period (face line, cash-flow line or note).; depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers). (+2 more)
+- **Data point:** depreciation_and_amortization; operating_expenses; other_income_expense_net; amortization_of_intangibles; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:primary-part#9; depreciation_and_amortization:primary#11
+- **Rules:** I43; I44; I45; I46; I47; I48; I49; I50
+- **Evidence:** 18 companies, 106 served, 56 proven, 0 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P06 own_10k_year_hidden: 1 open hit(s) at 1 companies, e.g. ACN depreciation_and_amortization 2026-08-31 (export) (pattern_hits.csv)
+- **Pattern hits:** P06 (1)
+
+### `PaymentsForProceedsFromProductiveAssets`
+- **Meaning:** Payments for (Proceeds from) Productive Assets (us-gaap, duration, credit). The net cash outflow or inflow from purchases, sales and disposals of property, plant and equipment and other productive assets, including intangibles.
+- **Data point definition:** capex: Payments for property, plant and equipment incl. capitalized software, leased fleets, turnarounds, construction in progress and REIT tenant improvements;  excludes oil and gas property and acreage acquisitions (founder 2026-11-04). [not applicable: insurer,bdc]
+- **Data point:** capex; polarity capex:positive
+- **Rules:** K03; K04; K05; K06; K07; K08; K09; K40; family resolve_cf.CAPEX
+- **Evidence:** 16 companies, 99 served, 61 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 <!-- END GENERATED: tag library rows -->

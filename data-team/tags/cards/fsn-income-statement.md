@@ -287,14 +287,14 @@ Sources: Mac Ritwik `origin/work/tag-library/ranks-1-50` @ aea0cf4 (`data-team/4
 <!-- BEGIN GENERATED: tag library rows (build_library.py from library.csv, resolver-all110-.95). Do not edit by hand: the next build rewrites this block. -->
 ## From the tag library (generated)
 
-Resolver resolver-all110-.95. 35 elements named in this card have library knowledge; the 30 most served are below. Every element: `data-team/tags/library/library.csv` or `browser.html`.
+Resolver resolver-all110-.95. 36 elements named in this card have library knowledge; the 30 most served are below. Every element: `data-team/tags/library/library.csv` or `browser.html`.
 
 ### `IncomeTaxExpenseBenefit`
 - **Meaning:** Income Tax Expense (Benefit) (us-gaap, duration, debit). Amount of current income tax expense (benefit) and deferred income tax expense (benefit) pertaining to continuing operations.
 - **Data point definition:** income_tax_expense: Income tax expense (benefit) for the period, as printed;  a benefit is a real negative. (+1 more)
 - **Data point:** income_tax_expense; other_income_expense_net; polarity income_tax_expense:signed; role income_tax_expense:primary#1
 - **Rules:** none
-- **Evidence:** 409 companies, 4587 served, 44905 proven, 215 certified cells; last verified 2026-11-15
+- **Evidence:** 554 companies, 6188 served, 44905 proven, 215 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 2 open hit(s) at 1 companies, e.g. LH income_tax_expense 2023-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (2)
 - **Deprecation:** replaces IncomeTaxExpenseBenefitContinuingOperations@2013; RestatementOfPriorYearIncomeTaxEffects@2020
@@ -304,29 +304,29 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** weighted_diluted_shares: Weighted average diluted common shares as printed.
 - **Data point:** weighted_diluted_shares; role weighted_diluted_shares:primary#1
 - **Rules:** none
-- **Evidence:** 400 companies, 4341 served, 4539 proven, 212 certified cells; last verified 2026-11-15
+- **Evidence:** 543 companies, 5883 served, 4539 proven, 212 certified cells; last verified 2026-11-15
 - **Known problems:** filer XBRL error 0000063908-24-000072: MCD FY2023 10-K consolidated statement of income ($ in millions, shares in millions): weighted-average diluted shares 732.3;  the XBRL fact is 732.3 shares (scal; filer XBRL error 0000063908-25-000012: MCD FY2024 10-K consolidated statement of income ($ in millions, shares in millions): weighted-average diluted shares 721.9;  the XBRL fact is 721.9 shares (scal (+5 more)
-- **Pattern hits:** P08 (40); P04 (11); P03 (10)
+- **Pattern hits:** P08 (47); P03 (24); P04 (14)
 - **Deprecation:** replaces WeightedAverageNumberOfShareOutstandingBasicAndDiluted@2022
-
-### `EarningsPerShareBasic`
-- **Meaning:** Earnings Per Share, Basic (us-gaap, duration). The amount of net income (loss) for the period per each share of common stock or unit outstanding during the reporting period.
-- **Data point definition:** basic_eps: Basic EPS per common share as printed (latest print = split-adjusted history, X92).; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d). (+2 more)
-- **Data point:** basic_eps; revenue; other_income_expense_net; role basic_eps:primary#1
-- **Rules:** none
-- **Evidence:** 399 companies, 4284 served, 4644 proven, 212 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P07 line_double_count: 4 open hit(s) at 2 companies, e.g. DRI basic_eps 2015-05-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P07 (4)
-- **Deprecation:** replaces CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemAdjustmentAmount@2012; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemPreviouslyReportedAmount@2012; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemRestatedAmount@2012; EarningsPerShareBasicAndDiluted@2022 (+5 more)
 
 ### `EarningsPerShareDiluted`
 - **Meaning:** Earnings Per Share, Diluted (us-gaap, duration). The amount of net income (loss) for the period available to each share of common stock or common unit outstanding during the reporting period and to each share or unit that would have been outstanding assuming the issuance of common shares ...
 - **Data point definition:** diluted_eps: Diluted EPS per common share as printed (latest print, X92).
 - **Data point:** diluted_eps; role diluted_eps:primary#1
 - **Rules:** none
-- **Evidence:** 399 companies, 4282 served, 39141 proven, 212 certified cells; last verified 2026-11-15
+- **Evidence:** 543 companies, 5784 served, 39141 proven, 212 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
+- **Deprecation:** replaces CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemAdjustmentAmount@2012; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemPreviouslyReportedAmount@2012; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemRestatedAmount@2012; EarningsPerShareBasicAndDiluted@2022 (+5 more)
+
+### `EarningsPerShareBasic`
+- **Meaning:** Earnings Per Share, Basic (us-gaap, duration). The amount of net income (loss) for the period per each share of common stock or unit outstanding during the reporting period.
+- **Data point definition:** basic_eps: Basic EPS per common share as printed (latest print = split-adjusted history, X92).; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d). (+2 more)
+- **Data point:** basic_eps; revenue; other_income_expense_net; role basic_eps:primary#1
+- **Rules:** none
+- **Evidence:** 542 companies, 5773 served, 4644 proven, 212 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 4 open hit(s) at 2 companies, e.g. DRI basic_eps 2015-05-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (4)
 - **Deprecation:** replaces CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemAdjustmentAmount@2012; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemPreviouslyReportedAmount@2012; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemRestatedAmount@2012; EarningsPerShareBasicAndDiluted@2022 (+5 more)
 
 ### `ComprehensiveIncomeNetOfTax`
@@ -334,7 +334,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** comprehensive_income: Comprehensive income attributable to the parent as printed.
 - **Data point:** comprehensive_income; role comprehensive_income:primary#1
 - **Rules:** X43; X67; X76; I38; I39; I40; I41; I42; resolver functions COMBINED_YIELDS_TO; comparative_fill; DERIVED_YIELDS_TO; fill_printed_zero_and_comparative; resolve_ci
-- **Evidence:** 394 companies, 4153 served, 4365 proven, 173 certified cells; last verified 2026-11-15
+- **Evidence:** 533 companies, 5628 served, 4365 proven, 173 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -343,7 +343,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** net_income: Net income attributable to the parent (common and preferred holders) as printed.; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
 - **Data point:** net_income; other_income_expense_net; role net_income:primary#1
 - **Rules:** X77; X140; C29; resolver functions resolve
-- **Evidence:** 386 companies, 4124 served, 28185 proven, 185 certified cells; last verified 2026-11-15
+- **Evidence:** 530 companies, 5604 served, 28185 proven, 185 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 2 open hit(s) at 1 companies, e.g. DRI net_income 2015-05-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (2)
 - **Deprecation:** replaces InvestmentCompanyNetAssetsFromOperationsIncreaseDecrease@2023; RestatementOfPriorYearIncomeNetOfTax@2020
@@ -353,7 +353,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income. (+4 more)
 - **Data point:** sga_expense; operating_expenses; other_income_expense_net; gross_profit; revenue; polarity sga_expense:positive; role sga_expense:primary#1
 - **Rules:** I15; I16; I17; I18; family resolve_all.NARROW[sga_expense]
-- **Evidence:** 220 companies, 3653 served, 3623 proven, 151 certified cells; last verified 2026-11-15
+- **Evidence:** 303 companies, 5086 served, 3623 proven, 151 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 18 open hit(s) at 2 companies, e.g. LH operating_expenses 2014-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (18)
 - **Deprecation:** replaces RelatedPartyTransactionSellingGeneralAndAdministrativeExpensesFromTransactionsWithRelatedParty@2023
@@ -363,28 +363,28 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.; operating_income: Operating income: revenue minus all operating costs (COR, opex, restructuring and impairment), before interest, other non-operating items, equity-method income and tax. [not applicable: bank] (+1 more)
 - **Data point:** operating_income; operating_expenses; other_income_expense_net
 - **Rules:** C13; resolver functions resolve
-- **Evidence:** 318 companies, 3612 served, 34797 proven, 149 certified cells; last verified 2026-11-15
+- **Evidence:** 434 companies, 4947 served, 34797 proven, 149 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
 ### `IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest`
 - **Meaning:** Income (Loss) from Continuing Operations before Income Taxes, Noncontrolling Interest (us-gaap, duration, credit). Amount of income (loss) from continuing operations, including income (loss) from equity method investments, before deduction of income tax expense (benefit), and income (loss) attributable to noncontrolling interest.
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+3 more)
-- **Data point:** income_before_tax; other_income_expense_net; gross_profit; revenue; role income_before_tax:primary#1
+- **Data point:** income_before_tax; other_income_expense_net; revenue; gross_profit; role income_before_tax:primary#1
 - **Rules:** I36; I37
-- **Evidence:** 367 companies, 3187 served, 32500 proven, 152 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P07 line_double_count: 12 open hit(s) at 1 companies, e.g. PCAR income_before_tax 2015-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P07 (12)
+- **Evidence:** 496 companies, 4342 served, 32500 proven, 152 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 14 open hit(s) at 2 companies, e.g. LEN income_before_tax 2022-11-30 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (14)
 - **Deprecation:** replaces CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemAdjustmentAmount@2012; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemPreviouslyReportedAmount@2012; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemRestatedAmount@2012; RetrospectiveEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemAmountAfterApplication@2012 (+2 more)
 
 ### `InterestExpense`
 - **Meaning:** Interest Expense, Operating and Nonoperating (us-gaap, duration, debit). Amount of interest expense classified as operating and nonoperating. Includes, but is not limited to, cost of borrowing accounted for as interest expense.
-- **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+2 more)
-- **Data point:** interest_expense; other_income_expense_net; interest_income; operating_expenses; polarity interest_expense:positive; role interest_expense:primary#1
+- **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+4 more)
+- **Data point:** interest_expense; other_income_expense_net; interest_income; operating_expenses; revenue; polarity interest_expense:positive; role interest_expense:primary#1
 - **Rules:** X115; I21; I20; I22; I23; I24; resolver functions resolve_band; family resolve_all.NARROW[interest_expense]
-- **Evidence:** 306 companies, 3029 served, 24594 proven, 110 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 1 companies, e.g. META interest_expense 2021-12-31 (export) (pattern_hits.csv)
-- **Pattern hits:** P05 (2)
+- **Evidence:** 412 companies, 4052 served, 24594 proven, 110 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 1 companies, e.g. META interest_expense 2021-12-31 (export) (pattern_hits.csv); pattern P07 line_double_count: 8 open hit(s) at 1 companies, e.g. NVR interest_expense 2014-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (8); P05 (2)
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToInterestExpenseNet@2013; CashFlowHedgeGainReclassifiedToInterestExpense@2013; CashFlowHedgeLossReclassifiedToInterestExpense@2013; InterestExpenseRelatedParty@2023
 
 ### `CostOfGoodsAndServicesSold`
@@ -392,19 +392,19 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+2 more)
 - **Data point:** cost_of_revenue; gross_profit; operating_expenses; other_income_expense_net; polarity cost_of_revenue:positive; role cost_of_revenue:primary#2
 - **Rules:** I02; I03; I04
-- **Evidence:** 217 companies, 2992 served, 16174 proven, 132 certified cells; last verified 2026-11-15
+- **Evidence:** 297 companies, 3952 served, 16174 proven, 132 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 8 open hit(s) at 1 companies, e.g. LH cost_of_revenue 2014-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (8)
 - **Deprecation:** replaces AdvertisingRevenueCost@2018; AssetManagementCosts@2018; CasinoExpenses@2018; ConcessionsCosts@2018 (+62 more)
 
 ### `Revenues`
 - **Meaning:** Revenues (us-gaap, duration, credit). Amount of revenue recognized from goods sold, services rendered, insurance premiums, or other activities that constitute an earning process. Includes, but is not limited to, investment and interest income before deduction of interest expens...
-- **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d). (+2 more)
-- **Data point:** revenue; gross_profit; other_income_expense_net
+- **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+3 more)
+- **Data point:** revenue; gross_profit; other_income_expense_net; income_before_tax
 - **Rules:** X123
-- **Evidence:** 248 companies, 2614 served, 12391 proven, 94 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P07 line_double_count: 6 open hit(s) at 1 companies, e.g. LH other_income_expense_net 2018-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P07 (6)
+- **Evidence:** 340 companies, 3504 served, 12391 proven, 94 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 8 open hit(s) at 2 companies, e.g. LH other_income_expense_net 2018-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (8)
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToRevenueNet@2013; CashFlowHedgeGainReclassifiedToRevenue@2013; CashFlowHedgeLossReclassifiedToRevenue@2013; DevelopmentStageEnterpriseCumulativeRevenue@2012 (+10 more)
 
 ### `OtherNonoperatingIncomeExpense`
@@ -412,7 +412,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+2 more)
 - **Data point:** other_income_expense_net; interest_income; operating_expenses; interest_expense; polarity other_income_expense_net:signed; role other_income_expense_net:primary#2
 - **Rules:** X59; I28; I29; I30; I31; I32; I33; I34; I35; resolver functions COMBINED_YIELDS_TO
-- **Evidence:** 262 companies, 2320 served, 1993 proven, 74 certified cells; last verified 2026-11-15
+- **Evidence:** 361 companies, 3247 served, 1993 proven, 74 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -421,36 +421,36 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income. (+2 more)
 - **Data point:** gross_profit; revenue; operating_expenses
 - **Rules:** none
-- **Evidence:** 226 companies, 2183 served, 16994 proven, 99 certified cells; last verified 2026-11-15
+- **Evidence:** 307 companies, 2976 served, 16994 proven, 99 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces InitialFranchiseFees@2026; PropertyManagementFeeRevenue@2026; RevenueRecognitionMilestoneMethodRevenueRecognized@2026
-
-### `InvestmentIncomeInterest`
-- **Meaning:** Investment Income, Interest (us-gaap, duration, credit). Amount before accretion (amortization) of purchase discount (premium) of interest income on nonoperating securities.
-- **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+1 more)
-- **Data point:** interest_income; other_income_expense_net; interest_expense; polarity interest_income:signed; role interest_income:primary#2
-- **Rules:** I26; I27; family resolve_all.NARROW[interest_income]
-- **Evidence:** 173 companies, 1749 served, 1444 proven, 118 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P05 comparative_only_year_hidden: 4 open hit(s) at 3 companies, e.g. AMGN interest_income 2021-12-31 (export) (pattern_hits.csv); pattern P06 own_10k_year_hidden: 5 open hit(s) at 1 companies, e.g. CRM interest_income 2015-01-31 (export) (pattern_hits.csv)
-- **Pattern hits:** P06 (5); P05 (4)
 
 ### `GrossProfit`
 - **Meaning:** Gross Profit (us-gaap, duration, credit). Aggregate revenue less cost of goods and services sold or operating expenses directly attributable to the revenue generation activity.
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income. (+2 more)
 - **Data point:** gross_profit; operating_expenses; revenue
 - **Rules:** X36; X56; X80; C10; I08; resolver functions apply_absent_in_own_filing; resolve; derive_gross_profit
-- **Evidence:** 157 companies, 1730 served, 17157 proven, 92 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P07 line_double_count: 8 open hit(s) at 1 companies, e.g. MTD gross_profit 2016-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P07 (8)
+- **Evidence:** 216 companies, 2355 served, 17157 proven, 92 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 14 open hit(s) at 2 companies, e.g. MTD gross_profit 2016-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (14)
 - **Deprecation:** replaces EquityMethodInvestmentSummarizedFinancialInformationGrossProfitLoss@2020
+
+### `InvestmentIncomeInterest`
+- **Meaning:** Investment Income, Interest (us-gaap, duration, credit). Amount before accretion (amortization) of purchase discount (premium) of interest income on nonoperating securities.
+- **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+4 more)
+- **Data point:** interest_income; other_income_expense_net; revenue; interest_expense; operating_expenses; polarity interest_income:signed; role interest_income:primary#2
+- **Rules:** I26; I27; family resolve_all.NARROW[interest_income]
+- **Evidence:** 226 companies, 2219 served, 1444 proven, 118 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P05 comparative_only_year_hidden: 4 open hit(s) at 3 companies, e.g. AMGN interest_income 2021-12-31 (export) (pattern_hits.csv); pattern P06 own_10k_year_hidden: 5 open hit(s) at 1 companies, e.g. CRM interest_income 2015-01-31 (export) (pattern_hits.csv); pattern P07 line_double_count: 4 open hit(s) at 1 companies, e.g. RVTY interest_income 2024-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P06 (5); P05 (4); P07 (4)
 
 ### `GeneralAndAdministrativeExpense`
 - **Meaning:** General and Administrative Expense (us-gaap, duration, debit). The aggregate total of expenses of managing and administering the affairs of an entity, including affiliates of the reporting entity, which are not directly or indirectly associated with the manufacture, sale or creation of a product or pro...
 - **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d). (+1 more)
 - **Data point:** sga_expense; operating_expenses; other_income_expense_net; polarity sga_expense:positive; role sga_expense:primary-part#2; sga_expense:primary-part#4; sga_expense:primary-part#5; sga_expense:primary-part#6 (+1 more)
 - **Rules:** I17; I15; I16; I18; resolver functions role
-- **Evidence:** 114 companies, 1573 served, 394 proven, 13 certified cells; last verified 2026-11-15
+- **Evidence:** 161 companies, 2215 served, 394 proven, 13 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 1 open hit(s) at 1 companies, e.g. PM sga_expense 2015-12-31 (export) (pattern_hits.csv); pattern P06 own_10k_year_hidden: 2 open hit(s) at 1 companies, e.g. PM sga_expense 2016-12-31 (export) (pattern_hits.csv)
 - **Pattern hits:** P06 (2); P05 (1)
 
@@ -459,7 +459,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+2 more)
 - **Data point:** cost_of_revenue; gross_profit; operating_expenses; other_income_expense_net; polarity cost_of_revenue:positive; role cost_of_revenue:primary#1
 - **Rules:** X145; I02; I03; I04
-- **Evidence:** 105 companies, 1244 served, 7811 proven, 37 certified cells; last verified 2026-11-15
+- **Evidence:** 139 companies, 1623 served, 7811 proven, 37 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 6 open hit(s) at 1 companies, e.g. LH cost_of_revenue 2018-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (6)
 - **Deprecation:** replaces EquityMethodInvestmentSummarizedFinancialInformationCostOfSales@2020; RelatedPartyCosts@2023
@@ -469,16 +469,16 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+4 more)
 - **Data point:** operating_expenses; revenue; other_income_expense_net; cost_of_revenue; gross_profit; polarity operating_expenses:positive; role operating_expenses:primary#1
 - **Rules:** I14; I09; I10; I11; I12; I13; family resolve_all.NARROW[operating_expenses]
-- **Evidence:** 129 companies, 1117 served, 11930 proven, 32 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P07 line_double_count: 8 open hit(s) at 2 companies, e.g. ARES operating_expenses 2018-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P07 (8)
+- **Evidence:** 174 companies, 1482 served, 11930 proven, 32 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 14 open hit(s) at 3 companies, e.g. ARES operating_expenses 2018-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (14)
 
 ### `NonoperatingIncomeExpense`
 - **Meaning:** Nonoperating Income (Expense) (us-gaap, duration, credit). The aggregate amount of income or expense from ancillary business-related activities (that is to say, excluding major activities considered part of the normal operations of the business).
 - **Data point definition:** income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax).; interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter). (+3 more)
 - **Data point:** other_income_expense_net; interest_income; interest_expense; operating_expenses; income_before_tax; polarity other_income_expense_net:signed; role other_income_expense_net:primary#1
 - **Rules:** I29; I28; I30; I31; I32; I33; I34; I35; resolver functions resolve_band
-- **Evidence:** 76 companies, 553 served, 242 proven, 15 certified cells; last verified 2026-11-15
+- **Evidence:** 97 companies, 653 served, 242 proven, 15 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -487,7 +487,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
 - **Data point:** other_income_expense_net; operating_expenses
 - **Rules:** none
-- **Evidence:** 61 companies, 434 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 83 companies, 592 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** filer XBRL error 0001562762-20-000064: T FY2019 10-K t-20191231.htm consolidated statements of income: Equity in net income (loss) of affiliates 6 (2018: (48));  the XBRL fact is -6 and the printed to
 - **Pattern hits:** none
 - **Deprecation:** replaces IncomeLossFromEquityMethodInvestmentsMember@2013; MinorityInterestAndEarningsLossesEquityInvestmentsMember@2013
@@ -497,7 +497,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+1 more)
 - **Data point:** interest_expense; other_income_expense_net; interest_income; polarity interest_expense:positive; role interest_expense:primary#2
 - **Rules:** I20; I21; I22; I23; I24; family resolve_all.NARROW[interest_expense]
-- **Evidence:** 178 companies, 420 served, 744 proven, 53 certified cells; last verified 2026-11-15
+- **Evidence:** 248 companies, 569 served, 744 proven, 53 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -506,35 +506,35 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+1 more)
 - **Data point:** operating_expenses; cost_of_revenue; gross_profit
 - **Rules:** X117; I09; resolver functions apply_cost_and_opex
-- **Evidence:** 80 companies, 376 served, 190 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 109 companies, 491 served, 190 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces DevelopmentStageEnterpriseCumulativeExpense@2012
-
-### `NoninterestIncome`
-- **Meaning:** Noninterest Income (us-gaap, duration, credit). The total amount of noninterest income which may be derived from: (1) fees and commissions; (2) premiums earned; (3) insurance policy charges; (4) the sale or disposal of assets; and (5) other sources not otherwise specified.
-- **Data point definition:** noninterest_income: Total noninterest income as printed. [not applicable: general,insurer,equity_reit,utility,bdc]; revenue: Total revenues (net sales) for the period as printed: the top line of the income statement, after returns and allowances (+1 more)
-- **Data point:** noninterest_income; revenue; role noninterest_income:primary#1
-- **Rules:** none
-- **Evidence:** 22 companies, 357 served, 375 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P07 line_double_count: 2 open hit(s) at 1 companies, e.g. RF noninterest_income 2020-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P07 (2)
 
 ### `NetIncomeLossAvailableToCommonStockholdersBasic`
 - **Meaning:** Net Income (Loss) Available to Common Stockholders, Basic (us-gaap, duration, credit). Amount, after deduction of tax, noncontrolling interests, dividends on preferred stock and participating securities; of income (loss) available to common shareholders.
 - **Data point definition:** net_income: Net income attributable to the parent (common and preferred holders) as printed.
 - **Data point:** net_income; role net_income:primary#2
 - **Rules:** none
-- **Evidence:** 57 companies, 346 served, 383 proven, 19 certified cells; last verified 2026-11-15
+- **Evidence:** 80 companies, 485 served, 383 proven, 19 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
+
+### `NoninterestIncome`
+- **Meaning:** Noninterest Income (us-gaap, duration, credit). The total amount of noninterest income which may be derived from: (1) fees and commissions; (2) premiums earned; (3) insurance policy charges; (4) the sale or disposal of assets; and (5) other sources not otherwise specified.
+- **Data point definition:** noninterest_income: Total noninterest income as printed. [not applicable: general,insurer,equity_reit,utility,bdc]; revenue: Total revenues (net sales) for the period as printed: the top line of the income statement, after returns and allowances (+1 more)
+- **Data point:** noninterest_income; revenue; role noninterest_income:primary#1
+- **Rules:** none
+- **Evidence:** 26 companies, 436 served, 375 proven, 0 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 2 open hit(s) at 1 companies, e.g. RF noninterest_income 2020-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (2)
 
 ### `BenefitsLossesAndExpenses`
 - **Meaning:** Benefits, Losses and Expenses (us-gaap, duration, debit). The total amount of expense recognized during the period for future policy benefits, claims and claims adjustment costs, and for selling, general and administrative costs.
 - **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
 - **Data point:** operating_expenses; polarity operating_expenses:positive; role operating_expenses:primary#2
 - **Rules:** I14; I09; I10; I11; I12; I13
-- **Evidence:** 13 companies, 145 served, 101 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 21 companies, 220 served, 101 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -543,7 +543,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** net_income: Net income attributable to the parent (common and preferred holders) as printed.; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
 - **Data point:** net_income; other_income_expense_net
 - **Rules:** X77; X140; F03; F04; resolver functions run
-- **Evidence:** 22 companies, 124 served, 1314 proven, 11 certified cells; last verified 2026-11-15
+- **Evidence:** 30 companies, 151 served, 1314 proven, 11 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToEarningsNet@2013; CashFlowHedgeGainReclassifiedToEarnings@2013; CashFlowHedgeLossReclassifiedToEarnings@2013; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemAdjustmentAmount@2012 (+8 more)
@@ -553,27 +553,27 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** stockholders_equity: Equity attributable to the parent at period end.
 - **Data point:** stockholders_equity
 - **Rules:** none
-- **Evidence:** 16 companies, 115 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 22 companies, 140 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces EquityMethodInvestmentSummarizedFinancialInformationMinorityInterest@2020; NoncontrollingInterestBalanceSheetLocation@2016
-
-### `RevenuesNetOfInterestExpense`
-- **Meaning:** Revenues, Net of Interest Expense (us-gaap, duration, credit). Amount of revenue recognized from goods sold, services rendered, insurance premiums, or other activities that constitute an earning process. Includes, but is not limited to, investment and interest income after deduction of interest expense...
-- **Data point definition:** income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax).; revenue: Total revenues (net sales) for the period as printed: the top line of the income statement, after returns and allowances (+1 more)
-- **Data point:** revenue; income_before_tax
-- **Rules:** none
-- **Evidence:** 9 companies, 88 served, 245 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P07 line_double_count: 10 open hit(s) at 1 companies, e.g. RJF income_before_tax 2014-09-30 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P07 (10)
 
 ### `IncomeLossFromContinuingOperationsPerBasicShare`
 - **Meaning:** Income (Loss) from Continuing Operations, Per Basic Share (us-gaap, duration). The amount of net income (loss) from continuing operations per each share of common stock or unit outstanding during the reporting period.
 - **Data point definition:** basic_eps: Basic EPS per common share as printed (latest print = split-adjusted history, X92).; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
 - **Data point:** basic_eps; other_income_expense_net; role basic_eps:primary#3
 - **Rules:** none
-- **Evidence:** 18 companies, 66 served, 23 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 25 companies, 110 served, 23 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces IncomeLossFromContinuingOperationsPerBasicAndDilutedShare@2022; NewAccountingPronouncementOrChangeInAccountingPrincipleEffectOfChangeOnBasicEarningsPerShare@2020
+
+### `RevenuesNetOfInterestExpense`
+- **Meaning:** Revenues, Net of Interest Expense (us-gaap, duration, credit). Amount of revenue recognized from goods sold, services rendered, insurance premiums, or other activities that constitute an earning process. Includes, but is not limited to, investment and interest income after deduction of interest expense...
+- **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+2 more)
+- **Data point:** revenue; income_before_tax; gross_profit
+- **Rules:** none
+- **Evidence:** 11 companies, 104 served, 245 proven, 0 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 10 open hit(s) at 1 companies, e.g. RJF income_before_tax 2014-09-30 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (10)
 <!-- END GENERATED: tag library rows -->

@@ -25,7 +25,7 @@ Resolver resolver-all110-.95. 2 elements named in this card have library knowled
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+1 more)
 - **Data point:** interest_income; other_income_expense_net; interest_expense; polarity interest_income:signed; role interest_income:primary#6
 - **Rules:** X93; I27; I26; resolver functions apply_label_beyond
-- **Evidence:** 38 companies, 203 served, 119 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 46 companies, 234 served, 119 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 6 open hit(s) at 3 companies, e.g. AMAT interest_income 2021-10-31 (export) (pattern_hits.csv); pattern P06 own_10k_year_hidden: 58 open hit(s) at 8 companies, e.g. AMAT interest_income 2023-10-29 (export) (pattern_hits.csv)
 - **Pattern hits:** P06 (58); P05 (6)
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToInvestmentIncomeNet@2013; CashFlowHedgeGainReclassifiedToInvestmentIncome@2013; CashFlowHedgeLossReclassifiedToInvestmentIncome@2013
@@ -35,7 +35,7 @@ Resolver resolver-all110-.95. 2 elements named in this card have library knowled
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+1 more)
 - **Data point:** cost_of_revenue; gross_profit; operating_expenses; polarity cost_of_revenue:positive; role cost_of_revenue:primary#6
 - **Rules:** I02; I03; I04
-- **Evidence:** 29 companies, 133 served, 19 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 39 companies, 188 served, 19 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P06 own_10k_year_hidden: 4 open hit(s) at 1 companies, e.g. ORCL cost_of_revenue 2015-05-31 (export) (pattern_hits.csv)
 - **Pattern hits:** P06 (4)
 - **Deprecation:** replaced by CostOfGoodsAndServicesSold@2018; [ServiceMember@2018; srt:ProductOrServiceAxis]@2018

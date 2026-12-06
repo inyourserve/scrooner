@@ -51,7 +51,7 @@ Resolver resolver-all110-.95. 17 elements named in this card have library knowle
 - **Data point definition:** amortization_of_intangibles: Amortization of acquired finite-lived intangible assets for the period (face line, cash-flow line or note).; depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers). (+2 more)
 - **Data point:** amortization_of_intangibles; depreciation_and_amortization; operating_expenses; other_income_expense_net; polarity amortization_of_intangibles:positive; depreciation_and_amortization:positive; role depreciation_and_amortization:primary-part#1; depreciation_and_amortization:primary-part#2; depreciation_and_amortization:primary-part#3; depreciation_and_amortization:primary-part#8 (+1 more)
 - **Rules:** I51; I52; I53; I54; I43; I44; I45; I46; I47; I48; I49; I50; family resolve_all.NARROW[amortization_of_intangibles]
-- **Evidence:** 333 companies, 3864 served, 2150 proven, 159 certified cells; last verified 2026-11-15
+- **Evidence:** 446 companies, 5224 served, 2150 proven, 159 certified cells; last verified 2026-11-15
 - **Known problems:** FSN dropped fact 0001413329-23-000025 (fsn_dropped_facts.csv); FSN dropped fact 0001413329-24-000013 (fsn_dropped_facts.csv); pattern P06 own_10k_year_hidden: 1 open hit(s) at 1 companies, e.g. ISRG amortization_of_intangibles 2025-12-31 (export) (pattern_hits.csv); pattern P07 line_double_count: 10 open hit(s) at 2 companies, e.g. IR depreciation_and_amortization 2019-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (10); P06 (1)
 - **Deprecation:** replaces AmortizationOfAcquiredIntangibleAssets@2013; AmortizationOfIntangiblesNonproductionMember@2013; FiniteLivedIntangibleAssetsAmortizationExpense@2012
@@ -61,16 +61,16 @@ Resolver resolver-all110-.95. 17 elements named in this card have library knowle
 - **Data point definition:** capex: Payments for property, plant and equipment incl. capitalized software, leased fleets, turnarounds, construction in progress and REIT tenant improvements;  excludes oil and gas property and acreage acquisitions (founder 2026-11-04). [not applicable: insurer,bdc]
 - **Data point:** capex; polarity capex:positive; role capex:primary#1
 - **Rules:** K03; K04; K05; K06; K07; K08; K09; K40; family resolve_cf.CAPEX; resolve_all.NARROW[capex]
-- **Evidence:** 311 companies, 3245 served, 17784 proven, 148 certified cells; last verified 2026-11-15
+- **Evidence:** 419 companies, 4352 served, 17784 proven, 148 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
 ### `DepreciationDepletionAndAmortization`
 - **Meaning:** Depreciation, Depletion and Amortization (us-gaap, duration, debit). The aggregate expense recognized in the current period that allocates the cost of tangible assets, intangible assets, or depleting assets to periods that benefit from use of the assets.
-- **Data point definition:** depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers).; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income. (+1 more)
-- **Data point:** depreciation_and_amortization; operating_expenses; other_income_expense_net; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:primary-part#1; depreciation_and_amortization:primary#4
+- **Data point definition:** amortization_of_intangibles: Amortization of acquired finite-lived intangible assets for the period (face line, cash-flow line or note).; depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers). (+2 more)
+- **Data point:** depreciation_and_amortization; operating_expenses; amortization_of_intangibles; other_income_expense_net; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:primary-part#1; depreciation_and_amortization:primary#4
 - **Rules:** I43; I44; I45; I46; I47; I48; I49; I50; family resolve_all.NARROW[depreciation_and_amortization]
-- **Evidence:** 231 companies, 2489 served, 10498 proven, 94 certified cells; last verified 2026-11-15
+- **Evidence:** 329 companies, 3523 served, 10498 proven, 94 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P06 own_10k_year_hidden: 12 open hit(s) at 1 companies, e.g. CSCO depreciation_and_amortization 2015-07-25 (export) (pattern_hits.csv); pattern P07 line_double_count: 2 open hit(s) at 1 companies, e.g. CNP depreciation_and_amortization 2019-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P06 (12); P07 (2)
 
@@ -79,34 +79,25 @@ Resolver resolver-all110-.95. 17 elements named in this card have library knowle
 - **Data point definition:** depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers).; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income. (+1 more)
 - **Data point:** depreciation_and_amortization; operating_expenses; other_income_expense_net; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:primary-part#2; depreciation_and_amortization:primary#5
 - **Rules:** I43; I44; I45; I46; I47; I48; I49; I50; family resolve_all.NARROW[depreciation_and_amortization]
-- **Evidence:** 105 companies, 1035 served, 3579 proven, 26 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P07 line_double_count: 4 open hit(s) at 1 companies, e.g. ET depreciation_and_amortization 2015-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P07 (4)
+- **Evidence:** 144 companies, 1395 served, 3579 proven, 26 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 32 open hit(s) at 4 companies, e.g. ET depreciation_and_amortization 2015-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (32)
 
 ### `Depreciation`
 - **Meaning:** Depreciation (us-gaap, duration, debit). The amount of expense recognized in the current period that reflects the allocation of the cost of tangible assets over the assets' useful lives. Includes production and non-production related depreciation.
 - **Data point definition:** depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers).; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
 - **Data point:** depreciation_and_amortization; operating_expenses; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:primary-part#7; depreciation_and_amortization:primary-part#8; depreciation_and_amortization:primary#10
 - **Rules:** X86; I44; I49; I43; I45; I46; I47; I48; I50; resolver functions resolve_da; apply_label_beyond
-- **Evidence:** 90 companies, 868 served, 449 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 1 companies, e.g. GOOG depreciation_and_amortization 2021-12-31 (export) (pattern_hits.csv); pattern P06 own_10k_year_hidden: 26 open hit(s) at 3 companies, e.g. ACN depreciation_and_amortization 2020-08-31 (export) (pattern_hits.csv)
-- **Pattern hits:** P06 (26); P05 (2)
+- **Evidence:** 114 companies, 1097 served, 449 proven, 0 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 1 companies, e.g. GOOG depreciation_and_amortization 2021-12-31 (export) (pattern_hits.csv); pattern P06 own_10k_year_hidden: 26 open hit(s) at 3 companies, e.g. ACN depreciation_and_amortization 2020-08-31 (export) (pattern_hits.csv); pattern P07 line_double_count: 6 open hit(s) at 1 companies, e.g. PAG depreciation_and_amortization 2014-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P06 (26); P07 (6); P05 (2)
 
 ### `PaymentsToAcquireProductiveAssets`
 - **Meaning:** Payments to Acquire Productive Assets (us-gaap, duration, credit). The cash outflow for purchases of and capital improvements on property, plant and equipment (capital expenditures), software, and other intangible assets.
 - **Data point definition:** capex: Payments for property, plant and equipment incl. capitalized software, leased fleets, turnarounds, construction in progress and REIT tenant improvements;  excludes oil and gas property and acreage acquisitions (founder 2026-11-04). [not applicable: insurer,bdc]
 - **Data point:** capex; polarity capex:positive; role capex:primary#2
 - **Rules:** K40; K03; K04; K05; K06; K07; K08; K09; family resolve_cf.CAPEX
-- **Evidence:** 89 companies, 753 served, 3309 proven, 25 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `AdjustmentForAmortization`
-- **Meaning:** Amortization (us-gaap, duration, debit). The aggregate amount of recurring noncash expense charged against earnings in the period to allocate the cost of assets over their estimated remaining economic lives.
-- **Data point definition:** amortization_of_intangibles: Amortization of acquired finite-lived intangible assets for the period (face line, cash-flow line or note).; depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers). (+1 more)
-- **Data point:** depreciation_and_amortization; amortization_of_intangibles; operating_expenses; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:primary-part#7; depreciation_and_amortization:primary-part#9
-- **Rules:** I43; I44; I45; I46; I47; I48; I49; I50
-- **Evidence:** 37 companies, 438 served, 137 proven, 18 certified cells; last verified 2026-11-15
+- **Evidence:** 120 companies, 1002 served, 3309 proven, 25 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -115,7 +106,16 @@ Resolver resolver-all110-.95. 17 elements named in this card have library knowle
 - **Data point definition:** depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers).; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
 - **Data point:** depreciation_and_amortization; operating_expenses; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:combined#1
 - **Rules:** I43; I44; I45; I46; I47; I48; I49; I50
-- **Evidence:** 47 companies, 386 served, 943 proven, 20 certified cells; last verified 2026-11-15
+- **Evidence:** 65 companies, 556 served, 943 proven, 20 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `AdjustmentForAmortization`
+- **Meaning:** Amortization (us-gaap, duration, debit). The aggregate amount of recurring noncash expense charged against earnings in the period to allocate the cost of assets over their estimated remaining economic lives.
+- **Data point definition:** amortization_of_intangibles: Amortization of acquired finite-lived intangible assets for the period (face line, cash-flow line or note).; depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers). (+1 more)
+- **Data point:** depreciation_and_amortization; amortization_of_intangibles; operating_expenses; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:primary-part#7; depreciation_and_amortization:primary-part#9
+- **Rules:** I43; I44; I45; I46; I47; I48; I49; I50
+- **Evidence:** 44 companies, 525 served, 137 proven, 18 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -124,7 +124,16 @@ Resolver resolver-all110-.95. 17 elements named in this card have library knowle
 - **Data point definition:** capex: Payments for property, plant and equipment incl. capitalized software, leased fleets, turnarounds, construction in progress and REIT tenant improvements;  excludes oil and gas property and acreage acquisitions (founder 2026-11-04). [not applicable: insurer,bdc]
 - **Data point:** capex; polarity capex:positive
 - **Rules:** K03; K04; K05; K06; K07; K08; K09; K40; family resolve_cf.CAPEX
-- **Evidence:** 17 companies, 138 served, 0 proven, 0 certified cells; last verified 2026-11-02
+- **Evidence:** 19 companies, 144 served, 0 proven, 0 certified cells; last verified 2026-11-02
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `PaymentsForSoftware`
+- **Meaning:** Payments for Software (us-gaap, duration, credit). The cash outflow associated with the development, modification or acquisition of software programs or applications for internal use (that is, not to be sold, leased or otherwise marketed to others) that qualify for capitalization.
+- **Data point definition:** capex: Payments for property, plant and equipment incl. capitalized software, leased fleets, turnarounds, construction in progress and REIT tenant improvements;  excludes oil and gas property and acreage acquisitions (founder 2026-11-04). [not applicable: insurer,bdc]
+- **Data point:** capex; polarity capex:positive
+- **Rules:** K03; K04; K05; K06; K07; K08; K09; K40; family resolve_cf.CAPEX
+- **Evidence:** 20 companies, 141 served, 0 proven, 0 certified cells; last verified 2026-11-02
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -133,25 +142,16 @@ Resolver resolver-all110-.95. 17 elements named in this card have library knowle
 - **Data point definition:** amortization_of_intangibles: Amortization of acquired finite-lived intangible assets for the period (face line, cash-flow line or note).; depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers). (+2 more)
 - **Data point:** depreciation_and_amortization; operating_expenses; other_income_expense_net; amortization_of_intangibles; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:primary-part#9; depreciation_and_amortization:primary#11
 - **Rules:** I43; I44; I45; I46; I47; I48; I49; I50
-- **Evidence:** 17 companies, 100 served, 56 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 18 companies, 106 served, 56 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P06 own_10k_year_hidden: 1 open hit(s) at 1 companies, e.g. ACN depreciation_and_amortization 2026-08-31 (export) (pattern_hits.csv)
 - **Pattern hits:** P06 (1)
-
-### `PaymentsForSoftware`
-- **Meaning:** Payments for Software (us-gaap, duration, credit). The cash outflow associated with the development, modification or acquisition of software programs or applications for internal use (that is, not to be sold, leased or otherwise marketed to others) that qualify for capitalization.
-- **Data point definition:** capex: Payments for property, plant and equipment incl. capitalized software, leased fleets, turnarounds, construction in progress and REIT tenant improvements;  excludes oil and gas property and acreage acquisitions (founder 2026-11-04). [not applicable: insurer,bdc]
-- **Data point:** capex; polarity capex:positive
-- **Rules:** K03; K04; K05; K06; K07; K08; K09; K40; family resolve_cf.CAPEX
-- **Evidence:** 11 companies, 79 served, 0 proven, 0 certified cells; last verified 2026-11-02
-- **Known problems:** none recorded
-- **Pattern hits:** none
 
 ### `PaymentsForProceedsFromProductiveAssets`
 - **Meaning:** Payments for (Proceeds from) Productive Assets (us-gaap, duration, credit). The net cash outflow or inflow from purchases, sales and disposals of property, plant and equipment and other productive assets, including intangibles.
 - **Data point definition:** capex: Payments for property, plant and equipment incl. capitalized software, leased fleets, turnarounds, construction in progress and REIT tenant improvements;  excludes oil and gas property and acreage acquisitions (founder 2026-11-04). [not applicable: insurer,bdc]
 - **Data point:** capex; polarity capex:positive
 - **Rules:** K03; K04; K05; K06; K07; K08; K09; K40; family resolve_cf.CAPEX
-- **Evidence:** 11 companies, 67 served, 61 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 16 companies, 99 served, 61 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -160,7 +160,7 @@ Resolver resolver-all110-.95. 17 elements named in this card have library knowle
 - **Data point definition:** depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers).; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
 - **Data point:** depreciation_and_amortization; operating_expenses
 - **Rules:** none
-- **Evidence:** 7 companies, 52 served, 0 proven, 0 certified cells; last verified 2026-11-02
+- **Evidence:** 8 companies, 57 served, 0 proven, 0 certified cells; last verified 2026-11-02
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -169,7 +169,7 @@ Resolver resolver-all110-.95. 17 elements named in this card have library knowle
 - **Data point definition:** capex: Payments for property, plant and equipment incl. capitalized software, leased fleets, turnarounds, construction in progress and REIT tenant improvements;  excludes oil and gas property and acreage acquisitions (founder 2026-11-04). [not applicable: insurer,bdc]
 - **Data point:** capex; polarity capex:positive
 - **Rules:** K03; K04; K05; K06; K07; K08; K09; K40; family resolve_cf.CAPEX
-- **Evidence:** 4 companies, 38 served, 0 proven, 0 certified cells; last verified 2026-11-02
+- **Evidence:** 6 companies, 51 served, 0 proven, 0 certified cells; last verified 2026-11-02
 - **Known problems:** none recorded
 - **Pattern hits:** none
 

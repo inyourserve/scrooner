@@ -71,27 +71,27 @@ Resolver resolver-all110-.95. 3 elements named in this card have library knowled
 - **Data point definition:** loans_net: Loans net of the allowance for credit losses at period end. [not applicable: general,insurer,equity_reit,utility,bdc]
 - **Data point:** loans_net; role loans_net:primary#1
 - **Rules:** B28
-- **Evidence:** 20 companies, 135 served, 170 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 23 companies, 157 served, 170 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces LoansAndLeasesReceivableNetReportedAmountCommercial@2016; LoansAndLeasesReceivableNetReportedAmountConsumer@2016; LoansAndLeasesReceivableNetReportedAmountForeign@2016; LoansAndLeasesReceivableNetReportedAmountOther@2016
+
+### `NotesReceivableNet`
+- **Meaning:** Financing Receivable, after Allowance for Credit Loss (us-gaap, instant, debit). Amortized cost, after allowance for credit loss, of financing receivable. Excludes financing receivable covered under loss sharing agreement and net investment in lease.
+- **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]; loans_net: Loans net of the allowance for credit losses at period end. [not applicable: general,insurer,equity_reit,utility,bdc]
+- **Data point:** loans_net; accounts_receivable; role loans_net:primary#3
+- **Rules:** B27; B28; resolver functions role; apply_member_loans
+- **Evidence:** 19 companies, 74 served, 106 proven, 0 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaces FinancingReceivable@2012; FinancingReceivableAcquiredWithDeterioratedCreditQuality@2015; LoansAndLeasesReceivableCollateralForSecuredBorrowings@2022; LoansPledgedAsCollateral@2022 (+8 more)
 
 ### `FinancingReceivableExcludingAccruedInterestAfterAllowanceForCreditLoss`
 - **Meaning:** Financing Receivable, Excluding Accrued Interest, after Allowance for Credit Loss (us-gaap, instant, debit). Amortized cost excluding accrued interest, after allowance for credit loss, of financing receivable. Excludes net investment in lease.
 - **Data point definition:** loans_net: Loans net of the allowance for credit losses at period end. [not applicable: general,insurer,equity_reit,utility,bdc]
 - **Data point:** loans_net; role loans_net:primary#2
 - **Rules:** B28
-- **Evidence:** 16 companies, 59 served, 89 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 19 companies, 66 served, 89 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
-
-### `NotesReceivableNet`
-- **Meaning:** Financing Receivable, after Allowance for Credit Loss (us-gaap, instant, debit). Amortized cost, after allowance for credit loss, of financing receivable. Excludes financing receivable covered under loss sharing agreement and net investment in lease.
-- **Data point definition:** loans_net: Loans net of the allowance for credit losses at period end. [not applicable: general,insurer,equity_reit,utility,bdc]
-- **Data point:** loans_net; role loans_net:primary#3
-- **Rules:** B27; B28; resolver functions role; apply_member_loans
-- **Evidence:** 14 companies, 49 served, 106 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces FinancingReceivable@2012; FinancingReceivableAcquiredWithDeterioratedCreditQuality@2015; LoansAndLeasesReceivableCollateralForSecuredBorrowings@2022; LoansPledgedAsCollateral@2022 (+8 more)
 <!-- END GENERATED: tag library rows -->

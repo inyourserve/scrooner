@@ -29,7 +29,14 @@ These are not tag meanings but they decide whether ANY tag's value belongs to th
 <!-- BEGIN GENERATED: tag library rows (build_library.py from library.csv, resolver-all110-.95). Do not edit by hand: the next build rewrites this block. -->
 ## From the tag library (generated)
 
-Resolver resolver-all110-.95. 0 elements named in this card have library knowledge. Every element: `data-team/tags/library/library.csv` or `browser.html`.
+Resolver resolver-all110-.95. 1 elements named in this card have library knowledge. Every element: `data-team/tags/library/library.csv` or `browser.html`.
 
-No element named in this card has a data point, ruling, served cell or known problem in the library.
+### `Rentals`
+- **Meaning:** (no taxonomy label) (unknown)
+- **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
+- **Data point:** operating_expenses
+- **Rules:** none
+- **Evidence:** 1 companies, 3 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
 <!-- END GENERATED: tag library rows -->
