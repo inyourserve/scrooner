@@ -78,12 +78,12 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 
 ### `NetIncomeLoss`
 - **Meaning:** Net Income (Loss) Attributable to Parent (us-gaap, duration, credit). The portion of profit or loss for the period, net of income taxes, which is attributable to the parent.
-- **Data point definition:** net_income: Net income attributable to the parent (common and preferred holders) as printed.
-- **Data point:** net_income; role net_income:primary#1
+- **Data point definition:** net_income: Net income attributable to the parent (common and preferred holders) as printed.; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
+- **Data point:** net_income; other_income_expense_net; role net_income:primary#1
 - **Rules:** X77; X140; C29; resolver functions resolve
-- **Evidence:** 246 companies, 2693 served, 28185 proven, 185 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
+- **Evidence:** 386 companies, 4124 served, 28185 proven, 185 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 2 open hit(s) at 1 companies, e.g. DRI net_income 2015-05-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (2)
 - **Deprecation:** replaces InvestmentCompanyNetAssetsFromOperationsIncreaseDecrease@2023; RestatementOfPriorYearIncomeNetOfTax@2020
 
 ### `NetCashProvidedByUsedInOperatingActivities`
@@ -91,7 +91,7 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** cfo: Net cash provided by (used in) operating activities as printed.
 - **Data point:** cfo; polarity cfo:signed; role cfo:primary#1
 - **Rules:** X84
-- **Evidence:** 259 companies, 2658 served, 40731 proven, 205 certified cells; last verified 2026-11-15
+- **Evidence:** 407 companies, 4083 served, 40731 proven, 205 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -100,7 +100,7 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** share_buybacks: Cash repurchases of the company's own common stock;  excludes tax-withholding shares, excise tax, employee-plan purchases, subsidiary buybacks and swaps (founder 2026-11-04).
 - **Data point:** share_buybacks; polarity share_buybacks:positive; role share_buybacks:primary#1
 - **Rules:** K10; K11; K12; K13; K14; K15; K16; resolver functions resolve_cf; family resolve_all.NARROW[share_buybacks]
-- **Evidence:** 246 companies, 2500 served, 29887 proven, 198 certified cells; last verified 2026-11-15
+- **Evidence:** 374 companies, 3761 served, 29887 proven, 198 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P06 own_10k_year_hidden: 1 open hit(s) at 1 companies, e.g. AXP share_buybacks 2018-12-31 (export) (pattern_hits.csv)
 - **Pattern hits:** P06 (1)
 
@@ -109,7 +109,7 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** cash_paid_for_interest: Cash paid for interest, net of amounts capitalized (InterestPaidNet).
 - **Data point:** cash_paid_for_interest; polarity cash_paid_for_interest:positive; role cash_paid_for_interest:primary#1
 - **Rules:** K35
-- **Evidence:** 230 companies, 2109 served, 1627 proven, 158 certified cells; last verified 2026-11-15
+- **Evidence:** 363 companies, 3248 served, 1627 proven, 158 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -118,7 +118,7 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** cash_paid_for_income_taxes: Cash paid for income taxes, net of refunds, as printed.
 - **Data point:** cash_paid_for_income_taxes; polarity cash_paid_for_income_taxes:signed; role cash_paid_for_income_taxes:primary#1
 - **Rules:** K32; K34; K33
-- **Evidence:** 247 companies, 1954 served, 1547 proven, 123 certified cells; last verified 2026-11-15
+- **Evidence:** 387 companies, 3077 served, 1547 proven, 123 certified cells; last verified 2026-11-15
 - **Known problems:** filer XBRL error 0000040545-17-000010: GE FY2016 10-K R7.htm statement of cash flows: Cash recovered (paid) during the year for income taxes (7,469): 7,469 paid;  IncomeTaxesPaidNet is positive for ta; filer XBRL error 0000040545-16-000145: GE FY2016 10-K R7.htm (0000040545-17-000010) prints the FY2015 column: Cash recovered (paid) during the year for income taxes (2,486): 2,486 paid;  the FY2015 10 (+2 more)
 - **Pattern hits:** none
 
@@ -127,7 +127,7 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** dividends_per_share: Dividends declared per common share for the fiscal year.
 - **Data point:** dividends_per_share; polarity dividends_per_share:positive; role dividends_per_share:primary#1
 - **Rules:** none
-- **Evidence:** 172 companies, 1641 served, 2489 proven, 183 certified cells; last verified 2026-11-15
+- **Evidence:** 247 companies, 2336 served, 2489 proven, 183 certified cells; last verified 2026-11-15
 - **Known problems:** filer XBRL error 0001137789-24-000068: STX FY2024 10-K stx-20240628.htm consolidated statements of shareholders' equity: Dividends to shareholders ($ 2.80 per ordinary share);  the XBRL facts are 10^6; filer XBRL error 0001137789-24-000068: STX FY2024 10-K stx-20240628.htm R9 consolidated statements of shareholders' equity, FY2022 column: Dividends to shareholders ($ 2.77 per ordinary share);  the X (+1 more)
 - **Pattern hits:** none
 - **Deprecation:** replaces DividendDeclaredMember@2025
@@ -137,7 +137,7 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** dividends_paid: Cash dividends paid to common shareholders.
 - **Data point:** dividends_paid; polarity dividends_paid:positive; role dividends_paid:primary#1
 - **Rules:** K23; K17; K18; K19; K20; K21; K22; resolver functions apply_note_split; family resolve_all.NARROW[dividends_paid]
-- **Evidence:** 122 companies, 1267 served, 18541 proven, 82 certified cells; last verified 2026-11-15
+- **Evidence:** 192 companies, 1957 served, 18541 proven, 82 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -146,7 +146,7 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** cash_paid_for_income_taxes: Cash paid for income taxes, net of refunds, as printed.
 - **Data point:** cash_paid_for_income_taxes; polarity cash_paid_for_income_taxes:signed; role cash_paid_for_income_taxes:primary#2
 - **Rules:** K32; K33; K34
-- **Evidence:** 115 companies, 977 served, 497 proven, 91 certified cells; last verified 2026-11-15
+- **Evidence:** 171 companies, 1412 served, 497 proven, 91 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -155,7 +155,7 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** dividends_paid: Cash dividends paid to common shareholders.
 - **Data point:** dividends_paid; polarity dividends_paid:positive; role dividends_paid:primary#2
 - **Rules:** X141; K17; K18; K19; K20; K21; K22; K23
-- **Evidence:** 101 companies, 949 served, 11139 proven, 96 certified cells; last verified 2026-11-15
+- **Evidence:** 142 companies, 1282 served, 11139 proven, 96 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces DividendPaymentRestrictionsScheduleAmountsPaid@2013
@@ -165,7 +165,7 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** cash_paid_for_interest: Cash paid for interest, net of amounts capitalized (InterestPaidNet).
 - **Data point:** cash_paid_for_interest; polarity cash_paid_for_interest:positive; role cash_paid_for_interest:primary#2
 - **Rules:** K35
-- **Evidence:** 135 companies, 723 served, 313 proven, 55 certified cells; last verified 2026-11-15
+- **Evidence:** 200 companies, 1028 served, 313 proven, 55 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -174,7 +174,7 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** dividends_per_share: Dividends declared per common share for the fiscal year.
 - **Data point:** dividends_per_share; polarity dividends_per_share:positive; role dividends_per_share:primary#2
 - **Rules:** none
-- **Evidence:** 60 companies, 518 served, 787 proven, 12 certified cells; last verified 2026-11-15
+- **Evidence:** 98 companies, 796 served, 787 proven, 12 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -183,7 +183,7 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** cfo: Net cash provided by (used in) operating activities as printed.
 - **Data point:** cfo; polarity cfo:signed; role cfo:primary#2
 - **Rules:** none
-- **Evidence:** 95 companies, 358 served, 2874 proven, 10 certified cells; last verified 2026-11-15
+- **Evidence:** 149 companies, 560 served, 2874 proven, 10 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -192,47 +192,47 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
 - **Data point:** other_income_expense_net; operating_expenses
 - **Rules:** none
-- **Evidence:** 42 companies, 292 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 61 companies, 434 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** filer XBRL error 0001562762-20-000064: T FY2019 10-K t-20191231.htm consolidated statements of income: Equity in net income (loss) of affiliates 6 (2018: (48));  the XBRL fact is -6 and the printed to
 - **Pattern hits:** none
 - **Deprecation:** replaces IncomeLossFromEquityMethodInvestmentsMember@2013; MinorityInterestAndEarningsLossesEquityInvestmentsMember@2013
-
-### `InterestExpenseDebt`
-- **Meaning:** Interest Expense, Debt (us-gaap, duration, debit). Amount of the cost of borrowed funds accounted for as interest expense for debt.
-- **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
-- **Data point:** interest_expense; other_income_expense_net; polarity interest_expense:positive; role interest_expense:primary#3
-- **Rules:** I20; I21; I22; I23; I24; family resolve_all.NARROW[interest_expense]
-- **Evidence:** 31 companies, 254 served, 1434 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces DebtInstrumentConvertibleInterestExpense@2013
 
 ### `LongTermDebt`
 - **Meaning:** Long-Term Debt (us-gaap, instant, credit). Amount, after deduction of unamortized premium (discount) and debt issuance cost, of long-term debt. Excludes lease obligation.
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
 - **Rules:** D11; resolver functions run
-- **Evidence:** 34 companies, 236 served, 68 proven, 2 certified cells; last verified 2026-11-15
+- **Evidence:** 58 companies, 384 served, 68 proven, 2 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseLongTermDebt@2021; NonRecourseDebt@2022; PostconfirmationLongTermDebt@2021; PreconfirmationLongTermDebt@2021
+
+### `InterestExpenseDebt`
+- **Meaning:** Interest Expense, Debt (us-gaap, duration, debit). Amount of the cost of borrowed funds accounted for as interest expense for debt.
+- **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
+- **Data point:** interest_expense; other_income_expense_net; polarity interest_expense:positive; role interest_expense:primary#3
+- **Rules:** I20; I21; I22; I23; I24; family resolve_all.NARROW[interest_expense]
+- **Evidence:** 46 companies, 379 served, 1434 proven, 0 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaces DebtInstrumentConvertibleInterestExpense@2013
 
 ### `PaymentsOfOrdinaryDividends`
 - **Meaning:** Payments of Ordinary Dividends (us-gaap, duration, credit). Cash outflow in the form of ordinary dividends to common shareholders, preferred shareholders and noncontrolling interests, generally out of earnings.
 - **Data point definition:** dividends_paid: Cash dividends paid to common shareholders.
 - **Data point:** dividends_paid; polarity dividends_paid:positive; role dividends_paid:primary#3
 - **Rules:** K17; K18; K19; K20; K21; K22; K23
-- **Evidence:** 18 companies, 102 served, 268 proven, 22 certified cells; last verified 2026-11-15
+- **Evidence:** 26 companies, 149 served, 268 proven, 22 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P06 own_10k_year_hidden: 20 open hit(s) at 2 companies, e.g. BAC dividends_paid 2015-12-31 (export) (pattern_hits.csv)
 - **Pattern hits:** P06 (20)
 - **Deprecation:** replaces DividendPaidMember@2025
 
 ### `ProfitLoss`
 - **Meaning:** Net Income (Loss), Including Portion Attributable to Noncontrolling Interest (us-gaap, duration, credit). The consolidated profit or loss for the period, net of income taxes, including the portion attributable to the noncontrolling interest.
-- **Data point definition:** net_income: Net income attributable to the parent (common and preferred holders) as printed.
-- **Data point:** net_income
+- **Data point definition:** net_income: Net income attributable to the parent (common and preferred holders) as printed.; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
+- **Data point:** net_income; other_income_expense_net
 - **Rules:** X77; X140; F03; F04; resolver functions run
-- **Evidence:** 14 companies, 88 served, 1314 proven, 11 certified cells; last verified 2026-11-15
+- **Evidence:** 22 companies, 124 served, 1314 proven, 11 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToEarningsNet@2013; CashFlowHedgeGainReclassifiedToEarnings@2013; CashFlowHedgeLossReclassifiedToEarnings@2013; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemAdjustmentAmount@2012 (+8 more)
@@ -242,7 +242,7 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
 - **Data point:** total_debt
 - **Rules:** none
-- **Evidence:** 17 companies, 82 served, 2 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 20 companies, 103 served, 2 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -251,7 +251,7 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** share_buybacks: Cash repurchases of the company's own common stock;  excludes tax-withholding shares, excise tax, employee-plan purchases, subsidiary buybacks and swaps (founder 2026-11-04).
 - **Data point:** share_buybacks; polarity share_buybacks:positive; role share_buybacks:primary#2
 - **Rules:** K10; K11; K12; K13; K14; K15; K16
-- **Evidence:** 13 companies, 66 served, 6 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 19 companies, 87 served, 6 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -260,7 +260,7 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** dividends_paid: Cash dividends paid to common shareholders.
 - **Data point:** dividends_paid; polarity dividends_paid:positive
 - **Rules:** K17; K18; K19; K20; K21; K22; K23
-- **Evidence:** 5 companies, 13 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 10 companies, 43 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -269,7 +269,7 @@ Resolver resolver-all110-.95. 24 elements named in this card have library knowle
 - **Data point definition:** share_buybacks: Cash repurchases of the company's own common stock;  excludes tax-withholding shares, excise tax, employee-plan purchases, subsidiary buybacks and swaps (founder 2026-11-04).
 - **Data point:** share_buybacks
 - **Rules:** none
-- **Evidence:** 2 companies, 3 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 4 companies, 14 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces PaymentsForRepurchaseOfCommonStockForEmployeeTaxWithholdingObligations@2013

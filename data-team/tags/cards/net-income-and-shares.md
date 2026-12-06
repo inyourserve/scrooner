@@ -147,9 +147,9 @@ Resolver resolver-all110-.95. 20 elements named in this card have library knowle
 - **Data point definition:** weighted_basic_shares: Weighted average basic common shares as printed.
 - **Data point:** weighted_basic_shares; role weighted_basic_shares:primary#1
 - **Rules:** none
-- **Evidence:** 253 companies, 2894 served, 4583 proven, 212 certified cells; last verified 2026-11-15
+- **Evidence:** 400 companies, 4396 served, 4583 proven, 212 certified cells; last verified 2026-11-15
 - **Known problems:** filer XBRL error 0000063908-24-000072: MCD FY2023 10-K consolidated statement of income ($ in millions, shares in millions): weighted-average basic shares 727.9;  the XBRL fact is 727.9 shares (scale ; filer XBRL error 0000063908-25-000012: MCD FY2024 10-K consolidated statement of income ($ in millions, shares in millions): weighted-average basic shares 718.3;  the XBRL fact is 718.3 shares (scale  (+5 more)
-- **Pattern hits:** P08 (32); P03 (7); P04 (7)
+- **Pattern hits:** P08 (42); P03 (10); P04 (7)
 - **Deprecation:** replaces WeightedAverageNumberOfShareOutstandingBasicAndDiluted@2022
 
 ### `WeightedAverageNumberOfDilutedSharesOutstanding`
@@ -157,19 +157,19 @@ Resolver resolver-all110-.95. 20 elements named in this card have library knowle
 - **Data point definition:** weighted_diluted_shares: Weighted average diluted common shares as printed.
 - **Data point:** weighted_diluted_shares; role weighted_diluted_shares:primary#1
 - **Rules:** none
-- **Evidence:** 252 companies, 2837 served, 4539 proven, 212 certified cells; last verified 2026-11-15
+- **Evidence:** 400 companies, 4341 served, 4539 proven, 212 certified cells; last verified 2026-11-15
 - **Known problems:** filer XBRL error 0000063908-24-000072: MCD FY2023 10-K consolidated statement of income ($ in millions, shares in millions): weighted-average diluted shares 732.3;  the XBRL fact is 732.3 shares (scal; filer XBRL error 0000063908-25-000012: MCD FY2024 10-K consolidated statement of income ($ in millions, shares in millions): weighted-average diluted shares 721.9;  the XBRL fact is 721.9 shares (scal (+5 more)
-- **Pattern hits:** P08 (30); P03 (7); P04 (7)
+- **Pattern hits:** P08 (40); P04 (11); P03 (10)
 - **Deprecation:** replaces WeightedAverageNumberOfShareOutstandingBasicAndDiluted@2022
 
 ### `EarningsPerShareBasic`
 - **Meaning:** Earnings Per Share, Basic (us-gaap, duration). The amount of net income (loss) for the period per each share of common stock or unit outstanding during the reporting period.
-- **Data point definition:** basic_eps: Basic EPS per common share as printed (latest print = split-adjusted history, X92).
-- **Data point:** basic_eps; role basic_eps:primary#1
+- **Data point definition:** basic_eps: Basic EPS per common share as printed (latest print = split-adjusted history, X92).; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d). (+2 more)
+- **Data point:** basic_eps; revenue; other_income_expense_net; role basic_eps:primary#1
 - **Rules:** none
-- **Evidence:** 252 companies, 2796 served, 4644 proven, 212 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
+- **Evidence:** 399 companies, 4284 served, 4644 proven, 212 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 4 open hit(s) at 2 companies, e.g. DRI basic_eps 2015-05-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (4)
 - **Deprecation:** replaces CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemAdjustmentAmount@2012; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemPreviouslyReportedAmount@2012; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemRestatedAmount@2012; EarningsPerShareBasicAndDiluted@2022 (+5 more)
 
 ### `EarningsPerShareDiluted`
@@ -177,19 +177,19 @@ Resolver resolver-all110-.95. 20 elements named in this card have library knowle
 - **Data point definition:** diluted_eps: Diluted EPS per common share as printed (latest print, X92).
 - **Data point:** diluted_eps; role diluted_eps:primary#1
 - **Rules:** none
-- **Evidence:** 252 companies, 2794 served, 39141 proven, 212 certified cells; last verified 2026-11-15
+- **Evidence:** 399 companies, 4282 served, 39141 proven, 212 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemAdjustmentAmount@2012; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemPreviouslyReportedAmount@2012; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemRestatedAmount@2012; EarningsPerShareBasicAndDiluted@2022 (+5 more)
 
 ### `NetIncomeLoss`
 - **Meaning:** Net Income (Loss) Attributable to Parent (us-gaap, duration, credit). The portion of profit or loss for the period, net of income taxes, which is attributable to the parent.
-- **Data point definition:** net_income: Net income attributable to the parent (common and preferred holders) as printed.
-- **Data point:** net_income; role net_income:primary#1
+- **Data point definition:** net_income: Net income attributable to the parent (common and preferred holders) as printed.; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
+- **Data point:** net_income; other_income_expense_net; role net_income:primary#1
 - **Rules:** X77; X140; C29; resolver functions resolve
-- **Evidence:** 246 companies, 2693 served, 28185 proven, 185 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
+- **Evidence:** 386 companies, 4124 served, 28185 proven, 185 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 2 open hit(s) at 1 companies, e.g. DRI net_income 2015-05-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (2)
 - **Deprecation:** replaces InvestmentCompanyNetAssetsFromOperationsIncreaseDecrease@2023; RestatementOfPriorYearIncomeNetOfTax@2020
 
 ### `CommonStockSharesOutstanding`
@@ -197,16 +197,16 @@ Resolver resolver-all110-.95. 20 elements named in this card have library knowle
 - **Data point definition:** shares_outstanding: Common shares outstanding at period end (all economic classes).
 - **Data point:** shares_outstanding; role shares_outstanding:primary#1
 - **Rules:** X67; X111; B23; B24; B29; resolver functions DERIVED_YIELDS_TO; comparative_fill; fill_printed_zero_and_comparative; shares
-- **Evidence:** 208 companies, 2491 served, 2408 proven, 99 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P04 round_share_count: 16 open hit(s) at 6 companies, e.g. CVS shares_outstanding 2022-12-31 (resolver) (pattern_hits.csv); pattern P05 comparative_only_year_hidden: 1 open hit(s) at 1 companies, e.g. WFC shares_outstanding 2023-12-31 (export) (pattern_hits.csv)
-- **Pattern hits:** P04 (16); P05 (1)
+- **Evidence:** 342 companies, 4043 served, 2408 proven, 99 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P03 share_scale: 3 open hit(s) at 2 companies, e.g. HIG shares_outstanding 2015-12-31 (resolver) (pattern_hits.csv); pattern P04 round_share_count: 16 open hit(s) at 6 companies, e.g. CVS shares_outstanding 2022-12-31 (resolver) (pattern_hits.csv); pattern P05 comparative_only_year_hidden: 1 open hit(s) at 1 companies, e.g. WFC shares_outstanding 2023-12-31 (export) (pattern_hits.csv)
+- **Pattern hits:** P04 (16); P03 (3); P05 (1)
 
 ### `CommonStockSharesIssued`
 - **Meaning:** Common Stock, Shares, Issued (us-gaap, instant). Total number of common shares of an entity that have been sold or granted to shareholders (includes common shares that were issued, repurchased and remain in the treasury). These shares represent capital invested by the firm's shareholders ...
 - **Data point definition:** shares_outstanding: Common shares outstanding at period end (all economic classes).
 - **Data point:** shares_outstanding
 - **Rules:** none
-- **Evidence:** 61 companies, 555 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 78 companies, 712 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** pattern P04 round_share_count: 17 open hit(s) at 2 companies, e.g. BMY shares_outstanding 2014-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P04 (17)
 
@@ -215,7 +215,7 @@ Resolver resolver-all110-.95. 20 elements named in this card have library knowle
 - **Data point definition:** cfo: Net cash provided by (used in) operating activities as printed.
 - **Data point:** cfo; polarity cfo:signed; role cfo:primary#2
 - **Rules:** none
-- **Evidence:** 95 companies, 358 served, 2874 proven, 10 certified cells; last verified 2026-11-15
+- **Evidence:** 149 companies, 560 served, 2874 proven, 10 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -224,9 +224,9 @@ Resolver resolver-all110-.95. 20 elements named in this card have library knowle
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+4 more)
 - **Data point:** interest_expense; net_interest_income; interest_income; other_income_expense_net; revenue; polarity interest_expense:positive; net_interest_income:signed; role interest_expense:combined#2; net_interest_income:primary#1
 - **Rules:** X90; X125; I20; I21; I22; I23; I24
-- **Evidence:** 39 companies, 339 served, 686 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
+- **Evidence:** 63 companies, 557 served, 686 proven, 0 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 34 open hit(s) at 2 companies, e.g. MTB net_interest_income 2014-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (34)
 - **Deprecation:** replaces InterestRevenueExpense@2012
 
 ### `EarningsPerShareBasicAndDiluted`
@@ -234,7 +234,7 @@ Resolver resolver-all110-.95. 20 elements named in this card have library knowle
 - **Data point definition:** basic_eps: Basic EPS per common share as printed (latest print = split-adjusted history, X92).; diluted_eps: Diluted EPS per common share as printed (latest print, X92).
 - **Data point:** basic_eps; diluted_eps; role basic_eps:primary#2; diluted_eps:primary#2
 - **Rules:** none
-- **Evidence:** 26 companies, 217 served, 1243 proven, 6 certified cells; last verified 2026-11-15
+- **Evidence:** 43 companies, 385 served, 1243 proven, 6 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaced by EarningsPerShareBasic@2022; EarningsPerShareDiluted@2022
@@ -244,9 +244,9 @@ Resolver resolver-all110-.95. 20 elements named in this card have library knowle
 - **Data point definition:** weighted_basic_shares: Weighted average basic common shares as printed.; weighted_diluted_shares: Weighted average diluted common shares as printed.
 - **Data point:** weighted_basic_shares; weighted_diluted_shares; role weighted_basic_shares:primary#2; weighted_diluted_shares:primary#2
 - **Rules:** none
-- **Evidence:** 25 companies, 199 served, 170 proven, 6 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
+- **Evidence:** 43 companies, 362 served, 170 proven, 6 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P08 derived_without_parts: 8 open hit(s) at 2 companies, e.g. ECHO weighted_basic_shares 2020-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P08 (8)
 - **Deprecation:** replaced by WeightedAverageNumberOfDilutedSharesOutstanding@2022; WeightedAverageNumberOfSharesOutstandingBasic@2022; replaces WeightedAverageNumberOfSharesOutstandingBasicAndDiluted@2012
 
 ### `NetIncomeLossAvailableToCommonStockholdersBasic`
@@ -254,55 +254,55 @@ Resolver resolver-all110-.95. 20 elements named in this card have library knowle
 - **Data point definition:** net_income: Net income attributable to the parent (common and preferred holders) as printed.
 - **Data point:** net_income; role net_income:primary#2
 - **Rules:** none
-- **Evidence:** 36 companies, 198 served, 383 proven, 19 certified cells; last verified 2026-11-15
+- **Evidence:** 57 companies, 346 served, 383 proven, 19 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
 ### `ProfitLoss`
 - **Meaning:** Net Income (Loss), Including Portion Attributable to Noncontrolling Interest (us-gaap, duration, credit). The consolidated profit or loss for the period, net of income taxes, including the portion attributable to the noncontrolling interest.
-- **Data point definition:** net_income: Net income attributable to the parent (common and preferred holders) as printed.
-- **Data point:** net_income
+- **Data point definition:** net_income: Net income attributable to the parent (common and preferred holders) as printed.; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
+- **Data point:** net_income; other_income_expense_net
 - **Rules:** X77; X140; F03; F04; resolver functions run
-- **Evidence:** 14 companies, 88 served, 1314 proven, 11 certified cells; last verified 2026-11-15
+- **Evidence:** 22 companies, 124 served, 1314 proven, 11 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToEarningsNet@2013; CashFlowHedgeGainReclassifiedToEarnings@2013; CashFlowHedgeLossReclassifiedToEarnings@2013; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemAdjustmentAmount@2012 (+8 more)
 
 ### `IncomeLossFromContinuingOperationsPerBasicShare`
 - **Meaning:** Income (Loss) from Continuing Operations, Per Basic Share (us-gaap, duration). The amount of net income (loss) from continuing operations per each share of common stock or unit outstanding during the reporting period.
-- **Data point definition:** basic_eps: Basic EPS per common share as printed (latest print = split-adjusted history, X92).
-- **Data point:** basic_eps; role basic_eps:primary#3
+- **Data point definition:** basic_eps: Basic EPS per common share as printed (latest print = split-adjusted history, X92).; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
+- **Data point:** basic_eps; other_income_expense_net; role basic_eps:primary#3
 - **Rules:** none
-- **Evidence:** 12 companies, 48 served, 23 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 18 companies, 66 served, 23 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces IncomeLossFromContinuingOperationsPerBasicAndDilutedShare@2022; NewAccountingPronouncementOrChangeInAccountingPrincipleEffectOfChangeOnBasicEarningsPerShare@2020
 
-### `NetIncomeLossAttributableToNoncontrollingInterest`
-- **Meaning:** Net Income (Loss) Attributable to Noncontrolling Interest (us-gaap, duration, debit). Amount of Net Income (Loss) attributable to noncontrolling interest.
-- **Data point definition:** net_income: Net income attributable to the parent (common and preferred holders) as printed.
-- **Data point:** net_income
+### `IncomeLossAttributableToParent`
+- **Meaning:** Income (Loss) Attributable to Parent, before Tax (us-gaap, duration, credit). Amount, before tax, of income (loss) attributable to parent. Includes, but is not limited to, income (loss) from continuing operations, discontinued operations and equity method investments.
+- **Data point definition:** income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax).; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
+- **Data point:** income_before_tax; other_income_expense_net
 - **Rules:** none
-- **Evidence:** 5 companies, 35 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 12 companies, 55 served, 39 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
 ### `IncomeLossIncludingPortionAttributableToNoncontrollingInterest`
 - **Meaning:** Income (Loss), Including Portion Attributable to Noncontrolling Interest, before Tax (us-gaap, duration, credit). Amount, before tax, of income (loss) including portion attributable to noncontrolling interest. Includes, but is not limited to, income (loss) from continuing operations, discontinued operations and equity method investments.
-- **Data point definition:** income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax).
-- **Data point:** income_before_tax
+- **Data point definition:** income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax).; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
+- **Data point:** income_before_tax; other_income_expense_net
 - **Rules:** none
-- **Evidence:** 8 companies, 30 served, 85 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 13 companies, 54 served, 85 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces RestatementOfPriorYearIncomeGross@2020
 
-### `IncomeLossAttributableToParent`
-- **Meaning:** Income (Loss) Attributable to Parent, before Tax (us-gaap, duration, credit). Amount, before tax, of income (loss) attributable to parent. Includes, but is not limited to, income (loss) from continuing operations, discontinued operations and equity method investments.
-- **Data point definition:** income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax).
-- **Data point:** income_before_tax
+### `NetIncomeLossAttributableToNoncontrollingInterest`
+- **Meaning:** Net Income (Loss) Attributable to Noncontrolling Interest (us-gaap, duration, debit). Amount of Net Income (Loss) attributable to noncontrolling interest.
+- **Data point definition:** net_income: Net income attributable to the parent (common and preferred holders) as printed.; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
+- **Data point:** net_income; other_income_expense_net
 - **Rules:** none
-- **Evidence:** 7 companies, 26 served, 39 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 8 companies, 44 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 

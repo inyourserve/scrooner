@@ -21,16 +21,16 @@ Resolver resolver-all110-.95. 2 elements named in this card have library knowled
 - **Data point definition:** shares_outstanding: Common shares outstanding at period end (all economic classes).
 - **Data point:** shares_outstanding; role shares_outstanding:primary#1
 - **Rules:** X67; X111; B23; B24; B29; resolver functions DERIVED_YIELDS_TO; comparative_fill; fill_printed_zero_and_comparative; shares
-- **Evidence:** 208 companies, 2491 served, 2408 proven, 99 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P04 round_share_count: 16 open hit(s) at 6 companies, e.g. CVS shares_outstanding 2022-12-31 (resolver) (pattern_hits.csv); pattern P05 comparative_only_year_hidden: 1 open hit(s) at 1 companies, e.g. WFC shares_outstanding 2023-12-31 (export) (pattern_hits.csv)
-- **Pattern hits:** P04 (16); P05 (1)
+- **Evidence:** 342 companies, 4043 served, 2408 proven, 99 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P03 share_scale: 3 open hit(s) at 2 companies, e.g. HIG shares_outstanding 2015-12-31 (resolver) (pattern_hits.csv); pattern P04 round_share_count: 16 open hit(s) at 6 companies, e.g. CVS shares_outstanding 2022-12-31 (resolver) (pattern_hits.csv); pattern P05 comparative_only_year_hidden: 1 open hit(s) at 1 companies, e.g. WFC shares_outstanding 2023-12-31 (export) (pattern_hits.csv)
+- **Pattern hits:** P04 (16); P03 (3); P05 (1)
 
 ### `CommonStockSharesIssued`
 - **Meaning:** Common Stock, Shares, Issued (us-gaap, instant). Total number of common shares of an entity that have been sold or granted to shareholders (includes common shares that were issued, repurchased and remain in the treasury). These shares represent capital invested by the firm's shareholders ...
 - **Data point definition:** shares_outstanding: Common shares outstanding at period end (all economic classes).
 - **Data point:** shares_outstanding
 - **Rules:** none
-- **Evidence:** 61 companies, 555 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 78 companies, 712 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** pattern P04 round_share_count: 17 open hit(s) at 2 companies, e.g. BMY shares_outstanding 2014-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P04 (17)
 <!-- END GENERATED: tag library rows -->
