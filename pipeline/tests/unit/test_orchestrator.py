@@ -2385,3 +2385,71 @@ def test_a_timed_out_tagmap_plan_is_retried_not_done(conn, tmp_path):
     with pytest.raises(worker.Transient) as e:
         r.stage3(worker.Item(1, "1", 3, [], {}, False, 0))
     assert e.value.stage == 3 and "QueryCanceled" in str(e.value)
+
+
+# ---- planner survives a producer timeout (run 47646221452, 2026-12-06) ------------------------------------------
+def test_new_filings_reads_in_chunks_and_restores_the_callers_timeout(lake):
+    """Mutation: drop the restore in _read_capped -> the connection stays at the producer's 300s cap."""
+    lake.execute("set statement_timeout = '7s'")
+    ms = [cohort.Member(1, "AAA", 1, "111"), cohort.Member(2, "BBB", 2, "222")]
+    assert (
+        producers.new_filings(lake, ms, chunk=1) == 1
+    )  # AAA's 10-Q, found in its own chunk
+    assert lake.execute("show statement_timeout").fetchone()[0] == "7s"
+    with pytest.raises(psycopg.errors.QueryCanceled):
+        producers._read_capped(lake, "select pg_sleep(1)", None, 10)
+    assert lake.execute("show statement_timeout").fetchone()[0] == "7s"
+
+
+def test_a_timed_out_producer_never_keeps_resolved_items_blocked(
+    lake, monkeypatch, capsys
+):
+    """Mutation: let new_filings raise unguarded, or unblock after it -> the plan dies and the item stays blocked."""
+    import argparse
+
+    from scrooner_pipeline.orchestrator import __main__ as cli
+
+    ms = [cohort.Member(1, "AAA", 1, "111")]
+    queue(lake, "111")
+    lake.execute("update ops.work_item set status = 'blocked_on_resolver'")
+    monkeypatch.setattr(cohort, "resolve", lambda conn, ranks, root=None: ms)
+    monkeypatch.setattr(cli, "sync_exception_queue", lambda conn: {})
+
+    def timed_out(conn, members):
+        raise psycopg.errors.QueryCanceled(
+            "canceling statement due to statement timeout"
+        )
+
+    monkeypatch.setattr(producers, "new_filings", timed_out)
+    monkeypatch.setattr(producers, "resolver_ready", lambda members: {"111"})
+    monkeypatch.setattr(producers, "seed_templates", lambda *a, **k: {})
+    monkeypatch.setattr(producers, "proof_rule_versions", lambda conn: (0, {}, set()))
+    monkeypatch.setattr(producers, "rank_changes", lambda *a, **k: 0)
+    monkeypatch.setattr(producers, "resolver_missing", lambda *a, **k: [])
+    monkeypatch.setattr(producers, "resolver_waiting", lambda *a, **k: set())
+    monkeypatch.setattr(producers, "resolver_dispatch", lambda *a, **k: ("", ""))
+    monkeypatch.setattr(planner, "ProofRuleUsage", lambda *a, **k: None)
+    monkeypatch.setattr(planner, "DbRuleUsage", lambda *a, **k: None)
+    monkeypatch.setattr(planner, "plan_events", lambda *a, **k: planner.PlanReport())
+    monkeypatch.setattr(
+        planner,
+        "sweep",
+        lambda *a, **k: argparse.Namespace(queued=0, merged=0, already_done=0),
+    )
+    monkeypatch.setattr(versions, "current", lambda *a, **k: {})
+    a = argparse.Namespace(
+        ranks="1-5000",
+        tickers="",
+        label="manual",
+        shards=1,
+        dry_run=False,
+        base="",
+        head="",
+        resolver_batch=150,
+        canary_label="",
+    )
+    assert cli.cmd_plan(a, lake) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["unblocked_resolver"] == 1
+    assert "QueryCanceled" in out["new_filing_events"]["error"]
+    assert lake.execute("select status from ops.work_item").fetchone() == ("pending",)

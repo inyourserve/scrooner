@@ -38,21 +38,52 @@ SINCE = "2014-01-01"
 SHARED_RULES = re.compile(r"^data-team/tags/line_map/rules/([^/]+)$")
 
 
-def new_filings(conn: psycopg.Connection, members, since: str = SINCE) -> int:
+# new_filings reads core.filing x fsn.filing for the whole cohort. At ranks 1-5000 one statement under the planner's 120s
+# session cap was cancelled (run 47646221452, 2026-12-06, a busy pooler) and the traceback stopped the plan before
+# unblock_resolved, leaving 1,638 items blocked_on_resolver. Now the cohort is read in chunks, each under its own cap; the
+# caller's statement_timeout is restored after every chunk (the 535041d03 pattern), never left at this producer's value.
+NEW_FILINGS_CHUNK = 500
+NEW_FILINGS_TIMEOUT_MS = 300_000
+NEW_FILINGS_SQL = """select c.cik, array_agg(f.accession_number order by f.accession_number)
+   from core.filing f join core.company c on c.id = f.company_id
+   where c.cik = any(%s) and f.form = any(%s) and f.period_of_report >= %s
+     and not exists (select 1 from fsn.filing x where x.accession = f.accession_number)
+     and exists (select 1 from fsn.filing y where y.cik = c.cik)
+   group by c.cik"""
+
+
+def _read_capped(conn: psycopg.Connection, sql: str, params, timeout_ms: int) -> list:
+    """One read under its own statement_timeout; the caller's value is restored afterwards (autocommit connection)."""
+    prev = conn.execute("select current_setting('statement_timeout')").fetchone()[0]
+    conn.execute(
+        "select set_config('statement_timeout', %s, false)", (str(timeout_ms),)
+    )
+    try:
+        return conn.execute(sql, params).fetchall()
+    finally:
+        conn.execute("select set_config('statement_timeout', %s, false)", (prev,))
+
+
+def new_filings(
+    conn: psycopg.Connection,
+    members,
+    since: str = SINCE,
+    *,
+    chunk: int = NEW_FILINGS_CHUNK,
+    timeout_ms: int = NEW_FILINGS_TIMEOUT_MS,
+) -> int:
     """One new_filing event per company that HAS an FSN load and periodic filings in core.filing that fsn.filing lacks (an incremental
     load). A company with no FSN load at all is the bulk loader's job (pipeline-fsn-load-bulk, SEC bulk sets): it waits as
     blocked_on_ingest instead of costing ~15 SEC requests per filing at 1 request/second (4,379 companies would take days)."""
-    conn.execute("set statement_timeout = '120s'")
-    ciks = [m.cik for m in members]
-    rows = conn.execute(
-        """select c.cik, array_agg(f.accession_number order by f.accession_number)
-           from core.filing f join core.company c on c.id = f.company_id
-           where c.cik = any(%s) and f.form = any(%s) and f.period_of_report >= %s
-             and not exists (select 1 from fsn.filing x where x.accession = f.accession_number)
-             and exists (select 1 from fsn.filing y where y.cik = c.cik)
-           group by c.cik""",
-        (ciks, list(PERIODIC), since),
-    ).fetchall()
+    ciks = sorted({m.cik for m in members})
+    rows: list = []
+    for i in range(0, len(ciks), chunk):
+        rows += _read_capped(
+            conn,
+            NEW_FILINGS_SQL,
+            (ciks[i : i + chunk], list(PERIODIC), since),
+            timeout_ms,
+        )
     new = 0
     with conn.transaction():
         for cik, accs in rows:
