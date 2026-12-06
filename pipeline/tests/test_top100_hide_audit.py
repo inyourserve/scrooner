@@ -467,3 +467,125 @@ def test_the_period_read_covers_10q_forms_and_the_annual_guard_does_not():
     assert "10-Q" in c.params[2] and "10-K" in c.params[2]
     cg.read_columns(c, [BA])
     assert "10-Q" not in c.params[2]
+
+
+# --- rule 4: a line-tested hidden year whose presenting filing prints the row's line is open ---------------------------
+
+SCHW = 1204
+
+
+def _shares(fy, display, **kw):
+    return _cell(
+        SCHW,
+        "SCHW",
+        "shares_outstanding",
+        fy,
+        display=display,
+        hide_class=kw.pop("hide_class", ""),
+        **kw,
+    )
+
+
+def test_hidden_year_reopens_when_its_10k_prints_a_shown_part_tag():
+    # SCHW (approver FAIL a1637b23c): FY2021 shown as issued - treasury; FY2022 hidden verified_absent while the FY2022
+    # 10-K presents 2022-12-31 and prints TreasuryStockShares (a part of the row's shown cell)
+    shown = _shares(
+        2021,
+        "SHOWN_VALUE",
+        **{"class": "DERIVED"},
+        parts="CommonStockSharesIssued=1994895180@0000316709-22-000009#R7;-TreasuryStockShares=180959274@0000316709-22-000009#R7",
+    )
+    hid = _shares(2022, "HIDDEN_YEAR", hide_class="verified_absent")
+    rows = [shown, hid]
+    cols = {SCHW: [_col("0000316709-23-000009", "10-K", "BS", date(2022, 12, 31), 0)]}
+    assert ha.printed_year_candidates(rows) == [hid]
+    assert ha.row_tags(rows)[(SCHW, "shares_outstanding")] >= {
+        "CommonStockSharesIssued",
+        "TreasuryStockShares",
+        "CommonStockSharesOutstanding",
+    }
+    printed = {SCHW: {"0000316709-23-000009": {"TreasuryStockShares"}}}
+    assert ha.audit_printed_years(rows, printed, cols, {"shares_outstanding"}) == 1
+    assert hid["display"] == "OPEN" and hid["hide_class"] == ""
+    assert hid["_reopen_rule"] == ha.RULE_PRINTED_YEAR
+    assert hid["_reopen_accession"] == "0000316709-23-000009"
+    assert "TreasuryStockShares" in hid["evidence"]
+    assert shown["display"] == "SHOWN_VALUE"
+
+
+def test_hidden_year_stays_when_no_presenting_filing_prints_the_line():
+    hid = _shares(2022, "HIDDEN_YEAR", hide_class="verified_absent")
+    cols = {SCHW: [_col("0000316709-23-000009", "10-K", "BS", date(2022, 12, 31), 0)]}
+    # the line is printed only by a filing that does not present the year
+    printed = {SCHW: {"0000316709-26-000009": {"CommonStockSharesOutstanding"}}}
+    assert ha.audit_printed_years([hid], printed, cols, {"shares_outstanding"}) == 0
+    # the presenting filing prints no tag of the row
+    printed = {SCHW: {"0000316709-23-000009": {"Assets"}}}
+    assert ha.audit_printed_years([hid], printed, cols, {"shares_outstanding"}) == 0
+    assert hid["display"] == "HIDDEN_YEAR"
+
+
+def test_included_in_a_shown_cell_and_unlisted_data_points_are_not_line_tested():
+    inc = _cell(
+        SCHW,
+        "SCHW",
+        "sga_expense",
+        2022,
+        display="HIDDEN_YEAR",
+        hide_class="line_presented_combined",
+        evidence="reported only combined: X included_in:operating_expenses",
+    )
+    opex = _cell(SCHW, "SCHW", "operating_expenses", 2022, display="SHOWN_VALUE")
+    other = _cell(
+        SCHW,
+        "SCHW",
+        "sga_expense",
+        2023,
+        display="HIDDEN_YEAR",
+        hide_class="verified_absent",
+    )
+    assert ha.printed_year_candidates([inc, opex, other]) == []
+
+
+# --- a shown derived total must agree with its shown parts -----------------------------------------------------------
+
+TMO = 1105
+
+
+def _shown(dp, v, badge="as_printed"):
+    return _cell(
+        TMO,
+        "TMO",
+        dp,
+        2017,
+        display="SHOWN_VALUE",
+        shown_value=v,
+        badge=badge,
+        **{"class": "PROVEN"},
+    )
+
+
+def test_derived_gross_profit_against_its_shown_parts_is_held_open():
+    # TMO FY2017 (approver FAIL a1637b23c): 9,448 served (FY2019 10-K restated cost) vs 20,918 - 11,473 = 9,445 shown
+    gp = _shown("gross_profit", "9448000000", "derived:revenue-cost_of_revenue")
+    rows = [
+        _shown("revenue", "20918000000"),
+        _shown("cost_of_revenue", "11473000000"),
+        gp,
+    ]
+    assert t100.hold_inconsistent_totals(rows) == 1
+    assert gp["display"] == "OPEN" and gp["class"] == "HELD"
+    assert gp["reason_code"] == t100.TOTAL_PARTS_MISMATCH and gp["badge"] == ""
+    assert "9445000000" in gp["reason"]
+    # consistent (cost shown negative counts unsigned), printed totals and a missing part are left alone
+    ok = _shown("gross_profit", "9445000000", "derived:revenue-cost_of_revenue")
+    rows = [
+        _shown("revenue", "20918000000"),
+        _shown("cost_of_revenue", "-11473000000"),
+        ok,
+    ]
+    printed = _shown("gross_profit", "9448000000", "as_printed")
+    lone = _shown("gross_profit", "9448000000", "derived:revenue-cost_of_revenue")
+    assert t100.hold_inconsistent_totals(rows) == 0 and ok["display"] == "SHOWN_VALUE"
+    assert t100.hold_inconsistent_totals([*rows[:2], printed]) == 0
+    assert t100.hold_inconsistent_totals([_shown("revenue", "1"), lone]) == 0

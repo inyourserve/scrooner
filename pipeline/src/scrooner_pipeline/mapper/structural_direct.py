@@ -106,44 +106,73 @@ def derived_claim(c: sl.Claim) -> bool:
     )
 
 
+# data points whose derivation may sum SEVERAL plus parts, one per class member, before the one minus part: shares issued
+# per class less one all-class treasury count (SCHW FY2022-25, resolver resolve_bs X67 by class; approver FAIL a1637b23c)
+MULTI_PLUS = frozenset({"shares_outstanding"})
+
+
+def _part_base(tag: str) -> str:
+    """The element of a part: `Tag[Axis=Member]` -> `Tag`. Pure."""
+    return (
+        member_facts.split_member_part(tag).base
+        if member_facts.is_member_part(tag)
+        else tag
+    )
+
+
 def derived_problem(c: sl.Claim) -> str | None:
-    """Why a derived row is not servable, or None. Exactly two parts of one filing and column: the plus tag of the
-    data point's pair first, the minus tag second, each with its resolver node value and printed page. Pure."""
+    """Why a derived row is not servable, or None. Parts of one filing and column: the plus tag of the data point's pair
+    first, the minus tag last, each with its resolver node value and printed page. Exactly two parts, except a MULTI_PLUS
+    data point, whose plus tag may be printed once per class member (distinct members), all before the one minus. Pure."""
     spec = sl.DERIVED_DIRECT.get(c.data_point)
     if spec is None or spec[0] not in c.flags:
         return f"{c.data_point}: no derivation ruled for this data point"
     _flag, plus, minus = spec
-    if len(c.parts) != 2:
-        return f"derived row with {len(c.parts)} parts (exactly 2 are ruled)"
-    (s0, _t0, g0), (s1, _t1, g1) = c.parts
-    if s0 != 1 or s1 != -1 or g0 not in plus or g1 not in minus:
-        return f"derived parts {g0}, {g1} are not the ruled pair {sorted(plus)} minus {sorted(minus)}"
-    if len(c.node_values) != 2 or not all(c.node_values):
+    n = len(c.parts)
+    if n < 2 or (n != 2 and c.data_point not in MULTI_PLUS):
+        return f"derived row with {n} parts (exactly 2 are ruled)"
+    *pp, (s1, _t1, g1) = c.parts
+    if (
+        any(s != 1 or _part_base(g) not in plus for s, _t, g in pp)
+        or s1 != -1
+        or _part_base(g1) not in minus
+    ):
+        return f"derived parts {', '.join(g for _s, _t, g in c.parts)} are not the ruled pair {sorted(plus)} minus {sorted(minus)}"
+    if n > 2 and (
+        not all(member_facts.is_member_part(g) for _s, _t, g in pp)
+        or len({g for _s, _t, g in pp}) != len(pp)
+    ):
+        return "several plus parts must each be a distinct class member"
+    if len(c.node_values) != n or not all(c.node_values):
         return "derived row without a node value for each part"
-    if len(c.locs) != 2 or not all(rp for rp, _ln in c.locs):
+    if len(c.locs) != n or not all(rp for rp, _ln in c.locs):
         return "derived row without a printed R page for each part"
     return None
 
 
 def derived_value(c: sl.Claim, vals: list[Decimal]) -> tuple[Decimal | None, str]:
-    """(value, evidence) of a derived claim from its two stored part values (plus part first), or (None, why). The
-    evidence is the signed parts, tag=value@accession#R-page joined by ';' (the coverage export's parts format);
-    the accession is the claim's own filing, the only one the parts were read from. Pure."""
+    """(value, evidence) of a derived claim from its stored part values (plus parts first, the minus part last), or
+    (None, why). The evidence is the signed parts, tag=value@accession#R-page joined by ';' (the coverage export's parts
+    format); the accession is the claim's own filing, the only one the parts were read from. Pure."""
     why = derived_problem(c)
     if why:
         return None, why
-    if len(vals) != 2:
-        return None, "derived row needs two stored part values"
-    if c.data_point == "shares_outstanding" and not vals[0] > vals[1] >= 0:
+    if len(vals) != len(c.parts):
+        return None, f"derived row needs {len(c.parts)} stored part values"
+    plus_sum, minus_v = sum(vals[:-1], Decimal(0)), vals[-1]
+    if c.data_point == "shares_outstanding" and not (
+        plus_sum > minus_v >= 0 and all(v >= 0 for v in vals[:-1])
+    ):
         return (
             None,
             "issued shares must exceed treasury shares, which must not be negative",
         )
+    signs = [1] * (len(vals) - 1) + [-1]
     ev = ";".join(
         f"{'-' if g < 0 else ''}{p[2]}={v}@{c.accession}#R{c.locs[i][0]}"
-        for i, (g, p, v) in enumerate(zip((1, -1), c.parts, vals))
+        for i, (g, p, v) in enumerate(zip(signs, c.parts, vals))
     )
-    return vals[0] - vals[1], ev
+    return plus_sum - minus_v, ev
 
 
 def quarterly_value(

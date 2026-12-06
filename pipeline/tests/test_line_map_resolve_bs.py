@@ -58,3 +58,20 @@ def test_note_beats_combined_caption_and_duplicate_fact_precision():
     assert resolve_bs.resolve_family(filing(lines), {})["accounts_payable"]["status"] == "combined"
     assert resolve_bs.resolve_family(filing(lines), {"AccountsPayableCurrent": D(30)})["accounts_payable"]["value"] == 30
     assert resolve_bs.notes_for("CommonStockSharesOutstanding|0|1900000000~CommonStockSharesOutstanding|0|1949316000")["CommonStockSharesOutstanding"] == 1949316000
+
+
+def test_shares_class_issued_less_one_undimensioned_treasury():
+    # SCHW FY2022 10-K R7 (approver FAIL a1637b23c): issued per class, ONE undimensioned treasury count, no outstanding
+    cpv = (
+        "7|18|CommonStockSharesIssued|Common stock, shares issued (shares)|ClassOfStock=CommonStock;|2023295180~"
+        "7|18|CommonStockSharesIssued|Common stock, shares issued (shares)|ClassOfStock=NonvotingCommonStock;|50893695~"
+        "7|19|TreasuryStockShares|Treasury stock (shares)||221033042"
+    )
+    r = resolve_bs.resolve_family(filing(CLASSIFIED, cpv), {})["shares_outstanding"]
+    assert r["status"] == "derived" and r["rule"] == "derived_issued_less_treasury"
+    assert r["value"] == 2023295180 + 50893695 - 221033042
+    assert "CommonStockSharesIssued[ClassOfStock=NonvotingCommonStock]=50893695 [R7.htm:18]" in r["nodes"]
+    assert r["nodes"].endswith("-TreasuryStockShares=221033042 [R7.htm:19]")
+    # a class that prints its own treasury count keeps the per-class rule; without any treasury count nothing is derived
+    no_tre = "~".join(cpv.split("~")[:2])
+    assert resolve_bs.resolve_family(filing(CLASSIFIED, no_tre), {})["shares_outstanding"]["status"] == "not_presented"

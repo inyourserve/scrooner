@@ -123,7 +123,15 @@ def test_derivation_needs_its_own_flag_and_the_ruled_pair_only(tmp_path):
     )
     assert "ruled pair" in sd.derived_problem(other)
     three = replace(raw, parts=raw.parts + raw.parts[:1])
-    assert "3 parts" in sd.derived_problem(three)
+    assert "ruled pair" in sd.derived_problem(three)
+    # several plus parts are ruled only for a MULTI_PLUS data point, and only as distinct class members
+    undim = replace(
+        raw,
+        parts=raw.parts[:1] + raw.parts,
+        node_values=("1", "2", "1"),
+        locs=((3, 5), (3, 5), (3, 6)),
+    )
+    assert "distinct class member" in sd.derived_problem(undim)
     assert sd.derived_value(raw, [Decimal(5), Decimal(5)])[0] is None
     assert sd.derived_value(raw, [Decimal(5), Decimal(-1)])[0] is None
     nopage = replace(raw, locs=((None, None), (3, 6)))
@@ -240,3 +248,44 @@ def test_parent_equity_is_total_equity_less_nci_with_its_flag_only(tmp_path):
         tmp_path, "stockholders_equity", EQ_NODES, 99237000000, "core;DERIVED"
     )
     assert not claims2 and counts2.get("derived_loaded_as_not_presented", 0) == 0
+
+
+SCHW_NODES = (
+    "CommonStockSharesIssued[ClassOfStock=CommonStock]=2023295180 [R7.htm:18];"
+    " CommonStockSharesIssued[ClassOfStock=NonvotingCommonStock]=50893695 [R7.htm:18];"
+    " -TreasuryStockShares=221033042 [R7.htm:19] | why: BS parenthetical, issued per class and one treasury count"
+)
+
+
+def test_class_issued_parts_less_one_treasury_count_serve_and_stay_shares_only(
+    tmp_path,
+):
+    """SCHW FY2022 10-K (approver FAIL a1637b23c): issued per class (voting, nonvoting) minus the one all-class treasury
+    count, one filing and column. Several plus parts are ruled for shares_outstanding only."""
+    claims, rejects, _c = _claim(
+        tmp_path,
+        "shares_outstanding",
+        SCHW_NODES,
+        1853155833,
+        "bs_family;derived_issued_less_treasury",
+        end="2022-12-31",
+    )
+    (c,) = claims
+    assert not rejects and sd.derived_claim(c)
+    raw = _direct(c)
+    assert sd.derived_problem(raw) is None
+    v, ev = sd.derived_value(
+        raw, [Decimal(2023295180), Decimal(50893695), Decimal(221033042)]
+    )
+    assert v == Decimal(1853155833)
+    assert ev.endswith(f";-TreasuryStockShares=221033042@{ACC}#R7")
+    assert ev.startswith(
+        f"CommonStockSharesIssued[ClassOfStock=CommonStock]=2023295180@{ACC}#R7;"
+    )
+    # the same three-part shape for comprehensive income is not ruled
+    ci = replace(raw, data_point="comprehensive_income", flags="ci_parent_derived")
+    assert "exactly 2" in sd.derived_problem(ci)
+    # a repeated class member is not a class sum
+    dup = replace(raw, parts=(raw.parts[0], raw.parts[0], raw.parts[2]))
+    assert "distinct class member" in sd.derived_problem(dup)
+    assert sd.derived_value(raw, [Decimal(1), Decimal(1), Decimal(5)])[0] is None

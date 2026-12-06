@@ -1518,7 +1518,23 @@ def build_rows(
     attach_stated_zero(rows, load_stated_zero())
     apply_display(rows)
     record_derived_parts(rows, load_derived_part_facts(conn, rows))
+    # hide audit rule 4 (approver FAIL a1637b23c, SCHW shares_outstanding FY2022-25): a line-tested hidden year whose
+    # presenting 10-K / 10-Q prints a line on one of the row's tags (family or a shown cell's parts) is reopened
+    cand = ha.printed_year_candidates(rows)
+    if cand:
+        rtags = ha.row_tags(rows)
+        ha.audit_printed_years(
+            rows,
+            ha.load_printed_tags(
+                conn,
+                sorted({r["company_id"] for r in cand}),
+                set().union(*(rtags[(r["company_id"], r["data_point"])] for r in cand)),
+            ),
+            periodic_columns,
+            INSTANT_DPS,
+        )
     attach_badges(rows, load_resolver_steps())
+    hold_inconsistent_totals(rows)
     note: dict[int, str] = {}
     for c in companies:
         note_parts: list[str] = []
@@ -2729,6 +2745,60 @@ def load_derived_part_facts(conn: Any, rows: list[dict[str, Any]]) -> list[Any]:
 
 
 NO_REGISTRY_STEP = "no_registry_step"
+TOTAL_PARTS_MISMATCH = "derived_total_parts_mismatch"
+# A derived total the approver checks against the SHOWN cells of its parts (display_cert.check_derived): data point ->
+# (plus part, minus part). The minus part is taken unsigned (a cost is shown positive or negative by filer).
+SHOWN_PART_IDENTITIES: dict[str, tuple[str, str]] = {
+    "gross_profit": ("revenue", "cost_of_revenue"),
+}
+
+
+def hold_inconsistent_totals(rows: list[dict[str, Any]]) -> int:
+    """A shown derived total (badge derived:...) must equal the arithmetic of the SHOWN cells of its parts for the same
+    company and year; otherwise it is OPEN work (class HELD, reason TOTAL_PARTS_MISMATCH), never a shown total that the
+    page's own parts contradict. TMO gross_profit FY2017 (approver FAIL a1637b23c): a filing read served 9,448 from the
+    FY2019 10-K's restated cost of revenue (8,975 + 2,495) while the shown cost of revenue is the FY2017 10-K's first print
+    11,473 (8,976 + 2,497): 20,918 - 11,473 = 9,445. A total whose parts are missing is left to the approver. Returns the
+    cells held. Pure, in place."""
+    shown: dict[tuple[Any, Any, Any], Decimal] = {}
+    for r in rows:
+        if r.get("display") == SHOWN_VALUE and r.get("shown_value") not in ("", None):
+            shown[(r["company_id"], r.get("data_point"), r.get("fiscal_year"))] = (
+                Decimal(str(r["shown_value"]))
+            )
+    n = 0
+    for r in rows:
+        spec = SHOWN_PART_IDENTITIES.get(r.get("data_point") or "")
+        if (
+            spec is None
+            or r.get("display") != SHOWN_VALUE
+            or not str(r.get("badge") or "").startswith("derived:")
+        ):
+            continue
+        key = (r["company_id"], r.get("fiscal_year"))
+        plus, minus = (
+            shown.get((key[0], spec[0], key[1])),
+            shown.get((key[0], spec[1], key[1])),
+        )
+        total = shown.get((key[0], r["data_point"], key[1]))
+        if plus is None or minus is None or total is None:
+            continue
+        want = plus - abs(minus)
+        if want == total:
+            continue
+        r["display"] = OPEN
+        r["hide_class"] = ""
+        r["class"] = "HELD"
+        r["_badge"], r["badge"] = None, ""
+        r["reason_code"] = TOTAL_PARTS_MISMATCH
+        r["reason"] = (
+            f"shown {r['data_point']} {total} != shown {spec[0]} {plus} - shown {spec[1]} {abs(minus)} = {want}: "
+            "the total and its parts come from different filings or bases (a restatement mix); one vintage must serve all three"
+        )
+        n += 1
+    return n
+
+
 _ACC_RX = re.compile(r"^\d{10}-\d{2}-\d{6}$")
 
 
