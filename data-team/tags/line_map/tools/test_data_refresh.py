@@ -224,3 +224,19 @@ def test_next_batch_cli_reads_the_resolver_files_and_rank_source(tmp_path, capsy
     rs = tmp_path / 'u.csv'; rs.write_text('rank,company_id,cik,ticker\n1,4,0000000001,ABC\n2,5,0000000009,NEWCO\n3,6,0000000010,N2\n')
     dr.main(['next-batch', '--repo', str(repo), '--queue', 'ABC,NEWCO,N2', '--size', '1', '--rank-source', str(rs)])
     assert json.loads(capsys.readouterr().out) == dict(batch='NEWCO', rest='N2', ciks='9')
+
+
+def test_changed_sees_a_new_untracked_resolver_file(tmp_path):
+    """Run 47561923995 wrote 149 new resolver files and committed none: `git diff --quiet` ignores untracked files.
+    Mutation: use `git diff --name-only` in output_changed -> the new file is missed and the batch is dropped."""
+    import subprocess
+    repo = tmp_path
+    rdir = repo / 'data-team' / 'tags' / 'line_map' / 'resolver'; rdir.mkdir(parents=True)
+    (rdir / 'ABC.csv').write_text('x\n')
+    g = lambda *a: subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *a], cwd=repo, check=True, capture_output=True)
+    g('init', '-q'); g('add', '.'); g('commit', '-q', '-m', 'base')
+    assert dr.output_changed(repo) is False
+    (rdir / 'NEWCO.csv').write_text('y\n')
+    assert dr.output_changed(repo) is True
+    (rdir / 'NEWCO.csv').unlink(); (rdir / 'ABC.csv').write_text('changed\n')
+    assert dr.output_changed(repo) is True

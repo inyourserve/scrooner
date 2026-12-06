@@ -12,6 +12,7 @@ Subcommands (paths are repo-relative unless absolute; nothing here touches a dat
   scope --mode push|extract|dispatch ...    the tickers to refresh -> JSON {tickers, ciks, new}; extract and dispatch onboard
                                             companies with no resolver file through the rank source (universe_5000.csv)
   covers MANIFEST.json CIKS                 exit 0 when the extract's manifest holds every CIK
+  changed                                   exit 0 when resolver files or the read cells differ from HEAD (new files included)
   next-version                              the next data-refresh version from CHANGELOG.md (.89 -> .89.d1, .89.d1 -> .89.d2)
   next-batch --queue T,T,... --size N       the resolver backlog drain (2026-12-06): the next N queue tickers that still have no
                                             resolver file and can be onboarded -> JSON {batch, rest, ciks} (comma lists, queue order)
@@ -367,6 +368,16 @@ def cmd_resolve(a):
     print(json.dumps(dict(changed=changed, values_changed=nvals)))
 
 
+def output_changed(repo: Path) -> bool:
+    """True when the resolver files or rules/filing_read_cells.csv differ from HEAD, NEW (untracked) files included. The
+    workflow used `git diff --quiet`, which ignores untracked files, so the first onboarding batch (run 47561923995: 149 new
+    resolver/<T>.csv written) was reported as "nothing changed" and never committed."""
+    out = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=all', '--',
+                          'data-team/tags/line_map/resolver', 'data-team/tags/line_map/rules/filing_read_cells.csv'],
+                         cwd=repo, capture_output=True, text=True, check=True).stdout
+    return bool(out.strip())
+
+
 def cmd_oracle(a):
     repo, work = Path(a.repo), Path(a.work)
     reads = latest_value_reads(sorted((repo / 'data-team' / 'strategy' / 'open-shown-fixes').glob('*.csv')))
@@ -414,6 +425,7 @@ def main(argv=None):
     s = sub.add_parser('fsn-new-ciks'); s.add_argument('fsn_rows'); s.add_argument('--repo', default=str(REPO))
     s = sub.add_parser('covers'); s.add_argument('manifest'); s.add_argument('ciks')
     s = sub.add_parser('next-version'); s.add_argument('--repo', default=str(REPO))
+    s = sub.add_parser('changed'); s.add_argument('--repo', default=str(REPO))
     s = sub.add_parser('next-batch'); s.add_argument('--repo', default=str(REPO)); s.add_argument('--queue', default='')
     s.add_argument('--size', type=int, required=True); s.add_argument('--rank-source', default='')
     for name in ('prepare', 'resolve', 'oracle', 'gate', 'changelog'):
@@ -429,6 +441,8 @@ def main(argv=None):
         print(','.join(c.lstrip('0') for c in new_filing_ciks(latest_by_cik(resolver_dir(Path(a.repo))), read_csv(Path(a.fsn_rows)))))
     elif a.cmd == 'covers':
         sys.exit(0 if covers(json.load(open(a.manifest))['ciks'], [c for c in a.ciks.split(',') if c.strip()]) else 1)
+    elif a.cmd == 'changed':
+        sys.exit(0 if output_changed(Path(a.repo)) else 1)
     elif a.cmd == 'next-batch':
         repo = Path(a.repo)
         onboard = rank_source_ciks(Path(a.rank_source) if a.rank_source else repo / RANK_SOURCE.relative_to(REPO))

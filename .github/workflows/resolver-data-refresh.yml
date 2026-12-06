@@ -217,7 +217,7 @@ jobs:
             fi
             python3 "$T" resolve "${A[@]}" 2>&1 | tail -4 || { echo "::error::resolver failed"; exit 1; }
             [ -f "$W/a/changed.json" ] || { echo "::error::resolver produced no changed.json"; exit 1; }
-            if git diff --quiet -- $L/resolver $L/rules/filing_read_cells.csv; then
+            if ! python3 "$T" changed; then   # git status, not git diff: an onboarded company's file is NEW (untracked)
               echo "nothing changed for the scope at $(git rev-parse --short HEAD): no commit" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
             fi
             if python3 -m pytest -q -p no:cacheprovider $L/tools > "$W/tests.log" 2>&1; then TESTS=pass; else TESTS=fail; fi
