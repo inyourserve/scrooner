@@ -1993,6 +1993,77 @@ def _load_periods(
         return {i: (s, e, t) for i, s, e, t in cur.fetchall()}
 
 
+DUPLICATE_KEY_HOLD = "duplicate_key_conflict"
+
+
+def _is_derived(c: dict) -> bool:
+    return bool(
+        c.get("_derived_quarter")
+        or c.get("_derived_not_printed")
+        or c.get("_from_components")
+    )
+
+
+def one_cell_per_key(
+    cells: list[dict], stats: dict, filed_by_accession: dict[str, Any] | None = None
+) -> list[dict]:
+    """At most one cell per (canonical_concept_id, period_id), chosen the same way on every run.
+
+    Rule (restate + authority v2): a printed cell beats a derived one (derived quarter, derived-not-printed, component
+    sum); among printed cells the one read from the LATER filing wins (its column is the restated value), then the
+    resolver's direct cell, then the smaller accession. Copies with the same value collapse silently. Derived-only copies
+    that disagree are never resolved by picking one: the key is HELD (OPEN, reason duplicate_key_conflict).
+    Every dropped copy is listed in stats['duplicate_keys']; the input order of the survivors is kept."""
+    filed = filed_by_accession or {}
+    by_key: dict[tuple[int, int], list[int]] = defaultdict(list)
+    for i, c in enumerate(cells):
+        by_key[(c["canonical_concept_id"], c["period_id"])].append(i)
+    drop: set[int] = set()
+    report = stats.setdefault("duplicate_keys", [])
+    for key, idx in by_key.items():
+        if len(idx) < 2:
+            continue
+        cand = [cells[i] for i in idx]
+
+        def rank(i: int) -> tuple:
+            c = cells[i]
+            f = c.get("_filed") or filed.get(c.get("_accession") or "")
+            return (
+                1 if _is_derived(c) else 0,
+                -(f.toordinal() if isinstance(f, date) else 0),
+                0 if c.get("_structural_direct") else 1,
+                str(c.get("_accession") or "~"),
+                i,
+            )
+
+        best = min(idx, key=rank)
+        values = {Decimal(str(c["value"])) for c in cand}
+        if len(values) > 1 and all(_is_derived(c) for c in cand):
+            drop.update(idx)
+            stats.setdefault("held", []).append(
+                {
+                    "canonical_concept_id": key[0],
+                    "period_id": key[1],
+                    "reason": DUPLICATE_KEY_HOLD,
+                }
+            )
+            report.append(
+                {"key": key, "kept": None, "dropped": [c["value"] for c in cand]}
+            )
+            continue
+        drop.update(i for i in idx if i != best)
+        report.append(
+            {
+                "key": key,
+                "kept": cells[best]["value"],
+                "kept_accession": cells[best].get("_accession"),
+                "dropped": [cells[i]["value"] for i in idx if i != best],
+            }
+        )
+    stats["duplicate_keys_dropped"] = len(drop)
+    return [c for i, c in enumerate(cells) if i not in drop]
+
+
 def resolve_for_company(
     conn: psycopg.Connection,
     company_id: int,
@@ -2138,6 +2209,7 @@ def resolve_for_company(
     add_derived_quarters(cells, stats, concept_info, periods)
 
     add_derived_cells(conn, company_id, cells, stats, concept_info, periods)
+    filed_by_accession = stats.pop("_filed_by_accession", {})
     # a served value must equal its resolver node's value: any other copy of a resolver-claimed key is held (OPEN)
     sd.enforce_resolver(
         cells,
@@ -2146,7 +2218,7 @@ def resolve_for_company(
         periods,
         _grain,
         RULE_ID,
-        stats.pop("_filed_by_accession", {}),
+        filed_by_accession,
     )
     stats["structural_direct_resolver_held"] = stats["resolver_held"]
     stats["structural_direct_resolver_kept_restated"] = stats["resolver_kept_restated"]
@@ -2185,6 +2257,10 @@ def resolve_for_company(
                 )
         cells = [c for i, c in enumerate(cells) if i not in _bad]
     stats["filer_scale_held"] = len(_bad)
+    # the table holds one row per (company, concept, period): every path above can append a copy of a key (tag era,
+    # resolver direct, derived quarter, derived-not-printed), and a second copy rolled the whole company back
+    # (UniqueViolation, WDC/KLAC 2026-12-06). One winner per key, chosen by one_cell_per_key's rule, before any write.
+    cells = one_cell_per_key(cells, stats, filed_by_accession)
     targets = set(managed_concept_ids)
     for r in rows:
         targets.update(

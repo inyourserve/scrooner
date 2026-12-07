@@ -315,3 +315,29 @@ def test_seeder_only_rule_replaces_only_that_rules_rows_and_never_reasons_over_a
         assert rows == [("concept", "Revenues", "tm.docmap@1", None, "2015-01-01"),
                         ("not_presented", None, "tm.docmap@1", "docmap read", "2016-12-31"),
                         ("not_presented", None, "tm.status@1", "a year no one decided", "2018-12-31")]
+
+
+@pytest.mark.integration
+def test_a_second_copy_of_a_key_never_rolls_the_company_back(isolated_database_url, monkeypatch):
+    """WDC/KLAC 2026-12-06: a later path appended a copy of a served key and the insert raised UniqueViolation, so the
+    whole company was rolled back. Mutation: drop the one_cell_per_key call in resolve_for_company -> errored == 1."""
+    monkeypatch.setenv("SCROONER_RULES_ENABLED", "company_tag_map.select@1")
+    from scrooner_pipeline.mapper import derived_quarters as dq
+
+    def add_a_copy(cells, stats, concept_info, periods):
+        dup = {**cells[0], "value": cells[0]["value"] + 1, "_derived_quarter": True}
+        cells.append(dup)
+        return 1
+
+    monkeypatch.setattr(dq, "add_derived_quarters", add_a_copy)
+    with psycopg.connect(isolated_database_url) as conn:
+        x = _seed(conn)
+        co, per, fil, fact = x["company"]("0000000111", True)
+        f_new = fact("Revenues", "in", "new", "110")
+        ins = "insert into analytics.company_tag_map (company_id, taxonomy, tag, stmt, decision, canonical_concept_id, parent_concept_id, sign, reason_class, era_from, era_to, evidence_cal_parent, decided_by, rule_id) values (%s,'us-gaap',%s,'IS',%s,%s,%s,%s,%s,%s,%s,%s,'t','tm.r@1')"
+        conn.execute(ins, (co, "Revenues", "concept", x["rev"], None, 1, None, "2015-01-01", None, None))
+        conn.commit()
+        stats = resolve(conn, {"0000000111"})
+        assert stats["errored"] == 0
+        rows = conn.execute("select value, source_fact_ids from analytics.canonical_fact where company_id = %s and canonical_concept_id = %s", (co, x["rev"])).fetchall()
+        assert rows == [(Decimal("110"), [f_new])]  # the printed cell wins over the derived copy
