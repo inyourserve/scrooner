@@ -1,0 +1,17 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+proof,478,CDW,5713,amortization_of_intangibles,2015,2015-12-31,DISAGREE,shown_is_not_the_authoritative_copy,production shows 198800000 (0001402057-16-000057) but the authoritative copy of this cell reads 199000000 in 0001402057-18-000038,198800000,0001402057-16-000057,,
+blank,478,CDW,5713,basic_eps,2016,2016-12-31,BLANK,no_authoritative_fact,"4 fact(s) under EarningsPerShareBasic for this period, none authoritative (unresolved cross-filing conflict)",,,,
+proof,478,CDW,5713,net_income,2017,2017-12-31,UNCHECKED,proof_is_for_another_value,,523100000,0001402057-18-000038,R4.htm,
+proof,478,CDW,5713,operating_expenses,2018,2018-12-31,DISAGREE,identity_break,"identity operating_income breaks: 804300000.0000 vs 987300000.0000 (diff -183000000.0000, tolerance 150000)",1902600000.0000,0001402057-21-000022,R4.htm,AdvertisingExpense=183000000@0001402057-21-000022#;SellingGeneralAndAdministrativeExpense=1719600000@0001402057-21-000022#R4
+proof,478,CDW,5713,operating_expenses,2019,2019-12-31,DISAGREE,identity_break,"identity operating_income breaks: 940600000.0000 vs 1133600000.0000 (diff -193000000.0000, tolerance 150000)",2099300000.0000,0001402057-22-000020,R5.htm,SellingGeneralAndAdministrativeExpense=1906300000@0001402057-22-000020#R5;AdvertisingExpense=193000000@0001402057-22-000020#
+gap_fill,478,CDW,5713,total_liabilities,2017,2017-12-31,REASON,line_not_presented_on_statement,the filing presents no total_liabilities_resolved line on its BS,,0001402057-18-000038,R2.htm,
+verifier_check,478,CDW,5713,amortization_of_intangibles,2016,2016-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,216000000,0001402057-17-000007,,
+verifier_check,478,CDW,5713,amortization_of_intangibles,2017,2017-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,221000000,0001402057-18-000038,,
+verifier_check,478,CDW,5713,amortization_of_intangibles,2018,2018-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,223000000,0001402057-19-000046,,
+verifier_check,478,CDW,5713,amortization_of_intangibles,2019,2019-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,219000000,0001402057-20-000042,,
+verifier_check,478,CDW,5713,amortization_of_intangibles,2020,2020-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,212000000,0001402057-21-000022,,
+verifier_check,478,CDW,5713,amortization_of_intangibles,2021,2021-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,149000000,0001402057-22-000020,,
+verifier_check,478,CDW,5713,amortization_of_intangibles,2022,2022-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,233000000,0001402057-23-000052,,
+verifier_check,478,CDW,5713,amortization_of_intangibles,2023,2023-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,219000000,0001402057-24-000015,,
+verifier_check,478,CDW,5713,amortization_of_intangibles,2024,2024-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,222000000,0001402057-25-000018,,
+verifier_check,478,CDW,5713,amortization_of_intangibles,2025,2025-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,248000000,0001402057-26-000011,,

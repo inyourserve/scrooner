@@ -1,0 +1,13 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+verifier_check,912,MXL,4693,amortization_of_intangibles,2015,2015-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,29931000,0001288469-17-000004,,
+verifier_check,912,MXL,4693,amortization_of_intangibles,2016,2016-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,16084000,0001288469-17-000004,,
+verifier_check,912,MXL,4693,amortization_of_intangibles,2017,2017-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,54694000,0001288469-18-000006,,
+verifier_check,912,MXL,4693,amortization_of_intangibles,2018,2018-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,67947000,0001288469-19-000006,,
+verifier_check,912,MXL,4693,amortization_of_intangibles,2019,2019-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,57015000,0001288469-20-000013,,
+verifier_check,912,MXL,4693,amortization_of_intangibles,2020,2020-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,61318000,0001288469-21-000013,,
+verifier_check,912,MXL,4693,amortization_of_intangibles,2021,2021-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,66707000,0001288469-22-000029,,
+verifier_check,912,MXL,4693,amortization_of_intangibles,2022,2022-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,51597000,0001288469-23-000009,,
+verifier_check,912,MXL,4693,amortization_of_intangibles,2023,2023-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,38835000,0001288469-24-000015,,
+verifier_check,912,MXL,4693,amortization_of_intangibles,2024,2024-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,23151000,0001288469-25-000008,,
+verifier_check,912,MXL,4693,amortization_of_intangibles,2025,2025-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,13313000,0001288469-26-000011,,
+verifier_check,912,MXL,4693,cash_paid_for_income_taxes,2025,2025-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,5792000,0001288469-26-000011,,
