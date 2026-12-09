@@ -1,0 +1,2790 @@
+{
+ "run_id": "48192925582",
+ "code_sha": "af588d4f71cd61e7e3c41fd23408444189398afe",
+ "ciks": "10048,19871,22701,32621,75252,82473,87050,93314,102109,109657,736012,744825,787253,788611,793524,812796,829323,838875,840715,875355,878932,882291,885307,890394,890821,910406,911216,921299,925741,946644,948708,1001907,1006045,1009891,1014763,1041657,1041859,1042187,1056358,1061069,1086745,1095981,1099160,1104038,1107421,1117057,1130598,1213809,1232582,1269026,1279704,1282224,1307579,1329606,1333493,1339005,1339970,1348362,1350102,1378590,1392694,1401914,1411685,1427570,1434524,1468492,1487197,1497253,1500198,1504678,1506983,1516551,1527702,1533040,1544227,1563568,1567264,1572616,1580149,1589061,1600983,1607962,1616262,1624326,1638287,1638911,1650101,1653909,1658678,1659617,1666071,1681682,1695295,1698530,1701756,1703644,1707910,1707919,1711786,1713539,1716947,1717115,1718224,1718939,1721484,1726173,1729427,1735041,1736243,1740279,1758766,1770236,1777319,1787518,1796514,1805833,1808377,1812447,1814215,1817004,1825024,1847064,1853070,1854445,1858685,1863990,1864943,1868419,1895618,1904286,1911545,1934245,1934642,1937993,1958777,1960355,1996192,2000775,2001557,2013807,2017758,2020737,2025942,2028834,2030763,2030954,2033383,2055510,2057388,2088749",
+ "n_ciks": 150,
+ "files": {
+  "bs.jsonl": {
+   "rows": 1257,
+   "sha256": "6b05bcf5b12830289626a6e693e3c87bc7cc25a23e72b2078abb334007bd08ad",
+   "bytes": 7447155
+  },
+  "clines.json": {
+   "rows": 256,
+   "sha256": "9c5d142fc3d7fce854ccc3fb2dbd4d56fbb22959f503cec72e3ea99ec49581dc",
+   "bytes": 50115
+  },
+  "compfacts.json": {
+   "rows": 1255,
+   "sha256": "2c49571a69d24733219ab55000eb75cc5f7c81933bf42034f6a1e1bd788e151c",
+   "bytes": 8879642
+  },
+  "face.jsonl": {
+   "rows": 1257,
+   "sha256": "8efe5f3093d776bfa3a1b55d0c2c8b7eb97c6424ae21b8ad0ca2c15604198d5d",
+   "bytes": 7181794
+  },
+  "filings.json": {
+   "rows": 1257,
+   "sha256": "10bceba69d1846679c71b9de3ff0c58f8504c9cab389ef0644ffd91e0f0797e4",
+   "bytes": 21119902
+  },
+  "lentity.json": {
+   "rows": 0,
+   "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+   "bytes": 2
+  },
+  "lines.jsonl": {
+   "rows": 1257,
+   "sha256": "b37d5deec933167fd8dd76852327f7a0b61527ddd35c0cdcf7ee7f9354fe85b3",
+   "bytes": 20051627
+  },
+  "memberfacts.json": {
+   "rows": 1179,
+   "sha256": "fd430d9f42baad6f7033cf2bfebeec87f0c86b5c502bb2e8d580f9f05051d055",
+   "bytes": 577369
+  },
+  "notefacts.json": {
+   "rows": 1257,
+   "sha256": "1613d54c294fdab5cbbf15a63548f1a88f06d69b89a13ba604cb086d80b3979e",
+   "bytes": 6322077
+  },
+  "notes.jsonl": {
+   "rows": 1257,
+   "sha256": "c96e41c0ed4baa592f9db3575e5ec2157c0bc7db301cc9eec9c304e1a9635000",
+   "bytes": 8748319
+  },
+  "retries.json": {
+   "rows": 294,
+   "sha256": "16edf76f2e952d00e933f454031b65469e4d0600f7a05138689bf9b35ac9e52c",
+   "bytes": 47461
+  },
+  "zlines.json": {
+   "rows": 226,
+   "sha256": "91eb10727017fc5d934895a77bab11841a6cf389794f779982df661fa7cf9bf9",
+   "bytes": 46328
+  }
+ },
+ "retries": [
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "10048",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 0
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "19871",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 0
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "22701",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 0
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "32621",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 0
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "75252",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 0
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "82473",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 0
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "87050",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 0
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "93314",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 0
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "102109",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 0
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "109657",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 0
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "736012",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 0
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "744825",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 0
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "10048",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 0
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "19871",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 0
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "22701",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 0
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "32621",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 0
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "75252",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 0
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "82473",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 0
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "87050",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 0
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "93314",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 0
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "102109",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 0
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "109657",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 0
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "736012",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 0
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "744825",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 0
+  },
+  {
+   "file": "notes-03.sql",
+   "kind": "notes",
+   "cik": "787253",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 0
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "788611",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 1
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "793524",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 1
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "812796",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 1
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "829323",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 1
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "838875",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 1
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "840715",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 1
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "875355",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 1
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "878932",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 1
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "882291",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 1
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "885307",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 1
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "890394",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 1
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "890821",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 1
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "788611",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 1
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "793524",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 1
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "812796",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 1
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "829323",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 1
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "838875",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 1
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "840715",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 1
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "875355",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 1
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "878932",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 1
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "882291",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 1
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "885307",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 1
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "890394",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 1
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "890821",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 1
+  },
+  {
+   "file": "notes-03.sql",
+   "kind": "notes",
+   "cik": "910406",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 1
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "911216",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 2
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "921299",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 2
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "925741",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 2
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "946644",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 2
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "948708",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 2
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1001907",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 2
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1006045",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 2
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1009891",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 2
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1014763",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 2
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1041657",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 2
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1041859",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 2
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1042187",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 2
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "911216",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 2
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "921299",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 2
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "925741",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 2
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "946644",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 2
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "948708",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 2
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1001907",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 2
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1006045",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 2
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1009891",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 2
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1014763",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 2
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1041657",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 2
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1041859",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 2
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1042187",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 2
+  },
+  {
+   "file": "notes-03.sql",
+   "kind": "notes",
+   "cik": "1056358",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 2
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1061069",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 3
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1086745",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 3
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1095981",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 3
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1099160",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 3
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1104038",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 3
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1107421",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 3
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1117057",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 3
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1130598",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 3
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1213809",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 3
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1232582",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 3
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1269026",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 3
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1279704",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 3
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1061069",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 3
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1086745",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 3
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1095981",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 3
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1099160",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 3
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1104038",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 3
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1107421",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 3
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1117057",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 3
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1130598",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 3
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1213809",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 3
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1232582",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 3
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1269026",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 3
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1279704",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 3
+  },
+  {
+   "file": "notes-03.sql",
+   "kind": "notes",
+   "cik": "1282224",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 3
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1307579",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 4
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1329606",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 4
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1333493",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 4
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1339005",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 4
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1339970",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 4
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1348362",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 4
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1350102",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 4
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1378590",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 4
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1392694",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 4
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1401914",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 4
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1411685",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 4
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1427570",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 4
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1307579",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 4
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1329606",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 4
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1333493",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 4
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1339005",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 4
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1339970",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 4
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1348362",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 4
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1350102",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 4
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1378590",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 4
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1392694",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 4
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1401914",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 4
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1411685",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 4
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1427570",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 4
+  },
+  {
+   "file": "notes-03.sql",
+   "kind": "notes",
+   "cik": "1434524",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 4
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1468492",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 5
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1487197",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 5
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1497253",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 5
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1500198",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 5
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1504678",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 5
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1506983",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 5
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1516551",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 5
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1527702",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 5
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1533040",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 5
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1544227",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 5
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1563568",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 5
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1567264",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 5
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1468492",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 5
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1487197",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 5
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1497253",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 5
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1500198",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 5
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1504678",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 5
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1506983",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 5
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1516551",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 5
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1527702",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 5
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1533040",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 5
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1544227",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 5
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1563568",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 5
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1567264",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 5
+  },
+  {
+   "file": "notes-03.sql",
+   "kind": "notes",
+   "cik": "1572616",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 5
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1580149",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 6
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1589061",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 6
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1600983",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 6
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1607962",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 6
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1616262",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 6
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1624326",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 6
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1638287",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 6
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1638911",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 6
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1650101",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 6
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1653909",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 6
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1658678",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 6
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1659617",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 6
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1580149",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 6
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1589061",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 6
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1600983",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 6
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1607962",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 6
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1616262",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 6
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1624326",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 6
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1638287",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 6
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1638911",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 6
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1650101",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 6
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1653909",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 6
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1658678",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 6
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1659617",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 6
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1666071",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 7
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1681682",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 7
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1695295",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 7
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1698530",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 7
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1701756",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 7
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1703644",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 7
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1707910",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 7
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1707919",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 7
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1711786",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 7
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1713539",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 7
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1716947",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 7
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1717115",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 7
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1666071",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 7
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1681682",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 7
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1695295",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 7
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1698530",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 7
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1701756",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 7
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1703644",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 7
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1707910",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 7
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1707919",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 7
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1711786",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 7
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1713539",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 7
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1716947",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 7
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1717115",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 7
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1718224",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 8
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1718939",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 8
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1721484",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 8
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1726173",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 8
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1729427",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 8
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1735041",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 8
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1736243",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 8
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1740279",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 8
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1758766",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 8
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1770236",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 8
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1777319",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 8
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1787518",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 8
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1718224",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 8
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1718939",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 8
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1721484",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 8
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1726173",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 8
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1729427",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 8
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1735041",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 8
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1736243",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 8
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1740279",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 8
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1758766",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 8
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1770236",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 8
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1777319",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 8
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1787518",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 8
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1796514",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 9
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1805833",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 9
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1808377",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 9
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1812447",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 9
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1814215",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 9
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1817004",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 9
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1825024",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 9
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1847064",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 9
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1853070",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 9
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1854445",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 9
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1858685",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 9
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1863990",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 9
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1796514",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 9
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1805833",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 9
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1808377",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 9
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1812447",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 9
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1814215",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 9
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1817004",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 9
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1825024",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 9
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1847064",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 9
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1853070",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 9
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1854445",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 9
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1858685",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 9
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1863990",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 9
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1864943",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 10
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1868419",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 10
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1895618",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 10
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "1904286",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 10
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1911545",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 10
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1934245",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 10
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1934642",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 10
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "1937993",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 10
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1958777",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 10
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1960355",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 10
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "1996192",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 10
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "2000775",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 10
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1864943",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 10
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1868419",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 10
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1895618",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 10
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "1904286",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 10
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1911545",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 10
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1934245",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 10
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1934642",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 10
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "1937993",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 10
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1958777",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 10
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1960355",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 10
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "1996192",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 10
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "2000775",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 10
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "2001557",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 11
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "2013807",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 11
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "2017758",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 11
+  },
+  {
+   "file": "face-00.sql",
+   "kind": "face",
+   "cik": "2020737",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 11
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "2025942",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 11
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "2028834",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 11
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "2030763",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 11
+  },
+  {
+   "file": "face-01.sql",
+   "kind": "face",
+   "cik": "2030954",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 11
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "2033383",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 11
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "2055510",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 11
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "2057388",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 11
+  },
+  {
+   "file": "face-02.sql",
+   "kind": "face",
+   "cik": "2088749",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": null,
+   "outcome": "ok_alone",
+   "shard": 11
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "2001557",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 11
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "2013807",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 11
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "2017758",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 11
+  },
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "2020737",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 11
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "2025942",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 11
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "2028834",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 11
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "2030763",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 11
+  },
+  {
+   "file": "notes-01.sql",
+   "kind": "notes",
+   "cik": "2030954",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 11
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "2033383",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 11
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "2055510",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 11
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "2057388",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 11
+  },
+  {
+   "file": "notes-02.sql",
+   "kind": "notes",
+   "cik": "2088749",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 11
+  }
+ ],
+ "shards": {
+  "0": {
+   "lines": 155,
+   "bs": 155,
+   "notes": 155,
+   "face": 155
+  },
+  "1": {
+   "lines": 143,
+   "bs": 143,
+   "notes": 143,
+   "face": 143
+  },
+  "2": {
+   "lines": 154,
+   "bs": 154,
+   "notes": 154,
+   "face": 154
+  },
+  "3": {
+   "lines": 149,
+   "bs": 149,
+   "notes": 149,
+   "face": 149
+  },
+  "4": {
+   "lines": 145,
+   "bs": 145,
+   "notes": 145,
+   "face": 145
+  },
+  "5": {
+   "lines": 122,
+   "bs": 122,
+   "notes": 122,
+   "face": 122
+  },
+  "6": {
+   "lines": 109,
+   "bs": 109,
+   "notes": 109,
+   "face": 109
+  },
+  "7": {
+   "lines": 91,
+   "bs": 91,
+   "notes": 91,
+   "face": 91
+  },
+  "8": {
+   "lines": 74,
+   "bs": 74,
+   "notes": 74,
+   "face": 74
+  },
+  "9": {
+   "lines": 61,
+   "bs": 61,
+   "notes": 61,
+   "face": 61
+  },
+  "10": {
+   "lines": 36,
+   "bs": 36,
+   "notes": 36,
+   "face": 36
+  },
+  "11": {
+   "lines": 18,
+   "bs": 18,
+   "notes": 18,
+   "face": 18
+  }
+ }
+}
