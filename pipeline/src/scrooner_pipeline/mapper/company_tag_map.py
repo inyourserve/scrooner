@@ -49,7 +49,7 @@ from typing import Any
 import psycopg
 import structlog
 
-from scrooner_pipeline.common.company_filings import core_filings_cte
+from scrooner_pipeline.common.company_filings import HAS_FACT, core_filings_cte
 from scrooner_pipeline.common.authority import (
     FaceIndex,
     face_column_eligible,
@@ -264,7 +264,7 @@ def _load_fact_vintages(
         cur.execute(
             """
             with """
-            + core_filings_cte("co.id = %s")
+            + core_filings_cte("co.id = %s", HAS_FACT)
             + """
             select taxonomy, tag, period_id, value, id, end_date, is_derived, filing_id, accession_number, filing_date,
                    is_authoritative, form, period_of_report, period_type, start_date

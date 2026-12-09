@@ -11,6 +11,7 @@ import psycopg
 import pytest
 
 from scrooner_pipeline.common.company_filings import (
+    HAS_FACT,
     company_filing_accessions,
     company_filings,
     core_filings_cte,
@@ -146,6 +147,107 @@ def test_the_embedded_sql_text_is_the_same_rule(world):
         (int(S),),
     ).fetchall()
     assert {r[0] for r in rows} == _acc(conn, ids["S"], "core")
+
+
+def _fact_on(conn, company_id, acc):
+    """One core.fact row on the core.filing `acc` (the HAS_FACT narrowing keys on core.fact.filing_id only)."""
+    conn.execute(
+        "insert into core.unit (unit_name) values ('usd') on conflict do nothing"
+    )
+    uid = conn.execute("select id from core.unit where unit_name = 'usd'").fetchone()[0]
+    conn.execute(
+        "insert into core.concept (taxonomy, tag) values ('us-gaap', 'Assets') on conflict do nothing"
+    )
+    kid = conn.execute(
+        "select id from core.concept where taxonomy = 'us-gaap' and tag = 'Assets'"
+    ).fetchone()[0]
+    fid, period = conn.execute(
+        "select id, period_of_report from core.filing where accession_number = %s",
+        (acc,),
+    ).fetchone()
+    pid = conn.execute(
+        "insert into core.period (company_id, start_date, end_date, period_type) values (%s,%s,%s,'instant') returning id",
+        (company_id, period, period),
+    ).fetchone()[0]
+    rid = conn.execute(
+        "insert into raw.sec_companyfacts (cik, source_url, sha256, storage_path, http_status) "
+        "values ('0000000001','u','h',%s,200) returning id",
+        ("cf/" + acc,),
+    ).fetchone()[0]
+    conn.execute(
+        "insert into core.fact (company_id, concept_id, unit_id, period_id, filing_id, value, is_authoritative, raw_object_id) "
+        "values (%s,%s,%s,%s,%s,1,true,%s)",
+        (company_id, kid, uid, pid, fid, rid),
+    )
+
+
+def test_has_fact_narrows_rows_but_never_changes_a_decision(world):
+    """JPM (25,214 core.filing rows, 23,310 FWP, facts in 53) timed out at 900 s in tagmap-plan: the fact loader now
+    asks the CTE for fact-bearing filings only. The narrowed set must be exactly the full set's fact-bearing rows: a
+    filing WITHOUT facts still decides another filing's fate (S-18 has no fact and still beats P-18's period)."""
+    conn, ids = world
+    for acc in ("S-20", "P-16", "P-18", "P-19"):
+        _fact_on(conn, ids["S"], acc)
+    _fact_on(conn, ids["E"], "E-15")
+    _fact_on(conn, ids["N"], "N-20")
+
+    def rows(cid, *narrow):
+        return {
+            r
+            for r in conn.execute(
+                "with "
+                + core_filings_cte("co.id = %s", *narrow)
+                + " select accession, via, reason from company_core_filings",
+                (cid,),
+            ).fetchall()
+        }
+
+    with_fact = {
+        r[0]
+        for r in conn.execute(
+            "select f.accession_number from core.filing f where exists "
+            "(select 1 from core.fact x where x.filing_id = f.id)"
+        )
+    }
+    for k in ("S", "E", "N"):
+        full = rows(ids[k])
+        assert rows(ids[k], "true") == full  # the default is the unchanged rule
+        assert rows(ids[k], HAS_FACT) == {r for r in full if r[0] in with_fact}
+    assert {r[0] for r in rows(ids["S"], HAS_FACT)} == {
+        "S-20",
+        "P-16",
+    }  # P-18 lost to fact-less S-18; P-19 out of window
+    assert (
+        rows(ids["E"], HAS_FACT) == set()
+    )  # E-15 is in the exclude window, fact or not
+    assert {r[0] for r in rows(ids["N"], HAS_FACT)} == {"N-20"}
+
+
+def test_fact_loader_asks_for_fact_bearing_filings_only():
+    """The tag-map fact read (the statement that timed out for JPM) embeds the narrowed CTE."""
+    from scrooner_pipeline.mapper import company_tag_map as m
+
+    seen: list[str] = []
+
+    class _Cur:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def execute(self, q, p=()):
+            seen.append(q)
+
+        def fetchall(self):
+            return []
+
+    class _Conn:
+        def cursor(self):
+            return _Cur()
+
+    m._load_fact_vintages(_Conn(), 1, {("us-gaap", "Assets")}, latest_only=False)  # type: ignore[arg-type]
+    assert seen and HAS_FACT in seen[0]
 
 
 # ---- shell successor reports (Linde FY2017: 15 valued face lines against Praxair's 83) -----------------------------
