@@ -1,0 +1,13 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+verifier_check,1410,WDFC,1139,research_and_development,2015,2015-08-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,9000000,0000105132-15-000037,,
+verifier_check,1410,WDFC,1139,research_and_development,2016,2016-08-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,7700000,0000105132-16-000097,,
+verifier_check,1410,WDFC,1139,research_and_development,2017,2017-08-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,8400000,0000105132-17-000032,,
+verifier_check,1410,WDFC,1139,research_and_development,2018,2018-08-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,7000000,0000105132-18-000035,,
+verifier_check,1410,WDFC,1139,research_and_development,2019,2019-08-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,6500000,0000105132-19-000050,,
+verifier_check,1410,WDFC,1139,research_and_development,2020,2020-08-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,6000000,0000105132-20-000046,,
+verifier_check,1410,WDFC,1139,research_and_development,2021,2021-08-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,5600000,0000105132-21-000028,,
+verifier_check,1410,WDFC,1139,research_and_development,2022,2022-08-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,5100000,0000105132-22-000038,,
+verifier_check,1410,WDFC,1139,research_and_development,2023,2023-08-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,6200000,0000105132-23-000059,,
+verifier_check,1410,WDFC,1139,research_and_development,2024,2024-08-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,8000000,0000105132-24-000064,,
+verifier_check,1410,WDFC,1139,research_and_development,2025,2025-08-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,8700000,0000105132-25-000067,,
+verifier_check,1410,WDFC,1139,research_and_development,2026,2026-08-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,8100000,0000105132-26-000091,,

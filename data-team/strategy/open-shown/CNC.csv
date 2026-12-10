@@ -1,0 +1,15 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+proof,321,CNC,3127,diluted_eps,2016,2016-12-31,UNCHECKED,proof_is_for_another_value,,1.71,0001071739-18-000030,R4.htm,
+gap_fill,321,CNC,3127,gross_profit,2023,2023-12-31,REASON,line_not_presented_on_statement,the filing presents no gross_profit_resolved line on its IS,,0001071739-24-000037,R5.htm,
+gap_fill,321,CNC,3127,gross_profit,2024,2024-12-31,REASON,line_not_presented_on_statement,the filing presents no gross_profit_resolved line on its IS,,0001071739-25-000027,R5.htm,
+gap_fill,321,CNC,3127,gross_profit,2025,2025-12-31,REASON,line_not_presented_on_statement,the filing presents no gross_profit_resolved line on its IS,,0001071739-26-000049,R5.htm,
+proof,321,CNC,3127,revenue,2024,2024-12-31,DISAGREE,shown_differs_from_printed_line,"production shows 145505000000 (RevenueFromContractWithCustomerExcludingAssessedTax), the printed Revenues line reads 163071000000.0000 (slack 1500000.0)",163071000000,0001071739-25-000027,R5.htm,
+proof,321,CNC,3127,revenue,2025,2025-12-31,DISAGREE,shown_differs_from_printed_line,"production shows 174581000000 (RevenueFromContractWithCustomerExcludingAssessedTax), the printed Revenues line reads 194777000000.0000 (slack 1500000.0)",194777000000,0001071739-26-000049,R5.htm,
+proof,321,CNC,3127,total_debt,2015,2015-12-31,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints CapitalLeaseObligations 6000000.0000 not in the claim,1221000000,0001071739-16-000192,R2.htm,LongTermDebtCurrent=5000000@0001071739-16-000192#R2;LongTermDebtNoncurrent=1216000000@0001071739-16-000192#R2
+blank,321,CNC,3127,weighted_basic_shares,2015,2015-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,321,CNC,3127,weighted_basic_shares,2016,2016-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,321,CNC,3127,weighted_diluted_shares,2015,2015-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,321,CNC,3127,weighted_diluted_shares,2016,2016-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+verifier_check,321,CNC,3127,amortization_of_intangibles,2015,2015-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,24000000,0001071739-16-000192,,
+verifier_check,321,CNC,3127,weighted_basic_shares,2018,2018-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,390248000,0001071739-19-000032,,
+verifier_check,321,CNC,3127,weighted_diluted_shares,2018,2018-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,398506000,0001071739-19-000032,,

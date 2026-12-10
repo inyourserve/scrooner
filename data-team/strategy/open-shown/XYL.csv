@@ -1,0 +1,30 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+proof,407,XYL,2542,cash_flow_financing,2024,2024-12-31,DISAGREE,filer_arithmetic_fails,the filing's own check cf_parts_eq_change fails: 102000000.0000 vs 113000000.0000 (tolerance 2500000),-615000000,0001524472-25-000013,R7.htm,
+proof,407,XYL,2542,cash_flow_investing,2024,2024-12-31,DISAGREE,filer_arithmetic_fails,the filing's own check cf_parts_eq_change fails: 102000000.0000 vs 113000000.0000 (tolerance 2500000),-482000000,0001524472-25-000013,R7.htm,
+proof,407,XYL,2542,cfo,2024,2024-12-31,DISAGREE,filer_arithmetic_fails,the filing's own check cf_parts_eq_change fails: 102000000.0000 vs 113000000.0000 (tolerance 2500000),1263000000,0001524472-25-000013,R7.htm,
+verifier_check,407,XYL,2542,interest_income,2015,2015-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,2000000,0001524472-16-000027,,
+verifier_check,407,XYL,2542,interest_income,2016,2016-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,2000000,0001524472-17-000008,,
+verifier_check,407,XYL,2542,interest_income,2017,2017-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3000000,0001524472-18-000006,,
+verifier_check,407,XYL,2542,interest_income,2018,2018-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,4000000,0001524472-19-000009,,
+verifier_check,407,XYL,2542,interest_income,2019,2019-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,5000000,0001524472-20-000006,,
+verifier_check,407,XYL,2542,interest_income,2020,2020-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,7000000,0001524472-21-000008,,
+verifier_check,407,XYL,2542,interest_income,2021,2021-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,7000000,0001524472-22-000009,,
+verifier_check,407,XYL,2542,interest_income,2022,2022-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,16000000,0001524472-23-000009,,
+verifier_check,407,XYL,2542,interest_income,2023,2023-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,28000000,0001524472-24-000006,,
+verifier_check,407,XYL,2542,interest_income,2024,2024-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,28000000,0001524472-25-000013,,
+verifier_check,407,XYL,2542,interest_income,2025,2025-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,27000000,0001524472-26-000012,,
+verifier_check,407,XYL,2542,shares_outstanding,2015,2015-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,178377000,0001524472-16-000027,,
+verifier_check,407,XYL,2542,shares_outstanding,2016,2016-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,179367000,0001524472-17-000008,,
+verifier_check,407,XYL,2542,shares_outstanding,2017,2017-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,179862000,0001524472-18-000006,,
+verifier_check,407,XYL,2542,shares_outstanding,2018,2018-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,179724000,0001524472-19-000009,,
+verifier_check,407,XYL,2542,shares_outstanding,2019,2019-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,180140000,0001524472-20-000006,,
+verifier_check,407,XYL,2542,shares_outstanding,2020,2020-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,180354000,0001524472-21-000008,,
+verifier_check,407,XYL,2542,shares_outstanding,2021,2021-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,180392000,0001524472-22-000009,,
+verifier_check,407,XYL,2542,shares_outstanding,2022,2022-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,180253000,0001524472-23-000009,,
+verifier_check,407,XYL,2542,shares_outstanding,2023,2023-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,241504000,0001524472-24-000006,,
+verifier_check,407,XYL,2542,shares_outstanding,2024,2024-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,242985000,0001524472-25-000013,,
+verifier_check,407,XYL,2542,shares_outstanding,2025,2025-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,243584000,0001524472-26-000012,,
+verifier_check,407,XYL,2542,total_debt,2022,2022-12-31,PROVEN,,verifier self-check gate: part FinanceLeaseLiabilityNoncurrent has no accession or R page | verifier self-check gate: part FinanceLeaseLiabilityCurrent has no accession or R page,1905000000,0001524472-24-000006,R5.htm,LongTermDebtNoncurrent=1880000000@0001524472-24-000006#R5;FinanceLeaseLiabilityCurrent=4000000@0001524472-24-000006#;FinanceLeaseLiabilityNoncurrent=21000000@0001524472-24-000006#
+verifier_check,407,XYL,2542,total_debt,2023,2023-12-31,PROVEN,,verifier self-check gate: part FinanceLeaseLiability has no accession or R page,2370000000.0000,0001524472-24-000006,R5.htm,ShortTermDebtAndLongTermDebtCurrentMaturities=16000000@0001524472-24-000006#R5;LongTermDebtNoncurrent=2268000000@0001524472-24-000006#R5;FinanceLeaseLiability=86000000@0001524472-24-000006#
+verifier_check,407,XYL,2542,total_debt,2024,2024-12-31,PROVEN,,verifier self-check gate: part FinanceLeaseLiability has no accession or R page,2119000000.0000,0001524472-25-000013,R5.htm,ShortTermDebtAndLongTermDebtCurrentMaturities=38000000@0001524472-25-000013#R5;LongTermDebtNoncurrent=1978000000@0001524472-25-000013#R5;FinanceLeaseLiability=103000000@0001524472-25-000013#
+verifier_check,407,XYL,2542,total_debt,2025,2025-12-31,PROVEN,,verifier self-check gate: part FinanceLeaseLiability has no accession or R page,2067000000.0000,0001524472-26-000012,R5.htm,ShortTermDebtAndLongTermDebtCurrentMaturities=534000000@0001524472-26-000012#R5;LongTermDebtNoncurrent=1408000000@0001524472-26-000012#R5;FinanceLeaseLiability=125000000@0001524472-26-000012#
