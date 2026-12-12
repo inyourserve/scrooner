@@ -1,0 +1,5 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+blank,2744,LPBB,4231,cash_flow_investing,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2744,LPBB,4231,income_before_tax,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2744,LPBB,4231,income_tax_expense,2025,2025-12-31,BLANK,no_docmap,,,,,
+proof,2744,LPBB,4231,shares_outstanding,2025,2025-12-31,UNCHECKED,no_proof_row,0001213900-26-034881 carries no CommonStockSharesOutstanding[ClassOfStock=CommonClassB] fact for the column ending 2025-12-31,5750000.0000,0001213900-26-034881,R4.htm,

@@ -1,0 +1,2 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+verifier_check,2532,IACO,5102,cash_and_equivalents,2025,2025-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,0,0001104659-26-037891,,
