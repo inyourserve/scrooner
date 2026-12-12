@@ -1,0 +1,57 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+blank,1993,TR,1108,inventory,2015,2015-12-31,BLANK,no_docmap,,,,,
+blank,1993,TR,1108,inventory,2016,2016-12-31,BLANK,no_docmap,,,,,
+blank,1993,TR,1108,inventory,2017,2017-12-31,BLANK,no_docmap,,,,,
+blank,1993,TR,1108,inventory,2018,2018-12-31,BLANK,no_docmap,,,,,
+blank,1993,TR,1108,inventory,2019,2019-12-31,BLANK,no_docmap,,,,,
+blank,1993,TR,1108,inventory,2020,2020-12-31,BLANK,no_docmap,,,,,
+blank,1993,TR,1108,inventory,2021,2021-12-31,BLANK,no_docmap,,,,,
+blank,1993,TR,1108,inventory,2022,2022-12-31,BLANK,no_docmap,,,,,
+blank,1993,TR,1108,inventory,2023,2023-12-31,BLANK,no_docmap,,,,,
+blank,1993,TR,1108,inventory,2024,2024-12-31,BLANK,no_docmap,,,,,
+blank,1993,TR,1108,inventory,2025,2025-12-31,BLANK,no_docmap,,,,,
+proof,1993,TR,1108,ppe_net,2020,2020-12-31,UNCHECKED,no_proof_row,PropertyPlantAndEquipmentNet = 187328000.0000 exists in 0001558370-23-003175 but the balance sheet prints no column dated 2020-12-31; the statement face proves nothing here,187328000,0001558370-23-003175,R5.htm,
+proof,1993,TR,1108,shares_outstanding,2015,2015-12-31,UNCHECKED,derived_inputs_unproven,,60844000.0000,,,
+proof,1993,TR,1108,shares_outstanding,2016,2016-12-31,UNCHECKED,derived_inputs_unproven,,61839000.0000,,,
+proof,1993,TR,1108,shares_outstanding,2017,2017-12-31,UNCHECKED,derived_inputs_unproven,,62766000.0000,,,
+proof,1993,TR,1108,shares_outstanding,2018,2018-12-31,UNCHECKED,derived_inputs_unproven,,64040000.0000,,,
+blank,1993,TR,1108,shares_outstanding,2019,2019-12-31,BLANK,no_docmap,,,,,
+proof,1993,TR,1108,shares_outstanding,2020,2020-12-31,UNCHECKED,derived_inputs_unproven,,65992000.0000,,,
+proof,1993,TR,1108,shares_outstanding,2021,2021-12-31,UNCHECKED,derived_inputs_unproven,,67041000.0000,,,
+blank,1993,TR,1108,shares_outstanding,2022,2022-12-31,BLANK,no_docmap,,,,,
+proof,1993,TR,1108,shares_outstanding,2023,2023-12-31,UNCHECKED,derived_inputs_unproven,,68226000.0000,,,
+proof,1993,TR,1108,shares_outstanding,2024,2024-12-31,UNCHECKED,derived_inputs_unproven,,70970000.0000,,,
+proof,1993,TR,1108,shares_outstanding,2025,2025-12-31,UNCHECKED,derived_inputs_unproven,,72879000.0000,,,
+verifier_check,1993,TR,1108,interest_expense,2015,2015-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,76000,0001558370-16-003574,,
+verifier_check,1993,TR,1108,interest_expense,2016,2016-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,105000,0001558370-17-001046,,
+verifier_check,1993,TR,1108,interest_expense,2017,2017-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,144000,0001558370-18-001364,,
+verifier_check,1993,TR,1108,interest_expense,2018,2018-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,181000,0001558370-19-001395,,
+verifier_check,1993,TR,1108,interest_expense,2019,2019-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,220000,0001558370-20-001773,,
+verifier_check,1993,TR,1108,interest_expense,2020,2020-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,164000,0001558370-23-003175,,
+verifier_check,1993,TR,1108,interest_expense,2021,2021-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,46000,0001558370-23-003175,,
+verifier_check,1993,TR,1108,interest_expense,2022,2022-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,104000,0001558370-25-001926,,
+verifier_check,1993,TR,1108,interest_expense,2023,2023-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,337000,0001558370-25-001926,,
+verifier_check,1993,TR,1108,interest_expense,2024,2024-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,509000,0001558370-25-001926,,
+verifier_check,1993,TR,1108,interest_expense,2025,2025-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,447000,0001104659-26-021621,,
+verifier_check,1993,TR,1108,interest_income,2015,2015-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,1421000,0001558370-16-003574,,
+verifier_check,1993,TR,1108,interest_income,2016,2016-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,2130000,0001558370-17-001046,,
+verifier_check,1993,TR,1108,interest_income,2017,2017-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,2851000,0001558370-18-001364,,
+verifier_check,1993,TR,1108,interest_income,2018,2018-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3535000,0001558370-19-001395,,
+verifier_check,1993,TR,1108,interest_income,2019,2019-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,4423000,0001558370-20-001773,,
+verifier_check,1993,TR,1108,interest_income,2020,2020-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,4005000,0001558370-23-003175,,
+verifier_check,1993,TR,1108,interest_income,2021,2021-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,2740000,0001558370-23-003175,,
+verifier_check,1993,TR,1108,interest_income,2022,2022-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,2641000,0001558370-23-003175,,
+verifier_check,1993,TR,1108,interest_income,2023,2023-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,5211000,0001558370-24-002048,,
+verifier_check,1993,TR,1108,interest_income,2024,2024-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,9598000,0001558370-25-001926,,
+verifier_check,1993,TR,1108,interest_income,2025,2025-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,20186000,0001104659-26-021621,,
+verifier_check,1993,TR,1108,other_income_expense_net,2015,2015-12-31,PROVEN,,verifier self-check gate: part InvestmentIncomeInterestAndDividend has no accession or R page | verifier self-check gate: part InterestExpense has no accession or R page,151000,0001558370-16-003574,R2.htm,NonoperatingIncomeExpense=1496000@0001558370-16-003574#R2;InterestExpense=76000@0001558370-16-003574#;-InvestmentIncomeInterestAndDividend=1421000@0001558370-16-003574#
+verifier_check,1993,TR,1108,other_income_expense_net,2016,2016-12-31,PROVEN,,verifier self-check gate: part InvestmentIncomeInterestAndDividend has no accession or R page | verifier self-check gate: part InterestExpense has no accession or R page,4654000,0001558370-19-001395,R2.htm,NonoperatingIncomeExpense=6679000@0001558370-19-001395#R2;InterestExpense=105000@0001558370-19-001395#;-InvestmentIncomeInterestAndDividend=2130000@0001558370-19-001395#
+verifier_check,1993,TR,1108,other_income_expense_net,2017,2017-12-31,PROVEN,,verifier self-check gate: part InvestmentIncomeInterestAndDividend has no accession or R page | verifier self-check gate: part InterestExpense has no accession or R page,11432000,0001558370-20-001773,R2.htm,NonoperatingIncomeExpense=14139000@0001558370-20-001773#R2;InterestExpense=144000@0001558370-20-001773#;-InvestmentIncomeInterestAndDividend=2851000@0001558370-20-001773#
+verifier_check,1993,TR,1108,other_income_expense_net,2018,2018-12-31,PROVEN,,verifier self-check gate: part InterestExpense has no accession or R page | verifier self-check gate: part InvestmentIncomeInterestAndDividend has no accession or R page,-630000,0001558370-19-001395,R2.htm,NonoperatingIncomeExpense=2724000@0001558370-19-001395#R2;-InvestmentIncomeInterestAndDividend=3535000@0001558370-19-001395#;InterestExpense=181000@0001558370-19-001395#
+verifier_check,1993,TR,1108,other_income_expense_net,2019,2019-12-31,PROVEN,,verifier self-check gate: part InvestmentIncomeInterestAndDividend has no accession or R page | verifier self-check gate: part InterestExpense has no accession or R page,11987000,0001558370-20-001773,R2.htm,NonoperatingIncomeExpense=16190000@0001558370-20-001773#R2;InterestExpense=220000@0001558370-20-001773#;-InvestmentIncomeInterestAndDividend=4423000@0001558370-20-001773#
+verifier_check,1993,TR,1108,other_income_expense_net,2020,2020-12-31,PROVEN,,verifier self-check gate: part InvestmentIncomeInterestAndDividend has no accession or R page | verifier self-check gate: part InterestExpense has no accession or R page,14177000,0001558370-21-002125,R2.htm,NonoperatingIncomeExpense=18018000@0001558370-21-002125#R2;InterestExpense=164000@0001558370-21-002125#;-InvestmentIncomeInterestAndDividend=4005000@0001558370-21-002125#
+verifier_check,1993,TR,1108,other_income_expense_net,2021,2021-12-31,PROVEN,,verifier self-check gate: part InvestmentIncomeInterestAndDividend has no accession or R page | verifier self-check gate: part InterestExpense has no accession or R page,15902000,0001558370-22-002480,R2.htm,NonoperatingIncomeExpense=18596000@0001558370-22-002480#R2;InterestExpense=46000@0001558370-22-002480#;-InvestmentIncomeInterestAndDividend=2740000@0001558370-22-002480#
+verifier_check,1993,TR,1108,other_income_expense_net,2022,2022-12-31,PROVEN,,verifier self-check gate: part InterestExpense has no accession or R page | verifier self-check gate: part InvestmentIncomeInterestAndDividend has no accession or R page,-15151000,0001558370-23-002502,R2.htm,NonoperatingIncomeExpense=-12614000@0001558370-23-002502#R2;-InvestmentIncomeInterestAndDividend=2641000@0001558370-23-002502#;InterestExpense=104000@0001558370-23-002502#
+verifier_check,1993,TR,1108,other_income_expense_net,2023,2023-12-31,PROVEN,,verifier self-check gate: part InvestmentIncomeInterestAndDividend has no accession or R page | verifier self-check gate: part InterestExpense has no accession or R page,13192000,0001558370-24-002048,R2.htm,NonoperatingIncomeExpense=18066000@0001558370-24-002048#R2;InterestExpense=337000@0001558370-24-002048#;-InvestmentIncomeInterestAndDividend=5211000@0001558370-24-002048#
+verifier_check,1993,TR,1108,other_income_expense_net,2024,2024-12-31,PROVEN,,verifier self-check gate: part InterestExpenseNonoperating has no accession or R page | verifier self-check gate: part InvestmentIncomeInterestAndDividend has no accession or R page,17277000,0001558370-25-001926,R2.htm,NonoperatingIncomeExpense=26366000@0001558370-25-001926#R2;-InvestmentIncomeInterestAndDividend=9598000@0001558370-25-001926#;InterestExpenseNonoperating=509000@0001558370-25-001926#
+verifier_check,1993,TR,1108,other_income_expense_net,2025,2025-12-31,PROVEN,,verifier self-check gate: part InvestmentIncomeInterestAndDividend has no accession or R page | verifier self-check gate: part InterestExpenseNonoperating has no accession or R page,16558000,0001104659-26-021621,R2.htm,NonoperatingIncomeExpense=36297000@0001104659-26-021621#R2;InterestExpenseNonoperating=447000@0001104659-26-021621#;-InvestmentIncomeInterestAndDividend=20186000@0001104659-26-021621#

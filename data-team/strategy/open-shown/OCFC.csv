@@ -1,0 +1,25 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+proof,1729,OCFC,2157,dividends_per_share,2015,2015-12-31,UNCHECKED,no_proof_row,0001193125-16-504899 carries no CommonStockDividendsPerShareDeclared[EquityComponents=RetainedEarnings] fact for the column ending 2015-12-31,0.5200,0001193125-16-504899,R8.htm,
+proof,1729,OCFC,2157,dividends_per_share,2016,2016-12-31,UNCHECKED,no_proof_row,0001004702-17-000048 carries no CommonStockDividendsPerShareDeclared[EquityComponents=RetainedEarnings] fact for the column ending 2016-12-31,0.5400,0001004702-17-000048,R8.htm,
+proof,1729,OCFC,2157,dividends_per_share,2017,2017-12-31,UNCHECKED,no_proof_row,0001004702-18-000078 carries no CommonStockDividendsPerShareDeclared[EquityComponents=RetainedEarnings] fact for the column ending 2017-12-31,0.6000,0001004702-18-000078,R8.htm,
+blank,1729,OCFC,2157,other_income_expense_net,2015,2015-12-31,BLANK,no_docmap,,,,,
+blank,1729,OCFC,2157,other_income_expense_net,2016,2016-12-31,BLANK,no_docmap,,,,,
+blank,1729,OCFC,2157,other_income_expense_net,2017,2017-12-31,BLANK,no_docmap,,,,,
+blank,1729,OCFC,2157,other_income_expense_net,2018,2018-12-31,BLANK,no_docmap,,,,,
+blank,1729,OCFC,2157,other_income_expense_net,2019,2019-12-31,BLANK,no_docmap,,,,,
+blank,1729,OCFC,2157,other_income_expense_net,2020,2020-12-31,BLANK,no_docmap,,,,,
+blank,1729,OCFC,2157,other_income_expense_net,2021,2021-12-31,BLANK,no_docmap,,,,,
+blank,1729,OCFC,2157,other_income_expense_net,2022,2022-12-31,BLANK,no_docmap,,,,,
+blank,1729,OCFC,2157,other_income_expense_net,2023,2023-12-31,BLANK,no_docmap,,,,,
+blank,1729,OCFC,2157,other_income_expense_net,2024,2024-12-31,BLANK,no_docmap,,,,,
+blank,1729,OCFC,2157,other_income_expense_net,2025,2025-12-31,BLANK,no_docmap,,,,,
+proof,1729,OCFC,2157,total_debt,2019,2019-12-31,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 1953000.0000 not in the claim,616061000,0001004702-20-000027,R2.htm,AdvancesFromFederalHomeLoanBanks=519260000@0001004702-20-000027#R2;OtherBorrowings=96801000@0001004702-20-000027#R2
+proof,1729,OCFC,2157,total_debt,2020,2020-12-31,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 2100000.0000 not in the claim,235471000,0001004702-21-000026,R2.htm,AdvancesFromFederalHomeLoanBanks=0@0001004702-21-000026#R2;OtherBorrowings=235471000@0001004702-21-000026#R2
+proof,1729,OCFC,2157,total_debt,2021,2021-12-31,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 1904000.0000 not in the claim,229141000,0001004702-22-000022,R3.htm,
+proof,1729,OCFC,2157,total_debt,2022,2022-12-31,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 1934000.0000 not in the claim,1406569000,0001004702-23-000017,R3.htm,AdvancesFromFederalHomeLoanBanks=1211166000@0001004702-23-000017#R3;OtherBorrowings=195403000@0001004702-23-000017#R3
+proof,1729,OCFC,2157,total_debt,2023,2023-12-31,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 1685000.0000 not in the claim,1045092000,0001004702-24-000011,R3.htm,AdvancesFromFederalHomeLoanBanks=848636000@0001004702-24-000011#R3;OtherBorrowings=196456000@0001004702-24-000011#R3
+proof,1729,OCFC,2157,total_debt,2024,2024-12-31,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 1421000.0000 not in the claim,1270157000,0001004702-25-000012,R3.htm,AdvancesFromFederalHomeLoanBanks=1072611000@0001004702-25-000012#R3;OtherBorrowings=197546000@0001004702-25-000012#R3
+proof,1729,OCFC,2157,total_debt,2025,2025-12-31,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 1143000.0000 not in the claim,1652412000,0001004702-26-000015,R3.htm,AdvancesFromFederalHomeLoanBanks=1397179000@0001004702-26-000015#R3;OtherBorrowings=255233000@0001004702-26-000015#R3
+verifier_check,1729,OCFC,2157,cash_paid_for_income_taxes,2023,2023-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,29331000,0001004702-26-000015,,
+verifier_check,1729,OCFC,2157,cash_paid_for_income_taxes,2024,2024-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,33786000,0001004702-26-000015,,
+verifier_check,1729,OCFC,2157,cash_paid_for_income_taxes,2025,2025-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,20689000,0001004702-26-000015,,

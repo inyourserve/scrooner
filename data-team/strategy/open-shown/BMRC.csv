@@ -1,0 +1,27 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+blank,2536,BMRC,5719,cash_and_equivalents,2021,2021-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,2536,BMRC,5719,cash_and_equivalents,2023,2023-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,2536,BMRC,5719,other_income_expense_net,2015,2015-12-31,BLANK,no_docmap,,,,,
+blank,2536,BMRC,5719,other_income_expense_net,2016,2016-12-31,BLANK,no_docmap,,,,,
+blank,2536,BMRC,5719,other_income_expense_net,2017,2017-12-31,BLANK,no_docmap,,,,,
+blank,2536,BMRC,5719,other_income_expense_net,2018,2018-12-31,BLANK,no_docmap,,,,,
+blank,2536,BMRC,5719,other_income_expense_net,2019,2019-12-31,BLANK,no_docmap,,,,,
+blank,2536,BMRC,5719,other_income_expense_net,2020,2020-12-31,BLANK,no_docmap,,,,,
+blank,2536,BMRC,5719,other_income_expense_net,2021,2021-12-31,BLANK,no_docmap,,,,,
+blank,2536,BMRC,5719,other_income_expense_net,2022,2022-12-31,BLANK,no_docmap,,,,,
+blank,2536,BMRC,5719,other_income_expense_net,2023,2023-12-31,BLANK,no_docmap,,,,,
+blank,2536,BMRC,5719,other_income_expense_net,2024,2024-12-31,BLANK,no_docmap,,,,,
+blank,2536,BMRC,5719,other_income_expense_net,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2536,BMRC,5719,provision_for_credit_losses,2023,2023-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,2536,BMRC,5719,provision_for_credit_losses,2024,2024-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,2536,BMRC,5719,provision_for_credit_losses,2025,2025-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+gap_fill,2536,BMRC,5719,share_buybacks,2017,2017-12-31,REASON,structural_not_presented,no own-stock repurchase line in the financing section nor an undimensioned note fact; filing checks: calc LiabilitiesAndStockholdersEquity: ok;calc CashAndCashEquivalentsPeriodIncreaseDecrease: ok,,0001403475-18-000006,R7.htm,
+proof,2536,BMRC,5719,total_debt,2019,2019-12-31,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 212000.0000 not in the claim,2920000,0001403475-20-000008,R2.htm,AdvancesFromFederalHomeLoanBanks=212000@0001403475-20-000008#R2;SubordinatedDebt=2708000@0001403475-20-000008#R2
+proof,2536,BMRC,5719,total_debt,2020,2020-12-31,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 58000.0000 not in the claim,2835000,0001403475-21-000015,R2.htm,AdvancesFromFederalHomeLoanBanks=58000@0001403475-21-000015#R2;SubordinatedDebt=2777000@0001403475-21-000015#R2
+proof,2536,BMRC,5719,total_debt,2025,2025-12-31,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 709000.0000 not in the claim,44566000.0000,0001403475-26-000045,R2.htm,OtherDebtAndLeaseObligations=709000@0001403475-26-000045#R2;SubordinatedDebt=43857000@0001403475-26-000045#R2
+blank,2536,BMRC,5719,weighted_basic_shares,2015,2015-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,2536,BMRC,5719,weighted_basic_shares,2016,2016-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,2536,BMRC,5719,weighted_diluted_shares,2015,2015-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,2536,BMRC,5719,weighted_diluted_shares,2016,2016-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+verifier_check,2536,BMRC,5719,depreciation_and_amortization,2021,2021-12-31,PROVEN,,verifier self-check gate: part Depreciation has no accession or R page,2835000.0000,0001403475-24-000012,R8.htm,Depreciation=1700000@0001403475-24-000012#;AmortizationOfIntangibleAssets=1135000@0001403475-24-000012#R8
+verifier_check,2536,BMRC,5719,provision_for_credit_losses,2022,2022-12-31,PROVEN,,"verifier self-check draw_check: AUTO_MISMATCH (family) filing -63000.0000: value differs: tier 1 FinancingReceivableExcludingAccruedInterestCreditLossExpenseReversal=-63000.0000 (dcml -3, 2022-12-31, qtrs 4), shown -318000.0000",-318000.0000,0001403475-25-000026,R8.htm,

@@ -1,0 +1,21 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+proof,1600,ESTA,4590,cash_and_equivalents,2023,2023-12-31,UNCHECKED,no_proof_row,the filing presents no cash_and_equivalents_resolved line on its BS,40035000,0001688757-24-000060,R2.htm,
+blank,1600,ESTA,4590,other_income_expense_net,2017,2017-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,1600,ESTA,4590,sbc,2017,2017-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,1600,ESTA,4590,shares_outstanding,2017,2017-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+proof,1600,ESTA,4590,total_debt,2018,2018-12-31,DISAGREE,perimeter_incomplete,"total_debt perimeter incomplete: the filing prints CapitalLeaseObligationsCurrent 336000.0000, CapitalLeaseObligationsNoncurrent 380000.0000 not in the claim",22322000,0001688757-19-000013,R2.htm,
+verifier_check,1600,ESTA,4590,amortization_of_intangibles,2017,2017-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,300000,0001688757-19-000013,,
+verifier_check,1600,ESTA,4590,amortization_of_intangibles,2018,2018-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,600000,0001688757-19-000013,,
+verifier_check,1600,ESTA,4590,amortization_of_intangibles,2019,2019-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,600000,0001688757-21-000028,,
+verifier_check,1600,ESTA,4590,amortization_of_intangibles,2020,2020-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,900000,0001688757-21-000028,,
+verifier_check,1600,ESTA,4590,amortization_of_intangibles,2021,2021-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,1200000,0001688757-22-000019,,
+verifier_check,1600,ESTA,4590,amortization_of_intangibles,2022,2022-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,1200000,0001688757-23-000022,,
+verifier_check,1600,ESTA,4590,amortization_of_intangibles,2023,2023-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,1200000,0001688757-24-000034,,
+verifier_check,1600,ESTA,4590,amortization_of_intangibles,2024,2024-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,2100000,0001688757-25-000019,,
+verifier_check,1600,ESTA,4590,amortization_of_intangibles,2025,2025-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3300000,0001688757-26-000022,,
+verifier_check,1600,ESTA,4590,sbc,2018,2018-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,7320000,0001688757-20-000015,,
+verifier_check,1600,ESTA,4590,sbc,2019,2019-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,6526000,0001688757-20-000015,,
+verifier_check,1600,ESTA,4590,sbc,2020,2020-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,5721000,0001688757-21-000028,,
+verifier_check,1600,ESTA,4590,total_debt,2019,2019-12-31,PROVEN,,verifier self-check gate: part CapitalLeaseObligationsNoncurrent has no accession or R page | verifier self-check gate: part CapitalLeaseObligationsCurrent has no accession or R page,48607000,0001688757-20-000015,R2.htm,LongTermLineOfCredit=48142000@0001688757-20-000015#R2;CapitalLeaseObligationsCurrent=258000@0001688757-20-000015#;CapitalLeaseObligationsNoncurrent=207000@0001688757-20-000015#
+verifier_check,1600,ESTA,4590,total_debt,2020,2020-12-31,PROVEN,,verifier self-check gate: part FinanceLeaseLiability has no accession or R page,50020000,0001688757-21-000028,R2.htm,LongTermLineOfCredit=49832000@0001688757-21-000028#R2;FinanceLeaseLiability=188000@0001688757-21-000028#
+verifier_check,1600,ESTA,4590,dividends_per_share,2017,2017-12-31,REASON,structural_not_presented,"verifier self-check hidden_year: periodic filing 0001688757-19-000013 presents 2017-12-31 (own or comparative column): not a pre-filing year, and dividends_per_share is neither on the hide allowlist nor hidden as reported only combined nor a verified absence evidenced by a full-text search | the 10-K 0001688757-19-000013 presents the year in its FY-1 column but prints no dividends_per_share line for it",,0001688757-19-000013,R6.htm,
