@@ -1,0 +1,13 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+blank,2807,DYOR,4866,cash_flow_financing,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2807,DYOR,4866,cash_flow_investing,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2807,DYOR,4866,cfo,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2807,DYOR,4866,cost_of_revenue,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2807,DYOR,4866,gross_profit,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2807,DYOR,4866,income_before_tax,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2807,DYOR,4866,income_tax_expense,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2807,DYOR,4866,net_income,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2807,DYOR,4866,operating_expenses,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2807,DYOR,4866,operating_income,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2807,DYOR,4866,revenue,2025,2025-12-31,BLANK,no_docmap,,,,,
+proof,2807,DYOR,4866,shares_outstanding,2025,2025-12-31,UNCHECKED,no_proof_row,0001213900-26-027719 carries no CommonStockSharesOutstanding[ClassOfStock=CommonClassB] fact for the column ending 2025-12-31,5750000.0000,0001213900-26-027719,R4.htm,

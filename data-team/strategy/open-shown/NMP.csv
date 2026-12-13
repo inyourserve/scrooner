@@ -1,0 +1,6 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+blank,3017,NMP,4592,income_before_tax,2025,2025-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,3017,NMP,4592,income_tax_expense,2025,2025-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+combined_split,3017,NMP,4592,interest_income,2025,2025-12-31,REASON,line_presented_combined,combined line: the line holding the role is wider than interest_income: its label 'Investment income on investments held in Trust Account' names more than interest (ruling 2026-11-14: a line whose label names items beyond the data point is combined) | reported only combined: InvestmentIncomeInterest; filing checks: calc LiabilitiesAndStockholdersEquity: ok;calc CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseExcludingExchangeRateEffect: ok,,0001213900-26-032420,R5.htm,
+blank,3017,NMP,4592,sga_expense,2025,2025-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+proof,3017,NMP,4592,total_liabilities,2025,2025-12-31,DERIVED,no_registry_step,shown value fits no registry step: derived:liabilities_and_equity-total_equity-temporary_equity badge without parts,127917,0001213900-26-032420,R3.htm,

@@ -1,0 +1,38 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+blank,2677,CFFI,1884,other_income_expense_net,2015,2015-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,2677,CFFI,1884,other_income_expense_net,2016,2016-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,2677,CFFI,1884,other_income_expense_net,2017,2017-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,2677,CFFI,1884,other_income_expense_net,2018,2018-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+proof,2677,CFFI,1884,total_debt,2020,2020-12-31,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 6305000.0000 not in the claim,50853000,0001558370-21-002321,R2.htm,ShortTermBorrowings=20455000@0001558370-21-002321#R2;SecuredDebt=30398000@0001558370-21-002321#R2
+proof,2677,CFFI,1884,total_debt,2021,2021-12-31,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 6346000.0000 not in the claim,65110000,0000913341-22-000012,R2.htm,ShortTermBorrowings=34735000@0000913341-22-000012#R2;SecuredDebt=30375000@0000913341-22-000012#R2
+proof,2677,CFFI,1884,total_debt,2022,2022-12-31,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 6141000.0000 not in the claim,66698000,0000913341-23-000012,R2.htm,ShortTermBorrowings=36592000@0000913341-23-000012#R2;SecuredDebt=30106000@0000913341-23-000012#R2
+proof,2677,CFFI,1884,total_debt,2023,2023-12-31,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 5921000.0000 not in the claim,84117000.0000,0000913341-25-000016,R2.htm,ShortTermBorrowings=58223000@0000913341-25-000016#R2;LongTermBorrowings=25894000@0000913341-25-000016#R2
+proof,2677,CFFI,1884,total_debt,2024,2024-12-31,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 8169000.0000 not in the claim,97152000.0000,0000913341-26-000010,R2.htm,ShortTermBorrowings=28994000@0000913341-26-000010#R2;LongTermBorrowings=68158000@0000913341-26-000010#R2
+verifier_check,2677,CFFI,1884,amortization_of_intangibles,2015,2015-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,966000,0001558370-16-003838,,
+verifier_check,2677,CFFI,1884,amortization_of_intangibles,2020,2020-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,332000,0001558370-21-002321,,
+verifier_check,2677,CFFI,1884,amortization_of_intangibles,2021,2021-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,314000,0000913341-22-000012,,
+verifier_check,2677,CFFI,1884,amortization_of_intangibles,2022,2022-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,298000,0000913341-23-000012,,
+verifier_check,2677,CFFI,1884,amortization_of_intangibles,2023,2023-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,272000,0000913341-24-000009,,
+verifier_check,2677,CFFI,1884,amortization_of_intangibles,2024,2024-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,260000,0000913341-25-000016,,
+verifier_check,2677,CFFI,1884,amortization_of_intangibles,2025,2025-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,238000,0000913341-26-000010,,
+verifier_check,2677,CFFI,1884,cash_paid_for_income_taxes,2025,2025-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,5611000,0000913341-26-000010,,
+verifier_check,2677,CFFI,1884,depreciation_and_amortization,2015,2015-12-31,PROVEN,,verifier self-check gate: part AmortizationOfIntangibleAssets has no accession or R page | verifier self-check gate: part Depreciation has no accession or R page | verifier self-check gate: shown cell has no accession or R page,3476000,0001558370-16-003838,,Depreciation=2510000@0001558370-16-003838#;AmortizationOfIntangibleAssets=966000@0001558370-16-003838#
+verifier_check,2677,CFFI,1884,depreciation_and_amortization,2016,2016-12-31,PROVEN,,verifier self-check gate: part Depreciation has no accession or R page,3424000.0000,0001558370-19-001069,R8.htm,Depreciation=2670000@0001558370-19-001069#;AmortizationOfIntangibleAssets=754000@0001558370-19-001069#R8
+verifier_check,2677,CFFI,1884,weighted_basic_shares,2015,2015-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3401426,0001558370-16-003838,,
+verifier_check,2677,CFFI,1884,weighted_basic_shares,2018,2018-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3501221,0001558370-21-002321,,
+verifier_check,2677,CFFI,1884,weighted_basic_shares,2019,2019-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3450745,0001558370-21-002321,,
+verifier_check,2677,CFFI,1884,weighted_basic_shares,2020,2020-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3648696,0000913341-22-000012,,
+verifier_check,2677,CFFI,1884,weighted_basic_shares,2021,2021-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3604119,0000913341-22-000012,,
+verifier_check,2677,CFFI,1884,weighted_basic_shares,2022,2022-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3517114,0000913341-23-000012,,
+verifier_check,2677,CFFI,1884,weighted_basic_shares,2023,2023-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3411995,0000913341-24-000009,,
+verifier_check,2677,CFFI,1884,weighted_basic_shares,2024,2024-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3299574,0000913341-25-000016,,
+verifier_check,2677,CFFI,1884,weighted_basic_shares,2025,2025-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3237541,0000913341-26-000010,,
+verifier_check,2677,CFFI,1884,weighted_diluted_shares,2015,2015-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3401834,0001558370-16-003838,,
+verifier_check,2677,CFFI,1884,weighted_diluted_shares,2018,2018-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3501221,0001558370-21-002321,,
+verifier_check,2677,CFFI,1884,weighted_diluted_shares,2019,2019-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3450745,0001558370-21-002321,,
+verifier_check,2677,CFFI,1884,weighted_diluted_shares,2020,2020-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3648696,0000913341-22-000012,,
+verifier_check,2677,CFFI,1884,weighted_diluted_shares,2021,2021-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3604119,0000913341-22-000012,,
+verifier_check,2677,CFFI,1884,weighted_diluted_shares,2022,2022-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3517114,0000913341-24-000009,,
+verifier_check,2677,CFFI,1884,weighted_diluted_shares,2023,2023-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3411995,0000913341-24-000009,,
+verifier_check,2677,CFFI,1884,weighted_diluted_shares,2024,2024-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3299574,0000913341-25-000016,,
+verifier_check,2677,CFFI,1884,weighted_diluted_shares,2025,2025-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3237541,0000913341-26-000010,,

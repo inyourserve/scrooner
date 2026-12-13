@@ -1,0 +1,12 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+blank,2673,SBXE,4917,accounts_payable,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2673,SBXE,4917,accounts_receivable,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2673,SBXE,4917,cash_and_equivalents,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2673,SBXE,4917,current_assets,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2673,SBXE,4917,current_liabilities,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2673,SBXE,4917,goodwill,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2673,SBXE,4917,ppe_net,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2673,SBXE,4917,shares_outstanding,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2673,SBXE,4917,stockholders_equity,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2673,SBXE,4917,total_assets,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2673,SBXE,4917,total_liabilities,2025,2025-12-31,BLANK,no_docmap,,,,,
