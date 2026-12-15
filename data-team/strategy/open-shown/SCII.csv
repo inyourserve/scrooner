@@ -1,0 +1,13 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+blank,2906,SCII,4826,accounts_payable,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2906,SCII,4826,accounts_receivable,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2906,SCII,4826,cash_and_equivalents,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2906,SCII,4826,current_assets,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2906,SCII,4826,current_liabilities,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2906,SCII,4826,goodwill,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2906,SCII,4826,ppe_net,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2906,SCII,4826,shares_outstanding,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2906,SCII,4826,stockholders_equity,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2906,SCII,4826,total_assets,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2906,SCII,4826,total_debt,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,2906,SCII,4826,total_liabilities,2025,2025-12-31,BLANK,no_docmap,,,,,

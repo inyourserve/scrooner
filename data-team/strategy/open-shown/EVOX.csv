@@ -1,0 +1,13 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+blank,3465,EVOX,4840,cash_flow_financing,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,3465,EVOX,4840,cash_flow_investing,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,3465,EVOX,4840,cfo,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,3465,EVOX,4840,cost_of_revenue,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,3465,EVOX,4840,gross_profit,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,3465,EVOX,4840,income_before_tax,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,3465,EVOX,4840,income_tax_expense,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,3465,EVOX,4840,net_income,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,3465,EVOX,4840,operating_expenses,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,3465,EVOX,4840,operating_income,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,3465,EVOX,4840,revenue,2025,2025-12-31,BLANK,no_docmap,,,,,
+proof,3465,EVOX,4840,shares_outstanding,2025,2025-12-31,UNCHECKED,no_proof_row,0001213900-26-023006 carries no CommonStockSharesOutstanding[ClassOfStock=CommonClassB] fact for the column ending 2025-12-31,8000000.0000,0001213900-26-023006,R4.htm,
