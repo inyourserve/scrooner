@@ -1,0 +1,4 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+blank,3894,WTG,4585,income_before_tax,2025,2025-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,3894,WTG,4585,income_tax_expense,2025,2025-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+verifier_check,3894,WTG,4585,other_income_expense_net,2025,2025-12-31,PROVEN,,"verifier self-check draw_check: AUTO_MISMATCH (identity) filing 1375661.0000: the printed band without its interest lines gives 1375661.0000, shown 39900.0000: IncomeLossAttributableToParent=988403.0000 (dcml 0, 2025-12-31, qtrs 4) - OperatingIncomeLoss=-403821.0000 (dcml 0, 2025-12-31, qtrs 4) - 'Interest income' InterestIncomeOther=16563.0000 (dcml 0, 2025-12-31, qtrs 4)",39900.0000,0001829126-26-001698,R4.htm,
