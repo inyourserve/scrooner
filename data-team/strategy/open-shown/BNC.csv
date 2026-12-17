@@ -60,7 +60,6 @@ blank,3232,BNC,2068,interest_income,2021,2021-12-31,BLANK,era_unmapped,no filing
 combined_split,3232,BNC,2068,interest_income,2024,2024-12-31,REASON,line_presented_combined,"combined line: IS lines between OperatingIncomeLoss (R4:9) and pretax (R4:14): interest income only inside 'Interest income, net' | reported only combined: InterestIncomeExpenseNet; filing checks: calc LiabilitiesAndStockholdersEquity: ok;calc CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseIncludingExchangeRateEffect: ok",,0001641172-25-000913,R4.htm,
 blank,3232,BNC,2068,interest_income,2026,2026-04-30,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
 blank,3232,BNC,2068,inventory,2021,2021-12-30,BLANK,no_docmap,,,,,
-proof,3232,BNC,2068,net_income,2026,2026-04-30,UNCHECKED,proof_unchecked,"no FSN structure for the shown accession (quarter not in bucket, or filing absent from the set)",100000,0001482541-26-000026,,
 blank,3232,BNC,2068,other_income_expense_net,2015,2015-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,0001493152-16-008843,,
 blank,3232,BNC,2068,other_income_expense_net,2016,2016-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,0001493152-17-003264,,
 blank,3232,BNC,2068,other_income_expense_net,2017,2017-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,0001493152-18-004376,,

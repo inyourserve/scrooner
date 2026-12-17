@@ -55,6 +55,7 @@ blank,4636,HMMR,2761,cf_ap_change,2015,2015-07-31,BLANK,era_unmapped,no filing-c
 blank,4636,HMMR,2761,cf_ap_change,2018,2018-07-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
 blank,4636,HMMR,2761,cf_ap_change,2019,2019-07-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
 blank,4636,HMMR,2761,cf_ap_change,2021,2021-07-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+proof,4636,HMMR,2761,cf_ap_change,2024,2024-07-31,UNCHECKED,proof_is_for_another_value,,99511,0001062993-25-001652,R6.htm,
 blank,4636,HMMR,2761,cf_ar_change,2015,2015-07-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
 blank,4636,HMMR,2761,cf_ar_change,2016,2016-07-31,BLANK,not_presented_but_row_shown,the 10-K 0001078782-17-001507 presents the year in its FY-1 column but prints no cf_ar_change line for it,,0001078782-17-001507,R6.htm,
 blank,4636,HMMR,2761,cf_ar_change,2018,2018-07-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,

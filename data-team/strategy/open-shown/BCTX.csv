@@ -3,6 +3,7 @@ blank,3740,BCTX,3604,accounts_payable,2019,2019-07-31,BLANK,era_unmapped,no fili
 blank,3740,BCTX,3604,accounts_payable,2020,2020-07-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
 blank,3740,BCTX,3604,accounts_receivable,2019,2019-07-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
 blank,3740,BCTX,3604,accounts_receivable,2020,2020-07-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+proof,3740,BCTX,3604,accounts_receivable,2023,2023-07-31,UNCHECKED,proof_is_for_another_value,,5697415.0000,0001493152-23-038298,R2.htm,
 blank,3740,BCTX,3604,amortization_of_intangibles,2019,2019-08-01,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
 blank,3740,BCTX,3604,amortization_of_intangibles,2020,2020-07-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
 blank,3740,BCTX,3604,basic_eps,2019,2019-08-01,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
