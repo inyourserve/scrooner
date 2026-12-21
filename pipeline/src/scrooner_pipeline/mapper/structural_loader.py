@@ -171,6 +171,27 @@ def stated_zero_problem(
 # derived_not_printed rows of these data points are served by mapper/derived_cells (C1 gross profit, C2 total
 # liabilities), which needs the map's not_presented row; other derived rows stay counted, not loaded
 DERIVED_VIA_MAP = ("gross_profit", "total_liabilities")
+# X142 (resolver .95): a weighted share count filed before a stock split is served re-based, the printed count (or its
+# class members) times the ratio of every later split; flag split_basis_derived, registry step
+# derived:split_rebased(<ratio>, <split filing accession>). Served DIRECTLY like DERIVED_DIRECT: data point -> printed tags.
+SPLIT_FLAG = "split_basis_derived"
+_BASIC_AND_DILUTED = "WeightedAverageNumberOfShareOutstandingBasicAndDiluted"  # one printed count for both
+SPLIT_DIRECT: dict[str, frozenset[str]] = {
+    "weighted_basic_shares": frozenset(
+        {"WeightedAverageNumberOfSharesOutstandingBasic", _BASIC_AND_DILUTED}
+    ),
+    "weighted_diluted_shares": frozenset(
+        {"WeightedAverageNumberOfDilutedSharesOutstanding", _BASIC_AND_DILUTED}
+    ),
+}
+
+
+def split_flagged(dp: str, flags: str) -> bool:
+    return dp in SPLIT_DIRECT and SPLIT_FLAG in {
+        f.strip() for f in (flags or "").split(";")
+    }
+
+
 # derived_not_printed rows served DIRECTLY by mapper/structural_direct (Dhairya's revised ruling 2026-11-16, RULEBOOK
 # X60/X67): data point -> (resolver flag, the plus part's tags, the minus part's tags). Two parts, same filing and
 # column, nothing else is accepted (structural_direct.derived_problem). The loader keeps the map's not_presented
@@ -598,11 +619,14 @@ def read_claims(path: Path) -> tuple[list[Claim], list[dict], dict[str, int]]:
                         dp in DERIVED_DIRECT
                         and DERIVED_DIRECT[dp][0] in r.get("flags", "")
                     )
+                    or split_flagged(dp, r.get("flags", ""))
                 ):
                     # the derived path (mapper/derived_cells.py, rulings C1/C2) derives the value only where the
                     # company map says the line is NOT PRESENTED: load that statement; the value is never loaded here
                     decision = "not_presented"
-                    derived_direct = dp in DERIVED_DIRECT
+                    derived_direct = dp in DERIVED_DIRECT or split_flagged(
+                        dp, r.get("flags", "")
+                    )
                     counts["derived_loaded_as_not_presented"] += 1
                 qparts: tuple[tuple[str, date, str], ...] = ()
                 if (

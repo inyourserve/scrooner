@@ -23,6 +23,7 @@ quarantined (structural_loader.quarantined). Pure parts are unit-testable; the D
 from __future__ import annotations
 
 import os
+import re
 from collections import defaultdict
 from dataclasses import replace
 from datetime import date
@@ -96,14 +97,55 @@ def _claims_by_cik(path: str) -> dict[str, tuple[sl.Claim, ...]]:
 
 
 def derived_claim(c: sl.Claim) -> bool:
-    """A derived_not_printed resolver row of a data point served directly (sl.DERIVED_DIRECT) that carries its flag."""
+    """A derived_not_printed resolver row of a data point served directly (sl.DERIVED_DIRECT, or an X142 split-rebased
+    count, sl.SPLIT_DIRECT) that carries its flag."""
     spec = sl.DERIVED_DIRECT.get(c.data_point)
     return (
         c.decision == "not_presented"
         and bool(c.derived_parts)
-        and spec is not None
-        and spec[0] in c.flags
+        and (
+            (spec is not None and spec[0] in c.flags)
+            or sl.split_flagged(c.data_point, c.flags)
+        )
     )
+
+
+# the resolver's X142 text: '... the mapped value 159629000 x 10 = 1596290000 on the post-split basis'
+_SPLIT_FACTOR = re.compile(
+    r"split basis \(X142\).*?\bx (\d+(?:\.\d+)?) = (\d+(?:\.\d+)?) on the post-split basis"
+)
+
+
+def split_factor(c: sl.Claim) -> Decimal | None:
+    """The ratio an X142 claim's printed count is multiplied by (a plain positive number), or None. Pure."""
+    m = _SPLIT_FACTOR.search(c.path or "")
+    if not m:
+        return None
+    f = Decimal(m.group(1))
+    return f if f > 0 else None
+
+
+def split_problem(c: sl.Claim) -> str | None:
+    """Why an X142 split-rebased claim is not servable, or None: every part a plus part of the data point's printed
+    count (class members allowed, each distinct), one node value and printed R page per part, a plain ratio. Pure."""
+    plus = sl.SPLIT_DIRECT[c.data_point]
+    n = len(c.parts)
+    if n < 1:
+        return "split-rebased row without parts"
+    if any(s != 1 or _part_base(g) not in plus for s, _t, g in c.parts):
+        return f"split-rebased parts {', '.join(g for _s, _t, g in c.parts)} are not the printed count {sorted(plus)}"
+    if n > 1 and (
+        not all(member_facts.is_member_part(g) for _s, _t, g in c.parts)
+        or len({g for _s, _t, g in c.parts}) != n
+    ):
+        return "several parts must each be a distinct class member"
+    if len(c.node_values) != n or not all(c.node_values):
+        return "split-rebased row without a node value for each part"
+    if len(c.locs) != n or not all(rp for rp, _ln in c.locs):
+        return "split-rebased row without a printed R page for each part"
+    if split_factor(c) is None:
+        return "split-rebased row names no plain split ratio"
+    return None
 
 
 # data points whose derivation may sum SEVERAL plus parts, one per class member, before the one minus part: shares issued
@@ -124,6 +166,8 @@ def derived_problem(c: sl.Claim) -> str | None:
     """Why a derived row is not servable, or None. Parts of one filing and column: the plus tag of the data point's pair
     first, the minus tag last, each with its resolver node value and printed page. Exactly two parts, except a MULTI_PLUS
     data point, whose plus tag may be printed once per class member (distinct members), all before the one minus. Pure."""
+    if sl.split_flagged(c.data_point, c.flags):
+        return split_problem(c)
     spec = sl.DERIVED_DIRECT.get(c.data_point)
     if spec is None or spec[0] not in c.flags:
         return f"{c.data_point}: no derivation ruled for this data point"
@@ -159,6 +203,16 @@ def derived_value(c: sl.Claim, vals: list[Decimal]) -> tuple[Decimal | None, str
         return None, why
     if len(vals) != len(c.parts):
         return None, f"derived row needs {len(c.parts)} stored part values"
+    if sl.split_flagged(c.data_point, c.flags):
+        fac = split_factor(c) or Decimal(1)
+        v = sum(vals, Decimal(0)) * fac
+        if v != v.to_integral_value():
+            v = v.to_integral_value()
+        ev = ";".join(
+            f"{p[2]}={x}@{c.accession}#R{c.locs[i][0]}"
+            for i, (p, x) in enumerate(zip(c.parts, vals, strict=True))
+        )
+        return v, f"{ev}; x {fac} (stock split after filing, X142)"
     plus_sum, minus_v = sum(vals[:-1], Decimal(0)), vals[-1]
     if c.data_point == "shares_outstanding" and not (
         plus_sum > minus_v >= 0 and all(v >= 0 for v in vals[:-1])

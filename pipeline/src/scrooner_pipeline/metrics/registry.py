@@ -568,8 +568,36 @@ DERIVED_FLAG_BADGES = {
     "ci_parent_derived": "derived:ci_incl_nci-ci_nci",
     "equity_parent_derived": "derived:total_equity-noncontrolling_interest",
 }
+# X142 (resolver .95): a share count filed before a stock split, re-based by the ratio of every later split, flag
+# split_basis_derived. Its step names the ratio and the filing that evidences the split.
+SPLIT_FLAG = "split_basis_derived"
+SPLIT_STEP_PREFIX = "derived:split_rebased("
+_SPLIT_WHY = re.compile(
+    r"split basis \(X142\).*?\[(?P<ev>[^\]]*)\].*?\bx (?P<fac>\d+(?:\.\d+)?) = "
+)
+_SPLIT_EV_ACC = re.compile(r"(?:>|^(?:fact|table):)(\d{10}-\d{2}-\d{6})$")
+# a class-sum derived step (GOOG 'class_a_diluted+class_c_diluted') fits only a row whose nodes name a share class
+_CLASS_NODE = re.compile(r"Class[A-Z]|ClassOfStock|CommonClass")
 _QUOTED_LABEL = re.compile(r"'([^']+)'")
 _PLACEHOLDER = re.compile(r"<[^>]*>")
+
+
+def split_rebased_badge(row: dict) -> str | None:
+    """'derived:split_rebased(<ratio>, <split filing accession>)' of an X142 row from its why text: the ratio the
+    printed count was multiplied by, and the post-split filing of the first evidence item (pair:<dp>:<pre>><post>,
+    fact:<acc>, table:<acc>). None when the text names neither. Pure."""
+    m = _SPLIT_WHY.search(str(row.get("nodes") or row.get("path") or ""))
+    if not m:
+        return None
+    acc = None
+    for ev in m.group("ev").split(";"):
+        a = _SPLIT_EV_ACC.search(ev.strip())
+        if a:
+            acc = a.group(1)
+            break
+    if acc is None:
+        return None
+    return f"{SPLIT_STEP_PREFIX}{m.group('fac')}, {acc})"
 
 
 def resolver_flags(row: dict) -> set[str]:
@@ -701,7 +729,12 @@ def badge_for(
         )
     decision = resolver_row.get("decision") or ""
     flags = resolver_flags(resolver_row)
-    derived = [b for b in d.badges if b.startswith("derived:")]
+    # the split step is taken only by its own flag (below), never as some other derived row's step
+    derived = [
+        b
+        for b in d.badges
+        if b.startswith("derived:") and not b.startswith(SPLIT_STEP_PREFIX)
+    ]
     where = f"{dp}/{sector} {decision} {sorted(flags)}"
     # the resolver names the step it took (resolver .89: flag `derived:<formula>` from this file's badges, e.g. opex
     # X117 derived:total_costs_and_expenses-cost_of_revenue vs X89 derived:sum(printed operating lines)): that step.
@@ -712,6 +745,14 @@ def badge_for(
     # a reader's badge label may carry a trailing note ('derived:<formula> (registry fallback 4; ...' cut at its first ';'): the
     # flag names the registry step it starts with (PM other_income_expense_net FY2015)
     flags = {_step_of(f, d.badges) for f in flags}
+    if SPLIT_FLAG in flags:
+        # X142: the count is the printed one times the split ratio, never a class sum or a printed line
+        b = split_rebased_badge(resolver_row)
+        if b is None or not badge_matches(b, d.badges):
+            raise BadgeUndecided(
+                f"{where}: split-rebased count has no {SPLIT_STEP_PREFIX}...) step or names no ratio and split filing"
+            )
+        return b
     stepped = [
         f for f in flags if f.startswith(("derived:", "as_printed:")) and f in d.badges
     ]
@@ -765,7 +806,13 @@ def badge_for(
             cands = [
                 b
                 for b in derived
-                if not _derived_formula(b).startswith(("sum(", "zero_balance:"))
+                if not _derived_formula(b).startswith(
+                    ("sum(", "zero_balance:", "split_rebased(")
+                )
+                and (
+                    "class_" not in _derived_formula(b)
+                    or _CLASS_NODE.search(str(resolver_row.get("nodes") or ""))
+                )
             ]
     elif decision == "component_sum":
         cands = [

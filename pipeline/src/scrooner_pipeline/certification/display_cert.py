@@ -1655,6 +1655,9 @@ def check_cell(
             f"{'-' if t.sign < 0 else ''}{t.tag}{'[' + t.dims + ']' if t.dims else ''}={f.value}@{f.accession}#{t.r_page} (fsn reports {','.join(f.reports) or '-'})"
         )
     shown = c.value if c.value is not None else Decimal(0)
+    if dck.split_ratio(c.badge):
+        # X142: the cited filing prints the count before a later stock split; the shown value is it times the ratio
+        shown = dck.filed_value(c)
     if c.data_point in PER_SHARE_DPS and abs(shown) > PER_SHARE_CEILING:
         # Matching the filing is not enough: STX's FY2024 10-K tags FY2022 dividends per share as
         # 2,770,000 (a filer scale error). A shown value no reader could believe is wrong.
@@ -2673,7 +2676,8 @@ def _certify(
                     c.qtrs,
                     c.accession,
                     [(t.tag, t.dims, t.sign) for t in terms(c)],
-                    c.value,
+                    # a split-rebased count (X142) is compared as its cited filing printed it
+                    dck.filed_value(c) if dck.split_ratio(c.badge) else c.value,
                 )
                 for c in p.cells
                 if c.display == SHOWN and (c.tag or c.parts)

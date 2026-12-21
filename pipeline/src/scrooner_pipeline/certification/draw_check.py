@@ -1218,10 +1218,27 @@ def _identity(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck:
     )
 
 
+_SPLIT_BADGE = re.compile(r"^derived:split_rebased\((\d+(?:\.\d+)?), ")
+
+
+def split_ratio(badge: str | None) -> Decimal | None:
+    """The ratio of a 'derived:split_rebased(<ratio>, <split filing accession>)' badge (X142), else None. Pure."""
+    m = _SPLIT_BADGE.match(badge or "")
+    return Decimal(m.group(1)) if m and Decimal(m.group(1)) > 0 else None
+
+
+def filed_value(c: Cell) -> Decimal:
+    """The value as its cited filing prints it: the shown value, or for a split-rebased count (X142) the shown value
+    divided by the split ratio (the cited filing predates the split). Pure."""
+    shown = c.value if c.value is not None else Decimal(0)
+    r = split_ratio(getattr(c, "badge", None))
+    return shown / r if r else shown
+
+
 def check_cell(c: Cell, fl: Filing) -> AutoCheck:
     """One drawn SHOWN cell against the cited filing's facts. See the module docstring for the outcomes."""
     dp, fy = c.key
-    shown = c.value if c.value is not None else Decimal(0)
+    shown = filed_value(c)
     badge = c.badge or ""
     if dp in PER_SHARE and abs(shown) > PER_SHARE_CEILING:
         return AutoCheck(
@@ -1770,7 +1787,7 @@ def _other_income(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck:
             AUTO_MISMATCH,
             "identity",
             bd.value,
-            f"the printed band without its interest lines gives "
+            "the printed band without its interest lines gives "
             + " or ".join(str(x[0]) for x in cands)
             + f", shown {shown}: {bd.evidence}",
         )
@@ -2202,7 +2219,7 @@ def _printed_agrees(leg: Leg, printed: Decimal, unit: Decimal) -> bool:
 
 def _legs(c: Cell, a: AutoCheck, fl: Filing) -> list[Leg]:
     dp = c.data_point
-    shown = c.value if c.value is not None else Decimal(0)
+    shown = filed_value(c)
     if a.fact is not None and len(c.parts) <= 1:
         if a.fact.dcml <= ROUNDED_MENTION_DCML:
             return []  # a rounded mention proves nothing either way
