@@ -2521,7 +2521,38 @@ def apply_combined_band_and_dividends(rows):
 # (interest_expense, capex: those labels are rulings of their own) or that has its own rule (other_income_expense_net, dividends_paid:
 # X141), a line that already serves another data point of the same filing and column (one line, one data point: X130), a column
 # other than own, a missing label, a non-positive balance or flow (a *_change data point keeps its printed sign).
+# .98 (family 'reported only combined', top-1000 2026-12-21): (a) a line is TAKEN only by a row it serves whole (a one-node row, X130's
+# own test); a line that is one summand of another data point's printed sum (operating_expenses = the printed operating lines,
+# other_income_expense_net = the band) is "a sum and its part", which X130 allows (GSAT D&A, HST/F SG&A, MKSI/DDOG interest income);
+# (b) a combined decision that recorded its line without the stated value ('InterestAndOtherIncome [R4.htm]', a BS line
+# 'AccountsPayableAndOtherAccruedLiabilities [R2.htm:23]') is located on the filing face: the one valued face line of that element on
+# that report (and line, when recorded) is the line, its stated value the value (BXP interest income, AIG D&A, DHI/YUM payables).
 _NODE_ONE = re.compile(r'^(-?)(\w+)=(-?[\d.]+) \[R(\d+)\.htm:(\d+)\]$')
+_NODE_NOVAL = re.compile(r'^(\w+) \[R(\d+)\.htm(?::(\d+))?\]$')
+_NODE_TAGS = re.compile(r'(?:^|; )-?(\w+)(?:\[[^\]]*\])?=')
+
+
+def _whole_line_tags(r):
+    """The element a row serves WHOLE (its only node), or no element: a summed row's parts are parts, never the row's data point."""
+    ts = _NODE_TAGS.findall((r.get('nodes') or '').split(' | why')[0])
+    return ts if len(ts) == 1 else []
+
+
+def _combined_line(r, f):
+    """(neg, tag, stated number, report, line) of a still-combined row's one printed face line, or None. A node with its value is
+    read as written; a node recorded without the value is located on the face: exactly one valued face line of the element on the
+    named report (and line). Pure."""
+    left = (r.get('nodes') or '').split(' | why')[0].strip()
+    m = _NODE_ONE.match(left)
+    if m:
+        return m.group(1), m.group(2), D(m.group(3)), int(m.group(4)), int(m.group(5))
+    m = _NODE_NOVAL.match(left)
+    if not m: return None
+    tag, rep, ln = m.group(1), int(m.group(2)), m.group(3)
+    ls = [l for l in face_positions(f, tag) if l['rep'] == rep and l['val'] is not None and (ln is None or l['ln'] == int(ln))]
+    if len(ls) != 1: return None
+    v = ls[0]['val']
+    return ('-' if v < 0 else ''), tag, abs(v), rep, ls[0]['ln']
 _COMBINED_SERVE_SKIP = {'other_income_expense_net', 'dividends_paid', 'operating_expenses', 'comprehensive_income'}
 
 
@@ -2555,14 +2586,13 @@ def apply_combined_badged_lines(rows, filings):
     eligible = combined_placeholder_dps()
     F = {f['a']: f for f in filings}
     taken = {(r['accession'], r.get('column') or 'own', t): r['data_point'] for r in rows if r.get('status') in ('mapped', 'component_sum')
-             for t in re.findall(r'(?:^|; )-?(\w+)(?:\[[^\]]*\])?=', (r.get('nodes') or '').split(' | why')[0])}
+             for t in _whole_line_tags(r)}
     for r in rows:
         dp = r['data_point']
         if r.get('status') != 'combined' or dp not in eligible or (r.get('column') or 'own') != 'own' or r['accession'] not in F: continue
-        left = (r.get('nodes') or '').split(' | why')[0].strip()
-        m = _NODE_ONE.match(left)
-        if not m: continue
-        neg, tag, num, rep, ln = m.group(1), m.group(2), D(m.group(3)), int(m.group(4)), int(m.group(5))
+        got = _combined_line(r, F[r['accession']])
+        if not got: continue
+        neg, tag, num, rep, ln = got
         if taken.get((r['accession'], 'own', tag), dp) != dp: continue
         line = next((l for l in face_positions(F[r['accession']], tag) if l['rep'] == rep and l['ln'] == ln), None)
         label = ((line or {}).get('lb') or '').strip()

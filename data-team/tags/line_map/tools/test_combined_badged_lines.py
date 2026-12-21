@@ -50,3 +50,49 @@ def test_nothing_served_when_unsafe():
     taken = dict(accession='A1', data_point='sga_expense', status='mapped', value=D(1), column='own',
                  nodes='AccountsPayableAndAccruedLiabilitiesCurrentAndNoncurrent=206954000000 [R4.htm:29]')
     assert RA.apply_combined_badged_lines([_row(), taken], FILINGS)[0]['status'] == 'combined'
+
+
+# .98 (family 'reported only combined', top-1000): a summand of another data point's printed sum does not take the line; a combined
+# decision recorded without its value is located on the face.
+IS = '~'.join(['IS|4|10|Revenues|0|0|label|Revenues|1000',
+               'IS|4|12|GeneralAndAdministrativeExpense|0|0|label|Corporate and other expenses|106',
+               'IS|4|13|OccupancyCosts|0|0|label|Occupancy|893',
+               'IS|4|15|InterestAndOtherIncome|0|0|label|Interest and other income|42'])
+IS_FILINGS = [dict(a='A1', lines=IS, calc='')]
+
+
+def _sga(**kw):
+    return _row(data_point='sga_expense', nodes='GeneralAndAdministrativeExpense=106.0000 [R4.htm:12] | why: label_beyond',
+                flags='roles;label_beyond;only_combined;only_combined_row', **kw)
+
+
+def test_a_part_of_another_data_points_sum_does_not_take_the_line():
+    opex = dict(accession='A1', data_point='operating_expenses', status='component_sum', value=D(999), column='own',
+                nodes='GeneralAndAdministrativeExpense=106 [R4.htm:12]; OccupancyCosts=893 [R4.htm:13]')
+    r = RA.apply_combined_badged_lines([_sga(), opex], IS_FILINGS)[0]
+    assert r['status'] == 'mapped' and r['value'] == D('106')
+    assert 'combined:Corporate and other expenses' in r['flags'].split(';')
+
+
+def test_a_line_served_whole_by_another_data_point_still_takes_it():
+    other = dict(accession='A1', data_point='operating_expenses', status='mapped', value=D(106), column='own',
+                 nodes='GeneralAndAdministrativeExpense=106 [R4.htm:12]')
+    assert RA.apply_combined_badged_lines([_sga(), other], IS_FILINGS)[0]['status'] == 'combined'
+
+
+def test_a_combined_node_without_its_value_is_located_on_the_face():
+    r = _row(data_point='interest_income', nodes="InterestAndOtherIncome [R4.htm] | why: IS face prints only the combined line",
+             flags='roles;only_combined;only_combined_row')
+    out = RA.apply_combined_badged_lines([r], IS_FILINGS)[0]
+    assert out['status'] == 'mapped' and out['value'] == D('42')
+    assert out['nodes'] == 'InterestAndOtherIncome=42 [R4.htm:15]'
+    assert 'combined:Interest and other income' in out['flags'].split(';')
+    bs = _row(nodes='AccountsPayableAndAccruedLiabilitiesCurrentAndNoncurrent [R4.htm:29] | why: bundled')
+    assert RA.apply_combined_badged_lines([bs], FILINGS)[0]['value'] == D('206954000000')
+
+
+def test_a_valueless_node_that_names_no_single_face_line_is_left():
+    r = _row(data_point='interest_income', nodes='InterestAndOtherIncome [R9.htm]', flags='roles;only_combined')
+    assert RA.apply_combined_badged_lines([r], IS_FILINGS)[0]['status'] == 'combined'
+    r = _row(nodes='AccountsPayableAndAccruedLiabilitiesCurrentAndNoncurrent [R4.htm:30]')
+    assert RA.apply_combined_badged_lines([r], FILINGS)[0]['status'] == 'combined'
