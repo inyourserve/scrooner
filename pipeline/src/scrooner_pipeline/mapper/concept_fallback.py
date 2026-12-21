@@ -91,30 +91,6 @@ DEBT_CARRYING_CHECK = ("DebtInstrumentCarryingAmount",)
 # found nothing at all, so it can never double-count against a value
 # already captured by another path.
 DEBT_CONVERTIBLE_NOTES_FALLBACK = ("ConvertibleLongTermNotesPayable",)
-# perimeter parts the proof requires (proof/perimeter.PERIMETER_TAGS, pinned equal by
-# tests/unit/test_total_debt_perimeter_completion.py): face short-term debt lines, the face noncurrent line and
-# finance/capital leases. Loaded beside the composition tags; added only by complete_total_debt().
-PERIMETER_TAGS = (
-    "ShortTermBorrowings",
-    "CommercialPaper",
-    "DebtCurrent",
-    "LongTermDebtCurrent",
-    "ShortTermBankLoansAndNotesPayable",
-    "OtherShortTermBorrowings",
-    "LinesOfCreditCurrent",
-    "ConvertibleDebtCurrent",
-    "SecuredDebtCurrent",
-    "NotesPayableCurrent",
-    "LongTermDebtAndCapitalLeaseObligationsCurrent",
-    "LongTermDebtNoncurrent",
-    "LongTermDebtAndCapitalLeaseObligations",
-    "FinanceLeaseLiability",
-    "FinanceLeaseLiabilityCurrent",
-    "FinanceLeaseLiabilityNoncurrent",
-    "CapitalLeaseObligations",
-    "CapitalLeaseObligationsCurrent",
-    "CapitalLeaseObligationsNoncurrent",
-)
 TOTAL_DEBT_TAGS = (
     DEBT_ALL_IN
     + DEBT_ALL_IN_LEASE
@@ -434,56 +410,6 @@ def compute_total_debt(
     return None
 
 
-def _latest(facts: dict, fact_ids) -> tuple[str, Any]:
-    """(accession, filing date) of the latest-filed of these facts: the filing the proof reads the cell from
-    (proof/shown.py: latest-filed source fact wins)."""
-    ids = set(fact_ids)
-    best = max(
-        (v for v in facts.values() if v[1] in ids),
-        key=lambda v: (v[3] or date.min, v[2]),
-    )
-    return best[2], best[3]
-
-
-def needs_perimeter(facts: dict, result: tuple) -> bool:
-    """The period has a perimeter part (face short-term debt, finance/capital lease) the composition does not carry:
-    only then is the filing's structure loaded (bounded cost: most periods need none)."""
-    ids = set(result[1])
-    used = {t for t, v in facts.items() if v[1] in ids}
-    return any(t in PERIMETER_TAGS and t not in used for t in facts)
-
-
-def complete_total_debt(
-    facts: dict, result: tuple, structures: dict
-) -> tuple[Decimal, list[int], str] | None:
-    """The composition completed to the perimeter the proof requires (doc 02, founder 2026-11-04 item 5: debt
-    includes finance leases, note ones too; face short-term debt lines). The completion is proof/perimeter.complete_claim
-    on the shown filing's structure: the SAME definition the proof's perimeter post-pass checks, so the resolver and the
-    proof never disagree and nothing is counted twice (lease inside a claimed debt line by name, value or calc arc;
-    a face current line never beside a note figure that includes current maturities). Every completed part must be an
-    authoritative fact of the period, and the latest-filed of them must be the filing completed against; otherwise
-    None (the composition stays as it was and the proof judges it)."""
-    from scrooner_pipeline.proof.fsn import fsn_ddate
-    from scrooner_pipeline.proof.perimeter import complete_claim
-
-    value, fact_ids, path = result
-    ids = set(fact_ids)
-    base = {t for t, v in facts.items() if v[1] in ids}
-    acc, _filed = _latest(facts, fact_ids)
-    s = structures.get(acc)
-    if s is None:
-        return None
-    end = next(v[4] for v in facts.values() if v[1] in ids)
-    got = complete_claim(s, base, fsn_ddate(end))
-    if got is None or got == base or not got <= set(facts):
-        return None
-    new_ids = [facts[t][1] for t in sorted(got)]
-    if _latest(facts, new_ids)[0] != acc:
-        return None
-    total = sum((facts[t][0] for t in got), Decimal(0))
-    return total, new_ids, path + "+perimeter"
-
-
 def resolve_total_debt_components(
     conn: psycopg.Connection, ciks: set[str], chunk_size: int = 200
 ) -> dict:
@@ -526,70 +452,32 @@ def resolve_total_debt_components(
                 cur.execute(
                     """
                     select distinct on (f.company_id, f.period_id, c.tag)
-                           f.company_id, f.period_id, c.tag, f.value, f.id,
-                           fl.accession_number, fl.filing_date, p.end_date
+                           f.company_id, f.period_id, c.tag, f.value, f.id
                     from core.fact f
                     join core.concept c on c.id = f.concept_id
                     join core.period p on p.id = f.period_id
-                    join core.filing fl on fl.id = f.filing_id
                     where f.company_id = any(%s) and f.is_authoritative
                       and c.taxonomy = 'us-gaap' and c.tag = any(%s)
                       and p.period_type = 'instant'
                     order by f.company_id, f.period_id, c.tag, f.id desc
                     """,
-                    (chunk, list(dict.fromkeys((*TOTAL_DEBT_TAGS, *PERIMETER_TAGS)))),
+                    (chunk, list(TOTAL_DEBT_TAGS)),
                 )
                 by_period: dict[tuple[int, int], dict] = {}
-                for (
-                    company_id,
-                    period_id,
-                    tag,
-                    value,
-                    fact_id,
-                    acc,
-                    filed,
-                    end,
-                ) in cur.fetchall():
+                for company_id, period_id, tag, value, fact_id in cur.fetchall():
                     by_period.setdefault((company_id, period_id), {})[tag] = (
                         value,
                         fact_id,
-                        acc,
-                        filed,
-                        end,
                     )
 
                 rows = []
-                pending: list[tuple[int, int, dict, tuple]] = []
                 for (company_id, period_id), facts in by_period.items():
-                    result = compute_total_debt(
-                        {
-                            t: (v[0], v[1])
-                            for t, v in facts.items()
-                            if t in TOTAL_DEBT_TAGS
-                        }
-                    )
+                    result = compute_total_debt(facts)
                     if result is None:
-                        continue
-                    if needs_perimeter(facts, result):
-                        pending.append((company_id, period_id, facts, result))
                         continue
                     value, fact_ids, path = result
                     stats["paths"][path] = stats["paths"].get(path, 0) + 1
                     rows.append((company_id, resolved_id, period_id, value, fact_ids))
-                if pending:
-                    from scrooner_pipeline.proof.fsn_db import load_filings
-
-                    structures = load_filings(
-                        conn,
-                        {_latest(facts, r[1])[0] for _c, _p, facts, r in pending},
-                    )
-                    for company_id, period_id, facts, result in pending:
-                        done_ = complete_total_debt(facts, result, structures)
-                        value, fact_ids, path = done_ or result
-                        stats["paths"][path] = stats["paths"].get(path, 0) + 1
-                        rows.append(
-                            (company_id, resolved_id, period_id, value, fact_ids)
-                        )
 
                 cur.execute(
                     "delete from analytics.canonical_fact where canonical_concept_id = %s and company_id = any(%s)",

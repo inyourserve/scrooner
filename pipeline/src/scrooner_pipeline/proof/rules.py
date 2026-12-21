@@ -364,7 +364,7 @@ RULES: dict[str, Rule] = {
         # Stage 4 Prove, M1 (2026-11-29): total_debt_resolved had no proof path without a company_tag_map claim
         Rule(
             "debt_composition",
-            2,
+            1,
             legacy_version=0,
             check_keys=("debt_composition",),
             owners=("proof/prove.py:prove_debt_composition",),
@@ -372,9 +372,7 @@ RULES: dict[str, Rule] = {
             "tags when every one is a composition tag (prove.DEBT_COMPOSITION_TAGS, mapper/concept_fallback), each "
             "part read from the shown value's own filing (prove_component), then the perimeter post-pass requires the "
             "face short-term debt lines and the finance-lease liability (founder 2026-11-04); a tag outside the "
-            "composition stays UNCHECKED. v2 (2026-12-22): the composition also takes the perimeter parts "
-            "(face short-term debt lines, the face noncurrent line, finance/capital leases) the resolver adds through "
-            "proof/perimeter.complete_claim, the same definition the perimeter post-pass checks",
+            "composition stays UNCHECKED",
         ),
         # stated zero (ruling 2026-11-16): a cell served from a zero the filing states, value_source stated_zero
         Rule(
