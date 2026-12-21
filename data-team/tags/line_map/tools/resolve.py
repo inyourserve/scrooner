@@ -74,6 +74,20 @@ COR_HINT = re.compile(r'^CostOf|CostOfRevenue|CostOfGoods|CostOfServices|CostDir
 COS_LABEL = re.compile(r'(?i)^(total )?costs? of(?!.*(business combination|merger|acquisition|integration|restructur))|^food (and|&) paper')  # 'Cost of MetroPCS business combination' (TMUS) is not cost of sales
 def cos_nature(tag, lb): return bool(COR_HINT.search(tag) or COS_LABEL.search(lb or ''))
 
+EXPENSE_TAG = re.compile(r'(Expense|Expenses|Costs?|CostsAndExpenses|Loss|Losses)$')
+EXPENSE_LB = re.compile(r'(?i)\b(expenses?|costs?)\b')
+REVENUE_LB = re.compile(r'(?i)\b(revenues?|sales|income)\b')
+
+
+def not_revenue_line(l, parent_weights):
+    """X148: a printed line is never the revenue top line when the filer's calc subtracts it from a parent (weight < 0), or its
+    element names an expense or cost, or its label names an expense or cost without naming revenue, sales or income."""
+    if any(w < 0 for _, w in parent_weights): return True
+    if EXPENSE_TAG.search(l['tag']) and not re.search(r'Revenue|Sales', l['tag']): return True
+    lb = l.get('lb') or ''
+    return bool(EXPENSE_LB.search(lb) and not REVENUE_LB.search(lb))
+
+
 def resolve(f):
     L, arcs = parse(f)
     out = {}
@@ -235,6 +249,10 @@ def resolve(f):
             if plus and any(w < 0 for _, w in kids(ptn)) and (len(plus) == 1 or bank_parts is None): rev = plus[0]
     if rev is None and bank_parts is None:
         first = next((l for l in is_ if l['val'] is not None and not re.search(r'PerShare|Shares', l['tag'])), None)
+        # X148 (approver FAIL LKSP FY2025, b742be713): a SPAC's first printed line is 'General and administrative expenses'
+        # (GeneralAndAdministrativeExpense, a -1 child of OperatingIncomeLoss), served as revenue. The top-line fallback never takes
+        # a line the filer's calc subtracts or whose element or label names an expense or cost: such a statement prints no revenue
+        if first is not None and not_revenue_line(first, parents.get(first['tag'], [])): first = None
         rev = first; seen = set()
         while rev is not None and rev['tag'] not in seen:
             seen.add(rev['tag'])

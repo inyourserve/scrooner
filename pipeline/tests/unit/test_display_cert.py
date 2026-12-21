@@ -305,6 +305,26 @@ def test_hidden_row_unknown_family_needs_review():
     )
 
 
+@pytest.mark.parametrize(
+    "dp,tag",
+    [
+        ("ppe_net", "PropertyPlantAndEquipmentNet"),
+        ("accounts_receivable", "AccountsReceivableNetCurrent"),
+        ("accounts_payable", "AccountsPayableCurrent"),
+        ("current_liabilities", "LiabilitiesCurrent"),
+        ("total_debt", "NotesPayableCurrent"),
+    ],
+)
+def test_balance_sheet_hidden_rows_have_a_face_family(dp, tag):
+    """Approver 2026-12-21 (b742be713): ppe_net, accounts_receivable, accounts_payable and total_debt had no HIDE_FAMILY,
+    so every SPAC's hidden row of them was REVIEW 'no tag family on file'. With the draw checker's face family (and the
+    debt face lines) a never-reported row is INFO, and a reported one still FAILs."""
+    cells = [cell(dp=dp, value=None, display=dc.HIDDEN_ROW)]
+    assert dc.check_hidden_rows(cells, [])[0].severity == "INFO"
+    hit = dc.check_hidden_rows(cells, [fact(tag, "9", qtrs=0)])
+    assert hit[0].severity == "FAIL"
+
+
 def test_review_finding_in_any_list_makes_the_verdict_review():
     """PFE 2026-12-06: six REVIEW restate findings sit in run.gate; the verdict printed PASS because it read REVIEW only
     from run.hides. Any REVIEW finding, in any finding list, is REVIEW; FAIL still wins."""
@@ -1915,3 +1935,59 @@ def test_an_identity_is_used_only_if_it_reproduces_the_shown_value_on_the_base_f
     # the base filing lacks the identity tags altogether: REVIEW
     (g,) = _opex(later, "3000000000", parts)
     assert g.severity == "REVIEW" and "absent" in g.detail
+
+
+
+def _restate_dp(dp, rows, shown, parts):
+    src = dc.BundleFactSource({"restate_prints": rows})
+    return dc.restate_findings(
+        [(dp, "2019", "2019-12-31", 0, "B0", parts, D(shown))], src
+    )
+
+
+def test_equity_and_balance_sheet_identities_settle_a_part_the_later_filing_lacks():
+    """Approver REVIEW list 2026-12-21 (b742be713): PFE share_buybacks FY2023/24 (the later 10-K lacks
+    PaymentsForRepurchaseOfCommonStock), SVAQ cash (lacks Cash). The data point's identity rebuilds the total from the later
+    filing once the same alternative reproduces the shown value on the base filing; a single element compares magnitudes."""
+    pay = [("PaymentsForRepurchaseOfCommonStock", "", 1)]
+    later = [
+        _rp("PaymentsForRepurchaseOfCommonStock", None),
+        _rp("StockRepurchasedDuringPeriodValue", "2000000000"),
+    ]
+    base = [_rp("StockRepurchasedDuringPeriodValue", "2000000000", "B0")]
+    assert _restate_dp("share_buybacks", later + base, "-2000000000", pay) == []
+    (f,) = _restate_dp("share_buybacks", later + base, "-1900000000", pay)
+    assert f.severity == "REVIEW"  # the base filing's 2,000 does not reproduce the shown 1,900
+    restated = [later[0], _rp("StockRepurchasedDuringPeriodValue", "2100000000")]
+    (g,) = _restate_dp("share_buybacks", restated + base, "-2000000000", pay)
+    assert g.severity == "FAIL" and "StockRepurchasedDuringPeriodValue" in g.detail
+    cash = [("Cash", "", 1)]
+    rows = [
+        _rp("Cash", None),
+        _rp("CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", "1414047"),
+        _rp("CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", "1414047", "B0"),
+    ]
+    assert _restate_dp("cash_and_equivalents", rows, "1414047", cash) == []
+
+
+def test_an_uncalibrated_identity_falls_through_to_the_next_alternative():
+    """A total derived on the base filing (no printed Liabilities line there): the first alternative (Liabilities, printed only
+    by the later filing) cannot calibrate, so the next one that reproduces the shown value on the base filing decides."""
+    tl = [
+        ("LiabilitiesAndStockholdersEquity", "", 1),
+        ("StockholdersEquity", "", -1),
+        ("TemporaryEquityCarryingAmountAttributableToParent", "", -1),
+    ]
+    rows = [
+        _rp("LiabilitiesAndStockholdersEquity", "231000000"),
+        _rp("StockholdersEquity", "-8000000"),
+        _rp("TemporaryEquityCarryingAmountAttributableToParent", None),
+        _rp("Liabilities", "9000000"),
+        _rp("LiabilitiesCurrent", "4000000"),
+        _rp("LiabilitiesNoncurrent", "5000000"),
+        _rp("LiabilitiesCurrent", "4000000", "B0"),
+        _rp("LiabilitiesNoncurrent", "5000000", "B0"),
+    ]
+    assert _restate_dp("total_liabilities", rows, "9000000", tl) == []
+    (f,) = _restate_dp("total_liabilities", rows[:4], "9000000", tl)
+    assert f.severity == "REVIEW" and "does not reproduce" in f.detail

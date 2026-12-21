@@ -28,6 +28,7 @@ NET_LB = re.compile(r'(?i)interest.*(and other|net)|net.*interest|interest and o
 
 NETINT_LB = re.compile(r'(?i)(interest[^,]*,\s*net\b|interest (income|expense)[^,]*\b(and|\(|/)\s*(interest )?(income|expense)|net interest|interest, net|interest (expense|income)?\W+net\b|interest (expense|income)?\s*[-–—]\s*net)')
 AFFIL_LB = re.compile(r'(?i)affiliat|related part')
+NET_BOTH_LB = re.compile(r'(?i)\bincome\b.*\bexpenses?\b|\bexpenses?\b.*\bincome\b')
 MIXED_LB = re.compile(r'(?i)interest.*\b(and|&)\b.*\b(other|investment|dividend|gain|nonoperating|non-operating)\b|other.*\binterest\b|(other|non-?operating).*(income|expense).*interest')
 
 
@@ -39,6 +40,10 @@ def kind(l):
     if t.startswith('InterestCostsCapitalized') or re.search(r'(?i)^(less:? )?(capitalized interest|interest capitalized)', lb): return 'IEcap'  # SCCO: an offset to gross interest; neither other income nor gross IE
     if MIXED_LB.search(lb) or t in ('InterestAndOtherIncome', 'InterestAndOtherNet', 'InterestAndOtherFinancialCharges', 'InterestAndOtherIncomeExpenseNet'): return 'mixed'
     if NETINT_LB.search(lb) or (NET_TAG.match(t) and not IE_LB.search(lb) and not II_LB.search(lb)): return 'netint'
+    # X147 (approver FAIL ETS FY2025, b742be713): a NET interest element whose label names both income and expense ('Interest
+    # income (expense)', InterestIncomeExpenseNonoperatingNet) is the net line, never gross interest income or expense: the II/IE
+    # label tests below must not claim it, so it serves interest_income/interest_expense only as combined (or their note facts)
+    if NET_TAG.match(t) and NET_BOTH_LB.search(lb): return 'netint'
     if re.search(r'(?i)\b(and|&)\s+other', lb) or t in ('OtherNonoperatingIncomeExpense', 'NonoperatingIncomeExpense', 'OtherNonoperatingIncome'): return 'other'
     if IE_LB.search(lb) or IE_TAG.match(t): return 'IE'
     if re.search(r'(?i)\b(and|&)\s+other', lb) or t in ('OtherNonoperatingIncomeExpense', 'NonoperatingIncomeExpense', 'OtherNonoperatingIncome'): return 'other'

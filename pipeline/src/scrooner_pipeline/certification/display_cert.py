@@ -232,6 +232,20 @@ HIDE_FAMILY: dict[str, tuple[str, ...]] = {
     ),
     "goodwill": ("Goodwill",),
 }
+# Balance-sheet rows the draw checker already names a face family for (draw_check.FAMILIES, every tier) and total debt
+# (its face lines, DEBT_FACE_TAGS): without an entry every hidden row of these was REVIEW "no tag family on file"
+# (26 of the 29 SPAC-heavy requests, approver commit b742be713). One source: the draw checker's families, never a copy.
+for _dp in (
+    "ppe_net",
+    "accounts_receivable",
+    "accounts_payable",
+    "current_liabilities",
+    "current_assets",
+):
+    HIDE_FAMILY.setdefault(
+        _dp, tuple(dict.fromkeys(t for tier in dck.FAMILIES[_dp] for t in tier))
+    )
+HIDE_FAMILY.setdefault("total_debt", tuple(sorted(DEBT_FACE_TAGS)))
 
 
 # ---------------------------------------------------------------- coverage and gate
@@ -793,6 +807,58 @@ RESTATE_IDENTITIES: dict[str, tuple[tuple[tuple[str, int], ...], ...]] = {
             ("OtherNonoperatingIncomeExpense", 1),
         ),
     ),
+    # Approver REVIEW list 2026-12-21 (b742be713): the balance sheet's own totals and subtotals, the equity statement's buyback
+    # value and issued less treasury shares rebuild a total whose part the later filing no longer tags. Every alternative is
+    # self-calibrated on the base filing like the ones above; a single-element alternative compares magnitudes (sign conventions).
+    "share_buybacks": (
+        (("PaymentsForRepurchaseOfCommonStock", 1),),
+        (("StockRepurchasedDuringPeriodValue", 1),),
+        (("TreasuryStockValueAcquiredCostMethod", 1),),
+    ),
+    "shares_outstanding": (
+        (("CommonStockSharesOutstanding", 1),),
+        (("CommonStockSharesIssued", 1), ("TreasuryStockShares", -1)),
+        (("CommonStockSharesIssued", 1), ("TreasuryStockCommonShares", -1)),
+        (("CommonStockSharesIssued", 1),),
+    ),
+    "total_liabilities": (
+        (("Liabilities", 1),),
+        (("LiabilitiesCurrent", 1), ("LiabilitiesNoncurrent", 1)),
+        (
+            ("LiabilitiesAndStockholdersEquity", 1),
+            ("StockholdersEquity", -1),
+            ("TemporaryEquityCarryingAmountAttributableToParent", -1),
+        ),
+        (
+            ("LiabilitiesAndStockholdersEquity", 1),
+            (
+                "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+                -1,
+            ),
+            ("TemporaryEquityCarryingAmountAttributableToParent", -1),
+        ),
+        (("LiabilitiesAndStockholdersEquity", 1), ("StockholdersEquity", -1)),
+        (
+            ("LiabilitiesAndStockholdersEquity", 1),
+            (
+                "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+                -1,
+            ),
+        ),
+    ),
+    "current_liabilities": (
+        (("LiabilitiesCurrent", 1),),
+        (("Liabilities", 1), ("LiabilitiesNoncurrent", -1)),
+    ),
+    "current_assets": (
+        (("AssetsCurrent", 1),),
+        (("Assets", 1), ("AssetsNoncurrent", -1)),
+    ),
+    "cash_and_equivalents": (
+        (("CashAndCashEquivalentsAtCarryingValue", 1),),
+        (("Cash", 1),),
+        (("CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", 1),),
+    ),
 }
 
 
@@ -822,16 +888,27 @@ def _identity_total(
     if the same alternative, on the BASE filing the shown copy came from, reproduces the shown value at precision (self-calibration:
     a filer whose total also includes interest or other items fails it). Returns ("ok", total, d, formula), ("uncalibrated", formula,
     base_total | None) or ("none",)."""
+    first_uncalibrated: tuple | None = None
     for alt in RESTATE_IDENTITIES.get(dp, ()):
         later = _alt_total(alt, got, dp)
         if later is None:
             continue
         formula = " ".join(f"{'+' if sg > 0 else '-'}{t}" for t, sg in alt)
         base = _alt_total(alt, base_got, dp)
-        if base is None or not _same_at_precision(shown, base[0], base[1]):
-            return ("uncalibrated", formula, None if base is None else base[0])
-        return ("ok", later[0], later[1], formula)
-    return ("none",)
+        one = len(alt) == 1  # a single element: magnitudes, signed like the shown value
+        if base is None or not _same_at_precision(
+            *((abs(shown), abs(base[0])) if one else (shown, base[0])), base[1]
+        ):
+            # the next alternative may still calibrate (a cell derived on the base filing from other totals)
+            first_uncalibrated = first_uncalibrated or (
+                "uncalibrated",
+                formula,
+                None if base is None else base[0],
+            )
+            continue
+        total = (-abs(later[0]) if shown < 0 else abs(later[0])) if one else later[0]
+        return ("ok", total, later[1], formula)
+    return first_uncalibrated or ("none",)
 
 
 @dataclass(frozen=True)

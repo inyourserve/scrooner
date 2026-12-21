@@ -248,3 +248,16 @@ def test_a_cost_line_inside_the_printed_total_is_not_added_twice():
     assert D(cor['value']) == 57983 and cor['status'] == 'mapped'
     lines[3] = ('IS', 'GrossProfit', 'Gross profit', 9025)   # a calc that ties keeps both lines
     assert D(resolve.resolve(filing(lines, calc))[0]['cost_of_revenue']['value']) == 58019
+
+
+def test_x147_net_interest_line_labelled_income_expense_is_never_gross_interest_income():
+    """Approver FAIL ETS FY2025 (b742be713): 'Interest income (expense)' InterestIncomeExpenseNonoperatingNet 191,475 was served as
+    interest_income as printed while interest_expense was combined in the same line. A net element whose label names income and
+    expense serves both only as combined (or a gross note fact); a gross 'Interest income' line still maps."""
+    lines = [IS_AMZN[0], IS_AMZN[1], ('IS', 'InterestIncomeExpenseNonoperatingNet', 'Interest income (expense)', 191475),
+             ('IS', 'OtherNonoperatingIncomeExpense', 'Other income', 5), IS_AMZN[6]]
+    r = run(lines)
+    assert r['interest_income']['status'] == 'combined' and r['interest_income']['value'] is None
+    assert r['interest_expense']['status'] == 'combined'
+    assert run(lines, {('InvestmentIncomeInterest', 4): D(200000)})['interest_income']['r_page'] == 'NOTE'
+    assert run(IS_AMZN)['interest_income']['status'] == 'mapped'

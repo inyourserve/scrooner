@@ -1204,3 +1204,29 @@ def test_parent_equity_not_printed_is_total_equity_less_nci_flagged_equity_paren
     assert r['status'] == 'derived' and r['value'] == 99237
     assert 'equity_parent_derived' in r['note'].split(';')
     assert r['nodes'].startswith(eq + '=') and '-MinorityInterest=1338' in r['nodes']
+
+
+# ---- X148 (approver FAIL LKSP FY2025, b742be713, 10-K 0001477932-26-000781 R4): a SPAC prints no revenue; its first line
+# 'General and administrative expenses' (GeneralAndAdministrativeExpense 360,173) was served as revenue by the top-line fallback
+LKSP = [('IS', 'GeneralAndAdministrativeExpense', 'General and administrative expenses', 360173),
+        ('IS', 'OperatingIncomeLoss', 'Loss from Operations', -360173),
+        ('IS', 'InvestmentIncomeInterest', 'Interest earned on investments held in Trust Account', 2000000),
+        ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', 'Income (loss) before income taxes', 1639827),
+        ('IS', 'NetIncomeLoss', 'Net Income (Loss)', 1639827)]
+
+
+def _rev(face, calc=''):
+    f = filing(face); f['calc'] = calc
+    return resolve.resolve(f)[0].get('revenue')
+
+
+def test_x148_an_expense_first_line_is_never_the_revenue_top_line():
+    for calc in ('', '2|OperatingIncomeLoss|GeneralAndAdministrativeExpense|-1'):
+        r = _rev(LKSP, calc)
+        assert r is None or r.get('value') is None, r
+    # a custom element neither its name nor its label marks as an expense, which the calc subtracts, is not revenue either
+    r = _rev([('IS', 'SponsorCharges', 'Sponsor charges', 5, True)] + LKSP[1:2], '2|OperatingIncomeLoss|SponsorCharges|-1')
+    assert r is None or r.get('value') is None, r
+    # a real top line still serves: 'Net sales' first
+    r = _rev([('IS', 'Revenues', 'Net sales', 100), ('IS', 'CostOfRevenue', 'Cost of sales', 60), ('IS', 'NetIncomeLoss', 'Net income', 40)])
+    assert r is not None and r['value'] == D(100)
