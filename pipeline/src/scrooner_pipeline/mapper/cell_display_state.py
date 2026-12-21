@@ -105,6 +105,68 @@ def _shown_fields(r: dict[str, Any], disp: str) -> tuple:
     )
 
 
+# founder rule: every cell is a value or a visible, evidenced reason. An OPEN cell whose route set no evidence or reason
+# text (the plain `else: OPEN` of apply_display, a hidden row reopened because a filing prints the line, a REASON left
+# open because its row shows a value) used to be written with evidence NULL: 18,873 cells at 1,670 companies on
+# 2026-12-21. open_reason names why from the cell's own class, reason code, verdict and value. Pure.
+OPEN_REASON_BY_CLASS = {
+    "BLANK": "blank",
+    "UNCHECKED": "unproven_value",
+    "DISAGREE": "proof_disagrees",
+    "HELD": "held",
+    "REASON": "reason_not_hideable",
+    "DERIVED": "derived_not_shown",
+    "PROVEN": "proven_not_shown",
+}
+
+
+def open_reason(r: Mapping[str, Any]) -> str:
+    """The specific reason an OPEN cell is open, never empty: '<kind>[:<reason_code>]: <why>'. Pure."""
+    cls = str(r.get("class") or "")
+    code = str(r.get("reason_code") or "")
+    kind = OPEN_REASON_BY_CLASS.get(cls, "open")
+    head = f"{kind}:{code}" if code else kind
+    val = str(r.get("shown_value") or "")
+    verdict = str(r.get("proof_verdict") or r.get("verdict") or "")
+    acc = str(r.get("accession") or "")
+    if cls == "UNCHECKED":
+        why = (
+            f"value {val or '(none served)'} has no PROVEN verdict at the current rule version "
+            f"(latest verdict {verdict or 'none: no proof row'})"
+        )
+    elif cls == "DISAGREE":
+        why = f"the proof's verdict is DISAGREE on value {val or '(none served)'}; shown only once the proof agrees"
+    elif cls == "BLANK":
+        why = (
+            "nothing served and no evidenced reason"
+            + (f" (docmap {r.get('docmap_status')})" if r.get("docmap_status") else "")
+            + (
+                "; a filing presenting the period prints the line"
+                if r.get("_family_hit")
+                else ""
+            )
+        )
+    elif cls == "REASON":
+        why = (
+            f"the stored reason {code or '(no code)'} is not a hide class for this cell"
+            + (
+                "; a filing presenting the period prints the line"
+                if r.get("_family_hit")
+                else ""
+            )
+            + (
+                "; the row shows a value in another year"
+                if code in t100.NOT_PRESENTED_CODES
+                else ""
+            )
+        )
+    elif cls == "HELD":
+        why = "the value is held back by a pipeline check"
+    else:
+        why = f"class {cls or '(none)'} value {val or '(none)'} has no shown route"
+    return f"{head}: {why}" + (f" [{acc}]" if acc else "")
+
+
 def state_rows(
     rows: Iterable[dict[str, Any]],
     out_rows: Iterable[dict[str, Any]],
@@ -133,7 +195,11 @@ def state_rows(
         evidence = (
             ""
             if disp in (t100.SHOWN_VALUE, OUT)
-            else (r.get("evidence") or r.get("reason") or "")
+            else (
+                r.get("evidence")
+                or r.get("reason")
+                or (open_reason(r) if disp == t100.OPEN else "")
+            )
         )
         out[key] = (
             *key,

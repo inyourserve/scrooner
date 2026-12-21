@@ -502,3 +502,41 @@ def test_a_summed_cell_without_parts_is_never_shown_bmy_opex():
         t100.SHOWN_VALUE,
         "derived:sum(printed operating lines)",
     )
+
+
+def test_every_open_cell_carries_a_reason():
+    """Founder rule: an OPEN cell is never written without a reason (18,873 such cells on 2026-12-21). A route that set
+    no evidence or reason text gets one named from the cell's class, code, verdict and value."""
+    rows = [
+        _cell(
+            1,
+            "revenue",
+            "2024-12-31",
+            t100.OPEN,
+            **{"class": "UNCHECKED", "reason_code": "", "shown_value": "5"},
+        ),
+        _cell(
+            1,
+            "sga_expense",
+            "2024-12-31",
+            t100.OPEN,
+            **{"class": "BLANK", "reason_code": "no_docmap"},
+        ),
+        _cell(
+            1,
+            "cfo",
+            "2024-12-31",
+            t100.OPEN,
+            **{"class": "DISAGREE", "reason_code": "", "shown_value": "7"},
+        ),
+        _cell(1, "ppe_net", "2024-12-31", t100.OPEN, evidence="kept as written"),
+    ]
+    ev = {
+        t[1]: t[cds.COLUMNS.index("evidence")]
+        for t in cds.state_rows(rows, [], "run", "v")
+    }
+    assert all(ev.values())
+    assert ev["revenue"].startswith("unproven_value: value 5 has no PROVEN verdict")
+    assert ev["sga_expense"].startswith("blank:no_docmap: nothing served")
+    assert ev["cfo"].startswith("proof_disagrees: ")
+    assert ev["ppe_net"] == "kept as written"
