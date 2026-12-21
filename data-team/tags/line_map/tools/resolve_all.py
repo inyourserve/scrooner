@@ -615,6 +615,9 @@ def apply_ci_parent(rows, clines, notefacts, memberfacts=None):
     return rows
 
 
+CAPTION_CHILDREN = frozenset({'CommitmentsAndContingencies'})   # a statement caption the filer never gives a value (X150)
+
+
 def finalize_calc(chk, accession, compfacts):
     """Ruling 2026-11-14: never sum an incomplete group. A calc child with no value in this column is MISSING when the filing tags it in
     another column (RTX FY2019: Liabilities 2018 tagged, 2019 printed but untagged): the check is 'skipped: child missing (...)'. A child
@@ -625,7 +628,10 @@ def finalize_calc(chk, accession, compfacts):
     for c in (chk or '').split(';'):
         m = re.match(r'^(calc \w+): (ok|FAIL) \[no value: ([\w+]+)\]$', c)
         if not m: out.append(c); continue
-        miss = [t for t in m.group(3).split('+') if t in tagged]
+        # X150: a child with no consolidated value in this column that is not a caption (PCAR's segment-only 'Total Liabilities', ARES
+        # temporary equity tagged only with a member) leaves the group incomplete as well: the identity is skipped, never a FAIL that
+        # quarantines the filing. Only a caption (CommitmentsAndContingencies) is a dash, so its group's check stands.
+        miss = [t for t in m.group(3).split('+') if t in tagged or t not in CAPTION_CHILDREN]
         # a group that foots without the child shows the child as a printed dash (= 0, ruling 2026-11-14: ABT disposal-group
         # liabilities, TSLA temporary equity after conversion); a group that fails with it missing is incomplete, never judged
         out.append(f"{m.group(1)}: skipped: child missing ({'+'.join(miss)})" if miss and m.group(2) == 'FAIL' else f"{m.group(1)}: {m.group(2)}")

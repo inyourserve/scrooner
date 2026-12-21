@@ -64,6 +64,43 @@ def note_facts(raw):
 
 def tol(*vs): return sum((unit(v) / 2 for v in vs if v is not None), D(0)) or D(1)
 
+
+# X150: the identity is judged on what the filing PRINTS. When the filer's calc network does not foot (a linkbase that omits the fx
+# line (CNA FY2015), lists financing twice (TT FY2018), leaves temporary equity out (SUI, WTW, D) or ties L&SE to parent equity
+# (EQT)), the printed face decides: a FAIL is kept only when neither the calc tree nor the face's own totals add up.
+MEZZ_LINE = re.compile(r'^(TemporaryEquity\w*|RedeemableNoncontrollingInterest\w*(CarryingAmount|Value)\w*)$')
+CF_SECTION = ('Operating', 'Investing', 'Financing')
+
+
+def _foots(total, parts):
+    return bool(parts) and abs(sum(parts) - total) <= tol(total, *parts)
+
+
+def face_identity_bs(by, lse):
+    """L&SE = printed total liabilities + printed temporary equity / redeemable NCI lines + printed total equity (incl. NCI when printed,
+    else parent equity + NCI). Each printed mezzanine line alone, all of them, or none (a subtotal and its parts are never both added)."""
+    liab, lsev = by.get('Liabilities'), lse['val']
+    eq = ([by['StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest']] if 'StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest' in by
+          else [by[t] for t in ('StockholdersEquity', 'MinorityInterest') if t in by])
+    if liab is None or not eq: return False
+    mez = [l for t, l in by.items() if MEZZ_LINE.match(t)]
+    base = [liab['val']] + [l['val'] for l in eq]
+    return any(_foots(lsev, base + extra) for extra in ([], [l['val'] for l in mez], *[[l['val']] for l in mez]))
+
+
+def face_identity_cf(cby, root):
+    """root change = the printed section totals (the total element, else its ContinuingOperations element) + every printed exchange-rate
+    effect line, with or without the printed discontinued-operations change lines (a total that already includes them is not added twice)."""
+    secs = []
+    for w in CF_SECTION:
+        t = next((t for t in (f'NetCashProvidedByUsedIn{w}Activities', f'NetCashProvidedByUsedIn{w}ActivitiesContinuingOperations') if t in cby), None)
+        if t is None: return False
+        secs.append(cby[t]['val'])
+    fx = [l['val'] for t, l in cby.items() if t.startswith('EffectOfExchangeRate')]
+    disc = [l['val'] for t, l in cby.items() if 'Discontinued' in t and t != root and ('PeriodIncreaseDecrease' in t or t == 'NetCashProvidedByUsedInDiscontinuedOperations')]
+    rv = cby[root]['val']
+    return _foots(rv, secs + fx) or (bool(disc) and _foots(rv, secs + fx + disc))
+
 def cor_top(cn, iby, kids_fn, onis):
     """If the cost-of-revenue nodes found are the children of one printed cost-of-revenue subtotal, use the subtotal."""
     for p in onis:
@@ -181,7 +218,9 @@ def resolve(f):
         miss = [c for c, w in ch if c not in by]
         if chf:   # children without a value this column are named; resolve_all.finalize_calc decides whether the group is incomplete
             s = sum(by[c]['val'] * w for c, w in chf)
-            checks.append(f"calc {lse['tag']}: {'ok' if abs(s - lsev) <= tol(lsev, *[by[c]['val'] for c, _ in chf]) else 'FAIL'}" + (f" [no value: {'+'.join(miss)}]" if miss else ''))
+            if abs(s - lsev) <= tol(lsev, *[by[c]['val'] for c, _ in chf]): checks.append(f"calc {lse['tag']}: ok" + (f" [no value: {'+'.join(miss)}]" if miss else ''))
+            elif face_identity_bs(by, lse): checks.append(f"calc {lse['tag']}: ok (printed face)")   # X150
+            else: checks.append(f"calc {lse['tag']}: FAIL" + (f" [no value: {'+'.join(miss)}]" if miss else ''))
         # current subtotals: calc children of the asset root / liabilities node
         for dp, parent, hint in (('current_assets', out.get('total_assets', {}).get('tags'), 'AssetsCurrent'), ('current_liabilities', (liab or [None])[0], 'LiabilitiesCurrent')):
             if parent and hint in by and any(c == hint for c, _ in (children(arcs, parent, onbs) or [])):
@@ -388,7 +427,9 @@ def resolve(f):
         cmiss = [c for c, w in (children(arcs, root, oncf) or []) if c not in cby and 'PeriodIncreaseDecrease' not in c]
         if k:
             s = sum(cby[c]['val'] * w for c, w in k if c not in expanded)
-            checks.append(f"calc {root}: {'ok' if abs(s - cby[root]['val']) <= tol(cby[root]['val'], *[cby[c]['val'] for c, _ in k]) else 'FAIL'}" + (f" [no value: {'+'.join(cmiss)}]" if cmiss else ''))
+            if abs(s - cby[root]['val']) <= tol(cby[root]['val'], *[cby[c]['val'] for c, _ in k]): checks.append(f"calc {root}: ok" + (f" [no value: {'+'.join(cmiss)}]" if cmiss else ''))
+            elif face_identity_cf(cby, root): checks.append(f"calc {root}: ok (printed face)")   # X150
+            else: checks.append(f"calc {root}: FAIL" + (f" [no value: {'+'.join(cmiss)}]" if cmiss else ''))
     return out, checks
 
 DPS = ['total_assets', 'total_liabilities', 'stockholders_equity', 'current_assets', 'current_liabilities', 'mezzanine_and_nci',
