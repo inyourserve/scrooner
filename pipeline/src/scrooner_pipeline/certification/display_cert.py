@@ -1116,7 +1116,9 @@ def _absent_parts_decide(ks, missing, got, base_got, lines):
       does not print that line; the next later filing decides, none left: the shown value stands).
     - a counterpart or a printed part with a different value, or two counterparts: None, the caller keeps REVIEW (a
       different number on a line the face lines do not prove to be the same is an approver's read, never a silent FAIL).
-    `lines`: {missing part: [(tag, value, dcml)]} same-line candidates of the later filing (_line_counterparts)."""
+    - the line printed split into consecutive lines of its calc slot (tag_equivalence.split_successor) whose sum equals
+      the base print: that part agrees.
+    `lines`: {missing part: [(tag, value, dcml, 'line' | 'split')]} candidates of the later filing (_line_counterparts)."""
     for t, _, _ in ks:
         if t in missing:
             continue
@@ -1131,8 +1133,23 @@ def _absent_parts_decide(ks, missing, got, base_got, lines):
             seen = {
                 x[0]: (None,) * 6 + (x[1], x[2])
                 for x in (lines or {}).get(t, ())
-                if x[0] not in own
+                if x[0] not in own and x[3] == "line"
             }
+        # a line the later filing prints split into consecutive lines of the same calc slot (MRK FY2020 10-K: 'Depreciation
+        # and amortization' 4,519 of FY2018 -> 'Amortization' 3,103 + 'Depreciation' 1,416): their sum is the line's print
+        splits = [
+            x
+            for x in (lines or {}).get(t, ())
+            if x[3] == "split" and not set(x[0].split("+")) & own
+        ]
+        if (
+            splits
+            and _has(base_got, t)
+            and any(
+                _print_equal((None,) * 6 + (x[1], x[2]), base_got[t]) for x in splits
+            )
+        ):
+            continue
         if not seen:
             if not _has(base_got, t):
                 return None  # the base filing does not print the part either: nothing shows the shown copy is its print
@@ -1199,7 +1216,12 @@ def _line_counterparts(
             (str(r[2]), int(r[3]), int(r[4]), str(r[5] or ""), frozenset(r[6] or ()))
         )
     keys = sorted(
-        {(la, b[0], pe, q) for acc, la, pe, q, t in need for b in base[acc].get(t, ())}
+        {
+            (a, b[0], pe, q)
+            for acc, la, pe, q, t in need
+            for b in base[acc].get(t, ())
+            for a in (la, acc)
+        }
     )
     if not keys:
         return {}
@@ -1210,16 +1232,37 @@ def _line_counterparts(
     for acc, la, pe, q, t in need:
         hits = []
         for b in base[acc].get(t, ()):
-            for r in later.get((la, b[0], pe, q), ()):
-                lt = (
-                    str(r[1]),
-                    int(r[5]),
-                    int(r[6]),
-                    str(r[7] or ""),
-                    frozenset(r[8] or ()),
+            rows = later.get((la, b[0], pe, q), ())
+            lines = {
+                str(r[4]): (
+                    (
+                        str(r[1]),
+                        int(r[5]),
+                        int(r[6]),
+                        str(r[7] or ""),
+                        frozenset(r[8] or ()),
+                    ),
+                    r[9],
+                    r[10],
                 )
-                if r[4] != t and teq.same_line(b, lt):
-                    hits.append((str(r[4]), r[9], r[10]))
+                for r in rows
+            }
+            for tag, (lt, v, d) in lines.items():
+                if tag != t and teq.same_line(b, lt):
+                    hits.append((tag, v, d, "line"))
+            printed = {str(r[4]) for r in later.get((acc, b[0], pe, q), ())}
+            for run in teq.split_successor(
+                b, {k: x[0] for k, x in lines.items()}, printed
+            ):
+                ds = [lines[k][2] for k in run]
+                hits.append(
+                    (
+                        "+".join(run),
+                        sum((Decimal(lines[k][1]) for k in run), Decimal(0)),
+                        None if any(x is None for x in ds) else min(ds),
+                        "split",
+                    )
+                )
         if hits:
             out.setdefault((acc, la, pe, q), {})[t] = hits
     return out

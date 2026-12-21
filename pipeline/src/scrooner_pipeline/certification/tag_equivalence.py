@@ -119,3 +119,40 @@ def face_successor(
         )
     ]
     return hits[0] if len(hits) == 1 else None
+
+
+_WORD = re.compile(r"[a-z]+")
+_STOP = frozenset({"and", "of", "the", "net", "other", "in", "on", "for", "to", "from"})
+
+
+def _words(label: str) -> set[str]:
+    return {w for w in _WORD.findall((label or "").lower()) if w not in _STOP}
+
+
+def split_successor(
+    base: FaceLine, later_lines: Mapping[str, FaceLine], base_printed: Iterable[str]
+) -> list[tuple[str, ...]]:
+    """One printed line split into several in a later filing (MRK: FY2018 'Depreciation and amortization' -> FY2020
+    'Amortization' + 'Depreciation', CF lines 4 and 5): the runs of 2 to 4 consecutive later lines starting at the base
+    line's position, on its statement, each under one of its calc parents with the same weight, each label naming a word
+    of the base label, and none printed on the base filing's statement. The caller decides by value (their sum against
+    the base print). Pure."""
+    if not base[4]:
+        return []
+    at = {
+        lt[2]: tag
+        for tag, lt in later_lines.items()
+        if lt[0] == base[0] and lt[4] & base[4]
+    }
+    words = _words(base[3])
+    seen = set(base_printed)
+    out: list[tuple[str, ...]] = []
+    run: list[str] = []
+    for pos in range(base[2], base[2] + 4):
+        tag = at.get(pos)
+        if tag is None or tag in seen or not (_words(later_lines[tag][3]) & words):
+            break
+        run.append(tag)
+        if len(run) >= 2:
+            out.append(tuple(run))
+    return out

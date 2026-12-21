@@ -269,6 +269,45 @@ def test_note_part_retagged_without_a_map_pair_keeps_the_face_part_checked():
     assert (d.severity, d.later_acc) == ("REVIEW", "K24")
 
 
+DDA = "DepreciationDepletionAndAmortization"
+CFO = ("NetCashProvidedByUsedInOperatingActivities:1",)
+
+
+def _cf(acc, tag, label, line, calc=CFO):
+    return _line(acc, tag, label, line, calc, "CF")
+
+
+def test_a_line_split_in_a_later_filing_settles_when_its_parts_sum_to_the_print():
+    # MRK D&A FY2018: the FY2020 10-K prints 'Amortization' 3,103 + 'Depreciation' 1,416 where the FY2018 10-K printed
+    # 'Depreciation and amortization' 4,519 (CF lines 4 and 5, both under operating cash flow)
+    rows = [
+        _rp(DDA, "4519000000", "B0", "2019-02-27"),
+        _rp(DDA, None),
+        _rp("AdjustmentForAmortization", "3103000000"),
+        _rp("Depreciation", "1416000000"),
+    ]
+    lines = [
+        _cf("B0", DDA, "Depreciation and amortization", 4),
+        _cf("L1", "AdjustmentForAmortization", "Amortization", 4),
+        _cf("L1", "Depreciation", "Depreciation", 5),
+    ]
+    assert _decide(rows, lines, "4519000000", ((DDA, "", 1),)) == []
+    # the parts do not sum to the print: an approver reads it
+    off = rows[:3] + [_rp("Depreciation", "1500000000")]
+    assert [d.severity for d in _decide(off, lines, "4519000000", ((DDA, "", 1),))] == [
+        "REVIEW"
+    ]
+    # a next line outside the calc slot, or naming nothing of the base label, is no part of the split
+    for other in (
+        _cf("L1", "Depreciation", "Depreciation", 5, ("Other:1",)),
+        _cf("L1", "Depreciation", "Deferred income taxes", 5),
+    ):
+        assert [
+            d.severity
+            for d in _decide(rows, lines[:2] + [other], "4519000000", ((DDA, "", 1),))
+        ] == ["REVIEW"]
+
+
 @pytest.mark.integration
 def test_face_lines_sql_feeds_the_rename_end_to_end(isolated_database_url):
     with psycopg.connect(isolated_database_url) as conn:
