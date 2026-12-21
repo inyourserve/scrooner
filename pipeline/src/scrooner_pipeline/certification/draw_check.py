@@ -1119,6 +1119,15 @@ def _first(fl: Filing, acc: str, tags: Iterable[str], pe: str, q: int):
     return next((f for t in tags if (f := fl.fact(acc, t, pe, q)) is not None), None)
 
 
+# the D&A elements of cost of revenue (us-gaap: depreciation and amortization allocated to cost of goods and services)
+COR_DA = (
+    "CostOfGoodsAndServicesSoldDepreciationAndAmortization",
+    "CostOfGoodsAndServicesSoldDepreciation",
+    "CostOfGoodsAndServicesSoldAmortization",
+    "CostOfServicesDepreciationAndAmortization",
+)
+
+
 # A derived badge whose formula is one of the identities _identity computes; any other formula without parts (a
 # sum of printed lines given as one tag) cannot be rebuilt from the facts alone.
 IDENTITY_FORMULAS = {
@@ -1188,6 +1197,16 @@ def _identity(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck:
                 rev[0].value - abs(cor[0].value),
                 f"{_fmt(rev[0])} - {_fmt(cor[0])}",
             )
+            # KLC 2023 (population audit 2026-12-21): a cost line printed 'excluding D&A' beside a D&A line the filer
+            # tags as the D&A of cost of goods sold: the filer's own elements put that D&A inside cost of revenue,
+            # so revenue minus both lines is the same identity (never one or the other by preference)
+            da = (
+                _first(fl, acc, COR_DA, pe, 4)
+                if "ExcludingDepreciation" in cor[0].tag
+                else None
+            )
+            if da is not None and val - abs(da.value) == shown:
+                val, ev = val - abs(da.value), f"{ev} - {_fmt(da)} (cost of revenue D&A)"
     elif dp == "other_income_expense_net":
         bd = _band(fl, acc, pe)
         if bd is not None and bd.complete and not bd.coarse:

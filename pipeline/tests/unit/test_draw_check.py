@@ -2133,3 +2133,20 @@ def test_a_compound_r_page_locator_names_the_cited_page_for_a_claim():
     assert (
         chk(c, facts, [cfr(QCOM_TAG, QCOM_LABEL, report=4)]).outcome == dck.NEEDS_READ
     )
+
+
+def test_gross_profit_identity_takes_the_cost_of_revenue_da_element_the_filer_prints():
+    """KLC 2023 (population audit 2026-12-21): cost of services excluding D&A 1,824,324 beside D&A tagged
+    CostOfGoodsAndServicesSoldDepreciationAndAmortization 109,045: revenue minus both is the shown 576,813."""
+    b = "derived:revenue-cost_of_revenue"
+    facts = [
+        ff("RevenueFromContractWithCustomerExcludingAssessedTax", "2510182"),
+        ff("CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization", "1824324"),
+        ff("CostOfGoodsAndServicesSoldDepreciationAndAmortization", "109045"),
+    ]
+    g = lambda v, fs=facts: chk(cell(dp="gross_profit", value=v, tag="", badge=b), fs).outcome
+    assert g("576813") == dck.AUTO_MATCH
+    assert g("685858") == dck.AUTO_MATCH  # the excluding-D&A cost alone stays the registry's own step-3 value
+    assert g("576812") == dck.AUTO_MISMATCH
+    # without the filer's D&A-of-cost element the D&A is never subtracted
+    assert g("576813", facts[:2]) == dck.AUTO_MISMATCH
