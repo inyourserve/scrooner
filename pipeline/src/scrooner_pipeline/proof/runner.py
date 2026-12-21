@@ -167,6 +167,10 @@ class StructureCache:
 
 
 def _filing_dates(conn: psycopg.Connection, accessions: list[str]) -> dict[str, date]:
+    """accession -> filing date. core.filing first; a filing it lacks falls back to the FSN store's own date
+    (fsn.filing.filed). A successor company's predecessor-CIK filings (APO, BG, CI, APA, PSKY ...: new holding
+    company, old registrant) sit in fsn.filing under the successor's company id but not in core.filing, so
+    without the fallback their cells had no quarter and read "no FSN structure for the shown accession"."""
     if not accessions:
         return {}
     with conn.cursor() as cur:
@@ -174,7 +178,15 @@ def _filing_dates(conn: psycopg.Connection, accessions: list[str]) -> dict[str, 
             "select accession_number, filing_date from core.filing where accession_number = any(%s)",
             (accessions,),
         )
-        return {a: d for a, d in cur.fetchall() if d}
+        out = {a: d for a, d in cur.fetchall() if d}
+        rest = [a for a in accessions if a not in out]
+        if rest:
+            cur.execute(
+                "select accession, filed from fsn.filing where accession = any(%s)",
+                (rest,),
+            )
+            out.update({a: d for a, d in cur.fetchall() if d})
+        return out
 
 
 def _own_filing_loader(
