@@ -179,4 +179,45 @@ Error classes found by the reads (cells):
 - capex: an intangible purchase summed in (IIIV). Revenue definition for mortgage REITs (CIM serves net interest income, IVR
   total interest income on the same presentation).
 
+### Class fixes and proposals (2026-12-22)
+
+- Checker false positive (KLC, 37f09b3e9): `draw_check._identity` gross profit also subtracts the cost-of-revenue D&A element the filer
+  prints beside a cost line 'excluding D&A' (COR_DA). WAFD is not a false positive: the served value is net interest income
+  alone; the bank definition adds noninterest income (rule class below).
+- Net income to common (ACR, ESOA, 3300920d2): resolver X136 generalised (`resolve_all.parent_ni_before_preferred`): the line including NCI
+  printed above the first preferred line, preferred lines found by element or label, the continuing-operations element only
+  when no discontinued line carries a value.
+- Debt vocabulary (FDBC, CPSS warehouse lines; commit 'total_debt: FHLB advances'): `tools/total_debt.py` DEBT takes AdvancesFederalHomeLoanBank and
+  WarehouseAgreementBorrowings.
+- Revenue = total operating expenses (5): X148 (f277e832f) already refuses an expense first line as the top line; the map rows
+  predate it (2026-12-09..13) and change at the next resolve of those companies.
+- Open rule classes (not changed here): the other_income band (14 cells, five sub-causes listed above), the wider receivable
+  face line over the narrow note fact (SIRI, WES, III: the checker's X16 tier is right, the resolver's position rule wins),
+  AGCO net interest line over a gross note fact, NAPD total assets, one line served where several are printed (CPSS
+  securitization debt, HIW capex, GTBP sbc, EPD and HOS D&A), non-trade receivables (PFLT, DBB, CG, OSBC), bank revenue as net
+  interest income alone (WAFD), operating leases tagged as debt (BKTI), intangibles in capex (IIIV).
+
+Definition proposals (one paragraph each, for the founder's definition call):
+
+1. Royalty-sale liabilities (SUPN FY2015: 'Non-recourse liability related to sale of future royalties', NonRecourseDebt*). ASC
+   470-10-25 accounts for these as debt with imputed interest, and the filer tags them as non-recourse debt. Proposal: include
+   them in total_debt (financing obligations already are), with the combined badge naming the line, so D/E and net cash
+   reflect them; the alternative (exclude as non-borrowed liabilities) should be written into the registry either way.
+2. Mortgage REIT revenue (CIM serves net interest income 606,010, IVR total interest income 778,367, same presentation).
+   Proposal: an `mreit` sector row with revenue = net interest income + other income as printed (the bank definition), since
+   interest expense is the mREIT's cost of funds; until then the general 'top line' rule makes it total interest income.
+3. Dry-dock and recertification amortization in D&A (HOS: D&A excluding it 137,202; the filer's own DDA fact 173,292).
+   Proposal: D&A includes every amortization add-back of capitalized operating assets printed on the cash-flow statement
+   (dry-dock, turnaround), excluding debt-cost and ROU amortization, matching the capex perimeter that includes turnarounds.
+
+### Full-coverage draw (the amendment's second condition)
+
+The frame holds 14,002 company x statement-family pairs with a shown cell (balance sheet 4,736, income statement 4,648, cash
+flow 4,618; 4,743 companies). This draw covers 2,166 of them (15.5%). A draw with one cell per pair needs at least 14,002
+cells; per data point it would be 177,172 (company x data point pairs; this draw covers 2,384). The tool does not support it:
+`FrameKey.stratum` is band|statement|badge class and `display_cert.allocate` guarantees one cell per stratum only, so company
+coverage is incidental. The change is a stratum key with the company in it (one cell per company x statement first, the rest
+proportional); at this run's rates such a draw needs about 4 hours of checking (2,400 cells took 2,521 s on 4 workers, over
+the script's 3,600 s wall-clock cap) and about 1,000 filing reads (6.5% NEEDS_READ and 0.6% machine mismatches).
+
 Cells: `population-audit-2026-12-21-cells.csv`. Run time 2521s.
