@@ -157,3 +157,15 @@ def test_tower_obligation_failed_sale_leaseback_is_debt():
             ('BS', 'DueToAffiliateNoncurrent', 'Long-term debt to affiliates', 5600), ('BS', 'SaleLeasebackTransactionAmountDueUnderFinancingArrangement', 'Tower obligations', 2658),
             ('BS', 'StockholdersEquity', 'Total stockholders equity', 300)])
     assert D(_own(total_debt.run([f], [], {}))['value']) == D(28901)
+
+
+def test_fhlb_advances_and_warehouse_lines_are_debt_population_audit_2026_12_21():
+    # FDBC FY2019: 'FHLB advances' tagged AdvancesFederalHomeLoanBank beside short-term borrowings and a finance lease line;
+    # CPSS FY2016: 'Warehouse lines of credit' (WarehouseAgreementBorrowings) beside subordinated renewable notes
+    for t, v in (('AdvancesFederalHomeLoanBank', 15000), ('WarehouseAgreementBorrowings', 103358)):
+        assert total_debt.DEBT.match(t)
+        f = _f([('BS', 'Assets', 'Total assets', 900), ('BS', 'Deposits', 'Total deposits', 835),
+                ('BS', 'ShortTermBorrowings', 'Short-term borrowings', 37839), ('BS', t, 'Advances', v),
+                ('BS', 'Liabilities', 'Total liabilities', 903), ('BS', 'LiabilitiesAndStockholdersEquity', 'Total', 900)])
+        own = next(r for r in total_debt.run([f], [], {}) if r['column'] == 'own')
+        assert D(own['value']) == D(37839 + v), own
