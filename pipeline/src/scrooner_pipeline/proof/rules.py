@@ -227,6 +227,30 @@ RULES: dict[str, Rule] = {
             "the residual, all of them, within the operands' rounding",
         ),
         Rule(
+            "component_part_not_presented",
+            1,
+            legacy_version=0,
+            check_keys=("component_part_not_presented",),
+            owners=(
+                "proof/absent_parts.py:not_presented_parts",
+                "proof/absent_parts.py:apply_absent_parts",
+            ),
+            data_points=(
+                "operating_expenses",
+                "other_income_expense_net",
+                "total_debt",
+                "depreciation_and_amortization",
+                "capex",
+                "cost_of_revenue",
+                "accounts_payable",
+                "sga_expense",
+                "net_income",
+            ),
+            note="v1 (2026-12-22): an UNCHECKED component sum whose missing parts the shown filing prints on no face "
+            "statement (aliases included) is re-proved with those parts absent; taken only when PROVEN (the shown "
+            "value is the signed sum of the parts the filing prints, within their rounding)",
+        ),
+        Rule(
             "perimeter_family_total",
             1,
             legacy_version=0,

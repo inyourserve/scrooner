@@ -33,6 +33,7 @@ VERDICT_SOURCES = (
     "proof/dims.py",
     "proof/identities.py",
     "proof/perimeter.py",
+    "proof/absent_parts.py",
     "proof/fsn_db.py",
     "common/filer_xbrl_errors.py",
     "common/filer_calc_lift.py",
@@ -80,9 +81,15 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # lines) the resolver adds through perimeter.complete_claim (new, not called by the proof). Only total_debt_resolved cells
 # whose source tags include those parts change verdict (UNCHECKED -> judged); debt_composition is bumped to v2 so the
 # rule-scoped re-prove selects them.
-PINNED_HASH = "22f84346a21898cae2718406189ad615e1385b275b44742065649cb48aa3f14a"
+# 2026-12-22: re-pinned at the same floor; proof/absent_parts.py (new verdict source, every function owned by the new rule
+# component_part_not_presented v1, legacy_version 0: the rule-scoped re-prove selects exactly the cells it lifts).
+PINNED_HASH = "55a7b9671cdf828427c3aae630aa2bdeb4938be69c4146e9702e9902d5ab80f6"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "component_part_not_presented": (
+        1,
+        "d82c18e71d271c08bf747ebdcaa6de1d0ccde3789e0c0c98e1b05c819ccaf9ce",
+    ),
     "role_label_fit": (
         1,
         "dd7817ee82dd21ce700d544020b373eeb9cf5a9c3f2111e9f3d6d87ec060c112",
@@ -200,6 +207,7 @@ RULE_VERSIONS = {
     "identity_costs_and_expenses": 1,
     "perimeter_family_total": 1,
     "identity_face_operating_items": 1,
+    "component_part_not_presented": 1,
 }
 
 

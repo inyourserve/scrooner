@@ -23,6 +23,7 @@ from typing import Any
 import psycopg
 import structlog
 
+from scrooner_pipeline.proof.absent_parts import apply_absent_parts
 from scrooner_pipeline.proof.fsn import (
     DecompressError,
     FilingStructure,
@@ -532,6 +533,9 @@ def run(
                     for by_acc in cache.loaded.values()
                     for a, st in by_acc.items()
                 }
+                # a component part the shown filing presents on no face contributes nothing (rule
+                # component_part_not_presented); before the identities, which then judge the cell like any other
+                apply_absent_parts(proofs, structures)
                 # identities over the served values, after the per-cell proof and before the upsert
                 id_counts = apply_identities(
                     proofs,
