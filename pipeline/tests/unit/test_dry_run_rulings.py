@@ -44,6 +44,24 @@ def test_inventory_header_sum_replaces_a_component_or_note_pick():
     assert B.inventory_header_sum(FCX, None, {"InventoryNet": D(7)}) is None
 
 
+XOM = [_l(12, "InventoryNetAbstract", "Inventories"), _l(13, "EnergyRelatedInventory", "Crude oil, products and merchandise", 22979),
+       _l(14, "InventoryPartsAndComponentsNetOfReserves", "Materials and supplies", 3323),
+       _l(15, "OtherAssetsCurrent", "Other current assets", 1612), _l(16, "AssetsCurrent", "Total current assets", 91990, prole="totalLabel")]
+
+
+def test_inventory_header_sum_is_exhaustive_and_complete_ruling_2026_12_22():
+    """Dhairya ruling 2026-12-22 (doc 02): XOM FY2025 10-K 0000034088-26-000045 R5 prints two lines under 'Inventories' and no
+    total: inventory = 22,979 + 3,323 = 26,302 ($M). A part with no value in the column, or another inventory sibling printed
+    under the header after the run, leaves no sum (the cell stays OPEN)."""
+    r = B.inventory_header_sum(XOM, None)
+    assert r["value"] == D(26302) and r["flags"] == "header_sum" and r["status"] == "component_sum"
+    assert "EnergyRelatedInventory=22979" in r["nodes"] and "InventoryPartsAndComponentsNetOfReserves=3323" in r["nodes"]
+    missing = XOM[:3] + [_l(14, "InventoryWorkInProcess", "Work in process")] + XOM[3:]   # two valued parts, one empty
+    assert B.inventory_header_sum(missing, None) is None                                  # a part missing in this column
+    stray = XOM[:4] + [_l(16, "InventoryLIFOReserve", "Inventory held for sale", 50)] + XOM[4:]
+    assert B.inventory_header_sum(stray, None) is None                                    # another sibling prints: not exhaustive
+
+
 def test_matrix_cost_line_needs_a_cost_of_revenue_label_and_the_tie():
     C = "CostOfRevenue"
     mf = {"MAR": f"{C}|4|15141|ProductOrService=Reimbursements;~{C}|4|1074|ProductOrService=OwnedLeasedandOther;"}

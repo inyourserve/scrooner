@@ -412,6 +412,17 @@ def test_instant_sum_ruling_covers_ar_related_sum_for_receivables_only():
     )
 
 
+def test_instant_sum_ruling_covers_header_sum_for_inventory_only():
+    """Dhairya ruling 2026-12-22 (doc 02): the resolver's header_sum (XOM inventory FY2025 = 22,979 + 3,323) loads for
+    inventory; the flag names no other concept, and an inventory component sum without it stays refused."""
+    c = _claim("component_sum", flags="bs_family;face;header_sum", dp="inventory")
+    assert not sl.instant_sum_refused_for(c, "inventory", "balance_sheet")
+    assert sl.instant_sum_refused_for(c, "accounts_payable", "balance_sheet")
+    assert sl.instant_sum_refused_for(
+        _claim("component_sum", flags="bs_family;face", dp="inventory"), "inventory", "balance_sheet"
+    )
+
+
 def _lib(
     decision,
     reason_class,

@@ -420,13 +420,17 @@ for cid, rs in by_co.items():
         if r.get("decision") == "concept" and r["canonical_concept"] == "revenue_sanity_resolved" and re.search(r"(?i)other income", lab):
             r.update(decision="excluded", canonical_concept="", reason_class="revenue_incl_other_income",
                      reason="revenue total includes other income: the sales/operating-revenue line is the revenue (ruling f, CVX/COP)", decided_by="library")
-    # instants are never summed (doc 02; Dhairya's D3 correction 2026-11-12): inventory with no printed total is not presented
+    # inventory with no printed total (doc 02; D3 2026-11-12 as extended by Dhairya's ruling 2026-12-22): no single tag is
+    # the inventory, so each printed line stays excluded here. The data point is served only as the resolver's header_sum
+    # (resolve_bs.inventory_header_sum; structural_loader INSTANT_SUM_RULED): the printed sibling lines under one
+    # 'Inventories' header, one filing column, exhaustive, no missing part, badge derived:sum(printed inventory lines).
+    # Otherwise the cell stays OPEN. The library never sums them itself.
     if not any(r.get("decision") == "concept" and r["canonical_concept"] == "inventory" for r in rs):
         for r in rs:
             if (r["stmt"] == "BS" and re.search(r"Inventor", r["tag"]) and "Noncurrent" not in r["tag"] and not re.search(r"(Abstract|Table|LineItems|Axis|Domain|Member|RollForward)$", r["tag"])
                     and "AssetsCurrent" in (r.get("evidence_cal_parent") or "").split(";") and r.get("decision") != "combined"):
                 r.update(decision="excluded", canonical_concept="", parent_concept="", combine_sign="", reason_class="inventory_total_not_printed",
-                         reason="no inventory total is printed; instants are never summed (doc 02): inventory is not presented", decided_by="library")
+                         reason="no inventory total is printed: no single line is the inventory; served only as the resolver header_sum of the exhaustive printed lines (ruling 2026-12-22), else open", decided_by="library")
     # bank cash split across BS lines: serve the CF's PRINTED ending-cash line (a printed instant), labelled (ruling c, corrected)
     bs_cash = [r for r in rs if r["stmt"] == "BS" and r.get("decision") == "concept" and r["canonical_concept"] == "cash_and_equivalents_resolved"]
     if ("BS", "CashAndDueFromBanks") in idx:

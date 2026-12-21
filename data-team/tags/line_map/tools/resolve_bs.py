@@ -79,20 +79,31 @@ INV_HEADER = re.compile(r'(?i)^inventor(y|ies)\s*:?$')
 
 
 def inventory_header_sum(bs, r, notes=None):
-    """Ruling 2026-11-14 (Dhairya, FCX): lines printed under an 'Inventories:' header with no inventory total are a component_sum,
+    """Ruling 2026-11-14 (Dhairya, FCX), extended 2026-12-22 (doc 02): lines printed under an 'Inventories:' header with no inventory total are a component_sum,
     flag header_sum. The group is the run of valued lines after the header while each line is an inventory element or a custom
     line whose label names an inventory class (FCX 'Product', 'Mill and leach stockpiles'; not CEG 'Renewable energy credits'); it ends at the
     first other line, abstract or total
     label; when the filing reports an undimensioned InventoryNet, the group is the shortest run that sums to it (none ties: no header sum).
-    A picked face line outside the group (a printed total) stands; a pick inside it, a note fact or none is replaced."""
+    A picked face line outside the group (a printed total) stands; a pick inside it, a note fact or none is replaced.
+    2026-12-22 guards: every line of the run has a value in this column (a missing part: no sum) and no other inventory line
+    prints under the header after the run (not exhaustive: no sum); the loader serves it as derived:sum(printed inventory lines)."""
     hs = [i for i, l in enumerate(bs) if l['tag'].endswith('Abstract') and (INV_HEADER.match((l['lb'] or '').strip()) or re.match(r'^Inventor\w*Abstract$', l['tag']))]
     if len(hs) != 1: return None
-    grp = []
-    for l in bs[hs[0] + 1:]:
+    grp, rest = [], []
+    is_inv = lambda l: re.search(r'Inventor|Stockpile', l['tag']) or (l['custom'] and INV_CLASS_LB.search(l['lb'] or ''))  # noqa: E731
+    for i, l in enumerate(bs[hs[0] + 1:]):
         if l['tag'].endswith('Abstract') or l['prole'] == 'totalLabel' and not re.search(r'(?i)inventor', l['lb'] or '') and grp: break
         if l['prole'] == 'totalLabel' and re.search(r'(?i)inventor', l['lb'] or ''): return None   # an inventory total is printed: the normal pick
-        if not (re.search(r'Inventor|Stockpile', l['tag']) or (l['custom'] and INV_CLASS_LB.search(l['lb'] or ''))): break
-        if l['val'] is not None: grp.append(l)
+        if not is_inv(l):
+            rest = bs[hs[0] + 1 + i:]
+            break
+        if l['val'] is None: return None   # ruling 2026-12-22: a part with no value in this column -> no sum (the cell stays OPEN)
+        grp.append(l)
+    # ruling 2026-12-22 (exhaustive): another inventory sibling printed later under the same header, before the next header or
+    # total, means the run is not every part -> no sum
+    for l in rest[1:]:
+        if l['tag'].endswith('Abstract') or l['prole'] == 'totalLabel': break
+        if is_inv(l): return None
     tot = (notes or {}).get('InventoryNet')
     if tot is not None:   # the filing reports its inventory total: the group is the run from the header that sums to it (CEG: RECs follow)
         k = next((k for k in range(2, len(grp) + 1) if abs(sum(l['val'] for l in grp[:k]) - tot) <= tol(tot, *[l['val'] for l in grp[:k]])), None)

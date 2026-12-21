@@ -843,10 +843,14 @@ def assign_eras(
 # ruling it cites. `ap_related_sum` = accounts payable is every payable line on the face (trade line + related-party
 # line), ruling 2026-11-14 cited by the resolver (RESOLVER-OUTPUT-FORMAT / resolve_all). `ar_related_sum` = the same for
 # accounts receivable. Both under doc 02 (Dhairya ruling 2026-11-14, commit ac531753): a sum of printed instant lines from
-# ONE filing's own column is not "derived". Narrow: this flag, this concept.
+# ONE filing's own column is not "derived". Narrow: this flag, this concept. `header_sum` = inventory is the printed
+# sibling lines under one 'Inventories' face header with no inventory total (Dhairya ruling 2026-12-22, doc 02: same
+# column of one filing, same header, exhaustive, no missing part; the resolver's inventory_header_sum enforces those
+# guards and returns nothing otherwise), served with the badge derived:sum(printed inventory lines) and its parts.
 INSTANT_SUM_RULED = {
     "ap_related_sum": "accounts_payable",
     "ar_related_sum": "accounts_receivable",
+    "header_sum": "inventory",
 }
 
 

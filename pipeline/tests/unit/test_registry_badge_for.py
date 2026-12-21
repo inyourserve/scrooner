@@ -162,8 +162,8 @@ def test_two_combined_steps_are_told_apart_by_the_label():
     [
         # a sum where the data point has no additive derived step (its only derived step subtracts)
         ("gross_profit", _row("component_sum")),
-        # a sum of a data point with no derived step at all
-        ("inventory", _row("component_sum")),
+        # a sum of a data point with no derived step at all (inventory has one since the 2026-12-22 ruling)
+        ("current_assets", _row("component_sum")),
         # two non-sum derived steps and no flag naming one
         ("operating_income", _row("derived_not_printed", "core;DERIVED")),
         # a combined line where the data point has no combined step
@@ -458,3 +458,12 @@ def test_a_reader_note_after_the_combined_label_is_not_part_of_the_badge():
         "Purchases of U.S. Treasury and other securities"
     )
     assert reg.badge_label("Customer and other receivables") == "Customer and other receivables"
+
+
+@pytest.mark.parametrize("sector", ["general", "utility"])
+def test_inventory_header_sum_takes_the_registry_sum_step(sector):
+    """Dhairya ruling 2026-12-22: inventory with no printed total = the printed sibling lines under one 'Inventories' header
+    (XOM FY2025 R5: 22,979 + 3,323), badge derived:sum(printed inventory lines)."""
+    row = {"decision": "component_sum", "flags": "bs_family;face;header_sum",
+           "nodes": "EnergyRelatedInventory=22979000000 [R5.htm:13]; InventoryPartsAndComponentsNetOfReserves=3323000000 [R5.htm:14]"}
+    assert reg.badge_for("inventory", sector, row) == "derived:sum(printed inventory lines)"
