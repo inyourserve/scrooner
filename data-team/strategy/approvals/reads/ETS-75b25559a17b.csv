@@ -1,0 +1,2 @@
+data_point,fiscal_year,verdict,reader,evidence
+interest_income,2025,MISMATCH,Ritwik (cloud) approver session_01GLmSDz8UUfjBrVex2j8ugb,"FY2025 10-K 0001104659-26-021557 R4 prints one line 'Interest income (expense)' InterestIncomeExpenseNonoperatingNet = 191,475 (a NET line); served 191,475 badged as_printed as interest_income, while the same coverage hides interest_expense as 'reported only combined' in that line. Only-combined rule (2bc5a106): the cell must carry combined:Interest income (expense), not as_printed"

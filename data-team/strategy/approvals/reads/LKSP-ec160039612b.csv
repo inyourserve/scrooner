@@ -1,0 +1,2 @@
+data_point,fiscal_year,verdict,reader,evidence
+revenue,2025,MISMATCH,Ritwik (cloud) approver session_01GLmSDz8UUfjBrVex2j8ugb,"Served revenue FY2025 = 360,173 from tag GeneralAndAdministrativeExpense (0001477932-26-000781 R4): an operating EXPENSE line served as revenue; the filing tags no revenue fact at 2025-12-31 (no Revenue*/Sales* fact in fsn for that filing). Correct cell: revenue not presented (hide with evidence), never G&A"
