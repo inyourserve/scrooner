@@ -12,6 +12,12 @@ the hides that top100_coverage.apply_display sets; each one that fails is reopen
                  prints "Other income, net", OtherNonoperatingIncomeExpense).
   (3) a period that only a registration statement (Form 10, S-1) presents is out of V1 scope: it stays hidden, and
       its reason code is no_10k_presents_period (the legacy no_public_filing_for_period is renamed on display).
+  (4) RULE_PRINTED_YEAR  a year hidden inside the filing window (verified absent, only combined, only after tax) is
+                 wrong when a 10-K or 10-Q that presents the period prints a line on one of the ROW's tags: the data
+                 point's family or any tag a shown cell of the same row cites, parts included. The approver's
+                 check_hidden_years applies exactly this test (display_cert.row_tags); SCHW shares_outstanding FY2022-25
+                 were hidden while each 10-K printed CommonStockSharesIssued and TreasuryStockShares, the parts of the
+                 row's shown FY2015-21 cells (approver FAIL a1637b23c). Founder rule: never hide a line the filing presents.
 
 Pure helpers are unit-tested; the DB reads are `read_presenting_columns` and `load_line_hits` (read-only).
 """
@@ -28,7 +34,15 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from scrooner_pipeline.certification.display_cert import HIDE_FAMILY
+from scrooner_pipeline.certification.display_cert import (
+    _INCLUDED_IN_RE,
+    HC_VERIFIED_ABSENT,
+    HIDE_FAMILY,
+    HIDE_YEAR_ALLOWLIST,
+    LINE_NOT_PURE,
+    YEAR_HIDE_FAMILY,
+    full_search_evidenced,
+)
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.mapper import comparative_guard as cg
 from scrooner_pipeline.mapper import resolver_files as rf
@@ -38,6 +52,7 @@ QUARTERLY_FORMS = ("10-Q", "10-Q/A", "10-QT", "10-QT/A")
 PRESENTING_FORMS = cg.ANNUAL_FORMS + QUARTERLY_FORMS
 RULE_YEAR = "hidden_year_period_presented"
 RULE_ROW = "hidden_row_line_reported"
+RULE_PRINTED_YEAR = "hidden_year_line_printed"
 NO_10K_REASON = cg.NO_10K_REASON
 LEGACY_NO_FILING = cg.NO_FILING_REASON
 LIBRARY_DIR = Path(__file__).resolve().parents[4] / "data-team" / "tags" / "library"
@@ -446,6 +461,139 @@ def no_10k_evidence(r: dict[str, Any]) -> str:
         f"{NO_10K_REASON}: no 10-K or 10-Q in the FSN store presents {r['period_end']} (first periodic filing "
         f"{first}); a period shown only by a registration statement is out of V1 scope"
     )
+
+
+# a shown cell's part `-Tag[Axis=Member]=value@accession#R4` or its tag column `ns:Tag,Other`: the bare tag names
+_PART_TAG_RE = re.compile(r"^-?(?:[A-Za-z0-9_-]+:)?([A-Za-z][A-Za-z0-9_]*)")
+_SHOWN = "SHOWN_VALUE"
+_HIDDEN_YEAR = "HIDDEN_YEAR"
+
+
+def cell_tags(r: dict[str, Any]) -> set[str]:
+    """The bare tags a cell cites: its parts, else its tag column (comma-separated). Pure."""
+    raw = [p for p in (r.get("parts") or "").split(";") if p.strip()]
+    if not raw:
+        raw = [t for t in (r.get("tag") or "").split(",") if t.strip()]
+    out = set()
+    for t in raw:
+        m = _PART_TAG_RE.match(t.strip())
+        if m:
+            out.add(m.group(1))
+    return out
+
+
+def row_tags(rows: Iterable[dict[str, Any]]) -> dict[tuple[int, str], set[str]]:
+    """(company id, data point) -> the tags that print the row: the approver's family lists (HIDE_FAMILY,
+    YEAR_HIDE_FAMILY) plus every tag a SHOWN cell of the row cites. Mirrors display_cert.row_tags. Pure."""
+    out: dict[tuple[int, str], set[str]] = {}
+    for r in rows:
+        dp = r.get("data_point") or ""
+        k = (r["company_id"], dp)
+        if k not in out:
+            out[k] = set(HIDE_FAMILY.get(dp, ())) | set(YEAR_HIDE_FAMILY.get(dp, ()))
+        if r.get("display") == _SHOWN:
+            out[k] |= cell_tags(r)
+    return out
+
+
+def line_tested_year(r: dict[str, Any], shown_keys: set[tuple[Any, Any, Any]]) -> bool:
+    """A hidden year the approver judges by the printed-line test (display_cert.line_tested_hide): an allowlisted data
+    point, a not-pure line (only combined, only after tax) or a search-evidenced verified absence; a year hidden as
+    included in another data point's SHOWN cell of the same year is printed inside it and exempt. Pure."""
+    if r.get("display") != _HIDDEN_YEAR:
+        return False
+    hc = r.get("hide_class") or ""
+    m = _INCLUDED_IN_RE.search(r.get("evidence") or "")
+    if (
+        hc in LINE_NOT_PURE
+        and m
+        and (r["company_id"], m.group(1), r.get("fiscal_year")) in shown_keys
+    ):
+        return False
+    return (
+        r.get("data_point") in HIDE_YEAR_ALLOWLIST
+        or hc in LINE_NOT_PURE
+        or (hc == HC_VERIFIED_ABSENT and full_search_evidenced(r.get("evidence")))
+    )
+
+
+def printed_year_candidates(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The hidden years rule 4 must test. Pure."""
+    shown = {
+        (r["company_id"], r.get("data_point"), r.get("fiscal_year"))
+        for r in rows
+        if r.get("display") == _SHOWN
+    }
+    return [r for r in rows if line_tested_year(r, shown)]
+
+
+_PRINTED_SQL = """
+select f.company_id, f.accession, array_agg(distinct t.tag)
+from fsn.filing f join fsn.line l on l.filing_id = f.id
+join fsn.tag t on t.id = l.tag_id
+where f.company_id = any(%s) and f.form = any(%s) and t.tag = any(%s)
+group by 1, 2
+"""
+
+
+def load_printed_tags(
+    conn: Any, company_ids: list[int], tags: Iterable[str], chunk: int = 20
+) -> dict[int, dict[str, set[str]]]:
+    """company id -> accession -> the given tags its 10-K / 10-Q prints on a statement line (fsn.line; the approver's
+    PRESENTED_LINES_SQL by company). Read-only."""
+    out: dict[int, dict[str, set[str]]] = defaultdict(dict)
+    tg = sorted(set(tags))
+    if not tg:
+        return {}
+    ids = sorted(set(company_ids))
+    for i in range(0, len(ids), chunk):
+        for cid, acc, ts in conn.execute(
+            _PRINTED_SQL, (ids[i : i + chunk], list(PRESENTING_FORMS), tg)
+        ).fetchall():
+            out[cid][acc] = set(ts)
+    return dict(out)
+
+
+def audit_printed_years(
+    rows: list[dict[str, Any]],
+    printed: dict[int, dict[str, set[str]]],
+    columns: dict[int, list[cg.Column]],
+    instant_dps: set[str] | frozenset[str] = frozenset(),
+) -> int:
+    """Rule 4: reopen every line-tested hidden year whose period a 10-K / 10-Q presents (own or comparative column)
+    while that filing prints a line on one of the row's tags. Returns the cells reopened. Pure, in place."""
+    tags = row_tags(rows)
+    n = 0
+    for r in printed_year_candidates(rows):
+        cid, dp = r["company_id"], r.get("data_point") or ""
+        want = tags.get((cid, dp), set())
+        by_acc = printed.get(cid, {})
+        if not want or not by_acc:
+            continue
+        inst = dp in instant_dps
+        end = date.fromisoformat(r["period_end"])
+        accs = sorted(
+            {
+                c.accession
+                for c in cg.presenting(columns.get(cid, ()), end, inst, stmts_for(inst))
+            }
+        )
+        hit = next(
+            ((a, by_acc[a] & want) for a in accs if by_acc.get(a, set()) & want), None
+        )
+        if hit is None:
+            continue
+        acc, got = hit
+        reopen(
+            r,
+            RULE_PRINTED_YEAR,
+            r.get("hide_class") or "",
+            acc,
+            f"{RULE_PRINTED_YEAR}: {acc} presents {r['period_end']} and prints the row's line "
+            f"({', '.join(sorted(got))}); a printed value or dash must be shown, never a hidden year",
+        )
+        n += 1
+    return n
 
 
 AUDIT_COLUMNS = [

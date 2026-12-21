@@ -495,7 +495,7 @@ def test_certify_stage_files_one_request_and_never_a_verdict(conn, tmp_path):
     queue(conn, "1")
     wid = conn.execute("select id from ops.work_item").fetchone()[0]
     item = worker.Item(wid, "1", 3, [], {}, False, 0)
-    _stage4_row(conn, wid, {"held": None})
+    _stage4_row(conn, wid, {"held": None, "gate_ready": True})
     r = _runner(conn, tmp_path, run_cmd)
     res = r.stage5(item)
     assert res.detail["filed"] is True and res.detail["request_path"].endswith(
@@ -523,18 +523,54 @@ def test_certify_stage_files_one_request_and_never_a_verdict(conn, tmp_path):
     )
 
 
+def test_certify_stage_files_nothing_when_the_flow_line_is_not_gate_ready(
+    conn, tmp_path
+):
+    """The file gate passes but the verifier self-check left the company NOT_GATE_READY (LLY 2026-12-05: the self-check
+    errored on a statement timeout): no request, and the summary note says why."""
+    _, run_cmd = _gate_repo(tmp_path)
+    cv = tmp_path / ".runs/top100_flow/run_c7/coverage"
+    cv.mkdir(parents=True)
+    (cv / "top100-coverage-summary.csv").write_text(
+        "company_id,gate_ready,note\n"
+        '7,no,"verifier self-check: 0 opened, error QueryCanceled: canceling statement due to statement timeout"\n'
+    )
+    queue(conn, "1")
+    wid = conn.execute("select id from ops.work_item").fetchone()[0]
+    _stage4_row(conn, wid, {"held": None, "gate_ready": False})
+    res = _runner(conn, tmp_path, run_cmd).stage5(
+        worker.Item(wid, "1", 3, [], {}, False, 0)
+    )
+    assert res.detail["filed"] is False and res.detail["decision"] == "NOT_GATE_READY"
+    assert "QueryCanceled" in res.detail["reason"]
+    assert conn.execute("select count(*) from ops.certify_request").fetchone()[0] == 0
+    # the same company once the self-check clears: filed
+    conn.execute(
+        """update ops.work_item_stage set detail = '{"held": null, "gate_ready": true}'"""
+    )
+    res = _runner(conn, tmp_path, run_cmd).stage5(
+        worker.Item(wid, "1", 3, [], {}, False, 0)
+    )
+    assert res.detail["filed"] is True
+
+
 def test_certify_stage_files_nothing_on_gate_fail_or_held_or_dry_run(conn, tmp_path):
     cmds, run_cmd = _gate_repo(tmp_path, "FAIL")
     queue(conn, "1")
     wid = conn.execute("select id from ops.work_item").fetchone()[0]
     r = _runner(conn, tmp_path, run_cmd)
-    _stage4_row(conn, wid, {"held": None})
+    _stage4_row(conn, wid, {"held": None, "gate_ready": True})
     assert r.stage5(worker.Item(wid, "1", 3, [], {}, False, 0)).detail["filed"] is False
     assert r.stage5(worker.Item(wid, "1", 3, [], {}, True, 0)).status == "skipped"
     conn.execute(
         'update ops.work_item_stage set detail = \'{"held": "HELD_CERTIFIED"}\''
     )
+    cmds.clear()
     assert r.stage5(worker.Item(wid, "1", 3, [], {}, False, 0)).status == "skipped"
+    # a held company still writes its open-shown evidence (the canary gate reads it), but runs no gate
+    joined = [" ".join(c) for c in cmds]
+    assert any("top100_open_shown.py" in c and c.endswith("publish_c7") for c in joined)
+    assert not any("top100_gate.py" in c for c in joined)
     assert conn.execute("select count(*) from ops.certify_request").fetchone()[0] == 0
 
 
@@ -550,6 +586,25 @@ def test_flow_stage_refuses_a_company_outside_the_summary_file(conn, tmp_path):
     with pytest.raises(worker.Permanent) as e:
         r.stage3(worker.Item(1, "9", 3, [], {}, False, 0))
     assert e.value.error_class == "cohort_unsupported" and not cmds
+
+
+def test_flow_stage_dead_letters_a_member_without_a_ticker(conn, tmp_path):
+    """A rank-source row with no ticker asked for resolver/.csv and sat in blocked_on_resolver forever (17 items,
+    2026-12-06). Mutation: drop the ticker check -> Blocked('blocked_on_resolver') instead of the cohort_no_ticker dead letter."""
+    cmds, run_cmd = _gate_repo(tmp_path)
+    (tmp_path / "doc/data-moat/team/top1000/universe_5000.csv").write_text(
+        "rank,ticker,company_id\n1,AAA,7\n2,,8\n"
+    )
+    r = stages.FlowRunner(
+        conn,
+        {"8": cohort.Member(2, "", 8, "8")},
+        tmp_path / "out",
+        root=tmp_path,
+        run=run_cmd,
+    )
+    with pytest.raises(worker.Permanent) as e:
+        r.stage3(worker.Item(1, "8", 3, [], {}, False, 0))
+    assert e.value.error_class == "cohort_no_ticker" and not cmds
 
 
 def test_flow_stage_maps_exit_codes_to_stage_and_class(conn, tmp_path):
@@ -859,6 +914,7 @@ def test_missing_resolver_file_blocks_the_item_without_an_attempt_or_dead_letter
     assert (
         loop(conn, r)["blocked_on_resolver"] == 0
     )  # a blocked item is not claimed again
+    assert producers.resolver_waiting(conn) == {"1"}  # the drain puts it first
     assert (
         planner.unblock_resolved(conn, {"2"}) == 0
         and planner.unblock_resolved(conn, {"1"}) == 1
@@ -878,11 +934,29 @@ def test_resolver_missing_lists_fsn_companies_without_a_file_in_rank_order(
     d.mkdir(parents=True)
     (d / "BBB.csv").write_text("x\n")
     lake.execute("insert into core.company values (3,'333','CCC')")
+    # FSN but no ticker: never a batch slot (stage 3 dead-letters it)
+    ms.append(cohort.Member(1, "", 4, "111"))
     got = producers.resolver_missing(lake, ms, tmp_path)
     assert [m.ticker for m in got] == [
         "AAA"
     ]  # BBB has its file; CCC has no FSN yet (blocked_on_ingest, not a resolver job)
     assert producers.resolver_ready(ms, tmp_path) == {"222"}
+
+
+def test_resolver_dispatch_hands_the_refresh_one_batch_and_the_rest_as_its_queue():
+    """The backlog drain (2026-12-06: 1,655 blocked_on_resolver items at one 60-company batch per orchestrator run).
+    Mutations: drop the queue (return "") -> the refresh never chains and the backlog waits one orchestrator run per
+    batch again; start the queue at 0 -> the batch's companies are dispatched twice; drop the cap -> the dispatch input
+    grows without bound."""
+    miss = [cohort.Member(i, f"T{i}", i, str(i)) for i in range(1, 8)]
+    assert producers.resolver_dispatch(miss, 2, cap=3) == ("T1,T2", "T3,T4,T5")
+    assert producers.resolver_dispatch(miss, 10) == ("T1,T2,T3,T4,T5,T6,T7", "")
+    assert producers.resolver_dispatch([], 5) == ("", "")
+    # items already waiting in blocked_on_resolver go first, rank order kept (mutation: ignore `waiting` -> T1,T2 first)
+    assert producers.resolver_dispatch(miss, 2, waiting=frozenset({"6", "4"})) == (
+        "T4,T6",
+        "T1,T2,T3,T5,T7",
+    )
 
 
 # ---- proof rule bumps: re-prove only the affected companies --------------------------------------------------------
@@ -1393,7 +1467,9 @@ def test_compare_fails_closed_without_canary_evidence(tmp_path):
         text=True,
         cwd=ROOT_REPO,
     )
-    assert c.returncode == 3, c.stdout + c.stderr  # no evidence at all: infrastructure, fail-closed (not 0)
+    assert c.returncode == 3, (
+        c.stdout + c.stderr
+    )  # no evidence at all: infrastructure, fail-closed (not 0)
 
 
 def test_canary_events_cover_every_canary_company_and_claims_split_them(
@@ -1755,7 +1831,7 @@ def test_stages_3_and_5_work_for_a_company_of_any_rank(conn, tmp_path):
     r.stage3(item)
     flow_env = next(e for c, e in seen if "top100_flow.sh" in " ".join(c))
     assert flow_env["TOP100_RANK_SOURCE"].endswith("universe_5000.csv")
-    _stage4_row(conn, wid, {"held": None})
+    _stage4_row(conn, wid, {"held": None, "gate_ready": True})
     assert r.stage5(item).detail["filed"] is True
     assert conn.execute("select ticker from ops.certify_request").fetchall() == [
         ("ZZZ",)
@@ -2045,7 +2121,9 @@ def test_a_canary_event_promotes_a_queued_reprove_to_a_full_flow_other_full_even
     queue(lake, "1", from_stage=4)
     lake.execute(
         "update ops.work_item set versions = %s::jsonb where cik = '1'",
-        ('{"rule_version": [{"reprove": "x@1", "proof_only": true, "from_stage": 4}]}',),
+        (
+            '{"rule_version": [{"reprove": "x@1", "proof_only": true, "from_stage": 4}]}',
+        ),
     )
     store.emit_event(
         lake,
@@ -2055,9 +2133,13 @@ def test_a_canary_event_promotes_a_queued_reprove_to_a_full_flow_other_full_even
         source="t",
     )  # an ordinary full-flow event still defers
     rep = planner.plan_events(lake)
-    assert rep.events == 1 and lake.execute(
-        "select count(*) from ops.pipeline_event where planned_at is null"
-    ).fetchone()[0] == 1
+    assert (
+        rep.events == 1
+        and lake.execute(
+            "select count(*) from ops.pipeline_event where planned_at is null"
+        ).fetchone()[0]
+        == 1
+    )
     store.emit_event(
         lake,
         cik="1",
@@ -2087,7 +2169,9 @@ def test_canary_infrastructure_failure_opens_one_idempotent_exception_row(conn):
         rows = c.execute(
             "select kind, owner_lane, root_cause_family, closed_at from ops.exception_queue where idempotency_key like 'DEAD_LETTER|canary_infra|%'"
         ).fetchall()
-    assert rows == [("DEAD_LETTER", "data_engineer", "INFRA:canary_flow_no_result", None)]
+    assert rows == [
+        ("DEAD_LETTER", "data_engineer", "INFRA:canary_flow_no_result", None)
+    ]
 
 
 def test_db_rule_usage_reads_the_live_company_tag_map_rule_id_column(conn):
@@ -2121,3 +2205,251 @@ def test_a_failing_exception_queue_sync_does_not_stop_the_plan(monkeypatch, caps
     out = om.sync_exception_queue(C())
     assert "statement timeout" in out["error"]
     assert "WARNING exception_queue sync failed" in capsys.readouterr().err
+
+
+# ---- tagmap-plan per-company errors (2026-12-06) ----------------------------------------------------------------
+# company_tag_map_plan.run rolls back one company on an exception, prints "  <cid>: ERROR ..." and exits 0. The flow only
+# echoed that line, so stage 3 recorded "done" while canonical_fact was never written (all 112 display-state companies,
+# 2026-11-30..12-06). Now the flow exits 22 for such a company and stage 3 fails it with the error text.
+UNIQUE_TAIL = (
+    "TAGMAP_ERROR: tagmap-plan wrote nothing for 7\n"
+    'TAGMAP_ERROR 7: ERROR UniqueViolation: duplicate key value violates unique constraint "canonical_fact_company_id_'
+    'canonical_concept_id_period_id_key"\n'
+)
+
+
+_ZENV = {
+    "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin",
+    "LC_ALL": "C",
+}
+
+
+def _flow_block(start: str, end: str) -> str:
+    flow = (ROOT_REPO / "scripts/top100_flow.sh").read_text()
+    i = flow.index(start)
+    return flow[i : flow.index(end, i) + len(end)]
+
+
+def _zsh_plan(tmp_path, ids: str, plan_out: str):
+    import shutil
+    import subprocess as sp
+
+    zsh = shutil.which("zsh")
+    if not zsh:
+        pytest.skip("zsh not installed")
+    fake = tmp_path / "py"
+    (tmp_path / "plan_out.txt").write_text(plan_out)
+    fake.write_text(f'#!/bin/sh\ncat "{tmp_path}/plan_out.txt"\n')
+    fake.chmod(0o755)
+    block = _flow_block("plan_errors() {", "exit 22; }; }")
+    script = (
+        f"set -u; IDS={ids}; O={tmp_path}/o; R=r; PG=; PY={fake}; mkdir -p $O\n{block}\n"
+        'plan a; echo "continued errors=${(kj:,:)PLAN_ERR}"\n'
+    )
+    return sp.run(
+        [zsh, "-f", "-c", script],
+        capture_output=True,
+        text=True,
+        env=_ZENV,
+        check=False,
+    )
+
+
+def test_flow_plan_stops_with_exit_22_when_every_company_errored(tmp_path):
+    """Mutation: restore the old `grep ": ERROR" ... || true` in plan() -> exit 0 and 'continued' (the silent done)."""
+    out = _zsh_plan(
+        tmp_path,
+        "7",
+        "tagmap-plan [apply]\n  7: ERROR UniqueViolation: duplicate key value violates unique constraint\n",
+    )
+    assert out.returncode == 22, out.stdout + out.stderr
+    assert "continued" not in out.stdout
+    assert (
+        out.stdout.strip()
+        .splitlines()[-1]
+        .startswith("TAGMAP_ERROR 7: ERROR UniqueViolation")
+    )
+
+
+def test_flow_plan_lets_the_other_companies_finish_and_records_the_failed_one(
+    tmp_path,
+):
+    out = _zsh_plan(
+        tmp_path,
+        "7,8",
+        "tagmap-plan [apply]\n  7: ERROR QueryCanceled: canceling statement due to statement timeout\n"
+        "  8: expected 10 valued 10 blank 0\n",
+    )
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "continued errors=7" in out.stdout
+    clean = _zsh_plan(
+        tmp_path, "7,8", "tagmap-plan [apply]\n  7: expected 1 valued 1 blank 0\n"
+    )
+    assert clean.returncode == 0 and "continued errors=\n" in clean.stdout + "\n"
+
+
+def test_flow_exits_22_at_the_end_when_a_company_errored(tmp_path):
+    """The partial-error case must not end in DONE: the last check fails the run with the error lines last."""
+    import shutil
+    import subprocess as sp
+
+    zsh = shutil.which("zsh")
+    if not zsh:
+        pytest.skip("zsh not installed")
+    flow = (ROOT_REPO / "scripts/top100_flow.sh").read_text()
+    end = next(
+        ln for ln in flow.splitlines() if ln.startswith("[ ${#PLAN_ERR} -eq 0 ]")
+    )
+    (tmp_path / "plan_errors.txt").write_text(
+        "tagmap-plan a 7: ERROR X\ntagmap-plan b 7: ERROR UniqueViolation: dup\n"
+    )
+
+    def run(pre: str) -> sp.CompletedProcess:
+        return sp.run(
+            [
+                zsh,
+                "-f",
+                "-c",
+                f"set -u; O={tmp_path}; typeset -A PLAN_ERR; {pre}\n{end}\necho DONE",
+            ],
+            capture_output=True,
+            text=True,
+            env=_ZENV,
+            check=False,
+        )
+
+    bad = run("PLAN_ERR[7]=TAGMAP_ERROR")
+    assert bad.returncode == 22 and "DONE" not in bad.stdout
+    assert (
+        bad.stdout.strip().splitlines()[-1]
+        == "TAGMAP_ERROR 7: ERROR UniqueViolation: dup"
+    )
+    ok = run("")
+    assert ok.returncode == 0 and "DONE" in ok.stdout
+
+
+class _Stage3Only:
+    """Real FlowRunner.stage3, every other stage a no-op 'done'."""
+
+    def __init__(self, flow):
+        self.flow = flow
+
+    def run(self, stage, item):
+        if stage == 3:
+            return self.flow.stage3(item)
+        return worker.StageResult("done", {"s": stage})
+
+
+def test_a_tagmap_plan_error_dead_letters_that_company_only_with_a_queue_row(
+    conn, tmp_path
+):
+    """Mutation: drop 22 from FLOW_ERROR_CLASS -> root cause family orchestrator:exit_22; drop the flow exit -> 'done'."""
+    _gate_repo(tmp_path)
+    (tmp_path / "doc/data-moat/team/top1000/universe_5000.csv").write_text(
+        "rank,ticker,company_id\n1,AAA,7\n2,BBB,8\n"
+    )
+    (tmp_path / "data-team/tags/line_map/resolver/BBB.csv").write_text("ticker\nBBB\n")
+
+    def run_cmd(cmd, *, log, env=None, cwd=None, timeout=0):
+        return (22, UNIQUE_TAIL) if cmd[2] == "7" else (0, "DONE")
+
+    members = {
+        "1": cohort.Member(1, "AAA", 7, "1"),
+        "2": cohort.Member(2, "BBB", 8, "2"),
+    }
+    flow = stages.FlowRunner(
+        conn, members, tmp_path / "out", root=tmp_path, run=run_cmd
+    )
+    queue(conn, "1")
+    queue(conn, "2")
+    t = loop(conn, _Stage3Only(flow))
+    assert t["dead"] == 1 and t["done"] == 1, conn.execute(
+        "select cik, status, last_error from ops.work_item"
+    ).fetchall()
+    st, cls, err = conn.execute(
+        "select status, error_class, last_error from ops.work_item where cik='1'"
+    ).fetchone()
+    assert (st, cls) == ("dead", "tagmap_plan_error") and "UniqueViolation" in err
+    assert conn.execute(
+        "select kind, owner_lane, root_cause_family from ops.exception_queue"
+    ).fetchall() == [("DEAD_LETTER", "data_engineer", "orchestrator:tagmap_plan_error")]
+    assert conn.execute(
+        "select status from ops.work_item where cik='2'"
+    ).fetchone() == ("done",)
+
+
+def test_a_timed_out_tagmap_plan_is_retried_not_done(conn, tmp_path):
+    _gate_repo(tmp_path)
+    tail = "TAGMAP_ERROR 7: ERROR QueryCanceled: canceling statement due to statement timeout\n"
+    r = _runner(conn, tmp_path, lambda cmd, **k: (22, tail))
+    with pytest.raises(worker.Transient) as e:
+        r.stage3(worker.Item(1, "1", 3, [], {}, False, 0))
+    assert e.value.stage == 3 and "QueryCanceled" in str(e.value)
+
+
+# ---- planner survives a producer timeout (run 47646221452, 2026-12-06) ------------------------------------------
+def test_new_filings_reads_in_chunks_and_restores_the_callers_timeout(lake):
+    """Mutation: drop the restore in _read_capped -> the connection stays at the producer's 300s cap."""
+    lake.execute("set statement_timeout = '7s'")
+    ms = [cohort.Member(1, "AAA", 1, "111"), cohort.Member(2, "BBB", 2, "222")]
+    assert (
+        producers.new_filings(lake, ms, chunk=1) == 1
+    )  # AAA's 10-Q, found in its own chunk
+    assert lake.execute("show statement_timeout").fetchone()[0] == "7s"
+    with pytest.raises(psycopg.errors.QueryCanceled):
+        producers._read_capped(lake, "select pg_sleep(1)", None, 10)
+    assert lake.execute("show statement_timeout").fetchone()[0] == "7s"
+
+
+def test_a_timed_out_producer_never_keeps_resolved_items_blocked(
+    lake, monkeypatch, capsys
+):
+    """Mutation: let new_filings raise unguarded, or unblock after it -> the plan dies and the item stays blocked."""
+    import argparse
+
+    from scrooner_pipeline.orchestrator import __main__ as cli
+
+    ms = [cohort.Member(1, "AAA", 1, "111")]
+    queue(lake, "111")
+    lake.execute("update ops.work_item set status = 'blocked_on_resolver'")
+    monkeypatch.setattr(cohort, "resolve", lambda conn, ranks, root=None: ms)
+    monkeypatch.setattr(cli, "sync_exception_queue", lambda conn: {})
+
+    def timed_out(conn, members):
+        raise psycopg.errors.QueryCanceled(
+            "canceling statement due to statement timeout"
+        )
+
+    monkeypatch.setattr(producers, "new_filings", timed_out)
+    monkeypatch.setattr(producers, "resolver_ready", lambda members: {"111"})
+    monkeypatch.setattr(producers, "seed_templates", lambda *a, **k: {})
+    monkeypatch.setattr(producers, "proof_rule_versions", lambda conn: (0, {}, set()))
+    monkeypatch.setattr(producers, "rank_changes", lambda *a, **k: 0)
+    monkeypatch.setattr(producers, "resolver_missing", lambda *a, **k: [])
+    monkeypatch.setattr(producers, "resolver_waiting", lambda *a, **k: set())
+    monkeypatch.setattr(producers, "resolver_dispatch", lambda *a, **k: ("", ""))
+    monkeypatch.setattr(planner, "ProofRuleUsage", lambda *a, **k: None)
+    monkeypatch.setattr(planner, "DbRuleUsage", lambda *a, **k: None)
+    monkeypatch.setattr(planner, "plan_events", lambda *a, **k: planner.PlanReport())
+    monkeypatch.setattr(
+        planner,
+        "sweep",
+        lambda *a, **k: argparse.Namespace(queued=0, merged=0, already_done=0),
+    )
+    monkeypatch.setattr(versions, "current", lambda *a, **k: {})
+    a = argparse.Namespace(
+        ranks="1-5000",
+        tickers="",
+        label="manual",
+        shards=1,
+        dry_run=False,
+        base="",
+        head="",
+        resolver_batch=150,
+        canary_label="",
+    )
+    assert cli.cmd_plan(a, lake) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["unblocked_resolver"] == 1
+    assert "QueryCanceled" in out["new_filing_events"]["error"]
+    assert lake.execute("select status from ops.work_item").fetchone() == ("pending",)

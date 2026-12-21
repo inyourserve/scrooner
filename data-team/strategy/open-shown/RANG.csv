@@ -1,0 +1,5 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+blank,3457,RANG,4420,income_before_tax,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,3457,RANG,4420,income_tax_expense,2025,2025-12-31,BLANK,no_docmap,,,,,
+blank,3457,RANG,4420,operating_expenses,2025,2025-12-31,BLANK,no_docmap,,,,,
+gap_fill,3457,RANG,4420,weighted_diluted_shares,2025,2025-12-31,REASON,structural_not_presented,"reported per class (NonRedeemableCommon 4537295, NonRedeemableCommonStock 4537295, RedeemableCommon 11491781, RedeemableCommonStock 11491781); Class A diluted includes conversion of Class B, so classes are not additive; filing checks: calc LiabilitiesAndStockholdersEquity: ok;calc CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseIncludingExchangeRateEffect: ok",,0001193125-26-122319,R4.htm,

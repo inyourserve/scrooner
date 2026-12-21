@@ -252,6 +252,22 @@ def test_debt_does_not_double_count_leases_inside_face_tag():
     assert dc.check_debt(debt_cell("100"), facts).result == "MATCH"
 
 
+def test_debt_lease_inside_a_face_line_by_the_filings_calc_is_not_added():
+    # SCHW FY2020 (approver census 'wrong' a1637b23c): 0000316709-21-000012 calc LongTermDebt = SeniorNotes
+    # + FinanceLeaseLiability - discounts; the 6 lease is inside the face LongTermDebt 13,632
+    facts = [
+        fact("LongTermDebt", "13632", qtrs=0),
+        fact("FinanceLeaseLiability", "6", qtrs=0, reports=()),
+    ]
+    arc = dc.dck.CalcArc(ACC, 4, "LongTermDebt", "FinanceLeaseLiability", 1)
+    r = dc.check_debt(debt_cell("13632"), facts, [arc])
+    assert r.result == "MATCH" and "FinanceLeaseLiability in LongTermDebt" in r.evidence
+    # without the calc arc (or an arc of another filing) the note lease is added, as before
+    assert dc.check_debt(debt_cell("13632"), facts).result == "MISMATCH"
+    other = dc.dck.CalcArc("0000000000-00-000000", 4, "LongTermDebt", "FinanceLeaseLiability", 1)
+    assert dc.check_debt(debt_cell("13632"), facts, [other]).result == "MISMATCH"
+
+
 def test_debt_prefers_components_over_longtermdebt_total():
     facts = [
         fact("LongTermDebt", "110", qtrs=0),
@@ -287,6 +303,24 @@ def test_hidden_row_unknown_family_needs_review():
         ].severity
         == "REVIEW"
     )
+
+
+def test_review_finding_in_any_list_makes_the_verdict_review():
+    """PFE 2026-12-06: six REVIEW restate findings sit in run.gate; the verdict printed PASS because it read REVIEW only
+    from run.hides. Any REVIEW finding, in any finding list, is REVIEW; FAIL still wins."""
+
+    def run(gate=(), hides=()):
+        return dc.Run("PFE", "cov.csv", "0" * 64, "s", {}, gate=list(gate), hides=list(hides))
+
+    review = dc.Finding("restate", "revenue", "2022", "REVIEW", "no rebuild of the later print")
+    fail = dc.Finding("gate", "revenue", "2023", "FAIL", "OPEN cell")
+    info = dc.Finding("restate", "revenue", "2021", "INFO", "same value")
+    assert run().verdict == "PASS"
+    assert run(gate=[info]).verdict == "PASS"
+    assert run(gate=[review]).verdict == "REVIEW"
+    assert run(hides=[review]).verdict == "REVIEW"
+    assert run(gate=[review, fail]).verdict == "FAIL"
+    assert run(gate=[review], hides=[fail]).verdict == "FAIL"
 
 
 def test_hidden_year_fails_when_any_periodic_filing_presents_it():

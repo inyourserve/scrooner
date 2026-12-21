@@ -1,0 +1,2 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+gap_fill,2808,FGII,5090,accounts_payable,2025,2025-12-31,REASON,structural_not_presented,"no accounts_payable line on the balance sheet face in its position, and no undimensioned note fact at the balance-sheet date; filing checks: calc LiabilitiesAndStockholdersEquity: ok",,0001104659-26-037916,R2.htm,

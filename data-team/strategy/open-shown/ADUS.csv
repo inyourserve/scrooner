@@ -1,0 +1,23 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+blank,1569,ADUS,5950,other_income_expense_net,2015,2015-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,1569,ADUS,5950,other_income_expense_net,2020,2020-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,1569,ADUS,5950,other_income_expense_net,2021,2021-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,1569,ADUS,5950,other_income_expense_net,2022,2022-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,1569,ADUS,5950,other_income_expense_net,2023,2023-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,1569,ADUS,5950,other_income_expense_net,2024,2024-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,1569,ADUS,5950,other_income_expense_net,2025,2025-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+proof,1569,ADUS,5950,total_debt,2016,2016-12-31,DISAGREE,perimeter_incomplete,"total_debt perimeter incomplete: the filing prints CapitalLeaseObligationsCurrent 1400000.0000, CapitalLeaseObligationsNoncurrent 1000000.0000 not in the claim",25013000,0001193125-17-083098,R2.htm,LongTermDebtCurrent=2531000@0001193125-17-083098#R2;LongTermDebtNoncurrent=22482000@0001193125-17-083098#R2
+proof,1569,ADUS,5950,total_debt,2017,2017-12-31,DISAGREE,perimeter_incomplete,"total_debt perimeter incomplete: the filing prints CapitalLeaseObligationsCurrent 974400.0000, CapitalLeaseObligationsNoncurrent 27800.0000 not in the claim",42959000,0001193125-18-082191,R2.htm,LongTermDebtCurrent=3099000@0001193125-18-082191#R2;LongTermDebtNoncurrent=39860000@0001193125-18-082191#R2
+proof,1569,ADUS,5950,total_debt,2018,2018-12-31,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints CapitalLeaseObligations 100000.0000 not in the claim,17284000,0001564590-19-008098,R2.htm,LongTermDebtCurrent=62000@0001564590-19-008098#R2;LongTermDebtNoncurrent=17222000@0001564590-19-008098#R2
+verifier_check,1569,ADUS,5950,amortization_of_intangibles,2015,2015-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,3000000,0001193125-16-501371,,
+verifier_check,1569,ADUS,5950,amortization_of_intangibles,2016,2016-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,4900000,0001193125-17-083098,,
+verifier_check,1569,ADUS,5950,amortization_of_intangibles,2017,2017-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,4700000,0001193125-18-082191,,
+verifier_check,1569,ADUS,5950,amortization_of_intangibles,2018,2018-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,6200000,0001564590-19-008098,,
+verifier_check,1569,ADUS,5950,amortization_of_intangibles,2019,2019-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,6600000,0001564590-20-038909,,
+verifier_check,1569,ADUS,5950,amortization_of_intangibles,2020,2020-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,7100000,0001564590-21-009604,,
+verifier_check,1569,ADUS,5950,amortization_of_intangibles,2021,2021-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,8500000,0001564590-22-007171,,
+verifier_check,1569,ADUS,5950,amortization_of_intangibles,2022,2022-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,7200000,0000950170-23-005160,,
+verifier_check,1569,ADUS,5950,amortization_of_intangibles,2023,2023-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,7100000,0000950170-24-021284,,
+verifier_check,1569,ADUS,5950,amortization_of_intangibles,2024,2024-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,6700000,0000950170-25-026747,,
+verifier_check,1569,ADUS,5950,amortization_of_intangibles,2025,2025-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,8400000,0001437749-26-005352,,
+verifier_check,1569,ADUS,5950,total_debt,2019,2019-12-31,PROVEN,,verifier self-check gate: part FinanceLeaseLiability has no accession or R page,59913000,0001564590-20-038909,R2.htm,LongTermDebtCurrent=728000@0001564590-20-038909#R2;LongTermDebtNoncurrent=59164000@0001564590-20-038909#R2;FinanceLeaseLiability=21000@0001564590-20-038909#

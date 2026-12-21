@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from scrooner_pipeline.certification import draw_check as dck
+from scrooner_pipeline.certification import tag_equivalence as teq
 
 SHOWN = "SHOWN_VALUE"
 HIDDEN_ROW = "HIDDEN_ROW"
@@ -588,6 +589,10 @@ class FactSource(Protocol):
         self, keys: Iterable[tuple[str, str, str, int]]
     ) -> list[tuple]: ...
 
+    def face_lines(
+        self, accessions: Iterable[str], tags: Iterable[str]
+    ) -> list[tuple]: ...
+
 
 FACT_SQL = """
 select f.accession, t.tag, v.ddate::text, v.qtrs, coalesce(d.segments, '') as segments, v.value,
@@ -695,27 +700,61 @@ FACE_FILING_SQL = (
     + "\n  and "
     + FACE_ANCHOR_SQL
 )
+# The face-column filings depend on (base filing, date, duration) only, never on the tag: they are found once per distinct
+# period (p, ~40 for a company) and then joined to every tag key (k, ~460). Evaluating the face test per tag key, behind an
+# `lf.id = bf.id or (...)` join no index can serve, ran past the 15s statement_timeout on every canary (2026-12-05: the
+# verifier self-check errored for all 10, so LLY and MA at 0 OPEN stayed NOT_GATE_READY). The base filing is its own row
+# (UNION ALL: the face test needs lf.accepted > bf.accepted, so the two arms never return the same filing).
+# Each key's tag ids (fsn.tag has one row per tag and taxonomy version) are resolved once, so the later value is read on the
+# (filing_id, tag_id, ddate, qtrs, ...) key index. Joining fsn.tag by name inside the lateral read every value of the filing
+# at that date and filtered by name: PFE 17.1s, SCHW 18.2s, TMO 17.8s against the 15s timeout (display-certify run
+# 47562389254); now 2.2s, 2.4s, 2.8s (0.9s of it server time for TMO), same rows. No index needed.
 RESTATE_PRINTS_SQL = (
     """
-select k.acc, k.tag, k.ddate::text, k.qtrs, lf.accession, lf.accepted, lv.value, lv.dcml
-from unnest(%(acc)s::text[], %(tag)s::text[], %(ddate)s::date[], %(qtrs)s::int[]) as k(acc, tag, ddate, qtrs)
-join fsn.filing bf on bf.accession = k.acc
-join fsn.filing lf on lf.id = bf.id or ("""
+with k as (
+    select u.*, array(select t.id from fsn.tag t where t.tag = u.tag) as tag_ids
+    from unnest(%(acc)s::text[], %(tag)s::text[], %(ddate)s::date[], %(qtrs)s::int[]) as u(acc, tag, ddate, qtrs)
+), p as (
+    select distinct k.acc, k.ddate, k.qtrs, bf.id as bf_id from k join fsn.filing bf on bf.accession = k.acc
+), f as (
+    select p.acc, p.ddate, p.qtrs, bf.id, bf.accession, bf.accepted
+    from p join fsn.filing bf on bf.id = p.bf_id
+    union all
+    select k.acc, k.ddate, k.qtrs, lf.id, lf.accession, lf.accepted
+    from p as k join fsn.filing bf on bf.id = k.bf_id
+    join fsn.filing lf on """
     + FACE_FILING_SQL.format(
         d="k.ddate", q="k.qtrs", inst="%(inst)s::text[]", flow="%(flow)s::text[]"
     )
-    + """)
+    + """
+)
+select k.acc, k.tag, k.ddate::text, k.qtrs, lf.accession, lf.accepted, lv.value, lv.dcml
+from k join f as lf on lf.acc = k.acc and lf.ddate = k.ddate and lf.qtrs = k.qtrs
 left join lateral (
     select later.value, later.dcml
-    from fsn.tag lt join fsn.value later on later.filing_id = lf.id and later.tag_id = lt.id and later.ddate = k.ddate
-                                        and later.qtrs = k.qtrs and later.dim_id = 0 and coalesce(later.coreg, '') = ''
-                                        and later.value is not null
-    where lt.tag = k.tag
+    from fsn.value later
+    where later.filing_id = lf.id and later.tag_id = any(k.tag_ids) and later.ddate = k.ddate and later.qtrs = k.qtrs
+      and later.dim_id = 0 and coalesce(later.coreg, '') = '' and later.value is not null
     order by later.dcml desc nulls last, later.iprx
     limit 1
 ) lv on true
 """
 )
+
+
+# The face lines of a filing's elements (fsn.line holds the face statements only), each with its own calc parents in that filing:
+# the evidence tag_equivalence.face_successor reads to accept a renamed element as the same printed line.
+FACE_LINES_SQL = """
+select f.accession, t.tag, l.stmt, l.report, l.line, coalesce(l.plabel, ''),
+       coalesce(array_agg(distinct pt.tag || ':' || ca.weight) filter (where pt.tag is not null), '{}')
+from fsn.filing f
+join fsn.line l on l.filing_id = f.id
+join fsn.tag t on t.id = l.tag_id
+left join fsn.calc_arc ca on ca.filing_id = f.id and ca.child_tag_id = l.tag_id
+left join fsn.tag pt on pt.id = ca.parent_tag_id
+where f.accession = any(%(acc)s) and t.tag = any(%(tags)s)
+group by 1, 2, 3, 4, 5, 6
+"""
 
 
 def _same_at_precision(a: Decimal, b: Decimal, d: int) -> bool:
@@ -831,7 +870,9 @@ def restate_decisions(
         {
             (acc, t, pe, q)
             for dp, _, pe, q, acc, ks, _ in todo
-            for t in [x for x, _, _ in ks] + identity_tags(dp)
+            for t in [x for x, _, _ in ks]
+            + [e for x, _, _ in ks for e in teq.successors(x)]
+            + identity_tags(dp)
         }
     )
     if not allkeys:
@@ -839,13 +880,17 @@ def restate_decisions(
     rows: dict[tuple, list[tuple]] = defaultdict(list)
     for r in source.restate_prints(allkeys):
         rows[(r[0], r[1], r[2], int(r[3]))].append(r)
-    out = []
+    prepared = []
     for dp, fy, pe, q, acc, ks, shown in todo:
         by_filing: dict[str, tuple[Any, dict[str, tuple]]] = {}
         base_got: dict[
             str, tuple
         ] = {}  # the filing the shown copy came from (RESTATE_PRINTS_SQL returns it as lf = bf)
-        for t in [x for x, _, _ in ks] + identity_tags(dp):
+        for t in (
+            [x for x, _, _ in ks]
+            + [e for x, _, _ in ks for e in teq.successors(x)]
+            + identity_tags(dp)
+        ):
             for r in rows.get((acc, t, pe, q), ()):
                 if r[4] == acc:
                     base_got[t] = r
@@ -854,9 +899,28 @@ def restate_decisions(
         if not by_filing:
             continue
         later_acc, (_, got) = max(by_filing.items(), key=lambda kv: kv[1][0])
+        prepared.append((dp, fy, pe, q, acc, ks, shown, later_acc, got, base_got))
+    renamed = _renamed_parts(prepared, source)
+    out = []
+    for dp, fy, pe, q, acc, ks, shown, later_acc, got, base_got in prepared:
+        ren = renamed.get((acc, later_acc), {})
+        mine = {t for t, _, _ in ks}
+        swap = {
+            t: ren[t]
+            for t, _, _ in ks
+            if (got.get(t) is None or got[t][6] is None)
+            and t in ren
+            and ren[t] not in mine
+            and got.get(ren[t]) is not None
+            and got[ren[t]][6] is not None
+        }
+        if len(set(swap.values())) < len(swap):
+            swap = {}  # two parts onto one renamed line: never double count
+        if swap:
+            got = {**got, **{t: got[e] for t, e in swap.items()}}
         missing = [t for t, _, _ in ks if got.get(t) is None or got[t][6] is None]
-        used = tuple((t, sg) for t, _, sg in ks)
-        how = f"{'+'.join(t for t, _, _ in ks)} at {pe}"
+        used = tuple((swap.get(t, t), sg) for t, _, sg in ks)
+        how = f"{'+'.join(t + (f'=>{swap[t]}' if t in swap else '') for t, _, _ in ks)} at {pe}"
         if missing:
             ident = _identity_total(dp, got, base_got, shown)
             if ident[0] != "ok":
@@ -913,6 +977,44 @@ def restate_decisions(
     return out
 
 
+def _renamed_parts(
+    prepared: list[tuple], source
+) -> dict[tuple[str, str], dict[str, str]]:
+    """(base accession, later accession) -> {old part tag: the one successor element (tag_equivalence map) the two filings'
+    face lines show to be the same printed line}. Only parts the later filing lacks, with a map successor it prints, are
+    asked; a source without face_lines (an older bundle) renames nothing and the cell stays REVIEW."""
+    want: dict[tuple[str, str], dict[str, tuple[str, ...]]] = {}
+    for _dp, _fy, _pe, _q, acc, ks, _shown, later_acc, got, _base in prepared:
+        for t, _, _ in ks:
+            if got.get(t) is not None and got[t][6] is not None:
+                continue
+            cands = tuple(
+                e
+                for e in teq.successors(t)
+                if got.get(e) is not None and got[e][6] is not None
+            )
+            if cands:
+                want.setdefault((acc, later_acc), {})[t] = cands
+    if not want or not hasattr(source, "face_lines"):
+        return {}
+    accs = sorted({a for pair in want for a in pair})
+    tags = sorted({x for m in want.values() for t, cs in m.items() for x in (t, *cs)})
+    lines: dict[str, dict[str, list[teq.FaceLine]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for r in source.face_lines(accs, tags):
+        lines[r[0]][r[1]].append(
+            (str(r[2]), int(r[3]), int(r[4]), str(r[5] or ""), frozenset(r[6] or ()))
+        )
+    out: dict[tuple[str, str], dict[str, str]] = {}
+    for (acc, later_acc), m in want.items():
+        for t, cs in m.items():
+            new = teq.face_successor(t, cs, lines[acc], lines[later_acc])
+            if new is not None:
+                out.setdefault((acc, later_acc), {})[t] = new
+    return out
+
+
 def restate_findings(cells, source) -> list[Finding]:
     """The shared check as findings. The decision itself is restate_decisions: the resolver's authority rule
     (mapper/cell_rules) reads that same one, never a copy."""
@@ -945,10 +1047,17 @@ class SqlFactSource:
         self.timeout_ms = timeout_ms
 
     def _q(self, sql: str, params: dict):
+        """One read under this source's statement_timeout; the caller's own timeout is restored afterwards, so a resolver
+        connection that set 900s (tagmap-plan) is not left at this source's cap for its remaining statements and companies."""
         with self.conn.cursor() as cur:
+            cur.execute("select current_setting('statement_timeout')")
+            prev = cur.fetchone()[0]
             cur.execute(f"set statement_timeout = {int(self.timeout_ms)}")
             cur.execute(sql, params)
-            return cur.fetchall()
+            rows = cur.fetchall()
+            # on success only: a failed read raises, and inside a transaction its rollback reverts the SET
+            cur.execute("select set_config('statement_timeout', %s, false)", (prev,))
+            return rows
 
     def _qc(self, sql: str, params: dict):
         """_q for the draw checker's three per-filing reads: rows come from the local read cache (egress fix,
@@ -1026,6 +1135,11 @@ class SqlFactSource:
             },
         )
 
+    def face_lines(self, accessions, tags):
+        return self._q(
+            FACE_LINES_SQL, {"acc": sorted(set(accessions)), "tags": sorted(set(tags))}
+        )
+
     def report_pages(self, accessions):
         rows = self._q(REPORT_PAGES_SQL, {"acc": sorted(set(accessions))})
         return {acc: set(p) for acc, p in rows}
@@ -1098,6 +1212,10 @@ class BundleFactSource:
             for r in self.b.get("restate_prints", [])
             if (r[0], r[1], r[2], int(r[3])) in ks
         ]
+
+    def face_lines(self, accessions, tags):
+        acc, tg = set(accessions), set(tags)
+        return [r for r in self.b.get("face_lines", []) if r[0] in acc and r[1] in tg]
 
     def report_pages(self, accessions):
         acc = set(accessions)
@@ -1430,10 +1548,14 @@ class DebtCheck:
     evidence: str
 
 
-def check_debt(c: Cell, facts: list[Fact]) -> DebtCheck:
+def check_debt(
+    c: Cell, facts: list[Fact], calc: list[dck.CalcArc] | None = None
+) -> DebtCheck:
     """Rebuild total_debt from the cited filing's own facts at the year end: every undimensioned
     face debt-family fact presented on the balance sheet, plus the lease total from the notes
-    unless the face debt tags already include leases or carry the lease lines themselves."""
+    unless the face debt tags already include leases or carry the lease lines themselves, or the
+    filing's own calculation tree puts the lease inside a face debt line (`calc`: SCHW FY2020
+    LongTermDebt 13,632 = SeniorNotes + FinanceLeaseLiability 6 - discounts, 0000316709-21-000012)."""
     acc = c.parts[0].accession if c.parts else c.accession
     at = [
         f
@@ -1469,7 +1591,21 @@ def check_debt(c: Cell, facts: list[Fact]) -> DebtCheck:
         if (set(face) & (LEASE_INCLUSIVE_FACE | LEASE_TAGS))
         else "no lease facts"
     )
-    if not set(face) & (LEASE_INCLUSIVE_FACE | LEASE_TAGS):
+    inside = sorted(
+        {
+            (a.child, a.parent)
+            for a in calc or ()
+            if a.accession == acc
+            and a.parent in face
+            and a.child in LEASE_TAGS
+            and a.weight > 0
+        }
+    )
+    if inside and not set(face) & (LEASE_INCLUSIVE_FACE | LEASE_TAGS):
+        lease_ev = "leases inside face lines by the filing's calc: " + ", ".join(
+            f"{ch} in {pa}" for ch, pa in inside
+        )
+    elif not set(face) & (LEASE_INCLUSIVE_FACE | LEASE_TAGS):
         tot = sorted(
             (
                 f
@@ -1963,7 +2099,9 @@ class Run:
             or self.pending_reads
             or any(d.result == "REVIEW" for d in self.debt)
             or any(d.result in ("LOCATOR", "NOT_FOUND") for d in self.derived)
-            or any(f.severity == "REVIEW" for f in self.hides)
+            # every REVIEW finding of every finding list (gate holds the restate check, badges and the source
+            # controls; hides the hide checks): PFE 2026-12-06 printed PASS over 6 REVIEW restate findings in gate
+            or any(f.severity == "REVIEW" for f in self.gate + self.hides)
         ):
             return "REVIEW"
         return "PASS"
@@ -2169,7 +2307,9 @@ def certify(
         else check_cell(c, facts, face, rpages)
         for c in p.sample
     ]
-    run.debt = [check_debt(c, facts) for c in p.debt]
+    debt_acc = {c.parts[0].accession if c.parts else c.accession for c in p.debt}
+    debt_calc = dck.read_calc(source, {a for a in debt_acc if a})
+    run.debt = [check_debt(c, facts, debt_calc) for c in p.debt]
     run.reads = dict(reads or {})
     try:
         run.auto = auto_check(p.sample, source)

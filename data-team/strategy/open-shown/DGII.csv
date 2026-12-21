@@ -1,0 +1,13 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+blank,1605,DGII,1642,capex,2024,2024-09-30,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,1605,DGII,1642,capex,2025,2025-09-30,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,1605,DGII,1642,capex,2026,2026-09-30,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+proof,1605,DGII,1642,cost_of_revenue,2015,2015-09-30,DISAGREE,identity_break,"identity gross_profit breaks: 98434000.0000 vs 97121000 (diff 1313000.0000, tolerance 1500)",105413000.0000,0000854775-17-000020,R2.htm,CostOfGoodsSold=99842000@0000854775-17-000020#R2;CostOfServices=5571000@0000854775-17-000020#R2
+proof,1605,DGII,1642,cost_of_revenue,2017,2017-09-30,DISAGREE,identity_break,"identity gross_profit breaks: 86880000 vs 87233000 (diff -353000, tolerance 10500)",94460000,0000854775-17-000020,R2.htm,CostOfGoodsAndServicesSoldAmortization=1444000@0000854775-17-000020#R2;CostOfGoodsSold=85369000@0000854775-17-000020#R2;CostOfServices=7647000@0000854775-17-000020#R2
+proof,1605,DGII,1642,gross_profit,2015,2015-09-30,DISAGREE,identity_break,"identity gross_profit breaks: 98434000.0000 vs 97121000 (diff 1313000.0000, tolerance 1500)",97121000,0000854775-17-000020,R2.htm,
+proof,1605,DGII,1642,gross_profit,2017,2017-09-30,DISAGREE,identity_break,"identity gross_profit breaks: 86880000 vs 87233000 (diff -353000, tolerance 10500)",87233000,0000854775-19-000022,R2.htm,
+proof,1605,DGII,1642,revenue,2015,2015-09-30,DISAGREE,identity_break,"identity gross_profit breaks: 98434000.0000 vs 97121000 (diff 1313000.0000, tolerance 1500)",203847000,0000854775-17-000020,R2.htm,
+proof,1605,DGII,1642,revenue,2017,2017-09-30,DISAGREE,identity_break,"identity gross_profit breaks: 86880000 vs 87233000 (diff -353000, tolerance 10500)",181340000,0000854775-19-000022,R2.htm,
+blank,1605,DGII,1642,sbc,2024,2024-09-30,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,1605,DGII,1642,sbc,2025,2025-09-30,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,1605,DGII,1642,sbc,2026,2026-09-30,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,

@@ -163,6 +163,7 @@ def cmd_plan_tickers(a, conn, members) -> int:
         },
         "pending_items": pending,
         "resolver_batch": "",
+        "resolver_queue": "",
         "matrix": {"shard": list(range(max(1, min(a.shards, pending or 1))))},
     }
     print(json.dumps(out))
@@ -191,6 +192,22 @@ def sync_exception_queue(conn) -> dict:
         return {"error": f"{type(e).__name__}: {e}"[:300]}
 
 
+def guarded_producer(name: str, run, conn):
+    """A producer that READS for events (new_filings) is retried by the next plan run; a statement timeout in it must not stop
+    the plan, the unblock and the sweep. Loud: stderr and {"error": ...} in the plan JSON, never a silent 0."""
+    try:
+        return run()
+    except psycopg.Error as e:
+        try:
+            conn.rollback()
+        except psycopg.Error:
+            pass
+        print(
+            f"WARNING producer {name} failed: {type(e).__name__}: {e}", file=sys.stderr
+        )
+        return {"error": f"{type(e).__name__}: {e}"[:300]}
+
+
 def cmd_plan(a, conn) -> int:
     members = cohort.resolve(conn, a.ranks)
     queue_sync = (
@@ -203,24 +220,31 @@ def cmd_plan(a, conn) -> int:
         "ranks": a.ranks,
         "exception_queue": queue_sync,
     }
+    # first, from repo files only: a later producer failing must never keep resolved companies blocked (run 47646221452
+    # stopped in new_filings and 1,638 items stayed blocked_on_resolver while main held 856 resolver files)
+    out["unblocked_resolver"] = planner.unblock_resolved(
+        conn, producers.resolver_ready(members)
+    )
     out["templates"] = producers.seed_templates(conn, members, write=not a.dry_run)
     out["proof_rule_events"], cur_rules, selectorless = producers.proof_rule_versions(
         conn
     )
     if getattr(a, "canary_label", ""):
         out["canary"] = producers.canary_events(conn, members, a.canary_label)
-    out["new_filing_events"] = producers.new_filings(conn, members)
+    out["new_filing_events"] = guarded_producer(
+        "new_filings", lambda: producers.new_filings(conn, members), conn
+    )
     out["rank_change_events"] = producers.rank_changes(conn, members, a.ranks)
     if a.base and a.head:
         out["rule_changes"] = producers.rule_changes(conn, members, a.base, a.head)
     ciks = {m.cik for m in members}
-    out["unblocked_resolver"] = planner.unblock_resolved(
-        conn, producers.resolver_ready(members)
-    )
     miss = producers.resolver_missing(conn, members)
     out["resolver_missing"] = len(miss)
-    # ONE batch per run, in rank order: resolver-data-refresh commits once per batch, never once per company
-    out["resolver_batch"] = ",".join(m.ticker for m in miss[: a.resolver_batch])
+    # ONE batch per dispatch, in rank order: resolver-data-refresh commits once per batch, never once per company, and drains
+    # resolver_queue itself, one batch after another (the orchestrator no longer paces the backlog)
+    out["resolver_batch"], out["resolver_queue"] = producers.resolver_dispatch(
+        miss, a.resolver_batch, waiting=producers.resolver_waiting(conn)
+    )
     rep = planner.plan_events(
         conn,
         planner.ProofRuleUsage(

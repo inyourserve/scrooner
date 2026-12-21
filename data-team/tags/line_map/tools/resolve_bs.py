@@ -27,7 +27,9 @@ ROLES_CSV = os.environ.get('ROLES_CSV', os.path.join(HERE, '..', 'rules', 'roles
 ROLES = {r['data_point']: r for r in csv.DictReader(open(ROLES_CSV))}
 FAMILY = ('cash_and_equivalents', 'accounts_receivable', 'inventory', 'accounts_payable', 'goodwill', 'intangible_assets', 'ppe_net', 'shares_outstanding')
 COMPONENT = re.compile(r'^(Inventory(FinishedGoods|RawMaterials|WorkInProcess|Gross)|InventoryFinishedGoodsNetOfReserves)')
-EQ_STOP = re.compile(r'(?i)preferred|treasury|restricted|unvested|nonvoting')
+# nonvoting common stock is an economic class (SCHW's TD Bank nonvoting shares share dividends and EPS with voting common):
+# it counts in the class sum; a class without economic rights is left out only by rules/non_economic_share_classes.csv
+EQ_STOP = re.compile(r'(?i)preferred|treasury|restricted|unvested')
 WIDER_LB = re.compile(r'(?i)\band (other|prepaid|accrued)\b|\bother assets\b')
 CLASS_SEG = re.compile(r'ClassOfStock=([A-Za-z0-9_]+)')
 
@@ -249,6 +251,21 @@ def shares(f, notes, bsby):
         return dict(status='derived', value=v, nodes=f"CommonStockSharesIssued={D(iss[5])} [R{iss[0]}.htm:{iss[1]}]; -{tre[2]}={D(tre[5])} [R{tre[0]}.htm:{tre[1]}]",
                     why=f"the balance-sheet parenthetical prints shares issued ('{iss[3]}') and treasury shares ('{tre[3]}'), not outstanding: issued - treasury (ruling C2)",
                     rule='derived_issued_less_treasury')
+    # X67 by class with one treasury count (SCHW FY2022-25, approver FAIL a1637b23c): the parenthetical prints shares issued
+    # per class (voting CommonStock 2,023,295,180, NonvotingCommonStock 50,893,695) and ONE undimensioned treasury count
+    # (221,033,042), no outstanding count: outstanding = sum of the classes' issued - the all-class treasury, one filing and
+    # column. Only when no class prints its own treasury count and every class is economic (a non-economic class's share
+    # of the undimensioned treasury is unknown).
+    iss_cls = [(k, per[k]['iss']) for k in per if 'iss' in per[k]]
+    if (iss is None and tre is not None and iss_cls and not any('tre' in per[k] for k in per)
+            and not any(k.split('=', 1)[1] in noneco for k in per)):
+        tot_iss = sum(iv for _k, (_t, iv, _r) in iss_cls)
+        if tot_iss > D(tre[5]) >= 0:
+            nodes = [f"{it}[{k}]={iv} [{ir}]" for k, (it, iv, ir) in iss_cls] + [f"-{tre[2]}={D(tre[5])} [R{tre[0]}.htm:{tre[1]}]"]
+            return dict(status='derived', value=tot_iss - D(tre[5]), nodes='; '.join(nodes),
+                        why=f"the balance-sheet parenthetical prints shares issued per class ({len(iss_cls)} classes) and one all-class treasury count ('{tre[3]}'), "
+                            'not outstanding: sum of class issued - treasury (ruling C2)',
+                        rule='derived_issued_less_treasury')
     return None
 
 

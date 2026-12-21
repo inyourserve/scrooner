@@ -77,6 +77,11 @@ def test_refuses_bad_certificates(tmp_path):
 
     run(sampled_marked_match, "evidence sampled with result MATCH")
 
+    def review_under_pass(d, cov):
+        d["gate"].append({"data_point": "revenue", "fiscal_year": "2022", "severity": "REVIEW", "detail": "restate"})
+
+    run(review_under_pass, "FAIL/REVIEW gate finding")
+
     def bound_n(d, cov):
         d["bound"]["n"] = 33
 

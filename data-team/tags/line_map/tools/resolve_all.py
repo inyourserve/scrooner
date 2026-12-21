@@ -833,6 +833,34 @@ INT_DIV_LINES = _int_div_lines()
 NET_II = re.compile(r'^(InterestIncomeExpense\w*Net|InterestRevenueExpenseNet)$')   # META 'Interest income, net': an interest part, never interest income
 
 
+def is_interest_child(c, accession=''):
+    """A calc child of an other-income line that is interest (expense, pure interest income, or interest-and-dividend income). Pure."""
+    return bool(resolve_is.IE_TAG.match(c) or PURE_II.match(c) or c == 'InvestmentIncomeInterestAndDividend' or (accession, c) in INT_DIV_LINES)
+
+
+def company_calc_kids(r, tag, F, by_cik=None, arcs_of=None):
+    """X146: (children, accession) of `tag`'s calc breakdown in the company's other filing nearest the row's period (same cik), or
+    ([], '') when no other filing breaks the element down. The element is the same line across the company's filings. `by_cik`
+    (cik -> filings) and `arcs_of` (accession -> parsed arcs) are optional caches. Pure."""
+    me = F[r['accession']]
+    cik, pe = me.get('cik'), me.get('p') or ''
+    if by_cik is None:
+        by_cik = collections.defaultdict(list)
+        for f in F.values(): by_cik[f.get('cik')].append(f)
+    arcs_of = {} if arcs_of is None else arcs_of
+    best = None
+    for f in by_cik.get(cik, ()):
+        a = f['a']
+        if a == r['accession']: continue
+        if a not in arcs_of: arcs_of[a] = parse(f)[1]
+        kids = [(c, w) for g in arcs_of[a].get(tag, {}).values() for c, w in g]
+        if not kids: continue
+        try: gap = abs((date.fromisoformat(f.get('p') or '') - date.fromisoformat(pe)).days)
+        except ValueError: continue
+        if best is None or (gap, a) < best[0]: best = ((gap, a), kids)
+    return (best[1], best[0][1]) if best else ([], '')
+
+
 def apply_other_income_split(rows, filings, notefacts):
     """Dhairya ruling 2026-11-16 (PANW, BMY; founder decision: combined lines are split, not chosen): an other-income line whose own
     calc breakdown in the filing names interest income or interest expense with undimensioned values (PANW 'Other income, net' =
@@ -840,6 +868,8 @@ def apply_other_income_split(rows, filings, notefacts):
     serves other_income_expense_net as the line less those interest parts, every part cited; interest_income / interest_expense serve
     the same note amounts (their own rows). Without such a breakdown the line is served under the label rule."""
     F = {f['a']: f for f in filings}
+    by_cik, arcs_of = collections.defaultdict(list), {}
+    for f in filings: by_cik[f.get('cik')].append(f)
     by = {(x['accession'], x['data_point']): x for x in rows if (x.get('column') or 'own') == 'own'}
     for r in rows:
         if r['data_point'] != 'other_income_expense_net' or r['status'] not in ('mapped', 'combined') or (r.get('column') or 'own') != 'own' or r['accession'] not in F: continue
@@ -852,17 +882,35 @@ def apply_other_income_split(rows, filings, notefacts):
         L, arcs = parse(F[r['accession']])
         notes = note_facts(notefacts.get(r['accession']))
         kids = [(c, w) for g in arcs.get(tag, {}).values() for c, w in g]
+        src = ''
+        if not kids:
+            # X146 (.97, approver FAIL LLY 2026-11-29): the filing's own calc gives the line no breakdown (LLY FY2025 10-K 'Other-net,
+            # (income) expense' NonoperatingIncomeExpense -571M, while the same filing tags InterestExpenseNonoperating 895M). The same
+            # element's breakdown in the company's nearest other filing is the line's structure (LLY FY2024: NonoperatingIncomeExpense =
+            # ... - InterestExpenseNonoperating + InvestmentIncomeInterest + ...)
+            kids, src = company_calc_kids(r, tag, F, by_cik, arcs_of)
+            # an interest child printed on this filing's own face is its own line here, not inside the other line: no borrowed structure
+            if any(l['tag'] == c for l in L if l['st'] == 'IS' for c, _ in kids if is_interest_child(c, r['accession'])): kids, src = [], ''
         # Dhairya 2026-11-17 call 2: a line printed as interest and dividends income is interest income for the band (MSFT 'Interest and dividends
         # income', AAPL): the element InvestmentIncomeInterestAndDividend always; another element when the filing prints it so (rules/interest_dividend_lines.csv)
-        ints = [(c, w, notes.get((c, 4))) for c, w in kids if (resolve_is.IE_TAG.match(c) or PURE_II.match(c) or c == 'InvestmentIncomeInterestAndDividend'
-                or (r['accession'], c) in INT_DIV_LINES) and notes.get((c, 4)) is not None]
-        if not ints or all(v == 0 for _, _, v in ints): continue
+        named = [(c, w) for c, w in kids if is_interest_child(c, r['accession'])]
+        ints = [(c, w, notes.get((c, 4))) for c, w in named if notes.get((c, 4)) is not None]
+        if r['status'] == 'mapped' and named and len(ints) < len(named):
+            # X146: a printed 'other' line whose calc children include interest is never served as printed. Without a fact in this filing
+            # for every interest child its structure names, it cannot be split ex-interest: the cell stays open (no_role), never as_printed
+            miss = [c for c, _ in named if notes.get((c, 4)) is None]
+            r.update(status='no_role', value=None,
+                     why=(r.get('why') or '') + f"; the line holds interest (its calc breakdown{' in ' + src if src else ' in the filing'} names "
+                     + ', '.join(c for c, _ in named) + f") and this filing has no fact for {', '.join(miss)}: it cannot be served ex-interest, and is never served as printed (X146)")
+            r['flags'] = ';'.join(x for x in (r.get('flags', ''), 'interest_inside_unsplit') if x)
+            continue
+        if not ints or all(v == 0 for _, _, v in ints) or (src and len(ints) < len(named)): continue
         val = sg * (lv - sum((w * v for _, w, v in ints), D(0)))
         r.update(status='component_sum', value=val, tags='+'.join([tag] + [c for c, _, _ in ints]),
                  nodes='; '.join([f"{'-' if sg < 0 else ''}{tag}={lv} [{re.sub(r'^R(\d+):', r'R\1.htm:', m.group(3))}]"] +
                                  [f"{'-' if -sg * w < 0 else ''}{c}={v} [NOTE]" for c, w, v in ints]),
-                 why=(r.get('why') or '') + "; the line holds interest (its calc breakdown in the filing names " + ', '.join(c for c, _, _ in ints) + "): other income is the line less the interest parts, served on their own data points (ruling 2026-11-16)")
-        r['flags'] = ';'.join(x for x in (r.get('flags', ''), 'interest_split') if x)
+                 why=(r.get('why') or '') + f"; the line holds interest (its calc breakdown{' in ' + src if src else ' in the filing'} names " + ', '.join(c for c, _, _ in ints) + "): other income is the line less the interest parts, served on their own data points (ruling 2026-11-16)")
+        r['flags'] = ';'.join(x for x in (r.get('flags', ''), 'interest_split', 'company_calc' if src else '') if x)
         # the interest parts serve their own data points where those are still a reason (ruling: both from the same filing)
         for dp_, pick in (('interest_income', lambda c: PURE_II.match(c) and not NET_II.match(c)), ('interest_expense', lambda c: resolve_is.IE_TAG.match(c))):
             got = [(c, v) for c, w, v in ints if pick(c)]

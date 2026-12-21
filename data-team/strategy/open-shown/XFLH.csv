@@ -1,0 +1,2 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+blank,3182,XFLH,5036,operating_expenses,2026,2026-08-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,

@@ -171,6 +171,17 @@ def parse(json_path: Path, repo_root: Path) -> Certificate:
         raise ValueError(
             f"{name}: verdict is {doc['verdict']}, only PASS certificates are loaded"
         )
+    open_findings = [
+        g for g in doc.get("gate") or () if g.get("severity") in ("FAIL", "REVIEW")
+    ]
+    if open_findings:
+        # The stated verdict is not trusted alone: a PASS over any FAIL or REVIEW gate finding (PFE 2026-12-06: six
+        # REVIEW restate findings under a PASS) would load cells no one read.
+        g = open_findings[0]
+        raise ValueError(
+            f"{name}: verdict PASS but {len(open_findings)} FAIL/REVIEW gate finding(s), first "
+            f"{g.get('severity')} {g.get('data_point')} {g.get('fiscal_year')}: {g.get('detail')}"
+        )
     if doc["company_id"] is None:
         raise ValueError(
             f"{name}: company_id is null (certificate made without --request)"

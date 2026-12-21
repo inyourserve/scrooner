@@ -1,0 +1,13 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+verifier_check,1041,CRUS,1434,amortization_of_intangibles,2015,2015-03-28,PROVEN,,verifier self-check gate: shown cell has no accession or R page,18200000,0001193125-15-201883,,
+verifier_check,1041,CRUS,1434,amortization_of_intangibles,2016,2016-03-26,PROVEN,,verifier self-check gate: shown cell has no accession or R page,35700000,0001193125-16-602269,,
+verifier_check,1041,CRUS,1434,amortization_of_intangibles,2017,2017-03-25,PROVEN,,verifier self-check gate: shown cell has no accession or R page,37400000,0001193125-17-181625,,
+verifier_check,1041,CRUS,1434,amortization_of_intangibles,2018,2018-03-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,53700000,0000772406-18-000007,,
+verifier_check,1041,CRUS,1434,amortization_of_intangibles,2019,2019-03-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,47800000,0000772406-19-000008,,
+verifier_check,1041,CRUS,1434,amortization_of_intangibles,2020,2020-03-28,PROVEN,,verifier self-check gate: shown cell has no accession or R page,28300000,0000772406-20-000007,,
+verifier_check,1041,CRUS,1434,amortization_of_intangibles,2021,2021-03-27,PROVEN,,verifier self-check gate: shown cell has no accession or R page,14500000,0000772406-21-000013,,
+verifier_check,1041,CRUS,1434,amortization_of_intangibles,2022,2022-03-26,PROVEN,,verifier self-check gate: shown cell has no accession or R page,29000000,0000772406-22-000014,,
+verifier_check,1041,CRUS,1434,amortization_of_intangibles,2023,2023-03-25,PROVEN,,verifier self-check gate: shown cell has no accession or R page,33700000,0000772406-23-000019,,
+verifier_check,1041,CRUS,1434,amortization_of_intangibles,2024,2024-03-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,9000000,0000772406-24-000031,,
+verifier_check,1041,CRUS,1434,amortization_of_intangibles,2025,2025-03-29,PROVEN,,verifier self-check gate: shown cell has no accession or R page,7600000,0000772406-25-000014,,
+verifier_check,1041,CRUS,1434,amortization_of_intangibles,2026,2026-03-28,PROVEN,,verifier self-check gate: shown cell has no accession or R page,7600000,0000772406-26-000018,,

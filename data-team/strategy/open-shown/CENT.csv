@@ -1,0 +1,31 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+blank,1567,CENT,1773,shares_outstanding,2015,2015-09-26,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,0001193125-15-399914,,
+blank,1567,CENT,1773,shares_outstanding,2016,2016-09-24,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,0001628280-16-021764,,
+blank,1567,CENT,1773,shares_outstanding,2017,2017-09-30,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,0000887733-17-000014,,
+blank,1567,CENT,1773,shares_outstanding,2018,2018-09-29,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,0000887733-18-000016,,
+blank,1567,CENT,1773,shares_outstanding,2019,2019-09-28,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,0000887733-19-000016,,
+blank,1567,CENT,1773,shares_outstanding,2020,2020-09-26,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,0000887733-20-000014,,
+blank,1567,CENT,1773,shares_outstanding,2021,2021-09-25,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,0000887733-21-000016,,
+blank,1567,CENT,1773,shares_outstanding,2022,2022-09-24,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,0000887733-22-000017,,
+blank,1567,CENT,1773,shares_outstanding,2023,2023-09-30,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,0000887733-23-000017,,
+blank,1567,CENT,1773,shares_outstanding,2024,2024-09-28,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
+blank,1567,CENT,1773,shares_outstanding,2025,2025-09-27,BLANK,no_docmap,,,,,
+proof,1567,CENT,1773,total_debt,2020,2020-09-26,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 200000.0000 not in the claim,694053000,0000887733-20-000014,R2.htm,LongTermDebtCurrent=97000@0000887733-20-000014#R2;LongTermDebtNoncurrent=693956000@0000887733-20-000014#R2
+proof,1567,CENT,1773,total_debt,2021,2021-09-25,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 100000.0000 not in the claim,1185764000,0000887733-21-000016,R2.htm,LongTermDebtCurrent=1081000@0000887733-21-000016#R2;LongTermDebtNoncurrent=1184683000@0000887733-21-000016#R2
+proof,1567,CENT,1773,total_debt,2024,2024-09-28,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 300000.0000 not in the claim,1190048000,0000887733-24-000029,R3.htm,LongTermDebtCurrent=239000@0000887733-24-000029#R3;LongTermDebtNoncurrent=1189809000@0000887733-24-000029#R3
+proof,1567,CENT,1773,total_debt,2025,2025-09-27,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 100000.0000 not in the claim,1191703000,0000887733-25-000041,R3.htm,
+proof,1567,CENT,1773,total_debt,2026,2026-09-26,DISAGREE,perimeter_incomplete,total_debt perimeter incomplete: the filing prints FinanceLeaseLiability 100000.0000 not in the claim,1193525000,0000887733-26-000027,R3.htm,LongTermDebtCurrent=56000@0000887733-26-000027#R3;LongTermDebtNoncurrent=1193469000@0000887733-26-000027#R3
+blank,1567,CENT,1773,total_liabilities,2015,2015-09-26,BLANK,not_presented_but_row_shown,"latest print: the FY+1 10-K 0001628280-16-021764 re-presents the year as 625217000.0000 (own filing 628374000.0000), recomputed from its own elements; one vintage per year (rulings 2026-11-17); filing checks: calc LiabilitiesAndStockholdersEquity: ok;calc CashAndCashEquivalentsPeriodIncreaseDecrease: ok",,0001628280-16-021764,R2.htm,
+blank,1567,CENT,1773,total_liabilities,2016,2016-09-24,BLANK,not_presented_but_row_shown,"latest print: the FY+1 10-K 0000887733-17-000014 re-presents the year as 626096000.0000 (own filing 657606000.0000), recomputed from its own elements; one vintage per year (rulings 2026-11-17); filing checks: calc LiabilitiesAndStockholdersEquity: ok;calc CashAndCashEquivalentsPeriodIncreaseDecrease: ok",,0000887733-17-000014,R2.htm,
+verifier_check,1567,CENT,1773,amortization_of_intangibles,2015,2015-09-26,PROVEN,,verifier self-check gate: shown cell has no accession or R page,4300000,0001193125-15-399914,,
+verifier_check,1567,CENT,1773,amortization_of_intangibles,2016,2016-09-24,PROVEN,,verifier self-check gate: shown cell has no accession or R page,5800000,0001628280-16-021764,,
+verifier_check,1567,CENT,1773,amortization_of_intangibles,2017,2017-09-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,8800000,0000887733-17-000014,,
+verifier_check,1567,CENT,1773,amortization_of_intangibles,2018,2018-09-29,PROVEN,,verifier self-check gate: shown cell has no accession or R page,12700000,0000887733-18-000016,,
+verifier_check,1567,CENT,1773,amortization_of_intangibles,2019,2019-09-28,PROVEN,,verifier self-check gate: shown cell has no accession or R page,14500000,0000887733-19-000016,,
+verifier_check,1567,CENT,1773,amortization_of_intangibles,2020,2020-09-26,PROVEN,,verifier self-check gate: shown cell has no accession or R page,14000000,0000887733-20-000014,,
+verifier_check,1567,CENT,1773,amortization_of_intangibles,2021,2021-09-25,PROVEN,,verifier self-check gate: shown cell has no accession or R page,16500000,0000887733-21-000016,,
+verifier_check,1567,CENT,1773,amortization_of_intangibles,2022,2022-09-24,PROVEN,,verifier self-check gate: shown cell has no accession or R page,35100000,0000887733-22-000017,,
+verifier_check,1567,CENT,1773,amortization_of_intangibles,2023,2023-09-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,34500000,0000887733-23-000017,,
+verifier_check,1567,CENT,1773,amortization_of_intangibles,2024,2024-09-28,PROVEN,,verifier self-check gate: shown cell has no accession or R page,34100000,0000887733-24-000029,,
+verifier_check,1567,CENT,1773,amortization_of_intangibles,2025,2025-09-27,PROVEN,,verifier self-check gate: shown cell has no accession or R page,27000000,0000887733-25-000041,,
+verifier_check,1567,CENT,1773,amortization_of_intangibles,2026,2026-09-26,PROVEN,,verifier self-check gate: shown cell has no accession or R page,27200000,0000887733-26-000027,,

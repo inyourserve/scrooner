@@ -53,8 +53,16 @@ def wait() -> None:
     """Block until the next request fits the budget. The entry point for callers without a client object."""
     global _shared
     if _shared is None:
-        _shared = limiter()
+        _shared = limiter(runner_rate())
     _shared.wait()
+
+
+def runner_rate() -> float | None:
+    """This runner's share of the ceiling when several runners fetch at once (the lock is per machine): env
+    SCROONER_SEC_RUNNER_RPS, e.g. "1" for resolver-data-refresh beside the orchestrator's 1/s ingest. It can only lower
+    the rate (limiter() clamps anything higher to the ceiling); unset or empty = the ceiling."""
+    env = (os.environ.get("SCROONER_SEC_RUNNER_RPS") or "").strip()
+    return float(env) if env else None
 
 
 SEC_URL_PREFIXES = (

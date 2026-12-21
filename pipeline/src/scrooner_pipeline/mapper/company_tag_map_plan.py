@@ -697,7 +697,11 @@ def run(
             except _PlanRollback:
                 break
             except Exception as exc:  # one company failing never hides the others; its transaction is rolled back
-                out[cid] = {"error": f"{type(exc).__name__}: {str(exc)[:300]}"}
+                # one line, DETAIL included: the flow and the orchestrator read this line (the duplicate key was on
+                # psycopg's second line and never reached the dead letter)
+                out[cid] = {
+                    "error": f"{type(exc).__name__}: {' '.join(str(exc).split())[:500]}"
+                }
                 break
     return out
 

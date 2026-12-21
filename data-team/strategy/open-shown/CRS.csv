@@ -1,0 +1,71 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+proof,479,CRS,249,cost_of_revenue,2017,2017-06-30,DISAGREE,shown_is_not_the_authoritative_copy,production shows 1513300000 (0000017843-17-000050) but the authoritative copy of this cell reads 1496800000 in 0000017843-19-000058,1513300000,0000017843-17-000050,R2.htm,
+proof,479,CRS,249,gross_profit,2016,2016-06-30,DISAGREE,identity_break,"identity gross_profit breaks: 278400000 vs 255900000 (diff 22500000, tolerance 600000)",255900000.0000,0000017843-16-000094,R2.htm,
+proof,479,CRS,249,operating_expenses,2017,2017-06-30,UNCHECKED,proof_unchecked,component sum not provable: part(s) ['RestructuringSettlementAndImpairmentProvisions'] not on the IS of 0000017843-19-000058 at 2017-06-30,179300000.0000,0000017843-19-000058,R2.htm,-GainLossOnSaleOfBusiness=-3200000@0000017843-19-000058#R2;SellingGeneralAndAdministrativeExpense=176100000@0000017843-19-000058#R2
+proof,479,CRS,249,operating_expenses,2018,2018-06-30,UNCHECKED,proof_unchecked,component sum not provable: part(s) ['RestructuringSettlementAndImpairmentProvisions'] not on the IS of 0000017843-20-000071 at 2018-06-30,193000000.0000,0000017843-20-000071,R2.htm,SellingGeneralAndAdministrativeExpense=193000000@0000017843-20-000071#R2;GoodwillImpairmentLoss=0@0000017843-20-000071#R2
+proof,479,CRS,249,revenue,2016,2016-06-30,DISAGREE,identity_break,"identity gross_profit breaks: 278400000 vs 255900000 (diff 22500000, tolerance 600000)",1813400000.0000,0000017843-16-000094,R2.htm,
+verifier_check,479,CRS,249,amortization_of_intangibles,2015,2015-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,9000000,0000017843-15-000026,,
+verifier_check,479,CRS,249,amortization_of_intangibles,2016,2016-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,7300000,0000017843-16-000094,,
+verifier_check,479,CRS,249,amortization_of_intangibles,2017,2017-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,6800000,0000017843-17-000050,,
+verifier_check,479,CRS,249,amortization_of_intangibles,2018,2018-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,6800000,0000017843-18-000047,,
+verifier_check,479,CRS,249,amortization_of_intangibles,2019,2019-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,7300000,0000017843-19-000058,,
+verifier_check,479,CRS,249,amortization_of_intangibles,2020,2020-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,8300000,0000017843-20-000071,,
+verifier_check,479,CRS,249,amortization_of_intangibles,2021,2021-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,6900000,0000017843-21-000030,,
+verifier_check,479,CRS,249,amortization_of_intangibles,2022,2022-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,6900000,0000017843-22-000019,,
+verifier_check,479,CRS,249,amortization_of_intangibles,2023,2023-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,6800000,0000017843-23-000021,,
+verifier_check,479,CRS,249,amortization_of_intangibles,2024,2024-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,6500000,0000017843-24-000014,,
+verifier_check,479,CRS,249,amortization_of_intangibles,2025,2025-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,5700000,0000017843-25-000021,,
+verifier_check,479,CRS,249,amortization_of_intangibles,2026,2026-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,5600000,0000017843-26-000034,,
+verifier_check,479,CRS,249,cash_paid_for_income_taxes,2015,2015-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,-27100000,0000017843-15-000026,,
+verifier_check,479,CRS,249,cash_paid_for_income_taxes,2016,2016-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,27900000,0000017843-16-000094,,
+verifier_check,479,CRS,249,cash_paid_for_income_taxes,2017,2017-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,-33300000,0000017843-17-000050,,
+verifier_check,479,CRS,249,cash_paid_for_income_taxes,2018,2018-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,33700000,0000017843-18-000047,,
+verifier_check,479,CRS,249,cash_paid_for_income_taxes,2019,2019-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,27500000,0000017843-19-000058,,
+verifier_check,479,CRS,249,cash_paid_for_income_taxes,2020,2020-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,29800000,0000017843-20-000071,,
+verifier_check,479,CRS,249,cash_paid_for_income_taxes,2021,2021-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,2100000,0000017843-21-000030,,
+verifier_check,479,CRS,249,cash_paid_for_income_taxes,2022,2022-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,-46100000,0000017843-22-000019,,
+verifier_check,479,CRS,249,cash_paid_for_income_taxes,2023,2023-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,9900000,0000017843-23-000021,,
+verifier_check,479,CRS,249,cash_paid_for_income_taxes,2024,2024-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,62800000,0000017843-24-000014,,
+verifier_check,479,CRS,249,cash_paid_for_income_taxes,2025,2025-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,93600000,0000017843-25-000021,,
+verifier_check,479,CRS,249,cash_paid_for_income_taxes,2026,2026-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,84800000,0000017843-26-000034,,
+verifier_check,479,CRS,249,cash_paid_for_interest,2015,2015-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,29000000,0000017843-15-000026,,
+verifier_check,479,CRS,249,cash_paid_for_interest,2016,2016-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,27500000,0000017843-16-000094,,
+verifier_check,479,CRS,249,cash_paid_for_interest,2017,2017-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,27700000,0000017843-17-000050,,
+verifier_check,479,CRS,249,cash_paid_for_interest,2018,2018-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,29500000,0000017843-20-000071,,
+verifier_check,479,CRS,249,cash_paid_for_interest,2019,2019-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,27600000,0000017843-20-000071,,
+verifier_check,479,CRS,249,cash_paid_for_interest,2020,2020-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,27000000,0000017843-20-000071,,
+verifier_check,479,CRS,249,cash_paid_for_interest,2021,2021-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,28200000,0000017843-21-000030,,
+verifier_check,479,CRS,249,cash_paid_for_interest,2022,2022-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,40500000,0000017843-22-000019,,
+verifier_check,479,CRS,249,cash_paid_for_interest,2023,2023-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,50900000,0000017843-23-000021,,
+verifier_check,479,CRS,249,cash_paid_for_interest,2024,2024-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,49200000,0000017843-24-000014,,
+verifier_check,479,CRS,249,cash_paid_for_interest,2025,2025-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,48400000,0000017843-25-000021,,
+verifier_check,479,CRS,249,cash_paid_for_interest,2026,2026-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,48200000,0000017843-26-000034,,
+verifier_check,479,CRS,249,interest_income,2015,2015-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,100000,0000017843-15-000026,,
+verifier_check,479,CRS,249,interest_income,2016,2016-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,200000,0000017843-16-000094,,
+verifier_check,479,CRS,249,interest_income,2017,2017-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,300000,0000017843-17-000050,,
+verifier_check,479,CRS,249,interest_income,2018,2018-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,300000,0000017843-18-000047,,
+verifier_check,479,CRS,249,interest_income,2019,2019-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,100000,0000017843-19-000058,,
+verifier_check,479,CRS,249,interest_income,2020,2020-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,100000,0000017843-20-000071,,
+verifier_check,479,CRS,249,interest_income,2025,2025-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,7500000,0000017843-25-000021,,
+verifier_check,479,CRS,249,other_income_expense_net,2015,2015-06-30,PROVEN,,verifier self-check gate: part InterestIncomeOperating has no accession or R page,5200000,0000017843-15-000026,R2.htm,OtherNonoperatingIncomeExpense=5300000@0000017843-15-000026#R2;-InterestIncomeOperating=100000@0000017843-15-000026#
+verifier_check,479,CRS,249,other_income_expense_net,2016,2016-06-30,PROVEN,,verifier self-check gate: part InterestIncomeOperating has no accession or R page,-2300000,0000017843-16-000094,R2.htm,OtherNonoperatingIncomeExpense=-2100000@0000017843-16-000094#R2;-InterestIncomeOperating=200000@0000017843-16-000094#
+verifier_check,479,CRS,249,other_income_expense_net,2017,2017-06-30,PROVEN,,verifier self-check gate: part InterestIncomeOperating has no accession or R page,-21800000,0000017843-19-000058,R2.htm,OtherNonoperatingIncomeExpense=-21500000@0000017843-19-000058#R2;-InterestIncomeOperating=300000@0000017843-19-000058#
+verifier_check,479,CRS,249,other_income_expense_net,2018,2018-06-30,PROVEN,,verifier self-check gate: part InterestIncomeOperating has no accession or R page,-1100000,0000017843-20-000071,R2.htm,OtherNonoperatingIncomeExpense=-800000@0000017843-20-000071#R2;-InterestIncomeOperating=300000@0000017843-20-000071#
+verifier_check,479,CRS,249,other_income_expense_net,2019,2019-06-30,PROVEN,,verifier self-check gate: part InterestIncomeOperating has no accession or R page,500000,0000017843-19-000058,R2.htm,OtherNonoperatingIncomeExpense=600000@0000017843-19-000058#R2;-InterestIncomeOperating=100000@0000017843-19-000058#
+verifier_check,479,CRS,249,other_income_expense_net,2020,2020-06-30,PROVEN,,verifier self-check gate: part InterestIncomeOperating has no accession or R page,500000,0000017843-20-000071,R2.htm,OtherNonoperatingIncomeExpense=600000@0000017843-20-000071#R2;-InterestIncomeOperating=100000@0000017843-20-000071#
+verifier_check,479,CRS,249,other_income_expense_net,2023,2023-06-30,PROVEN,,verifier self-check gate: part InterestIncomeOperating has no accession or R page,-7100000,0000017843-25-000021,R3.htm,OtherNonoperatingIncomeExpense=-6500000@0000017843-25-000021#R3;-InterestIncomeOperating=600000@0000017843-25-000021#
+verifier_check,479,CRS,249,other_income_expense_net,2025,2025-06-30,PROVEN,,verifier self-check gate: part InterestIncomeOperating has no accession or R page,-13600000,0000017843-25-000021,R3.htm,OtherNonoperatingIncomeExpense=-6100000@0000017843-25-000021#R3;-InterestIncomeOperating=7500000@0000017843-25-000021#
+verifier_check,479,CRS,249,research_and_development,2015,2015-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,18700000,0000017843-15-000026,,
+verifier_check,479,CRS,249,research_and_development,2016,2016-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,16300000,0000017843-16-000094,,
+verifier_check,479,CRS,249,research_and_development,2017,2017-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,16900000,0000017843-17-000050,,
+verifier_check,479,CRS,249,research_and_development,2018,2018-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,19300000,0000017843-18-000047,,
+verifier_check,479,CRS,249,research_and_development,2019,2019-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,23300000,0000017843-19-000058,,
+verifier_check,479,CRS,249,research_and_development,2020,2020-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,28000000,0000017843-20-000071,,
+verifier_check,479,CRS,249,research_and_development,2021,2021-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,19700000,0000017843-21-000030,,
+verifier_check,479,CRS,249,research_and_development,2022,2022-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,20400000,0000017843-22-000019,,
+verifier_check,479,CRS,249,research_and_development,2023,2023-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,24400000,0000017843-23-000021,,
+verifier_check,479,CRS,249,research_and_development,2024,2024-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,25600000,0000017843-24-000014,,
+verifier_check,479,CRS,249,research_and_development,2025,2025-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,26100000,0000017843-25-000021,,
+verifier_check,479,CRS,249,research_and_development,2026,2026-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,27700000,0000017843-26-000034,,
+verifier_check,479,CRS,249,total_debt,2019,2019-06-30,PROVEN,,verifier self-check gate: part LongTermDebt has no accession or R page,570300000,0000017843-19-000058,R6.htm,LongTermDebt=550600000@0000017843-19-000058#;ShortTermBorrowings=19700000@0000017843-19-000058#R6
+verifier_check,479,CRS,249,total_debt,2020,2020-06-30,PROVEN,,verifier self-check gate: part LongTermDebt has no accession or R page,721800000,0000017843-20-000088,R2.htm,LongTermDebt=551800000@0000017843-20-000088#;ShortTermBorrowings=170000000@0000017843-20-000088#R2

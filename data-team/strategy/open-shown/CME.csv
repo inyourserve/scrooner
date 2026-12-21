@@ -1,0 +1,18 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+proof,119,CME,3987,net_income,2018,2018-12-31,DISAGREE,filer_arithmetic_fails,the filing's own check cross_cf_ni_eq_is_ni fails: 1963700000.0000 vs 1962200000.0000 (tolerance 100000),1962200000.0000,0001156375-19-000010,R4.htm,
+proof,119,CME,3987,net_income,2019,2019-12-31,DISAGREE,filer_arithmetic_fails,the filing's own check cross_cf_ni_eq_is_ni fails: 2115800000.0000 vs 2116500000.0000 (tolerance 100000),2116500000.0000,0001156375-20-000013,R4.htm,
+proof,119,CME,3987,net_income,2020,2020-12-31,DISAGREE,filer_arithmetic_fails,the filing's own check cross_cf_ni_eq_is_ni fails: 2106400000.0000 vs 2105200000.0000 (tolerance 100000),2106000000,0001156375-21-000020,R3.htm,
+proof,119,CME,3987,net_income,2021,2021-12-31,DISAGREE,filer_arithmetic_fails,the filing's own check cross_cf_ni_eq_is_ni fails: 2636900000.0000 vs 2636400000.0000 (tolerance 100000),2637000000,0001156375-22-000076,R4.htm,
+proof,119,CME,3987,net_income,2023,2023-12-31,UNCHECKED,proof_is_for_another_value,,3226000000,0001156375-24-000010,R4.htm,
+blank,119,CME,3987,shares_outstanding,2020,2020-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,0001156375-21-000020,,
+blank,119,CME,3987,shares_outstanding,2021,2021-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,0001156375-22-000076,,
+blank,119,CME,3987,shares_outstanding,2022,2022-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,0001156375-23-000020,,
+blank,119,CME,3987,shares_outstanding,2023,2023-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,0001156375-24-000010,,
+blank,119,CME,3987,shares_outstanding,2024,2024-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,0001156375-25-000021,,
+blank,119,CME,3987,shares_outstanding,2025,2025-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,0001156375-26-000009,,
+proof,119,CME,3987,stockholders_equity,2018,2018-12-31,DISAGREE,shown_differs_from_printed_line,"production shows 25965300000 (StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest), the printed StockholdersEquity line reads 25918500000.0000 (slack 150000.0)",25918500000,0001156375-19-000010,R2.htm,
+proof,119,CME,3987,stockholders_equity,2019,2019-12-31,DISAGREE,shown_differs_from_printed_line,"production shows 26159300000 (StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest), the printed StockholdersEquity line reads 26128900000.0000 (slack 150000.0)",26128900000,0001156375-20-000013,R2.htm,
+proof,119,CME,3987,stockholders_equity,2020,2020-12-31,DISAGREE,shown_differs_from_printed_line,"production shows 26351500000 (StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest), the printed StockholdersEquity line reads 26319900000.0000 (slack 150000.0)",26319900000,0001156375-21-000020,R2.htm,
+proof,119,CME,3987,total_assets,2015,2015-12-31,UNCHECKED,proof_is_for_another_value,,67359400000,0001156375-16-000116,R2.htm,
+proof,119,CME,3987,total_liabilities,2015,2015-12-31,UNCHECKED,proof_is_for_another_value,,46807600000,0001156375-16-000116,R2.htm,
+verifier_check,119,CME,3987,total_debt,2019,2019-12-31,PROVEN,,verifier self-check gate: part FinanceLeaseLiability has no accession or R page,3842100000,0001156375-20-000013,R2.htm,ShortTermBorrowings=0@0001156375-20-000013#R2;UnsecuredLongTermDebt=3743200000@0001156375-20-000013#R2;FinanceLeaseLiability=98900000@0001156375-20-000013#

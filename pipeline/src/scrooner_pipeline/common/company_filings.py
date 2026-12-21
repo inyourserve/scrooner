@@ -42,6 +42,7 @@ from typing import Iterable, NamedTuple
 import psycopg
 
 _WHERE_TOKEN = "{company_where}"
+_FILING_TOKEN = "{filing_where}"
 
 # the company's exclude window covers a period (an own-CIK filing there belongs to another entity)
 _EXCLUDED = """exists (select 1 from core.company_history_source x
@@ -111,6 +112,7 @@ _CORE_TEMPLATE = f"""company_core_filings as (
         on h.source_cik = pc.cik and h.company_id = co.id and h.relation = 'predecessor'))
  left join raw.sec_submissions s on s.id = fl.raw_submission_id
  where {_WHERE_TOKEN}
+   and {_FILING_TOKEN}
    and (
      ((s.cik is null or s.cik = co.cik) and fl.company_id = co.id
       and not {_EXCLUDED.format(p="fl.period_of_report")}
@@ -153,9 +155,19 @@ def fsn_filings_cte(company_where: str) -> str:
     return _FSN_TEMPLATE.replace(_WHERE_TOKEN, company_where)
 
 
-def core_filings_cte(company_where: str) -> str:
-    """The canonical core.filing CTE `company_core_filings` (see fsn_filings_cte)."""
-    return _CORE_TEMPLATE.replace(_WHERE_TOKEN, company_where)
+# filing_where for a caller that joins the CTE to core.fact: only filings that hold a fact. JPM has 25,214 core.filing
+# rows (23,310 FWP) and facts in 53; the CTE's per-row predecessor/shell probes over every one of them ran past the
+# 900 s statement timeout in tagmap-plan (orchestrator run 48081131933, canary JPM dead twice, 2026-12-08).
+HAS_FACT = "exists (select 1 from core.fact hf where hf.filing_id = fl.id)"
+
+
+def core_filings_cte(company_where: str, filing_where: str = "true") -> str:
+    """The canonical core.filing CTE `company_core_filings` (see fsn_filings_cte). `filing_where` is a predicate over
+    core.filing aliased `fl` that only NARROWS which rows the CTE returns (e.g. HAS_FACT); each returned row's
+    membership decision is unchanged, because the rule's subqueries read core.filing on their own aliases."""
+    return _CORE_TEMPLATE.replace(_WHERE_TOKEN, company_where).replace(
+        _FILING_TOKEN, filing_where
+    )
 
 
 class CompanyFiling(NamedTuple):

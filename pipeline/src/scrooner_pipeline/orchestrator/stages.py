@@ -12,12 +12,14 @@
              certificate: only the approver does (display_cert.record_verdict).
 
 `dry_run` items run no stage that writes: stages 1 and 3 are skipped with the reason, nothing is filed.
-Exit codes of top100_flow.sh: 11 docmap-load, 12 structural-load, 21 tagmap-plan (stage 3); 31 proof, 41 era-guard
+Exit codes of top100_flow.sh: 11 docmap-load, 12 structural-load, 21 tagmap-plan, 22 tagmap-plan rolled back a company
+(its "<cid>: ERROR" line: nothing written; stage 3); 31 proof, 41 era-guard
 (stage 4); 2 no worktree, 13 no-filing check, 90 zstd missing (permanent).
 """
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import os
@@ -47,7 +49,9 @@ TRANSIENT = re.compile(
     r"OperationalError|PoolTimeout",
     re.I,
 )
-FLOW_STAGE = {11: 3, 12: 3, 21: 3, 31: 4, 41: 4}
+FLOW_STAGE = {11: 3, 12: 3, 21: 3, 22: 3, 31: 4, 41: 4}
+# a flow exit whose permanent error class is named (not exit_<n>): the exception queue groups by it
+FLOW_ERROR_CLASS = {22: "tagmap_plan_error"}
 FLOW_PERMANENT = {2: "no_worktree", 13: "no_filing_check_failed", 90: "zstd_missing"}
 
 
@@ -58,7 +62,7 @@ def classify(code: int, tail: str, stage: int) -> Exception:
         return Permanent(msg, FLOW_PERMANENT[code], stage)
     if TRANSIENT.search(tail):
         return Transient(msg, "transient", stage)
-    return Permanent(msg, f"exit_{code}", stage)
+    return Permanent(msg, FLOW_ERROR_CLASS.get(code, f"exit_{code}"), stage)
 
 
 def sh(
@@ -287,6 +291,15 @@ class FlowRunner:
                 "cohort_unsupported",
                 3,
             )
+        if not m.ticker.strip():
+            # a resolver file is named by its ticker, so a rank-source row without one can never leave blocked_on_resolver
+            # (17 items asked for "resolver/.csv", 2026-12-06): a visible dead letter that names the missing input instead
+            raise Permanent(
+                f"company {m.company_id} (cik {m.cik}) rank {m.rank} has no ticker in the rank source ({cohort.SUMMARY}); "
+                "the resolver names its output by ticker",
+                "cohort_no_ticker",
+                3,
+            )
         if not (
             self.root / f"data-team/tags/line_map/resolver/{m.ticker}.csv"
         ).is_file():
@@ -363,6 +376,18 @@ class FlowRunner:
             },
         )
 
+    @staticmethod
+    def _summary_note(cv: Path, company_id: int) -> str:
+        """The company's coverage-summary note (the verifier self-check writes why it is not gate-ready there)."""
+        p = cv / "top100-coverage-summary.csv"
+        if not p.is_file():
+            return "flow line NOT_GATE_READY (no coverage summary)"
+        with open(p, newline="") as fh:
+            for r in csv.DictReader(fh):
+                if r.get("company_id") == str(company_id):
+                    return "flow line NOT_GATE_READY: " + (r.get("note") or "")
+        return "flow line NOT_GATE_READY (company not in the coverage summary)"
+
     def stage5(self, item: Item) -> StageResult:
         m = self.member(item)
         if item.dry_run:
@@ -372,15 +397,12 @@ class FlowRunner:
             (item.id,),
         ).fetchone()
         d4 = (s4[0] if s4 else {}) or {}
-        if d4.get("held"):
-            return StageResult(
-                "skipped",
-                {"reason": f"flow line {d4['held']}: a held company files no request"},
-            )
         o = self.root / f".runs/top100_flow/run_c{m.company_id}"
         cv = o / "coverage_held" if (o / "coverage_held").is_dir() else o / "coverage"
         pub = self.root / f".runs/top100_flow/publish_c{m.company_id}"
         pub.mkdir(parents=True, exist_ok=True)
+        # the open-shown file is evidence, written for a held company too (its export is the restored state): the canary
+        # gate reads it, and a missing file blocked a held company as "no evidence" (canary 2026-12-05 8a42f6a88e90)
         self.run_cmd(
             [
                 "python3",
@@ -393,6 +415,11 @@ class FlowRunner:
             log=pub / "open_shown.log",
             cwd=self.root,
         )  # exit 2 = no export: reported by the gate below
+        if d4.get("held"):
+            return StageResult(
+                "skipped",
+                {"reason": f"flow line {d4['held']}: a held company files no request"},
+            )
         res = self.root / "data-team/tags/line_map/resolver"
         code, tail = self.run_cmd(
             [
@@ -423,6 +450,18 @@ class FlowRunner:
                 {
                     "decision": decision,
                     "reason": gate.get("reason", "")[:300],
+                    "filed": False,
+                },
+            )
+        if not d4.get("gate_ready"):
+            # the file gate passed but the flow line says NOT_GATE_READY: the verifier self-check opened cells, found a
+            # company-level failure or could not run. A request then sends the approver evidence the verifier's own
+            # checks never cleared (29 such PASS rows by 2026-12-06, LLY's among them), so nothing is filed.
+            return StageResult(
+                "done",
+                {
+                    "decision": "NOT_GATE_READY",
+                    "reason": self._summary_note(cv, m.company_id)[:300],
                     "filed": False,
                 },
             )

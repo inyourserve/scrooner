@@ -1,0 +1,5 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+proof,1560,NTCT,3181,amortization_of_intangibles,2015,2015-03-31,DISAGREE,shown_differs_from_printed_line,"production shows 7142000.0000 (AmortizationOfIntangibleAssets), the note fact AmortizationofAcquiredIntangibleAssets reads 3351000.0000 (slack 1500.0)",7142000.0000,0001628280-17-005863,,
+proof,1560,NTCT,3181,amortization_of_intangibles,2016,2016-03-31,DISAGREE,shown_differs_from_printed_line,"production shows 84421000.0000 (AmortizationOfIntangibleAssets), the note fact AmortizationofAcquiredIntangibleAssets reads 32373000.0000 (slack 1500.0)",84421000.0000,0001628280-18-007035,,
+proof,1560,NTCT,3181,total_debt,2017,2017-03-31,UNCHECKED,no_proof_row,the filing presents no total_debt_resolved line on its BS,300000000,0001628280-17-008005,R2.htm,
+verifier_check,1560,NTCT,3181,cash_paid_for_income_taxes,2026,2026-03-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,42723000,0001078075-26-000050,,

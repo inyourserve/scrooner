@@ -1,0 +1,68 @@
+work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
+proof,353,MLM,1897,current_assets,2015,2015-12-31,UNCHECKED,proof_is_for_another_value,,1081635000,0001193125-16-473754,R6.htm,
+proof,353,MLM,1897,current_liabilities,2018,2018-12-31,UNCHECKED,proof_is_for_another_value,,786700000.0000,0001564590-19-038626,R2.htm,
+proof,353,MLM,1897,dividends_paid,2017,2017-12-31,UNCHECKED,proof_is_for_another_value,,108852000,0001564590-20-005784,R7.htm,
+proof,353,MLM,1897,dividends_paid,2018,2018-12-31,UNCHECKED,proof_is_for_another_value,,116436000,0001564590-21-006959,R7.htm,
+proof,353,MLM,1897,gross_profit,2017,2017-12-31,UNCHECKED,proof_is_for_another_value,,971900000,0001193125-18-055887,R2.htm,
+proof,353,MLM,1897,gross_profit,2018,2018-12-31,UNCHECKED,proof_is_for_another_value,,966600000,0001193125-19-049961,R2.htm,
+proof,353,MLM,1897,gross_profit,2022,2022-12-31,UNCHECKED,proof_is_for_another_value,,1423000000,0000950170-23-004361,R2.htm,
+proof,353,MLM,1897,interest_expense,2017,2017-12-31,UNCHECKED,proof_is_for_another_value,,91487000,0001564590-20-005784,R2.htm,
+proof,353,MLM,1897,interest_expense,2018,2018-12-31,UNCHECKED,proof_is_for_another_value,,137069000,0001564590-21-006959,R2.htm,
+proof,353,MLM,1897,interest_expense,2023,2023-12-31,UNCHECKED,proof_is_for_another_value,,165300000,0001193125-26-059193,R2.htm,
+proof,353,MLM,1897,net_income,2017,2017-12-31,UNCHECKED,proof_is_for_another_value,,713300000,0001193125-18-055887,R2.htm,
+proof,353,MLM,1897,net_income,2018,2018-12-31,UNCHECKED,proof_is_for_another_value,,470000000,0001193125-19-049961,R2.htm,
+proof,353,MLM,1897,net_income,2022,2022-12-31,UNCHECKED,proof_is_for_another_value,,867000000,0000950170-23-004361,R2.htm,
+proof,353,MLM,1897,net_income,2023,2023-12-31,UNCHECKED,proof_is_for_another_value,,1169000000,0000950170-24-019275,R2.htm,
+proof,353,MLM,1897,operating_expenses,2022,2022-12-31,DISAGREE,shown_differs_from_printed_line,"production shows 216000000.0000 (GrossProfit,OperatingIncomeLoss), the sum of OtherOperatingIncomeExpenseNet,SellingGeneralAndAdministrativeExpense,BusinessCombinationAcquisitionAndIntegrationRelatedCosts reads 207000000.0000 (slack 1000000.0)",216000000.0000,0000950170-25-024770,R2.htm,-OtherOperatingIncomeExpenseNet=190000000@0000950170-25-024770#R2;SellingGeneralAndAdministrativeExpense=397000000@0000950170-25-024770#R2
+proof,353,MLM,1897,operating_income,2017,2017-12-31,UNCHECKED,proof_is_for_another_value,,700400000,0001193125-18-055887,R2.htm,
+proof,353,MLM,1897,operating_income,2018,2018-12-31,UNCHECKED,proof_is_for_another_value,,690700000,0001193125-19-049961,R2.htm,
+proof,353,MLM,1897,operating_income,2022,2022-12-31,UNCHECKED,proof_is_for_another_value,,1207000000,0000950170-23-004361,R2.htm,
+proof,353,MLM,1897,ppe_net,2018,2018-12-31,UNCHECKED,proof_is_for_another_value,,5157229000,0001564590-20-005784,R5.htm,
+proof,353,MLM,1897,ppe_net,2023,2023-12-31,UNCHECKED,proof_is_for_another_value,,6185900000,0000950170-25-024770,R5.htm,
+proof,353,MLM,1897,revenue,2017,2017-12-31,UNCHECKED,proof_is_for_another_value,,3965600000,0001193125-18-055887,R2.htm,
+proof,353,MLM,1897,revenue,2018,2018-12-31,UNCHECKED,proof_is_for_another_value,,4244300000,0001193125-19-049961,R2.htm,
+proof,353,MLM,1897,revenue,2022,2022-12-31,UNCHECKED,proof_is_for_another_value,,6161000000,0000950170-23-004361,R2.htm,
+proof,353,MLM,1897,share_buybacks,2017,2017-12-31,UNCHECKED,proof_is_for_another_value,,99999000,0001564590-20-005784,R7.htm,
+proof,353,MLM,1897,share_buybacks,2018,2018-12-31,UNCHECKED,proof_is_for_another_value,,100377000,0001564590-21-006959,R7.htm,
+proof,353,MLM,1897,stockholders_equity,2023,2023-12-31,UNCHECKED,proof_is_for_another_value,,8034000000,0000950170-24-019275,R5.htm,
+proof,353,MLM,1897,total_debt,2016,2016-12-31,DISAGREE,perimeter_incomplete,"total_debt perimeter incomplete: the filing prints CapitalLeaseObligationsCurrent 2683000.0000, CapitalLeaseObligationsNoncurrent 12922000.0000 not in the claim",1686189000,0001193125-17-056282,R6.htm,LongTermDebtCurrent=180036000@0001193125-17-056282#R6;LongTermDebtNoncurrent=1506153000@0001193125-17-056282#R6
+proof,353,MLM,1897,total_debt,2017,2017-12-31,DISAGREE,perimeter_incomplete,"total_debt perimeter incomplete: the filing prints CapitalLeaseObligationsCurrent 3623000.0000, CapitalLeaseObligationsNoncurrent 9625000.0000 not in the claim",3027203000,0001193125-18-055887,R5.htm,LongTermDebtCurrent=299909000@0001193125-18-055887#R5;LongTermDebtNoncurrent=2727294000@0001193125-18-055887#R5
+proof,353,MLM,1897,total_debt,2018,2018-12-31,DISAGREE,perimeter_incomplete,"total_debt perimeter incomplete: the filing prints CapitalLeaseObligationsCurrent 3200000.0000, CapitalLeaseObligationsNoncurrent 7600000.0000 not in the claim",3120400000.0000,0001564590-20-005784,R5.htm,LongTermDebtCurrent=390000000@0001564590-20-005784#R5;LongTermDebtNoncurrent=2730400000@0001564590-20-005784#R5
+verifier_check,353,MLM,1897,amortization_of_intangibles,2015,2015-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,13962000,0001193125-16-473754,,
+verifier_check,353,MLM,1897,amortization_of_intangibles,2016,2016-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,13922000,0001193125-17-056282,,
+verifier_check,353,MLM,1897,amortization_of_intangibles,2017,2017-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,14178000,0001193125-18-055887,,
+verifier_check,353,MLM,1897,amortization_of_intangibles,2018,2018-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,13911000,0001193125-19-049961,,
+verifier_check,353,MLM,1897,amortization_of_intangibles,2019,2019-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,13000000,0001564590-20-005784,,
+verifier_check,353,MLM,1897,amortization_of_intangibles,2020,2020-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,13400000,0001564590-21-006959,,
+verifier_check,353,MLM,1897,amortization_of_intangibles,2021,2021-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,24000000,0001564590-22-005965,,
+verifier_check,353,MLM,1897,amortization_of_intangibles,2022,2022-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,26600000,0000950170-23-004361,,
+verifier_check,353,MLM,1897,amortization_of_intangibles,2023,2023-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,22000000,0001193125-26-059193,,
+verifier_check,353,MLM,1897,amortization_of_intangibles,2024,2024-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,23000000,0001193125-26-059193,,
+verifier_check,353,MLM,1897,amortization_of_intangibles,2025,2025-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,26000000,0001193125-26-059193,,
+verifier_check,353,MLM,1897,cash_paid_for_income_taxes,2016,2016-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,124342000,0001193125-19-049961,,
+verifier_check,353,MLM,1897,cash_paid_for_income_taxes,2017,2017-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,155771000,0001193125-19-049961,,
+verifier_check,353,MLM,1897,cash_paid_for_income_taxes,2018,2018-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,28900000,0001564590-20-005784,,
+verifier_check,353,MLM,1897,cash_paid_for_income_taxes,2019,2019-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,101700000,0001564590-20-005784,,
+verifier_check,353,MLM,1897,cash_paid_for_income_taxes,2020,2020-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,114900000,0001564590-21-006959,,
+verifier_check,353,MLM,1897,cash_paid_for_income_taxes,2021,2021-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,102900000,0001564590-22-005965,,
+verifier_check,353,MLM,1897,cash_paid_for_income_taxes,2022,2022-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,200600000,0000950170-23-004361,,
+verifier_check,353,MLM,1897,cash_paid_for_income_taxes,2023,2023-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,291500000,0000950170-24-019275,,
+verifier_check,353,MLM,1897,cash_paid_for_income_taxes,2024,2024-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,382000000,0000950170-25-024770,,
+verifier_check,353,MLM,1897,cash_paid_for_income_taxes,2025,2025-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,192000000,0001193125-26-059193,,
+verifier_check,353,MLM,1897,cash_paid_for_interest,2016,2016-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,73664000,0001193125-19-049961,,
+verifier_check,353,MLM,1897,cash_paid_for_interest,2017,2017-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,78902000,0001193125-18-055887,,
+verifier_check,353,MLM,1897,cash_paid_for_interest,2018,2018-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,137239000,0001193125-19-049961,,
+verifier_check,353,MLM,1897,cash_paid_for_interest,2019,2019-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,127900000,0001564590-20-005784,,
+verifier_check,353,MLM,1897,cash_paid_for_interest,2020,2020-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,113800000,0001564590-21-006959,,
+verifier_check,353,MLM,1897,cash_paid_for_interest,2021,2021-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,104900000,0001564590-22-005965,,
+verifier_check,353,MLM,1897,cash_paid_for_interest,2022,2022-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,164700000,0000950170-23-004361,,
+verifier_check,353,MLM,1897,cash_paid_for_interest,2023,2023-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,158900000,0000950170-24-019275,,
+verifier_check,353,MLM,1897,cash_paid_for_interest,2024,2024-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,158000000,0000950170-25-024770,,
+verifier_check,353,MLM,1897,cash_paid_for_interest,2025,2025-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,229000000,0001193125-26-059193,,
+verifier_check,353,MLM,1897,total_debt,2019,2019-12-31,PROVEN,,verifier self-check gate: part FinanceLeaseLiability has no accession or R page,2782300000,0001564590-20-005784,R5.htm,LongTermDebtCurrent=340000000@0001564590-20-005784#R5;LongTermDebtNoncurrent=2433600000@0001564590-20-005784#R5;FinanceLeaseLiability=8700000@0001564590-20-005784#
+verifier_check,353,MLM,1897,total_debt,2020,2020-12-31,PROVEN,,verifier self-check gate: part FinanceLeaseLiability has no accession or R page,2650300000,0001564590-21-006959,R5.htm,LongTermDebtNoncurrent=2625800000@0001564590-21-006959#R5;FinanceLeaseLiability=24500000@0001564590-21-006959#
+verifier_check,353,MLM,1897,total_debt,2021,2021-12-31,PROVEN,,verifier self-check gate: part LongTermDebtCurrent has no accession or R page | verifier self-check gate: part FinanceLeaseLiability has no accession or R page,5305300000,0001564590-22-005965,R5.htm,LongTermDebtNoncurrent=5100800000@0001564590-22-005965#R5;FinanceLeaseLiability=204400000@0001564590-22-005965#;LongTermDebtCurrent=100000@0001564590-22-005965#
+verifier_check,353,MLM,1897,total_debt,2022,2022-12-31,PROVEN,,verifier self-check gate: part FinanceLeaseLiability has no accession or R page,5239900000,0000950170-23-004361,R5.htm,LongTermDebtCurrent=699100000@0000950170-23-004361#R5;LongTermDebtNoncurrent=4340900000@0000950170-23-004361#R5;FinanceLeaseLiability=199900000@0000950170-23-004361#
+verifier_check,353,MLM,1897,total_debt,2023,2023-12-31,PROVEN,,verifier self-check gate: part FinanceLeaseLiability has no accession or R page,4546000000.0000,0000950170-25-024770,R5.htm,LongTermDebtCurrent=400000000@0000950170-25-024770#R5;LongTermDebtNoncurrent=3946000000@0000950170-25-024770#R5;FinanceLeaseLiability=200000000@0000950170-25-024770#
+verifier_check,353,MLM,1897,total_debt,2024,2024-12-31,PROVEN,,verifier self-check gate: part FinanceLeaseLiability has no accession or R page,5616000000,0001193125-26-059193,R5.htm,LongTermDebtCurrent=125000000@0001193125-26-059193#R5;LongTermDebtNoncurrent=5288000000@0001193125-26-059193#R5;FinanceLeaseLiability=203000000@0001193125-26-059193#
+verifier_check,353,MLM,1897,total_debt,2025,2025-12-31,PROVEN,,verifier self-check gate: part FinanceLeaseLiability has no accession or R page,5625000000,0001193125-26-059193,R5.htm,LongTermDebtCurrent=30000000@0001193125-26-059193#R5;LongTermDebtNoncurrent=5293000000@0001193125-26-059193#R5;FinanceLeaseLiability=302000000@0001193125-26-059193#
