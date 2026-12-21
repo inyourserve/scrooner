@@ -1,0 +1,336 @@
+"""Population audit (launch item 3): an independent stratified random sample of SHOWN_VALUE cells across every company
+with display state, checked against the filing's own facts, giving a measured error rate with a 95% upper bound.
+
+Method (CERTIFICATION-METHOD-2026-11-16.md, "Automated draw checker" and the 2026-11-29 cohort amendment):
+- Frame: every analytics.cell_display_state row with display = SHOWN_VALUE and a recorded value. Shown rows without a
+  value (written before the badge columns) are counted as a frame gap, never drawn.
+- Strata: rank band (universe_5000.csv: 1-100, 101-1000, 1001-5000, else unranked) x registry statement x badge class
+  (as_printed / combined / derived, from the badge prefix as display_cert.badge_class reads it).
+- Allocation: display_cert.allocate (one per non-empty stratum, the rest proportional by largest remainder), so the
+  pooled sample is close to self-weighting; a stratum-weighted rate is reported beside the pooled one.
+- Draw: random.Random(seed) over each stratum's cells sorted by key, in stratum-name order. The seed and the frame's
+  sha256 are recorded, so anyone with the same frame redraws the same cells.
+- Check: draw_check.check_cell through display_cert.auto_check, per company, on the cited filing's fsn.* facts. The
+  served value is cell_display_state.value; the claim (the cell's tag, and a derived cell's parts) comes from the
+  canonical_fact row it shows, exactly as the coverage export states it. The checker still ignores the claim's tag for
+  an as-printed cell and finds the fact through its own element families.
+- Outcomes: AUTO_MATCH, AUTO_MISMATCH (counted as an error), NEEDS_READ (counted separately, never a match).
+- Bound: one-sided 95% Clopper-Pearson (display_cert.clopper_pearson_upper) and Wilson, per stratum and pooled,
+  against the 1.5% bar of the 2026-11-29 cohort amendment. The rate is mismatches over machine-decided cells; the
+  conservative rate also counts every NEEDS_READ cell as an error.
+Read-only: SELECTs only, own statement_timeout per read.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import random
+import re
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from decimal import Decimal
+
+from scrooner_pipeline.certification import display_cert as dc
+from scrooner_pipeline.certification import draw_check as dck
+
+AUDIT_VERSION = "population_audit@1"
+BAR_UPPER_95 = (
+    0.015  # cohort amendment 2026-11-29: pooled 95% upper error bound <= 1.5%
+)
+Z_95_ONE_SIDED = 1.6448536269514722
+BANDS: tuple[tuple[int, int, str], ...] = (
+    (1, 100, "r0001-0100"),
+    (101, 1000, "r0101-1000"),
+    (1001, 5000, "r1001-5000"),
+)
+UNRANKED = "unranked"
+
+FRAME_SQL = """
+select company_id, data_point, period_end::text, grain, coalesce(badge, '')
+from analytics.cell_display_state
+where display = 'SHOWN_VALUE' and value is not null
+"""
+FRAME_GAP_SQL = """
+select count(*), count(distinct company_id) from analytics.cell_display_state
+where display = 'SHOWN_VALUE' and value is null
+"""
+# the drawn cells' served value, cited filing and the claim of the canonical_fact row they show
+DETAIL_SQL = """
+with k(cid, dp, pe, g) as (
+  select * from unnest(%(cid)s::bigint[], %(dp)s::text[], %(pe)s::date[], %(g)s::text[]))
+select s.company_id, s.data_point, s.period_end::text, s.grain, s.value::text, coalesce(s.evidence_accession, ''),
+       coalesce(s.r_page, ''), coalesce(s.badge, ''),
+       (select coalesce(string_agg(ct.tag, ',' order by f.id), '') from core.fact f join core.concept ct on ct.id = f.concept_id
+         where f.id = any(cf.source_fact_ids)),
+       (select coalesce(json_agg(json_build_array(t.tag, coalesce(d.segments, ''), v.value::text, fl.accession)
+                                 order by v.id), '[]'::json)
+          from fsn.value v join fsn.tag t on t.id = v.tag_id join fsn.dim d on d.id = v.dim_id
+          join fsn.filing fl on fl.id = v.filing_id where v.id = any(cf.source_value_ids))
+from k join analytics.cell_display_state s
+  on s.company_id = k.cid and s.data_point = k.dp and s.period_end = k.pe and s.grain = k.g
+left join analytics.canonical_fact cf on cf.id = s.canonical_fact_id
+"""
+
+
+def rank_band(rank: int | None) -> str:
+    if rank is not None:
+        for lo, hi, name in BANDS:
+            if lo <= rank <= hi:
+                return name
+    return UNRANKED
+
+
+def badge_class_of(badge: str | None) -> str:
+    """display_cert.badge_class's reading of the badge: derived:, combined:, else as_printed."""
+    b = badge or ""
+    if b.startswith("derived:"):
+        return "derived"
+    if b.startswith("combined:"):
+        return "combined"
+    return "as_printed"
+
+
+@dataclass(frozen=True, order=True)
+class FrameKey:
+    company_id: int
+    data_point: str
+    period_end: str
+    grain: str
+    band: str
+    statement: str
+    bclass: str
+
+    @property
+    def stratum(self) -> str:
+        return f"{self.band}|{self.statement}|{self.bclass}"
+
+
+def build_frame(
+    rows: Iterable[Sequence],
+    ranks: Mapping[int, int],
+    statements: Mapping[str, str],
+) -> list[FrameKey]:
+    """FRAME_SQL rows (company_id, data_point, period_end, grain, badge) -> sorted frame keys."""
+    return sorted(
+        FrameKey(
+            int(cid),
+            dp,
+            str(pe)[:10],
+            g,
+            rank_band(ranks.get(int(cid))),
+            statements.get(dp, "other"),
+            badge_class_of(b),
+        )
+        for cid, dp, pe, g, b in rows
+    )
+
+
+def frame_sha256(frame: Sequence[FrameKey]) -> str:
+    h = hashlib.sha256()
+    for k in sorted(frame):
+        h.update(
+            f"{k.company_id}|{k.data_point}|{k.period_end}|{k.grain}|{k.stratum}\n".encode()
+        )
+    return h.hexdigest()
+
+
+def stratum_sizes(frame: Iterable[FrameKey]) -> dict[str, int]:
+    out: dict[str, int] = defaultdict(int)
+    for k in frame:
+        out[k.stratum] += 1
+    return dict(out)
+
+
+def draw_frame(frame: Sequence[FrameKey], n: int, seed: str) -> list[FrameKey]:
+    """Seeded stratified draw of min(n, frame) keys: display_cert.allocate per stratum, random.Random(seed) sampling
+    each stratum's sorted keys in stratum-name order. Same frame + n + seed -> same draw, whatever the input order."""
+    by: dict[str, list[FrameKey]] = defaultdict(list)
+    for k in frame:
+        by[k.stratum].append(k)
+    alloc = dc.allocate({s: len(v) for s, v in by.items()}, n)
+    rng = random.Random(seed)
+    out: list[FrameKey] = []
+    for s in sorted(by):
+        out += rng.sample(sorted(by[s]), alloc.get(s, 0))
+    return out
+
+
+# ---------------------------------------------------------------- bounds
+def clopper_pearson_upper(k: int, n: int, alpha: float = 0.05) -> float:
+    """One-sided exact upper bound (display_cert's own implementation)."""
+    return dc.clopper_pearson_upper(k, n, alpha)
+
+
+def wilson_upper(k: int, n: int, z: float = Z_95_ONE_SIDED) -> float:
+    """One-sided Wilson score upper bound (z = 1.645 for 95%)."""
+    if n <= 0:
+        return 1.0
+    p = k / n
+    den = 1 + z * z / n
+    centre = p + z * z / (2 * n)
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    return min(1.0, (centre + half) / den)
+
+
+@dataclass
+class Tally:
+    name: str
+    population: int = 0
+    drawn: int = 0
+    match: int = 0
+    mismatch: int = 0
+    needs_read: int = 0
+
+    @property
+    def decided(self) -> int:
+        return self.match + self.mismatch
+
+    @property
+    def rate(self) -> float | None:
+        return self.mismatch / self.decided if self.decided else None
+
+    @property
+    def upper_cp(self) -> float:
+        return clopper_pearson_upper(self.mismatch, self.decided)
+
+    @property
+    def upper_wilson(self) -> float:
+        return wilson_upper(self.mismatch, self.decided)
+
+    @property
+    def conservative_upper_cp(self) -> float:
+        """NEEDS_READ counted as errors: the bound if every unread cell were wrong."""
+        return clopper_pearson_upper(self.mismatch + self.needs_read, self.drawn)
+
+    def add(self, outcome: str) -> None:
+        self.drawn += 1
+        if outcome == dck.AUTO_MATCH:
+            self.match += 1
+        elif outcome == dck.AUTO_MISMATCH:
+            self.mismatch += 1
+        else:
+            self.needs_read += 1
+
+
+def tally(
+    results: Iterable[tuple[str, str]], population: Mapping[str, int]
+) -> tuple[list[Tally], Tally]:
+    """(stratum, outcome) pairs -> per-stratum tallies (every stratum of the frame, drawn or not) and the pooled one."""
+    by = {s: Tally(s, population=population[s]) for s in sorted(population)}
+    pooled = Tally("pooled", population=sum(population.values()))
+    for s, outcome in results:
+        by.setdefault(s, Tally(s)).add(outcome)
+        pooled.add(outcome)
+    return list(by.values()), pooled
+
+
+def weighted_rate(tallies: Iterable[Tally]) -> float | None:
+    """Stratum-weighted mismatch rate: sum over decided strata of population share x stratum rate."""
+    ts = [t for t in tallies if t.rate is not None]
+    tot = sum(t.population for t in ts)
+    if not tot:
+        return None
+    return sum(t.population / tot * (t.rate or 0.0) for t in ts)
+
+
+def roll_up(tallies: Iterable[Tally], level: int) -> list[Tally]:
+    """Merge stratum tallies by the first `level` parts of their name (1 = band, 2 = band|statement), or by part
+    `-1` alone (badge class) when level is 0."""
+    out: dict[str, Tally] = {}
+    for t in tallies:
+        parts = t.name.split("|")
+        key = parts[-1] if level == 0 else "|".join(parts[:level])
+        a = out.setdefault(key, Tally(key))
+        a.population += t.population
+        a.drawn += t.drawn
+        a.match += t.match
+        a.mismatch += t.mismatch
+        a.needs_read += t.needs_read
+    return [out[k] for k in sorted(out)]
+
+
+# ---------------------------------------------------------------- cells
+def derived_parts(
+    sources: Sequence[Sequence], shown: Decimal, r_page: str
+) -> tuple[dc.Part, ...]:
+    """A derived cell's parts from its canonical_fact source values ([tag, segments, value, accession]): stated only
+    when every source sits in one filing and their plain sum is the shown value (a pure-sum claim); otherwise () and
+    the checker falls back to the registry identity over the filing's facts (or NEEDS_READ)."""
+    if len(sources) < 2:
+        return ()
+    accs = {str(s[3]) for s in sources}
+    vals = [Decimal(str(s[2])) for s in sources if s[2] is not None]
+    if len(accs) != 1 or len(vals) != len(sources) or sum(vals) != shown:
+        return ()
+    return tuple(
+        dc.Part(
+            str(s[0]),
+            dc.norm_dims(str(s[1] or "")),
+            Decimal(str(s[2])),
+            str(s[3]),
+            r_page,
+        )
+        for s in sources
+    )
+
+
+def to_cell(row: Sequence) -> dc.Cell:
+    """DETAIL_SQL row -> the certifier's Cell (fiscal_year: the period end's year, a label only)."""
+    _cid, dp, pe, _g, value, acc, r_page, badge, fact_tags, value_src = row
+    shown = Decimal(str(value))
+    pe = str(pe)[:10]
+    srcs = list(value_src or [])
+    tags = [t for t in (fact_tags or "").split(",") if t] + [str(s[0]) for s in srcs]
+    rp = dc._rpage(r_page)
+    parts = derived_parts(srcs, shown, rp) if badge.startswith("derived:") else ()
+    return dc.Cell(
+        data_point=dp,
+        fiscal_year=pe[:4],
+        period_end=pe,
+        display=dc.SHOWN,
+        value=shown,
+        accession=acc,
+        r_page=rp,
+        tag=tags[0] if tags else "",
+        parts=parts,
+        badge=badge or None,
+    )
+
+
+# ---------------------------------------------------------------- causes
+def cause_of(a: dck.AutoCheck, shown: Decimal) -> str:
+    """A first root-cause class of an AUTO_MISMATCH from the shown and filing values and the checker's method."""
+    f = a.filing_value
+    if a.method in ("parts", "identity") or "sum" in a.detail or "formula" in a.detail:
+        return "derivation (parts, sum or shape)"
+    if a.method == "per_share":
+        return "implausible per-share value"
+    if a.method == "sign" or (f is not None and f != 0 and shown == -f):
+        return "sign (polarity)"
+    if "rounded" in a.detail:
+        return "rounded duplicate chosen"
+    if f is not None and f != 0 and shown != 0:
+        r = abs(shown / f)
+        for m in (
+            Decimal(1000),
+            Decimal(1000000),
+            Decimal("0.001"),
+            Decimal("0.000001"),
+        ):
+            if abs(r - m) / m < Decimal("0.01"):
+                return "scale (x1000 or x1e6)"
+    if a.method == "label":
+        return "combined line differs from printed label"
+    if re.search(r"more than one filing", a.detail):
+        return "parts from more than one filing"
+    return "different element or period (value differs)"
+
+
+def group_causes(items: Iterable[tuple[str, str]]) -> list[tuple[str, int]]:
+    """(cause, anything) -> [(cause, count)] most frequent first."""
+    n: dict[str, int] = defaultdict(int)
+    for cause, _ in items:
+        n[cause] += 1
+    return sorted(n.items(), key=lambda kv: (-kv[1], kv[0]))
