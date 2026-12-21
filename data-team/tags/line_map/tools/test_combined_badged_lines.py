@@ -96,3 +96,41 @@ def test_a_valueless_node_that_names_no_single_face_line_is_left():
     assert RA.apply_combined_badged_lines([r], IS_FILINGS)[0]['status'] == 'combined'
     r = _row(nodes='AccountsPayableAndAccruedLiabilitiesCurrentAndNoncurrent [R4.htm:30]')
     assert RA.apply_combined_badged_lines([r], FILINGS)[0]['status'] == 'combined'
+
+
+# .99 (D FY2014 shape): a line that is one of several printed lines of the role, with no total for them, is a part: never served.
+D_IS = '~'.join(['IS|2|7|SalesRevenueNet|0|0|label|Operating Revenue|12436',
+                 'IS|2|9|CostOfPurchasedPower|0|0|label|Electric fuel and other energy-related purchases|3400',
+                 'IS|2|10|PurchasedElectricCapacity|1|0|label|Purchased electric capacity|361',
+                 'IS|2|11|PurchasedGas|1|0|label|Purchased gas|1355',
+                 'IS|2|13|OtherOperationsAndMaintenance|0|0|label|Other operations and maintenance|2765',
+                 'IS|2|18|CostsAndExpenses|0|0|totalLabel|Total operating expenses|9715'])
+D_CALC = '~'.join(f'6|CostsAndExpenses|{c}|1' for c in ('CostOfPurchasedPower', 'PurchasedElectricCapacity', 'PurchasedGas', 'OtherOperationsAndMaintenance'))
+
+
+def _cor(nodes='CostOfPurchasedPower=3400.0000 [R2.htm:9] | why: label_beyond'):
+    return _row(data_point='cost_of_revenue', nodes=nodes, flags='roles;label_beyond;only_combined;only_combined_row')
+
+
+def test_one_of_several_role_lines_without_a_total_stays_open():
+    r = RA.apply_combined_badged_lines([_cor()], [dict(a='A1', lines=D_IS, calc=D_CALC)])[0]
+    assert r['status'] == 'combined' and 'role_siblings' in r['flags'].split(';')
+    assert "'Purchased gas'" in r['why']
+
+
+def test_the_only_role_line_among_other_siblings_is_served():
+    drop = ('PurchasedElectricCapacity', 'PurchasedGas')
+    lines = '~'.join(x for x in D_IS.split('~') if x.split('|')[3] not in drop)
+    calc = '~'.join(x for x in D_CALC.split('~') if x.split('|')[2] not in drop)
+    r = RA.apply_combined_badged_lines([_cor()], [dict(a='A1', lines=lines, calc=calc)])[0]
+    assert r['status'] == 'mapped' and r['value'] == D('3400')
+
+
+def test_the_filings_own_total_of_the_role_is_served():
+    # the filer's total of fuel and capacity is a total (it has calc children), even with 'Purchased gas' printed beside it
+    lines = D_IS + '~IS|2|12|CostOfGoodsAndServicesSold|0|0|totalLabel|Total fuel and purchased power|3761'
+    calc = '~'.join([D_CALC.replace('CostsAndExpenses|CostOfPurchasedPower', 'CostOfGoodsAndServicesSold|CostOfPurchasedPower')
+                     .replace('CostsAndExpenses|PurchasedElectricCapacity', 'CostOfGoodsAndServicesSold|PurchasedElectricCapacity'),
+                     '6|CostsAndExpenses|CostOfGoodsAndServicesSold|1'])
+    r = RA.apply_combined_badged_lines([_cor('CostOfGoodsAndServicesSold=3761.0000 [R2.htm:12] | why: x')], [dict(a='A1', lines=lines, calc=calc)])[0]
+    assert r['status'] == 'mapped' and r['value'] == D('3761')

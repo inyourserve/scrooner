@@ -2553,6 +2553,34 @@ def _combined_line(r, f):
     if len(ls) != 1: return None
     v = ls[0]['val']
     return ('-' if v < 0 else ''), tag, abs(v), rep, ls[0]['ln']
+# .99 (coordinator review 2026-12-22, D FY2014 cost_of_revenue 'Electric fuel and other energy-related purchases' beside 'Purchased
+# electric capacity' and 'Purchased gas', no cost total): one line serves the data point with a combined badge only when it is the
+# ONLY line of that role on the face or the filing's own total for it. A calc sibling (another valued child of the line's calc parent on
+# the same report) that fits the same role means the line is a part: the cell stays combined (OPEN) with that reason. A line that has
+# calc children of its own is a total and is never a part. Role fit of a sibling: its element or label names the data point's own items.
+ROLE_SIBLING = {
+    'cost_of_revenue': r'(?i)\bcosts? of\b|\bpurchased\b|\bpurchases\b|\bfuel\b|^CostOf|^Purchased|^Fuel',
+    'sga_expense': r'(?i)\bselling\b|\bgeneral and administrative\b|\bgeneral, administrative\b|\bmarketing\b|^SellingGeneral|^GeneralAndAdministrative|^SellingAndMarketing|^MarketingExpense',
+    'depreciation_and_amortization': r'(?i)^depreciation\b|^Depreciation',
+    'interest_income': r'(?i)^interest income\b|^interest and dividend income\b|^InvestmentIncomeInterest|^InterestIncome(Other|Operating)?$',
+    'accounts_payable': r'(?i)^(trade )?accounts payable\b|^trade payables?\b|^AccountsPayable(Current|TradeCurrent)$',
+    'accounts_receivable': r'(?i)^(trade )?accounts receivable\b|^trade receivables?\b|^AccountsReceivableNetCurrent$',
+}
+
+
+def role_siblings(f, dp, tag, rep, ln):
+    """The valued face lines on report `rep` that are calc siblings of the line (tag at ln) and fit dp's role, or [] when the line is
+    a total (it has calc children) or the role has no sibling test. Pure."""
+    pat = ROLE_SIBLING.get(dp)
+    if not pat or not f: return []
+    L, arcs = parse(f)
+    if tag in arcs and any(arcs[tag].values()): return []
+    parents = {p for p, g in arcs.items() for ch in g.values() for c, _ in ch if c == tag}
+    sib = {c for p in parents for ch in arcs[p].values() if any(c0 == tag for c0, _ in ch) for c, _ in ch if c != tag}
+    return [l for l in L if l['rep'] == rep and l['ln'] != ln and l['tag'] in sib and l['val'] is not None and l['val'] != 0
+            and (re.search(pat, l['lb'] or '') or re.search(pat, l['tag']))]
+
+
 _COMBINED_SERVE_SKIP = {'other_income_expense_net', 'dividends_paid', 'operating_expenses', 'comprehensive_income'}
 
 
@@ -2605,6 +2633,12 @@ def apply_combined_badged_lines(rows, filings):
             continue
         badge = _combined_badge(dp, label)
         if not badge.startswith('combined:'): continue
+        sibs = role_siblings(F[r['accession']], dp, tag, rep, ln)
+        if sibs:   # .99: one of several printed lines of the role and no total: a part, never the data point
+            r['why'] = (r.get('why') or '') + (f" | X143: '{label}' is one of several printed {dp} lines (also "
+                                               + ', '.join(f"'{l['lb']}'" for l in sibs[:3]) + ") and the filing prints no total for them: open")
+            r['flags'] = ';'.join(x for x in ((r.get('flags') or ''), 'role_siblings') if x)
+            continue
         r.update(status='mapped', value=v, tags=tag, nodes=f"{'-' if neg else ''}{tag}={standard_inputs._plain(num)} [R{rep}.htm:{ln}]",
                  why=f"the only printed line holding {dp} is the combined line '{label}' ({tag}); served as that line with the badge "
                      f"{badge} (registry {dp} combined step, founder standard 2026-11-22, X143)")
