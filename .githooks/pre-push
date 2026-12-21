@@ -12,16 +12,55 @@
 # Fix formatting:          uvx ruff format pipeline/src apps/backend
 # Check types:             uvx mypy==2.5.0 --ignore-missing-imports --follow-imports=skip --explicit-package-bases pipeline/src apps/backend
 # Emergency bypass (founder only, say why in the commit message): git push --no-verify
+# Cleanup (added 2026-12-22): rejected, raced or interrupted pushes used to leave the
+# throwaway worktree behind (23 leftovers filled the disk). The trap removes ours on every
+# exit path; the sweep below removes this hook's own leftovers (older than 30 minutes) from
+# earlier runs, but only entries that `git worktree list` shows belong to this repo.
 set -u
 zero="0000000000000000000000000000000000000000"
 status=0
+tmp=""
+tmproot="${TMPDIR:-/tmp}"
+tmproot="${tmproot%/}"
+tmproot_real="$(cd "$tmproot" 2>/dev/null && pwd -P)" || tmproot_real="$tmproot"
+
+cleanup() {
+  if [ -n "$tmp" ]; then
+    git worktree unlock "$tmp/wt" >/dev/null 2>&1
+    git worktree remove --force --force "$tmp/wt" >/dev/null 2>&1
+    rm -rf "$tmp"
+    tmp=""
+  fi
+}
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+
+# Sweep this hook's own stale worktrees: a registered worktree at <tmpdir>/prepush.XXXXXX/wt
+# whose directory is gone, or older than 30 minutes. Never touches anything else.
+git worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' | while IFS= read -r wt; do
+  case "$wt" in
+    "$tmproot"/prepush.*/wt|"$tmproot_real"/prepush.*/wt) ;;
+    *) continue ;;
+  esac
+  dir="${wt%/wt}"
+  base="${dir##*/}"
+  if [ -d "$dir" ]; then
+    [ -n "$(find "$dir" -maxdepth 0 -mmin +30 2>/dev/null)" ] || continue
+  fi
+  git worktree unlock "$wt" >/dev/null 2>&1
+  git worktree remove --force --force "$wt" >/dev/null 2>&1
+  case "$base" in prepush.??????) rm -rf "$tmproot_real/$base" ;; esac
+done
+git worktree prune >/dev/null 2>&1
+
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ "$remote_ref" = "refs/heads/main" ] || continue
   [ "$local_sha" = "$zero" ] && continue   # deleting a ref
-  tmp="$(mktemp -d "${TMPDIR:-/tmp}/prepush.XXXXXX")"
+  tmp="$(mktemp -d "$tmproot/prepush.XXXXXX")" || { tmp=""; continue; }
   if ! git worktree add -q --detach "$tmp/wt" "$local_sha" >/dev/null 2>&1; then
     echo "pre-push: could not check out $local_sha for checking; allowing the push" >&2
-    rm -rf "$tmp"; continue
+    cleanup; continue
   fi
   (
     cd "$tmp/wt" || exit 0
@@ -39,7 +78,6 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     fi
     exit "$fail"
   ) || status=1
-  git worktree remove --force "$tmp/wt" >/dev/null 2>&1
-  rm -rf "$tmp"
+  cleanup
 done
 exit "$status"
