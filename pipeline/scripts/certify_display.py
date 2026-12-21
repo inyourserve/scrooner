@@ -218,6 +218,7 @@ def main(argv: list[str] | None = None) -> int:
                 a.seed,
                 a.mechanical,
                 reads=dck.load_reads(a.reads),
+                finding_reads=dck.load_finding_reads(a.reads),
                 store=store,
             )
     else:
@@ -231,6 +232,7 @@ def main(argv: list[str] | None = None) -> int:
             a.seed,
             a.mechanical,
             reads=dck.load_reads(a.reads),
+            finding_reads=dck.load_finding_reads(a.reads),
             store=store,
         )
     if run.auto is not None:

@@ -159,6 +159,19 @@ def _restate_signs(cell: dict) -> tuple[int, ...]:
     return tuple(first.values())
 
 
+def _read_settled(g: dict) -> bool:
+    """A gate REVIEW the certificate records as settled by a MATCH filing read with a reader and evidence
+    (display_cert.apply_finding_reads, reads-file check != drawn). Anything less stays an open finding."""
+    r = g.get("read_settled")
+    return (
+        isinstance(r, dict)
+        and r.get("verdict") == "MATCH"
+        and bool(str(r.get("reader") or "").strip())
+        and bool(str(r.get("evidence") or "").strip())
+        and r.get("check") not in (None, "", "drawn")
+    )
+
+
 def parse(json_path: Path, repo_root: Path) -> Certificate:
     """Validate one certificate against the schema and its coverage file. Raises ValueError on any disagreement."""
     name = json_path.name
@@ -172,14 +185,18 @@ def parse(json_path: Path, repo_root: Path) -> Certificate:
             f"{name}: verdict is {doc['verdict']}, only PASS certificates are loaded"
         )
     open_findings = [
-        g for g in doc.get("gate") or () if g.get("severity") in ("FAIL", "REVIEW")
+        g
+        for g in doc.get("gate") or ()
+        if g.get("severity") == "FAIL"
+        or (g.get("severity") == "REVIEW" and not _read_settled(g))
     ]
     if open_findings:
         # The stated verdict is not trusted alone: a PASS over any FAIL or REVIEW gate finding (PFE 2026-12-06: six
-        # REVIEW restate findings under a PASS) would load cells no one read.
+        # REVIEW restate findings under a PASS) would load cells no one read. A REVIEW the certificate records as
+        # read-settled (a MATCH finding read with reader and evidence) is the one accepted exception.
         g = open_findings[0]
         raise ValueError(
-            f"{name}: verdict PASS but {len(open_findings)} FAIL/REVIEW gate finding(s), first "
+            f"{name}: verdict PASS but {len(open_findings)} FAIL/REVIEW gate finding(s) not read-settled, first "
             f"{g.get('severity')} {g.get('data_point')} {g.get('fiscal_year')}: {g.get('detail')}"
         )
     if doc["company_id"] is None:

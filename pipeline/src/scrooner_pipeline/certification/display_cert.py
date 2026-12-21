@@ -403,6 +403,9 @@ class Finding:
     fiscal_year: str
     severity: str  # FAIL | REVIEW | INFO
     detail: str
+    # a filing read (reads file, check != drawn) that settled this REVIEW finding (MATCH: stays REVIEW, read-settled)
+    # or turned it into FAIL (MISMATCH); apply_finding_reads sets it
+    settled: dck.Read | None = None
 
 
 def gate(cells: list[Cell]) -> list[Finding]:
@@ -1555,6 +1558,7 @@ class CellCheck:
     result: str  # MATCH | MISMATCH | NOT_FOUND | LOCATOR
     filing_value: Decimal | None
     evidence: str
+    settled: dck.Read | None = None  # a derived-census read (apply_finding_reads)
 
 
 def check_cell(
@@ -1812,6 +1816,7 @@ class DebtCheck:
     result: str  # MATCH | MISMATCH | REVIEW
     perimeter: Decimal
     evidence: str
+    settled: dck.Read | None = None  # a debt-census read (apply_finding_reads)
 
 
 def check_debt(
@@ -2363,11 +2368,18 @@ class Run:
                 for s in self.shown
             )
             or self.pending_reads
-            or any(d.result == "REVIEW" for d in self.debt)
-            or any(d.result in ("LOCATOR", "NOT_FOUND") for d in self.derived)
+            or any(d.result == "REVIEW" and d.settled is None for d in self.debt)
+            or any(
+                d.result in ("LOCATOR", "NOT_FOUND") and d.settled is None
+                for d in self.derived
+            )
             # every REVIEW finding of every finding list (gate holds the restate check, badges and the source
-            # controls; hides the hide checks): PFE 2026-12-06 printed PASS over 6 REVIEW restate findings in gate
-            or any(f.severity == "REVIEW" for f in self.gate + self.hides)
+            # controls; hides the hide checks): PFE 2026-12-06 printed PASS over 6 REVIEW restate findings in gate.
+            # A REVIEW a MATCH filing read settled (apply_finding_reads) no longer holds the company.
+            or any(
+                f.severity == "REVIEW" and f.settled is None
+                for f in self.gate + self.hides
+            )
         ):
             return "REVIEW"
         return "PASS"
@@ -2478,6 +2490,102 @@ def identity_web_check(
 
 
 def certify(
+    ticker: str,
+    cik: str,
+    coverage: Path,
+    source: FactSource,
+    seed: str | None = None,
+    mechanical: bool = False,
+    reads: dict[tuple[str, str], dck.Read] | None = None,
+    store: dck.SourceStore | None = None,
+    sample: list[Cell] | None = None,
+    finding_reads: dict[tuple[str, str, str], dck.Read] | None = None,
+) -> Run:
+    """Run every check (_certify), then settle census REVIEW findings with the approver's finding reads
+    (draw_check.load_finding_reads; apply_finding_reads)."""
+    run = _certify(
+        ticker, cik, coverage, source, seed, mechanical, reads, store, sample
+    )
+    return apply_finding_reads(run, finding_reads or {})
+
+
+def _read_note(r: dck.Read) -> str:
+    return f"filing read {r.verdict} ({r.check}, {r.reader}): {r.evidence}"
+
+
+def apply_finding_reads(run: Run, reads: dict[tuple[str, str, str], dck.Read]) -> Run:
+    """Each finding read (reads file check != drawn) settles exactly the one open census finding with its check and
+    key: restate (a REVIEW restate finding in gate), hidden_row / hidden_year (a REVIEW hide finding; a hidden_row
+    key's fiscal_year is '*'), debt (a REVIEW total_debt census year), derived (a LOCATOR/NOT_FOUND derived-census
+    cell). MATCH keeps the finding and marks it read-settled (the verdict no longer holds on it); MISMATCH turns it
+    into FAIL (a MISMATCH census cell). A read that matches no open finding raises: a typo must fail loudly, never
+    certify silently (approver proposal 2026-12-21: PFE share_buybacks FY2023-24, shares_outstanding FY2025)."""
+    used: set[tuple[str, str, str]] = set()
+
+    def take(chk: str, key: tuple[str, str]) -> dck.Read | None:
+        r = reads.get((chk, *key))
+        if r is not None:
+            used.add((chk, *key))
+        return r
+
+    def settle_finding(f: Finding) -> Finding:
+        r = take(f.check, (f.data_point, f.fiscal_year))
+        if r is None:
+            return f
+        if r.verdict == "MATCH":
+            return replace(f, settled=r)
+        return replace(
+            f, severity="FAIL", settled=r, detail=f"{_read_note(r)}; was: {f.detail}"
+        )
+
+    run.gate = [
+        settle_finding(f) if f.check == "restate" and f.severity == "REVIEW" else f
+        for f in run.gate
+    ]
+    run.hides = [
+        settle_finding(f)
+        if f.check in ("hidden_row", "hidden_year") and f.severity == "REVIEW"
+        else f
+        for f in run.hides
+    ]
+    debt = []
+    for d in run.debt:
+        r = take("debt", d.cell.key) if d.result == "REVIEW" else None
+        if r is not None:
+            d = replace(
+                d,
+                settled=r,
+                result=d.result if r.verdict == "MATCH" else "MISMATCH",
+                evidence=f"{_read_note(r)}; was: {d.evidence}",
+            )
+        debt.append(d)
+    run.debt = debt
+    derived = []
+    for c in run.derived:
+        r = (
+            take("derived", c.cell.key)
+            if c.result in ("LOCATOR", "NOT_FOUND")
+            else None
+        )
+        if r is not None:
+            c = replace(
+                c,
+                settled=r,
+                result=c.result if r.verdict == "MATCH" else "MISMATCH",
+                evidence=f"{_read_note(r)}; was {c.result}: {c.evidence}",
+            )
+        derived.append(c)
+    run.derived = derived
+    orphans = sorted(set(reads) - used)
+    if orphans:
+        raise ValueError(
+            f"{run.ticker}: {len(orphans)} finding read(s) match no open REVIEW finding of that check, first "
+            f"{' '.join(orphans[0])} (check, data_point and fiscal_year must name the finding exactly)"
+        )
+    return run
+
+
+def _certify(
     ticker: str,
     cik: str,
     coverage: Path,
@@ -2833,6 +2941,11 @@ def render(run: Run, today: str, approver: str = "Ritwik (cloud), approver") -> 
         for f in fails:
             lines.append(
                 f"- **{f.severity}** {f.check} {f.data_point} {f.fiscal_year}: {f.detail}"
+                + (
+                    f" -- read-settled by {f.settled.reader}: {f.settled.evidence}"
+                    if f.settled is not None and f.severity == "REVIEW"
+                    else ""
+                )
             )
         for s in bad:
             filed = s.filing_value if isinstance(s, CellCheck) else s.perimeter
@@ -3171,7 +3284,17 @@ def certificate(
     reason_fail = {
         (f.data_point, f.fiscal_year): f for f in run.hides if f.check == "hide_reason"
     }
-    gate_fail = {(f.data_point, f.fiscal_year): f for f in run.gate}
+    # a gate finding marks its cell MISMATCH unless a MATCH filing read settled it (apply_finding_reads)
+    gate_fail = {
+        (f.data_point, f.fiscal_year): f
+        for f in run.gate
+        if not (f.severity == "REVIEW" and f.settled is not None)
+    }
+    gate_settled = {
+        (f.data_point, f.fiscal_year): f
+        for f in run.gate
+        if f.severity == "REVIEW" and f.settled is not None
+    }
     auto = {a.key: a for a in run.auto or ()}
     three = {s.key: s for s in run.three or ()}
     cells = []
@@ -3188,6 +3311,8 @@ def certificate(
                 )
         elif c.key in debt:
             ev, res, why = "census", debt[c.key].result, debt[c.key].evidence
+            if debt[c.key].settled is not None and res != "MISMATCH":
+                res = "MATCH"  # a MATCH finding read settled this census REVIEW (evidence carries the read)
         elif c.display in (HIDDEN_ROW, HIDDEN_YEAR):
             f = reason_fail.get(c.key) or (
                 row_hide.get(c.data_point)
@@ -3200,6 +3325,8 @@ def certificate(
                     "MATCH",
                     "pre-filing year: no periodic filing presents this period",
                 )
+            elif f.severity == "REVIEW" and f.settled is not None:
+                res, why = "MATCH", f"{_read_note(f.settled)}; finding: {f.detail}"
             else:
                 res, why = (
                     {"INFO": "MATCH", "FAIL": "MISMATCH"}.get(f.severity, "REVIEW"),
@@ -3215,6 +3342,11 @@ def certificate(
             ev, res, why = "census", "MISMATCH", "OPEN cell"
         if c.key in gate_fail:
             res, why = "MISMATCH", gate_fail[c.key].detail
+        elif c.key in gate_settled:
+            g = gate_settled[c.key]
+            gr = g.settled
+            assert gr is not None  # gate_settled holds only read-settled findings
+            why = f"{why}; {g.check} finding read-settled: {_read_note(gr)} (finding: {g.detail})"
         cells.append(
             {
                 "data_point": c.data_point,
@@ -3290,6 +3422,19 @@ def certificate(
                 "fiscal_year": f.fiscal_year,
                 "severity": f.severity,
                 "detail": f.detail,
+                **(
+                    {
+                        "check": f.check,
+                        "read_settled": {
+                            "check": f.settled.check,
+                            "verdict": f.settled.verdict,
+                            "reader": f.settled.reader,
+                            "evidence": f.settled.evidence,
+                        },
+                    }
+                    if f.settled is not None
+                    else {}
+                ),
             }
             for f in run.gate
         ],

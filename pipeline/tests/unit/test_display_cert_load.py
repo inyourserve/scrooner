@@ -82,10 +82,39 @@ def test_refuses_bad_certificates(tmp_path):
 
     run(review_under_pass, "FAIL/REVIEW gate finding")
 
+    def review_read_mismatch(d, cov):
+        d["gate"].append({"data_point": "revenue", "fiscal_year": "2022", "severity": "REVIEW", "detail": "restate",
+                          "read_settled": {"check": "restate", "verdict": "MISMATCH", "reader": "R", "evidence": "p.4"}})
+
+    run(review_read_mismatch, "not read-settled")
+
+    def review_read_no_evidence(d, cov):
+        d["gate"].append({"data_point": "revenue", "fiscal_year": "2022", "severity": "REVIEW", "detail": "restate",
+                          "read_settled": {"check": "restate", "verdict": "MATCH", "reader": "R", "evidence": ""}})
+
+    run(review_read_no_evidence, "not read-settled")
+
     def bound_n(d, cov):
         d["bound"]["n"] = 33
 
     run(bound_n, "bound.n")
+
+
+def test_accepts_a_gate_review_only_when_read_settled(tmp_path):
+    """Approver proposal 2026-12-21: a census REVIEW the approver read and found MATCH is recorded read-settled in the
+    certificate's gate list; the loader accepts that one, and still refuses an unsettled REVIEW (ef34e5914)."""
+    finding = {"data_point": "share_buybacks", "fiscal_year": "2023", "severity": "REVIEW", "detail": "restate"}
+    settled = {**finding, "check": "restate",
+               "read_settled": {"check": "restate", "verdict": "MATCH", "reader": "Ritwik", "evidence": "10-K p.88"}}
+    p, root = _tamper(tmp_path, lambda d, cov: d["gate"].append(settled))
+    assert dl.parse(p, root).verdict == "PASS"
+    p, root = _tamper(tmp_path, lambda d, cov: d["gate"].append(finding))
+    with pytest.raises(ValueError, match="not read-settled"):
+        dl.parse(p, root)
+    fail = {**settled, "severity": "FAIL"}
+    p, root = _tamper(tmp_path, lambda d, cov: d["gate"].append(fail))
+    with pytest.raises(ValueError, match="FAIL/REVIEW gate finding"):
+        dl.parse(p, root)
 
 
 @pytest.fixture

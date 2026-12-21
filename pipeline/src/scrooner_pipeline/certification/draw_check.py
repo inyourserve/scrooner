@@ -1823,6 +1823,13 @@ def counts(checks: Iterable[AutoCheck]) -> dict[str, int]:
 
 # ---------------------------------------------------------------- filing reads (people or agents)
 READ_VERDICTS = ("MATCH", "MISMATCH")
+# What a read row checks (the reads file's optional `check` column; absent or empty = drawn, so older files parse):
+# drawn = a drawn cell the machine sent to a read; the others settle exactly one REVIEW finding of that census check
+# (display_cert.apply_finding_reads): restate (gate restate finding), hidden_row / hidden_year (hide findings),
+# debt (total_debt census REVIEW), derived (derived/badge census LOCATOR or NOT_FOUND).
+READ_DRAWN = "drawn"
+FINDING_CHECKS = ("restate", "hidden_row", "hidden_year", "debt", "derived")
+READ_CHECKS = (READ_DRAWN, *FINDING_CHECKS)
 
 
 @dataclass(frozen=True)
@@ -1832,26 +1839,57 @@ class Read:
     verdict: str  # MATCH | MISMATCH
     reader: str
     evidence: str
+    check: str = READ_DRAWN
 
 
-def load_reads(path: Path | None) -> dict[tuple[str, str], Read]:
-    """A filing-read file (CSV: data_point, fiscal_year, verdict MATCH|MISMATCH, reader, evidence) for the drawn cells
-    the machine could not settle. A row without a reader or evidence is refused: a read names who read what."""
+def read_rows(path: Path | None) -> list[Read]:
+    """Every row of a filing-read file (CSV: data_point, fiscal_year, verdict MATCH|MISMATCH, reader, evidence, and an
+    optional check column, default drawn). A row without a reader or evidence is refused: a read names who read what.
+    A repeated finding read (check != drawn) is refused: two reads of one finding must not silently overwrite (a
+    repeated drawn row keeps the old last-row-wins behaviour)."""
     if path is None:
-        return {}
-    out: dict[tuple[str, str], Read] = {}
+        return []
+    out: list[Read] = []
+    seen: set[tuple[str, str, str]] = set()
     with open(path, newline="") as fh:
         for i, r in enumerate(csv.DictReader(fh), start=2):
             v = (r.get("verdict") or "").strip().upper()
             reader = (r.get("reader") or "").strip()
             ev = (r.get("evidence") or "").strip()
+            chk = (r.get("check") or "").strip().lower() or READ_DRAWN
             if v not in READ_VERDICTS or not reader or not ev:
                 raise ValueError(
                     f"{path}:{i}: a read needs verdict MATCH|MISMATCH, a reader and evidence"
                 )
+            if chk not in READ_CHECKS:
+                raise ValueError(
+                    f"{path}:{i}: check {chk!r} is not one of {', '.join(READ_CHECKS)}"
+                )
             k = (r["data_point"].strip(), str(r["fiscal_year"]).strip())
-            out[k] = Read(*k, v, reader, ev)
+            if chk != READ_DRAWN and (chk, *k) in seen:
+                raise ValueError(f"{path}:{i}: a second {chk} read of {k[0]} {k[1]}")
+            seen.add((chk, *k))
+            out.append(Read(*k, v, reader, ev, chk))
     return out
+
+
+def load_reads(path: Path | None) -> dict[tuple[str, str], Read]:
+    """The drawn-cell reads of a filing-read file (check drawn, the default): the cells the machine could not settle."""
+    return {
+        (r.data_point, r.fiscal_year): r
+        for r in read_rows(path)
+        if r.check == READ_DRAWN
+    }
+
+
+def load_finding_reads(path: Path | None) -> dict[tuple[str, str, str], Read]:
+    """The finding reads of a filing-read file (check != drawn), keyed (check, data_point, fiscal_year): each settles
+    exactly one census REVIEW finding (display_cert.apply_finding_reads)."""
+    return {
+        (r.check, r.data_point, r.fiscal_year): r
+        for r in read_rows(path)
+        if r.check != READ_DRAWN
+    }
 
 
 def verified_by(a: AutoCheck, reads: dict[tuple[str, str], Read]) -> str:
