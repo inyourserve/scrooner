@@ -726,6 +726,28 @@ def check_filing(
     """Run every column check of one filing; replace its fsn.filing_check rows. Returns counts.
     The filing's filer XBRL corrections (common/filer_xbrl_errors) are applied first; a check on a corrected column
     carries them in detail['filer_xbrl_corrections'] (accession, tag, xbrl and printed value, evidence)."""
+    rows, counts = filing_check_rows(conn, filing_id)
+    if write:
+        _replace_rows(conn, filing_id, rows)
+    return counts
+
+
+def _replace_rows(conn: psycopg.Connection, filing_id: int, rows: list[tuple]) -> None:
+    import json
+
+    with conn.cursor() as cur:
+        cur.execute("delete from fsn.filing_check where filing_id = %s", (filing_id,))
+        cur.executemany(
+            "insert into fsn.filing_check (filing_id, stmt, ddate, qtrs, check_id, ok, lhs, rhs, tol, detail) "
+            "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)",
+            [(*r[:9], json.dumps(r[9], default=str)) for r in rows],
+        )
+
+
+def filing_check_rows(
+    conn: psycopg.Connection, filing_id: int
+) -> tuple[list[tuple], dict[str, int]]:
+    """The fsn.filing_check rows the current checker gives one filing (nothing written), and their counts."""
     data = load_filing(conn, filing_id)
     with conn.cursor() as cur:
         cur.execute("select accession from fsn.filing where id = %s", (filing_id,))
@@ -794,19 +816,7 @@ def check_filing(
         "corrections_used": len({c.key for cs in used.values() for c in cs}),
         "dropped_used": len({f.key for fs in used_dropped.values() for f in fs}),
     }
-    if write:
-        import json
-
-        with conn.cursor() as cur:
-            cur.execute(
-                "delete from fsn.filing_check where filing_id = %s", (filing_id,)
-            )
-            cur.executemany(
-                "insert into fsn.filing_check (filing_id, stmt, ddate, qtrs, check_id, ok, lhs, rhs, tol, detail) "
-                "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)",
-                [(*r[:9], json.dumps(r[9], default=str)) for r in rows],
-            )
-    return counts
+    return rows, counts
 
 
 def check_company(conn: psycopg.Connection, company_id: int) -> dict[str, int]:
@@ -822,3 +832,90 @@ def check_company(conn: psycopg.Connection, company_id: int) -> dict[str, int]:
             tot[k] += v
     tot["filings"] = len(ids)
     return dict(tot)
+
+
+def _kids(detail) -> tuple[str, ...]:
+    return tuple(str(k[0]) for k in ((detail or {}).get("children") or []) if k)
+
+
+def _verdicts(rows) -> dict[tuple, tuple[bool, tuple[str, ...]]]:
+    """(stmt, ddate, qtrs, check_id) -> (ok, calc children): what the proof reads (identities.load_filing_checks)."""
+    return {
+        (str(r[1]), str(r[2]), int(r[3]), r[4]): (bool(r[5]), _kids(r[9])) for r in rows
+    }
+
+
+def refresh_company(
+    conn: psycopg.Connection, company_id: int, *, apply: bool = False
+) -> dict[str, int]:
+    """Re-run the checker over a company's stored filings and replace only the filings whose verdicts changed.
+
+    fsn.filing_check was written once, at FSN load, by the checker of that day; the per-company flow never re-ran
+    it, so a checker improvement (e.g. the filer's own calc tree for cf_parts_eq_change, with FX, restricted cash
+    and discontinued flows inside it) never reached the stored rows the proof reads: 5,562 cf_parts_eq_change
+    rows failed under the old fallback, ~2,000 top-1,000 cells OPEN on them (2026-12-21). Idempotent: a filing
+    whose (stmt, ddate, qtrs, check_id) -> ok set is unchanged is not written. Returns counts, including
+    fail_to_ok / ok_to_fail per check so a dry run shows what a refresh would move."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "select id from fsn.filing where company_id = %s order by accepted",
+            (company_id,),
+        )
+        ids = [r[0] for r in cur.fetchall()]
+        cur.execute(
+            "select c.filing_id, c.stmt, c.ddate, c.qtrs, c.check_id, c.ok, c.detail from fsn.filing_check c "
+            "join fsn.filing f on f.id = c.filing_id where f.company_id = %s",
+            (company_id,),
+        )
+        stored: dict[int, dict[tuple, tuple[bool, tuple[str, ...]]]] = defaultdict(dict)
+        for fid, stmt, dd, q, cid, ok, det in cur.fetchall():
+            stored[fid][(stmt, str(dd), int(q), cid)] = (bool(ok), _kids(det))
+    out: dict[str, int] = defaultdict(int)
+    out["filings"] = len(ids)
+    for fid in ids:
+        rows, _ = filing_check_rows(conn, fid)
+        new = _verdicts(rows)
+        old = stored.get(fid, {})
+        if new == old:
+            continue
+        out["filings_changed"] += 1
+        for k in new.keys() | old.keys():
+            a = old[k][0] if k in old else None
+            b = new[k][0] if k in new else None
+            if a is False and b is True:
+                out[f"fail_to_ok:{k[3].split(':')[0]}"] += 1
+            elif a is True and b is False:
+                out[f"ok_to_fail:{k[3].split(':')[0]}"] += 1
+            elif a is None and b is not None:
+                out["added" if b else f"added_fail:{k[3].split(':')[0]}"] += 1
+            elif b is None and a is not None:
+                out["removed"] += 1
+        if apply:
+            _replace_rows(conn, fid, rows)
+    return dict(out)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """python -m scrooner_pipeline.fsn_store.checks --company-ids 1,2 [--apply]: refresh stale filing checks
+    (dry run by default: prints what would move). One transaction per company."""
+    import argparse
+    import json
+    import os
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--company-ids", required=True)
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--statement-timeout", default="10min")
+    a = ap.parse_args(argv)
+    dsn = os.environ.get("SCROONER_DATABASE_URL") or os.environ["DATABASE_URL"]
+    with psycopg.connect(dsn) as conn:
+        conn.execute(f"set statement_timeout = '{a.statement_timeout}'")
+        for cid in [int(x) for x in a.company_ids.split(",") if x.strip()]:
+            got = refresh_company(conn, cid, apply=a.apply)
+            conn.commit()
+            print(f"filing-check refresh {cid}: " + json.dumps(got, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -78,6 +78,12 @@ plan() { mkdir -p $O/bi_$1; PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map tagm
 # whose recorded rules changed, and stamps untouched legacy rows with their rule record. `--full` rewrites every cell.
 # So after a rule bump the cells the export would report as proof_stale are re-proved here, before the export below.
 proof() { for c in ${(s:,:)CIKS}; do PGOPTIONS=$PG $PY -c "import sys; from scrooner_pipeline.jobs.proof import app; sys.argv=['p','run','--ciks','$c','--report','$O/proof_$1_$c.jsonl','--write']; app()" > $O/proof_$1_$c.log 2>&1 || { tail -2 $O/proof_$1_$c.log; exit 31; }; grep "cell-proof:" $O/proof_$1_$c.log | cut -c1-200; done; }
+# Stale filing checks: fsn.filing_check is written at FSN load by that day's checker and the proof reads it. Re-run the
+# current checker over the company's filings and replace only the filings whose verdicts changed (idempotent), so a
+# checker improvement reaches the proof (cf_parts_eq_change through the filer's calc tree: ~2,000 top-1,000 cells OPEN on
+# old-checker fails, 2026-12-21). A failure here is non-fatal: the proof then reads the stored rows as before.
+PGOPTIONS=$PG $PY -m scrooner_pipeline.fsn_store.checks --company-ids $IDS --apply > $O/checks_refresh.txt 2>&1 || tail -2 $O/checks_refresh.txt
+grep "filing-check refresh" $O/checks_refresh.txt | cut -c1-220
 plan a; proof a
 PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map era-guard --company-ids $IDS --apply > $O/guard.txt 2>&1 || { tail -3 $O/guard.txt; exit 41; }
 plan b; proof b
