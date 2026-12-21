@@ -1,0 +1,22 @@
+check,data_point,fiscal_year,result,served,filing,evidence
+shown,stockholders_equity,2025,MATCH,-2803042,2803042.0000,"StockholdersEquity=-2803042.0000@0001213900-26-021733#R3 (fsn reports R3,R6)"
+shown,cash_and_equivalents,2025,MATCH,1663042,1663042.0000,"CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents=1663042.0000@0001213900-26-021733#R3 (fsn reports R3,R7)"
+shown,current_liabilities,2025,MATCH,87350,87350.0000,LiabilitiesCurrent=87350.0000@0001213900-26-021733#R3 (fsn reports R3)
+shown,total_assets,2025,MATCH,176922057,176922057.0000,Assets=176922057.0000@0001213900-26-021733#R3 (fsn reports R3)
+shown,current_assets,2025,MATCH,1743068,1743068.0000,AssetsCurrent=1743068.0000@0001213900-26-021733#R3 (fsn reports R3)
+shown,total_liabilities,2025,MATCH,4587350,4587350.0000,Liabilities=4587350.0000@0001213900-26-021733#R3 (fsn reports R3)
+shown,accounts_payable,2025,MATCH,12350,12350.0000,AccountsPayableCurrent=12350.0000@0001213900-26-021733#R3 (fsn reports R3)
+shown,shares_outstanding,2025,MATCH,24895603.0000,24895603.0000,CommonStockSharesOutstanding[ClassOfStock=CommonClassB]=6543103.0000@0001213900-26-021733#R4 (fsn reports R4); CommonStockSharesOutstanding[ClassOfStock=ClassAOrdinarySharesIncludingSubjectToPossibleRedemption]=17801250.0000@0001213900-26-021733#R4 (fsn reports R4); CommonStockSharesOutstanding[ClassOfStock=CommonClassA]=551250.0000@0001213900-26-021733#R4 (fsn reports R4)
+draw_check,stockholders_equity,2025,AUTO_MATCH,,-2803042.0000,"family; verified_by machine; tier 1: StockholdersEquity=-2803042.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,cash_and_equivalents,2025,AUTO_MATCH,,1663042.0000,"family; verified_by machine; tier 1: CashAndCashEquivalentsAtCarryingValue=1663042.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,current_liabilities,2025,AUTO_MATCH,,87350.0000,"family; verified_by machine; tier 1: LiabilitiesCurrent=87350.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,total_assets,2025,AUTO_MATCH,,176922057.0000,"family; verified_by machine; tier 1: Assets=176922057.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,current_assets,2025,AUTO_MATCH,,1743068.0000,"family; verified_by machine; tier 1: AssetsCurrent=1743068.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,total_liabilities,2025,AUTO_MATCH,,4587350.0000,"family; verified_by machine; tier 1: Liabilities=4587350.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,accounts_payable,2025,AUTO_MATCH,,12350.0000,"family; verified_by machine; tier 1: AccountsPayableCurrent=12350.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,shares_outstanding,2025,AUTO_MATCH,,24895603.0000,"parts; verified_by machine; 3 parts: +CommonStockSharesOutstanding[ClassOfStock=CommonClassB]=6543103.0000 (dcml 0, 2025-12-31, qtrs 0) +CommonStockSharesOutstanding[ClassOfStock=ClassAOrdinarySharesIncludingSubjectToPossibleRedemption]=17801250.0000 (dcml 0, 2025-12-31, qtrs 0) +CommonStockSharesOutstanding[ClassOfStock=CommonClassA]=551250.0000 (dcml 0, 2025-12-31, qtrs 0)"
+hidden_row,accounts_receivable,*,REVIEW,,,no tag family on file for this data point: approver checks the filings by hand
+hidden_row,goodwill,*,INFO,,,"no presented, undimensioned, annual ['Goodwill'] fact at a display-year end in any periodic filing"
+hidden_row,inventory,*,INFO,,,"no presented, undimensioned, annual ['InventoryNet'] fact at a display-year end in any periodic filing"
+hidden_row,ppe_net,*,REVIEW,,,no tag family on file for this data point: approver checks the filings by hand
+hidden_row,total_debt,*,REVIEW,,,no tag family on file for this data point: approver checks the filings by hand

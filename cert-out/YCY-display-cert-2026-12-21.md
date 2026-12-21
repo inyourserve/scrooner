@@ -1,0 +1,33 @@
+# YCY display certification (Ritwik (cloud), approver, 2026-12-21): REVIEW
+
+Coverage `/home/runner/work/scrooner/scrooner/data-team/strategy/certification/YCY-coverage-2026-12-13.csv` (sha256 `29954e7cf3a6f6b712fe5b58286d6d29a4a10d61afcd0874ab11e9efc540911a`). Cells by display class: HIDDEN_ROW=5, SHOWN_VALUE=8. Seed `YCY-29954e7cf3a6`.
+Method: CERTIFICATION-METHOD-2026-11-16.md. Each shown value is matched to SEC's Financial Statement and Notes data set for the cited filing (fsn.*): same tag, period end, duration and dimensions, presented on the cited R page.
+
+| Check | Result |
+|---|---|
+| Gate (no OPEN; value, accession and R page on every shown cell and part; parts sum) | 0 failing |
+| 8 random shown cells (stratified, 2 strata of 8 shown) | 8 match, 0 wrong, 0 locator only |
+| Automated draw checker (draw_check@6, the filing's own facts) | 8 auto-matched, 0 auto-mismatched, 0 need a read; 0 read, 0 pending |
+| total_debt census (0 years) | 0 match, 0 wrong, 0 for review |
+| Derived cells census (0 undrawn) | 0 match, 0 wrong, 0 for review |
+| Hidden rows and years | 0 failing, 3 for review, 2 evidenced |
+
+**Bound:** 0 error(s) in 8 random shown cells: Clopper-Pearson 95% upper bound **31.23%** for YCY alone (target 1.5%; draw n = min(ceil(ln(0.05) / ln(1 - 0.015)), shown cells) = min(199, 8), a census of every shown cell). The 0.10% target is pooled across certified companies in registry.csv.
+
+Draw by stratum (statement | badge class: drawn of shown): balance_sheet|as_printed 7/7, balance_sheet|derived 1/1
+
+## Findings
+
+- **REVIEW** hidden_row accounts_payable *: no tag family on file for this data point: approver checks the filings by hand
+- **REVIEW** hidden_row ppe_net *: no tag family on file for this data point: approver checks the filings by hand
+- **REVIEW** hidden_row total_debt *: no tag family on file for this data point: approver checks the filings by hand
+
+## Hidden rows evidenced
+
+- goodwill: no presented, undimensioned, annual ['Goodwill'] fact at a display-year end in any periodic filing
+- inventory: no presented, undimensioned, annual ['InventoryNet'] fact at a display-year end in any periodic filing
+
+## Limits
+
+- This certifies the evidence for the cells listed; it does not authorize a production write (founder's typed words in the applying session).
+- A change to any cell, a proof-version bump that changes a verdict, or a new filing period voids the affected cells until re-sampled.
