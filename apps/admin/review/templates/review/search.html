@@ -1,0 +1,8 @@
+{% extends "review/base.html" %}{% block title %}Search{% endblock %}{% block content %}
+<header class="ops-page-header"><p>Search</p><h1>Companies</h1></header>
+{% include "review/search_box.html" %}
+<section class="ops-panel" style="margin-top: var(--ds-space-5)"><div class="ds-table-container"><table class="ds-table"><thead><tr><th>Ticker</th><th>Company</th><th>CIK</th><th>Served on site</th><th>FSN filings</th></tr></thead><tbody>
+{% for r in results %}<tr><td><a href="{% url 'review:company' r.company_id %}"><strong>{{ r.ticker|default:"—" }}</strong></a></td><td>{{ r.company_name }}</td><td>{{ r.cik }}</td><td>{{ r.served|yesno:"yes,no" }}</td><td>{{ r.has_fsn|yesno:"yes,no" }}</td></tr>
+{% empty %}<tr><td colspan="5">{% if query %}No company matched “{{ query }}”.{% else %}Type a ticker, name or CIK.{% endif %}</td></tr>{% endfor %}
+</tbody></table></div></section>
+{% endblock %}

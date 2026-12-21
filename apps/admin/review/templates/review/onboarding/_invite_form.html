@@ -1,0 +1,13 @@
+<form method="post" action="{% url 'review:people_invite' %}" class="rv-form">
+  {% csrf_token %}
+  {% if form.non_field_errors %}<p class="rv-errors">{{ form.non_field_errors|join:" " }}</p>{% endif %}
+  <div class="rv-two" style="gap: var(--ds-space-3)">
+    <label class="rv-field" for="{{ form.email.id_for_label }}">Email {{ form.email }}{% if form.email.errors %}<span class="rv-errors">{{ form.email.errors|join:" " }}</span>{% endif %}</label>
+    <label class="rv-field" for="{{ form.role.id_for_label }}">Role {{ form.role }}{% if form.role.errors %}<span class="rv-errors">{{ form.role.errors|join:" " }}</span>{% endif %}</label>
+    <label class="rv-field" for="{{ form.first_name.id_for_label }}">First name {{ form.first_name }}</label>
+    <label class="rv-field" for="{{ form.last_name.id_for_label }}">Last name {{ form.last_name }}</label>
+  </div>
+  <label><input type="checkbox" name="show_link" value="1"> Also show me the one-time link</label>
+  <div><button class="rv-btn" type="submit">Send invitation</button></div>
+  <p class="ops-footnote" style="margin:0">Reviewer: reviews cells and mappings, proposes lines. Lead reviewer: also confirms or rejects others' work, runs batches, exports. Admin: also invites people and reads the audit log.</p>
+</form>

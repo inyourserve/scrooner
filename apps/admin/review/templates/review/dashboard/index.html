@@ -1,0 +1,43 @@
+{% extends "review/base.html" %}{% block title %}Desk dashboard{% endblock %}{% block content %}
+<header class="ops-page-header"><p>Lead reviewer</p><h1>Desk dashboard</h1><span>Measured error rate = Wrong ÷ (Correct + Wrong) over final cells; Unsure and Can't verify are not measurements. Upper bounds are 95%: exact one-sided (Clopper-Pearson) and Wilson. Desk rows only: a verdict on a value we have since changed still counts here until the company page re-checks it.</span></header>
+<form class="rv-toolbar" method="get" aria-label="Dashboard filters">
+  <label>Company <input name="company" value="{{ params.company }}" placeholder="Ticker or id" size="10"></label>
+  <label>Statement <select name="statement"><option value="">All</option>{% for v, l in statements %}<option value="{{ v }}" {% if params.statement == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></label>
+  <label>Batch <select name="batch"><option value="">All reviews</option>{% for b in batches %}<option value="{{ b.pk }}" {% if params.batch == b.pk|stringformat:"s" %}selected{% endif %}>{{ b.name }}</option>{% endfor %}</select></label>
+  <label>Throughput days <input name="days" value="{{ params.days }}" size="3" inputmode="numeric"></label>
+  <button class="rv-btn" type="submit">Apply</button> <a class="rv-btn rv-btn--ghost" href="{% url 'review:dashboard' %}">Clear</a>
+  {% if perms.review.export_findings %}<a class="rv-btn rv-btn--ghost" href="{% url 'review:export_wrong' %}">wrong_values.csv</a><a class="rv-btn rv-btn--ghost" href="{% url 'review:export_proposals' %}">mapping_proposals.csv</a><a class="rv-btn rv-btn--ghost" href="{% url 'review:export_additions' %}">additions.csv</a>{% endif %}
+</form>
+<section class="ops-score-grid">
+  <article><small>Measured error rate</small><strong>{{ overall.rate_pct|default_if_none:"—" }}{% if overall.rate_pct is not None %}%{% endif %}</strong><span class="rv-sub">{{ overall.errors }} wrong of {{ overall.n }} measured</span></article>
+  <article><small>95% upper bound (exact)</small><strong>{{ overall.cp_upper_pct|default_if_none:"—" }}{% if overall.cp_upper_pct is not None %}%{% endif %}</strong><span class="rv-sub">Wilson {{ overall.wilson_upper_pct|default_if_none:"—" }}%</span></article>
+  <article><small>Cells reviewed</small><strong>{{ cells_total }}</strong><span class="rv-sub">final {{ state_counts.final|default:0 }} · needs lead {{ state_counts.needs_lead|default:0 }} · in review {{ state_counts.in_review|default:0 }}</span></article>
+  <article><small>Inter-reviewer agreement</small><strong>{{ agreement.observed_pct|default_if_none:"—" }}{% if agreement.observed_pct is not None %}%{% endif %}</strong><span class="rv-sub">κ {{ agreement.kappa|default:"—" }} over {{ agreement.pairs }} double-reviewed cells</span></article>
+</section>
+<div class="rv-two">
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>By company</h2></div></div><div class="ds-table-container rv-scroll"><table class="ds-table"><thead><tr><th>Company</th><th class="rv-num">Cells</th><th class="rv-num">Wrong / measured</th><th class="rv-num">Rate</th><th class="rv-num">95% upper</th></tr></thead><tbody>
+{% for g in by_company %}<tr><td>{{ g.name }}</td><td class="rv-num">{{ g.cells }}</td><td class="rv-num">{{ g.rate.errors }} / {{ g.rate.n }}</td><td class="rv-num">{{ g.rate.rate_pct|default_if_none:"—" }}</td><td class="rv-num">{{ g.rate.cp_upper_pct|default_if_none:"—" }}</td></tr>{% empty %}<tr><td colspan="5">No reviews yet.</td></tr>{% endfor %}</tbody></table></div></section>
+<div class="rv-stack">
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>By statement family</h2></div></div><div class="ds-table-container"><table class="ds-table"><thead><tr><th>Statement</th><th class="rv-num">Cells</th><th class="rv-num">Wrong / measured</th><th class="rv-num">Rate</th><th class="rv-num">95% upper</th></tr></thead><tbody>
+{% for g in by_statement %}<tr><td>{{ g.name }}</td><td class="rv-num">{{ g.cells }}</td><td class="rv-num">{{ g.rate.errors }} / {{ g.rate.n }}</td><td class="rv-num">{{ g.rate.rate_pct|default_if_none:"—" }}</td><td class="rv-num">{{ g.rate.cp_upper_pct|default_if_none:"—" }}</td></tr>{% empty %}<tr><td colspan="5">No reviews yet.</td></tr>{% endfor %}</tbody></table></div></section>
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>By reason</h2><p>Share of all measured cells wrong for this reason.</p></div></div><div class="ds-table-container"><table class="ds-table"><thead><tr><th>Reason</th><th class="rv-num">Wrong</th><th class="rv-num">Rate</th><th class="rv-num">95% upper</th></tr></thead><tbody>
+{% for g in by_reason %}<tr><td>{{ g.name }}</td><td class="rv-num">{{ g.errors }}</td><td class="rv-num">{{ g.rate_pct|default_if_none:"—" }}</td><td class="rv-num">{{ g.cp_upper_pct|default_if_none:"—" }}</td></tr>{% empty %}<tr><td colspan="4">No confirmed Wrong cells.</td></tr>{% endfor %}</tbody></table></div></section>
+</div></div>
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Pipeline verdict vs human verdict</h2><p>Rows: the pipeline's own proof verdict at review time. Columns: the desk's final outcome.</p></div></div><div class="ds-table-container rv-scroll"><table class="ds-table"><thead><tr><th>Pipeline</th>{% for h in human_labels %}<th class="rv-num">{{ h }}</th>{% endfor %}<th class="rv-num">Total</th></tr></thead><tbody>
+{% for r in confusion_rows %}<tr><td>{{ r.pipeline }}</td>{% for n in r.counts %}<td class="rv-num">{{ n }}</td>{% endfor %}<td class="rv-num">{{ r.total }}</td></tr>{% empty %}<tr><td colspan="{{ human_labels|length|add:2 }}">No reviews yet.</td></tr>{% endfor %}</tbody></table></div></section>
+<div class="rv-two">
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Reviewer throughput</h2><p>Verdict rows per day, last {{ days }} days (revisions count).</p></div></div><div class="ds-table-container rv-scroll"><table class="ds-table"><thead><tr><th>Day</th>{% for n in throughput_names %}<th class="rv-num">{{ n }}</th>{% endfor %}<th class="rv-num">Total</th></tr></thead><tbody>
+{% for r in throughput_rows %}<tr><td>{{ r.day|date:"Y-m-d" }}</td>{% for n in r.counts %}<td class="rv-num">{{ n }}</td>{% endfor %}<td class="rv-num">{{ r.total }}</td></tr>{% empty %}<tr><td>No verdicts in this window.</td></tr>{% endfor %}</tbody>
+{% if per_reviewer %}<tfoot><tr><th>Per active day</th>{% for p in per_reviewer %}<th class="rv-num">{{ p.per_day }}</th>{% endfor %}<th></th></tr></tfoot>{% endif %}</table></div></section>
+<div class="rv-stack">
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Agreement by reviewer pair</h2></div></div><div class="ds-table-container"><table class="ds-table"><thead><tr><th>Pair</th><th class="rv-num">Cells</th><th class="rv-num">Agree</th><th class="rv-num">κ</th></tr></thead><tbody>
+{% for p in agreement_pairs %}<tr><td>{{ p.reviewers }}</td><td class="rv-num">{{ p.pairs }}</td><td class="rv-num">{{ p.observed_pct }}%</td><td class="rv-num">{{ p.kappa|default:"—" }}</td></tr>{% empty %}<tr><td colspan="4">No double-reviewed cells yet.</td></tr>{% endfor %}</tbody></table></div></section>
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Mappings</h2><p>From desk rows{% if fsn_map %}; tag-map decisions from the pipeline for this company{% endif %}.</p></div></div><dl class="rv-kv">
+<dt>FSN lines reviewed</dt><dd>{{ mapping.reviewed_lines }} {% for k, n in mapping.reviews.items %}· {{ k }} {{ n }} {% endfor %}</dd>
+<dt>Wrong mappings</dt><dd>{{ mapping.wrong_mappings.total }} (open {{ mapping.wrong_mappings.open }}, confirmed {{ mapping.wrong_mappings.confirmed|add:mapping.wrong_mappings.corrected }}, rejected {{ mapping.wrong_mappings.rejected }})</dd>
+<dt>Proposals (unmapped lines)</dt><dd>{{ mapping.proposals.total }} (open {{ mapping.proposals.open }}, confirmed {{ mapping.proposals.confirmed }}, corrected {{ mapping.proposals.corrected }}, rejected {{ mapping.proposals.rejected }})</dd>
+{% for kind, s in mapping.proposals_by_kind %}<dt>· {{ kind }}</dt><dd>{{ s.total }} (open {{ s.open }}, confirmed {{ s.confirmed|add:s.corrected }}, rejected {{ s.rejected }})</dd>{% endfor %}
+<dt>Reviewer-added values</dt><dd>{{ mapping.additions.total }} (open {{ mapping.additions.open }}, confirmed {{ mapping.additions.confirmed|add:mapping.additions.corrected }}, rejected {{ mapping.additions.rejected }})</dd>
+{% if fsn_map %}{% for decision, n in fsn_map %}<dt>Tag map: {{ decision }}</dt><dd>{{ n }}</dd>{% endfor %}{% endif %}
+</dl></section>
+</div></div>{% endblock %}

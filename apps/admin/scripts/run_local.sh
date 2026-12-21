@@ -5,8 +5,11 @@ script_dir=${0:A:h}
 admin_dir=${script_dir:h}
 repo_dir=${admin_dir:h:h}
 
+# PIPELINE_ENV_FILE lets a git worktree reuse the main checkout's pipeline/.env without copying credentials.
+pipeline_env=${PIPELINE_ENV_FILE:-${repo_dir}/pipeline/.env}
+
 set -a
-source "${repo_dir}/pipeline/.env"
+source "${pipeline_env}"
 if [[ -f "${admin_dir}/.env" ]]; then
   source "${admin_dir}/.env"
 fi

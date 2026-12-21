@@ -1,0 +1,17 @@
+{% extends "review/base.html" %}
+{% block title %}Set your password — Reviewer Desk{% endblock %}
+{% block content %}
+<header class="ops-page-header"><p>Reviewer Desk</p><h1>Welcome{% if invitee.first_name %}, {{ invitee.first_name }}{% endif %}</h1>
+<span>Choose a password for <strong>{{ invitee.email }}</strong>. You will use this email and password to sign in.</span></header>
+<section class="ops-panel">
+  <form method="post" class="rv-form" autocomplete="off">
+    {% csrf_token %}
+    <input type="hidden" name="username" value="{{ invitee.get_username }}" autocomplete="username">
+    {{ form.non_field_errors }}
+    <p><label for="{{ form.new_password1.id_for_label }}">New password</label>{{ form.new_password1 }}{{ form.new_password1.errors }}</p>
+    <div class="ops-muted">{{ form.new_password1.help_text|safe }}</div>
+    <p><label for="{{ form.new_password2.id_for_label }}">Repeat the password</label>{{ form.new_password2 }}{{ form.new_password2.errors }}</p>
+    <button type="submit">Set password and open the desk</button>
+  </form>
+</section>
+{% endblock %}

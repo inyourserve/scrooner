@@ -1,0 +1,11 @@
+# Build context is the repository root; send only what the image needs.
+*
+!apps/admin/
+!packages/design-system/src/
+apps/admin/.venv
+apps/admin/.env
+apps/admin/admin.sqlite3
+apps/admin/staticfiles
+apps/admin/**/__pycache__
+apps/admin/.pytest_cache
+apps/admin/tests

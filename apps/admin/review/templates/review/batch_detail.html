@@ -1,0 +1,12 @@
+{% extends "review/base.html" %}{% load review_tags %}{% block title %}{{ batch.name }}{% endblock %}{% block content %}
+<header class="ops-page-header"><p><a href="{% url 'review:batches' %}">Sample batches</a></p><h1>{{ batch.name }}</h1>
+<span>seed <code>{{ batch.seed }}</code> · {{ batch.sample_size }} of {{ batch.population_count }} served cells · strata {{ batch.strata|join:", " }} · double share {{ batch.double_share }} · population sha {{ batch.population_sha|slice:":16" }} · {{ batch.status }}</span></header>
+<div class="ops-score-grid"><article><small>Measured error rate</small><strong>{{ rate.rate_pct|default_if_none:"—" }}%</strong></article><article><small>95% upper (Wilson)</small><strong>{{ rate.wilson_upper_pct|default_if_none:"—" }}%</strong></article><article><small>95% upper (exact, one-sided)</small><strong>{{ rate.cp_upper_pct|default_if_none:"—" }}%</strong></article><article><small>Decided cells</small><strong>{{ rate.n }}</strong></article></div>
+<p><a class="rv-btn rv-btn--ghost" href="/review/dashboard/?batch={{ batch.pk }}">Batch dashboard</a>
+<form method="post" style="display:inline">{% csrf_token %}<input type="hidden" name="action" value="{% if batch.status == 'open' %}close{% else %}reopen{% endif %}"><button class="rv-btn rv-btn--ghost" type="submit">{% if batch.status == 'open' %}Close batch{% else %}Reopen{% endif %}</button></form></p>
+<section class="ops-panel"><div class="ds-table-container rv-scroll"><table class="ds-table"><thead><tr><th>#</th><th>Company</th><th>Data point</th><th>Period</th><th>Stratum</th><th>Reviewers</th><th>State</th></tr></thead><tbody>
+{% for c in cells %}<tr><td>{{ c.position }}</td><td>{{ c.ticker }}</td><td><a href="{% url 'review:cell' c.company_id c.data_point c.grain c.period_end|date:'Y-m-d' %}?batch={{ batch.pk }}">{{ c.data_point }}</a></td><td>{{ c.period_end|date:"Y-m-d" }} {{ c.grain }}</td><td class="rv-tag">{{ c.stratum }}</td>
+<td>{% for a in c.assignments.all %}{{ a.reviewer.get_username }}{% if not forloop.last %}, {% endif %}{% endfor %}{% if c.double_review %} <span class="rv-status rv-status--in_review">double</span>{% endif %}</td>
+<td><span class="rv-status rv-status--{% if c.state.0 == 'final' %}{{ c.state.1 }}{% else %}{{ c.state.0 }}{% endif %}">{% if c.state.0 == 'final' %}{{ c.state.1|human }}{% else %}{{ c.state.0|human }}{% endif %}</span></td></tr>{% endfor %}
+</tbody></table></div></section>
+{% endblock %}

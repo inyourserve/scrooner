@@ -1,0 +1,47 @@
+{% extends "review/base.html" %}{% load review_tags %}{% block title %}Sign off {{ company.ticker }}{% endblock %}{% block content %}
+<header class="ops-page-header"><p>Company sign-off · <a href="{% url 'review:company' company.company_id %}">{{ company.ticker|default:company.company_id }}</a></p><h1>{{ company.company_name }}</h1>
+<span>{% if complete %}<span class="rv-status rv-status--done">Ready to sign off</span>{% else %}<span class="rv-status rv-status--in_progress">Outstanding items</span>{% endif %}
+{% if history %} · last signed {{ history.0.created_at|date:"Y-m-d" }} by {{ history.0.lead.get_username }} {% if current_signoff_valid %}<span class="rv-status rv-status--signed_off">matches today's served cells</span>{% else %}<span class="rv-status rv-status--wrong">served cells changed since</span>{% endif %}{% endif %}</span></header>
+<section class="ops-score-grid rv-score-7">
+<article><small>Served cells</small><strong>{{ cells|length }}</strong></article>
+<article><small>Final</small><strong>{{ counts.final|default:0 }}</strong></article>
+<article><small>Unreviewed</small><strong>{{ counts.unreviewed|default:0 }}</strong></article>
+<article><small>In review (awaiting 2nd reviewer)</small><strong>{{ counts.in_review|default:0 }}</strong></article>
+<article><small>Needs lead</small><strong>{{ counts.needs_lead|default:0 }}</strong></article>
+<article><small>Open additions / proposals</small><strong>{{ open_items|length }}</strong></article>
+<article><small>Error rate (95% upper, exact)</small><strong>{{ rate.rate_pct|default_if_none:"—" }}%</strong><span class="rv-sub">≤ {{ rate.cp_upper_pct|default_if_none:"—" }}% · {{ rate.errors }}/{{ rate.n }}</span></article>
+</section>
+{% if stale %}<p class="ops-callout">{{ stale }} unreviewed cell(s) had a verdict on a value we no longer serve; they need a fresh review.</p>{% endif %}
+<div class="rv-signoff">
+<section class="ops-panel">
+  <div class="ops-panel__header"><div><h2>Cells not final</h2><p>By statement, then line; each period links to the cell. Lists show up to 200 cells per state; the counts above are complete.</p></div></div>
+  {% regroup needs_lead by statement as nl_groups %}{% regroup in_review by statement as ir_groups %}{% regroup unreviewed by statement as ur_groups %}
+  {% regroup cells by statement as all_groups %}
+  <div class="rv-groups{% if counts.unreviewed|default:0 > unreviewed|length or counts.in_review|default:0 > in_review|length or counts.needs_lead|default:0 > needs_lead|length %} rv-groups--capped{% endif %}">
+  <p class="rv-capped-note rv-hint" role="note">The view lists at most 200 cells per state, so the per-statement counts below cover only the listed cells; a statement marked “not listed” may still have open cells. Use the totals above.</p>
+  {% for g in all_groups %}
+  <details class="rv-group">
+    <summary><span class="rv-group__name">{{ g.grouper|human|capfirst }}</span><span class="rv-group__total">{{ g.list|length }} served</span>
+      <span class="rv-group__counts">{% for x in nl_groups %}{% if x.grouper == g.grouper %}<span class="rv-status rv-status--needs_lead rv-count">{{ x.list|length }} needs lead</span>{% endif %}{% endfor %}{% for x in ir_groups %}{% if x.grouper == g.grouper %}<span class="rv-status rv-status--in_review rv-count">{{ x.list|length }} in review</span>{% endif %}{% endfor %}{% for x in ur_groups %}{% if x.grouper == g.grouper %}<span class="rv-status rv-status--unreviewed rv-count">{{ x.list|length }} unreviewed</span>{% endif %}{% endfor %}<span class="rv-status rv-status--final rv-allfinal">all final</span><span class="rv-status rv-status--unreviewed rv-capped">not listed</span></span></summary>
+    <div class="rv-group__body">
+    {% for x in nl_groups %}{% if x.grouper == g.grouper %}{% include "review/lead/_open_lines.html" with rows=x.list state="needs_lead" state_label="Needs lead" action="Adjudicate" %}{% endif %}{% endfor %}
+    {% for x in ir_groups %}{% if x.grouper == g.grouper %}{% include "review/lead/_open_lines.html" with rows=x.list state="in_review" state_label="In review (awaiting 2nd reviewer)" action="" %}{% endif %}{% endfor %}
+    {% for x in ur_groups %}{% if x.grouper == g.grouper %}{% include "review/lead/_open_lines.html" with rows=x.list state="unreviewed" state_label="Unreviewed" action="" %}{% endif %}{% endfor %}
+    <p class="ops-muted rv-allfinal">Every served cell of this statement is final.</p>
+    <p class="ops-muted rv-capped">No open cell of this statement is in the capped lists; it may still have open cells.</p>
+    </div>
+  </details>
+  {% empty %}<p class="ops-muted" style="padding: 0 var(--ds-space-5) var(--ds-space-5)">No served cells.</p>{% endfor %}
+  </div>
+</section>
+<div class="rv-stack">
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Open lead decisions</h2></div></div><div class="ds-table-container"><table class="ds-table"><tbody>
+{% for kind, row, url in open_items %}<tr><td>{{ kind|human }}</td><td>{% if kind == "addition" %}{{ row.label }}{% else %}{{ row.plabel|default:row.tag }}{% endif %}</td><td>{{ row.reviewer.get_username }}</td><td><a href="{{ url }}">Decide</a></td></tr>{% empty %}<tr><td>None.</td></tr>{% endfor %}
+</tbody></table></div></section>
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Sign off</h2><p>Ties the sign-off to a fingerprint of today's served cells and values.</p></div></div>
+<form method="post" class="rv-form">{% csrf_token %}<label class="rv-field">Note <textarea name="note" rows="2"></textarea></label>
+<div><button class="rv-btn" type="submit" {% if not complete %}disabled aria-describedby="signoff-hint"{% endif %}>Sign off {{ company.ticker }}</button>{% if not complete %} <span class="rv-hint" id="signoff-hint">Clear the outstanding items first.</span>{% endif %}</div></form></section>
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Sign-off history</h2></div></div><div class="ds-table-container"><table class="ds-table"><tbody>
+{% for s in history %}<tr><td>{{ s.created_at|date:"Y-m-d H:i" }}</td><td>{{ s.lead.get_username }}</td><td class="rv-num">{{ s.reviewed_cells }}/{{ s.served_cells }} · {{ s.wrong_cells }} wrong · {{ s.additions }} added</td><td><code title="{{ s.population_sha }}">{{ s.population_sha|slice:":12" }}</code></td><td>{{ s.note }}</td></tr>{% empty %}<tr><td>Never signed off.</td></tr>{% endfor %}
+</tbody></table></div></section>
+</div></div>{% endblock %}

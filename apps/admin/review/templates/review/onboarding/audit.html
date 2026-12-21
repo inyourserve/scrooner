@@ -1,0 +1,31 @@
+{% extends "review/base.html" %}
+{% block title %}Audit log — Reviewer Desk{% endblock %}
+{% block content %}
+<header class="ops-page-header"><p>Audit</p><h1>Desk audit log</h1>
+<span>Every desk action: sign-ins, invitations, verdicts, proposals, lead decisions, exports. Append-only.</span></header>
+<form class="ops-filter" method="get">
+  <label for="f-user">Person</label>
+  <select id="f-user" name="user"><option value="">Anyone</option>{% for u in users %}<option value="{{ u.pk }}"{% if selected.user == u.pk|stringformat:"d" %} selected{% endif %}>{{ u.get_username }}</option>{% endfor %}</select>
+  <label for="f-action">Action</label>
+  <select id="f-action" name="action"><option value="">Any</option>{% for a in actions %}<option value="{{ a }}"{% if selected.action == a %} selected{% endif %}>{{ a }}</option>{% endfor %}</select>
+  <label for="f-from">From (UTC)</label><input id="f-from" type="date" name="from" value="{{ selected.from }}">
+  <label for="f-to">To (UTC)</label><input id="f-to" type="date" name="to" value="{{ selected.to }}">
+  <button type="submit">Apply</button> <a href="{% url 'review:audit' %}">Clear</a>
+</form>
+<section class="ops-panel">
+  <div class="ops-panel__header"><div><h2>Events</h2><p>{{ page.paginator.count }} matching, newest first.</p></div></div>
+  <div class="ds-table-container"><table class="ds-table">
+    <thead><tr><th>Time (UTC)</th><th>Person</th><th>Action</th><th>Target</th><th>Detail</th><th>IP</th></tr></thead>
+    <tbody>{% for e in page %}
+      <tr><td>{{ e.created_at|date:"Y-m-d H:i:s" }}</td><td>{{ e.actor.get_username|default:"anonymous" }}</td><td><strong>{{ e.action }}</strong></td>
+        <td>{{ e.target_type }}{% if e.target_id %} #{{ e.target_id }}{% endif %}</td>
+        <td><ul class="ops-json-list">{% for k, v in e.detail.items %}<li>{{ k }}: {{ v }}</li>{% endfor %}</ul></td><td>{{ e.ip|default:"" }}</td></tr>
+    {% empty %}<tr><td colspan="6" class="ops-empty">No events match.</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% if page.has_other_pages %}<nav class="ops-filter" aria-label="Pages">
+    {% if page.has_previous %}<a href="?{{ querystring }}{% if querystring %}&{% endif %}page={{ page.previous_page_number }}">← Newer</a>{% endif %}
+    <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+    {% if page.has_next %}<a href="?{{ querystring }}{% if querystring %}&{% endif %}page={{ page.next_page_number }}">Older →</a>{% endif %}
+  </nav>{% endif %}
+</section>
+{% endblock %}

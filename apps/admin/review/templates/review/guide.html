@@ -1,0 +1,117 @@
+{% extends "review/base.html" %}
+{% block title %}Guide — Reviewer Desk{% endblock %}
+{% block content %}
+<header class="ops-page-header"><p>Reviewer Desk</p><h1>How the desk works</h1>
+<span>Read this once before your first review. It takes about ten minutes.</span></header>
+
+<section class="ops-panel rv-guide">
+  <h2>What you are checking</h2>
+  <p>Scrooner shows fundamental numbers (revenue, net income, total assets and so on) for US-listed companies. Every number
+  we show must equal what the company itself reported to the SEC. Your job is to tell us, cell by cell, whether it does.
+  A <strong>cell</strong> is one number: one company, one line (we call it a data point), one period.</p>
+
+  <h2>The three things you see on a company page</h2>
+  <dl>
+    <dt>FSN data: the filing's own statement lines</dt>
+    <dd>The SEC publishes the <em>Financial Statement and Notes</em> data sets: for every 10-K and 10-Q, each line of the
+    face financial statements as the company presented it, in its order, with its printed label, its XBRL tag and its
+    values. When the desk shows "the filing's statement", this is what you see. It is the closest machine-readable copy
+    of the printed statement. When in doubt, open the filing itself on sec.gov from the links we provide; the printed
+    filing is the final word.</dd>
+    <dt>SEC data</dt>
+    <dd>The SEC's own structured data for the company (the XBRL "company facts" each filer submits). It is the same
+    numbers, keyed by tag and period rather than laid out as a statement. It helps you find a value quickly; it is not a
+    second opinion.</dd>
+    <dt>Our mapping</dt>
+    <dd>How we turn a company's statement lines into our standard data points. For example, a company's line
+    "Net sales" tagged <code>RevenueFromContractWithCustomerExcludingAssessedTax</code> maps to our <em>Revenue</em>.
+    A mapping is right when the line really is that data point, with nothing missing and nothing extra.</dd>
+  </dl>
+
+  <h2>What "Correct" means</h2>
+  <p>A value is <strong>Correct</strong> only when all of these hold:</p>
+  <ul>
+    <li><strong>Same value</strong> as the filing, at the precision and scale the filer used. If the statement is printed
+    "in millions" and shows 391,035, our 391,035,000,000 is correct; a rounding difference smaller than the filer's own
+    printed precision is not an error.</li>
+    <li><strong>Right period</strong>: the fiscal year or quarter, and the end date, match the column you checked.</li>
+    <li><strong>Right sign</strong>: an expense, outflow or loss has the sign the line's meaning calls for, not just the
+    sign printed in brackets.</li>
+    <li><strong>Right line</strong>: the number comes from the line that is this data point, not a neighbouring subtotal.</li>
+  </ul>
+  <p>Check against the latest filing that reports the period. If a later filing restated the number, tell us (see
+  "Restated value" below).</p>
+
+  <h2>Verdicts</h2>
+  <dl>
+    {% for value, label in outcomes %}
+    <dt>{{ label }}</dt>
+    <dd>{% if value == "correct" %}Every point above holds. You found it in the filing yourself.
+      {% elif value == "wrong" %}At least one point fails. Pick a reason, and if you can, type the value you believe is right
+      (in full units, for example 391035000000) and where you found it.
+      {% elif value == "unsure" %}You found the line but cannot decide, for example the definition is borderline. Add a short
+      note; a lead reviewer will look.
+      {% elif value == "cant_verify" %}You could not find the number in the filing at all (the line is not presented, the
+      filing is missing, the page will not load). Say what you tried.
+      {% endif %}</dd>
+    {% endfor %}
+  </dl>
+
+  <h3>Reasons for Wrong</h3>
+  <dl>
+    {% for value, label in reasons %}
+    <dt>{{ label }}</dt>
+    <dd>{% if value == "wrong_line" %}The value comes from a different line than the data point named (for example a subtotal instead of the total).
+      {% elif value == "wrong_period" %}The value belongs to another period, or a quarter shows a full-year number.
+      {% elif value == "sign" %}The number is right but its sign is flipped.
+      {% elif value == "scale" %}Off by a factor such as 1,000 or 1,000,000 (thousands versus millions).
+      {% elif value == "restated" %}The value matches an older filing, but a later filing restated it.
+      {% elif value == "should_be_hidden" %}The company does not report this line for this period, so we should not show a number at all.
+      {% elif value == "other" %}Anything else. Explain in the note.
+      {% endif %}</dd>
+    {% endfor %}
+  </dl>
+
+  <h2>Proposing a mapping or a new field</h2>
+  <ul>
+    <li><strong>A statement line we do not map:</strong> open the line from the filing view and choose "Propose". Map it to
+    one of our existing data points, or propose a new field with a name, a one-sentence definition and the statement it
+    belongs to.</li>
+    <li><strong>A line we map wrongly:</strong> mark the mapping Wrong and say what it should map to (another data point, a
+    new field, or nothing).</li>
+    <li><strong>A number we do not show at all</strong> (a missing line or a missing period on a line we show): use "Add
+    what we're missing" on the company page. Enter the value exactly as printed, pick the scale it is printed in,
+    the filing's accession number and where you found it.</li>
+  </ul>
+  <p>Only you can revise your own proposals and additions; a revision keeps the earlier version on record.</p>
+
+  <h2>Keyboard shortcuts</h2>
+  <p>On a cell's review page (not while typing in a box):</p>
+  {# Source: review/static/review/review.js. Keep this list in step with it. #}
+  <table class="ds-table"><tbody>
+    <tr><td><kbd>c</kbd></td><td>Correct</td></tr>
+    <tr><td><kbd>w</kbd></td><td>Wrong (then pick the reason)</td></tr>
+    <tr><td><kbd>u</kbd></td><td>Unsure</td></tr>
+    <tr><td><kbd>x</kbd></td><td>Can't verify</td></tr>
+    <tr><td><kbd>Enter</kbd></td><td>Save the verdict</td></tr>
+    <tr><td><kbd>n</kbd></td><td>Next cell without saving</td></tr>
+  </tbody></table>
+
+  <h2>What happens to your work</h2>
+  <ul>
+    <li>Everything you record is saved with your name and the time, and is never overwritten: a change is a new entry.</li>
+    <li>Some cells are reviewed by two people independently. You will not see the other person's verdict, and by default
+    you will not see our own system's opinion either, so that you judge only from the filing.</li>
+    <li>A lead reviewer confirms, corrects or rejects Wrong verdicts, proposals and additions.</li>
+    <li>Confirmed findings are exported to the Scrooner data team, who fix the cause and re-prove the data.
+    <strong>Nothing you do on the desk changes the website directly.</strong></li>
+  </ul>
+
+  <h2>Good habits</h2>
+  <ul>
+    <li>Always open the filing; never mark Correct from memory or from another data site.</li>
+    <li>Check the column header for the period and the table heading for the scale ("in millions, except per-share").</li>
+    <li>Use Unsure freely. A careful Unsure is more useful than a guessed Correct.</li>
+  </ul>
+</section>
+{% endblock %}

@@ -1,0 +1,10 @@
+{% extends "review/base.html" %}{% block title %}My queue{% endblock %}{% block content %}
+<header class="ops-page-header"><p>Sample batches</p><h1>My review queue</h1><span>Cells a lead sampled and assigned to you. Some are reviewed blind by a second reviewer; you never see their verdict.</span></header>
+{% if pending %}<p><a class="rv-btn" href="?go=next">Start next cell →</a></p>{% endif %}
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Pending ({{ pending|length }})</h2></div></div><div class="ds-table-container"><table class="ds-table"><thead><tr><th>Batch</th><th>Company</th><th>Data point</th><th>Period</th><th></th></tr></thead><tbody>
+{% for a in pending %}<tr><td>{{ a.cell.batch.name }}</td><td>{{ a.cell.ticker }}</td><td>{{ a.cell.data_point }}</td><td>{{ a.cell.period_end|date:"Y-m-d" }} {{ a.cell.grain }}</td><td><a href="{% url 'review:assignment' a.pk %}">review</a></td></tr>{% empty %}<tr><td colspan="5">Nothing pending.</td></tr>{% endfor %}
+</tbody></table></div></section>
+<section class="ops-panel" style="margin-top: var(--ds-space-5)"><div class="ops-panel__header"><div><h2>Done ({{ finished|length }})</h2></div></div><div class="ds-table-container"><table class="ds-table"><tbody>
+{% for a in finished %}<tr><td>{{ a.cell.batch.name }}</td><td>{{ a.cell.ticker }}</td><td>{{ a.cell.data_point }}</td><td>{{ a.cell.period_end|date:"Y-m-d" }} {{ a.cell.grain }}</td><td><a href="{% url 'review:assignment' a.pk %}">open</a></td></tr>{% empty %}<tr><td>None yet.</td></tr>{% endfor %}
+</tbody></table></div></section>
+{% endblock %}

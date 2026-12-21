@@ -1,0 +1,68 @@
+"""Company page line filters (?show=...), applied server-side to the statements view."""
+from copy import deepcopy
+from unittest.mock import MagicMock, patch
+
+import pytest
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
+from django.http import HttpResponse
+from django.urls import reverse
+
+from review.roles import REVIEWER
+
+SERVED_OK = {"data_point": "revenue"}
+
+
+def _cell(sec_state="match", served=None, role="line", matches=True):
+    return {"sec_state": sec_state, "served": served, "served_role": role, "served_matches": matches}
+
+
+ROWS = [
+    {"label": "Heading", "status": "heading", "cells": [_cell(sec_state="differs")]},
+    {"label": "clean", "status": "mapped", "cells": [_cell(), _cell(served=SERVED_OK)]},
+    {"label": "sec differs", "status": "unmapped", "cells": [_cell(), _cell(sec_state="differs")]},
+    {"label": "ours differs", "status": "mapped", "cells": [_cell(served=SERVED_OK, matches=False)]},
+    {"label": "component total differs", "status": "mapped", "cells": [_cell(served=SERVED_OK, role="component_of", matches=False)]},
+    {"label": "no served value", "status": "excluded", "cells": [_cell(served=None, matches=False)]},
+]
+
+
+def _page_data(*_args, **_kwargs):
+    return {"company": {"company_id": 7, "ticker": "ACME", "company_name": "Acme"}, "filings": [],
+            "view": {"statements": [{"code": "IS", "rows": deepcopy(ROWS)}]}, "all_cells": [], "served_cells": []}
+
+
+@pytest.fixture
+def rows_for(client, db):
+    user = get_user_model().objects.create_user("r@example.com", password="x-Long-Pass-2026")
+    user.groups.add(Group.objects.get(name=REVIEWER))
+    client.force_login(user)
+
+    def get(**params):
+        captured = {}
+
+        def fake_render(_request, _template, context, **_kw):
+            captured.update(context)
+            return HttpResponse("ok")
+
+        with patch("review.views._wh", return_value=MagicMock()), patch("review.views._company_page_data", _page_data), \
+                patch("review.views.render", fake_render):
+            assert client.get(reverse("review:company", args=[7]), params).status_code == 200
+        return captured, [r["label"] for r in captured["view"]["statements"][0]["rows"]]
+    return get
+
+
+def test_differs_keeps_only_lines_whose_sec_or_own_value_differs(rows_for):
+    _, labels = rows_for(show="differs")
+    assert labels == ["sec differs", "ours differs"]
+
+
+def test_all_keeps_every_line_and_unused_line_filters_context_is_gone(rows_for):
+    context, labels = rows_for()
+    assert labels == [r["label"] for r in ROWS]
+    assert context["line_filter"] == "all" and "line_filters" not in context
+
+
+def test_status_filter_keeps_headings(rows_for):
+    _, labels = rows_for(show="mapped")
+    assert labels == ["Heading", "clean", "ours differs", "component total differs"]
