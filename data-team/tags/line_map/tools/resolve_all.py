@@ -2917,6 +2917,28 @@ def apply_share_scale(rows):
 
 NI_BADGE_LESS_NCI = registry_badge('net_income', 'net_income_incl_nci-nci_net_income')
 PREF_LINE = re.compile(r'^(PreferredStockDividends\w*|DividendsPreferredStock\w*|PreferredStockRedemptionPremium\w*)$')
+# the parent net income line printed above the preferred lines: ProfitLoss, or the continuing-operations line including NCI
+# when the face prints no discontinued operations (ESOA FY2018 labels it 'Net income (loss)'); NCI comes off in the caller
+NI_INCL_NCI = ('ProfitLoss', 'IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest')
+
+
+def preferred_lines(isf):
+    """X136: the printed preferred lines of an IS face ({tag: line}): the preferred-dividend elements, or any element naming
+    preferred stock or shares whose own label names preferred (ACR FY2024: 'Net income allocated to preferred shares' as
+    ComprehensiveIncomeLossNetOfTaxAttributableToPreferredStockholders, CarryingValueInExcessOfConsiderationPaidForPreferredShares)."""
+    return [t for t, l in isf.items() if PREF_LINE.match(t) or (re.search(r'Preferred(Stock|Share)', t) and re.search(r'(?i)\bpref', l.get('lb') or ''))]
+
+
+def parent_ni_before_preferred(isf):
+    """X136 (population audit 2026-12-21, ACR, ESOA): the net income line including NCI printed above the first preferred line,
+    or None. A continuing-operations line stands for net income only when no discontinued-operations line carries a value."""
+    pref = preferred_lines(isf)
+    if not pref: return None
+    first = min(isf[t]['ln'] for t in pref)
+    disc = any('DiscontinuedOperation' in t and l['val'] for t, l in isf.items())
+    for t in NI_INCL_NCI[:1] if disc else NI_INCL_NCI:
+        if t in isf and isf[t]['ln'] < first: return isf[t], pref
+    return None
 
 
 def run(filings, notefacts, tick, td_rows):
@@ -2994,16 +3016,16 @@ def run(filings, notefacts, tick, td_rows):
             isf = {l['tag']: l for l in face(L, 'IS') if l['val'] is not None}
             # X136 (.93, Dhairya 2026-11-22: net income = net income less NCI, never available-to-common): any printed preferred line
             # (PreferredStockDividends*, DividendsPreferredStock, PreferredStockRedemptionPremium: WELL FY2014-18)
-            pref = [t for t in isf if PREF_LINE.match(t)]
-            if 'ProfitLoss' in isf and pref:
+            hit = parent_ni_before_preferred(isf)
+            if hit:
                 # AVGO FY2019-22: 'Net income' (ProfitLoss) - NCI is net income; the line after preferred dividends is income to common
-                l = isf['ProfitLoss']; nci = isf.get('NetIncomeLossAttributableToNoncontrollingInterest')
+                (l, pref), nci = hit, isf.get('NetIncomeLossAttributableToNoncontrollingInterest')
                 if nci is not None and not nci['val']: nci = None   # a printed zero NCI is no part (machine-parseable node: one tag)
                 v = l['val'] - (nci['val'] if nci else 0)
                 # X136: with an NCI line the cell is the two printed lines of one filing (component_sum: the loader serves it; a
                 # derived_not_printed row is never loaded), badge derived:net_income_incl_nci-nci_net_income (registry step 2)
-                ni.update(status='component_sum' if nci else 'mapped', tags='ProfitLoss' + ('-NetIncomeLossAttributableToNoncontrollingInterest' if nci else ''), value=v, r_page=f"R{l['rep']}.htm",
-                          nodes=f"ProfitLoss={l['val']} [R{l['rep']}.htm:{l['ln']}]" + (f"; -NetIncomeLossAttributableToNoncontrollingInterest={nci['val']} [R{nci['rep']}.htm:{nci['ln']}]" if nci else ''),
+                ni.update(status='component_sum' if nci else 'mapped', tags=l['tag'] + ('-NetIncomeLossAttributableToNoncontrollingInterest' if nci else ''), value=v, r_page=f"R{l['rep']}.htm",
+                          nodes=f"{l['tag']}={l['val']} [R{l['rep']}.htm:{l['ln']}]" + (f"; -NetIncomeLossAttributableToNoncontrollingInterest={nci['val']} [R{nci['rep']}.htm:{nci['ln']}]" if nci else ''),
                           why=f"FALLBACK: net income is the line before preferred dividends ({pref[0]}); the bottom line is income available to common stock", source='core_fallback')
                 if nci: ni['flags'] = ';'.join(y for y in (ni.get('flags', ''), NI_BADGE_LESS_NCI) if y)
         # rule (C1/S12 generalised): a statement role with no node on a filing whose statement was read is a reason,

@@ -79,3 +79,29 @@ def test_x136_any_printed_preferred_line_is_preferred():
     for t in ('DividendsPreferredStock', 'PreferredStockDividendsIncomeStatementImpact', 'PreferredStockRedemptionPremium'):
         assert resolve_all.PREF_LINE.match(t)
     assert not resolve_all.PREF_LINE.match('NetIncomeLossAvailableToCommonStockholdersBasic')
+
+
+def _isf(*rows):
+    return {t: dict(tag=t, ln=ln, lb=lb, val=None if v is None else D(v), rep=4) for ln, t, lb, v in rows}
+
+
+def test_x136_parent_net_income_above_preferred_lines_population_audit_2026_12_21():
+    # ACR FY2024: preferred lines carry a comprehensive-income and a carrying-value element; NCI comes after them
+    acr = _isf((29, 'ProfitLoss', 'NET INCOME', '28695000'),
+               (30, 'ComprehensiveIncomeLossNetOfTaxAttributableToPreferredStockholders', 'Net income allocated to preferred shares', '20386000'),
+               (31, 'CarryingValueInExcessOfConsiderationPaidForPreferredShares', 'Carrying value in excess of consideration paid for preferred shares', '242000'),
+               (32, 'NetIncomeLossAttributableToNoncontrollingInterest', 'Net loss allocable to non-controlling interest', '-572000'),
+               (33, 'NetIncomeLossAvailableToCommonStockholdersBasic', 'NET INCOME (LOSS) ALLOCABLE TO COMMON SHARES', '9123000'))
+    line, pref = resolve_all.parent_ni_before_preferred(acr)
+    assert line['tag'] == 'ProfitLoss' and len(pref) == 2
+    # ESOA FY2018: 'Net income (loss)' is the continuing-operations element including NCI; no discontinued operations
+    esoa = _isf((14, 'IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest', 'Net income (loss)', '2509023'),
+                (15, 'PreferredStockDividendsIncomeStatementImpact', 'Dividends on preferred stock', '309000'),
+                (16, 'NetIncomeLossAvailableToCommonStockholdersBasic', 'Net income (loss) available to common shareholders', '2200023'))
+    assert resolve_all.parent_ni_before_preferred(esoa)[0]['val'] == D('2509023')
+    # with a discontinued-operations line the continuing line is not net income; no preferred line, no answer
+    disc = dict(esoa, IncomeLossFromDiscontinuedOperationsNetOfTax=dict(tag='IncomeLossFromDiscontinuedOperationsNetOfTax', ln=14, lb='Discontinued', val=D(5), rep=4))
+    assert resolve_all.parent_ni_before_preferred(disc) is None
+    assert resolve_all.parent_ni_before_preferred({k: v for k, v in esoa.items() if 'Preferred' not in k}) is None
+    # a preferred-named element whose label does not name preferred is not a preferred line
+    assert resolve_all.preferred_lines(_isf((1, 'PreferredStockValue', 'Total equity component', '1'))) == []
