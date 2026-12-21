@@ -433,29 +433,33 @@ def compute_snapshot(conn: psycopg.Connection, as_of: date | None = None) -> dic
             }
         )
 
-    concept_pcts = [r["coverage_pct"] for r in rows if r["item_type"] == "concept"]
-    metric_pcts = [r["coverage_pct"] for r in rows if r["item_type"] == "metric"]
-    core_v1_pcts = [
+    concept_pcts: list[Decimal] = [
+        r["coverage_pct"] for r in rows if r["item_type"] == "concept"
+    ]
+    metric_pcts: list[Decimal] = [
+        r["coverage_pct"] for r in rows if r["item_type"] == "metric"
+    ]
+    core_v1_pcts: list[Decimal] = [
         r["coverage_pct"]
         for r in rows
         if r["item_type"] == "metric" and r["item_name"] in CORE_V1_METRIC_NAMES
     ]
     avg_concept = (
-        (sum(concept_pcts) / len(concept_pcts)).quantize(
+        (sum(concept_pcts, Decimal(0)) / len(concept_pcts)).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
         if concept_pcts
         else Decimal("0.00")
     )
     avg_metric = (
-        (sum(metric_pcts) / len(metric_pcts)).quantize(
+        (sum(metric_pcts, Decimal(0)) / len(metric_pcts)).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
         if metric_pcts
         else Decimal("0.00")
     )
     avg_core_v1 = (
-        (sum(core_v1_pcts) / len(core_v1_pcts)).quantize(
+        (sum(core_v1_pcts, Decimal(0)) / len(core_v1_pcts)).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
         if core_v1_pcts

@@ -182,7 +182,11 @@ def _ebitda_ttm(
     if (date.today() - most_recent_end).days > TTM_STALENESS_THRESHOLD_DAYS:
         return None
     return _apply_window_guard(
-        conn, company_id, ebitda_metric_id, "ebitda", sum(value for value, _end in rows)
+        conn,
+        company_id,
+        ebitda_metric_id,
+        "ebitda",
+        sum((Decimal(value) for value, _end in rows), Decimal(0)),
     )
 
 
@@ -213,7 +217,11 @@ def _fcf_ttm(
     if (date.today() - most_recent_end).days > TTM_STALENESS_THRESHOLD_DAYS:
         return None
     return _apply_window_guard(
-        conn, company_id, fcf_metric_id, "fcf", sum(value for value, _end in rows)
+        conn,
+        company_id,
+        fcf_metric_id,
+        "fcf",
+        sum((Decimal(value) for value, _end in rows), Decimal(0)),
     )
 
 

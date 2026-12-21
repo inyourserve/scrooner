@@ -10,7 +10,7 @@
 #
 # Enable once per clone:   git config core.hooksPath .githooks
 # Fix formatting:          uvx ruff format pipeline/src apps/backend
-# Check types:             uvx mypy --ignore-missing-imports --follow-imports=skip --explicit-package-bases pipeline/src apps/backend
+# Check types:             uvx mypy==2.5.0 --ignore-missing-imports --follow-imports=skip --explicit-package-bases pipeline/src apps/backend
 # Emergency bypass (founder only, say why in the commit message): git push --no-verify
 set -u
 zero="0000000000000000000000000000000000000000"
@@ -32,7 +32,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
       echo "  fix: uvx ruff format pipeline/src apps/backend   (then amend or add a commit)" >&2
       fail=1
     fi
-    if ! out="$(uvx mypy --ignore-missing-imports --follow-imports=skip --explicit-package-bases pipeline/src apps/backend 2>&1)"; then
+    if ! out="$(uvx mypy==2.5.0 --ignore-missing-imports --follow-imports=skip --explicit-package-bases pipeline/src apps/backend 2>&1)"; then
       echo "pre-push: BLOCKED. mypy reported errors (same command as CI):" >&2
       echo "$out" | grep -E "error:|Found" | head -12 >&2
       fail=1

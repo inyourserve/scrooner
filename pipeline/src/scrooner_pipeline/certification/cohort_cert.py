@@ -79,7 +79,8 @@ class Drawn:
 
     @property
     def key(self) -> tuple[str, str, str]:
-        return (self.ticker, *self.cell.key)
+        data_point, fiscal_year = self.cell.key
+        return (self.ticker, data_point, fiscal_year)
 
 
 def cohort_id(name: str, companies: Iterable[Company]) -> str:

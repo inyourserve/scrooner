@@ -238,7 +238,7 @@ jobs:
         run: uvx ruff format --check pipeline/src apps/backend
       - name: Python type analysis
         if: always()
-        run: uvx mypy --ignore-missing-imports --follow-imports=skip --explicit-package-bases pipeline/src apps/backend
+        run: uvx mypy==2.5.0 --ignore-missing-imports --follow-imports=skip --explicit-package-bases pipeline/src apps/backend
       - name: Export and audit pipeline dependencies
         if: always()
         run: |
