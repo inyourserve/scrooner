@@ -258,6 +258,7 @@ class Written(dict):
 
     demoted: list[tuple]
     queued: int
+    served: int  # analytics.shown_cell_store rows written (0143), 0 while the table does not exist
 
 
 def queue_rows(
@@ -313,7 +314,9 @@ def write_display_state(
     The caller passes a connection that is not read-only. Writes COLUMNS, plus BADGE_COLUMNS when with_badges (default:
     WRITE_BADGE_COLUMNS and the table has them, i.e. migration 0140 is applied). With the badge columns a SHOWN cell without
     a badge is demoted to OPEN first (demote_unbadged). Every demoted cell, and every no_registry_step OPEN cell, gets an
-    OPEN ops.exception_queue row (exception_queue.UPSERT) in the same company transaction, so no demotion is silent."""
+    OPEN ops.exception_queue row (exception_queue.UPSERT) in the same company transaction, so no demotion is silent.
+    With the badge columns and analytics.shown_cell_store (0143), the company's serving rows are rewritten in that same
+    transaction (refresh_store_rows), so a page never reads display rows and serving rows from different writes."""
     from scrooner_pipeline.certification import exception_queue as eq
 
     if with_badges is None:
@@ -331,6 +334,8 @@ def write_display_state(
     with conn.cursor() as cur:
         cur.execute(QUEUE_TABLE_SQL)
         has_queue = cur.fetchone()[0]
+    # the serving rows (0143) need the badge columns; they move with the display rows in one company transaction
+    has_store = with_badges and store_exists(conn)
     qrows = queue_rows(table_rows, set(demoted)) if has_queue else []
     q_by: dict[int, list[Any]] = {}
     for q in qrows:
@@ -342,7 +347,7 @@ def write_display_state(
     for t in table_rows:
         by_company.setdefault(t[0], []).append(t)
     written = Written()
-    written.demoted, written.queued = demoted, 0
+    written.demoted, written.queued, written.served = demoted, 0, 0
     for cid, rs in sorted(by_company.items()):
         with conn.transaction(), conn.cursor() as cur:
             cur.execute(
@@ -355,6 +360,8 @@ def write_display_state(
             if qs:
                 cur.executemany(eq.UPSERT, [eq._params(q) for q in qs])
                 written.queued += len(qs)
+            if has_store:
+                written.served += refresh_store_rows(cur, cid)
         written[cid] = len(rs)
     return written
 
@@ -474,3 +481,230 @@ def proposed_0142_sql() -> str:
 alter table analytics.cell_display_state add constraint cell_display_state_badge_iff_shown
     check ((badge is not null) = (display = 'SHOWN_VALUE')) not valid;
 """
+
+
+# ---- Migration 0143: analytics.shown_cell_store, the serving table (launch item 4, 2026-12-21) ----------------------
+# The 0140 view computed every read live: a DISTINCT ON over analytics.cell_proof (6M rows, 8 GB) plus nested-loop joins
+# to canonical_fact, core.period and cell_display_state. One company took 340-625 ms (EXPLAIN ANALYZE, 2026-12-21:
+# 440k buffer hits, 340k of them in cell_display_state probed by (company_id, grain) only, 2,541 loops); count(*) over
+# all companies sorted all of cell_proof and ran past 170 s. The writer now fills this table in the SAME company
+# transaction as cell_display_state (SHOWN_CELL_STORE_REFRESH_SQL: the 0140 view's logic scoped to one company, proofs
+# read once into a materialized CTE: 50-110 ms per company at write time), and the proof runner refreshes a company
+# after it writes its proofs. analytics.shown_cell becomes a thin view over the table with a fail-closed guard per row:
+# the proof row it was built from is unchanged (id, proved_at, verdict, shown value), no newer latest proof exists for
+# the same cell key, and the canonical_fact row still has the shown id and value. A stale row drops out, never serves.
+SHOWN_CELL_STORE = "analytics.shown_cell_store"
+STORE_TABLE_SQL = f"select to_regclass('{SHOWN_CELL_STORE}') is not null"
+# the view's 18 columns, in the 0140 order (create or replace view keeps them), then the store's own guard columns
+VIEW_COLUMNS = (
+    "company_id",
+    "data_point",
+    "period_end",
+    "grain",
+    "cell_state",
+    "canonical_concept_id",
+    "concept_name",
+    "period_id",
+    "start_date",
+    "fiscal_period",
+    "period_type",
+    "value",
+    "source_fact_ids",
+    "badge",
+    "evidence_accession",
+    "r_page",
+    "proof_id",
+    "verdict",
+)
+STORE_GUARD_COLUMNS = (
+    "canonical_fact_id",
+    "proof_names",
+    "proof_proved_at",
+    "proof_shown_value",
+)
+STORE_COLUMNS = VIEW_COLUMNS + STORE_GUARD_COLUMNS
+
+
+def base_group_sql(col: str) -> str:
+    """SQL text[] of every proof data_point_name whose base_name_sql is the base name in `col` (its exact inverse): the
+    base itself unless it ends in `_resolved` (that name's base is shorter), `<base>_resolved` unless that is
+    revenue_sanity_resolved (whose base is revenue), and revenue_sanity_resolved for revenue."""
+    return (
+        f"array_remove(array[case when {col} !~ '_resolved$' then {col} end, "
+        f"case when {col} <> 'revenue_sanity' then {col} || '_resolved' end, "
+        f"case when {col} = 'revenue' then 'revenue_sanity_resolved' end], null)"
+    )
+
+
+# The 0140 view's two branches for ONE company (%(cid)s), plus the guard columns. Proofs are read once (company index)
+# into a materialized CTE; the planner then hash-joins ~2.5k proof rows instead of nested-looping over them.
+SHOWN_CELL_COMPUTE_SQL = f"""with proofs as materialized (
+    select id, data_point_name, {base_name_sql("data_point_name")} as base_name, period_grain, period_start, period_end,
+           verdict, shown_value, proved_at
+    from analytics.cell_proof
+    where company_id = %(cid)s and basis = 'latest'
+), latest_proof as (
+    select distinct on (data_point_name, period_grain, period_start, period_end) *
+    from proofs
+    order by data_point_name, period_grain, period_start, period_end, proved_at desc, id desc
+), latest_base_proof as (
+    select distinct on (base_name, period_grain, period_start, period_end) *
+    from proofs
+    order by base_name, period_grain, period_start, period_end, proved_at desc, id desc
+), d as materialized (
+    select * from analytics.cell_display_state where company_id = %(cid)s
+)
+select d.company_id, d.data_point, d.period_end, d.grain, 'value'::text as cell_state,
+       f.canonical_concept_id, c.name as concept_name, f.period_id, p.start_date, p.fiscal_period, p.period_type,
+       f.value, f.source_fact_ids, d.badge, d.evidence_accession, d.r_page, lp.id as proof_id, lp.verdict,
+       f.id as canonical_fact_id, array[lp.data_point_name] as proof_names, lp.proved_at as proof_proved_at,
+       lp.shown_value as proof_shown_value
+from d
+join analytics.canonical_fact f
+  on f.id = d.canonical_fact_id and f.company_id = d.company_id and f.value = d.value
+join analytics.canonical_concept c on c.id = f.canonical_concept_id
+join core.period p on p.id = f.period_id
+join latest_proof lp
+  on lp.data_point_name = c.name and lp.period_grain = d.grain
+ and lp.period_start = p.start_date and lp.period_end = p.end_date
+where d.display = 'SHOWN_VALUE' and lp.verdict = 'PROVEN' and lp.shown_value = f.value
+union all
+select d.company_id, d.data_point, d.period_end, d.grain, 'not_presented'::text as cell_state,
+       c.id, c.name, p.id, p.start_date, p.fiscal_period, p.period_type,
+       null::numeric, '{{}}'::bigint[], null::text, d.evidence_accession, d.r_page, lp.id, lp.verdict,
+       null::bigint, {base_group_sql("d.data_point")}, lp.proved_at, lp.shown_value
+from d
+join analytics.canonical_concept c on c.name = d.data_point
+join latest_base_proof lp
+  on lp.base_name = d.data_point and lp.period_grain = d.grain and lp.period_end = d.period_end
+join core.period p
+  on p.company_id = d.company_id and p.start_date = lp.period_start and p.end_date = lp.period_end
+ and p.period_type = case d.grain when 'I' then 'instant' else 'duration' end
+where d.display = 'HIDDEN_ROW' and d.hide_class in ({", ".join(f"'{h}'" for h in ZERO_HIDE_CLASSES)})
+  and lp.verdict = 'NOT_PRESENTED'"""
+
+SHOWN_CELL_STORE_DELETE_SQL = (
+    f"delete from {SHOWN_CELL_STORE} where company_id = %(cid)s"
+)
+SHOWN_CELL_STORE_REFRESH_SQL = f"insert into {SHOWN_CELL_STORE} ({', '.join(STORE_COLUMNS)})\n{SHOWN_CELL_COMPUTE_SQL}"
+
+# The serving view: the store's rows that still match the live proof and fact (fail closed). Every probe is an index
+# lookup: cell_proof_pkey, the cell_proof unique key (company, name, grain, start, end, basis, rule_id) and
+# canonical_fact's primary key, so a one-company read touches only that company's store rows.
+SHOWN_CELL_STORE_VIEW_SQL = f"""create or replace view analytics.shown_cell as
+select {", ".join(f"s.{c}" for c in VIEW_COLUMNS)}
+from {SHOWN_CELL_STORE} s
+join analytics.cell_proof q
+  on q.id = s.proof_id and q.proved_at = s.proof_proved_at and q.verdict = s.verdict and q.basis = 'latest'
+ and q.shown_value is not distinct from s.proof_shown_value
+where (s.cell_state <> 'value'
+       or exists (select 1 from analytics.canonical_fact f
+                  where f.id = s.canonical_fact_id and f.company_id = s.company_id and f.value = s.value))
+  and not exists (select 1 from analytics.cell_proof n
+                  where n.company_id = s.company_id and n.data_point_name = any(s.proof_names)
+                    and n.period_grain = s.grain and n.period_start = s.start_date and n.period_end = s.period_end
+                    and n.basis = 'latest' and (n.proved_at, n.id) > (s.proof_proved_at, s.proof_id))"""
+
+
+def store_exists(conn: Any) -> bool:
+    """True when analytics.shown_cell_store exists (migration 0143 applied)."""
+    with conn.cursor() as cur:
+        cur.execute(STORE_TABLE_SQL)
+        return bool(cur.fetchone()[0])
+
+
+def refresh_store_rows(cur: Any, company_id: int) -> int:
+    """Rewrite one company's serving rows inside the caller's transaction (delete then one insert-select). Returns the
+    rows written. The caller owns the transaction, so the store moves with cell_display_state or with the proofs."""
+    cur.execute(SHOWN_CELL_STORE_DELETE_SQL, {"cid": company_id})
+    cur.execute(SHOWN_CELL_STORE_REFRESH_SQL, {"cid": company_id})
+    return int(cur.rowcount)
+
+
+def refresh_shown_cell_store(conn: Any, company_ids: Iterable[int]) -> dict[int, int]:
+    """One transaction per company: the backfill after 0143 and the proof runner's refresh after it writes proofs.
+    No-op (empty dict) while the table does not exist."""
+    if not store_exists(conn):
+        return {}
+    out: dict[int, int] = {}
+    for cid in sorted(set(company_ids)):
+        with conn.transaction(), conn.cursor() as cur:
+            out[cid] = refresh_store_rows(cur, cid)
+    return out
+
+
+def proposed_0143_sql() -> str:
+    """0143: the serving table analytics.shown_cell_store and analytics.shown_cell redefined over it. The table starts
+    empty; run the backfill (refresh_shown_cell_store over every company in cell_display_state) right after apply."""
+    return f"""-- 0143_shown_cell_store (rendered by cell_display_state.proposed_0143_sql(); depends on 0140; launch item 4)
+-- The 0140 view analytics.shown_cell computed every read live (DISTINCT ON over all of analytics.cell_proof): 340-625 ms
+-- for one company, past 170 s for count(*). This adds a serving table the display writer fills in the same company
+-- transaction as analytics.cell_display_state (and the proof runner refreshes after a company's proofs), and redefines
+-- the view over it with the same 18 columns plus a fail-closed guard (proof row unchanged, no newer proof for the key,
+-- canonical_fact id and value unchanged). The table is empty after apply until the backfill runs:
+--   python -m scrooner_pipeline.mapper.cell_display_state --refresh-store
+-- ROLLBACK: re-run the view statement of pending/0140_shown_cell_badges.sql (create or replace view analytics.shown_cell
+--           ..., the live-join definition), then: drop table analytics.shown_cell_store;
+create table if not exists {SHOWN_CELL_STORE} (
+    company_id           bigint      not null references core.company (id),
+    data_point           text        not null,
+    period_end           date        not null,
+    grain                text        not null,
+    cell_state           text        not null check (cell_state in ('value', 'not_presented')),
+    canonical_concept_id bigint,
+    concept_name         text,
+    period_id            bigint,
+    start_date           date,
+    fiscal_period        text,
+    period_type          text,
+    value                numeric,
+    source_fact_ids      bigint[],
+    badge                text,
+    evidence_accession   text,
+    r_page               text,
+    proof_id             bigint      not null,
+    verdict              text        not null,
+    canonical_fact_id    bigint,
+    proof_names          text[]      not null,
+    proof_proved_at      timestamptz not null,
+    proof_shown_value    numeric,
+    written_at           timestamptz not null default now(),
+    constraint shown_cell_store_value_has_fact
+        check ((cell_state = 'value') = (canonical_fact_id is not null and value is not null))
+);
+create index if not exists shown_cell_store_company_idx on {SHOWN_CELL_STORE} (company_id);
+comment on table {SHOWN_CELL_STORE} is
+    'Serving rows behind analytics.shown_cell: written per company by the display writer (same transaction as cell_display_state) and the proof runner; never by hand.';
+{SHOWN_CELL_STORE_VIEW_SQL};
+"""
+
+
+def main(argv: list[str] | None = None) -> int:
+    """--refresh-store [--company-id N ...]: rewrite the serving rows of the given companies, else of every company in
+    cell_display_state, one transaction per company. The backfill after 0143 (a production write)."""
+    import argparse
+
+    import psycopg
+
+    from scrooner_pipeline.common.config import settings
+
+    ap = argparse.ArgumentParser(prog="cell_display_state")
+    ap.add_argument("--refresh-store", action="store_true", required=True)
+    ap.add_argument("--company-id", type=int, action="append", default=[])
+    a = ap.parse_args(argv)
+    with psycopg.connect(settings.database_url, connect_timeout=10) as conn:
+        conn.execute("set statement_timeout = '60s'")
+        ids = a.company_id or [
+            r[0]
+            for r in conn.execute(
+                "select distinct company_id from analytics.cell_display_state"
+            ).fetchall()
+        ]
+        conn.commit()
+        done = refresh_shown_cell_store(conn, ids)
+    print(f"shown_cell_store: {len(done)} companies, {sum(done.values())} rows")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

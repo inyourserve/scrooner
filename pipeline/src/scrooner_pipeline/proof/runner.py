@@ -550,6 +550,13 @@ def run(
                     totals["purged_unserved"] = totals.get(
                         "purged_unserved", 0
                     ) + purge_unserved(conn, company_id, proofs, floor)
+                    # the serving rows follow the new proofs (0143; a no-op while the table does not exist).
+                    # Imported here: cell_display_state imports top100_coverage, which imports proof modules.
+                    from scrooner_pipeline.mapper import cell_display_state as cds
+
+                    totals["served_rows"] = totals.get("served_rows", 0) + sum(
+                        cds.refresh_shown_cell_store(conn, [company_id]).values()
+                    )
             except DecompressError:
                 raise  # abort the whole run; never mark cells UNCHECKED for a broken tool
             except Exception as exc:  # noqa: BLE001
