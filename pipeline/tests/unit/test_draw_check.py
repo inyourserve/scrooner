@@ -2141,12 +2141,19 @@ def test_gross_profit_identity_takes_the_cost_of_revenue_da_element_the_filer_pr
     b = "derived:revenue-cost_of_revenue"
     facts = [
         ff("RevenueFromContractWithCustomerExcludingAssessedTax", "2510182"),
-        ff("CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization", "1824324"),
+        ff(
+            "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization",
+            "1824324",
+        ),
         ff("CostOfGoodsAndServicesSoldDepreciationAndAmortization", "109045"),
     ]
-    g = lambda v, fs=facts: chk(cell(dp="gross_profit", value=v, tag="", badge=b), fs).outcome
+    g = lambda v, fs=facts: (
+        chk(cell(dp="gross_profit", value=v, tag="", badge=b), fs).outcome
+    )
     assert g("576813") == dck.AUTO_MATCH
-    assert g("685858") == dck.AUTO_MATCH  # the excluding-D&A cost alone stays the registry's own step-3 value
+    assert (
+        g("685858") == dck.AUTO_MATCH
+    )  # the excluding-D&A cost alone stays the registry's own step-3 value
     assert g("576812") == dck.AUTO_MISMATCH
     # without the filer's D&A-of-cost element the D&A is never subtracted
     assert g("576813", facts[:2]) == dck.AUTO_MISMATCH

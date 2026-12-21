@@ -1206,7 +1206,10 @@ def _identity(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck:
                 else None
             )
             if da is not None and val - abs(da.value) == shown:
-                val, ev = val - abs(da.value), f"{ev} - {_fmt(da)} (cost of revenue D&A)"
+                val, ev = (
+                    val - abs(da.value),
+                    f"{ev} - {_fmt(da)} (cost of revenue D&A)",
+                )
     elif dp == "other_income_expense_net":
         bd = _band(fl, acc, pe)
         if bd is not None and bd.complete and not bd.coarse:
