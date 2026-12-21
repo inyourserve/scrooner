@@ -6,6 +6,8 @@
                    as a '*' event the planner scopes through the rule usage index (unscoped, nothing queued, when none)
   rank_change      cohort members with no served versions yet (they just entered the rank set)
   template_change  a template seed version for a set of companies (explicit, from the template seeding job)
+  display_contract cohort companies whose stored analytics.cell_display_state breaks the CURRENT writer contract (a SHOWN_VALUE
+                   row without a badge, migration 0140): a stage-4 re-prove whose display refresh rewrites them
 
 Every producer is idempotent (events are unique on cik, cause, versions) and returns how many events were NEW.
 """
@@ -295,6 +297,43 @@ def rank_changes(conn: psycopg.Connection, members, rank_set: str) -> int:
                     versions={"rank_set": rank_set},
                     source="rank_job",
                 )
+    return new
+
+
+# The display writer's contract (mapper/cell_display_state.write_display_state). The sweep compares detector, resolver rows
+# and filings only, so a writer contract change re-wrote nothing: 2026-12-21, 56 served companies (24,491 SHOWN rows, ranks
+# 1-115) still held their 2026-12-05 rows without a badge, because none of their inputs had changed since. Bump the label
+# when the contract changes; the event is idempotent per (company, label).
+DISPLAY_CONTRACT = "0140:shown_has_badge"
+DISPLAY_LAG_TIMEOUT_MS = 120_000
+DISPLAY_LAG_SQL = """select distinct company_id from analytics.cell_display_state
+   where company_id = any(%s) and display = 'SHOWN_VALUE' and badge is null"""
+BADGE_COLUMN_SQL = """select 1 from information_schema.columns
+   where table_schema = 'analytics' and table_name = 'cell_display_state' and column_name = 'badge'"""
+
+
+def display_contract_lag(conn: psycopg.Connection, members) -> int:
+    """One proof-only (stage 4) rule_version event per cohort company holding a SHOWN_VALUE row without a badge. Stage 4's
+    display refresh rewrites the company's rows (delete then insert): a badge on every SHOWN cell, or the cell demoted to
+    OPEN with an exceptions-queue row. Nothing to do (0) before migration 0140 adds the badge column."""
+    if not conn.execute(BADGE_COLUMN_SQL).fetchone():
+        return 0
+    by_id = {m.company_id: m for m in members}
+    lag = _read_capped(conn, DISPLAY_LAG_SQL, (sorted(by_id),), DISPLAY_LAG_TIMEOUT_MS)
+    new = 0
+    with conn.transaction():
+        for (cid,) in sorted(lag):
+            new += emit_event(
+                conn,
+                cik=by_id[cid].cik,
+                cause="rule_version",
+                versions={
+                    "display_contract": DISPLAY_CONTRACT,
+                    "from_stage": 4,
+                    "proof_only": True,
+                },
+                source="display_contract",
+            )
     return new
 
 

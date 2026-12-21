@@ -743,6 +743,39 @@ def test_rank_change_producer_skips_served_companies_and_versions_current(lake):
     assert fs["333"] == "none" and fs["111"] != fs["222"]
 
 
+def test_display_contract_lag_reproves_only_companies_with_unbadged_shown_rows(lake):
+    # 2026-12-21: 56 served companies kept pre-0140 SHOWN rows without a badge; the sweep never saw them (inputs unchanged)
+    ms = [cohort.Member(1, "AAA", 1, "111"), cohort.Member(2, "BBB", 2, "222")]
+    assert producers.display_contract_lag(lake, ms) == 0  # no badge column yet
+    lake.execute(
+        "create schema analytics; create table analytics.cell_display_state (company_id bigint, data_point text, "
+        "display text, badge text)"
+    )
+    lake.execute(
+        "insert into analytics.cell_display_state values (1,'revenue','SHOWN_VALUE',null),(1,'assets','SHOWN_VALUE',"
+        "'as_printed'),(2,'revenue','SHOWN_VALUE','as_printed'),(2,'capex','OPEN',null),(3,'revenue','SHOWN_VALUE',null)"
+    )
+    assert (
+        producers.display_contract_lag(lake, ms) == 1
+    )  # AAA only; 3 is outside the cohort
+    assert (
+        producers.display_contract_lag(lake, ms) == 0
+    )  # idempotent per (company, contract)
+    rows = lake.execute(
+        "select cik, cause, versions from ops.pipeline_event"
+    ).fetchall()
+    want = {
+        "display_contract": producers.DISPLAY_CONTRACT,
+        "from_stage": 4,
+        "proof_only": True,
+    }
+    assert rows == [("111", "rule_version", want)]
+    planner.plan_events(lake, None, cohort={"111", "222"})
+    assert [(r[0], r[1], r[2]) for r in items(lake)] == [("111", 4, "pending")]
+    versions_of_item = lake.execute("select versions from ops.work_item").fetchone()[0]
+    assert worker.is_proof_only(versions_of_item)
+
+
 def test_rule_changes_emits_only_changed_companies(lake, tmp_path):
     root = Path(__file__).parents[3]
     # a throwaway git repo with the real script: AAA's resolver rows change in the second commit, BBB's do not

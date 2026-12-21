@@ -242,6 +242,11 @@ def cmd_plan(a, conn) -> int:
         "first_loads", lambda: producers.first_loads(conn, members), conn
     )
     out["rank_change_events"] = producers.rank_changes(conn, members, a.ranks)
+    out["display_contract_events"] = guarded_producer(
+        "display_contract",
+        lambda: producers.display_contract_lag(conn, members),
+        conn,
+    )
     if a.base and a.head:
         out["rule_changes"] = producers.rule_changes(conn, members, a.base, a.head)
     ciks = {m.cik for m in members}
