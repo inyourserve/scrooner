@@ -26,15 +26,21 @@ def face(L, st):
 
 def children(arcs, parent, onface):
     """The calc group of `parent` that is the face statement's own tree: its children tie to the parent's printed value
-    on the face, then the most children on the face. `onface` maps tag -> face line (with value)."""
+    on the face, then the most children on the face. `onface` maps tag -> face line (with value).
+    X149: a child with no value on the face is a printed dash (0) for the tie, as finalize_calc already rules (2026-11-14):
+    EVRG FY2023 L&SE = current + noncurrent liabilities + equity incl. NCI + CommitmentsAndContingencies (a caption with no
+    value). Requiring every child to carry a value made the face's own tree lose to another calc network (parent equity only),
+    the identity FAILed and the structural loader quarantined the whole filing (every cell of the year era_unmapped)."""
     g = arcs.get(parent)
     if not g: return None
     pv = onface[parent]['val'] if isinstance(onface, dict) and parent in onface else None
     def ties(ch):
-        if pv is None or not all(c in onface for c, _ in ch): return False
-        s = sum(onface[c]['val'] * w for c, w in ch)
-        return abs(s - pv) <= tol(pv, *[onface[c]['val'] for c, _ in ch])
-    return max(g.values(), key=lambda ch: (ties(ch), sum(c in onface for c, _ in ch), -len(ch)))
+        got = [c for c, _ in ch if c in onface]
+        if pv is None or not got: return False
+        s = sum(onface[c]['val'] * w for c, w in ch if c in onface)
+        return abs(s - pv) <= tol(pv, *[onface[c]['val'] for c in got])
+    # a tree whose every child carries a value still wins over one that ties only with a dash (CZR FY2017 NetIncomeLoss: pretax - tax)
+    return max(g.values(), key=lambda ch: (ties(ch) and all(c in onface for c, _ in ch), ties(ch), sum(c in onface for c, _ in ch), -len(ch)))
 
 def unit(v):
     v = abs(v); k = 0
@@ -364,19 +370,24 @@ def resolve(f):
                              'CashPeriodIncreaseDecrease') if t in cby), None)
     if root:
         k = [(c, w) for c, w in (children(arcs, root, oncf) or []) if c in cby]
-        # nested: an ex-fx subtotal under the root
+        # nested: an ex-fx subtotal under the root is replaced by its children. X149: only a subtotal that IS expanded leaves the
+        # sum; a leaf change line (R FY2015 'from discontinued operations', COR FY2025 disposal group, HIG held for sale) stays in it
+        expanded = set()
         for c, w in list(k):
-            if 'PeriodIncreaseDecrease' in c: k += [(cc, ww) for cc, ww in (children(arcs, c, oncf) or []) if cc in cby]
+            if 'PeriodIncreaseDecrease' in c:
+                kids = [(cc, ww) for cc, ww in (children(arcs, c, oncf) or []) if cc in cby]
+                if kids: expanded.add(c); k += kids
         for dp, word in (('cfo', 'Operating'), ('cash_flow_investing', 'Investing'), ('cash_flow_financing', 'Financing')):
             secs = [c for c, w in k if word in c and 'Discontinued' not in c]
             tot = [c for c in secs if 'ContinuingOperations' not in c] or secs
             if tot:
                 x = cby[tot[0]]; put(dp, 'mapped', [dict(node(x, ''), st='CF')], x['val'], f"CF line {x['ln']}: calc child of {root}")
-            elif f'NetCashProvidedByUsedIn{word}Activities' in cby:
-                x = cby[f'NetCashProvidedByUsedIn{word}Activities']; put(dp, 'mapped', [dict(node(x, ''), st='CF')], x['val'], f"CF line {x['ln']} (tag hint; not a calc child of {root})", 'hint_only')
+            elif (hint := next((t for t in (f'NetCashProvidedByUsedIn{word}Activities', f'NetCashProvidedByUsedIn{word}ActivitiesContinuingOperations') if t in cby), None)):
+                # X149: the section total may sit under a continuing-operations subtotal of the root (EXPE FY2014), not under the root
+                x = cby[hint]; put(dp, 'mapped', [dict(node(x, ''), st='CF')], x['val'], f"CF line {x['ln']} (tag hint; not a calc child of {root})", 'hint_only')
         cmiss = [c for c, w in (children(arcs, root, oncf) or []) if c not in cby and 'PeriodIncreaseDecrease' not in c]
         if k:
-            s = sum(cby[c]['val'] * w for c, w in k if 'PeriodIncreaseDecrease' not in c)
+            s = sum(cby[c]['val'] * w for c, w in k if c not in expanded)
             checks.append(f"calc {root}: {'ok' if abs(s - cby[root]['val']) <= tol(cby[root]['val'], *[cby[c]['val'] for c, _ in k]) else 'FAIL'}" + (f" [no value: {'+'.join(cmiss)}]" if cmiss else ''))
     return out, checks
 
