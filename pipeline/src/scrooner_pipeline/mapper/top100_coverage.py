@@ -996,13 +996,15 @@ def load_current_proofs(
     ids: list[int],
     names: list[str],
     stale: dict[tuple[int, str, date, date], list[str]] | None = None,
+    grains: tuple[str, ...] = ("FY", "I"),
 ) -> dict[tuple[int, str, date, date], tuple]:
     """The verdict of each cell key: its newest analytics.cell_proof row at the CURRENT floor version whose recorded rules
     are all at their current version (proof/rules.py row_is_current; a row with no record is not current).
     A row of an older detector is history, never the verdict (a held cell is not re-proved, so a pre-R13
     restated_copies_disagree row outlived its rule for 48 MSFT cells).
     `stale`, when given, receives the keys whose newest floor row is NOT current, with why (rules.stale_rules): such a
-    cell has a verdict at an older rule version (proof_stale), not a missing proof."""
+    cell has a verdict at an older rule version (proof_stale), not a missing proof. `grains`: the cell_proof grains read
+    (the FY export reads FY and I; the quarter grain reads Q, whose (start, end) keys never collide with a year's)."""
     proofs: dict[tuple[int, str, date, date], tuple] = {}
     # chunked by company: one scan over the whole top-100 dropped the pooled connection (3 of 3 runs, 2026-11-16)
     for i in range(0, len(ids), 10):
@@ -1013,9 +1015,15 @@ def load_current_proofs(
                from analytics.cell_proof
                where company_id = any(%s) and data_point_name = any(%s) and basis = 'latest'
                  and detector_version = %s
-                 and period_grain in ('FY', 'I') and period_end >= %s
+                 and period_grain = any(%s) and period_end >= %s
                order by company_id, data_point_name, period_start, period_end, proved_at desc, id desc""",
-            (ids[i : i + 10], names, DETECTOR_VERSION, date(FIRST_FY - 1, 1, 1)),
+            (
+                ids[i : i + 10],
+                names,
+                DETECTOR_VERSION,
+                list(grains),
+                date(FIRST_FY - 1, 1, 1),
+            ),
         ).fetchall():
             # ONE-PATH step 1: current = at the floor AND every rule the row used is at its current version
             if row_is_current(DETECTOR_VERSION, row[13], DETECTOR_VERSION):
@@ -1138,6 +1146,60 @@ def _locator_index(conn: Any, accessions: set[str], tags: set[str]) -> LocatorIn
 OUT_CELLS: list[dict[str, Any]] = []
 
 
+def _load_tagmap(conn: Any, ids: list[int]) -> dict[tuple[int, str], list[tuple]]:
+    """(company, concept name) -> the analytics.company_tag_map not_presented / not_in_template / combined decisions:
+    (decision, era_from, era_to, reason, reason_class, has_evidence, (adsh, report, line, plabel, stmt)). Read-only."""
+    tagmap: dict[tuple[int, str], list[tuple]] = defaultdict(list)
+    for (
+        cid,
+        name,
+        dec,
+        ef,
+        et,
+        reason,
+        rclass,
+        eadsh,
+        erep,
+        elab,
+        eline,
+        mstmt,
+    ) in conn.execute(
+        """select m.company_id, c.name, m.decision, m.era_from, m.era_to, m.reason, m.reason_class,
+                  m.evidence_adsh, m.evidence_report, m.evidence_plabel, m.evidence_line, m.stmt
+           from analytics.company_tag_map m join analytics.canonical_concept c on c.id = m.canonical_concept_id
+           where m.company_id = any(%s) and m.decision in ('not_presented', 'not_in_template', 'combined')""",
+        (ids,),
+    ).fetchall():
+        tagmap[(cid, name)].append(
+            (
+                dec,
+                ef,
+                et,
+                reason,
+                rclass,
+                bool(eadsh and (erep or elab)),
+                (eadsh, erep, eline, elab, mstmt),
+            )
+        )
+    return tagmap
+
+
+def _current_in_template(
+    conn: Any, ids: list[int], today: date
+) -> dict[tuple[int, str], bool]:
+    """(company, data point) -> in_template of the company's CURRENT sector template (latest effective_from <= today)."""
+    in_tpl: dict[tuple[int, str], bool] = {}
+    for cid, dp, inn in conn.execute(
+        """select t.company_id, t.data_point, t.in_template from analytics.company_data_point_template t
+           where t.company_id = any(%s) and t.effective_from = (
+             select max(effective_from) from analytics.company_data_point_template x
+             where x.company_id = t.company_id and x.effective_from <= %s)""",
+        (ids, today),
+    ).fetchall():
+        in_tpl[(cid, dp)] = bool(inn)
+    return in_tpl
+
+
 def build_rows(
     conn: Any,
     companies: list[Company],
@@ -1189,49 +1251,10 @@ def build_rows(
         (ids, names, date(FIRST_FY - 1, 1, 1)),
     ).fetchall():
         blanks[(row[0], row[1], row[2], row[3])] = row[4:]
-    tagmap: dict[tuple[int, str], list[tuple]] = defaultdict(list)
-    for (
-        cid,
-        name,
-        dec,
-        ef,
-        et,
-        reason,
-        rclass,
-        eadsh,
-        erep,
-        elab,
-        eline,
-        mstmt,
-    ) in conn.execute(
-        """select m.company_id, c.name, m.decision, m.era_from, m.era_to, m.reason, m.reason_class,
-                  m.evidence_adsh, m.evidence_report, m.evidence_plabel, m.evidence_line, m.stmt
-           from analytics.company_tag_map m join analytics.canonical_concept c on c.id = m.canonical_concept_id
-           where m.company_id = any(%s) and m.decision in ('not_presented', 'not_in_template', 'combined')""",
-        (ids,),
-    ).fetchall():
-        tagmap[(cid, name)].append(
-            (
-                dec,
-                ef,
-                et,
-                reason,
-                rclass,
-                bool(eadsh and (erep or elab)),
-                (eadsh, erep, eline, elab, mstmt),
-            )
-        )
+    tagmap = _load_tagmap(conn, ids)
 
     # the company's CURRENT sector template (latest effective_from <= today): data point -> in_template
-    in_tpl: dict[tuple[int, str], bool] = {}
-    for cid, dp, inn in conn.execute(
-        """select t.company_id, t.data_point, t.in_template from analytics.company_data_point_template t
-           where t.company_id = any(%s) and t.effective_from = (
-             select max(effective_from) from analytics.company_data_point_template x
-             where x.company_id = t.company_id and x.effective_from <= %s)""",
-        (ids, today),
-    ).fetchall():
-        in_tpl[(cid, dp)] = bool(inn)
+    in_tpl = _current_in_template(conn, ids, today)
 
     stmt_pages = _statement_pages(conn, ids)
     stmt_by_cs = stmt_pages_by_company(stmt_pages)
@@ -3392,7 +3415,605 @@ def _display_state(
         written = cds.write_display_state(wconn, table_rows)
     print(
         f"display-state written: {sum(written.values())} rows for {len(written)} companies"
+        + (
+            f"; {written.quarters_skipped} quarter rows not written (grain Q needs pending 0144)"
+            if getattr(written, "quarters_skipped", 0)
+            else ""
+        )
     )
+
+
+# ---- Quarter grain (launch item 2026-12-22: the app shows proven quarterly figures) -----------------------------------
+# One display row per (company, template DURATION data point, fiscal quarter ending on or after 2015-01-01), grain 'Q' of
+# analytics.cell_display_state (pending 0144 widens its grain CHECK). The classes are the FY ones (classify over the
+# quarter's latest current cell_proof verdict, served canonical_fact value, stored blank reason and tag-map decision);
+# the display rules are the FY precedence, scoped to a quarter:
+#   SHOWN_VALUE  a PROVEN value with a registry badge. A printed 3-month figure takes the badge of the company's shown FY
+#                cell of the same data point and the same printed tags (one printed line, one step: a combined line
+#                stays combined:<label>), else the step its own evidence shows (proof_step, as the FY fallback). A
+#                quarter derived by subtraction of two printed year-to-date lines (Q4 = FY - 9M, Q3 = 9M - 6M,
+#                Q2 = 6M - Q1; founder 2026-11-04, doc 02) is badged derived:<ytd>-<prior> and carries both parts
+#                (value@accession) read from the proof's own check, which must add up to the shown value exactly.
+#                EPS and share counts are never derived (proof.prove.never_derived): such a cell is OPEN.
+#   HIDDEN_YEAR  pre_filing: no 10-Q or 10-K of the company prints a column for the quarter (its own 10-Q, the 10-K that
+#                closes the year for a Q4, or the next year's 10-Q comparative column), with the quarter before the
+#                first 10-Q (Q_BEFORE_FIRST_10Q) or inside the filing history (Q_NO_FILING), evidence naming the filings.
+#                A quarter a filing presents is never hidden as pre-filing (hide audit rule 1, FY).
+#   HIDDEN_ROW   the company's FY row of the data point is hidden as never reported / combined / after-tax only, and no
+#                quarter of the row holds a value: the quarter row inherits the annual row's class and evidence.
+#   OPEN         everything else, with its reason (cell_display_state.open_reason).
+# Balance-sheet instants at a quarter end are grain I, not Q, and are not built here.
+Q_GRAIN = "Q"
+Q_FISCAL_PERIODS = ("Q1", "Q2", "Q3", "Q4")
+Q_MIN_DAYS, Q_MAX_DAYS = 80, 100
+Q_FIRST_END = date(
+    FIRST_FY, 1, 1
+)  # data window: quarters ending on or after 2015-01-01 (invariant I11)
+QUARTERLY_FORMS = ha.QUARTERLY_FORMS
+TEN_K_FORMS = ("10-K", "10-K/A", "10-KT", "10-KT/A")
+# a next-year 10-Q prints the same quarter of the prior year: its period ends about a year after the quarter
+# (364/371 days for a 52/53-week filer, 365/366 otherwise, the SEC's month-end rounding on top)
+Q_COMPARATIVE_DAYS = (345, 385)
+Q_BEFORE_FIRST_10Q = "quarter_before_first_10q"
+Q_NO_FILING = "no_10q_or_10k_presents_quarter"
+Q_NEVER_DERIVED = "derived_quarter_never_derived"
+Q_PARTS_MISSING = "derived_quarter_parts_missing"
+Q_PARTS_MISMATCH = "derived_quarter_parts_mismatch"
+Q_ROW_FROM_FY = "annual_row_hidden"
+DERIVED_QUARTER_FAMILY = "company_tag_map:derived_quarter"
+# year-to-date length in quarters -> its name in a derived badge (Q4 = derived:fy-9m)
+Q_SPAN_NAME = {1: "q1", 2: "6m", 3: "9m", 4: "fy"}
+# FY badges a printed quarter of the same line inherits (a derived or restated FY step is the year's own, never the quarter's)
+Q_INHERITED_BADGE_PREFIXES = ("as_printed", "combined:")
+# annual row classes a quarter row inherits (pre_filing is a period fact, judged per quarter by quarter_presence)
+Q_INHERITED_ROW_CLASSES = (HC_STRUCTURAL, HC_COMBINED, HC_AFTER_TAX)
+_Q_VALUE_CLASSES = ("PROVEN", "DERIVED", "DISAGREE", "UNCHECKED", "HELD")
+
+
+@dataclass(frozen=True)
+class QuarterPeriod:
+    fiscal_year: int
+    fiscal_period: str
+    start: date
+    end: date
+
+
+def pick_quarters(
+    cands: list[QuarterPeriod],
+    keyed: Counter[tuple[date, date]] | dict[tuple[date, date], int],
+) -> list[QuarterPeriod]:
+    """One period per quarter end (core.period can hold two for one end: MSFT FY2017 Q1 2016-07-01 and 2016-07-02). The
+    candidate the most proof and served cells are keyed to wins, then the earlier start. Sorted by end. Pure."""
+    by_end: dict[date, list[QuarterPeriod]] = defaultdict(list)
+    for q in cands:
+        by_end[q.end].append(q)
+    return [
+        min(qs, key=lambda q: (-keyed.get((q.start, q.end), 0), q.start))
+        for _end, qs in sorted(by_end.items())
+    ]
+
+
+def quarter_presence(
+    filings: list[tuple[date, str, str]], start: date, end: date
+) -> dict[str, Any]:
+    """Which periodic filing prints a column for the quarter (start, end). `filings`: (fsn period, accession, form) of
+    the company's 10-K and 10-Q filings. Returns presenting (accession, how) or None; first_10q (period, accession) or
+    None; before_first (the quarter ends before the first 10-Q's period); evidence (the text a hidden cell carries).
+    Own 10-Q: period = the quarter end. Q4: the 10-K whose period is the quarter end (Q4 = FY - 9M). Comparative: a 10-Q
+    whose period ends about a year later (Q_COMPARATIVE_DAYS). Pure."""
+    q10 = sorted(
+        (p, a) for p, a, f in filings if f in QUARTERLY_FORMS and p is not None
+    )
+    k10 = sorted((p, a) for p, a, f in filings if f in TEN_K_FORMS and p is not None)
+    lo, hi = Q_COMPARATIVE_DAYS
+    hits = (
+        [(a, "own 10-Q") for p, a in q10 if fsn_end_matches(p, end, _DAY_TOL)]
+        + [
+            (a, "10-K closing the year (Q4 = FY - 9M)")
+            for p, a in k10
+            if fsn_end_matches(p, end, _DAY_TOL)
+        ]
+        + [
+            (a, "next year's 10-Q comparative column")
+            for p, a in q10
+            if lo <= (p - end).days <= hi
+        ]
+    )
+    first = q10[0] if q10 else None
+    before = (
+        first is not None
+        and end < first[0]
+        and not fsn_end_matches(first[0], end, _DAY_TOL)
+    )
+    if hits:
+        return {
+            "presenting": hits[0],
+            "first_10q": first,
+            "before_first": before,
+            "evidence": "",
+        }
+    periodic = sorted(q10 + k10)
+    prev = [x for x in periodic if x[0] < end]
+    nxt = [x for x in periodic if x[0] > end]
+    span = ", ".join(
+        f"{w} {x[1]} (period {x[0].isoformat()})"
+        for w, x in (
+            ("previous", prev[-1] if prev else None),
+            ("next", nxt[0] if nxt else None),
+        )
+        if x
+    )
+    checked = (
+        "own 10-Q, the 10-K closing the year, the next year's 10-Q comparative column"
+    )
+    if first is None:
+        why = f"the company files no 10-Q; no 10-Q or 10-K prints a column for quarter {start}..{end} (checked: {checked})"
+    elif before:
+        why = (
+            f"quarter {start}..{end} ends before the company's first 10-Q {first[1]} (period {first[0].isoformat()}) "
+            f"and no 10-Q or 10-K prints a column for it (checked: {checked})"
+        )
+    else:
+        why = f"no 10-Q or 10-K of the company prints a column for quarter {start}..{end} (checked: {checked})"
+    return {
+        "presenting": None,
+        "first_10q": first,
+        "before_first": before or first is None,
+        "evidence": why + (f"; nearest filings: {span}" if span else ""),
+        "evidence_accession": (nxt[0][1] if nxt else (prev[-1][1] if prev else "")),
+    }
+
+
+def _tagset(tags: Any) -> frozenset[str]:
+    return frozenset(t.strip() for t in str(tags or "").split(",") if t.strip())
+
+
+def derived_quarter_parts(r: dict[str, Any]) -> tuple[str, str, str]:
+    """(badge, parts, problem) of a quarter derived by subtraction, from its proof's own check: components_sum.inputs
+    (ytd, prior and their accessions) and period_length (ytd_qtrs, prior_qtrs). parts: `<tag>[<n>q]=<ytd>@<acc>;
+    -<tag>[<m>q]=<prior>@<acc>`; badge derived:<ytd span>-<prior span> (Q4: derived:fy-9m). problem is Q_PARTS_MISSING
+    when the inputs cannot be stated, Q_PARTS_MISMATCH when ytd - prior is not the shown value. Pure."""
+    checks = r.get("_checks") or {}
+    cs = checks.get("components_sum") if isinstance(checks, dict) else None
+    pl = checks.get("period_length") if isinstance(checks, dict) else None
+    inp = cs.get("inputs") if isinstance(cs, dict) else None
+    if not isinstance(inp, dict) or not isinstance(pl, dict):
+        return "", "", Q_PARTS_MISSING
+    ya, pa = str(inp.get("ytd_accession") or ""), str(inp.get("prior_accession") or "")
+    yq, pq = pl.get("ytd_qtrs"), pl.get("prior_qtrs")
+    try:
+        ytd, prior = Decimal(str(inp["ytd"])), Decimal(str(inp["prior"]))
+        shown = Decimal(str(r.get("shown_value")))
+    except (KeyError, ArithmeticError, ValueError):
+        return "", "", Q_PARTS_MISSING
+    if not (
+        _ACC_RX.match(ya)
+        and _ACC_RX.match(pa)
+        and yq in Q_SPAN_NAME
+        and pq in Q_SPAN_NAME
+        and yq - pq == 1
+    ):
+        return "", "", Q_PARTS_MISSING
+    if ytd - prior != shown:
+        return "", "", Q_PARTS_MISMATCH
+    tag = min(_tagset(r.get("tag")), default=r["data_point"])
+    parts = f"{tag}[{yq}q]={_num(ytd)}@{ya}; -{tag}[{pq}q]={_num(prior)}@{pa}"
+    return f"derived:{Q_SPAN_NAME[yq]}-{Q_SPAN_NAME[pq]}", parts, ""
+
+
+def is_derived_quarter(r: dict[str, Any]) -> bool:
+    """The served quarter is a difference of two year-to-date lines: the proof's check names its inputs or a derivation,
+    or the served fact is the mapper's derived quarter. Pure."""
+    checks = r.get("_checks") or {}
+    cs = checks.get("components_sum") if isinstance(checks, dict) else None
+    return (
+        (isinstance(cs, dict) and bool(cs.get("inputs")))
+        or (isinstance(checks, dict) and "derivation" in checks)
+        or r.get("_family") == DERIVED_QUARTER_FAMILY
+    )
+
+
+def quarter_badge(
+    r: dict[str, Any],
+    fy_badges: dict[tuple[int, str], list[tuple[date, frozenset[str], str]]],
+) -> tuple[str | None, str]:
+    """(badge, problem) of a PROVEN quarter. Sets r['parts'] and r['_shown_evidence'] for a derived quarter. Pure but for
+    those two keys. Order: derived by subtraction (never for EPS / share counts); the badge of the company's nearest shown
+    FY cell of the same data point and printed tags (as_printed / as_printed:* / combined:*); the quarter's own evidence
+    step (proof_step + registry.badge_for, as the FY fallback); else no step (OPEN no_registry_step)."""
+    from scrooner_pipeline.mapper.derived_quarters import eligible_concept
+    from scrooner_pipeline.metrics import registry as reg
+
+    if is_derived_quarter(r):
+        if not eligible_concept(
+            r.get("_proof_name") or r["data_point"], "income_statement"
+        ):
+            return None, Q_NEVER_DERIVED
+        badge, parts, problem = derived_quarter_parts(r)
+        if problem:
+            return None, problem
+        r["parts"] = parts
+        r["_shown_evidence"] = f"parts: {parts}"
+        return badge, ""
+    end = date.fromisoformat(r["period_end"])
+    tags = _tagset(r.get("tag"))
+    same = [
+        (abs((fe - end).days), b)
+        for fe, ft, b in fy_badges.get((r["company_id"], r["data_point"]), ())
+        if tags
+        and ft == tags
+        and (b == "as_printed" or b.startswith(("as_printed:", "combined:")))
+    ]
+    if same:
+        return min(same)[1], ""
+    step = proof_step(r)
+    if not step:
+        return (
+            None,
+            f"{NO_REGISTRY_STEP}: no FY badge of the same printed line and no evidence step",
+        )
+    try:
+        badge = reg.badge_for(
+            r["data_point"],
+            r.get("_sector") or "general",
+            {"decision": step, "flags": "proof"},
+        )
+    except reg.BadgeUndecided as exc:
+        return None, f"{NO_REGISTRY_STEP}: {exc}"
+    if badge.startswith("derived:") and not str(r.get("parts") or "").strip():
+        return None, f"{NO_REGISTRY_STEP}: {badge} badge without parts"
+    return badge, ""
+
+
+def apply_quarter_display(
+    rows: list[dict[str, Any]], fy_rows: list[dict[str, Any]]
+) -> None:
+    """Set display, hide_class, badge and evidence on every quarter cell (rules: the Quarter grain comment above). Pure,
+    in place. `fy_rows`: the same companies' FY export rows after apply_display and attach_badges."""
+    fy_badges: dict[tuple[int, str], list[tuple[date, frozenset[str], str]]] = (
+        defaultdict(list)
+    )
+    fy_by_row: dict[tuple[int, str], list[dict[str, Any]]] = defaultdict(list)
+    for f in fy_rows:
+        fy_by_row[(f["company_id"], f["data_point"])].append(f)
+        if f.get("display") == SHOWN_VALUE and f.get("_badge"):
+            fy_badges[(f["company_id"], f["data_point"])].append(
+                (
+                    date.fromisoformat(f["period_end"]),
+                    _tagset(f.get("tag")),
+                    str(f["_badge"]),
+                )
+            )
+    fy_row_hide: dict[tuple[int, str], tuple[str, str, str]] = {}
+    for key, cells in fy_by_row.items():
+        hidden_rows = [c for c in cells if c.get("display") == HIDDEN_ROW]
+        if (
+            hidden_rows
+            and all(c.get("display") in (HIDDEN_ROW, HIDDEN_YEAR) for c in cells)
+            and hidden_rows[0].get("hide_class") in Q_INHERITED_ROW_CLASSES
+        ):
+            c0 = hidden_rows[0]
+            fy_row_hide[key] = (
+                c0["hide_class"],
+                str(
+                    c0.get("evidence")
+                    or c0.get("reason")
+                    or c0.get("reason_code")
+                    or ""
+                ),
+                str(
+                    c0.get("_oc_accession")
+                    or c0.get("_first_presenting")
+                    or c0.get("accession")
+                    or ""
+                ),
+            )
+    peers: dict[tuple[Any, Any], list[str]] = defaultdict(list)
+    for r in rows:
+        if r.get("shown_value"):
+            peers[(r["company_id"], r["data_point"])].append(r["shown_value"])
+    by_row: dict[tuple[int, str], list[dict[str, Any]]] = defaultdict(list)
+    for r in rows:
+        r["_badge"], r["badge"], r["hide_class"] = None, "", ""
+        r.setdefault("parts", "")
+        by_row[(r["company_id"], r["data_point"])].append(r)
+        if r["class"] in _Q_VALUE_CLASSES and filer_scale_error(
+            r["data_point"],
+            r.get("shown_value"),
+            peers[(r["company_id"], r["data_point"])],
+        ):
+            r["class"], r["reason_code"] = "HELD", FILER_SCALE_REASON
+            r["reason"] = (
+                f"served per-share value {r['shown_value']} is 10^3 or 10^6 times the other quarters: filer monetary scale"
+            )
+        pres = r.get("_q_presence") or {}
+        if r["class"] == "PROVEN":
+            badge, problem = quarter_badge(r, fy_badges)
+            if badge:
+                r["display"], r["_badge"], r["badge"] = SHOWN_VALUE, badge, badge
+                continue
+            r["display"] = OPEN
+            r["reason_code"] = problem.split(":", 1)[0]
+            r["reason"] = (
+                f"shown value fits no registry step: {problem.split(':', 1)[1].strip()}"
+                if problem.startswith(NO_REGISTRY_STEP)
+                else f"{problem}: the quarter derived by subtraction is not shown"
+                + (
+                    " (EPS and share counts are never derived)"
+                    if problem == Q_NEVER_DERIVED
+                    else ""
+                )
+            )
+        elif pres.get("presenting") is None and pres and not r.get("shown_value"):
+            r["display"], r["hide_class"] = HIDDEN_YEAR, HC_PRE_FILING
+            r["reason_code"] = (
+                Q_BEFORE_FIRST_10Q if pres.get("before_first") else Q_NO_FILING
+            )
+            r["evidence"] = pres.get("evidence") or ""
+            r["accession"] = (
+                pres.get("evidence_accession") or (pres.get("first_10q") or ("", ""))[1]
+            )
+        else:
+            r["display"] = OPEN
+    for key, cells in by_row.items():
+        hide = fy_row_hide.get(key)
+        if hide is None or any(
+            c["class"] in _Q_VALUE_CLASSES
+            or c.get("shown_value")
+            or c["display"] == SHOWN_VALUE
+            for c in cells
+        ):
+            continue
+        hc, ev, acc = hide
+        for c in cells:
+            if c["display"] == OPEN:
+                c["display"], c["hide_class"] = HIDDEN_ROW, hc
+                c["reason_code"] = Q_ROW_FROM_FY
+                c["evidence"] = (
+                    f"{Q_ROW_FROM_FY} ({hc}): the annual row is hidden: {ev}"
+                )
+                c["accession"] = acc or c.get("accession") or ""
+
+
+def _periodic_filings(
+    conn: Any, ids: list[int]
+) -> dict[int, list[tuple[date, str, str]]]:
+    """company id -> (fsn period, accession, form) of its stored 10-K and 10-Q filings (the canonical fsn CTE)."""
+    out: dict[int, list[tuple[date, str, str]]] = defaultdict(list)
+    for cid, period, acc, form in conn.execute(
+        "with "
+        + fsn_filings_cte("co.id = any(%s)")
+        + """ select company_id, period, accession, form from company_filings
+           where period is not null and form = any(%s)""",
+        (ids, list(QUARTERLY_FORMS + TEN_K_FORMS)),
+    ).fetchall():
+        out[cid].append((period, acc, form))
+    return out
+
+
+def build_quarter_rows(
+    conn: Any,
+    companies: list[Company],
+    fy_rows: list[dict[str, Any]],
+    reads_dir: Path,
+    today: date,
+    note_lookup: dict[tuple[str, str], int] | None = None,
+) -> list[dict[str, Any]]:
+    """The quarter cells of `companies` (read-only, set-based over the chunk), display applied (apply_quarter_display).
+    Each row carries _grain 'Q' for the display-state writer."""
+    ids = [c.company_id for c in companies]
+    if not ids:
+        return []
+    templates = {c.company_id: company_template(reads_dir, c.ticker) for c in companies}
+    names = sorted(
+        {
+            n
+            for c in companies
+            for dp in templates[c.company_id]
+            if dp not in INSTANT_DPS
+            for n in candidates(dp)
+        }
+    )
+    qcands: dict[int, list[QuarterPeriod]] = defaultdict(list)
+    for cid, fy, fp, s, e in conn.execute(
+        """select company_id, fiscal_year, fiscal_period, start_date, end_date from core.period
+           where company_id = any(%s) and period_type = 'duration' and fiscal_period = any(%s)
+             and end_date - start_date between %s and %s and end_date >= %s and end_date <= %s""",
+        (ids, list(Q_FISCAL_PERIODS), Q_MIN_DAYS, Q_MAX_DAYS, Q_FIRST_END, today),
+    ).fetchall():
+        qcands[cid].append(QuarterPeriod(fy, fp, s, e))
+    served: dict[tuple[int, str, date, date], tuple[Decimal, str, int]] = {}
+    for cid, name, s, e, v, fam, fid in conn.execute(
+        """select f.company_id, c.name, p.start_date, p.end_date, f.value, f.family, f.id
+           from analytics.canonical_fact f join core.period p on p.id = f.period_id
+           join analytics.canonical_concept c on c.id = f.canonical_concept_id
+           where f.company_id = any(%s) and c.name = any(%s) and p.period_type = 'duration'
+             and p.fiscal_period = any(%s) and p.end_date - p.start_date between %s and %s and p.end_date >= %s""",
+        (ids, names, list(Q_FISCAL_PERIODS), Q_MIN_DAYS, Q_MAX_DAYS, Q_FIRST_END),
+    ).fetchall():
+        served[(cid, name, s, e)] = (v, fam or "", fid)
+    stale: dict[tuple[int, str, date, date], list[str]] = {}
+    proofs = load_current_proofs(conn, ids, names, stale, grains=(Q_GRAIN,))
+    blanks: dict[tuple[int, str, date, date], tuple] = {}
+    for row in conn.execute(
+        """select distinct on (company_id, data_point_name, period_start, period_end)
+                  company_id, data_point_name, period_start, period_end, state, reason_code, reason_text, defect_class
+           from analytics.cell_blank_reason
+           where company_id = any(%s) and data_point_name = any(%s) and basis = 'latest'
+             and period_grain = %s and period_end >= %s
+           order by company_id, data_point_name, period_start, period_end, created_at desc, id desc""",
+        (ids, names, Q_GRAIN, Q_FIRST_END),
+    ).fetchall():
+        blanks[(row[0], row[1], row[2], row[3])] = row[4:]
+    tagmap = _load_tagmap(conn, ids)
+    in_tpl = _current_in_template(conn, ids, today)
+    sectors = load_sectors(conn, ids)
+    filings = _periodic_filings(conn, ids)
+    keyed: dict[int, Counter[tuple[date, date]]] = defaultdict(Counter)
+    for cid, _n, s, e in list(served) + list(proofs):
+        keyed[cid][(s, e)] += 1
+    cited = {p[5] for p in proofs.values() if p[5]}
+    shown_tags = {
+        t.strip() for p in proofs.values() if p[4] for t in p[4].split(",") if t.strip()
+    }
+    idx = _locator_index(conn, cited, shown_tags)
+    rows: list[dict[str, Any]] = []
+    for c in companies:
+        cid = c.company_id
+        fl = filings.get(cid, [])
+        reach = [(p, a) for p, a, _f in fl]
+        quarters = [
+            q
+            for q in pick_quarters(qcands.get(cid, []), keyed[cid])
+            if reached_by_filing(q.end, reach, today)
+        ]
+        presence = {q.end: quarter_presence(fl, q.start, q.end) for q in quarters}
+        sector = sectors.get(cid, "general")
+        for dp, dm in sorted(templates[cid].items()):
+            if dp in INSTANT_DPS or not is_template_cell(dp, dm, sector):
+                continue
+            cand = candidates(dp)
+            for q in quarters:
+                s, e = q.start, q.end
+                sv = sname = None
+                sfam, sfid = "", None
+                for n in cand:
+                    if (cid, n, s, e) in served:
+                        (sv, sfam, sfid), sname = served[(cid, n, s, e)], n
+                        break
+                prow = brow = pname = None
+                srules: list[str] | None = None
+                for n in ([sname] if sname else []) + cand:
+                    if prow is None and (cid, n, s, e) in proofs:
+                        prow, pname = proofs[(cid, n, s, e)], n
+                    if srules is None and (cid, n, s, e) in stale:
+                        srules = stale[(cid, n, s, e)]
+                    if brow is None and (cid, n, s, e) in blanks:
+                        brow = blanks[(cid, n, s, e)]
+                tm = None
+                comb = False
+                for n in cand:
+                    for dec, ef, et, why, rcl, evid, _evt in tagmap.get((cid, n), []):
+                        if (ef is None or ef <= e) and (et is None or et >= e):
+                            if evid and (dec == "combined" or rcl in COMBINED_CLASSES):
+                                comb = True
+                            if dec != "combined":
+                                tm = (dec, why, rcl)
+                (
+                    verdict,
+                    preason,
+                    ptext,
+                    pval,
+                    ptag,
+                    pacc,
+                    _psrc,
+                    pstmt,
+                    pline,
+                    pchecks,
+                ) = prow if prow else (None,) * 10
+                cls, code = classify(
+                    verdict,
+                    preason,
+                    pval,
+                    sv,
+                    brow[0] if brow else None,
+                    brow[1] if brow else None,
+                    tm[0] if tm else None,
+                    dm["status"],
+                    brow[3] if brow else None,
+                    tm[2] if tm else None,
+                    in_tpl.get((cid, dp)),
+                    comb,
+                    stale_proof=prow is None and srules is not None,
+                )
+                parts, _pb = (
+                    parts_locator(pchecks, pacc, idx, note_lookup, None)
+                    if cls_is_value(sv, verdict)
+                    else ("", 0)
+                )
+                acc, page, lsrc = proven_locator(
+                    pacc, pstmt, pline, ptag, idx, note_lookup
+                )
+                shown = sv if sv is not None else (pval if cls == "DISAGREE" else None)
+                rows.append(
+                    {
+                        "rank": c.rank,
+                        "ticker": c.ticker,
+                        "company_id": cid,
+                        "data_point": dp,
+                        "fiscal_year": q.fiscal_year,
+                        "fiscal_period": q.fiscal_period,
+                        "period_start": s.isoformat(),
+                        "period_end": e.isoformat(),
+                        "class": cls,
+                        "reason_code": reason_fields(cls, code, "")[0],
+                        "reason": reason_fields(
+                            cls,
+                            code,
+                            stale_reason_text(srules)
+                            if code == PROOF_STALE
+                            else ptext
+                            or (brow[2] if brow else None)
+                            or (tm[1] if tm else None),
+                        )[1],
+                        "shown_value": "" if shown is None else format(shown, "f"),
+                        "proof_verdict": verdict or "",
+                        "verdict": verdict or "",
+                        "accession": acc,
+                        "r_page": page,
+                        "locator_source": lsrc,
+                        "evidence": "",
+                        "tag": ptag or "",
+                        "parts": parts,
+                        "docmap_status": dm["status"],
+                        "_grain": Q_GRAIN,
+                        "_proof_name": pname or sname or "",
+                        "_checks": pchecks or {},
+                        "_family": sfam,
+                        "_canonical_fact_id": sfid,
+                        "_sector": sector,
+                        "_q_presence": presence[e],
+                    }
+                )
+    apply_quarter_display(rows, fy_rows)
+    return rows
+
+
+def build_quarter_rows_chunked(
+    conn: Any,
+    companies: list[Company],
+    fy_rows: list[dict[str, Any]],
+    reads_dir: Path,
+    today: date,
+    note_lookup: dict[tuple[str, str], int] | None = None,
+    chunk: int = CHUNK,
+) -> list[dict[str, Any]]:
+    """build_quarter_rows over `companies` in chunks of `chunk` (each chunk's reads are set-based over its ids)."""
+    by_cid: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for f in fy_rows:
+        by_cid[f["company_id"]].append(f)
+    out: list[dict[str, Any]] = []
+    for i in range(0, len(companies), chunk):
+        part = companies[i : i + chunk]
+        out.extend(
+            build_quarter_rows(
+                conn,
+                part,
+                [f for c in part for f in by_cid.get(c.company_id, [])],
+                reads_dir,
+                today,
+                note_lookup,
+            )
+        )
+    return out
+
+
+def quarter_summary(rows: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    """ticker -> {display: cells} of the quarter rows (the dry-run report). Pure."""
+    out: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for r in rows:
+        out[r["ticker"]][r["display"]] += 1
+    return {t: dict(v) for t, v in out.items()}
 
 
 def universe(
@@ -3438,7 +4059,11 @@ def main(
     write_display_state: bool = False,
     company_ids: list[int] | None = None,
     ranks: tuple[int, int] | None = None,
+    quarters: bool = True,
 ) -> int:
+    """The export. `quarters`: also build the quarter cells (grain Q, build_quarter_rows_chunked) and hand them to the
+    display-state writer with the FY and I cells (the writer rewrites a company's rows as one set). They are counted on
+    stdout, never written to the committed CSVs."""
     from scrooner_pipeline.db.connection import get_connection
 
     companies = select_companies(universe(shards, n, ranks, company_ids), company_ids)
@@ -3454,8 +4079,21 @@ def main(
             load_lookup(),
             load_fix_pages(reads_dir),
         )
+        out_cells = list(OUT_CELLS)
+        qrows = (
+            build_quarter_rows_chunked(
+                conn, companies, rows, reads_dir, now.date(), load_lookup()
+            )
+            if quarters
+            else []
+        )
     as_of = now.strftime("%Y-%m-%dT%H:%MZ")
-    _display_state(rows, list(OUT_CELLS), now, write_display_state)
+    if quarters:
+        qs = quarter_summary(qrows)
+        print(
+            f"quarter grain: {len(qrows)} cells, {sum(1 for r in qrows if r['display'] == SHOWN_VALUE)} shown; {qs}"
+        )
+    _display_state(rows + qrows, out_cells, now, write_display_state)
     summary = summarize(rows, companies, notes, as_of, load_verifier_verdicts())
     write_csv(out_dir / "top100-coverage.csv", rows, CSV_COLUMNS)
     scols = [

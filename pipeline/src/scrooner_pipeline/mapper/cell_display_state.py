@@ -83,6 +83,12 @@ def grain_of(data_point: str) -> str:
     return "I" if data_point in t100.INSTANT_DPS else "FY"
 
 
+def row_grain(r: Mapping[str, Any]) -> str:
+    """The cell's grain: a quarter row names its own (_grain 'Q', top100_coverage.build_quarter_rows); an export row is
+    FY or I by its data point."""
+    return str(r.get("_grain") or grain_of(r["data_point"]))
+
+
 def _evidence_accession(r: dict[str, Any], disp: str) -> str | None:
     if disp in HIDDEN:
         return (
@@ -190,10 +196,11 @@ def state_rows(
             r["company_id"],
             r["data_point"],
             r["period_end"],
-            grain_of(r["data_point"]),
+            row_grain(r),
         )
         evidence = (
-            ""
+            # a shown cell carries no evidence text, except the parts of a quarter derived by subtraction
+            (r.get("_shown_evidence") or "" if disp == t100.SHOWN_VALUE else "")
             if disp in (t100.SHOWN_VALUE, OUT)
             else (
                 r.get("evidence")
@@ -259,6 +266,23 @@ class Written(dict):
     demoted: list[tuple]
     queued: int
     served: int  # analytics.shown_cell_store rows written (0143), 0 while the table does not exist
+    quarters_skipped: int  # grain Q rows not written because the grain CHECK lacks 'Q' (0144 not applied)
+
+
+QUARTER_GRAIN = "Q"
+GRAIN_CHECK_NAME = "cell_display_state_grain_check"
+GRAIN_CHECK_SQL = (
+    "select pg_get_constraintdef(oid) from pg_constraint "
+    "where conrelid = 'analytics.cell_display_state'::regclass and conname = %s"
+)
+
+
+def quarter_grain_allowed(conn: Any) -> bool:
+    """True when cell_display_state's grain CHECK admits 'Q' (migration 0144 applied)."""
+    with conn.cursor() as cur:
+        cur.execute(GRAIN_CHECK_SQL, (GRAIN_CHECK_NAME,))
+        row = cur.fetchone()
+    return bool(row) and "'Q'" in str(row[0])
 
 
 def queue_rows(
@@ -316,11 +340,22 @@ def write_display_state(
     a badge is demoted to OPEN first (demote_unbadged). Every demoted cell, and every no_registry_step OPEN cell, gets an
     OPEN ops.exception_queue row (exception_queue.UPSERT) in the same company transaction, so no demotion is silent.
     With the badge columns and analytics.shown_cell_store (0143), the company's serving rows are rewritten in that same
-    transaction (refresh_store_rows), so a page never reads display rows and serving rows from different writes."""
+    transaction (refresh_store_rows), so a page never reads display rows and serving rows from different writes.
+    Quarter rows (grain Q) are written only when the grain CHECK admits Q (0144); otherwise they are dropped and counted in
+    .quarters_skipped."""
     from scrooner_pipeline.certification import exception_queue as eq
 
     if with_badges is None:
         with_badges = WRITE_BADGE_COLUMNS and badge_columns_present(conn)
+    # grain Q needs pending 0144 (the grain CHECK admits 'Q'); until it is applied the quarter rows are not written, so the
+    # FY and I rows of the same company transaction never fail on the CHECK
+    skipped = 0
+    if any(t[3] == QUARTER_GRAIN for t in table_rows) and not quarter_grain_allowed(
+        conn
+    ):
+        kept = [t for t in table_rows if t[3] != QUARTER_GRAIN]
+        skipped = len(table_rows) - len(kept)
+        table_rows = kept
     demoted: list[tuple] = []
     if with_badges:
         before = table_rows
@@ -348,6 +383,7 @@ def write_display_state(
         by_company.setdefault(t[0], []).append(t)
     written = Written()
     written.demoted, written.queued, written.served = demoted, 0, 0
+    written.quarters_skipped = skipped
     for cid, rs in sorted(by_company.items()):
         with conn.transaction(), conn.cursor() as cur:
             cur.execute(
@@ -676,6 +712,32 @@ create index if not exists shown_cell_store_company_idx on {SHOWN_CELL_STORE} (c
 comment on table {SHOWN_CELL_STORE} is
     'Serving rows behind analytics.shown_cell: written per company by the display writer (same transaction as cell_display_state) and the proof runner; never by hand.';
 {SHOWN_CELL_STORE_VIEW_SQL};
+"""
+
+
+# ---- Migration 0144: the quarter grain (launch item 2026-12-22: the app shows proven quarterly figures) -------------
+# 0130 allowed grain FY and I only, so the app showed every quarterly table as not verified (390ac9846). The quarter rows
+# (top100_coverage.build_quarter_rows) are written under grain Q; write_display_state drops them until this CHECK admits Q.
+# analytics.shown_cell_store / shown_cell are grain-generic (0143): a shown Q cell serves once its Q proof is PROVEN.
+QUARTER_GRAINS = ("FY", "I", QUARTER_GRAIN)
+
+
+def proposed_0144_sql() -> str:
+    """0144: widen cell_display_state's grain CHECK to FY, I and Q. Checked under a short lock (the table is small)."""
+    grains = ", ".join(f"'{g}'" for g in QUARTER_GRAINS)
+    return f"""-- 0144_cell_display_state_quarter_grain (rendered by cell_display_state.proposed_0144_sql(); depends on 0130)
+-- Launch item: the app shows proven quarterly figures. analytics.cell_display_state gains grain 'Q' (one row per company,
+-- template duration data point and fiscal quarter, written by top100_coverage.build_quarter_rows through the display
+-- writer). Until this is applied the writer drops its Q rows (quarter_grain_allowed), so FY and I writes are unaffected.
+-- After apply, the next display-state write of a company (top100_flow.sh, --write-display-state) fills its Q rows and
+-- its analytics.shown_cell_store rows (0143, grain-generic).
+-- ROLLBACK: delete from analytics.cell_display_state where grain = '{QUARTER_GRAIN}';
+--           alter table analytics.cell_display_state drop constraint {GRAIN_CHECK_NAME},
+--               add constraint {GRAIN_CHECK_NAME} check (grain in ('FY', 'I'));
+set lock_timeout = '10s';
+alter table analytics.cell_display_state
+    drop constraint if exists {GRAIN_CHECK_NAME},
+    add constraint {GRAIN_CHECK_NAME} check (grain in ({grains}));
 """
 
 

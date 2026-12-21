@@ -10,6 +10,8 @@ and scripts/ci/top100_coverage_merge.py merges them into the committed files. An
 --ranks N-M exports ranks N..M of the rank source (default: ranks 1-100, the hourly behavior). With --company-ids the
 ids must fall inside the ranks.
 --rank-source is any CSV with rank, ticker, company_id columns (default doc/data-moat/team/top1000/shards.csv).
+--no-quarters skips the quarter cells (grain Q, build_quarter_rows); by default they are built, counted on stdout and handed
+to the display-state writer with the FY and I cells (written once pending 0144 admits grain Q).
 Logic and class definitions: scrooner_pipeline/mapper/top100_coverage.py."""
 
 import sys
@@ -64,7 +66,11 @@ def parse_args(
 
 
 if __name__ == "__main__":
-    out, write, ids, ranks, source = parse_args(sys.argv[1:])
+    argv = sys.argv[1:]
+    quarters = "--no-quarters" not in argv
+    out, write, ids, ranks, source = parse_args(
+        [a for a in argv if a != "--no-quarters"]
+    )
     sys.exit(
         main(
             out,
@@ -73,5 +79,6 @@ if __name__ == "__main__":
             write_display_state=write,
             company_ids=ids,
             ranks=ranks,
+            quarters=quarters,
         )
     )
