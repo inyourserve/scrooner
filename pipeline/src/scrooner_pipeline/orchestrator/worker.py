@@ -8,7 +8,7 @@ and only FILES a certify request; this module never records a verdict, a registr
 Failures: a Transient error (SEC 5xx, pooler drop, statement timeout ...) puts the item in retry_wait with exponential
 backoff; after MAX_ATTEMPTS failures, or on the first Permanent error, the item is dead: an ops.work_dead_letter row
 (owner data_engineer) and an ops.exception_queue DEAD_LETTER row. A dead company never blocks another one: the claim
-skips it. When a later run of the same company finishes clean, its open dead letter is resolved ("rerun passes").
+skips it (an infrastructure dead letter only until a newer item is planned: DEAD_LETTER_OPEN). When a later run of the same company finishes clean, its open dead letter is resolved ("rerun passes").
 
 Shards are company-disjoint (cik modulo the shard count) and `ingest_only` workers (the single SEC-limited process)
 take only items still waiting for stage 1.
@@ -119,7 +119,7 @@ with c as (
     where w.status in ('pending', 'retry_wait') and w.next_attempt_at <= now()
       and w.dry_run = %(dry)s
       and mod(w.cik::bigint, %(n)s) = %(i)s
-      and not exists (select 1 from ops.work_dead_letter d where d.cik = w.cik and d.resolved_at is null)
+      and {dead_letter_open}
       and not exists (select 1 from ops.work_item r where r.cik = w.cik and r.status = 'running')
       and ({stage_filter})
       and ((w.versions::text like %(pat)s) = %(proof)s)
@@ -130,6 +130,15 @@ update ops.work_item w set status = 'running', locked_by = %(who)s, updated_at =
 from c where w.id = c.id
 returning w.id, w.cik, w.from_stage, w.causes, w.versions, w.dry_run, w.attempts
 """
+# An open dead letter blocks its company until its owner resolves it, EXCEPT an infrastructure one (transient error or
+# expired lease, nothing wrong with the company's data) against an item planned AFTER it: a new event (a canary, a new
+# filing, a rule release) is a new attempt. JPM's 2026-12-08 tagmap-plan statement timeout kept every later JPM item
+# pending unclaimed, so the canary gate failed on 2026-12-19 and 2026-12-20 with "no flow result line" (runs 50469355169,
+# 50606996192). The sweep still skips dead-lettered companies (planner.sweep), so this is never a retry loop.
+DEAD_LETTER_OPEN = (
+    "not exists (select 1 from ops.work_dead_letter d where d.cik = w.cik and d.resolved_at is null"
+    " and not (d.error_class in ('transient', 'lease_expired') and w.created_at > d.created_at))"
+)
 _STAGE1_DONE = "exists (select 1 from ops.work_item_stage s where s.work_item_id = w.id and s.stage = 1)"
 FILTER_SHARD = f"w.from_stage <> 1 or {_STAGE1_DONE}"
 FILTER_INGEST = f"w.from_stage = 1 and not {_STAGE1_DONE}"
@@ -326,7 +335,10 @@ def claim(
 ) -> Item | None:
     _need_autocommit(conn)
     reap_expired(conn)
-    sql = CLAIM.format(stage_filter=FILTER_INGEST if ingest_only else FILTER_SHARD)
+    sql = CLAIM.format(
+        stage_filter=FILTER_INGEST if ingest_only else FILTER_SHARD,
+        dead_letter_open=DEAD_LETTER_OPEN,
+    )
     row = conn.execute(
         sql,
         {
@@ -649,7 +661,7 @@ def work_loop(
                 f"""select extract(epoch from min(w.next_attempt_at) - now()) from ops.work_item w
                    where w.status = 'retry_wait' and w.dry_run = %s and ((w.versions::text like %s) = %s)
                      and (%s::text[] is null or w.cik = any(%s::text[]))
-                     and not exists (select 1 from ops.work_dead_letter d where d.cik = w.cik and d.resolved_at is null)
+                     and {DEAD_LETTER_OPEN}
                      and ({FILTER_INGEST if ingest_only else FILTER_SHARD})""",
                 (dry_run, '%"proof_only": true%', proof_only, ciks, ciks),
             ).fetchone()[0]

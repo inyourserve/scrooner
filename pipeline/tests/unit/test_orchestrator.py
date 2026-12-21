@@ -348,6 +348,35 @@ def test_permanent_error_dead_letters_at_once_and_rerun_resolves(conn):
     )
 
 
+def test_infrastructure_dead_letter_does_not_block_a_newer_item(conn):
+    """JPM 2026-12-19/20: a 2026-12-08 transient dead letter kept every later item (the canary event's) pending forever,
+    so the canary gate saw no flow result. A transient or lease_expired dead letter yields to an item planned after it;
+    a data (permanent) dead letter, and an item planned before the dead letter, still wait for the owner."""
+    cases = (("1", "transient", 0), ("2", "lease_expired", 0), ("3", "exit_31", 0), ("10", "transient", 2))
+    for cik, cls, item_age_days in cases:
+        conn.execute(
+            "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at, created_at) "
+            "values (%s,3,'{}','{}',repeat('b',64),'dead',now()-interval '1 day',now()-interval '3 days')",
+            (cik,),
+        )
+        wid = conn.execute("select max(id) from ops.work_item").fetchone()[0]
+        conn.execute(
+            "insert into ops.work_dead_letter (work_item_id, cik, error_class, error, attempts, created_at) "
+            "values (%s,%s,%s,'e',3,now()-interval '1 day')",
+            (wid, cik, cls),
+        )
+        conn.execute(
+            "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, created_at) "
+            "values (%s,3,'{}','{}',repeat('a',64),'pending',now()-make_interval(days => %s))",
+            (cik, item_age_days),
+        )  # age 0: a new event after the dead letter; age 2: planned before it
+    got = []
+    while (it := worker.claim(conn, who="w")) is not None:
+        got.append(it.cik)
+        conn.execute("update ops.work_item set status='done' where id=%s", (it.id,))
+    assert sorted(got) == ["1", "2"]  # exit_31 (a data failure) and the older item still wait for the owner
+
+
 def test_clean_rerun_auto_resolves_the_dead_letter(conn):
     queue(conn, "1")
     loop(conn, Fake({("1", 4, 1): worker.Permanent("x", "exit_31")}))
