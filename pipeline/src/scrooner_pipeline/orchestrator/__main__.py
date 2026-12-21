@@ -225,6 +225,10 @@ def cmd_plan(a, conn) -> int:
     out["unblocked_resolver"] = planner.unblock_resolved(
         conn, producers.resolver_ready(members)
     )
+    # never planned again (excluded or no ticker): close their queued items and dead letters instead of letting them wait
+    out["retired_excluded"] = planner.retire_excluded(conn, cohort.retired())
+    # only-10-Q companies wait for their first annual filing, not for a resolver batch that can never write their file
+    out["reblocked_no_annual"] = planner.reblock_without_annual(conn)
     out["templates"] = producers.seed_templates(conn, members, write=not a.dry_run)
     out["proof_rule_events"], cur_rules, selectorless = producers.proof_rule_versions(
         conn
@@ -233,6 +237,9 @@ def cmd_plan(a, conn) -> int:
         out["canary"] = producers.canary_events(conn, members, a.canary_label)
     out["new_filing_events"] = guarded_producer(
         "new_filings", lambda: producers.new_filings(conn, members), conn
+    )
+    out["first_load_events"] = guarded_producer(
+        "first_loads", lambda: producers.first_loads(conn, members), conn
     )
     out["rank_change_events"] = producers.rank_changes(conn, members, a.ranks)
     if a.base and a.head:

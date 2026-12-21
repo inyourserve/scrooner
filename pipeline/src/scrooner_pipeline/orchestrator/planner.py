@@ -24,7 +24,12 @@ import psycopg
 
 from .worker import has_flag
 from .store import (
+    ANNUAL_EXISTS,
+    ANNUAL_FORMS,
+    ANNUAL_SINCE,
+    NO_ANNUAL,
     DEFAULT_FROM_STAGE,
+    annual_ciks,
     STAGE_ORDER,
     emit_event,
     stage_index,
@@ -150,28 +155,62 @@ CHUNK = 400  # events per transaction: progress is committed and visible, a fail
 
 
 def _has_fsn(conn: psycopg.Connection, cik: str) -> bool:
-    """True when fsn.filing holds a row for the company (or the table is absent, as in a bare test database)."""
+    """True when fsn.filing holds an ANNUAL filing the resolver can read (store.ANNUAL_FORMS); True when the table is absent,
+    as in a bare test database. A company with only 10-Qs is not ingested for stage 3: its resolver file can never exist."""
     if _FSN_CIKS is not None:
         return cik in _FSN_CIKS
-    if conn.execute("select to_regclass('fsn.filing')").fetchone()[0] is None:
-        return True
-    return (
-        conn.execute(
-            "select 1 from fsn.filing where cik = %s limit 1", (cik,)
-        ).fetchone()
-        is not None
-    )
+    return cik in annual_ciks(conn, [cik])
 
 
 def unblock_ingested(conn: psycopg.Connection) -> int:
-    """blocked_on_ingest items whose company now has filings go back to pending."""
+    """blocked_on_ingest items whose company now has an annual filing go back to pending."""
     if conn.execute("select to_regclass('fsn.filing')").fetchone()[0] is None:
         return 0
     return conn.execute(
-        """update ops.work_item w set status = 'pending', updated_at = now()
-           where w.status = 'blocked_on_ingest'
-             and exists (select 1 from fsn.filing f where f.cik = w.cik)"""
+        "update ops.work_item w set status = 'pending', last_error = null, updated_at = now() "
+        "where w.status = 'blocked_on_ingest' and " + ANNUAL_EXISTS.format(cik="w.cik"),
+        (list(ANNUAL_FORMS), ANNUAL_SINCE),
     ).rowcount
+
+
+def reblock_without_annual(conn: psycopg.Connection) -> int:
+    """blocked_on_resolver items whose company has no annual fsn filing move to blocked_on_ingest with the reason: no
+    resolver-data-refresh batch can write their file (the extract reads annual filings only), so waiting there only
+    poisons every batch. A blocked_on_ingest item without a reason gets it too. Returns the rows changed."""
+    if conn.execute("select to_regclass('fsn.filing')").fetchone()[0] is None:
+        return 0
+    return conn.execute(
+        "update ops.work_item w set status = 'blocked_on_ingest', last_error = %s, updated_at = now() "
+        "where (w.status = 'blocked_on_resolver' or (w.status = 'blocked_on_ingest' and w.last_error is null)) "
+        "and not " + ANNUAL_EXISTS.format(cik="w.cik"),
+        (NO_ANNUAL, list(ANNUAL_FORMS), ANNUAL_SINCE),
+    ).rowcount
+
+
+def retire_excluded(conn: psycopg.Connection, reasons: dict[str, str]) -> int:
+    """Queued items (pending, retry_wait, blocked_*) of companies the rank source excludes or cannot name (no ticker:
+    cohort.retired) are closed as dead `cohort_excluded`, and their open dead letters are resolved with the same reason.
+    No plan, sweep or worker ever takes them (cohort.resolve drops them), so they would wait forever (2026-12-21: 7
+    blocked_on_ingest foreign filers and an acquired company; 52 dead letters for companies with no ticker)."""
+    if not reasons:
+        return 0
+    ciks = sorted(reasons)
+    why = [f"cohort_excluded: {reasons[c]}"[:4000] for c in ciks]
+    with conn.transaction():
+        n = conn.execute(
+            """update ops.work_item w set status = 'dead', error_class = 'cohort_excluded', last_error = r.why,
+                      locked_by = null, lease_expires_at = null, finished_at = now(), updated_at = now()
+               from unnest(%s::text[], %s::text[]) as r(cik, why)
+               where w.cik = r.cik and w.status in ('pending', 'retry_wait', 'blocked_on_ingest', 'blocked_on_resolver')""",
+            (ciks, why),
+        ).rowcount
+        n += conn.execute(
+            """update ops.work_dead_letter d set resolved_at = now(), resolution = r.why
+               from unnest(%s::text[], %s::text[]) as r(cik, why)
+               where d.cik = r.cik and d.resolved_at is null""",
+            (ciks, why),
+        ).rowcount
+    return n
 
 
 def unblock_resolved(conn: psycopg.Connection, ready_ciks) -> int:
@@ -226,7 +265,7 @@ def plan_events(
     report = PlanReport()
     unblock_ingested(conn)
     if conn.execute("select to_regclass('fsn.filing')").fetchone()[0] is not None:
-        _FSN_CIKS = {r[0] for r in conn.execute("select distinct cik from fsn.filing")}
+        _FSN_CIKS = annual_ciks(conn)
     try:
         remaining = limit
         while remaining > 0:
@@ -323,8 +362,8 @@ def _plan_one(
         try:
             with conn.transaction():  # savepoint: a concurrent planner may insert the same company's queued item between our select and insert
                 wid = conn.execute(
-                    """insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, dry_run, status)
-                       values (%s, %s, %s, %s::jsonb, %s, %s, %s) returning id""",
+                    """insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, dry_run, status, last_error)
+                       values (%s, %s, %s, %s::jsonb, %s, %s, %s, %s) returning id""",
                     (
                         cik,
                         from_stage,
@@ -333,6 +372,7 @@ def _plan_one(
                         versions_hash(cand),
                         dry_run,
                         "blocked_on_ingest" if blocked else "pending",
+                        NO_ANNUAL if blocked else None,
                     ),
                 ).fetchone()[0]
         except psycopg.errors.UniqueViolation:
@@ -375,7 +415,8 @@ def _plan_one(
             stage_index(new_stage) == 0 or _has_fsn(conn, cik)
         ):
             conn.execute(
-                "update ops.work_item set status = 'pending' where id = %s", (wid,)
+                "update ops.work_item set status = 'pending', last_error = null where id = %s",
+                (wid,),
             )
         outcome = "merged"
     conn.execute(

@@ -20,7 +20,7 @@ from typing import Any
 
 import psycopg
 
-from .store import emit_event
+from .store import annual_ciks, emit_event
 
 ROOT = Path(__file__).resolve().parents[4]
 PERIODIC = (
@@ -92,6 +92,69 @@ def new_filings(
                 cik=cik,
                 cause="new_filing",
                 versions={"accessions": list(accs), "from_stage": 1},
+                source="collector",
+            )
+    return new
+
+
+FIRST_LOAD_CAP = 5  # first FSN loads per plan run (~15 SEC requests per filing at 1 request/second each)
+FIRST_LOAD_SQL = """select c.cik, array_agg(f.accession_number order by f.accession_number)
+   from core.filing f join core.company c on c.id = f.company_id
+   where c.cik = any(%s) and f.form = any(%s) and f.period_of_report >= %s
+     and not exists (select 1 from fsn.filing y where y.cik = c.cik)
+   group by c.cik"""
+
+
+def first_loads(
+    conn: psycopg.Connection,
+    members,
+    since: str = SINCE,
+    *,
+    cap: int = FIRST_LOAD_CAP,
+    timeout_ms: int = NEW_FILINGS_TIMEOUT_MS,
+) -> int:
+    """new_filing events (from stage 1) for at most `cap` cohort companies that have periodic filings in core.filing but NO
+    fsn.filing row. new_filings leaves them to the manual bulk loader, so their items waited in blocked_on_ingest with no
+    owner (14 items since 2026-11-29). Companies with a waiting item go first, then rank order; the cap bounds the SEC cost
+    per run, and the event is idempotent per accession list, so a later run takes the next ones."""
+    ciks = sorted({m.cik for m in members})
+    rows: list = []
+    for i in range(0, len(ciks), NEW_FILINGS_CHUNK):
+        rows += _read_capped(
+            conn,
+            FIRST_LOAD_SQL,
+            (ciks[i : i + NEW_FILINGS_CHUNK], list(PERIODIC), since),
+            timeout_ms,
+        )
+    if not rows:
+        return 0
+    waiting = {
+        r[0]
+        for r in conn.execute(
+            "select distinct cik from ops.work_item where status = 'blocked_on_ingest'"
+        )
+    }
+    tried = {  # a first load already asked for (running, done or dead-lettered) never holds a cap slot again
+        r[0]
+        for r in conn.execute(
+            "select distinct cik from ops.pipeline_event where cause = 'new_filing' and versions ? 'first_load'"
+        )
+    }
+    rows = [r for r in rows if r[0] not in tried]
+    rank = {m.cik: m.rank for m in members}
+    rows.sort(key=lambda r: (r[0] not in waiting, rank.get(r[0], 10**9), r[0]))
+    new = 0
+    with conn.transaction():
+        for cik, accs in rows[:cap]:
+            new += emit_event(
+                conn,
+                cik=cik,
+                cause="new_filing",
+                versions={
+                    "accessions": list(accs),
+                    "from_stage": 1,
+                    "first_load": True,
+                },
                 source="collector",
             )
     return new
@@ -297,14 +360,10 @@ def seed_templates(
 
 
 def resolver_missing(conn: psycopg.Connection, members, root: Path = ROOT) -> list:
-    """Cohort members that have FSN filings but no resolver/<TICKER>.csv, in rank order (the resolver batch's input)."""
-    have_fsn = {
-        r[0]
-        for r in conn.execute(
-            "select distinct cik from fsn.filing where cik = any(%s)",
-            ([m.cik for m in members],),
-        )
-    }
+    """Cohort members that have an ANNUAL FSN filing but no resolver/<TICKER>.csv, in rank order (the resolver batch's
+    input). A company with only 10-Qs is not a resolver job: the extract reads annual filings only, so a batch holding it
+    fails "no filings extracted" and stops the drain (store.ANNUAL_FORMS; every refresh 2026-12-09..12-20)."""
+    have_fsn = annual_ciks(conn, [m.cik for m in members])
     return [
         m
         for m in sorted(members, key=lambda m: m.rank)

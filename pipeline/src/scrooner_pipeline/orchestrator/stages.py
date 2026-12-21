@@ -29,6 +29,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import cohort
+from .store import NO_ANNUAL, annual_ciks
 from .versions import detector_version
 from .worker import (
     Blocked,
@@ -284,6 +285,16 @@ class FlowRunner:
             return StageResult(
                 "skipped", {"reason": "dry_run: the flow writes production rows"}
             )
+        if not m.ticker.strip():
+            # a resolver file is named by its ticker, so a rank-source row without one can never leave blocked_on_resolver
+            # (17 items asked for "resolver/.csv", 2026-12-06): a visible dead letter that names the missing input instead.
+            # cohort.summary_members no longer plans such rows (2026-12-21); this guards a hand-made cohort.
+            raise Permanent(
+                f"company {m.company_id} (cik {m.cik}) rank {m.rank} has no ticker in the rank source ({cohort.SUMMARY}); "
+                "the resolver names its output by ticker",
+                "cohort_no_ticker",
+                3,
+            )
         if not cohort.in_rank_source(m.company_id, self.root):
             raise Permanent(
                 f"company {m.company_id} ({m.ticker}) rank {m.rank} is not in the rank source top100_coverage reads "
@@ -291,18 +302,12 @@ class FlowRunner:
                 "cohort_unsupported",
                 3,
             )
-        if not m.ticker.strip():
-            # a resolver file is named by its ticker, so a rank-source row without one can never leave blocked_on_resolver
-            # (17 items asked for "resolver/.csv", 2026-12-06): a visible dead letter that names the missing input instead
-            raise Permanent(
-                f"company {m.company_id} (cik {m.cik}) rank {m.rank} has no ticker in the rank source ({cohort.SUMMARY}); "
-                "the resolver names its output by ticker",
-                "cohort_no_ticker",
-                3,
-            )
         if not (
             self.root / f"data-team/tags/line_map/resolver/{m.ticker}.csv"
         ).is_file():
+            if m.cik not in annual_ciks(self.conn, [m.cik]):
+                # the resolver reads annual filings only: no refresh batch can write this file until one is loaded
+                raise Blocked(f"{m.ticker}: {NO_ANNUAL}", "blocked_on_ingest")
             # not a failure: the resolver-data-refresh batch (dispatched by the plan job, rank order) writes the file
             raise Blocked(
                 f"{m.ticker} has no resolver/{m.ticker}.csv yet", "blocked_on_resolver"

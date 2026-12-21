@@ -48,18 +48,49 @@ def excluded(text: str | None) -> bool:
     return not t.lower().startswith("keep")
 
 
-def summary_members(root: Path = ROOT) -> list[tuple[int, str, int]]:
-    out = []
+def _rank_rows(root: Path) -> list[dict[str, str]]:
     src = os.environ.get("TOP100_RANK_SOURCE") or str(root / SUMMARY)
     with Path(src).open(newline="", encoding="utf-8") as fh:
-        for r in csv.DictReader(fh):
-            if (
-                r["rank"].isdigit()
-                and r["company_id"].isdigit()
-                and not excluded(r.get("excluded"))
-            ):
-                out.append((int(r["rank"]), r["ticker"].strip(), int(r["company_id"])))
-    return sorted(out)
+        return [
+            r
+            for r in csv.DictReader(fh)
+            if r["rank"].isdigit() and r["company_id"].isdigit()
+        ]
+
+
+def summary_members(root: Path = ROOT) -> list[tuple[int, str, int]]:
+    """Planned rank-source rows: not excluded and with a ticker (every stage-3 input and output is named by ticker, so a
+    row without one could only ever be dead-lettered `cohort_no_ticker`: 52 such rows, ranks 4392-4999, 2026-12-21)."""
+    return sorted(
+        (int(r["rank"]), r["ticker"].strip(), int(r["company_id"]))
+        for r in _rank_rows(root)
+        if not excluded(r.get("excluded")) and (r.get("ticker") or "").strip()
+    )
+
+
+def retired(root: Path = ROOT) -> dict[str, str]:
+    """cik (10 digits) -> reason, for rank-source rows that are never planned (excluded, or no ticker). Their queued items
+    and open dead letters are closed by planner.retire_excluded; a rank-source fix (a ticker added, an exclusion lifted)
+    puts them back in the cohort."""
+    out = {}
+    rows = _rank_rows(root)
+    planned = {
+        (r.get("cik") or "").strip().zfill(10)
+        for r in rows
+        if not excluded(r.get("excluded")) and (r.get("ticker") or "").strip()
+    }
+    for r in rows:
+        cik = (r.get("cik") or "").strip()
+        # another planned row of the same filer keeps it
+        if not cik.isdigit() or cik.zfill(10) in planned:
+            continue
+        if excluded(r.get("excluded")):
+            out[cik.zfill(10)] = (r.get("excluded") or "").strip()[:300]
+        elif not (r.get("ticker") or "").strip():
+            out[cik.zfill(10)] = (
+                "no ticker in the rank source (stage 3 names its files by ticker)"
+            )
+    return out
 
 
 def resolve(conn, ranks: str = "1-100", root: Path = ROOT) -> list[Member]:

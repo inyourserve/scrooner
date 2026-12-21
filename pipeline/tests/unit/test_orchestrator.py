@@ -32,7 +32,9 @@ def conn(isolated_database_url):
         c.execute(SQL135)
         c.execute(SQL136)
         c.execute(
-            "create schema fsn; create table fsn.filing (id bigint primary key, cik text, accession text)"
+            # form/period: the ingest gate counts ANNUAL filings only (store.ANNUAL_FORMS); a 3-column insert is a 10-K
+            "create schema fsn; create table fsn.filing (id bigint primary key, cik text, accession text, "
+            "form text not null default '10-K', period date default '2025-12-31')"
         )
         c.execute(
             "insert into fsn.filing select 1000 + n, cik, 'ingested-' || cik "
@@ -2453,3 +2455,146 @@ def test_a_timed_out_producer_never_keeps_resolved_items_blocked(
     assert out["unblocked_resolver"] == 1
     assert "QueryCanceled" in out["new_filing_events"]["error"]
     assert lake.execute("select status from ops.work_item").fetchone() == ("pending",)
+
+
+# ---- only-10-Q companies, excluded companies, first loads (work-queue triage 2026-12-21) ------------------------------
+def test_a_company_with_only_quarterly_fsn_filings_waits_for_ingest_not_the_resolver(
+    lake, tmp_path
+):
+    """121 companies with only 10-Qs sat in blocked_on_resolver; the extract reads annual filings only, so every refresh
+    batch (they went first) failed "no filings extracted". Mutations: count any fsn row as ingested (planner / store) ->
+    333 is queued pending and listed as a resolver job; drop reblock_without_annual -> the old item stays blocked_on_resolver;
+    stage 3 without the annual check -> blocked_on_resolver again."""
+    lake.execute("insert into core.company values (3,'333','CCC')")
+    lake.execute("insert into fsn.filing values (91,'333','c-q1','10-Q','2026-06-30')")
+    lake.execute(
+        "insert into fsn.filing values (92,'333','c-old','10-K','2013-12-31')"
+    )  # before the extract's window
+    ev(lake, "333", "rank_change", rank_set="1-9")
+    rep = planner.plan_events(lake)
+    assert rep.blocked_on_ingest == 1
+    st, err = lake.execute(
+        "select status, last_error from ops.work_item where cik='333'"
+    ).fetchone()
+    assert st == "blocked_on_ingest" and err == store.NO_ANNUAL
+    ms = [cohort.Member(1, "AAA", 1, "111"), cohort.Member(3, "CCC", 3, "333")]
+    assert [m.ticker for m in producers.resolver_missing(lake, ms, tmp_path)] == ["AAA"]
+    # an item left in blocked_on_resolver by the old rule moves to blocked_on_ingest, with the reason
+    lake.execute(
+        "update ops.work_item set status='blocked_on_resolver', last_error='CCC has no resolver/CCC.csv yet' where cik='333'"
+    )
+    queue(lake, "111")
+    lake.execute(
+        "update ops.work_item set status='blocked_on_resolver' where cik='111'"
+    )
+    assert planner.reblock_without_annual(lake) == 1
+    assert items(lake, "cik='333'")[0][2] == "blocked_on_ingest"
+    assert items(lake, "cik='111'")[0][2] == "blocked_on_resolver"  # 111 has a 10-K
+    assert planner.unblock_ingested(lake) == 0
+    lake.execute("insert into fsn.filing values (93,'333','c-k1','10-K','2025-12-31')")
+    assert planner.unblock_ingested(lake) == 1
+    assert lake.execute(
+        "select status, last_error from ops.work_item where cik='333'"
+    ).fetchone() == ("pending", None)
+
+
+def test_stage3_blocks_on_ingest_when_the_company_has_no_annual_filing(conn, tmp_path):
+    _gate_repo(tmp_path)
+    (tmp_path / "data-team/tags/line_map/resolver/AAA.csv").unlink()
+    conn.execute("update fsn.filing set form = '10-Q' where cik = '1'")
+    r = _runner(conn, tmp_path, lambda *a, **k: (0, ""))
+    queue(conn, "1")
+    t = loop(conn, r)
+    assert t["blocked_on_ingest"] == 1
+    st, err = conn.execute("select status, last_error from ops.work_item").fetchone()
+    assert st == "blocked_on_ingest" and store.NO_ANNUAL in err
+    assert conn.execute("select count(*) from ops.work_dead_letter").fetchone()[0] == 0
+
+
+def test_retire_excluded_closes_queued_items_and_dead_letters_of_unplanned_companies(
+    conn, tmp_path, monkeypatch
+):
+    """Excluded rank-source rows and rows with no ticker are never planned, so their items waited forever (7
+    blocked_on_ingest, 52 dead letters). Mutations: keep no-ticker rows in summary_members -> NT is planned; drop the
+    planned-row guard in retired -> DUP's live item is killed; drop the dead-letter update -> 10's letter stays open."""
+    src = tmp_path / "u.csv"
+    src.write_text(
+        "rank,company_id,cik,ticker,excluded\n"
+        "1,1,0000000001,AAA,\n"
+        "2,2,0000000002,FPI,excluded:foreign private issuer (40-F/IFRS)\n"
+        "3,3,0000000003,,\n"
+        "4,4,0000000004,KEEP,excluded:keep: mcap understated\n"
+        "5,5,0000000005,DUP,excluded:old share class\n"
+        "6,6,0000000005,DUP2,\n"
+    )
+    monkeypatch.setenv("TOP100_RANK_SOURCE", str(src))
+    assert [m[1] for m in cohort.summary_members()] == ["AAA", "KEEP", "DUP2"]
+    got = cohort.retired()
+    assert set(got) == {"0000000002", "0000000003"}
+    assert (
+        got["0000000002"].startswith("excluded:foreign")
+        and "no ticker" in got["0000000003"]
+    )
+    for cik in ("0000000001", "0000000002", "0000000003", "0000000005"):
+        queue(conn, cik)
+    conn.execute(
+        "update ops.work_item set status='blocked_on_ingest' where cik='0000000002'"
+    )
+    conn.execute(
+        "update ops.work_item set status='dead', error_class='cohort_no_ticker' where cik='0000000003'"
+    )
+    wid = conn.execute(
+        "select id from ops.work_item where cik='0000000003'"
+    ).fetchone()[0]
+    conn.execute(
+        "insert into ops.work_dead_letter (work_item_id, cik, stage, error_class, error, attempts) "
+        "values (%s,'0000000003',3,'cohort_no_ticker','x',1)",
+        (wid,),
+    )
+    assert planner.retire_excluded(conn, got) == 2  # 2's item + 3's dead letter
+    rows = dict(
+        conn.execute(
+            "select cik, status || '/' || coalesce(error_class,'') from ops.work_item"
+        ).fetchall()
+    )
+    assert rows == {
+        "0000000001": "pending/",
+        "0000000002": "dead/cohort_excluded",
+        "0000000003": "dead/cohort_no_ticker",
+        "0000000005": "pending/",
+    }
+    assert conn.execute(
+        "select resolution like 'cohort_excluded: no ticker%' from ops.work_dead_letter"
+    ).fetchone()[0]
+    assert planner.retire_excluded(conn, got) == 0  # idempotent
+
+
+def test_first_loads_emit_capped_stage1_events_for_companies_never_loaded(lake):
+    """A company with periodic filings but no fsn row waited in blocked_on_ingest with no owner (new_filings skips it).
+    Mutations: drop the cap -> 3 events; drop the waiting-first order -> rank 1 (444) is taken instead of 555; drop the
+    `tried` filter -> the second run re-offers 555 and never reaches 444."""
+    lake.execute("insert into core.company values (4,'444','DDD'),(5,'555','EEE')")
+    lake.execute(
+        "insert into core.filing values (10,4,'d-1','10-K','2024-12-31'),(11,5,'e-1','10-Q','2025-03-31'),"
+        "(12,5,'e-0','10-K','2012-12-31')"
+    )
+    ms = [
+        cohort.Member(1, "DDD", 4, "444"),
+        cohort.Member(2, "EEE", 5, "555"),
+        cohort.Member(3, "AAA", 1, "111"),  # already loaded: never a first load
+    ]
+    queue(lake, "555")
+    lake.execute("update ops.work_item set status='blocked_on_ingest' where cik='555'")
+    assert producers.first_loads(lake, ms, cap=1) == 1
+    v = lake.execute("select cik, versions from ops.pipeline_event").fetchall()
+    assert v == [("555", {"accessions": ["e-1"], "from_stage": 1, "first_load": True})]
+    planner.plan_events(lake)
+    # the worker ingests it at stage 1
+    assert items(lake, "cik='555'")[0][1:3] == (1, "pending")
+    # its load gave no fsn row (still waiting): an asked-for first load never holds a cap slot again
+    lake.execute("update ops.work_item set status='blocked_on_ingest' where cik='555'")
+    assert producers.first_loads(lake, ms, cap=1) == 1
+    assert lake.execute(
+        "select array_agg(cik order by id) from ops.pipeline_event"
+    ).fetchone()[0] == ["555", "444"]
+    assert producers.first_loads(lake, ms, cap=5) == 0

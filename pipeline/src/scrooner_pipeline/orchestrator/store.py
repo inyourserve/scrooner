@@ -29,6 +29,31 @@ DEFAULT_FROM_STAGE = {
     "template_change": 3,
 }
 
+# The resolver reads ANNUAL filings only (data-team/tags/line_map/tools/extract*.sql: form in ('10-K','20-F','40-F') and
+# period >= '2014-06-01'). A company whose fsn rows are all 10-Qs can never get a resolver/<TICKER>.csv: on 2026-12-20, 121
+# such companies sat in blocked_on_resolver, went first in every resolver-data-refresh batch, and every batch since 12-09
+# failed ("no filings extracted"), stopping the backlog drain. Stage 3+ therefore waits for its first annual filing.
+ANNUAL_FORMS = ("10-K", "20-F", "40-F")
+ANNUAL_SINCE = "2014-06-01"
+ANNUAL_EXISTS = "exists (select 1 from fsn.filing f where f.cik = {cik} and f.form = any(%s) and f.period >= %s::date)"
+NO_ANNUAL = (
+    "no annual filing (10-K/20-F/40-F, period >= 2014-06-01) in fsn.filing yet: the resolver reads annual filings only; "
+    "the item is released when one is loaded"
+)
+
+
+def annual_ciks(conn: psycopg.Connection, ciks: list[str] | None = None) -> set[str]:
+    """ciks with at least one annual fsn filing the resolver can read (all of them, or only those of `ciks`)."""
+    if conn.execute("select to_regclass('fsn.filing')").fetchone()[0] is None:
+        return set(ciks or [])  # a bare test database: no ingest gate
+    sql = "select distinct cik from fsn.filing where form = any(%s) and period >= %s::date"
+    params: tuple = (list(ANNUAL_FORMS), ANNUAL_SINCE)
+    if ciks is not None:
+        sql += " and cik = any(%s)"
+        params += (list(ciks),)
+    return {r[0] for r in conn.execute(sql, params)}
+
+
 MAX_ATTEMPTS = 3  # failures per work item before it is dead-lettered (PIPELINE.md "Failure handling")
 
 
