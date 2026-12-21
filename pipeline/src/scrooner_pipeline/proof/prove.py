@@ -57,6 +57,20 @@ DEBT_COMPOSITION_TAGS = frozenset(
         "ShortTermBorrowings",
         "CommercialPaper",
         "ConvertibleLongTermNotesPayable",
+        # perimeter parts (proof/perimeter.PERIMETER_TAGS): added by concept_fallback.complete_total_debt through
+        # perimeter.complete_claim (doc 02 founder 2026-11-04 item 5: debt includes finance leases)
+        "ShortTermBankLoansAndNotesPayable",
+        "OtherShortTermBorrowings",
+        "LinesOfCreditCurrent",
+        "ConvertibleDebtCurrent",
+        "SecuredDebtCurrent",
+        "NotesPayableCurrent",
+        "FinanceLeaseLiability",
+        "FinanceLeaseLiabilityCurrent",
+        "FinanceLeaseLiabilityNoncurrent",
+        "CapitalLeaseObligations",
+        "CapitalLeaseObligationsCurrent",
+        "CapitalLeaseObligationsNoncurrent",
     }
 )
 

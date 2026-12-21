@@ -76,7 +76,11 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # 2026-12-21: re-pinned at the same floor; identities.py gains the call site (add_oi in _check_period) of the new rule
 # identity_face_operating_items v1 (UDR FY2024: printed operating items below the expense total). The call changes only
 # operating-income hand-fallback breaks the filing's face explains; legacy_version 0, so the rule-scoped re-prove selects them.
-PINNED_HASH = "994909cf42e1eb4966999c246dd3b0b024511a785209b0f3ce29d99596b80aae"
+# 2026-12-22: re-pinned at the same floor; prove.DEBT_COMPOSITION_TAGS gains the perimeter parts (leases, face short-term
+# lines) the resolver adds through perimeter.complete_claim (new, not called by the proof). Only total_debt_resolved cells
+# whose source tags include those parts change verdict (UNCHECKED -> judged); debt_composition is bumped to v2 so the
+# rule-scoped re-prove selects them.
+PINNED_HASH = "22f84346a21898cae2718406189ad615e1385b275b44742065649cb48aa3f14a"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "role_label_fit": (
@@ -152,7 +156,7 @@ RULE_PINS = {
         "9484e8892325265ebcf3b0c70e3ac0d78674a8b352f75667f1ab5ae282cf5b91",
     ),
     "debt_composition": (
-        1,
+        2,
         "ce3fc78c8168e0f76a0d48d45e3c3d398a96879fd32916ce905fe11d16ab8c7b",
     ),
 }
@@ -192,7 +196,7 @@ RULE_VERSIONS = {
     "split_parts": 2,
     "stated_zero": 1,
     "text_stated": 1,
-    "debt_composition": 1,
+    "debt_composition": 2,
     "identity_costs_and_expenses": 1,
     "perimeter_family_total": 1,
     "identity_face_operating_items": 1,
