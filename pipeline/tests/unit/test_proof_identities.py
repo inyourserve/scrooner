@@ -528,3 +528,78 @@ def test_costs_and_expenses_branch_records_its_rule_on_the_cost_cell():
     ]
     apply_identities(ps)
     assert all("identity_costs_and_expenses" in rules_used(p.shown, p.checks) for p in ps)
+
+
+def _udr_face(gain=16_867, equity_kids=True):
+    """UDR FY2024 10-K (0000074208-25-000010) income statement, thousands: total revenues 1,671,842; 'Total operating
+    expenses' 1,404,140 (us-gaap:CostsAndExpenses, a calc parent); 'Gain/(loss) on sale of real estate owned' 16,867
+    printed below it; operating income 284,569; then income from unconsolidated entities 20,235 (below OI)."""
+    from scrooner_pipeline.proof.fsn import FilingStructure, NumValue, PreLine
+
+    st = FilingStructure("acc", "1", "10-K", None, None)
+    lines = [
+        "OperatingLeaseLeaseIncome",
+        "Revenues",
+        "DirectCostsOfLeasedAndRentedPropertyOrEquipment",
+        "GeneralAndAdministrativeExpense",
+        "CostsAndExpenses",
+        "GainsLossesOnSalesOfInvestmentRealEstate",
+        "OperatingIncomeLoss",
+        "IncomeLossFromEquityMethodInvestments",
+    ]
+    for i, tag in enumerate(lines):
+        st.pre.append(PreLine(4, i, "IS", tag, "us-gaap/2024", tag, False))
+    if equity_kids:
+        st.calc_children["CostsAndExpenses"] = [
+            ("DirectCostsOfLeasedAndRentedPropertyOrEquipment", False),
+            ("GeneralAndAdministrativeExpense", False),
+        ]
+    K = 1000
+    vals = {
+        "Revenues": 1_671_842,
+        "OperatingLeaseLeaseIncome": 1_663_525,
+        "DirectCostsOfLeasedAndRentedPropertyOrEquipment": 1_319_835,
+        "GeneralAndAdministrativeExpense": 84_305,
+        "CostsAndExpenses": 1_404_140,
+        "GainsLossesOnSalesOfInvestmentRealEstate": gain,
+        "OperatingIncomeLoss": 284_569,
+        "IncomeLossFromEquityMethodInvestments": 20_235,
+    }
+    for tag, v in vals.items():
+        st.num[(tag, FY[2], 4)].append(
+            NumValue(tag, "us-gaap/2024", FY[2], 4, "USD", Decimal(v * K), -3)
+        )
+    return st
+
+
+def _udr_cells():
+    K = 1000
+    return [
+        mk("revenue_sanity_resolved", 1_671_842 * K, tags=("Revenues",)),
+        mk("operating_expenses_resolved", 1_404_140 * K, tags=("CostsAndExpenses",)),
+        mk("operating_income_resolved", 284_569 * K, tags=("OperatingIncomeLoss",)),
+    ]
+
+
+def test_printed_operating_items_below_the_expense_total_close_the_operating_income_identity():
+    """UDR FY2024: revenue - total operating expenses = 267,702 vs operating income 284,569; the 16,867 gain on sale
+    the filer prints between the expense total and OI is the gap. Mutation: drop the face rule and all three break."""
+    ps = _udr_cells()
+    assert apply_identities(ps, structures={"acc": _udr_face()}) == {}
+    assert verdicts(ps) == [PROVEN] * 3
+    route = ps[2].checks["identity_face_operating_items"]
+    assert route["items"] == {"GainsLossesOnSalesOfInvestmentRealEstate": "16867000"}
+    # the item must explain the WHOLE residual; a line below OI never counts
+    ps = _udr_cells()
+    assert apply_identities(ps, structures={"acc": _udr_face(gain=10_000)}) == {
+        "operating_income": 1
+    }
+    assert verdicts(ps) == [DISAGREE] * 3
+    # the served opex must be a printed total (calc parent): a line below a non-total may belong inside it
+    ps = _udr_cells()
+    apply_identities(ps, structures={"acc": _udr_face(equity_kids=False)})
+    assert verdicts(ps) == [DISAGREE] * 3
+    # no structure: the plain hand fallback
+    ps = _udr_cells()
+    apply_identities(ps)
+    assert verdicts(ps) == [DISAGREE] * 3

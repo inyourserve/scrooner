@@ -27,6 +27,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
+from itertools import product
 from typing import Any
 
 import psycopg
@@ -363,6 +364,91 @@ def _evaluate(
     return rec
 
 
+FACE_ITEMS_MAX = 4
+
+
+def _calc_descendants(st: FilingStructure, tags: set[str]) -> set[str]:
+    """Every calc descendant of `tags` in the filing (all groups). Pure."""
+    out: set[str] = set()
+    todo = list(tags)
+    while todo:
+        for child, _neg in st.calc_children.get(todo.pop(), ()):
+            if child not in out:
+                out.add(child)
+                todo.append(child)
+    return out
+
+
+def face_operating_items(
+    st: FilingStructure | None,
+    members: dict[str, Proof],
+    ddate: date,
+    qtrs: int,
+    residual: Decimal,
+) -> dict[str, Any] | None:
+    """The served operating-income identity misses only the filer's other operating items: lines its income statement
+    prints AFTER the served expense total and the other operands and BEFORE the operating income line, outside every
+    operand's calc tree (UDR FY2024 10-K: total revenues 1,671,842 - 'Total operating expenses' 1,404,140 + 'Gain/(loss)
+    on sale of real estate owned' 16,867 = operating income 284,569; EPD equity income; impairments, litigation and
+    restructuring lines printed below the expense total). The residual (OI minus the operand arithmetic) must equal
+    the sum of ALL such lines (each line enters once, its sign free: gains add, charges subtract), within the
+    operands' rounding. The served opex must be a printed total (a calc parent in the filing), so a line the filer
+    prints below it is outside it by construction. Same filing (the OI cell's), same column, undimensioned values.
+    None when the face does not explain the residual. Pure."""
+    oi = members.get("operating_income")
+    opex = members.get("operating_expenses")
+    if st is None or oi is None or opex is None:
+        return None
+    if len(oi.shown.tags) != 1 or len(opex.shown.tags) != 1:
+        return None
+    if not st.calc_children.get(opex.shown.tags[0]):
+        return None  # the served opex is no printed total: a line below it may belong inside it
+    lines = st.lines_on("IS")
+    rep = next((ln.report for ln in lines if ln.tag == oi.shown.tags[0]), None)
+    if rep is None:
+        return None
+    order: list[str] = []
+    for ln in lines:
+        if ln.report == rep and ln.tag not in order:
+            order.append(ln.tag)
+    oi_at = order.index(oi.shown.tags[0])
+    operand_tags: set[str] = set()
+    last = -1
+    for dp, p in members.items():
+        if dp == "operating_income":
+            continue
+        at = [order.index(t) for t in p.shown.tags if t in order]
+        if not at:  # an operand not on this face: no position to read the items from
+            return None
+        last = max(last, *at)
+        operand_tags.update(p.shown.tags)
+    if last >= oi_at:
+        return None
+    inside = _calc_descendants(st, operand_tags)
+    items: list[tuple[str, Decimal]] = []
+    for tag in order[last + 1 : oi_at]:
+        if tag in operand_tags or tag in inside:
+            continue
+        if _calc_descendants(st, {tag}) & operand_tags:
+            return None  # a subtotal over an operand sits between: not a plain item
+        nv = st.value(tag, ddate, qtrs)
+        if nv is not None:
+            items.append((tag, nv.value))
+    if not items or len(items) > FACE_ITEMS_MAX:
+        return None
+    tol = tolerance([p.shown.value for p in members.values()] + [v for _t, v in items])
+    for signs in product((1, -1), repeat=len(items)):
+        if abs(sum(s * v for s, (_t, v) in zip(signs, items)) - residual) <= tol:
+            return {
+                "relation": "operands + printed operating items = operating_income",
+                "accession": st.adsh,
+                "items": {t: str(s * v) for s, (t, v) in zip(signs, items)},
+                "residual": str(residual),
+                "tolerance": str(tol),
+            }
+    return None
+
+
 def _check_period(
     cells: dict[str, Proof],
     grain: str,
@@ -399,6 +485,24 @@ def _check_period(
     def add(rec: dict[str, Any] | None, m: dict[str, Proof]) -> None:
         if rec is not None:
             out.append((rec, m, REASON))
+
+    def add_oi(rec: dict[str, Any] | None, m: dict[str, Proof]) -> None:
+        """The operating-income hand fallback; a break the filer's printed operating items explain is no break
+        (rule identity_face_operating_items, recorded on the members so the rule-scoped re-prove selects them)."""
+        if rec is not None:
+            oi = m["operating_income"]
+            route = face_operating_items(
+                (structures or {}).get(oi.shown.accession or ""),
+                m,
+                ddate,
+                qtrs,
+                Decimal(rec["rhs"]) - Decimal(rec["lhs"]),
+            )
+            if route is not None:
+                for p in m.values():
+                    p.checks["identity_face_operating_items"] = route
+                return
+        add(rec, m)
 
     # 1. each served member equals its node in the statement filing; 2. that filing's own check passes
     rows_of: dict[str, list[CheckRow]] = {}
@@ -462,7 +566,7 @@ def _check_period(
         m = get("gross_profit", "operating_expenses", "operating_income")
         if m:
             if uncovered("operating_income", "operating_income"):
-                add(
+                add_oi(
                     _evaluate(
                         "operating_income",
                         m,
@@ -492,7 +596,7 @@ def _check_period(
                             "relation": "revenue - operating_expenses = operating_income",
                             "opex_tag": "CostsAndExpenses",
                         }
-                add(
+                add_oi(
                     _evaluate(
                         "operating_income",
                         m,
@@ -506,7 +610,7 @@ def _check_period(
                 "revenue", "cost_of_revenue", "operating_expenses", "operating_income"
             )
             if m and uncovered("operating_income", "operating_income"):
-                add(
+                add_oi(
                     _evaluate(
                         "operating_income",
                         m,

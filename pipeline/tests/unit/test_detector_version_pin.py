@@ -73,7 +73,10 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # 2026-12-05 (X145): re-pinned at the same floor; prove.py gains the call sites of the new rule role_label_fit (owner
 # _role_label_misfit) in _prove_cell and prove_derived. The call is a no-op for every data point without a roles.csv label
 # rule (only cost_of_revenue has one); the verdicts that change are the rule's (legacy_version 0: rule-scoped re-prove).
-PINNED_HASH = "7fbcdbb26777d99214a68c908318d326f819c36b3f65a0dbe05a85091ebc14e2"
+# 2026-12-21: re-pinned at the same floor; identities.py gains the call site (add_oi in _check_period) of the new rule
+# identity_face_operating_items v1 (UDR FY2024: printed operating items below the expense total). The call changes only
+# operating-income hand-fallback breaks the filing's face explains; legacy_version 0, so the rule-scoped re-prove selects them.
+PINNED_HASH = "994909cf42e1eb4966999c246dd3b0b024511a785209b0f3ce29d99596b80aae"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "role_label_fit": (
@@ -83,6 +86,10 @@ RULE_PINS = {
     "identity_costs_and_expenses": (
         1,
         "eea6416c29998f9bffd18687f809ae125ac00ff74d4d6fc9d37951da627347cd",
+    ),
+    "identity_face_operating_items": (
+        1,
+        "6fee3a6e33de6828137187c573e4f2b4a41866e38275686b5b5814d2a82285b2",
     ),
     "perimeter_family_total": (
         1,
@@ -188,6 +195,7 @@ RULE_VERSIONS = {
     "debt_composition": 1,
     "identity_costs_and_expenses": 1,
     "perimeter_family_total": 1,
+    "identity_face_operating_items": 1,
 }
 
 

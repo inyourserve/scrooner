@@ -206,6 +206,27 @@ RULES: dict[str, Rule] = {
             "hand fallback is revenue - opex = OI; cost of revenue is inside opex, never a second operand",
         ),
         Rule(
+            "identity_face_operating_items",
+            1,
+            legacy_version=0,
+            check_keys=("identity_face_operating_items",),
+            owners=(
+                "proof/identities.py:face_operating_items",
+                "proof/identities.py:_calc_descendants",
+            ),
+            data_points=(
+                "revenue",
+                "cost_of_revenue",
+                "gross_profit",
+                "operating_expenses",
+                "operating_income",
+            ),
+            note="v1 (UDR FY2024, 2026-12-21): the operating-income hand fallback counts the lines the income statement "
+            "prints after the served expense total (a calc parent) and before operating income, outside every "
+            "operand's calc tree (gains on sale, equity income, impairment, litigation): their signed sum must equal "
+            "the residual, all of them, within the operands' rounding",
+        ),
+        Rule(
             "perimeter_family_total",
             1,
             legacy_version=0,
