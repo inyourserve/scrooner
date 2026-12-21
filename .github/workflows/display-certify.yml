@@ -60,6 +60,11 @@ jobs:
               fi
             done
           fi
+          # approver draw order (pipeline/src/scrooner_pipeline/orchestrator/certify_queue.py): rank ascending from the
+          # rank source, unranked after, shells (SIC 6770 / Shell Companies) with < 15 template cells last
+          if [ -n "${REQUESTS// /}" ]; then
+            REQUESTS=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator.certify_queue files $REQUESTS)
+          fi
           echo "requests:$REQUESTS"
           mkdir -p cert-out
           # registry.csv = one latest row per company; registry-history.csv = every verdict (certify_display rewrites

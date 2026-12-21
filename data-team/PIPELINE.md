@@ -144,7 +144,7 @@ Every person or session works from the pipeline's own queues, not from relayed m
 | Owner | Stage | Works from | Closes by |
 |---|---|---|---|
 | Orchestrator (pipeline-orchestrator.yml) | all | `ops.pipeline_event`, `ops.work_item` | running stages 1-6 per company; dead letters go to `ops.exception_queue` |
-| Ritwik (approver) | 5 Certify | `ops.certify_request` (status open) | verdict, registry row, certificate; the DB load needs the founder's words |
+| Ritwik (approver) | 5 Certify | `ops.certify_request` (status open), drawn in `python -m scrooner_pipeline.orchestrator.certify_queue open` order: rank ascending, shells under 15 template cells last (display-certify.yml uses the same order) | verdict, registry row, certificate; the DB load needs the founder's words |
 | Tag Expert | 2 Know | `ops.exception_queue` kind DRILL_MISS; `tags/rules/inbox/drill-auto.csv` | rule body plus backtest, or rejected with a reason |
 | scrooner-f1 (proof and certification code) | 4 Prove | kinds OPEN (display families) and CENSUS_FAIL | rule plus mutation-checked test in proof/ or certification/ |
 | scrooner-36 (resolver and DISAGREE) | 3 Resolve | kind DISAGREE | resolver rule plus test, through the gated refresh |
