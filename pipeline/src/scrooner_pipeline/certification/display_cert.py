@@ -1758,6 +1758,8 @@ def check_derived(c: Cell, cells: list[Cell], facts: list[Fact]) -> CellCheck:
             and _days(f.ddate, c.period_end) <= 7
             and f.tag in DERIVED_TAGS
         }
+        # a split-rebased count (X142) is compared as its cited filing printed it
+        shown = dck.filed_value(c)
         issued = next((at[t] for t in SHARES_ISSUED_TAGS if t in at), None)
         treasury = next((at[t] for t in TREASURY_SHARES_TAGS if t in at), None)
         if issued is None or treasury is None:

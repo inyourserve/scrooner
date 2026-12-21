@@ -117,3 +117,58 @@ def test_the_census_checks_the_cited_print_times_the_ratio():
     assert dc.check_cell(_cell("1770670001", BADGE), [fact]).result == "MISMATCH"
     # the same shown value without the split badge is the pre-split print shown on the wrong basis
     assert dc.check_cell(_cell("1770670000", "as_printed"), [fact]).result == "MISMATCH"
+
+
+def _so_claim(parts, values, flags, locs):
+    from scrooner_pipeline.mapper import structural_direct as sd
+    from scrooner_pipeline.mapper import structural_loader as sl
+
+    c = sl.Claim(
+        ticker="LRCX",
+        cik="0000707549",
+        data_point="shares_outstanding",
+        decision="not_presented",
+        parts=(),
+        stmts=("",),
+        locs=((None, None),),
+        accession="0001193125-15-290023",
+        period_end=date(2015, 6, 28),
+        path=WHY.replace("177067000 x 10 = 1770670000", "158531000 x 10 = 1585310000"),
+        flags=flags,
+        node_values=values,
+        derived_parts=parts,
+        derived_locs=locs,
+    )
+    assert sd.derived_claim(c)
+    return replace(c, decision=sd.DERIVED, parts=c.derived_parts, locs=c.derived_locs)
+
+
+def test_shares_outstanding_is_re_based_like_the_weighted_counts():
+    # decision 2026-12-22: the instant count too, under the same conditions (a printed page, a plain ratio)
+    from scrooner_pipeline.mapper import structural_direct as sd
+
+    assert reg.badge_for("shares_outstanding", "general", _row()) == BADGE
+    one = _so_claim(
+        ((1, None, "CommonStockSharesOutstanding"),),
+        ("158531000",),
+        "bs_family;split_basis_derived",
+        ((4, 9),),
+    )
+    assert sd.derived_problem(one) is None
+    assert sd.derived_value(one, [D(158531000)])[0] == D(1585310000)
+    # no printed page (a parenthetical locator only): OPEN, never the pre-split print
+    assert "R page" in (sd.derived_problem(replace(one, locs=((None, None),))) or "")
+    # the ruled issued-less-treasury pair is re-based as a whole
+    pair = _so_claim(
+        ((1, None, "CommonStockSharesIssued"), (-1, None, "TreasuryStockCommonShares")),
+        ("200000000", "41469000"),
+        "derived_issued_less_treasury;split_basis_derived",
+        ((4, 9), (4, 10)),
+    )
+    assert sd.derived_problem(pair) is None
+    assert sd.derived_value(pair, [D(200000000), D(41469000)])[0] == D(1585310000)
+    # a pair that is not the ruled one (minus part not treasury shares) is not servable, split or not
+    wrong = replace(
+        pair, parts=((1, None, "CommonStockSharesIssued"), (-1, None, "Goodwill"))
+    )
+    assert "not the ruled pair" in (sd.derived_problem(wrong) or "")

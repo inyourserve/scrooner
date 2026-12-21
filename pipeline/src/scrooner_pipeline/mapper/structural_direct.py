@@ -128,6 +128,13 @@ def split_factor(c: sl.Claim) -> Decimal | None:
 def split_problem(c: sl.Claim) -> str | None:
     """Why an X142 split-rebased claim is not servable, or None: every part a plus part of the data point's printed
     count (class members allowed, each distinct), one node value and printed R page per part, a plain ratio. Pure."""
+    if split_factor(c) is None:
+        return "split-rebased row names no plain split ratio"
+    spec = sl.DERIVED_DIRECT.get(c.data_point)
+    if spec is not None and spec[0] in c.flags:
+        return _pair_problem(
+            c
+        )  # a ruled pair (issued less treasury) re-based as a whole
     plus = sl.SPLIT_DIRECT[c.data_point]
     n = len(c.parts)
     if n < 1:
@@ -168,6 +175,11 @@ def derived_problem(c: sl.Claim) -> str | None:
     data point, whose plus tag may be printed once per class member (distinct members), all before the one minus. Pure."""
     if sl.split_flagged(c.data_point, c.flags):
         return split_problem(c)
+    return _pair_problem(c)
+
+
+def _pair_problem(c: sl.Claim) -> str | None:
+    """derived_problem for a ruled DERIVED_DIRECT pair. Pure."""
     spec = sl.DERIVED_DIRECT.get(c.data_point)
     if spec is None or spec[0] not in c.flags:
         return f"{c.data_point}: no derivation ruled for this data point"
@@ -203,7 +215,9 @@ def derived_value(c: sl.Claim, vals: list[Decimal]) -> tuple[Decimal | None, str
         return None, why
     if len(vals) != len(c.parts):
         return None, f"derived row needs {len(c.parts)} stored part values"
-    if sl.split_flagged(c.data_point, c.flags):
+    split = sl.split_flagged(c.data_point, c.flags)
+    spec = sl.DERIVED_DIRECT.get(c.data_point)
+    if split and not (spec is not None and spec[0] in c.flags):
         fac = split_factor(c) or Decimal(1)
         v = sum(vals, Decimal(0)) * fac
         if v != v.to_integral_value():
@@ -226,6 +240,12 @@ def derived_value(c: sl.Claim, vals: list[Decimal]) -> tuple[Decimal | None, str
         f"{'-' if g < 0 else ''}{p[2]}={v}@{c.accession}#R{c.locs[i][0]}"
         for i, (g, p, v) in enumerate(zip(signs, c.parts, vals))
     )
+    if split:
+        fac = split_factor(c) or Decimal(1)
+        out = (plus_sum - minus_v) * fac
+        if out != out.to_integral_value():
+            out = out.to_integral_value()
+        return out, f"{ev}; x {fac} (stock split after filing, X142)"
     return plus_sum - minus_v, ev
 
 

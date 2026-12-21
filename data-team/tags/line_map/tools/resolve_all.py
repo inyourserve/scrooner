@@ -1141,7 +1141,7 @@ SBC_MEMBER_TAGS = ('AllocatedShareBasedCompensationExpense', 'ShareBasedCompensa
 SBC_SE_TAG = 'AdjustmentsToAdditionalPaidInCapitalSharebasedCompensationRequisiteServicePeriodRecognitionValue'
 
 
-SPLIT_SHARE_DPS = ('weighted_basic_shares', 'weighted_diluted_shares')   # X142: the share counts re-based (EPS is never scaled)
+SPLIT_SHARE_DPS = ('weighted_basic_shares', 'weighted_diluted_shares', 'shares_outstanding')   # X142: the share counts re-based (EPS and DPS are never scaled; decision 2026-12-22 adds shares_outstanding)
 SPLIT_PAIR_DPS = ('weighted_basic_shares', 'weighted_diluted_shares', 'shares_outstanding')   # a filed pair on a share count proves an event
 SPLIT_RATIO_TAGS = ('StockholdersEquityNoteStockSplitConversionRatio1', 'StockholdersEquityNoteStockSplitConversionRatio')
 SPLITS_CSV = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'stock_splits.csv')

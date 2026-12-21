@@ -183,6 +183,8 @@ SPLIT_DIRECT: dict[str, frozenset[str]] = {
     "weighted_diluted_shares": frozenset(
         {"WeightedAverageNumberOfDilutedSharesOutstanding", _BASIC_AND_DILUTED}
     ),
+    # instant (decision 2026-12-22): the printed count, or the ruled issued-less-treasury pair (DERIVED_DIRECT), re-based
+    "shares_outstanding": frozenset({"CommonStockSharesOutstanding"}),
 }
 
 
