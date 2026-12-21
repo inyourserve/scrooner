@@ -14,7 +14,7 @@ import pytest
 psycopg = pytest.importorskip("psycopg")
 from psycopg import sql  # noqa: E402
 
-from review.filing_view import build_filing_view  # noqa: E402
+from review.filing_view import build_filing_view, load_filing_view, pick_filing  # noqa: E402
 from review.warehouse import Warehouse  # noqa: E402
 
 BASE_URL = os.getenv("SCROONER_TEST_DATABASE_URL")
@@ -232,3 +232,60 @@ def test_revenue_sanity_resolved_proof_serves_the_revenue_cell(wh):
         with wh._connection.transaction():
             wh._connection.execute("delete from analytics.cell_proof where id = 20")
             wh._connection.execute("delete from analytics.cell_display_state where company_id = 3 and data_point = 'revenue' and period_end = %s", [PRIOR])
+
+
+# ---- batches: one pipeline, same rows as the one-query methods ---------------------------------------------------
+def test_company_page_matches_the_single_query_methods(wh):
+    for accession in (None, "0000320193-25-000073", "not-an-accession"):
+        page = wh.company_page(3, accession)
+        filings = wh.company_filings(3)
+        assert page["filings"] == filings and page["company"] == wh.company(3)
+        picked = pick_filing(filings, accession)
+        assert page["picked"] == {"filing_id": picked["filing_id"], "accession": picked["accession"]}
+        lines = wh.filing_statement_lines(picked["filing_id"])
+        assert page["lines"] == lines
+        assert page["values"] == wh.filing_values(picked["filing_id"], sorted({line["tag_id"] for line in lines}))
+        assert page["calc_arcs"] == wh.filing_calc_parents(picked["filing_id"])
+        assert page["sec_facts"] == wh.sec_filing_facts(3, picked["accession"])
+        assert page["tag_map"] == wh.company_tag_map(3) and page["cells"] == wh.company_cells(3)
+    assert wh.company_page(3)["values"]  # the 10-K has statement values
+    assert wh.company_page(999)["company"] is None and wh.company_page(999)["picked"] is None
+    parts = wh.filing_parts(3, 100)
+    assert parts["picked"]["accession"] == ACC and parts["lines"] == wh.filing_statement_lines(100)
+
+
+def test_company_overview_and_cell_page_match_the_single_query_methods(wh):
+    overview = wh.company_overview(3)
+    assert overview == {"company": wh.company(3), "filings": wh.company_filings(3), "cells": wh.company_cells(3)}
+    for data_point, grain, found in (("revenue", "FY", True), ("accounts_payable", "I", False)):
+        # accounts_payable's proof points at BS line 2 with another tag: no anchor, the same empty answer both ways
+        page = wh.cell_page(3, data_point, grain, FY)
+        cell = wh.cell(3, data_point, grain, FY)
+        assert page["cell"] == cell and page["certificate"] == wh.cell_certificate(3, data_point, grain, FY)
+        expected = wh.statement_neighbours(cell["position_accession"] or cell["shown_accession"], cell["fsn_stmt"],
+                                           cell["fsn_line"], cell["position_tag"], FY, grain)
+        assert bool(expected["lines"]) is found and page["neighbours"] == expected
+    assert wh.cell_page(3, "revenue", "FY", FY)["certificate"]["evidence"] == "drawn"
+    assert wh.cell_page(3, "nothing", "FY", FY) is None
+
+
+def test_load_filing_view_reads_one_pipeline(wh):
+    data = load_filing_view(wh, 3, overlay=lambda accession: ({}, {}))
+    assert data["filing"]["accession"] == ACC and data["view"]["counts"]["mapped"] == 2
+
+
+def test_a_failed_batch_rolls_back_and_the_connection_stays_usable(wh):
+    with pytest.raises(psycopg.errors.DivisionByZero):
+        wh.rows("select 1 / 0 as x limit 1")
+    assert wh._connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+    with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
+        with wh.session():
+            wh.company(3)
+            wh.rows("insert into core.unit values (98, 'y')")
+    assert wh._connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+    assert wh.company(3)["ticker"] == "AAPL"
+
+
+def test_timeout_and_read_only_are_set_inside_the_batch(wh):
+    row = wh.rows("select current_setting('transaction_read_only') as ro, current_setting('statement_timeout') as t limit 1")[0]
+    assert row == {"ro": "on", "t": "10s"}

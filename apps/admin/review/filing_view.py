@@ -1,7 +1,7 @@
 """Company page, three layers for one filing: FSN statement lines -> SEC company-API values -> our mapping and served cell.
 
 ``build_filing_view`` is pure (rows in, view out) so it is unit-tested without a database; ``load_filing_view`` reads the
-rows from the warehouse in one read-only session.
+rows from the warehouse in one read-only transaction and one round trip.
 """
 from collections import defaultdict
 from datetime import date, timedelta
@@ -213,25 +213,30 @@ def pick_filing(filings, accession=None):
     return filings[0] if filings else None
 
 
-def load_filing_view(wh, company_id, accession=None, mapping_reviews=None, proposals=None, filings=None):
-    with wh.session():
-        company = wh.company(company_id)
-        if company is None:
-            return None
-        if filings is None:
-            filings = wh.company_filings(company_id)
-        filing = pick_filing(filings, accession)
-        if filing is None:
-            return {"company": company, "filings": filings, "filing": None, "view": None, "cells": wh.company_cells(company_id)}
-        lines = wh.filing_statement_lines(filing["filing_id"])
-        values = wh.filing_values(filing["filing_id"], sorted({line["tag_id"] for line in lines}))
-        calc_arcs = wh.filing_calc_parents(filing["filing_id"])
-        sec_facts = wh.sec_filing_facts(company_id, filing["accession"])
-        tag_map = wh.company_tag_map(company_id)
-        cells = wh.company_cells(company_id)
-    view = build_filing_view(company=company, filing=filing, lines=lines, values=values, calc_arcs=calc_arcs,
-                             sec_facts=sec_facts, tag_map=tag_map, cells=cells,
-                             mapping_reviews=mapping_reviews, proposals=proposals)
+def load_filing_view(wh, company_id, accession=None, mapping_reviews=None, proposals=None, filings=None, overlay=None):
+    """Read the company page's statements view in one warehouse round trip (Warehouse.company_page) and build it.
+
+    overlay: optional callable(accession) -> (mapping_reviews, proposals) for the picked filing, called after the read
+    (the desk's own rows live in the default database). ``filings`` is accepted for callers that already hold the list;
+    the list read in the same round trip is used, so the picked filing always comes from one snapshot."""
+    page = wh.company_page(company_id, accession)
+    company = page["company"]
+    if company is None:
+        return None
+    filings = page["filings"]
+    filing = pick_filing(filings, accession)
+    cells = page["cells"]
+    if filing is None:
+        return {"company": company, "filings": filings, "filing": None, "view": None, "cells": cells}
+    parts = page
+    if page["picked"] is None or page["picked"]["filing_id"] != filing["filing_id"]:
+        # Python's pick_filing is the rule; the SQL twin disagreeing would be a bug, so read that filing instead.
+        parts = wh.filing_parts(company_id, filing["filing_id"])
+    if overlay is not None:
+        mapping_reviews, proposals = overlay(filing["accession"])
+    view = build_filing_view(company=company, filing=filing, lines=parts["lines"], values=parts["values"],
+                             calc_arcs=parts["calc_arcs"], sec_facts=parts["sec_facts"], tag_map=page["tag_map"],
+                             cells=cells, mapping_reviews=mapping_reviews, proposals=proposals)
     return {"company": company, "filings": filings, "filing": filing, "view": view, "cells": cells}
 
 

@@ -60,7 +60,9 @@ TEMPLATES = [{
 local_database = f"sqlite:///{BASE_DIR / 'admin.sqlite3'}"
 DATABASES = {
     "default": dj_database_url.parse(os.getenv("ADMIN_DATABASE_URL", local_database), conn_max_age=60),
-    "warehouse": dj_database_url.parse(os.getenv("WAREHOUSE_DATABASE_URL", local_database), conn_max_age=60),
+    # Health checks drop a pooler-closed connection before reuse instead of failing the request.
+    "warehouse": dj_database_url.parse(os.getenv("WAREHOUSE_DATABASE_URL", local_database),
+                                       conn_max_age=int(os.getenv("WAREHOUSE_CONN_MAX_AGE", "60")), conn_health_checks=True),
 }
 DATABASE_ROUTERS = ["cockpit.db_router.WarehouseRouter"]
 
@@ -80,7 +82,10 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [REPO_ROOT / "packages" / "design-system" / "src"]
+# Production serves hashed, compressed files (collectstatic writes staticfiles.json), so a reviewer's browser never keeps
+# a stale review.js; DEBUG keeps the plain storage so tests and runserver need no collectstatic.
 STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {
         "BACKEND": (
             "django.contrib.staticfiles.storage.StaticFilesStorage"
@@ -93,6 +98,7 @@ STORAGES = {
 LOGIN_URL = "/admin/login/"
 LOGIN_REDIRECT_URL = "/"
 LOGOUT_REDIRECT_URL = "/admin/login/"
+SESSION_COOKIE_AGE = int(os.getenv("DJANGO_SESSION_COOKIE_AGE", str(8 * 3600)))
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Strict"
 SESSION_COOKIE_SECURE = not DEBUG
@@ -137,4 +143,16 @@ EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
 EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "true").lower() == "true"
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "Scrooner Reviewer Desk <review@localhost>")
 
-CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "scrooner-admin"}}
+CACHES = {
+    "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "scrooner-admin"},
+    # Failed-login counters live in the desk database so every gunicorn worker shares them
+    # (`python manage.py createcachetable` creates the table; the test runner does it automatically).
+    "login_throttle": {"BACKEND": "django.core.cache.backends.db.DatabaseCache", "LOCATION": "review_login_throttle"},
+}
+
+# /review/login/ refuses further attempts after this many failures per client IP or per username inside the window.
+REVIEW_LOGIN_MAX_FAILURES = int(os.getenv("REVIEW_LOGIN_MAX_FAILURES", "10"))
+REVIEW_LOGIN_WINDOW_SECONDS = int(os.getenv("REVIEW_LOGIN_WINDOW_SECONDS", str(15 * 60)))
+# Number of trusted proxies in front of gunicorn that append to X-Forwarded-For (0 = use REMOTE_ADDR). gunicorn does
+# not rewrite REMOTE_ADDR, so behind a proxy every client would otherwise share the proxy's address.
+REVIEW_LOGIN_TRUSTED_PROXIES = int(os.getenv("REVIEW_LOGIN_TRUSTED_PROXIES", "0"))

@@ -181,8 +181,10 @@ def _served(value=Decimal("100")):
 def _patch_wh(cells):
     wh = patch("review.views_lead.Warehouse")
     mock = wh.start()
-    mock.return_value.company.return_value = {"company_id": 7, "ticker": "ACME", "company_name": "Acme Corp", "cik": "7"}
+    company = {"company_id": 7, "ticker": "ACME", "company_name": "Acme Corp", "cik": "7"}
+    mock.return_value.company.return_value = company
     mock.return_value.company_cells.return_value = cells
+    mock.return_value.company_overview.return_value = {"company": company, "filings": [], "cells": cells}
     mock.return_value.session.return_value.__enter__.return_value = mock.return_value
     return wh
 

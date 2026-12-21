@@ -116,6 +116,10 @@ PIPELINE_ENV_FILE=/path/to/main/checkout/pipeline/.env ./scripts/run_local.sh
 
 Open http://localhost:8100/review/login/. Locally, invitation emails print to the server console (console backend).
 
+Django keeps a database connection per thread, and `runserver` starts a new thread for every request, so each page
+pays a fresh warehouse connect. `python manage.py runserver --nothreading 127.0.0.1:8100` serves on one thread and
+keeps one warm warehouse connection (with `WAREHOUSE_CONN_MAX_AGE`, default 60 s; health checks are on).
+
 ### Onboarding a reviewer
 
 1. An Admin opens **People** (`/review/people/`), enters the email, name and role, and sends the invitation.

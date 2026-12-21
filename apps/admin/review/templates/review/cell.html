@@ -20,7 +20,7 @@
       </dl>
       <div class="rv-links">
         {% if links.index %}<a class="rv-btn rv-btn--ghost" href="{{ links.index }}" target="_blank" rel="noopener">EDGAR filing index ↗</a>{% endif %}
-        {% if links.r_page %}<a class="rv-btn rv-btn--ghost" href="{{ links.r_page }}" target="_blank" rel="noopener">Statement page {{ cell.r_page|default:neighbours.report.r_page }} ↗</a>{% endif %}
+        {% if links.r_page %}<a class="rv-btn rv-btn--ghost" href="{{ links.r_page }}" target="_blank" rel="noopener">Statement page {% firstof cell.r_page neighbours.report.r_page %} ↗</a>{% endif %}
         {% if links.viewer %}<a class="rv-btn rv-btn--ghost" href="{{ links.viewer }}" target="_blank" rel="noopener">Interactive viewer ↗</a>{% endif %}
         {% if proof_links.index %}<a class="rv-btn rv-btn--ghost" href="{{ proof_links.index }}" target="_blank" rel="noopener">Value's own filing ↗</a>{% endif %}
       </div>
@@ -35,8 +35,8 @@
         {% if cell.face_value is not None %}<dt>Printed face sample</dt><dd>{{ cell.face_value|num }} · {{ cell.face_label }} · {{ cell.face_report }}{% if cell.face_scale %} · scale {{ cell.face_scale|num }}{% endif %}</dd>{% endif %}
       </dl>
       {% if neighbours.lines %}
-      <div class="ds-table-container"><table class="ds-table"><thead><tr><th>#</th><th>Neighbouring lines (as filed)</th><th class="rv-num">Value this period</th></tr></thead><tbody>
-        {% for l in neighbours.lines %}<tr {% if l.is_anchor %}class="rv-anchor"{% endif %}><td>{{ l.line }}</td><td>{{ l.plabel }}<span class="rv-sub">{{ l.tag }}</span></td><td class="rv-num">{{ l.value|num }}</td></tr>{% endfor %}
+      <div class="ds-table-container"><table class="ds-table rv-fit rv-neighbours"><thead><tr><th scope="col" class="rv-lineno">#</th><th scope="col">Neighbouring lines (as filed)</th><th scope="col" class="rv-num">Value this period</th></tr></thead><tbody>
+        {% for l in neighbours.lines %}<tr {% if l.is_anchor %}class="rv-anchor" aria-current="true"{% endif %}><td class="rv-lineno">{{ l.line }}</td><td>{{ l.plabel }}<span class="rv-sub rv-tag" title="{{ l.tag }}">{{ l.tag }}</span></td><td class="rv-num">{{ l.value|num }}</td></tr>{% endfor %}
       </tbody></table></div>
       {% else %}<p class="ops-muted" style="padding: 0 var(--ds-space-5) var(--ds-space-5)">No FSN position recorded for this cell; use the filing links.</p>{% endif %}
     </section>
@@ -51,7 +51,7 @@
         {% if form.non_field_errors %}<p class="rv-errors">{{ form.non_field_errors|join:" " }}</p>{% endif %}
         <div class="rv-verdict-options" role="radiogroup" aria-label="Verdict">
           {% for value, label in form.fields.outcome.choices %}
-          <label><input type="radio" name="outcome" value="{{ value }}" {% if form.outcome.value == value %}checked{% endif %} required>{{ label }}<kbd>{% if value == "correct" %}C{% elif value == "wrong" %}W{% elif value == "unsure" %}U{% else %}X{% endif %}</kbd></label>
+          <label><input type="radio" name="outcome" aria-keyshortcuts="{% if value == 'correct' %}C{% elif value == 'wrong' %}W{% elif value == 'unsure' %}U{% else %}X{% endif %}" value="{{ value }}" {% if form.outcome.value == value %}checked{% endif %} required>{{ label }}<kbd>{% if value == "correct" %}C{% elif value == "wrong" %}W{% elif value == "unsure" %}U{% else %}X{% endif %}</kbd></label>
           {% endfor %}
         </div>
         <div class="rv-wrong-fields" data-wrong-fields hidden>
@@ -60,7 +60,7 @@
         </div>
         <label class="rv-field">Where in the filing (page / table / line) {{ form.location_note }}</label>
         <label class="rv-field">Note {{ form.note }}</label>
-        <div style="display:flex; gap: var(--ds-space-3); align-items:center"><button class="rv-btn" type="submit">Save verdict ⏎</button>
+        <div class="rv-actions"><button class="rv-btn" type="submit">Save verdict ⏎</button>
           {% if not batch %}<a href="{% url 'review:next_cell' company_id %}?after={{ cell.data_point }}|{{ cell.grain }}|{{ cell.period_end|date:'Y-m-d' }}">Skip (N) →</a>{% else %}<a href="/review/queue/?go=next">Next in queue →</a>{% endif %}</div>
         <p class="rv-hint">Shortcuts: C correct · W wrong · U unsure · X can't verify · Enter save · N next. A new verdict never overwrites the old one; the history is kept.</p>
       </form>
@@ -81,7 +81,7 @@
 
     <section class="ops-panel">
       <div class="ops-panel__header"><div><h2>{% if is_lead %}All verdicts on this cell{% else %}Your verdict history{% endif %}</h2><p>Append-only; newest first{% if is_lead %} · <a href="/review/lead/">adjudicate in the lead queue</a>{% endif %}</p></div></div>
-      <div class="ds-table-container"><table class="ds-table"><thead><tr><th>When</th><th>Who</th><th>Verdict</th><th class="rv-num">On value</th><th>Detail</th></tr></thead><tbody>
+      <div class="ds-table-container"><table class="ds-table rv-fit"><thead><tr><th>When</th><th>Who</th><th>Verdict</th><th class="rv-num">On value</th><th>Detail</th></tr></thead><tbody>
       {% for v in history %}<tr><td>{{ v.created_at|date:"Y-m-d H:i" }}</td><td>{{ v.reviewer.get_username }}</td><td><span class="rv-status rv-status--{{ v.outcome }}">{{ v.get_outcome_display }}</span></td><td class="rv-num">{{ v.served_value|num }}{% if v.served_value != cell.shown_value %}<span class="rv-sub rv-served-diff">value changed since</span>{% endif %}</td>
         <td>{% if v.reason %}{{ v.get_reason_display }}{% endif %}{% if v.reviewer_value is not None %} → {{ v.reviewer_value|num }}{% endif %}{% if v.location_note %}<span class="rv-sub">{{ v.location_note }}</span>{% endif %}{% if v.note %}<span class="rv-sub">{{ v.note }}</span>{% endif %}</td></tr>
       {% empty %}<tr><td colspan="5">No verdict yet.</td></tr>{% endfor %}

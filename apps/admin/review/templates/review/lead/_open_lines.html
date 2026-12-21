@@ -1,0 +1,9 @@
+{% load review_tags %}<div class="rv-open-block">
+  <h3><span class="rv-status rv-status--{{ state }}">{{ state_label }}</span> <span class="ops-muted">{{ rows|length }} cell{{ rows|length|pluralize }}</span></h3>
+  {% regroup rows by data_point as lines %}
+  <ul class="rv-open-lines">
+  {% for line in lines %}<li><span class="rv-open-lines__label" title="{{ line.grouper }}">{{ line.list.0.display_label|default:line.grouper|human|capfirst }} <small>{{ line.list.0.grain }}</small></span>
+    <span class="rv-periods">{% for c in line.list %}<a class="rv-period rv-period--{{ state }}" href="{% if action %}{{ c.url }}{% else %}{% cell_url c.company_id c %}{% endif %}" title="{{ line.grouper }} · {{ c.grain }} {{ c.period_end|date:'Y-m-d' }}{% if action %} · {{ action|lower }}{% endif %}">{{ c.period_end|date:"Y-m-d" }}</a>{% endfor %}</span></li>
+  {% endfor %}
+  </ul>
+</div>

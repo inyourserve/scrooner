@@ -344,11 +344,11 @@ def signoffs(request):
 
 def _signoff_state(company_id):
     wh = Warehouse()
-    with wh.session():
-        company_row = wh.company(company_id)
-        if company_row is None:
-            raise Http404("Company not found")
-        cells = [c for c in wh.company_cells(company_id) if c["display"] == "SHOWN_VALUE"]
+    overview = wh.company_overview(company_id)  # one round trip
+    company_row = overview["company"]
+    if company_row is None:
+        raise Http404("Company not found")
+    cells = [c for c in overview["cells"] if c["display"] == "SHOWN_VALUE"]
     expected = _expected_reviews([company_id]).get(company_id, 1)
     states = outcomes.company_cell_states(company_id, cells, expected)
     by_state = defaultdict(list)
@@ -403,8 +403,8 @@ def signoff(request, company_id):
     return render(request, "review/lead/signoff.html", {
         **st, "history": history, "rate": rate,
         "current_signoff_valid": bool(history) and history[0].population_sha == st["sha"],
-        "unreviewed": st["by_state"][outcomes.UNREVIEWED][:200], "in_review": st["by_state"][outcomes.IN_REVIEW][:200],
-        "needs_lead": st["by_state"][outcomes.NEEDS_LEAD][:200],
+        "unreviewed": st["by_state"][outcomes.UNREVIEWED], "in_review": st["by_state"][outcomes.IN_REVIEW],
+        "needs_lead": st["by_state"][outcomes.NEEDS_LEAD],
         "counts": {k: len(v) for k, v in st["by_state"].items()},
     })
 

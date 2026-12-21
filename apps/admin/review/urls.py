@@ -4,11 +4,12 @@ from django.contrib.auth import views as auth_views
 from django.urls import include, path
 
 from . import views
+from .login_throttle import ThrottledLoginView
 
 app_name = "review"
 
 urlpatterns = [
-    path("login/", auth_views.LoginView.as_view(template_name="review/login.html", redirect_authenticated_user=True,
+    path("login/", ThrottledLoginView.as_view(template_name="review/login.html", redirect_authenticated_user=True,
                                                 next_page="/review/"), name="login"),
     path("logout/", auth_views.LogoutView.as_view(next_page="/review/login/"), name="logout"),
     path("", views.home, name="home"),

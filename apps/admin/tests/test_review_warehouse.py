@@ -13,6 +13,9 @@ import pytest
 from django.test import override_settings
 
 from review import warehouse as wh_module
+from django.core.cache.backends.locmem import LocMemCache
+
+from review import filing_view
 from review.warehouse import MAX_TIMEOUT_MS, PROOF_COLUMNS, Warehouse, WarehouseUnavailable, cell_key, population_sha, sec_links
 
 INJECTION = "x'; drop table core.company; --"
@@ -32,6 +35,8 @@ class FakeCursor:
 
     def execute(self, sql, params=None):
         self.conn.executed.append((sql, params))
+        if self.conn._pipeline is not None:
+            self.conn._pipeline.append(sql)
         columns, rows = self.conn.responder(sql, params)
         self.description = [(c,) for c in columns]
         self._rows = rows
@@ -40,25 +45,38 @@ class FakeCursor:
         return list(self._rows)
 
 
+CONTROL = ("begin", "set local", "commit", "rollback")
+
+
 class FakeConnection:
-    """Mimics the psycopg 3 API Warehouse uses: .transaction() and .cursor() context managers."""
+    """Mimics the psycopg 3 API Warehouse uses: .cursor() and the .pipeline() context manager."""
 
     def __init__(self, responder=None):
         self.executed = []
-        self.transactions = 0
+        self.pipelines = []  # one list of executed SQL per pipeline block (one network round trip each)
+        self._pipeline = None
         self.responder = responder or (lambda sql, params: ([], []))
 
     @contextmanager
-    def transaction(self):
-        self.transactions += 1
-        yield
+    def pipeline(self):
+        assert self._pipeline is None, "nested pipeline"
+        self._pipeline = []
+        try:
+            yield
+        finally:
+            self.pipelines.append(self._pipeline)
+            self._pipeline = None
 
     def cursor(self):
         return FakeCursor(self)
 
     @property
+    def transactions(self):
+        return sum(1 for sql, _ in self.executed if sql.lstrip().lower().startswith("begin"))
+
+    @property
     def queries(self):
-        return [(sql, params) for sql, params in self.executed if not sql.lstrip().lower().startswith("set transaction")]
+        return [(sql, params) for sql, params in self.executed if not sql.lstrip().lower().startswith(CONTROL)]
 
 
 def _placeholders(sql):
@@ -86,7 +104,12 @@ CALLS = {
     "cell_certificate": lambda w: w.cell_certificate(1, INJECTION, "FY", D),
     "statement_neighbours": lambda w: w.statement_neighbours("0000320193-24-000123", "IS", 3, INJECTION, D, "FY"),
     "served_population": lambda w: w.served_population(company_ids=[1, 2], statements=[INJECTION], grains=["FY"]),
+    "company_page": lambda w: w.company_page(1, INJECTION),
+    "company_overview": lambda w: w.company_overview(1),
+    "filing_parts": lambda w: w.filing_parts(1, 2),
+    "cell_page": lambda w: w.cell_page(1, INJECTION, "FY", D),
 }
+BATCH_SIZES = {"company_page": 10, "company_overview": 4, "filing_parts": 5, "cell_page": 3, "company_cells": 2}
 
 
 def test_every_public_query_method_is_covered_here():
@@ -99,15 +122,16 @@ def test_query_is_read_only_timed_parameterized_and_limited(name):
     conn = FakeConnection()
     CALLS[name](Warehouse(connection=conn))
     assert conn.executed, "method ran no SQL"
-    first_sql, first_params = conn.executed[0]
-    assert "set transaction read only" in first_sql.lower()
-    match = re.search(r"set local statement_timeout = (\d+)", first_sql)
-    assert match and 0 < int(match.group(1)) <= MAX_TIMEOUT_MS
-    assert first_params is None
-    # One READ ONLY transaction per method call, even when it runs several queries.
+    (begin, begin_params), (timeout, timeout_params) = conn.executed[:2]
+    assert begin.lower() == "begin read only" and begin_params is None
+    match = re.fullmatch(r"set local statement_timeout = (\d+)", timeout)
+    assert match and 0 < int(match.group(1)) <= MAX_TIMEOUT_MS and timeout_params is None
+    assert conn.executed[-1] == ("commit", None)
+    # One READ ONLY transaction per method call, even when it runs several queries, sent as one pipeline (one round
+    # trip): begin, timeout, the queries, commit.
     assert conn.transactions == 1
-    assert sum(1 for sql, _ in conn.executed if "set transaction" in sql.lower()) == 1
-    assert conn.queries
+    assert len(conn.queries) == BATCH_SIZES.get(name, 1)
+    assert conn.pipelines == [[sql for sql, _ in conn.executed]]
     for sql, params in conn.queries:
         params = list(params or ())
         assert re.search(r"\blimit\s+(\d+|%s)\s*$", sql.strip(), re.I), f"no trailing LIMIT in {name}"
@@ -141,7 +165,7 @@ def test_statement_neighbours_window_is_clamped():
     conn = FakeConnection()
     Warehouse(connection=conn).statement_neighbours("acc", "IS", 10, None, D, "FY", window=10 ** 6)
     _, params = conn.queries[0]
-    assert params[6] == params[7] == 15
+    assert params[5] == params[6] == 15
 
 
 def test_empty_inputs_run_no_query():
@@ -174,7 +198,7 @@ def test_timeout_is_always_positive(configured, explicit):
         conn = FakeConnection()
         w = Warehouse(connection=conn, timeout_ms=explicit)
         w.company(1)
-    match = re.search(r"statement_timeout = (-?\d+)", conn.executed[0][0])
+    match = re.search(r"statement_timeout = (-?\d+)", conn.executed[1][0])
     assert 0 < int(match.group(1)) <= MAX_TIMEOUT_MS
 
 
@@ -186,8 +210,18 @@ def test_nested_session_reuses_one_transaction():
         w.company_filings(1)
         w.cell_certificate(1, "revenue", "FY", D)
     assert conn.transactions == 1
-    assert sum(1 for sql, _ in conn.executed if "set transaction" in sql.lower()) == 1
+    assert sum(1 for sql, _ in conn.executed if "statement_timeout" in sql) == 1
     assert len(conn.queries) == 3
+    assert conn.executed[-1] == ("commit", None)
+    # begin + timeout ride with the first query; each later query is its own trip; the commit is the last one
+    assert [len(p) for p in conn.pipelines] == [3]
+
+
+def test_session_without_a_query_sends_nothing():
+    conn = FakeConnection()
+    with Warehouse(connection=conn).session():
+        pass
+    assert conn.executed == []
 
 
 def test_sqlite_warehouse_alias_is_refused():
@@ -240,6 +274,60 @@ def test_company_cells_merges_proofs_and_blanks_cells_without_one():
     assert out[0]["proof_id"] == 7 and out[0]["shown_value"] == Decimal("100")
     assert all(out[1][c] is None for c in PROOF_COLUMNS)
     assert conn.transactions == 1
+    assert len(conn.pipelines) == 1  # both reads in one round trip
+
+
+# ---- batches and caching --------------------------------------------------------------------------------------
+def test_search_results_are_cached_only_with_a_cache():
+    cache = LocMemCache("review-test-search", {})
+    conn = FakeConnection(lambda sql, params: (["company_id", "ticker"], [[3, "AAPL"]]))
+    w = Warehouse(connection=conn, cache=cache)
+    assert w.search_companies("AAPL") == [{"company_id": 3, "ticker": "AAPL"}]
+    assert w.search_companies(" AAPL ") == [{"company_id": 3, "ticker": "AAPL"}]  # same normalized query: no SQL
+    assert len(conn.queries) == 1
+    w.search_companies("AAPL", limit=5)  # another limit is another result
+    assert len(conn.queries) == 2
+    uncached = FakeConnection(lambda sql, params: (["company_id"], [[3]]))
+    plain = Warehouse(connection=uncached)  # an explicit connection without a cache never caches
+    plain.search_companies("AAPL")
+    plain.search_companies("AAPL")
+    assert len(uncached.queries) == 2
+
+
+def _page_responder(picked_id):
+    def responder(sql, params):
+        if "select id as filing_id, accession from picked" in sql:
+            return ["filing_id", "accession"], [[picked_id, f"acc-{picked_id}"]]
+        if "from fsn.filing f" in sql and "f.fsn_set" in sql:
+            return (["filing_id", "accession", "form", "period"],
+                    [[11, "acc-11", "10-Q", D], [10, "acc-10", "10-K", D]])
+        if "from core.company c" in sql:
+            return ["company_id", "ticker", "cik"], [[1, "AAPL", "0000320193"]]
+        return [], []
+    return responder
+
+
+def test_company_page_is_one_round_trip_and_feeds_the_filing_view():
+    conn = FakeConnection(_page_responder(10))
+    data = filing_view.load_filing_view(Warehouse(connection=conn), 1, overlay=lambda acc: ({}, {"picked": acc}))
+    assert data["filing"]["accession"] == "acc-10"  # latest annual
+    assert len(conn.pipelines) == 1 and conn.transactions == 1
+
+
+def test_filing_view_falls_back_when_the_sql_pick_disagrees():
+    conn = FakeConnection(_page_responder(11))  # SQL twin picked the 10-Q; pick_filing says the 10-K
+    data = filing_view.load_filing_view(Warehouse(connection=conn), 1)
+    assert data["filing"]["filing_id"] == 10
+    assert len(conn.pipelines) == 2  # filing_parts re-read the Python-picked filing
+    assert conn.pipelines[1] and any("where f.id = %s" in sql for sql in conn.pipelines[1])
+    reread = [params for sql, params in conn.executed if "where f.id = %s" in sql]
+    assert reread and all(params[0] == 10 for params in reread)
+
+
+def test_cell_page_returns_none_without_a_display_state():
+    conn = FakeConnection()
+    assert Warehouse(connection=conn).cell_page(1, "revenue", "FY", D) is None
+    assert len(conn.pipelines) == 1
 
 
 # ---- helpers ----------------------------------------------------------------------------------------------------

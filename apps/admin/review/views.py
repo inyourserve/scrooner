@@ -20,7 +20,7 @@ from django.utils.http import urlsafe_base64_decode
 from django.views.decorators.http import require_POST
 
 from . import audit, outcomes, stats
-from .filing_view import load_filing_view, pick_filing
+from .filing_view import load_filing_view
 from .forms import AdditionForm, BatchForm, CustomFieldForm, MappingReviewForm, ProposalForm, VerdictForm
 from .models import (Addition, Adjudication, BatchAssignment, BatchCell, CompanyAssignment, CompanySignoff, CustomField,
                      DeskAuditEvent, DeskSetting, Invitation, LeadDecision, MappingProposal, MappingReview, Outcome,
@@ -193,24 +193,19 @@ def _cell_grid(cells, states, user, hide_verdict, lead=False):
 
 
 def _company_page_data(wh, user, company_id, view_name, accession):
-    """All warehouse reads of the company page (caller holds one read-only session)."""
+    """All warehouse reads of the company page: one round trip (one READ ONLY transaction)."""
     if view_name in ("statements", "unmapped"):
-        filings = wh.company_filings(company_id)
-        picked = pick_filing(filings, accession)
-        review_map, prop_map = ({}, {})
-        if picked:
-            review_map, prop_map = _viewer_mapping_overlay(user, company_id, picked["accession"])
-        data = load_filing_view(wh, company_id, picked["accession"] if picked else None,
-                                mapping_reviews=review_map, proposals=prop_map, filings=filings)
+        data = load_filing_view(wh, company_id, accession,
+                                overlay=lambda picked_accession: _viewer_mapping_overlay(user, company_id, picked_accession))
         if data is None:
             raise Http404("Company not found")
-        all_cells = data.get("cells") or wh.company_cells(company_id)
+        all_cells = data["cells"]
     else:
-        company_row = wh.company(company_id)
-        if company_row is None:
+        overview = wh.company_overview(company_id)
+        if overview["company"] is None:
             raise Http404("Company not found")
-        all_cells = wh.company_cells(company_id)
-        data = {"company": company_row, "filings": wh.company_filings(company_id)}
+        all_cells = overview["cells"]
+        data = {"company": overview["company"], "filings": overview["filings"]}
     data["all_cells"] = all_cells
     data["served_cells"] = [c for c in all_cells if c["display"] == "SHOWN_VALUE"]
     return data
@@ -225,11 +220,9 @@ def company(request, company_id):
     accession = request.GET.get("filing") or None
     wh = _wh()
     hide_verdict = _hide_verdict_for(request.user)
-    context = {"view_name": view_name, "line_filter": line_filter,
-               "line_filters": [("all", "All lines"), ("mapped", "Mapped"), ("unmapped", "Unmapped"), ("excluded", "Excluded")], "hide_verdict": hide_verdict, "is_lead": is_lead(request.user)}
+    context = {"view_name": view_name, "line_filter": line_filter, "hide_verdict": hide_verdict, "is_lead": is_lead(request.user)}
     try:
-        with wh.session():  # one read-only transaction for the whole page
-            data = _company_page_data(wh, request.user, company_id, view_name, accession)
+        data = _company_page_data(wh, request.user, company_id, view_name, accession)
     except WarehouseUnavailable as exc:
         return _warehouse_error(request, exc)
     context.update(data)
@@ -273,6 +266,12 @@ def company(request, company_id):
         elif line_filter in ("mapped", "unmapped", "excluded"):
             for st in statements:
                 st["rows"] = [r for r in st["rows"] if r["status"] in (line_filter, "heading")]
+        elif line_filter == "differs":
+            # same rule as the rv-td-differs highlight in company/statements.html: SEC differs, or our line value differs
+            for st in statements:
+                st["rows"] = [r for r in st["rows"] if r["status"] != "heading" and any(
+                    c["sec_state"] == "differs" or (c.get("served") and c.get("served_role") != "component_of" and not c.get("served_matches"))
+                    for c in r["cells"])]
     audit.record(request, "company.view", "company", company_id, view=view_name, filing=accession or "")
     return render(request, "review/company.html", context)
 
@@ -319,13 +318,10 @@ def cell_review(request, company_id, data_point, grain, period_end):
     batch = _batch_context(request, request.GET.get("batch") or request.POST.get("batch"), key)
     wh = _wh()
     try:
-        with wh.session():
-            cell = wh.cell(company_id, data_point, grain, period)
-            if cell is None:
-                raise Http404("No display state for this cell")
-            certificate = wh.cell_certificate(company_id, data_point, grain, period)
-            neighbours = wh.statement_neighbours(cell["position_accession"] or cell["shown_accession"], cell["fsn_stmt"],
-                                                 cell["fsn_line"], cell["position_tag"], period, grain)
+        page = wh.cell_page(company_id, data_point, grain, period)  # one round trip
+        if page is None:
+            raise Http404("No display state for this cell")
+        cell, certificate, neighbours = page["cell"], page["certificate"], page["neighbours"]
     except WarehouseUnavailable as exc:
         return _warehouse_error(request, exc)
     served = cell["display"] == "SHOWN_VALUE"
