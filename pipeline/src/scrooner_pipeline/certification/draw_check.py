@@ -366,6 +366,11 @@ FAMILIES: dict[str, tuple[tuple[str, ...], ...]] = {
             "InterestPaidOnLongTermDebt",
             "InterestPaidContractualInterest",
         ),
+        # IFRS filers (ifrs-full): interest paid by classification (FLUT, TEAM; 2026-12-22)
+        (
+            "InterestPaidClassifiedAsOperatingActivities",
+            "InterestPaidClassifiedAsFinancingActivities",
+        ),
     ),
     # GE's printed CF line (company tag) beside an unprinted ASU 2023-09 note total (GE 2023/2024).
     "cash_paid_for_income_taxes": (
@@ -373,6 +378,11 @@ FAMILIES: dict[str, tuple[tuple[str, ...], ...]] = {
             "IncomeTaxesPaidNet",
             "IncomeTaxesPaid",
             "CashPaidReceivedForIncomeTaxesNetOfDiscontinuedOperations",
+        ),
+        # IFRS filers (ifrs-full): the operating tax cash flow (CLS, CRH, TEAM, FLUT; 2026-12-22)
+        (
+            "IncomeTaxesPaidRefundClassifiedAsOperatingActivities",
+            "IncomeTaxesPaidClassifiedAsOperatingActivities",
         ),
     ),
     "cf_ar_change": (
