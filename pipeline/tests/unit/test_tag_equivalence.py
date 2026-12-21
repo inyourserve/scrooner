@@ -39,8 +39,35 @@ BASE_LINE = _line("B0", OLD)
 LATER_LINE = _line("L1", NEW)
 
 
+def _stmt_prints(rows, lines):
+    """STATEMENT_PRINTS_SQL rows of the later filings: each face line with its value at the date (from the print rows)."""
+    val = {(r[4], r[1]): r for r in rows if r[6] is not None}
+    return [
+        (
+            ln[0],
+            ln[2],
+            PE,
+            0,
+            ln[1],
+            ln[3],
+            ln[4],
+            ln[5],
+            ln[6],
+            *val[(ln[0], ln[1])][6:8],
+        )
+        for ln in lines
+        if (ln[0], ln[1]) in val
+    ]
+
+
 def _decide(rows, lines, shown="17719000000", parts=((OLD, "", 1),)):
-    src = dc.BundleFactSource({"restate_prints": rows, "face_lines": lines})
+    src = dc.BundleFactSource(
+        {
+            "restate_prints": rows,
+            "face_lines": lines,
+            "statement_prints": _stmt_prints(rows, lines),
+        }
+    )
     return dc.restate_decisions(
         [("total_debt", "2018", PE, 0, "B0", list(parts), D(shown))], src
     )
@@ -50,6 +77,12 @@ RENAMED = [
     _rp(OLD, "17719000000", "B0", "2019-02-20"),
     _rp(OLD, None),
     _rp(NEW, "17719000000"),
+]
+# the same rename with a different later print: only face evidence makes that a FAIL, else an approver reads it
+MOVED = [
+    _rp(OLD, "17719000000", "B0", "2019-02-20"),
+    _rp(OLD, None),
+    _rp(NEW, "17000000000"),
 ]
 
 
@@ -69,10 +102,12 @@ def test_map_holds_the_curated_retags_and_the_taxonomy_successors():
 
 
 def test_renamed_line_with_the_same_print_settles_the_review():
-    # without the filings' face lines the map alone proves nothing: REVIEW stays
-    (d,) = _decide(RENAMED, [])
-    assert d.severity == "REVIEW" and f"lacks {OLD}" in d.detail
+    # the map successor prints the base filing's own number: the latest print agrees, with or without face lines
+    assert _decide(RENAMED, []) == []
     assert _decide(RENAMED, [BASE_LINE, LATER_LINE]) == []
+    # a different number on the map successor without the filings' face lines proves nothing: REVIEW stays
+    (d,) = _decide(MOVED, [])
+    assert d.severity == "REVIEW" and f"lacks {OLD}" in d.detail
 
 
 def test_renamed_line_with_a_different_print_fails_and_serves_the_new_element():
@@ -102,36 +137,37 @@ def test_renamed_line_with_a_different_print_fails_and_serves_the_new_element():
 def test_calc_slot_counts_when_the_label_changed():
     later = _line("L1", NEW, label="Long-term debt, net")
     assert _decide(RENAMED, [BASE_LINE, later]) == []
+    assert [d.severity for d in _decide(MOVED, [BASE_LINE, later])] == ["FAIL"]
     # different position or no shared calc parent: not the same line
     for other in (
         _line("L1", NEW, label="Long-term debt, net", line=25),
         _line("L1", NEW, label="Long-term debt, net", calc=("Liabilities:1",)),
         _line("L1", NEW, stmt="IS"),
     ):
-        assert [d.severity for d in _decide(RENAMED, [BASE_LINE, other])] == ["REVIEW"]
+        assert [d.severity for d in _decide(MOVED, [BASE_LINE, other])] == ["REVIEW"]
 
 
 def test_guards_keep_the_review():
     # the old element still prints on the later face: no rename
     assert [
         d.severity
-        for d in _decide(RENAMED, [BASE_LINE, LATER_LINE, _line("L1", OLD, line=30)])
+        for d in _decide(MOVED, [BASE_LINE, LATER_LINE, _line("L1", OLD, line=30)])
     ] == ["REVIEW"]
     # the base filing already printed the new element: two lines, not a rename
     assert [
         d.severity
-        for d in _decide(RENAMED, [BASE_LINE, LATER_LINE, _line("B0", NEW, line=30)])
+        for d in _decide(MOVED, [BASE_LINE, LATER_LINE, _line("B0", NEW, line=30)])
     ] == ["REVIEW"]
-    # a pair the map does not hold, even on the same printed line
+    # a pair the map does not hold, even on the same printed line, printing a different number
     rows = [
-        _rp("Goodwill", "5", "B0", "2019-02-20"),
+        _rp("Goodwill", "5000000", "B0", "2019-02-20"),
         _rp("Goodwill", None),
-        _rp("GoodwillNet", "5"),
+        _rp("GoodwillNet", "6000000"),
     ]
     lines = [_line("B0", "Goodwill"), _line("L1", "GoodwillNet")]
-    assert [d.severity for d in _decide(rows, lines, "5", (("Goodwill", "", 1),))] == [
-        "REVIEW"
-    ]
+    assert [
+        d.severity for d in _decide(rows, lines, "5000000", (("Goodwill", "", 1),))
+    ] == ["REVIEW"]
 
 
 def test_two_parts_never_land_on_one_renamed_line(monkeypatch):
@@ -139,19 +175,98 @@ def test_two_parts_never_land_on_one_renamed_line(monkeypatch):
         teq, "successors", lambda t, eq=None: {"A1": ("N",), "A2": ("N",)}.get(t, ())
     )
     rows = [
-        _rp("A1", "3", "B0", "2019-02-20"),
-        _rp("A2", "2", "B0", "2019-02-20"),
+        _rp("A1", "3000000", "B0", "2019-02-20"),
+        _rp("A2", "2000000", "B0", "2019-02-20"),
         _rp("A1", None),
         _rp("A2", None),
-        _rp("N", "5"),
+        _rp("N", "5000000"),
     ]
     lines = [
         _line("B0", "A1", "Debt", 5),
         _line("B0", "A2", "Debt", 6),
         _line("L1", "N", "Debt", 5),
     ]
-    (d,) = _decide(rows, lines, "5", (("A1", "", 1), ("A2", "", 1)))
+    (d,) = _decide(rows, lines, "5000000", (("A1", "", 1), ("A2", "", 1)))
     assert d.severity == "REVIEW"
+
+
+CASH, CASH_R = (
+    "CashAndCashEquivalentsAtCarryingValue",
+    "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+)
+
+
+def test_unmapped_retag_on_the_same_face_line_with_the_same_print_settles():
+    # GILD cash 2022 (weekly re-check 2026-12-14): the FY2023 10-K prints 'Cash and cash equivalents' as
+    # CashCashEquivalentsRestrictedCash... (no map pair), same balance-sheet line, same 5,412M: the latest print agrees
+    rows = [
+        _rp(CASH, "5412000000", "B0", "2023-02-20"),
+        _rp(CASH, None),
+        _rp(CASH_R, "5412000000"),
+    ]
+    lines = [
+        _line("B0", CASH, "Cash and cash equivalents", 3, ("Assets:1",)),
+        _line("L1", CASH_R, "Cash and cash equivalents", 3, ("Assets:1",)),
+    ]
+    assert _decide(rows, lines, "5412000000", ((CASH, "", 1),)) == []
+    # the same line printing another number, without a map pair: an approver reads it (never a silent pass or FAIL)
+    moved = rows[:2] + [_rp(CASH_R, "5500000000")]
+    (d,) = _decide(moved, lines, "5412000000", ((CASH, "", 1),))
+    assert d.severity == "REVIEW" and f"lacks {CASH}" in d.detail
+    # no same-line evidence (another statement): the later filing does not print the line, nothing restates the cell
+    other = lines[:1] + [_line("L1", CASH_R, "Cash and cash equivalents", 40, (), "CF")]
+    assert _decide(moved, other, "5412000000", ((CASH, "", 1),)) == []
+
+
+ISSUED, TREAS = "CommonStockSharesIssued", "TreasuryStockCommonShares"
+
+
+def test_a_later_filing_that_does_not_print_the_line_hands_over_to_the_next():
+    # BMY shares_outstanding 2025: the 2026 10-Qs print the 2025-12-31 balance sheet but no share counts; they are not
+    # prints of the cell, so the next later face-column filing decides, and with none left the shown value stands
+    parts = ((ISSUED, "", 1), (TREAS, "", -1))
+    base = [
+        _rp(ISSUED, "2923000000", "B0", "2026-02-10"),
+        _rp(TREAS, "887000000", "B0", "2026-02-10"),
+    ]
+    q3 = [_rp(ISSUED, None, "Q3", "2026-10-30"), _rp(TREAS, None, "Q3", "2026-10-30")]
+    assert _decide(base + q3, [], "2036000000", parts) == []
+    # an older later filing that does print the line still decides: its different print is the authoritative copy
+    q1 = [
+        _rp(ISSUED, "2923000000", "Q1", "2026-04-30"),
+        _rp(TREAS, "880000000", "Q1", "2026-04-30"),
+    ]
+    (d,) = _decide(base + q3 + q1, [], "2036000000", parts)
+    assert (d.severity, d.later_acc, d.later) == ("FAIL", "Q1", D("2043000000"))
+    # a later filing that prints one part with another number while the other part is absent: REVIEW
+    half = [
+        _rp(ISSUED, "2900000000", "Q3", "2026-10-30"),
+        _rp(TREAS, None, "Q3", "2026-10-30"),
+    ]
+    (d,) = _decide(base + half, [], "2036000000", parts)
+    assert (d.severity, d.later_acc) == ("REVIEW", "Q3")
+
+
+def test_note_part_retagged_without_a_map_pair_keeps_the_face_part_checked():
+    # BMY other_income_expense_net 2022: the FY2024 10-K tags interest expense InterestExpenseNonoperating (a note line, no
+    # map pair); the face part still prints the same -576M, so the FY2023 10-K's print of both parts decides (equal)
+    parts = (("OtherNonoperatingIncomeExpense", "", 1), ("InterestExpense", "", -1))
+    rows = [
+        _rp("OtherNonoperatingIncomeExpense", "-576000000", "B0", "2023-02-14"),
+        _rp("InterestExpense", "1232000000", "B0", "2023-02-14"),
+        _rp("OtherNonoperatingIncomeExpense", "-576000000", "K23", "2024-02-13"),
+        _rp("InterestExpense", "1232000000", "K23", "2024-02-13"),
+        _rp("OtherNonoperatingIncomeExpense", "-576000000", "K24", "2025-02-12"),
+        _rp("InterestExpense", None, "K24", "2025-02-12"),
+    ]
+    assert _decide(rows, [], "-1808000000", parts) == []
+    # the face part moved in the filing that lacks the note part: REVIEW, never a skip past it
+    moved = rows[:4] + [
+        _rp("OtherNonoperatingIncomeExpense", "-600000000", "K24", "2025-02-12"),
+        _rp("InterestExpense", None, "K24", "2025-02-12"),
+    ]
+    (d,) = _decide(moved, [], "-1808000000", parts)
+    assert (d.severity, d.later_acc) == ("REVIEW", "K24")
 
 
 @pytest.mark.integration

@@ -957,7 +957,10 @@ def restate_decisions(
     rows: dict[tuple, list[tuple]] = defaultdict(list)
     for r in source.restate_prints(allkeys):
         rows[(r[0], r[1], r[2], int(r[3]))].append(r)
-    prepared = []
+    # Every later face-column filing of a cell, latest first: a filing that does not print one of the cell's lines at all
+    # (BMY's 10-Q has no parenthetical share counts; MA's FY2025 10-K drops interest paid) is not a print of that cell, and the
+    # next later filing decides (_absent_parts_decide).
+    groups: list[list[tuple]] = []
     for dp, fy, pe, q, acc, ks, shown in todo:
         by_filing: dict[str, tuple[Any, dict[str, tuple]]] = {}
         base_got: dict[
@@ -975,82 +978,247 @@ def restate_decisions(
                     by_filing.setdefault(r[4], (r[5], {}))[1][t] = r
         if not by_filing:
             continue
-        later_acc, (_, got) = max(by_filing.items(), key=lambda kv: kv[1][0])
-        prepared.append((dp, fy, pe, q, acc, ks, shown, later_acc, got, base_got))
-    renamed = _renamed_parts(prepared, source)
+        order = sorted(by_filing.items(), key=lambda kv: kv[1][0], reverse=True)
+        groups.append(
+            [
+                (dp, fy, pe, q, acc, ks, shown, la, got, base_got)
+                for la, (_, got) in order
+            ]
+        )
+    renamed = _renamed_parts([p for g in groups for p in g], source)
+    counterparts = _line_counterparts(groups, renamed, source)
     out = []
-    for dp, fy, pe, q, acc, ks, shown, later_acc, got, base_got in prepared:
-        ren = renamed.get((acc, later_acc), {})
-        mine = {t for t, _, _ in ks}
-        swap = {
-            t: ren[t]
-            for t, _, _ in ks
-            if (got.get(t) is None or got[t][6] is None)
-            and t in ren
-            and ren[t] not in mine
-            and got.get(ren[t]) is not None
-            and got[ren[t]][6] is not None
-        }
-        if len(set(swap.values())) < len(swap):
-            swap = {}  # two parts onto one renamed line: never double count
-        if swap:
-            got = {**got, **{t: got[e] for t, e in swap.items()}}
-        missing = [t for t, _, _ in ks if got.get(t) is None or got[t][6] is None]
-        used = tuple((swap.get(t, t), sg) for t, _, sg in ks)
-        how = f"{'+'.join(t + (f'=>{swap[t]}' if t in swap else '') for t, _, _ in ks)} at {pe}"
-        if missing:
-            ident = _identity_total(dp, got, base_got, shown)
-            if ident[0] != "ok":
-                why = (
-                    "no identity rebuilds the total"
-                    if ident[0] == "none"
-                    else f"identity {ident[1]} does not reproduce the shown value on the base filing {acc} "
-                    f"({'absent' if ident[2] is None else f'{ident[2]:f}'} vs {shown:f})"
-                )
-                out.append(
-                    RestateDecision(
-                        (dp, fy, pe, q, acc),
-                        "REVIEW",
-                        later_acc,
-                        None,
-                        shown,
-                        f"latest face-column filing {later_acc} lacks {', '.join(missing)} and {why}: an approver reads the cell",
-                        (),
-                    )
-                )
+    for g in groups:
+        for dp, fy, pe, q, acc, ks, shown, later_acc, got, base_got in g:
+            d = _decide_one(
+                dp,
+                fy,
+                pe,
+                q,
+                acc,
+                ks,
+                shown,
+                later_acc,
+                got,
+                base_got,
+                renamed.get((acc, later_acc), {}),
+                counterparts,
+            )
+            if d == "skip":
                 continue
-            later, d, how = ident[1], ident[2], f"identity {ident[3]} at {pe}"
-            want = shown
-            used = tuple(
-                (t, sg)
-                for alt in RESTATE_IDENTITIES.get(dp, ())
-                if " ".join(f"{'+' if sg > 0 else '-'}{t}" for t, sg in alt) == ident[3]
-                for t, sg in alt
+            if d is not None:
+                out.append(d)
+            break
+    return out
+
+
+def _has(got: dict[str, tuple], t: str) -> bool:
+    return got.get(t) is not None and got[t][6] is not None
+
+
+def _swap(ks, got, ren) -> dict[str, str]:
+    """Missing parts -> the renamed element the face lines prove (_renamed_parts); empty when two parts land on one line."""
+    mine = {t for t, _, _ in ks}
+    swap = {
+        t: ren[t]
+        for t, _, _ in ks
+        if not _has(got, t) and t in ren and ren[t] not in mine and _has(got, ren[t])
+    }
+    return {} if len(set(swap.values())) < len(swap) else swap
+
+
+def _decide_one(
+    dp, fy, pe, q, acc, ks, shown, later_acc, got, base_got, ren, counterparts
+):
+    """One (cell, later face-column filing) pair: a RestateDecision, None (the later print agrees: the cell is settled) or
+    'skip' (this filing does not print the cell's line: the next later filing decides)."""
+    swap = _swap(ks, got, ren)
+    if swap:
+        got = {**got, **{t: got[e] for t, e in swap.items()}}
+    missing = [t for t, _, _ in ks if not _has(got, t)]
+    used = tuple((swap.get(t, t), sg) for t, _, sg in ks)
+    how = f"{'+'.join(t + (f'=>{swap[t]}' if t in swap else '') for t, _, _ in ks)} at {pe}"
+    if missing:
+        ident = _identity_total(dp, got, base_got, shown)
+        if ident[0] != "ok":
+            absent = _absent_parts_decide(
+                ks, missing, got, base_got, counterparts.get((acc, later_acc, pe, q))
             )
-        elif len(ks) == 1:
-            later, want = abs(Decimal(got[ks[0][0]][6])), abs(shown)
-            if shown < 0:
-                later, want = -later, shown
-            d = got[ks[0][0]][7] if got[ks[0][0]][7] is not None else 32767
+            if absent == "ok":
+                return None
+            if absent == "skip":
+                return "skip"
+            why = (
+                "no identity rebuilds the total"
+                if ident[0] == "none"
+                else f"identity {ident[1]} does not reproduce the shown value on the base filing {acc} "
+                f"({'absent' if ident[2] is None else f'{ident[2]:f}'} vs {shown:f})"
+            )
+            return RestateDecision(
+                (dp, fy, pe, q, acc),
+                "REVIEW",
+                later_acc,
+                None,
+                shown,
+                f"latest face-column filing {later_acc} lacks {', '.join(missing)} and {why}: an approver reads the cell",
+                (),
+            )
+        later, d, how = ident[1], ident[2], f"identity {ident[3]} at {pe}"
+        want = shown
+        used = tuple(
+            (t, sg)
+            for alt in RESTATE_IDENTITIES.get(dp, ())
+            if " ".join(f"{'+' if sg > 0 else '-'}{t}" for t, sg in alt) == ident[3]
+            for t, sg in alt
+        )
+    elif len(ks) == 1:
+        later, want = abs(Decimal(got[ks[0][0]][6])), abs(shown)
+        if shown < 0:
+            later, want = -later, shown
+        d = got[ks[0][0]][7] if got[ks[0][0]][7] is not None else 32767
+    else:
+        later = sum((sg * Decimal(got[t][6]) for t, _, sg in ks), Decimal(0))
+        want = shown
+        d = min((got[t][7] if got[t][7] is not None else 32767) for t, _, _ in ks)
+    if not _same_at_precision(
+        *((abs(want), abs(later)) if len(ks) == 1 else (want, later)), d
+    ):
+        return RestateDecision(
+            (dp, fy, pe, q, acc),
+            "FAIL",
+            later_acc,
+            later,
+            want,
+            f"shown_is_not_the_authoritative_copy: shown {want:f}, latest face-column filing {later_acc} "
+            f"gives {later:f} ({how})",
+            used,
+        )
+    return None
+
+
+def _print_equal(a: tuple, b: tuple) -> bool:
+    """Two prints (RESTATE_PRINTS_SQL rows, or (.., value, dcml) tails) of one line agree at the coarser precision."""
+    av, bv = Decimal(a[6]), Decimal(b[6])
+    d = min(x if x is not None else 32767 for x in (a[7], b[7]))
+    return _same_at_precision(abs(av), abs(bv), d)
+
+
+def _absent_parts_decide(ks, missing, got, base_got, lines):
+    """A later face-column filing without some of the cell's part tags (decision 12 asks what the LATEST PRINT of the line says;
+    a filing that does not print the line says nothing). For each missing part, its counterpart in the later filing is a map
+    successor element it prints at the date, else the one element on the same printed face line (tag_equivalence.same_line:
+    statement and label, or calc slot) as the base filing's line of the part:
+    - every printed part and every counterpart prints the base filing's own value of that part (a retag, same number):
+      'ok' (the latest print agrees, the cell is settled), or 'skip' when some part has no counterpart at all (the filing
+      does not print that line; the next later filing decides, none left: the shown value stands).
+    - a counterpart or a printed part with a different value, or two counterparts: None, the caller keeps REVIEW (a
+      different number on a line the face lines do not prove to be the same is an approver's read, never a silent FAIL).
+    `lines`: {missing part: [(tag, value, dcml)]} same-line candidates of the later filing (_line_counterparts)."""
+    for t, _, _ in ks:
+        if t in missing:
+            continue
+        if not _has(base_got, t) or not _print_equal(got[t], base_got[t]):
+            return None  # a printed part moved: not this rule's (REVIEW)
+    absent = False
+    own = {p for p, _, _ in ks}
+    for t in missing:
+        if any(_has(got, e) for e in teq.successors(t)):
+            seen = {e: got[e] for e in teq.successors(t) if _has(got, e)}
         else:
-            later = sum((sg * Decimal(got[t][6]) for t, _, sg in ks), Decimal(0))
-            want = shown
-            d = min((got[t][7] if got[t][7] is not None else 32767) for t, _, _ in ks)
-        if not _same_at_precision(
-            *((abs(want), abs(later)) if len(ks) == 1 else (want, later)), d
-        ):
-            out.append(
-                RestateDecision(
-                    (dp, fy, pe, q, acc),
-                    "FAIL",
-                    later_acc,
-                    later,
-                    want,
-                    f"shown_is_not_the_authoritative_copy: shown {want:f}, latest face-column filing {later_acc} "
-                    f"gives {later:f} ({how})",
-                    used,
+            seen = {
+                x[0]: (None,) * 6 + (x[1], x[2])
+                for x in (lines or {}).get(t, ())
+                if x[0] not in own
+            }
+        if not seen:
+            if not _has(base_got, t):
+                return None  # the base filing does not print the part either: nothing shows the shown copy is its print
+            absent = True  # the later filing does not print this line at all
+            continue
+        if len(seen) != 1 or not _has(base_got, t):
+            return None
+        if not _print_equal(next(iter(seen.values())), base_got[t]):
+            return None
+    return "skip" if absent else "ok"
+
+
+# The face lines of a statement in a filing, each with its undimensioned value at one date and duration (the same coarsest-
+# precision row RESTATE_PRINTS_SQL reads): the counterparts of a part the later filing no longer tags with the same element.
+STATEMENT_PRINTS_SQL = """
+with k as (
+    select distinct * from unnest(%(acc)s::text[], %(stmt)s::text[], %(ddate)s::date[], %(qtrs)s::int[]) as u(acc, stmt, ddate, qtrs)
+)
+select k.acc, k.stmt, k.ddate::text, k.qtrs, t.tag, l.report, l.line, coalesce(l.plabel, ''),
+       coalesce((select array_agg(distinct pt.tag || ':' || ca.weight)
+                 from fsn.calc_arc ca join fsn.tag pt on pt.id = ca.parent_tag_id
+                 where ca.filing_id = f.id and ca.child_tag_id = l.tag_id), '{}'),
+       v.value, v.dcml
+from k
+join fsn.filing f on f.accession = k.acc
+join fsn.line l on l.filing_id = f.id and l.stmt = k.stmt
+join fsn.tag t on t.id = l.tag_id
+join lateral (
+    select x.value, x.dcml from fsn.value x
+    where x.filing_id = f.id and x.tag_id = l.tag_id and x.ddate = k.ddate and x.qtrs = k.qtrs
+      and x.dim_id = 0 and coalesce(x.coreg, '') = '' and x.value is not null
+    order by x.dcml desc nulls last, x.iprx
+    limit 1
+) v on true
+"""
+
+
+def _line_counterparts(
+    groups: list[list[tuple]], renamed: dict, source
+) -> dict[tuple, dict[str, list[tuple]]]:
+    """(base acc, later acc, date, qtrs) -> {missing part: [(tag, value, dcml)]}: the later filing's elements printed on the
+    same face line as the base filing's line of the part (tag_equivalence.same_line). Asked only for parts with no map
+    successor in the later filing; a source without statement_prints (an older bundle) finds none."""
+    need: list[tuple] = []
+    for g in groups:
+        for _dp, _fy, pe, q, acc, ks, _shown, la, got, _base in g:
+            swap = _swap(ks, got, renamed.get((acc, la), {}))
+            for t, _, _ in ks:
+                if (
+                    not _has(got, t)
+                    and t not in swap
+                    and not any(_has(got, e) for e in teq.successors(t))
+                ):
+                    need.append((acc, la, pe, q, t))
+    if not need or not hasattr(source, "statement_prints"):
+        return {}
+    base: dict[str, dict[str, list[teq.FaceLine]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for r in source.face_lines(
+        sorted({n[0] for n in need}), sorted({n[4] for n in need})
+    ):
+        base[r[0]][r[1]].append(
+            (str(r[2]), int(r[3]), int(r[4]), str(r[5] or ""), frozenset(r[6] or ()))
+        )
+    keys = sorted(
+        {(la, b[0], pe, q) for acc, la, pe, q, t in need for b in base[acc].get(t, ())}
+    )
+    if not keys:
+        return {}
+    later: dict[tuple, list[tuple]] = defaultdict(list)
+    for r in source.statement_prints(keys):
+        later[(r[0], r[1], r[2], int(r[3]))].append(r)
+    out: dict[tuple, dict[str, list[tuple]]] = {}
+    for acc, la, pe, q, t in need:
+        hits = []
+        for b in base[acc].get(t, ()):
+            for r in later.get((la, b[0], pe, q), ()):
+                lt = (
+                    str(r[1]),
+                    int(r[5]),
+                    int(r[6]),
+                    str(r[7] or ""),
+                    frozenset(r[8] or ()),
                 )
-            )
+                if r[4] != t and teq.same_line(b, lt):
+                    hits.append((str(r[4]), r[9], r[10]))
+        if hits:
+            out.setdefault((acc, la, pe, q), {})[t] = hits
     return out
 
 
@@ -1217,6 +1385,19 @@ class SqlFactSource:
             FACE_LINES_SQL, {"acc": sorted(set(accessions)), "tags": sorted(set(tags))}
         )
 
+    def statement_prints(self, keys):
+        """keys: (accession, statement, date, qtrs) -> STATEMENT_PRINTS_SQL rows."""
+        ks = sorted(set(keys))
+        return self._q(
+            STATEMENT_PRINTS_SQL,
+            {
+                "acc": [k[0] for k in ks],
+                "stmt": [k[1] for k in ks],
+                "ddate": [k[2] for k in ks],
+                "qtrs": [k[3] for k in ks],
+            },
+        )
+
     def report_pages(self, accessions):
         rows = self._q(REPORT_PAGES_SQL, {"acc": sorted(set(accessions))})
         return {acc: set(p) for acc, p in rows}
@@ -1293,6 +1474,14 @@ class BundleFactSource:
     def face_lines(self, accessions, tags):
         acc, tg = set(accessions), set(tags)
         return [r for r in self.b.get("face_lines", []) if r[0] in acc and r[1] in tg]
+
+    def statement_prints(self, keys):
+        ks = set(keys)
+        return [
+            r
+            for r in self.b.get("statement_prints", [])
+            if (r[0], r[1], r[2], int(r[3])) in ks
+        ]
 
     def report_pages(self, accessions):
         acc = set(accessions)
