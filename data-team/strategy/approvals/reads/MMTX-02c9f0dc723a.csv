@@ -1,0 +1,2 @@
+data_point,fiscal_year,verdict,reader,evidence,check
+current_liabilities,2025,MATCH,Ritwik (cloud) approver session_01GLmSDz8UUfjBrVex2j8ugb,"FY2025 10-K 0001493152-26-006447 R2 prints Total Current Liabilities (LiabilitiesCurrent) 50,748 at 2025-12-31. The later 10-Qs (0001493152-26-037813, -050736) drop the current subtotal line but print the same Total Liabilities 740,748 and Accrued Expenses 50,000 at 2025-12-31: not restated",restate
