@@ -133,4 +133,50 @@ Classes 1 to 4 (13 cells) are resolver element or derivation choices, each a rul
 | WAFD | 1976 | revenue | 2023-09-30 | 690234000 | 26050000.0000 | 0000936528-23-000207 | family | different element or period (value differs) | value differs: tier 1 RevenueFromContractWithCustomerExcludingAssessedTax=26050000.0000 (dcml -3, 2023-09-30, qtrs 4), shown 690234000 |
 | WES | 5804 | accounts_receivable | 2016-12-31 | 223021000 | 192606000.0000 | 0001423902-17-000012 | family | different element or period (value differs) | value differs: tier 1 AccountsReceivableNetCurrent=192606000.0000 (dcml -3, 2016-12-31, qtrs 0), shown 223021000 |
 
+## Filing reads 2026-12-22 (the 155 NEEDS_READ cells and the 15 mismatches)
+
+Each NEEDS_READ cell was read against the cited accession's own face lines and facts in fsn.* (line order, label, tag, value at
+the period, calc weight); no SEC requests. Verdict, class and evidence per cell: columns `read_verdict`, `read_class`,
+`read_evidence` of the cells CSV. 128 MATCH, 27 MISMATCH. Of the 15 machine mismatches, KLC is a checker false positive (the
+filer tags its cost-of-revenue D&A line CostOfGoodsAndServicesSoldDepreciationAndAmortization; revenue minus both cost lines is
+the shown value) and WAFD is a real error with the wrong comparator (net interest income 690,234 served; bank revenue is
+690,234 + 52,201 other income).
+
+| stratum | decided | match | mismatch | error rate | 95% upper (CP) | 95% upper (Wilson) |
+|---|---:|---:|---:|---:|---:|---:|
+| pooled | 2400 | 2359 | 41 | 1.71% | 2.21% | 2.20% |
+| r0001-0100 | 80 | 80 | 0 | 0.00% | 3.68% | 3.27% |
+| r0101-1000 | 556 | 546 | 10 | 1.80% | 3.03% | 2.99% |
+| r1001-5000 | 1764 | 1733 | 31 | 1.76% | 2.36% | 2.35% |
+| as_printed | 2194 | 2165 | 29 | 1.32% | 1.80% | 1.79% |
+| combined | 57 | 55 | 2 | 3.51% | 10.64% | 10.06% |
+| derived | 149 | 139 | 10 | 6.71% | 11.12% | 10.91% |
+
+**Verdict after reads: 41 errors in 2,400 cells, 1.71%, 95% upper bound 2.21% (Clopper-Pearson). Over the 1.5% bar.** The
+machine-only figure (1.03%) understated the rate: the NEEDS_READ cells hold errors at 17% (27 of 155) against 0.67% in the
+machine-decided ones.
+
+Most of the 128 read matches are derived cells whose parts are core.fact rows (SEC API facts) printed on the face:
+`population_audit.derived_parts` takes parts only from `source_value_ids` (fsn.value), so a fact-sourced sum never reaches the
+parts check. Admitting fact parts would auto-decide them, but the parts check proves presence and sum, not completeness (BKTI,
+FDBC and IIIV below sum exactly and are wrong), so these stay reads.
+
+Error classes found by the reads (cells):
+
+- other_income_expense_net band (8: SSRM, EQH, FSLR, SITE, MAN, GCMG, SMR, IONI), with the 6 machine mismatches the largest
+  class (14 of 41): a single labelled line served while the band prints more non-interest lines (SSRM IFRS face, GCMG); interest
+  income not subtracted in the identity derivation (FSLR); a part's sign taken from the fact instead of its effect on pretax
+  (SMR warrants, SITE expense line served positive); the operating line inside the band when it carries a non-standard tag
+  (IONI); an insurer's revenue line (EQH, no operating-income line).
+- Total operating expenses served as revenue for pre-revenue filers (5: TRVI, CELC, OMER, ETON, PDSB): the top-line climb from
+  an expense first line. X148 (f277e832f, 2026-12-21) already refuses such a top line; the map rows date 2026-12-09..13 and
+  need a re-resolve.
+- One line served when the filing prints several lines of the data point (4: CPSS total_debt, HIW capex, GTBP sbc, SUPN 2015
+  total_debt), and D&A served without the printed amortization lines (2: EPD, HOS).
+- Non-trade receivable served as accounts_receivable or cf_ar_change (4: PFLT, DBB, CG, OSBC).
+- total_debt composition (2): FHLB advances tagged AdvancesFederalHomeLoanBank missing from the debt vocabulary (FDBC);
+  operating lease liabilities tagged as debt (BKTI).
+- capex: an intangible purchase summed in (IIIV). Revenue definition for mortgage REITs (CIM serves net interest income, IVR
+  total interest income on the same presentation).
+
 Cells: `population-audit-2026-12-21-cells.csv`. Run time 2521s.
