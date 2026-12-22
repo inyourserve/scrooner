@@ -28,4 +28,5 @@
 {% else %}<label class="rv-field">{{ form.corrected_target.label }} {{ form.corrected_target }}{% if form.corrected_target.errors %}<span class="rv-errors">{{ form.corrected_target.errors }}</span>{% endif %}</label>{% endif %}
 <label class="rv-field">Note {{ form.note }}{% if form.note.errors %}<span class="rv-errors">{{ form.note.errors }}</span>{% endif %}</label>
 <button class="rv-btn" type="submit" {% if newer %}disabled{% endif %}>Record decision</button></form></section>
-</div>{% endblock %}
+</div>
+{% include "review/quality/_thread.html" %}{% endblock %}

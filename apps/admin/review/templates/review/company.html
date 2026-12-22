@@ -36,12 +36,14 @@
 <nav class="rv-tabs" aria-label="Company views">
   <a href="?view=statements{% if filing %}&filing={{ filing.accession }}{% endif %}" {% if view_name == "statements" %}class="is-active" aria-current="page"{% endif %}>Statements as filed (FSN · SEC · our mapping)</a>
   <a href="?view=unmapped{% if filing %}&filing={{ filing.accession }}{% endif %}" {% if view_name == "unmapped" %}class="is-active" aria-current="page"{% endif %}>What more can be mapped{% if view %} ({{ view.counts.unmapped }}){% endif %}</a>
+  <a href="?view=progress" {% if view_name == "progress" %}class="is-active" aria-current="page"{% endif %}>Path to done ({{ progress.pct }}%)</a>
   <a href="?view=cells" {% if view_name == "cells" %}class="is-active" aria-current="page"{% endif %}>Served cells ({{ progress.served }})</a>
   <a href="?view=additions" {% if view_name == "additions" %}class="is-active" aria-current="page"{% endif %}>Reviewer additions ({{ progress.additions }})</a>
 </nav>
 
 {% if view_name == "statements" or view_name == "unmapped" %}{% include "review/company/statements.html" %}{% endif %}
 {% if view_name == "cells" %}{% include "review/company/cells.html" %}{% endif %}
+{% if view_name == "progress" %}{% include "review/company/progress.html" %}{% endif %}
 {% if view_name == "additions" %}{% include "review/company/additions.html" %}{% endif %}
 
 {% if is_lead %}

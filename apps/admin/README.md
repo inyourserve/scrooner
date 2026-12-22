@@ -86,6 +86,14 @@ What a reviewer does:
   Unsure / Can't verify; shortcuts C W U X, Enter, N.
 - **Reviewer additions** for values absent from FSN (a missing line or a missing period on a line we show), with
   accession, location, scale and unit; marked "reviewer-added, not in pipeline".
+- **Bulk verify** on the statements view: "✓ Column matches" (every served value of one filing column) and "✓ All years"
+  (every served year of one line) open a confirm dialog with the count and the cells left out (in an open sample batch,
+  already Wrong, no FSN position, FSN ≠ SEC, ours ≠ filing). Each covered cell gets its own Correct verdict tagged with a
+  `BulkAction` row; Wrong stays per cell. On a blind double-review company only its assigned reviewers may bulk.
+- **Disagreements first**: where filing, SEC and ours agree a cell shows one number with ✓; a summary bar counts lines that
+  differ, unmapped lines and unreviewed served cells, and the line filter defaults to "differs" when any line differs.
+- **Path to done**: a data points × years grid of every served cell, coloured by state (`outcomes.bucket_of`, the same
+  counts as the lead sign-off). The home page starts with "Continue where you left off" and your open items.
 - Every desk record is append-only (an edit is a new row that supersedes the old one; only its author can revise
   it). Wrong verdicts, double-review disagreements, additions, proposals and Wrong mappings go to the **lead queue**.
   A lead **signs off** a company once every served cell is final; the sign-off records a sha256 of the exact served

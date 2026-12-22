@@ -1,0 +1,4 @@
+{% extends "review/base.html" %}{% block title %}Confirm · {{ scope_label }}{% endblock %}{% block content %}
+<header class="ops-page-header"><p><a href="{{ back }}">{{ company.ticker|default:company.company_name }}</a> · bulk verify</p><h1>Confirm</h1></header>
+<section class="ops-panel rv-narrow" style="padding: var(--ds-space-5)">{% include "review/company/_bulk_dialog.html" %}</section>
+{% endblock %}

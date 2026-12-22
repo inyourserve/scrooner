@@ -1,0 +1,45 @@
+{% extends "review/base.html" %}{% block title %}Reviewer quality{% endblock %}{% block content %}
+{% include "review/quality/_style.html" %}
+<header class="ops-page-header"><p>Lead reviewer</p><h1>Reviewer quality</h1><span>Known-answer (gold) cells are placed unmarked into reviewers' batches, about {{ setting.gold_share }} of each reviewer's cells. A reviewer's first verdict on a gold cell is scored: Correct must match Correct; Wrong must match Wrong with the same right value; Unsure and Can't verify are misses. The 95% lower bound is 1 − the Wilson upper bound of the miss rate. Below {{ setting.accuracy_threshold }} over at least {{ setting.min_gold }} gold answers since the last clearance, a reviewer needs calibration and their verdicts leave the measured error rate until a lead clears them.</span></header>
+<section class="ops-score-grid">
+  <article><small>Needs calibration</small><strong>{{ flagged|length }}</strong><span class="rv-sub">verdicts excluded from the error rate</span></article>
+  <article><small>Reviewers scored</small><strong>{{ rows|length }}</strong><span class="rv-sub">with at least one gold answer or clearance</span></article>
+  <article><small>Active gold cells</small><strong>{{ gold_rows|length }}</strong><span class="rv-sub">{{ retired }} retired</span></article>
+  <article><small>Flag rule</small><strong>&lt; {{ setting.accuracy_threshold }}</strong><span class="rv-sub">over ≥ {{ setting.min_gold }} gold · share {{ setting.gold_share }}</span></article>
+</section>
+
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Reviewers</h2><p>Correct / gold answered, accuracy and its 95% lower bound. "Since clearance" is the window the flag is judged on.</p></div></div>
+<div class="ds-table-container rv-scroll"><table class="ds-table"><thead><tr><th>Reviewer</th><th class="rv-num">All time</th><th class="rv-num">Accuracy</th><th class="rv-num">95% lower</th><th class="rv-num">Last 30 days</th><th class="rv-num">Since clearance</th><th>Status</th><th>Clear</th></tr></thead><tbody>
+{% for r in rows %}<tr>
+  <td><strong>{{ r.user.get_username }}</strong>{% if r.misses %}<details class="rvq-misses"><summary>{{ r.misses|length }} recent miss{{ r.misses|length|pluralize:"es" }}</summary><ul>{% for m in r.misses %}<li>{{ m.gold.ticker }} {{ m.gold.data_point }} {{ m.gold.grain }} {{ m.gold.period_end|date:"Y-m-d" }}: said {{ m.verdict.get_outcome_display }}{% if m.verdict.reviewer_value is not None %} {{ m.verdict.reviewer_value }}{% endif %}, expected {{ m.gold.get_expected_outcome_display }}{% if m.gold.expected_value is not None %} {{ m.gold.expected_value }}{% endif %}</li>{% endfor %}</ul></details>{% endif %}</td>
+  <td class="rv-num">{{ r.all.correct }} / {{ r.all.n }}</td>
+  <td class="rv-num">{{ r.all.accuracy_pct|default_if_none:"—" }}{% if r.all.accuracy_pct is not None %}%{% endif %}</td>
+  <td class="rv-num">{{ r.all.lower_pct|default_if_none:"—" }}{% if r.all.lower_pct is not None %}%{% endif %}</td>
+  <td class="rv-num">{{ r.last30.correct }} / {{ r.last30.n }}{% if r.last30.accuracy_pct is not None %} · {{ r.last30.accuracy_pct }}%{% endif %}</td>
+  <td class="rv-num">{{ r.window.correct }} / {{ r.window.n }}{% if r.window.accuracy_pct is not None %} · {{ r.window.accuracy_pct }}%{% endif %}</td>
+  <td>{% if r.flagged %}<span class="rv-status rv-status--wrong">Needs calibration</span>{% elif r.window.n < setting.min_gold %}<span class="rv-status rv-status--pending">Too few gold ({{ r.window.n }}/{{ setting.min_gold }})</span>{% else %}<span class="rv-status rv-status--correct">Calibrated</span>{% endif %}{% if r.cleared %}<br><small class="rv-sub">cleared {{ r.cleared.created_at|date:"Y-m-d" }} by {{ r.cleared.lead.get_username }}</small>{% endif %}</td>
+  <td>{% if r.flagged %}<form method="post" action="{% url 'review:quality_clear' r.user.pk %}" class="rvq-inline">{% csrf_token %}<label class="rv-sr" for="clear-{{ r.user.pk }}">Calibration note</label><input id="clear-{{ r.user.pk }}" type="text" name="note" required placeholder="What calibration was done"><button class="rv-btn" type="submit">Clear</button></form>{% else %}—{% endif %}</td>
+</tr>{% empty %}<tr><td colspan="8">No gold answers yet. Mark or seed gold cells, then place them into an open batch.</td></tr>{% endfor %}
+</tbody></table></div></section>
+
+<div class="rv-two" style="margin-top: var(--ds-space-5)"><section class="ops-panel"><div class="ops-panel__header"><div><h2>Place gold into open batches</h2><p>Tops up each reviewer to their share; never repeats a cell to the same reviewer or gives one they already judged.</p></div></div>
+<div class="ds-table-container rv-scroll"><table class="ds-table rvq-compact"><thead><tr><th>Batch</th><th class="rv-num">Cells</th><th class="rv-num">Gold</th><th></th></tr></thead><tbody>
+{% for b in open_batches %}<tr><td>{{ b.batch.name }}</td><td class="rv-num">{{ b.cells }}</td><td class="rv-num">{{ b.gold }}</td><td><form method="post" action="{% url 'review:gold_place' b.batch.pk %}">{% csrf_token %}<button class="rv-btn" type="submit">Place gold</button></form></td></tr>{% empty %}<tr><td colspan="4">No open batch.</td></tr>{% endfor %}
+</tbody></table></div></section>
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>Settings</h2></div></div>
+<form method="post" action="{% url 'review:quality_settings' %}" class="rvq-settings">{% csrf_token %}
+<label>{{ form.gold_share.label }} {{ form.gold_share }}</label><label>{{ form.accuracy_threshold.label }} {{ form.accuracy_threshold }}</label><label>{{ form.min_gold.label }} {{ form.min_gold }}</label>
+<div><button class="rv-btn" type="submit">Save</button></div></form></section>
+</div>
+<section class="ops-panel" style="margin-top: var(--ds-space-5)"><div class="ops-panel__header"><div><h2>Gold cells ({{ gold_rows|length }})</h2><p>Mark a cell from its cell page ("Mark as gold"), or seed from adjudicated cells (Correct, or Wrong with a corrected value).</p></div>
+<form method="post" action="{% url 'review:gold_seed' %}">{% csrf_token %}<button class="rv-btn rv-btn--ghost" type="submit">Seed from adjudications</button></form></div>
+<div class="ds-table-container rvq-scroll"><table class="ds-table rvq-compact"><thead><tr><th>Company</th><th>Data point</th><th>Period</th><th>Source</th><th>Expected</th><th class="rv-num">Served</th><th class="rv-num">Placed</th><th></th></tr></thead><tbody>
+{% for row in gold_rows %}{% with g=row.gold %}<tr><td>{{ g.ticker|default:g.company_id }}</td><td>{{ g.data_point }}</td><td>{{ g.grain }} {{ g.period_end|date:"Y-m-d" }}</td><td class="rv-sub">{{ g.get_source_display }} · {{ g.created_by.get_username }}</td>
+<td><span class="rv-status rv-status--{{ g.expected_outcome }}">{{ g.get_expected_outcome_display }}</span>{% if g.expected_value is not None %} {{ g.expected_value }}{% endif %}</td><td class="rv-num">{{ g.served_value }}</td><td class="rv-num">{{ row.placed }}</td>
+<td><form method="post" action="{% url 'review:gold_retire' g.pk %}">{% csrf_token %}<button class="rv-btn rv-btn--ghost" type="submit">Retire</button></form></td></tr>{% endwith %}{% empty %}<tr><td colspan="8">No gold cells.</td></tr>{% endfor %}
+</tbody></table></div></section>
+
+<section class="ops-panel" style="margin-top: var(--ds-space-5)"><div class="ops-panel__header"><div><h2>Clearance history</h2></div></div><div class="ds-table-container rv-scroll"><table class="ds-table"><thead><tr><th>When</th><th>Reviewer</th><th>Lead</th><th class="rv-num">Gold at clearance</th><th>Note</th></tr></thead><tbody>
+{% for c in clearances %}<tr><td>{{ c.created_at|date:"Y-m-d H:i" }}</td><td>{{ c.reviewer.get_username }}</td><td>{{ c.lead.get_username }}</td><td class="rv-num">{{ c.gold_correct }} / {{ c.gold_n }}</td><td>{{ c.note }}</td></tr>{% empty %}<tr><td colspan="5">None.</td></tr>{% endfor %}
+</tbody></table></div></section>
+{% endblock %}

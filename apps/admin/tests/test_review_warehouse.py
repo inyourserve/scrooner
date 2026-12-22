@@ -108,8 +108,9 @@ CALLS = {
     "company_overview": lambda w: w.company_overview(1),
     "filing_parts": lambda w: w.filing_parts(1, 2),
     "cell_page": lambda w: w.cell_page(1, INJECTION, "FY", D),
+    "cell_table": lambda w: w.cell_table(1, INJECTION, "FY", D),
 }
-BATCH_SIZES = {"company_page": 10, "company_overview": 4, "filing_parts": 5, "cell_page": 3, "company_cells": 2}
+BATCH_SIZES = {"company_page": 10, "company_overview": 4, "filing_parts": 5, "cell_page": 4, "company_cells": 2}
 
 
 def test_every_public_query_method_is_covered_here():
