@@ -2616,6 +2616,55 @@ def expense_line_for_income_role(dp, label, rule=None):
     return bool(re.search(rule['expense_label'], label or '')) and not re.search(rule['income_label'], label or '')
 
 
+# X151 (.100, identity-break family, structural): operating_expenses is the operating EXPENSE lines between the top line and
+# operating income other than cost of revenue. A served opex cell whose own printed lines (its positive-signed nodes, read by element)
+# (a) are only gain or loss lines (PEG FY2019 '(Gain) loss on disposition' left over after a costs total less cost of revenue: no
+# expense line at all), (b) are exactly the cost-of-revenue cell's lines of the same filing and column (cost and opex served as the
+# same line), or (c) include a line the cost-of-revenue cell serves (opex holding cost of revenue) is not operating expenses: it
+# becomes combined (OPEN) with the reason, never a value. Lines are compared by element on the cell's own filing and column.
+_X151_GAINLOSS = re.compile(r'(Gain|Loss)')
+_X151_EXPENSE = re.compile(r'Expense|Cost|Charge|Depreciation|Amortization|Impairment|Restructuring|Tax|Salar|Compensation|Rent|Occupancy|'
+                           r'Maintenance|Fuel|Purchase|Provision|Benefit|Selling|Administrative|Research|Marketing|Advertising|Operations|Fees')
+
+
+def _x148_lines(r):
+    """(element, subtracted) of a row's printed nodes; references to other cells ('cost_of_revenue=') are skipped."""
+    out = []
+    for neg, t in re.findall(r'(?:^|; )(-?)(\w+)(?:\[[^\]]*\])?=', (r.get('nodes') or '').split(' | ')[0]):
+        if t[:1].islower(): continue
+        out.append((t, neg == '-'))
+    return out
+
+
+def _x148_gain_only(tags):
+    return bool(tags) and all(_X151_GAINLOSS.search(t) and not _X151_EXPENSE.search(re.sub(r'GainLoss|Gains?|Loss(es)?', '', t)) for t in tags)
+
+
+def apply_opex_structure_guard(rows):
+    col = lambda r: r.get('column') or 'own'
+    cor = {(r['accession'], col(r), r['period_end']): r for r in rows
+           if r['data_point'] == 'cost_of_revenue' and r.get('status') in ('mapped', 'component_sum')}
+    for r in rows:
+        if r['data_point'] != 'operating_expenses' or r.get('status') not in ('mapped', 'component_sum'): continue
+        lines = _x148_lines(r)
+        if not lines: continue
+        own = [t for t, sub in lines if not sub]
+        c = cor.get((r['accession'], col(r), r['period_end']))
+        ct = {t for t, sub in _x148_lines(c) if not sub} if c else set()
+        why = None
+        if _x148_gain_only(own or [t for t, _ in lines]):
+            why = f"its only printed line(s) {', '.join(own or [t for t, _ in lines])} are gains or losses, not operating expenses"
+        elif ct and set(own) == ct:
+            why = f"it is served from the same printed line(s) as cost of revenue ({', '.join(sorted(ct))})"
+        elif ct and set(own) & ct:
+            why = f"it holds the cost-of-revenue line(s) {', '.join(sorted(set(own) & ct))}"
+        if why is None: continue
+        r.update(status='combined', value=None,
+                 why=f"X151: operating expenses not served: {why} (was {(r.get('why') or '')[:120]})")
+        r['flags'] = ';'.join([x for x in (r.get('flags') or '').split(';') if x and not x.startswith(('derived:', 'combined:', 'as_printed'))] + ['opex_structure'])
+    return rows
+
+
 def apply_combined_badged_lines(rows, filings):
     eligible = combined_placeholder_dps()
     F = {f['a']: f for f in filings}
@@ -3207,6 +3256,7 @@ if __name__ == '__main__':
     rows = apply_other_income_band(rows, filings)   # X134 (.93)
     rows = apply_combined_band_and_dividends(rows)   # X141: after X134 (a band it can split is split first)
     rows = apply_cash_less_restricted(rows, notefacts, filings)   # X135 (.93)
+    rows = apply_opex_structure_guard(rows)   # X151 (.100): before X143 and the reads
     rows = apply_combined_badged_lines(rows, filings)   # X143 (.96): before the reads, so a read's old 'HIDE line_presented_combined' is reversed (filing_reads)
     import filing_reads   # reviewed full-10-K reads (rules/filing_read_cells.csv): last, the resolver's own agreeing XBRL node always stays (X109)
     _frl = []
