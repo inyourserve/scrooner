@@ -313,6 +313,28 @@ def unknown_stored_rules(conn: psycopg.Connection, company_id: int) -> list[str]
     return sorted(r[0] for r in rows if r[0] not in RULES)
 
 
+def resolver_debt_flags(cik: str) -> dict[Any, str]:
+    """{period_end: flags} of the company's served total_debt resolver rows (the latest file wins): the finance-lease
+    location answer the resolver read from the instance (common/debt_perimeter), for the perimeter post-pass."""
+    from scrooner_pipeline.mapper import structural_direct as sd
+
+    path = sd.resolver_path()
+    if path is None:
+        return {}
+    best: dict[Any, Any] = {}
+    for c in sd._claims_by_cik(str(path)).get(str(cik).zfill(10), ()):
+        if c.data_point != "total_debt":
+            continue
+        b = best.get(c.period_end)
+        if b is None or (c.file_rank, c.filed, c.accession) >= (
+            b.file_rank,
+            b.filed,
+            b.accession,
+        ):
+            best[c.period_end] = c
+    return {k: c.flags for k, c in best.items()}
+
+
 def refuse_older_code(conn: psycopg.Connection, company_id: int) -> None:
     """A write from a checkout OLDER than the code that wrote the stored rows would put back verdicts a newer rule fixed:
     ORCL cost_of_revenue FY2024 was PROVEN at 08:08Z (identity_costs_and_expenses v1) and rewritten DISAGREE at 08:10Z by
@@ -544,7 +566,9 @@ def run(
                     load_filing_checks(conn, company_id),
                 )
                 identity_breaks.update(id_counts)
-                apply_perimeter(proofs, structures)  # total_debt perimeter (audit R07)
+                apply_perimeter(  # total_debt perimeter (audit R07)
+                    proofs, structures, resolver_flags=resolver_debt_flags(cik)
+                )
                 if write and proofs:
                     refuse_older_code(conn, company_id)
                     if scoped:

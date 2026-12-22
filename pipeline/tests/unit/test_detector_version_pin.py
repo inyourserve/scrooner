@@ -33,6 +33,7 @@ VERDICT_SOURCES = (
     "proof/dims.py",
     "proof/identities.py",
     "proof/perimeter.py",
+    "common/debt_perimeter.py",
     "proof/absent_parts.py",
     "proof/fsn_db.py",
     "common/filer_xbrl_errors.py",
@@ -81,9 +82,15 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # component_part_not_presented v1, legacy_version 0: the rule-scoped re-prove selects exactly the cells it lifts).
 # 2026-12-22: re-pinned at the same floor; b807a539c reverted (perimeter.complete_claim and the DEBT_COMPOSITION_TAGS
 # perimeter parts out, debt_composition back to v1): one total_debt writer, the line_map resolver.
-PINNED_HASH = "b71a4e930ef1f6650893a8777b26e788770d21064926f49fcb7fbb77558ace0a"
+# 2026-12-22: re-pinned at the same floor; the perimeter rule (v2) owns its decision functions and the shared resolver/proof
+# decision common/debt_perimeter.py (now a verdict source): one note-finance-lease location decision with total_debt.py.
+PINNED_HASH = "ca8599edc6dff2509c881093605bc864f7030ef13e5724a3cb2f38e9a9946b79"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "perimeter": (
+        2,
+        "fb245abd2de9c73dc903f5fd4e86d6603d1c27f27bd0c1c1a6f46efe69ab0e7a",
+    ),
     "component_part_not_presented": (
         1,
         "d82c18e71d271c08bf747ebdcaa6de1d0ccde3789e0c0c98e1b05c819ccaf9ce",
@@ -101,8 +108,8 @@ RULE_PINS = {
         "6fee3a6e33de6828137187c573e4f2b4a41866e38275686b5b5814d2a82285b2",
     ),
     "perimeter_family_total": (
-        1,
-        "03e3274e280bcde99105237b485b91f2fdab85d902fbf8a5e9196417d428efc9",
+        2,
+        "6fde22dcb64b2f286b38ef80515364d54fe5e82fd01c08e514c1e70605bb8ae8",
     ),
     "identity_tie": (
         1,
@@ -190,7 +197,7 @@ RULE_VERSIONS = {
     "non_interest_band": 1,
     "filer_xbrl_correction": 1,
     "quarantine_lifted": 1,
-    "perimeter": 1,
+    "perimeter": 2,
     "identities": 1,
     "component_sum_authority": 3,
     "resolver_beats_combined": 6,
@@ -203,7 +210,7 @@ RULE_VERSIONS = {
     "text_stated": 1,
     "debt_composition": 1,
     "identity_costs_and_expenses": 1,
-    "perimeter_family_total": 1,
+    "perimeter_family_total": 2,
     "identity_face_operating_items": 1,
     "component_part_not_presented": 1,
 }

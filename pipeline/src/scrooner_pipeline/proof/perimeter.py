@@ -32,6 +32,12 @@ the PERIMETER: a PROVEN total_debt cell stays PROVEN only if its claim names
 
 A missing part turns PROVEN into DISAGREE, reason perimeter_incomplete, with checks.perimeter =
 {status, missing: [{tag, value, kind}]}. Operating leases are never debt. The pass only ever lowers a verdict.
+
+One decision with the resolver (common/debt_perimeter, 2026-12-22): a note finance lease is inside a claimed debt line
+only by the evidence note_lease_inside names (the filer's location list, read back from the resolver row's flag since
+FSN does not keep it; a calc arc; the LTD tie; an equal claimed debt line; a debt-and-lease total), else owed; a face
+current-debt line is not owed when the claim carries a figure including current maturities that it and a face
+noncurrent line add up to (current_inside_total).
 """
 
 from __future__ import annotations
@@ -40,6 +46,7 @@ import re
 from decimal import Decimal
 from typing import Any
 
+from scrooner_pipeline.common import debt_perimeter as dp
 from scrooner_pipeline.common import instance_facts
 from scrooner_pipeline.common.tag_aliases import with_aliases
 from scrooner_pipeline.proof.fsn import FilingStructure, fsn_ddate
@@ -249,6 +256,7 @@ def missing_parts(
     lease_locations: dict[str, tuple[str, ...]] | None = None,
     instance: dict[instance_facts.Key, instance_facts.InstanceFact] | None = None,
     resolved: list[dict[str, str]] | None = None,
+    extensible_list: str | None = None,
 ) -> list[dict[str, Any]]:
     """Perimeter parts the filing prints at the column that the claim does not name. `resolved` collects the
     lease_in_debt evidence when a lease family is carried by a lease-including debt line."""
@@ -279,6 +287,8 @@ def missing_parts(
             t != tag and _names(claim_tags, t) and _value(s, t, ddate, 0) == v
             for t in SHORT_FACE_TAGS
         ):
+            continue
+        if _current_inside_claimed_total(s, claim_tags, v, ddate):
             continue
         out.append({"tag": tag, "value": str(v), "kind": "face_short_term_debt"})
     in_debt_family = any(c.startswith(LEASE_IN_DEBT_PREFIX) for c in claim_tags)
@@ -313,6 +323,20 @@ def missing_parts(
             if resolved is not None:
                 resolved.append(held)
             continue
+        if total == "FinanceLeaseLiability" and not in_debt_family:
+            kind = _note_lease_inside(
+                s, claim_tags, ddate, owed, lease_locations, extensible_list
+            )
+            if kind is not None:
+                if resolved is not None:
+                    resolved.append(
+                        {
+                            "resolved_by": f"note_lease_inside:{kind}",
+                            "tag": total,
+                            "value": "",
+                        }
+                    )
+                continue
         for t, v in owed:
             if _names(claim_tags, t):
                 continue
@@ -329,6 +353,90 @@ def missing_parts(
 
 
 FAMILY_TOTAL = "lease_family_total"
+# a figure including current maturities, and the face noncurrent lines it can equal with the face current line
+INCL_CURRENT_TAGS = (
+    "LongTermDebt",
+    "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities",
+)
+FACE_NONCURRENT_TAGS = (
+    "LongTermDebtNoncurrent",
+    "LongTermDebtAndCapitalLeaseObligations",
+)
+
+
+def _tol(*vals: Decimal) -> Decimal:
+    from scrooner_pipeline.common.presentation_scale import presentation_scale
+
+    return Decimal("1.5") * Decimal(10) ** presentation_scale(list(vals))
+
+
+def _current_inside_claimed_total(
+    s: FilingStructure, claim_tags: set[str], current: Decimal, ddate
+) -> bool:
+    """VST FY2022: the claim carries LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities 11,971; the face
+    prints LongTermDebtCurrent 38 and LongTermDebtNoncurrent 11,933. The face current line is inside the claimed figure."""
+    face = {ln.tag for ln in s.lines_on("BS")}
+    noncurrent = [
+        nv
+        for t in FACE_NONCURRENT_TAGS
+        if t in face and (nv := _value(s, t, ddate, 0)) is not None
+    ]
+    if not noncurrent:
+        return False
+    for t in INCL_CURRENT_TAGS:
+        if not _names(claim_tags, t):
+            continue
+        tv = _value(s, t, ddate, 0)
+        if tv is not None and dp.current_inside_total(
+            current, noncurrent, tv, _tol(current, tv, *noncurrent)
+        ):
+            return True
+    return False
+
+
+def _note_lease_inside(
+    s: FilingStructure,
+    claim_tags: set[str],
+    ddate,
+    owed: list[tuple[str, Decimal]],
+    lease_locations: dict[str, tuple[str, ...]] | None,
+    extensible_list: str | None,
+) -> str | None:
+    """The shared decision (common/debt_perimeter.note_lease_inside) on this filing's evidence for the finance-lease
+    family: the location list (`lease_locations` naming a claimed line, else the resolver row's recorded answer), calc
+    parents, the LTD tie, an equal claimed debt line, a debt-and-lease total."""
+    fl = sum((v for _t, v in owed), Decimal(0))
+    tags = (
+        "FinanceLeaseLiability",
+        "FinanceLeaseLiabilityCurrent",
+        "FinanceLeaseLiabilityNoncurrent",
+    )
+    locs = {loc for t in tags for loc in (lease_locations or {}).get(t, ())}
+    el = "in" if any(_names(claim_tags, loc) for loc in locs) else extensible_list
+    parents = {p for t in tags for p in s.calc_parents.get(t, set())}
+    claim_vals = {t: v for t in claim_tags if (v := _value(s, t, ddate, 0)) is not None}
+    ltd = _value(s, "LongTermDebt", ddate, 0)
+    face_ltd = sum(
+        (
+            v
+            for t, v in claim_vals.items()
+            if t.startswith("LongTermDebt") and t != "LongTermDebt"
+        ),
+        Decimal(0),
+    )
+    facts = {tag for (tag, dd, qtrs) in s.num if dd == ddate and qtrs == 0}
+    return dp.note_lease_inside(
+        extensible_list=el,
+        calc_parents=parents,
+        debt_lines={p for p in parents if _names(claim_tags, p)},
+        ltd_tie=ltd is not None
+        and bool(face_ltd)
+        and abs(face_ltd - ltd - fl) <= _tol(face_ltd, ltd, fl),
+        equals_debt_line=any(v == fl for v in claim_vals.values()),
+        debt_and_lease_total=any(dp.DEBT_AND_LEASE_TOTAL.match(t) for t in facts),
+    )
+
+
 _LOCATOR_TAG = re.compile(r"\b(?:us-gaap|ifrs-full):([A-Z][A-Za-z0-9]+)")
 
 
@@ -347,8 +455,11 @@ def apply_perimeter(
     structures: dict[str, FilingStructure],
     lease_locations: dict[str, dict[str, tuple[str, ...]]] | None = None,
     instance: dict[instance_facts.Key, instance_facts.InstanceFact] | None = None,
+    resolver_flags: dict[Any, str] | None = None,
 ) -> int:
-    """Post-pass over a company's proofs (in place). Returns the number of cells turned DISAGREE."""
+    """Post-pass over a company's proofs (in place). Returns the number of cells turned DISAGREE. `resolver_flags`
+    {period_end: flags} of the company's total_debt resolver rows: the filer's location-list answer the resolver
+    recorded (FSN does not keep it)."""
     n = 0
     for p in proofs:
         sh = p.shown
@@ -370,6 +481,7 @@ def apply_perimeter(
             (lease_locations or {}).get(s.adsh),
             instance,
             resolved,
+            dp.extensible_list_in_flags((resolver_flags or {}).get(sh.period_end)),
         )
         carried = [x["tag"] for x in resolved if x["resolved_by"] == FAMILY_TOTAL]
         if stated or carried:

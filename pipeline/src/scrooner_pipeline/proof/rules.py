@@ -185,7 +185,24 @@ RULES: dict[str, Rule] = {
             "a tag match alone never proves",
         ),
         Rule("quarantine_lifted", 1, check_keys=("quarantine_lifted",)),
-        Rule("perimeter", 1, check_keys=("perimeter",)),
+        # v2 (2026-12-22): one decision with the resolver (common/debt_perimeter): a note finance lease is inside a claimed
+        # debt line only by the evidence note_lease_inside names (location list read back from the resolver row, calc
+        # arc, LTD tie, equal claimed line, debt-and-lease total), else owed; a face current line inside a claimed figure
+        # including current maturities (current_inside_total, VST FY2022) is not owed
+        Rule(
+            "perimeter",
+            2,
+            check_keys=("perimeter",),
+            owners=(
+                "proof/perimeter.py:apply_perimeter",
+                "proof/perimeter.py:_current_inside_claimed_total",
+                "proof/perimeter.py:_note_lease_inside",
+                "common/debt_perimeter.py:note_lease_inside",
+                "common/debt_perimeter.py:extensible_list_in_flags",
+                "common/debt_perimeter.py:current_inside_total",
+            ),
+            data_points=("total_debt",),
+        ),
         # the cross-cell identities run over every served cell of a period (apply_identities)
         Rule("identities", 1, check_keys=("identity",), applies=_always),
         # M1 review 2026-11-29: narrow rules, so the rule-scoped re-prove selects only the cells they judged (a bump of
@@ -252,7 +269,7 @@ RULES: dict[str, Rule] = {
         ),
         Rule(
             "perimeter_family_total",
-            1,
+            2,  # v2 (2026-12-22): missing_parts calls the shared note-lease decision (rule perimeter v2)
             legacy_version=0,
             check_keys=("perimeter_family_total",),
             owners=(
