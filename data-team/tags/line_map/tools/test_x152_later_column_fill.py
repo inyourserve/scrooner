@@ -1,4 +1,4 @@
-"""X151: a year with no 10-K of its own is filled from the earliest later filing that prints its column, and the column dates follow
+"""X152: a year with no 10-K of its own is filled from the earliest later filing that prints its column, and the column dates follow
 the filing's own columns, not a 365-day grid (HUT fiscal-year change; GEHC year printed only by a later 10-K)."""
 import standard_inputs as si
 
