@@ -85,7 +85,11 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # 2026-12-22: re-pinned at the same floor; the perimeter rule (v2) owns its decision functions and the shared resolver/proof
 # decision common/debt_perimeter.py (now a verdict source): one note-finance-lease location decision with total_debt.py.
 # Same day: v3, the company's own location list (other filings 'in') is an evidence kind (32-filing sample, seed 20261222).
-PINNED_HASH = "8c15d2deb6db6abf7a9cf3a142580f598c02d446a869243df8adac725971d9dd"
+# 2026-12-22 (Stage 4 Prove): re-pinned at the same floor; shown.stated_family_concepts moved under the new rule
+# derived_parts (its owner; it also loads the derived-not-printed family's concepts). Its body leaves the floor hash; the
+# verdicts that change are the rule's (cells with no proof row before, and the derived FY/instant cells it selects;
+# legacy_version 0, so the rule-scoped re-prove selects exactly them).
+PINNED_HASH = "c10a6fcac63ff9a4e8fdd84804600f10d34603c68078586f67796ccac6afb774"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "perimeter": (
@@ -172,6 +176,10 @@ RULE_PINS = {
         1,
         "ce3fc78c8168e0f76a0d48d45e3c3d398a96879fd32916ce905fe11d16ab8c7b",
     ),
+    "derived_parts": (
+        1,
+        "80b7cce95c7d404db69a73ae9ca81eb8055a0abd49b361c8f45bdeef784d0dc4",
+    ),
 }
 
 
@@ -214,6 +222,7 @@ RULE_VERSIONS = {
     "perimeter_family_total": 3,
     "identity_face_operating_items": 1,
     "component_part_not_presented": 1,
+    "derived_parts": 1,
 }
 
 

@@ -105,6 +105,12 @@ def _printed_zero_cell(shown: Any) -> bool:
     )
 
 
+def _derived_parts_cell(shown: Any) -> bool:
+    from scrooner_pipeline.proof.derived_parts import selects
+
+    return selects(shown)
+
+
 def _element_family_dp(shown: Any) -> bool:
     from scrooner_pipeline.proof.prove import ELEMENT_FAMILY
 
@@ -390,6 +396,43 @@ RULES: dict[str, Rule] = {
             "part read from the shown value's own filing (prove_component), then the perimeter post-pass requires the "
             "face short-term debt lines and the finance-lease liability (founder 2026-11-04); a tag outside the "
             "composition stays UNCHECKED",
+        ),
+        # Stage 4 Prove (2026-12-22): 13,302 badged derived FY/instant cells had no proof path (prove_derived reaches
+        # quarters only)
+        Rule(
+            "derived_parts",
+            1,
+            legacy_version=0,
+            check_keys=("derived_parts",),
+            applies=_derived_parts_cell,
+            owners=(
+                "proof/derived_parts.py:base",
+                "proof/derived_parts.py:selects",
+                "proof/derived_parts.py:_uom",
+                "proof/derived_parts.py:total",
+                "proof/derived_parts.py:element_value",
+                "proof/derived_parts.py:_cell_part",
+                "proof/derived_parts.py:gross_profit_parts",
+                "proof/derived_parts.py:total_liabilities_parts",
+                "proof/derived_parts.py:pair_parts",
+                "proof/derived_parts.py:candidates",
+                "proof/derived_parts.py:prove_derived_parts",
+                "proof/derived_parts.py:apply_derived_parts",
+                "mapper/derived_cells.py:_total_liabilities",
+                "proof/shown.py:stated_family_concepts",
+            ),
+            data_points=(
+                "gross_profit",
+                "total_liabilities",
+                "shares_outstanding",
+                "stockholders_equity",
+                "comprehensive_income",
+            ),
+            note="v1: a derived-not-printed FY or instant cell (no source fact; gross profit C1, total liabilities C2, "
+            "the DERIVED_DIRECT pairs) is PROVEN when ONE filing proves every part (a PROVEN cell located in it, or an "
+            "undimensioned face value of it at the column) and the signed sum equals the shown value exactly; else "
+            "UNCHECKED derived_parts_unproven / derived_parts_differ. shown.stated_family_concepts loads the "
+            "derived-not-printed family (2,135 shares_outstanding cells had no proof row)",
         ),
         # stated zero (ruling 2026-11-16): a cell served from a zero the filing states, value_source stated_zero
         Rule(
