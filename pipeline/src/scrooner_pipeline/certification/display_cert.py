@@ -2226,12 +2226,26 @@ def _year_end(entry: str) -> tuple[str, int | None]:
     return d, (int(q) if q else None)
 
 
+def own_line_tags(
+    part_tags: Iterable[str], tag_tags: Iterable[str] = ()
+) -> frozenset[str]:
+    """The tags of a shown cell's OWN line, the one definition the approver (row_tags) and the hide audit (rule 4)
+    share: the cell's single tag, or its parts when every part is the same tag (class members of one line). A cell
+    whose parts name two or more tags is a derived value: its parts are other lines (revenue under gross profit, net
+    interest under interest expense, issued and treasury under shares outstanding), and a filing that prints one of
+    them does not print the row (rule own_line_only, 2026-12-22). Pure."""
+    parts = {t for t in part_tags if t}
+    if len(parts) >= 2:
+        return frozenset()
+    return frozenset(parts or {t for t in tag_tags if t})
+
+
 def row_tags(cells: list[Cell], dp: str) -> frozenset[str]:
-    """The tags that print this row: its tag family plus every tag its shown cells cite."""
+    """The tags that print this row: its tag family plus the own-line tag of every shown cell (own_line_tags)."""
     tags = set(HIDE_FAMILY.get(dp, ())) | set(YEAR_HIDE_FAMILY.get(dp, ()))
     for c in cells:
         if c.data_point == dp and c.display == SHOWN:
-            tags |= {t.tag for t in terms(c) if t.tag}
+            tags |= own_line_tags(t.tag for t in terms(c))
     return frozenset(tags)
 
 

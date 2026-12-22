@@ -42,6 +42,7 @@ from scrooner_pipeline.certification.display_cert import (
     LINE_NOT_PURE,
     YEAR_HIDE_FAMILY,
     full_search_evidenced,
+    own_line_tags,
 )
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.mapper import comparative_guard as cg
@@ -469,22 +470,26 @@ _SHOWN = "SHOWN_VALUE"
 _HIDDEN_YEAR = "HIDDEN_YEAR"
 
 
-def cell_tags(r: dict[str, Any]) -> set[str]:
-    """The bare tags a cell cites: its parts, else its tag column (comma-separated). Pure."""
-    raw = [p for p in (r.get("parts") or "").split(";") if p.strip()]
-    if not raw:
-        raw = [t for t in (r.get("tag") or "").split(",") if t.strip()]
-    out = set()
+def _bare_tags(raw: Iterable[str]) -> list[str]:
+    out = []
     for t in raw:
         m = _PART_TAG_RE.match(t.strip())
         if m:
-            out.add(m.group(1))
+            out.append(m.group(1))
     return out
+
+
+def cell_tags(r: dict[str, Any]) -> set[str]:
+    """The bare tags of a cell's OWN line (display_cert.own_line_tags, the approver's definition): its single tag or
+    tag column, never the parts of a derived value. Pure."""
+    parts = [p for p in (r.get("parts") or "").split(";") if p.strip()]
+    tagcol = [t for t in (r.get("tag") or "").split(",") if t.strip()]
+    return set(own_line_tags(_bare_tags(parts), _bare_tags(tagcol)))
 
 
 def row_tags(rows: Iterable[dict[str, Any]]) -> dict[tuple[int, str], set[str]]:
     """(company id, data point) -> the tags that print the row: the approver's family lists (HIDE_FAMILY,
-    YEAR_HIDE_FAMILY) plus every tag a SHOWN cell of the row cites. Mirrors display_cert.row_tags. Pure."""
+    YEAR_HIDE_FAMILY) plus the own-line tag of every SHOWN cell of the row. Mirrors display_cert.row_tags. Pure."""
     out: dict[tuple[int, str], set[str]] = {}
     for r in rows:
         dp = r.get("data_point") or ""
