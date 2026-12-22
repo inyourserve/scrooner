@@ -379,3 +379,107 @@ def test_state_rows_write_grain_q_with_badge_and_derived_parts():
         ("2024-09-28", "FY")
     ]  # the FY cell of the same end keeps its own key and no evidence text
     assert f[i["evidence"]] is None and f[i["badge"]] == "as_printed"
+
+
+# ---- quarter-end balance-sheet instants (grain I at a quarter end) ------------------------------------------------
+
+
+def _qi(dp="total_assets", end="2024-03-30", cls="PROVEN", value="350000", **kw):
+    r = _q(
+        dp=dp,
+        end=end,
+        cls=cls,
+        value=value,
+        tag="Assets",
+        period_start=end,
+        fiscal_period="Q2",
+        _grain="I",
+        _quarter_instant=True,
+        _proof_name=dp,
+    )
+    r.update(kw)
+    return r
+
+
+def test_instant_presence_is_the_own_balance_sheet_only():
+    fl = [(date(2024, 3, 31), "A2", "10-Q"), (date(2025, 3, 31), "B2", "10-Q")]
+    own = t100.quarter_presence(fl, date(2024, 3, 30), date(2024, 3, 30), instant=True)
+    assert own["presenting"][0] == "A2"
+    # a balance sheet's comparative column is the prior year end, never the prior-year quarter end
+    gone = t100.quarter_presence(
+        fl[1:], date(2024, 3, 30), date(2024, 3, 30), instant=True
+    )
+    assert gone["presenting"] is None and "balance sheet" in gone["evidence"]
+    dur = t100.quarter_presence(fl[1:], date(2024, 1, 1), date(2024, 3, 30))
+    assert dur["presenting"][0] == "B2"
+
+
+def test_printed_quarter_instant_is_shown_with_the_fy_instant_badge():
+    q = _qi()
+    t100.apply_quarter_display(
+        [q], [_fy(dp="total_assets", end="2023-09-30", tag="Assets")]
+    )
+    assert (q["display"], q["badge"]) == (t100.SHOWN_VALUE, "as_printed")
+
+
+def test_quarter_instant_is_never_derived():
+    fam = _qi(_family="company_tag_map:derived_not_printed")
+    chk = _qi(_checks=_derived_checks(ytd="350001", prior="1"))
+    summed = _qi(
+        dp="total_debt",
+        tag="LongTermDebt,ShortTermBorrowings",
+        parts="LongTermDebt=300@0000000001-24-000008#R2; ShortTermBorrowings=50@0000000001-24-000008#R2",
+        value="350",
+        accession="0000000001-24-000008",
+    )
+    t100.apply_quarter_display([fam, chk, summed], [])
+    for r in (fam, chk, summed):
+        assert r["display"] == t100.OPEN and r["reason_code"] == t100.Q_INSTANT_DERIVED
+    # the same sum on a duration quarter is badged derived:sum(...) and shown
+    capex = _q(
+        dp="capex",
+        end="2024-03-30",
+        tag="A,B",
+        parts="A=3@0000000001-24-000008#R2; B=2@0000000001-24-000008#R2",
+        value="5",
+        accession="0000000001-24-000008",
+    )
+    t100.apply_quarter_display([capex], [])
+    assert capex["display"] == t100.SHOWN_VALUE and capex["badge"].startswith(
+        "derived:"
+    )
+
+
+def test_unpresented_quarter_instant_is_hidden_and_keys_are_flagged():
+    h = _qi(
+        cls="BLANK",
+        value="",
+        _q_presence={
+            "presenting": None,
+            "first_10q": (date(2015, 3, 31), "A1"),
+            "before_first": False,
+            "evidence": "no 10-Q or 10-K ... balance sheet",
+            "evidence_accession": "A9",
+        },
+    )
+    t100.apply_quarter_display([h], [])
+    assert (h["display"], h["hide_class"], h["accession"]) == (
+        t100.HIDDEN_YEAR,
+        t100.HC_PRE_FILING,
+        "A9",
+    )
+    rows = cds.state_rows([h], [], "r", "v")
+    assert rows[0][3] == "I"
+    assert cds.quarter_instant_keys([h, _q()]) == frozenset(
+        {(7, "total_assets", "2024-03-30", "I")}
+    )
+
+
+def test_quarter_instant_never_takes_a_year_end_key():
+    q2 = QP(2024, "Q2", date(2024, 1, 1), date(2024, 3, 30))
+    q4 = QP(2024, "Q4", date(2024, 6, 30), date(2024, 9, 28))
+    assert t100.quarter_instant_cell(q2, {"2024-09-28"})
+    assert not t100.quarter_instant_cell(q4, set())
+    assert not t100.quarter_instant_cell(
+        q2, {"2024-03-30"}
+    )  # an FY instant already holds that date

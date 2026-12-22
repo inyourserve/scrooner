@@ -331,8 +331,21 @@ def queue_rows(
     return out
 
 
+def quarter_instant_keys(rows: Iterable[Mapping[str, Any]]) -> frozenset[tuple]:
+    """Table keys (company, data point, period end, 'I') of the quarter-end balance-sheet cells (_quarter_instant):
+    grain I rows that belong to the quarter view and wait for 0144 with the Q rows. Pure."""
+    return frozenset(
+        (r["company_id"], r["data_point"], r["period_end"], row_grain(r))
+        for r in rows
+        if r.get("_quarter_instant")
+    )
+
+
 def write_display_state(
-    conn: Any, table_rows: list[tuple], with_badges: bool | None = None
+    conn: Any,
+    table_rows: list[tuple],
+    with_badges: bool | None = None,
+    quarter_keys: frozenset[tuple] | set[tuple] = frozenset(),
 ) -> Written:
     """Scoped delete-then-insert, one transaction per company. Returns {company_id: rows written} (a Written dict).
     The caller passes a connection that is not read-only. Writes COLUMNS, plus BADGE_COLUMNS when with_badges (default:
@@ -341,8 +354,9 @@ def write_display_state(
     OPEN ops.exception_queue row (exception_queue.UPSERT) in the same company transaction, so no demotion is silent.
     With the badge columns and analytics.shown_cell_store (0143), the company's serving rows are rewritten in that same
     transaction (refresh_store_rows), so a page never reads display rows and serving rows from different writes.
-    Quarter rows (grain Q) are written only when the grain CHECK admits Q (0144); otherwise they are dropped and counted in
-    .quarters_skipped."""
+    Quarter rows (grain Q, and the quarter-end instants named by `quarter_keys`, quarter_instant_keys) are written only
+    when the grain CHECK admits Q (0144): the quarter view switches on in one step. Otherwise they are dropped and counted
+    in .quarters_skipped."""
     from scrooner_pipeline.certification import exception_queue as eq
 
     if with_badges is None:
@@ -350,10 +364,12 @@ def write_display_state(
     # grain Q needs pending 0144 (the grain CHECK admits 'Q'); until it is applied the quarter rows are not written, so the
     # FY and I rows of the same company transaction never fail on the CHECK
     skipped = 0
-    if any(t[3] == QUARTER_GRAIN for t in table_rows) and not quarter_grain_allowed(
-        conn
-    ):
-        kept = [t for t in table_rows if t[3] != QUARTER_GRAIN]
+
+    def _is_quarter(t: tuple) -> bool:
+        return t[3] == QUARTER_GRAIN or tuple(t[:4]) in quarter_keys
+
+    if any(_is_quarter(t) for t in table_rows) and not quarter_grain_allowed(conn):
+        kept = [t for t in table_rows if not _is_quarter(t)]
         skipped = len(table_rows) - len(kept)
         table_rows = kept
     demoted: list[tuple] = []
