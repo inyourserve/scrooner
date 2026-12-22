@@ -12,6 +12,12 @@ from decimal import Decimal as D
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from resolve import parse, face, note_facts, tol
 
+
+def _cell_rules():
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'pipeline', 'src'))
+    from scrooner_pipeline.mapper import cell_rules
+    return cell_rules
+
 TOTAL = re.compile(r'^NetCashProvidedByUsedIn(Operating|Investing|Financing)Activities(ContinuingOperations|DiscontinuedOperations)?$')
 SEC = {'Operating': 'O', 'Investing': 'I', 'Financing': 'F'}
 
@@ -260,7 +266,8 @@ def resolve_cf(f, notes):
         ln = [l for l in op if l['tag'] in spec['fam']]
         ln = sorted(ln, key=lambda l: spec['fam'].index(l['tag']))[:1]
         if not ln:
-            cl = [l for l in op if l['custom'] and re.search(spec['label'], l['lb'])]
+            cl = [l for l in op if l['custom'] and re.search(spec['label'], l['lb'])
+                  and not (dp == 'cf_ar_change' and _cell_rules().non_trade_receivable(l['lb']))]   # CG consolidated funds, OSBC accrued interest (population audit 2026-12-21)
             ln = cl if len(cl) == 1 else []
         if not ln and dp == 'cf_ar_change':   # the receivables line filed under the other-receivables element (GEV 'current receivables'), never a vendor/other line beside a trade line
             orl = [l for l in op if l['tag'] == 'IncreaseDecreaseInOtherReceivables' and re.search(r'(?i)receivable', l['lb']) and not re.search(r'(?i)other|vendor|non-?trade|related', l['lb'])]

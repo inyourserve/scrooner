@@ -11,6 +11,7 @@ Pure apart from the source's reads; Decimal end to end.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Iterable
@@ -164,3 +165,54 @@ def other_income_band(
     else:
         return None
     return status, sum((v for v, _ in use), Decimal(0)), [ln for _, ln in use], note
+
+
+# ---- accounts_receivable / cf_ar_change: trade receivables only (population audit 2026-12-21, read 2026-12-22)
+# The registry definition (data_points.csv accounts_receivable) is trade accounts receivable, net; fallback step 2 (X16) is
+# the narrow receivable fact of the same filing. Two errors of one class: a face line that holds more than trade receivables
+# served whole (SIRI 'Receivables, net' AccountsNotesAndLoansReceivableNetCurrent 722M beside AccountsReceivableNetCurrent
+# 626M; WES AccountsAndOtherReceivablesNetCurrent; III 'Accounts receivable and contract assets'), and a receivable line
+# that is not a trade receivable served by its label (PFLT 'Receivable for investments sold', DBB 'LME commodity futures
+# contracts receivable', CG 'other receivables held at Consolidated Funds', OSBC 'accrued interest receivable and other
+# assets'; MO 2022 'Receivable from the sale of IQOS System commercialization rights').
+NARROW_TRADE_AR = "AccountsReceivableNetCurrent"
+NON_TRADE_RECEIVABLE = re.compile(
+    r"(?i)\b(investments?|securities) sold\b|from the sale of|commercialization rights|\bfutures\b|\bderivative"
+    r"|accrued interest|\binterest receivable|consolidated funds|income tax|\bbrokerage\b|\bbrokers?\b|clearing"
+)
+
+
+def non_trade_receivable(label: str | None) -> bool:
+    """True when a line's own label names a receivable that is not a trade receivable: it never serves accounts_receivable
+    or cf_ar_change, whatever its element or the role's custom-label match."""
+    return bool(NON_TRADE_RECEIVABLE.search(label or ""))
+
+
+def _unit(v: Decimal) -> int:
+    """The power of ten a filed figure is rounded to (722000000 -> 6; 192606000 -> 3)."""
+    v = abs(v)
+    if v == 0 or v != v.to_integral_value():
+        return 0
+    n, k = int(v), 0
+    while n % 10 == 0:
+        n //= 10
+        k += 1
+    return k
+
+
+def narrow_trade_receivable(
+    face_tag: str, face_value: Decimal, notes: dict[str, Decimal]
+) -> tuple[str, Decimal] | None:
+    """X16 for accounts_receivable: when the face line serving the cell is not the narrow trade element and the same
+    filing reports AccountsReceivableNetCurrent undimensioned at the balance-sheet date, smaller than the face line, the
+    face line holds more than trade receivables and the narrow fact is the data point. Guards (as X16): a part is never
+    larger than its line, never equal to it (then the face line is the trade line), never coarser-rounded than the line.
+    Returns (element, value) or None (the face line stands)."""
+    if face_tag == NARROW_TRADE_AR:
+        return None
+    v = notes.get(NARROW_TRADE_AR)
+    if v is None or v <= 0 or face_value is None or face_value <= 0:
+        return None
+    if v >= face_value or _unit(v) > _unit(face_value):
+        return None
+    return NARROW_TRADE_AR, v

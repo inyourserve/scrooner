@@ -118,6 +118,24 @@ def inventory_header_sum(bs, r, notes=None):
 SALE_RECV = re.compile(r'(?i)from the sale of|commercialization rights')   # MO 2022: 'Receivable from the sale of IQOS System commercialization rights' is not a trade receivable
 
 
+def _cell_rules():
+    sys.path.insert(0, os.path.join(HERE, '..', '..', '..', '..', 'pipeline', 'src'))
+    from scrooner_pipeline.mapper import cell_rules
+    return cell_rules
+
+
+def _trade_ar(r, notes):
+    """accounts_receivable is trade receivables (registry step 2, X16; population audit 2026-12-21 SIRI, WES, III): a mapped face line
+    that holds more than the narrow AccountsReceivableNetCurrent fact the filing reports yields to it (mapper.cell_rules.narrow_trade_receivable)."""
+    if not r or r.get('status') != 'mapped' or r.get('rule') != 'face': return r
+    t = r['nodes'].split('=')[0]
+    hit = _cell_rules().narrow_trade_receivable(t, D(r['value']), notes or {})
+    if not hit: return r
+    nt, v = hit
+    return dict(status='mapped', value=v, nodes=f"{nt}={v} [NOTE]", rule='note_split',
+                why=f"the face line {r['nodes']} holds more than trade receivables: the filing reports {nt}={v} undimensioned at the balance-sheet date, the data point's part of that line (registry step 2, X16; population audit 2026-12-21)")
+
+
 def pick(R, lines, notes, dp):
     """First alternative (rank order) that holds the role among `lines`; then combined; then custom label; then the instant note fact."""
     alts = [a.split('+') for a in R['alternatives'].split('|') if a]
@@ -133,7 +151,8 @@ def pick(R, lines, notes, dp):
             return dict(status='mapped' if len(ls) == 1 else 'component_sum', value=sum(l['val'] for l in ls), nodes='; '.join(f"{l['tag']}={l['val']} [R{l['rep']}.htm:{l['ln']}]" for l in ls),
                         why=f"BS face {'+'.join(parts)} by position (printed {'above AssetsCurrent' if dp in ('cash_and_equivalents', 'accounts_receivable', 'inventory') else 'in its section'}; the tag ranks)", rule='face')
     if R['custom_label']:
-        cl = [l for l in lines if l['custom'] and re.search(R['custom_label'], l['lb'], re.I) and not SALE_RECV.search(l['lb'])]
+        cl = [l for l in lines if l['custom'] and re.search(R['custom_label'], l['lb'], re.I) and not SALE_RECV.search(l['lb'])
+              and not (dp == 'accounts_receivable' and _cell_rules().non_trade_receivable(l['lb']))]
         if len(cl) == 1:
             l = cl[0]
             if WIDER_LB.search(l['lb']):   # WELL 'Receivables and other assets' (wave 4A WRONG served value): the line holds other items too
@@ -299,6 +318,7 @@ def resolve_family(f, notes):
             elif dp == 'accounts_payable': lines = liab
             else: lines = whole_assets
             r = pick(R, lines, notes, dp)
+            if dp == 'accounts_receivable': r = _trade_ar(r, notes)
             if dp == 'cash_and_equivalents': r = cash_subtotal(r, lines, arcs)
             if dp == 'inventory': r = inventory_header_sum(bs, r, notes) or r
         if r is None:

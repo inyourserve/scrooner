@@ -1251,3 +1251,52 @@ def test_x146_combined_badged_lines_leave_an_expense_line_out_of_interest_income
     assert 'interest_income' in resolve_all.combined_placeholder_dps()
     r = resolve_all.apply_combined_badged_lines([row('interest_income')], [f])[0]
     assert r['status'] == 'combined' and 'label_direction' in r['flags']
+
+
+# ---- trade receivables only (population audit 2026-12-21; mapper.cell_rules.narrow_trade_receivable / non_trade_receivable)
+def _custom(f, *tags):
+    for t in tags: f['lines'] = f['lines'].replace(f'|{t}|0|', f'|{t}|1|')
+    return f
+
+
+def test_wider_receivable_face_line_yields_to_the_narrow_trade_fact_population_audit_2026_12_21():
+    # SIRI FY2021 'Receivables, net' (AccountsNotesAndLoansReceivableNetCurrent) 722M; the filing's AccountsReceivableNetCurrent 626M
+    import resolve_bs
+    f = filing([('BS', 'AccountsNotesAndLoansReceivableNetCurrent', 'Receivables, net', 722000000), ('BS', 'AssetsCurrent', 'Total current assets', 3000000000),
+                ('BS', 'Assets', 'Total assets', 30000000000)])
+    r = resolve_bs.resolve_family(f, {'AccountsReceivableNetCurrent': D(626000000)})['accounts_receivable']
+    assert (r['status'], r['value']) == ('mapped', D(626000000)) and 'AccountsReceivableNetCurrent' in r['nodes']
+    # the face line stands: no narrow fact, a narrow fact equal to it, or one coarser-rounded than it
+    for notes in ({}, {'AccountsReceivableNetCurrent': D(722000000)}):
+        assert resolve_bs.resolve_family(f, notes)['accounts_receivable']['value'] == D(722000000)
+    g = filing([('BS', 'AccountsAndOtherReceivablesNetCurrent', 'Accounts receivable, net', 223021000), ('BS', 'AssetsCurrent', 'Total current assets', 900000000),
+                ('BS', 'Assets', 'Total assets', 9000000000)])
+    assert resolve_bs.resolve_family(g, {'AccountsReceivableNetCurrent': D(190000000)})['accounts_receivable']['value'] == D(223021000)
+    assert resolve_bs.resolve_family(g, {'AccountsReceivableNetCurrent': D(192606000)})['accounts_receivable']['value'] == D(192606000)
+
+
+def test_non_trade_receivable_lines_never_serve_accounts_receivable_population_audit_2026_12_21():
+    # PFLT 'Receivable for investments sold' (BDC), DBB 'LME Commodity Futures Contracts receivable'
+    import resolve_bs
+    for tag, lb in (('ReceivableForInvestmentsSold', 'Receivable for investments sold'), ('TradingAssets', 'LME Commodity Futures Contracts receivable')):
+        f = _custom(filing([('BS', tag, lb, 3441000), ('BS', 'Assets', 'Total assets', 1000000000)]), tag)
+        r = resolve_bs.resolve_family(f, {})['accounts_receivable']
+        assert r['status'] != 'mapped' or r['value'] != D(3441000)
+    f = _custom(filing([('BS', 'xx_Receivables', 'Accounts receivable', 3441000), ('BS', 'Assets', 'Total assets', 1000000000)]), 'xx_Receivables')
+    assert resolve_bs.resolve_family(f, {})['accounts_receivable']['value'] == D(3441000)
+
+
+def test_non_trade_receivable_change_never_serves_cf_ar_change_population_audit_2026_12_21():
+    # CG FY2024: 'Change in other receivables held at Consolidated Funds' 99.5M beside the company's own 'Change in due from affiliates and
+    # other receivables' 27.6M; OSBC 'accrued interest receivable and other assets' (bank)
+    head = [('CF', 'NetIncomeLoss', 'Net income', 700)]
+    tail = [('CF', 'NetCashProvidedByUsedInOperatingActivities', 'Net cash provided by operating activities', 907)]
+    f = _custom(filing(head + [('CF', 'cg_IncreaseDecreaseOtherReceivablesHeldAtConsolidatedFunds', 'Change in other receivables held at Consolidated Funds', 99500000),
+                               ('CF', 'cg_IncreaseDecreaseDueFromAffiliatesAndOtherReceivables', 'Change in due from affiliates and other receivables', 27600000)] + tail),
+                'cg_IncreaseDecreaseOtherReceivablesHeldAtConsolidatedFunds', 'cg_IncreaseDecreaseDueFromAffiliatesAndOtherReceivables')
+    r = resolve_cf(f, {})['cf_ar_change']
+    assert (r['status'], D(r['value'])) == ('mapped', D(27600000))
+    g = _custom(filing(head + [('CF', 'osbc_IncreaseDecreaseInAccruedInterestReceivableAndOtherAssets', 'Change in accrued interest receivable and other assets', 53000)] + tail),
+                'osbc_IncreaseDecreaseInAccruedInterestReceivableAndOtherAssets')
+    r = resolve_cf(g, {})['cf_ar_change']
+    assert r['status'] != 'mapped' or D(r['value']) != D(53000)

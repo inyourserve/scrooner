@@ -3198,7 +3198,7 @@ if __name__ == '__main__':
             r['flags'] = ';'.join(y for y in (r.get('flags', ''), 'location_total') if y)
     # a receivable/payable read from a note fact while the face line carries a member-only fact: the face line wins (COP AR)
     for r in rows:
-        if r['data_point'] in ('accounts_receivable',) and '[NOTE]' in (r.get('nodes') or '') and r['status'] == 'mapped':
+        if r['data_point'] in ('accounts_receivable',) and '[NOTE]' in (r.get('nodes') or '') and r['status'] == 'mapped' and 'note_split' not in (r.get('flags') or '').split(';'):   # a trade-receivable split (resolve_bs._trade_ar) is not the COP case
             mf = [(t, m) for (a_, t), m in MF.items() if a_ == r['accession'] and t in ('AccountsAndNotesReceivableNet', 'AccountsReceivableNetCurrent', 'ReceivablesNetCurrent')]
             if mf:
                 t = mf[0][0]; v = note_facts(notefacts[r['accession']])[(t, 0)]
