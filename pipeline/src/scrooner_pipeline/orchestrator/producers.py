@@ -337,6 +337,149 @@ def display_contract_lag(conn: psycopg.Connection, members) -> int:
     return new
 
 
+# Served data built under an older resolver or template (2026-12-22). The sweep compares detector, resolver rows and filings;
+# the plan reacts to new filings, rank entries and rule-file diffs. Nothing compared what canonical_fact HOLDS with what the
+# company's current resolver file and template say it should hold, so a company whose stage 3 last wrote under an older
+# template, a silently failed tagmap-plan (a46353d6a: PCAR "done" 2026-12-09 with no canonical_fact row) or an older loader
+# was never re-resolved. This producer re-plans stage 3 for them, highest rank first, `cap` new events per plan run.
+STALE_RESOLVE_CAP = 150
+STALE_RESOLVE_CHUNK = 500
+STALE_RESOLVE_TIMEOUT_MS = 300_000
+SERVING_DECISIONS = frozenset({"mapped", "component_sum", "derived_not_printed"})
+DATA_WINDOW_START = "2015-01-01"  # invariant I11: the loader writes nothing earlier, so an earlier-only value is not a gap
+TEMPLATE_SQL = """select company_id, max(template_version), array_agg(distinct data_point) from analytics.company_data_point_template
+   where in_template and company_id = any(%s) group by company_id"""
+# one index probe per (company, concept) on canonical_fact's (company_id, canonical_concept_id, period_id) key (the lateral
+# LIMIT 1 forces it): ~27 s per 500 companies. A group-by, or a plain EXISTS (planned as a seq scan and sort of all ~8M rows),
+# took 200-370 s for 1,000 companies (2026-12-22).
+CONCEPTS_SQL = """select c.id, cc.name from unnest(%s::bigint[]) as c(id) cross join analytics.canonical_concept cc
+   cross join lateral (select 1 from analytics.canonical_fact f
+                       where f.company_id = c.id and f.canonical_concept_id = cc.id limit 1) hit"""
+RANK_BANDS = (100, 250, 500, 1000, 2000, 5000)
+
+
+def rank_band(rank: int) -> str:
+    lo = 1
+    for hi in RANK_BANDS:
+        if rank <= hi:
+            return f"{lo}-{hi}"
+        lo = hi + 1
+    return f"{lo}+"
+
+
+def resolver_served_points(ticker: str, root: Path = ROOT) -> set[str]:
+    """Data points the company's current resolver file serves a value for, inside the data window (decision in
+    SERVING_DECISIONS, value non-empty, period_end >= DATA_WINDOW_START). Empty when the file is absent."""
+    import csv
+
+    p = root / f"data-team/tags/line_map/resolver/{ticker}.csv"
+    if not p.is_file():
+        return set()
+    with p.open(newline="", encoding="utf-8") as fh:
+        return {
+            r["data_point"]
+            for r in csv.DictReader(fh)
+            if r.get("decision") in SERVING_DECISIONS
+            and (r.get("value") or "").strip()
+            and (r.get("period_end") or "") >= DATA_WINDOW_START
+        }
+
+
+def stale_resolves(
+    conn: psycopg.Connection,
+    members,
+    root: Path = ROOT,
+    *,
+    cap: int = STALE_RESOLVE_CAP,
+    chunk: int = STALE_RESOLVE_CHUNK,
+    timeout_ms: int = STALE_RESOLVE_TIMEOUT_MS,
+) -> dict[str, Any]:
+    """One stage-3 rule_version event per SERVED cohort company whose canonical_fact lacks a data point that is both in its
+    current template (analytics.company_data_point_template, in_template) and served by its current resolver file. Members
+    with a queued or running item or an open dead letter are left alone (that item or its owner comes first). The event is
+    keyed on (template version, resolver rows sha, the missing data points), so a re-resolve that cannot close a gap with
+    the same inputs is never planned again; a new resolver file, template or gap re-opens it. Rank order, at most `cap` NEW
+    events per call. Returns {"stale", "events", "missing_points", "by_rank"} (stale counts every lagging member)."""
+    # concept names a data point is written under
+    from scrooner_pipeline.mapper.company_tag_map_plan import _candidates
+
+    from .versions import resolver_rows_sha
+
+    out: dict[str, Any] = {"stale": 0, "events": 0, "missing_points": 0, "by_rank": {}}
+    if any(
+        conn.execute("select to_regclass(%s)", (t,)).fetchone()[0] is None
+        for t in (
+            "analytics.company_data_point_template",
+            "analytics.canonical_fact",
+            "analytics.canonical_concept",
+        )
+    ):
+        return out  # a bare database: nothing served to compare
+    served = {r[0] for r in conn.execute("select cik from ops.company_served_version")}
+    busy = {
+        r[0]
+        for r in conn.execute(
+            """select cik from ops.work_dead_letter where resolved_at is null
+               union select cik from ops.work_item where not dry_run
+                 and status in ('pending','retry_wait','running','blocked_on_ingest','blocked_on_resolver')"""
+        )
+    }
+    cands = sorted(
+        (
+            m
+            for m in members
+            if m.cik in served
+            and m.cik not in busy
+            and m.ticker.strip()
+            and (root / f"data-team/tags/line_map/resolver/{m.ticker}.csv").is_file()
+        ),
+        key=lambda m: m.rank,
+    )
+    ids = [m.company_id for m in cands]
+    tmpl: dict[int, tuple[str, list[str]]] = {}
+    have: dict[int, set[str]] = {}
+    for i in range(0, len(ids), chunk):
+        part = ids[i : i + chunk]
+        for cid, tv, dps in _read_capped(conn, TEMPLATE_SQL, (part,), timeout_ms):
+            tmpl[cid] = (tv, dps)
+        for cid, name in _read_capped(conn, CONCEPTS_SQL, (part,), timeout_ms):
+            have.setdefault(cid, set()).add(name)
+    stale, new, points = [], 0, 0
+    by_rank: dict[str, int] = {}
+    for m in cands:
+        if m.company_id not in tmpl:
+            continue  # no template: seed_templates' job, not a re-resolve
+        tv, dps = tmpl[m.company_id]
+        names = have.get(m.company_id, set())
+        want = set(dps) & resolver_served_points(m.ticker, root)
+        missing = sorted(d for d in want if not any(c in names for c in _candidates(d)))
+        if not missing:
+            continue
+        stale.append(m)
+        points += len(missing)
+        band = rank_band(m.rank)
+        by_rank[band] = by_rank.get(band, 0) + 1
+        if new >= cap:
+            continue
+        with conn.transaction():
+            new += emit_event(
+                conn,
+                cik=m.cik,
+                cause="rule_version",
+                versions={
+                    "stale_resolve": {
+                        "template": tv,
+                        "resolver_rows": resolver_rows_sha(m.ticker, root),
+                        "missing": missing,
+                    },
+                    "from_stage": 3,
+                },
+                source="stale_resolve",
+            )
+    out.update(stale=len(stale), events=new, missing_points=points, by_rank=by_rank)
+    return out
+
+
 def seed_templates(
     conn: psycopg.Connection, members, root: Path = ROOT, *, write: bool = True
 ) -> dict[str, Any]:

@@ -2660,3 +2660,123 @@ def test_first_loads_emit_capped_stage1_events_for_companies_never_loaded(lake):
         "select array_agg(cik order by id) from ops.pipeline_event"
     ).fetchone()[0] == ["555", "444"]
     assert producers.first_loads(lake, ms, cap=5) == 0
+
+
+# ---- served data built under an older template or resolver file (2026-12-22) -----------------------------------------
+def _resolver_file(root, ticker, rows):
+    d = root / "data-team/tags/line_map/resolver"
+    d.mkdir(parents=True, exist_ok=True)
+    head = "cik,ticker,data_point,period_end,grain,decision,nodes,value,accession,column,calc_check,flags,quote,locator,quote_period,resolver_version\n"
+    body = "".join(
+        f"1,{ticker},{dp},{end},A,{dec},n,{val},acc,own,,,,,,resolver-x\n"
+        for dp, end, dec, val in rows
+    )
+    (d / f"{ticker}.csv").write_text(head + body)
+
+
+def test_stale_resolve_replans_served_companies_missing_a_template_point_their_resolver_serves(
+    lake, tmp_path
+):
+    """canonical_fact of top-1,000 companies lacked data points their current resolver file serves (last stage 3 under an
+    older template, or a silent tagmap-plan failure: PCAR 'done' with no canonical_fact row); no producer looked.
+    Mutations: drop the concept-name candidates (AAA's revenue_sanity_resolved / total_assets_resolved count as missing) ->
+    AAA is planned; drop the data window -> BBB's 2014-only goodwill is missing too; drop the busy filter -> DDD (open dead
+    letter) gets an event; drop the cap -> both BBB and CCC in the first call; drop resolver_rows from the event key -> no
+    re-plan after BBB's resolver file changes; reverse the rank order -> CCC first."""
+    lake.execute(
+        "insert into core.company values (3,'333','CCC'),(4,'444','DDD'),(5,'555','EEE')"
+    )
+    lake.execute("insert into fsn.filing values (3,'333','c-1')")
+    lake.execute(
+        "create schema if not exists analytics; "
+        "create table analytics.company_data_point_template (company_id bigint, data_point text, in_template boolean, template_version text); "
+        "create table analytics.canonical_concept (id bigint primary key, name text); "
+        "create table analytics.canonical_fact (id bigserial primary key, company_id bigint, canonical_concept_id bigint, period_id bigint)"
+    )
+    lake.execute(
+        "insert into analytics.canonical_concept values (1,'revenue_sanity_resolved'),(2,'total_assets_resolved'),(3,'goodwill')"
+    )
+    for cid in (1, 2, 3, 4, 5):
+        lake.execute(
+            "insert into analytics.company_data_point_template select %s, dp, dp <> 'eps', 'catalog-x' "
+            "from unnest(array['revenue','total_assets','goodwill','eps']) dp",
+            (cid,),
+        )
+    # AAA holds both points it serves; BBB lacks total_assets; CCC/DDD hold nothing (the PCAR case); EEE is never served
+    lake.execute(
+        "insert into analytics.canonical_fact (company_id, canonical_concept_id, period_id) values (1,1,1),(1,2,1),(2,1,1)"
+    )
+    served = [
+        ("revenue", "2020-12-31", "mapped", "10"),
+        ("total_assets", "2020-12-31", "component_sum", "5"),
+        ("goodwill", "2020-12-31", "not_presented", ""),
+        ("eps", "2020-12-31", "mapped", "1"),  # not in the template: never a gap
+    ]
+    _resolver_file(tmp_path, "AAA", served)
+    _resolver_file(tmp_path, "BBB", served + [("goodwill", "2014-12-31", "mapped", "3")])
+    for t in ("CCC", "DDD", "EEE"):
+        _resolver_file(tmp_path, t, served[:1])
+    for cik in ("111", "222", "333", "444"):
+        lake.execute(
+            "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at) "
+            "values (%s,3,'{}','{}',md5(%s) || md5(%s),'done',now())",
+            (cik, cik, cik),
+        )
+        lake.execute(
+            "insert into ops.company_served_version (cik, versions, versions_hash, work_item_id) "
+            "select cik, '{}', versions_hash, id from ops.work_item where cik = %s",
+            (cik,),
+        )
+    wid = lake.execute("select id from ops.work_item where cik = '444'").fetchone()[0]
+    lake.execute(
+        "insert into ops.work_dead_letter (work_item_id, cik, error_class, error, attempts) values (%s,'444','x','e',3)",
+        (wid,),
+    )
+    ms = [
+        cohort.Member(5, "EEE", 5, "555"),
+        cohort.Member(3, "CCC", 3, "333"),
+        cohort.Member(1, "AAA", 1, "111"),
+        cohort.Member(2, "BBB", 2, "222"),
+        cohort.Member(4, "DDD", 4, "444"),
+    ]
+
+    def events():
+        return lake.execute(
+            "select cik, versions from ops.pipeline_event where source = 'stale_resolve' order by id"
+        ).fetchall()
+
+    out = producers.stale_resolves(lake, ms, tmp_path, cap=1)
+    assert out == {"stale": 2, "events": 1, "missing_points": 2, "by_rank": {"1-100": 2}}
+    sha = versions.resolver_rows_sha("BBB", tmp_path)
+    assert events() == [
+        (
+            "222",
+            {
+                "stale_resolve": {
+                    "template": "catalog-x",
+                    "resolver_rows": sha,
+                    "missing": ["total_assets"],
+                },
+                "from_stage": 3,
+            },
+        )
+    ]  # rank order: BBB (rank 2) before CCC (rank 3); the cap holds CCC for the next run
+    assert producers.stale_resolves(lake, ms, tmp_path, cap=1)["events"] == 1
+    assert [c for c, v in events()] == ["222", "333"]
+    assert events()[1][1]["stale_resolve"]["missing"] == ["revenue"]
+    assert producers.stale_resolves(lake, ms, tmp_path, cap=1)["events"] == 0  # same inputs: never again
+    planner.plan_events(lake, None, cohort={"111", "222", "333", "444", "555"})
+    assert sorted((r[0], r[1], r[2]) for r in items(lake, "status <> 'done'")) == [
+        ("222", 3, "pending"),
+        ("333", 3, "pending"),
+    ]
+    # a new resolver file for BBB re-opens it once its queued item has run
+    lake.execute("update ops.work_item set status = 'done' where status = 'pending'")
+    _resolver_file(tmp_path, "BBB", served + [("revenue", "2021-12-31", "mapped", "11")])
+    assert producers.stale_resolves(lake, ms, tmp_path, cap=5)["events"] == 1
+    assert events()[-1][0] == "222"
+
+
+def test_stale_resolve_is_a_no_op_without_the_analytics_tables(lake, tmp_path):
+    ms = [cohort.Member(1, "AAA", 1, "111")]
+    assert producers.stale_resolves(lake, ms, tmp_path)["events"] == 0
