@@ -243,12 +243,16 @@ class LocatorIndex:
     titles: dict[tuple[str, int], str] = field(
         default_factory=dict
     )  # (acc, report) -> the report's short name (fsn.report)
+    line_reps: dict[tuple[str, str, int], list[int]] = field(
+        default_factory=lambda: defaultdict(list)
+    )  # (acc, stmt, line) -> every report with a line there (a parenthetical repeats the statement's stmt)
 
     def add(
         self, acc: str, report: int, line: int, stmt: str, tag: str, plabel: str | None
     ) -> None:
         self.pos[(acc, report, line)] = (stmt, tag, plabel or "")
         self.line.setdefault((acc, stmt, line), report)
+        self.line_reps[(acc, stmt, line)].append(report)
         self.tag[(acc, tag)].append((stmt, report))
         if plabel:
             self.plabel.setdefault((acc, plabel), report)
@@ -433,16 +437,33 @@ def proven_locator(
     note_lookup: dict[tuple[str, str], int] | None = None,
 ) -> tuple[str, str, str]:
     """(accession, r_page, source) for a cell with a proof: the proof's accession and a report of THAT filing only.
-    Order: the proof's own (stmt, line) position; the statement line carrying the shown tag(s) (note line for a note
-    claim); the filing's main report of the claimed statement. No page found: the accession alone, page blank."""
+    The page must hold the fact: the R page that carries the shown tag, preferring the claimed statement, then the
+    balance sheet (HCAC stockholders_equity FY2025, 2026-12-21: the proof's BS line 28 is the face total tagged
+    StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest on R2, the cited StockholdersEquity fact is on
+    the equity statement R5, so the approver's locator check could not find the tag on R2).
+    Order: the proof's own (stmt, line) position when that line carries a shown tag (or no tag is given, or the shown
+    tag is on no line of the filing); the line carrying the shown tag(s) (note line for a note claim); the filing's main
+    report of the claimed statement. No page found: the accession alone, page blank."""
     if not acc:
         return "", "", "none"
+    want = [x.strip() for x in (tags or "").split(",") if x.strip()]
+    on_lines = [t for t in want if idx.tag.get((acc, t))]
     if stmt and line is not None and (acc, stmt, line) in idx.line:
-        return acc, _page(idx.line[(acc, stmt, line)]), "proof_line"
+        # every report of this filing with a line at (stmt, line); the first whose line carries a shown tag wins
+        reps = sorted(idx.line_reps.get((acc, stmt, line), ()))
+        held = [r for r in reps if idx.pos[(acc, r, line)][1] in on_lines]
+        if held:
+            return acc, _page(held[0]), "proof_line"
+        if not on_lines:
+            return acc, _page(idx.line[(acc, stmt, line)]), "proof_line"
     votes: dict[int, int] = defaultdict(int)
-    for t in (x.strip() for x in (tags or "").split(",") if x.strip()):
+    for t in on_lines:
         hits = idx.tag.get((acc, t), [])
-        same = [r for s_, r in hits if s_ == stmt] or [r for _s, r in hits]
+        same = (
+            [r for s_, r in hits if s_ == stmt]
+            or [r for s_, r in hits if s_ == "BS"]
+            or [r for _s, r in hits]
+        )
         if same:
             votes[min(same)] += 1
     if votes:

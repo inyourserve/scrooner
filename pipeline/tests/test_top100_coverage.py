@@ -248,6 +248,35 @@ def test_proven_locator_page_comes_from_the_proofs_accession_only():
     assert proven_locator(None, "BS", 9, "Assets", _idx()) == ("", "", "none")
 
 
+def test_proven_locator_cites_the_page_that_holds_the_shown_tag():
+    """HCAC stockholders_equity FY2025 (0001829126-26-012510, 2026-12-21): the proof's BS line 28 is the face total
+    tagged StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest on R2; the shown StockholdersEquity
+    fact is on the equity statement R5. The page must hold the fact, preferring the balance sheet."""
+    from scrooner_pipeline.mapper.top100_coverage import LocatorIndex, proven_locator
+
+    A = "0001829126-26-012510"
+    i = LocatorIndex()
+    i.add(A, 2, 28, "BS", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", "Total")
+    i.add(A, 3, 28, "BS", "Other", "parenthetical line 28")
+    i.add(A, 5, 9, "EQ", "StockholdersEquity", "Balance")
+    assert proven_locator(A, "BS", 28, "StockholdersEquity", i) == (A, "R5.htm", "proof_tag")
+    # the tag on the balance sheet AND the equity statement: the balance sheet wins
+    i.add(A, 2, 30, "BS", "StockholdersEquity", "Total equity")
+    assert proven_locator(A, "BS", 28, "StockholdersEquity", i) == (A, "R2.htm", "proof_tag")
+    # claimed statement without the tag: the balance sheet before a lower-numbered equity statement
+    k = LocatorIndex()
+    k.add(A, 4, 9, "EQ", "StockholdersEquity", "Balance")
+    k.add(A, 6, 30, "BS", "StockholdersEquity", "Total equity")
+    assert proven_locator(A, "CF", None, "StockholdersEquity", k)[1] == "R6.htm"
+    # the proof line carries the shown tag on a later report with the same (stmt, line): that report
+    j = LocatorIndex()
+    j.add(A, 2, 7, "BS", "Other", "x")
+    j.add(A, 3, 7, "BS", "CommonStockSharesOutstanding", "shares")
+    assert proven_locator(A, "BS", 7, "CommonStockSharesOutstanding", j) == (A, "R3.htm", "proof_line")
+    # the shown tag on no line of the filing: the proof's own position stays the page
+    assert proven_locator(A, "BS", 28, "NotOnAnyLine", i) == (A, "R2.htm", "proof_line")
+
+
 def test_reason_locator_uses_one_evidence_row_and_never_mixes_filings():
     from scrooner_pipeline.mapper.top100_coverage import reason_locator
 

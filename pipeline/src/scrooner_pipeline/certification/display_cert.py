@@ -3465,29 +3465,48 @@ def certificate(
         "counts": dict(sorted(run.counts.items())),
         "bound": bound(run),
         "draw_check": draw_check_block(run),
-        "gate": [
-            {
-                "data_point": f.data_point,
-                "fiscal_year": f.fiscal_year,
-                "severity": f.severity,
-                "detail": f.detail,
-                **(
-                    {
-                        "check": f.check,
-                        "read_settled": {
-                            "check": f.settled.check,
-                            "verdict": f.settled.verdict,
-                            "reader": f.settled.reader,
-                            "evidence": f.settled.evidence,
-                        },
-                    }
-                    if f.settled is not None
-                    else {}
-                ),
-            }
-            for f in run.gate
-        ],
+        "gate": [_gate_item(f) for f in run.gate + _traced_hides(run)],
         "cells": cells,
+    }
+
+
+HIDE_FINDING_CHECKS = ("hidden_row", "hidden_year")
+
+
+def _traced_hides(run: Run) -> list[Finding]:
+    """Hide findings the certificate's gate list records beside the gate findings: every hidden_row / hidden_year REVIEW
+    (read-settled or not) and every one a filing read decided (a MISMATCH read made it FAIL). A read that settles a hide
+    REVIEW leaves the same trace as a restate read: check, reader, evidence (CRAC-7e744bd1c343, 2026-12-21: the run's
+    .md said read-settled, the JSON carried no reader). display_cert_load refuses a settled cell without it."""
+    return [
+        f
+        for f in run.hides
+        if f.check in HIDE_FINDING_CHECKS
+        and (f.severity == "REVIEW" or f.settled is not None)
+    ]
+
+
+def _gate_item(f: Finding) -> dict:
+    return {
+        "data_point": f.data_point,
+        "fiscal_year": f.fiscal_year,
+        "severity": f.severity,
+        "detail": f.detail,
+        **(
+            {
+                "check": f.check,
+                "read_settled": {
+                    "check": f.settled.check,
+                    "verdict": f.settled.verdict,
+                    "reader": f.settled.reader,
+                    "evidence": f.settled.evidence,
+                },
+            }
+            if f.settled is not None
+            else {"check": f.check}
+            if f.check in HIDE_FINDING_CHECKS
+            else {}
+        ),
     }
 
 

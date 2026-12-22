@@ -66,3 +66,59 @@ def test_check_constraint_refuses_a_verdict_without_a_date(conn):
     file_req(conn, "BA", A)
     with pytest.raises(psycopg.errors.CheckViolation):
         conn.execute("update ops.certify_request set status = 'verdict_pass'")
+
+
+def _git(cwd, *args):
+    import subprocess
+
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _registry_repo(tmp_path):
+    """A repo whose registry gained BA (commit 1) then CRAC (commit 2); returns (repo, sha1, sha2)."""
+    repo = tmp_path / "repo"
+    reg = repo / certify_status.REGISTRY
+    reg.parent.mkdir(parents=True)
+    _git(tmp_path, "init", "-q", str(repo))
+    for k, v in (("user.email", "t@example.com"), ("user.name", "t")):
+        _git(repo, "config", k, v)
+    reg.write_text(f"ticker,date,verdict,coverage_sha256\nBA,2026-11-29,PASS,{A}\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "BA")
+    s1 = _git(repo, "log", "-1", "--format=%h")
+    reg.write_text(reg.read_text() + f"CRAC,2026-12-21,PASS,{B}\n")
+    _git(repo, "commit", "-q", "-am", "CRAC")
+    return repo, s1, _git(repo, "log", "-1", "--format=%h")
+
+
+def test_registry_commit_is_the_commit_that_wrote_the_row_and_unknown_in_a_shallow_clone(tmp_path):
+    """2026-12-21: the orchestrator report's shallow checkout stamped every verdict_commit with the newest main sha
+    (ETS/LKSP read fa0ec252, their row came in b742be713). Full history: the writing commit; shallow: None."""
+    repo, s1, s2 = _registry_repo(tmp_path)
+    assert certify_status.registry_commit(repo, certify_status.REGISTRY, "BA", "PASS", A) == s1
+    assert certify_status.registry_commit(repo, certify_status.REGISTRY, "CRAC", "PASS", B) == s2
+    shallow = tmp_path / "shallow"
+    _git(tmp_path, "clone", "-q", "--depth", "1", f"file://{repo}", str(shallow))
+    assert certify_status.is_shallow(shallow) and not certify_status.is_shallow(repo)
+    assert certify_status.registry_commit(shallow, certify_status.REGISTRY, "BA", "PASS", A) is None
+
+
+def test_shallow_sync_keeps_a_known_commit_and_a_full_sync_corrects_it(conn, tmp_path):
+    repo, s1, s2 = _registry_repo(tmp_path)
+    shallow = tmp_path / "shallow"
+    _git(tmp_path, "clone", "-q", "--depth", "1", f"file://{repo}", str(shallow))
+    file_req(conn, "BA", A)
+    file_req(conn, "CRAC", B)
+    reg = repo / certify_status.REGISTRY
+    commits = lambda: dict(conn.execute("select ticker, verdict_commit from ops.certify_request").fetchall())  # noqa: E731
+    certify_status.sync(conn, reg, shallow)
+    assert status(conn) == {("BA", "a"): "verdict_pass", ("CRAC", "b"): "verdict_pass"}
+    assert commits() == {"BA": None, "CRAC": None}  # never the grafted HEAD
+    certify_status.sync(conn, reg, repo)
+    assert commits() == {"BA": s1, "CRAC": s2}
+    certify_status.sync(conn, reg, shallow)  # a later shallow run keeps them
+    assert commits() == {"BA": s1, "CRAC": s2}
+    # a corrected verdict on the same coverage: the old commit is not carried over to the new verdict
+    reg.write_text(reg.read_text() + f"CRAC,2026-12-22,FAIL,{B}\n")
+    certify_status.sync(conn, reg, shallow)
+    assert status(conn)[("CRAC", "b")] == "verdict_fail" and commits()["CRAC"] is None
