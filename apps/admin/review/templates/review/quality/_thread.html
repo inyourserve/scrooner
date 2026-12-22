@@ -1,0 +1,15 @@
+{% comment %}Comment thread panel. Context: thread = views_quality.cell_thread_context(...) or item_thread_context(...).{% endcomment %}
+{% include "review/quality/_style.html" %}
+<section class="ops-panel" id="comments" aria-labelledby="comments-h">
+  <div class="ops-panel__header"><div><h2 id="comments-h">Discussion ({{ thread.comments|length }})</h2><p>Comments are permanent and visible to the desk{% if thread.blind %}; on this blind double-review cell you see only your own and leads' comments until a lead adjudicates{% endif %}. Mention someone with @username to e-mail them.</p></div></div>
+  {% if thread.lead_gold %}<p class="rvq-note"><span class="rv-status rv-status--proposed">Gold (leads only)</span> expected {{ thread.lead_gold.get_expected_outcome_display }}{% if thread.lead_gold.expected_value is not None %} · right value {{ thread.lead_gold.expected_value }}{% endif %}</p>{% endif %}
+  {% if thread.comments %}
+  <ol class="rvq-thread">
+    {% for c in thread.comments %}<li class="rvq-comment{% if c.author_id == request.user.pk %} rvq-comment--mine{% endif %}" id="c{{ c.pk }}"><header><strong>{{ c.author.get_username }}</strong><time datetime="{{ c.created_at|date:'c' }}">{{ c.created_at|date:"Y-m-d H:i" }}</time></header><p>{{ c.body }}</p></li>{% endfor %}
+  </ol>
+  {% else %}<p class="rvq-empty">No comments yet.</p>{% endif %}
+  <form method="post" action="{{ thread.post_url }}" class="rvq-post">{% csrf_token %}<input type="hidden" name="next" value="{{ thread.next }}">
+    <label class="rv-sr" for="comment-body">Comment</label>{{ thread.form.body }}{% if thread.form.body.errors %}<span class="rv-errors">{{ thread.form.body.errors }}</span>{% endif %}
+    <div><button class="rv-btn" type="submit">Post comment</button>{% if thread.gold_url %} <a class="rv-btn rv-btn--ghost" href="{{ thread.gold_url }}?next={{ thread.next|urlencode }}">{% if thread.lead_gold %}Edit gold{% else %}Mark as gold{% endif %}</a>{% endif %}</div>
+  </form>
+</section>

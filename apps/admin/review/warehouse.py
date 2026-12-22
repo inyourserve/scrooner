@@ -129,6 +129,72 @@ def _neighbours(rows):
     return {"report": report, "lines": rows}
 
 
+def _grain_qtrs(grain):
+    return 0 if grain == "I" else (1 if grain == "Q" else 4)
+
+
+TABLE_MAX_COLUMNS = 3
+
+
+def _cell_table(period_end):
+    """Post-process _q_cell_table rows -> the filing's table the cell's value sits on, as FSN holds it.
+
+    {"status": "found" | "no_reference" | "no_filing" | "no_report", "source": "position" | "r_page" | None,
+     "r_page", "accession", "report": {"number", "shortname", "longname", "r_page"} | None, "anchor_found",
+     "columns": [{"ddate", "label", "own"}], "lines": [{line, plabel, tag, custom, abstract, negating, is_anchor, dcml,
+     "values": [Decimal | None per column], unit, scale}], "structure_hidden": int}"""
+    from .filing_view import column_label, is_structure_line, month_end_key, unit_for
+
+    def post(rows):
+        if not rows:
+            return None  # no display state for this cell
+        head = rows[0]
+        out = {"status": "found", "source": head["source"], "r_page": head["r_page"], "accession": head["accession"],
+               "report": None, "anchor_found": False, "columns": [], "lines": [], "structure_hidden": 0}
+        if head["source"] is None:
+            if not head["r_page"] and not head["accession"]:
+                out["status"] = "no_reference"
+            elif not head["filing_in_fsn"]:
+                out["status"] = "no_filing"
+            elif head["r_page"]:
+                out["status"] = "no_report"
+            else:
+                out["status"] = "no_reference"
+            return out
+        number = head["report"]
+        out["report"] = {"number": number, "shortname": head["shortname"], "longname": head["longname"],
+                         "r_page": f"R{number}.htm"}
+        lines = [r for r in rows if r["line"] is not None]
+        kept = [r for r in lines if not is_structure_line(r)]
+        out["structure_hidden"] = len(lines) - len(kept)
+        # columns: the cell's own period first, then the dates most lines of the table report (newest first)
+        support = {}
+        for r in kept:
+            for ddate in r["ddates"] or []:
+                support[ddate] = support.get(ddate, 0) + 1
+        own = month_end_key(period_end) if period_end else None
+        floor = max(1, -(-max(support.values(), default=0) // 3))
+        dates = [own] if own in support else []
+        dates += [d for d in sorted(support, reverse=True) if d != own and support[d] >= floor]
+        dates = dates[:TABLE_MAX_COLUMNS] or ([own] if own else [])
+        qtrs = head["qtrs"]
+        out["columns"] = [{"ddate": d, "label": column_label(d, qtrs), "own": d == own} for d in dates]
+        for r in kept:
+            by_date = dict(zip(r["ddates"] or [], r["vals"] or []))
+            values = [by_date.get(d) for d in dates]
+            uoms = [u for u in (r["uoms"] or []) if u]
+            unit, scale = unit_for(uoms[0] if uoms else None, values, r["datatype"])
+            out["lines"].append({
+                "line": r["line"], "plabel": r["plabel"], "tag": r["tag"], "custom": r["custom"], "abstract": r["abstract"],
+                "negating": r["negating"], "is_anchor": bool(r["is_anchor"]), "values": values, "unit": unit, "scale": scale,
+                "dcml": (r["dcmls"] or [None])[0],
+            })
+        out["anchor_found"] = any(line["is_anchor"] for line in out["lines"])
+        return out
+
+    return post
+
+
 def clamp_timeout(value):
     try:
         value = int(value)
@@ -684,7 +750,7 @@ class Warehouse:
         """The statement lines around an anchor CTE `anchor (filing_id, report, line, stmt)`, with the filing's
         value for the period."""
         window = max(1, min(int(window), 15))
-        qtrs = 0 if grain == "I" else (1 if grain == "Q" else 4)
+        qtrs = _grain_qtrs(grain)
         return Query(
             f"""
             with anchor as ({anchor})
@@ -752,17 +818,92 @@ class Warehouse:
         params = [int(company_id), data_point, data_point, data_point, grain, period_end, data_point]
         return self._q_neighbours(anchor, params, period_end, grain, window)
 
+    def _q_cell_table(self, company_id, data_point, grain, period_end, window=30):
+        """The whole filing table (FSN report) the cell's value sits on, with the filing's undimensioned values.
+
+        Which report: the cell's FSN position (statement face) when the proof has one, else the R page the display
+        state points to (r_page, e.g. a note table R50.htm) in the evidence filing. The anchor line is the position
+        line, else the line in that report whose tag is the served tag. Lines: the first 60 without an anchor, else the
+        anchor +- window. One row per line; always at least one row (the lookup status) while the cell exists."""
+        window = max(5, min(int(window), 40))
+        qtrs = _grain_qtrs(grain)
+        sql = f"""
+            with cell as (
+                select d.r_page, coalesce(nullif(d.evidence_accession, ''), p.shown_accession) as accession,
+                       coalesce(nullif(p.position_accession, ''), p.shown_accession) as position_accession,
+                       p.fsn_stmt, p.fsn_line, p.position_tag, p.shown_tag
+                from analytics.cell_display_state d
+                {_LATEST_PROOF}
+                where d.company_id = %s and d.data_point = %s and d.grain = %s and d.period_end = %s
+                limit 1
+            ),
+            positioned as (
+                select f.id as filing_id, l.report, l.line as anchor_line, 'position'::text as source
+                from cell c
+                join fsn.filing f on f.accession = c.position_accession
+                join fsn.line l on l.filing_id = f.id and l.stmt = c.fsn_stmt and l.stmt <> '' and l.line = c.fsn_line
+                join fsn.tag t on t.id = l.tag_id
+                where c.position_tag is null or t.tag = c.position_tag
+                order by l.report
+                limit 1
+            ),
+            by_r_page as (
+                select f.id as filing_id, r.report,
+                       (select min(l.line) from fsn.line l join fsn.tag t on t.id = l.tag_id
+                        where l.filing_id = f.id and l.report = r.report and t.tag = c.shown_tag) as anchor_line,
+                       'r_page'::text as source
+                from cell c
+                join fsn.filing f on f.accession = c.accession
+                join fsn.report r on r.filing_id = f.id and r.report = substring(c.r_page from '^R([0-9]+)[.]htm$')::int
+                where not exists (select 1 from positioned)
+                limit 1
+            ),
+            target as (select * from positioned union all select * from by_r_page limit 1)
+            select c.r_page, c.accession, exists (select 1 from fsn.filing f where f.accession = c.accession) as filing_in_fsn,
+                   %s::int as qtrs, tg.source, tg.report, r.shortname, r.longname,
+                   l.line, l.plabel, l.negating, t.tag, t.custom, t.abstract, t.datatype,
+                   coalesce(l.line = tg.anchor_line, false) as is_anchor,
+                   v.ddates, v.vals, v.uoms, v.dcmls
+            from cell c
+            left join target tg on true
+            left join fsn.report r on r.filing_id = tg.filing_id and r.report = tg.report
+            left join fsn.line l on l.filing_id = tg.filing_id and l.report = tg.report
+                and ((tg.anchor_line is null and l.line <= 60) or l.line between tg.anchor_line - %s and tg.anchor_line + %s)
+            left join fsn.tag t on t.id = l.tag_id
+            left join lateral (
+                select array_agg(x.ddate order by x.ddate desc) as ddates, array_agg(x.value order by x.ddate desc) as vals,
+                       array_agg(x.uom order by x.ddate desc) as uoms, array_agg(x.dcml order by x.ddate desc) as dcmls
+                from (
+                    select distinct on (v.ddate) v.ddate, v.value, v.uom, v.dcml
+                    from fsn.value v join fsn.dim dm on dm.id = v.dim_id
+                    where v.filing_id = tg.filing_id and v.tag_id = l.tag_id and v.qtrs = %s
+                      and dm.dimh = '0x00000000' and v.coreg = ''
+                    order by v.ddate desc, v.iprx
+                    limit 12
+                ) x
+            ) v on true
+            order by l.line nulls first
+            limit 100
+            """
+        return Query(sql, [int(company_id), data_point, grain, period_end, qtrs, window, window, qtrs],
+                     _cell_table(period_end))
+
+    def cell_table(self, company_id, data_point, grain, period_end):
+        """The filing table the cell's value sits on (statement face or note table), see _q_cell_table / _cell_table."""
+        return self._one(self._q_cell_table(company_id, data_point, grain, period_end))
+
     def cell_page(self, company_id, data_point, grain, period_end):
-        """The cell screen's reads in one round trip: {"cell", "certificate", "neighbours"}, or None when the cell
-        has no display state (same values as cell(), cell_certificate() and statement_neighbours())."""
-        cell, certificate, neighbours = self._fetch([
+        """The cell screen's reads in one round trip: {"cell", "certificate", "neighbours", "table"}, or None when the
+        cell has no display state (same values as cell(), cell_certificate(), statement_neighbours(), cell_table())."""
+        cell, certificate, neighbours, table = self._fetch([
             self._q_cell(company_id, data_point, grain, period_end),
             self._q_cell_certificate(company_id, data_point, grain, period_end),
             self._q_cell_neighbours(company_id, data_point, grain, period_end),
+            self._q_cell_table(company_id, data_point, grain, period_end),
         ])
         if cell is None:
             return None
-        return {"cell": cell, "certificate": certificate, "neighbours": neighbours}
+        return {"cell": cell, "certificate": certificate, "neighbours": neighbours, "table": table}
 
     # ---- sampling population ------------------------------------------------------------------------------------
     def served_population(self, company_ids=None, statements=None, grains=None, limit=200_000):

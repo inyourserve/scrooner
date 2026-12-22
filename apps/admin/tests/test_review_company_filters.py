@@ -58,9 +58,39 @@ def test_differs_keeps_only_lines_whose_sec_or_own_value_differs(rows_for):
 
 
 def test_all_keeps_every_line_and_unused_line_filters_context_is_gone(rows_for):
-    context, labels = rows_for()
+    context, labels = rows_for(show="all")
     assert labels == [r["label"] for r in ROWS]
     assert context["line_filter"] == "all" and "line_filters" not in context
+
+
+def test_default_is_differs_when_any_line_differs_and_summary_counts_them(rows_for):
+    context, labels = rows_for()
+    assert context["line_filter"] == "differs"
+    assert labels == ["sec differs", "ours differs"]
+    assert context["summary"]["differ"] == 2
+
+
+def test_default_is_all_when_nothing_differs(client, db):
+    from review import views
+
+    clean = [{"label": "clean", "status": "mapped", "cells": [_cell(), _cell(served=SERVED_OK)]}]
+    statements = [{"code": "IS", "rows": deepcopy(clean)}]
+    assert views.annotate_disagreements(statements) == 0
+    row = statements[0]["rows"][0]
+    assert row["differs"] is False and [c["differs"] for c in row["cells"]] == [False, False]
+
+
+def test_agree_needs_fsn_sec_match_and_ours_equal():
+    from review import views
+
+    rows = [{"status": "mapped", "cells": [
+        {"fsn": 5, "sec_state": "match", "served": SERVED_OK, "served_role": "line", "served_matches": True},   # all three agree
+        {"fsn": 5, "sec_state": "missing", "served": None, "served_role": None, "served_matches": False},      # no SEC: no tick
+        {"fsn": 5, "sec_state": "match", "served": SERVED_OK, "served_role": "line", "served_matches": False},  # ours differs
+    ]}]
+    assert views.annotate_disagreements([{"rows": rows}]) == 1
+    assert [c["agree"] for c in rows[0]["cells"]] == [True, False, False]
+    assert [c["differs"] for c in rows[0]["cells"]] == [False, False, True]
 
 
 def test_status_filter_keeps_headings(rows_for):

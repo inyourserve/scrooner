@@ -40,4 +40,5 @@
 <dt>Reviewer-added values</dt><dd>{{ mapping.additions.total }} (open {{ mapping.additions.open }}, confirmed {{ mapping.additions.confirmed|add:mapping.additions.corrected }}, rejected {{ mapping.additions.rejected }})</dd>
 {% if fsn_map %}{% for decision, n in fsn_map %}<dt>Tag map: {{ decision }}</dt><dd>{{ n }}</dd>{% endfor %}{% endif %}
 </dl></section>
-</div></div>{% endblock %}
+</div></div>
+{% include "review/quality/_style.html" %}{% include "review/quality/_dashboard_panel.html" %}{% endblock %}

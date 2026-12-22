@@ -1,4 +1,4 @@
-// Reviewer Desk: company autocomplete and verdict keyboard shortcuts. No dependencies.
+// Reviewer Desk: company autocomplete, verdict keyboard shortcuts, line filters and the bulk-verify dialog. No dependencies.
 (function () {
   // True while the user is typing: shortcuts must never fire then.
   function isTyping(el) {
@@ -93,7 +93,8 @@
     document.querySelectorAll(".rv-statement tbody tr").forEach(function (row) {
       ["mapped", "unmapped", "excluded", "differs"].forEach(function (f) { if (rowMatches(row, f)) counts[f]++; });
     });
-    bar.querySelectorAll("[data-count]").forEach(function (el) { el.textContent = counts[el.dataset.count]; });
+    // When the server narrowed the rows, its counts (rendered in the chips) cover the whole statement; keep them.
+    if (serverFilter === "all") bar.querySelectorAll("[data-count]").forEach(function (el) { el.textContent = counts[el.dataset.count]; });
     function apply(f) {
       sections.forEach(function (sec) {
         var shown = 0;
@@ -113,7 +114,8 @@
     function stored() { try { return localStorage.getItem(STORE); } catch (err) { return null; } }
     if (chips.length) {
       var params = new URLSearchParams(window.location.search);
-      var current = params.get("show") || stored() || "all";
+      // The server picks the default (Differs when any line differs); a stored choice applies only when it did not narrow.
+      var current = params.get("show") || (serverFilter !== "all" ? serverFilter : (stored() || "all"));
       if (!chips.some(function (c) { return c.dataset.filter === current; })) current = "all";
       // The server already narrowed the rows for mapped / unmapped / excluded; only widen by reloading.
       if (serverFilter === "all" || serverFilter === current) apply(current);
@@ -147,5 +149,31 @@
       }, {rootMargin: "-20% 0px -70% 0px"});
       sections.forEach(function (s) { io.observe(s); });
     }
+  }
+  // Bulk verify: the confirm screen (count, cells, exclusions) opens in a dialog; without JS the link opens it as a page.
+  var dialog = document.querySelector("[data-bulk-dialog]");
+  if (dialog && typeof dialog.showModal === "function") {
+    var body = dialog.querySelector("[data-bulk-body]");
+    var opener = null;
+    document.addEventListener("click", function (e) {
+      var link = e.target.closest && e.target.closest("a[data-bulk]");
+      if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+      e.preventDefault();
+      opener = link;
+      body.textContent = "Checking the cells…";
+      dialog.showModal();
+      fetch(link.href + "&partial=1", {headers: {"Accept": "text/html"}, credentials: "same-origin"})
+        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
+        .then(function (html) {
+          body.innerHTML = html;
+          var cancel = body.querySelector("[data-bulk-cancel]");
+          if (cancel) cancel.addEventListener("click", function (ev) { ev.preventDefault(); dialog.close(); });
+          var submit = body.querySelector("button[type=submit]:not([disabled])") || cancel;
+          if (submit) submit.focus();
+        })
+        .catch(function () { window.location = link.href; });
+    });
+    dialog.addEventListener("close", function () { body.textContent = ""; if (opener) opener.focus(); });
+    dialog.addEventListener("click", function (e) { if (e.target === dialog) dialog.close(); });
   }
 })();

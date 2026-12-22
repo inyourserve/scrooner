@@ -1,0 +1,5 @@
+{% extends "review/base.html" %}{% block title %}Discussion · {{ title }}{% endblock %}{% block content %}
+<header class="ops-page-header"><p>Discussion · {{ kind }}</p><h1>{{ title }}</h1>{% if open_url %}<span><a href="{{ open_url }}">Open the {{ kind|lower }}</a></span>{% endif %}</header>
+{% if target %}<section class="ops-panel"><dl class="rv-kv" style="padding-top: var(--ds-space-4)"><dt>Submitted by</dt><dd>{{ target.reviewer.get_username }} · {{ target.created_at|date:"Y-m-d H:i" }}</dd>{% if target.note %}<dt>Note</dt><dd>{{ target.note }}</dd>{% endif %}</dl></section>{% endif %}
+<div class="rv-narrow" style="margin-top: var(--ds-space-5)">{% include "review/quality/_thread.html" %}</div>
+{% endblock %}

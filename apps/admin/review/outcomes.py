@@ -175,3 +175,45 @@ def status_label(progress, signed_off):
     if progress["served"] and progress["final"] >= progress["served"] and progress["needs_lead"] == 0:
         return "done"
     return "in_progress"
+
+
+# ---- progress buckets: one source for the company page, the path-to-done grid and the sign-off counts --------------
+CORRECT = "correct"
+WRONG = "wrong"
+FINAL_OTHER = "final_other"  # final, everyone agreed on Unsure / Can't verify
+BUCKETS = (UNREVIEWED, IN_REVIEW, NEEDS_LEAD, CORRECT, WRONG, FINAL_OTHER)
+BUCKET_LABELS = {UNREVIEWED: "Unreviewed", IN_REVIEW: "In review", NEEDS_LEAD: "Needs lead", CORRECT: "Correct",
+                 WRONG: "Wrong", FINAL_OTHER: "Final: unsure / can't verify"}
+
+
+def bucket_of(state):
+    """(state, outcome, live) from cell_state -> one of BUCKETS. FINAL splits by outcome."""
+    if state is None:
+        return UNREVIEWED
+    kind, outcome = state[0], state[1]
+    if kind != FINAL:
+        return kind
+    if outcome == Outcome.CORRECT:
+        return CORRECT
+    if outcome == Outcome.WRONG:
+        return WRONG
+    return FINAL_OTHER
+
+
+def bucket_counts(states):
+    """{bucket: n} over company_cell_states output, every bucket present. Sums to the served count; CORRECT + WRONG +
+    FINAL_OTHER = final cells, WRONG = confirmed wrong (the sign-off's wrong_cells)."""
+    counts = dict.fromkeys(BUCKETS, 0)
+    for state in states.values():
+        counts[bucket_of(state)] += 1
+    return counts
+
+
+def progress_from_states(states):
+    """The company progress numbers (company page and sign-off) from company_cell_states output."""
+    b = bucket_counts(states)
+    served = len(states)
+    final = b[CORRECT] + b[WRONG] + b[FINAL_OTHER]
+    return {"served": served, "reviewed": served - b[UNREVIEWED], "final": final, "needs_lead": b[NEEDS_LEAD],
+            "in_review": b[IN_REVIEW], "wrong": b[WRONG], "unreviewed": b[UNREVIEWED], "buckets": b,
+            "pct": int((served - b[UNREVIEWED]) * 100 / served) if served else 0}

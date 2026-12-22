@@ -18,6 +18,7 @@ urlpatterns = [
     path("c/<int:company_id>/", views.company, name="company"),
     path("c/<int:company_id>/assign/", views.company_assign, name="company_assign"),
     path("c/<int:company_id>/next/", views.next_cell, name="next_cell"),
+    path("c/<int:company_id>/bulk/", views.bulk_verify, name="bulk"),
     path("c/<int:company_id>/cell/<str:data_point>/<str:grain>/<str:period_end>/", views.cell_review, name="cell"),
     path("c/<int:company_id>/line/<str:accession>/<int:report>/<int:line>/", views.fsn_line, name="fsn_line"),
     path("c/<int:company_id>/add/", views.addition_new, name="addition_new"),
@@ -30,6 +31,6 @@ urlpatterns = [
 ]
 
 # Lead queue / dashboards / exports and onboarding / guide / audit live in sibling modules (same `review` namespace).
-for _module in ("review.urls_lead", "review.urls_onboarding"):
+for _module in ("review.urls_lead", "review.urls_onboarding", "review.urls_quality"):
     if find_spec(_module) is not None:
         urlpatterns.append(path("", include(_module)))
