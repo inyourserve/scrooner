@@ -17,7 +17,7 @@ MINE = ('other_income_expense_net', 'interest_expense', 'interest_income', 'comp
 PRETAX = re.compile(r'^(?!\w*(ComprehensiveIncome|NetPeriodicBenefit))(?=\w*(BeforeIncomeTax|IncomeLossFromContinuingOperationsBefore|PretaxIncome|(Income|Earnings)\w*BeforeTax))')
 PRETAX_LB = re.compile(r'(?i)before (provision for |benefit from )?(income )?tax|pre-?tax')
 OI_TAG = re.compile(r'^OperatingIncomeLoss$')
-OI_LB = re.compile(r'(?i)^(total )?(operating (income|profit|loss|earnings)\b(?!es)|income from operations|(profit|earnings) from operations)')
+OI_LB = re.compile(r'(?i)^(total )?(operating (income|profit|loss|earnings)\b(?!es)|income from operations|(profit|earnings) from operations|\((loss|income)\)\s+(income\s+)?from (continuing )?operations$)')   # IONI 2015 '(Loss) from continuing operations' above the band (population audit 2026-12-21)
 IE_TAG = re.compile(r'^(InterestExpense\w*|FinanceLeaseAndFinancingObligationInterestExpense|InterestAndDebtExpense|FinanceLeaseInterestExpense\w*|InterestExpenseLesseeAssetsUnderCapitalLease|InterestIncurred\w*|InterestExpenseDebt)$')
 IE_LB = re.compile(r'(?i)^(total )?(interest expense|interest and debt expense|interest on|finance lease interest|interest cost)|^interest( and amortization of debt)?$|^(debt|capital leases?|finance leases?|long-term debt)$')
 II_TAG = re.compile(r'^(InvestmentIncomeInterest|InterestIncomeOther|InterestAndDividendIncomeOperating|InvestmentIncomeInterestAndDividend|InterestIncomeOperating|InterestIncomeNonoperating|InterestAndOtherIncomeAbstract|InterestIncome\w*|InvestmentIncomeDividend|InvestmentIncomeNet)$')
@@ -148,17 +148,27 @@ def resolve_band(L, arcs, notes, acc=None):
     else: brk = False
     idf = ',identity_break' if brk else ''   # T 2019: equity income tagged -6 where the printed total needs +6 (filer sign)
     lab = [l for l in ot if OTHER_IE_LB.match((l['lb'] or '').strip())]
-    if mx and len(lab) == 1:
-        # Ritwik draw 2026-11-16 (MO FY2015 'Other income, net' beside 'Interest and other debt expense, net'): a band line the filer
-        # labels other income/expense is the data point wherever it is printed (BMY ruling 2026-11-14), even beside a mixed interest line
-        out['other_income_expense_net'] = mk('other_income_expense_net', 'mapped', lab, f"{where}: the filer's own line '{lab[0]['lb']}' (beside the mixed '{mx[0]['lb']}')",
-                                             flags='band;labelled_other_line' + idf, value=sv(lab))
-    elif mx:
-        out['other_income_expense_net'] = mk('other_income_expense_net', 'combined', mx + ot, f"{where}: '{mx[0]['lb']}' holds interest together with other items; no separate other-income line")
+    rule = None
+    if (mx or ot) and not (len(ot) == 1 and not (ie or ii or nt or mx) and ot[0]['tag'] == 'NonoperatingIncomeExpense'):
+        # ONE band rule, shared (mapper.cell_rules.other_income_band; population audit 2026-12-21 SSRM, SMR, SITE): every
+        # other line, signed by its effect on pretax; a mixed interest line makes it combined unless a labelled other line is printed
+        from scrooner_pipeline.mapper import cell_rules
+        bl = [cell_rules.BandLine(l['tag'], k, l['val'], wt.get(l['tag']), bool(OTHER_IE_LB.match((l['lb'] or '').strip()))) for k, l in ks]
+        rule = cell_rules.other_income_band(oi['val'], pt['val'], bl, tol(oi['val'], pt['val'], *[l['val'] for l in keep]))
+    if rule is not None:
+        status, val, used, note = rule
+        lines_used = [l for l in keep if l['tag'] in {b.tag for b in used}]
+        if status == 'combined':
+            why = f"{where}: '{mx[0]['lb']}' holds interest together with other items; no separate other-income line"
+        elif mx:
+            why = f"{where}: the filer's own line '{lab[0]['lb']}' (beside the mixed '{mx[0]['lb']}')"
+        else:
+            why = f"{where}: the line(s) that are not interest expense or interest income"
+        if note: why += f" ({note})"
+        out['other_income_expense_net'] = mk('other_income_expense_net', status, lines_used, why,
+                                             flags='band' + (';labelled_other_line' if mx and status != 'combined' else '') + idf, value=val)
     elif len(ot) == 1 and not (ie or ii or nt) and ot[0]['tag'] == 'NonoperatingIncomeExpense':
         out['other_income_expense_net'] = mk('other_income_expense_net', 'combined', ot, f"{where}: a single nonoperating total ('{ot[0]['lb']}') is printed; it holds interest and other items together")
-    elif ot:
-        out['other_income_expense_net'] = mk('other_income_expense_net', 'mapped' if len(ot) == 1 else 'component_sum', ot, f"{where}: the line(s) that are not interest expense or interest income" + (' (signed by calc weight toward pretax)' if any(wt.get(l['tag'], 1) < 0 for l in ot) else ''), flags='band' + idf, value=sv(ot))
     else:
         # ruling 2026-11-14 (BMY, supersedes 'inside operating costs -> not_presented'): a line labelled other income/expense is the
         # data point wherever the filer prints it (BMY inside total expenses, CVX inside revenues and other income, MDT above

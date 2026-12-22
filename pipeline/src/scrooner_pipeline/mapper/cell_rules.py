@@ -87,3 +87,80 @@ def fsn_value_ids(conn, copy: AuthoritativeCopy) -> list[int]:
         for tag, vid in cur.fetchall():
             first.setdefault(tag, vid)
     return sorted(first.values())
+
+
+# ---------------------------------------------------------------- other income: the nonoperating band (population audit 2026-12-21)
+@dataclass(frozen=True)
+class BandLine:
+    tag: str
+    kind: str  # IE, II, netint, mixed, other, IEcap (resolve_is.kind)
+    value: Decimal  # the fact as filed
+    weight: (
+        Decimal | None
+    )  # calc weight toward pretax, None when the filer's calc does not reach the line
+    labelled: bool = (
+        False  # the filer labels the line other income/expense (resolve_is.OTHER_IE_LB)
+    )
+
+
+def band_signs(
+    oi: Decimal, pretax: Decimal, lines: list[BandLine], tolerance: Decimal
+) -> tuple[list[Decimal], str]:
+    """Signed effect of each band line on pretax. A line takes its calc weight; a line the calc does not reach takes
+    the fact's sign, unless exactly one such line, flipped, makes operating income + the band = pretax (SMR 2023
+    warrants -23,627 is a gain; SITE 2019 'Interest and other non-operating expenses' 33,400 is an expense): the
+    printed identity decides the sign, never the element's balance. Returns the signs and a note ('' when none flipped)."""
+    signs = [ln.weight if ln.weight is not None else Decimal(1) for ln in lines]
+
+    def foots(sg: list[Decimal]) -> bool:
+        return (
+            abs(
+                oi
+                + sum((s * ln.value for s, ln in zip(sg, lines)), Decimal(0))
+                - pretax
+            )
+            <= tolerance
+        )
+
+    if foots(signs):
+        return signs, ""
+    hits = []
+    for i, ln in enumerate(lines):
+        if ln.weight is None and ln.value:
+            sg = list(signs)
+            sg[i] = -sg[i]
+            if foots(sg):
+                hits.append((i, sg))
+    if len(hits) == 1:
+        i, sg = hits[0]
+        return sg, f"sign of {lines[i].tag} from operating income + band = pretax"
+    return signs, ""
+
+
+def other_income_band(
+    oi: Decimal, pretax: Decimal, lines: list[BandLine], tolerance: Decimal
+) -> tuple[str, Decimal, list[BandLine], str] | None:
+    """ONE rule for other_income_expense_net from the lines printed between operating income and pretax (ruling
+    2026-11-21 d: all non-operating, non-interest lines). Returns (status, value, lines used, note) or None when the
+    band holds no non-interest line.
+      - every 'other' line counts;
+      - a line that mixes interest with other items makes the cell combined (the mixed and other lines together),
+        unless the filer prints its own labelled other line beside it: then that line is the data point (Ritwik draw
+        2026-11-16, MO FY2015 'Other income, net' beside 'Interest and other debt expense, net');
+      - each line enters with its signed effect on pretax (band_signs)."""
+    signs, note = band_signs(oi, pretax, lines, tolerance)
+    signed = [(s * ln.value, ln) for s, ln in zip(signs, lines)]
+    mixed = [(v, ln) for v, ln in signed if ln.kind == "mixed"]
+    other = [(v, ln) for v, ln in signed if ln.kind == "other"]
+    if mixed and sum(1 for _, ln in other if ln.labelled) == 1:
+        use = [(v, ln) for v, ln in other if ln.labelled]
+        status = "mapped"
+    elif mixed:
+        use = mixed + other
+        status = "combined"
+    elif other:
+        use = other
+        status = "mapped" if len(other) == 1 else "component_sum"
+    else:
+        return None
+    return status, sum((v for v, _ in use), Decimal(0)), [ln for _, ln in use], note
