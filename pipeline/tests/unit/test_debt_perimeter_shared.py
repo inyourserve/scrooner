@@ -106,3 +106,21 @@ def test_face_current_line_inside_a_claimed_total_including_current_maturities()
     assert dp.current_inside_total(
         Decimal(38 * B), [Decimal(11933 * B)], Decimal(11971 * B), Decimal(0)
     )
+
+
+@pytest.mark.unit
+def test_proof_reads_the_company_location_list_from_the_resolver_row():
+    # ONB/COF/STRL shape: no list in this filing, the company's other filings say 'in' (the filing's words agree)
+    lease = {"FinanceLeaseLiability": 5}
+    p = _run(PARTS, 43, FACE, lease, {END: dp.flag("company_extensible_list")})
+    assert p.verdict == PROVEN
+    assert p.checks["perimeter"]["resolved_by"] == "note_lease_inside:company_extensible_list"
+    assert (
+        dp.note_lease_inside(
+            extensible_list=None,
+            calc_parents=(),
+            debt_lines=(),
+            company_extensible_list=True,
+        )
+        == "company_extensible_list"
+    )

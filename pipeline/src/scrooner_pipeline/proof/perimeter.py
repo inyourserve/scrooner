@@ -256,7 +256,7 @@ def missing_parts(
     lease_locations: dict[str, tuple[str, ...]] | None = None,
     instance: dict[instance_facts.Key, instance_facts.InstanceFact] | None = None,
     resolved: list[dict[str, str]] | None = None,
-    extensible_list: str | None = None,
+    resolver_flags: str | None = None,
 ) -> list[dict[str, Any]]:
     """Perimeter parts the filing prints at the column that the claim does not name. `resolved` collects the
     lease_in_debt evidence when a lease family is carried by a lease-including debt line."""
@@ -325,7 +325,7 @@ def missing_parts(
             continue
         if total == "FinanceLeaseLiability" and not in_debt_family:
             kind = _note_lease_inside(
-                s, claim_tags, ddate, owed, lease_locations, extensible_list
+                s, claim_tags, ddate, owed, lease_locations, resolver_flags
             )
             if kind is not None:
                 if resolved is not None:
@@ -400,10 +400,11 @@ def _note_lease_inside(
     ddate,
     owed: list[tuple[str, Decimal]],
     lease_locations: dict[str, tuple[str, ...]] | None,
-    extensible_list: str | None,
+    resolver_flags: str | None,
 ) -> str | None:
     """The shared decision (common/debt_perimeter.note_lease_inside) on this filing's evidence for the finance-lease
-    family: the location list (`lease_locations` naming a claimed line, else the resolver row's recorded answer), calc
+    family: the location list (`lease_locations` naming a claimed line, else the resolver row's recorded answer, and
+    the company's own list in its other filings, recorded on the same row), calc
     parents, the LTD tie, an equal claimed debt line, a debt-and-lease total."""
     fl = sum((v for _t, v in owed), Decimal(0))
     tags = (
@@ -412,7 +413,11 @@ def _note_lease_inside(
         "FinanceLeaseLiabilityNoncurrent",
     )
     locs = {loc for t in tags for loc in (lease_locations or {}).get(t, ())}
-    el = "in" if any(_names(claim_tags, loc) for loc in locs) else extensible_list
+    el = (
+        "in"
+        if any(_names(claim_tags, loc) for loc in locs)
+        else dp.extensible_list_in_flags(resolver_flags)
+    )
     parents = {p for t in tags for p in s.calc_parents.get(t, set())}
     claim_vals = {t: v for t in claim_tags if (v := _value(s, t, ddate, 0)) is not None}
     ltd = _value(s, "LongTermDebt", ddate, 0)
@@ -434,6 +439,7 @@ def _note_lease_inside(
         and abs(face_ltd - ltd - fl) <= _tol(face_ltd, ltd, fl),
         equals_debt_line=any(v == fl for v in claim_vals.values()),
         debt_and_lease_total=any(dp.DEBT_AND_LEASE_TOTAL.match(t) for t in facts),
+        company_extensible_list=dp.company_extensible_list_in_flags(resolver_flags),
     )
 
 
@@ -481,7 +487,7 @@ def apply_perimeter(
             (lease_locations or {}).get(s.adsh),
             instance,
             resolved,
-            dp.extensible_list_in_flags((resolver_flags or {}).get(sh.period_end)),
+            (resolver_flags or {}).get(sh.period_end),
         )
         carried = [x["tag"] for x in resolved if x["resolved_by"] == FAMILY_TOTAL]
         if stated or carried:

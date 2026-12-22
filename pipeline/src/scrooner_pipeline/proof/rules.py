@@ -191,7 +191,7 @@ RULES: dict[str, Rule] = {
         # including current maturities (current_inside_total, VST FY2022) is not owed
         Rule(
             "perimeter",
-            2,
+            3,  # v3: + the company location list kind (2026-12-22 sample)
             check_keys=("perimeter",),
             owners=(
                 "proof/perimeter.py:apply_perimeter",
@@ -269,7 +269,7 @@ RULES: dict[str, Rule] = {
         ),
         Rule(
             "perimeter_family_total",
-            2,  # v2 (2026-12-22): missing_parts calls the shared note-lease decision (rule perimeter v2)
+            3,  # v3 with perimeter v3; v2 (2026-12-22): missing_parts calls the shared note-lease decision (rule perimeter v2)
             legacy_version=0,
             check_keys=("perimeter_family_total",),
             owners=(

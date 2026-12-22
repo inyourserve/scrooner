@@ -84,12 +84,13 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # perimeter parts out, debt_composition back to v1): one total_debt writer, the line_map resolver.
 # 2026-12-22: re-pinned at the same floor; the perimeter rule (v2) owns its decision functions and the shared resolver/proof
 # decision common/debt_perimeter.py (now a verdict source): one note-finance-lease location decision with total_debt.py.
-PINNED_HASH = "ca8599edc6dff2509c881093605bc864f7030ef13e5724a3cb2f38e9a9946b79"
+# Same day: v3, the company's own location list (other filings 'in') is an evidence kind (32-filing sample, seed 20261222).
+PINNED_HASH = "8c15d2deb6db6abf7a9cf3a142580f598c02d446a869243df8adac725971d9dd"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "perimeter": (
-        2,
-        "fb245abd2de9c73dc903f5fd4e86d6603d1c27f27bd0c1c1a6f46efe69ab0e7a",
+        3,
+        "7e177e3fa2d7ff34d44edbf1f530362d4e0107f36d659a57131c8b48acff9e3a",
     ),
     "component_part_not_presented": (
         1,
@@ -108,8 +109,8 @@ RULE_PINS = {
         "6fee3a6e33de6828137187c573e4f2b4a41866e38275686b5b5814d2a82285b2",
     ),
     "perimeter_family_total": (
-        2,
-        "6fde22dcb64b2f286b38ef80515364d54fe5e82fd01c08e514c1e70605bb8ae8",
+        3,
+        "d874590192f5f1e9fff433027871afbee41160a79d66949eb64855807853ce88",
     ),
     "identity_tie": (
         1,
@@ -197,7 +198,7 @@ RULE_VERSIONS = {
     "non_interest_band": 1,
     "filer_xbrl_correction": 1,
     "quarantine_lifted": 1,
-    "perimeter": 2,
+    "perimeter": 3,
     "identities": 1,
     "component_sum_authority": 3,
     "resolver_beats_combined": 6,
@@ -210,7 +211,7 @@ RULE_VERSIONS = {
     "text_stated": 1,
     "debt_composition": 1,
     "identity_costs_and_expenses": 1,
-    "perimeter_family_total": 2,
+    "perimeter_family_total": 3,
     "identity_face_operating_items": 1,
     "component_part_not_presented": 1,
 }

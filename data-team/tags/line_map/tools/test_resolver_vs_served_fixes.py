@@ -194,15 +194,15 @@ def test_face_lease_part_adds_the_other_part():
     assert D(r3['value']) == D(68) and 'READER CHECK' in r3['flags']
 
 
-def test_other_filings_location_is_not_evidence_for_this_filing():
-    # IBM 2024: no ExtensibleList, calc arc or tie in this filing; the 2021-23 filings' 'in' is not this filing's evidence.
-    # One decision with the proof (common/debt_perimeter.note_lease_inside): an unknown location is added (founder 2026-11-04)
+def test_company_lease_location_from_its_other_filings():
+    # IBM 2024: no ExtensibleList, but the company's 2021-23 filings say 'in': the note lease is not added by absence
+    # (shared decision common/debt_perimeter, evidence kind company_extensible_list; sample 2026-12-22: 13 of 32 filings state it inside debt)
     bs = [('BS', 'Assets', 'Total assets', 137175), ('BS', 'ShortTermBorrowings', 'Short-term debt', 5089), ('BS', 'LongTermDebtNoncurrent', 'Long-term debt', 49884),
           ('BS', 'StockholdersEquity', 'Total IBM stockholders equity', 27307)]
     f = filing(bs); g = dict(filing(bs), a='0000000001-25-000002', p='2023-12-31')
     vals = [dict(a=f['a'], vals=f"FinanceLeaseLiability|0|{f['p']}|1000"), dict(a=g['a'], vals='')]
     r = next(x for x in total_debt.run([f, g], vals, {g['a']: 'in'}) if x['accession'] == f['a'] and x['column'] == 'own')
-    assert D(r['value']) == D(55973) and 'location by absence' in r['parts']
+    assert D(r['value']) == D(54973) and "company's other filings" in r['flags']
 
 
 def test_receivable_from_a_sale_of_rights_is_not_accounts_receivable():

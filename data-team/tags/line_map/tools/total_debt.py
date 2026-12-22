@@ -39,6 +39,9 @@ def run(filings, vals, flloc):
     out = []
     latest = {}
     for f in filings: latest[f['cik']] = max(latest.get(f['cik'], ''), f['p'] + '|' + f['a'])
+    co_loc = collections.defaultdict(set)   # the company's own lease location in its other filings (IBM 2021-23 'in')
+    for f in filings:
+        if flloc.get(f['a']) in ('in', 'out'): co_loc[f['cik']].add(flloc[f['a']])
     for f in filings:
         L, arcs = parse(f); bs = face(L, 'BS')
         if not bs: continue
@@ -139,7 +142,8 @@ def run(filings, vals, flloc):
                 held = dp.note_lease_inside(
                     extensible_list=loc if loc in ('in', 'out') else None, calc_parents=pars, debt_lines=tags,
                     ltd_tie=ltd is not None and bool(face_ltd) and abs(face_ltd - ltd - fl) <= tol(face_ltd, ltd, fl),
-                    equals_debt_line=eq is not None, debt_and_lease_total=any(dp.DEBT_AND_LEASE_TOTAL.match(t) for t in vv[col]))
+                    equals_debt_line=eq is not None, debt_and_lease_total=any(dp.DEBT_AND_LEASE_TOTAL.match(t) for t in vv[col]),
+                    company_extensible_list=co_loc.get(f['cik']) == {'in'})
                 if held:
                     flags.append(dp.flag(held) + (f' ({eq})' if held == 'equals_debt_line' else ''))
                 else:

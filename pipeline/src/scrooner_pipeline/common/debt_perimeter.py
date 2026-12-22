@@ -4,7 +4,8 @@
 Founder decision 2026-11-04 (doc 02, item 5): total debt includes finance leases, note ones too. A note finance lease
 is therefore owed unless the filing places it inside a debt line the total already carries (the 6da603da0 guard: by
 name, value or calc arc). `note_lease_inside` is that decision; both callers pass the evidence they hold and act on
-the answer. An unknown location is not evidence: the lease is added.
+the answer. An unknown location is not evidence: the lease is added (the company's own location list in its other
+filings is evidence: IBM 2021-23 'in').
 
 The filer's location list (FinanceLease*StatementOfFinancialPositionExtensibleList) is an instance fact FSN does not
 keep: the resolver reads it from the instance and writes the answer as a flag on its row (`flag`); the proof reads it
@@ -26,6 +27,7 @@ INSIDE_FLAGS: dict[str, str] = {
     "extensible_list": "finance lease inside a debt line (ExtensibleList 'in'): not added",
     "calc_parent": "finance lease inside a debt line (calc parent): not added",
     "ltd_tie": "finance lease inside long-term debt (face LTD = note LongTermDebt + lease): not added",
+    "company_extensible_list": "finance lease inside a debt line in the company's other filings (ExtensibleList 'in'): not added",
     "equals_debt_line": "finance lease equals a face debt line: inside it, not added",
     "debt_and_lease_total": "a debt-and-finance-lease total exists: not added",
 }
@@ -44,10 +46,13 @@ def note_lease_inside(
     ltd_tie: bool = False,
     equals_debt_line: bool = False,
     debt_and_lease_total: bool = False,
+    company_extensible_list: bool = False,
 ) -> str | None:
     """The evidence kind placing a note finance lease inside a debt line the total carries, else None (the lease is
     owed and added). `extensible_list` is the filer's location answer ('in', 'out' or None); `calc_parents` the
-    lease's calc parents; `debt_lines` the debt lines the total carries."""
+    lease's calc parents; `debt_lines` the debt lines the total carries; `company_extensible_list` the company's own
+    location list says 'in' in its other filings (sample 2026-12-22, seed 20261222: 13 of 32 such filings state the
+    lease inside a debt line in their own words, 1 outside: the evidence holds)."""
     parents = set(calc_parents)
     debt = set(debt_lines)
     if extensible_list == "out":
@@ -60,6 +65,8 @@ def note_lease_inside(
         return "calc_parent"
     if ltd_tie:
         return "ltd_tie"
+    if company_extensible_list:
+        return "company_extensible_list"
     if equals_debt_line:
         return "equals_debt_line"
     if debt_and_lease_total:
@@ -69,6 +76,11 @@ def note_lease_inside(
 
 def flag(kind: str) -> str:
     return INSIDE_FLAGS[kind]
+
+
+def company_extensible_list_in_flags(flags: str | None) -> bool:
+    """The resolver row records that the company's other filings place the lease inside a debt line."""
+    return INSIDE_FLAGS["company_extensible_list"] in (flags or "")
 
 
 def extensible_list_in_flags(flags: str | None) -> str | None:
