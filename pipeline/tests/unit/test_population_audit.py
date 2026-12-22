@@ -203,3 +203,23 @@ def test_to_cell_and_cause() -> None:
         pa.cause_of(mk("family", D(990)), D(1000))
         == "different element or period (value differs)"
     )
+
+
+def test_cover_company_draw_reaches_every_company_and_statement_family() -> None:
+    # one large filer beside nine one-cell filers in the same band: the default strata do not reach them all
+    rows = [
+        (10, dp, f"{y}-12-31", "FY", "as_printed")
+        for dp in STMT
+        for y in range(1900, 2100)
+    ]
+    rows += [
+        (c, dp, "2020-12-31", "FY", "as_printed") for c in range(11, 20) for dp in STMT
+    ]
+    f = pa.build_frame(rows, {c: 3000 for c in range(10, 20)}, STMT)
+    pairs = {(k.company_id, k.statement) for k in f}
+    n = pa.coverage_pairs(f)
+    assert n == len(pairs) == 30
+    d = pa.draw_frame(f, n, "seed", cover_company=True)
+    assert {(k.company_id, k.statement) for k in d} == pairs
+    assert pa.draw_frame(list(reversed(f)), n, "seed", cover_company=True) == d
+    assert {(k.company_id, k.statement) for k in pa.draw_frame(f, n, "seed")} != pairs

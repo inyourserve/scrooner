@@ -143,12 +143,26 @@ def stratum_sizes(frame: Iterable[FrameKey]) -> dict[str, int]:
     return dict(out)
 
 
-def draw_frame(frame: Sequence[FrameKey], n: int, seed: str) -> list[FrameKey]:
+def draw_stratum(k: FrameKey, cover_company: bool = False) -> str:
+    """The allocation stratum. With cover_company the company joins it (band|statement|company), so allocate's one
+    cell per stratum first gives every company x statement family a drawn cell (the 2026-11-29 amendment's second
+    condition) when n is at least the number of such pairs; the badge class then only reports, never allocates."""
+    return f"{k.band}|{k.statement}|{k.company_id}" if cover_company else k.stratum
+
+
+def coverage_pairs(frame: Iterable[FrameKey]) -> int:
+    """Company x statement-family pairs with a shown cell: the smallest n a cover_company draw needs."""
+    return len({(k.company_id, k.statement) for k in frame})
+
+
+def draw_frame(
+    frame: Sequence[FrameKey], n: int, seed: str, cover_company: bool = False
+) -> list[FrameKey]:
     """Seeded stratified draw of min(n, frame) keys: display_cert.allocate per stratum, random.Random(seed) sampling
     each stratum's sorted keys in stratum-name order. Same frame + n + seed -> same draw, whatever the input order."""
     by: dict[str, list[FrameKey]] = defaultdict(list)
     for k in frame:
-        by[k.stratum].append(k)
+        by[draw_stratum(k, cover_company)].append(k)
     alloc = dc.allocate({s: len(v) for s, v in by.items()}, n)
     rng = random.Random(seed)
     out: list[FrameKey] = []
