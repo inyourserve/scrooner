@@ -361,3 +361,59 @@ def test_fcf_ttm_computes_when_most_recent_quarter_is_fresh():
     conn = _FetchConnection(rows)
 
     assert expanded_metrics._fcf_ttm(conn, 1, 99) == Decimal("20")
+
+
+_OLD_WINDOW_SQL = """
+    select source_zip from core.institutional_ownership
+    where company_id = %s
+    group by source_zip
+    order by max(filing_date) desc nulls last
+    limit 1
+"""
+
+
+@pytest.mark.integration
+def test_latest_window_query_equals_old_group_by_and_uses_the_new_index(isolated_database_url):
+    """The ordered LIMIT 1 picks the same source_zip as the old group-by on every shape (nulls, one window, many,
+    a null-dated row in the newest window), and its plan is an index scan on the 0146 index."""
+    from pathlib import Path
+
+    import psycopg
+
+    mig = Path(__file__).resolve().parents[2] / "db/pending/0146_institutional_ownership_latest_window_index.sql"
+    index_sql = mig.read_text().split("set statement_timeout = 0;")[1]
+    cases = {
+        1: [("z1", "2025-03-01"), ("z2", "2025-06-01"), ("z2", "2025-05-01"), ("z1", None)],
+        2: [("z1", None), ("z2", None)],  # all-null dates: an arbitrary window either way
+        3: [("z9", "2024-01-01")],
+        4: [("a", "2025-01-01"), ("b", None), ("b", "2024-12-01"), ("c", "2025-04-01"), ("c", None)],
+        5: [],
+    }
+    with psycopg.connect(isolated_database_url, autocommit=True) as c:
+        c.execute("create schema if not exists core")
+        c.execute("drop table if exists core.institutional_ownership cascade")
+        c.execute(
+            "create table core.institutional_ownership (id bigserial primary key, company_id bigint not null,"
+            " filing_date date, source_zip text not null)"
+        )
+        for cid, rows in cases.items():
+            for z, d in rows:
+                c.execute(
+                    "insert into core.institutional_ownership (company_id, filing_date, source_zip) values (%s,%s,%s)",
+                    (cid, d, z),
+                )
+        c.execute(index_sql)  # autocommit, so CREATE INDEX CONCURRENTLY runs exactly as written
+        c.execute("analyze core.institutional_ownership")
+        for cid in cases:
+            old = c.execute(_OLD_WINDOW_SQL, (cid,)).fetchall()
+            new = c.execute(expanded_metrics.LATEST_WINDOW_SQL, (cid,)).fetchall()
+            if cid == 2:
+                assert len(old) == len(new) == 1
+            else:
+                assert old == new, cid
+        c.execute("set enable_seqscan = off")
+        plan = "\n".join(
+            r[0] for r in c.execute("explain " + expanded_metrics.LATEST_WINDOW_SQL, (1,)).fetchall()
+        )
+        assert "idx_institutional_ownership_company_filing_date" in plan, plan
+        c.execute("drop table core.institutional_ownership")

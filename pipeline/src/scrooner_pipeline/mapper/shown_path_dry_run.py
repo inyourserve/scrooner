@@ -13,7 +13,14 @@ same in both passes, so its "on" pass does not carry an upstream flag effect; th
 
 usage (from pipeline/, .env in the cwd):
   python -m scrooner_pipeline.mapper.shown_path_dry_run --universe ../doc/data-moat/team/top1000/universe_5000.csv \\
-      [--top 100] [--random 50] [--seed 1] [--max-connections 40] [--wall-minutes 30] [--out report.json]
+      [--top 100] [--random 50] [--seed 1] [--max-connections 40] [--wall-minutes 30] [--out report.json] \\
+      [--stages calculate,growth,ttm_margins,ttm_returns] [--shard i/n]
+  python -m scrooner_pipeline.mapper.shown_path_dry_run --merge shard0.json shard1.json ... --out report.json
+
+--shard i/n keeps companies with company_id mod n == i (run n shards in parallel, one connection each, then --merge).
+A calculator error for one company (statement timeout, any psycopg error) is recorded as {stage, cik, company_id,
+error_class, pass}; that company is dropped from that stage's comparison in BOTH passes and the run continues on the
+same connection (a reconnect request is answered with the same read-only capture connection after a rollback).
 """
 
 from __future__ import annotations
@@ -150,7 +157,9 @@ def compare(
         for k in sorted(set(o) | set(n), key=repr):
             ro, rn = o.get(k), n.get(k)
             _s, company_id, mid, start, end, label = k
-            cell = table[(stage, metric_names.get(mid, f"metric_{mid}"), grain_of(label))]
+            cell = table[
+                (stage, metric_names.get(mid, f"metric_{mid}"), grain_of(label))
+            ]
             vo, vn = _val(ro), _val(rn)
             if ro is not None:
                 cell.off += vo is not None
@@ -199,7 +208,11 @@ def classify_input(
     if grain == "YTD":
         return "grain_missing:YTD_span"  # the display state never holds a year-to-date span
     if display_row is None:
-        return f"grain_missing:{grain}" if grain == "Q" and not store_has_grain else "no_display_state_row"
+        return (
+            f"grain_missing:{grain}"
+            if grain == "Q" and not store_has_grain
+            else "no_display_state_row"
+        )
     display, hide = display_row
     if display != "SHOWN_VALUE":
         return f"not_shown:{display}" + (f"/{hide}" if hide else "")
@@ -207,7 +220,10 @@ def classify_input(
 
 
 def reasons_for_lost(
-    conn: Any, lost: list[tuple], off: dict[str, list[dict]], shown_fact_ids: dict[int, set[int]]
+    conn: Any,
+    lost: list[tuple],
+    off: dict[str, list[dict]],
+    shown_fact_ids: dict[int, set[int]],
 ) -> dict[tuple, str]:
     """key -> reason string. One batched query per kind, never per row."""
     off_rows = {row_key(s, r): r for s, rows in off.items() for r in rows}
@@ -215,7 +231,9 @@ def reasons_for_lost(
     all_ids: set[int] = set()
     companies: set[int] = set()
     for k in lost:
-        ids = set(off_rows[k].get("source_fact_ids") or []) - shown_fact_ids.get(k[1], set())
+        ids = set(off_rows[k].get("source_fact_ids") or []) - shown_fact_ids.get(
+            k[1], set()
+        )
         missing[k] = ids
         all_ids |= ids
         companies.add(k[1])
@@ -273,7 +291,9 @@ def reasons_for_lost(
             if dr is None and name.endswith("_resolved"):
                 dr = display.get((company_id, name[: -len("_resolved")], d_grain, end))
             verdict = proof.get((company_id, name, d_grain, end))
-            reasons.add(f"{name}:" + classify_input(g, dr, verdict, company_id in store_q))
+            reasons.add(
+                f"{name}:" + classify_input(g, dr, verdict, company_id in store_q)
+            )
         out[k] = "; ".join(sorted(reasons))
     return out
 
@@ -302,7 +322,9 @@ def sample_companies(
 def set_flag(on: bool) -> None:
     ids = [
         x
-        for x in (os.environ.get(common_flags.ENV_ENABLED, "")).replace(",", " ").split()
+        for x in (os.environ.get(common_flags.ENV_ENABLED, ""))
+        .replace(",", " ")
+        .split()
         if x != RULE
     ]
     if on:
@@ -313,26 +335,92 @@ def set_flag(on: bool) -> None:
         os.environ.pop(common_flags.ENV_ENABLED, None)
 
 
-class _NoConnectPsycopg:
-    """expanded_metrics reconnects through psycopg.connect on a dropped connection; that new connection would
-    write. Here it cannot."""
+class _SameConnPsycopg:
+    """expanded_metrics reconnects through psycopg.connect on an OperationalError (QueryCanceled is one); a new
+    connection would write and would not be read-only. Here the reconnect is answered with the SAME capture
+    connection after a rollback, so the run continues and nothing new is opened."""
 
-    def __init__(self, real: Any):
+    def __init__(self, real: Any, conn: Any):
         self._real = real
+        self._conn = conn
 
     def connect(self, *a: Any, **kw: Any) -> Any:
-        raise RuntimeError("dry run: no new connections")
+        try:
+            self._conn._real.rollback()
+        except Exception:
+            pass
+        return self._conn
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._real, name)
 
 
-def run_stages(conn: CaptureConn, ciks: set[str], errors: list[str]) -> dict[str, list[dict]]:
-    """Runs every switched calculator with the current flag; returns captured rows per stage."""
+STAGE_ALIAS = {
+    "expanded_metrics": "expanded",
+    "price_metrics": "price",
+}  # names the calculators log under
+STAGE_NAMES = ("calculate", "growth", "ttm_margins", "ttm_returns", "expanded", "price")
+
+
+def parse_stages(text: str | None) -> list[str]:
+    if not text:
+        return list(STAGE_NAMES)
+    names = [x.strip() for x in text.split(",") if x.strip()]
+    bad = [x for x in names if x not in STAGE_NAMES]
+    if bad or not names:
+        raise ValueError(f"unknown stage(s) {bad}; choose from {','.join(STAGE_NAMES)}")
+    return [x for x in STAGE_NAMES if x in names]
+
+
+def parse_shard(text: str | None) -> tuple[int, int] | None:
+    if not text:
+        return None
+    i, n = (int(x) for x in text.split("/"))
+    if n < 1 or not 0 <= i < n:
+        raise ValueError(f"--shard {text}: need 0 <= i < n")
+    return i, n
+
+
+def shard_sample(sample: list[tuple[int, str, int]], shard: tuple[int, int] | None):
+    if shard is None:
+        return sample
+    i, n = shard
+    return [t for t in sample if t[0] % n == i]
+
+
+def drop_errored(
+    rows: dict[str, list[dict]], bad: set[tuple[str, int]]
+) -> dict[str, list[dict]]:
+    """Removes every row of a (stage, company_id) that errored in either pass."""
+    return {
+        stage: [r for r in rs if (stage, r["company_id"]) not in bad]
+        for stage, rs in rows.items()
+    }
+
+
+def run_stages(
+    conn: CaptureConn,
+    ciks: set[str],
+    errors: list[dict],
+    stages_wanted: list[str] | None = None,
+    pass_name: str = "",
+) -> dict[str, list[dict]]:
+    """Runs the switched calculators with the current flag; returns captured rows per stage.
+    Per-company errors are appended to `errors` as dicts (stage, cik, error_class, pass, message)."""
     from scrooner_pipeline.mapper import calculate, expanded_metrics, price_metrics, ttm
 
-    def record_error(_conn: Any, _table: str, cik: str, stage: str, exc: Exception) -> None:
-        errors.append(f"{stage}:{cik}:{type(exc).__name__}:{str(exc)[:120]}")
+    def record_error(
+        _conn: Any, _table: str, cik: str, stage: str, exc: Exception
+    ) -> None:
+        errors.append(
+            {
+                "stage": STAGE_ALIAS.get(stage, stage),
+                "cik": cik,
+                "error_class": type(exc).__name__,
+                "pass": pass_name,
+                "message": str(exc)[:120],
+            }
+        )
 
     def safe_rollback(c: Any, **_kw: Any) -> Any:
         try:
@@ -343,10 +431,12 @@ def run_stages(conn: CaptureConn, ciks: set[str], errors: list[str]) -> dict[str
 
     saved = []
     for mod in (calculate, ttm, expanded_metrics, price_metrics):
-        saved.append((mod, "log_error", mod.log_error, "safe_rollback", mod.safe_rollback))
+        saved.append(
+            (mod, "log_error", mod.log_error, "safe_rollback", mod.safe_rollback)
+        )
         mod.log_error, mod.safe_rollback = record_error, safe_rollback
     real_psycopg = expanded_metrics.psycopg
-    expanded_metrics.psycopg = _NoConnectPsycopg(real_psycopg)
+    expanded_metrics.psycopg = _SameConnPsycopg(real_psycopg, conn)
     out: dict[str, list[dict]] = {}
     try:
         stages = {
@@ -358,6 +448,8 @@ def run_stages(conn: CaptureConn, ciks: set[str], errors: list[str]) -> dict[str
             "price": price_metrics.calculate_price_metrics,
         }
         for name, fn in stages.items():
+            if stages_wanted is not None and name not in stages_wanted:
+                continue
             before = len(conn.rows)
             fn(conn, ciks)
             out[name] = conn.rows[before:]
@@ -372,7 +464,9 @@ def run_stages(conn: CaptureConn, ciks: set[str], errors: list[str]) -> dict[str
 def load_shown_fact_ids(conn: Any, company_ids: list[int]) -> dict[int, set[int]]:
     out: dict[int, set[int]] = defaultdict(set)
     with conn.cursor() as cur:
-        for cid in company_ids:  # one read per company (view is keyed by company_id); not per row
+        for cid in (
+            company_ids
+        ):  # one read per company (view is keyed by company_id); not per row
             cur.execute(
                 "select unnest(source_fact_ids) from analytics.shown_cell where company_id = %s and cell_state = 'value'",
                 (cid,),
@@ -382,7 +476,9 @@ def load_shown_fact_ids(conn: Any, company_ids: list[int]) -> dict[int, set[int]
 
 
 def render(table: dict[tuple[str, str, str], Cell]) -> str:
-    lines = ["stage       metric                        grain  off    on   lost gained diffs"]
+    lines = [
+        "stage       metric                        grain  off    on   lost gained diffs"
+    ]
     for (stage, metric, grain), c in sorted(table.items()):
         lines.append(
             f"{stage:<11} {metric:<29} {grain:<5} {c.off:>5} {c.on:>5} {c.lost:>5} {c.gained:>6} {c.diffs:>5}"
@@ -390,7 +486,7 @@ def render(table: dict[tuple[str, str, str], Cell]) -> str:
     return "\n".join(lines)
 
 
-def to_json(table: dict, reasons: Counter, errors: list[str], meta: dict) -> dict:
+def to_json(table: dict, reasons: Counter, errors: list[dict], meta: dict) -> dict:
     return {
         "meta": meta,
         "errors": errors,
@@ -414,22 +510,80 @@ def to_json(table: dict, reasons: Counter, errors: list[str], meta: dict) -> dic
     }
 
 
+def merge_reports(reports: list[dict]) -> dict:
+    """Combines shard reports (company-disjoint, so counts add exactly)."""
+    cells: dict[tuple, dict] = {}
+    for rep_ in reports:
+        for c in rep_["cells"]:
+            k = (c["stage"], c["metric"], c["grain"])
+            m = cells.get(k)
+            if m is None:
+                cells[k] = json.loads(json.dumps(c))
+                continue
+            for f in ("off", "on", "lost", "gained", "diffs"):
+                m[f] += c[f]
+            for f in ("diff_examples", "lost_examples"):
+                m[f] = (m[f] + c[f])[:MAX_EXAMPLES]
+            lr = Counter(m["lost_reasons"])
+            lr.update(c["lost_reasons"])
+            m["lost_reasons"] = dict(lr.most_common())
+    reasons: Counter = Counter()
+    for c in cells.values():
+        reasons.update(c["lost_reasons"])
+    metas = [r["meta"] for r in reports]
+    return {
+        "meta": {
+            "companies": sum(m.get("companies", 0) for m in metas),
+            "seconds_max": max((m.get("seconds", 0) for m in metas), default=0),
+            "shards": [m.get("shard") for m in metas],
+            "stages": sorted({x for m in metas for x in m.get("stages", [])}),
+            "flag": RULE,
+        },
+        "errors": [e for r in reports for e in r["errors"]],
+        "lost_reasons": dict(reasons.most_common()),
+        "cells": [cells[k] for k in sorted(cells)],
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--universe", required=True)
+    ap.add_argument("--universe")
     ap.add_argument("--top", type=int, default=100)
     ap.add_argument("--random", type=int, default=50)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--max-connections", type=int, default=40)
     ap.add_argument("--wall-minutes", type=float, default=30)
+    ap.add_argument("--stages", help="comma list of " + ",".join(STAGE_NAMES))
+    ap.add_argument("--shard", help="i/n: company_id mod n == i")
+    ap.add_argument(
+        "--merge", nargs="+", help="shard report JSONs to combine (no database)"
+    )
     ap.add_argument("--out")
     args = ap.parse_args(argv)
+
+    if args.merge:
+        reports = [json.load(open(f)) for f in args.merge]
+        merged = merge_reports(reports)
+        if args.out:
+            with open(args.out, "w") as fh:
+                json.dump(merged, fh, indent=1, default=str)
+        print(
+            f"merged {len(reports)} shards: {merged['meta']['companies']} companies, {len(merged['errors'])} errors"
+        )
+        return 0
+    if not args.universe:
+        ap.error("--universe is required unless --merge")
+    stages_wanted = parse_stages(args.stages)
+    shard = parse_shard(args.shard)
 
     import psycopg
 
     from scrooner_pipeline.common.config import settings
 
-    sample = sample_companies(args.universe, args.top, args.random, args.seed)
+    sample = shard_sample(
+        sample_companies(args.universe, args.top, args.random, args.seed), shard
+    )
+    cik_company = {cik: cid for cid, cik, _r in sample}
     started = time.monotonic()
     real = psycopg.connect(settings.database_url, autocommit=True)
     try:
@@ -437,23 +591,37 @@ def main(argv: list[str] | None = None) -> int:
         real.execute("set default_transaction_read_only = on")
         (n_conn,) = real.execute("select count(*) from pg_stat_activity").fetchone()
         if n_conn >= args.max_connections:
-            print(f"STOP: pg_stat_activity = {n_conn} >= {args.max_connections}", file=sys.stderr)
+            print(
+                f"STOP: pg_stat_activity = {n_conn} >= {args.max_connections}",
+                file=sys.stderr,
+            )
             return 2
         metric_names = dict(
-            real.execute("select id, metric_name from analytics.metric_definition").fetchall()
+            real.execute(
+                "select id, metric_name from analytics.metric_definition"
+            ).fetchall()
         )
         conn = CaptureConn(real)
         ciks = {cik for _cid, cik, _r in sample}
-        errors: list[str] = []
+        errors: list[dict] = []
         set_flag(False)
-        off = run_stages(conn, ciks, errors)
+        off = run_stages(conn, ciks, errors, stages_wanted, "off")
         elapsed_off = time.monotonic() - started
         if elapsed_off > args.wall_minutes * 60 / 2:
-            print(f"STOP: flag-off pass took {elapsed_off:.0f}s, on pass would exceed the cap", file=sys.stderr)
+            print(
+                f"STOP: flag-off pass took {elapsed_off:.0f}s, on pass would exceed the cap",
+                file=sys.stderr,
+            )
             return 3
         set_flag(True)
-        on = run_stages(conn, ciks, errors)
+        on = run_stages(conn, ciks, errors, stages_wanted, "on")
         set_flag(False)
+        for e in errors:
+            e["company_id"] = cik_company.get(e["cik"])
+        bad = {
+            (e["stage"], e["company_id"]) for e in errors if e["company_id"] is not None
+        }
+        off, on = drop_errored(off, bad), drop_errored(on, bad)
         table, lost = compare(off, on, metric_names)
         shown = load_shown_fact_ids(real, [c for c, _k, _r in sample])
         why = reasons_for_lost(real, lost, off, shown)
@@ -468,13 +636,18 @@ def main(argv: list[str] | None = None) -> int:
             "pg_stat_activity": n_conn,
             "seconds": round(time.monotonic() - started),
             "flag": RULE,
+            "stages": stages_wanted,
+            "shard": args.shard,
+            "excluded_stage_companies": len(bad),
         }
         print(render(table))
         print("lost reasons:", json.dumps(dict(reasons.most_common(15)), indent=1))
-        print("errors:", len(errors), errors[:5])
+        print("errors (company excluded from that stage):", len(errors), errors[:5])
         if args.out:
             with open(args.out, "w") as fh:
-                json.dump(to_json(table, reasons, errors, meta), fh, indent=1, default=str)
+                json.dump(
+                    to_json(table, reasons, errors, meta), fh, indent=1, default=str
+                )
     finally:
         set_flag(False)
         real.close()
