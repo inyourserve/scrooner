@@ -21,16 +21,16 @@ Resolver resolver-all110-.95. 2 elements named in this card have library knowled
 - **Data point definition:** shares_outstanding: Common shares outstanding at period end (all economic classes).
 - **Data point:** shares_outstanding; role shares_outstanding:primary#1
 - **Rules:** X67; X111; B23; B24; B29; resolver functions DERIVED_YIELDS_TO; comparative_fill; fill_printed_zero_and_comparative; shares
-- **Evidence:** 601 companies, 7046 served, 2408 proven, 99 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P03 share_scale: 6 open hit(s) at 4 companies, e.g. BMNR shares_outstanding 2024-08-31 (resolver) (pattern_hits.csv); pattern P04 round_share_count: 18 open hit(s) at 8 companies, e.g. CVS shares_outstanding 2022-12-31 (resolver) (pattern_hits.csv); pattern P05 comparative_only_year_hidden: 1 open hit(s) at 1 companies, e.g. WFC shares_outstanding 2023-12-31 (export) (pattern_hits.csv)
-- **Pattern hits:** P04 (18); P03 (6); P05 (1)
+- **Evidence:** 4413 companies, 43162 served, 2408 proven, 125 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P03 share_scale: 102 open hit(s) at 85 companies, e.g. ACHV shares_outstanding 2015-12-31 (resolver) (pattern_hits.csv); pattern P04 round_share_count: 44 open hit(s) at 19 companies, e.g. ATXG shares_outstanding 2017-03-31 (resolver) (pattern_hits.csv); pattern P05 comparative_only_year_hidden: 1 open hit(s) at 1 companies, e.g. WFC shares_outstanding 2023-12-31 (export) (pattern_hits.csv); pattern P08 derived_without_parts: 33 open hit(s) at 5 companies, e.g. AAON shares_outstanding 2014-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P03 (102); P04 (44); P08 (33); P05 (1)
 
 ### `CommonStockSharesIssued`
 - **Meaning:** Common Stock, Shares, Issued (us-gaap, instant). Total number of common shares of an entity that have been sold or granted to shareholders (includes common shares that were issued, repurchased and remain in the treasury). These shares represent capital invested by the firm's shareholders ...
 - **Data point definition:** shares_outstanding: Common shares outstanding at period end (all economic classes).
 - **Data point:** shares_outstanding
 - **Rules:** none
-- **Evidence:** 127 companies, 1182 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** pattern P03 share_scale: 1 open hit(s) at 1 companies, e.g. EXE shares_outstanding 2019-12-31 (resolver) (pattern_hits.csv); pattern P04 round_share_count: 17 open hit(s) at 2 companies, e.g. BMY shares_outstanding 2014-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P04 (17); P03 (1)
+- **Evidence:** 436 companies, 3658 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** pattern P03 share_scale: 5 open hit(s) at 3 companies, e.g. EXE shares_outstanding 2019-12-31 (resolver) (pattern_hits.csv); pattern P04 round_share_count: 22 open hit(s) at 3 companies, e.g. BMY shares_outstanding 2014-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P04 (22); P03 (5)
 <!-- END GENERATED: tag library rows -->
