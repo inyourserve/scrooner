@@ -39,6 +39,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           failed_any=0
+          export DB_FAILURE_FILE="$RUNNER_TEMP/db_failures.txt"
+          rm -f "$DB_FAILURE_FILE"
           for wf_file in .github/workflows/*.yml; do
             wf_name=$(basename "$wf_file")
             # Only check workflows that declare a schedule: trigger --
@@ -61,6 +63,7 @@ jobs:
             echo "One or more scheduled workflows have a real failure pattern in their recent run history -- investigate before assuming everything is fine just because nothing paged anyone."
           fi
           echo "failed_any=$failed_any" >> "$GITHUB_OUTPUT"
+          echo "db_failure_file=$DB_FAILURE_FILE" >> "$GITHUB_OUTPUT"
         id: health
       # A red X on a weekly meta-job was seen by nobody (red 11 runs in a row). Keep ONE open issue as the alarm:
       # opened or commented on while anything is failing, closed when everything is healthy again.
@@ -70,12 +73,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           FAILED: ${{ steps.health.outputs.failed_any }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DB_FAILURE_FILE: ${{ steps.health.outputs.db_failure_file }}
         run: |
           title="Scheduled workflow failing"
+          detail=""
+          if [ -s "$DB_FAILURE_FILE" ]; then
+            detail=$'\n\nDATABASE UNREACHABLE (escalated on the first occurrence; see also the "DB connection saturation / unreachable" issue):\n'"$(cat "$DB_FAILURE_FILE")"
+          fi
           num=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
           if [ "$FAILED" = "1" ]; then
-            if [ -n "$num" ]; then gh issue comment "$num" --body "Still failing: $RUN_URL"
-            else gh issue create --title "$title" --body "Health check found a scheduled workflow with a failure pattern: $RUN_URL"; fi
+            if [ -n "$num" ]; then gh issue comment "$num" --body "Still failing: $RUN_URL$detail"
+            else gh issue create --title "$title" --body "Health check found a scheduled workflow with a failure pattern: $RUN_URL$detail"; fi
             exit 1
           elif [ -n "$num" ]; then
             gh issue close "$num" --comment "All scheduled workflows healthy again: $RUN_URL"
