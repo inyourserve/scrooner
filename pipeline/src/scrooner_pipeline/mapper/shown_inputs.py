@@ -11,7 +11,7 @@ NOT_PRESENTED cell is returned only for a concept some metric lists as zero_when
 only in `cells`: it never enters by_period_id / by_end_date, so no other metric reads it as zero.
 
 Not wired into any calculator yet (plan step 5, behind the per-company shown_cell_path flag); until 0135 is applied the
-view does not exist and nothing calls this. Annual (FY) and instant cells only: the display state has no quarter grain.
+view does not exist and nothing calls this. FY, instant and (since 0144) quarter cells; year-to-date spans are not display cells.
 """
 
 from __future__ import annotations
