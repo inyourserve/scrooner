@@ -2267,9 +2267,13 @@ def resolve_for_company(
     from scrooner_pipeline.mapper import cell_rules as _cr
 
     cells = _cr.authority_gate(conn, cells, stats)
-    _blank_keys = {(b.get("canonical_concept_id"), b.get("period_id")) for b in stats["blanks"]}
+    _blank_keys = {
+        (b.get("canonical_concept_id"), b.get("period_id")) for b in stats["blanks"]
+    }
     for h in stats["authority_held"]:
-        if (h["canonical_concept_id"], h["period_id"]) in _blank_keys or h["period_id"] not in periods:
+        if (h["canonical_concept_id"], h["period_id"]) in _blank_keys or h[
+            "period_id"
+        ] not in periods:
             continue
         pstart, pend, ptype = periods[h["period_id"]]
         grain = _grain(pstart, pend, ptype)
