@@ -566,6 +566,8 @@ Format: `ID | rule | code | test | date / source`.
 | D13 | Pre-842 capital lease = present value Current + Noncurrent, not the gross CapitalLeaseObligations total (AMZN) | td.run | cap::test_pre842_capital_lease_is_the_present_value_not_the_gross_total | commit .31 |
 | D14 | The current portion of LTD is debt wherever printed: a LongTermDebtNoncurrent claim with no current part takes the note LongTermDebtCurrent unless a calc arc places it in a claimed line (AMZN) | td.run | cap::test_current_ltd_inside_accrued_and_build_to_suit_obligations_are_debt | Dhairya 2026-11-16 (AMZN) (a) |
 | D15 | Pre-842 build-to-suit FinanceLeaseObligations are financing obligations, added when no ASC 842 finance lease exists | td.run | cap::test_current_ltd_inside_accrued_and_build_to_suit_... | Dhairya 2026-11-16 (AMZN) (b) |
+| D16 | X160: a face line labelled as a lease liability (no finance/capital word) under a debt-role tag is an operating lease, not debt, when the column has no FinanceLease*/CapitalLease* fact (BKTI 2022 485 + 1,785; debt 6,460); a finance/capital fact keeps the line | td.run operating_lease_line | test_x160_operating_lease_not_debt | resolver .102 |
+| D17 | X161: a face liability line labelled as debt under PrincipalAmountOutstandingOnLoansSecuritized is debt (CPSS 'Securitization trust debt' 2,080,900) | td.run MISUSED_DEBT_TAG | test_x160_operating_lease_not_debt::test_x161 | resolver .102 |
 | D16 | The own filing presents no debt line → the total_debt rule on the next 10-K's comparative column | ra.fill_printed_zero_and_comparative | — | ruling 2026-11-14 (code) |
 | D17 | A debt node with no value in the column is flagged, not guessed | td.run | — | source: code |
 
