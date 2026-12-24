@@ -1,8 +1,8 @@
-"""Tests for the population-audit 2026-12-21 income-statement / cash-flow rule classes (resolver .102): X153 D&A add-backs (extends X143),
+"""Tests for the population-audit 2026-12-21 income-statement / cash-flow rule classes (resolver .103): X153 D&A add-backs (extends X143),
 X154 REIT improvement lines in capex, X155 intangible purchases are not capex, X156 SBC printed on several lines, X157 gross interest-expense
 family, X158 bank revenue = net interest income + noninterest income. Fixtures are the audited cells (filing reads 2026-12-22, cells csv).
 Run: python3 -m pytest data-team/tags/line_map/tools/test_x153_audit_1221_is_cf.py
-Mutation check: reverting each rule's code turns its test red (recorded in data-team/tags/line_map/CHANGELOG.md .102)."""
+Mutation check: reverting each rule's code turns its test red (recorded in data-team/tags/line_map/CHANGELOG.md .103)."""
 import os, sys
 from decimal import Decimal as D
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -101,3 +101,29 @@ def test_x153_a_line_that_names_amortization_takes_no_addbacks():
     cf = EPD_CF.replace('Depreciation and accretion', 'Depreciation, amortization and accretion')
     r = RA.apply_combined_badged_lines([_epd_row()], [dict(a='A1', lines=cf, calc='')])[0]
     assert r['value'] == D(1797) and r['status'] == 'mapped'
+
+
+# ---- fix 2026-12-25 (Dhairya population diff): TWLO FY2020 'Purchases of long-lived and intangible assets' (PP&E element) 59.1M stays capex
+def test_x155_long_lived_and_intangible_label_stays_capex():
+    f = cf_filing([OP, ('PaymentsToAcquirePropertyPlantAndEquipment', 25800, False, 'Purchases of long-lived and intangible assets'),
+                   ('PaymentsToDevelopSoftware', 33328, False, 'Capitalized software development costs'), INV, FIN])
+    assert resolve_cf.resolve_cf(f, {})['capex']['value'] == D(25800 + 33328)
+
+
+# ---- ANF FY2020 (0001018840-21-000023): the same ShareBasedCompensation 18,682 repeats below the operating total (R7 line 47): one amount, not 37,364
+def test_x156_repeated_sbc_fact_below_operating_total_is_not_summed():
+    sb = ('ShareBasedCompensation', 18682, False, 'Share-based compensation')
+    dup = ('ShareBasedCompensation', 18682, False, 'Share-based Payment Arrangement, Noncash Expense')
+    r = resolve_cf.resolve_cf(cf_filing([sb, dup, OP, INV, FIN]), {})['sbc']   # identical tag+value dedupe
+    assert r['value'] == D(18682) and r['status'] == 'mapped'
+    cont = ('NetCashProvidedByUsedInOperatingActivitiesContinuingOperations', 100, False, 'Net cash from operations')
+    other = ('ShareBasedCompensation', 777, False, 'Share-based Payment Arrangement, Noncash Expense')
+    r = resolve_cf.resolve_cf(cf_filing([sb, cont, other, OP, INV, FIN]), {})['sbc']   # a line below the operating total is not in the add-back
+    assert r['value'] == D(18682)
+
+
+# ---- ESTC FY2022 (0001707753-22-000025): the face line 'Stock-based compensation expense, net of amounts capitalized' beats the note fact 2.5M
+def test_x156_face_sbc_line_with_capitalized_label_beats_note_fact():
+    f = cf_filing([('ShareBasedPaymentArrangementExpenseNetOfCashAcquisitionSBC', 140612, True, 'Stock-based compensation expense, net of amounts capitalized'), OP, INV, FIN])
+    r = resolve_cf.resolve_cf(f, {('ShareBasedCompensation', 4): D(2500)})['sbc']
+    assert r['value'] == D(140612) and '[NOTE]' not in r['nodes']

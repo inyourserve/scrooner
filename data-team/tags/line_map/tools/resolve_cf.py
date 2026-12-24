@@ -43,7 +43,7 @@ CAPEX_PPE_INTANG = re.compile(r'(?i)^purchases? (of|related to) (property|premis
 CORE_PPE = {'PaymentsToAcquirePropertyPlantAndEquipment', 'PaymentsToAcquireProductiveAssets', 'PaymentsToAcquireOtherPropertyPlantAndEquipment', 'PaymentsForCapitalImprovements',
             'PaymentsToAcquirePropertyPlantAndEquipmentAndIntangibleAssets', 'PaymentsToAcquireOtherProductiveAssets', 'PaymentsToAcquireTransportationEquipment', 'PaymentsToAcquireMachineryAndEquipment', 'PaymentsToAcquireBuildings'}
 INTANGIBLE_ONLY = re.compile(r'(?i)\bintangibles?\b')
-INTANGIBLE_OK = re.compile(r'(?i)propert|plant|equipment|software|capital expenditure|fixed assets|improvements|premises')
+INTANGIBLE_OK = re.compile(r'(?i)propert|plant|equipment|software|capital expenditure|fixed assets|long[- ]lived|improvements|premises')   # TWLO 'Purchases of long-lived and intangible assets' (PP&E element) names long-lived assets with intangibles: stays capex
 HARD_NOT = re.compile(r'(?i)proceeds|received|sale of|disposal|oil and gas|acreage|businesses|business combinations')
 CAPEX_NOT = re.compile(r'(?i)proceeds|sale of|disposal|oil and gas|acreage|businesses|acquisitions? of (business|subsidiar|compan)|equity method|investments? in (unconsolidated|joint|affiliates)|(purchase|acquisition)s? of (securities|investments|intangible)|intangible')
 BUY_LABEL = re.compile(r'(?i)(repurchase|purchases?|acquisition|retirement|buyback).*(common|treasury|capital stock|shares|own stock|stock)|treasury (stock|shares)')
@@ -57,6 +57,7 @@ DIV_NONCASH = re.compile(r'(?i)\bnot\s+(yet\s+)?paid\b|\bunpaid\b|^(?!.*\b(paid|
 DIV_UNITS = re.compile(r'(?i)\bdividends?\s+and\s+distributions?\b|\bdistributions?\s+and\s+dividends?\b|exchangeable (limited )?partnership units')   # BXP / AVGO FY2016-19: stockholders AND partnership-unit holders in one line
 BUY_NET = re.compile(r'(?i)(sales?|dispositions?|issuances?)\s*\(purchases?\)|purchases?\s*\((sales?|dispositions?|issuances?)\)|\bnet (dispositions?|purchases?|sales?)\b|purchases?,?\s+net\b')
 SBC_NOT = re.compile(r'(?i)\btax|withh|proceeds|payments? (for|of)|excess|liabilit|cash[- ]settled|capitali[sz]ed|accrued|per share|unrecogni')
+SBC_FACE_TAGS = {'ShareBasedPaymentArrangementExpenseNetOfCashAcquisitionSBC'}   # ESTC FY2022 face line 'Stock-based compensation expense, net of amounts capitalized' (the capitalized part is already out of the printed amount)
 SBC_LABEL = re.compile(r'(?i)(stock|share|equity)[- ]based (compensation|payment)|stock compensation')
 WC = {
     'cf_ar_change': dict(fam=['IncreaseDecreaseInAccountsReceivable', 'IncreaseDecreaseInReceivables', 'IncreaseDecreaseInAccountsAndOtherReceivables', 'IncreaseDecreaseInAccountsAndNotesReceivable'],
@@ -259,10 +260,20 @@ def resolve_cf(f, notes):
     # is the calc parent of another member is the total and is never summed with its parts; tax-benefit, withholding and proceeds lines are
     # not the expense.
     sbx = [l for l in op if l['custom'] and SBC_LABEL.search(l['lb'] or '') and not SBC_NOT.search(l['lb'] or '') and not re.search(r'And', re.sub(r'ShareBased|StockBased', '', l['tag']))]
+    # ESTC FY2022: a face SBC line in the operating section always wins over note facts (SBC_FACE_TAGS, label 'net of amounts capitalized' is the printed expense)
+    sbx += [l for l in op if l['tag'] in SBC_FACE_TAGS and l not in sbx]
     if not sb:
         sb = sbx
     else:
         sb = sb + [l for l in sbx if l not in sb]
+    # X156 fix (ANF FY2020/21: the same ShareBasedCompensation fact repeats at R7 line 47 below the operating total): only lines before the
+    # operating total, and an identical tag+value is one printed amount
+    otot = min((l['ln'] for l in cf if re.match(r'NetCashProvidedByUsedInOperatingActivities', l['tag']) and l['val'] is not None), default=None)
+    if otot is not None: sb = [l for l in sb if l['ln'] < otot] or sb
+    _seen, _sb = set(), []
+    for l in sb:
+        if (l['tag'], l['val']) not in _seen: _seen.add((l['tag'], l['val'])); _sb.append(l)
+    sb = _sb
     if len(sb) > 1:
         mt_ = {l['tag'] for l in sb}
         parents_ = {l['tag'] for l in sb if any(c in mt_ for g in arcs.get(l['tag'], {}).values() for c, _ in g)}
