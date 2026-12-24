@@ -1710,8 +1710,7 @@ def _pending_derived(
         # a derived cell the proof PROVES from its parts (rule derived_parts, 2026-12-22) still takes its derivation, parts
         # and evidence filing here: the proof row has no tag and no accession of its own, and a derived badge without
         # parts is opened (attach_badges)
-        if r.get("_family") == DERIVED_FAMILY
-        and r["class"] != "DISAGREE"
+        if r.get("_family") == DERIVED_FAMILY and r["class"] != "DISAGREE"
     ]
 
 
