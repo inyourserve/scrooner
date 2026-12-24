@@ -181,12 +181,10 @@ def test_derived_parts_are_re_read_from_the_filing_and_summed():
         part("GeneralAndAdministrativeExpense", "30"),
         part("SellingAndMarketingExpense", "20"),
     ]
-    assert (
-        chk(
-            cell(dp="sga_expense", value="50", tag="", parts=ps, badge=b), facts
-        ).outcome
-        == dck.AUTO_MATCH
-    )
+    # draw_check@7: presence and sum are not enough; this filing prints no income statement lines, so the parts'
+    # completeness is unproven (the complete case is in test_derived_complete.py)
+    r0 = chk(cell(dp="sga_expense", value="50", tag="", parts=ps, badge=b), facts)
+    assert r0.outcome == dck.NEEDS_READ and "completeness not proven" in r0.detail
     # the sum differs
     assert (
         chk(
@@ -708,7 +706,7 @@ def test_a_sum_of_printed_lines_keeps_each_lines_weight():
         chk(
             cell(dp="operating_expenses", value="32", tag="", parts=ps, badge=b), facts
         ).outcome
-        == dck.AUTO_MATCH
+        == dck.NEEDS_READ  # draw_check@7: no printed band to prove the parts complete (derived_complete)
     )
     # a named a-b formula whose parts only add is the wrong shape (QCOM FY2021 badge vs its R&D+SG&A parts)
     b2 = "derived:total_costs_and_expenses-cost_of_revenue"
@@ -1714,7 +1712,7 @@ def test_summed_cells_check_each_part_across_the_sources(tmp_path):
         value="140000000",
         tag="",
         parts=(part("Revenues", "100000000"), part("CostOfRevenue", "40000000")),
-        badge="derived:selling_and_marketing+general_and_administrative",
+        badge="derived:sum(test lines)",  # a formula derived_complete has no role rule for
     )
     a = dck.check_cell(c, dck.Filing(facts, []))
     assert a.outcome == dck.AUTO_MATCH, a
@@ -2116,7 +2114,7 @@ def test_a_calc_total_with_a_child_outside_the_family_and_allowlist_is_not_cash(
 
 
 def test_checker_version_is_bumped_for_the_approver_review():
-    assert dck.CHECKER_VERSION == "draw_check@6"
+    assert dck.CHECKER_VERSION == "draw_check@7"
 
 
 def test_a_compound_r_page_locator_names_the_cited_page_for_a_claim():
@@ -2157,3 +2155,29 @@ def test_gross_profit_identity_takes_the_cost_of_revenue_da_element_the_filer_pr
     assert g("576812") == dck.AUTO_MISMATCH
     # without the filer's D&A-of-cost element the D&A is never subtracted
     assert g("576813", facts[:2]) == dck.AUTO_MISMATCH
+
+
+# ---------------------------------------------------------------- NAPD total assets (BS agent, R2 of 0001703625-18-000013)
+def _napd(total, fixed, shown, le=None, label="Total Assets"):
+    facts = [
+        ff("Assets", fixed, qtrs=0),
+        ff("AssetsNoncurrent", total, qtrs=0),
+        ff("LiabilitiesAndStockholdersEquity", total if le is None else le, qtrs=0),
+    ]
+    lines = [
+        ln("Assets", "Total Fixed Assets"),
+        ln("AssetsNoncurrent", label),
+        ln("LiabilitiesAndStockholdersEquity", "Total Liabilities and Stockholders Equity"),
+    ]
+    return chk(cell(dp="total_assets", value=shown, tag="AssetsNoncurrent"), facts, lines)
+
+
+def test_total_assets_equal_to_the_printed_total_that_ties_to_total_l_and_se_is_not_a_mismatch():
+    for total, fixed in (("29493", "21286"), ("10039", "2642")):  # NAPD 2018, 2017
+        a = _napd(total, fixed, total)
+        assert a.outcome == dck.AUTO_MATCH and a.method == "label", a
+    # nothing else is weakened: a shown value that is not the printed total, a total that does not tie to L&SE, and a
+    # tagged-differently line not labelled as the total all stay mismatches
+    assert _napd("29493", "21286", "21000").outcome == dck.AUTO_MISMATCH
+    assert _napd("29493", "21286", "29493", le="29000").outcome == dck.AUTO_MISMATCH
+    assert _napd("29493", "21286", "29493", label="Total Fixed Assets").outcome == dck.AUTO_MISMATCH

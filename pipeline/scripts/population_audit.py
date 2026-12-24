@@ -25,6 +25,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import psycopg
+
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import draw_check as dck
 from scrooner_pipeline.certification import population_audit as pa
@@ -82,11 +83,26 @@ def main(argv: list[str] | None = None) -> int:
         help="stop checking after this many seconds (a full-coverage draw of ~14,000 cells needs ~4 h)",
     )
     ap.add_argument(
+        "--shard",
+        help="i/n (n <= 4): check only the drawn cells of companies with company_id %% n == i-1; the draw itself is the "
+        "same in every shard (same frame, n, seed). Writes population-audit-<date>-shard<i>of<n>-cells.csv only",
+    )
+    ap.add_argument(
+        "--merge-cells",
+        nargs="+",
+        type=Path,
+        help="skip checking: build the report from these shard cells CSVs (same frame cache, n and seed)",
+    )
+    ap.add_argument(
         "--frame-cache",
         type=Path,
         help="gzip CSV of the frame read: written on first run, reused after",
     )
     a = ap.parse_args(argv)
+    try:
+        shard = pa.parse_shard(a.shard)
+    except ValueError as e:
+        ap.error(str(e))
     if not 1 <= a.workers <= 6:
         ap.error("--workers must be 1..6 (shared pooler)")
     t0 = time.time()
@@ -121,22 +137,36 @@ def main(argv: list[str] | None = None) -> int:
             f"--cover-company needs --n >= {pa.coverage_pairs(frame)} (company x statement pairs)"
         )
     drawn = pa.draw_frame(frame, a.n, a.seed, cover_company=a.cover_company)
+    if a.cover_company:
+        miss = pa.uncovered_pairs(frame, drawn)
+        print(
+            f"company x statement pairs without a drawn cell: {len(miss)}", flush=True
+        )
+    n_drawn = len(drawn)
+    if shard[1] > 1:
+        drawn = pa.shard_draw(drawn, shard)
+    if a.merge_cells:
+        drawn = []
     print(
-        f"frame {len(frame):,} cells / {frame_cos:,} companies sha {sha[:12]}; drawn {len(drawn)}",
+        f"frame {len(frame):,} cells / {frame_cos:,} companies sha {sha[:12]}; drawn {n_drawn}; this shard {shard[0]}/{shard[1]}: {len(drawn)}",
         flush=True,
     )
     del frame
     with _connect() as conn:
         conn.execute(f"set statement_timeout = {FRAME_TIMEOUT_MS}")
-        rows = conn.execute(
-            pa.DETAIL_SQL,
-            {
-                "cid": [k.company_id for k in drawn],
-                "dp": [k.data_point for k in drawn],
-                "pe": [k.period_end for k in drawn],
-                "g": [k.grain for k in drawn],
-            },
-        ).fetchall()
+        rows = (
+            []
+            if not drawn
+            else conn.execute(
+                pa.DETAIL_SQL,
+                {
+                    "cid": [k.company_id for k in drawn],
+                    "dp": [k.data_point for k in drawn],
+                    "pe": [k.period_end for k in drawn],
+                    "g": [k.grain for k in drawn],
+                },
+            ).fetchall()
+        )
         got = {(int(r[0]), r[1], str(r[2])[:10], r[3]) for r in rows}
         missing = [
             k
@@ -227,20 +257,42 @@ def main(argv: list[str] | None = None) -> int:
         return out
 
     results: list[dict] = []
-    with ThreadPoolExecutor(max_workers=a.workers) as ex:
-        for i, out in enumerate(ex.map(check, sorted(by_co)), 1):
-            results += out
-            if i % 100 == 0:
-                print(
-                    f"  {i}/{len(by_co)} companies, {time.time() - t0:.0f}s", flush=True
-                )
+    if a.merge_cells:
+        for path in a.merge_cells:
+            with open(path, newline="") as fh:
+                results += list(csv.DictReader(fh))
+        drawn = [None] * len(results)  # only its length is reported below
+    else:
+        with ThreadPoolExecutor(max_workers=a.workers) as ex:
+            for i, out in enumerate(ex.map(check, sorted(by_co)), 1):
+                results += out
+                if i % 100 == 0:
+                    print(
+                        f"  {i}/{len(by_co)} companies, {time.time() - t0:.0f}s",
+                        flush=True,
+                    )
 
     results.sort(
-        key=lambda r: (r["stratum"], r["company_id"], r["data_point"], r["period_end"])
+        key=lambda r: (
+            r["stratum"],
+            int(r["company_id"]),
+            r["data_point"],
+            r["period_end"],
+        )
     )
     tallies, pooled = pa.tally(((r["stratum"], r["outcome"]) for r in results), sizes)
     a.out_dir.mkdir(parents=True, exist_ok=True)
     stem = a.out_dir / f"population-audit-{a.date}"
+    if shard[1] > 1 and not a.merge_cells:
+        shard_stem = f"{stem}-shard{shard[0]}of{shard[1]}"
+        with open(f"{shard_stem}-cells.csv", "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(results[0]))
+            w.writeheader()
+            w.writerows(results)
+        print(
+            f"shard {shard[0]}/{shard[1]}: {len(results)} cells -> {shard_stem}-cells.csv ({time.time() - t0:.0f}s)"
+        )
+        return 0
     with open(f"{stem}-cells.csv", "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=list(results[0]))
         w.writeheader()

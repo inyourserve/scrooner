@@ -30,12 +30,14 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 
+from scrooner_pipeline.certification import derived_complete as dcomp
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import draw_check as dck
 
-AUDIT_VERSION = "population_audit@1"
+AUDIT_VERSION = "population_audit@2"  # @2: core.fact parts (completeness-checked), company stratum, shards
 BAR_UPPER_95 = (
     0.015  # cohort amendment 2026-11-29: pooled 95% upper error bound <= 1.5%
 )
@@ -67,7 +69,11 @@ select s.company_id, s.data_point, s.period_end::text, s.grain, s.value::text, c
        (select coalesce(json_agg(json_build_array(t.tag, coalesce(d.segments, ''), v.value::text, fl.accession)
                                  order by v.id), '[]'::json)
           from fsn.value v join fsn.tag t on t.id = v.tag_id join fsn.dim d on d.id = v.dim_id
-          join fsn.filing fl on fl.id = v.filing_id where v.id = any(cf.source_value_ids))
+          join fsn.filing fl on fl.id = v.filing_id where v.id = any(cf.source_value_ids)),
+       (select coalesce(json_agg(json_build_array(ct.tag, '', f.value::text, fi.accession_number, p.end_date::text)
+                                 order by f.id), '[]'::json)
+          from core.fact f join core.concept ct on ct.id = f.concept_id join core.filing fi on fi.id = f.filing_id
+          join core.period p on p.id = f.period_id where f.id = any(cf.source_fact_ids))
 from k join analytics.cell_display_state s
   on s.company_id = k.cid and s.data_point = k.dp and s.period_end = k.pe and s.grain = k.g
 left join analytics.canonical_fact cf on cf.id = s.canonical_fact_id
@@ -169,6 +175,35 @@ def draw_frame(
     for s in sorted(by):
         out += rng.sample(sorted(by[s]), alloc.get(s, 0))
     return out
+
+
+def parse_shard(spec: str | None) -> tuple[int, int]:
+    """'i/n' (1-based) -> (i, n); None -> (1, 1)."""
+    if not spec:
+        return 1, 1
+    a, _, b = spec.partition("/")
+    i, n = int(a), int(b)
+    if not 1 <= i <= n or n > 4:
+        raise ValueError(f"--shard must be i/n with 1 <= i <= n <= 4, got {spec!r}")
+    return i, n
+
+
+def in_shard(company_id: int, shard: tuple[int, int]) -> bool:
+    """Shards partition the DRAW by company (company_id modulo n), so a company's cells are checked in one shard."""
+    i, n = shard
+    return company_id % n == i - 1
+
+
+def shard_draw(drawn: Sequence[FrameKey], shard: tuple[int, int]) -> list[FrameKey]:
+    return [k for k in drawn if in_shard(k.company_id, shard)]
+
+
+def uncovered_pairs(
+    frame: Iterable[FrameKey], drawn: Iterable[FrameKey]
+) -> list[tuple[int, str]]:
+    """Company x statement pairs with a shown cell in the frame and no drawn cell (empty for a covering draw)."""
+    have = {(k.company_id, k.statement) for k in drawn}
+    return sorted({(k.company_id, k.statement) for k in frame} - have)
 
 
 # ---------------------------------------------------------------- bounds
@@ -290,15 +325,53 @@ def derived_parts(
     )
 
 
+def fact_parts(
+    facts: Sequence[Sequence],
+    shown: Decimal,
+    r_page: str,
+    accession: str,
+    period_end: str,
+) -> tuple[dc.Part, ...]:
+    """A derived cell's parts from its core.fact sources ([tag, '', value, accession, period end]), matched to the cited
+    filing by accession + period + tag: every fact sits in the cited accession, ends within 7 days of the cell's period,
+    and the plain sum is the shown value. () otherwise (the checker then reads the filing's identity or NEEDS_READ)."""
+    if len(facts) < 2 or not accession:
+        return ()
+    for f in facts:
+        if str(f[3]) != accession or f[2] is None or f[4] is None:
+            return ()
+        if (
+            abs(
+                (
+                    date.fromisoformat(str(f[4])[:10]) - date.fromisoformat(period_end)
+                ).days
+            )
+            > 7
+        ):
+            return ()
+    return derived_parts(facts, shown, r_page)
+
+
 def to_cell(row: Sequence) -> dc.Cell:
-    """DETAIL_SQL row -> the certifier's Cell (fiscal_year: the period end's year, a label only)."""
-    _cid, dp, pe, _g, value, acc, r_page, badge, fact_tags, value_src = row
+    """DETAIL_SQL row -> the certifier's Cell (fiscal_year: the period end's year, a label only). A derived cell's parts:
+    its fsn.value sources when they sum to the shown value, else (only for a role derived_complete judges, with a formula
+    that subtracts nothing) its core.fact sources matched to the cited filing."""
+    _cid, dp, pe, _g, value, acc, r_page, badge, fact_tags, value_src, *rest = row
+    fact_src = list(rest[0] or []) if rest else []
     shown = Decimal(str(value))
     pe = str(pe)[:10]
     srcs = list(value_src or [])
     tags = [t for t in (fact_tags or "").split(",") if t] + [str(s[0]) for s in srcs]
     rp = dc._rpage(r_page)
-    parts = derived_parts(srcs, shown, rp) if badge.startswith("derived:") else ()
+    parts: tuple[dc.Part, ...] = ()
+    if badge.startswith("derived:"):
+        parts = derived_parts(srcs, shown, rp)
+        if (
+            not parts
+            and dcomp.role_of(dp, badge) is not None
+            and not dcomp.formula_has_minus(badge)
+        ):
+            parts = fact_parts(fact_src, shown, rp, acc, pe)
     return dc.Cell(
         data_point=dp,
         fiscal_year=pe[:4],

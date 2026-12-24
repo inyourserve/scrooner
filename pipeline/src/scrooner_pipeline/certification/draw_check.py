@@ -74,7 +74,7 @@ from scrooner_pipeline.common.polarity import is_fixed_positive
 if TYPE_CHECKING:  # import cycle: display_cert imports this module
     from scrooner_pipeline.certification.display_cert import Cell
 
-CHECKER_VERSION = "draw_check@6"  # @6: compound R-page locators parse; @5: calc children all admitted, claim needs a presented gated label; @4: calc totals, registry period type, claimed element (2026-11-29 reads); @3: three-source agreement; @2: fixes from the 2026-11-24 reads
+CHECKER_VERSION = "draw_check@7"  # @7: a derived cell's parts must also be the full set of the filing's face lines of the role (derived_complete), else NEEDS_READ; @6: compound R-page locators parse; @5: calc children all admitted, claim needs a presented gated label; @4: calc totals, registry period type, claimed element (2026-11-29 reads); @3: three-source agreement; @2: fixes from the 2026-11-24 reads
 AUTO_MATCH = "AUTO_MATCH"
 AUTO_MISMATCH = "AUTO_MISMATCH"
 NEEDS_READ = "NEEDS_READ"
@@ -1110,6 +1110,21 @@ def _check_parts(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck:
             total,
             f"parts sum to {total}, shown {shown}: " + " ".join(ev),
         )
+    if badge.startswith("derived:"):
+        from scrooner_pipeline.certification import derived_complete as dcomp
+
+        v = dcomp.check(c, fl)
+        if v.state == dcomp.INCOMPLETE:
+            return AutoCheck(
+                dp,
+                fy,
+                NEEDS_READ,
+                "parts",
+                total,
+                "parts are present and sum to the shown value, completeness not proven: " + v.detail,
+            )
+        if v.state == dcomp.COMPLETE:
+            ev.append("| complete: " + v.detail)
     return AutoCheck(
         dp, fy, AUTO_MATCH, "parts", total, f"{len(c.parts)} parts: " + " ".join(ev)
     )
@@ -1427,6 +1442,8 @@ def check_cell(c: Cell, fl: Filing) -> AutoCheck:
         )
     if (pr := _printed_elsewhere(c, fl, shown, got)) is not None:
         return pr
+    if (tl := _total_assets_tie(c, fl, shown)) is not None:
+        return tl
     return AutoCheck(
         dp,
         fy,
@@ -1438,6 +1455,38 @@ def check_cell(c: Cell, fl: Filing) -> AutoCheck:
         + f", shown {shown}",
         got[0],
     )
+
+
+def _total_assets_tie(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck | None:
+    """NAPD 2017/2018 (R2 of 0001703625-18-000013): the filer tags its printed 'Total Assets' line AssetsNoncurrent and
+    puts Assets on 'Total Fixed Assets', so the family tier (Assets) disagrees with a right total. A shown total assets
+    that equals the balance sheet face line labelled 'Total assets' AND ties to the face's total liabilities and equity
+    is the filing's own total: no mismatch on the tag tier alone. Needs both; any other total_assets mismatch stands."""
+    if c.data_point != "total_assets":
+        return None
+    acc, pe = c.accession, c.period_end
+    le = fl.fact(acc, "LiabilitiesAndStockholdersEquity", pe, 0)
+    if le is None or le.value != shown:
+        return None
+    for ln in fl.lines:
+        if (
+            ln.accession == acc
+            and ln.stmt == "BS"
+            and _norm_label(ln.plabel) == "assets"  # "Total assets" with its prefix removed
+            and (f := fl.fact(acc, ln.tag, pe, 0)) is not None
+            and f.value == shown
+            and fl.printed(acc, "LiabilitiesAndStockholdersEquity", "BS")
+        ):
+            return AutoCheck(
+                c.data_point,
+                c.fiscal_year,
+                AUTO_MATCH,
+                "label",
+                f.value,
+                f"the printed line 'Total assets' ({_fmt(f)}) equals the shown value and total liabilities and equity {le.value}",
+                f,
+            )
+    return None
 
 
 def _cited_tag(c: Cell) -> str:
