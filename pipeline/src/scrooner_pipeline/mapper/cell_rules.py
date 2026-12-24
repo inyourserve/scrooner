@@ -161,9 +161,13 @@ def other_income_band(
         status = "combined"
     elif other:
         use = other
-        status = "mapped" if len(other) == 1 else "component_sum"
+        status = "mapped"
     else:
         return None
+    if status == "mapped" and len(use) > 1:
+        # a sum of two or more printed lines is never as_printed: badge derived:sum(printed nonoperating lines) with its
+        # parts (Ritwik condition 2026-12-24, work/audit-other-income)
+        status = "component_sum"
     return status, sum((v for v, _ in use), Decimal(0)), [ln for _, ln in use], note
 
 

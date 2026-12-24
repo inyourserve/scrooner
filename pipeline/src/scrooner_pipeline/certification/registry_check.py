@@ -9,7 +9,8 @@ Mismatch kinds:
   NOT_PASS         valid DB certificate, but the latest registry row is not PASS (FAIL / withdrawn)
   NO_REGISTRY      valid DB certificate, no registry row at all
   NOT_LOADED       latest registry row is PASS, but no valid DB certificate
-  STALE_CELLS      a valid certificate cell whose analytics.display_cell_certificate_status is stale_display or stale_accession
+  STALE_CELLS      a valid certificate cell whose analytics.display_cell_certificate_status is stale_display or stale_accession,
+                   or whose live served value differs from its certified shown_value (stale_value; the view has no value branch)
                    (the live cell_display_state no longer shows what was certified; e.g. LRCX share counts OPEN after a split recast)
 Read-only, statement_timeout set. Exit 1 on any mismatch unless --report-only.
 """
@@ -36,7 +37,7 @@ group by 1
 
 # Statuses of analytics.display_cell_certificate_status that mean "certified cell no longer matches the live display".
 # stale_restated and superseded are stamped by invalidate_display_cell_certificates; these two are not (until migration 0140).
-STALE_STATUSES = ("stale_display", "stale_accession")
+STALE_STATUSES = ("stale_display", "stale_accession", "stale_value")
 # The view analytics.display_cell_certificate_status takes minutes (its restatement subplans run for every row; a live probe did
 # not finish), so the two display branches are read directly. This MIRRORS the branches of that view in the same order
 # (invalidated, superseded, unverifiable_accession, then stale_display, stale_accession; 0139). test_display_cert_load.py asserts
@@ -52,6 +53,8 @@ with latest as (
                when ds.display is distinct from c.display
                  or (c.hide_class is not null and ds.hide_class is distinct from c.hide_class) then 'stale_display'
                when c.display = 'SHOWN_VALUE' and ds.evidence_accession is distinct from c.accession then 'stale_accession'
+               -- same display, same accession, another served value (work/audit-other-income MA other income; 0146 stamps it)
+               when c.display = 'SHOWN_VALUE' and ds.value is distinct from c.shown_value then 'stale_value'
            end as status
     from analytics.display_cell_certificate c
     join latest l on l.company_id = c.company_id and c.sample_hash = l.sample_hash

@@ -334,3 +334,28 @@ def test_investment_related_income_is_inside_the_other_income_band_ruling_2026_1
     assert out['interest_income']['status'] == 'combined', out['interest_income']
     # a line that says interest stays interest (AMZN shape)
     assert run(IS_AMZN)['interest_income']['value'] == D(51)
+
+
+def test_new_band_cells_carry_derived_or_combined_badges_never_as_printed_ritwik_2026_12_24():
+    # Ritwik condition on work/audit-other-income: MA FY2025 R3 band = 'Investment income' 325 + 'Gains (losses) on equity
+    # investments, net' -88 + 'Other income (expense), net' 166 = 403, a sum of printed lines -> derived:sum(...) with its parts;
+    # WHR's one line holding interest -> combined:interest income; a single plain other line stays as_printed
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'pipeline', 'src'))
+    from scrooner_pipeline.metrics import registry as reg
+
+    def badge(o):
+        return reg.badge_for('other_income_expense_net', 'general', dict(decision=o['status'], flags=o.get('flags') or '', nodes=o['nodes']))
+    ma = [('IS', 'Revenues', 'Net revenue', 32791), ('IS', 'OperatingIncomeLoss', 'Operating income', 18897),
+          ('IS', 'InvestmentIncomeNet', 'Investment income', 325),
+          ('IS', 'EquitySecuritiesFVNIAndWithoutReadilyDeterminableFairValueGainLoss', 'Gains (losses) on equity investments, net', -88),
+          ('IS', 'InterestExpenseNonoperating', 'Interest expense', 722),
+          ('IS', 'OtherNonoperatingIncomeExpense', 'Other income (expense), net', 166),
+          ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', 'Income before income taxes', 18578)]
+    o = run(ma)['other_income_expense_net']
+    assert o['value'] == D(403) and len(o['nodes'].split('; ')) == 3, o
+    assert badge(o) == 'derived:sum(printed nonoperating lines)', o
+    whr = [('IS', 'Revenues', 'Net sales', 21985), ('IS', 'OperatingIncomeLoss', 'Operating profit', 2348),
+           ('IS', 'NonoperatingIncomeExpense', 'Interest and sundry (income) expense', 159), ('IS', 'InterestExpense', 'Interest expense', 175),
+           ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', 'Earnings before income taxes', 2332)]
+    assert badge(run(whr)['other_income_expense_net']) == 'combined:interest income'
+    assert badge(run(IS_AMZN)['other_income_expense_net']) == 'as_printed'

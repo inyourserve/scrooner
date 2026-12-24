@@ -173,6 +173,8 @@ def db(isolated_database_url):
         c.execute(re.sub(r"references core\.company \(id\)", "", _sql("0130")))
         c.execute(_sql("0132"))
         c.execute(_sql("0134"))
+        # the served value column of 0140 (applied in production 2026-12-06), which stale_value compares
+        c.execute("alter table analytics.cell_display_state add column if not exists value numeric")
         c.commit()
         yield c
 
@@ -195,9 +197,10 @@ def _seed(c, cert, version="res-v1"):
             )
         c.execute(
             "insert into analytics.cell_display_state (company_id, data_point, period_end, grain, display, hide_class, "
-            "evidence_accession, resolver_version) values (%s, %s, %s, %s, %s, %s, %s, %s)",
+            "evidence_accession, resolver_version, value) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (cid, cell.data_point, cell.period_end, cell.grain, cell.display, _hc(cell),
-             cell.accession if cell.display == "SHOWN_VALUE" else None, version),
+             cell.accession if cell.display == "SHOWN_VALUE" else None, version,
+             cell.shown_value if cell.display == "SHOWN_VALUE" else None),
         )
     for acc in {x.accession for x in cert.cells if x.accession}:
         c.execute("insert into fsn.filing (accession, company_id, cik, form, fsn_set, accepted) values (%s, %s, 'x', '10-K', 's', '2020-01-01')", (acc, cid))
@@ -880,3 +883,24 @@ def test_light_stale_query_equals_the_status_view(db, isolated_database_url, tmp
     for t, st, dp, h, n, lo, hi in rc.read_stale(db):
         light[st] = light.get(st, 0) + n
     assert dict(view) == light and light == {"stale_display": 3, "stale_accession": 2}
+
+
+# --- a certified value that is no longer the served value, same accession (Ritwik condition 2026-12-24, MA other income) ---
+def test_stale_value_cells_are_reported(db, isolated_database_url, tmp_path):
+    from scrooner_pipeline.certification import registry_check as rc
+
+    cert, _ = _drifted(db, tmp_path, isolated_database_url, value=123456789)
+    mm = rc.check(db, _registry(tmp_path, cert, "PASS"))
+    assert len(mm) == 1 and mm[0][1] == "STALE_CELLS" and mm[0][2].startswith("stale_value: 3 cell(s)"), mm
+
+
+def test_migration_0146_invalidates_a_changed_value_with_the_same_accession(db, isolated_database_url, tmp_path):
+    cert, _ = _drifted(db, tmp_path, isolated_database_url, value=123456789)
+    db.execute(_sql("0141"))
+    assert db.execute("select analytics.invalidate_display_cell_certificates(%s)", (cert.company_id,)).fetchone()[0] == 0  # 0141: not stamped
+    db.execute(_sql("0146"))
+    assert db.execute("select analytics.invalidate_display_cell_certificates(%s)", (cert.company_id,)).fetchone()[0] == 3
+    assert db.execute(
+        "select invalidated_reason, count(*) from analytics.display_cell_certificate where invalidated_at is not null group by 1"
+    ).fetchall() == [("value", 3)]
+    assert db.execute("select analytics.invalidate_display_cell_certificates(%s)", (cert.company_id,)).fetchone()[0] == 0  # idempotent
