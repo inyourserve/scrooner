@@ -1892,7 +1892,7 @@ class Read:
     # The cell the reader read, by content (cell_value, cell_accession, cell_period, cell_tag columns; all four or none).
     # A finding read carrying it settles the finding for any coverage export whose cell has the same content, so a new
     # coverage sha does not orphan it (certified-regression loop, 2026-12-25); () = a legacy read, keyed by the file's sha.
-    cell: tuple[str, str, str, str] = ()
+    cell: tuple[str, ...] = ()
 
 
 CELL_COLS = ("cell_value", "cell_accession", "cell_period", "cell_tag")
