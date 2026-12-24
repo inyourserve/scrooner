@@ -243,12 +243,16 @@ class LocatorIndex:
     titles: dict[tuple[str, int], str] = field(
         default_factory=dict
     )  # (acc, report) -> the report's short name (fsn.report)
+    line_reps: dict[tuple[str, str, int], list[int]] = field(
+        default_factory=lambda: defaultdict(list)
+    )  # (acc, stmt, line) -> every report with a line there (a parenthetical repeats the statement's stmt)
 
     def add(
         self, acc: str, report: int, line: int, stmt: str, tag: str, plabel: str | None
     ) -> None:
         self.pos[(acc, report, line)] = (stmt, tag, plabel or "")
         self.line.setdefault((acc, stmt, line), report)
+        self.line_reps[(acc, stmt, line)].append(report)
         self.tag[(acc, tag)].append((stmt, report))
         if plabel:
             self.plabel.setdefault((acc, plabel), report)
@@ -433,16 +437,33 @@ def proven_locator(
     note_lookup: dict[tuple[str, str], int] | None = None,
 ) -> tuple[str, str, str]:
     """(accession, r_page, source) for a cell with a proof: the proof's accession and a report of THAT filing only.
-    Order: the proof's own (stmt, line) position; the statement line carrying the shown tag(s) (note line for a note
-    claim); the filing's main report of the claimed statement. No page found: the accession alone, page blank."""
+    The page must hold the fact: the R page that carries the shown tag, preferring the claimed statement, then the
+    balance sheet (HCAC stockholders_equity FY2025, 2026-12-21: the proof's BS line 28 is the face total tagged
+    StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest on R2, the cited StockholdersEquity fact is on
+    the equity statement R5, so the approver's locator check could not find the tag on R2).
+    Order: the proof's own (stmt, line) position when that line carries a shown tag (or no tag is given, or the shown
+    tag is on no line of the filing); the line carrying the shown tag(s) (note line for a note claim); the filing's main
+    report of the claimed statement. No page found: the accession alone, page blank."""
     if not acc:
         return "", "", "none"
+    want = [x.strip() for x in (tags or "").split(",") if x.strip()]
+    on_lines = [t for t in want if idx.tag.get((acc, t))]
     if stmt and line is not None and (acc, stmt, line) in idx.line:
-        return acc, _page(idx.line[(acc, stmt, line)]), "proof_line"
+        # every report of this filing with a line at (stmt, line); the first whose line carries a shown tag wins
+        reps = sorted(idx.line_reps.get((acc, stmt, line), ()))
+        held = [r for r in reps if idx.pos[(acc, r, line)][1] in on_lines]
+        if held:
+            return acc, _page(held[0]), "proof_line"
+        if not on_lines:
+            return acc, _page(idx.line[(acc, stmt, line)]), "proof_line"
     votes: dict[int, int] = defaultdict(int)
-    for t in (x.strip() for x in (tags or "").split(",") if x.strip()):
+    for t in on_lines:
         hits = idx.tag.get((acc, t), [])
-        same = [r for s_, r in hits if s_ == stmt] or [r for _s, r in hits]
+        same = (
+            [r for s_, r in hits if s_ == stmt]
+            or [r for s_, r in hits if s_ == "BS"]
+            or [r for _s, r in hits]
+        )
         if same:
             votes[min(same)] += 1
     if votes:
@@ -1686,8 +1707,10 @@ def _pending_derived(
             ],
         )
         for r in rows
-        if r.get("_family") == DERIVED_FAMILY
-        and r["class"] not in ("PROVEN", "DISAGREE")
+        # a derived cell the proof PROVES from its parts (rule derived_parts, 2026-12-22) still takes its derivation, parts
+        # and evidence filing here: the proof row has no tag and no accession of its own, and a derived badge without
+        # parts is opened (attach_badges)
+        if r.get("_family") == DERIVED_FAMILY and r["class"] != "DISAGREE"
     ]
 
 
@@ -3412,7 +3435,9 @@ def _display_state(
 
     with get_connection() as wconn:
         wconn.execute("set statement_timeout = '10min'")
-        written = cds.write_display_state(wconn, table_rows)
+        written = cds.write_display_state(
+            wconn, table_rows, quarter_keys=cds.quarter_instant_keys(rows)
+        )
     print(
         f"display-state written: {sum(written.values())} rows for {len(written)} companies"
         + (
@@ -3442,7 +3467,11 @@ def _display_state(
 #   HIDDEN_ROW   the company's FY row of the data point is hidden as never reported / combined / after-tax only, and no
 #                quarter of the row holds a value: the quarter row inherits the annual row's class and evidence.
 #   OPEN         everything else, with its reason (cell_display_state.open_reason).
-# Balance-sheet instants at a quarter end are grain I, not Q, and are not built here.
+# Balance-sheet instants at a quarter end (the 10-Q balance-sheet column; Q4's end is the fiscal year end, already an FY
+# export cell) are grain I rows flagged _quarter_instant, built by the same proof and badge path. They are printed only:
+# a derived instant (derived family, a derivation check, or a derived: badge) is OPEN (Q_INSTANT_DERIVED). Presence is
+# the own 10-Q or 10-K balance sheet at that date (quarter_presence instant=True). The writer holds them back with the Q
+# rows until 0144 is applied, so the quarter view switches on in one step.
 Q_GRAIN = "Q"
 Q_FISCAL_PERIODS = ("Q1", "Q2", "Q3", "Q4")
 Q_MIN_DAYS, Q_MAX_DAYS = 80, 100
@@ -3460,6 +3489,8 @@ Q_NEVER_DERIVED = "derived_quarter_never_derived"
 Q_PARTS_MISSING = "derived_quarter_parts_missing"
 Q_PARTS_MISMATCH = "derived_quarter_parts_mismatch"
 Q_ROW_FROM_FY = "annual_row_hidden"
+# quarter-end balance-sheet instants (grain I at a quarter end that is not a fiscal year end): printed only, never derived
+Q_INSTANT_DERIVED = "quarter_instant_never_derived"
 DERIVED_QUARTER_FAMILY = "company_tag_map:derived_quarter"
 # year-to-date length in quarters -> its name in a derived badge (Q4 = derived:fy-9m)
 Q_SPAN_NAME = {1: "q1", 2: "6m", 3: "9m", 4: "fy"}
@@ -3494,13 +3525,15 @@ def pick_quarters(
 
 
 def quarter_presence(
-    filings: list[tuple[date, str, str]], start: date, end: date
+    filings: list[tuple[date, str, str]], start: date, end: date, instant: bool = False
 ) -> dict[str, Any]:
     """Which periodic filing prints a column for the quarter (start, end). `filings`: (fsn period, accession, form) of
     the company's 10-K and 10-Q filings. Returns presenting (accession, how) or None; first_10q (period, accession) or
     None; before_first (the quarter ends before the first 10-Q's period); evidence (the text a hidden cell carries).
     Own 10-Q: period = the quarter end. Q4: the 10-K whose period is the quarter end (Q4 = FY - 9M). Comparative: a 10-Q
-    whose period ends about a year later (Q_COMPARATIVE_DAYS). Pure."""
+    whose period ends about a year later (Q_COMPARATIVE_DAYS). `instant`: the balance sheet at the quarter end, presented
+    only by the 10-Q or 10-K whose period is that date (a balance sheet's comparative column is the prior year end, never
+    a prior quarter end). Pure."""
     q10 = sorted(
         (p, a) for p, a, f in filings if f in QUARTERLY_FORMS and p is not None
     )
@@ -3516,7 +3549,7 @@ def quarter_presence(
         + [
             (a, "next year's 10-Q comparative column")
             for p, a in q10
-            if lo <= (p - end).days <= hi
+            if not instant and lo <= (p - end).days <= hi
         ]
     )
     first = q10[0] if q10 else None
@@ -3544,7 +3577,9 @@ def quarter_presence(
         if x
     )
     checked = (
-        "own 10-Q, the 10-K closing the year, the next year's 10-Q comparative column"
+        "own 10-Q or 10-K balance sheet at the quarter end"
+        if instant
+        else "own 10-Q, the 10-K closing the year, the next year's 10-Q comparative column"
     )
     if first is None:
         why = f"the company files no 10-Q; no 10-Q or 10-K prints a column for quarter {start}..{end} (checked: {checked})"
@@ -3728,7 +3763,14 @@ def apply_quarter_display(
             )
         pres = r.get("_q_presence") or {}
         if r["class"] == "PROVEN":
-            badge, problem = quarter_badge(r, fy_badges)
+            if r.get("_quarter_instant") and (
+                is_derived_quarter(r) or "derived" in str(r.get("_family") or "")
+            ):
+                badge, problem = None, Q_INSTANT_DERIVED
+            else:
+                badge, problem = quarter_badge(r, fy_badges)
+                if badge and r.get("_quarter_instant") and badge.startswith("derived:"):
+                    badge, problem = None, Q_INSTANT_DERIVED
             if badge:
                 r["display"], r["_badge"], r["badge"] = SHOWN_VALUE, badge, badge
                 continue
@@ -3737,10 +3779,12 @@ def apply_quarter_display(
             r["reason"] = (
                 f"shown value fits no registry step: {problem.split(':', 1)[1].strip()}"
                 if problem.startswith(NO_REGISTRY_STEP)
-                else f"{problem}: the quarter derived by subtraction is not shown"
+                else f"{problem}: the derived quarter value is not shown"
                 + (
                     " (EPS and share counts are never derived)"
                     if problem == Q_NEVER_DERIVED
+                    else " (quarter-end balance-sheet values are printed only)"
+                    if problem == Q_INSTANT_DERIVED
                     else ""
                 )
             )
@@ -3775,6 +3819,12 @@ def apply_quarter_display(
                 c["accession"] = acc or c.get("accession") or ""
 
 
+def quarter_instant_cell(q: QuarterPeriod, fy_instant_ends: set[str]) -> bool:
+    """True when the balance sheet at the quarter's end is a quarter cell of its own: not a Q4 and not the end of any FY
+    export instant of the company (that key is the FY row's; a quarter row there would overwrite it). Pure."""
+    return q.fiscal_period != "Q4" and q.end.isoformat() not in fy_instant_ends
+
+
 def _periodic_filings(
     conn: Any, ids: list[int]
 ) -> dict[int, list[tuple[date, str, str]]]:
@@ -3800,19 +3850,14 @@ def build_quarter_rows(
     note_lookup: dict[tuple[str, str], int] | None = None,
 ) -> list[dict[str, Any]]:
     """The quarter cells of `companies` (read-only, set-based over the chunk), display applied (apply_quarter_display).
-    Each row carries _grain 'Q' for the display-state writer."""
+    A duration data point's row carries _grain 'Q'; an instant data point's row is the balance sheet at a quarter end
+    that is not the fiscal year end (_grain 'I', _quarter_instant True)."""
     ids = [c.company_id for c in companies]
     if not ids:
         return []
     templates = {c.company_id: company_template(reads_dir, c.ticker) for c in companies}
     names = sorted(
-        {
-            n
-            for c in companies
-            for dp in templates[c.company_id]
-            if dp not in INSTANT_DPS
-            for n in candidates(dp)
-        }
+        {n for c in companies for dp in templates[c.company_id] for n in candidates(dp)}
     )
     qcands: dict[int, list[QuarterPeriod]] = defaultdict(list)
     for cid, fy, fp, s, e in conn.execute(
@@ -3832,17 +3877,27 @@ def build_quarter_rows(
         (ids, names, list(Q_FISCAL_PERIODS), Q_MIN_DAYS, Q_MAX_DAYS, Q_FIRST_END),
     ).fetchall():
         served[(cid, name, s, e)] = (v, fam or "", fid)
+    # quarter-end instants (fiscal_period Q1-Q3 on core.period; a Q4 end is the year end, an FY export cell)
+    for cid, name, e, v, fam, fid in conn.execute(
+        """select f.company_id, c.name, p.end_date, f.value, f.family, f.id
+           from analytics.canonical_fact f join core.period p on p.id = f.period_id
+           join analytics.canonical_concept c on c.id = f.canonical_concept_id
+           where f.company_id = any(%s) and c.name = any(%s) and p.period_type = 'instant'
+             and p.fiscal_period = any(%s) and p.end_date >= %s""",
+        (ids, names, list(Q_FISCAL_PERIODS), Q_FIRST_END),
+    ).fetchall():
+        served.setdefault((cid, name, e, e), (v, fam or "", fid))
     stale: dict[tuple[int, str, date, date], list[str]] = {}
-    proofs = load_current_proofs(conn, ids, names, stale, grains=(Q_GRAIN,))
+    proofs = load_current_proofs(conn, ids, names, stale, grains=(Q_GRAIN, "I"))
     blanks: dict[tuple[int, str, date, date], tuple] = {}
     for row in conn.execute(
         """select distinct on (company_id, data_point_name, period_start, period_end)
                   company_id, data_point_name, period_start, period_end, state, reason_code, reason_text, defect_class
            from analytics.cell_blank_reason
            where company_id = any(%s) and data_point_name = any(%s) and basis = 'latest'
-             and period_grain = %s and period_end >= %s
+             and period_grain = any(%s) and period_end >= %s
            order by company_id, data_point_name, period_start, period_end, created_at desc, id desc""",
-        (ids, names, Q_GRAIN, Q_FIRST_END),
+        (ids, names, [Q_GRAIN, "I"], Q_FIRST_END),
     ).fetchall():
         blanks[(row[0], row[1], row[2], row[3])] = row[4:]
     tagmap = _load_tagmap(conn, ids)
@@ -3851,7 +3906,12 @@ def build_quarter_rows(
     filings = _periodic_filings(conn, ids)
     keyed: dict[int, Counter[tuple[date, date]]] = defaultdict(Counter)
     for cid, _n, s, e in list(served) + list(proofs):
-        keyed[cid][(s, e)] += 1
+        if s != e:
+            keyed[cid][(s, e)] += 1
+    fy_instant_ends: dict[int, set[str]] = defaultdict(set)
+    for f in fy_rows:
+        if f["data_point"] in INSTANT_DPS:
+            fy_instant_ends[f["company_id"]].add(str(f["period_end"]))
     cited = {p[5] for p in proofs.values() if p[5]}
     shown_tags = {
         t.strip() for p in proofs.values() if p[4] for t in p[4].split(",") if t.strip()
@@ -3868,13 +3928,19 @@ def build_quarter_rows(
             if reached_by_filing(q.end, reach, today)
         ]
         presence = {q.end: quarter_presence(fl, q.start, q.end) for q in quarters}
+        ipresence = {
+            q.end: quarter_presence(fl, q.end, q.end, instant=True) for q in quarters
+        }
         sector = sectors.get(cid, "general")
         for dp, dm in sorted(templates[cid].items()):
-            if dp in INSTANT_DPS or not is_template_cell(dp, dm, sector):
+            if not is_template_cell(dp, dm, sector):
                 continue
+            inst = dp in INSTANT_DPS
             cand = candidates(dp)
             for q in quarters:
-                s, e = q.start, q.end
+                if inst and not quarter_instant_cell(q, fy_instant_ends[cid]):
+                    continue  # the year-end balance sheet is the FY export's I cell
+                s, e = (q.end if inst else q.start), q.end
                 sv = sname = None
                 sfam, sfid = "", None
                 for n in cand:
@@ -3966,13 +4032,14 @@ def build_quarter_rows(
                         "tag": ptag or "",
                         "parts": parts,
                         "docmap_status": dm["status"],
-                        "_grain": Q_GRAIN,
+                        "_grain": "I" if inst else Q_GRAIN,
+                        "_quarter_instant": inst,
                         "_proof_name": pname or sname or "",
                         "_checks": pchecks or {},
                         "_family": sfam,
                         "_canonical_fact_id": sfid,
                         "_sector": sector,
-                        "_q_presence": presence[e],
+                        "_q_presence": ipresence[e] if inst else presence[e],
                     }
                 )
     apply_quarter_display(rows, fy_rows)
@@ -4009,10 +4076,11 @@ def build_quarter_rows_chunked(
 
 
 def quarter_summary(rows: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
-    """ticker -> {display: cells} of the quarter rows (the dry-run report). Pure."""
+    """ticker -> {'<grain> <display>': cells} of the quarter rows (the dry-run report; grain I = quarter-end balance
+    sheet). Pure."""
     out: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for r in rows:
-        out[r["ticker"]][r["display"]] += 1
+        out[r["ticker"]][f"{r.get('_grain') or Q_GRAIN} {r['display']}"] += 1
     return {t: dict(v) for t, v in out.items()}
 
 

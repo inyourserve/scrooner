@@ -11,6 +11,7 @@ Pure apart from the source's reads; Decimal end to end.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Iterable
@@ -414,3 +415,130 @@ def authority_gate(conn, cells: list[dict], stats: dict) -> list[dict]:
     stats["authority_fsn_served"] = res.fsn_served
     stats["precision_refined"] = res.refined or []
     return res.cells
+
+# ---------------------------------------------------------------- other income: the nonoperating band (population audit 2026-12-21)
+@dataclass(frozen=True)
+class BandLine:
+    tag: str
+    kind: str  # IE, II, netint, mixed, other, IEcap (resolve_is.kind)
+    value: Decimal  # the fact as filed
+    weight: (
+        Decimal | None
+    )  # calc weight toward pretax, None when the filer's calc does not reach the line
+    labelled: bool = (
+        False  # the filer labels the line other income/expense (resolve_is.OTHER_IE_LB)
+    )
+
+
+def band_signs(
+    oi: Decimal, pretax: Decimal, lines: list[BandLine], tolerance: Decimal
+) -> tuple[list[Decimal], str]:
+    """Signed effect of each band line on pretax. A line takes its calc weight; a line the calc does not reach takes
+    the fact's sign, unless exactly one such line, flipped, makes operating income + the band = pretax (SMR 2023
+    warrants -23,627 is a gain; SITE 2019 'Interest and other non-operating expenses' 33,400 is an expense): the
+    printed identity decides the sign, never the element's balance. Returns the signs and a note ('' when none flipped)."""
+    signs = [ln.weight if ln.weight is not None else Decimal(1) for ln in lines]
+
+    def foots(sg: list[Decimal]) -> bool:
+        return (
+            abs(
+                oi
+                + sum((s * ln.value for s, ln in zip(sg, lines)), Decimal(0))
+                - pretax
+            )
+            <= tolerance
+        )
+
+    if foots(signs):
+        return signs, ""
+    hits = []
+    for i, ln in enumerate(lines):
+        if ln.weight is None and ln.value:
+            sg = list(signs)
+            sg[i] = -sg[i]
+            if foots(sg):
+                hits.append((i, sg))
+    if len(hits) == 1:
+        i, sg = hits[0]
+        return sg, f"sign of {lines[i].tag} from operating income + band = pretax"
+    return signs, ""
+
+
+def other_income_band(
+    oi: Decimal, pretax: Decimal, lines: list[BandLine], tolerance: Decimal
+) -> tuple[str, Decimal, list[BandLine], str] | None:
+    """ONE rule for other_income_expense_net from the lines printed between operating income and pretax (ruling
+    2026-11-21 d: all non-operating, non-interest lines). Returns (status, value, lines used, note) or None when the
+    band holds no non-interest line.
+      - every 'other' line counts;
+      - a line that mixes interest with other items makes the cell combined (the mixed and other lines together),
+        unless the filer prints its own labelled other line beside it: then that line is the data point (Ritwik draw
+        2026-11-16, MO FY2015 'Other income, net' beside 'Interest and other debt expense, net');
+      - each line enters with its signed effect on pretax (band_signs)."""
+    signs, note = band_signs(oi, pretax, lines, tolerance)
+    signed = [(s * ln.value, ln) for s, ln in zip(signs, lines)]
+    mixed = [(v, ln) for v, ln in signed if ln.kind == "mixed"]
+    other = [(v, ln) for v, ln in signed if ln.kind == "other"]
+    if mixed and sum(1 for _, ln in other if ln.labelled) == 1:
+        use = [(v, ln) for v, ln in other if ln.labelled]
+        status = "mapped"
+    elif mixed:
+        use = mixed + other
+        status = "combined"
+    elif other:
+        use = other
+        status = "mapped" if len(other) == 1 else "component_sum"
+    else:
+        return None
+    return status, sum((v for v, _ in use), Decimal(0)), [ln for _, ln in use], note
+
+
+# ---- accounts_receivable / cf_ar_change: trade receivables only (population audit 2026-12-21, read 2026-12-22)
+# The registry definition (data_points.csv accounts_receivable) is trade accounts receivable, net; fallback step 2 (X16) is
+# the narrow receivable fact of the same filing. Two errors of one class: a face line that holds more than trade receivables
+# served whole (SIRI 'Receivables, net' AccountsNotesAndLoansReceivableNetCurrent 722M beside AccountsReceivableNetCurrent
+# 626M; WES AccountsAndOtherReceivablesNetCurrent; III 'Accounts receivable and contract assets'), and a receivable line
+# that is not a trade receivable served by its label (PFLT 'Receivable for investments sold', DBB 'LME commodity futures
+# contracts receivable', CG 'other receivables held at Consolidated Funds', OSBC 'accrued interest receivable and other
+# assets'; MO 2022 'Receivable from the sale of IQOS System commercialization rights').
+NARROW_TRADE_AR = "AccountsReceivableNetCurrent"
+NON_TRADE_RECEIVABLE = re.compile(
+    r"(?i)\b(investments?|securities) sold\b|from the sale of|commercialization rights|\bfutures\b|\bderivative"
+    r"|accrued interest|\binterest receivable|consolidated funds|income tax|\bbrokerage\b|\bbrokers?\b|clearing"
+)
+
+
+def non_trade_receivable(label: str | None) -> bool:
+    """True when a line's own label names a receivable that is not a trade receivable: it never serves accounts_receivable
+    or cf_ar_change, whatever its element or the role's custom-label match."""
+    return bool(NON_TRADE_RECEIVABLE.search(label or ""))
+
+
+def _unit(v: Decimal) -> int:
+    """The power of ten a filed figure is rounded to (722000000 -> 6; 192606000 -> 3)."""
+    v = abs(v)
+    if v == 0 or v != v.to_integral_value():
+        return 0
+    n, k = int(v), 0
+    while n % 10 == 0:
+        n //= 10
+        k += 1
+    return k
+
+
+def narrow_trade_receivable(
+    face_tag: str, face_value: Decimal, notes: dict[str, Decimal]
+) -> tuple[str, Decimal] | None:
+    """X16 for accounts_receivable: when the face line serving the cell is not the narrow trade element and the same
+    filing reports AccountsReceivableNetCurrent undimensioned at the balance-sheet date, smaller than the face line, the
+    face line holds more than trade receivables and the narrow fact is the data point. Guards (as X16): a part is never
+    larger than its line, never equal to it (then the face line is the trade line), never coarser-rounded than the line.
+    Returns (element, value) or None (the face line stands)."""
+    if face_tag == NARROW_TRADE_AR:
+        return None
+    v = notes.get(NARROW_TRADE_AR)
+    if v is None or v <= 0 or face_value is None or face_value <= 0:
+        return None
+    if v >= face_value or _unit(v) > _unit(face_value):
+        return None
+    return NARROW_TRADE_AR, v

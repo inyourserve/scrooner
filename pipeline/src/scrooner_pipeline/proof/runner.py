@@ -24,6 +24,7 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.proof.absent_parts import apply_absent_parts
+from scrooner_pipeline.proof.derived_parts import apply_derived_parts
 from scrooner_pipeline.proof.fsn import (
     DecompressError,
     FilingStructure,
@@ -313,6 +314,28 @@ def unknown_stored_rules(conn: psycopg.Connection, company_id: int) -> list[str]
     return sorted(r[0] for r in rows if r[0] not in RULES)
 
 
+def resolver_debt_flags(cik: str) -> dict[Any, str]:
+    """{period_end: flags} of the company's served total_debt resolver rows (the latest file wins): the finance-lease
+    location answer the resolver read from the instance (common/debt_perimeter), for the perimeter post-pass."""
+    from scrooner_pipeline.mapper import structural_direct as sd
+
+    path = sd.resolver_path()
+    if path is None:
+        return {}
+    best: dict[Any, Any] = {}
+    for c in sd._claims_by_cik(str(path)).get(str(cik).zfill(10), ()):
+        if c.data_point != "total_debt":
+            continue
+        b = best.get(c.period_end)
+        if b is None or (c.file_rank, c.filed, c.accession) >= (
+            b.file_rank,
+            b.filed,
+            b.accession,
+        ):
+            best[c.period_end] = c
+    return {k: c.flags for k, c in best.items()}
+
+
 def refuse_older_code(conn: psycopg.Connection, company_id: int) -> None:
     """A write from a checkout OLDER than the code that wrote the stored rows would put back verdicts a newer rule fixed:
     ORCL cost_of_revenue FY2024 was PROVEN at 08:08Z (identity_costs_and_expenses v1) and rewritten DISAGREE at 08:10Z by
@@ -354,13 +377,19 @@ def scope_proofs(
     The proofs are all computed (identities need the whole period); only the writes are scoped, so a selected cell's
     verdict is exactly what a full re-prove writes."""
     stored: dict[tuple, tuple[int, str, dict]] = {}
-    for rid, name, grain, start, end, dv, checks in conn.execute(
-        """select id, data_point_name, period_grain, period_start, period_end, detector_version, checks
+    judged: dict[
+        tuple, tuple
+    ] = {}  # key -> (shown_value, shown_accession) the stored verdict judged
+    for rid, name, grain, start, end, dv, checks, *judged_cols in conn.execute(
+        """select id, data_point_name, period_grain, period_start, period_end, detector_version, checks,
+                  shown_value, shown_accession
            from analytics.cell_proof
            where company_id = %s and basis = 'latest' and rule_id = %s and period_end >= %s""",
         (company_id, RULE_ID, floor or HISTORY_FLOOR),
     ).fetchall():
         stored[(name, grain, start, end)] = (rid, dv, checks or {})
+        if judged_cols:
+            judged[(name, grain, start, end)] = tuple(judged_cols)
     to_write: list[Proof] = []
     to_stamp: list[tuple[int, dict[str, int]]] = []
     kept = 0
@@ -373,6 +402,20 @@ def scope_proofs(
         if row is None or row[1] != DETECTOR_VERSION:
             to_write.append(p)
             why["no_current_floor_row"] += 1
+            continue
+        # the stored verdict judged another value or filing (the mapper re-served the cell since: VZ/PG parent equity
+        # PROVEN on 2026-11-29 for the including-NCI total while the derived parent equity is served since
+        # 2026-12-07): its rules did not move, but it is no verdict on the shown value, so the cell is written again
+        was = judged.get(
+            (s.data_point_name, s.period_grain, s.period_start, s.period_end)
+        )
+        if was is not None and (
+            (was[0] is None) != (s.value is None)
+            or (was[0] is not None and Decimal(was[0]) != s.value)
+            or (was[1] or None) != (s.accession or None)
+        ):
+            to_write.append(p)
+            why["shown_value_changed"] += 1
             continue
         rid, _dv, checks = row
         rec = stored_rules(checks)
@@ -544,7 +587,13 @@ def run(
                     load_filing_checks(conn, company_id),
                 )
                 identity_breaks.update(id_counts)
-                apply_perimeter(proofs, structures)  # total_debt perimeter (audit R07)
+                apply_perimeter(  # total_debt perimeter (audit R07)
+                    proofs, structures, resolver_flags=resolver_debt_flags(cik)
+                )
+                # derived FY/instant cells from their parts, after every part's verdict is final (rule derived_parts)
+                totals["derived_parts_proven"] = totals.get(
+                    "derived_parts_proven", 0
+                ) + apply_derived_parts(proofs, structures)
                 if write and proofs:
                     refuse_older_code(conn, company_id)
                     if scoped:

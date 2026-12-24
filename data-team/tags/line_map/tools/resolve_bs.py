@@ -79,20 +79,31 @@ INV_HEADER = re.compile(r'(?i)^inventor(y|ies)\s*:?$')
 
 
 def inventory_header_sum(bs, r, notes=None):
-    """Ruling 2026-11-14 (Dhairya, FCX): lines printed under an 'Inventories:' header with no inventory total are a component_sum,
+    """Ruling 2026-11-14 (Dhairya, FCX), extended 2026-12-22 (doc 02): lines printed under an 'Inventories:' header with no inventory total are a component_sum,
     flag header_sum. The group is the run of valued lines after the header while each line is an inventory element or a custom
     line whose label names an inventory class (FCX 'Product', 'Mill and leach stockpiles'; not CEG 'Renewable energy credits'); it ends at the
     first other line, abstract or total
     label; when the filing reports an undimensioned InventoryNet, the group is the shortest run that sums to it (none ties: no header sum).
-    A picked face line outside the group (a printed total) stands; a pick inside it, a note fact or none is replaced."""
+    A picked face line outside the group (a printed total) stands; a pick inside it, a note fact or none is replaced.
+    2026-12-22 guards: every line of the run has a value in this column (a missing part: no sum) and no other inventory line
+    prints under the header after the run (not exhaustive: no sum); the loader serves it as derived:sum(printed inventory lines)."""
     hs = [i for i, l in enumerate(bs) if l['tag'].endswith('Abstract') and (INV_HEADER.match((l['lb'] or '').strip()) or re.match(r'^Inventor\w*Abstract$', l['tag']))]
     if len(hs) != 1: return None
-    grp = []
-    for l in bs[hs[0] + 1:]:
+    grp, rest = [], []
+    is_inv = lambda l: re.search(r'Inventor|Stockpile', l['tag']) or (l['custom'] and INV_CLASS_LB.search(l['lb'] or ''))  # noqa: E731
+    for i, l in enumerate(bs[hs[0] + 1:]):
         if l['tag'].endswith('Abstract') or l['prole'] == 'totalLabel' and not re.search(r'(?i)inventor', l['lb'] or '') and grp: break
         if l['prole'] == 'totalLabel' and re.search(r'(?i)inventor', l['lb'] or ''): return None   # an inventory total is printed: the normal pick
-        if not (re.search(r'Inventor|Stockpile', l['tag']) or (l['custom'] and INV_CLASS_LB.search(l['lb'] or ''))): break
-        if l['val'] is not None: grp.append(l)
+        if not is_inv(l):
+            rest = bs[hs[0] + 1 + i:]
+            break
+        if l['val'] is None: return None   # ruling 2026-12-22: a part with no value in this column -> no sum (the cell stays OPEN)
+        grp.append(l)
+    # ruling 2026-12-22 (exhaustive): another inventory sibling printed later under the same header, before the next header or
+    # total, means the run is not every part -> no sum
+    for l in rest[1:]:
+        if l['tag'].endswith('Abstract') or l['prole'] == 'totalLabel': break
+        if is_inv(l): return None
     tot = (notes or {}).get('InventoryNet')
     if tot is not None:   # the filing reports its inventory total: the group is the run from the header that sums to it (CEG: RECs follow)
         k = next((k for k in range(2, len(grp) + 1) if abs(sum(l['val'] for l in grp[:k]) - tot) <= tol(tot, *[l['val'] for l in grp[:k]])), None)
@@ -105,6 +116,24 @@ def inventory_header_sum(bs, r, notes=None):
 
 
 SALE_RECV = re.compile(r'(?i)from the sale of|commercialization rights')   # MO 2022: 'Receivable from the sale of IQOS System commercialization rights' is not a trade receivable
+
+
+def _cell_rules():
+    sys.path.insert(0, os.path.join(HERE, '..', '..', '..', '..', 'pipeline', 'src'))
+    from scrooner_pipeline.mapper import cell_rules
+    return cell_rules
+
+
+def _trade_ar(r, notes):
+    """accounts_receivable is trade receivables (registry step 2, X16; population audit 2026-12-21 SIRI, WES, III): a mapped face line
+    that holds more than the narrow AccountsReceivableNetCurrent fact the filing reports yields to it (mapper.cell_rules.narrow_trade_receivable)."""
+    if not r or r.get('status') != 'mapped' or r.get('rule') != 'face': return r
+    t = r['nodes'].split('=')[0]
+    hit = _cell_rules().narrow_trade_receivable(t, D(r['value']), notes or {})
+    if not hit: return r
+    nt, v = hit
+    return dict(status='mapped', value=v, nodes=f"{nt}={v} [NOTE]", rule='note_split',
+                why=f"the face line {r['nodes']} holds more than trade receivables: the filing reports {nt}={v} undimensioned at the balance-sheet date, the data point's part of that line (registry step 2, X16; population audit 2026-12-21)")
 
 
 def pick(R, lines, notes, dp):
@@ -122,7 +151,8 @@ def pick(R, lines, notes, dp):
             return dict(status='mapped' if len(ls) == 1 else 'component_sum', value=sum(l['val'] for l in ls), nodes='; '.join(f"{l['tag']}={l['val']} [R{l['rep']}.htm:{l['ln']}]" for l in ls),
                         why=f"BS face {'+'.join(parts)} by position (printed {'above AssetsCurrent' if dp in ('cash_and_equivalents', 'accounts_receivable', 'inventory') else 'in its section'}; the tag ranks)", rule='face')
     if R['custom_label']:
-        cl = [l for l in lines if l['custom'] and re.search(R['custom_label'], l['lb'], re.I) and not SALE_RECV.search(l['lb'])]
+        cl = [l for l in lines if l['custom'] and re.search(R['custom_label'], l['lb'], re.I) and not SALE_RECV.search(l['lb'])
+              and not (dp == 'accounts_receivable' and _cell_rules().non_trade_receivable(l['lb']))]
         if len(cl) == 1:
             l = cl[0]
             if WIDER_LB.search(l['lb']):   # WELL 'Receivables and other assets' (wave 4A WRONG served value): the line holds other items too
@@ -288,6 +318,7 @@ def resolve_family(f, notes):
             elif dp == 'accounts_payable': lines = liab
             else: lines = whole_assets
             r = pick(R, lines, notes, dp)
+            if dp == 'accounts_receivable': r = _trade_ar(r, notes)
             if dp == 'cash_and_equivalents': r = cash_subtotal(r, lines, arcs)
             if dp == 'inventory': r = inventory_header_sum(bs, r, notes) or r
         if r is None:

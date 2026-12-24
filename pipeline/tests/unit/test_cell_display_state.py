@@ -269,22 +269,23 @@ def test_attach_badges_reads_the_cells_own_evidence_when_the_resolver_names_no_s
             shown_value="10",
             parts=f"A=4@{acc}#R3;B=5@{acc}#R3",
         ),
-        # the resolver names a step the registry cannot place (inventory has no additive step): stays undecided (no evidence override)
+        # the resolver names a step the registry cannot place (current_assets has no additive step; inventory has one since
+        # the 2026-12-22 ruling): stays undecided (no evidence override)
         _cell(
             1,
-            "inventory",
+            "current_assets",
             "2024-12-31",
             t100.SHOWN_VALUE,
             _sector="general",
             accession=acc,
             r_page="R2.htm",
-            tag="InventoryNet",
+            tag="AssetsCurrent",
             shown_value="5",
             parts="",
         ),
     ]
     steps = {
-        ("T", "inventory"): [
+        ("T", "current_assets"): [
             (
                 date(2024, 12, 31),
                 {"decision": "component_sum", "flags": "", "nodes": ""},

@@ -33,6 +33,7 @@ VERDICT_SOURCES = (
     "proof/dims.py",
     "proof/identities.py",
     "proof/perimeter.py",
+    "common/debt_perimeter.py",
     "proof/absent_parts.py",
     "proof/fsn_db.py",
     "common/filer_xbrl_errors.py",
@@ -81,9 +82,20 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # component_part_not_presented v1, legacy_version 0: the rule-scoped re-prove selects exactly the cells it lifts).
 # 2026-12-22: re-pinned at the same floor; b807a539c reverted (perimeter.complete_claim and the DEBT_COMPOSITION_TAGS
 # perimeter parts out, debt_composition back to v1): one total_debt writer, the line_map resolver.
-PINNED_HASH = "b71a4e930ef1f6650893a8777b26e788770d21064926f49fcb7fbb77558ace0a"
+# 2026-12-22: re-pinned at the same floor; the perimeter rule (v2) owns its decision functions and the shared resolver/proof
+# decision common/debt_perimeter.py (now a verdict source): one note-finance-lease location decision with total_debt.py.
+# Same day: v3, the company's own location list (other filings 'in') is an evidence kind (32-filing sample, seed 20261222).
+# 2026-12-22 (Stage 4 Prove): re-pinned at the same floor; shown.stated_family_concepts moved under the new rule
+# derived_parts (its owner; it also loads the derived-not-printed family's concepts). Its body leaves the floor hash; the
+# verdicts that change are the rule's (cells with no proof row before, and the derived FY/instant cells it selects;
+# legacy_version 0, so the rule-scoped re-prove selects exactly them).
+PINNED_HASH = "c10a6fcac63ff9a4e8fdd84804600f10d34603c68078586f67796ccac6afb774"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "perimeter": (
+        3,
+        "7e177e3fa2d7ff34d44edbf1f530362d4e0107f36d659a57131c8b48acff9e3a",
+    ),
     "component_part_not_presented": (
         1,
         "d82c18e71d271c08bf747ebdcaa6de1d0ccde3789e0c0c98e1b05c819ccaf9ce",
@@ -101,8 +113,8 @@ RULE_PINS = {
         "6fee3a6e33de6828137187c573e4f2b4a41866e38275686b5b5814d2a82285b2",
     ),
     "perimeter_family_total": (
-        1,
-        "03e3274e280bcde99105237b485b91f2fdab85d902fbf8a5e9196417d428efc9",
+        3,
+        "d874590192f5f1e9fff433027871afbee41160a79d66949eb64855807853ce88",
     ),
     "identity_tie": (
         1,
@@ -164,6 +176,10 @@ RULE_PINS = {
         1,
         "ce3fc78c8168e0f76a0d48d45e3c3d398a96879fd32916ce905fe11d16ab8c7b",
     ),
+    "derived_parts": (
+        1,
+        "80b7cce95c7d404db69a73ae9ca81eb8055a0abd49b361c8f45bdeef784d0dc4",
+    ),
 }
 
 
@@ -190,7 +206,7 @@ RULE_VERSIONS = {
     "non_interest_band": 1,
     "filer_xbrl_correction": 1,
     "quarantine_lifted": 1,
-    "perimeter": 1,
+    "perimeter": 3,
     "identities": 1,
     "component_sum_authority": 3,
     "resolver_beats_combined": 6,
@@ -203,9 +219,10 @@ RULE_VERSIONS = {
     "text_stated": 1,
     "debt_composition": 1,
     "identity_costs_and_expenses": 1,
-    "perimeter_family_total": 1,
+    "perimeter_family_total": 3,
     "identity_face_operating_items": 1,
     "component_part_not_presented": 1,
+    "derived_parts": 1,
 }
 
 

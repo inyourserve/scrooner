@@ -1,0 +1,33 @@
+ticker,period_end,accession,resolver_decision,resolver_value,finance_lease_facts,filing_location,filing_line,document
+LKQ,2020-12-31,0001065696-21-000010,not_presented,,FinanceLeaseLiability=57336000;FinanceLeaseLiabilityCurrent=12239000;FinanceLeaseLiabilityNoncurrent=45097000,not_stated,,lkq-20201231.htm
+OMER,2020-12-31,0001558370-21-002177,not_presented,,FinanceLeaseLiability=1780000;FinanceLeaseLiabilityCurrent=1042000;FinanceLeaseLiabilityNoncurrent=738000,not_stated,,omer-20201231x10k.htm
+AMP,2019-12-31,0000820027-20-000010,not_presented,,FinanceLeaseLiability=57000000,inside,long-term debt,amp12312019.htm
+STC,2019-12-31,0000094344-20-000006,mapped,110632000,FinanceLeaseLiability=3716000,inside,notes payable,stewart201910-k.htm
+TSQ,2023-12-31,0001499832-24-000035,mapped,499658000,FinanceLeaseLiability=1527000,outside,"accrued expenses and other current liabilities, other long-term liabilities",tsq-20231231.htm
+AMP,2020-12-31,0000820027-22-000016,mapped,200000000,FinanceLeaseLiability=44000000,inside,Long-term debt,amp-20211231.htm
+QUIK,2019-12-31,0001564590-20-010836,mapped,15000000,,not_stated,,quik-10k_20191229.htm
+PECO,2020-12-31,0001476204-21-000023,mapped,2292605000,FinanceLeaseLiability=164000,inside,mortgages,cik0001476204-20201231.htm
+MGLD,2025-06-30,0001493152-25-014286,mapped,1268000,FinanceLeaseLiability=102000,not_stated,,form10-k.htm
+SIGI,2020-12-31,0000230557-21-000009,mapped,550743000,FinanceLeaseLiability=508000,not_stated,,sigi-20201231.htm
+SNFCA,2021-12-31,0001493152-22-008236,mapped,251286927,FinanceLeaseLiability=62767,not_stated,,form10-k.htm
+LUVU,2025-06-30,0001654954-25-011757,component_sum,2653000,FinanceLeaseLiability=66000,not_stated,,luvu_10k.htm
+PAA,2019-12-31,0001070423-20-000004,component_sum,752000000,FinanceLeaseLiability=67000000,not_stated,,paa-20191231.htm
+MERC,2024-12-31,0000950170-25-024217,component_sum,1522200000,FinanceLeaseLiability=48214000;FinanceLeaseLiabilityCurrent=9415000;FinanceLeaseLiabilityNoncurrent=38799000,not_stated,,merc-20241231.htm
+WES,2019-12-31,0001423902-20-000019,component_sum,7959438000,FinanceLeaseLiability=7873000;FinanceLeaseLiabilityCurrent=7873000,inside,Short-term debt,wes201910-k.htm
+VSAT,2020-03-31,0001564590-20-027420,component_sum,565954000,FinanceLeaseLiability=64956000,not_stated,,vsat-10k_20200331.htm
+GWRS,2023-12-31,0001434728-24-000087,component_sum,107536000,FinanceLeaseLiability=623000,not_stated,,gwrs-20231231.htm
+NWSA,2021-06-30,0001564708-21-000029,component_sum,2313000000,FinanceLeaseLiability=100000000;FinanceLeaseLiabilityCurrent=28000000,not_stated,,nws-20210630.htm
+MAS,2020-12-31,0000062996-21-000008,component_sum,2795000000,FinanceLeaseLiability=28000000,inside,"notes payable, long-term debt",mas-20201231.htm
+COF,2020-12-31,0000927628-21-000094,component_sum,39871000000,FinanceLeaseLiability=75000000,inside,other borrowings,cof-20201231.htm
+LNTH,2019-12-31,0001628280-20-002197,component_sum,194070000,FinanceLeaseLiability=329000;FinanceLeaseLiabilityCurrent=143000;FinanceLeaseLiabilityNoncurrent=186000,not_stated,,lnth_12312019x10k.htm
+TKR,2018-12-31,0000098362-19-000038,component_sum,1681600000,FinanceLeaseLiability=115000000,not_stated,,tkr10k123118.htm
+ONB,2019-12-31,0001564590-20-004289,component_sum,2066532000,FinanceLeaseLiability=7406000,inside,other borrowings,onb-10k_20191231.htm
+FLS,2020-12-31,0000030625-21-000034,component_sum,1726906000,FinanceLeaseLiability=18287000;FinanceLeaseLiabilityCurrent=5354000;FinanceLeaseLiabilityNoncurrent=12933000,inside,"debt due within one year, long-term debt",fls-20201231.htm
+PKOH,2020-12-31,0000076282-21-000013,component_sum,529400000,FinanceLeaseLiability=18700000;FinanceLeaseLiabilityCurrent=7100000;FinanceLeaseLiabilityNoncurrent=11600000,not_stated,,pkoh-20201231.htm
+WCC,2020-12-31,0000929008-21-000006,component_sum,4898783000,FinanceLeaseLiability=17931000,inside,"current portion of long-term debt, long-term debt",wcc-20201231.htm
+PENN,2020-12-31,0000921738-21-000009,component_sum,2312600000,FinanceLeaseLiability=219400000;FinanceLeaseLiabilityCurrent=6900000;FinanceLeaseLiabilityNoncurrent=212500000,not_stated,,penn-20201231.htm
+RRX,2022-12-31,0000082811-23-000040,component_sum,2023500000,FinanceLeaseLiability=73200000,inside,"current maturities of long-term debt, long-term debt",rbc-20221231.htm
+GPN,2019-12-31,0001123360-20-000009,component_sum,9588738000,FinanceLeaseLiability=32996000,not_stated,,gpn20191231-10k.htm
+STRL,2019-12-31,0000874238-20-000033,component_sum,433100000,FinanceLeaseLiability=764000;FinanceLeaseLiabilityCurrent=204000;FinanceLeaseLiabilityNoncurrent=560000,inside,"current maturities of long-term debt, long-term debt",strl_123119x10kdocument.htm
+NWSA,2020-06-30,0001564708-20-000022,component_sum,1259000000,FinanceLeaseLiability=118000000;FinanceLeaseLiabilityCurrent=28000000,inside,"current borrowings, borrowings",nws-20200630.htm
+SMPL,2020-08-31,0001702744-20-000100,component_sum,597150000,,not_stated,,smpl10k2020.htm

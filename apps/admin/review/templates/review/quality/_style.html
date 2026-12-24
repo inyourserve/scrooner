@@ -1,0 +1,26 @@
+<style>
+.rvq-thread { list-style: none; margin: 0; padding: 0 var(--ds-space-5); display: grid; gap: var(--ds-space-3); }
+.rvq-comment { border: 1px solid var(--ds-color-border, #e3e6ea); border-radius: 8px; padding: var(--ds-space-3) var(--ds-space-4); }
+.rvq-comment header { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); align-items: baseline; font-size: var(--ds-font-size-12); color: var(--ds-color-text-muted); margin-bottom: var(--ds-space-1); }
+.rvq-comment header strong { color: var(--ds-color-text-primary, inherit); font-size: var(--ds-font-size-13); }
+.rvq-comment p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--ds-font-size-13); }
+.rvq-comment--mine { background: var(--rv-muted-bg); }
+.rvq-post { padding: var(--ds-space-4) var(--ds-space-5) var(--ds-space-5); display: grid; gap: var(--ds-space-2); }
+.rvq-post textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: var(--ds-font-size-13); padding: var(--ds-space-2); }
+.rvq-note { margin: 0 var(--ds-space-5) var(--ds-space-3); font-size: var(--ds-font-size-12); color: var(--ds-color-text-muted); }
+.rvq-empty { padding: 0 var(--ds-space-5); color: var(--ds-color-text-muted); font-size: var(--ds-font-size-13); }
+.rvq-inline { display: inline-flex; flex-wrap: wrap; gap: var(--ds-space-2); align-items: center; margin: 0; }
+.rvq-inline input[type=text] { min-width: 10rem; }
+.rvq-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--ds-space-3); padding: 0 var(--ds-space-5) var(--ds-space-5); align-items: end; }
+.rvq-settings label { display: grid; gap: var(--ds-space-1); font-size: var(--ds-font-size-12); color: var(--ds-color-text-muted); }
+.rvq-settings input { width: 100%; box-sizing: border-box; }
+.rvq-scroll { max-height: 30rem; overflow: auto; }
+.rvq-compact td, .rvq-compact th { padding-block: 6px; white-space: nowrap; vertical-align: middle; }
+.rvq-compact .rv-btn { padding-block: 4px; }
+.rvq-compact form { margin: 0; }
+.rvq-misses ul { margin: var(--ds-space-1) 0 0; padding-left: 1.1rem; }
+.rvq-misses summary { cursor: pointer; white-space: nowrap; }
+.rvq-compact .rv-btn, .rvq-inline .rv-btn { white-space: nowrap; }
+.rv-two .rvq-compact td { white-space: nowrap; overflow-wrap: normal; }
+.rvq-misses { margin: var(--ds-space-1) 0 0; font-size: var(--ds-font-size-12); color: var(--ds-color-text-muted); }
+</style>

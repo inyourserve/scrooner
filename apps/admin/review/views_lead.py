@@ -16,7 +16,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 
-from . import audit, outcomes, stats
+from . import audit, models_quality, outcomes, stats, views_quality
 from .forms import AdjudicationForm, LeadDecisionForm
 from .models import (Addition, Adjudication, CompanyAssignment, CompanySignoff, LeadDecision, MappingProposal,
                      MappingReview, Outcome, ReviewBatch, Verdict, WrongReason)
@@ -304,6 +304,7 @@ def item(request, target_type, target_id):
         "target_type": target_type, "type_label": LeadDecision.Target(target_type).label, "target": target, "chain": chain,
         "newer": newer, "decisions": decisions, "current_decision": decisions[-1] if decisions else None, "form": form,
         "group_rows": group_rows, "next": request.GET.get("next", ""),
+        "thread": views_quality.item_thread_context(request, target_type, target),
     })
 
 
@@ -321,7 +322,7 @@ def signoffs(request):
     error = None
     served = {}
     try:
-        served = {int(r["company_id"]): r for r in served_companies() if int(r["company_id"]) in ids}
+        served = {int(r["company_id"]): r for r in Warehouse().served_companies(company_ids=ids)}
     except WarehouseUnavailable as exc:
         error = str(exc)
     progress = outcomes.company_progress(ids, {cid: r["served_cells"] for cid, r in served.items()}, _expected_reviews(ids))
@@ -436,7 +437,8 @@ def dashboard_cells(company_id=None, statement=None, batch=None):
         double_keys = set(batch.cells.filter(double_review=True).values_list("company_id", "data_point", "grain", "period_end"))
         qs = qs.filter(company_id__in={k[0] for k in keys})
     verdicts = [v for v in qs if keys is None or v.key in keys]
-    by_key = outcomes.latest_by_reviewer(verdicts)
+    # flagged reviewers (needs calibration) and answers to gold cells never enter the measured error rate
+    by_key = outcomes.latest_by_reviewer(models_quality.measurable_verdicts(verdicts))
     adjudications = outcomes.latest_adjudications(adj_qs)
     expected = _expected_reviews({k[0] for k in by_key})
     cells = []
@@ -567,6 +569,7 @@ def dashboard(request):
     human_labels, confusion_rows = _confusion(cells)
     audit.record(request, "dashboard.view", "desk", company_id or "", statement=statement, batch=batch.pk if batch else None)
     return render(request, "review/dashboard/index.html", {
+        "quality": models_quality.dashboard_summary(),
         "overall": _rate(cells), "state_counts": Counter(c.state for c in cells), "cells_total": len(cells),
         "by_company": _grouped(cells, lambda c: c.sample.ticker or str(c.key[0])),
         "by_statement": _grouped(cells, lambda c: STATEMENT_SHORT.get(c.sample.statement, c.sample.statement or "?")),

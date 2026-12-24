@@ -261,3 +261,43 @@ def test_x147_net_interest_line_labelled_income_expense_is_never_gross_interest_
     assert r['interest_expense']['status'] == 'combined'
     assert run(lines, {('InvestmentIncomeInterest', 4): D(200000)})['interest_income']['r_page'] == 'NOTE'
     assert run(IS_AMZN)['interest_income']['status'] == 'mapped'
+
+
+def test_band_sign_follows_pretax_when_no_calc_reaches_the_line_population_audit_2026_12_21():
+    # SMR 2023: 'Change in fair value of warrant liabilities' filed -23,627 is a gain: -275,565 + 61,031 + 23,627 + 10,792 = -180,115
+    smr = [('IS', 'OperatingIncomeLoss', 'Loss from operations', -275565),
+           ('IS', 'DepartmentOfEnergyCostShare', 'Sponsored cost share', 61031),
+           ('IS', 'FairValueAdjustmentOfWarrants', 'Change in fair value of warrant liabilities', -23627),
+           ('IS', 'InterestIncomeExpenseNonoperatingNet', 'Investment income', 10792),
+           ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', 'Loss before income taxes', -180115)]
+    o = run(smr)['other_income_expense_net']
+    assert o['status'] == 'component_sum' and o['value'] == D(84658), o
+    # a band that already foots keeps the filed signs
+    smr[2] = smr[2][:3] + (23627,); smr[4] = smr[4][:3] + (-180115 - 0,)
+    smr[4] = smr[4][:3] + (-275565 + 61031 + 23627 + 10792,)
+    assert run(smr)['other_income_expense_net']['value'] == D(84658)
+
+
+def test_operating_result_labelled_loss_from_continuing_operations_opens_the_band():
+    # IONI 2015: '(Loss) from continuing operations' (IncomeLossFromContinuingOperations) is the operating line above the band
+    ioni = [('IS', 'OperatingExpenses', 'Total Operating Expenses', 849827),
+            ('IS', 'IncomeLossFromContinuingOperations', '(Loss) from continuing operations', -354138),
+            ('IS', 'InterestExpense', 'Interest expense', -12197),
+            ('IS', 'GainLossFromAdjustmentsToPriorPeriodExtraordinaryItems', 'Loss on prior year write-off', 3996),
+            ('IS', 'OtherIncome', 'Other income', 22411),
+            ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments', 'Net (loss) before income taxes', -339928)]
+    o = run(ioni)['other_income_expense_net']
+    assert o['value'] == D(26407), o
+
+
+def test_interest_and_other_income_element_labelled_interest_income_is_not_mixed_population_audit_2026_12_21():
+    # AZTA FY2019 (10-K 0001558370-21-016314 R4): 'Interest income' under InterestAndOtherIncome is plain interest income; the band
+    # is 'Loss on extinguishment of debt' -14,339 + 'Other expenses, net' -1,386 = -15,725, not the labelled other line alone
+    azta = [('IS', 'Revenues', 'Total revenue', 334179), ('IS', 'OperatingIncomeLoss', 'Operating loss', -47431),
+            ('IS', 'InterestAndOtherIncome', 'Interest income', 1449), ('IS', 'InterestExpense', 'Interest expense', 22250),
+            ('IS', 'GainsLossesOnExtinguishmentOfDebt', 'Loss on extinguishment of debt', -14339),
+            ('IS', 'OtherNonoperatingIncomeExpense', 'Other expenses, net', -1386),
+            ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', 'Loss before income taxes', -83957)]
+    o = run(azta)['other_income_expense_net']
+    assert o['value'] == D(-15725), o
+    assert R.kind(dict(tag='InterestAndOtherIncome', lb='Interest and other income')) == 'mixed'

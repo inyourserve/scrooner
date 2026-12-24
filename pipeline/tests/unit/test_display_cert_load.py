@@ -117,6 +117,43 @@ def test_accepts_a_gate_review_only_when_read_settled(tmp_path):
         dl.parse(p, root)
 
 
+def test_refuses_a_read_settled_cell_without_the_reads_trace_in_the_gate_list(tmp_path):
+    """CRAC-7e744bd1c343 (2026-12-21): cash_and_equivalents hidden_row read-settled (cell detail names the read) with no
+    gate entry carrying reader, evidence and check. Restate reads (MMTX) already carry it. Refused until the trace is
+    there, from the same reader, for the same check and key (a hidden row's key is fiscal_year '*')."""
+    crac = json.loads((CERTS / "CRAC-7e744bd1c343.json").read_text())
+    assert dl.untraced_settlements(crac) == ["cash_and_equivalents 2025 (hidden_row)"]
+    assert dl.untraced_settlements(json.loads((CERTS / "MMTX-02c9f0dc723a.json").read_text())) == []
+
+    def hidden_cell(d):
+        return next(c for c in d["cells"] if c["display"] == "HIDDEN_ROW")
+
+    def settle(d, cov):
+        c = hidden_cell(d)
+        c["detail"] = "filing read MATCH (hidden_row, Ritwik (cloud)): no such line in any 10-K; finding: no evidence"
+
+    p, root = _tamper(tmp_path, settle)
+    with pytest.raises(ValueError, match="read-settled with no gate entry"):
+        dl.parse(p, root)
+
+    def trace(reader, check="hidden_row", year="*"):
+        def m(d, cov):
+            settle(d, cov)
+            c = hidden_cell(d)
+            d["gate"].append({"data_point": c["data_point"], "fiscal_year": year, "severity": "REVIEW",
+                              "detail": "no evidence", "check": check,
+                              "read_settled": {"check": check, "verdict": "MATCH", "reader": reader,
+                                               "evidence": "no such line in any 10-K"}})
+        return m
+
+    p, root = _tamper(tmp_path, trace("Ritwik (cloud)"))
+    assert dl.parse(p, root).verdict == "PASS"
+    for bad in (trace("someone else"), trace("Ritwik (cloud)", check="hidden_year"), trace("Ritwik (cloud)", year="1999")):
+        p, root = _tamper(tmp_path, bad)
+        with pytest.raises(ValueError, match="read-settled with no gate entry"):
+            dl.parse(p, root)
+
+
 @pytest.fixture
 def db(isolated_database_url):
     with psycopg.connect(isolated_database_url) as c:

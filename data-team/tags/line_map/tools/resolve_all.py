@@ -2587,6 +2587,30 @@ def role_siblings(f, dp, tag, rep, ln):
             and (re.search(pat, l['lb'] or '') or re.search(pat, l['tag']))]
 
 
+# X153 (.102, population audit 2026-12-21, EPD FY2022-23 D&A 'Depreciation and accretion' beside separately printed 'Amortization of
+# intangible assets' and 'Other amortization'): extends X143. A depreciation line served as D&A whose label names no amortization is
+# one of several printed add-backs of the role: the other amortization add-backs of the same operating section are part of D&A. They are
+# summed with it (status component_sum, the combined badge names every printed line). An amortization line is never added when its
+# label names debt, lease, financing, deferred, contract-cost, premium or stock items, or capitalized software (resolve_is.NOT_DA, CAPSW:
+# the same perimeter resolve_is.resolve_da uses), nor when its element is a calc child of the served line. Dry-dock amortization is
+# NOT added: that definition is a pending proposal (audit 2026-12-21 proposal 3; RULEBOOK has no dry-dock ruling), so HOS stays as is.
+_DA_ADDBACK_LB = re.compile(r'(?i)^(other )?amortization( expense)?( of (intangible assets?|acquired intangible assets?|acquisition[- ]related intangibles?|other intangible assets?|customer relationships?))?$')
+
+
+def da_amort_addbacks(f, tag, rep, ln, label):
+    """The other valued amortization add-backs printed on the operating section of the CF report of a served depreciation line; [] when
+    the served line's label already names amortization or the data point has no such lines. Pure."""
+    if not f or re.search(r'(?i)amortiz', label or ''): return []
+    L, arcs = parse(f)
+    cf = [l for l in L if l['rep'] == rep]
+    top = next((l['ln'] for l in cf if l['tag'] == 'NetCashProvidedByUsedInOperatingActivities'), None)
+    if top is None: return []
+    inside = {c for g in arcs.get(tag, {}).values() for c, _ in g}
+    return [l for l in cf if l['ln'] < top and l['ln'] != ln and l['val'] is not None and l['val'] > 0 and l['tag'] not in inside
+            and (_DA_ADDBACK_LB.match((l['lb'] or '').strip()) or re.match(r'^(AmortizationOfIntangibleAssets|AdjustmentForAmortization|Amortization)$', l['tag']))
+            and not resolve_is.NOT_DA.search(l['lb'] or '') and not resolve_is.CAPSW.search((l['lb'] or '') + l['tag'])]
+
+
 _COMBINED_SERVE_SKIP = {'other_income_expense_net', 'dividends_paid', 'operating_expenses', 'comprehensive_income'}
 
 
@@ -2616,6 +2640,113 @@ def expense_line_for_income_role(dp, label, rule=None):
     return bool(re.search(rule['expense_label'], label or '')) and not re.search(rule['income_label'], label or '')
 
 
+# X151 (.100, identity-break family, structural): operating_expenses is the operating EXPENSE lines between the top line and
+# operating income other than cost of revenue. A served opex cell whose own printed lines (its positive-signed nodes, read by element)
+# (a) are only gain or loss lines (PEG FY2019 '(Gain) loss on disposition' left over after a costs total less cost of revenue: no
+# expense line at all), (b) are exactly the cost-of-revenue cell's lines of the same filing and column (cost and opex served as the
+# same line), or (c) include a line the cost-of-revenue cell serves (opex holding cost of revenue) is not operating expenses: it
+# becomes combined (OPEN) with the reason, never a value. Lines are compared by element on the cell's own filing and column.
+_X151_GAINLOSS = re.compile(r'(Gain|Loss)')
+_X151_EXPENSE = re.compile(r'Expense|Cost|Charge|Depreciation|Amortization|Impairment|Restructuring|Tax|Salar|Compensation|Rent|Occupancy|'
+                           r'Maintenance|Fuel|Purchase|Provision|Benefit|Selling|Administrative|Research|Marketing|Advertising|Operations|Fees')
+
+
+def _x148_lines(r):
+    """(element, subtracted) of a row's printed nodes; references to other cells ('cost_of_revenue=') are skipped."""
+    out = []
+    for neg, t in re.findall(r'(?:^|; )(-?)(\w+)(?:\[[^\]]*\])?=', (r.get('nodes') or '').split(' | ')[0]):
+        if t[:1].islower(): continue
+        out.append((t, neg == '-'))
+    return out
+
+
+def _x148_gain_only(tags):
+    return bool(tags) and all(_X151_GAINLOSS.search(t) and not _X151_EXPENSE.search(re.sub(r'GainLoss|Gains?|Loss(es)?', '', t)) for t in tags)
+
+
+# X151 .101 (identity-wrong-parts list 2026-12-22, class B): three more shapes of the same rule, read from the filing's own tree.
+# (d) opex served as ONE printed costs total whose calc descendants (or, without a calc tree, a 'Total ...' line printed below them)
+#     include the cost-of-revenue lines of the same filing (NOC 'Total operating costs and expenses', PEG FY2018 OperatingExpenses):
+#     the total holds cost of revenue, so it is not opex; (e) opex that holds a line the same filing serves whole as a nonoperating
+#     data point (interest expense / income, other income: EPRT InterestExpense inside the sum); (f) cost_of_revenue served only from
+#     depreciation / amortization lines (EXC, NE CostOfGoodsAndServicesSoldDepreciationAndAmortization): a part, not cost of revenue
+#     ('...ExcludingDepreciation...' elements are the cost itself and never count); X143 never re-serves a row X151 opened.
+_X151_POS = re.compile(r'(?:^|; )-?(\w+)(?:\[[^\]]*\])?=-?[\d.]+ \[R(\d+)\.htm:(\d+)\]')
+_X151_DA = re.compile(r'Depreciation|Amortization|Depletion')
+_X151_NONOP = ('interest_expense', 'interest_income', 'other_income_expense_net')
+_X151_OPNAMED = re.compile(r'(?<!Non)(?<!non)[Oo]perating')   # an operating-named element served as nonoperating is that mapping's error, not opex's
+
+
+def _x151_desc(arcs, parent):
+    out, todo = set(), [parent]
+    while todo:
+        p_ = todo.pop()
+        for ch in arcs.get(p_, {}).values():
+            for c, _ in ch:
+                if c not in out: out.add(c); todo.append(c)
+    return out
+
+
+def _x151_total_holds_cor(r, c, f):
+    """True when opex `r` is one printed total line whose calc descendants hold a cost-of-revenue line of `c` (same filing), or,
+    with no calc tree under it, a 'Total ...' line printed below every cost-of-revenue line on the same report."""
+    if not f or not c: return False
+    left = (r.get('nodes') or '').split(' | ')[0]
+    if '@' in left or '@' in (c.get('nodes') or '').split(' | ')[0]: return False
+    ps = _X151_POS.findall(left)
+    if len(ps) != 1 or len(_x148_lines(r)) != 1: return False
+    t, rep, ln = ps[0][0], int(ps[0][1]), int(ps[0][2])
+    cps = [(x, int(a), int(b)) for x, a, b in _X151_POS.findall((c.get('nodes') or '').split(' | ')[0])]
+    if not cps or t in {x for x, _, _ in cps}: return False
+    L, arcs = parse(f)
+    d = _x151_desc(arcs, t)
+    if d: return any(x in d for x, _, _ in cps)
+    lb = next((l['lb'] for l in L if l['tag'] == t and l['rep'] == rep and l['ln'] == ln), '') or ''
+    return bool(re.match(r'(?i)^total\b', lb.strip())) and all(a == rep and b < ln for _, a, b in cps)
+
+
+def apply_opex_structure_guard(rows, filings=()):
+    col = lambda r: r.get('column') or 'own'
+    F = {f['a']: f for f in filings}
+    for r in rows:   # (f) cost of revenue made only of depreciation / amortization lines is a part
+        if r['data_point'] != 'cost_of_revenue' or r.get('status') not in ('mapped', 'component_sum'): continue
+        own = [t for t, sub in _x148_lines(r) if not sub]
+        if own and all(_X151_DA.search(t) and 'Excluding' not in t for t in own):
+            r.update(status='combined', value=None,
+                     why=f"X151: cost of revenue not served: its only printed line(s) {', '.join(own)} are depreciation / amortization, a part of the cost (was {(r.get('why') or '')[:120]})")
+            r['flags'] = ';'.join([x for x in (r.get('flags') or '').split(';') if x and not x.startswith(('derived:', 'combined:', 'as_printed'))] + ['cor_structure'])
+    cor = {(r['accession'], col(r), r['period_end']): r for r in rows
+           if r['data_point'] == 'cost_of_revenue' and r.get('status') in ('mapped', 'component_sum')}
+    nonop = collections.defaultdict(set)
+    for r in rows:
+        if r['data_point'] in _X151_NONOP and r.get('status') in ('mapped', 'component_sum'):
+            ls = _x148_lines(r)
+            if len(ls) == 1 and not _X151_OPNAMED.search(ls[0][0]): nonop[(r['accession'], col(r))].add(ls[0][0])
+    for r in rows:
+        if r['data_point'] != 'operating_expenses' or r.get('status') not in ('mapped', 'component_sum'): continue
+        lines = _x148_lines(r)
+        if not lines: continue
+        own = [t for t, sub in lines if not sub]
+        c = cor.get((r['accession'], col(r), r['period_end']))
+        ct = {t for t, sub in _x148_lines(c) if not sub} if c else set()
+        why = None
+        if _x148_gain_only(own or [t for t, _ in lines]):
+            why = f"its only printed line(s) {', '.join(own or [t for t, _ in lines])} are gains or losses, not operating expenses"
+        elif ct and set(own) == ct:
+            why = f"it is served from the same printed line(s) as cost of revenue ({', '.join(sorted(ct))})"
+        elif ct and set(own) & ct:
+            why = f"it holds the cost-of-revenue line(s) {', '.join(sorted(set(own) & ct))}"
+        elif _x151_total_holds_cor(r, c, F.get(r['accession'])):
+            why = f"its one printed total {own[0]} holds the cost-of-revenue line(s) {', '.join(sorted(ct))} in the filing's own tree"
+        elif set(own) & nonop.get((r['accession'], col(r)), set()):
+            why = f"it holds {', '.join(sorted(set(own) & nonop[(r['accession'], col(r))]))}, served as a nonoperating data point of the same filing"
+        if why is None: continue
+        r.update(status='combined', value=None,
+                 why=f"X151: operating expenses not served: {why} (was {(r.get('why') or '')[:120]})")
+        r['flags'] = ';'.join([x for x in (r.get('flags') or '').split(';') if x and not x.startswith(('derived:', 'combined:', 'as_printed'))] + ['opex_structure'])
+    return rows
+
+
 def apply_combined_badged_lines(rows, filings):
     eligible = combined_placeholder_dps()
     F = {f['a']: f for f in filings}
@@ -2624,6 +2755,7 @@ def apply_combined_badged_lines(rows, filings):
     for r in rows:
         dp = r['data_point']
         if r.get('status') != 'combined' or dp not in eligible or (r.get('column') or 'own') != 'own' or r['accession'] not in F: continue
+        if {'cor_structure', 'opex_structure'} & set((r.get('flags') or '').split(';')): continue   # X151 opened it on structure
         got = _combined_line(r, F[r['accession']])
         if not got: continue
         neg, tag, num, rep, ln = got
@@ -2639,6 +2771,16 @@ def apply_combined_badged_lines(rows, filings):
             continue
         badge = _combined_badge(dp, label)
         if not badge.startswith('combined:'): continue
+        extra = da_amort_addbacks(F[r['accession']], tag, rep, ln, label) if dp == 'depreciation_and_amortization' else []   # X153
+        if extra:
+            r.update(status='component_sum', value=v + sum(l['val'] for l in extra), tags='+'.join([tag] + [l['tag'] for l in extra]),
+                     nodes='; '.join([f"{tag}={standard_inputs._plain(num)} [R{rep}.htm:{ln}]"] + [f"{l['tag']}={standard_inputs._plain(l['val'])} [R{l['rep']}.htm:{l['ln']}]" for l in extra]),
+                     why=f"D&A = the printed depreciation line '{label}' plus the amortization add-back(s) of the same operating section "
+                         + ', '.join(f"'{l['lb']}'" for l in extra) + " (X153, extends X143: one line of several printed lines of the role)")
+            r['flags'] = ';'.join([x for x in (r.get('flags') or '').split(';')
+                                   if x and x not in ('label_beyond', 'only_combined', 'only_combined_years', 'only_combined_row')]
+                                  + [_combined_badge(dp, ' plus '.join([label] + [(l['lb'] or '').strip() for l in extra]))])
+            continue
         sibs = role_siblings(F[r['accession']], dp, tag, rep, ln)
         if sibs:   # .99: one of several printed lines of the role and no total: a part, never the data point
             r['why'] = (r.get('why') or '') + (f" | X143: '{label}' is one of several printed {dp} lines (also "
@@ -3149,7 +3291,7 @@ if __name__ == '__main__':
             r['flags'] = ';'.join(y for y in (r.get('flags', ''), 'location_total') if y)
     # a receivable/payable read from a note fact while the face line carries a member-only fact: the face line wins (COP AR)
     for r in rows:
-        if r['data_point'] in ('accounts_receivable',) and '[NOTE]' in (r.get('nodes') or '') and r['status'] == 'mapped':
+        if r['data_point'] in ('accounts_receivable',) and '[NOTE]' in (r.get('nodes') or '') and r['status'] == 'mapped' and 'note_split' not in (r.get('flags') or '').split(';'):   # a trade-receivable split (resolve_bs._trade_ar) is not the COP case
             mf = [(t, m) for (a_, t), m in MF.items() if a_ == r['accession'] and t in ('AccountsAndNotesReceivableNet', 'AccountsReceivableNetCurrent', 'ReceivablesNetCurrent')]
             if mf:
                 t = mf[0][0]; v = note_facts(notefacts[r['accession']])[(t, 0)]
@@ -3207,6 +3349,7 @@ if __name__ == '__main__':
     rows = apply_other_income_band(rows, filings)   # X134 (.93)
     rows = apply_combined_band_and_dividends(rows)   # X141: after X134 (a band it can split is split first)
     rows = apply_cash_less_restricted(rows, notefacts, filings)   # X135 (.93)
+    rows = apply_opex_structure_guard(rows, filings)   # X151 (.100): before X143 and the reads
     rows = apply_combined_badged_lines(rows, filings)   # X143 (.96): before the reads, so a read's old 'HIDE line_presented_combined' is reversed (filing_reads)
     import filing_reads   # reviewed full-10-K reads (rules/filing_read_cells.csv): last, the resolver's own agreeing XBRL node always stays (X109)
     _frl = []

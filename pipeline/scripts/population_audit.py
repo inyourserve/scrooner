@@ -71,6 +71,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--date", required=True)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument(
+        "--cover-company",
+        action="store_true",
+        help="one drawn cell per company x statement family first (n must be at least the number of pairs)",
+    )
+    ap.add_argument(
+        "--wall-clock-s",
+        type=int,
+        default=WALL_CLOCK_S,
+        help="stop checking after this many seconds (a full-coverage draw of ~14,000 cells needs ~4 h)",
+    )
+    ap.add_argument(
         "--frame-cache",
         type=Path,
         help="gzip CSV of the frame read: written on first run, reused after",
@@ -105,7 +116,11 @@ def main(argv: list[str] | None = None) -> int:
     frame_cos = len({k.company_id for k in frame})
     sha = pa.frame_sha256(frame)
     sizes = pa.stratum_sizes(frame)
-    drawn = pa.draw_frame(frame, a.n, a.seed)
+    if a.cover_company and a.n < pa.coverage_pairs(frame):
+        ap.error(
+            f"--cover-company needs --n >= {pa.coverage_pairs(frame)} (company x statement pairs)"
+        )
+    drawn = pa.draw_frame(frame, a.n, a.seed, cover_company=a.cover_company)
     print(
         f"frame {len(frame):,} cells / {frame_cos:,} companies sha {sha[:12]}; drawn {len(drawn)}",
         flush=True,
@@ -152,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
     local = threading.local()
 
     def check(cid: int) -> list[dict]:
-        if time.time() - t0 > WALL_CLOCK_S:
+        if time.time() - t0 > a.wall_clock_s:
             raise RuntimeError("wall-clock cap reached")
         if not hasattr(local, "src"):
             local.src = dc.SqlFactSource(_connect(), timeout_ms=READ_TIMEOUT_MS)

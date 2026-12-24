@@ -15,7 +15,7 @@ psycopg = pytest.importorskip("psycopg")
 from psycopg import sql  # noqa: E402
 
 from review.filing_view import build_filing_view, load_filing_view, pick_filing  # noqa: E402
-from review.warehouse import Warehouse  # noqa: E402
+from review.warehouse import Warehouse, WarehouseUnavailable  # noqa: E402
 
 BASE_URL = os.getenv("SCROONER_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not BASE_URL, reason="SCROONER_TEST_DATABASE_URL not set (CI Postgres service)")
@@ -156,6 +156,16 @@ def test_search_and_served_companies(wh):
     served = wh.served_companies()
     assert [(r["ticker"], r["served_cells"], r["is_cells"], r["bs_cells"]) for r in served] == [("AAPL", 2, 1, 1)]
     assert wh.certified_companies().keys() == {3}
+    assert [r["ticker"] for r in wh.served_companies(company_ids={3})] == ["AAPL"]
+    assert wh.served_companies(company_ids=[999]) == []
+    assert wh.served_companies(company_ids=[]) == []
+
+
+def test_statement_timeout_becomes_warehouse_unavailable(wh):
+    fast = Warehouse(connection=wh._connection, timeout_ms=1000)  # own instance: the fixture is shared
+    with pytest.raises(WarehouseUnavailable, match="took too long"):
+        fast.rows("select pg_sleep(2)")
+    assert wh.rows("select 1 as one") == [{"one": 1}]  # the connection is usable after the cancelled batch
 
 
 def test_company_cells_take_the_exact_name_proof_and_keep_decimal(wh):
@@ -188,7 +198,8 @@ def test_filing_view_three_layers(wh):
     view = build_filing_view(company=wh.company(3), filing=filings[0], lines=lines, values=values,
                              calc_arcs=wh.filing_calc_parents(100), sec_facts=wh.sec_filing_facts(3, ACC),
                              tag_map=wh.company_tag_map(3), cells=wh.company_cells(3))
-    assert view["counts"] == {"total": 5, "mapped": 2, "excluded": 1, "unmapped": 2, "proposed": 0, "headings": 1, "reviewed": 0}
+    assert view["counts"] == {"total": 5, "mapped": 2, "excluded": 1, "unmapped": 2, "proposed": 0, "headings": 1, "reviewed": 0,
+                              "structure_hidden": 0}
     bs = next(s for s in view["statements"] if s["stmt"] == "BS")
     ap = next(r for r in bs["rows"] if r["tag"] == "AccountsPayableCurrent")
     assert ap["status"] == "mapped" and ap["data_points"] == ["accounts_payable"] and ap["calc_parent"] == "LiabilitiesCurrent"
@@ -232,6 +243,71 @@ def test_revenue_sanity_resolved_proof_serves_the_revenue_cell(wh):
         with wh._connection.transaction():
             wh._connection.execute("delete from analytics.cell_proof where id = 20")
             wh._connection.execute("delete from analytics.cell_display_state where company_id = 3 and data_point = 'revenue' and period_end = %s", [PRIOR])
+
+
+NOTE_ROWS = f"""
+insert into analytics.canonical_concept values (4, 'amortization_of_intangibles', 'income_statement');
+insert into analytics.cell_display_state (company_id, data_point, period_end, grain, display, evidence_accession, r_page) values
+    (3, 'amortization_of_intangibles', '{FY}', 'FY', 'SHOWN_VALUE', '{ACC}', 'R9.htm'),
+    (3, 'amortization_of_intangibles', '{PRIOR}', 'FY', 'SHOWN_VALUE', '{ACC}', 'R77.htm'),
+    (3, 'amortization_of_intangibles', '2023-09-30', 'FY', 'SHOWN_VALUE', '0000320193-23-000106', 'R9.htm');
+insert into analytics.cell_proof (id, company_id, data_point_name, period_grain, period_start, period_end, basis, shown_value,
+    shown_tag, shown_accession, verdict, rule_id, detector_version, proved_at) values
+    (30, 3, 'amortization_of_intangibles', 'FY', '2024-09-29', '{FY}', 'latest', 1000000000, 'AmortizationOfIntangibleAssets', '{ACC}', 'PROVEN', 'r', 'v1', now());
+insert into fsn.tag values (7, 'IntangibleAssetsTable', 'aapl', true, true, null, null, null, 'T'),
+    (8, 'FiniteLivedIntangibleAssetsByMajorClassAxis', 'us-gaap/2025', false, true, null, null, null, 'A'),
+    (9, 'TechnologyBasedIntangibleAssetsMember', 'us-gaap/2025', false, true, null, null, null, 'M'),
+    (10, 'AmortizationOfIntangibleAssets', 'us-gaap/2025', false, false, 'monetary', 'D', 'D', 'Amortization'),
+    (11, 'FiniteLivedIntangibleAssetsLineItems', 'us-gaap/2025', false, true, null, null, null, 'L'),
+    (12, 'IntangibleAssetsAbstract', 'us-gaap/2025', false, true, null, null, null, 'Intangibles');
+insert into fsn.line values (8, 100, 9, 2, 'UN', false, 7, 'Intangible Assets [Table]', false),
+    (9, 100, 9, 3, 'UN', false, 8, 'Finite-Lived Intangible Assets by Major Class [Axis]', false),
+    (10, 100, 9, 4, 'UN', false, 9, 'Technology [Member]', false),
+    (11, 100, 9, 5, 'UN', false, 11, 'Finite-Lived Intangible Assets [Line Items]', false),
+    (12, 100, 9, 6, 'UN', false, 12, 'Intangible assets:', false),
+    (13, 100, 9, 7, 'UN', false, 10, 'Amortization expense', false);
+insert into fsn.value (id, filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value, dcml) values
+    (20, 100, 3, 10, '{FSN_FY}', 4, 'USD', 1, 1000000000, -6),
+    (21, 100, 3, 10, '{FSN_PRIOR}', 4, 'USD', 1, 900000000, -6),
+    (22, 100, 3, 10, '{FSN_FY}', 4, 'USD', 2, 7, -6);
+"""
+NOTE_CLEANUP = """
+delete from analytics.canonical_concept where id = 4;
+delete from analytics.cell_display_state where data_point = 'amortization_of_intangibles';
+delete from analytics.cell_proof where id = 30;
+delete from fsn.tag where id between 7 and 12;
+delete from fsn.line where id between 8 and 13;
+delete from fsn.value where id between 20 and 22;
+"""
+
+
+def test_cell_table_uses_the_note_table_the_r_page_points_to(wh):
+    """A cell with no FSN position (served from a note page) shows that note table's lines, structure rows dropped,
+    the served tag's line highlighted; a missing report or filing says so."""
+    wh._connection.execute("set default_transaction_read_only = off")
+    with wh._connection.transaction():
+        wh._connection.execute(NOTE_ROWS)
+    try:
+        table = wh.cell_table(3, "amortization_of_intangibles", "FY", FY)
+        assert table["status"] == "found" and table["source"] == "r_page" and table["report"]["number"] == 9
+        assert [line["plabel"] for line in table["lines"]] == ["not a statement report", "Intangible assets:", "Amortization expense"]
+        assert table["structure_hidden"] == 4
+        anchor = [line for line in table["lines"] if line["is_anchor"]]
+        assert [a["tag"] for a in anchor] == ["AmortizationOfIntangibleAssets"] and table["anchor_found"]
+        assert [c["ddate"] for c in table["columns"]] == [FSN_FY, FSN_PRIOR] and table["columns"][0]["own"]
+        assert anchor[0]["values"] == [Decimal("1000000000"), Decimal("900000000")]  # the dimensional 7 is not used
+        assert anchor[0]["unit"] == "$ millions"
+        assert wh.cell_page(3, "amortization_of_intangibles", "FY", FY)["table"] == table
+        missing_report = wh.cell_table(3, "amortization_of_intangibles", "FY", PRIOR)
+        assert missing_report["status"] == "no_report" and missing_report["r_page"] == "R77.htm" and not missing_report["lines"]
+        assert wh.cell_table(3, "amortization_of_intangibles", "FY", date(2023, 9, 30))["status"] == "no_filing"
+        # a cell with an FSN position: the statement face, anchored on the position line
+        face = wh.cell_table(3, "revenue", "FY", FY)
+        assert face["source"] == "position" and face["report"]["number"] == 4 and face["lines"][0]["is_anchor"]
+        assert wh.cell_table(3, "nothing", "FY", FY) is None
+    finally:
+        with wh._connection.transaction():
+            wh._connection.execute(NOTE_CLEANUP)
 
 
 # ---- batches: one pipeline, same rows as the one-query methods ---------------------------------------------------
@@ -289,3 +365,16 @@ def test_a_failed_batch_rolls_back_and_the_connection_stays_usable(wh):
 def test_timeout_and_read_only_are_set_inside_the_batch(wh):
     row = wh.rows("select current_setting('transaction_read_only') as ro, current_setting('statement_timeout') as t limit 1")[0]
     assert row == {"ro": "on", "t": "10s"}
+
+
+def test_bulk_positions_pick_the_same_proof_as_company_cells(wh):
+    from review import bulk
+
+    positions = bulk.positions(wh, 3)
+    cells = {(c["data_point"], c["grain"], c["period_end"]): c for c in wh.company_cells(3)}
+    revenue = next(v for k, v in positions.items() if k[:2] == ("revenue", "FY"))
+    assert revenue["position_value"] == Decimal("416161000000.12") and revenue["fsn_line"] == 1  # exact name beats _resolved
+    payable = next(v for k, v in positions.items() if k[:2] == ("accounts_payable", "I"))
+    assert payable["position_value"] == Decimal("69860000000")
+    for key, pos in positions.items():
+        assert pos["shown_value"] == cells[key]["shown_value"]

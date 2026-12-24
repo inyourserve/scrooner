@@ -24,6 +24,7 @@
       <a href="/review/lead/" {% if "/review/lead/" in p %}class="is-active" aria-current="page"{% endif %}>Lead queue</a>
       <a href="/review/dashboard/" {% if "/review/dashboard/" in p %}class="is-active" aria-current="page"{% endif %}>Dashboard</a>
       <a href="/review/batches/" {% if "/review/batches/" in p %}class="is-active" aria-current="page"{% endif %}>Sample batches</a>
+      <a href="/review/quality/" {% if "/review/quality/" in p %}class="is-active" aria-current="page"{% endif %}>Reviewer quality</a>
       <a href="/review/settings/" {% if p == "/review/settings/" %}class="is-active" aria-current="page"{% endif %}>Settings</a>
       {% endif %}
       {% if perms.review.admin_desk %}<a href="/review/people/" {% if p == "/review/people/" %}class="is-active" aria-current="page"{% endif %}>People</a>

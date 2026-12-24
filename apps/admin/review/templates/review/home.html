@@ -2,21 +2,53 @@
 <header class="ops-page-header"><p>Reviewer Desk</p><h1>Check a company against its filing</h1><span>Search any company, open its statements as filed, and check every line, our mapping and every value we serve.</span></header>
 {% include "review/search_box.html" with autofocus=True %}
 {% if error %}<p class="rv-errors">{{ error }}</p>{% endif %}
-<div class="ops-score-grid" style="margin-top: var(--ds-space-6)">
-  <article><small>Companies assigned to you</small><strong>{{ assigned|length }}</strong></article>
-  <article><small>Sample cells waiting</small><strong>{{ pending_batch }}</strong></article>
-  <article><small>Verdicts you recorded (recent)</small><strong>{{ recent|length }}</strong></article>
-  <article><small>Start with</small><strong style="font-size: var(--ds-font-size-14)"><a href="/review/guide/">Read the guide</a></strong></article>
+
+<div class="rv-next">
+{% if resume %}
+  <section class="ops-panel rv-resume">
+    <div class="ops-panel__header"><div><h2>Continue where you left off</h2>
+      <p><a href="{{ resume.company_url }}"><strong>{{ resume.ticker|default:resume.company_id }}</strong></a>{% if resume.created_at %} · last worked {{ resume.created_at|timesince }} ago{% endif %}{% if resume.served %} · {{ resume.remaining }} of {{ resume.served }} served cells left for you{% endif %}</p></div></div>
+    <div class="rv-resume__body">
+      {% if resume.cell %}
+        <p class="rv-resume__cell">Next unreviewed cell: <b>{% if resume.cell.display_label %}{{ resume.cell.display_label }}{% else %}{{ resume.cell.data_point|dp_label }}{% endif %}</b> · {{ resume.cell.period_end|date:"Y-m-d" }} {{ resume.cell.grain|grain_label }} · {% if resume.cell.shown_value is None %}served without a value{% else %}ours {{ resume.cell.shown_value|num }}{% endif %}</p>
+        <div class="rv-actions"><a class="rv-btn" href="{{ resume.cell_url }}">Review next cell →</a>
+          <a class="rv-btn rv-btn--ghost" href="{{ resume.company_url }}">Check statements (bulk)</a>
+          <a class="rv-btn rv-btn--ghost" href="{{ resume.company_url }}?view=progress">Path to done</a></div>
+      {% elif resume.served %}
+        <p>You have a verdict on every served cell of this company.</p>
+        <div class="rv-actions"><a class="rv-btn rv-btn--ghost" href="{{ resume.company_url }}?view=progress">Path to done</a></div>
+      {% else %}
+        <div class="rv-actions"><a class="rv-btn" href="{{ resume.company_url }}">Open company →</a></div>
+      {% endif %}
+    </div>
+  </section>
+{% else %}
+  <section class="ops-panel rv-resume">
+    <div class="ops-panel__header"><div><h2>Start here</h2><p>Search a company above, or open one a lead assigned to you below. New to the desk? <a href="/review/guide/">Read the guide</a> (5 minutes).</p></div></div>
+  </section>
+{% endif %}
+
+  <section class="ops-panel">
+    <div class="ops-panel__header"><div><h2>Your open items</h2><p>Your findings still waiting for a lead{% if pending_batch %}, and sample cells waiting for you{% endif %}.</p></div>
+      {% if lead_waiting is not None %}<a class="rv-btn rv-btn--ghost" href="/review/lead/">Lead queue ({{ lead_waiting }})</a>{% endif %}</div>
+    <ul class="rv-items">
+      {% if pending_batch %}<li><span class="rv-status rv-status--pending">Sample</span> <a href="/review/queue/?go=next">{{ pending_batch }} sample cell{{ pending_batch|pluralize }} waiting for you →</a></li>{% endif %}
+      {% for i in open_items %}<li><span class="rv-status rv-status--needs_lead">{{ i.kind }}</span> <a href="{{ i.url }}">{{ i.what }}</a> <span class="ops-muted">{{ i.when|timesince }} ago</span></li>
+      {% empty %}{% if not pending_batch %}<li class="ops-muted">Nothing waiting. Everything you flagged has been decided.</li>{% endif %}{% endfor %}
+    </ul>
+  </section>
 </div>
+
 <section class="ops-panel">
-  <div class="ops-panel__header"><div><h2>Your companies</h2><p>Assigned by a lead. You can also open any company from the search box.</p></div></div>
-  <div class="ds-table-container"><table class="ds-table rv-cards"><thead><tr><th>Company</th><th>Status</th><th>Progress</th><th class="rv-num">Reviewed / served</th><th class="rv-num">Wrong</th><th class="rv-num">Additions</th><th class="rv-num">Proposals</th></tr></thead><tbody>
+  <div class="ops-panel__header"><div><h2>Your companies</h2><p>Assigned by a lead, unfinished first. You can also open any company from the search box.</p></div></div>
+  <div class="ds-table-container"><table class="ds-table rv-cards"><thead><tr><th>Company</th><th>Status</th><th>Progress</th><th class="rv-num">Reviewed / served</th><th class="rv-num">Wrong</th><th class="rv-num">Waiting for lead</th><th><span class="rv-sr">Grid</span></th></tr></thead><tbody>
   {% for row in assigned %}
     <tr><td class="rv-cards__title"><a href="{% url 'review:company' row.assignment.company_id %}"><strong>{{ row.assignment.ticker|default:row.assignment.company_id }}</strong></a> <span class="ops-muted">{{ row.assignment.company_name }}</span></td>
       <td data-label="Status"><span class="rv-status rv-status--{{ row.status }}">{{ row.status|human }}</span></td>
       <td data-label="Progress"><div class="rv-progress" role="progressbar" aria-label="Reviewed" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ row.progress.pct }}"><span style="width: {{ row.progress.pct }}%"></span></div></td>
       <td class="rv-num" data-label="Reviewed / served">{{ row.progress.reviewed }} / {{ row.progress.served }}</td><td class="rv-num" data-label="Wrong">{{ row.progress.wrong }}</td>
-      <td class="rv-num" data-label="Additions">{{ row.progress.additions }}</td><td class="rv-num" data-label="Proposals">{{ row.progress.proposals }}</td></tr>
+      <td class="rv-num" data-label="Waiting for lead">{{ row.progress.needs_lead }}</td>
+      <td data-label="Grid"><a href="{% url 'review:company' row.assignment.company_id %}?view=progress">Path to done</a></td></tr>
   {% empty %}<tr><td colspan="7">No company assigned to you yet. Search for one above.</td></tr>{% endfor %}
   </tbody></table></div>
 </section>

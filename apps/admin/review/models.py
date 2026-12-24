@@ -182,6 +182,36 @@ class BatchAssignment(models.Model):
         constraints = [models.UniqueConstraint(fields=["cell", "reviewer"], name="review_batch_assignment_unique")]
 
 
+class BulkAction(AppendOnlyModel):
+    """One bulk "Correct" by a reviewer over a column (one period of one filing statement) or a row (one line, every
+    served year). Each covered cell gets its own normal Verdict row pointing here; cells left out are listed with the
+    reason they were excluded."""
+
+    class Scope(models.TextChoices):
+        COLUMN = "column", "Column matches the filing"
+        ROW = "row", "Row correct for all years"
+
+    reviewer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="bulk_actions")
+    company_id = models.BigIntegerField(db_index=True)
+    ticker = models.CharField(max_length=20, blank=True)
+    scope = models.CharField(max_length=10, choices=Scope.choices)
+    accession = models.CharField(max_length=24, help_text="The filing the reviewer checked against")
+    report = models.IntegerField(null=True, blank=True, help_text="FSN report (statement) of the filing")
+    stmt = models.CharField(max_length=4, blank=True)
+    period = models.DateField(null=True, blank=True, help_text="Column scope: the FSN column date")
+    qtrs = models.IntegerField(null=True, blank=True, help_text="Column scope: quarters of the column (0 = instant)")
+    line = models.IntegerField(null=True, blank=True, help_text="Row scope: the FSN line")
+    data_points = models.JSONField(default=list, blank=True, help_text="Row scope: the data points of the line")
+    label = models.CharField(max_length=500, blank=True)
+    count = models.PositiveIntegerField(help_text="Verdicts written")
+    excluded = models.JSONField(default=list, blank=True, help_text="[{data_point, grain, period_end, reason}] left out")
+    note = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+
 class Verdict(AppendOnlyModel):
     company_id = models.BigIntegerField(db_index=True)
     ticker = models.CharField(max_length=20, blank=True)
@@ -201,6 +231,8 @@ class Verdict(AppendOnlyModel):
     pipeline_verdict = models.CharField(max_length=20, blank=True)
     batch = models.ForeignKey(ReviewBatch, null=True, blank=True, on_delete=models.PROTECT, related_name="verdicts")
     supersedes = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    bulk = models.ForeignKey(BulkAction, null=True, blank=True, on_delete=models.PROTECT, related_name="verdicts",
+                             help_text="Set when the verdict was recorded by a bulk Correct")
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
     class Meta:
@@ -475,3 +507,6 @@ class DeskAuditEvent(AppendOnlyModel):
 
     class Meta:
         ordering = ["-created_at", "-id"]
+
+
+from .models_quality import *  # noqa: E402,F401,F403  (registers gold / calibration / comment models)

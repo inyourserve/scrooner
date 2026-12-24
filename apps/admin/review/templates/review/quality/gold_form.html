@@ -1,0 +1,13 @@
+{% extends "review/base.html" %}{% block title %}Gold cell · {{ cell.ticker }} {{ cell.data_point }}{% endblock %}{% block content %}
+<header class="ops-page-header"><p>Reviewer quality · Gold cell</p><h1>{{ cell.ticker }} · {{ cell.data_point }} · {{ cell.grain }} {{ cell.period_end|date:"Y-m-d" }}</h1><span>A gold cell has a known answer. It is placed into reviewers' batches unmarked; their first verdict on it scores their accuracy. The answer is tied to the served value below: if we later serve a different value, answers stop counting.</span></header>
+<div class="rv-split"><section class="ops-panel"><div class="ops-panel__header"><div><h2>Served cell</h2></div></div><dl class="rv-kv">
+<dt>Company</dt><dd>{{ cell.company_name }} ({{ cell.ticker }})</dd><dt>Statement</dt><dd>{{ cell.statement }}</dd><dt>Served value</dt><dd class="rv-big">{{ cell.shown_value }}</dd><dt>Pipeline verdict</dt><dd>{{ cell.pipeline_verdict|default:"—" }}</dd>
+{% if previous %}<dt>Current gold</dt><dd>{{ previous.get_expected_outcome_display }}{% if previous.expected_value is not None %} · {{ previous.expected_value }}{% endif %}{% if not previous.active %} (retired){% endif %} · {{ previous.created_by.get_username }} {{ previous.created_at|date:"Y-m-d" }}</dd>{% endif %}
+</dl></section>
+<section class="ops-panel"><div class="ops-panel__header"><div><h2>{% if previous %}Replace{% else %}Record{% endif %} the expected answer</h2></div></div>
+<form method="post" class="rv-form">{% csrf_token %}<input type="hidden" name="next" value="{{ next }}">
+<fieldset class="rv-field"><legend>Expected outcome</legend>{{ form.expected_outcome }}</fieldset>
+<label class="rv-field">{{ form.expected_value.label }} {{ form.expected_value }}{% if form.expected_value.errors %}<span class="rv-errors">{{ form.expected_value.errors }}</span>{% endif %}</label>
+<label class="rv-field">Note {{ form.note }}</label>
+<button class="rv-btn" type="submit">Save gold cell</button> <a class="rv-btn rv-btn--ghost" href="{% url 'review:quality' %}">Cancel</a></form></section></div>
+{% endblock %}

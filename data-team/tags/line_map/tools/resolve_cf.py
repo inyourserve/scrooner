@@ -12,6 +12,12 @@ from decimal import Decimal as D
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from resolve import parse, face, note_facts, tol
 
+
+def _cell_rules():
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'pipeline', 'src'))
+    from scrooner_pipeline.mapper import cell_rules
+    return cell_rules
+
 TOTAL = re.compile(r'^NetCashProvidedByUsedIn(Operating|Investing|Financing)Activities(ContinuingOperations|DiscontinuedOperations)?$')
 SEC = {'Operating': 'O', 'Investing': 'I', 'Financing': 'F'}
 
@@ -32,10 +38,12 @@ CAPEX = ['PaymentsToAcquirePropertyPlantAndEquipment', 'PaymentsToAcquireProduct
          'PaymentsToDevelopRealEstateAssets', 'PaymentsForProceedsFromNuclearFuel', 'PaymentsToAcquireTransportationEquipment', 'PaymentsToAcquireMachineryAndEquipment',
          'PaymentsToAcquireBuildings', 'PaymentsToAcquireLandHeldForUse', 'PaymentsToAcquireOtherPropertyPlantAndEquipmentExcludingBuildings',
          'PaymentsForRepurchaseOfPropertyPlantAndEquipment']
-CAPEX_LABEL = re.compile(r'(?i)capital expenditure|purchases? (of|related to) (property|premises|equipment|fixed assets)|additions? to (property|plant|premises|equipment|fixed)|(acquisition|purchase)s? of (property|premises|equipment)|nuclear fuel|capitalized software|software development|(expenditures|investment) (for|in) (property|plant|equipment|software)')
+CAPEX_LABEL = re.compile(r'(?i)capital expenditure|purchases? (of|related to) (property|premises|equipment|fixed assets)|additions? to (property|plant|premises|equipment|fixed)|(acquisition|purchase)s? of (property|premises|equipment)|nuclear fuel|capitalized software|software development|(expenditures|investment) (for|in) (property|plant|equipment|software)|(tenant|building|leasehold|capital|real estate|rental property|property) improvements|improvements to (real estate|rental propert|buildings?|propert)|development in[- ]process')   # X154: REIT improvement lines are capex (doc 02 capex perimeter: REIT tenant improvements, construction in progress)
 CAPEX_PPE_INTANG = re.compile(r'(?i)^purchases? (of|related to) (property|premises)[\w ,]*equipment and intangible')   # labels are cut at 60 characters; NVDA FY2015-23 custom line = the PaymentsToAcquirePropertyPlantAndEquipmentAndIntangibleAssets perimeter (FY2024+ PaymentsToAcquireProductiveAssets, same label)
 CORE_PPE = {'PaymentsToAcquirePropertyPlantAndEquipment', 'PaymentsToAcquireProductiveAssets', 'PaymentsToAcquireOtherPropertyPlantAndEquipment', 'PaymentsForCapitalImprovements',
             'PaymentsToAcquirePropertyPlantAndEquipmentAndIntangibleAssets', 'PaymentsToAcquireOtherProductiveAssets', 'PaymentsToAcquireTransportationEquipment', 'PaymentsToAcquireMachineryAndEquipment', 'PaymentsToAcquireBuildings'}
+INTANGIBLE_ONLY = re.compile(r'(?i)\bintangibles?\b')
+INTANGIBLE_OK = re.compile(r'(?i)propert|plant|equipment|software|capital expenditure|fixed assets|long[- ]lived|improvements|premises')   # TWLO 'Purchases of long-lived and intangible assets' (PP&E element) names long-lived assets with intangibles: stays capex
 HARD_NOT = re.compile(r'(?i)proceeds|received|sale of|disposal|oil and gas|acreage|businesses|business combinations')
 CAPEX_NOT = re.compile(r'(?i)proceeds|sale of|disposal|oil and gas|acreage|businesses|acquisitions? of (business|subsidiar|compan)|equity method|investments? in (unconsolidated|joint|affiliates)|(purchase|acquisition)s? of (securities|investments|intangible)|intangible')
 BUY_LABEL = re.compile(r'(?i)(repurchase|purchases?|acquisition|retirement|buyback).*(common|treasury|capital stock|shares|own stock|stock)|treasury (stock|shares)')
@@ -48,6 +56,8 @@ BUY_COMBINED = re.compile(r'(?i)includ\w*\b.*\b(withh|surrender|tax)|\bwarrants?
 DIV_NONCASH = re.compile(r'(?i)\bnot\s+(yet\s+)?paid\b|\bunpaid\b|^(?!.*\b(paid|payments?)\b).*\b(declared|payable)\b')   # BXP 'declared but not paid': a non-cash disclosure
 DIV_UNITS = re.compile(r'(?i)\bdividends?\s+and\s+distributions?\b|\bdistributions?\s+and\s+dividends?\b|exchangeable (limited )?partnership units')   # BXP / AVGO FY2016-19: stockholders AND partnership-unit holders in one line
 BUY_NET = re.compile(r'(?i)(sales?|dispositions?|issuances?)\s*\(purchases?\)|purchases?\s*\((sales?|dispositions?|issuances?)\)|\bnet (dispositions?|purchases?|sales?)\b|purchases?,?\s+net\b')
+SBC_NOT = re.compile(r'(?i)\btax|withh|proceeds|payments? (for|of)|excess|liabilit|cash[- ]settled|capitali[sz]ed|accrued|per share|unrecogni')
+SBC_FACE_TAGS = {'ShareBasedPaymentArrangementExpenseNetOfCashAcquisitionSBC'}   # ESTC FY2022 face line 'Stock-based compensation expense, net of amounts capitalized' (the capitalized part is already out of the printed amount)
 SBC_LABEL = re.compile(r'(?i)(stock|share|equity)[- ]based (compensation|payment)|stock compensation')
 WC = {
     'cf_ar_change': dict(fam=['IncreaseDecreaseInAccountsReceivable', 'IncreaseDecreaseInReceivables', 'IncreaseDecreaseInAccountsAndOtherReceivables', 'IncreaseDecreaseInAccountsAndNotesReceivable'],
@@ -134,6 +144,11 @@ def resolve_cf(f, notes):
     mem = [l for l in inv if l['tag'] in CAPEX and not HARD_NOT.search(l['lb'])]
     if not any(l['tag'] in CORE_PPE for l in mem):   # an extension line counts only when no standard PP&E line is on the section (VLO prints a VIE capex line beside PP&E: inside the standard family, not added)
         mem += [l for l in inv if l['custom'] and CAPEX_LABEL.search(l['lb']) and (not CAPEX_NOT.search(l['lb']) or CAPEX_PPE_INTANG.search(l['lb']))]
+    # X155 (population audit 2026-12-21, IIIV FY2017 'Acquisition of other intangibles' 1,177 tagged PaymentsToAcquireOtherProductiveAssets summed
+    # into capex 4,486 instead of PP&E 2,217 + software 1,092): the capex perimeter (doc 02 register, 2026-11-04 item 3) lists fleets, software,
+    # turnarounds, REIT improvements and construction in progress, never intangible-asset purchases. A capex-element line whose label names
+    # intangibles and no property, plant, equipment, software or improvements is not capex, whatever its element.
+    mem = [l for l in mem if not (INTANGIBLE_ONLY.search(l['lb'] or '') and not INTANGIBLE_OK.search(l['lb'] or ''))]
     tagset = {l['tag'] for l in mem}
     if 'PaymentsToAcquirePropertyPlantAndEquipment' in tagset:   # a productive-assets line beside a PP&E line is something else (MCD restaurant purchases)
         mem = [l for l in mem if l['tag'] != 'PaymentsToAcquireProductiveAssets']
@@ -239,16 +254,40 @@ def resolve_cf(f, notes):
     # ---- sbc: operating add-back; a custom line that names another item too is not pure
     op = in_sec('O')
     sb = [l for l in op if l['tag'] == 'ShareBasedCompensation']
+    # X156 (population audit 2026-12-21, GTBP FY2023: the add-back is printed on three lines, vested stock options 3,032 + consultants 2,522 +
+    # officers and employees 2,092, served as the first only): every operating-section line that is the SBC element or a custom line whose
+    # label names stock/share-based compensation is part of the add-back; they are summed (component_sum, flag sbc_multi_line). A line that
+    # is the calc parent of another member is the total and is never summed with its parts; tax-benefit, withholding and proceeds lines are
+    # not the expense.
+    sbx = [l for l in op if l['custom'] and SBC_LABEL.search(l['lb'] or '') and not SBC_NOT.search(l['lb'] or '') and not re.search(r'And', re.sub(r'ShareBased|StockBased', '', l['tag']))]
+    # ESTC FY2022: a face SBC line in the operating section always wins over note facts (SBC_FACE_TAGS, label 'net of amounts capitalized' is the printed expense)
+    sbx += [l for l in op if l['tag'] in SBC_FACE_TAGS and l not in sbx]
     if not sb:
-        cl = [l for l in op if l['custom'] and SBC_LABEL.search(l['lb']) and not re.search(r'And', re.sub(r'ShareBased|StockBased', '', l['tag']))]
-        sb = cl if len(cl) == 1 else []
+        sb = sbx
+    else:
+        sb = sb + [l for l in sbx if l not in sb]
+    # X156 fix (ANF FY2020/21: the same ShareBasedCompensation fact repeats at R7 line 47 below the operating total): only lines before the
+    # operating total, and an identical tag+value is one printed amount
+    otot = min((l['ln'] for l in cf if re.match(r'NetCashProvidedByUsedInOperatingActivities', l['tag']) and l['val'] is not None), default=None)
+    if otot is not None: sb = [l for l in sb if l['ln'] < otot] or sb
+    _seen, _sb = set(), []
+    for l in sb:
+        if (l['tag'], l['val']) not in _seen: _seen.add((l['tag'], l['val'])); _sb.append(l)
+    sb = _sb
+    if len(sb) > 1:
+        mt_ = {l['tag'] for l in sb}
+        parents_ = {l['tag'] for l in sb if any(c in mt_ for g in arcs.get(l['tag'], {}).values() for c, _ in g)}
+        sb = [l for l in sb if l['tag'] not in parents_] or sb
     # a ShareBasedCompensation line whose own label names no compensation/expense ('Share-based payments', MA FY2014-16: -15 / 22 / 50)
     # and whose value is not the filing's own SBC expense (AllocatedShareBasedCompensationExpense 111 / 122 / 148) is not the
     # add-back (10-K 0001141391-15-000011 note: 'Share-based compensation expense ... $111'): the SBC ruling takes the note fact
     exp = note(['AllocatedShareBasedCompensationExpense'])
-    if sb and exp and not re.search(r'(?i)compensation|expense|award|plans?\b', sb[0]['lb'] or '') and sb[0]['val'] != exp[0][1]:
+    if len(sb) == 1 and exp and not re.search(r'(?i)compensation|expense|award|plans?\b', sb[0]['lb'] or '') and sb[0]['val'] != exp[0][1]:
         put('sbc', 'mapped', exp[0][0], exp[0][1], f"{exp[0][0]}={exp[0][1]} [NOTE]",
             f"the CF line '{sb[0]['lb']}' ({fmt(sb)}) names no compensation expense and differs from the filing's SBC expense: note fact (SBC ruling)", flags='sbc_face_not_addback')
+    elif len(sb) > 1:
+        put('sbc', 'component_sum', '+'.join(l['tag'] for l in sb), sum(l['val'] for l in sb), fmt(sb),
+            'CF operating section: the share-based compensation add-back is printed on ' + str(len(sb)) + " lines (" + ', '.join(repr(l['lb']) for l in sb) + '): sum (X156)', flags='sbc_multi_line')
     elif sb:
         put('sbc', 'mapped', sb[0]['tag'], sb[0]['val'], fmt(sb), 'CF operating section: share-based compensation add-back')
     else:
@@ -260,7 +299,8 @@ def resolve_cf(f, notes):
         ln = [l for l in op if l['tag'] in spec['fam']]
         ln = sorted(ln, key=lambda l: spec['fam'].index(l['tag']))[:1]
         if not ln:
-            cl = [l for l in op if l['custom'] and re.search(spec['label'], l['lb'])]
+            cl = [l for l in op if l['custom'] and re.search(spec['label'], l['lb'])
+                  and not (dp == 'cf_ar_change' and _cell_rules().non_trade_receivable(l['lb']))]   # CG consolidated funds, OSBC accrued interest (population audit 2026-12-21)
             ln = cl if len(cl) == 1 else []
         if not ln and dp == 'cf_ar_change':   # the receivables line filed under the other-receivables element (GEV 'current receivables'), never a vendor/other line beside a trade line
             orl = [l for l in op if l['tag'] == 'IncreaseDecreaseInOtherReceivables' and re.search(r'(?i)receivable', l['lb']) and not re.search(r'(?i)other|vendor|non-?trade|related', l['lb'])]

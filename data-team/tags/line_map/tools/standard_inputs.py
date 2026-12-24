@@ -208,6 +208,9 @@ def _interest_inside(by, r, later_raw):
     return not any(INTEREST_INCOME_EL.match(t) and dd == str(r['period_end']) and q == '4' for t, q, v, dd in _facts(later_raw, 4))
 
 
+LATER_COLUMN_DAYS = 800   # X152: the oldest annual column a later 10-K prints (FY-2 of a 53-week year, or the years before a transition period)
+
+
 def comparative_fill(rows, compfacts, instant_dps, notefacts=None):
     """rows: resolver rows (run + family replacement). For every own row 'not_presented', the later 10-Ks of the same company (next = FY-1, then FY-2) are
     looked at in order (instants: FY-1 only; the later filing must resolve the data point on its face, R page or BS parenthetical, except
@@ -226,9 +229,19 @@ def comparative_fill(rows, compfacts, instant_dps, notefacts=None):
                     and not (r['status'] == 'no_role' and r['data_point'] in NO_ROLE_YIELDS_TO and _profit_loss_only((notefacts or {}).get(r['accession']))):
                 continue   # a combined working-capital line yields to the later 10-K's pure element for the year (TSLA FY2015-16 inventories)
             q = 0 if r['data_point'] in instant_dps else 4
+            pe = date.fromisoformat(str(r['period_end']))
+            cands = []
             for k, w in ((1, 'FY-1'), (2, 'FY-2'))[:1 if q == 0 else 2]:   # a balance sheet prints two columns: instants fill from FY-1 only
-                b = next((x for x in lst if abs((date.fromisoformat(str(x['period_end'])) - date.fromisoformat(str(r['period_end']))).days - 365 * k) <= 45), None)   # a missing year is not FY-1
-                if b is None: continue
+                b = next((x for x in lst if abs((date.fromisoformat(str(x['period_end'])) - pe).days - 365 * k) <= 45), None)   # a missing year is not FY-1
+                if b is not None and all(b is not c for c, _ in cands): cands.append((b, w))
+            # X152: any LATER annual filing that prints the period's column can fill it, the earliest first (with the FY-1 / FY-2
+            # windows): a fiscal-year change moves the next 10-K off the 365-day grid (HUT FY2022-06-30 is printed by the 2023-12-31
+            # transition 10-K). A 10-K prints its own year and two earlier ones (800 days); a balance sheet only the year before its own.
+            later = sorted((x for x in lst if 0 < (date.fromisoformat(str(x['period_end'])) - pe).days <= LATER_COLUMN_DAYS), key=lambda x: x['period_end'])
+            for x in (later[:1] if q == 0 else later):
+                if all(x is not c for c, _ in cands): cands.append((x, 'later'))
+            cands.sort(key=lambda c: c[0]['period_end'])   # the earliest printing filing first
+            for b, w in cands:
                 tag = _one_element(b)
                 if b['status'] != 'mapped' or not tag: continue
                 if r['status'] == 'derived' and tag not in DERIVED_YIELDS_TO[r['data_point']]: continue
@@ -490,40 +503,44 @@ EXTRACT_FROM = '2014-06-01'   # the extract's period window (extract_notefacts.s
 
 
 def before_first_10k_rows(rows, filings, compfacts, start=EXTRACT_FROM):
-    """Years before a company's first 10-K that its first 10-K prints in the comparative columns (GEV FY2022-23, CRWD FY2018, SNDK FY2023-24):
-    one not_presented row per data point and year (flag before_first_10k), so comparative_fill serves what that 10-K prints (instants FY-1 only,
-    flows FY-1 and FY-2) and the rest keeps the reason. The year's date is the first 10-K's own earlier column (the most frequent fact date
-    330-400 days (FY-1) or 695-765 days (FY-2) before its period)."""
-    first = {}
-    for f in filings:
-        if f['cik'] not in first or f['p'] < first[f['cik']]['p']: first[f['cik']] = f
+    """Years with no 10-K of their own that a 10-K prints in its comparative columns (GEV FY2022-23, CRWD FY2018, SNDK FY2023-24, MRVL
+    FY2021): one not_presented row per data point and year (flag before_first_10k), so comparative_fill serves what a later filing prints
+    (instants FY-1 only, flows FY-1 and FY-2) and the rest keeps the reason. The year's date is a 10-K's own earlier column: the most frequent
+    fact date 330-400 days (FY-1, any fact) or 695-765 days (FY-2, annual flows) before its period, or (X152) a 20-day cluster of annual-flow
+    dates up to LATER_COLUMN_DAYS back with at least 3 facts: a fiscal-year change moves the columns off the 365-day grid (HUT FY2022-06-30
+    in the 2023-12-31 transition 10-K), and a later 10-K can print years the first one in the inputs does not (GEHC). Every 10-K is read,
+    the earliest first; a year an own 10-K covers (within 20 days) gets no row. The `why` keeps the wording FY_W and the loader parse
+    (the 10-K named is the earliest one printing the column)."""
     own = collections.defaultdict(list)
     for f in filings: own[f['cik'].zfill(10)].append(date.fromisoformat(f['p']))
-    # a year INSIDE the company's run with no annual report of its own in the inputs (MRVL FY2021: the predecessor's last 10-K is not in
-    # FSN) is treated like a pre-filing year of the next 10-K that prints it: one row per data point, filled from that 10-K's columns
-    nxt = {}
-    for f in sorted(filings, key=lambda f: f['p']):
-        k = f['cik'].zfill(10)
-        prev = [d for d in own[k] if d < date.fromisoformat(f['p'])]
-        if prev and (date.fromisoformat(f['p']) - max(prev)).days > 400: nxt[(k, f['a'])] = f
     seen = set()
     tmpl = {}
     for r in rows:
         if (r.get('column') or 'own') == 'own' and r.get('cik'): tmpl.setdefault(r['cik'].zfill(10), (r['ticker'], set()))[1].add(r['data_point'])
     out = []
-    for cik, f in list(first.items()) + [(k, g) for (k, _a), g in nxt.items()]:
-        per = date.fromisoformat(f['p']); key = cik.zfill(10)
+    for f in sorted(filings, key=lambda f: (f['p'], f['a'])):
+        per = date.fromisoformat(f['p']); key = f['cik'].zfill(10)
         if key not in tmpl: continue
-        dates = {}
+        cnt, win = collections.Counter(), {}
         for t, q, v, dd in _facts(compfacts.get(f['a']), 4):
             try: d = date.fromisoformat(dd)
             except ValueError: continue
             k = (per - d).days
-            w = 1 if 330 <= k <= 400 else 2 if 695 <= k <= 765 and int(q) == 4 else None
-            if w: dates.setdefault(w, {}).setdefault(dd, 0); dates[w][dd] += 1
+            g = 1 if 330 <= k <= 400 else 2 if 695 <= k <= 765 and int(q) == 4 else None
+            if g: win.setdefault(g, collections.Counter())[d] += 1
+            elif 150 <= k <= LATER_COLUMN_DAYS and int(q) == 4: cnt[d] += 1
+        cols = [(list(c), g) for g, c in win.items()]   # the FY-1 / FY-2 windows: one column each (their most frequent date)
+        off = []
+        for d in sorted(cnt):   # X152: annual-flow dates off the grid, in 20-day clusters
+            if off and (d - off[-1][-1]).days <= 20: off[-1].append(d)
+            else: off.append([d])
+        cols += [(cl, None) for cl in off if sum(cnt[d] for d in cl) >= 3 and not any(abs((d - x).days) <= 20 for d in cl for c, _ in cols for x in c)]   # 3 annual facts
+        for c in win.values(): cnt.update(c)
+        cols.sort(key=lambda c: max(c[0]))
         ticker, dps = tmpl[key]
-        for w, c in sorted(dates.items()):
-            dd = max(c, key=lambda x: (c[x], x))
+        for n, (cl, g) in enumerate(reversed(cols), 1):
+            w = g or n   # the filing's FY-w column: the grid window, else counted back from its own (a balance sheet prints FY-1 only)
+            dd = max(cl, key=lambda x: (cnt[x], x)).isoformat()
             if dd < start: continue   # before the extract window: a 10-K outside the window covers it
             if any(abs((date.fromisoformat(dd) - d).days) <= 20 for d in own[key]) or (key, dd) in seen: continue   # an own 10-K covers it
             seen.add((key, dd))

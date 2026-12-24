@@ -24,7 +24,7 @@ Readers (thin, never re-derive): mapper/tag_library_rebuild.py (analytics.tag_li
     python3 data-team/tags/library/build_library.py --check-version   CI gate: fails when coverage.json's resolver
                                                                          version is older than the newest resolver output
 """
-import csv, glob, html, json, os, re, sys, collections, datetime
+import base64, csv, glob, gzip, html, json, os, re, sys, collections, datetime
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'))
 LIB = os.path.join(ROOT, 'data-team', 'tags', 'library')
@@ -522,7 +522,9 @@ def write_index(rows, cov):
 
 
 def write_browser(rows, cov):
-    data = json.dumps(rows, separators=(',', ':')).replace('</', '<\\/')
+    # rows are embedded gzip+base64 (deterministic: mtime 0) and inflated in the page with DecompressionStream, so the
+    # committed file stays far under the 5 MB git limit (founder rule 2026-11-20) and still opens offline from disk
+    data = base64.b64encode(gzip.compress(json.dumps(rows, separators=(',', ':')).encode(), 9, mtime=0)).decode()
     page = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Scrooner Tag Library</title><style>
 :root{--bg:#fff;--fg:#1d1d1f;--mut:#6b6b70;--line:#e3e3e6;--acc:#0b57d0}
@@ -536,14 +538,16 @@ a{color:var(--acc);cursor:pointer;text-decoration:none}.q{font-size:12px;color:v
 </style></head><body><h1>Scrooner tag library</h1><p class="q">__META__</p>
 <input id="q" placeholder="Search an element, data point, ruling ID, ticker or problem" autofocus><div id="n" class="q"></div><div id="out"></div>
 <script>
-const D=__DATA__;const LINK=new Set(['data_point','rule_id','replaces','deprecated_by','calc_parents','metrics','family']);
+const B64="__DATA__";let D=[];const LINK=new Set(['data_point','rule_id','replaces','deprecated_by','calc_parents','metrics','family']);
 const out=document.getElementById('out'),q=document.getElementById('q'),n=document.getElementById('n');
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function val(k,v){if(!v)return'';return v.split(';').map(x=>LINK.has(k)?'<a data-q="'+esc(x.split('@')[0].split(':')[0])+'">'+esc(x)+'</a>':esc(x)).join('; ')}
 function show(){const t=q.value.trim().toLowerCase();let r=t?D.filter(o=>Object.values(o).some(v=>String(v).toLowerCase().includes(t))):D.slice(0,50);
 r.sort((a,b)=>(b.element.toLowerCase()===t)-(a.element.toLowerCase()===t)||(+b.served_cells||0)-(+a.served_cells||0));n.textContent=r.length+' rows';
 out.innerHTML=r.slice(0,100).map(o=>'<div class="el"><h3>'+esc(o.element)+'</h3><div class="q">'+esc(o.quality)+'</div>'+Object.entries(o).filter(([k,v])=>v&&k!=='element'&&k!=='quality').map(([k,v])=>'<div><span class="k">'+k+'</span><span class="v">'+val(k,v)+'</span></div>').join('')+'</div>').join('')}
-out.addEventListener('click',e=>{const a=e.target.closest('a[data-q]');if(a){q.value=a.dataset.q;show();window.scrollTo(0,0)}});q.addEventListener('input',show);show();
+out.addEventListener('click',e=>{const a=e.target.closest('a[data-q]');if(a){q.value=a.dataset.q;show();window.scrollTo(0,0)}});q.addEventListener('input',show);
+(async()=>{n.textContent='loading...';const b=Uint8Array.from(atob(B64),c=>c.charCodeAt(0));
+D=JSON.parse(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).text());show()})();
 </script></body></html>"""
     meta = html.escape(f"Generated {cov['built']} from {cov['resolver_version']}: {len(rows)} elements with knowledge; coverage {cov['coverage_pct']}% of served cells.")
     open(os.path.join(OUT, 'browser.html'), 'w').write(page.replace('__META__', meta).replace('__DATA__', data))

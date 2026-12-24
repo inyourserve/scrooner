@@ -134,3 +134,42 @@ def test_after_0144_quarter_rows_are_written_and_served(db):
         ("FY", Decimal("100.5"), "as_printed"),
         ("Q", Decimal("30.5"), "derived:fy-9m"),
     ]
+
+
+def _instant_rows(cid):
+    r = {
+        "company_id": cid,
+        "ticker": "T",
+        "data_point": "zz_cash",
+        "period_end": date(2024, 3, 31),
+        "display": t100.OPEN,
+        "hide_class": "",
+        "accession": "0001-24-000001",
+        "r_page": "R2.htm",
+        "reason": "unproven",
+        "_grain": "I",
+        "_quarter_instant": True,
+    }
+    fy = {**r, "period_end": date(2023, 12, 31), "_quarter_instant": False}
+    return [r, fy]
+
+
+def test_quarter_instants_wait_for_0144_with_the_q_rows(db):
+    c, cid, _ids = db
+    rows = _instant_rows(cid)
+    keys = cds.quarter_instant_keys(rows)
+    written = cds.write_display_state(
+        c, cds.state_rows(rows, [], "r", "v"), with_badges=True, quarter_keys=keys
+    )
+    assert written.quarters_skipped == 1
+    got = c.execute(
+        "select period_end, grain from analytics.cell_display_state where company_id = %s",
+        (cid,),
+    ).fetchall()
+    assert got == [(date(2023, 12, 31), "I")]
+    c.execute(_file("0144"))
+    c.commit()
+    written = cds.write_display_state(
+        c, cds.state_rows(rows, [], "r", "v"), with_badges=True, quarter_keys=keys
+    )
+    assert written.quarters_skipped == 0 and written[cid] == 2

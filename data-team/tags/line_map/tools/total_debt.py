@@ -10,6 +10,8 @@ import json, re, csv, sys, collections
 from decimal import Decimal as D
 from datetime import date
 sys.path.insert(0, '.')
+sys.path.insert(0, __import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), '..', '..', '..', '..', 'pipeline', 'src'))
+from scrooner_pipeline.common import debt_perimeter as dp   # ONE perimeter decision with the proof
 from resolve import parse, face, children, tol
 DEBT = re.compile(r'^(ShortTermBorrowings|OtherShortTermBorrowings|CommercialPaper|DebtCurrent|LongTermDebtCurrent|LongTermDebtNoncurrent|LongTermDebt|'
                   r'LongTermDebtAndCapitalLeaseObligations\w*|DebtAndCapitalLeaseObligations|DebtCurrentAndFinanceLease\w*|LongTermDebtAndFinanceLease\w*|'
@@ -28,10 +30,24 @@ def _lease_text():
     p = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'lease_location_text.csv')
     return {(r['accession'], r['family']): r for r in csv.DictReader(open(p)) if r['location'] == 'outside_debt'} if os.path.exists(p) else {}
 LEASE_TEXT = _lease_text()   # location stated in the filing's own words (COST 'included in other current liabilities and other liabilities')
+MISUSED_DEBT_TAG = {'PrincipalAmountOutstandingOnLoansSecuritized'}   # X161: CPSS 'Securitization trust debt' 2,080,900 (filing 0001683168-17-000507, population audit 2026-12-21): the filer tags a face liability line with the securitized-loan principal element; the label states debt
 NOTDEBT = re.compile(r'(?i)interest payable|accrued interest|operating lease|FairValue|DebtInstrumentCarryingAmount')
 AFFIL = re.compile(r'^(DueToAffiliate\w*|DueToRelatedParties\w*|NotesPayableRelatedParties\w*|DueToOfficersOrStockholders\w*)$')
 REPO = re.compile(r'^(FederalFundsPurchased\w*|SecuritiesSoldUnderAgreementsToRepurchase\w*|SecuritiesLoaned\w*)$')   # secured funding like deposits: never debt (Dhairya ruling 2026-11-14 d)
 LABEL_DEBT = re.compile(r'(?i)\b(debt|borrowings|notes payable|commercial paper|term loans?|senior notes|bonds payable|finance lease|capital lease)\b')
+# a label that names a debt word is a whole debt line ('Long-term debt and lease obligations', ABBV/CAT/BAX), never lease-only
+DEBT_WORD_LB = re.compile(r'(?i)\b(debt|notes?|borrowings?|loans?)\b')
+# a footnote reference '(note 7)', '(Notes 7 and 9)' is not a debt word
+NOTE_REF_LB = re.compile(r'(?i)\(\s*notes?\s*[\w.,\s&-]*\)')
+OP_LEASE_LB = re.compile(r'(?i)\blease (liabilit(y|ies)|obligations?)\b')
+FIN_LEASE_LB = re.compile(r'(?i)finance|financing|capital')
+FIN_LEASE_FACT = re.compile(r'^(FinanceLease|CapitalLease)')
+def operating_lease_line(lb, facts):
+    """X160 (BKTI 2022, population audit 2026-12-21): a face line labelled as a lease liability that names neither finance nor capital, in a
+    filing with no finance/capital lease fact in the column, is the operating lease liability; operating leases are not debt (doc 02 perimeter:
+    debt includes finance and capital leases only), whatever debt-role tag the filer put on it (OtherShortTermBorrowings,
+    LongTermDebtAndCapitalLeaseObligations). A finance/capital lease fact in the column keeps the line (it may hold them)."""
+    return bool(OP_LEASE_LB.search(lb)) and not FIN_LEASE_LB.search(lb) and not DEBT_WORD_LB.search(NOTE_REF_LB.sub(' ', lb)) and not any(FIN_LEASE_FACT.match(t) for t in facts)
 def run(filings, vals, flloc):
     V = {r['a']: r for r in vals}
     out = []
@@ -58,6 +74,8 @@ def run(filings, vals, flloc):
             if l['val'] is None and l['tag'].endswith('Abstract'): continue
             if l['tag'].endswith('Abstract') or NOTDEBT.search(l['tag'] + ' ' + l['lb']): continue
             if DEBT.match(l['tag']): cand.append((l, 'debt-role tag'))
+            elif l['tag'] in MISUSED_DEBT_TAG and LABEL_DEBT.search(l['lb']):
+                cand.append((l, f"X161: face liability line labelled as debt under the asset-side element {l['tag']}"))
             elif AFFIL.match(l['tag']) and LABEL_DEBT.search(l['lb']):
                 cand.append((l, 'debt from affiliates/related parties: the own label names debt'))   # TMUS 'Long-term debt to affiliates'
             elif l['custom'] and (LABEL_DEBT.search(l['lb']) or LABEL_DEBT.search(header)) and not re.search(r'(?i)interest|operating', l['lb'] + ' ' + l['tag']):
@@ -107,6 +125,8 @@ def run(filings, vals, flloc):
             for l, why in cand:
                 v = l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
                 if v is None: flags.append(f"{l['tag']} has no value in this column"); continue
+                if operating_lease_line(l['lb'], vv[col]):
+                    flags.append(f"X160: '{l['lb']}' ({l['tag']}) is an operating lease liability, not debt"); continue
                 nodes.append((l['tag'], v, f"BS R{l['rep']}:{l['ln']}", why + ('' if not l['custom'] else ', custom')))
             # a face debt line whose tag or label names leases already contains them (e.g. LongTermDebtAndCapitalLeaseObligations)
             on_face_lease = any(re.search(r'CapitalLease|FinanceLease|LeaseObligation', t) for t, *_ in nodes) or any(re.search(r'(?i)lease', l['lb']) for l, _ in cand)
@@ -131,24 +151,23 @@ def run(filings, vals, flloc):
             if fl is None and ('FinanceLeaseLiabilityCurrent' in vv[col] or 'FinanceLeaseLiabilityNoncurrent' in vv[col]):
                 fl = vv[col].get('FinanceLeaseLiabilityCurrent', D(0)) + vv[col].get('FinanceLeaseLiabilityNoncurrent', D(0))
             if fl and not on_face_lease:
+                # one decision with the proof (scrooner_pipeline.common.debt_perimeter.note_lease_inside; founder 2026-11-04:
+                # debt includes note finance leases): added unless the filing places it inside a debt line by its location
+                # list, a calc arc, the LTD tie, an equal face debt line or a debt-and-lease total. An unknown location is added.
                 pars = lease_parent.get('FinanceLeaseLiability', set()) | lease_parent.get('FinanceLeaseLiabilityCurrent', set()) | lease_parent.get('FinanceLeaseLiabilityNoncurrent', set())
-                if loc == 'out' or (loc is None and pars and not pars & {t for t, *_ in nodes}):
-                    nodes.append(('FinanceLeaseLiability', fl, 'NOTE', f"note lease outside debt lines ({'ExtensibleList: out' if loc == 'out' else 'calc parent ' + '/'.join(sorted(pars))})"))
-                elif loc == 'in' or (pars & tags):
-                    flags.append('finance lease inside a debt line (ExtensibleList/calc): not added')
+                ltd = vv[col].get('LongTermDebt'); face_ltd = sum((v for t, v, *_ in nodes if t.startswith('LongTermDebt')), D(0))
+                eq = next((t for t, v, *_ in nodes if v == fl), None)   # COF 2020/2024: 'Other borrowings' 75 / 29 = the note finance lease
+                held = dp.note_lease_inside(
+                    extensible_list=loc if loc in ('in', 'out') else None, calc_parents=pars, debt_lines=tags,
+                    ltd_tie=ltd is not None and bool(face_ltd) and abs(face_ltd - ltd - fl) <= tol(face_ltd, ltd, fl),
+                    equals_debt_line=eq is not None, debt_and_lease_total=any(dp.DEBT_AND_LEASE_TOTAL.match(t) for t in vv[col]),
+                    company_extensible_list=co_loc.get(f['cik']) == {'in'})
+                if held:
+                    flags.append(dp.flag(held) + (f' ({eq})' if held == 'equals_debt_line' else ''))
                 else:
-                    # no ExtensibleList and no calc arc: inside a debt line only if a debt note total ties to face debt minus the lease
-                    ltd = vv[col].get('LongTermDebt'); face_ltd = sum((v for t, v, *_ in nodes if t.startswith('LongTermDebt')), D(0))
-                    if ltd is not None and face_ltd and abs(face_ltd - ltd - fl) <= tol(face_ltd, ltd, fl):
-                        flags.append('finance lease inside long-term debt (face LTD = note LongTermDebt + lease): not added')
-                    elif co_loc.get(f['cik']) == {'in'}:
-                        flags.append("finance lease inside a debt line in the company's other filings (ExtensibleList 'in'): not added")
-                    elif any(v == fl for t, v, *_ in nodes):   # COF 2020/2024: 'Other borrowings' 75 / 29 = the note finance lease: the lease is that line
-                        flags.append('finance lease equals a face debt line (' + next(t for t, v, *_ in nodes if v == fl) + '): inside it, not added')
-                    elif any(re.search(r'FinanceLease', t) and not t.startswith('FinanceLease') and DEBT.match(t) for t in vv[col]):   # a debt-AND-lease total (LongTermDebtAndFinanceLease*), not the lease schedule (FinanceLeaseLiabilityPaymentsDue*)
-                        flags.append('a debt-and-finance-lease total exists: not added')
-                    else:
-                        nodes.append(('FinanceLeaseLiability', fl, 'NOTE', 'note lease; no ExtensibleList and no debt line contains it (location by absence: CHECK)'))
+                    why_ = (dp.OUTSIDE_EXTENSIBLE_LIST if loc == 'out' else f"calc parent {'/'.join(sorted(pars))}" if pars
+                            else 'no ExtensibleList and no debt line contains it (location by absence)')
+                    nodes.append(('FinanceLeaseLiability', fl, 'NOTE', f'note lease outside debt lines ({why_})'))
             # pre-842 capital leases (founder perimeter; Dhairya 2026-11-14 MSFT FY2016): note-only obligations, consolidated,
             # whose location is not inside a debt line. Location evidence, strongest first:
             #   1. the instance's BalanceSheetLocationAxis member on the fact (OtherCurrentLiabilities / OtherNoncurrent

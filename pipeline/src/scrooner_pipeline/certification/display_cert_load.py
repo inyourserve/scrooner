@@ -172,6 +172,39 @@ def _read_settled(g: dict) -> bool:
     )
 
 
+# A cell a finding read settled carries display_cert._read_note in its detail: "filing read MATCH (<check>, <reader>): ...".
+# For the checks whose finding sits in the certificate's gate list, the gate entry must carry the read's trace.
+GATE_TRACED_CHECKS = ("restate", "hidden_row", "hidden_year")
+_CELL_READ_NOTE = re.compile(r"filing read MATCH \((restate|hidden_row|hidden_year), ")
+
+
+def untraced_settlements(doc: dict) -> list[str]:
+    """Cells whose detail says a restate / hidden_row / hidden_year finding read settled them, with no gate entry of that
+    check and key (fiscal_year '*' for a hidden row) carrying read_settled (MATCH, reader, evidence) by a reader the
+    cell names. CRAC-7e744bd1c343 (2026-12-21): a hidden_row read-settled in the run's .md, no reader in the JSON."""
+    traced: dict[tuple[str, str, str], list[str]] = {}
+    for g in doc.get("gate") or ():
+        if _read_settled(g):
+            r = g["read_settled"]
+            traced.setdefault(
+                (r["check"], g.get("data_point"), str(g.get("fiscal_year"))), []
+            ).append(str(r["reader"]))
+    out = []
+    for c in doc.get("cells") or ():
+        for chk in _CELL_READ_NOTE.findall(c.get("detail") or ""):
+            years = (
+                (str(c["fiscal_year"]), "*")
+                if chk == "hidden_row"
+                else (str(c["fiscal_year"]),)
+            )
+            readers = [
+                rd for y in years for rd in traced.get((chk, c["data_point"], y), ())
+            ]
+            if not any(f"({chk}, {rd})" in c["detail"] for rd in readers):
+                out.append(f"{c['data_point']} {c['fiscal_year']} ({chk})")
+    return out
+
+
 def parse(json_path: Path, repo_root: Path) -> Certificate:
     """Validate one certificate against the schema and its coverage file. Raises ValueError on any disagreement."""
     name = json_path.name
@@ -198,6 +231,13 @@ def parse(json_path: Path, repo_root: Path) -> Certificate:
         raise ValueError(
             f"{name}: verdict PASS but {len(open_findings)} FAIL/REVIEW gate finding(s) not read-settled, first "
             f"{g.get('severity')} {g.get('data_point')} {g.get('fiscal_year')}: {g.get('detail')}"
+        )
+    untraced = untraced_settlements(doc)
+    if untraced:
+        # a settled REVIEW is accepted only with its read's trace in the gate list (reader, evidence, check)
+        raise ValueError(
+            f"{name}: {len(untraced)} cell(s) read-settled with no gate entry carrying the read (check, reader, "
+            f"evidence), first {untraced[0]}"
         )
     if doc["company_id"] is None:
         raise ValueError(

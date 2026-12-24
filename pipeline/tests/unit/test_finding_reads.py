@@ -87,6 +87,43 @@ def test_match_reads_settle_each_finding_and_the_verdict_passes(tmp_path):
     assert by["total_debt"]["result"] == "MATCH" and "Ritwik" in by["total_debt"]["detail"]
 
 
+def test_a_settled_hide_leaves_its_read_in_the_gate_list(tmp_path):
+    """CRAC-7e744bd1c343 (2026-12-21): a hidden_row read-settled in the run's .md left no reader in the JSON. A hide read
+    is recorded like a restate read: gate entry with check and read_settled (reader, evidence); the loader's trace check
+    finds it, and finds the gap when it is missing."""
+    from scrooner_pipeline.certification import display_cert_load as dl
+
+    run = _apply(tmp_path, ALL_MATCH)
+    run.cells.append(_cell("goodwill", "2024", dc.HIDDEN_ROW))
+    cert = dc.certificate(run, None, "2026-12-21", "Ritwik")
+    g = [x for x in cert["gate"] if x.get("check") == "hidden_row"]
+    assert g == [
+        {
+            "data_point": "goodwill",
+            "fiscal_year": "*",
+            "severity": "REVIEW",
+            "detail": "no evidence either way",
+            "check": "hidden_row",
+            "read_settled": {
+                "check": "hidden_row",
+                "verdict": "MATCH",
+                "reader": "Ritwik",
+                "evidence": "no goodwill line in any 10-K",
+            },
+        }
+    ]
+    cell = next(c for c in cert["cells"] if c["data_point"] == "goodwill")
+    assert cell["result"] == "MATCH" and "(hidden_row, Ritwik)" in cell["detail"]
+    assert dl.untraced_settlements(cert) == []
+    cert["gate"] = [x for x in cert["gate"] if x.get("check") != "hidden_row"]
+    assert dl.untraced_settlements(cert) == ["goodwill 2024 (hidden_row)"]
+    # an unsettled hide REVIEW is listed too (with its check, no read), so the loader refuses it as an open finding
+    open_cert = dc.certificate(_run(), None, "2026-12-21", "Ritwik")
+    assert [x for x in open_cert["gate"] if x.get("check") == "hidden_row"] == [
+        {"data_point": "goodwill", "fiscal_year": "*", "severity": "REVIEW", "detail": "no evidence either way", "check": "hidden_row"}
+    ]
+
+
 def test_mismatch_read_turns_the_finding_into_fail(tmp_path):
     rows = list(ALL_MATCH)
     rows[0] = rows[0].replace(",MATCH,", ",MISMATCH,")

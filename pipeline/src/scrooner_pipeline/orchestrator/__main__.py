@@ -247,6 +247,15 @@ def cmd_plan(a, conn) -> int:
         lambda: producers.display_contract_lag(conn, members),
         conn,
     )
+    # served data built under an older template or resolver file (canonical_fact lacks a data point both serve): re-plan
+    # stage 3, rank order, at most --stale-cap new companies per plan run
+    out["stale_resolve"] = guarded_producer(
+        "stale_resolve",
+        lambda: producers.stale_resolves(
+            conn, members, cap=getattr(a, "stale_cap", producers.STALE_RESOLVE_CAP)
+        ),
+        conn,
+    )
     if a.base and a.head:
         out["rule_changes"] = producers.rule_changes(conn, members, a.base, a.head)
     ciks = {m.cik for m in members}
@@ -445,6 +454,7 @@ def main(argv=None) -> int:
         p.add_argument("--canary-label", default="")
         p.add_argument("--canary", choices=("any", "only", "exclude"), default="any")
         p.add_argument("--resolver-batch", type=int, default=25)
+        p.add_argument("--stale-cap", type=int, default=producers.STALE_RESOLVE_CAP)
         p.add_argument("--wall-clock", type=int, default=19000)
     sub.add_parser("report")
     for name in ("reprove", "proof-counts"):

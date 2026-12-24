@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from scrooner_pipeline.certification import display_cert as dc
+from scrooner_pipeline.certification import draw_check as dck
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,50 @@ def split_export(
     return paths
 
 
+def company_finding_reads(
+    reads_dir: Path | None, ticker: str, current_sha: str
+) -> dict[tuple[str, str, str], dck.Read]:
+    """Every settled finding read of one company (reads/<T>-<sha12>[-suffix].csv, audit sheets excluded).
+
+    A content-keyed read (cell_value/cell_accession/cell_period/cell_tag columns) is loaded from any of the company's
+    files, whatever coverage sha it was written against: apply_finding_reads settles a finding with it only while the
+    current cell has that content, so a new coverage export does not re-open a settled finding every week. A legacy
+    read (no fingerprint) is keyed by its file's sha and loads only from the file of the CURRENT coverage sha. Two
+    reads of one finding that disagree resolve to MISMATCH (a wrong value is never hidden by an older MATCH)."""
+    out: dict[tuple[str, str, str], dck.Read] = {}
+    if reads_dir is None or not reads_dir.is_dir():
+        return out
+    for f in sorted(reads_dir.glob(f"{ticker}-*.csv")):
+        if f.stem.endswith("-audit"):
+            continue
+        current = f.stem[len(ticker) + 1 :].startswith(current_sha[:12])
+        for k, r in dck.load_finding_reads(f).items():
+            if not r.cell and not current:
+                continue
+            old = out.get(k)
+            if old is None or (r.verdict == "MISMATCH" and old.verdict == "MATCH"):
+                out[k] = r
+    return out
+
+
+def open_causes(run: dc.Run) -> str:
+    """The cause of every OPEN cell of the export, by data point and reason code, as a markdown section ('' when none).
+    The gate finding says only 'OPEN cell'; LRCX 2026-12-21 (8 OPEN weighted_basic_shares) took a code-history dive to
+    explain, and a rule bump's proof_stale cells would read as 12 unexplained failures per company."""
+    groups: dict[tuple[str, str], list[str]] = {}
+    for c in run.cells:
+        if c.display == dc.OPEN:
+            groups.setdefault(
+                (c.data_point, c.reason_code or "no reason_code"), []
+            ).append(c.fiscal_year)
+    if not groups:
+        return ""
+    lines = ["## OPEN cells by cause", ""]
+    for (dp, why), fys in sorted(groups.items()):
+        lines.append(f"- {dp}: {why}, {len(fys)} cell(s), FY{', FY'.join(sorted(fys))}")
+    return "\n".join(lines)
+
+
 def _entry(
     t: str, today: str, body: str, certified_sha: str, current_sha: str | None
 ) -> str:
@@ -92,6 +137,7 @@ def recheck(
     work_dir: Path,
     regressions_dir: Path,
     today: str,
+    reads_dir: Path | None = None,
 ) -> list[Result]:
     """Re-check every certified ticker. ciks: ticker -> CIK; source_for(ticker) -> fact source."""
     rows = {r["ticker"]: r for r in dc.latest_rows(dc._read_rows(registry))}
@@ -105,13 +151,24 @@ def recheck(
                 body = "**FAIL**: the certified company has no rows in the current coverage export."
                 status, cur, detail = "REGRESSION", None, "missing from the export"
             else:
-                run = dc.certify(t, ciks[t], files[t], source_for(t), mechanical=True)
+                cur_sha = dc.sha256(files[t])
+                run = dc.certify(
+                    t,
+                    ciks[t],
+                    files[t],
+                    source_for(t),
+                    mechanical=True,
+                    finding_reads=company_finding_reads(reads_dir, t, cur_sha),
+                    strict_reads=False,
+                )
                 cur = run.coverage_sha256
                 if run.verdict == "PASS":
                     out.append(Result(t, "PASS", "mechanical checks pass"))
                     continue
                 status, detail = "REGRESSION", f"mechanical {run.verdict}"
                 body = dc.render(run, today, "weekly certified re-check")
+                if causes := open_causes(run):
+                    body = f"{body}\n\n{causes}"
         except Exception as exc:  # a broken source or bad input is loud, never a pass
             out.append(Result(t, "ERROR", f"{type(exc).__name__}: {exc}"))
             continue

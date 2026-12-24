@@ -3,14 +3,68 @@
 ``build_filing_view`` is pure (rows in, view out) so it is unit-tested without a database; ``load_filing_view`` reads the
 rows from the warehouse in one read-only transaction and one round trip.
 """
+import re
 from collections import defaultdict
 from datetime import date, timedelta
+from decimal import Decimal
 
 from .warehouse import FSN_STMT_NAME, sec_links
 
 STMT_ORDER = {"IS": 0, "CI": 1, "BS": 2, "EQ": 3, "CF": 4}
 MAPPED_DECISIONS = {"concept", "component", "combined"}
 MAX_COLUMNS = 5
+
+
+# XBRL dimensional scaffolding the presentation tree carries but the printed statement does not show as a row:
+# hypercube tables, axes, domains, members and the [Line Items] container (e.g. "Statement [Table]",
+# ProductOrServiceAxis, ProductMember, SegmentDomain, StatementLineItems). Real section headings ("Operating
+# expenses:", OperatingExpensesAbstract) stay.
+STRUCTURE_TAG_SUFFIXES = ("Table", "Axis", "Domain", "Member", "LineItems")
+_STRUCTURE_LABEL = re.compile(r"\[(table|axis|domain|member|line items|abstract)\]\s*$", re.I)
+
+
+def is_structure_line(line):
+    """True for an FSN presentation row that is XBRL structure, not a printed line (see STRUCTURE_TAG_SUFFIXES).
+
+    Only abstract (non-value) rows are ever dropped: a line that carries a value is printed, whatever its tag name.
+    A heading whose label is the taxonomy's own "[Abstract]" / "[Table]" text is structure too (the filer printed no
+    heading there)."""
+    if not line.get("abstract"):
+        return False
+    tag = line.get("tag") or ""
+    if tag.endswith(STRUCTURE_TAG_SUFFIXES):
+        return True
+    return bool(_STRUCTURE_LABEL.search(line.get("plabel") or ""))
+
+
+MILLION = Decimal(1_000_000)
+SMALL_LIMIT = Decimal(100_000)  # a row whose largest value is below this is shown in full units (e.g. $ per share)
+
+
+def unit_for(uom, values=(), datatype=None):
+    """(label, scale) for one row: the unit a CFA reads the row in and the divisor its values are shown at.
+
+    uom is FSN's unit of measure (USD, shares, USD/shares, pure, EUR ...). Money and share counts are shown in
+    millions when the row's largest absolute value is >= 100,000, else in full units; per-share amounts and ratios
+    are never scaled."""
+    u = (uom or "").strip()
+    key = u.lower().replace("-", "/").replace(" ", "")
+    datatype = (datatype or "").lower()
+    if key in ("usd/shares", "usd/share", "usdpershare") or datatype == "pershare":
+        return "$ per share", Decimal(1)
+    if key in ("pure", "ratio") or datatype in ("pure", "percent"):
+        return "ratio", Decimal(1)
+    biggest = max((abs(v) for v in values if v is not None), default=None)
+    big = biggest is not None and biggest >= SMALL_LIMIT
+    if key == "usd" or (not key and datatype == "monetary"):
+        return ("$ millions", MILLION) if big else ("$", Decimal(1))
+    if key == "shares" or datatype == "shares":
+        return ("shares millions", MILLION) if big else ("shares", Decimal(1))
+    if not key:
+        return "", Decimal(1)
+    if "/" in key:
+        return u, Decimal(1)
+    return (f"{u} millions", MILLION) if big else (u, Decimal(1))
 
 
 def _qtrs_from_period(start, end, period_type):
@@ -94,11 +148,17 @@ def build_filing_view(*, company, filing, lines, values, calc_arcs, sec_facts, t
     cell_by_key = {(c["data_point"], c["grain"], month_end_key(c["period_end"])): c for c in cells}
 
     reports = {}
+    structure_hidden = 0
     for line in lines:
+        if is_structure_line(line):
+            structure_hidden += 1
+            continue
         reports.setdefault(line["report"], {"report": line["report"], "shortname": line["shortname"], "stmt": line["stmt"], "lines": []})
         reports[line["report"]]["lines"].append(line)
 
-    counts = {"total": 0, "mapped": 0, "excluded": 0, "unmapped": 0, "proposed": 0, "headings": 0, "reviewed": 0}
+    counts = {"total": 0, "mapped": 0, "excluded": 0, "unmapped": 0, "proposed": 0, "headings": 0, "reviewed": 0,
+              "structure_hidden": structure_hidden}
+    data_point_labels = {c["data_point"]: c["display_label"] for c in cells if c.get("display_label")}
     statements = []
     for report in sorted(reports.values(), key=lambda r: (STMT_ORDER.get(r["stmt"], 9), r["report"])):
         tag_ids = {line["tag_id"] for line in report["lines"]}
@@ -173,6 +233,8 @@ def build_filing_view(*, company, filing, lines, values, calc_arcs, sec_facts, t
                                        and served["shown_value"] == fsn_value),
                 })
 
+            uoms = [c["uom"] for c in cells_out if c["uom"]]
+            unit, scale = unit_for(uoms[0] if uoms else None, [c["fsn"] for c in cells_out], line.get("datatype"))
             key = (line["report"], line["line"], line["tag"])
             review = mapping_reviews.get(key)
             proposal = proposals.get(key)
@@ -190,7 +252,8 @@ def build_filing_view(*, company, filing, lines, values, calc_arcs, sec_facts, t
                 "tag": line["tag"], "custom": line["custom"], "abstract": line["abstract"], "negating": line["negating"],
                 "inpth": line.get("inpth"), "depth": depths.get(line["tag"], 0), "calc_parent": parent_of.get(line["tag"]),
                 "status": status, "mapping": mapping_rows, "data_points": data_points, "other_stmt": other_stmt,
-                "cells": cells_out, "review": review, "proposal": proposal,
+                "cells": cells_out, "review": review, "proposal": proposal, "unit": unit, "scale": scale,
+                "data_point_labels": [data_point_labels.get(dp, "") for dp in data_points],
             })
         statements.append({
             "report": report["report"], "stmt": report["stmt"], "shortname": report["shortname"],
@@ -198,7 +261,8 @@ def build_filing_view(*, company, filing, lines, values, calc_arcs, sec_facts, t
             "r_page": f"R{report['report']}.htm",
             "r_link": sec_links(company["cik"], filing["accession"], f"R{report['report']}.htm").get("r_page"),
         })
-    return {"statements": statements, "counts": counts, "links": sec_links(company["cik"], filing["accession"])}
+    return {"statements": statements, "counts": counts, "links": sec_links(company["cik"], filing["accession"]),
+            "data_point_labels": data_point_labels}
 
 
 def pick_filing(filings, accession=None):

@@ -1,0 +1,19 @@
+{% load review_tags %}
+<section class="ops-panel">
+  <div class="ops-panel__header"><div><h2>Path to done</h2>
+    <p>Every served cell, {{ pgrid.years.0 }}–{{ pgrid.years|last }}: one square per cell, by data point and year. Click a square to open the cell.{% if personal %} Blind double review: the colours show <b>your</b> verdicts only.{% else %} Same counts as the lead sign-off.{% endif %}</p></div></div>
+  <div class="rv-pgrid-legend" role="group" aria-label="Filter by state">
+    <a href="?view=progress" class="rv-chipstate{% if not state_filter %} is-active{% endif %}">All <b>{{ progress.served }}</b></a>
+    {% for b in bucket_rows %}<a href="?view=progress&amp;state={{ b.bucket }}" class="rv-chipstate{% if state_filter == b.bucket %} is-active{% endif %}"><i class="rv-sq rv-sq--{{ b.bucket }}" aria-hidden="true"></i>{{ b.label }} <b>{{ b.n }}</b></a>{% endfor %}
+  </div>
+  <div class="ds-table-container rv-scroll" tabindex="0" role="region" aria-label="Served cells by data point and year">
+  <table class="ds-table rv-pgrid{% if state_filter %} rv-pgrid--filtered{% endif %}" data-state-filter="{{ state_filter }}">
+    <thead><tr><th scope="col" class="rv-pgrid__label">Data point</th>{% for y in pgrid.years %}<th scope="col" class="rv-pgrid__year">{{ y }}</th>{% endfor %}</tr></thead>
+    {% for block in pgrid.blocks %}<tbody>
+      <tr class="rv-heading"><th scope="rowgroup" colspan="{{ pgrid.years|length|add:1 }}">{{ block.statement|human|capfirst }} <span class="ops-muted">· {{ block.rows|length }} lines</span></th></tr>
+      {% for row in block.rows %}<tr><th scope="row" class="rv-pgrid__label" title="{{ row.data_point }}">{% if row.label %}{{ row.label }}{% else %}{{ row.data_point|dp_label }}{% endif %}</th>
+        {% for slot in row.slots %}<td class="rv-pgrid__slot">{% for i in slot %}<a href="{% cell_url company_id i.cell %}" class="rv-sq rv-sq--{{ i.bucket }}{% if state_filter and state_filter != i.bucket %} is-dim{% endif %}" title="{% if row.label %}{{ row.label }}{% else %}{{ row.data_point|dp_label }}{% endif %} · {{ i.cell.period_end|date:'Y-m-d' }} {{ i.cell.grain|grain_label }} · {{ i.bucket|human }}"><span class="rv-sr">{% if row.label %}{{ row.label }}{% else %}{{ row.data_point|dp_label }}{% endif %} {{ i.cell.period_end|date:'Y-m-d' }}: {{ i.bucket|human }}</span></a>{% endfor %}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>{% empty %}<tbody><tr><td>No served cells for this company.</td></tr></tbody>{% endfor %}
+  </table></div>
+</section>

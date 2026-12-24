@@ -156,9 +156,13 @@ def test_onboarding_workflows_are_guarded(name):
 @pytest.mark.unit
 def test_top100_flow_plan_uses_the_flow_statement_timeout_and_shows_errors():
     """tagmap-plan sets its own statement_timeout (default 300s), which overrides PGOPTIONS: JPM and MS timed out in
-    every plan of flow run 45028936103 and stayed on their 2026-11-20 serving. The flow passes its 900s cap and
-    prints a company's plan ERROR line (the plan rolls that company back and exits 0)."""
+    every plan of flow run 45028936103 and stayed on their 2026-11-20 serving. The flow passes its 900s cap; a crashed
+    plan shows its stderr tail and exits 21, and a company's plan ERROR line (the plan rolls that company back and
+    exits 0) is read from the plan output by plan_errors (a46353d6a: exit 22 path, tested in test_orchestrator)."""
     text = (ROOT / "scripts/top100_flow.sh").read_text()
-    plan = next(line for line in text.splitlines() if line.startswith("plan() {"))
+    lines = text.splitlines()
+    i = next(n for n, line in enumerate(lines) if line.startswith("plan() {"))
+    plan = lines[i]
     assert "tagmap-plan" in plan and "--statement-timeout 900s" in plan
-    assert 'grep -h ": ERROR" $O/plan_$1.txt' in plan
+    assert "2> $O/plan_$1.err || { tail -3 $O/plan_$1.err; exit 21; }" in plan
+    assert "plan_errors $O/plan_$1.txt" in lines[i + 1]

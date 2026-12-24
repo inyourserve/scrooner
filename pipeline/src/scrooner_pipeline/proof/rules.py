@@ -105,6 +105,12 @@ def _printed_zero_cell(shown: Any) -> bool:
     )
 
 
+def _derived_parts_cell(shown: Any) -> bool:
+    from scrooner_pipeline.proof.derived_parts import selects
+
+    return selects(shown)
+
+
 def _element_family_dp(shown: Any) -> bool:
     from scrooner_pipeline.proof.prove import ELEMENT_FAMILY
 
@@ -185,7 +191,24 @@ RULES: dict[str, Rule] = {
             "a tag match alone never proves",
         ),
         Rule("quarantine_lifted", 1, check_keys=("quarantine_lifted",)),
-        Rule("perimeter", 1, check_keys=("perimeter",)),
+        # v2 (2026-12-22): one decision with the resolver (common/debt_perimeter): a note finance lease is inside a claimed
+        # debt line only by the evidence note_lease_inside names (location list read back from the resolver row, calc
+        # arc, LTD tie, equal claimed line, debt-and-lease total), else owed; a face current line inside a claimed figure
+        # including current maturities (current_inside_total, VST FY2022) is not owed
+        Rule(
+            "perimeter",
+            3,  # v3: + the company location list kind (2026-12-22 sample)
+            check_keys=("perimeter",),
+            owners=(
+                "proof/perimeter.py:apply_perimeter",
+                "proof/perimeter.py:_current_inside_claimed_total",
+                "proof/perimeter.py:_note_lease_inside",
+                "common/debt_perimeter.py:note_lease_inside",
+                "common/debt_perimeter.py:extensible_list_in_flags",
+                "common/debt_perimeter.py:current_inside_total",
+            ),
+            data_points=("total_debt",),
+        ),
         # the cross-cell identities run over every served cell of a period (apply_identities)
         Rule("identities", 1, check_keys=("identity",), applies=_always),
         # M1 review 2026-11-29: narrow rules, so the rule-scoped re-prove selects only the cells they judged (a bump of
@@ -252,7 +275,7 @@ RULES: dict[str, Rule] = {
         ),
         Rule(
             "perimeter_family_total",
-            1,
+            3,  # v3 with perimeter v3; v2 (2026-12-22): missing_parts calls the shared note-lease decision (rule perimeter v2)
             legacy_version=0,
             check_keys=("perimeter_family_total",),
             owners=(
@@ -373,6 +396,43 @@ RULES: dict[str, Rule] = {
             "part read from the shown value's own filing (prove_component), then the perimeter post-pass requires the "
             "face short-term debt lines and the finance-lease liability (founder 2026-11-04); a tag outside the "
             "composition stays UNCHECKED",
+        ),
+        # Stage 4 Prove (2026-12-22): 13,302 badged derived FY/instant cells had no proof path (prove_derived reaches
+        # quarters only)
+        Rule(
+            "derived_parts",
+            1,
+            legacy_version=0,
+            check_keys=("derived_parts",),
+            applies=_derived_parts_cell,
+            owners=(
+                "proof/derived_parts.py:base",
+                "proof/derived_parts.py:selects",
+                "proof/derived_parts.py:_uom",
+                "proof/derived_parts.py:total",
+                "proof/derived_parts.py:element_value",
+                "proof/derived_parts.py:_cell_part",
+                "proof/derived_parts.py:gross_profit_parts",
+                "proof/derived_parts.py:total_liabilities_parts",
+                "proof/derived_parts.py:pair_parts",
+                "proof/derived_parts.py:candidates",
+                "proof/derived_parts.py:prove_derived_parts",
+                "proof/derived_parts.py:apply_derived_parts",
+                "mapper/derived_cells.py:_total_liabilities",
+                "proof/shown.py:stated_family_concepts",
+            ),
+            data_points=(
+                "gross_profit",
+                "total_liabilities",
+                "shares_outstanding",
+                "stockholders_equity",
+                "comprehensive_income",
+            ),
+            note="v1: a derived-not-printed FY or instant cell (no source fact; gross profit C1, total liabilities C2, "
+            "the DERIVED_DIRECT pairs) is PROVEN when ONE filing proves every part (a PROVEN cell located in it, or an "
+            "undimensioned face value of it at the column) and the signed sum equals the shown value exactly; else "
+            "UNCHECKED derived_parts_unproven / derived_parts_differ. shown.stated_family_concepts loads the "
+            "derived-not-printed family (2,135 shares_outstanding cells had no proof row)",
         ),
         # stated zero (ruling 2026-11-16): a cell served from a zero the filing states, value_source stated_zero
         Rule(

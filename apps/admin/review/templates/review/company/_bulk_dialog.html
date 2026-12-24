@@ -1,0 +1,36 @@
+{% load review_tags %}<div class="rv-bulkconfirm">
+  <h2 class="rv-bulkconfirm__title">{{ scope_label }}</h2>
+  <p class="rv-bulkconfirm__scope">{{ company.ticker|default:company.company_name }} · {{ statement.stmt_name }} ({{ statement.shortname }}) ·
+    {% if column %}column <b>{{ column.label }}</b>{% else %}line <b>{{ row.plabel|default:row.tag }}</b> (→ {% for dp in row.line_dps %}{{ dp|dp_label }}{% if not forloop.last %}, {% endif %}{% endfor %}) · every served year{% endif %}
+    · filing {{ accession }}</p>
+  {% if eligible %}
+  <p class="rv-bulkconfirm__count">Record <b>Correct</b> on <b>{{ eligible|length }}</b> served cell{{ eligible|length|pluralize }}.</p>
+  <p class="rv-hint">Each cell gets its own verdict, exactly as if you had opened it and pressed C. Bulk records Correct only: anything Wrong is recorded cell by cell.</p>
+  {% else %}
+  <p class="rv-bulkconfirm__count">Nothing to record: every served cell here is {% if already %}already Correct by you{% if excluded %} or {% endif %}{% endif %}{% if excluded %}left out (below){% endif %}.</p>
+  {% endif %}
+  <details class="rv-bulkconfirm__list"{% if eligible|length <= 12 %} open{% endif %}><summary>{{ eligible|length }} cell{{ eligible|length|pluralize }} to verify</summary>
+    <table class="ds-table rv-fit"><thead><tr><th>Line</th><th>Period</th><th class="rv-num">Ours</th></tr></thead><tbody>
+    {% for i in eligible %}<tr><td>{{ i.label }}<span class="rv-sub">{{ i.cell.data_point }}</span></td><td>{{ i.cell.period_end|date:"Y-m-d" }} {{ i.cell.grain|grain_label }}</td><td class="rv-num">{% if i.cell.shown_value is None %}served without a value{% else %}{{ i.cell.shown_value|num }}{% endif %}</td></tr>{% endfor %}
+    </tbody></table></details>
+  {% if excluded %}
+  <div class="rv-bulkconfirm__excluded">
+    <p><b>{{ excluded|length }}</b> cell{{ excluded|length|pluralize }} left out. Review {{ excluded|length|pluralize:"it,them" }} one by one:</p>
+    <table class="ds-table rv-fit"><thead><tr><th>Line</th><th>Period</th><th>Why</th></tr></thead><tbody>
+    {% for i in excluded %}<tr><td><a href="{% cell_url company_id i.cell %}">{{ i.label }}</a><span class="rv-sub">{{ i.cell.data_point }}</span></td><td>{{ i.cell.period_end|date:"Y-m-d" }} {{ i.cell.grain|grain_label }}</td><td>{{ i.reason }}</td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+  {% endif %}
+  {% if already %}<p class="rv-hint">{{ already|length }} cell{{ already|length|pluralize }} already Correct by you (skipped).</p>{% endif %}
+  <form method="post" action="{% url 'review:bulk' company_id %}" class="rv-bulkconfirm__form">{% csrf_token %}
+    <input type="hidden" name="scope" value="{{ scope }}"><input type="hidden" name="filing" value="{{ accession }}"><input type="hidden" name="report" value="{{ statement.report }}">
+    {% if column %}<input type="hidden" name="period" value="{{ column.ddate|date:'Y-m-d' }}"><input type="hidden" name="qtrs" value="{{ column.qtrs }}">{% endif %}
+    {% if row %}<input type="hidden" name="line" value="{{ row.line }}">{% endif %}
+    <input type="hidden" name="expected" value="{{ eligible|length }}">
+    <label class="rv-field">Note (optional) <input type="text" name="note" maxlength="2000" placeholder="e.g. checked against the printed 10-K page 52"></label>
+    <div class="rv-actions">
+      <button class="rv-btn" type="submit" {% if not eligible %}disabled{% endif %} autofocus>Record Correct on {{ eligible|length }} cell{{ eligible|length|pluralize }}</button>
+      <a class="rv-btn rv-btn--ghost" href="{{ back }}" data-bulk-cancel>Cancel</a>
+    </div>
+  </form>
+</div>
