@@ -17,8 +17,8 @@ def spy(conn, cells, stats):
 cr.authority_gate = spy
 ids = [int(x) for x in sys.argv[1].split(",")]
 out = open(sys.argv[2], "a")
-conn = psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=10,
-                       options="-c statement_timeout=900000 -c default_transaction_read_only=on")
+OPTS = "-c statement_timeout=900000 -c idle_in_transaction_session_timeout=0 -c default_transaction_read_only=on"
+conn = psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=10, options=OPTS)
 managed = rv._load_managed_concept_ids(conn); info = ctm.load_concept_info(conn); conn.commit()
 for cid in ids:
     t = time.time(); cap.clear()
@@ -27,7 +27,12 @@ for cid in ids:
     except Stop:
         pass
     except Exception as e:
-        print(json.dumps({"cid": cid, "error": f"{type(e).__name__}: {e}"[:300]}), file=out, flush=True); conn.rollback(); continue
+        print(json.dumps({"cid": cid, "error": f"{type(e).__name__}: {e}"[:300]}), file=out, flush=True)
+        try:
+            conn.rollback()
+        except psycopg.Error:
+            conn = psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=10, options=OPTS)
+        continue
     conn.rollback()
     if "before" not in cap:
         print(json.dumps({"cid": cid, "error": "gate not reached"}), file=out, flush=True); continue
