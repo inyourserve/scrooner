@@ -2587,6 +2587,30 @@ def role_siblings(f, dp, tag, rep, ln):
             and (re.search(pat, l['lb'] or '') or re.search(pat, l['tag']))]
 
 
+# X153 (.102, population audit 2026-12-21, EPD FY2022-23 D&A 'Depreciation and accretion' beside separately printed 'Amortization of
+# intangible assets' and 'Other amortization'): extends X143. A depreciation line served as D&A whose label names no amortization is
+# one of several printed add-backs of the role: the other amortization add-backs of the same operating section are part of D&A. They are
+# summed with it (status component_sum, the combined badge names every printed line). An amortization line is never added when its
+# label names debt, lease, financing, deferred, contract-cost, premium or stock items, or capitalized software (resolve_is.NOT_DA, CAPSW:
+# the same perimeter resolve_is.resolve_da uses), nor when its element is a calc child of the served line. Dry-dock amortization is
+# NOT added: that definition is a pending proposal (audit 2026-12-21 proposal 3; RULEBOOK has no dry-dock ruling), so HOS stays as is.
+_DA_ADDBACK_LB = re.compile(r'(?i)^(other )?amortization( expense)?( of (intangible assets?|acquired intangible assets?|acquisition[- ]related intangibles?|other intangible assets?|customer relationships?))?$')
+
+
+def da_amort_addbacks(f, tag, rep, ln, label):
+    """The other valued amortization add-backs printed on the operating section of the CF report of a served depreciation line; [] when
+    the served line's label already names amortization or the data point has no such lines. Pure."""
+    if not f or re.search(r'(?i)amortiz', label or ''): return []
+    L, arcs = parse(f)
+    cf = [l for l in L if l['rep'] == rep]
+    top = next((l['ln'] for l in cf if l['tag'] == 'NetCashProvidedByUsedInOperatingActivities'), None)
+    if top is None: return []
+    inside = {c for g in arcs.get(tag, {}).values() for c, _ in g}
+    return [l for l in cf if l['ln'] < top and l['ln'] != ln and l['val'] is not None and l['val'] > 0 and l['tag'] not in inside
+            and (_DA_ADDBACK_LB.match((l['lb'] or '').strip()) or re.match(r'^(AmortizationOfIntangibleAssets|AdjustmentForAmortization|Amortization)$', l['tag']))
+            and not resolve_is.NOT_DA.search(l['lb'] or '') and not resolve_is.CAPSW.search((l['lb'] or '') + l['tag'])]
+
+
 _COMBINED_SERVE_SKIP = {'other_income_expense_net', 'dividends_paid', 'operating_expenses', 'comprehensive_income'}
 
 
@@ -2747,6 +2771,16 @@ def apply_combined_badged_lines(rows, filings):
             continue
         badge = _combined_badge(dp, label)
         if not badge.startswith('combined:'): continue
+        extra = da_amort_addbacks(F[r['accession']], tag, rep, ln, label) if dp == 'depreciation_and_amortization' else []   # X153
+        if extra:
+            r.update(status='component_sum', value=v + sum(l['val'] for l in extra), tags='+'.join([tag] + [l['tag'] for l in extra]),
+                     nodes='; '.join([f"{tag}={standard_inputs._plain(num)} [R{rep}.htm:{ln}]"] + [f"{l['tag']}={standard_inputs._plain(l['val'])} [R{l['rep']}.htm:{l['ln']}]" for l in extra]),
+                     why=f"D&A = the printed depreciation line '{label}' plus the amortization add-back(s) of the same operating section "
+                         + ', '.join(f"'{l['lb']}'" for l in extra) + " (X153, extends X143: one line of several printed lines of the role)")
+            r['flags'] = ';'.join([x for x in (r.get('flags') or '').split(';')
+                                   if x and x not in ('label_beyond', 'only_combined', 'only_combined_years', 'only_combined_row')]
+                                  + [_combined_badge(dp, ' plus '.join([label] + [(l['lb'] or '').strip() for l in extra]))])
+            continue
         sibs = role_siblings(F[r['accession']], dp, tag, rep, ln)
         if sibs:   # .99: one of several printed lines of the role and no total: a part, never the data point
             r['why'] = (r.get('why') or '') + (f" | X143: '{label}' is one of several printed {dp} lines (also "
