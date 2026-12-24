@@ -322,7 +322,7 @@ def signoffs(request):
     error = None
     served = {}
     try:
-        served = {int(r["company_id"]): r for r in served_companies() if int(r["company_id"]) in ids}
+        served = {int(r["company_id"]): r for r in Warehouse().served_companies(company_ids=ids)}
     except WarehouseUnavailable as exc:
         error = str(exc)
     progress = outcomes.company_progress(ids, {cid: r["served_cells"] for cid, r in served.items()}, _expected_reviews(ids))

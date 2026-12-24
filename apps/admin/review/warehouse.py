@@ -27,7 +27,7 @@ from typing import Callable, NamedTuple
 
 from django.conf import settings
 from django.core.cache import cache as django_cache
-from django.db import connections
+from django.db import OperationalError as DjangoOperationalError, connections
 
 try:  # psycopg is the production driver; the fake connection in the unit tests does not need it
     import psycopg
@@ -37,6 +37,13 @@ except ImportError:  # pragma: no cover
 
 class WarehouseUnavailable(RuntimeError):
     pass
+
+
+def _unavailable_message(exc):
+    """A slow or unreachable pipeline database is shown as a notice, never a server error. Programming errors stay loud."""
+    if "statement timeout" in str(exc):
+        return "The pipeline database took too long to answer. Try again in a minute."
+    return "The pipeline database is not reachable right now. Try again in a minute."
 
 
 MAX_TIMEOUT_MS = 30_000
@@ -299,6 +306,16 @@ class Warehouse:
     def _fetch(self, queries):
         """Run a batch of Query in one READ ONLY transaction and one round trip; return each query's result."""
         queries = list(queries)
+        try:
+            return self._fetch_unwrapped(queries)
+        except DjangoOperationalError as exc:
+            raise WarehouseUnavailable(_unavailable_message(exc)) from exc
+        except Exception as exc:
+            if psycopg is not None and isinstance(exc, psycopg.OperationalError):
+                raise WarehouseUnavailable(_unavailable_message(exc)) from exc
+            raise
+
+    def _fetch_unwrapped(self, queries):
         if self._active is not None:
             statements = [] if self._active["open"] else self._opener()
             results = self._send(self._active["conn"], statements + [(q.sql, q.params) for q in queries])
@@ -337,7 +354,11 @@ class Warehouse:
         return self._one(Query(sql, params))
 
     # ---- companies -------------------------------------------------------------------------------------------
-    def _q_served_companies(self, limit=2000):
+    def _q_served_companies(self, limit=2000, company_ids=None):
+        """Served-cell counts per company. With company_ids, only those companies (company_id index), so a page about
+        a few companies never scans the whole display-state table."""
+        only = "" if company_ids is None else "and d.company_id = any(%s)"
+        ids = [] if company_ids is None else [[int(c) for c in company_ids]]
         return Query(
             """
             select d.company_id, c.primary_ticker as ticker, coalesce(c.display_name, c.company_name) as company_name,
@@ -349,16 +370,18 @@ class Warehouse:
             from analytics.cell_display_state d
             join core.company c on c.id = d.company_id
             join analytics.canonical_concept cc on cc.name = d.data_point
-            where d.display = 'SHOWN_VALUE'
+            where d.display = 'SHOWN_VALUE' {only}
             group by d.company_id, c.primary_ticker, c.display_name, c.company_name, c.cik
             order by c.primary_ticker nulls last, d.company_id
             limit %s
-            """,
-            [max(1, min(int(limit), 10_000))],
+            """.format(only=only),
+            ids + [max(1, min(int(limit), 10_000))],
         )
 
-    def served_companies(self, limit=2000):
-        return self._one(self._q_served_companies(limit))
+    def served_companies(self, limit=2000, company_ids=None):
+        if company_ids is not None and not list(company_ids):
+            return []
+        return self._one(self._q_served_companies(limit, company_ids))
 
     def certified_companies(self):
         return self._one(Query(

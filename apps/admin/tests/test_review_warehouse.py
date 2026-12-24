@@ -363,3 +363,44 @@ def test_sec_links():
 def test_module_never_fetches_sec():
     source = inspect.getsource(wh_module)
     assert "requests" not in source and "urlopen" not in source and "httpx" not in source
+
+
+# ---- served counts for a known set of companies, and slow-database notices ------------------------------------------
+def test_served_companies_for_given_ids_filters_by_company_id():
+    conn = FakeConnection()
+    Warehouse(connection=conn).served_companies(company_ids={3, 7})
+    (sql, params), = conn.queries
+    assert "d.company_id = any(%s)" in sql and sorted(params[0]) == [3, 7] and params[1] == 2000
+    assert sql.count("%s") == len(params)
+
+
+def test_served_companies_for_no_ids_runs_no_query():
+    conn = FakeConnection()
+    assert Warehouse(connection=conn).served_companies(company_ids=[]) == []
+    assert conn.executed == []
+
+
+@pytest.mark.parametrize("error, message", [
+    ("canceling statement due to statement timeout", "took too long"),
+    ("connection failed: timeout", "not reachable"),
+])
+def test_database_operational_errors_become_warehouse_unavailable(error, message):
+    psycopg = pytest.importorskip("psycopg")
+
+    def responder(sql, params):
+        if "core.company" in sql:
+            raise psycopg.OperationalError(error)
+        return [], []
+
+    with pytest.raises(WarehouseUnavailable, match=message):
+        Warehouse(connection=FakeConnection(responder)).company(3)
+
+
+def test_programming_errors_stay_loud():
+    def responder(sql, params):
+        if "core.company" in sql:
+            raise ValueError("bug")
+        return [], []
+
+    with pytest.raises(ValueError):
+        Warehouse(connection=FakeConnection(responder)).company(3)

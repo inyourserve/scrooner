@@ -15,7 +15,7 @@ psycopg = pytest.importorskip("psycopg")
 from psycopg import sql  # noqa: E402
 
 from review.filing_view import build_filing_view, load_filing_view, pick_filing  # noqa: E402
-from review.warehouse import Warehouse  # noqa: E402
+from review.warehouse import Warehouse, WarehouseUnavailable  # noqa: E402
 
 BASE_URL = os.getenv("SCROONER_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not BASE_URL, reason="SCROONER_TEST_DATABASE_URL not set (CI Postgres service)")
@@ -156,6 +156,16 @@ def test_search_and_served_companies(wh):
     served = wh.served_companies()
     assert [(r["ticker"], r["served_cells"], r["is_cells"], r["bs_cells"]) for r in served] == [("AAPL", 2, 1, 1)]
     assert wh.certified_companies().keys() == {3}
+    assert [r["ticker"] for r in wh.served_companies(company_ids={3})] == ["AAPL"]
+    assert wh.served_companies(company_ids=[999]) == []
+    assert wh.served_companies(company_ids=[]) == []
+
+
+def test_statement_timeout_becomes_warehouse_unavailable(wh):
+    fast = Warehouse(connection=wh._connection, timeout_ms=1000)  # own instance: the fixture is shared
+    with pytest.raises(WarehouseUnavailable, match="took too long"):
+        fast.rows("select pg_sleep(2)")
+    assert wh.rows("select 1 as one") == [{"one": 1}]  # the connection is usable after the cancelled batch
 
 
 def test_company_cells_take_the_exact_name_proof_and_keep_decimal(wh):

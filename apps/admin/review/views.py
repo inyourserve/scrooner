@@ -160,7 +160,8 @@ def home(request):
     error = None
     if mine:
         try:
-            served = {row["company_id"]: row["served_cells"] for row in _served_companies()}
+            ids = [a.company_id for a in mine]
+            served = {row["company_id"]: row["served_cells"] for row in _wh().served_companies(company_ids=ids)}
         except WarehouseUnavailable as exc:
             error = str(exc)
         progress = outcomes.company_progress([a.company_id for a in mine], served)
