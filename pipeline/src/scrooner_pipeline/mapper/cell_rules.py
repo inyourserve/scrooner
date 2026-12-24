@@ -133,7 +133,8 @@ def inferred_decimals(v: Decimal) -> int:
     at millions), the fractional digits otherwise. Pure."""
     v = Decimal(v)
     if v != v.to_integral_value():
-        return max(0, -v.normalize().as_tuple().exponent)
+        exp = v.normalize().as_tuple().exponent
+        return max(0, -exp) if isinstance(exp, int) else 0
     n, k = abs(int(v)), 0
     while n and n % 10 == 0 and k < _MAX_INFERRED:
         n //= 10
@@ -256,7 +257,7 @@ def gate_cells(
             if a is None:
                 fine = rounding_only_print(siblings.get(f.key, ()), dcml_of)
                 vid = fsn_of(fine)[1] if fine is not None else None
-                if single and sign is not None and vid is not None:
+                if single and sign is not None and vid is not None and fine is not None:
                     fsn_only = vid
                     if fine.value * sign != value:
                         refined.append({"key": key, "was": value, "now": fine.value * sign, "accession": fine.accession})
@@ -319,7 +320,7 @@ def gate_cells(
             a = next((s for s in siblings.get(f0.key, ()) if s.id == new_ids[0]), None)
             fine = finer_print(a, siblings.get(a.key, ()), dcml_of) if a is not None else None
             vid = fsn_of(fine)[1] if fine is not None else None
-            if vid is not None:
+            if vid is not None and fine is not None:
                 extra_vids.append(vid)
                 refined.append({"key": key, "was": value, "now": fine.value * sign, "accession": fine.accession})
                 value = fine.value * sign
