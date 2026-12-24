@@ -38,6 +38,10 @@ II_NOTE = ('InvestmentIncomeInterest', 'InterestIncomeOther', 'InterestAndDivide
 def kind(l):
     t, lb = l['tag'], l['lb'] or ''
     if t.startswith('InterestCostsCapitalized') or re.search(r'(?i)^(less:? )?(capitalized interest|interest capitalized)', lb): return 'IEcap'  # SCCO: an offset to gross interest; neither other income nor gross IE
+    # AZTA FY2019 (population audit 2026-12-21): InterestAndOtherIncome labelled plainly 'Interest income' is interest income, not a
+    # mixed line; the element name alone never makes it mixed (it would pull the band down to the labelled other line, dropping
+    # 'Loss on extinguishment of debt')
+    if t in ('InterestAndOtherIncome', 'InterestAndOtherNet') and re.match(r'(?i)^(total )?interest income\s*$', lb.strip()): return 'II'
     if MIXED_LB.search(lb) or t in ('InterestAndOtherIncome', 'InterestAndOtherNet', 'InterestAndOtherFinancialCharges', 'InterestAndOtherIncomeExpenseNet'): return 'mixed'
     if NETINT_LB.search(lb) or (NET_TAG.match(t) and not IE_LB.search(lb) and not II_LB.search(lb)): return 'netint'
     # X147 (approver FAIL ETS FY2025, b742be713): a NET interest element whose label names both income and expense ('Interest

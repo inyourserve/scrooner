@@ -288,3 +288,16 @@ def test_operating_result_labelled_loss_from_continuing_operations_opens_the_ban
             ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments', 'Net (loss) before income taxes', -339928)]
     o = run(ioni)['other_income_expense_net']
     assert o['value'] == D(26407), o
+
+
+def test_interest_and_other_income_element_labelled_interest_income_is_not_mixed_population_audit_2026_12_21():
+    # AZTA FY2019 (10-K 0001558370-21-016314 R4): 'Interest income' under InterestAndOtherIncome is plain interest income; the band
+    # is 'Loss on extinguishment of debt' -14,339 + 'Other expenses, net' -1,386 = -15,725, not the labelled other line alone
+    azta = [('IS', 'Revenues', 'Total revenue', 334179), ('IS', 'OperatingIncomeLoss', 'Operating loss', -47431),
+            ('IS', 'InterestAndOtherIncome', 'Interest income', 1449), ('IS', 'InterestExpense', 'Interest expense', 22250),
+            ('IS', 'GainsLossesOnExtinguishmentOfDebt', 'Loss on extinguishment of debt', -14339),
+            ('IS', 'OtherNonoperatingIncomeExpense', 'Other expenses, net', -1386),
+            ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', 'Loss before income taxes', -83957)]
+    o = run(azta)['other_income_expense_net']
+    assert o['value'] == D(-15725), o
+    assert R.kind(dict(tag='InterestAndOtherIncome', lb='Interest and other income')) == 'mixed'
