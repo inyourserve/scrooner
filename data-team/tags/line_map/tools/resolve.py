@@ -327,6 +327,15 @@ def resolve(f):
             up = [p for p, w in parents.get(rev['tag'], []) if w > 0 and all(ww > 0 for _, ww in kids(p)) and REV_HINT.search(p + iby[p]['lb']) and not re.search(r'(?i)and other income', iby[p]['lb']) and p not in ((gp or {}).get('tag'), (oi or {}).get('tag'))]
             if not up: break
             rev = iby[up[0]]
+    # X158 (population audit 2026-12-21, WAFD FY2023 690,234 = net interest income alone beside 'Total other income' 52,201): the bank
+    # revenue definition (registry revenue/bank, doc 02 B7) is net interest income + noninterest income as printed. A top line that is the
+    # net interest income element (InterestIncomeExpenseNet labelled 'Net interest income') while the same statement prints a
+    # NoninterestIncome total below it is not the revenue: both lines are summed (component_sum, derived badge). Never when the revenue
+    # is a printed total (its element is not the net interest line) or no noninterest total is printed.
+    if rev is not None and rev['tag'] == 'InterestIncomeExpenseNet' and re.match(r'(?i)^(total )?net interest income\s*$', rev['lb'] or ''):
+        ni = next((l for l in is_ if l['val'] is not None and l['tag'] == 'NoninterestIncome' and l['ln'] > rev['ln']), None)
+        if ni is not None and not any(c == 'NoninterestIncome' for c, _ in kids(rev['tag'])):
+            bank_parts, rev = [rev, ni], None
     if rev is None and bank_parts:
         put('revenue', 'component_sum', [dict(node(n, ''), st='IS') for n in bank_parts], sum(n['val'] for n in bank_parts), 'bank IS without a revenue total: net interest income + noninterest income')
     if rev is not None:
