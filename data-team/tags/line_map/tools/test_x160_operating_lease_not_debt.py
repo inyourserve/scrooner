@@ -68,3 +68,18 @@ def test_x160_a_whole_debt_line_labelled_debt_and_lease_obligations_stays_debt()
             ('BS', 'LiabilitiesAndStockholdersEquity', 'Total', 90000)])
     own = _own(total_debt.run([f], [], {}))
     assert D(own['value']) == D(31000) and 'X160' not in own['flags']
+
+
+def test_x160_a_footnote_reference_is_not_a_debt_word():
+    f = _f([('BS', 'Assets', 'Total assets', 9000), ('BS', 'LinesOfCreditCurrent', 'Line of credit', 600),
+            ('BS', 'LongTermDebtAndCapitalLeaseObligations', 'Long Term - Lease Liability (note 7)', 400),
+            ('BS', 'LiabilitiesAndStockholdersEquity', 'Total', 9000)])
+    own = _own(total_debt.run([f], [], {}))
+    assert D(own['value']) == D(600) and 'X160' in own['flags']
+
+
+def test_x160_notes_payable_in_the_label_is_still_a_debt_word():
+    f = _f([('BS', 'Assets', 'Total assets', 9000), ('BS', 'LongTermDebtAndCapitalLeaseObligations', 'Notes payable and lease liability (note 7)', 400),
+            ('BS', 'LiabilitiesAndStockholdersEquity', 'Total', 9000)])
+    own = _own(total_debt.run([f], [], {}))
+    assert D(own['value']) == D(400) and 'X160' not in own['flags']
