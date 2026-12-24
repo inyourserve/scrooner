@@ -59,3 +59,12 @@ def test_x161_cpss_face_prints_subordinated_warehouse_and_securitization_debt():
             ('BS', 'LiabilitiesAndStockholdersEquity', 'Total', 3000000)])
     own = _own(total_debt.run([f], [], {}))
     assert D(own['value']) == D(103358 + 2080900 + 14949)
+
+
+def test_x160_a_whole_debt_line_labelled_debt_and_lease_obligations_stays_debt():
+    # ABBV FY2015-18 / CAT FY2020-22 shape: the label names debt, so it is a whole debt line, not a lease-only line
+    f = _f([('BS', 'Assets', 'Total assets', 90000), ('BS', 'LongTermDebtAndCapitalLeaseObligationsCurrent', 'Current portion of long-term debt and lease obligations', 1000),
+            ('BS', 'LongTermDebtAndCapitalLeaseObligations', 'Long-term debt and lease obligations', 30000),
+            ('BS', 'LiabilitiesAndStockholdersEquity', 'Total', 90000)])
+    own = _own(total_debt.run([f], [], {}))
+    assert D(own['value']) == D(31000) and 'X160' not in own['flags']

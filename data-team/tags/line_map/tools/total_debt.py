@@ -35,6 +35,8 @@ NOTDEBT = re.compile(r'(?i)interest payable|accrued interest|operating lease|Fai
 AFFIL = re.compile(r'^(DueToAffiliate\w*|DueToRelatedParties\w*|NotesPayableRelatedParties\w*|DueToOfficersOrStockholders\w*)$')
 REPO = re.compile(r'^(FederalFundsPurchased\w*|SecuritiesSoldUnderAgreementsToRepurchase\w*|SecuritiesLoaned\w*)$')   # secured funding like deposits: never debt (Dhairya ruling 2026-11-14 d)
 LABEL_DEBT = re.compile(r'(?i)\b(debt|borrowings|notes payable|commercial paper|term loans?|senior notes|bonds payable|finance lease|capital lease)\b')
+# a label that names a debt word is a whole debt line ('Long-term debt and lease obligations', ABBV/CAT/BAX), never lease-only
+DEBT_WORD_LB = re.compile(r'(?i)\b(debt|notes?|borrowings?|loans?)\b')
 OP_LEASE_LB = re.compile(r'(?i)\blease (liabilit(y|ies)|obligations?)\b')
 FIN_LEASE_LB = re.compile(r'(?i)finance|financing|capital')
 FIN_LEASE_FACT = re.compile(r'^(FinanceLease|CapitalLease)')
@@ -43,7 +45,7 @@ def operating_lease_line(lb, facts):
     filing with no finance/capital lease fact in the column, is the operating lease liability; operating leases are not debt (doc 02 perimeter:
     debt includes finance and capital leases only), whatever debt-role tag the filer put on it (OtherShortTermBorrowings,
     LongTermDebtAndCapitalLeaseObligations). A finance/capital lease fact in the column keeps the line (it may hold them)."""
-    return bool(OP_LEASE_LB.search(lb)) and not FIN_LEASE_LB.search(lb) and not any(FIN_LEASE_FACT.match(t) for t in facts)
+    return bool(OP_LEASE_LB.search(lb)) and not FIN_LEASE_LB.search(lb) and not DEBT_WORD_LB.search(lb) and not any(FIN_LEASE_FACT.match(t) for t in facts)
 def run(filings, vals, flloc):
     V = {r['a']: r for r in vals}
     out = []
