@@ -54,6 +54,6 @@ for cid in ids:
         "held": len(st["authority_held"]), "held_reasons": hr, "recited": st["authority_recited"], "fsn_served": st["authority_fsn_served"],
         "refined": len(st["precision_refined"]), "newly_proven": len(newly), "lost_proven": len(lost),
         "newly_ex": [nm(k) + (str(b[k]["value"]), str(a[k]["value"])) for k in newly[:4]],
-        "lost_ex": [nm(k) + (str(b[k]["value"]), str(a[k]["value"]) if k in a else None) for k in lost[:6]],
+        "lost_ex": [nm(k) + (str(b[k]["value"]), str(a[k]["value"]) if k in a else None) for k in lost],
         "held_ex": [nm((h["canonical_concept_id"], h["period_id"])) + (h["detail"][:120],) for h in st["authority_held"][:4]]}, default=str), file=out, flush=True)
 conn.close()

@@ -63,24 +63,40 @@ def test_a_signed_cell_keeps_its_sign():
     assert c["value"] == D("848411000")
 
 
-def test_a_real_restatement_is_not_refined_and_its_old_copy_is_held():
+def test_a_real_restatement_is_not_refined_and_its_old_copy_never_cites_core_fact():
     own = _f(16, "-850411000", False, "A22", date(2022, 3, 7))
     sib = {KEY: [own, AUTH]}
     fsn = {("A22", "NetIncomeLoss", END, 4): [(D("-850411000"), -3, 9001)]}
     r = _gate([_cell("-848000000", [20])], sib, fsn)
     assert r.cells[0]["value"] == D("-848000000") and r.refined == []
-    r = _gate([_cell("-850411000", [16])], sib, fsn)
+    # the pinned filing's face number is served from its own XBRL print, the non-authoritative core.fact is never cited
+    (c,) = _gate([_cell("-850411000", [16])], sib, fsn).cells
+    assert (c["value"], c["source_fact_ids"], c["source_value_ids"], c["value_source"]) == (
+        D("-850411000"), [], [9001], "fsn_xbrl")
+    # without that print: HELD
+    r = _gate([_cell("-850411000", [16])], sib, {})
     assert r.cells == [] and r.held[0]["reason"] == cr.HOLD_NOT_AUTHORITATIVE_VALUE
 
 
-def test_no_authoritative_copy_and_a_real_conflict_holds_the_cell():
+def test_no_authoritative_copy_and_a_real_conflict():
     # WY cash FY2015 (fact 7550819): every copy is_authoritative = false (1,012M then 1,011M)
     a = _f(1, "1012000000", False, "W16", date(2016, 2, 17))
     b = _f(2, "1011000000", False, "W17", date(2017, 2, 24))
-    fsn = {("W17", "NetIncomeLoss", END, 4): [(D("1011000000"), -6, 7)]}
-    r = _gate([_cell("1011000000", [2])], {KEY: [a, b]}, fsn)
-    assert r.cells == [] and r.held[0]["reason"] == cr.HOLD_NO_AUTHORITATIVE
     assert cr.rounding_only_print([a, b]) is None
+    fsn = {("W17", "NetIncomeLoss", END, 4): [(D("1011000000"), -6, 7)]}
+    (c,) = _gate([_cell("1011000000", [2])], {KEY: [a, b]}, fsn).cells
+    assert (c["source_fact_ids"], c["source_value_ids"]) == ([], [7])
+    r = _gate([_cell("1011000000", [2])], {KEY: [a, b]}, {})
+    assert r.cells == [] and r.held[0]["reason"] == cr.HOLD_NO_AUTHORITATIVE
+
+
+def test_a_sum_never_cites_a_non_authoritative_part():
+    k2 = (1, 11, 16, 100)
+    p1 = _f(30, "100", True, "A24", date(2024, 3, 1))
+    p2 = _f(31, "50", False, "A22", date(2022, 3, 7), key=k2)
+    fsn = {("A22", "NetIncomeLoss", END, 4): [(D("50"), 0, 55)]}
+    (c,) = _gate([_cell("150", [30, 31])], {KEY: [p1], k2: [p2]}, fsn).cells
+    assert (c["source_fact_ids"], c["source_value_ids"], c["value"]) == ([30], [55], D("150"))
 
 
 def test_no_authoritative_copy_but_only_rounding_serves_the_filing_print():
@@ -130,3 +146,21 @@ def test_inferred_decimals_and_coarser_print():
     assert not cr.is_coarser_print(D("-848411000"), D("-848000000"))
     assert not cr.is_coarser_print(D("1000000"), D("1400000"))  # one significant digit proves nothing
     assert not cr.is_coarser_print(D("241000000"), D("241600000"))
+
+
+def test_a_later_print_at_its_own_precision_is_a_restatement_not_rounding():
+    # BMY taxes paid FY2019 (certified): 1,503M in the FY2019 10-K, 1,500M at decimals -6 in the FY2020 10-K (a restatement),
+    # 1.5B at decimals -8 in the FY2021 10-K (authoritative). The authoritative copy rounds 1,503M, but the FY2020 print says no
+    own = _f(1, "1503000000", False, "B20", date(2020, 2, 1))
+    mid = _f(2, "1500000000", False, "B21", date(2021, 2, 1))
+    auth = _f(3, "1500000000", True, "B22", date(2022, 2, 1))
+    fsn = {
+        ("B20", "NetIncomeLoss", END, 4): [(D("1503000000"), -6, 1)],
+        ("B21", "NetIncomeLoss", END, 4): [(D("1500000000"), -6, 2)],
+        ("B22", "NetIncomeLoss", END, 4): [(D("1500000000"), -8, 3)],
+    }
+    r = _gate([_cell("1500000000", [3])], {KEY: [own, mid, auth]}, fsn)
+    assert r.cells[0]["value"] == D("1500000000") and r.refined == []
+    # without the FY2020 print it is rounding, and the own-period print is served
+    r = _gate([_cell("1500000000", [3])], {KEY: [own, auth]}, fsn)
+    assert r.cells[0]["value"] == D("1503000000")

@@ -96,9 +96,10 @@ def fsn_value_ids(conn, copy: AuthoritativeCopy) -> list[int]:
 # Rule 1 (CLAUDE.md hard rule): core.fact.is_authoritative = false is a hard filter. A cell that cites a non-authoritative fact is
 #   re-cited to the authoritative copy of the same (company, concept, unit, period) when that copy prints the SAME number. When the
 #   key has no authoritative copy only because Stage 2e saw a rounding difference (every periodic copy is one number, in full or
-#   rounded), the filing's own XBRL print (fsn.value) is served and no core.fact is cited. Otherwise (WY cash FY2015: 1,012M then
-#   1,011M, every copy false; or the authoritative copy prints another number) the cell is HELD: "no authoritative fact" is a valid
-#   null, never an arbitrary non-authoritative row.
+#   rounded), the finest print is served from the filing's own XBRL print (fsn.value) and no core.fact is cited. Any other cited
+#   non-authoritative copy (WY cash FY2015: 1,012M then 1,011M, every copy false) is the face print of the filing the resolver
+#   pinned (the decision-12 face check already ran): it is served from that filing's fsn.value print, never by citing the
+#   non-authoritative core.fact row. With no such print the cell is HELD ("no authoritative fact" is a valid null).
 # Rule 3 (decision 12 precision): the latest face-column print wins, but a coarser-rounded comparative is NOT a restatement. When the
 #   authoritative copy equals an own-period periodic print at the authoritative copy's precision and that print is finer (OKTA net
 #   income FY2022: -848,000,000 in the FY2024 10-K, -848,411,000 in the FY2022 10-K), the cell serves the finer print. It still
@@ -161,26 +162,31 @@ def _first(copies: list[FactCopy]) -> FactCopy:
     return min(copies, key=lambda c: (c.filed is None, c.filed or 0, c.id))
 
 
-def finer_print(auth: FactCopy, copies: Iterable[FactCopy], dcml: int | None = None) -> FactCopy | None:
+def _agrees_with(fine: FactCopy, copies: list[FactCopy], dcml_of) -> bool:
+    """Every periodic copy prints `fine`'s number, in full or rounded at its own precision (its filing's XBRL decimals, else
+    inferred). A later filing that prints another number at ITS precision (BMY taxes paid FY2019: 1,503M in the FY2019 10-K,
+    1,500M at decimals -6 in the FY2020 10-K) restated it: no copy is "the same number". Pure."""
+    return all(o.value == fine.value or is_coarser_print(o.value, fine.value, dcml_of(o)) for o in copies)
+
+
+def finer_print(auth: FactCopy, copies: Iterable[FactCopy], dcml_of=lambda c: None) -> FactCopy | None:
     """The finer own-period print of the authoritative copy's number (rule 3), or None. Candidates: underived copies of the same
-    key from periodic filings that the authoritative copy rounds to. They must all print one number (two finer numbers is a real
-    restatement history, never a pick). Pure."""
-    cands = [
-        c
-        for c in copies
-        if c.key == auth.key and c.id != auth.id and _periodic(c) and is_coarser_print(auth.value, c.value, dcml)
-    ]
+    key from periodic filings that the authoritative copy rounds to; they must print one number, and every periodic copy must be
+    that number in full or rounded (_agrees_with). Pure."""
+    per = [c for c in copies if c.key == auth.key and _periodic(c)]
+    cands = [c for c in per if c.id != auth.id and is_coarser_print(auth.value, c.value, dcml_of(auth))]
     if not cands or len({c.value for c in cands}) != 1:
         return None
-    return _first(cands)  # the own-period (first) print
+    fine = _first(cands)  # the own-period (first) print
+    return fine if _agrees_with(fine, [c for c in per if c.id != auth.id], dcml_of) else None
 
 
-def rounding_only_print(copies: Iterable[FactCopy]) -> FactCopy | None:
+def rounding_only_print(copies: Iterable[FactCopy], dcml_of=lambda c: None) -> FactCopy | None:
     """A key with NO authoritative copy: when every periodic copy is one number, printed in full or rounded (OKTA accounts payable
     FY2022: 20,203,000 in its own 10-K, 20,000,000 in a later one), there is no conflict, only precision: the finest print (its
     first filing). Two numbers that are not roundings of one (WY cash FY2015: 1,012M then 1,011M) are a real conflict: None. Pure."""
     per = [c for c in copies if _periodic(c)]
-    finest = {c.value for c in per if all(o.value == c.value or is_coarser_print(o.value, c.value) for o in per)}
+    finest = {c.value for c in per if _agrees_with(c, per, dcml_of)}
     if len(finest) != 1:
         return None
     (v,) = finest
@@ -220,6 +226,9 @@ def gate_cells(
                 return d, vid
         return None, None
 
+    def dcml_of(c: FactCopy) -> int | None:
+        return fsn_of(c)[0]
+
     for c in cells:
         ids = list(c.get("source_fact_ids") or [])
         if not ids or any(i not in copies for i in ids):
@@ -236,6 +245,7 @@ def gate_cells(
         extra_vids: list[int] = []
         bad = None
         fsn_only: int | None = None
+        fsn_vids: list[int] = []  # parts served from their own filing's XBRL print (no core.fact cited)
         for i in ids:
             f = copies[i]
             if f.authoritative:
@@ -243,7 +253,7 @@ def gate_cells(
                 continue
             a = auth_of(f.key)
             if a is None:
-                fine = rounding_only_print(siblings.get(f.key, ()))
+                fine = rounding_only_print(siblings.get(f.key, ()), dcml_of)
                 vid = fsn_of(fine)[1] if fine is not None else None
                 if single and sign is not None and vid is not None:
                     fsn_only = vid
@@ -251,26 +261,54 @@ def gate_cells(
                         refined.append({"key": key, "was": value, "now": fine.value * sign, "accession": fine.accession})
                         value = fine.value * sign
                     continue
-                bad = (HOLD_NO_AUTHORITATIVE, f"fact {f.id} ({f.accession}) is not authoritative and the key has no authoritative copy")
-                break
-            if a.value == f.value:
+            elif a.value == f.value:
                 new_ids.append(a.id)
                 recited += 1
                 continue
-            a_dcml, _ = fsn_of(a)
+            else:
+                a_dcml, _ = fsn_of(a)
+                _d, vid = fsn_of(f)
+                if (
+                    single
+                    and sign is not None
+                    and vid is not None
+                    and is_coarser_print(a.value, f.value, a_dcml)
+                    and _agrees_with(f, [o for o in siblings.get(f.key, ()) if _periodic(o) and o.id != a.id], dcml_of)
+                ):
+                    new_ids.append(a.id)
+                    extra_vids.append(vid)
+                    refined.append({"key": key, "was": a.value * sign, "now": value, "accession": f.accession})
+                    continue
+            # no authoritative copy of this number: the decision-12 face check (apply_authoritative_copy) already ran, so the
+            # number is the face print of the filing the resolver pinned. It is served from that filing's own XBRL print
+            # (fsn.value), never from the non-authoritative core.fact row; with no such print the cell is HELD.
             _d, vid = fsn_of(f)
-            if single and sign is not None and vid is not None and is_coarser_print(a.value, f.value, a_dcml):
-                new_ids.append(a.id)
-                extra_vids.append(vid)
-                refined.append({"key": key, "was": a.value * sign, "now": value, "accession": f.accession})
+            if vid is not None:
+                fsn_vids.append(vid)
                 continue
             bad = (
-                HOLD_NOT_AUTHORITATIVE_VALUE,
-                f"fact {f.id} ({f.accession}) prints {f.value:f}; the authoritative copy {a.id} ({a.accession}) prints {a.value:f}",
+                (HOLD_NO_AUTHORITATIVE, f"fact {f.id} ({f.accession}) is not authoritative, the key has no authoritative copy and the filing has no XBRL print of it")
+                if a is None
+                else (
+                    HOLD_NOT_AUTHORITATIVE_VALUE,
+                    f"fact {f.id} ({f.accession}) prints {f.value:f}; the authoritative copy {a.id} ({a.accession}) prints {a.value:f}; no XBRL print of the cited copy",
+                )
             )
             break
         if bad:
             held.append({"canonical_concept_id": key[0], "period_id": key[1], "reason": bad[0], "detail": bad[1]})
+            continue
+        if fsn_vids:
+            fsn_served += 1
+            out.append(
+                {
+                    **c,
+                    "value": value,
+                    "value_source": c.get("value_source") if new_ids else "fsn_xbrl",
+                    "source_fact_ids": new_ids,
+                    "source_value_ids": sorted(set(c.get("source_value_ids") or []) | set(fsn_vids) | set(extra_vids)),
+                }
+            )
             continue
         if fsn_only is not None:
             fsn_served += 1
@@ -278,7 +316,7 @@ def gate_cells(
             continue
         if single and sign is not None and not extra_vids and c.get("value_source") == "sec_api":
             a = next((s for s in siblings.get(f0.key, ()) if s.id == new_ids[0]), None)
-            fine = finer_print(a, siblings.get(a.key, ()), fsn_of(a)[0]) if a is not None else None
+            fine = finer_print(a, siblings.get(a.key, ()), dcml_of) if a is not None else None
             vid = fsn_of(fine)[1] if fine is not None else None
             if vid is not None:
                 extra_vids.append(vid)
