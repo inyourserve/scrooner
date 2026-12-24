@@ -799,7 +799,11 @@ def _base_name(name: str) -> str:
 def stated_family_concepts(conn: psycopg.Connection, company_id: int) -> set[str]:
     """Concept names of the company's served stated_zero / text_stated / printed_zero values. Such a value carries no
     company_tag_map claim row, so without its concept in the loader's names it is never loaded, never proven, and
-    surfaces as UNCHECKED no_proof_row with a served value (GILD interest_income FY2024, text_stated, outside EXPECTED)."""
+    surfaces as UNCHECKED no_proof_row with a served value (GILD interest_income FY2024, text_stated, outside EXPECTED).
+    The derived-not-printed family is loaded for the same reason (rule derived_parts owns this function: AAR
+    shares_outstanding, 2,135 shown cells with no proof row on 2026-12-22)."""
+    from scrooner_pipeline.proof.derived_parts import DERIVED_NOT_PRINTED_FAMILY
+
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -808,7 +812,7 @@ def stated_family_concepts(conn: psycopg.Connection, company_id: int) -> set[str
             join analytics.canonical_concept cc on cc.id = cf.canonical_concept_id
             where cf.company_id = %s and cf.family = any(%s)
             """,
-            (company_id, list(STATED_FAMILIES)),
+            (company_id, [*STATED_FAMILIES, DERIVED_NOT_PRINTED_FAMILY]),
         )
         return {n for (n,) in cur.fetchall()}
 

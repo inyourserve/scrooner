@@ -1,4 +1,4 @@
--- 0146: index for the latest-13F-window lookup in mapper/expanded_metrics.py::_institutional_ownership_shares.
+-- 0147: index for the latest-13F-window lookup in mapper/expanded_metrics.py::_institutional_ownership_shares.
 -- Draft 2026-12-25 (Data Engineer, M3 readiness). Written, NOT applied.
 --
 -- Why: the lookup `select source_zip ... where company_id = %s group by source_zip order by max(filing_date) desc

@@ -30,10 +30,24 @@ def _lease_text():
     p = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'lease_location_text.csv')
     return {(r['accession'], r['family']): r for r in csv.DictReader(open(p)) if r['location'] == 'outside_debt'} if os.path.exists(p) else {}
 LEASE_TEXT = _lease_text()   # location stated in the filing's own words (COST 'included in other current liabilities and other liabilities')
+MISUSED_DEBT_TAG = {'PrincipalAmountOutstandingOnLoansSecuritized'}   # X161: CPSS 'Securitization trust debt' 2,080,900 (filing 0001683168-17-000507, population audit 2026-12-21): the filer tags a face liability line with the securitized-loan principal element; the label states debt
 NOTDEBT = re.compile(r'(?i)interest payable|accrued interest|operating lease|FairValue|DebtInstrumentCarryingAmount')
 AFFIL = re.compile(r'^(DueToAffiliate\w*|DueToRelatedParties\w*|NotesPayableRelatedParties\w*|DueToOfficersOrStockholders\w*)$')
 REPO = re.compile(r'^(FederalFundsPurchased\w*|SecuritiesSoldUnderAgreementsToRepurchase\w*|SecuritiesLoaned\w*)$')   # secured funding like deposits: never debt (Dhairya ruling 2026-11-14 d)
 LABEL_DEBT = re.compile(r'(?i)\b(debt|borrowings|notes payable|commercial paper|term loans?|senior notes|bonds payable|finance lease|capital lease)\b')
+# a label that names a debt word is a whole debt line ('Long-term debt and lease obligations', ABBV/CAT/BAX), never lease-only
+DEBT_WORD_LB = re.compile(r'(?i)\b(debt|notes?|borrowings?|loans?)\b')
+# a footnote reference '(note 7)', '(Notes 7 and 9)' is not a debt word
+NOTE_REF_LB = re.compile(r'(?i)\(\s*notes?\s*[\w.,\s&-]*\)')
+OP_LEASE_LB = re.compile(r'(?i)\blease (liabilit(y|ies)|obligations?)\b')
+FIN_LEASE_LB = re.compile(r'(?i)finance|financing|capital')
+FIN_LEASE_FACT = re.compile(r'^(FinanceLease|CapitalLease)')
+def operating_lease_line(lb, facts):
+    """X160 (BKTI 2022, population audit 2026-12-21): a face line labelled as a lease liability that names neither finance nor capital, in a
+    filing with no finance/capital lease fact in the column, is the operating lease liability; operating leases are not debt (doc 02 perimeter:
+    debt includes finance and capital leases only), whatever debt-role tag the filer put on it (OtherShortTermBorrowings,
+    LongTermDebtAndCapitalLeaseObligations). A finance/capital lease fact in the column keeps the line (it may hold them)."""
+    return bool(OP_LEASE_LB.search(lb)) and not FIN_LEASE_LB.search(lb) and not DEBT_WORD_LB.search(NOTE_REF_LB.sub(' ', lb)) and not any(FIN_LEASE_FACT.match(t) for t in facts)
 def run(filings, vals, flloc):
     V = {r['a']: r for r in vals}
     out = []
@@ -60,6 +74,8 @@ def run(filings, vals, flloc):
             if l['val'] is None and l['tag'].endswith('Abstract'): continue
             if l['tag'].endswith('Abstract') or NOTDEBT.search(l['tag'] + ' ' + l['lb']): continue
             if DEBT.match(l['tag']): cand.append((l, 'debt-role tag'))
+            elif l['tag'] in MISUSED_DEBT_TAG and LABEL_DEBT.search(l['lb']):
+                cand.append((l, f"X161: face liability line labelled as debt under the asset-side element {l['tag']}"))
             elif AFFIL.match(l['tag']) and LABEL_DEBT.search(l['lb']):
                 cand.append((l, 'debt from affiliates/related parties: the own label names debt'))   # TMUS 'Long-term debt to affiliates'
             elif l['custom'] and (LABEL_DEBT.search(l['lb']) or LABEL_DEBT.search(header)) and not re.search(r'(?i)interest|operating', l['lb'] + ' ' + l['tag']):
@@ -109,6 +125,8 @@ def run(filings, vals, flloc):
             for l, why in cand:
                 v = l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
                 if v is None: flags.append(f"{l['tag']} has no value in this column"); continue
+                if operating_lease_line(l['lb'], vv[col]):
+                    flags.append(f"X160: '{l['lb']}' ({l['tag']}) is an operating lease liability, not debt"); continue
                 nodes.append((l['tag'], v, f"BS R{l['rep']}:{l['ln']}", why + ('' if not l['custom'] else ', custom')))
             # a face debt line whose tag or label names leases already contains them (e.g. LongTermDebtAndCapitalLeaseObligations)
             on_face_lease = any(re.search(r'CapitalLease|FinanceLease|LeaseObligation', t) for t, *_ in nodes) or any(re.search(r'(?i)lease', l['lb']) for l, _ in cand)

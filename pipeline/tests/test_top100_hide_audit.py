@@ -486,9 +486,10 @@ def _shares(fy, display, **kw):
     )
 
 
-def test_hidden_year_reopens_when_its_10k_prints_a_shown_part_tag():
-    # SCHW (approver FAIL a1637b23c): FY2021 shown as issued - treasury; FY2022 hidden verified_absent while the FY2022
-    # 10-K presents 2022-12-31 and prints TreasuryStockShares (a part of the row's shown cell)
+def test_a_derived_cells_parts_are_not_the_rows_line_only_its_own_line_reopens():
+    # rule own_line_only (2026-12-22): FY2021 shown as issued - treasury is a DERIVED value; its parts are other lines,
+    # so the FY2022 10-K printing TreasuryStockShares does not print shares outstanding (FANG gross_profit reopened
+    # by Revenues, ROL interest_expense by InterestIncomeExpenseNet). The row's own family tag still reopens it.
     shown = _shares(
         2021,
         "SHOWN_VALUE",
@@ -499,18 +500,31 @@ def test_hidden_year_reopens_when_its_10k_prints_a_shown_part_tag():
     rows = [shown, hid]
     cols = {SCHW: [_col("0000316709-23-000009", "10-K", "BS", date(2022, 12, 31), 0)]}
     assert ha.printed_year_candidates(rows) == [hid]
-    assert ha.row_tags(rows)[(SCHW, "shares_outstanding")] >= {
-        "CommonStockSharesIssued",
-        "TreasuryStockShares",
-        "CommonStockSharesOutstanding",
+    assert ha.row_tags(rows)[(SCHW, "shares_outstanding")] == {
+        "CommonStockSharesOutstanding"
     }
-    printed = {SCHW: {"0000316709-23-000009": {"TreasuryStockShares"}}}
+    printed = {
+        SCHW: {
+            "0000316709-23-000009": {"TreasuryStockShares", "CommonStockSharesIssued"}
+        }
+    }
+    assert ha.audit_printed_years(rows, printed, cols, {"shares_outstanding"}) == 0
+    assert hid["display"] == "HIDDEN_YEAR"
+    printed = {SCHW: {"0000316709-23-000009": {"CommonStockSharesOutstanding"}}}
     assert ha.audit_printed_years(rows, printed, cols, {"shares_outstanding"}) == 1
-    assert hid["display"] == "OPEN" and hid["hide_class"] == ""
-    assert hid["_reopen_rule"] == ha.RULE_PRINTED_YEAR
-    assert hid["_reopen_accession"] == "0000316709-23-000009"
-    assert "TreasuryStockShares" in hid["evidence"]
-    assert shown["display"] == "SHOWN_VALUE"
+    assert hid["display"] == "OPEN" and hid["_reopen_rule"] == ha.RULE_PRINTED_YEAR
+    assert "CommonStockSharesOutstanding" in hid["evidence"]
+
+
+def test_own_line_tags_single_tag_and_class_members_count_derived_parts_do_not():
+    assert ha.cell_tags({"tag": "us-gaap:InterestExpense"}) == {"InterestExpense"}
+    assert ha.cell_tags({"parts": "abc_InterestExpenseDebt=5@A#R4"}) == {
+        "abc_InterestExpenseDebt"
+    }
+    one = "CommonStockSharesOutstanding[ClassAxis=A]=1@A#R2;CommonStockSharesOutstanding[ClassAxis=B]=2@A#R2"
+    assert ha.cell_tags({"parts": one}) == {"CommonStockSharesOutstanding"}
+    gp = "Revenues=10@A#R4;-CostOfRevenue=6@A#R4"
+    assert ha.cell_tags({"parts": gp, "tag": "Revenues"}) == set()
 
 
 def test_hidden_year_stays_when_no_presenting_filing_prints_the_line():

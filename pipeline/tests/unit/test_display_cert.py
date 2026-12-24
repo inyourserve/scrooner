@@ -264,7 +264,9 @@ def test_debt_lease_inside_a_face_line_by_the_filings_calc_is_not_added():
     assert r.result == "MATCH" and "FinanceLeaseLiability in LongTermDebt" in r.evidence
     # without the calc arc (or an arc of another filing) the note lease is added, as before
     assert dc.check_debt(debt_cell("13632"), facts).result == "MISMATCH"
-    other = dc.dck.CalcArc("0000000000-00-000000", 4, "LongTermDebt", "FinanceLeaseLiability", 1)
+    other = dc.dck.CalcArc(
+        "0000000000-00-000000", 4, "LongTermDebt", "FinanceLeaseLiability", 1
+    )
     assert dc.check_debt(debt_cell("13632"), facts, [other]).result == "MISMATCH"
 
 
@@ -330,9 +332,13 @@ def test_review_finding_in_any_list_makes_the_verdict_review():
     from run.hides. Any REVIEW finding, in any finding list, is REVIEW; FAIL still wins."""
 
     def run(gate=(), hides=()):
-        return dc.Run("PFE", "cov.csv", "0" * 64, "s", {}, gate=list(gate), hides=list(hides))
+        return dc.Run(
+            "PFE", "cov.csv", "0" * 64, "s", {}, gate=list(gate), hides=list(hides)
+        )
 
-    review = dc.Finding("restate", "revenue", "2022", "REVIEW", "no rebuild of the later print")
+    review = dc.Finding(
+        "restate", "revenue", "2022", "REVIEW", "no rebuild of the later print"
+    )
     fail = dc.Finding("gate", "revenue", "2023", "FAIL", "OPEN cell")
     info = dc.Finding("restate", "revenue", "2021", "INFO", "same value")
     assert run().verdict == "PASS"
@@ -1937,7 +1943,6 @@ def test_an_identity_is_used_only_if_it_reproduces_the_shown_value_on_the_base_f
     assert g.severity == "REVIEW" and "absent" in g.detail
 
 
-
 def _restate_dp(dp, rows, shown, parts):
     src = dc.BundleFactSource({"restate_prints": rows})
     return dc.restate_findings(
@@ -1957,7 +1962,9 @@ def test_equity_and_balance_sheet_identities_settle_a_part_the_later_filing_lack
     base = [_rp("StockRepurchasedDuringPeriodValue", "2000000000", "B0")]
     assert _restate_dp("share_buybacks", later + base, "-2000000000", pay) == []
     (f,) = _restate_dp("share_buybacks", later + base, "-1900000000", pay)
-    assert f.severity == "REVIEW"  # the base filing's 2,000 does not reproduce the shown 1,900
+    assert (
+        f.severity == "REVIEW"
+    )  # the base filing's 2,000 does not reproduce the shown 1,900
     restated = [later[0], _rp("StockRepurchasedDuringPeriodValue", "2100000000")]
     (g,) = _restate_dp("share_buybacks", restated + base, "-2000000000", pay)
     assert g.severity == "FAIL" and "StockRepurchasedDuringPeriodValue" in g.detail
@@ -1965,7 +1972,11 @@ def test_equity_and_balance_sheet_identities_settle_a_part_the_later_filing_lack
     rows = [
         _rp("Cash", None),
         _rp("CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", "1414047"),
-        _rp("CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", "1414047", "B0"),
+        _rp(
+            "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+            "1414047",
+            "B0",
+        ),
     ]
     assert _restate_dp("cash_and_equivalents", rows, "1414047", cash) == []
 
@@ -1991,3 +2002,36 @@ def test_an_uncalibrated_identity_falls_through_to_the_next_alternative():
     assert _restate_dp("total_liabilities", rows, "9000000", tl) == []
     (f,) = _restate_dp("total_liabilities", rows[:4], "9000000", tl)
     assert f.severity == "REVIEW" and "does not reproduce" in f.detail
+
+
+def test_a_derived_cells_parts_are_not_the_rows_printed_line():
+    """Rule own_line_only (2026-12-22): gross profit shown as revenue - cost (FANG, EXE) does not make every filing
+    that prints Revenues print gross profit; only the row's own line (GrossProfit) fails a hidden year."""
+    parts = (
+        dc.Part("Revenues", "", D("10"), "A", "R4", 1),
+        dc.Part("CostOfRevenue", "", D("6"), "A", "R4", -1),
+    )
+    shown = dc.Cell(
+        "gross_profit", "2021", "2021-12-31", dc.SHOWN, D("4"), "A", "R4", "", parts
+    )
+    hid = dc.Cell(
+        "gross_profit",
+        "2017",
+        "2017-12-31",
+        dc.HIDDEN_YEAR,
+        None,
+        "",
+        "",
+        "",
+        (),
+        "line_presented_combined",
+    )
+    assert dc.row_tags([shown, hid], "gross_profit") == {"GrossProfit"}
+    ye = {"B": ["2017-12-31|4"]}
+    ok = dc.check_hidden_years([shown, hid], ye, {"B": {"Revenues", "CostOfRevenue"}})
+    assert "FAIL" not in [f.severity for f in ok]
+    bad = dc.check_hidden_years([shown, hid], ye, {"B": {"GrossProfit"}})
+    assert [f.severity for f in bad] == ["FAIL"]
+    assert dc.own_line_tags(["X", "X"]) == {"X"} and dc.own_line_tags([], ["Y"]) == {
+        "Y"
+    }

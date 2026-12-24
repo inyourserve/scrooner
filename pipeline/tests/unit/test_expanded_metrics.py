@@ -375,12 +375,12 @@ _OLD_WINDOW_SQL = """
 @pytest.mark.integration
 def test_latest_window_query_equals_old_group_by_and_uses_the_new_index(isolated_database_url):
     """The ordered LIMIT 1 picks the same source_zip as the old group-by on every shape (nulls, one window, many,
-    a null-dated row in the newest window), and its plan is an index scan on the 0146 index."""
+    a null-dated row in the newest window), and its plan is an index scan on the 0147 index."""
     from pathlib import Path
 
     import psycopg
 
-    mig = Path(__file__).resolve().parents[2] / "db/pending/0146_institutional_ownership_latest_window_index.sql"
+    mig = Path(__file__).resolve().parents[2] / "db/pending/0147_institutional_ownership_latest_window_index.sql"
     index_sql = mig.read_text().split("set statement_timeout = 0;")[1]
     cases = {
         1: [("z1", "2025-03-01"), ("z2", "2025-06-01"), ("z2", "2025-05-01"), ("z1", None)],

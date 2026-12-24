@@ -2226,12 +2226,26 @@ def _year_end(entry: str) -> tuple[str, int | None]:
     return d, (int(q) if q else None)
 
 
+def own_line_tags(
+    part_tags: Iterable[str], tag_tags: Iterable[str] = ()
+) -> frozenset[str]:
+    """The tags of a shown cell's OWN line, the one definition the approver (row_tags) and the hide audit (rule 4)
+    share: the cell's single tag, or its parts when every part is the same tag (class members of one line). A cell
+    whose parts name two or more tags is a derived value: its parts are other lines (revenue under gross profit, net
+    interest under interest expense, issued and treasury under shares outstanding), and a filing that prints one of
+    them does not print the row (rule own_line_only, 2026-12-22). Pure."""
+    parts = {t for t in part_tags if t}
+    if len(parts) >= 2:
+        return frozenset()
+    return frozenset(parts or {t for t in tag_tags if t})
+
+
 def row_tags(cells: list[Cell], dp: str) -> frozenset[str]:
-    """The tags that print this row: its tag family plus every tag its shown cells cite."""
+    """The tags that print this row: its tag family plus the own-line tag of every shown cell (own_line_tags)."""
     tags = set(HIDE_FAMILY.get(dp, ())) | set(YEAR_HIDE_FAMILY.get(dp, ()))
     for c in cells:
         if c.data_point == dp and c.display == SHOWN:
-            tags |= {t.tag for t in terms(c) if t.tag}
+            tags |= own_line_tags(t.tag for t in terms(c))
     return frozenset(tags)
 
 
@@ -2548,32 +2562,74 @@ def certify(
     store: dck.SourceStore | None = None,
     sample: list[Cell] | None = None,
     finding_reads: dict[tuple[str, str, str], dck.Read] | None = None,
+    strict_reads: bool = True,
 ) -> Run:
     """Run every check (_certify), then settle census REVIEW findings with the approver's finding reads
     (draw_check.load_finding_reads; apply_finding_reads)."""
     run = _certify(
         ticker, cik, coverage, source, seed, mechanical, reads, store, sample
     )
-    return apply_finding_reads(run, finding_reads or {})
+    return apply_finding_reads(run, finding_reads or {}, strict_reads)
 
 
 def _read_note(r: dck.Read) -> str:
     return f"filing read {r.verdict} ({r.check}, {r.reader}): {r.evidence}"
 
 
-def apply_finding_reads(run: Run, reads: dict[tuple[str, str, str], dck.Read]) -> Run:
+def cell_fingerprint(c: Cell) -> tuple[str, str, str, str]:
+    """The content a filing read is about: (value, accession, period end, tag; the part tags joined by '+' for a summed
+    cell). The reads file carries it as cell_value, cell_accession, cell_period, cell_tag (draw_check.CELL_COLS)."""
+    v = "" if c.value is None else format(c.value.normalize(), "f")
+    return (
+        v,
+        c.accession,
+        c.period_end,
+        c.tag or "+".join(p.tag for p in c.parts),
+    )
+
+
+def read_names_cell(r: dck.Read, c: Cell | None) -> bool:
+    """True when the read is not content-keyed (legacy: the file's coverage sha is the key) or its fingerprint equals the
+    current cell's content (value compared as a number, the rest exactly). A content-keyed read of a cell whose value,
+    accession, period or tag changed is stale: it does not settle the new cell."""
+    if not r.cell:
+        return True
+    if c is None:
+        return False
+    try:
+        same = Decimal(r.cell[0].replace(",", "")) == (
+            c.value if c.value is not None else Decimal("NaN")
+        )
+    except ArithmeticError:
+        return False
+    return same and r.cell[1:] == cell_fingerprint(c)[1:]
+
+
+def apply_finding_reads(
+    run: Run, reads: dict[tuple[str, str, str], dck.Read], strict: bool = True
+) -> Run:
     """Each finding read (reads file check != drawn) settles exactly the one open census finding with its check and
     key: restate (a REVIEW restate finding in gate), hidden_row / hidden_year (a REVIEW hide finding; a hidden_row
     key's fiscal_year is '*'), debt (a REVIEW total_debt census year), derived (a LOCATOR/NOT_FOUND derived-census
     cell). MATCH keeps the finding and marks it read-settled (the verdict no longer holds on it); MISMATCH turns it
     into FAIL (a MISMATCH census cell). A read that matches no open finding raises: a typo must fail loudly, never
-    certify silently (approver proposal 2026-12-21: PFE share_buybacks FY2023-24, shares_outstanding FY2025)."""
+    certify silently (approver proposal 2026-12-21: PFE share_buybacks FY2023-24, shares_outstanding FY2025).
+
+    A content-keyed read (dck.Read.cell) settles the finding only while the current cell has that content (value,
+    accession, period, tag); a changed cell leaves the finding open and the read is reported stale in its detail.
+    strict=False (the weekly re-check, which loads every read of a company across coverage shas) lets a read whose
+    finding no longer exists go unused instead of raising: the cell is now clean or no longer shown."""
     used: set[tuple[str, str, str]] = set()
+    stale: list[tuple[str, str, str]] = []
+    by_key = {c.key: c for c in run.cells}
 
     def take(chk: str, key: tuple[str, str]) -> dck.Read | None:
         r = reads.get((chk, *key))
         if r is not None:
             used.add((chk, *key))
+            if not read_names_cell(r, by_key.get(key)):
+                stale.append((chk, *key))
+                return None
         return r
 
     def settle_finding(f: Finding) -> Finding:
@@ -2624,7 +2680,17 @@ def apply_finding_reads(run: Run, reads: dict[tuple[str, str, str], dck.Read]) -
             )
         derived.append(c)
     run.derived = derived
-    orphans = sorted(set(reads) - used)
+    for chk, dp, fy in stale:
+        note = f"stale filing read ignored: the cell no longer has the content that was read ({chk} {dp} {fy})"
+        for lst in (run.gate, run.hides):
+            for i, f in enumerate(lst):
+                if (f.check, f.data_point, f.fiscal_year) == (
+                    chk,
+                    dp,
+                    fy,
+                ) and note not in f.detail:
+                    lst[i] = replace(f, detail=f"{f.detail}; {note}")
+    orphans = sorted(set(reads) - used) if strict else []
     if orphans:
         raise ValueError(
             f"{run.ticker}: {len(orphans)} finding read(s) match no open REVIEW finding of that check, first "

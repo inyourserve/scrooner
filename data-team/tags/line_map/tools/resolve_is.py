@@ -22,6 +22,7 @@ IE_TAG = re.compile(r'^(InterestExpense\w*|FinanceLeaseAndFinancingObligationInt
 IE_LB = re.compile(r'(?i)^(total )?(interest expense|interest and debt expense|interest on|finance lease interest|interest cost)|^interest( and amortization of debt)?$|^(debt|capital leases?|finance leases?|long-term debt)$')
 II_TAG = re.compile(r'^(InvestmentIncomeInterest|InterestIncomeOther|InterestAndDividendIncomeOperating|InvestmentIncomeInterestAndDividend|InterestIncomeOperating|InterestIncomeNonoperating|InterestAndOtherIncomeAbstract|InterestIncome\w*|InvestmentIncomeDividend|InvestmentIncomeNet)$')
 II_LB = re.compile(r'(?i)^(?!investment income and other)(interest income|investment income|interest and dividend income|dividend and interest income|interest and investment income)')
+GROSS_IE_FAMILY = ('InterestExpense', 'InterestExpenseNonoperating', 'InterestExpenseDebt', 'InterestAndDebtExpense', 'InterestExpenseOperating', 'InterestExpenseBorrowings')
 NET_TAG = re.compile(r'^(InterestIncomeExpenseNet|InterestIncomeExpenseNonoperatingNet|InterestAndOtherIncome|InterestIncomeExpenseAfterProvisionForLoanLoss|InvestmentIncomeInterestAndDebtExpense)$')
 NET_LB = re.compile(r'(?i)interest.*(and other|net)|net.*interest|interest and other|other.*interest')
 
@@ -207,7 +208,7 @@ def resolve_band(L, arcs, notes, acc=None):
         out['interest_expense'] = mk('interest_expense', 'mapped' if len(ie) == 1 else 'component_sum', ie, f"{where}: interest expense line(s), gross", flags='band')
     elif nt or mx:
         src = next((l for l in nt + mx if re.search(r'(?i)\bexpense\b', l['lb'] or '')), (nt + mx)[0])   # the expense line, not 'interest and other income'
-        cands = [t for t in ('InterestExpense', 'InterestExpenseNonoperating', 'InterestExpenseDebt', 'InterestAndDebtExpense') if notes.get((t, 4)) is not None]
+        cands = [t for t in GROSS_IE_FAMILY if notes.get((t, 4)) is not None]   # X153: the whole gross interest-expense family of roles.csv, not four elements (AGCO FY2025 InterestExpenseOperating)
         own = {l['tag'] for l in nt + mx}
         note_ie = next((t for t in cands if t not in own), None) or next(iter(cands), None)   # LIN: a gross tag other than the net line's own tag wins; MCD 'net of capitalized interest' keeps its own
         if note_ie:

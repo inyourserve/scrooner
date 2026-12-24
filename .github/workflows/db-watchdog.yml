@@ -1,0 +1,82 @@
+name: DB connection watchdog
+
+# Added 2026-12-25 after the 2026-12-22..24 outage: pg_stat_activity filled max_connections, Supavisor answered
+# "EAUTHQUERY authentication query failed" to every client for ~66 hours and the only signal was a generic issue.
+# Every 15 minutes: ONE read-only connection (connect_timeout 15s, statement_timeout 10s), counts sessions and the top
+# holders by (application_name, state, age), never query text, never terminates a session. ONE issue is opened or
+# updated when the connection fails, or when connections > 70 on two consecutive runs; it is closed on recovery.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: db-watchdog
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the Postgres driver
+        run: pip install --quiet "psycopg[binary]"
+      - name: Previous reading
+        uses: actions/cache/restore@v4
+        with:
+          path: state/previous.json
+          key: db-watchdog-none
+          restore-keys: db-watchdog-
+      - name: Probe
+        run: |
+          mkdir -p state
+          python3 scripts/ci/db_watchdog.py probe --out state/current.json
+      - name: Decide
+        id: decide
+        run: |
+          echo "verdict=$(python3 scripts/ci/db_watchdog.py decide --previous state/previous.json --current state/current.json --limit 70)" >> "$GITHUB_OUTPUT"
+          cp state/current.json state/previous.json
+      - name: Save this reading for the next run
+        uses: actions/cache/save@v4
+        with:
+          path: state/previous.json
+          key: db-watchdog-${{ github.run_id }}
+      - name: Open, update or close the ONE issue
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERDICT: ${{ steps.decide.outputs.verdict }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="DB connection saturation / unreachable"
+          num=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [ "$VERDICT" = "alert" ]; then
+            body=$(python3 - <<'PY'
+          import json
+          r = json.load(open("state/current.json"))
+          if not r["ok"]:
+              print("The connection FAILED:\n\n    " + r["error"])
+          else:
+              print(f"{r['connections']} of {r['max_connections']} connections (alert above 70 on two consecutive runs).")
+              print("\n| application_name | state | sessions | oldest age (s) |\n|---|---|---|---|")
+              for h in r["holders"]:
+                  print(f"| {h['application_name']} | {h['state']} | {h['sessions']} | {h['oldest_age_s']} |")
+          print("\nNo session was terminated by this check. Runbook: doc/infra/DB-CONNECTION-RUNBOOK.md")
+          PY
+            )
+            body="$body"$'\n\n'"Run: $RUN_URL"
+            if [ -n "$num" ]; then gh issue comment "$num" --body "$body"
+            else gh issue create --title "$title" --body "$body"; fi
+          elif [ "$VERDICT" = "recovered" ] && [ -n "$num" ]; then
+            gh issue close "$num" --comment "Connection count back under the limit and the connection works: $RUN_URL"
+          fi

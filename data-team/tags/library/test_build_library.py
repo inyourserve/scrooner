@@ -113,3 +113,17 @@ def test_version_check_fails_when_the_library_is_older_than_the_resolver(tmp_pat
 def test_committed_library_is_built_for_the_newest_resolver_version():
     """The CI gate (also `build_library.py --check-version`): every resolver release rebuilds the library."""
     assert B.check_version() == ''
+
+
+def test_browser_page_embeds_compressed_rows_and_stays_small(tmp_path, monkeypatch):
+    """browser.html is committed to git (limit 5 MB, founder rule 2026-11-20): the rows ride inside it gzip+base64,
+    inflate to exactly the rows, and the page is far smaller than the raw JSON."""
+    import base64, gzip, re
+    rows = [{'element': f'El{i}', 'quality': 'q', 'data_point': 'revenue', 'known_problems': 'lorem ipsum dolor ' * 5} for i in range(20000)]
+    monkeypatch.setattr(B, 'OUT', str(tmp_path))
+    B.write_browser(rows, {'built': 'd', 'resolver_version': 'v', 'coverage_pct': 1})
+    page = (tmp_path / 'browser.html').read_text(encoding='utf-8')
+    m = re.search(r'const B64="([A-Za-z0-9+/=]+)"', page)
+    assert m and 'DecompressionStream' in page
+    assert json.loads(gzip.decompress(base64.b64decode(m.group(1)))) == rows
+    assert len(page.encode()) < 0.2 * len(json.dumps(rows))

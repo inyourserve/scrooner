@@ -536,7 +536,7 @@ def _institutional_ownership_shares(
         # same arbitrary choice between windows tied on the date). Written as a plain ordered
         # LIMIT 1 so it is one index-only probe on
         # idx_institutional_ownership_company_filing_date (company_id, filing_date desc nulls
-        # last) include (source_zip) (migration 0146); the group-by had to read every row of a
+        # last) include (source_zip) (migration 0147); the group-by had to read every row of a
         # large company from the heap and hit the 120 s statement timeout (2026-12-24).
         cur.execute(LATEST_WINDOW_SQL, (company_id,))
         row = cur.fetchone()

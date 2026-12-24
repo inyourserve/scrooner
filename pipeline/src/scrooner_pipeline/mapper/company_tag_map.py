@@ -2261,6 +2261,40 @@ def resolve_for_company(
     # resolver direct, derived quarter, derived-not-printed), and a second copy rolled the whole company back
     # (UniqueViolation, WDC/KLAC 2026-12-06). One winner per key, chosen by one_cell_per_key's rule, before any write.
     cells = one_cell_per_key(cells, stats, filed_by_accession)
+    # the authority gate (mapper/cell_rules.authority_gate), the ONE check every cell passes before the write: a cited
+    # core.fact must be authoritative (hard rule; else the same number's authoritative copy is cited, or the cell is HELD),
+    # and a coarser-rounded later comparative serves the own-period print at full precision (decision 12, rule 3)
+    from scrooner_pipeline.mapper import cell_rules as _cr
+
+    cells = _cr.authority_gate(conn, cells, stats)
+    _blank_keys = {
+        (b.get("canonical_concept_id"), b.get("period_id")) for b in stats["blanks"]
+    }
+    for h in stats["authority_held"]:
+        if (h["canonical_concept_id"], h["period_id"]) in _blank_keys or h[
+            "period_id"
+        ] not in periods:
+            continue
+        pstart, pend, ptype = periods[h["period_id"]]
+        grain = _grain(pstart, pend, ptype)
+        if grain is None:
+            continue
+        stats["blanks"].append(
+            {
+                "canonical_concept_id": h["canonical_concept_id"],
+                "concept_name": concept_info[h["canonical_concept_id"]][0],
+                "period_id": h["period_id"],
+                "state": "defect",
+                "defect_class": "guard_hidden",
+                "owner": "data_engineer_l1",
+                "reason_code": h["reason"],
+                "reason": h["detail"],
+                "rule_id": RULE_ID,
+                "period_start": pstart,
+                "period_end": pend,
+                "grain": grain,
+            }
+        )
     targets = set(managed_concept_ids)
     for r in rows:
         targets.update(

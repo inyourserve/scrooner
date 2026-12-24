@@ -41,6 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--list-ids", action="store_true")
     ap.add_argument("--coverage", type=Path, help="current coverage export (per-cell)")
     ap.add_argument("--live", action="store_true", help="read fsn.* over DATABASE_URL")
+    ap.add_argument("--reads-dir", type=Path, default=APPROVALS / "reads")
     ap.add_argument("--out-dir", type=Path, default=APPROVALS / "regressions")
     ap.add_argument("--date", default=date.today().isoformat())
     a = ap.parse_args(argv)
@@ -72,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
             Path(tmp),
             a.out_dir,
             a.date,
+            a.reads_dir,
         )
     for r in results:
         line = f"{r.ticker} {r.status}: {r.detail}" + (
