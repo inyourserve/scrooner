@@ -11,13 +11,36 @@ invalid top-level YAML. A real script file has no such conflict
 between YAML's indentation rules and Python's own."""
 
 import json
+import os
+import re
 import subprocess
 import sys
+
+# A database that cannot be reached is escalated on the FIRST failed run (2026-12-22..24 outage: Supavisor
+# EAUTHQUERY for ~66 hours while the generic "3 of 5 failed" rule kept waiting).
+DB_FAILURE = re.compile(
+    r"EAUTHQUERY|Failed to connect to database|connection to database not available|"
+    r"connection to server .* failed|could not connect to server|connection timeout expired|\{:error, :timeout\}",
+    re.I,
+)
+
+
+def db_failure_line(log_text: str) -> str | None:
+    """First log line that shows the database was unreachable, or None."""
+    for line in log_text.splitlines():
+        if DB_FAILURE.search(line):
+            return re.sub(r"^\S+Z\s+", "", line).strip()[:300]
+    return None
+
+
+def latest_failed_run_db_line(run_id: str) -> str | None:
+    log = subprocess.run(["gh", "run", "view", run_id, "--log-failed"], capture_output=True, text=True)
+    return db_failure_line(log.stdout) if log.returncode == 0 else None
 
 
 def main(workflow_file: str) -> int:
     result = subprocess.run(
-        ["gh", "run", "list", "--workflow", workflow_file, "--limit", "5", "--json", "conclusion,createdAt,event"],
+        ["gh", "run", "list", "--workflow", workflow_file, "--limit", "5", "--json", "conclusion,createdAt,event,databaseId"],
         capture_output=True, text=True,
     )
     runs = json.loads(result.stdout) if result.returncode == 0 and result.stdout.strip() else []
@@ -43,6 +66,15 @@ def main(workflow_file: str) -> int:
         return 0
     scheduled = judged
     failures = [r for r in scheduled if r.get("conclusion") != "success"]
+    if scheduled[0].get("conclusion") != "success" and scheduled[0].get("databaseId"):
+        line = latest_failed_run_db_line(str(scheduled[0]["databaseId"]))
+        if line:
+            print(f"  DATABASE UNREACHABLE in the latest run: {line}")
+            out = os.environ.get("DB_FAILURE_FILE")
+            if out:
+                with open(out, "a", encoding="utf-8") as fh:
+                    fh.write(f"- `{workflow_file}`: {line}\n")
+            return 1
     if len(failures) == len(scheduled):
         print("  ALL recent scheduled runs failed")
         return 1
