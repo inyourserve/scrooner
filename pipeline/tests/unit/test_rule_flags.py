@@ -121,6 +121,7 @@ def test_recompute_workflow_has_the_rules_input_and_validates_it_in_every_job():
     switch = re.compile(r'^\s*SCROONER_RULES_ENABLED: "(handoff\.storage@1)?"$', re.M)
     writers = {
         "resolver-data-refresh.yml",
+        "resolver-rediff.yml",
         "top100-flow.yml",
         "pipeline-orchestrator.yml",
         "tag-library-learn.yml",

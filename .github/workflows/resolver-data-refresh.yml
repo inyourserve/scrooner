@@ -24,7 +24,8 @@ name: Resolver data refresh (new fix files or new extract -> resolver with curre
 # Push: reset to origin/main and recompute on every try (idempotent; a rule release that lands meanwhile is never overwritten),
 # up to 30 tries. A push made with GITHUB_TOKEN starts no workflow, so after the push this dispatches top100-auto-trigger
 # (its own switches AUTO_LOOP / AUTO_FLOW_ON_RESOLVER still decide) and tag-library-auto-rebuild explicitly.
-# Logic and tests: data-team/tags/line_map/tools/data_refresh.py, test_data_refresh.py. No database secret.
+# Logic and tests: data-team/tags/line_map/tools/data_refresh.py, test_data_refresh.py. The database secret is used by one
+# step only, read-only, to refuse a stale extract.
 # Kill switch: repo variable AUTO_RESOLVER_REFRESH = "false" stops the automatic runs (unset = on); dispatch still works.
 # Backlog drain (2026-12-06; 1,655 blocked_on_resolver items at ONE 60-company batch per daily orchestrator run = ~28 days):
 #   the orchestrator dispatches the first batch with `queue` = the rest of its rank-ordered list; after a run that ends clean
@@ -153,6 +154,8 @@ jobs:
         env:
           SCIKS: ${{ steps.s.outputs.sciks }}
           MODE: ${{ steps.s.outputs.mode }}
+          # this step only: a REUSED extract is checked against today's filing ownership (one read-only query)
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
           set -eu
           EXW=pipeline-standard-extract.yml
@@ -166,15 +169,17 @@ jobs:
           RUN=""
           if [ -n "$IN_EXTRACT" ]; then
             [ -d "$W/ext-$IN_EXTRACT" ] || gh run download "$IN_EXTRACT" --repo "$REPO" -n "standard-extract-$IN_EXTRACT" -D "$W/ext-$IN_EXTRACT"
-            python3 "$T" covers "$W/ext-$IN_EXTRACT/manifest.json" "$SCIKS" && RUN=$IN_EXTRACT
-            if [ -z "$RUN" ]; then echo "::error::extract run $IN_EXTRACT does not hold every scope CIK ($SCIKS)"; exit 1; fi
+            python3 "$T" covers "$W/ext-$IN_EXTRACT/manifest.json" "$SCIKS" \
+              && python3 "$T" fresh --extract "$W/ext-$IN_EXTRACT" --ciks "$SCIKS" && RUN=$IN_EXTRACT
+            if [ -z "$RUN" ]; then echo "::error::extract run $IN_EXTRACT does not hold every scope CIK ($SCIKS), or is stale"; exit 1; fi
           else
             # wait (cap 120 min) for an unfinished extract first: it is usually this batch's prefetch
             for i in $(seq 1 120); do busy || break; [ "$i" = 1 ] && echo "an extract run is unfinished: waiting for it"; sleep 60; done
             for id in $(gh run list --repo "$REPO" --workflow "$EXW" --branch main --status success --limit 8 --json databaseId --jq '.[].databaseId'); do
               gh run download "$id" --repo "$REPO" -n "standard-extract-$id" -D "$W/ext-$id" 2>/dev/null || { echo "run $id: artifact gone"; continue; }
-              if python3 "$T" covers "$W/ext-$id/manifest.json" "$SCIKS"; then RUN=$id; break; fi
-              echo "run $id does not hold every scope CIK"; rm -rf "$W/ext-$id"
+              if python3 "$T" covers "$W/ext-$id/manifest.json" "$SCIKS" \
+                && python3 "$T" fresh --extract "$W/ext-$id" --ciks "$SCIKS"; then RUN=$id; break; fi
+              echo "run $id does not hold every scope CIK, or is stale"; rm -rf "$W/ext-$id"
             done
           fi
           if [ -z "$RUN" ]; then

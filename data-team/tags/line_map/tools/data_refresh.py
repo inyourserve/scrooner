@@ -451,6 +451,28 @@ def cmd_refused(a):
     print(f"recorded a refusal for {len(reasons)} companies in {refusals.LEDGER}")
 
 
+def cmd_fresh(a):
+    """Exit 0 when a REUSED extract still matches who owns which filing (orchestrator/ownership.py): one made before an
+    ownership change, or before a new annual filing, would write the old rows back. Reads DATABASE_URL, read-only."""
+    import psycopg
+    from scrooner_pipeline.orchestrator import ownership
+    with psycopg.connect(os.environ['DATABASE_URL']) as conn:
+        conn.read_only = True
+        own = ownership.load(conn)
+    stale = stale_extract_companies(own, json.load(open(Path(a.extract) / 'filings.json')), a.ciks.split(','))
+    for c, why in stale.items():
+        print(f'extract is stale for CIK {c}: it {why}')
+    sys.exit(1 if stale else 0)
+
+
+def stale_extract_companies(own, filings, ciks) -> dict[str, str]:
+    by: dict[str, dict[str, str]] = {}
+    for f in filings:
+        by.setdefault(str(f['cik']).zfill(10), {})[f['a']] = f.get('p') or ''
+    want = [c.strip().zfill(10) for c in ciks if c.strip()]
+    return {c: why for c in want if c in by and (why := own.stale_extract(c, by[c]))}
+
+
 def cmd_changelog(a):
     repo, work = Path(a.repo), Path(a.work)
     p = repo / 'data-team' / 'tags' / 'line_map' / 'CHANGELOG.md'
@@ -465,6 +487,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sub = ap.add_subparsers(dest='cmd', required=True)
     s = sub.add_parser('fsn-new-ciks'); s.add_argument('fsn_rows'); s.add_argument('--repo', default=str(REPO))
+    s = sub.add_parser('fresh'); s.add_argument('--extract', required=True); s.add_argument('--ciks', required=True)
     s = sub.add_parser('covers'); s.add_argument('manifest'); s.add_argument('ciks')
     s = sub.add_parser('next-version'); s.add_argument('--repo', default=str(REPO))
     s = sub.add_parser('changed'); s.add_argument('--repo', default=str(REPO))
@@ -481,6 +504,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.cmd == 'fsn-new-ciks':
         print(','.join(c.lstrip('0') for c in new_filing_ciks(latest_by_cik(resolver_dir(Path(a.repo))), read_csv(Path(a.fsn_rows)))))
+    elif a.cmd == 'fresh':
+        cmd_fresh(a)
     elif a.cmd == 'covers':
         sys.exit(0 if covers(json.load(open(a.manifest))['ciks'], [c for c in a.ciks.split(',') if c.strip()]) else 1)
     elif a.cmd == 'changed':
