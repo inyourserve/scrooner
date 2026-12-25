@@ -601,6 +601,8 @@ NARROW_TRADE_AR = "AccountsReceivableNetCurrent"
 NON_TRADE_RECEIVABLE = re.compile(
     r"(?i)\b(investments?|securities) sold\b|from the sale of|commercialization rights|\bfutures\b|\bderivative"
     r"|accrued interest|\binterest receivable|consolidated funds|income tax|\bbrokerage\b|\bbrokers?\b|clearing"
+    # PFLT 2022-09-30 (BDC): 'Distribution receivable' is investment income due from portfolio companies, never a trade receivable
+    r"|^\s*(dividends? (and )?)?distributions? receivable|^\s*dividends? receivable"
 )
 
 

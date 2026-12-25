@@ -43,3 +43,15 @@ def test_x201_capex_is_held_when_a_mixed_tenant_improvement_line_sits_beside_oth
                       (35, 'PaymentsForBuildingImprovements', True, False, 'Investments in building improvements', 45790000)] + CF_TOTALS)
     r = resolve_cf.resolve_cf(f, {})['capex']
     assert r['status'] == 'combined' and r['value'] is None and 'combined_leasing_costs' in r['flags']
+
+
+# ---- X202 PFLT: the FY2023 10-K (0000950170-23-068908) R2 lines 16-18 filled FY2022 accounts receivable with its distribution line
+def test_x202_distribution_receivable_is_never_accounts_receivable():
+    import resolve_bs
+    f = filing('BS', [(16, 'InterestReceivable', False, False, 'Interest receivable', 10423000),
+                      (17, 'ReceivableInvestmentSale', False, False, 'Receivable for investments sold', 0),
+                      (18, 'DistributionsReceivable', True, False, 'Distribution receivable', 565000),
+                      (30, 'Assets', False, False, 'Total assets', 1000000000)])
+    assert resolve_bs.resolve_family(f, {})['accounts_receivable']['status'] == 'not_presented'
+    from scrooner_pipeline.mapper.cell_rules import non_trade_receivable
+    assert not non_trade_receivable('Accounts, notes and dividends receivable, net')
