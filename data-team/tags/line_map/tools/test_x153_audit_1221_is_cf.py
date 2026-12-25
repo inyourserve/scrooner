@@ -91,16 +91,17 @@ def _epd_row():
                 nodes='DepreciationAndAccretion=1797.0000 [R6.htm:4] | why: face prints only the combined line', flags='roles;da_incl_accretion', why='x')
 
 
-def test_x153_da_adds_the_printed_amortization_addbacks():
+def test_x153_da_line_holding_accretion_stays_open_x200():
+    # X200 (Dhairya ruling 2026-12-25) supersedes X153 for a line that holds accretion: 'Depreciation and accretion' plus the amortization
+    # add-backs is never served as D&A; the cell stays OPEN (combined). Mutation: without the X200 guard it is served 1797 + 177 + 232
     r = RA.apply_combined_badged_lines([_epd_row()], [dict(a='A1', lines=EPD_CF, calc='')])[0]
-    assert r['status'] == 'component_sum' and r['value'] == D(1797 + 177 + 232)   # debt-issuance amortization is not D&A
-    assert any(x.startswith('combined:Depreciation and accretion plus') for x in r['flags'].split(';'))
+    assert r['status'] == 'combined' and r['value'] is None
 
 
-def test_x153_a_line_that_names_amortization_takes_no_addbacks():
+def test_x153_a_line_that_names_amortization_and_accretion_stays_open_x200():
     cf = EPD_CF.replace('Depreciation and accretion', 'Depreciation, amortization and accretion')
     r = RA.apply_combined_badged_lines([_epd_row()], [dict(a='A1', lines=cf, calc='')])[0]
-    assert r['value'] == D(1797) and r['status'] == 'mapped'
+    assert r['status'] == 'combined' and r['value'] is None
 
 
 # ---- fix 2026-12-25 (Dhairya population diff): TWLO FY2020 'Purchases of long-lived and intangible assets' (PP&E element) 59.1M stays capex

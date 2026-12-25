@@ -2923,6 +2923,7 @@ def apply_combined_badged_lines(rows, filings):
         dp = r['data_point']
         if r.get('status') != 'combined' or dp not in eligible or (r.get('column') or 'own') != 'own' or r['accession'] not in F: continue
         if {'cor_structure', 'opex_structure'} & set((r.get('flags') or '').split(';')): continue   # X151 opened it on structure
+        if 'da_incl_accretion' in (r.get('flags') or '').split(';'): continue   # X200: a D&A line holding accretion or impairments stays OPEN
         got = _combined_line(r, F[r['accession']])
         if not got: continue
         neg, tag, num, rep, ln = got
