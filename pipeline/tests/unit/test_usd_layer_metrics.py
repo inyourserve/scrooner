@@ -62,7 +62,7 @@ def test_usd_context_is_off_while_the_switch_is_off(monkeypatch):
         def cursor(self):
             raise AssertionError("no read while the switch is off")
 
-    monkeypatch.setattr(rcur, "USD_LAYER_SERVES", False)
+    assert rcur.USD_LAYER_SERVES is False
     assert pm._usd_context(Boom(), 1) is None
 
 

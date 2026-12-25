@@ -3,48 +3,13 @@ the class `non_usd_reporting`; share counts follow the normal rules. Mutation ch
 is_monetary test, or the _family_hit guard and these fail."""
 
 import re
-from datetime import date
-from decimal import Decimal as D
 from pathlib import Path
 
-import pytest
-
-from scrooner_pipeline.common import fx_convert as fx
 from scrooner_pipeline.common import reporting_currency as rc
 from scrooner_pipeline.mapper import cell_display_state as cds
 from scrooner_pipeline.mapper import top100_coverage as t100
 
 DB = Path(__file__).resolve().parents[2] / "db"
-SERVES = rc.USD_LAYER_SERVES  # the committed value, read before the fixture below patches it
-
-
-@pytest.fixture(autouse=True)
-def _switch_off(monkeypatch):
-    """The tests below pin the hide path (the switch off); a test of the serving path turns it on itself."""
-    monkeypatch.setattr(rc, "USD_LAYER_SERVES", False)
-
-
-def test_a_non_usd_cell_is_shown_natively_and_its_usd_figure_carries_the_converted_badge(monkeypatch):
-    monkeypatch.setattr(rc, "USD_LAYER_SERVES", SERVES)
-    assert SERVES is True  # the founder-approved flip (2026-12-25)
-    # Canopy Growth FY2026 net revenue, CAD as printed (10-K 0001193125-26-270260 R4)
-    native = D("284603000")
-    rows = [_cell("revenue", shown_value=str(native), _badge="as_printed", period_end="2026-03-31")]
-    t100.attach_non_usd(rows, {1: "CAD"})
-    t100.apply_display(rows)
-    assert rows[0]["display"] == t100.SHOWN_VALUE and rows[0]["hide_class"] == ""
-    state = dict(zip(cds.COLUMNS + cds.BADGE_COLUMNS + cds.CURRENCY_COLUMNS, cds.state_rows(rows, [], "run", "v")[0]))
-    assert (state["display"], state["value"], state["reporting_currency"]) == (t100.SHOWN_VALUE, native, "CAD")
-    assert state["badge"] == "as_printed" and state["hide_class"] is None
-    table = fx.build_table(
-        [fx.Rate(date(2025, 4, 1), "CAD", D("1.25"), "ccy_per_usd"), fx.Rate(date(2026, 3, 31), "CAD", D("1.25"), "ccy_per_usd")]
-    )
-    monkeypatch.setattr(fx, "MIN_DURATION_COVERAGE", D(0))  # two fixture rates, not a full year
-    monkeypatch.setattr(fx, "MAX_INSTANT_GAP_DAYS", 7)
-    usd = fx.convert(state["value"], state["reporting_currency"], "money", fx.DURATION, table, date(2026, 3, 31), date(2025, 4, 1))
-    assert usd.usd_value == D("227682400.0")
-    assert usd.badge == "converted:CAD→USD@0.8 (Federal Reserve H.10 avg of 2 daily rates 2025-04-01..2026-03-31)"
-    assert state["value"] == native  # the conversion is derived: the cell keeps the printed figure
 
 
 def test_currency_of_uom():

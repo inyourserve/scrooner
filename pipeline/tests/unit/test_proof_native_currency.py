@@ -1,5 +1,5 @@
 """The proof reads ONE currency per filing (USD layer decision 2026-12-25): the filing's own reporting currency, never a mix.
-USD_LAYER_SERVES False keeps the unit-strict USD proof (the switch is True since 2026-12-25). Mutation checks: hard-code USD in find_value/uom_matches/dims, or ignore
+USD_LAYER_SERVES False keeps the unit-strict USD proof. Mutation checks: hard-code USD in find_value/uom_matches/dims, or ignore
 the switch in fsn_db.filing_currency, and these fail."""
 
 from datetime import date
@@ -49,7 +49,6 @@ def test_structure_value_and_dims_follow_the_currency():
 
 
 def test_filing_currency_is_usd_until_the_switch(monkeypatch):
-    monkeypatch.setattr(rcur, "USD_LAYER_SERVES", False)
     s = _s("USD")
     s.num.pop(("Assets", DD, 0))
     s.num[("Assets", DD, 0)].append(NumValue("Assets", "v", DD, 0, "EUR", D("1"), None))

@@ -2,10 +2,10 @@
 2026-12-25 reporting-currency decision keeps this detector and adds the native currency and a derived USD layer, design note
 data-team/strategy/reporting-currency-design.md).
 
-While USD_LAYER_SERVES is False, a company whose financial statements are reported in another currency has its MONETARY
+V1 is English and USD only (CLAUDE.md). A company whose financial statements are reported in another currency has its MONETARY
 cells (money and per-share data points) not served, with the display reason `non_usd_reporting` (hide class HC_NON_USD in
-mapper/top100_coverage.py, consumed by apply_display). While True (now), those cells follow the normal proof rules in the native
-currency. Share counts are not monetary and follow the normal rules either way.
+mapper/top100_coverage.py, consumed by apply_display). No FX conversion and no own-currency display. Share counts are not
+monetary and follow the normal rules.
 
 Detection is the filing's own unit, never a hand list: in the company's latest annual report (10-K, 10-KT, 20-F, 40-F, not an
 amendment) the unit of the undimensioned anchor facts (Assets, LiabilitiesAndStockholdersEquity, Revenues and the like). The
@@ -23,10 +23,10 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-# THE one switch (reporting-currency decision 2026-12-25): True since the founder approved the flip (typed 2026-12-25, after the
-# Canopy net-revenue fix X219; 0149/0150 applied, H.10 rates loaded). The monetary cells of a non-USD reporter are no longer hidden
-# with `non_usd_reporting`: they show in the native currency as printed, and the USD figure is derived (common/fx_convert), never a fact.
-USD_LAYER_SERVES = True
+# THE one switch (reporting-currency decision 2026-12-25): while False the monetary cells of a non-USD reporter are hidden with
+# `non_usd_reporting`; flipping it to True (after 0149/0150 are applied, rates are loaded and the USD layer serves) shows them in
+# the native currency with the derived USD layer. Founder-approved flip only.
+USD_LAYER_SERVES = False
 NON_USD_REASON = "non_usd_reporting"
 NON_USD_LABEL = "Reported in a non-USD currency (V1 serves USD only)"
 ANCHOR_TAGS = (
