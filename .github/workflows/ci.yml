@@ -84,6 +84,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install locked pipeline dependencies
+        id: pipeline_deps
         run: uv sync --project pipeline --locked --dev
       - name: Install locked backend dependencies
         run: uv sync --project apps/backend --locked --dev
@@ -112,7 +113,10 @@ jobs:
         run: uv run --project pipeline pytest pipeline/tests -rs
       # The structural resolver and tag library (data-team/tags) decide served values; their tests gate main too
       # (Ritwik measurement 2026-11-17: 184 resolver tests ran only in tag-library-learn, which had never run)
+      # Also runs when an earlier step is red ("Pipeline tests" used to skip it, hiding resolver failures); it stays a
+      # step of this job so require-green (heavy_job_guard.sh) still counts it.
       - name: Resolver and tag-library tests
+        if: ${{ !cancelled() && steps.pipeline_deps.outcome == 'success' }}
         run: uv run --project pipeline pytest data-team/tags/line_map/tools data-team/tags/library -rs -p no:cacheprovider
       # One tag library (2026-11-22): every resolver release rebuilds it (line_map/CHANGELOG.md, README "Releasing").
       # Fails while library/coverage.json names an older resolver version than the newest in line_map/resolver/*.csv.
