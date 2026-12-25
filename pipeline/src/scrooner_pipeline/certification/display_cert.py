@@ -1456,7 +1456,7 @@ class SqlFactSource:
         """The automated draw checker's own read of the cited filings (draw_check.FILING_FACT_SQL)."""
         return dck.sql_filing_facts(self._qc, accessions, period_ends)
 
-    def ytd_reads(self, accessions, tags):
+    def ytd_reads(self, accessions):
         """(YTD facts, lines, {cited accession: earlier 10-Q accessions}) for draw_check.period_subtraction."""
         acc = sorted(set(accessions))
         priors: dict[str, set[str]] = {}
@@ -1474,9 +1474,7 @@ class SqlFactSource:
                 32767 if m is None else int(m),
                 u or "",
             )  # fmt: skip
-            for a, t, d, q, s, v, m, u in self._q(
-                dck.YTD_FACT_SQL, {"acc": both, "tags": sorted(set(tags))}
-            )
+            for a, t, d, q, s, v, m, u in self._q(dck.YTD_FACT_SQL, {"acc": both})
         ]
         lines = [
             dck.FilingLine(a, t, int(r), s, p, int(ln), bool(n))
@@ -2532,10 +2530,7 @@ def _period_reads(
     ]
     if read is None or not todo:
         return checks
-    facts, lines, priors = read(
-        {sample[i].accession for i in todo},
-        {t for i in todo for t in dck.family_tags(sample[i].data_point)},
-    )
+    facts, lines, priors = read({sample[i].accession for i in todo})
     fl = dck.Filing(facts, lines)
     out = list(checks)
     for i in todo:

@@ -74,7 +74,7 @@ from scrooner_pipeline.common.polarity import is_fixed_positive
 if TYPE_CHECKING:  # import cycle: display_cert imports this module
     from scrooner_pipeline.certification.display_cert import Cell
 
-CHECKER_VERSION = "draw_check@9"  # @9: temporary equity read from the balance sheet face (no tag list), an unclassified line there -> NEEDS_READ; capitalized interest is interest, an unknown interest label -> NEEDS_READ; redeemable/nominal/preferred classes are not shares outstanding, Up-C Class B needs pairing evidence; a derived subtotal needs every face line of its band counted or excluded (dimension-only lines included); share and per-share matches need the EPS x shares and scale cross-checks; quarter subtraction and revenue - cost of revenue are recomputed exactly from the faces; @8: other_income identity uses only printed interest lines (a net line is a subtotal only if it equals the lines above), an interest fact not on the face is never subtracted, ambiguous interest sign/role -> NEEDS_READ; @7: a derived cell's parts must also be the full set of the filing's face lines of the role (derived_complete), else NEEDS_READ; @6: compound R-page locators parse; @5: calc children all admitted, claim needs a presented gated label; @4: calc totals, registry period type, claimed element (2026-11-29 reads); @3: three-source agreement; @2: fixes from the 2026-11-24 reads
+CHECKER_VERSION = "draw_check@10"  # @10: a quarter rebuilt by subtraction is a match only when no sibling line of the family is left out on the face (AR capex, CIEN D&A), else NEEDS_READ; @9: temporary equity read from the balance sheet face (no tag list), an unclassified line there -> NEEDS_READ; capitalized interest is interest, an unknown interest label -> NEEDS_READ; redeemable/nominal/preferred classes are not shares outstanding, Up-C Class B needs pairing evidence; a derived subtotal needs every face line of its band counted or excluded (dimension-only lines included); share and per-share matches need the EPS x shares and scale cross-checks; quarter subtraction and revenue - cost of revenue are recomputed exactly from the faces; @8: other_income identity uses only printed interest lines (a net line is a subtotal only if it equals the lines above), an interest fact not on the face is never subtracted, ambiguous interest sign/role -> NEEDS_READ; @7: a derived cell's parts must also be the full set of the filing's face lines of the role (derived_complete), else NEEDS_READ; @6: compound R-page locators parse; @5: calc children all admitted, claim needs a presented gated label; @4: calc totals, registry period type, claimed element (2026-11-29 reads); @3: three-source agreement; @2: fixes from the 2026-11-24 reads
 AUTO_MATCH = "AUTO_MATCH"
 AUTO_MISMATCH = "AUTO_MISMATCH"
 NEEDS_READ = "NEEDS_READ"
@@ -2529,15 +2529,18 @@ join fsn.filing f on f.company_id = c.company_id and f.form in ('10-Q', '10-Q/A'
   and f.accepted < c.accepted and f.accepted >= c.accepted - interval '200 days'
 where c.accession = any(%(acc)s)
 """
+# materialized face elements first, then index probes on fsn.value (filing_id, tag_id): a filing tags thousands of values
 YTD_FACT_SQL = """
-select f.accession, t.tag, v.ddate::text, v.qtrs, coalesce(d.segments, ''), v.value, v.dcml,
+with face as materialized (
+  select distinct f.id as filing_id, f.accession, l.tag_id from fsn.filing f join fsn.line l on l.filing_id = f.id
+  where f.accession = any(%(acc)s) and l.stmt in ('IS', 'CF'))
+select face.accession, t.tag, v.ddate::text, v.qtrs, coalesce(d.segments, ''), v.value, v.dcml,
        coalesce(v.uom, '')
-from fsn.filing f
-join fsn.value v on v.filing_id = f.id
+from face
+join fsn.value v on v.filing_id = face.filing_id and v.tag_id = face.tag_id
 join fsn.tag t on t.id = v.tag_id
 join fsn.dim d on d.id = v.dim_id
-where f.accession = any(%(acc)s) and t.tag = any(%(tags)s) and v.qtrs between 1 and 4
-  and coalesce(v.coreg, '') = '' and coalesce(d.segments, '') = '' and v.value is not null
+where v.qtrs between 1 and 4 and coalesce(v.coreg, '') = '' and v.value is not null
 """
 
 
@@ -2545,10 +2548,129 @@ def family_tags(dp: str) -> list[str]:
     return [t for tags in FAMILIES.get(dp, ()) for t in tags]
 
 
+# A quarter rebuilt by subtraction proves the arithmetic of one element, not that the element is the whole figure
+# (AR 2018 capex served "other property and equipment" 2M of 492M; CIEN D&A served depreciation without intangibles).
+# So every other line of the same family on the face must be excluded by a recorded ruling; else the cell is read.
+# Excluded from capex: proceeds; oil and gas property and acreage acquisitions (doc 02, 2026-11-04, item 3).
+_CAPEX_RULED_OUT = re.compile(
+    r"proceeds|\bsales?\b|disposal|unproved|unevaluated|acreage|proved propert|"
+    r"acquisitions? of (proved |unproved )?(oil|gas|mineral|leasehold)"
+)
+# wording that keeps a line in capex even beside "investment" or "intangible" (software is capex, same ruling)
+_CAPEX_WORDS = re.compile(
+    r"property|properties|equipment|\bplant\b|capital (expenditure|spending|investment)|drilling|construction|software|"
+    r"turnaround|tenant improvement|fleet|additions"
+)
+_NOT_CAPEX_OTHER = re.compile(
+    r"securit|invest|intangible|licen[cs]e|patent|trademark|goodwill|business|compan(y|ies)|subsidiar|\bloans?\b|"
+    r"net cash|restricted|derivative|notes? receivable|marketable"
+)
+# Buybacks exclude withholding, excise, employee plans, option items, subsidiary buybacks, swaps (doc 02, item 4)
+_BUYBACK_RULED_OUT = re.compile(
+    r"withholding|\btax|excise|employee stock purchase|option|subsidiar|noncontrolling|swap|proceeds"
+)
+_BUYBACK_WORDS = re.compile(
+    r"repurchas|buy ?back|treasury|(purchases?|redemptions?|acquisitions?) of .*(stock|shares|units)|"
+    r"(stock|shares|units) (acquired|purchased|repurchased|redeemed)"
+)
+# data point -> (cash flow section, label wording of a sibling line)
+_SIBLING_WORDS: dict[str, tuple[str, str]] = {
+    "sbc": ("operating", r"(stock|share|equity|unit) (based|settled)|(stock|share) (option|comp)|restricted (stock|share|unit)|equity (award|comp)"),
+    "cf_ap_change": ("operating", r"payable"),
+    "cf_ar_change": ("operating", r"receivable"),
+    "cf_inventory_change": ("operating", r"inventor"),
+    "dividends_paid": ("financing", r"dividend|distribution"),
+    "cfo": ("any", r"operating activities|discontinued.*operating|operating.*discontinued"),
+    "cash_flow_investing": ("any", r"investing activities|discontinued.*investing|investing.*discontinued"),
+    "cash_flow_financing": ("any", r"financing activities|discontinued.*financing|financing.*discontinued"),
+    "cash_paid_for_interest": ("any", r"interest.*paid|paid.*interest"),
+    "cash_paid_for_income_taxes": ("any", r"tax(es)?.*paid|paid.*tax"),
+    "sga_expense": ("any", r"selling|marketing|advertis|general|administrative|\bsg a\b|promotion"),
+    "interest_expense": ("any", r"interest(?!.*income)|interest.*expense"),
+    "interest_income": ("any", r"interest(?!.*expense)|interest.*income"),
+    "gross_profit": ("any", r"gross (profit|margin)"),
+    "operating_income": ("any", r"operating (income|loss|profit)|(income|loss|profit) from operations"),
+    "income_before_tax": ("any", r"before .*tax"),
+    "net_income": ("any", r"(?!x)x"),
+    "revenue": ("any", r"revenue|\bsales\b"),
+    "operating_expenses": ("any", r"operating (expense|cost)|costs and expenses"),
+}  # fmt: skip
+_SECTIONS = {
+    "operating": ("NetCashProvidedByUsedInOperatingActivities", None),
+    "investing": (
+        "NetCashProvidedByUsedInInvestingActivities",
+        "NetCashProvidedByUsedInOperatingActivities",
+    ),
+    "financing": (
+        "NetCashProvidedByUsedInFinancingActivities",
+        "NetCashProvidedByUsedInInvestingActivities",
+    ),
+}
+
+
+def _sibling_line(
+    fl: Filing, acc: str, pe: str, q: int, dp: str, stmt: str, used: set[str]
+) -> str:
+    """ "" when no other line of the data point's family is printed with a value on the face the used lines sit on
+    (dimension-only lines included); else why. A data point or face with no rule is not proven."""
+    from scrooner_pipeline.certification import derived_complete as dcomp
+
+    if dp == "capex":
+        section, words = "investing", ""
+    elif dp == "depreciation_and_amortization":
+        section, words = "operating", ""
+    elif dp == "share_buybacks":
+        section, words = "financing", ""
+    elif dp in _SIBLING_WORDS:
+        section, words = _SIBLING_WORDS[dp]
+    else:
+        return f"no sibling-line rule for {dp}"
+    report = dcomp._report_lines(fl, acc, stmt, used)
+    if report is None:
+        return f"the {stmt} face does not print {sorted(used)} together"
+    lines = report
+    if stmt == "CF" and section != "any":
+        end, start = _SECTIONS[section]
+        got = dcomp._cf_span(fl, acc, used, end, start)
+        if got is None or not used <= {ln.tag for ln in got[1]}:
+            return f"the {section} section of the cash flow face cannot be bounded"
+        lines = got[1]
+    elif stmt == "IS" and dp in ("capex", "share_buybacks"):
+        return f"{dp} read off an income statement"
+    total_line = all(_is_total(ln) for ln in report if ln.tag in used)
+    for ln in lines:
+        f = line_value(fl, acc, ln.tag, pe, q)
+        if ln.tag in used or f is None or f.value == 0:
+            continue
+        lab = _norm_label(ln.plabel)
+        if dp == "capex":
+            if _CAPEX_RULED_OUT.search(lab):
+                continue
+            if not _CAPEX_WORDS.search(lab) and _NOT_CAPEX_OTHER.search(lab):
+                continue
+        elif dp == "depreciation_and_amortization":
+            both = f"{lab} {ln.tag.lower()}"
+            if not dcomp._DA_WORD.search(both) or dcomp._DA_OTHER.search(both):
+                continue
+        elif dp == "share_buybacks":
+            if _BUYBACK_RULED_OUT.search(lab) or not _BUYBACK_WORDS.search(lab):
+                continue
+        else:
+            if not re.search(words, lab):
+                continue
+            if dp == "revenue" and (total_line or re.search(r"\bcosts? of\b", lab)):
+                continue
+            if dp == "operating_expenses" and total_line:
+                continue
+        return f"sibling line {ln.plabel!r} {_fmt(f)} is not in the figure"
+    return ""
+
+
 def period_subtraction(c: Cell, fl: Filing, priors: set[str]) -> AutoCheck | None:
     """A quarter served as YTD minus the earlier YTD: AUTO_MATCH only when the difference equals the shown value
-    exactly, for every family line of the deciding tier, each YTD printed on the same statement of its own filing and
-    the earlier filings agreeing on one figure. Anything else: None (the cell stays NEEDS_READ, never a mismatch).
+    exactly, for every family line of the deciding tier, each YTD printed on the same statement of its own filing,
+    the earlier filings agreeing on one figure, and no sibling line of the family left out on either face. Anything
+    else: None, or NEEDS_READ naming the sibling line; never a mismatch.
     `fl` holds the cited filing's and the earlier filings' YTD facts and lines."""
     spec = PERIOD_BADGES.get(c.badge or "")
     if spec is None or c.value is None:
@@ -2569,6 +2691,7 @@ def period_subtraction(c: Cell, fl: Filing, priors: set[str]) -> AutoCheck | Non
         if not lines:
             continue
         ev = []
+        used = {t for t, _big, _stmt in lines}
         for t, big, stmt in lines:
             small = [
                 f
@@ -2591,6 +2714,19 @@ def period_subtraction(c: Cell, fl: Filing, priors: set[str]) -> AutoCheck | Non
                 diff = big.value - s.value
             if diff != shown:
                 return None
+            on_stmt = {u for u, _b, st in lines if st == stmt}
+            why = _sibling_line(fl, acc, pe, big_q, dp, stmt, on_stmt) or _sibling_line(
+                fl, s.accession, s.ddate, small_q, dp, stmt, {t}
+            )
+            if why:
+                return AutoCheck(
+                    dp,
+                    fy,
+                    NEEDS_READ,
+                    "period",
+                    None,
+                    f"{why} ({CHECKER_VERSION}): the subtraction of {t} is exact but the figure may be wider",
+                )
             ev.append(
                 f"{_fmt(big)} [{acc} {stmt}] - {_fmt(s)} [{s.accession} {stmt}] = {diff}"
             )

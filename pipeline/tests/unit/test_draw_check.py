@@ -2139,7 +2139,7 @@ def test_a_calc_total_with_a_child_outside_the_family_and_allowlist_is_not_cash(
 
 
 def test_checker_version_is_bumped_for_the_approver_review():
-    assert dck.CHECKER_VERSION == "draw_check@9"
+    assert dck.CHECKER_VERSION == "draw_check@10"
 
 
 def test_a_compound_r_page_locator_names_the_cited_page_for_a_claim():
@@ -2576,13 +2576,25 @@ def _cdw(small="66600000", shown="66300000", line_on_prior=True):
     """CDW D&A: 10-Q 0001402057-18-000177 6m 132.9M less 10-Q 0001402057-18-000121 Q1 66.6M."""
     cur, prior = "0001402057-18-000177", "0001402057-18-000121"
     tag = "DepreciationAmortizationAndAccretionNet"
+    total = "NetCashProvidedByUsedInOperatingActivities"
     facts = [
         ff(tag, "132900000", ddate="2018-06-30", qtrs=2, acc=cur),
         ff(tag, small, ddate="2018-03-31", qtrs=1, acc=prior),
+        ff(total, "500", ddate="2018-06-30", qtrs=2, acc=cur),
+        ff(total, "200", ddate="2018-03-31", qtrs=1, acc=prior),
     ]
-    lines = [ln(tag, "Depreciation and amortization", acc=cur, stmt="CF")]
-    if line_on_prior:
-        lines.append(ln(tag, "Depreciation and amortization", acc=prior, stmt="CF"))
+    lines = [
+        dck.FilingLine(a, t, 7, "CF", label, i)
+        for a in (cur, prior)
+        for i, (t, label) in enumerate(
+            [
+                (tag, "Depreciation and amortization"),
+                (total, "Net cash from operating activities"),
+            ],
+            1,
+        )
+        if a == cur or line_on_prior or t != tag
+    ]
     c = cell(
         dp="depreciation_and_amortization",
         value=shown,
@@ -2616,7 +2628,7 @@ def test_subtraction_reads_upgrade_only_a_needs_read_cell() -> None:
         def filing_calc(self, accessions):
             return []
 
-        def ytd_reads(self, accessions, tags):
+        def ytd_reads(self, accessions):
             return facts, lines, {c.accession: {prior}}
 
     got = dc.auto_check([c], Source())
@@ -2694,3 +2706,108 @@ def test_a_custom_mezzanine_line_is_read_by_its_label_or_needs_a_read() -> None:
     )
     r = _liab("84100", facts, relabel("Investor interests"))
     assert r.outcome == dck.NEEDS_READ and "Investor interests" in r.detail
+
+
+# ---------------------------------------------------------------- draw_check@10: a left-out sibling line
+def _cf_filings(rows, pe_big, pe_small, q_big, q_small):
+    """rows: (tag, label, big YTD | None, earlier YTD | None) in face order, on both filings' cash flow face."""
+    facts, lines = [], []
+    for acc, pe, q, col in (("big", pe_big, q_big, 2), ("small", pe_small, q_small, 3)):
+        for i, row in enumerate(rows, 1):
+            lines.append(dck.FilingLine(acc, row[0], 7, "CF", row[1], i))
+            if row[col] is not None:
+                facts.append(ff(row[0], row[col], ddate=pe, qtrs=q, acc=acc))
+    return dck.Filing(facts, lines)
+
+
+def _quarter(dp, value, badge, pe, rows, pe_small, q_big, q_small):
+    c = cell(dp=dp, value=value, tag="", badge=badge, acc="big", pe=pe)
+    fl = _cf_filings(rows, pe, pe_small, q_big, q_small)
+    return dck.period_subtraction(c, fl, {"small"})
+
+
+OP = "NetCashProvidedByUsedInOperatingActivities"
+INV = "NetCashProvidedByUsedInInvestingActivities"
+# AR 10-K 0001558370-19-000629 R7 less 10-Q 0001558370-18-008169 (thousands)
+AR_CF = [
+    (OP, "Net cash provided by operating activities", "2081987", "1260398"),
+    ("PaymentsToAcquireOilAndGasProperty", "Additions to unproved properties", "172387", "130381"),
+    ("PaymentsToExploreAndDevelopOilAndGasProperties", "Drilling and completion costs", "1488573", "1125660"),
+    ("PaymentsForWaterHandlingAndTreatmentSystems", "Additions to water handling and treatment systems", "97699", "77385"),
+    ("PaymentsToAcquireOilAndGasEquipment", "Additions to gathering systems and facilities", "444413", "337448"),
+    ("PaymentsToAcquireOtherPropertyPlantAndEquipment", "Additions to other property and equipment", "7514", "5371"),
+    ("PaymentsToAcquireEquityMethodInvestments", "Investments in unconsolidated affiliates", "136475", "91419"),
+    (INV, "Net cash used in investing activities", "-2350724", "-1770339"),
+]  # fmt: skip
+
+
+def _ar(rows):
+    return _quarter("capex", "2143", "derived:fy-9m", "2018-12-31", rows, "2018-09-30", 4, 3)  # fmt: skip
+
+
+def test_capex_subtraction_with_other_capex_lines_on_the_face_needs_a_read() -> None:
+    r = _ar(AR_CF)
+    assert r.outcome == dck.NEEDS_READ and "Drilling and completion costs" in r.detail
+    # unproved property (ruled out, doc 02) and equity-method investments never block
+    alone = [AR_CF[0], AR_CF[1], *AR_CF[5:]]
+    assert _ar(alone).outcome == dck.AUTO_MATCH
+    for i in (2, 3, 4):  # each other capex line blocks on its own
+        assert (
+            _ar([*alone, AR_CF[i]][:2] + [AR_CF[i], *AR_CF[5:]]).outcome
+            == dck.NEEDS_READ
+        )
+    # a sibling printed with only a member's fact still counts
+    fl = _cf_filings(alone, "2018-12-31", "2018-09-30", 4, 3)
+    fl.lines.append(
+        dck.FilingLine("big", "PaymentsForSoftware", 7, "CF", "Capitalized software", 2)
+    )
+    fl.facts.append(
+        ff(
+            "PaymentsForSoftware",
+            "9",
+            ddate="2018-12-31",
+            qtrs=4,
+            acc="big",
+            dims="LegalEntity=Parent;",
+        )
+    )
+    fl = dck.Filing(fl.facts, fl.lines)
+    c = cell(
+        dp="capex",
+        value="2143",
+        tag="",
+        badge="derived:fy-9m",
+        acc="big",
+        pe="2018-12-31",
+    )
+    assert dck.period_subtraction(c, fl, {"small"}).outcome == dck.NEEDS_READ
+
+
+# CIEN 10-Q 0000936395-24-000025 R6 less 10-Q 0000936395-24-000008 (thousands)
+CIEN_CF = [
+    ("Depreciation", "Depreciation of equipment, building, furniture and fixtures, and amortization of leasehold improvements", "46016", "22808"),
+    ("ShareBasedCompensation", "Share-based compensation expense", "78075", "37000"),
+    ("AmortizationOfIntangibleAssetsExcludingAmortizationIncludedInPropertyPlantAndEquipment", "Amortization of intangible assets", "20726", "10016"),
+    (OP, "Net cash provided by operating activities", "200000", "100000"),
+]  # fmt: skip
+
+
+def _cien(rows):
+    return _quarter("depreciation_and_amortization", "23208", "derived:6m-q1", "2024-04-27", rows, "2024-01-27", 2, 1)  # fmt: skip
+
+
+def test_depreciation_subtraction_beside_intangible_amortization_needs_a_read() -> None:
+    r = _cien(CIEN_CF)
+    assert (
+        r.outcome == dck.NEEDS_READ and "Amortization of intangible assets" in r.detail
+    )
+    assert _cien([CIEN_CF[0], CIEN_CF[1], CIEN_CF[3]]).outcome == dck.AUTO_MATCH
+    # the sibling on the earlier face alone also blocks
+    gone = [CIEN_CF[0], (*CIEN_CF[2][:2], None, "10016"), CIEN_CF[3]]
+    assert _cien(gone).outcome == dck.NEEDS_READ
+
+
+def test_a_subtraction_with_no_sibling_rule_needs_a_read() -> None:
+    rows = [("IncomeTaxExpenseBenefit", "Provision for income taxes", "10", "4")]
+    r = _quarter("income_tax_expense", "6", "derived:6m-q1", "2024-06-30", rows, "2024-03-31", 2, 1)  # fmt: skip
+    assert r is None or r.outcome == dck.NEEDS_READ
