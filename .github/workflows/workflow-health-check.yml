@@ -58,6 +58,9 @@ jobs:
             echo "=== $wf_name ==="
             python3 .github/scripts/check_workflow_health.py "$wf_name" || failed_any=1
           done
+          # ci.yml has no schedule but gates every production writer: judge its main pushes too
+          echo "=== ci.yml (main) ==="
+          python3 .github/scripts/check_workflow_health.py ci.yml || failed_any=1
           if [ "$failed_any" -eq 1 ]; then
             echo ""
             echo "One or more scheduled workflows have a real failure pattern in their recent run history -- investigate before assuming everything is fine just because nothing paged anyone."
