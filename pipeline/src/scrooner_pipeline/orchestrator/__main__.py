@@ -257,6 +257,14 @@ def cmd_plan(a, conn) -> int:
         ),
         conn,
     )
+    # served values can be right while their proof row is stale: re-plan stage 3, same cap and order as stale_resolve
+    out["stale_proof"] = guarded_producer(
+        "stale_proof",
+        lambda: producers.stale_proofs(
+            conn, members, cap=getattr(a, "stale_cap", producers.STALE_RESOLVE_CAP)
+        ),
+        conn,
+    )
     if a.base and a.head:
         out["rule_changes"] = producers.rule_changes(conn, members, a.base, a.head)
     ciks = {m.cik for m in members}

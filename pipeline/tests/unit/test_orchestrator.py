@@ -2836,6 +2836,104 @@ def test_stale_resolve_is_a_no_op_without_the_analytics_tables(lake, tmp_path):
     assert producers.stale_resolves(lake, ms, tmp_path)["events"] == 0
 
 
+def test_stale_proof_replans_a_company_whose_proof_row_is_stale_though_its_value_is_right(
+    lake, tmp_path
+):
+    """2026-12-25: DASH FY2019 diluted EPS kept a proof of -3.088 while -15.44 was served; stale_resolve compares values and
+    never re-planned it. Mutations: drop the detector condition -> AAA is not planned; drop value_drift -> BBB is not; drop
+    the proved_at cut -> CCC is not; drop the cited-check probe -> DDD is not; flag every filer_arithmetic_fails row ->
+    EEE (fresh proof, check still failing) is planned; drop the busy filter -> FFF is planned; drop the cap -> more than
+    one event per call; drop the budget or the cap stop -> more companies are scanned; drop cells_sha from the event key -> BBB's second drift is never re-planned."""
+    det = "cell_proof_vNEW"
+    prove = tmp_path / versions.PROVE
+    prove.parent.mkdir(parents=True)
+    prove.write_text(f'DETECTOR_VERSION = "{det}"\n')
+    lake.execute(
+        "drop schema if exists analytics cascade; create schema analytics; "
+        "create table analytics.canonical_concept (id bigint primary key, name text); "
+        "create table analytics.canonical_fact (company_id bigint, canonical_concept_id bigint, period_id bigint, value numeric); "
+        "create table analytics.cell_proof (company_id bigint, data_point_name text, period_grain text, period_start date, "
+        "period_end date, basis text default 'latest', rule_id text default 'proof.cell_proof@1', shown_value numeric, "
+        "verdict text, reason_code text, checks jsonb default '{}', detector_version text, proved_at timestamptz); "
+        "create table core.period (id bigint primary key, company_id bigint, period_type text, start_date date, end_date date); "
+        "alter table fsn.filing add column if not exists company_id bigint; "
+        "create table fsn.filing_check (filing_id bigint, check_id text, ddate date, ok boolean)"
+    )
+    lake.execute("insert into analytics.canonical_concept values (1,'diluted_eps_resolved')")
+    lake.execute("insert into fsn.filing (id, cik, accession) values (50,'444','acc-d'),(51,'555','acc-e')")
+    lake.execute(
+        "insert into fsn.filing_check values (50,'calc:x','2019-12-31',true),(51,'calc:x','2019-12-31',false)"
+    )
+    ms = []
+    for cid, tk in enumerate(("AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "GGG"), 1):
+        cik = str(cid) * 3
+        ms.append(cohort.Member(cid, tk, cid, cik))
+        lake.execute(
+            "insert into core.period values (%s,%s,'duration','2019-01-01','2019-12-31')", (cid, cid)
+        )
+        lake.execute("insert into analytics.canonical_fact values (%s,1,%s,-15.44)", (cid, cid))
+        lake.execute(
+            "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at) "
+            "values (%s,3,'{}','{}',md5(%s) || md5(%s),'done',now())", (cik, cik, cik),
+        )
+        lake.execute(
+            "insert into ops.company_served_version (cik, versions, versions_hash, work_item_id) "
+            "select cik, '{}', versions_hash, id from ops.work_item where cik = %s", (cik,),
+        )
+    fresh, old = "2026-12-24", "2026-12-04"
+
+    def proof(cid, value="-15.44", dv=det, verdict="PROVEN", reason=None, at=fresh, acc="none"):
+        lake.execute(
+            "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_start, period_end, "
+            "shown_value, verdict, reason_code, checks, detector_version, proved_at) "
+            "values (%s,'diluted_eps_resolved','FY','2019-01-01','2019-12-31',%s,%s,%s,%s::jsonb,%s,%s)",
+            (cid, value, verdict, reason, json.dumps({"identity": {"accession": acc, "check_id": "calc:x"}}), dv, at),
+        )
+
+    fails = {"verdict": "DISAGREE", "reason": "filer_arithmetic_fails"}
+    proof(1, dv="cell_proof_vOLD")
+    proof(2, value="-3.088")
+    proof(3, at=old, acc="acc-e", **fails)  # judged before the flow refreshed the checks
+    proof(4, acc="acc-d", **fails)  # the cited check passes now
+    proof(5, acc="acc-e", **fails)  # still failing, fresh: not stale
+    proof(6, value="-1")  # stale, but queued already
+    proof(7)  # current: not stale
+    queue(lake, "666")
+
+    def planned():
+        return [
+            r[0]
+            for r in lake.execute(
+                "select cik from ops.pipeline_event where source = 'stale_proof' order by id"
+            )
+        ]
+
+    out = producers.stale_proofs(lake, ms, tmp_path, budget_s=0)
+    assert (out["scanned"], out["unscanned"], out["events"]) == (0, 6, 0)
+    out = producers.stale_proofs(lake, ms, tmp_path, cap=0, chunk=1)
+    assert (out["scanned"], out["unscanned"]) == (0, 6)
+    out = producers.stale_proofs(lake, ms, tmp_path, cap=1)
+    assert out == {
+        "stale": 4, "events": 1, "cells": 4, "old_detector": 1, "value_drift": 1, "old_check": 2,
+        "scanned": 6, "unscanned": 0,
+    }  # fmt: skip
+    assert planned() == ["111"]
+    assert producers.stale_proofs(lake, ms, tmp_path, cap=10)["events"] == 3
+    assert planned() == ["111", "222", "333", "444"]
+    assert producers.stale_proofs(lake, ms, tmp_path, cap=10)["events"] == 0
+    assert lake.execute(
+        "select distinct (versions->>'from_stage')::int from ops.pipeline_event where source = 'stale_proof'"
+    ).fetchall() == [(3,)]
+    lake.execute("update analytics.cell_proof set shown_value = -4 where company_id = 2")
+    assert producers.stale_proofs(lake, ms, tmp_path, cap=10)["events"] == 1
+
+
+def test_stale_proof_is_a_no_op_without_the_analytics_tables(lake, tmp_path):
+    lake.execute("drop schema if exists analytics cascade")
+    ms = [cohort.Member(1, "AAA", 1, "111")]
+    assert producers.stale_proofs(lake, ms, tmp_path)["events"] == 0
+
+
 def test_stage_subprocess_timeout_is_capped_by_the_run_wall_clock(monkeypatch):
     """2026-12-25: a stage subprocess had a 6 h timeout, so one item ran past the 300 min wall clock and the job cap."""
     import time

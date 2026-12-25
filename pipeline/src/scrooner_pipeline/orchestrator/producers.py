@@ -14,9 +14,11 @@ Every producer is idempotent (events are unique on cik, cause, versions) and ret
 
 from __future__ import annotations
 
+import hashlib
 import re
 import subprocess
 import sys
+import time
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -586,6 +588,171 @@ def _stored_values(conn, ids, tmpl, chunk, timeout_ms):
         ):
             if value is not None:
                 out.setdefault(cid, {}).setdefault(owner[name], []).append((end, value))
+    return out
+
+
+# Stale proof rows (2026-12-25). stale_resolves compares VALUES (canonical_fact vs the resolver file), so a cell whose served
+# value is already right but whose stored analytics.cell_proof row is stale was never planned again (DASH FY2019 diluted
+# EPS: proof -3.088 against served -15.44). A row is stale when (a) an older detector wrote it, (b) canonical_fact now
+# serves another value than the one it judged, or (c) it quarantines the cell on a fsn.filing_check verdict that may be
+# older than the current checker. fsn.filing_check carries no timestamp or checker version, so (c) is: the cited check no
+# longer fails, or the row was judged before FILING_CHECK_REFRESHED, when stage 3 began re-running the current checker
+# before the proof (483a4efcf).
+FILING_CHECK_REFRESHED = "2026-12-21 17:29:00+00"
+STALE_PROOF_CHUNK = 10  # ~45 s per 5 companies cold on a loaded database (2026-12-25)
+STALE_PROOF_BUDGET_S = 900  # the plan job's time for this scan; what it did not reach is reported as `unscanned`
+STALE_PROOF_TIMEOUT_MS = 300_000
+# one query per chunk of companies, both sides read by their company index and hash-joined (a lateral probe per proof row
+# did not finish 100 companies in 300 s on 2026-12-25); checks jsonb is read only for the quarantined rows,
+# and the cited check is probed by key (LATERAL LIMIT 1; NOT EXISTS was planned as a scan of all 1.6M filing_check rows)
+STALE_PROOF_SQL = """with p as materialized (
+    select company_id, data_point_name, period_grain, period_start, period_end, shown_value,
+           detector_version <> %(detector)s as old_detector,
+           case when verdict = 'DISAGREE' and reason_code = 'filer_arithmetic_fails' then proved_at end as quarantined_at,
+           case when verdict = 'DISAGREE' and reason_code = 'filer_arithmetic_fails'
+                then checks->'identity'->>'accession' end as accession,
+           case when verdict = 'DISAGREE' and reason_code = 'filer_arithmetic_fails'
+                then checks->'identity'->>'check_id' end as check_id
+      from analytics.cell_proof
+     where company_id = any(%(ids)s::bigint[]) and basis = 'latest' and rule_id = 'proof.cell_proof@1'
+       and period_end >= %(floor)s
+), served as materialized (
+    select f.company_id, c.name, pr.start_date, pr.end_date, pr.period_type, array_agg(f.value) as served_values
+      from analytics.canonical_fact f
+      join analytics.canonical_concept c on c.id = f.canonical_concept_id
+      join core.period pr on pr.id = f.period_id
+     where f.company_id = any(%(ids)s::bigint[]) and f.value is not null and pr.end_date >= %(floor)s
+     group by 1, 2, 3, 4, 5
+), judged as (
+    select p.company_id, p.data_point_name, p.period_grain, p.period_start, p.period_end, p.shown_value, p.old_detector,
+           coalesce(p.shown_value <> all (v.served_values), false) as value_drift,
+           -- no probe runs for a row judged before the cut, so it is stale whatever the stored check says now
+           p.quarantined_at is not null and k.still_fails is null as old_check
+      from p
+      left join lateral (select true as still_fails
+                           from fsn.filing f join fsn.filing_check fc on fc.filing_id = f.id
+                          where p.quarantined_at >= %(refreshed)s::timestamptz and f.accession = p.accession
+                            and fc.check_id = p.check_id and fc.ddate = p.period_end and not fc.ok limit 1) k on true
+      left join served v on v.company_id = p.company_id and v.name = p.data_point_name
+           and v.start_date = p.period_start and v.end_date = p.period_end
+           and v.period_type = case p.period_grain when 'I' then 'instant' else 'duration' end
+)
+select * from judged where old_detector or value_drift or old_check"""
+STALE_PROOF_TABLES = (
+    "analytics.cell_proof",
+    "analytics.canonical_fact",
+    "analytics.canonical_concept",
+    "core.period",
+    "fsn.filing_check",
+)
+
+
+def stale_proof_cells(
+    conn: psycopg.Connection,
+    ids: list[int],
+    detector: str,
+    *,
+    chunk: int = STALE_PROOF_CHUNK,
+    timeout_ms: int = STALE_PROOF_TIMEOUT_MS,
+) -> dict[int, list[tuple]]:
+    """company_id -> its stale proof rows (STALE_PROOF_SQL columns after company_id). Read-only."""
+    out: dict[int, list[tuple]] = {}
+    for i in range(0, len(ids), chunk):
+        params = {
+            "ids": ids[i : i + chunk],
+            "detector": detector,
+            "refreshed": FILING_CHECK_REFRESHED,
+            "floor": DATA_WINDOW_START,
+        }
+        for cid, *cell in _read_capped(conn, STALE_PROOF_SQL, params, timeout_ms):
+            out.setdefault(cid, []).append(tuple(cell))
+    return out
+
+
+def stale_proofs(
+    conn: psycopg.Connection,
+    members,
+    root: Path = ROOT,
+    *,
+    cap: int = STALE_RESOLVE_CAP,
+    chunk: int = STALE_PROOF_CHUNK,
+    timeout_ms: int = STALE_PROOF_TIMEOUT_MS,
+    budget_s: float = STALE_PROOF_BUDGET_S,
+) -> dict[str, Any]:
+    """One stage-3 rule_version event per SERVED cohort company holding a stale proof row. Stage 3, not a stage-4 re-prove:
+    it re-runs the filing checks and re-serves before the proof. Busy and dead-lettered members are left alone. The event
+    is keyed on the detector version and the stale cells, so rows a re-run cannot replace are planned once. Rank order, at
+    most `cap` NEW events per call. The scan reads one chunk of companies at a time and stops at the cap or after
+    `budget_s`; counts cover the `scanned` companies only. "cells" counts each stale cell once; the three condition counts
+    overlap."""
+    from .versions import detector_version
+
+    out: dict[str, Any] = {
+        "stale": 0,
+        "events": 0,
+        "cells": 0,
+        "old_detector": 0,
+        "value_drift": 0,
+        "old_check": 0,
+        "scanned": 0,
+        "unscanned": 0,
+    }
+    if any(
+        conn.execute("select to_regclass(%s)", (t,)).fetchone()[0] is None
+        for t in STALE_PROOF_TABLES
+    ):
+        return out  # a bare database: no proofs to compare
+    served = {r[0] for r in conn.execute("select cik from ops.company_served_version")}
+    busy = {
+        r[0]
+        for r in conn.execute(
+            """select cik from ops.work_dead_letter where resolved_at is null
+               union select cik from ops.work_item where not dry_run
+                 and status in ('pending','retry_wait','running','blocked_on_ingest','blocked_on_resolver')"""
+        )
+    }
+    cands = sorted(
+        (m for m in members if m.cik in served and m.cik not in busy),
+        key=lambda m: m.rank,
+    )
+    det = detector_version(root)
+    started = time.monotonic()
+    stale: dict[int, list[tuple]] = {}
+    for n, m in enumerate(cands):
+        if n % chunk == 0:
+            if out["events"] >= cap or time.monotonic() - started >= budget_s:
+                break
+            part = [x.company_id for x in cands[n : n + chunk]]
+            stale = stale_proof_cells(
+                conn, part, det, chunk=chunk, timeout_ms=timeout_ms
+            )
+        out["scanned"] += 1
+        cells = stale.get(m.company_id)
+        if not cells:
+            continue
+        out["stale"] += 1
+        out["cells"] += len(cells)
+        for i, key in enumerate(("old_detector", "value_drift", "old_check"), 5):
+            out[key] += sum(1 for c in cells if c[i])
+        if out["events"] >= cap:
+            continue
+        sha = hashlib.sha256(repr(sorted(map(str, cells))).encode()).hexdigest()[:16]
+        with conn.transaction():
+            out["events"] += emit_event(
+                conn,
+                cik=m.cik,
+                cause="rule_version",
+                versions={
+                    "stale_proof": {
+                        "detector": det,
+                        "cells_sha": sha,
+                        "cells": len(cells),
+                    },
+                    "from_stage": 3,
+                },
+                source="stale_proof",
+            )
+    out["unscanned"] = len(cands) - out["scanned"]
     return out
 
 
