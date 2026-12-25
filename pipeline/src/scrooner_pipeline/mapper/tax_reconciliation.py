@@ -22,6 +22,7 @@ from decimal import Decimal
 import psycopg
 import structlog
 
+from scrooner_pipeline.common import usd_guard
 from scrooner_pipeline.mapper import shown_source
 from scrooner_pipeline.common.errors import log_error, safe_rollback
 from scrooner_pipeline.mapper.served_inputs import metrics_to_keep
@@ -153,6 +154,7 @@ def calculate_tax_reconciliation_for_company(
                 """,
                 rows,
             )
+        usd_guard.enforce(conn, company_id)
         conn.commit()
 
     computed = sum(1 for r in rows if r["value"] is not None)

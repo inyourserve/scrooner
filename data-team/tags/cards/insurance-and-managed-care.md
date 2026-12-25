@@ -53,7 +53,7 @@ Resolver resolver-all110-.95. 9 elements named in this card have library knowled
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+4 more)
 - **Data point:** revenue; gross_profit; other_income_expense_net; operating_expenses; income_before_tax
 - **Rules:** X123
-- **Evidence:** 2394 companies, 18472 served, 12391 proven, 94 certified cells; last verified 2026-11-15
+- **Evidence:** 2394 companies, 18471 served, 12391 proven, 94 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 20 open hit(s) at 4 companies, e.g. LH other_income_expense_net 2018-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (20)
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToRevenueNet@2013; CashFlowHedgeGainReclassifiedToRevenue@2013; CashFlowHedgeLossReclassifiedToRevenue@2013; DevelopmentStageEnterpriseCumulativeRevenue@2012 (+10 more)

@@ -33,6 +33,7 @@ from .store import (
     MAX_REQUEUES,
     REQUEUE_AFTER_S,
     annual_ciks,
+    closed_status,
     STAGE_ORDER,
     emit_event,
     stage_index,
@@ -194,7 +195,7 @@ def reblock_without_annual(conn: psycopg.Connection) -> int:
 
 def retire_excluded(conn: psycopg.Connection, reasons: dict[str, str]) -> int:
     """Queued items (pending, retry_wait, blocked_*) of companies the rank source excludes or cannot name (no ticker:
-    cohort.retired) are closed as dead `cohort_excluded`, and their open dead letters are resolved with the same reason.
+    cohort.retired) are closed as `cohort_excluded` (status refused; dead before migration 0155), and their open dead letters are resolved with the same reason.
     No plan, sweep or worker ever takes them (cohort.resolve drops them), so they would wait forever (2026-12-21: 7
     blocked_on_ingest foreign filers and an acquired company; 52 dead letters for companies with no ticker)."""
     if not reasons:
@@ -203,11 +204,11 @@ def retire_excluded(conn: psycopg.Connection, reasons: dict[str, str]) -> int:
     why = [f"cohort_excluded: {reasons[c]}"[:4000] for c in ciks]
     with conn.transaction():
         n = conn.execute(
-            """update ops.work_item w set status = 'dead', error_class = 'cohort_excluded', last_error = r.why,
+            """update ops.work_item w set status = %s, error_class = 'cohort_excluded', last_error = r.why,
                       locked_by = null, lease_expires_at = null, finished_at = now(), updated_at = now()
                from unnest(%s::text[], %s::text[]) as r(cik, why)
                where w.cik = r.cik and w.status in ('pending', 'retry_wait', 'blocked_on_ingest', 'blocked_on_resolver')""",
-            (ciks, why),
+            (closed_status(conn, "refused"), ciks, why),
         ).rowcount
         n += conn.execute(
             """update ops.work_dead_letter d set resolved_at = now(), resolution = r.why
@@ -462,8 +463,10 @@ def requeue_transient_dead(
 ) -> int:
     """An infrastructure dead letter (INFRA_ERROR_CLASSES: nothing wrong with the company) gets a new work item, at most
     MAX_REQUEUES times since the company's last clean run; after that it stays open for its owner. A company that also has a
-    data or bug dead letter, or already has a queued or running item, is left alone. All its open infrastructure dead items
-    fold into the one new item (a full flow includes any re-prove's stage 4). Returns the items queued."""
+    data or bug dead letter, or a running item, or a queued item planned AFTER the dead letter (the claim takes it), is left
+    alone. A queued item planned BEFORE the dead letter (an event arrived while the dying item ran) is never claimed
+    (worker.DEAD_LETTER_OPEN), so the dead items fold into it; otherwise into one new item (a full flow includes any
+    re-prove's stage 4). Returns the companies re-queued."""
     rows = conn.execute(
         """select d.id, d.cik, w.from_stage, w.causes, w.versions from ops.work_dead_letter d
            join ops.work_item w on w.id = d.work_item_id
@@ -472,7 +475,8 @@ def requeue_transient_dead(
              and not exists (select 1 from ops.work_dead_letter o where o.cik = d.cik and o.resolved_at is null
                              and not (o.error_class = any(%(infra)s)))
              and not exists (select 1 from ops.work_item q where q.cik = d.cik and q.dry_run = %(dry)s
-                             and q.status in ('pending','retry_wait','running','blocked_on_ingest','blocked_on_resolver'))
+                             and (q.status = 'running' or (q.created_at > d.created_at
+                                  and q.status in ('pending','retry_wait','blocked_on_ingest','blocked_on_resolver'))))
              and (select count(distinct r.resolved_at) from ops.work_dead_letter r
                   where r.cik = d.cik and r.resolution = 'requeued_transient' and r.resolved_at > coalesce(
                       (select max(f.finished_at) from ops.work_item f
@@ -494,19 +498,51 @@ def requeue_transient_dead(
         versions: dict[str, Any] = {}
         for r in use:
             versions = _merge_items(versions, r[4])
+        stage = min((r[2] for r in use), key=stage_index)
+        causes = {c for r in use for c in r[3]}
         with conn.transaction():
-            conn.execute(
-                """insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, dry_run)
-                   values (%s, %s, %s, %s::jsonb, %s, %s)""",
-                (
-                    cik,
-                    min((r[2] for r in use), key=stage_index),
-                    sorted({c for r in use for c in r[3]}),
-                    json.dumps(versions, sort_keys=True),
-                    versions_hash(versions),
-                    dry_run,
-                ),
-            )
+            queued = conn.execute(
+                """select id, from_stage, causes, versions from ops.work_item where cik = %s and dry_run = %s
+                   and status in ('pending','retry_wait','blocked_on_ingest','blocked_on_resolver') for update""",
+                (cik, dry_run),
+            ).fetchone()
+            if queued is not None:
+                wid, old_stage, old_causes, old = queued
+                stage = min(stage, old_stage, key=stage_index)
+                if has_flag(old, "proof_only") != has_flag(versions, "proof_only"):
+                    # one side is a full flow: the merged item must be one too (see _plan_one)
+                    old = _strip_flag(old, "proof_only")
+                    versions = _strip_flag(versions, "proof_only")
+                    stage = min(stage, 3, key=stage_index)
+                    conn.execute(
+                        "delete from ops.work_item_stage where work_item_id = %s and stage >= 3",
+                        (wid,),
+                    )
+                versions = _merge_items(old, versions)
+                conn.execute(
+                    """update ops.work_item set versions = %s::jsonb, versions_hash = %s, from_stage = %s, causes = %s,
+                              updated_at = now() where id = %s""",
+                    (
+                        json.dumps(versions, sort_keys=True),
+                        versions_hash(versions),
+                        stage,
+                        sorted(causes | set(old_causes)),
+                        wid,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, dry_run)
+                       values (%s, %s, %s, %s::jsonb, %s, %s)""",
+                    (
+                        cik,
+                        stage,
+                        sorted(causes),
+                        json.dumps(versions, sort_keys=True),
+                        versions_hash(versions),
+                        dry_run,
+                    ),
+                )
             conn.execute(
                 "update ops.work_dead_letter set resolved_at = now(), resolution = 'requeued_transient' where id = any(%s)",
                 ([r[0] for r in items],),

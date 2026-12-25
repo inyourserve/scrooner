@@ -68,6 +68,15 @@ RULES: dict[str, Rule] = {
     r.rule_id: r
     for r in (
         _r(
+            "proof.independent_reading@1",
+            "-",
+            "data",
+            "cell proof re-reads each PROVEN cell by a route that does not use the resolver's line (statement identities, "
+            "cross-statement ties, lines picked by printed label); dry_run records it in checks.independent_reading, on "
+            "turns a conflict into DISAGREE (proof/independent.py)",
+            dry_run=True,
+        ),
+        _r(
             "handoff.storage@1",
             "-",
             "data",

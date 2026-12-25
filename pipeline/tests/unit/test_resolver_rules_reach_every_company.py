@@ -121,6 +121,9 @@ def test_the_plan_puts_behind_companies_in_the_resolver_batch(monkeypatch, capsy
         "stale_resolves",
     ):
         monkeypatch.setattr(producers, name, zero)
+    monkeypatch.setattr(
+        producers, "classify_expectations", lambda *a, **k: {"held": set()}
+    )
     monkeypatch.setattr(producers, "resolver_ready", lambda *a: set())
     monkeypatch.setattr(producers, "proof_rule_versions", lambda c: (0, {}, set()))
     monkeypatch.setattr(producers, "resolver_missing", lambda *a: miss)

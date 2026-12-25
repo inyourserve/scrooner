@@ -116,7 +116,12 @@ _CORE_TEMPLATE = f"""company_core_filings as (
    and (
      ((s.cik is null or s.cik = co.cik) and fl.company_id = co.id
       and not {_EXCLUDED.format(p="fl.period_of_report")}
-      and not exists (select 1 from core.filing p
+      -- the probe below reads every filing of the company, so it runs only for a period a predecessor window covers
+      -- (the only periods it can match): unguarded it is quadratic in a company's filings (34,000 for one bank)
+      and not case when exists (select 1 from core.company_history_source hw
+                                where hw.company_id = co.id and hw.relation = 'predecessor'
+                                  and fl.period_of_report between hw.valid_from and hw.valid_to)
+          then exists (select 1 from core.filing p
                       join raw.sec_submissions ps on ps.id = p.raw_submission_id
                       where p.company_id = any(array[co.id] || array(
                               select pc.id from core.company pc join core.company_history_source h2
@@ -130,7 +135,8 @@ _CORE_TEMPLATE = f"""company_core_filings as (
                         and (case when ps.cik <> co.cik and p.period_of_report = fl.period_of_report
                                        and replace(p.form, '/A', '') = replace(fl.form, '/A', '')
                                   then {_SHELL.format(s=_FACE.format(acc="fl.accession_number"), p=_FACE.format(acc="p.accession_number"))}
-                                  else false end)))
+                                  else false end))
+          else false end)
      or (s.cik is not null and s.cik <> co.cik
          and exists (select 1 from core.company_history_source h
                      where h.company_id = co.id and h.relation = 'predecessor' and h.source_cik = s.cik

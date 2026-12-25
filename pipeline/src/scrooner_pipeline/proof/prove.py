@@ -426,6 +426,8 @@ class Shown:
     # era: the data point is split from a note, and the split parts must sum to that printed combined line
     # (founder decision 2026-11-16; proof/identities._check_splits)
     combined_splits: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    # rule computed_quarter_source changed this cell's derived flag or source filing
+    computed_source: bool = False
     # copies of the cell that are no authority for it (rule authority_copy_role, shown.py:authority_skips): (accession,
     # value, why) with why coarser_print (ruling 15: the finer figure wins), filer_scale (a per-share copy 10^3/10^6 too
     # large) or sub_line (the copy's tag is a calc child of another copy of the cell in that filing: PFE 'Product revenues')
@@ -616,6 +618,50 @@ def prove_on_cf_column(
         f"the cash-flow statement's printed {cf_pre.tag} line at {ddate}",
         currency=structure.currency,
     )
+
+
+def prove_on_equity_column(
+    p: Proof, shown: Shown, structure: FilingStructure, cls: str, ddate: date
+) -> Proof | None:
+    """Rule equity_statement_column: a parent-equity balance dated before the filing's first balance-sheet column that
+    the filing's statement of changes in equity prints as an opening balance (MKTX 2015-12-31 in the FY2018 10-K, whose
+    balance sheet prints 2018 and 2017): presented by that filing, proven on the EQ line. None when it prints none."""
+    if shown.data_point_name != "stockholders_equity_resolved":
+        return None
+    for pre in structure.pre:
+        if pre.stmt != "EQ" or pre.tag != "StockholdersEquity":
+            continue
+        for nv in structure.num.get((pre.tag, ddate, 0), ()):
+            if not uom_matches(nv.uom, cls, structure.currency) or not same(
+                shown.value, nv.value, slack_for(cls, nv.dcml, shown.presentation_scale)
+            ):
+                continue
+            p.fsn_stmt = "EQ"
+            p.position_tag, p.fsn_line, p.fsn_label = pre.tag, pre.line, pre.label
+            p.checks["equity_statement_column"] = {
+                "status": "pass",
+                "accession": structure.adsh,
+                "report": pre.report,
+                "line": pre.line,
+                "tag": pre.tag,
+            }
+            p.checks["period_length"] = {"status": "pass", "qtrs": 0}
+            p.checks["statement_face"] = {
+                "status": "pass",
+                "why": f"the statement of changes in equity of {structure.adsh} prints the balance at {ddate}",
+            }
+            return _finish(
+                p,
+                shown,
+                cls,
+                nv.value,
+                nv.uom,
+                nv.dcml,
+                1,
+                f"the equity statement's printed {pre.tag} balance at {ddate}",
+                currency=structure.currency,
+            )
+    return None
 
 
 def first_balance_sheet_date(structure: FilingStructure) -> date | None:
@@ -1574,6 +1620,11 @@ def _prove_cell(
             if uom_matches(v.uom, cls, structure.currency)
         ]
         if alt:
+            d = prove_quarter_from_ytd(
+                shown, structure, prior_structure, fsn_set, line.tag
+            )
+            if d is not None:
+                return d
             p.verdict, p.reason_code = DISAGREE, "period_length_mismatch"
             p.checks["period_length"] = {
                 "status": "fail",
@@ -1628,7 +1679,10 @@ def _prove_cell(
             qtrs == 0
             and (first := first_balance_sheet_date(structure))
             and ddate < first
-            and (done := prove_on_cf_column(p, shown, structure, cls, ddate))
+            and (
+                done := prove_on_cf_column(p, shown, structure, cls, ddate)
+                or prove_on_equity_column(p, shown, structure, cls, ddate)
+            )
             is not None
         ):
             return done
@@ -1722,6 +1776,37 @@ def _role_label_misfit(p: Any, shown: Shown, line: PreLine) -> bool:
         "(rules/roles.csv fallback_label_not): a filer mistag, not the concept"
     )
     return True
+
+
+def prove_quarter_from_ytd(
+    shown: Shown,
+    structure: FilingStructure,
+    prior_structure: FilingStructure | None,
+    fsn_set: str | None,
+    tag: str,
+) -> Proof | None:
+    """Rule quarter_from_ytd: the face prints only year-to-date columns for the line (AES, MKTX: a year-to-date 0
+    buyback line), so a served quarter is the difference of two printed year-to-date lines, the same rule as a quarter
+    fact found only in a note. None unless that subtraction PROVES the value."""
+    if shown.period_grain != "Q" or never_derived(shown.data_point_name):
+        return None
+    d = prove_derived(
+        replace(shown, is_derived=True),
+        structure,
+        prior_structure,
+        fsn_set,
+        require_face=True,
+    )
+    if d.verdict != PROVEN:
+        return None
+    why = f"{structure.adsh} prints {tag} only as year-to-date"
+    d.checks["statement_face"] = {
+        "status": "derived",
+        "why": why,
+        "rule": "quarter_column_by_subtraction",
+    }
+    d.checks["quarter_from_ytd"] = {"status": "pass", "why": why}
+    return d
 
 
 def prove_derived(

@@ -282,3 +282,46 @@ def test_comparative_column_member_facts_are_candidates_too(tmp_path):
     _zst(files["num"], [*rows, prior])
     got, _, _ = dim_note.candidates(files, {ADSH})
     assert {(r["ddate"], r["value"]) for r in got if r["dimh"] == "0xbbb"} == {("20221231", "58000000"), ("20211231", "55000000")}
+
+
+class _Recorder:
+    def __init__(self):
+        self.sql = []
+
+    def cursor(self):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def execute(self, sql, params=None):
+        self.sql.append((sql, params))
+
+    def executemany(self, sql, rows):
+        self.sql.append((sql, rows))
+
+    def fetchall(self):
+        return []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("apply", [True, False])
+def test_added_member_values_make_the_filings_checks_stale(apply):
+    row = {
+        "adsh": ADSH,
+        "tag": AM,
+        "version": "us-gaap/2022",
+        "ddate": "20221231",
+        "qtrs": "4",
+        "uom": "USD",
+        "dimh": "0x1",
+        "value": "1",
+    }
+    conn = _Recorder()
+    dim_note._plan(conn, [row], {}, {}, {ADSH: (7, 1)}, apply=apply)
+    stale = [p for s, p in conn.sql if "detail - 'stamp'" in s]
+    # an unknown tag / dimension keeps the row out of the existing-rows lookup; it is still to be added
+    assert stale == ([([7],)] if apply else [])

@@ -58,7 +58,7 @@ from scrooner_pipeline.common.rule_flags import rule_enabled
 from scrooner_pipeline.common.errors import log_error, safe_rollback
 from scrooner_pipeline.mapper import shown_source
 from scrooner_pipeline.mapper.ttm import _trailing_quarters
-from scrooner_pipeline.common import fx_convert
+from scrooner_pipeline.common import fx_convert, usd_guard
 from scrooner_pipeline.common import reporting_currency as rcur
 from scrooner_pipeline.metrics import usd_layer
 
@@ -726,6 +726,7 @@ def calculate_price_metrics_for_company(
             """,
             rows,
         )
+        usd_guard.enforce(conn, company_id)
         conn.commit()
 
     stats["computed"] = sum(1 for r in rows if r["value"] is not None)
