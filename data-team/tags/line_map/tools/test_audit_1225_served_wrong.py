@@ -167,6 +167,9 @@ def test_x209_net_interest_income_of_a_non_bank_is_not_served_as_revenue():
     f = filing('IS', [(2, 'InvestmentIncomeInterest', False, False, 'Interest income', 1138758000),
                       (3, 'InterestExpense', False, False, 'Interest expense', 532748000),
                       (4, 'InterestIncomeExpenseNet', False, False, 'Net interest income', 606010000),
-                      (31, 'NetIncomeLoss', False, False, 'Net income (loss)', 524668000)])
+                      (24, 'LaborAndRelatedExpense', False, False, 'Compensation and benefits', 30212000),
+                      (29, 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', False, False, 'Income (loss) before income taxes', 524776000),
+                      (31, 'NetIncomeLoss', False, False, 'Net income (loss)', 524668000)],
+               calc='~'.join(f"9|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|{t}|{w}" for t, w in (('InterestIncomeExpenseNet', 1), ('LaborAndRelatedExpense', -1))))
     out, _ = resolve.resolve(f)
     assert out['revenue']['status'] == 'combined' and out['revenue']['value'] is None, out['revenue']
