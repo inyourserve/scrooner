@@ -75,7 +75,10 @@ CONFLICT = "split_basis_conflict"
 REVIEW = "split_basis_review"
 UNSTATED = "pre_split_basis_unstated"
 
-_PART = re.compile(r"=[^@;]+@(\d{10}-\d{2}-\d{6})")
+# one part of a derived cell: `[-]tag[dims]=value@accession#R<page>` (top100_coverage.record_derived_parts)
+_PART = re.compile(
+    r"^\s*(-?).*=(-?[0-9]+(?:\.[0-9]+)?)@(\d{10}-\d{2}-\d{6})(?:#\S*)?\s*$"
+)
 
 # X228 (Dhairya 2026-12-26): a share count whose XBRL value is not the number the filing's face prints
 NOMINAL = "pre_spin_nominal_shares"
@@ -144,7 +147,7 @@ def apply_faces(
             )
         else:
             what = "scale_corrected"
-            c = companies.get(r.get("company_id"))
+            c = companies.get(int(r.get("company_id") or 0))
             filed = c.filing_dates.get(f.accession) if c else None
             if c and c.splits and (filed is None or c.later(filed)):
                 what = UNSTATED
@@ -258,10 +261,23 @@ def source_filing(
     hits = [p.filing_date for p in prints if p.value == shown]
     if hits:
         return max(hits)
-    accs = set(_PART.findall(str(row.get("parts") or "")))
-    if len(accs) == 1:
-        return company.filing_dates.get(accs.pop())
-    return None
+    total, filed = parts_total(row, company)
+    return filed if total == shown else None
+
+
+def parts_total(
+    row: Mapping[str, Any], company: Company
+) -> tuple[Decimal | None, date | None]:
+    """The signed sum of the row's derivation parts and the filing date of their one filing, or (None, None). The parts
+    state the basis of a shown value only when they reproduce it: a value already re-based keeps its pre-split parts."""
+    raw = [p for p in str(row.get("parts") or "").split(";") if p.strip()]
+    got = [m for m in (_PART.match(p) for p in raw) if m]
+    if not raw or len(got) != len(raw) or len({m.group(3) for m in got}) != 1:
+        return None, None
+    total = sum(
+        (Decimal(m.group(2)) * (-1 if m.group(1) else 1) for m in got), Decimal(0)
+    )
+    return total, company.filing_dates.get(got[0].group(3))
 
 
 def _open(row: dict[str, Any], code: str, why: str) -> None:
@@ -306,6 +322,12 @@ def apply_row(row: dict[str, Any], company: Company) -> str:
     prints = period_prints(row, company)
     filed = source_filing(row, shown, prints, company)
     if filed is None:
+        total, parts_filed = parts_total(row, company)
+        if total is not None and parts_filed is not None:
+            f = company.factor(parts_filed)
+            if f != 1 and _times(total, f) == shown:
+                _rebased(row, total, shown, f, company.later(parts_filed)[0])
+                return "already_rebased"
         if resolver_holds(row, shown):
             return ""
         first = min((p.filing_date for p in prints), default=None)
@@ -345,19 +367,26 @@ def apply_row(row: dict[str, Any], company: Company) -> str:
                 f"restates the period as {restated}",
             )
             return CONFLICT
-    row["shown_value"] = format(value, "f")
-    row["_filed_value"] = format(shown, "f")
-    exact = shown * factor.numerator / factor.denominator
-    note = "" if exact == value else ", rounded to a whole share"
-    row["_badge"] = row["badge"] = (
-        f"{SPLIT_STEP_PREFIX}{ratio_text(factor)}, {later[0].accession}{note})"
-    )
+    _rebased(row, shown, value, factor, later[0])
     row["display"] = "SHOWN_VALUE"
     row["hide_class"] = ""
     row["_badge_issue"] = ""
     if stale_only:
         row["reason_code"] = row["reason"] = ""
     return "rebased"
+
+
+def _rebased(
+    row: dict[str, Any], filed: Decimal, value: Decimal, factor: Fraction, first: Split
+) -> None:
+    """The row serves `value` = the filed count on the latest basis, badge stating the ratio and any rounding."""
+    row["shown_value"] = format(value, "f")
+    row["_filed_value"] = format(filed, "f")
+    exact = filed * factor.numerator / factor.denominator
+    note = "" if exact == value else ", rounded to a whole share"
+    row["_badge"] = row["badge"] = (
+        f"{SPLIT_STEP_PREFIX}{ratio_text(factor)}, {first.accession}{note})"
+    )
 
 
 def _per_share(

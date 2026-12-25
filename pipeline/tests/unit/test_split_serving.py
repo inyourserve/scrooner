@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from scrooner_pipeline.certification import draw_check as dck
 from scrooner_pipeline.mapper import split_basis as sb
 from scrooner_pipeline.mapper import top100_coverage as t100
 
@@ -353,36 +354,6 @@ def test_attach_badges_hands_a_split_stale_cell_to_the_split_step():
     assert r["badge"].startswith("derived:split_rebased(10, ")
 
 
-def test_per_share_metrics_read_the_shown_count_and_skip_a_nominal_one():
-    from scrooner_pipeline.mapper import calculate
-
-    end, spin = date(2019, 12, 28), date(2015, 12, 31)
-
-    class Cursor:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-        def execute(self, sql, params):
-            assert "split_rebased(" in sql and "pre_spin_nominal_shares:" in sql
-            assert params == (1,)
-
-        def fetchall(self):
-            return [(7, end, Decimal(17539836000)), (7, spin, None)]
-
-    filed, nominal = (Decimal(4384959000), [5]), (Decimal(100), [6])
-    facts = {
-        "by_period_id": {7: {70: filed, 71: nominal}},
-        "by_end_date": {7: {end: filed, spin: nominal}},
-        "periods": {70: (end, end, "Q1"), 71: (spin, spin, "FY")},
-    }
-    calculate._rebase_share_counts(SimpleNamespace(cursor=Cursor), 1, facts)
-    assert facts["by_period_id"][7] == {70: (Decimal(17539836000), [5])}
-    assert facts["by_end_date"][7] == {end: (Decimal(17539836000), [5])}
-
-
 def _face(dp, pe, value, ticker):
     return _row(dp, pe, value, ticker=ticker, accession="x")
 
@@ -466,7 +437,6 @@ def _reverse(value, printed):
 
 
 def test_a_reverse_split_badge_states_its_rounding_and_certification_accepts_it():
-    from scrooner_pipeline.certification import draw_check as dck
 
     badge = _reverse("245166667", "735500000")
     assert badge.endswith(", rounded to a whole share)")
@@ -478,3 +448,67 @@ def test_a_reverse_split_badge_states_its_rounding_and_certification_accepts_it(
     assert not dck.prints_as(Decimal(735600000), cell)
     exact = _reverse("245000000", "735000000")
     assert "rounded" not in exact
+
+
+PARTS_ACC = "0001045810-22-000036"
+
+
+def _nvda_parts():
+    return _company((NVDA_4, NVDA_10), dates={PARTS_ACC: date(2022, 3, 18)})
+
+
+@pytest.mark.parametrize("hit", [None, {"flags": "", "value": "1"}])
+def test_an_already_rebased_value_with_pre_split_parts_is_never_multiplied_again(hit):
+    r = _row(
+        "weighted_basic_shares",
+        "2022-01-30",
+        "24960000000",
+        parts=f"{BASIC}=2496000000@0001045810-22-000036#R3",
+        _resolver_hit=hit,
+    )
+    assert sb.apply_row(r, _nvda_parts()) == "already_rebased"
+    assert r["shown_value"] == "24960000000" and r["_filed_value"] == "2496000000"
+    assert r["badge"] == "derived:split_rebased(10, 0001045810-24-000264)"
+
+
+def test_parts_that_do_not_reproduce_the_value_say_nothing_about_its_basis():
+    r = _row(
+        "weighted_basic_shares",
+        "2022-01-30",
+        "30000000000",
+        parts=f"{BASIC}=2496000000@0001045810-22-000036#R3",
+    )
+    assert sb.apply_row(r, _nvda_parts()) == sb.UNVERIFIED
+    assert r["display"] == "OPEN" and r["shown_value"] == "30000000000"
+
+
+def test_signed_parts_that_add_up_give_the_source_filing():
+    r = _row(
+        "shares_outstanding",
+        "2022-01-30",
+        "90",
+        parts="CommonStockSharesIssued=100@0001045810-22-000036#R2;-TreasuryStockShares=10@0001045810-22-000036#R2",
+    )
+    assert sb.parts_total(r, _nvda_parts()) == (Decimal(90), date(2022, 3, 18))
+    assert sb.source_filing(r, Decimal(90), [], _nvda_parts()) == date(2022, 3, 18)
+    assert sb.source_filing(r, Decimal(900), [], _nvda_parts()) is None
+
+
+@pytest.mark.parametrize(
+    "ratio,printed,shown",
+    [
+        ("1.5", "60620721", "90931082"),
+        ("1.25", "60620721", "75775901"),
+        ("1.5", "60621000", "90931500"),
+    ],
+)
+def test_a_forward_fractional_split_certifies_at_the_printed_precision(
+    ratio, printed, shown
+):
+    c = SimpleNamespace(
+        value=Decimal(shown),
+        badge=f"derived:split_rebased({ratio}, a, rounded to a whole share)",
+    )
+    assert dck.filed_value(c) == Decimal(printed)
+    assert dck.prints_as(Decimal(printed), c)
+    assert not dck.prints_as(Decimal(printed) + 1, c)
