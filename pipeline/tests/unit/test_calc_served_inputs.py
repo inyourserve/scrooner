@@ -81,13 +81,6 @@ def test_calculate_inputs_are_base_concepts_resolved_by_shown_source():
 
 
 @pytest.mark.unit
-def test_nothing_is_kept_with_the_shown_path_on(monkeypatch):
-    monkeypatch.setattr(served_inputs.shown_source, "enabled", lambda: True)
-    conn = _Conn(stored=[(1, 100, 90)])
-    assert served_inputs.metrics_to_keep(conn, 7, [1], [], "true") == set()
-
-
-@pytest.mark.unit
 @pytest.mark.parametrize(
     ("new", "kept"),
     [
@@ -123,3 +116,11 @@ def test_calculate_never_deletes_a_metric_it_cannot_recompute(monkeypatch):
     calculate.calculate_for_company(conn, 7, [target])
     assert conn.deleted == [(7, [])]
     assert conn.inserted == []
+
+
+@pytest.mark.unit
+def test_shown_path_keeps_no_stored_row(monkeypatch):
+    """With the shown path on, a stored row may rest on an unproven input, so nothing is kept."""
+    monkeypatch.setattr(served_inputs.shown_source, "enabled", lambda: True)
+    conn = _Conn(stored=[(1, 100, 90)])
+    assert served_inputs.metrics_to_keep(conn, 7, [1], [], "true") == set()

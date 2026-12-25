@@ -34,7 +34,8 @@ def metrics_to_keep(
     window: the new rows are fewer than REPLACE_MIN_SHARE of the stored ones, or none has a value although some stored
     one does and every new one says an input is missing (`incomplete:...` or `missing:...`). A blank with any other reason is a real
     result and is written. `scope` is the caller's own fixed period_label condition.
-    Flag serve.shown_cell_path@1 on: nothing is kept, a stored value may rest on an input that is no longer proven."""
+
+    With the shown path on nothing is kept: a stored row may rest on an input that is no longer proven."""
     if shown_source.enabled():
         return set()
     with conn.cursor() as cur:
