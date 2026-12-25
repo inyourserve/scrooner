@@ -17,6 +17,10 @@ from decimal import Decimal
 from typing import Any, Iterable
 
 from scrooner_pipeline.certification import display_cert as dc
+from scrooner_pipeline.metrics.registry import (  # noqa: F401 (the resolver reads them here)
+    COMBINED_INTEREST_BADGE,
+    INTEREST_SPLIT_BADGE,
+)
 
 RESTATED = "restated"
 BADGE_FLAG = "restated"  # serve_note marker; the stored display badge needs a registry kind plus a migration (not in this change)
@@ -654,9 +658,8 @@ def narrow_trade_receivable(
 # InvestmentIncomeInterestAndDividend, GCMG) is inside the other-income band, whatever its element. A single band line that holds
 # interest income (its label names interest, WHR 'Interest and sundry (income) expense'; or the filing reports an interest-income
 # fact the face prints on no line of its own, SHAK 'Other income, net' with InvestmentIncomeInterest 77) is served with the
-# registry's combined step, combined:interest income (population audit 2026-12-21).
+# registry's combined step, combined:includes interest income (population audit 2026-12-21).
 INTEREST_WORD = re.compile(r"(?i)\binterest\b")
-COMBINED_INTEREST_BADGE = "combined:interest income"
 
 
 def names_interest(label: str | None) -> bool:
@@ -674,3 +677,25 @@ def band_line_holds_interest(
     if names_interest(label):
         return True
     return bool(interest_note_value) and not face_prints_interest_income
+
+
+def split_from_combined_line(
+    pretax: Decimal,
+    oi: Decimal,
+    interest_expense: Decimal,
+    interest_income: Decimal,
+    line: Decimal,
+    tolerance: Decimal,
+) -> tuple[Decimal, int] | None:
+    """X215 (Dhairya ruling 2026-12-25): a printed other-income line that holds interest income, whose interest income the same
+    filing splits out, is served ex-interest (formula step ahead of the printed combined line), but only when
+    pretax - OI + interest expense - interest income ties to the line less the split. `interest_expense` is the magnitude
+    printed on a face line of its own (0 when none). `line` may be unsigned: the tie decides its sign. Returns
+    (line less interest income, sign of the line) or None when it does not tie."""
+    formula = pretax - oi + abs(interest_expense) - abs(interest_income)
+    hits = [
+        (s * line - abs(interest_income), s)
+        for s in (1, -1)
+        if abs(formula - (s * line - abs(interest_income))) <= tolerance
+    ]
+    return hits[0] if len(hits) == 1 else None

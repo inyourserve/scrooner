@@ -565,6 +565,11 @@ class BadgeUndecided(RegistryError):
     OPEN (never defaulted to as_printed; one-display-path plan 2026-11-22, section 3)."""
 
 
+# X215 (Dhairya ruling 2026-12-25): other_income_expense_net. A step only its own flag names (like the split step), and the
+# combined step's earlier label, which committed resolver rows and reviewed filing reads still carry.
+INTEREST_SPLIT_BADGE = "derived:pretax−OI+IE−II (interest income split per note)"
+COMBINED_INTEREST_BADGE = "combined:includes interest income"
+BADGE_ALIASES = {"combined:interest income": COMBINED_INTEREST_BADGE}
 # Resolver flags that name the derivation of a derived_not_printed row (RESOLVER-OUTPUT-FORMAT.md, "Derived pairs
 # served directly") -> the data_points.csv badge of that step.
 DERIVED_FLAG_BADGES = {
@@ -737,7 +742,9 @@ def badge_for(
     derived = [
         b
         for b in d.badges
-        if b.startswith("derived:") and not b.startswith(SPLIT_STEP_PREFIX)
+        if b.startswith("derived:")
+        and not b.startswith(SPLIT_STEP_PREFIX)
+        and b != INTEREST_SPLIT_BADGE
     ]
     where = f"{dp}/{sector} {decision} {sorted(flags)}"
     # the resolver names the step it took (resolver .89: flag `derived:<formula>` from this file's badges, e.g. opex
@@ -748,7 +755,7 @@ def badge_for(
     # resolver .90 X127: flag `as_printed:note` names the note step (sbc fallback 3, MO), for a mapped or an award-type sum row
     # a reader's badge label may carry a trailing note ('derived:<formula> (registry fallback 4; ...' cut at its first ';'): the
     # flag names the registry step it starts with (PM other_income_expense_net FY2015)
-    flags = {_step_of(f, d.badges) for f in flags}
+    flags = {_step_of(BADGE_ALIASES.get(f, f), d.badges) for f in flags}
     if SPLIT_FLAG in flags:
         # X142: the count is the printed one times the split ratio, never a class sum or a printed line
         b = split_rebased_badge(resolver_row)
