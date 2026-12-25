@@ -234,6 +234,49 @@ def apply_bank_cash(rows, notefacts, compfacts, filings):
     return rows
 
 
+def _home_stmt(dp):
+    """The statement a data point's own cell lives on (the fallback when a part's own report page maps to no known statement)."""
+    return 'BS' if dp in INSTANT_DPS else 'CF' if dp in CF_FAMILY else 'IS'
+
+
+def _part_stmt(rep_stmt, acc, loc, dp):
+    """X163 (D21): the face statement a node's locator (R<report>.htm:<line>) sits on in filing `acc`, from the extract's own face lines
+    (report number -> statement). Unknown report (no face lines held, or the page is no face statement): the data point's home
+    statement, so a part is never re-read from a statement the cell does not live on. Returns None for a NOTE or empty locator."""
+    m = re.match(r'R(\d+)', loc or '')
+    if not m: return None
+    return rep_stmt.get(acc, {}).get(m.group(1)) or _home_stmt(dp)
+
+
+def _total_tie(dp, facts, parts):
+    """X163: the later 10-K's column ties the re-read parts to a total IT prints (a take-over from the later filing is proven, never
+    assumed). operating_expenses: sum = GrossProfit - OperatingIncomeLoss; other_income_expense_net: sum = pretax income - operating
+    income - the interest lines the column prints. Any other data point: no printed total to tie to, so False (the own print stays)."""
+    one = lambda t: next(iter(facts[t])) if len(facts.get(t, ())) == 1 else None
+    if any(len(facts.get(t, ())) != 1 for _, t, _, _ in parts): return False
+    tot = sum((w * next(iter(facts[t])) for w, t, _, _ in parts), D(0))
+    if dp == 'operating_expenses':
+        oi = one('OperatingIncomeLoss')
+        gp = one('GrossProfit')
+        if gp is None:   # no gross profit line (NRG): top line - the printed cost of revenue
+            rv = [one(t) for t in ('Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'SalesRevenueNet') if one(t) is not None]
+            cr = [one(t) for t in ('CostOfRevenue', 'CostOfGoodsAndServicesSold', 'CostOfServices', 'CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization') if one(t) is not None]
+            gp = rv[0] - cr[0] if len(rv) == 1 and len(cr) == 1 else None
+        return gp is not None and oi is not None and tot == gp - oi
+    if dp == 'other_income_expense_net':
+        oi = one('OperatingIncomeLoss')
+        pt = [t for t in facts if t.startswith('IncomeLossFromContinuingOperationsBeforeIncomeTaxes') and not t.endswith(('Domestic', 'Foreign')) and len(facts[t]) == 1]
+        if oi is None or not pt or len({next(iter(facts[t])) for t in pt}) != 1: return False   # the filer's pretax tags (2 names for one line) agree
+        net = one('InterestIncomeExpenseNet')
+        if net is None:
+            ie = [one(t) for t in ('InterestExpense', 'InterestExpenseNonoperating', 'InterestAndDebtExpense') if one(t) is not None]
+            ii = [one(t) for t in ('InvestmentIncomeInterest', 'InterestIncomeOther') if one(t) is not None]
+            if len(ie) != 1: return False
+            net = -ie[0] + (ii[0] if len(ii) == 1 else D(0))
+        return tot == next(iter(facts[pt[0]])) - oi - net
+    return False
+
+
 def apply_latest_print(rows, compfacts, filings=()):
     """One vintage per year (Dhairya rulings 2026-11-17: IS 'one vintage per year, latest print' (Group B); CF 'flow_latest_print' (wave 2B/3A);
     BS 'bs_latest_print' (wave 2A); 'authoritative_copy_follows_line_role' (Group A 3); rounding (Group B): a served own cell takes the
@@ -253,6 +296,13 @@ def apply_latest_print(rows, compfacts, filings=()):
             if len(q) >= 9 and q[0] in ('IS', 'BS', 'CF', 'EQ', 'SE') and q[3] not in d: d[q[3]] = f"R{q[1]}.htm:{q[2]}"
     face_tags = face_loc
     ties = {f['a']: parse_ties(f.get('ties')) for f in filings}   # X164: filing -> its cash-flow column checks
+    face_stmts, rep_stmt, face_line = {}, {}, {}   # X163: accession -> element -> face statements; accession -> report -> statement; (acc, element, stmt) -> first line
+    for f in filings:
+        d = face_stmts.setdefault(f['a'], {}); rs = rep_stmt.setdefault(f['a'], {})
+        for x in (f.get('lines') or '').split('~'):
+            q = x.split('|')
+            if len(q) >= 9 and q[0] in ('IS', 'BS', 'CF', 'EQ', 'SE'):
+                d.setdefault(q[3], set()).add(q[0]); rs.setdefault(q[1], q[0]); face_line.setdefault((f['a'], q[3], q[0]), f"R{q[1]}.htm:{q[2]}")
     by, cand = collections.defaultdict(list), collections.defaultdict(list)
     for r in rows:
         cand[(r['cik'], r['data_point'])].append(r)   # own cells and cells already filled from a comparative column
@@ -298,17 +348,50 @@ def apply_latest_print(rows, compfacts, filings=()):
             # 1. the same parts set (Group B): the own cell's elements and weights, read from the latest filing's column for the year
             # a face part must be a face line of the later filing too: the same element as a note fact is another line (NFLX FY2015 R&D)
             bparts = parse(b) if b['status'] in served and b.get('value') not in (None, '') else None
+            # X163 (D21, decision 12): every part of a re-read total comes from ONE filing's column and statement. A multi-part cell whose
+            # own part sits on a statement the later 10-K does not print that element on (ALV GoodwillImpairmentLoss: own IS, later CF only)
+            # would mix the later restated face with an own-filing part, so the own parts are not re-read; the later filing's own parts take
+            # over (case 3 below). A single-part cell is one line: it follows the latest print when the later filing prints the element on a
+            # statement the own filing printed it on (NRG D&A: IS and CF in both), never from a statement the own filing did not print it on
+            # (GEN amortization: own CF 86M, later IS 57M is another line). Unknown own statement: the data point's home statement.
+            def _mix_ok():
+                if mine is None: return True
+                R_ = [(t, l) for _, t, _, l in mine if l.startswith('R')]
+                if len(mine) == 1:
+                    return all((face_stmts.get(r['accession'], {}).get(t.split('[')[0]) or {_home_stmt(dp)}) & face_stmts.get(b['accession'], {}).get(t.split('[')[0], {_home_stmt(dp)}) for t, _ in R_)
+                return all(_part_stmt(rep_stmt, r['accession'], l, dp) in face_stmts.get(b['accession'], {}).get(t.split('[')[0], {_part_stmt(rep_stmt, r['accession'], l, dp)}) for t, l in R_)
+            mix_ok = _mix_ok()
+            if not mix_ok and _total_tie(dp, facts, mine): mix_ok = True   # the re-read parts tie to the later column's printed total: not a mix, the established re-read stands
+            # X163 (decision 12, AWI FY2016): the later 10-K prints the band's parts but its own cell is 'combined' (no parts to take over). The own
+            # parts that sit on the same statement of the later 10-K are its parts when they tie to ITS printed identity: sum = GrossProfit -
+            # OperatingIncomeLoss of the same column (SG&A 184.2 - JV equity earnings 73.1 = 307.0 - 195.9 = 111.1; the own restructuring line is
+            # not printed there). A tie is the proof that nothing printed is missing and nothing is added from another statement.
+            # a take-over (tied parts, or the later filing's own parts) replaces ONLY a cell the mixed re-read would have taken over: every own
+            # part is a face line of the later 10-K with one value in its column (c1lite; c1full adds: the later cell's elements are its own)
+            c1lite = (sum(w * v for w, _, v, _ in mine) == D(r['value']) and all(len(facts.get(t, ())) == 1 for _, t, _, _ in mine)
+                      and all(t.split('[')[0] in face_tags.get(b['accession'], ()) for _, t, _, l in mine if l.startswith('R')))
+            c1full = c1lite and bparts is not None and {t for _, t, _, _ in bparts} <= {t for _, t, _, _ in mine}
+            tied = None
+            if c1lite and not mix_ok and dp in ('operating_expenses', 'other_income_expense_net') and r['status'] == 'component_sum':
+                gp_, oi_ = facts.get('GrossProfit', ()), facts.get('OperatingIncomeLoss', ())
+                kept = [x for x in mine if x[3].startswith('R') and _part_stmt(rep_stmt, r['accession'], x[3], dp) in face_stmts.get(b['accession'], {}).get(x[1].split('[')[0], ())]
+                if kept and len(kept) < len(mine) and _total_tie(dp, facts, kept):
+                    tied = kept
             # ...and the later filing resolves its own year with no element the own cell lacks (PFE FY2021: the own RevenueFromContract
             # 81,288 total became a part under a new Revenues total in the FY2023 10-K; same element, another line)
-            if sum(w * v for w, _, v, _ in mine) == D(r['value']) and all(len(facts.get(t, ())) == 1 for _, t, _, _ in mine) \
-                    and all(t.split('[')[0] in face_tags.get(b['accession'], ()) for _, t, _, l in mine if l.startswith('R')) \
-                    and bparts is not None and {t for _, t, _, _ in bparts} <= {t for _, t, _, _ in mine}:
+            if c1full and mix_ok:
                 parts, sgn = mine, 1
+            elif tied is not None:
+                parts, sgn, how = tied, 1, 'the parts it prints on the same statement, tied to its own gross profit - operating income'
             else:
                 # 2. an element the later filing no longer uses (SalesRevenueNet -> Revenues, FTNT FY2018): the cell follows the later
                 # filing's line role (Group A 3) when both are face lines, or a C1 derivation takes the later filing's parts (MPC FY2018)
                 parts = bparts
                 if not parts or sum(w * v for w, _, v, _ in parts) != D(b['value']): continue   # not exactly its nodes' weighted sum
+                # X163: the later filing's own parts must sit on the statement the own cell's same element sat on (else the data point's home
+                # statement): an IS band never takes a CF-statement line (ALV GoodwillImpairmentLoss R6, PNR AssetImpairmentCharges R6)
+                own_st = {t.split('[')[0]: _part_stmt(rep_stmt, r['accession'], l, dp) for _, t, _, l in mine if l.startswith('R')}
+                if any(_part_stmt(rep_stmt, b['accession'], l, dp) != own_st.get(t.split('[')[0], _home_stmt(dp)) for _, t, _, l in parts if l.startswith('R')): continue
                 gone = [t for _, t, _, _ in mine if t not in facts]   # own elements the later filing no longer reports for the year
                 ot, lt = {t for _, t, _, _ in mine}, {t for _, t, _, _ in parts}
                 face = all(l.startswith('R') for _, _, _, l in mine) and all(l.startswith('R') for _, _, _, l in parts)
@@ -327,15 +410,25 @@ def apply_latest_print(rows, compfacts, filings=()):
                 # ProfitLoss for NetIncomeLoss), never a re-tag
                 line_renamed = (b['status'] == r['status'] == 'mapped' and face and len(ot) == len(lt) == 1 and set(gone) == ot
                                 and (dp == 'capex' or not (lt & US_GAAP_ELEMENTS)))
-                if not (renamed or c1 or one_renamed or total_of_parts or line_renamed): continue
+                restated_parts = c1full and (not mix_ok) and b['status'] == r['status'] == 'component_sum'   # case 3: the later filing's own parts (ALV FY2017 opex 820.1M)
+                if not (renamed or c1 or one_renamed or total_of_parts or line_renamed or restated_parts): continue
                 if any(len(facts.get(t, ())) != 1 for _, t, _, _ in parts): continue
+                if restated_parts and not (renamed or c1 or one_renamed or total_of_parts or line_renamed) and not _total_tie(dp, facts, parts): continue   # X163: a take-over needs the later column's printed total
                 sgn, how = 1, f"the way it resolves {dp}"
             new = sgn * sum(w * next(iter(facts[t])) for w, t, _, _ in parts)
             old = D(r['value'])
+            if dp == 'other_income_expense_net' and 'interest_split' in (r.get('flags') or '').split(';') and parts is not mine:
+                # X169 (APH FY2017): the own cell is the face line less the interest parts its calc breakdown names (X146 / ruling 2026-11-16);
+                # a later filing's recompute from ITS line elements must take the same interest parts out, from its own column for the year,
+                # or the cell keeps the own print when that column has no single fact for them
+                ints = [(w, t) for w, t, _, l in mine if l == 'NOTE']
+                if not ints or any(len(facts.get(t, ())) != 1 for _, t in ints): continue
+                new += sgn * sum(w * next(iter(facts[t])) for w, t in ints)
+                parts = list(parts) + [(w, t, None, 'NOTE') for w, t in ints]
             # X115 (.88, DIS interest_expense FY2021-22): the later column takes the concept's sign too (rules/polarity.csv): a single
             # mapped element the later filing stores negated (InterestExpense -1,546 in the FY2023 10-K) is normalised; the node keeps the raw fact
             pol = POLARITY.get(dp)
-            flip = bool(pol and pol['normalise'] == 'Y' and pol['sign'] == '+' and (r['status'] if parts is mine else b['status']) == 'mapped' and new < 0)
+            flip = bool(pol and pol['normalise'] == 'Y' and pol['sign'] == '+' and (r['status'] if (parts is mine or parts is tied) else b['status']) == 'mapped' and new < 0)
             if flip: new = -new
             if new == old: continue
             if line_renamed and (old == 0 or not D('0.5') <= new / old <= 2): continue   # another line's role, not a rename (PLD FY2017 development spend 1,606 vs capex 111)
@@ -351,7 +444,7 @@ def apply_latest_print(rows, compfacts, filings=()):
             if u_new > u_old and abs(new - old) <= u_new / 2 * len(parts) and not total_of_parts: continue   # a total of other lines is not a rounded copy (AVGO FY2016 2,640 vs 763 + 1,873)   # a rounded later copy (each rounded part) never replaces a precise figure
             fl = face_loc.get(b['accession'], {})
             loc = lambda t, l: f"{fl[t.split('[')[0]]}@{b['accession']}" if t.split('[')[0] in fl and l.startswith('R') else f"NOTE@{b['accession']}"   # the later filing's own line
-            r.update(status=r['status'] if parts is mine else b['status'], value=new, tags=r.get('tags', '') if parts is mine else b.get('tags', ''), accession=b['accession'], column='comparative',
+            r.update(status=r['status'] if (parts is mine or parts is tied) else b['status'], value=new, tags=r.get('tags', '') if (parts is mine or parts is tied) else b.get('tags', ''), accession=b['accession'], column='comparative',
                      nodes='; '.join(f"{'-' if w < 0 else ''}{t}={next(iter(facts[t]))} [{loc(t, l)}]" for w, t, _, l in parts),
                      why=f"latest print: the FY+{k} 10-K {b['accession']} re-presents the year as {new} (own filing {old}), recomputed from {how}; one vintage per year (rulings 2026-11-17)" + (f"; {why_}" if rejected else ''))
             r['flags'] = ';'.join(x for x in (r.get('flags', ''), 'latest_print', 'split_adjusted' if split else '', 'polarity_flip' if flip else '') if x)
@@ -2893,14 +2986,33 @@ def _band_label(s):
     return re.sub(r'\s+', ' ', s).strip().removeprefix('total ').strip()
 
 
-def _band_interest_effect(label, v):
-    """The effect on pretax of a printed interest line of the band, from its label; None when the line also holds other items."""
+def _band_interest_effect(label, v, tag=None):
+    """The effect on pretax of a printed interest line of the band, from its label; None when the line also holds other items.
+    X169: a combined net line ('Interest income (expense)') takes its signed face value through its element's polarity: an expense
+    element (InterestExpense, EBF FY2024 -3,973 = interest income 3,973) enters as -v, an income or net-income element as +v."""
     lab = _band_label(label)
     if re.search(r'\b(other|investment|gains?|losses?)\b', lab): return None
     exp, inc = 'expense' in lab, 'income' in lab
     if exp and not inc: return -abs(v)
     if inc and not exp: return abs(v)
-    return v if exp and inc else None
+    if exp and inc:
+        if tag and re.match(r'^(InterestExpense\w*|InterestAndDebtExpense)$', tag): return -v
+        return v
+    return None
+
+
+def _net_line_totals_the_lines_above(net, above):
+    """X169 (population audit 2026-12-25, FSLR FY2017 'Interest income' 35,704 above 'Interest expense, net' 25,765): a label 'Interest
+    expense, net' / 'interest, net' is a net of the interest lines printed above it only when it is their arithmetic total; a line
+    that is net of capitalized interest or hedging (not of interest income) leaves the interest income above it a line of its own.
+    The lines above count as inside the net line when their effects on pretax add up to the net line's own effect."""
+    if not above: return True
+    effs = [_band_interest_effect(l['lb'], l['val'], l['tag']) if l['val'] is not None else None for l in above]
+    ne = _band_interest_effect(net['lb'], net['val'], net['tag']) if net['val'] is not None else None
+    if any(not (_BAND_INT_EL.match(l['tag']) or _PURE_INT_LB.match(_band_label(l['lb']))) for l in above): return True   # a subtotal such as 'Income before interest expense and income taxes' (EOG) is no interest line: the earlier behaviour stands
+    if ne is None or any(e is None for e in effs): return True   # cannot judge: the earlier behaviour stands
+    t = sum(effs, D(0))
+    return abs(t - ne) <= tol(t, ne, *[l['val'] for l in above], net['val'])
 
 
 def apply_other_income_band(rows, filings):
@@ -2916,13 +3028,18 @@ def apply_other_income_band(rows, filings):
         if not mp or not mo or mp.group(3) != mo.group(3) or not int(mo.group(4)) < int(mp.group(4)): continue
         rep, lo, hi = int(mo.group(3)), int(mo.group(4)), int(mp.group(4))
         L, _ = parse(F[r['accession']])
-        band = sorted((l for l in L if l['st'] == 'IS' and l['rep'] == rep and lo < l['ln'] < hi and not l['tag'].endswith('Abstract') and (_BAND_INT_LB.search(_band_label(l['lb'])) or _BAND_INT_EL.match(l['tag']))), key=lambda l: l['ln'])
+        tax_ln = min((l['ln'] for l in L if l['st'] == 'IS' and l['rep'] == rep and lo < l['ln'] < hi and re.match(r'^IncomeTaxExpenseBenefit', l['tag'])), default=hi)   # X169: a line printed after the income-tax line is below pretax
+        band = sorted((l for l in L if l['st'] == 'IS' and l['rep'] == rep and lo < l['ln'] < min(hi, tax_ln) and not l['tag'].endswith('Abstract') and (_BAND_INT_LB.search(_band_label(l['lb'])) or _BAND_INT_EL.match(l['tag']) or resolve_is.is_discontinued(l))), key=lambda l: l['ln'])
         nets = [l for i, l in enumerate(band) if i > 0 and _NET_INT_LB.search(_band_label(l['lb']))]
-        if nets: band = [l for l in band if l['ln'] >= nets[0]['ln']]
+        if nets and _net_line_totals_the_lines_above(nets[0], [l for l in band if l['ln'] < nets[0]['ln']]):
+            band = [l for l in band if l['ln'] >= nets[0]['ln']]   # X169: only a net line that IS the total of the interest lines above it replaces them
         val = D(mp.group(2)) - D(mo.group(2))
         parts, ok = [], True
         for l in band:
-            eff = None if l['val'] is None or not (_BAND_INT_EL.match(l['tag']) or _PURE_INT_LB.match(_band_label(l['lb']))) else _band_interest_effect(l['lb'], l['val'])
+            if l['val'] is not None and resolve_is.is_discontinued(l):
+                # X169: a discontinued-operations line printed between operating income and pretax is part of pretax - OI, never other income
+                val -= l['val']; parts.append(f"{'-' if l['val'] > 0 else ''}{l['tag']}={l['val']} [R{l['rep']}.htm:{l['ln']}]"); continue
+            eff = None if l['val'] is None or not (_BAND_INT_EL.match(l['tag']) or _PURE_INT_LB.match(_band_label(l['lb']))) else _band_interest_effect(l['lb'], l['val'], l['tag'])
             if eff is None: ok = False; break
             val -= eff
             parts.append(f"{'' if eff < 0 else '-'}{l['tag']}={l['val']} [R{l['rep']}.htm:{l['ln']}]")

@@ -73,6 +73,17 @@ OPER_TAG = re.compile(r'^(Restructuring\w*|\w*Impairment\w*|AssetImpairmentCharg
 OPER_LB = re.compile(r'(?i)^(restructuring|impairment|asset impairment|litigation|severance|acquisition[- ]related)')
 
 
+DISC_TAG = re.compile(r'^IncomeLossFromDiscontinuedOperations\w*$|^DiscontinuedOperation\w*$')
+DISC_LB = re.compile(r'(?i)\bdiscontinued operations?\b')
+CONT_SUBTOTAL_TAG = re.compile(r'^IncomeLossFromContinuingOperations(IncludingPortionAttributableToNoncontrollingInterest)?$')
+
+
+def is_discontinued(l):
+    """X169: a discontinued-operations line (element or label) is never other income (CUEN FY2017 'Loss from discontinued operations')."""
+    if re.search(r'PerBasic|PerDiluted|PerShare|Shares', l['tag']): return False   # per-share and share-count lines of the continuing/discontinued split are no amounts of the band
+    return bool(DISC_TAG.match(l['tag']) or DISC_LB.search(l['lb'] or ''))
+
+
 def band(L, arcs):
     """The valued face lines between operating income and pretax, subtotals removed (a line whose calc children, or whose
     preceding band lines, sum to it is a subtotal of lines already in the band)."""
@@ -105,6 +116,8 @@ def band(L, arcs):
             for k in range(len(prev) - 1):
                 s = sum(sgn(p) for p in prev[k:])
                 if min(abs(s - l['val']), abs(s + l['val'])) <= tol(s, l['val']): drop.add(l['tag']); break
+    # X169: discontinued-operations lines and the after-tax continuing-operations subtotal are never band lines (they stay in `dropped`)
+    drop |= {l['tag'] for l in raw if is_discontinued(l) or CONT_SUBTOTAL_TAG.match(l['tag'])}
     keep = [l for l in raw if l['tag'] not in drop]
     return oi, pt, keep, [l for l in raw if l['tag'] in drop]
 
@@ -158,8 +171,9 @@ def resolve_band(L, arcs, notes, acc=None):
     sv = lambda ls: sum((wt.get(l['tag'], D(1)) * l['val'] for l in ls), D(0))
     if wt and oi['tag'] in wt and wt[oi['tag']] == 1:
         # identity guard: operating income + the signed band must equal pretax, or the band is not the face's own (WFC bank face)
-        s = oi['val'] + sv(keep)
-        brk = abs(s - pt['val']) > tol(s, pt['val'], *[l['val'] for l in keep])
+        disc = [l for l in dropped if is_discontinued(l)]   # X169: a discontinued-operations line printed in the band still sits inside pretax - OI
+        s = oi['val'] + sv(keep) + sv(disc)
+        brk = abs(s - pt['val']) > tol(s, pt['val'], *[l['val'] for l in keep + disc])
     else: brk = False
     idf = ',identity_break' if brk else ''   # T 2019: equity income tagged -6 where the printed total needs +6 (filer sign)
     lab = [l for l in ot if OTHER_IE_LB.match((l['lb'] or '').strip())]
@@ -379,7 +393,7 @@ def resolve_da(L, notes):
                 ls = [t0] + ia
                 return mk('depreciation_and_amortization', 'component_sum', ls, f"CF face: {t0['lb']} excludes intangibles; plus the intangible amortization line(s)", flags='face')
             return mk('depreciation_and_amortization', 'mapped', [t0], f"{src} face: the depreciation and amortization line (R{t0['rep']}:{t0['ln']})", flags='face')
-        accl = [l for l in lines if (re.match(r'^DepreciationAmortizationAndAccretion', l['tag']) or (ACC.search(l['tag']) and re.search(r'Depreciation', l['tag']))) and (ACC_LB.search(l['lb'] or '') or accretion_reported(L, notes))]
+        accl = [l for l in lines if (re.match(r'^DepreciationAmortizationAndAccretion', l['tag']) or (ACC.search(l['tag']) and re.search(r'Depreciation', l['tag'])) or (DA_TOT.match(l['tag']) and ACC_LB.search(l['lb'] or ''))) and (ACC_LB.search(l['lb'] or '') or accretion_reported(L, notes))]   # X172: a D&A-total element whose printed label names accretion/impairment (DUK 'Depreciation, amortization and accretion') is the combined line, never replaced by the narrower IS D&A line
         if src == 'CF' and accl:
             return mk('depreciation_and_amortization', 'combined', accl[:1], f"CF face prints depreciation and amortization together with accretion/impairment (R{accl[0]['rep']}:{accl[0]['ln']}): combined", flags='da_incl_accretion')
         dep = [l for l in lines if (DEP_TAG.match(l['tag']) or DEP_LB.search(l['lb'] or '')) and not NOT_DA.search(l['lb'] or '')]

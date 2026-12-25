@@ -241,3 +241,35 @@ def test_changed_sees_a_new_untracked_resolver_file(tmp_path):
     assert dr.output_changed(repo) is True
     (rdir / 'NEWCO.csv').unlink(); (rdir / 'ABC.csv').write_text('changed\n')
     assert dr.output_changed(repo) is True
+
+
+def test_a_refused_batch_goes_behind_the_rest_shrinks_and_drops_out(tmp_path):
+    """2026-12-25: a batch the gate refused stopped the drain and was picked first again, blocking every later batch.
+    Mutation: keep next_batch's old `keep[:size], keep[size:]` -> the refused companies come first again."""
+    (tmp_path / 'data-team/tags/line_map').mkdir(parents=True)
+    (tmp_path / 'data-team/tags/line_map/CHANGELOG.md').write_text('| .7 | x |\n')
+    onboard = {t: str(i).zfill(10) for i, t in enumerate(['A', 'B', 'C', 'D', 'E'], 1)}
+    q = list(onboard)
+
+    def nb(size=10):
+        return dr.next_batch(q, {}, onboard, size, refused=dr.refusals.entries(tmp_path))
+
+    dr.refusals.record({'A': 'bad', 'B': 'bad'}, '1', tmp_path)
+    assert nb() == (['C', 'D', 'E'], ['A', 'B'])          # the drain goes on with the others
+    q = ['A', 'B']
+    assert nb() == (['A', 'B'], [])                        # size 10 // 5 = 2
+    assert nb(5) == (['A'], ['B'])                         # retried in smaller batches
+    dr.refusals.record({'A': 'bad'}, '2', tmp_path)
+    dr.refusals.record({'A': 'bad'}, '3', tmp_path)
+    assert nb() == (['B'], [])                             # third refusal: A left the queue
+    (tmp_path / 'data-team/tags/line_map/CHANGELOG.md').write_text('| .7 | x |\n| .8 | y |\n')
+    assert nb() == (['A', 'B'], [])                        # a new rules release retries everyone
+    dr.refusals.clear(['A'], tmp_path)
+    assert 'A' not in dr.refusals._rows(tmp_path)
+
+
+def test_a_refusal_is_charged_to_the_companies_that_caused_it():
+    sc, why = ['A', 'B'], ['oracle BAD rose 0 -> 1']
+    assert list(dr.refused_companies(True, sc, ['B|revenue|2024|read=1|resolver=blank'], why)) == ['B']
+    assert list(dr.refused_companies(False, sc, ['B|revenue|2024|read=1|resolver=blank'], why)) == sc
+    assert list(dr.refused_companies(True, sc, [], why)) == sc

@@ -349,9 +349,9 @@ def test_hand_fix_row_wins_its_cell(isolated_database_url, tmp_path, monkeypatch
             "no stored fact",
         ),  # nothing stored for that accession and column
         (
-            _row(ACC1, "100", check="calc A: FAIL"),
+            _row(ACC1, "100", check="filing integrity: FAIL"),
             "quarantined",
-        ),  # the filing's own calc check failed
+        ),  # a filing-level check failed
     ],
 )
 def test_value_mismatch_or_missing_fact_rejects_the_claim(

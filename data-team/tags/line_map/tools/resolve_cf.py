@@ -37,7 +37,8 @@ CAPEX = ['PaymentsToAcquirePropertyPlantAndEquipment', 'PaymentsToAcquireProduct
          'PaymentsToAcquireAndDevelopSoftware', 'PaymentsToDevelopSoftware', 'PaymentsForSoftware', 'PaymentsToAcquireSoftware', 'PaymentsToAcquireEquipmentOnLease',
          'PaymentsToDevelopRealEstateAssets', 'PaymentsForProceedsFromNuclearFuel', 'PaymentsToAcquireTransportationEquipment', 'PaymentsToAcquireMachineryAndEquipment',
          'PaymentsToAcquireBuildings', 'PaymentsToAcquireLandHeldForUse', 'PaymentsToAcquireOtherPropertyPlantAndEquipmentExcludingBuildings',
-         'PaymentsForRepurchaseOfPropertyPlantAndEquipment']
+         'PaymentsForRepurchaseOfPropertyPlantAndEquipment',
+         'PaymentsForTenantImprovements']
 CAPEX_LABEL = re.compile(r'(?i)capital expenditure|purchases? (of|related to) (property|premises|equipment|fixed assets)|additions? to (property|plant|premises|equipment|fixed)|(acquisition|purchase)s? of (property|premises|equipment)|nuclear fuel|capitalized software|software development|(expenditures|investment) (for|in) (property|plant|equipment|software)|(tenant|building|leasehold|capital|real estate|rental property|property) improvements|improvements to (real estate|rental propert|buildings?|propert)|development in[- ]process')   # X154: REIT improvement lines are capex (doc 02 capex perimeter: REIT tenant improvements, construction in progress)
 CAPEX_PPE_INTANG = re.compile(r'(?i)^purchases? (of|related to) (property|premises)[\w ,]*equipment and intangible')   # labels are cut at 60 characters; NVDA FY2015-23 custom line = the PaymentsToAcquirePropertyPlantAndEquipmentAndIntangibleAssets perimeter (FY2024+ PaymentsToAcquireProductiveAssets, same label)
 CORE_PPE = {'PaymentsToAcquirePropertyPlantAndEquipment', 'PaymentsToAcquireProductiveAssets', 'PaymentsToAcquireOtherPropertyPlantAndEquipment', 'PaymentsForCapitalImprovements',
@@ -46,6 +47,38 @@ INTANGIBLE_ONLY = re.compile(r'(?i)\bintangibles?\b')
 INTANGIBLE_OK = re.compile(r'(?i)propert|plant|equipment|software|capital expenditure|fixed assets|long[- ]lived|improvements|premises')   # TWLO 'Purchases of long-lived and intangible assets' (PP&E element) names long-lived assets with intangibles: stays capex
 HARD_NOT = re.compile(r'(?i)proceeds|received|sale of|disposal|oil and gas|acreage|businesses|business combinations')
 CAPEX_NOT = re.compile(r'(?i)proceeds|sale of|disposal|oil and gas|acreage|businesses|acquisitions? of (business|subsidiar|compan)|equity method|investments? in (unconsolidated|joint|affiliates)|(purchase|acquisition)s? of (securities|investments|intangible)|intangible')
+# X185 (CLF, ruling Dhairya 2026-12-25): an investing line whose label names the purchase / acquisition / addition / expenditure of property, plant,
+# equipment or capital is capex, custom tag or not, beside the standard PP&E lines too. 'properties' alone is not enough (REIT property acquisitions).
+_PPE = r'(?:propert(?:y|ies),? (?:plant,? )?(?:and |& )(?:[a-z]+ )?equipment|property\b|plant\b|equipment\b|fixed assets|capital (?:assets?|additions?|improvements?|spending|projects?))'
+CAPEX_BUY = re.compile(r'(?i)capital expenditures?\b|\b(?:purchases?|acquisitions?|additions?|expenditures?)(?: (?:of|for|to|on|in|related to))? (?:(?!and\b)[\w-]+,? ){0,3}?' + _PPE
+                       + r'|\b(?:property and equipment|plant and equipment|plant|equipment) (?:purchases|additions|expenditures|acquisitions)\b')
+CAPEX_BUY_NOT = re.compile(r'(?i)payable|accru|included in|change in|non-?cash|reimburs|grant|refund|recover|insurance|casualty|receivable|\bloans?\b|\bnotes?\b|mortgage|securit|\bstock\b|\bshares\b|contribution|lease (payment|obligation)|principal|held for sale|customer|hedg|restricted cash|utilized|return of')
+CAPEX_BUY_TAG_NOT = re.compile(r'Business|Intangible|Securit|Proceeds|IncreaseDecrease|Acreage|MineralRights|Loan|Receivable|Stock|EquityMethod|Subsidiar|JointVenture|RealEstate')
+# X188 (AR FY2014-25): an E&P's development and midstream spending is capex (drilling and completion, gathering and water systems); oil and gas
+# PROPERTY or acreage acquisitions stay out (doc 02 register 2026-11-04 item 3).
+CAPEX_EP_TAGS = {'PaymentsToExploreAndDevelopOilAndGasProperties', 'PaymentsToAcquireOilAndGasEquipment', 'PaymentsToAcquireWaterSystems'}
+CAPEX_EP_LABEL = re.compile(r'(?i)\bdrilling(,| and| &) (completion|development)|\b(additions?|purchases?|expenditures?) (to|of|for|on) (?:[\w-]+ ){0,3}?(gathering|water)\b[\w ]*\b(systems?|facilities)')
+CAPEX_EP_NOT = re.compile(r'(?i)proceeds|sale of|disposal|reimburs|payable|accru|acreage|unproved|businesses|^(?!.*(develop|drilling|capital)).*\bacquisi')
+# X189 (verifier, x185-verify): acquisitions are not capex. 'Capital expenditures for acquisitions' (EQT FY2014) on any element; a buildings /
+# real-estate element whose label names an acquisition of properties or facilities, not improvements, construction or development (UDR FY2019 'Acquisition of real estate assets');
+# an added line 'Acquisitions of property / real estate / assets' (DVN FY2024 3,808M), except where it names plant, fixed assets or leasehold improvements
+CAPEX_FOR_ACQ = re.compile(r'(?i)capital expenditures? (for|on|related to) (?:[\w-]+ ){0,2}?acquisitions?')
+CAPEX_RE_TAG = re.compile(r'^PaymentsToAcquire(Buildings|(Commercial|Residential)?RealEstate)$')
+CAPEX_RE_ACQ = re.compile(r'(?i)acqui|real estate|propert|facilit|center|hotel')   # a bare 'Purchase of building' (GPS, AAON) stays: an own-use building
+CAPEX_RE_KEEP = re.compile(r'(?i)capital expenditure|improvement|construction|develop|^payments to acquire buildings')
+CAPEX_ACQ = re.compile(r'(?i)\bacquisitions? of (?:(?!fixed)[\w-]+,? ){0,2}?(propert|real estate|assets)')
+CAPEX_ACQ_PPE = re.compile(r'(?i)\bplant\b|leasehold improvement')
+# X190: development, construction-in-progress and infrastructure lines (AMH 'Cash paid for development activity', FANG 'Infrastructure additions');
+# construction of assets counts even 'pending sale/leaseback' (Dow FY2016, ruling Dhairya 2026-12-25)
+CAPEX_BUILD = re.compile(r'(?i)\bdevelopment activit|\bconstruction[- ]in[- ]progress\b|\binfrastructure additions\b|\bconstruction of (?:[\w-]+ )?(assets|property|plant)\b')
+CAPEX_BUILD_NOT = re.compile(r'(?i)investment|advance')
+# X191: an insurer's one line for investment real estate and equipment (AFG): combined until ruled (Dhairya 2026-12-25)
+CAPEX_INV_RE = re.compile(r'(?i)\b(purchases?|acquisitions?|additions?) (of|to) real estate, property')
+# X192 (BXP FY2015 'Tenant improvements' 144.6M): REIT tenant improvements are capex (doc 02 register 2026-11-04 item 3); leasing commissions never
+CAPEX_TI = re.compile(r'(?i)\btenant improvements\b|leasing costs capitalized as improvements')
+CAPEX_TI_NOT = re.compile(r'(?i)commission|\bleas(e|ing) costs\b(?! capitalized as improvements)')   # tested on label AND element name
+# CIK 765880 (ruling Dhairya 2026-12-25): leasing costs printed in one line with capital expenditures: combined, held like the insurer line
+CAPEX_LEASE_MIX = re.compile(r'(?i)\bleasing (costs|commissions)\b.*\bcapital expenditures\b|\bcapital expenditures\b.*\bleasing (costs|commissions)\b')
 BUY_LABEL = re.compile(r'(?i)(repurchase|purchases?|acquisition|retirement|buyback).*(common|treasury|capital stock|shares|own stock|stock)|treasury (stock|shares)')
 BUY_NOT = re.compile(r'(?i)withh|excise|tax|employee|option|exercise|subsidiar|noncontrolling|preferred|swap|accelerated|forward|proceeds|issuance|settlement')
 DIV_LABEL = re.compile(r'(?i)dividends?|distributions?')
@@ -74,7 +107,7 @@ WC_HEAD = {'cf_ar_change': r'(?i)^(\(increase\)|increase|decrease|change in)?\s*
 def fmt(ls):
     return '; '.join(f"{l['tag']}={l['val']} [R{l['rep']}.htm:{l['ln']}]" for l in ls)
 
-MEMBER_FACTS = {}   # accession -> member facts (resolve_all sets it from the standard extract)
+MEMBER_FACTS: dict[str, str] = {}   # accession -> member facts (resolve_all sets it from the standard extract)
 
 
 def class_member_lines(f, cf, sec, tags):
@@ -125,6 +158,40 @@ def entity_member_tie(f, cf, sec, unvalued):
     return (parts, tot) if abs(out + tot['val']) <= tol(out, tot['val'], *[v for _, _, v, _ in parts]) else None
 
 
+def inv_weight(arcs, tag, seen=()):
+    """The product of calc weights from `tag` up to the investing total; None when the calc tree does not reach it."""
+    got = set()
+    for p, grps in arcs.items():
+        for g in grps.values():
+            for c, w in g:
+                if c != tag or p in seen: continue
+                m = TOTAL.match(p)
+                up = D(1) if m and m.group(1) == 'Investing' else None if m else inv_weight(arcs, p, seen + (tag,))
+                if up is not None: got.add(w * up)
+    return got.pop() if len(got) == 1 else None
+
+
+def below(arcs, tag):
+    """Every calc descendant of `tag`, over all groups."""
+    out, stack = set(), [tag]
+    while stack:
+        p = stack.pop()
+        for g in (arcs[p].values() if p in arcs else ()):
+            for c, _ in g:
+                if c not in out: out.add(c); stack.append(c)
+    return out - {tag}
+
+
+def capex_amount(arcs, l):
+    """X186: the cash paid on a capex line. A standard element keeps its raw fact (positive = paid). A filer's own element may store the outflow
+    negative (CLF PropertyPlantandEquipmentCashAdditions -208.6M), and so may a non-Payments standard element (PropertyPlantAndEquipmentAdditions):
+    the calc weight up to the investing total orients it; with no calc, a stored negative printed negative is turned."""
+    if not l['custom'] and l['tag'].startswith('Payments'): return l['val']
+    w = inv_weight(arcs, l['tag'])
+    if w is None: return -l['val'] if l['val'] < 0 and not l['neg'] else l['val']   # no calc: only a stored negative printed as an outflow turns
+    return -w * l['val']
+
+
 def resolve_cf(f, notes):
     """Returns {data_point: dict(status, tags, value, nodes, why, flags)} for one 10-K."""
     L, arcs = parse(f)
@@ -149,27 +216,58 @@ def resolve_cf(f, notes):
     # turnarounds, REIT improvements and construction in progress, never intangible-asset purchases. A capex-element line whose label names
     # intangibles and no property, plant, equipment, software or improvements is not capex, whatever its element.
     mem = [l for l in mem if not (INTANGIBLE_ONLY.search(l['lb'] or '') and not INTANGIBLE_OK.search(l['lb'] or ''))]
+    have = {l['tag'] for l in mem}
+    buys = []
+    for l in inv:   # X185
+        lb = l['lb'] or ''
+        build = CAPEX_BUILD.search(lb) and not CAPEX_BUILD_NOT.search(lb)
+        ti = CAPEX_TI.search(lb) and not (CAPEX_TI_NOT.search(lb) or CAPEX_TI_NOT.search(l['tag']))
+        if l['tag'] in have or not (CAPEX_BUY.search(lb) or build or ti) or CAPEX_BUY_NOT.search(lb) or HARD_NOT.search(lb): continue
+        if CAPEX_ACQ.search(lb) and not CAPEX_ACQ_PPE.search(lb): continue   # X189
+        if CAPEX_NOT.search(lb) and not CAPEX_PPE_INTANG.search(lb): continue
+        if re.match(r'Proceeds|IncreaseDecrease', l['tag']) or not l['custom'] and (CAPEX_BUY_TAG_NOT.search(l['tag']) or ('OilAndGas' in l['tag'] and not re.search(r'(?i)capital expenditure', lb))): continue
+        have.add(l['tag']); buys.append(l)
+    for l in inv:   # X188
+        lb = l['lb'] or ''
+        if l['tag'] in have or not (l['tag'] in CAPEX_EP_TAGS or CAPEX_EP_LABEL.search(lb)) or CAPEX_EP_NOT.search(lb) or re.match(r'Proceeds|IncreaseDecrease', l['tag']): continue
+        have.add(l['tag']); buys.append(l)
+    if buys and mem:   # X187: a printed total with no calc arc is not added to its parts (same amount as the lines it would join)
+        base = sum(capex_amount(arcs, l) for l in mem)
+        buys = [l for l in buys if inv_weight(arcs, l['tag']) is not None or capex_amount(arcs, l) != base]
+    mem += buys
+    mem = [l for l in mem if not (CAPEX_FOR_ACQ.search(l['lb'] or '') or (CAPEX_RE_TAG.search(l['tag']) and CAPEX_RE_ACQ.search(l['lb'] or '') and not CAPEX_RE_KEEP.search(l['lb'] or '')))]   # X189
+    mixed = [l for l in inv if CAPEX_INV_RE.search(l['lb'] or '')]
+    ti_mixed = [l for l in inv if CAPEX_TI.search(l['lb'] or '') and (CAPEX_TI_NOT.search(l['lb']) or CAPEX_TI_NOT.search(l['tag']))]
+    lease_mix = [l for l in inv if CAPEX_LEASE_MIX.search(l['lb'] or '')]
     tagset = {l['tag'] for l in mem}
     if 'PaymentsToAcquirePropertyPlantAndEquipment' in tagset:   # a productive-assets line beside a PP&E line is something else (MCD restaurant purchases)
         mem = [l for l in mem if l['tag'] != 'PaymentsToAcquireProductiveAssets']
     mt = {l['tag'] for l in mem}   # a member whose calc parent is also a member is inside that parent
-    inside = {c for p in mt if p in arcs for g in arcs[p].values() for c, _ in g}
+    inside = {c for p in mt for c in below(arcs, p)}   # X187: parts of a member total, at any calc depth
     mem = [l for l in mem if l['tag'] not in inside]
     cmb = [l for l in mem if re.search(r'(?i)\band (other )?investments\b', l['lb'] or '')]
-    if cmb and len(cmb) == len(mem):   # NEE: a combined segment line beside other capex lines stays in the sum (Dhairya ruling: NEE capex = sum of the segment lines); PSX 'Capital expenditures and investments': capex printed together with investments in affiliates (founder ruling 2026-11-01 item 3: a combined line is never one concept)
+    if mixed:
+        put('capex', 'combined', '+'.join(l['tag'] for l in mixed), None, fmt(mixed), f"CF investing prints '{mixed[0]['lb']}': investment real estate and equipment in one line; ruling pending (combined_investment_re)", flags='combined_investment_re')
+    elif lease_mix:
+        put('capex', 'combined', '+'.join(l['tag'] for l in lease_mix), None, fmt(lease_mix), f"CF investing prints '{lease_mix[0]['lb']}': leasing costs (not capex) and capital expenditures in one line: combined", flags='combined_leasing_costs')
+    elif ti_mixed and not mem:
+        put('capex', 'combined', '+'.join(l['tag'] for l in ti_mixed), None, fmt(ti_mixed), f"CF investing prints '{ti_mixed[0]['lb']}': tenant improvements and leasing commissions / lease costs in one line (commissions are not capex): combined", flags='combined_leasing_costs')
+    elif cmb and len(cmb) == len(mem):   # NEE: a combined segment line beside other capex lines stays in the sum (Dhairya ruling: NEE capex = sum of the segment lines); PSX 'Capital expenditures and investments': capex printed together with investments in affiliates (founder ruling 2026-11-01 item 3: a combined line is never one concept)
         put('capex', 'combined', '+'.join(l['tag'] for l in cmb), None, fmt(cmb), "CF investing section: the capital-purchase line also holds investments ('" + cmb[0]['lb'] + "'): combined")
     elif mem and (gap := [l for l in cf if sections(cf).get(l['ln']) == 'I' and l['val'] is None and l['tag'] in CORE_PPE and not HARD_NOT.search(l['lb'] or '') and has_member_facts(f, l['tag'])]):   # a dash line has no facts (GLW 2020)
         # VLO 2018: 'Deferred turnaround' 915 is valued, 'Capital expenditures' carries members only; never sum an incomplete group
         tie = entity_member_tie(f, cf, sections(cf), gap)
         if tie:
             parts, tot = tie
-            put('capex', 'component_sum', '+'.join([l['tag'] for l in mem] + [t for t, _, _, _ in parts]), sum(l['val'] for l in mem) + sum(v for _, _, v, _ in parts),
-                '; '.join([fmt([l]) for l in mem] + [f"{t}[ConsolidatedEntities={m}]={v} [R{l['rep']}.htm:{l['ln']}]" for t, m, v, l in parts]),
+            put('capex', 'component_sum', '+'.join([l['tag'] for l in mem] + [t for t, _, _, _ in parts]), sum(capex_amount(arcs, l) for l in mem) + sum(v for _, _, v, _ in parts),
+                '; '.join([('-' if capex_amount(arcs, l) != l['val'] else '') + fmt([l]) for l in mem] + [f"{t}[ConsolidatedEntities={m}]={v} [R{l['rep']}.htm:{l['ln']}]" for t, m, v, l in parts]),
                 f"capital-purchase lines, '{gap[0]['lb']}' by its ConsolidatedEntities members; with the other investing lines they tie to '{tot['lb']}' {tot['val']} (member-sum ruling 2026-11-14)", flags='member_sum')
         else:
             put('capex', 'not_presented', '', None, fmt(mem), f"the investing section prints '{gap[0]['lb']}' with no consolidated value beside {', '.join(repr(l['lb']) for l in mem[:2])}; an incomplete group is never summed")
     elif mem:
-        put('capex', 'mapped' if len(mem) == 1 else 'component_sum', '+'.join(l['tag'] for l in mem), sum(l['val'] for l in mem), fmt(mem),
+        amt = [capex_amount(arcs, l) for l in mem]
+        put('capex', 'mapped' if len(mem) == 1 else 'component_sum', '+'.join(l['tag'] for l in mem), sum(amt),
+            '; '.join(('-' if a == -l['val'] and a != l['val'] else '') + fmt([l]) for l, a in zip(mem, amt)),
             "CF investing section: capital-purchase line(s) (register 2026-11-04 item 3)" + ('; sum of ' + str(len(mem)) if len(mem) > 1 else ''))
     else:
         # VLO 2019-25: the investing section prints 'Capital expenditures' / 'Deferred turnaround and catalyst cost expenditures' whose facts
