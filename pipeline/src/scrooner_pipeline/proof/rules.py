@@ -193,6 +193,17 @@ RULES: dict[str, Rule] = {
             "a tag match alone never proves",
         ),
         Rule("quarantine_lifted", 1, check_keys=("quarantine_lifted",)),
+        Rule(
+            "filer_calc_omits_face_line",
+            1,
+            legacy_version=0,
+            check_keys=("filer_calc_omits_face_line",),
+            owners=(
+                "common/filer_calc_lift.py:face_gap_tie",
+                "proof/identities.py:apply_face_gaps",
+                "proof/identities.py:mark_face_gaps",
+            ),
+        ),
         # v2 (2026-12-22): one decision with the resolver (common/debt_perimeter): a note finance lease is inside a claimed
         # debt line only by the evidence note_lease_inside names (location list read back from the resolver row, calc
         # arc, LTD tie, equal claimed line, debt-and-lease total), else owed; a face current line inside a claimed figure

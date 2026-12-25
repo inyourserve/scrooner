@@ -107,9 +107,18 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # company's 1,707 proof rows (CIK 0000882184) came out identical before and after.
 # 2026-12-25 (audit row 27): re-pinned at the same floor; prove.py imports TEXT_NOT_STORED. The verdicts that change are
 # rules stated_zero and text_stated (v2), which own the changed code and select exactly their own cells.
-PINNED_HASH = "b3a2dcebf932c3a1e5f134725ebe0593bf68019d3be1e3de5b50dbff3a4e4a2e"
+# 2026-12-25 (rule filer_calc_omits_face_line): re-pinned at the same floor. The verdicts that change are the new rule's
+# (legacy_version 0; it owns face_gap_tie, apply_face_gaps and mark_face_gaps); outside those, the change is its
+# constants, the CheckRow.face_gap slot and the two calls into it.
+# 2026-12-25 (face_gap_tie review fix: lines count only after the liabilities section): re-pinned at the same floor;
+# outside the rule's owners the change is its _EQUITY_SIDE constant.
+PINNED_HASH = "acc19a4704919e68f2db2d327c7579192540fe60b91e0dc213dcceb66a692ea9"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "filer_calc_omits_face_line": (
+        1,
+        "ee71d801e8893272f9f05556654ffba49978c9acc25942080131d5aaaea0b725",
+    ),
     "perimeter": (
         3,
         "7e177e3fa2d7ff34d44edbf1f530362d4e0107f36d659a57131c8b48acff9e3a",
@@ -224,6 +233,7 @@ RULE_VERSIONS = {
     "non_interest_band": 1,
     "filer_xbrl_correction": 1,
     "quarantine_lifted": 1,
+    "filer_calc_omits_face_line": 1,
     "perimeter": 3,
     "identities": 1,
     "component_sum_authority": 3,
