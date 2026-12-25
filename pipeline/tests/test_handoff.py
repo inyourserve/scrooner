@@ -462,3 +462,102 @@ def test_every_writer_job_carries_the_same_switch_and_goes_through_the_accessor(
                     wf.name,
                     line,
                 )
+
+
+def test_the_learner_copy_loads_without_the_pipeline_package(tmp_path):
+    """tag-library-auto-rebuild runs the library tests with a plain python (no scrooner_pipeline installed), and the
+    learner's test runs a copy of the script from a temp directory: a module-level import of the accessor broke it."""
+    copy = tmp_path / "l.py"
+    copy.write_text((ROOT / "data-team/tags/library/learn_from_filings.py").read_text())
+    run = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            "-c",
+            "import runpy, sys; runpy.run_path(sys.argv[1])",
+            str(copy),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode == 0, run.stderr
+
+
+# ---- the transport: kept-alive reads, retried uploads
+
+
+@pytest.fixture
+def server(monkeypatch):
+    """A local Storage stand-in: counts connections; `fail` holds the statuses to answer before serving."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    state = type("S", (), {"objects": {}, "fail": [], "connections": 0, "gets": 0})()
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def setup(self):
+            state.connections += 1
+            super().setup()
+
+        def answer(self, status, body=b""):
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            state.gets += 1
+            if state.fail:
+                return self.answer(state.fail.pop(0))
+            path = self.path.removeprefix("/storage/v1/object/")
+            if path not in state.objects:
+                return self.answer(404)
+            self.answer(200, state.objects[path])
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            if state.fail:
+                return self.answer(state.fail.pop(0))
+            state.objects[self.path.removeprefix("/storage/v1/object/")] = body
+            self.answer(200)
+
+        def log_message(self, *a):
+            pass
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    monkeypatch.setenv("SUPABASE_URL", f"http://127.0.0.1:{httpd.server_port}")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "k")
+    monkeypatch.setattr(ra.time, "sleep", lambda s: None)
+    ra._local.__dict__.clear()
+    yield state
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def test_reads_share_one_connection_and_a_503_is_retried(tmp_path, server):
+    a, b = ra.put_object(b"a\n"), ra.put_object(b"b\n")
+    ra._local.__dict__.clear()
+    server.connections = server.gets = 0
+    server.fail = [503]
+    assert ra.get_object(a, tmp_path) == b"a\n"
+    assert ra.get_object(b, tmp_path) == b"b\n"
+    assert server.gets == 3 and server.connections == 1
+
+
+def test_a_404_is_not_retried(tmp_path, server):
+    with pytest.raises(RuntimeError, match="404"):
+        ra.get_object("0" * 64, tmp_path)
+    assert server.gets == 1
+
+
+def test_an_upload_survives_a_503(tmp_path, server):
+    server.fail = [503]
+    digest = ra.put_object(b"x\n")
+    assert ra.object_path(digest) in server.objects
+    server.fail = [503, 503, 503]
+    with pytest.raises(OSError):
+        ra.put_object(b"y\n")
