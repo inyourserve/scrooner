@@ -572,7 +572,14 @@ def other_income_band(
     mixed = [(v, ln) for v, ln in signed if ln.kind == "mixed"]
     other = [(v, ln) for v, ln in signed if ln.kind == "other"]
     if mixed and sum(1 for _, ln in other if ln.labelled) == 1:
-        use = [(v, ln) for v, ln in other if ln.labelled]
+        # X203 (population audit 2026-12-21, SSRM FY2020: 'Other income (expense)' 2,605 served without the printed 'Foreign
+        # exchange loss' -3,755): every other non-interest line beside the labelled one counts too. Equity-method earnings stay
+        # out (MO FY2015, Ritwik draw 2026-11-16: the labelled line beside SABMiller equity earnings is the data point).
+        use = [
+            (v, ln)
+            for v, ln in other
+            if ln.labelled or (ln.value and "EquityMethod" not in ln.tag)
+        ]
         status = "mapped"
     elif mixed:
         use = mixed + other

@@ -55,3 +55,19 @@ def test_x202_distribution_receivable_is_never_accounts_receivable():
     assert resolve_bs.resolve_family(f, {})['accounts_receivable']['status'] == 'not_presented'
     from scrooner_pipeline.mapper.cell_rules import non_trade_receivable
     assert not non_trade_receivable('Accounts, notes and dividends receivable, net')
+
+
+# ---- X203 SSRM FY2020 10-K (0001193125-21-099112) R3 lines 11-17
+def test_x203_every_non_interest_line_beside_the_labelled_other_line_counts():
+    import resolve_is
+    rows = [(11, 'ProfitLossFromOperatingActivities', False, False, 'Operating income (loss)', 202713000),
+            (12, 'FinanceIncome', False, False, 'Interest and other finance income', 6545000),
+            (13, 'FinanceCosts', False, True, 'Interest expense and other finance costs', 26787000),
+            (14, 'LossOnRedemptionOfConvertibleDebt', True, True, 'Loss on redemption of convertible debt', 0),
+            (15, 'NonoperatingIncomeExpenses', True, False, 'Other income (expense)', 2605000),
+            (16, 'GainsLossesOnExchangeDifferencesOnTranslationRecognisedInProfitOrLoss', False, False, 'Foreign exchange loss', -3755000),
+            (17, 'ProfitLossBeforeTax', False, False, 'Income before income taxes', 181321000)]
+    calc = '~'.join(f"1|ProfitLossBeforeTax|{t}|{w}" for t, w in (('ProfitLossFromOperatingActivities', 1), ('FinanceIncome', 1), ('FinanceCosts', -1),
+                    ('NonoperatingIncomeExpenses', 1), ('GainsLossesOnExchangeDifferencesOnTranslationRecognisedInProfitOrLoss', 1)))
+    r = resolve_is.resolve(filing('IS', rows, calc), {})['other_income_expense_net']
+    assert r['status'] == 'component_sum' and r['value'] == D(-1150000), r
