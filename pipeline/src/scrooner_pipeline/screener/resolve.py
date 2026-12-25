@@ -47,7 +47,8 @@ from scrooner_pipeline.common.sector_applicability import (
     apply_to_resolved,
     load_bank_company_ids,
 )
-from scrooner_pipeline.common import staleness
+from scrooner_pipeline.common import staleness, usd_guard
+from scrooner_pipeline.common.reporting_currency import NON_USD_REASON
 
 logger = structlog.get_logger()
 
@@ -132,6 +133,7 @@ def resolve_most_recent_values(
             "is_null_reason": is_null_reason,
             "formula_version": formula_version,
         }
+    non_usd = _suppress_non_usd(conn, result, metric_definition_ids)
     suppressed = _suppress_for_banks(conn, result, metric_definition_ids)
     stale = _suppress_stale(conn, result)
     logger.info(
@@ -140,8 +142,37 @@ def resolve_most_recent_values(
         resolved_pairs=len(result),
         bank_suppressed=suppressed,
         stale_suppressed=stale,
+        non_usd_suppressed=non_usd,
     )
     return result
+
+
+def _suppress_non_usd(
+    conn: psycopg.Connection,
+    result: dict[tuple[int, int], dict],
+    metric_definition_ids: list[int],
+) -> int:
+    """A non-USD reporter's money and price-based values are never served as USD (common/usd_guard.py): replaced by null plus
+    `non_usd_reporting`, for stored rows written before the writers' own guard too. analytics.metric_value is not touched."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "select id from analytics.metric_definition where id = any(%s) and metric_name <> all(%s)",
+            (metric_definition_ids, sorted(usd_guard.currency_neutral_metrics())),
+        )
+        withheld = {row[0] for row in cur.fetchall()}
+    valued = {
+        cid
+        for (cid, mid), data in result.items()
+        if mid in withheld and data["value"] is not None
+    }
+    non_usd = usd_guard.non_usd_companies(conn, valued)
+    hidden = 0
+    for (cid, mid), data in result.items():
+        if cid in non_usd and mid in withheld and data["value"] is not None:
+            data["value"] = None
+            data["is_null_reason"] = NON_USD_REASON
+            hidden += 1
+    return hidden
 
 
 def _suppress_stale(
