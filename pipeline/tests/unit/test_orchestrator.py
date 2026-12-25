@@ -3818,6 +3818,22 @@ def _stale_proof_lake(lake, tmp_path):
     return ms
 
 
+def test_stale_proof_flags_an_old_detector_row_only_while_its_value_is_served(
+    lake, tmp_path
+):
+    """A stage 3 re-run cannot rewrite the row of an unserved cell (runner.purge_unserved keeps it), so it is not stale by
+    detector age. Mutation: drop `and v.served_values is not null` -> company 1 is still flagged after its value is gone."""
+    _stale_proof_lake(lake, tmp_path)
+
+    def flagged():
+        cells = producers.stale_proof_cells(lake, [1, 7], "cell_proof_vNEW")
+        return {cid: [c[5] for c in rows] for cid, rows in cells.items()}
+
+    assert flagged() == {1: [True]}  # served, old detector
+    lake.execute("delete from analytics.canonical_fact where company_id = 1")
+    assert flagged() == {}
+
+
 def _stale_planned(conn):
     return [
         r[0]

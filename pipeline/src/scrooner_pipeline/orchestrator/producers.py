@@ -812,7 +812,8 @@ def _stale_inputs(conn, ids, drift: bool, timeout_ms: int):
 
 # Stale proof rows (2026-12-25). stale_resolves compares VALUES (canonical_fact vs the resolver file), so a cell whose served
 # value is already right but whose stored analytics.cell_proof row is stale was never planned again (DASH FY2019 diluted
-# EPS: proof -3.088 against served -15.44). A row is stale when (a) an older detector wrote it, (b) canonical_fact now
+# EPS: proof -3.088 against served -15.44). A row is stale when (a) an older detector wrote it and the cell is still
+# served (runner.purge_unserved keeps rows of unserved cells, which a stage 3 re-run never rewrites), (b) canonical_fact now
 # serves another value than the one it judged, or (c) it quarantines the cell on a fsn.filing_check verdict that may be
 # older than the current checker. fsn.filing_check carries no timestamp or checker version, so (c) is: the cited check no
 # longer fails, or the row was judged before FILING_CHECK_REFRESHED, when stage 3 began re-running the current checker
@@ -862,7 +863,8 @@ STALE_PROOF_SQL = """with p as materialized (
      where f.company_id = any(%(ids)s::bigint[]) and f.value is not null and pr.end_date >= %(floor)s
      group by 1, 2, 3, 4, 5
 ), judged as (
-    select p.company_id, p.data_point_name, p.period_grain, p.period_start, p.period_end, p.shown_value, p.old_detector,
+    select p.company_id, p.data_point_name, p.period_grain, p.period_start, p.period_end, p.shown_value,
+           p.old_detector and v.served_values is not null as old_detector,
            coalesce(p.shown_value <> all (v.served_values), false) as value_drift,
            -- no probe runs for a row judged before the cut, so it is stale whatever the stored check says now
            p.quarantined_at is not null and k.still_fails is null as old_check
