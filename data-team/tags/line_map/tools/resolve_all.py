@@ -417,16 +417,23 @@ def apply_latest_print(rows, compfacts, filings=()):
                 if any(len(facts.get(t, ())) != 1 for _, t, _, _ in parts): continue
                 if restated_parts and not (renamed or c1 or one_renamed or total_of_parts or line_renamed) and not _total_tie(dp, facts, parts): continue   # X163: a take-over needs the later column's printed total
                 sgn, how = 1, f"the way it resolves {dp}"
+            # X211 (population audit 2026-12-21, MAN FY2023): an interest-expense note part is a magnitude in every column. The later
+            # 10-K tags the year's InterestExpense -79.7 where the own filing tagged +79.7: the part keeps the sign it had in the
+            # cell, not the later filer's tag sign (the replayed weights gave -163.8 for a true -4.4)
+            def keep_sign(ps):
+                return [(-w if l == 'NOTE' and resolve_is.IE_TAG.match(t) and v * next(iter(facts[t])) < 0 else w, t, v, l) for w, t, v, l in ps]
+            parts = keep_sign(parts)
             new = sgn * sum(w * next(iter(facts[t])) for w, t, _, _ in parts)
             old = D(r['value'])
             if dp == 'other_income_expense_net' and 'interest_split' in (r.get('flags') or '').split(';') and parts is not mine:
                 # X169 (APH FY2017): the own cell is the face line less the interest parts its calc breakdown names (X146 / ruling 2026-11-16);
                 # a later filing's recompute from ITS line elements must take the same interest parts out, from its own column for the year,
                 # or the cell keeps the own print when that column has no single fact for them
-                ints = [(w, t) for w, t, _, l in mine if l == 'NOTE']
-                if not ints or any(len(facts.get(t, ())) != 1 for _, t in ints): continue
-                new += sgn * sum(w * next(iter(facts[t])) for w, t in ints)
-                parts = list(parts) + [(w, t, None, 'NOTE') for w, t in ints]
+                ints = [(w, t, v, l) for w, t, v, l in mine if l == 'NOTE']
+                if not ints or any(len(facts.get(t, ())) != 1 for _, t, _, _ in ints): continue
+                ints = keep_sign(ints)
+                new += sgn * sum(w * next(iter(facts[t])) for w, t, _, _ in ints)
+                parts = list(parts) + [(w, t, None, 'NOTE') for w, t, _, _ in ints]
             # X115 (.88, DIS interest_expense FY2021-22): the later column takes the concept's sign too (rules/polarity.csv): a single
             # mapped element the later filing stores negated (InterestExpense -1,546 in the FY2023 10-K) is normalised; the node keeps the raw fact
             pol = POLARITY.get(dp)

@@ -173,3 +173,18 @@ def test_x209_net_interest_income_of_a_non_bank_is_not_served_as_revenue():
                calc='~'.join(f"9|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|{t}|{w}" for t, w in (('InterestIncomeExpenseNet', 1), ('LaborAndRelatedExpense', -1))))
     out, _ = resolve.resolve(f)
     assert out['revenue']['status'] == 'combined' and out['revenue']['value'] is None, out['revenue']
+
+
+# ---- X211 MAN: the FY2025 10-K (0001193125-26-064113) tags InterestExpense for FY2023 negative, the FY2023 10-K positive
+def test_x211_latest_print_keeps_an_interest_part_a_magnitude_when_the_later_filing_flips_its_tag_sign():
+    import resolve_all
+    a, b = '0000871763-24-000001', '0001193125-26-064113'
+    def row(acc, pe, val, nodes):
+        return dict(cik='1', ticker='MAN', data_point='other_income_expense_net', period_end=pe, grain='FY', status='component_sum',
+                    value=D(val), nodes=nodes, accession=acc, column='own', flags='interest_split', tags='', why='', calc_check='')
+    rows = [row(a, '2023-12-31', -4400000, '-InterestAndOtherNonOperatingExpenses=49900000 [R2.htm:8]; InterestExpense=79700000 [NOTE]; -InterestIncome=34200000 [NOTE]'),
+            row(b, '2025-12-31', 10900000, '-InterestAndOtherNonOperatingExpenses=56700000 [R2.htm:8]; -InterestExpense=-95400000 [NOTE]; -InterestIncome=27800000 [NOTE]')]
+    comp = {b: '~'.join(f'{t}|4|{v}|2023-12-31' for t, v in (('InterestAndOtherNonOperatingExpenses', 49900000), ('InterestExpense', -79700000), ('InterestIncome', 34200000)))}
+    face = [dict(cik='1', a=x, lines='IS|2|8|InterestAndOtherNonOperatingExpenses|0|1||Interest and other expenses, net|1') for x in (a, b)]
+    r = resolve_all.apply_latest_print(rows, comp, face)[0]
+    assert D(r['value']) == D(-4400000), r
