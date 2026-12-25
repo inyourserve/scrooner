@@ -53,3 +53,10 @@ def test_preferred_labelled_line_is_never_added_to_the_common_dividend():
     r = resolve_cf(FX['APO_2019']['filing'], {})['dividends_paid']
     assert D(r['value']) == D(435274000), r['value']
     assert D(resolve_cf(FX['USB_2014']['filing'], {})['dividends_paid']['value']) == D(1726000000)
+
+
+def test_subtotal_before_treasury_stock_is_never_parent_equity():
+    # MRSH FY2014 (0000062709-15-000005, extract -47639765132 family): the calc tree has Total equity 7,133M = StockholdersEquitySubtotalBefore
+    # TreasuryStock 8,058M (which carries NCI 79M) - treasury 925M. Parent equity = total equity - NCI = 7,054M, never 8,058M or 8,058M - 79M.
+    r = _eq('MRSH_2014')
+    assert r['status'] == 'derived' and D(r['value']) == D(7054000000), (r['status'], r['value'])

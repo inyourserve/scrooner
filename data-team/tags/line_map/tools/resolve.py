@@ -163,20 +163,24 @@ def resolve(f):
         EQC = re.compile(r'^(CommonStock|AdditionalPaidInCapital|RetainedEarnings|AccumulatedOtherComprehensive|TreasuryStock|PreferredStockValue|StockholdersEquity|MinorityInterest|PartnersCapital|MembersEquity|LimitedLiabilityCompany)')
         def is_eq(c): return bool(EQC.match(c)) or (eqhdr is not None and c in by and by[c]['ln'] > eqhdr)
         def subtotal(c): return c in arcs and len(children(arcs, c, onbs) or []) >= 2
+        def before_tsy(c, tsy_sibling): return 'BeforeTreasury' in c or (tsy_sibling and not any(x.startswith('TreasuryStock') for x, _ in (children(arcs, c, onbs) or [])))
         # parent equity = the equity subtotal node (has its own calc children), never a component line
         eqp = None
         eq_combined = False
         if 'StockholdersEquity' in by: eqp = 'StockholdersEquity'
         elif eq_incl in by:
             sub = children(arcs, eq_incl, onbs) or []
-            def eqtotal(c): return c in by and subtotal(c) and not re.match(r'^(AccumulatedOther|RetainedEarnings|CommonStock|AdditionalPaid|Treasury|Preferred)', c) and 'Noncontrolling' not in c and c != 'MinorityInterest'
+            # X173 (MRSH FY2014): a subtotal that sits before treasury stock (its element says so, or treasury stock is its sibling under the
+            # total) is not parent equity: parent equity is then total equity - NCI, or the printed parent line
+            _pre_tsy = any(c.startswith('TreasuryStock') for c, w in sub)
+            def eqtotal(c): return c in by and subtotal(c) and not re.match(r'^(AccumulatedOther|RetainedEarnings|CommonStock|AdditionalPaid|Treasury|Preferred)', c) and 'Noncontrolling' not in c and c != 'MinorityInterest' and not before_tsy(c, _pre_tsy)
             eqp = next((c for c, w in sub if eqtotal(c)), None)
             if eqp is None:
                 nci = [c for c in by if re.search(r'Noncontrolling|MinorityInterest', c) and c != eq_incl and by[c]['val']]
                 if nci: eq_combined = True   # parent equity not printed apart from NCI
                 else: eqp = eq_incl          # no NCI on the face: the printed equity total is the parent equity
         if eqp is None and not eq_combined:
-            eqc = [c for c, w in chf if is_eq(c) and subtotal(c) and c != eq_incl]
+            eqc = [c for c, w in chf if is_eq(c) and subtotal(c) and c != eq_incl and not before_tsy(c, any(x.startswith('TreasuryStock') for x, _ in chf))]
             eqp = eqc[0] if eqc else None
         if eq_combined:
             ncis = [c for c in by if re.search(r'Noncontrolling|MinorityInterest', c) and c != eq_incl and by[c]['val'] and 'Redeemable' not in c and 'Temporary' not in c and by[c]['ln'] < by[eq_incl]['ln']]
