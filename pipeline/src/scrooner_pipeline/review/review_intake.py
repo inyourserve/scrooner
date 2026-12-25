@@ -434,8 +434,8 @@ def run_sync(conn, *, company_ids: list[int] | None, dry_run: bool, rules_dir: P
     outs: list[Out] = []
     for company_id, group in by_company.items():
         cells = [(c, (c["cur_versions"] or {}).get("cell") or {}) for c in group]
-        dps = sorted(
-            {cell.get("data_point") for _, cell in cells if cell.get("data_point")}
+        dps: list[str] = sorted(
+            {str(cell["data_point"]) for _, cell in cells if cell.get("data_point")}
         )
         shown = shown_values(conn, company_id, dps) if dps else {}
         for c, cell in cells:
