@@ -626,14 +626,13 @@ CHANGED_RUNS_SQL = """select u.cik, r.finished_at from analytics.rule_run r cros
 # one query per chunk of companies, both sides read through their company index (a bitmap heap scan for a large id list)
 # and hash-joined (a lateral probe per proof row did not finish 100 companies in 300 s on 2026-12-25); checks jsonb is read only for the quarantined rows,
 # and the cited check is probed by key (LATERAL LIMIT 1; NOT EXISTS was planned as a scan of all 1.6M filing_check rows)
+# Only the columns of idx_cell_proof_company_stale (0153, not applied) in p, so it can answer with an index-only scan;
+# checks jsonb is fetched by primary key for the quarantined rows alone. No sequential scan either way (EXPLAIN ANALYZE,
+# one company cold 2.5-3.4 s, ~2 s of it random reads of cell_proof heap pages; 35 ms cached).
 STALE_PROOF_SQL = """with p as materialized (
-    select company_id, data_point_name, period_grain, period_start, period_end, shown_value,
+    select id, company_id, data_point_name, period_grain, period_start, period_end, shown_value,
            detector_version <> %(detector)s as old_detector,
-           case when verdict = 'DISAGREE' and reason_code = 'filer_arithmetic_fails' then proved_at end as quarantined_at,
-           case when verdict = 'DISAGREE' and reason_code = 'filer_arithmetic_fails'
-                then checks->'identity'->>'accession' end as accession,
-           case when verdict = 'DISAGREE' and reason_code = 'filer_arithmetic_fails'
-                then checks->'identity'->>'check_id' end as check_id
+           case when verdict = 'DISAGREE' and reason_code = 'filer_arithmetic_fails' then proved_at end as quarantined_at
       from analytics.cell_proof
      where company_id = any(%(ids)s::bigint[]) and basis = 'latest' and rule_id = 'proof.cell_proof@1'
        and period_end >= %(floor)s
@@ -651,9 +650,11 @@ STALE_PROOF_SQL = """with p as materialized (
            p.quarantined_at is not null and k.still_fails is null as old_check
       from p
       left join lateral (select true as still_fails
-                           from fsn.filing f join fsn.filing_check fc on fc.filing_id = f.id
-                          where p.quarantined_at >= %(refreshed)s::timestamptz and f.accession = p.accession
-                            and fc.check_id = p.check_id and fc.ddate = p.period_end and not fc.ok limit 1) k on true
+                           from analytics.cell_proof q
+                           join fsn.filing f on f.accession = q.checks->'identity'->>'accession'
+                           join fsn.filing_check fc on fc.filing_id = f.id
+                          where p.quarantined_at >= %(refreshed)s::timestamptz and q.id = p.id
+                            and fc.check_id = q.checks->'identity'->>'check_id' and fc.ddate = p.period_end and not fc.ok limit 1) k on true
       left join served v on v.company_id = p.company_id and v.name = p.data_point_name
            and v.start_date = p.period_start and v.end_date = p.period_end
            and v.period_type = case p.period_grain when 'I' then 'instant' else 'duration' end

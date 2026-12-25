@@ -2848,7 +2848,7 @@ def _stale_proof_lake(lake, tmp_path):
         "drop schema if exists analytics cascade; create schema analytics; "
         "create table analytics.canonical_concept (id bigint primary key, name text); "
         "create table analytics.canonical_fact (company_id bigint, canonical_concept_id bigint, period_id bigint, value numeric); "
-        "create table analytics.cell_proof (company_id bigint, data_point_name text, period_grain text, period_start date, "
+        "create table analytics.cell_proof (id bigserial primary key, company_id bigint, data_point_name text, period_grain text, period_start date, "
         "period_end date, basis text default 'latest', rule_id text default 'proof.cell_proof@1', shown_value numeric, "
         "verdict text, reason_code text, checks jsonb default '{}', detector_version text, proved_at timestamptz); "
         "create table core.period (id bigint primary key, company_id bigint, period_type text, start_date date, end_date date); "
