@@ -1,4 +1,4 @@
-"""Error-injection run: plant known errors into a copy of the top-100 export and measure each check's recall.
+"""Error-injection run: plant known errors into a copy of the top-100 display rows and measure each check's recall.
 
     # live, read-only (DATABASE_URL): plant ~20 per class across random companies, run every check, write the report
     python pipeline/scripts/error_injection.py --per-class 20 --out data-team/strategy/certification
@@ -9,7 +9,7 @@
     # replay a fixture offline: prints the score JSON
     python pipeline/scripts/error_injection.py --replay pipeline/tests/fixtures/error_injection
 
-Method: certification/inject.py docstring. The export is read, never written; the database is read-only SELECTs.
+Method: certification/inject.py docstring. The rows come from the live display state (or --coverage FILE); they are never written back; the database is read-only.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import argparse
 import csv
 import glob
 import gzip
+import hashlib
 import json
 import random
 import sys
@@ -29,7 +30,6 @@ from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import inject as ij
 
 REPO = Path(__file__).resolve().parents[2]
-EXPORT = REPO / "data-team" / "strategy" / "top100-coverage.csv"
 RESOLVER = REPO / "data-team" / "tags" / "line_map" / "resolver"
 
 
@@ -239,7 +239,11 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    ap.add_argument("--coverage", type=Path, default=EXPORT)
+    ap.add_argument(
+        "--coverage",
+        type=Path,
+        help="an export CSV; default: the live top-100 display state (certification/live_export.py)",
+    )
     ap.add_argument("--per-class", type=int, default=20)
     ap.add_argument("--seed", default="error-injection-2026-11-22")
     ap.add_argument("--tickers", help="comma list: plant only in these companies")
@@ -259,12 +263,6 @@ def main(argv=None) -> int:
         print(json.dumps(sc, indent=1))
         return 0
 
-    fields, rows = ij.read_rows(a.coverage)
-    fields = ij.add_badges(fields, rows)
-    base = ij.by_company(rows)
-    if a.tickers:
-        want = {t.strip().upper() for t in a.tickers.split(",")}
-        base = {t: rs for t, rs in base.items() if t in want}
     classes = (
         [c.strip() for c in a.classes.split(",")] if a.classes else list(ij.CLASSES)
     )
@@ -272,6 +270,18 @@ def main(argv=None) -> int:
 
     with get_connection() as conn:
         conn.read_only = True
+        if a.coverage:
+            fields, rows = ij.read_rows(a.coverage)
+        else:
+            from scrooner_pipeline.certification import live_export
+            from scrooner_pipeline.mapper.top100_coverage import CSV_COLUMNS
+
+            fields, rows = list(CSV_COLUMNS), live_export.live_rows(conn)
+        fields = ij.add_badges(fields, rows)
+        base = ij.by_company(rows)
+        if a.tickers:
+            want = {t.strip().upper() for t in a.tickers.split(",")}
+            base = {t: rs for t, rs in base.items() if t in want}
         srcs: dict[str, ij.RecordingSource] = {}
 
         rec = a.record_fixture is not None
@@ -321,11 +331,21 @@ def main(argv=None) -> int:
     sc = ij.score(results)
     print(json.dumps(sc, indent=1))
     if a.out:
+        if not a.coverage:
+            export, sha = (
+                f"live {live_export.SOURCE} (ranks 1-100)",
+                hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest(),
+            )
+        else:
+            export = str(
+                a.coverage.relative_to(REPO)
+                if a.coverage.is_relative_to(REPO)
+                else a.coverage
+            )
+            sha = dc.sha256(a.coverage)
         meta = {
-            "export": str(a.coverage.relative_to(REPO))
-            if a.coverage.is_relative_to(REPO)
-            else str(a.coverage),
-            "sha": dc.sha256(a.coverage),
+            "export": export,
+            "sha": sha,
             "seed": a.seed,
             "companies": len(ciks),
             "n_shown": a.controls_shown,

@@ -1,2 +1,0 @@
-work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
-proof,3587,LPCV,4964,shares_outstanding,2025,2025-12-31,UNCHECKED,no_proof_row,0001213900-26-035683 carries no CommonStockSharesOutstanding[ClassOfStock=CommonClassB] fact for the column ending 2025-12-31,5750000.0000,0001213900-26-035683,R4.htm,

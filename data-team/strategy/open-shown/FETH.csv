@@ -1,8 +1,0 @@
-work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
-blank,2060,FETH,4043,cash_and_equivalents,2025,2025-12-31,BLANK,no_docmap,,,,,
-blank,2060,FETH,4043,cash_flow_investing,2025,2025-12-31,BLANK,no_docmap,,,,,
-blank,2060,FETH,4043,income_before_tax,2025,2025-12-31,BLANK,no_docmap,,,,,
-blank,2060,FETH,4043,income_tax_expense,2025,2025-12-31,BLANK,no_docmap,,,,,
-combined_split,2060,FETH,4043,interest_income,2025,2025-12-31,REASON,line_presented_combined,combined line: the line holding the role is wider than interest_income: its label 'Investment income' names more than interest (ruling 2026-11-14: a line whose label names items beyond the data point is combined) | reported only combined: InvestmentIncomeInterest; filing checks: no asset root equal to L&SE;calc StockholdersEquity: ok;calc CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseIncludingExchangeRateEffect: ok,,0001193125-26-071486,R4.htm,
-gap_fill,2060,FETH,4043,operating_expenses,2025,2025-12-31,REASON,structural_not_presented,"the income statement of this filing has no operating_expenses node (no line holds the role in the filer's tree; rulings C1/S12) | absent in own filing 0001193125-26-071486: no face line on any statement, no undimensioned fact of 3 element(s), no later 10-K fact for the year; filing checks: no asset root equal to L&SE;calc StockholdersEquity: ok;calc CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseIncludingExchangeRateEffect: ok",,0001193125-26-071486,R4.htm,
-blank,2060,FETH,4043,total_assets,2025,2025-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,

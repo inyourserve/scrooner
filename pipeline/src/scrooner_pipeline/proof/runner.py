@@ -34,6 +34,7 @@ from scrooner_pipeline.proof.fsn import (
     require_zstd,
 )
 from scrooner_pipeline.proof.fsn_db import load_filings
+from scrooner_pipeline.proof.marker import mark_proved
 from scrooner_pipeline.proof.identities import (
     apply_identities,
     load_filing_checks,
@@ -381,6 +382,7 @@ def write_proofs(conn: psycopg.Connection, proofs: list[Proof]) -> int:
         rows.append(r)
     with conn.transaction(), conn.cursor() as cur:
         cur.executemany(_UPSERT, rows)
+        mark_proved(cur, [r["company_id"] for r in rows])
     return len(rows)
 
 
@@ -575,7 +577,7 @@ def purge_unserved(
         )
         for p in proofs
     }
-    with conn.cursor() as cur:
+    with conn.transaction(), conn.cursor() as cur:
         cur.execute(
             """select id, data_point_name, period_grain, period_start, period_end
                from analytics.cell_proof
@@ -589,6 +591,8 @@ def purge_unserved(
                 "delete from analytics.cell_proof where id = any(%s)",
                 (stale[i : i + 5000],),
             )
+        if stale:
+            mark_proved(cur, [company_id])
     return len(stale)
 
 

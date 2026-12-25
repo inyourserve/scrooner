@@ -38,7 +38,8 @@ def _load(tmp_path, dp, quote):
     return t100.load_filing_read_hides(tmp_path)
 
 
-def test_year_state_is_a_verified_absent_year_named_by_its_reader_class(tmp_path):
+def test_a_not_separately_stated_year_rests_on_a_search_sentence_and_is_open(tmp_path):
+    # founder 2026-12-25 supersedes the hide of the 2026-11-28 ruling: the reader class still loads, the year is OPEN
     h = _load(tmp_path, "interest_income", QUOTE)
     rows = [
         _cell("interest_income", 2019, "REASON", "structural_not_presented"),
@@ -47,14 +48,14 @@ def test_year_state_is_a_verified_absent_year_named_by_its_reader_class(tmp_path
     t100.attach_filing_read_hides(rows, h)
     t100.apply_display(rows)
     c = rows[0]
-    assert (c["display"], c["hide_class"]) == ("HIDDEN_YEAR", "verified_absent")
+    assert (c["display"], c["hide_class"], c["reason_code"]) == (
+        "OPEN",
+        "",
+        "search_claim_not_verifiable",
+    )
     assert c["evidence"].startswith(
         "filing read, interest_income_not_separately_stated"
     )
-    _, hy = t100.hidden_evidence(rows)
-    assert {r["basis"] for r in hy} == {
-        "filing_read:interest_income_not_separately_stated"
-    }
 
 
 def test_year_state_is_refused_for_other_data_points_and_without_search_evidence(

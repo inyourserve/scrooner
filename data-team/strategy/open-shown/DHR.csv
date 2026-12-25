@@ -1,2 +1,0 @@
-work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
-blank,80,DHR,1190,share_buybacks,2019,2019-12-31,BLANK,not_presented_but_row_shown,"no own-stock repurchase line in the financing section nor an undimensioned note fact | absent in own filing 0000313616-20-000041: no face line on any statement, no undimensioned fact of 3 element(s), no later 10-K fact for the year; filing checks: calc LiabilitiesAndStockholdersEquity: ok;calc CashAndCashEquivalentsPeriodIncreaseDecrease: ok",,0000313616-20-000041,R4.htm,

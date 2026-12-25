@@ -1,5 +1,0 @@
-work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
-gap_fill,2791,IRHO,4562,accounts_receivable,2025,2025-11-30,REASON,structural_not_presented,"no accounts_receivable line on the balance sheet face in its position, and no undimensioned note fact at the balance-sheet date | absent in own filing 0001213900-26-015865: no face line on any statement, no undimensioned fact of 7 element(s), no later 10-K fact for the year; filing checks: calc LiabilitiesAndStockholdersEquity: ok;calc CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseExcludingExchangeRateEffect: ok",,0001213900-26-015865,R3.htm,
-blank,2791,IRHO,4562,cash_flow_investing,2025,2025-11-30,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
-blank,2791,IRHO,4562,income_before_tax,2025,2025-11-30,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
-blank,2791,IRHO,4562,income_tax_expense,2025,2025-11-30,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,

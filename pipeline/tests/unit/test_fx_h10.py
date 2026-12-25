@@ -101,3 +101,19 @@ def test_empty_response_is_refused():
     with httpx.Client(transport=ok) as c:
         text, sha = fx.fetch("http://x", c)
     assert len(sha) == 64 and text.startswith('"Series Description"')
+
+
+def test_workflow_provides_every_required_setting():
+    """The first dispatch (run 51807250464) died at import: config.Settings had only DATABASE_URL."""
+    from pathlib import Path
+
+    from scrooner_pipeline.common.config import Settings
+
+    workflow = Path(__file__).resolve().parents[3] / ".github/workflows/fx-h10-daily.yml"
+    text = workflow.read_text()
+    missing = [
+        name.upper()
+        for name, field in Settings.model_fields.items()
+        if field.is_required() and f"{name.upper()}: ${{{{ secrets." not in text
+    ]
+    assert not missing
