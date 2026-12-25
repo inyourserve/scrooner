@@ -24,6 +24,8 @@ logger = structlog.get_logger()
 DATA_WINDOW_START = date(2015, 1, 1)
 # A new row set below this share of the stored one is read as missing inputs, not as a real change.
 REPLACE_MIN_SHARE = Decimal("0.8")
+# Blank reasons that say an input was not found.
+MISSING_INPUT_REASONS = ("incomplete:", "missing:")
 
 
 def load_served_concept_ids(conn: Any, data_points: Iterable[str]) -> dict[str, int]:
@@ -31,7 +33,9 @@ def load_served_concept_ids(conn: Any, data_points: Iterable[str]) -> dict[str, 
     with conn.cursor() as cur:
         cur.execute("select name, id from analytics.canonical_concept")
         ids = dict(cur.fetchall())
-    return {dp: ids[served_concept(dp, set(ids))] for dp in data_points}
+    names = set(ids)
+    served = {dp: served_concept(dp, names) for dp in data_points}
+    return {dp: ids[s] for dp, s in served.items() if s in ids}
 
 
 def metrics_to_keep(
@@ -43,7 +47,7 @@ def metrics_to_keep(
 ) -> set[int]:
     """Metrics whose stored rows must be neither deleted nor replaced, judged one metric at a time over the data
     window: the new rows are fewer than REPLACE_MIN_SHARE of the stored ones, or none has a value although some stored
-    one does and every new one says an input is missing (`incomplete:...`). A blank with any other reason is a real
+    one does and every new one says an input is missing (`incomplete:...` or `missing:...`). A blank with any other reason is a real
     result and is written. `scope` is the caller's own fixed period_label condition."""
     with conn.cursor() as cur:
         cur.execute(
@@ -64,7 +68,7 @@ def metrics_to_keep(
             and bool(got)
             and all(
                 r["value"] is None
-                and str(r["is_null_reason"]).startswith("incomplete:")
+                and str(r["is_null_reason"]).startswith(MISSING_INPUT_REASONS)
                 for r in got
             )
         )

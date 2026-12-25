@@ -57,6 +57,10 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.common.errors import log_error, safe_rollback
+from scrooner_pipeline.mapper.served_inputs import (
+    load_served_concept_ids,
+    metrics_to_keep,
+)
 
 logger = structlog.get_logger()
 
@@ -79,12 +83,10 @@ _GROSS_PROFIT_FALLBACK_CONCEPTS = ["cost_of_revenue"]
 
 
 def _load_concept_ids(conn: psycopg.Connection) -> dict[str, int]:
-    with conn.cursor() as cur:
-        cur.execute(
-            "select name, id from analytics.canonical_concept where name = any(%s)",
-            (REQUIRED_CONCEPTS + _GROSS_PROFIT_FALLBACK_CONCEPTS,),
-        )
-        return dict(cur.fetchall())
+    """data point -> the SERVED concept's id (see mapper/served_inputs)."""
+    return load_served_concept_ids(
+        conn, REQUIRED_CONCEPTS + _GROSS_PROFIT_FALLBACK_CONCEPTS
+    )
 
 
 def _load_fy_facts(
@@ -268,6 +270,8 @@ def calculate_piotroski_for_company(
             }
         )
 
+    if metrics_to_keep(conn, company_id, [metric_id], rows, "period_label = 'FY'"):
+        return {"computed": 0, "null": 0}
     with conn.cursor() as cur:
         cur.execute(
             "delete from analytics.metric_value where company_id = %s and metric_definition_id = %s and period_label = 'FY'",
