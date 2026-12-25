@@ -15,6 +15,7 @@ from typing import Any
 
 import structlog
 
+from scrooner_pipeline.mapper import shown_source
 from scrooner_pipeline.mapper.docmap_loader import served_concept
 
 logger = structlog.get_logger()
@@ -44,7 +45,11 @@ def metrics_to_keep(
     """Metrics whose stored rows must be neither deleted nor replaced, judged one metric at a time over the data
     window: the new rows are fewer than REPLACE_MIN_SHARE of the stored ones, or none has a value although some stored
     one does and every new one says an input is missing (`incomplete:...`). A blank with any other reason is a real
-    result and is written. `scope` is the caller's own fixed period_label condition."""
+    result and is written. `scope` is the caller's own fixed period_label condition.
+
+    With the shown path on nothing is kept: a stored row may rest on an input that is no longer proven."""
+    if shown_source.enabled():
+        return set()
     with conn.cursor() as cur:
         cur.execute(
             "select metric_definition_id, count(*), count(value) from analytics.metric_value "
