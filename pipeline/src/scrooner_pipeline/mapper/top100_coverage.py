@@ -2554,9 +2554,13 @@ def stale_value_issue(shown: Any, hit: dict[str, str] | None) -> str:
     if rv:
         if split_value_served(shown, rv):
             return ""
-        return f"{STALE_VALUE}: shown {shown}, resolver {hit.get('decision')} value {rv}"
+        return (
+            f"{STALE_VALUE}: shown {shown}, resolver {hit.get('decision')} value {rv}"
+        )
     if hit.get("decision") == "combined" and str(shown or "").strip():
-        return f"{STALE_VALUE}: shown {shown}, resolver decision combined carries no value"
+        return (
+            f"{STALE_VALUE}: shown {shown}, resolver decision combined carries no value"
+        )
     return ""
 
 
@@ -2614,7 +2618,9 @@ def attach_badges(
             # resolver row while the value is what canonical_fact still holds from an older serving. A badge always
             # describes the value beside it: a cell whose current resolver row names another value, or no value at all, is
             # open work until stage 3 serves the resolver's value, never a mislabelled shown cell. One rule, any badge.
-            r["_badge_issue"] = f"{stale} (badge {r['_badge'] or r['_badge_issue'] or 'none'})"
+            r["_badge_issue"] = (
+                f"{stale} (badge {r['_badge'] or r['_badge_issue'] or 'none'})"
+            )
             r["_badge"], r["badge"] = None, ""
         badge, no_parts = r["_badge"] or "", not str(r.get("parts") or "").strip()
         if no_parts and (
