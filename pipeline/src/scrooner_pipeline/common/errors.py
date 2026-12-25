@@ -33,6 +33,7 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.common.config import settings
+from scrooner_pipeline.db.connection import name_session
 
 logger = structlog.get_logger()
 
@@ -85,4 +86,4 @@ def safe_rollback(
         return conn
     except psycopg.OperationalError:
         logger.warning(f"{stage}.connection_dropped_reconnecting", cik=cik)
-        return psycopg.connect(settings.database_url)
+        return name_session(psycopg.connect(settings.database_url))

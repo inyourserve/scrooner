@@ -344,3 +344,46 @@ def test_apply_refuses_without_the_0113_guard_table(db, tmp_path):
     assert (
         db.execute("select count(*) from analytics.canonical_fact").fetchone()[0] == 2
     )
+
+
+def _own_company_2(db):
+    db.execute(
+        "create table if not exists analytics.company_value_owner (company_id bigint primary key, owner text not null)"
+    )
+    db.execute(
+        "insert into analytics.company_value_owner values (2, 'company_tag_map')"
+    )
+    db.commit()
+
+
+def _state(db):
+    tables = (
+        "canonical_fact",
+        "canonical_fact_retired",
+        "cell_blank_reason",
+        "slot_protected_cell",
+        "rule_run",
+    )
+    return {
+        t: db.execute(f"select * from analytics.{t} order by 1, 2, 3").fetchall()
+        for t in tables
+    }
+
+
+@pytest.mark.integration
+def test_apply_and_restore_refuse_an_owned_company_before_any_write(db, tmp_path):
+    pkg = _pkg_for(db, tmp_path)
+    packaged = _state(db)
+    _own_company_2(db)
+    with pytest.raises(np.ReleaseRefused, match="company_id 2.*tagmap-plan"):
+        np.apply(db, pkg, confirm=np.CONFIRM_TOKEN, environ=ON)
+    db.rollback()
+    assert _state(db) == packaged
+    db.execute("delete from analytics.company_value_owner")
+    db.commit()
+    res = np.apply(db, pkg, confirm=np.CONFIRM_TOKEN, environ=ON)
+    applied = _state(db)
+    _own_company_2(db)
+    with pytest.raises(np.ReleaseRefused, match="company_id 2.*tagmap-plan"):
+        np.restore(db, res["run_id"], confirm=np.CONFIRM_TOKEN)
+    assert _state(db) == applied

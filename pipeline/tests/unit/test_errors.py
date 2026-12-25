@@ -20,6 +20,11 @@ class _Cursor:
 
 
 class _Connection:
+    autocommit = True  # get_connection() names the session (application_name) before handing it over
+
+    def execute(self, *_args):
+        return None
+
     def __init__(self, fail_rollback=False, fail_execute=False, fail_commit=False):
         self.fail_rollback = fail_rollback
         self.fail_execute = fail_execute

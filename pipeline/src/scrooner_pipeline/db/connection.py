@@ -1,5 +1,7 @@
 import os
 import re
+import sys
+import uuid
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator
 
@@ -9,6 +11,44 @@ import structlog
 from scrooner_pipeline.common.config import settings
 
 logger = structlog.get_logger()
+
+# Postgres truncates application_name to NAMEDATALEN - 1
+APPLICATION_NAME_LIMIT = 63
+_COMMAND_RE = re.compile(r"[a-z][a-z0-9_-]*")
+# This process's own id in writer_name(). Not the pid: two matrix jobs of one GitHub run are separate runners and can
+# hold the same pid, and would then count each other's skip rows.
+RUN_TOKEN = uuid.uuid4().hex[:12]
+
+
+def writer_name() -> str:
+    """This process's name in pg_stat_activity and in the skip tables (analytics.owned_write_skipped,
+    slot_protected_write_skipped): `<program>[:<subcommand>]@<GitHub run id>.<RUN_TOKEN>`, or SCROONER_WRITER_NAME in place of
+    the program part (inline workflow scripts, where argv names nothing)."""
+    base = os.environ.get("SCROONER_WRITER_NAME", "").strip()
+    if not base:
+        argv = sys.argv or [""]
+        stem = os.path.splitext(os.path.basename(argv[0]))[0]
+        base = "python-inline" if stem in ("", "-", "-c") else stem
+        if len(argv) > 1 and _COMMAND_RE.fullmatch(argv[1]):
+            base = f"{base}:{argv[1]}"
+    run = os.environ.get("GITHUB_RUN_ID", "")
+    suffix = f"@{run}.{RUN_TOKEN}" if run else f"@{RUN_TOKEN}"
+    return base[: APPLICATION_NAME_LIMIT - len(suffix)] + suffix
+
+
+def name_session(conn: psycopg.Connection) -> psycopg.Connection:
+    """Set application_name in-session. The pooler replaces the startup parameter with its own ('Supavisor'), so a
+    connect() keyword or PGAPPNAME never reaches the server. Committed at once, like apply_session_timeout."""
+    conn.execute("select set_config('application_name', %s, false)", (writer_name(),))
+    if not conn.autocommit:
+        conn.commit()
+    return conn
+
+
+def connect(url: str | None = None, **kwargs: Any) -> psycopg.Connection:
+    """psycopg.connect with the session named. Every connection that may write analytics.canonical_fact comes from
+    here or from get_connection()."""
+    return name_session(psycopg.connect(url or settings.database_url, **kwargs))
 
 
 def apply_session_timeout(conn: psycopg.Connection) -> psycopg.Connection:
@@ -26,7 +66,7 @@ def apply_session_timeout(conn: psycopg.Connection) -> psycopg.Connection:
 @contextmanager
 def get_connection() -> Iterator[psycopg.Connection]:
     with psycopg.connect(settings.database_url) as conn:
-        yield apply_session_timeout(conn)
+        yield apply_session_timeout(name_session(conn))
 
 
 def run_tolerating_exit_commit_failure(
@@ -105,5 +145,5 @@ def run_write_with_reconnect(
                     attempt_conn.close()
                 except Exception:
                     pass
-        attempt_conn = apply_session_timeout(psycopg.connect(settings.database_url))
+        attempt_conn = apply_session_timeout(connect())
     raise AssertionError("unreachable")  # pragma: no cover

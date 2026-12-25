@@ -11,7 +11,8 @@ from pathlib import Path
 
 import typer
 
-from scrooner_pipeline.db.connection import get_connection
+from scrooner_pipeline.common.blocked_writes import fail_on_blocked_writes
+from scrooner_pipeline.db.connection import get_connection, name_session
 
 app = typer.Typer(help="Family cell files -> analytics.canonical_fact.")
 
@@ -51,6 +52,7 @@ def _fetch(path: str, cache: Path) -> Path:
 
 
 @app.command("load")
+@fail_on_blocked_writes
 def load_cmd(
     files: list[str] = typer.Argument(
         ...,
@@ -111,9 +113,11 @@ def load_cmd(
         import os
 
         # SCROONER_LOAD_DATABASE_URL: a direct (non-pooler) connection for parallel loads (founder: use the 90)
-        c = psycopg.connect(
-            os.environ.get("SCROONER_LOAD_DATABASE_URL") or settings.database_url,
-            connect_timeout=30,
+        c = name_session(
+            psycopg.connect(
+                os.environ.get("SCROONER_LOAD_DATABASE_URL") or settings.database_url,
+                connect_timeout=30,
+            )
         )
         c.execute(f"set statement_timeout = '{statement_timeout}'")
         c.commit()
@@ -158,6 +162,7 @@ def load_cmd(
 
 
 @app.command("restore")
+@fail_on_blocked_writes
 def restore_cmd(
     before_image: str = typer.Option(
         ...,
