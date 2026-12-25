@@ -716,12 +716,12 @@ def test_a_sum_of_printed_lines_keeps_each_lines_weight():
         ff("GeneralAndAdministrativeExpense", "30"),
         ff("OtherOperatingIncomeExpenseNet", "-2"),
     ]
-    assert (
-        chk(
-            cell(dp="operating_expenses", value="32", tag="", parts=ps, badge=b), facts
-        ).outcome
-        == dck.NEEDS_READ  # draw_check@7: no printed band to prove the parts complete (derived_complete)
+    r0 = chk(
+        cell(dp="operating_expenses", value="32", tag="", parts=ps, badge=b), facts
     )
+    # draw_check@7: no printed band to prove the parts complete (derived_complete); the weighted sum still holds
+    assert r0.outcome == dck.NEEDS_READ and "completeness not proven" in r0.detail
+    assert r0.filing_value == D("32")  # 30 - (-2)
     # a named a-b formula whose parts only add is the wrong shape (QCOM FY2021 badge vs its R&D+SG&A parts)
     b2 = "derived:total_costs_and_expenses-cost_of_revenue"
     ps2 = [
