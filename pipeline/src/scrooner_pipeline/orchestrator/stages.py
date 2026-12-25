@@ -211,7 +211,7 @@ class FlowRunner:
         return StageResult("done", result)
 
     def review_sync(self, m: cohort.Member) -> str:
-        """Reviewer Desk status sync (migration 0149): after this company's proofs and display state are fresh, mark the
+        """Reviewer Desk status sync (migration 0151): after this company's proofs and display state are fresh, mark the
         reviewer changes whose cell is now PROVEN with the expected value as live. OFF unless REVIEW_INTAKE=on, and never
         fails the stage: it only appends review.change_status rows, so a failure is reported and the next run retries."""
         if os.environ.get("REVIEW_INTAKE", "off").lower() != "on":
