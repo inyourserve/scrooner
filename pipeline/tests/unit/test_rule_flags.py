@@ -100,6 +100,7 @@ def test_dispatch_text_round_trip():
 
 # ---------------------------------------------------------------- the workflow
 WF = ROOT / ".github" / "workflows" / "pipeline-recompute.yml"
+READING_DRY_RUN = "SCROONER_RULES_DRYRUN: ${{ vars.PROOF_INDEPENDENT_READING == 'dry_run' && 'proof.independent_reading@1' || '' }}"
 
 
 @pytest.mark.unit
@@ -125,9 +126,18 @@ def test_recompute_workflow_has_the_rules_input_and_validates_it_in_every_job():
         "pipeline-orchestrator.yml",
         "tag-library-learn.yml",
     }
+    # the second exception also moves no value: the proof jobs' dry run of the independent reading
+    proof_jobs = {
+        "pipeline-orchestrator.yml": 2,
+        "pipeline-orchestrator-reprove.yml": 1,
+    }
     for other in (ROOT / ".github" / "workflows").glob("*.yml"):
         if other.name != "pipeline-recompute.yml":
             text = other.read_text()
+            assert text.count(READING_DRY_RUN) == proof_jobs.get(other.name, 0), (
+                other.name
+            )
+            text = text.replace(READING_DRY_RUN, "")
             if other.name in writers:
                 text = switch.sub("", text)
             assert "SCROONER_RULES" not in text, other.name
@@ -202,4 +212,15 @@ def test_income_statement_and_balance_sheet_slot_rules_are_registered_and_off_by
     assert (
         rf.rule_mode("slot.is_revenue@1", {rf.ENV_DRYRUN: "slot.is_revenue@1"})
         == rf.OFF
+    )
+
+
+@pytest.mark.unit
+def test_the_proof_dry_run_line_names_a_rule_with_a_dry_run_path():
+    rule_id = READING_DRY_RUN.split("'")[3]
+    assert rf.rule_mode(rule_id, {rf.ENV_DRYRUN: rule_id}) == rf.DRY_RUN
+    assert rf.rule_mode(rule_id, {rf.ENV_DRYRUN: ""}) == rf.OFF
+    # top100_flow.sh overrides the enabled list; the dry-run list passes through to its proof steps
+    assert (
+        "SCROONER_RULES_DRYRUN" not in (ROOT / "scripts" / "top100_flow.sh").read_text()
     )
