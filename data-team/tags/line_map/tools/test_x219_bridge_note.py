@@ -110,28 +110,42 @@ def test_the_identity_is_judged_even_where_it_was_already_broken():
     assert not RA._note_ties(dict(v, interest_expense=D("240800000")), taken)
 
 
-def test_a_released_note_move_stays_when_reverting_would_not_remove_a_break():
-    """IRM FY2018: .113 moved the year with the note's 6.553M interest income, which the net interest line already holds; the own
-    values break the same identity, so the released move stays, marked."""
-    rows, filings, comp = _load("irm")
-    y = "2018-12-31"
+def _released(name, y):
+    rows, filings, comp = _load(name)
     RA.apply_bridge_vintage(rows, filings, comp)
-    cells = _cells(rows, y)
-    assert {r["accession"] for k, r in cells.items() if k != "operating_expenses"} == {
-        "0001020569-21-000067"
-    }
-    assert "note_tie_open" in cells["interest_income"]["flags"].split(";")
-    assert "note_tie_failed" not in cells["interest_income"]["flags"]
+    return {r["data_point"]: r for r in rows if r["period_end"] == y}
 
 
-def test_a_note_move_is_reverted_only_when_that_removes_a_break():
-    ties = dict(
-        operating_income=D("100123000"),
-        other_income_expense_net=D("0"),
-        income_before_tax=D("100123000"),
+def _assert_only_interest_expense_is_open(cells, values, accession):
+    ie = cells["interest_expense"]
+    assert ie["status"] == "combined" and ie["value"] is None
+    assert ie["why"].startswith("OPEN: note_tie_failed")
+    assert "note_tie_failed" in ie["flags"].split(";")
+    for dp, v in values.items():
+        assert (cells[dp]["value"], cells[dp]["accession"]) == (D(v), accession), dp
+
+
+def test_a_failed_note_tie_withholds_only_the_note_cell_hpq():
+    """HPQ FY2014-15: the own filings include HPE; .113's continuing-operations figures stay."""
+    for name, y, opex, pt in (
+        ("hpq", "2014-10-31", "6964000000", "3863000000"),
+        ("hpq15", "2015-10-31", "6019000000", "3532000000"),
+    ):
+        _assert_only_interest_expense_is_open(
+            _released(name, y),
+            {"operating_expenses": opex, "income_before_tax": pt},
+            "0000047217-16-000093",
+        )
+
+
+def test_a_failed_note_tie_withholds_only_the_note_cell_aci():
+    cells = _released("aci", "2018-02-28")
+    _assert_only_interest_expense_is_open(
+        cells,
+        {
+            "operating_expenses": "16417700000",
+            "operating_income": "-56600000",
+            "income_before_tax": "-917500000",
+        },
+        "0001646972-20-000022",
     )
-    broken = dict(ties, income_before_tax=D("90123000"))
-    assert RA._note_move_refused(ties, broken, released=True)
-    assert not RA._note_move_refused(broken, broken, released=True)
-    assert not RA._note_move_refused(broken, ties, released=True)
-    assert RA._note_move_refused(broken, ties, released=False)

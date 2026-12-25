@@ -653,16 +653,6 @@ def _note_ties(v, taken):
     return all(abs(total - signs[k] * v[k]) >= abs(total) for k in taken if k in keys)
 
 
-def _breaks(v):
-    return sum(g is not None and g[0] > g[1] for g in _bridge_gaps(v))
-
-
-def _note_move_refused(before, after, released):
-    """X219 for a move whose note figure fails the tie (Dhairya 2026-12-25): a new note take is refused; a move .113 already released
-    is reverted only when the year's own values break fewer identities than the moved ones, so a revert never adds a break."""
-    return not released or _breaks(before) < _breaks(after)
-
-
 def _column_opex(lines, arcs, oi):
     """X216: operating expenses from the column's own printed lines between gross profit (else total revenue) and operating income,
     subtotals removed, each signed by its calc weight toward operating income: (value, parts), or None unless every line is in that
@@ -697,8 +687,8 @@ def apply_bridge_vintage(rows, filings, compfacts):
     year's elements is built from the column's printed lines. X217: a year whose cell was filled from a later 10-K takes the whole
     bridge from that filing. X219: an interest or other-income figure that column filing gives only in a note (undimensioned, same
     period) joins the bridge when the whole identity then ties, badged derived:note <element>; any note figure the pass would move
-    (the band rule's own too) is under that tie: a year that fails it keeps its values, flagged note_tie_failed, except a move .113
-    released, which is reverted only when the own values break fewer identities (else it stays, flagged note_tie_open). TKR FY2016: OI 244.4 had been served beside the own filing's other
+    (the band rule's own too) is under that tie: a new note take that fails moves nothing; in a move .113 makes, only the note cell
+    is withheld (OPEN, note_tie_failed) and the other lines move. TKR FY2016: OI 244.4 had been served beside the own filing's other
     income 58.7; the FY2018 10-K column gives -11.2, opex 461.9, pretax 201.6."""
     import resolve_is
     F = {f['a']: f for f in filings}
@@ -879,12 +869,18 @@ def apply_bridge_vintage(rows, filings, compfacts):
             if _bridge_worse(before, after): break
             taken = [dp for dp, (c, _) in move.items() if c.get('note')]
             if taken and not _note_ties(after, taken):   # X219: every note figure, the band rule's own too
-                # released: the move .113 would make (an operating-income column that restates the year, no new note take or opex build)
-                released = oi is not None and restated and not recite_only and not any(c.get('taken') or c.get('built') for c, _ in move.values())
-                refused = _note_move_refused(before, after, released)
                 for dp in taken:
-                    served[dp]['flags'] = ';'.join(x for x in (served[dp].get('flags', ''), 'note_tie_failed' if refused else 'note_tie_open') if x)
-                if refused: break
+                    served[dp]['flags'] = ';'.join(x for x in (served[dp].get('flags', ''), 'note_tie_failed') if x)
+                # released: the move .113 makes (an operating-income column that restates the year, no new note take or opex build)
+                released = oi is not None and restated and not recite_only and not any(c.get('taken') or c.get('built') for c, _ in move.values())
+                if not released: break   # a new note take: the year stays as .113 has it
+                # only the note figure is withheld (OPEN): the own filing's figure can be another perimeter (HPQ FY2014 holds HPE);
+                # every other line of the year moves as .113 moved it
+                for dp in taken:
+                    c = move.pop(dp)[0]
+                    served[dp].update(status='combined', value=None, accession=b['a'], column='comparative', tags=c['tags'],
+                                      nodes='; '.join(f"{t}={v} [NOTE@{b['a']}]" for _, t, v, _ in c['parts']),
+                                      why=f"OPEN: note_tie_failed: the note figure of {b['a']} does not tie the year's operating-income to pretax bridge (X219)")
             for dp, (c, changed) in move.items():
                 r = served[dp]; old = r['value']
                 r.update(status=c['status'], value=c['value'], tags=c['tags'], accession=b['a'], column='comparative',
