@@ -32,6 +32,9 @@ from pathlib import Path
 BAD_REASONS = {"no_public_filing_for_period", "before_first_10k"}
 ACC = re.compile(r"^\d{10}-\d{2}-\d{6}$")
 PART = re.compile(r"@(\d{10}-\d{2}-\d{6})#(R\d+(?:\.htm)?)$")
+# a quarter derived by subtraction states its two year-to-date inputs by filing, with no R page
+QUARTER_PART = re.compile(r"\[[1-4]q\]=-?[0-9.]+@\d{10}-\d{2}-\d{6}$")
+QUARTERS_CSV = "top100-coverage-quarters.csv"
 
 
 def detector_version(prove_py: Path) -> str:
@@ -76,6 +79,17 @@ def main() -> int:
         (out / "gate.json").write_text(json.dumps({"decision": "ERROR", "reason": "no rows"}))
         return 2
     ticker = rows[0]["ticker"]
+    # the shown quarter cells of the same export: certification draws from them too (audit row 7)
+    qpath = Path(a.coverage_csv).with_name(QUARTERS_CSV)
+    if qpath.is_file():
+        with open(qpath, newline="") as fh:
+            rd = csv.DictReader(fh)
+            quarters = [r for r in rd if r.get("company_id") == a.company_id]
+            if quarters:
+                fields = [*fields, *[c for c in (rd.fieldnames or []) if c not in fields]]
+                rows += quarters
+    else:
+        print(f"gate {ticker}: no {QUARTERS_CSV} beside the export: quarter cells are not in this certification file")
     if "display" not in fields:
         print(f"gate SKIP {ticker}: coverage export has no display column yet; nothing sent")
         (out / "gate.json").write_text(json.dumps({"decision": "SKIP", "ticker": ticker, "reason": "no display column"}))
@@ -93,11 +107,12 @@ def main() -> int:
         if r["display"] != "SHOWN_VALUE":
             continue
         key = f"{r['data_point']} FY{r['fiscal_year']}"
-        if not ACC.match(r.get("accession", "")) or not r.get("r_page"):
+        derived_q = r.get("grain") == "Q" and (r.get("badge") or "").startswith("derived:")
+        if not ACC.match(r.get("accession", "")) or not (r.get("r_page") or derived_q):
             no_loc += 1
             examples.append(f"no accession/R page: {key}")
         for p in filter(None, (r.get("parts") or "").split(";")):
-            if not PART.search(p):
+            if not (QUARTER_PART if derived_q else PART).search(p.strip()):
                 bad_part += 1
                 examples.append(f"part without accession#R page: {key} {p[:60]}")
         if r.get("reason_code") in BAD_REASONS:

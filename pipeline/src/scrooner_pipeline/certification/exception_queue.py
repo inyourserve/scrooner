@@ -573,6 +573,8 @@ def live_restated_rows(conn, root: Path = ROOT, source=None) -> list[Row] | None
         if cell is None:
             continue
         parts = cell.get("parts") or [{"tag": cell.get("tag"), "dims": "", "sign": 1}]
+        if any(p.get("qtrs") for p in parts):
+            continue  # a derived quarter's inputs are not same-period facts (display_cert_load._restate_keys)
         keys = list(
             dict.fromkeys(
                 (p["tag"], p.get("dims") or "", int(p.get("sign", 1))) for p in parts
@@ -581,7 +583,17 @@ def live_restated_rows(conn, root: Path = ROOT, source=None) -> list[Row] | None
         found = [
             x
             for x in dc.restate_findings(
-                [(dp, str(fy), pe, 0 if grain == "I" else 4, acc, keys, Decimal(val))],
+                [
+                    (
+                        dp,
+                        str(fy),
+                        pe,
+                        {"I": 0, "Q": 1}.get(grain, 4),
+                        acc,
+                        keys,
+                        Decimal(val),
+                    )
+                ],
                 src,
             )
             if x.severity == "FAIL"

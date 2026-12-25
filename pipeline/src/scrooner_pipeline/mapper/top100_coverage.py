@@ -3493,6 +3493,31 @@ def summarize(
     return out
 
 
+QUARTERS_CSV = "top100-coverage-quarters.csv"
+QUARTER_CSV_COLUMNS = [
+    *CSV_COLUMNS,
+    "grain",
+    "fiscal_period",
+    "period_start",
+    "quarter_instant",
+]
+
+
+def quarter_export_rows(qrows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The SHOWN quarter cells as coverage rows: what certification draws from beside the annual export (the gate
+    appends a company's rows to its certification coverage file). Open and hidden quarter cells are not exported."""
+    return [
+        {
+            **r,
+            "sector": r.get("sector") or r.get("_sector") or "general",
+            "grain": r.get("_grain") or Q_GRAIN,
+            "quarter_instant": "true" if r.get("_quarter_instant") else "",
+        }
+        for r in qrows
+        if r.get("display") == SHOWN_VALUE
+    ]
+
+
 def write_csv(path: Path, rows: list[dict[str, Any]], columns: list[str]) -> None:
     # the hourly export writes to a fresh $RUNNER_TEMP/cov that nothing else creates (failed runs 44840727260, 44878997358)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -4327,6 +4352,10 @@ def main(
     _display_state(rows + qrows, out_cells, now, write_display_state)
     summary = summarize(rows, companies, notes, as_of, load_verifier_verdicts())
     write_csv(out_dir / "top100-coverage.csv", rows, CSV_COLUMNS)
+    if quarters:
+        write_csv(
+            out_dir / QUARTERS_CSV, quarter_export_rows(qrows), QUARTER_CSV_COLUMNS
+        )
     scols = [
         "rank",
         "ticker",
