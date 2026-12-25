@@ -1,0 +1,72 @@
+{
+ "run_id": "51763105572",
+ "code_sha": "2c18b46d0fcf23e0df5872119ed73b0e4ff17fa0",
+ "ciks": "789019,1108524,1164727,1744489",
+ "n_ciks": 4,
+ "files": {
+  "bs.jsonl": {
+   "rows": 51,
+   "sha256": "93069b3fda980ed45b51e597c8f8fff93ccc33d6b7268a74e6e7ceaf8387a920",
+   "bytes": 398963
+  },
+  "clines.json": {
+   "rows": 51,
+   "sha256": "3b8e3e43db558b9dd67c45efebe80942c3b1bea506a562dd2a0c39591792c9b7",
+   "bytes": 10159
+  },
+  "compfacts.json": {
+   "rows": 51,
+   "sha256": "da9ae4727f751888bba5ed16a6af2785a5f3e7f77b1f9915dae46f050956a2ee",
+   "bytes": 928551
+  },
+  "face.jsonl": {
+   "rows": 51,
+   "sha256": "7bf3c31efd3b66d52b7e0d5ed6153f5496d7e246ff8d52b3fa68cd1374dc81b2",
+   "bytes": 558956
+  },
+  "filings.json": {
+   "rows": 51,
+   "sha256": "474a09fb37659744bdd0c85cfaf3f07782e72a66367be034befd89bfb0cc33f9",
+   "bytes": 1234768
+  },
+  "lentity.json": {
+   "rows": 0,
+   "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+   "bytes": 2
+  },
+  "lines.jsonl": {
+   "rows": 51,
+   "sha256": "36accab87891fef129e6067a6f87cd6e6f35234e07a566709c29ce40f944ceb3",
+   "bytes": 1213157
+  },
+  "memberfacts.json": {
+   "rows": 51,
+   "sha256": "9490898b789c4fabbff15be15774cc00557afe5e88b5a4304062767679414293",
+   "bytes": 68422
+  },
+  "notefacts.json": {
+   "rows": 51,
+   "sha256": "a56b6553bd7cdcdd3b8027c9a80a50e6a1c748ccb9ac513a72a011905f544d9a",
+   "bytes": 482221
+  },
+  "notes.jsonl": {
+   "rows": 51,
+   "sha256": "4c6d243c408c81faa17a7d1c82e05264b7ffa8446860e0a847f5c7620e483b5d",
+   "bytes": 932408
+  },
+  "zlines.json": {
+   "rows": 7,
+   "sha256": "2130f3b113c2ce17663a9a13a565cdb477938b0c32c763f4ce33542b2b6c7fee",
+   "bytes": 1048
+  }
+ },
+ "retries": [],
+ "shards": {
+  "0": {
+   "lines": 51,
+   "bs": 51,
+   "notes": 51,
+   "face": 51
+  }
+ }
+}
