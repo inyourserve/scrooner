@@ -10,7 +10,7 @@ name: Daily blind drill (20 companies outside the certified set; read-only on th
 # Three jobs, three privilege levels:
 #   extract  DATABASE_URL, read-only session (default_transaction_read_only=on, statement_timeout 15 min, ONE connection,
 #            pauses while pg_stat_activity > 80), contents: read.  No SEC access.
-#   resolve  SEC_USER_AGENT only (instance evidence for total_debt, <= 2 requests a second, sec.gov only), no DB secret, contents: read.
+#   resolve  SEC_USER_AGENT only (instance evidence for total_debt, a static share of the SEC budget, sec.gov only), no DB secret, contents: read.
 #   commit   contents: write, no secrets. Pushes ONLY data-team/tags/drills/ to the data branch `drills`; then, from all drill
 #            days on that branch, writes ONLY library/pattern-intake.csv (source=drill rows: one per miss
 #            class, deduped across days, flag rule_proposal at >= 2 companies) and drill-class-accuracy.csv (per-class
@@ -144,12 +144,14 @@ jobs:
     name: Resolve blind and write the report (no database secret)
     needs: extract
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240
     permissions:
       contents: read
     env:
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
       DAY: ${{ needs.extract.outputs.day }}
+      # no database secret: a fixed share of the reserve for such jobs (common/sec_rate.py CI_STATIC_RESERVE_RPS)
+      SCROONER_SEC_RUNNER_RPS: "0.2"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -161,7 +163,7 @@ jobs:
         with:
           name: drill-extract-${{ github.run_id }}
           path: out
-      - name: Instance evidence for total_debt (sec.gov only, 2 requests a second, cached per accession)
+      - name: Instance evidence for total_debt (sec.gov only, at this job's static share, cached per accession)
         run: python3 data-team/tags/line_map/tools/instance_evidence.py fetch out/filings.json out/instances
       - name: Resolver, blind (no hand rows, no fix files)
         run: |
