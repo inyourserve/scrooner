@@ -3141,6 +3141,48 @@ def test_sweep_leaves_fresh_and_data_dead_letters_alone(conn):
     assert planner.sweep(conn, {"1": {"v": 1}}).requeued == 0
 
 
+def test_a_dead_letter_the_sweep_requeues_closes_its_exception_queue_row(conn):
+    """2026-12-25: the queue row stayed open after the item was re-queued, so it listed work nobody had to do."""
+    _transient_dead(conn)
+    open_rows = "select count(*) from ops.exception_queue where kind = 'DEAD_LETTER' and closed_at is null"
+    assert conn.execute(open_rows).fetchone()[0] == 1
+    assert planner.requeue_transient_dead(conn, {"1"}) == 1
+    assert conn.execute(open_rows).fetchone()[0] == 0
+
+
+def test_sweep_closes_queue_rows_of_dead_letters_resolved_elsewhere(conn):
+    _transient_dead(conn)
+    conn.execute(
+        "update ops.work_dead_letter set resolved_at = now(), resolution = 'rerun_passed'"
+    )
+    planner.sweep(conn, {}, dry_run=True)
+    open_rows = "select count(*) from ops.exception_queue where closed_at is null"
+    assert conn.execute(open_rows).fetchone()[0] == 1  # a dry run writes nothing
+    planner.sweep(conn, {})
+    assert conn.execute(open_rows).fetchone()[0] == 0
+
+
+def test_sweep_leaves_a_deferred_event_unplanned_instead_of_crashing(
+    conn, monkeypatch
+):
+    """A re-prove queued between the sweep reading the blocked companies and planning one of them raised AttributeError."""
+    real = planner.emit_event
+
+    def racing_emit(c, **kw):
+        c.execute(
+            "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash) "
+            """values ('1', 4, '{rule_version}', '{"rule_version": [{"proof_only": true}]}', repeat('e', 64))"""
+        )
+        return real(c, **kw)
+
+    monkeypatch.setattr(planner, "emit_event", racing_emit)
+    rep = planner.sweep(conn, {"1": {"v": 1}})
+    assert rep.deferred == 1 and rep.queued == 0 and rep.events == 1
+    assert conn.execute(
+        "select planned_at, plan_outcome from ops.pipeline_event where source = 'sweep'"
+    ).fetchall() == [(None, None)]
+
+
 def test_db_transient_dead_letter_does_not_hold_a_newer_item(conn):
     _transient_dead(conn)
     conn.execute(
