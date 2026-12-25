@@ -282,7 +282,7 @@ Resolver resolver-all110-.95. 148 elements named in this card have library knowl
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+4 more)
 - **Data point:** net_income; revenue; other_income_expense_net; income_before_tax; gross_profit; role net_income:primary#1
 - **Rules:** X77; X140; C29; resolver functions resolve
-- **Evidence:** 4600 companies, 41777 served, 28185 proven, 187 certified cells; last verified 2026-11-15
+- **Evidence:** 4600 companies, 41778 served, 28185 proven, 187 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 112 open hit(s) at 38 companies, e.g. AAPI net_income 2021-04-30 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (112)
 - **Deprecation:** replaces InvestmentCompanyNetAssetsFromOperationsIncreaseDecrease@2023; RestatementOfPriorYearIncomeNetOfTax@2020
@@ -302,7 +302,7 @@ Resolver resolver-all110-.95. 148 elements named in this card have library knowl
 - **Data point definition:** ppe_net: Property, plant and equipment net of accumulated depreciation at period end (incl. finance-lease ROU only where the filer prints them together).
 - **Data point:** ppe_net; role ppe_net:primary#1
 - **Rules:** B22
-- **Evidence:** 3971 companies, 35365 served, 32159 proven, 183 certified cells; last verified 2026-11-15
+- **Evidence:** 3971 companies, 35366 served, 32159 proven, 183 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FlightEquipmentOwnedNet@2016; FreshStartAdjustmentIncreaseDecreasePropertyAndEquipmentNet@2021; PostconfirmationPropertyAndEquipmentNet@2021; PreconfirmationPropertyAndEquipmentNet@2021
@@ -312,7 +312,7 @@ Resolver resolver-all110-.95. 148 elements named in this card have library knowl
 - **Data point definition:** basic_eps: Basic EPS per common share as printed (latest print = split-adjusted history, X92).; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d). (+2 more)
 - **Data point:** basic_eps; other_income_expense_net; revenue; role basic_eps:primary#1
 - **Rules:** none
-- **Evidence:** 4348 companies, 34925 served, 4644 proven, 213 certified cells; last verified 2026-11-15
+- **Evidence:** 4348 companies, 34926 served, 4644 proven, 213 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 10 open hit(s) at 4 companies, e.g. ANF basic_eps 2023-01-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (10)
 - **Deprecation:** replaces CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemAdjustmentAmount@2012; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemPreviouslyReportedAmount@2012; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemRestatedAmount@2012; EarningsPerShareBasicAndDiluted@2022 (+5 more)
@@ -322,7 +322,7 @@ Resolver resolver-all110-.95. 148 elements named in this card have library knowl
 - **Data point definition:** diluted_eps: Diluted EPS per common share as printed (latest print, X92).; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
 - **Data point:** diluted_eps; other_income_expense_net; role diluted_eps:primary#1
 - **Rules:** none
-- **Evidence:** 4305 companies, 34232 served, 39141 proven, 213 certified cells; last verified 2026-11-15
+- **Evidence:** 4305 companies, 34233 served, 39141 proven, 213 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 4 open hit(s) at 2 companies, e.g. ANF diluted_eps 2023-01-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (4)
 - **Deprecation:** replaces CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemAdjustmentAmount@2012; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemPreviouslyReportedAmount@2012; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemRestatedAmount@2012; EarningsPerShareBasicAndDiluted@2022 (+5 more)
@@ -332,7 +332,7 @@ Resolver resolver-all110-.95. 148 elements named in this card have library knowl
 - **Data point definition:** comprehensive_income: Comprehensive income attributable to the parent as printed.; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+3 more)
 - **Data point:** comprehensive_income; income_before_tax; revenue; other_income_expense_net; role comprehensive_income:primary#1
 - **Rules:** X43; X67; X76; I38; I39; I40; I41; I42; resolver functions COMBINED_YIELDS_TO; comparative_fill; DERIVED_YIELDS_TO; fill_printed_zero_and_comparative; resolve_ci
-- **Evidence:** 3464 companies, 30759 served, 4365 proven, 173 certified cells; last verified 2026-11-15
+- **Evidence:** 3464 companies, 30760 served, 4365 proven, 173 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 18 open hit(s) at 5 companies, e.g. BSFC comprehensive_income 2019-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (18)
 
@@ -341,7 +341,7 @@ Resolver resolver-all110-.95. 148 elements named in this card have library knowl
 - **Data point definition:** amortization_of_intangibles: Amortization of acquired finite-lived intangible assets for the period (face line, cash-flow line or note).; depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers). (+2 more)
 - **Data point:** amortization_of_intangibles; depreciation_and_amortization; operating_expenses; other_income_expense_net; polarity amortization_of_intangibles:positive; depreciation_and_amortization:positive; role depreciation_and_amortization:primary-part#1; depreciation_and_amortization:primary-part#2; depreciation_and_amortization:primary-part#3; depreciation_and_amortization:primary-part#8 (+1 more)
 - **Rules:** I51; I52; I53; I54; I43; I44; I45; I46; I47; I48; I49; I50; family resolve_all.NARROW[amortization_of_intangibles]
-- **Evidence:** 2951 companies, 29657 served, 2150 proven, 160 certified cells; last verified 2026-11-15
+- **Evidence:** 2951 companies, 29658 served, 2150 proven, 160 certified cells; last verified 2026-11-15
 - **Known problems:** FSN dropped fact 0001413329-23-000025 (fsn_dropped_facts.csv); FSN dropped fact 0001413329-24-000013 (fsn_dropped_facts.csv); pattern P06 own_10k_year_hidden: 1 open hit(s) at 1 companies, e.g. ISRG amortization_of_intangibles 2025-12-31 (export) (pattern_hits.csv); pattern P07 line_double_count: 40 open hit(s) at 6 companies, e.g. APTV depreciation_and_amortization 2014-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (40); P06 (1)
 - **Deprecation:** replaces AmortizationOfAcquiredIntangibleAssets@2013; AmortizationOfIntangiblesNonproductionMember@2013; FiniteLivedIntangibleAssetsAmortizationExpense@2012
@@ -351,7 +351,7 @@ Resolver resolver-all110-.95. 148 elements named in this card have library knowl
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+4 more)
 - **Data point:** interest_expense; other_income_expense_net; interest_income; operating_expenses; revenue; polarity interest_expense:positive; role interest_expense:primary#1
 - **Rules:** X115; X157; I21; I20; I22; I23; I24; resolver functions resolve_band; family resolve_all.NARROW[interest_expense]
-- **Evidence:** 3223 companies, 25890 served, 24594 proven, 110 certified cells; last verified 2026-11-15
+- **Evidence:** 3223 companies, 25892 served, 24594 proven, 110 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 1 companies, e.g. META interest_expense 2021-12-31 (export) (pattern_hits.csv); pattern P07 line_double_count: 50 open hit(s) at 10 companies, e.g. EFC interest_expense 2014-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (50); P05 (2)
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToInterestExpenseNet@2013; CashFlowHedgeGainReclassifiedToInterestExpense@2013; CashFlowHedgeLossReclassifiedToInterestExpense@2013; InterestExpenseRelatedParty@2023
@@ -398,7 +398,7 @@ Resolver resolver-all110-.95. 148 elements named in this card have library knowl
 - **Data point definition:** cash_paid_for_income_taxes: Cash paid for income taxes, net of refunds, as printed.
 - **Data point:** cash_paid_for_income_taxes; polarity cash_paid_for_income_taxes:signed; role cash_paid_for_income_taxes:primary#1
 - **Rules:** K32; K34; K33
-- **Evidence:** 3488 companies, 21505 served, 1547 proven, 124 certified cells; last verified 2026-11-15
+- **Evidence:** 3489 companies, 21506 served, 1547 proven, 124 certified cells; last verified 2026-11-15
 - **Known problems:** filer XBRL error 0000040545-17-000010: GE FY2016 10-K R7.htm statement of cash flows: Cash recovered (paid) during the year for income taxes (7,469): 7,469 paid;  IncomeTaxesPaidNet is positive for ta; filer XBRL error 0000040545-16-000145: GE FY2016 10-K R7.htm (0000040545-17-000010) prints the FY2015 column: Cash recovered (paid) during the year for income taxes (2,486): 2,486 paid;  the FY2015 10 (+2 more)
 - **Pattern hits:** none
 
@@ -417,7 +417,7 @@ Resolver resolver-all110-.95. 148 elements named in this card have library knowl
 - **Data point definition:** cf_ap_change: Cash-flow change in accounts payable, raw XBRL sign.; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
 - **Data point:** cf_ap_change; other_income_expense_net; polarity cf_ap_change:raw; role cf_ap_change:combined#1
 - **Rules:** none; family resolve_cf.WC[cf_ap_change]
-- **Evidence:** 1722 companies, 13959 served, 1 proven, 23 certified cells; last verified 2026-11-15
+- **Evidence:** 1722 companies, 13960 served, 1 proven, 23 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -435,7 +435,7 @@ Resolver resolver-all110-.95. 148 elements named in this card have library knowl
 - **Data point definition:** income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax).; interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter). (+5 more)
 - **Data point:** interest_income; other_income_expense_net; interest_expense; revenue; income_before_tax; operating_expenses; polarity interest_income:signed; role interest_income:primary#2
 - **Rules:** I26; I27; family resolve_all.NARROW[interest_income]
-- **Evidence:** 1769 companies, 12051 served, 1444 proven, 119 certified cells; last verified 2026-11-15
+- **Evidence:** 1769 companies, 12056 served, 1444 proven, 119 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 4 open hit(s) at 3 companies, e.g. AMGN interest_income 2021-12-31 (export) (pattern_hits.csv); pattern P06 own_10k_year_hidden: 5 open hit(s) at 1 companies, e.g. CRM interest_income 2015-01-31 (export) (pattern_hits.csv); pattern P07 line_double_count: 72 open hit(s) at 14 companies, e.g. ARI interest_income 2014-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (72); P06 (5); P05 (4)
 
@@ -510,7 +510,7 @@ Resolver resolver-all110-.95. 148 elements named in this card have library knowl
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
 - **Rules:** D14; resolver functions run
-- **Evidence:** 1475 companies, 8532 served, 5 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 1475 companies, 8533 served, 5 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseCurrentMaturitiesOfLongTermDebt@2021; NonRecourseDebt@2022; PostconfirmationCurrentMaturitiesOfLongTermDebt@2021; PreconfirmationCurrentMaturitiesOfLongTermDebt@2021
@@ -558,7 +558,7 @@ Resolver resolver-all110-.95. 148 elements named in this card have library knowl
 - **Data point definition:** income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax).; interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter). (+6 more)
 - **Data point:** other_income_expense_net; income_before_tax; revenue; interest_income; interest_expense; operating_income; operating_expenses; polarity other_income_expense_net:signed; role other_income_expense_net:primary#1
 - **Rules:** I29; I28; I30; I31; I32; I33; I34; I35; resolver functions resolve_band
-- **Evidence:** 1243 companies, 5365 served, 242 proven, 15 certified cells; last verified 2026-11-15
+- **Evidence:** 1243 companies, 5367 served, 242 proven, 15 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 28 open hit(s) at 8 companies, e.g. AGNC other_income_expense_net 2021-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (28)
 <!-- END GENERATED: tag library rows -->

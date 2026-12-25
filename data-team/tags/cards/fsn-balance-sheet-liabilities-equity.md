@@ -453,7 +453,7 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Data point definition:** current_liabilities: Total current liabilities as printed on a classified balance sheet. [not applicable: bank,insurer,bdc]; stockholders_equity: Equity attributable to the parent at period end. (+2 more)
 - **Data point:** current_liabilities; total_liabilities; stockholders_equity; total_assets
 - **Rules:** X39; C03; C09; B01; B04; resolver functions resolve; regions; resolve_family
-- **Evidence:** 3903 companies, 42804 served, 32338 proven, 225 certified cells; last verified 2026-11-15
+- **Evidence:** 3903 companies, 42806 served, 32338 proven, 225 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 112 open hit(s) at 11 companies, e.g. DKL current_liabilities 2014-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (112)
 - **Deprecation:** replaces EquityMethodInvestmentSummarizedFinancialInformationCurrentLiabilities@2020; FreshStartAdjustmentIncreaseDecreaseCurrentLiabilities@2021; PostconfirmationCurrentLiabilities@2021; PreconfirmationCurrentLiabilities@2021 (+3 more)
@@ -463,7 +463,7 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Data point definition:** stockholders_equity: Equity attributable to the parent at period end.; total_assets: Total assets as printed. (+1 more)
 - **Data point:** stockholders_equity; total_liabilities; total_assets
 - **Rules:** X78; C06; resolver functions resolve
-- **Evidence:** 4597 companies, 42203 served, 22897 proven, 217 certified cells; last verified 2026-11-15
+- **Evidence:** 4597 companies, 42204 served, 22897 proven, 217 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces CommonStockholdersEquity@2013; EquityMethodInvestmentSummarizedFinancialInformationEquityOrCapital@2020; FreshStartAdjustmentIncreaseDecreaseStockholdersEquity@2021; PostconfirmationStockholdersEquity@2021 (+1 more)
@@ -483,7 +483,7 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Data point definition:** accounts_payable: Trade accounts payable at period end. [not applicable: bank]; total_liabilities: Total liabilities as printed.
 - **Data point:** accounts_payable; total_liabilities; role accounts_payable:primary#1
 - **Rules:** B16; B17; B18; B19; family resolve_all.NARROW[accounts_payable]
-- **Evidence:** 3248 companies, 28657 served, 3404 proven, 205 certified cells; last verified 2026-11-15
+- **Evidence:** 3248 companies, 28658 served, 3404 proven, 205 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces AccountsPayableRelatedPartiesCurrent@2023; FreshStartAdjustmentIncreaseDecreaseAccountsPayable@2021; PostconfirmationAccountsPayable@2021; PreconfirmationAccountsPayable@2021
@@ -492,8 +492,8 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Meaning:** Long-Term Debt, Excluding Current Maturities (us-gaap, instant, credit). Amount, after deduction of unamortized premium (discount) and debt issuance cost, of long-term debt classified as noncurrent. Excludes lease obligation.
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
-- **Rules:** D14; resolver functions run
-- **Evidence:** 1771 companies, 14710 served, 203 proven, 10 certified cells; last verified 2026-11-15
+- **Rules:** D14; D23; resolver functions run; d23_tie
+- **Evidence:** 1771 companies, 14713 served, 203 proven, 10 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces NonRecourseDebt@2022
@@ -503,7 +503,7 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
 - **Rules:** D14; resolver functions run
-- **Evidence:** 1475 companies, 8532 served, 5 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 1475 companies, 8533 served, 5 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseCurrentMaturitiesOfLongTermDebt@2021; NonRecourseDebt@2022; PostconfirmationCurrentMaturitiesOfLongTermDebt@2021; PreconfirmationCurrentMaturitiesOfLongTermDebt@2021
@@ -521,7 +521,7 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Meaning:** Short-Term Debt (us-gaap, instant, credit). Reflects the total carrying amount as of the balance sheet date of debt having initial terms less than one year or the normal operating cycle, if longer.
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
-- **Rules:** none
+- **Rules:** D23; resolver functions d23_tie
 - **Evidence:** 673 companies, 3681 served, 13 proven, 6 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
@@ -550,7 +550,7 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
 - **Data point:** total_debt
 - **Rules:** X57
-- **Evidence:** 725 companies, 2907 served, 22 proven, 3 certified cells; last verified 2026-11-15
+- **Evidence:** 724 companies, 2902 served, 22 proven, 3 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -558,7 +558,7 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Meaning:** Long-Term Debt (us-gaap, instant, credit). Amount, after deduction of unamortized premium (discount) and debt issuance cost, of long-term debt. Excludes lease obligation.
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
-- **Rules:** D11; resolver functions run
+- **Rules:** D11; D23; resolver functions run; d23_tie
 - **Evidence:** 535 companies, 2796 served, 68 proven, 2 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
@@ -569,7 +569,7 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Data point definition:** total_liabilities: Total liabilities as printed.
 - **Data point:** total_liabilities
 - **Rules:** none
-- **Evidence:** 321 companies, 2737 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 321 companies, 2738 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces DueToAffiliateNoncurrent@2023; DueToEmployeesNoncurrent@2023; DueToOfficersOrStockholdersNoncurrent@2023; DueToOtherRelatedPartiesNoncurrent@2023 (+5 more)

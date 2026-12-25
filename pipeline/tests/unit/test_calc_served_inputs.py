@@ -1,12 +1,11 @@
-"""calculate/expanded/price read the SERVED concept names; calculate never erases stored rows on starved inputs."""
+"""calculate asks base concepts (shown_source resolves them) and never erases stored rows on starved inputs."""
 
 from datetime import date
 from decimal import Decimal
 
 import pytest
 
-from scrooner_pipeline.mapper import calculate, expanded_metrics, price_metrics
-from scrooner_pipeline.mapper import served_inputs
+from scrooner_pipeline.mapper import calculate, served_inputs
 
 CONCEPTS = [
     ("revenue", 1),
@@ -73,19 +72,12 @@ def _rows(metric_id, n, value=Decimal(1), reason=None, end=date(2025, 12, 31)):
 
 
 @pytest.mark.unit
-def test_calculate_inputs_are_the_served_concepts():
+def test_calculate_inputs_are_base_concepts_resolved_by_shown_source():
     (target,) = calculate._load_target_metrics(_Conn())
     assert [(name, cid) for name, cid, _r, _i in target["inputs"]] == [
-        ("net_income", 5),
-        ("revenue", 3),
+        ("net_income", 4),
+        ("revenue", 1),
     ]
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("module", [expanded_metrics, price_metrics])
-def test_expanded_and_price_read_the_served_concepts(module):
-    got = module._load_concept_ids(_Conn(), {"revenue", "net_income", "inventory"})
-    assert got == {"revenue": 3, "net_income": 5, "inventory": 6}
 
 
 @pytest.mark.unit
@@ -124,3 +116,11 @@ def test_calculate_never_deletes_a_metric_it_cannot_recompute(monkeypatch):
     calculate.calculate_for_company(conn, 7, [target])
     assert conn.deleted == [(7, [])]
     assert conn.inserted == []
+
+
+@pytest.mark.unit
+def test_shown_path_keeps_no_stored_row(monkeypatch):
+    """With the shown path on, a stored row may rest on an unproven input, so nothing is kept."""
+    monkeypatch.setattr(served_inputs.shown_source, "enabled", lambda: True)
+    conn = _Conn(stored=[(1, 100, 90)])
+    assert served_inputs.metrics_to_keep(conn, 7, [1], [], "true") == set()

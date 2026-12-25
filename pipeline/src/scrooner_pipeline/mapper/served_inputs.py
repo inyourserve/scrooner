@@ -1,21 +1,16 @@
-"""Which concept a calculator reads, and when it may delete its stored rows (2026-12-25).
-
-The FSN write stores a company's values only under the SERVED concept name (revenue_sanity_resolved,
-net_income_resolved, ...). A calculator reading the base name finds nothing for it, and delete-then-insert then erases
-the stored metric rows or replaces their values with blanks (PIPELINE.md M3, one path).
-"""
+"""When a calculator may delete its stored rows (2026-12-25). Which concept it reads is decided in one place,
+mapper/shown_source.py; a calculator whose inputs are not found must not erase or blank what is stored."""
 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
 from datetime import date
 from decimal import Decimal
 from typing import Any
 
 import structlog
 
-from scrooner_pipeline.mapper.docmap_loader import served_concept
+from scrooner_pipeline.mapper import shown_source
 
 logger = structlog.get_logger()
 
@@ -24,14 +19,8 @@ logger = structlog.get_logger()
 DATA_WINDOW_START = date(2015, 1, 1)
 # A new row set below this share of the stored one is read as missing inputs, not as a real change.
 REPLACE_MIN_SHARE = Decimal("0.8")
-
-
-def load_served_concept_ids(conn: Any, data_points: Iterable[str]) -> dict[str, int]:
-    """data point -> id of the concept the stock page serves for it (docmap_loader.served_concept)."""
-    with conn.cursor() as cur:
-        cur.execute("select name, id from analytics.canonical_concept")
-        ids = dict(cur.fetchall())
-    return {dp: ids[served_concept(dp, set(ids))] for dp in data_points}
+# Blank reasons that say an input was not found.
+MISSING_INPUT_REASONS = ("incomplete:", "missing:", "no_dividend_history")
 
 
 def metrics_to_keep(
@@ -43,8 +32,12 @@ def metrics_to_keep(
 ) -> set[int]:
     """Metrics whose stored rows must be neither deleted nor replaced, judged one metric at a time over the data
     window: the new rows are fewer than REPLACE_MIN_SHARE of the stored ones, or none has a value although some stored
-    one does and every new one says an input is missing (`incomplete:...`). A blank with any other reason is a real
-    result and is written. `scope` is the caller's own fixed period_label condition."""
+    one does and every new one says an input is missing (`incomplete:...` or `missing:...`). A blank with any other reason is a real
+    result and is written. `scope` is the caller's own fixed period_label condition.
+
+    With the shown path on nothing is kept: a stored row may rest on an input that is no longer proven."""
+    if shown_source.enabled():
+        return set()
     with conn.cursor() as cur:
         cur.execute(
             "select metric_definition_id, count(*), count(value) from analytics.metric_value "
@@ -64,7 +57,7 @@ def metrics_to_keep(
             and bool(got)
             and all(
                 r["value"] is None
-                and str(r["is_null_reason"]).startswith("incomplete:")
+                and str(r["is_null_reason"]).startswith(MISSING_INPUT_REASONS)
                 for r in got
             )
         )

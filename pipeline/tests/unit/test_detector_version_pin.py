@@ -92,7 +92,12 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # 2026-12-25: re-pinned at the same floor; common/authority.py FaceIndex.statement_filing answers from a column index
 # instead of walking every print (speed only). Same filing: tests/unit/test_statement_filing_index.py compares it with
 # the walk, and one company's 1,707 proof rows (CIK 0000882184) came out identical before and after.
-PINNED_HASH = "eca80926dc1ebd1d292f2d5ce7196c8fedd6a79c56e8fe34b92e4c0dcf6adbc1"
+# 2026-12-25 (RULEBOOK D21, VIAV): re-pinned at the same floor; common/instance_facts.py also reads the committed
+# sale-leaseback evidence (SaleLeasebackTransactionDescriptionAxis members) and perimeter.instance_missing skips any axis but
+# BalanceSheetLocation. No existing verdict changes: a lookup hits the new rows only for a part naming their segments (no
+# claim carried one before), and no transaction member ever read as an outside-debt location (names hold no 'Liabilit').
+# 2026-12-25 (merge): the two 2026-12-25 changes above are combined; the hash is the merged sources'.
+PINNED_HASH = "ea1f59a9a825fd2d480b09ede518aa9f3c3abff91875b206cb3debeeae9451ce"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "perimeter": (

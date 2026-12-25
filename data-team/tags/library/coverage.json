@@ -2,16 +2,16 @@
  "built": "2026-12-25",
  "resolver_version": "resolver-all110-.95",
  "rows": 36392,
- "rows_with_usage": 10067,
- "rows_full": 119,
+ "rows_with_usage": 10069,
+ "rows_full": 121,
  "taxonomy_elements": 22756,
- "served_cells": 1682391,
- "served_cells_all_elements_full": 1108389,
- "coverage_pct": 65.9,
+ "served_cells": 1682440,
+ "served_cells_all_elements_full": 1110652,
+ "coverage_pct": 66.0,
  "pattern_hits": {
   "P01": {
    "companies": 31,
-   "cells": 91
+   "cells": 90
   },
   "P02": {
    "companies": 0,

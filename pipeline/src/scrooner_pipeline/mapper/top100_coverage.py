@@ -579,30 +579,44 @@ def load_fix_pages(
 
 def instance_pages(path: Path | None = None) -> dict[tuple[str, str], str]:
     """(accession, 'Tag[Axis=Member]') -> 'R<n>.htm' from the r_page column of the committed instance-facts file
-    (read here, not in common/instance_facts.py, which is a hashed proof source). A conflicting page drops the key."""
+    (read here, not in common/instance_facts.py, which is a hashed proof source), every file of FACTS_PATHS (or the one path
+    given; a row with an `axis` column names its own axis). A conflicting page drops the key."""
     out: dict[tuple[str, str], str] = {}
     bad: set[tuple[str, str]] = set()
-    p = path or instance_facts.FACTS_PATH
-    if not p.exists():
-        return out
-    with p.open(newline="") as fh:
-        for r in csv.DictReader(fh):
-            member = (r.get("balance_sheet_location_member") or "").strip()
-            page = (r.get("r_page") or "").strip()
-            if not member or not page:
-                continue
-            name = member.rpartition(":")[2]
-            if name.endswith("Member") and name != "Member":
-                name = name[: -len("Member")]
-            k = (
-                r["adsh"].strip(),
-                instance_facts.part_tag(
-                    r["tag"].strip(), f"{instance_facts.LOCATION_AXIS}={name};"
-                ),
-            )
-            if k in out and out[k] != page:
-                bad.add(k)
-            out[k] = page
+    for p in (path,) if path else instance_facts.FACTS_PATHS:
+        if not p.exists():
+            continue
+        with p.open(newline="") as fh:
+            for r in csv.DictReader(fh):
+                raw_axis = (r.get("axis") or "").strip()
+                member = (
+                    (
+                        r.get("member")
+                        if raw_axis
+                        else r.get("balance_sheet_location_member")
+                    )
+                    or ""
+                ).strip()
+                page = (r.get("r_page") or "").strip()
+                if not member or not page:
+                    continue
+                name = member.rpartition(":")[2]
+                if name.endswith("Member") and name != "Member":
+                    name = name[: -len("Member")]
+                axis = (
+                    raw_axis.rpartition(":")[2]
+                    if raw_axis
+                    else instance_facts.LOCATION_AXIS
+                )
+                if axis.endswith("Axis") and axis != "Axis":
+                    axis = axis[: -len("Axis")]
+                k = (
+                    r["adsh"].strip(),
+                    instance_facts.part_tag(r["tag"].strip(), f"{axis}={name};"),
+                )
+                if k in out and out[k] != page:
+                    bad.add(k)
+                out[k] = page
     for k in bad:
         del out[k]
     return out

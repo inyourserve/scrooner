@@ -8,6 +8,7 @@ from datetime import date
 
 import typer
 
+from scrooner_pipeline.common.served_names import served_name
 from scrooner_pipeline.db.connection import get_connection
 from scrooner_pipeline.common.sec_client import SECClient
 from scrooner_pipeline.frames.fetch import fetch_frame
@@ -87,7 +88,7 @@ def run_cmd(
     }
     with get_connection() as conn:
         for concept_name, taxonomy, tag, is_instant in CONCEPTS_TO_CHECK:
-            concept_id = _canonical_concept_id(conn, concept_name)
+            concept_id = _canonical_concept_id(conn, served_name(concept_name))
             rows = fetch_frame(client, taxonomy, tag, "USD", year, quarter, is_instant)
             typer.echo(
                 f"{concept_name} ({taxonomy}:{tag}): fetched {len(rows)} SEC-wide rows"
