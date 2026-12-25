@@ -89,6 +89,11 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # derived_parts (its owner; it also loads the derived-not-printed family's concepts). Its body leaves the floor hash; the
 # verdicts that change are the rule's (cells with no proof row before, and the derived FY/instant cells it selects;
 # legacy_version 0, so the rule-scoped re-prove selects exactly them).
+# 2026-12-25 (reporting currency, work/reporting-currency-2): re-pinned at the same floor and the same rule versions (component_parts
+# stays v3, cf_period_column v1). The proof now reads the filing's ONE currency (FilingStructure.currency, set by fsn_db.filing_currency) instead of the
+# literal "USD" in find_value / uom_matches / _finish / dims; while common/reporting_currency.USD_LAYER_SERVES is False that currency
+# is always "USD", so every verdict is unchanged (test_proof_native_currency pins the switch-off path). When the switch is flipped,
+# non-USD filings are proved for the first time: bump DETECTOR_VERSION in that same change (re-proves every cell).
 # 2026-12-25 (RULEBOOK D21, VIAV): re-pinned at the same floor; common/instance_facts.py also reads the committed
 # sale-leaseback evidence (SaleLeasebackTransactionDescriptionAxis members) and perimeter.instance_missing skips any axis but
 # BalanceSheetLocation. No existing verdict changes: a lookup hits the new rows only for a part naming their segments (no
@@ -96,7 +101,8 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # 2026-12-25 (throughput, audit row 18): re-pinned at the same floor; proof/runner.py and proof/shown.py read one company's
 # resolver files (structural_direct.claims_for) instead of parsing the whole directory. Same claims, no verdict changes
 # (test_resolver_per_company_read.py).
-PINNED_HASH = "018b81b3a2ecdc08391d334166d4cd2df21ee80a8ffe384b69c46259424affff"
+# 2026-12-25 (merge of the two re-pins above: reporting currency + audit row 18): the combined tree of both; same floor.
+PINNED_HASH = "e36fcbb4722672f00de0233b8a2fd04f42da0c45e33843ab29985193aeaa0e1c"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "perimeter": (
@@ -133,7 +139,7 @@ RULE_PINS = {
     ),
     "component_parts": (
         3,
-        "8238832bae65593ba5beaf09b8832bc840d6f436be7af1c0e86d419b004bf94c",
+        "1fb6ae2f7a23f4ae3e8a3f005b2f09e454bbb4579e151d380e3fd40c891cb8c6",
     ),
     "non_interest_band": (
         1,
@@ -177,7 +183,7 @@ RULE_PINS = {
     ),
     "cf_period_column": (
         1,
-        "9484e8892325265ebcf3b0c70e3ac0d78674a8b352f75667f1ab5ae282cf5b91",
+        "d4b9fc61c6d1c744d50aca90d7a026c34602bd4bd29187f88f41f474f9a46483",
     ),
     "debt_composition": (
         1,
