@@ -640,6 +640,16 @@ def _note_candidate(row, facts, onf, m):
                 tags='+'.join(t for _, t, _, _ in got[1]), note=True, taken=True)
 
 
+def _face_print(c, facts, lines):
+    """X219: the face line of the column filing that prints this note figure - the same element with the same value for the period on
+    its income, comprehensive-income or cash-flow statement - or None. Same element: an equal number on another line is a coincidence
+    (HPE FY2018: interest income 104 and the loss from discontinued operations 104)."""
+    if len(c['parts']) != 1: return None
+    w, t, v, _ = c['parts'][0]
+    if facts.get(t) != {v}: return None
+    return next((l for l in lines if l['tag'] == t and l['st'] in ('IS', 'CI', 'CF')), None)
+
+
 def _note_ties(v, taken):
     """X219: OI + other - interest expense + interest income = pretax within half a print unit per term, the unit being the finest a
     face term shows (a round 340M pretax does not widen it); and no note figure may be one the face lines already hold (XYL FY2016:
@@ -688,7 +698,8 @@ def apply_bridge_vintage(rows, filings, compfacts):
     bridge from that filing. X219: an interest or other-income figure that column filing gives only in a note (undimensioned, same
     period) joins the bridge when the whole identity then ties, badged derived:note <element>; any note figure the pass would move
     (the band rule's own too) is under that tie: a new note take that fails moves nothing; in a move .113 makes, only the note cell
-    is withheld (OPEN, note_tie_failed) and the other lines move. TKR FY2016: OI 244.4 had been served beside the own filing's other
+    is withheld (OPEN, note_tie_failed) and the other lines move. A figure that same filing prints on a face statement (same
+    element, period and value) is not note-derived: served as_printed with the face line as locator, outside the tie. TKR FY2016: OI 244.4 had been served beside the own filing's other
     income 58.7; the FY2018 10-K column gives -11.2, opex 461.9, pretax 201.6."""
     import resolve_is
     F = {f['a']: f for f in filings}
@@ -867,6 +878,11 @@ def apply_bridge_vintage(rows, filings, compfacts):
             after = dict(before)
             after.update({dp: c['value'] for dp, (c, _) in move.items()})
             if _bridge_worse(before, after): break
+            for c, _ in move.values():   # X219: a figure the filing prints on a face statement is not note-derived
+                line = c.get('note') and _face_print(c, facts, L)
+                if line:
+                    w, t, v, _loc = c['parts'][0]
+                    c.update(note=False, taken=False, printed=True, parts=[(w, t, v, f"R{line['rep']}.htm:{line['ln']}")])
             taken = [dp for dp, (c, _) in move.items() if c.get('note')]
             if taken and not _note_ties(after, taken):   # X219: every note figure, the band rule's own too
                 for dp in taken:
@@ -891,6 +907,9 @@ def apply_bridge_vintage(rows, filings, compfacts):
                              + (f" (own filing {old})" if changed else '') + (f": {c['why']}" if c.get('why') else ''))
                 extra = ['bridge_vintage'] + (['note_only', 'derived:note ' + '+'.join(t for _, t, _, _ in c['parts'])] if c.get('note') else []) + (['latest_print'] if changed else []) + (['definition_change'] if (cik, d) in restated_revenue else [])
                 flags = [x for x in (r.get('flags') or '').split(';') if x]
+                if c.get('printed'):
+                    flags = [x for x in flags if x != 'note_only' and not x.startswith('derived:note')]
+                    extra.append('as_printed')
                 r['flags'] = ';'.join(flags + [x for x in extra if x not in flags])
             break
     return rows

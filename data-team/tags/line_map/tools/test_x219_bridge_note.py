@@ -149,3 +149,28 @@ def test_a_failed_note_tie_withholds_only_the_note_cell_aci():
         },
         "0001646972-20-000022",
     )
+
+
+def test_a_note_figure_printed_on_the_face_is_served_as_printed():
+    """Dhairya 2026-12-26: the same element and value on a face statement of the column filing is not note-derived; the tie rule
+    does not withhold it (NI FY2022, CRS FY2023: 'Interest expense, net' on the income statement)."""
+    for name, y, value, accession in (
+        ("ni", "2022-12-31", "361600000", "0001111711-25-000008"),
+        ("crs", "2023-06-30", "54100000", "0000017843-25-000021"),
+    ):
+        cell = _released(name, y)["interest_expense"]
+        assert (cell["value"], cell["accession"]) == (D(value), accession), name
+        flags = cell["flags"].split(";")
+        assert "as_printed" in flags, name
+        assert not [f for f in flags if f.startswith(("note_", "derived:note"))], name
+        assert ".htm:" in cell["nodes"] and "[NOTE" not in cell["nodes"], name
+
+
+def test_an_equal_number_on_another_face_line_is_not_a_print():
+    """HPE FY2018: interest income 104 and the loss from discontinued operations 104 are different facts."""
+    cand = dict(parts=[(1, "InvestmentIncomeInterest", D("104"), "NOTE")])
+    facts = {"InvestmentIncomeInterest": {D("104")}, "DiscontinuedOperationsLoss": {D("104")}}
+    other = [dict(tag="DiscontinuedOperationsLoss", st="IS")]
+    assert RA._face_print(cand, facts, other) is None
+    same = other + [dict(tag="InvestmentIncomeInterest", st="CF")]
+    assert RA._face_print(cand, facts, same) == same[1]
