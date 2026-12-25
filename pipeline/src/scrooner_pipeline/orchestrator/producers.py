@@ -394,7 +394,9 @@ VALUE_DRIFT_SQL = """select f.company_id, c.name, p.end_date, f.value
    where f.company_id = any(%s) and c.name = any(%s) and p.fiscal_period = 'FY' and p.end_date >= %s"""
 
 
-def resolver_fy_rows(ticker: str, root: Path = ROOT) -> list[tuple[str, date, str, str]]:
+def resolver_fy_rows(
+    ticker: str, root: Path = ROOT
+) -> list[tuple[str, date, str, str]]:
     """(data_point, period_end, decision, value) of the company's current resolver file, FY rows inside the data window."""
     import csv
 
@@ -403,7 +405,12 @@ def resolver_fy_rows(ticker: str, root: Path = ROOT) -> list[tuple[str, date, st
         return []
     with p.open(newline="", encoding="utf-8") as fh:
         return [
-            (r["data_point"], date.fromisoformat(r["period_end"]), r.get("decision") or "", (r.get("value") or "").strip())
+            (
+                r["data_point"],
+                date.fromisoformat(r["period_end"]),
+                r.get("decision") or "",
+                (r.get("value") or "").strip(),
+            )
             for r in csv.DictReader(fh)
             if (r.get("grain") or "FY") in ("FY", "A")
             and (r.get("period_end") or "") >= DATA_WINDOW_START
@@ -423,7 +430,9 @@ def value_drift(
         if dp not in template:
             continue
         stored = [
-            v for e, v in served.get(dp, ()) if abs((e - end).days) <= END_TOLERANCE_DAYS
+            v
+            for e, v in served.get(dp, ())
+            if abs((e - end).days) <= END_TOLERANCE_DAYS
         ]
         if not stored:
             continue
@@ -505,7 +514,9 @@ def stale_resolves(
         want = set(dps) & resolver_served_points(m.ticker, root)
         missing = sorted(d for d in want if not any(c in names for c in _candidates(d)))
         changed = (
-            value_drift(stored.get(m.company_id, {}), resolver_fy_rows(m.ticker, root), set(dps))
+            value_drift(
+                stored.get(m.company_id, {}), resolver_fy_rows(m.ticker, root), set(dps)
+            )
             if stored is not None
             else []
         )
@@ -545,17 +556,23 @@ def _stored_values(conn, ids, tmpl, chunk, timeout_ms):
     no value column / core.period (a bare test database): value drift is then not checked."""
     from scrooner_pipeline.mapper.company_tag_map_plan import _candidates
 
-    if conn.execute("select to_regclass('core.period')").fetchone()[0] is None or not conn.execute(
-        "select 1 from information_schema.columns where table_schema='analytics' and table_name='canonical_fact' "
-        "and column_name='value'"
-    ).fetchone():
+    if (
+        conn.execute("select to_regclass('core.period')").fetchone()[0] is None
+        or not conn.execute(
+            "select 1 from information_schema.columns where table_schema='analytics' and table_name='canonical_fact' "
+            "and column_name='value'"
+        ).fetchone()
+    ):
         return None
     dps = sorted({d for _, (_, ds) in tmpl.items() for d in ds})
     owner = {c: d for d in dps for c in _candidates(d)}
     out: dict[int, dict[str, list]] = {}
     for i in range(0, len(ids), chunk):
         for cid, name, end, value in _read_capped(
-            conn, VALUE_DRIFT_SQL, (ids[i : i + chunk], sorted(owner), DATA_WINDOW_START), timeout_ms
+            conn,
+            VALUE_DRIFT_SQL,
+            (ids[i : i + chunk], sorted(owner), DATA_WINDOW_START),
+            timeout_ms,
         ):
             if value is not None:
                 out.setdefault(cid, {}).setdefault(owner[name], []).append((end, value))
