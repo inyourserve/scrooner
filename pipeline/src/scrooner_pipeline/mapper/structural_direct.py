@@ -1481,6 +1481,17 @@ def apply_authoritative_copy(conn, cells: list[dict], meta: dict, stats: dict) -
     stats["restated"] = done
 
 
+def _another_element(tag_era: dict, direct: dict) -> bool:
+    """The tag-era cell reads no element the resolver claim reads: not a restated column of the claimed line. EPD FY2020:
+    the resolver claims 'Depreciation, amortization and accretion' 2,071.9M; the FY2022 10-K's narrower 'Depreciation and
+    accretion' 1,697M (amortization now printed apart) is in the tag era of that later filing and was kept as "later".
+    A real rename is decided by the decision-12 face check (apply_authoritative_copy), which proves the line. Pure."""
+    restate = direct.get("_restate")
+    claim = {t for t, _, _ in restate[5]} if restate else set()
+    read = {t for _, t, _ in tag_era.get("_dcml_keys") or ()}
+    return bool(claim and read and not claim & read)
+
+
 def apply_direct(
     conn: psycopg.Connection,
     cells: list[dict],
@@ -1519,7 +1530,13 @@ def apply_direct(
             of, nf = filed.get(old["_accession"]), d.get("_filed")
             # a later copy off by scale, sign or zero is no restatement (restated_later): the resolver cell wins (STX
             # dividends_per_share FY2022: the FY2024 10-K's 2,770,000 copy lost to the own 10-K's 2.77, resolver .91)
-            if of and nf and of > nf and shape(old["value"], d["value"]) == "other":
+            if (
+                of
+                and nf
+                and of > nf
+                and not _another_element(old, d)
+                and shape(old["value"], d["value"]) == "other"
+            ):
                 if old["value"] != d["value"]:
                     kept.append(
                         {
