@@ -1,0 +1,332 @@
+{
+"APPF_operating_expenses_2021-12-31": {
+"ticker": "APPF",
+"period": "2021-12-31",
+"main_value": "227304000",
+"b": "0001433195-24-000023",
+"rows": [
+{
+"cik": "0001433195",
+"ticker": "APPF",
+"data_point": "operating_expenses",
+"period_end": "2021-12-31",
+"accession": "0001433195-22-000023",
+"decision": "component_sum",
+"value": "227304000",
+"nodes": "DepreciationDepletionAndAmortization=30845000.0000 [R5.htm:7]; GeneralAndAdministrativeExpense=57279000.0000 [R5.htm:6]; ResearchAndDevelopmentExpense=65980000.0000 [R5.htm:5]; SellingAndMarketingExpense=73200000.0000 [R5.htm:4] | why: IS: -sum(weight x value) of the lines between RevenueFromContractWithCustomerExcludingAssessedTax and OI (opened CostsAndExpenses without cost of revenue)",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+},
+{
+"cik": "0001433195",
+"ticker": "APPF",
+"data_point": "operating_expenses",
+"period_end": "2023-12-31",
+"accession": "0001433195-24-000023",
+"decision": "component_sum",
+"value": "0",
+"nodes": "CostsAndExpenses=619482000.0000 [R5.htm:8]; -CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization=238076000.0000 [R5.htm:3]; -SellingAndMarketingExpense=107602000.0000 [R5.htm:4]; -ResearchAndDevelopmentExpense=151364000.0000 [R5.htm:5]; -GeneralAndAdministrativeExpense=93452000.0000 [R5.htm:6]; -CostOfGoodsAndServicesSoldDepreciationAndAmortization=28988000.0000 [R5.htm:7] | why: operating expenses = the lines between the top line and operating income, from total costs and expenses - cost of revenue (both printed)",
+"column": "own",
+"flags": "core;rule:not_printed_statement_role;opex_from_printed_totals;derived:total_costs_and_expenses-cost_of_revenue",
+"status": "component_sum",
+"tags": ""
+}
+],
+"filings": [
+{
+"a": "0001433195-22-000023",
+"p": "2021-12-31",
+"fd": "2022-02-28",
+"cik": "0001433195",
+"lines": "IS|5|4|SellingAndMarketingExpense|0|0|terseLabel|Sales and marketing|73200000.0000~IS|5|5|ResearchAndDevelopmentExpense|0|0|terseLabel|Research and product development|65980000.0000~IS|5|6|GeneralAndAdministrativeExpense|0|0|terseLabel|General and administrative|57279000.0000~IS|5|7|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation and amortization|30845000.0000~IS|5|8|CostsAndExpenses|0|0|totalLabel|Total costs and operating expenses|371248000.0000~IS|5|9|OperatingIncomeLoss|0|0|totalLabel|(Loss) income from operations|-11878000.0000"
+},
+{
+"a": "0001433195-24-000023",
+"p": "2023-12-31",
+"fd": "2024-02-01",
+"cik": "0001433195",
+"lines": "CF|9|4|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation and amortization|26500000.0000~IS|5|3|CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization|0|0|terseLabel|Cost of revenue (exclusive of depreciation and amortization)|238076000.0000~IS|5|4|SellingAndMarketingExpense|0|0|terseLabel|Sales and marketing|107602000.0000~IS|5|5|ResearchAndDevelopmentExpense|0|0|terseLabel|Research and product development|151364000.0000~IS|5|6|GeneralAndAdministrativeExpense|0|0|terseLabel|General and administrative|93452000.0000~IS|5|7|CostOfGoodsAndServicesSoldDepreciationAndAmortization|0|0|terseLabel|Depreciation and amortization|28988000.0000~IS|5|8|CostsAndExpenses|0|0|totalLabel|Total costs and operating expenses|619482000.0000~IS|5|9|OperatingIncomeLoss|0|0|totalLabel|Income (loss) from operations|963000.0000"
+}
+],
+"compfacts": {
+"0001433195-24-000023": "ResearchAndDevelopmentExpense|4|65980000.0000|2021-12-31~ResearchAndDevelopmentExpense|4|111118000.0000|2022-12-31~CostsAndExpenses|4|371248000.0000|2021-12-31~CostsAndExpenses|4|544253000.0000|2022-12-31~GeneralAndAdministrativeExpense|4|57279000.0000|2021-12-31~GeneralAndAdministrativeExpense|4|100792000.0000|2022-12-31~SellingAndMarketingExpense|4|73200000.0000|2021-12-31~SellingAndMarketingExpense|4|107398000.0000|2022-12-31~CostOfGoodsAndServicesSoldDepreciationAndAmortization|4|30845000.0000|2021-12-31~CostOfGoodsAndServicesSoldDepreciationAndAmortization|4|33119000.0000|2022-12-31~CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization|4|143944000.0000|2021-12-31~CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization|4|191826000.0000|2022-12-31~DepreciationDepletionAndAmortization|4|29032000.0000|2021-12-31~DepreciationDepletionAndAmortization|4|30820000.0000|2022-12-31~OperatingIncomeLoss|4|-11878000.0000|2021-12-31~OperatingIncomeLoss|4|-72370000.0000|2022-12-31"
+}
+},
+"APPF_operating_expenses_2022-12-31": {
+"ticker": "APPF",
+"period": "2022-12-31",
+"main_value": "352427000",
+"b": "0001433195-25-000013",
+"rows": [
+{
+"cik": "0001433195",
+"ticker": "APPF",
+"data_point": "operating_expenses",
+"period_end": "2022-12-31",
+"accession": "0001433195-23-000021",
+"decision": "component_sum",
+"value": "352427000",
+"nodes": "DepreciationDepletionAndAmortization=33119000.0000 [R5.htm:7]; GeneralAndAdministrativeExpense=100792000.0000 [R5.htm:6]; SellingAndMarketingExpense=107398000.0000 [R5.htm:4]; ResearchAndDevelopmentExpense=111118000.0000 [R5.htm:5] | why: IS: -sum(weight x value) of the lines between RevenueFromContractWithCustomerExcludingAssessedTax and OI (opened CostsAndExpenses without cost of revenue)",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+},
+{
+"cik": "0001433195",
+"ticker": "APPF",
+"data_point": "operating_expenses",
+"period_end": "2024-12-31",
+"accession": "0001433195-25-000013",
+"decision": "component_sum",
+"value": "0",
+"nodes": "CostsAndExpenses=658558000.0000 [R5.htm:8]; -CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization=282067000.0000 [R5.htm:3]; -SellingAndMarketingExpense=110597000.0000 [R5.htm:4]; -ResearchAndDevelopmentExpense=160375000.0000 [R5.htm:5]; -GeneralAndAdministrativeExpense=85974000.0000 [R5.htm:6]; -CostOfGoodsAndServicesSoldDepreciationAndAmortization=19545000.0000 [R5.htm:7] | why: operating expenses = the lines between the top line and operating income, from total costs and expenses - cost of revenue (both printed)",
+"column": "own",
+"flags": "core;rule:not_printed_statement_role;opex_from_printed_totals;derived:total_costs_and_expenses-cost_of_revenue",
+"status": "component_sum",
+"tags": ""
+}
+],
+"filings": [
+{
+"a": "0001433195-23-000021",
+"p": "2022-12-31",
+"fd": "2023-02-09",
+"cik": "0001433195",
+"lines": "IS|5|3|CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization|0|0|terseLabel|Cost of revenue (exclusive of depreciation and amortization)|191826000.0000~IS|5|4|SellingAndMarketingExpense|0|0|terseLabel|Sales and marketing|107398000.0000~IS|5|5|ResearchAndDevelopmentExpense|0|0|terseLabel|Research and product development|111118000.0000~IS|5|6|GeneralAndAdministrativeExpense|0|0|terseLabel|General and administrative|100792000.0000~IS|5|7|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation and amortization|33119000.0000~IS|5|8|CostsAndExpenses|0|0|totalLabel|Total costs and operating expenses|544253000.0000~IS|5|9|OperatingIncomeLoss|0|0|totalLabel|(Loss) income from operations|-72370000.0000"
+},
+{
+"a": "0001433195-25-000013",
+"p": "2024-12-31",
+"fd": "2025-02-06",
+"cik": "0001433195",
+"lines": "CF|9|4|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation and amortization|17790000.0000~IS|5|3|CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization|0|0|terseLabel|Cost of revenue (exclusive of depreciation and amortization)|282067000.0000~IS|5|4|SellingAndMarketingExpense|0|0|terseLabel|Sales and marketing|110597000.0000~IS|5|5|ResearchAndDevelopmentExpense|0|0|terseLabel|Research and product development|160375000.0000~IS|5|6|GeneralAndAdministrativeExpense|0|0|terseLabel|General and administrative|85974000.0000~IS|5|7|CostOfGoodsAndServicesSoldDepreciationAndAmortization|0|0|terseLabel|Depreciation and amortization|19545000.0000~IS|5|8|CostsAndExpenses|0|0|totalLabel|Total costs and operating expenses|658558000.0000~IS|5|9|OperatingIncomeLoss|0|0|totalLabel|Income (loss) from operations|135644000.0000"
+}
+],
+"compfacts": {
+"0001433195-25-000013": "ResearchAndDevelopmentExpense|4|111118000.0000|2022-12-31~ResearchAndDevelopmentExpense|4|151364000.0000|2023-12-31~CostsAndExpenses|4|544253000.0000|2022-12-31~CostsAndExpenses|4|619482000.0000|2023-12-31~GeneralAndAdministrativeExpense|4|100792000.0000|2022-12-31~GeneralAndAdministrativeExpense|4|93452000.0000|2023-12-31~SellingAndMarketingExpense|4|107398000.0000|2022-12-31~SellingAndMarketingExpense|4|107602000.0000|2023-12-31~DepreciationDepletionAndAmortization|4|30820000.0000|2022-12-31~DepreciationDepletionAndAmortization|4|26500000.0000|2023-12-31~CostOfGoodsAndServicesSoldDepreciationAndAmortization|4|33119000.0000|2022-12-31~CostOfGoodsAndServicesSoldDepreciationAndAmortization|4|28988000.0000|2023-12-31~CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization|4|191826000.0000|2022-12-31~CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization|4|238076000.0000|2023-12-31~OperatingIncomeLoss|4|-72370000.0000|2022-12-31~OperatingIncomeLoss|4|963000.0000|2023-12-31"
+}
+},
+"EOG_operating_expenses_2016-12-31": {
+"ticker": "EOG",
+"period": "2016-12-31",
+"main_value": "5542622000",
+"b": "0000821189-19-000009",
+"rows": [
+{
+"cik": "0000821189",
+"ticker": "EOG",
+"data_point": "operating_expenses",
+"period_end": "2016-12-31",
+"accession": "0000821189-17-000017",
+"decision": "component_sum",
+"value": "5542622000",
+"nodes": "DepreciationDepletionAndAmortization=3553417000.0000 [R2.htm:18]; ExplorationExpense=124953000.0000 [R2.htm:14]; -GainsLossesOnSalesOfAssets=205835000.0000 [R2.htm:7]; GeneralAndAdministrativeExpense=394815000.0000 [R2.htm:19]; ImpairmentOfOilAndGasProperties=620267000.0000 [R2.htm:16]; -NaturalGasProductionRevenue=742152000.0000 [R2.htm:4]; ResultsOfOperationsDryHoleCosts=10657000.0000 [R2.htm:15]; -UnrealizedGainLossOnDerivativesAndCommodityContracts=-99608000.0000 [R2.htm:5]; GatheringAndProcessingCosts=122901000.0000 [R2.htm:13]; -GatheringProcessingAndMarketing=1966259000.0000 [R2.htm:6]; LeaseAndWell=927452000.0000 [R2.htm:11]; MarketingCosts=2007635000.0000 [R2.htm:17]; -NaturalGasLiquids=437250000.0000 [R2.htm:3]; -OtherNet=81403000.0000 [R2.htm:8]; TaxesOtherThanIncome=349710000.0000 [R2.htm:20]; TransportationCosts=764106000.0000 [R2.htm:12] | why: IS: -sum(weight x value) of the lines between OilAndCondensateRevenue and OI",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+},
+{
+"cik": "0000821189",
+"ticker": "EOG",
+"data_point": "operating_expenses",
+"period_end": "2018-12-31",
+"accession": "0000821189-19-000009",
+"decision": "component_sum",
+"value": "12806053000",
+"nodes": "DepreciationDepletionAndAmortization=3435408000.0000 [R2.htm:23]; ImpairmentOfOilAndGasProperties=347021000.0000 [R2.htm:21]; GeneralAndAdministrativeExpense=426969000.0000 [R2.htm:24]; ExplorationExpense=148999000.0000 [R2.htm:19]; ResultsOfOperationsDryHoleCosts=5405000.0000 [R2.htm:20]; ResultsOfOperationsTransportationCosts=746876000.0000 [R2.htm:17]; OperatingLeaseExpense=1282678000.0000 [R2.htm:16]; GatheringAndProcessingCosts=436973000.0000 [R2.htm:18]; MarketingCosts=5203243000.0000 [R2.htm:22]; TaxesOtherThanIncome=772481000.0000 [R2.htm:25] | why: IS: -sum(weight x value) of the lines between Revenues and OI",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+}
+],
+"filings": [
+{
+"a": "0000821189-17-000017",
+"p": "2016-12-31",
+"fd": "2017-02-27",
+"cik": "0000821189",
+"lines": "CF|7|4|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation, Depletion and Amortization|3553417000.0000~CF|7|5|ImpairmentOfOilAndGasProperties|0|0|terseLabel|Impairments|620267000.0000~CF|7|10|ResultsOfOperationsDryHoleCosts|0|0|terseLabel|Dry Hole Costs|10657000.0000~CF|7|12|UnrealizedGainLossOnDerivativesAndCommodityContracts|0|1|negatedTerseLabel|Total Losses (Gains)|-99608000.0000~IS|2|3|NaturalGasLiquids|1|0|terseLabel|Natural Gas Liquids|437250000.0000~IS|2|4|NaturalGasProductionRevenue|0|0|terseLabel|Natural Gas|742152000.0000~IS|2|5|UnrealizedGainLossOnDerivativesAndCommodityContracts|0|0|terseLabel|Gains (Losses) on Mark-to-Market Commodity Derivative Contracts|-99608000.0000~IS|2|6|GatheringProcessingAndMarketing|1|0|terseLabel|Gathering, Processing and Marketing|1966259000.0000~IS|2|7|GainsLossesOnSalesOfAssets|0|0|verboseLabel|Gains (Losses) on Asset Dispositions, Net|205835000.0000~IS|2|8|OtherNet|1|0|verboseLabel|Other, Net|81403000.0000~IS|2|9|Revenues|0|0|totalLabel|Total|7650632000.0000~IS|2|11|LeaseAndWell|1|0|terseLabel|Lease and Well|927452000.0000~IS|2|12|TransportationCosts|1|0|terseLabel|Transportation Costs|764106000.0000~IS|2|13|GatheringAndProcessingCosts|1|0|terseLabel|Gathering and Processing Costs|122901000.0000~IS|2|14|ExplorationExpense|0|0|verboseLabel|Exploration Costs|124953000.0000~IS|2|15|ResultsOfOperationsDryHoleCosts|0|0|terseLabel|Dry Hole Costs|10657000.0000~IS|2|16|ImpairmentOfOilAndGasProperties|0|0|terseLabel|Impairments|620267000.0000~IS|2|17|MarketingCosts|1|0|terseLabel|Marketing Costs|2007635000.0000~IS|2|18|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation, Depletion and Amortization|3553417000.0000~IS|2|19|GeneralAndAdministrativeExpense|0|0|terseLabel|General and Administrative|394815000.0000~IS|2|20|TaxesOtherThanIncome|1|0|terseLabel|Taxes Other Than Income|349710000.0000~IS|2|22|OperatingIncomeLoss|0|0|totalLabel|Operating Income (Loss)|-1225281000.0000"
+},
+{
+"a": "0000821189-19-000009",
+"p": "2018-12-31",
+"fd": "2019-02-26",
+"cik": "0000821189",
+"lines": "CF|7|4|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation, Depletion and Amortization|3435408000.0000~CF|7|5|ImpairmentOfOilAndGasProperties|0|0|terseLabel|Impairments|347021000.0000~CF|7|10|ResultsOfOperationsDryHoleCosts|0|0|terseLabel|Dry Hole Costs|5405000.0000~CF|7|12|UnrealizedGainLossOnDerivativesAndCommodityContracts|0|1|negatedTerseLabel|Total (Gains) Losses|-165640000.0000~IS|2|14|Revenues|0|0|totalLabel|Total|17275399000.0000~IS|2|16|OperatingLeaseExpense|0|0|terseLabel|Lease and Well|1282678000.0000~IS|2|17|ResultsOfOperationsTransportationCosts|0|0|terseLabel|Transportation Costs|746876000.0000~IS|2|18|GatheringAndProcessingCosts|1|0|terseLabel|Gathering and Processing Costs|436973000.0000~IS|2|19|ExplorationExpense|0|0|verboseLabel|Exploration Costs|148999000.0000~IS|2|20|ResultsOfOperationsDryHoleCosts|0|0|terseLabel|Dry Hole Costs|5405000.0000~IS|2|21|ImpairmentOfOilAndGasProperties|0|0|terseLabel|Impairments|347021000.0000~IS|2|22|MarketingCosts|1|0|terseLabel|Marketing Costs|5203243000.0000~IS|2|23|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation, Depletion and Amortization|3435408000.0000~IS|2|24|GeneralAndAdministrativeExpense|0|0|terseLabel|General and Administrative|426969000.0000~IS|2|25|TaxesOtherThanIncome|1|0|terseLabel|Taxes Other Than Income|772481000.0000~IS|2|27|OperatingIncomeLoss|0|0|totalLabel|Operating Income (Loss)|4469346000.0000"
+}
+],
+"compfacts": {
+"0000821189-19-000009": "DepreciationDepletionAndAmortization|4|3553417000.0000|2016-12-31~DepreciationDepletionAndAmortization|4|3409387000.0000|2017-12-31~GeneralAndAdministrativeExpense|4|394815000.0000|2016-12-31~GeneralAndAdministrativeExpense|4|434467000.0000|2017-12-31~OperatingIncomeLoss|4|-1225281000.0000|2016-12-31~OperatingIncomeLoss|4|926402000.0000|2017-12-31~OperatingLeaseExpense|4|927452000.0000|2016-12-31~OperatingLeaseExpense|4|1044847000.0000|2017-12-31~Revenues|4|7650632000.0000|2016-12-31~Revenues|4|11208320000.0000|2017-12-31~ExplorationExpense|4|124953000.0000|2016-12-31~ExplorationExpense|4|145342000.0000|2017-12-31~ImpairmentOfOilAndGasProperties|4|620267000.0000|2016-12-31~ImpairmentOfOilAndGasProperties|4|479240000.0000|2017-12-31~ResultsOfOperationsDryHoleCosts|4|10657000.0000|2016-12-31~ResultsOfOperationsDryHoleCosts|4|4609000.0000|2017-12-31~UnrealizedGainLossOnDerivativesAndCommodityContracts|4|-99608000.0000|2016-12-31~UnrealizedGainLossOnDerivativesAndCommodityContracts|4|-100000000.0000|2016-12-31~UnrealizedGainLossOnDerivativesAndCommodityContracts|4|19828000.0000|2017-12-31~UnrealizedGainLossOnDerivativesAndCommodityContracts|4|20000000.0000|2017-12-31~GatheringAndProcessingCosts|4|122901000.0000|2016-12-31~GatheringAndProcessingCosts|4|148775000.0000|2017-12-31~MarketingCosts|4|2007635000.0000|2016-12-31~MarketingCosts|4|3330237000.0000|2017-12-31~ResultsOfOperationsTransportationCosts|4|764106000.0000|2016-12-31~ResultsOfOperationsTransportationCosts|4|740352000.0000|2017-12-31~TaxesOtherThanIncome|4|349710000.0000|2016-12-31~TaxesOtherThanIncome|4|544662000.0000|2017-12-31"
+}
+},
+"EOG_operating_expenses_2017-12-31": {
+"ticker": "EOG",
+"period": "2017-12-31",
+"main_value": "5329994000",
+"b": "0000821189-20-000010",
+"rows": [
+{
+"cik": "0000821189",
+"ticker": "EOG",
+"data_point": "operating_expenses",
+"period_end": "2017-12-31",
+"accession": "0000821189-18-000012",
+"decision": "component_sum",
+"value": "5329994000",
+"nodes": "DepreciationDepletionAndAmortization=3409387000.0000 [R2.htm:18]; ExplorationExpense=145342000.0000 [R2.htm:14]; -GainLossOnDispositionOfAssets1=-99096000.0000 [R2.htm:7]; -GasGatheringTransportationMarketingAndProcessingRevenue=3298087000.0000 [R2.htm:6]; GeneralAndAdministrativeExpense=434467000.0000 [R2.htm:19]; ImpairmentOfOilAndGasProperties=479240000.0000 [R2.htm:16]; -NaturalGasProductionRevenue=921934000.0000 [R2.htm:4]; OperatingLeaseExpense=1044847000.0000 [R2.htm:11]; ResultsOfOperationsDryHoleCosts=4609000.0000 [R2.htm:15]; -ResultsOfOperationsRevenueOther=81610000.0000 [R2.htm:8]; ResultsOfOperationsTransportationCosts=740352000.0000 [R2.htm:12]; -UnrealizedGainLossOnDerivativesAndCommodityContracts=19828000.0000 [R2.htm:5]; GatheringAndProcessingCosts=148775000.0000 [R2.htm:13]; MarketingCosts=3330237000.0000 [R2.htm:17]; -NaturalGasLiquids=729561000.0000 [R2.htm:3]; TaxesOtherThanIncome=544662000.0000 [R2.htm:20] | why: IS: -sum(weight x value) of the lines between OilAndCondensateRevenue and OI",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+},
+{
+"cik": "0000821189",
+"ticker": "EOG",
+"data_point": "operating_expenses",
+"period_end": "2019-12-31",
+"accession": "0000821189-20-000010",
+"decision": "component_sum",
+"value": "13680962000",
+"nodes": "GeneralAndAdministrativeExpense=489397000.0000 [R2.htm:24]; OperatingLeaseExpense=1366993000.0000 [R2.htm:16]; DepreciationDepletionAndAmortization=3749704000.0000 [R2.htm:23]; ImpairmentOfOilAndGasProperties=517896000.0000 [R2.htm:21]; ExplorationExpense=139881000.0000 [R2.htm:19]; ResultsOfOperationsDryHoleCosts=28001000.0000 [R2.htm:20]; ResultsOfOperationsTransportationCosts=758300000.0000 [R2.htm:17]; GatheringAndProcessingCosts=479102000.0000 [R2.htm:18]; MarketingCosts=5351524000.0000 [R2.htm:22]; TaxesOtherThanIncome=800164000.0000 [R2.htm:25] | why: IS: -sum(weight x value) of the lines between Revenues and OI",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+}
+],
+"filings": [
+{
+"a": "0000821189-18-000012",
+"p": "2017-12-31",
+"fd": "2018-02-27",
+"cik": "0000821189",
+"lines": "CF|7|4|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation, Depletion and Amortization|3409387000.0000~CF|7|5|ImpairmentOfOilAndGasProperties|0|0|terseLabel|Impairments|479240000.0000~CF|7|8|GainLossOnDispositionOfAssets1|0|0|terseLabel|Gains (Losses) on Asset Dispositions, Net|-99096000.0000~CF|7|10|ResultsOfOperationsDryHoleCosts|0|0|terseLabel|Dry Hole Costs|4609000.0000~CF|7|12|UnrealizedGainLossOnDerivativesAndCommodityContracts|0|1|negatedTerseLabel|Total (Gains) Losses|19828000.0000~IS|2|3|NaturalGasLiquids|1|0|terseLabel|Natural Gas Liquids|729561000.0000~IS|2|4|NaturalGasProductionRevenue|0|0|terseLabel|Natural Gas|921934000.0000~IS|2|5|UnrealizedGainLossOnDerivativesAndCommodityContracts|0|0|terseLabel|Gains (Losses) on Mark-to-Market Commodity Derivative Contracts|19828000.0000~IS|2|6|GasGatheringTransportationMarketingAndProcessingRevenue|0|0|terseLabel|Gathering, Processing and Marketing|3298087000.0000~IS|2|7|GainLossOnDispositionOfAssets1|0|0|terseLabel|Gains (Losses) on Asset Dispositions, Net|-99096000.0000~IS|2|8|ResultsOfOperationsRevenueOther|0|0|verboseLabel|Other, Net|81610000.0000~IS|2|9|Revenues|0|0|totalLabel|Total|11208320000.0000~IS|2|11|OperatingLeaseExpense|0|0|terseLabel|Lease and Well|1044847000.0000~IS|2|12|ResultsOfOperationsTransportationCosts|0|0|terseLabel|Transportation Costs|740352000.0000~IS|2|13|GatheringAndProcessingCosts|1|0|terseLabel|Gathering and Processing Costs|148775000.0000~IS|2|14|ExplorationExpense|0|0|verboseLabel|Exploration Costs|145342000.0000~IS|2|15|ResultsOfOperationsDryHoleCosts|0|0|terseLabel|Dry Hole Costs|4609000.0000~IS|2|16|ImpairmentOfOilAndGasProperties|0|0|terseLabel|Impairments|479240000.0000~IS|2|17|MarketingCosts|1|0|terseLabel|Marketing Costs|3330237000.0000~IS|2|18|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation, Depletion and Amortization|3409387000.0000~IS|2|19|GeneralAndAdministrativeExpense|0|0|terseLabel|General and Administrative|434467000.0000~IS|2|20|TaxesOtherThanIncome|1|0|terseLabel|Taxes Other Than Income|544662000.0000~IS|2|22|OperatingIncomeLoss|0|0|totalLabel|Operating Income (Loss)|926402000.0000"
+},
+{
+"a": "0000821189-20-000010",
+"p": "2019-12-31",
+"fd": "2020-02-27",
+"cik": "0000821189",
+"lines": "CF|7|4|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation, Depletion and Amortization|3749704000.0000~CF|7|5|ImpairmentOfOilAndGasProperties|0|0|terseLabel|Impairments|517896000.0000~CF|7|8|GainLossOnDispositionOfAssets1|0|1|negatedTerseLabel|(Gains) Losses on Asset Dispositions, Net|123613000.0000~CF|7|10|ResultsOfOperationsDryHoleCosts|0|0|terseLabel|Dry Hole Costs|28001000.0000~CF|7|12|UnrealizedGainLossOnDerivativesAndCommodityContracts|0|1|negatedTerseLabel|Total (Gains) Losses|180275000.0000~IS|2|14|Revenues|0|0|totalLabel|Total|17379973000.0000~IS|2|16|OperatingLeaseExpense|0|0|terseLabel|Lease and Well|1366993000.0000~IS|2|17|ResultsOfOperationsTransportationCosts|0|0|terseLabel|Transportation Costs|758300000.0000~IS|2|18|GatheringAndProcessingCosts|1|0|terseLabel|Gathering and Processing Costs|479102000.0000~IS|2|19|ExplorationExpense|0|0|verboseLabel|Exploration Costs|139881000.0000~IS|2|20|ResultsOfOperationsDryHoleCosts|0|0|terseLabel|Dry Hole Costs|28001000.0000~IS|2|21|ImpairmentOfOilAndGasProperties|0|0|terseLabel|Impairments|517896000.0000~IS|2|22|MarketingCosts|1|0|terseLabel|Marketing Costs|5351524000.0000~IS|2|23|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation, Depletion and Amortization|3749704000.0000~IS|2|24|GeneralAndAdministrativeExpense|0|0|terseLabel|General and Administrative|489397000.0000~IS|2|25|TaxesOtherThanIncome|1|0|terseLabel|Taxes Other Than Income|800164000.0000~IS|2|27|OperatingIncomeLoss|0|0|totalLabel|Operating Income|3699011000.0000"
+}
+],
+"compfacts": {
+"0000821189-20-000010": "GeneralAndAdministrativeExpense|4|434467000.0000|2017-12-31~GeneralAndAdministrativeExpense|4|426969000.0000|2018-12-31~DepreciationDepletionAndAmortization|4|3409387000.0000|2017-12-31~DepreciationDepletionAndAmortization|4|3409387000.0000|2017-12-31~DepreciationDepletionAndAmortization|4|3409387000.0000|2017-12-31~DepreciationDepletionAndAmortization|4|3435408000.0000|2018-12-31~DepreciationDepletionAndAmortization|4|3435408000.0000|2018-12-31~DepreciationDepletionAndAmortization|4|3435408000.0000|2018-12-31~OperatingIncomeLoss|4|926402000.0000|2017-12-31~OperatingIncomeLoss|4|926402000.0000|2017-12-31~OperatingIncomeLoss|4|4469346000.0000|2018-12-31~OperatingIncomeLoss|4|4469346000.0000|2018-12-31~OperatingIncomeLoss|4|4469346000.0000|2018-12-31~OperatingLeaseExpense|4|1044847000.0000|2017-12-31~OperatingLeaseExpense|4|1282678000.0000|2018-12-31~Revenues|4|11208320000.0000|2017-12-31~Revenues|4|11208320000.0000|2017-12-31~Revenues|4|17275399000.0000|2018-12-31~Revenues|4|17275399000.0000|2018-12-31~Revenues|4|17275399000.0000|2018-12-31~GainLossOnDispositionOfAssets1|4|-99096000.0000|2017-12-31~GainLossOnDispositionOfAssets1|4|-99000000.0000|2017-12-31~GainLossOnDispositionOfAssets1|4|174562000.0000|2018-12-31~GainLossOnDispositionOfAssets1|4|175000000.0000|2018-12-31~ExplorationExpense|4|145342000.0000|2017-12-31~ExplorationExpense|4|148999000.0000|2018-12-31~ImpairmentOfOilAndGasProperties|4|479240000.0000|2017-12-31~ImpairmentOfOilAndGasProperties|4|479240000.0000|2017-12-31~ImpairmentOfOilAndGasProperties|4|347021000.0000|2018-12-31~ImpairmentOfOilAndGasProperties|4|347021000.0000|2018-12-31~ResultsOfOperationsDryHoleCosts|4|4609000.0000|2017-12-31~ResultsOfOperationsDryHoleCosts|4|4609000.0000|2017-12-31~ResultsOfOperationsDryHoleCosts|4|4609000.0000|2017-12-31~ResultsOfOperationsDryHoleCosts|4|5405000.0000|2018-12-31~ResultsOfOperationsDryHoleCosts|4|5405000.0000|2018-12-31~ResultsOfOperationsDryHoleCosts|4|5405000.0000|2018-12-31~UnrealizedGainLossOnDerivativesAndCommodityContracts|4|19828000.0000|2017-12-31~UnrealizedGainLossOnDerivativesAndCommodityContracts|4|20000000.0000|2017-12-31~UnrealizedGainLossOnDerivativesAndCommodityContracts|4|-165640000.0000|2018-12-31~UnrealizedGainLossOnDerivativesAndCommodityContracts|4|-166000000.0000|2018-12-31~ResultsOfOperationsTransportationCosts|4|740352000.0000|2017-12-31~ResultsOfOperationsTransportationCosts|4|740352000.0000|2017-12-31~ResultsOfOperationsTransportationCosts|4|746876000.0000|2018-12-31~ResultsOfOperationsTransportationCosts|4|746876000.0000|2018-12-31~GatheringAndProcessingCosts|4|148775000.0000|2017-12-31~GatheringAndProcessingCosts|4|436973000.0000|2018-12-31~GatheringAndProcessingCosts|4|436973000.0000|2018-12-31~GatheringAndProcessingCosts|4|436973000.0000|2018-12-31~MarketingCosts|4|3330237000.0000|2017-12-31~MarketingCosts|4|5203243000.0000|2018-12-31~MarketingCosts|4|5203243000.0000|2018-12-31~TaxesOtherThanIncome|4|544662000.0000|2017-12-31~TaxesOtherThanIncome|4|772481000.0000|2018-12-31"
+}
+},
+"MAR_operating_expenses_2016-12-31": {
+"ticker": "MAR",
+"period": "2016-12-31",
+"main_value": "2158000000",
+"b": "0001628280-19-002337",
+"rows": [
+{
+"cik": "0001048286",
+"ticker": "MAR",
+"data_point": "operating_expenses",
+"period_end": "2016-12-31",
+"accession": "0001628280-17-001506",
+"decision": "component_sum",
+"value": "2158000000",
+"nodes": "DirectCostsOfHotels=900000000.0000 [R2.htm:9]; GeneralAndAdministrativeExpense=704000000.0000 [R2.htm:12]; BusinessCombinationAcquisitionAndIntegrationRelatedCosts=386000000.0000 [R2.htm:13]; DepreciationAmortizationAndOther=168000000.0000 [R2.htm:11] | why: IS: -sum(weight x value) of the lines between Revenues and OI (opened CostsAndExpenses without cost of revenue)",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+},
+{
+"cik": "0001048286",
+"ticker": "MAR",
+"data_point": "operating_expenses",
+"period_end": "2018-12-31",
+"accession": "0001628280-19-002337",
+"decision": "component_sum",
+"value": "1308000000",
+"nodes": "GeneralAndAdministrativeExpense=927000000.0000 [R2.htm:18]; BusinessCombinationAcquisitionAndIntegrationRelatedCosts=155000000.0000 [R2.htm:19]; DepreciationAmortizationandOtherExcludingCapitalizedContractCostAmortization=226000000.0000 [R2.htm:17] | why: IS: -sum(weight x value) of the lines between Revenues and OI (opened CostsAndExpenses without cost of revenue)",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+}
+],
+"filings": [
+{
+"a": "0001628280-17-001506",
+"p": "2016-12-31",
+"fd": "2017-02-21",
+"cik": "0001048286",
+"lines": "CF|5|4|DepreciationAmortizationAndOther|1|0|terseLabel|Depreciation, amortization, and other|168000000.0000~IS|2|7|Revenues|0|0|totalLabel|Total revenue|17072000000.0000~IS|2|9|DirectCostsOfHotels|0|0|terseLabel|Owned, leased, and other-direct|900000000.0000~IS|2|11|DepreciationAmortizationAndOther|1|0|terseLabel|Depreciation, amortization, and other|168000000.0000~IS|2|12|GeneralAndAdministrativeExpense|0|0|terseLabel|General, administrative, and other|704000000.0000~IS|2|13|BusinessCombinationAcquisitionAndIntegrationRelatedCosts|1|0|terseLabel|Merger-related costs and charges|386000000.0000~IS|2|15|OperatingIncomeLoss|0|0|totalLabel|OPERATING INCOME|1368000000.0000"
+},
+{
+"a": "0001628280-19-002337",
+"p": "2018-12-31",
+"fd": "2019-03-01",
+"cik": "0001048286",
+"lines": "CF|5|9|DepreciationAmortizationAndOther|1|0|terseLabel|Depreciation, amortization, and other|284000000.0000~IS|2|14|Revenues|0|0|totalLabel|Total revenue|20758000000.0000~IS|2|17|DepreciationAmortizationandOtherExcludingCapitalizedContractCostAmortization|1|0|terseLabel|Depreciation, amortization, and other|226000000.0000~IS|2|18|GeneralAndAdministrativeExpense|0|0|terseLabel|General, administrative, and other|927000000.0000~IS|2|19|BusinessCombinationAcquisitionAndIntegrationRelatedCosts|1|0|terseLabel|Merger-related costs and charges|155000000.0000~IS|2|21|OperatingIncomeLoss|0|0|totalLabel|OPERATING INCOME|2366000000.0000"
+}
+],
+"compfacts": {
+"0001628280-19-002337": "GeneralAndAdministrativeExpense|4|921000000.0000|2017-12-31~GeneralAndAdministrativeExpense|4|743000000.0000|2016-12-31~DepreciationAmortizationAndOther|4|279000000.0000|2017-12-31~OperatingIncomeLoss|4|1424000000.0000|2016-12-31~OperatingIncomeLoss|4|2504000000.0000|2017-12-31~Revenues|4|15407000000.0000|2016-12-31~Revenues|4|20452000000.0000|2017-12-31~BusinessCombinationAcquisitionAndIntegrationRelatedCosts|4|386000000.0000|2016-12-31~BusinessCombinationAcquisitionAndIntegrationRelatedCosts|4|159000000.0000|2017-12-31~DepreciationAmortizationAndOther|4|159000000.0000|2016-12-31~DepreciationAmortizationandOtherExcludingCapitalizedContractCostAmortization|4|119000000.0000|2016-12-31~DepreciationAmortizationandOtherExcludingCapitalizedContractCostAmortization|4|229000000.0000|2017-12-31"
+}
+},
+"MAR_operating_expenses_2017-12-31": {
+"ticker": "MAR",
+"period": "2017-12-31",
+"main_value": "2770000000",
+"b": "0001628280-20-002376",
+"rows": [
+{
+"cik": "0001048286",
+"ticker": "MAR",
+"data_point": "operating_expenses",
+"period_end": "2017-12-31",
+"accession": "0001628280-18-001756",
+"decision": "component_sum",
+"value": "2770000000",
+"nodes": "DirectCostsOfHotels=1427000000.0000 [R2.htm:9]; GeneralAndAdministrativeExpense=894000000.0000 [R2.htm:12]; BusinessCombinationAcquisitionAndIntegrationRelatedCosts=159000000.0000 [R2.htm:13]; DepreciationAmortizationAndOther=290000000.0000 [R2.htm:11] | why: IS: -sum(weight x value) of the lines between Revenues and OI (opened CostsAndExpenses without cost of revenue)",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+},
+{
+"cik": "0001048286",
+"ticker": "MAR",
+"data_point": "operating_expenses",
+"period_end": "2019-12-31",
+"accession": "0001628280-20-002376",
+"decision": "component_sum",
+"value": "1417000000",
+"nodes": "GeneralAndAdministrativeExpense=938000000.0000 [R2.htm:18]; BusinessCombinationAcquisitionAndIntegrationRelatedCosts=138000000.0000 [R2.htm:19]; DepreciationAmortizationandOtherExcludingCapitalizedContractCostAmortization=341000000.0000 [R2.htm:17] | why: IS: -sum(weight x value) of the lines between Revenues and OI (opened CostsAndExpenses without cost of revenue)",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+}
+],
+"filings": [
+{
+"a": "0001628280-18-001756",
+"p": "2017-12-31",
+"fd": "2018-02-15",
+"cik": "0001048286",
+"lines": "CF|5|4|DepreciationAmortizationAndOther|1|0|terseLabel|Depreciation, amortization, and other|290000000.0000~IS|2|7|Revenues|0|0|totalLabel|Total revenue|22894000000.0000~IS|2|9|DirectCostsOfHotels|0|0|terseLabel|Owned, leased, and other-direct|1427000000.0000~IS|2|11|DepreciationAmortizationAndOther|1|0|terseLabel|Depreciation, amortization, and other|290000000.0000~IS|2|12|GeneralAndAdministrativeExpense|0|0|terseLabel|General, administrative, and other|894000000.0000~IS|2|13|BusinessCombinationAcquisitionAndIntegrationRelatedCosts|1|0|terseLabel|Merger-related costs and charges|159000000.0000~IS|2|15|OperatingIncomeLoss|0|0|totalLabel|OPERATING INCOME|2359000000.0000"
+},
+{
+"a": "0001628280-20-002376",
+"p": "2019-12-31",
+"fd": "2020-02-27",
+"cik": "0001048286",
+"lines": "CF|5|9|DepreciationAmortizationAndOther|1|0|terseLabel|Depreciation, amortization, and other|403000000.0000~IS|2|14|Revenues|0|0|totalLabel|Total revenue|20972000000.0000~IS|2|17|DepreciationAmortizationandOtherExcludingCapitalizedContractCostAmortization|1|0|terseLabel|Depreciation, amortization, and other|341000000.0000~IS|2|18|GeneralAndAdministrativeExpense|0|0|terseLabel|General, administrative, and other|938000000.0000~IS|2|19|BusinessCombinationAcquisitionAndIntegrationRelatedCosts|1|0|terseLabel|Merger-related costs and charges|138000000.0000~IS|2|21|OperatingIncomeLoss|0|0|totalLabel|OPERATING INCOME|1800000000.0000"
+}
+],
+"compfacts": {
+"0001628280-20-002376": "GeneralAndAdministrativeExpense|4|921000000.0000|2017-12-31~GeneralAndAdministrativeExpense|4|927000000.0000|2018-12-31~DepreciationAmortizationandOtherExcludingCapitalizedContractCostAmortization|4|226000000.0000|2018-12-31~DepreciationAmortizationandOtherExcludingCapitalizedContractCostAmortization|4|226000000.0000|2018-12-31~DepreciationAmortizationandOtherExcludingCapitalizedContractCostAmortization|4|229000000.0000|2017-12-31~DepreciationAmortizationandOtherExcludingCapitalizedContractCostAmortization|4|229000000.0000|2017-12-31~DepreciationAmortizationAndOther|4|284000000.0000|2018-12-31~DepreciationAmortizationAndOther|4|279000000.0000|2017-12-31~BusinessCombinationAcquisitionAndIntegrationRelatedCosts|4|155000000.0000|2018-12-31~BusinessCombinationAcquisitionAndIntegrationRelatedCosts|4|159000000.0000|2017-12-31~Revenues|4|20758000000.0000|2018-12-31~Revenues|4|20758000000.0000|2018-12-31~Revenues|4|20758000000.0000|2018-12-31~Revenues|4|20452000000.0000|2017-12-31~Revenues|4|20452000000.0000|2017-12-31~OperatingIncomeLoss|4|2366000000.0000|2018-12-31~OperatingIncomeLoss|4|2366000000.0000|2018-12-31~OperatingIncomeLoss|4|2504000000.0000|2017-12-31"
+}
+}
+}
