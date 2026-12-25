@@ -20,6 +20,13 @@ ROOT = Path(__file__).resolve().parents[4]
 SUMMARY = "doc/data-moat/team/top1000/universe_5000.csv"  # rank source: ranks 1-5,000 (rank, company_id, cik, ticker); top100_coverage reads it through --rank-source
 
 
+def rank_source_path(root: Path = ROOT) -> Path:
+    """THE rank source of every reader (coverage export, flow, certified re-check, orchestrator, certify queue):
+    TOP100_RANK_SOURCE when a run gives its own universe file, else SUMMARY. A second default list here or in a caller
+    made the export refuse companies the orchestrator had resolved, proven and certified (runs 51832376152, 51832930946)."""
+    return Path(os.environ.get("TOP100_RANK_SOURCE") or root / SUMMARY)
+
+
 @dataclass(frozen=True)
 class Member:
     rank: int
@@ -49,8 +56,7 @@ def excluded(text: str | None) -> bool:
 
 
 def _rank_rows(root: Path) -> list[dict[str, str]]:
-    src = os.environ.get("TOP100_RANK_SOURCE") or str(root / SUMMARY)
-    with Path(src).open(newline="", encoding="utf-8") as fh:
+    with rank_source_path(root).open(newline="", encoding="utf-8") as fh:
         return [
             r
             for r in csv.DictReader(fh)

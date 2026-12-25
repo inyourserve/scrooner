@@ -33,7 +33,7 @@ on:
   workflow_dispatch:
     inputs:
       ranks:
-        description: "Rank set, e.g. 1-100 (default) or 101-500. 1-100 is the only set top100_coverage exports today"
+        description: "Rank set, e.g. 1-100 (default) or 101-500. any range of universe_5000.csv"
         default: "1-100"
       shards:
         description: "Worker shards, 1..20"
