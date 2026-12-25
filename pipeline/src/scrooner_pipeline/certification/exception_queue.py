@@ -46,6 +46,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from scrooner_pipeline.certification import registry_check
+from scrooner_pipeline.common import handoff
 from scrooner_pipeline.common.cell_contract import base_name_sql
 from scrooner_pipeline.orchestrator import refusals
 
@@ -153,11 +154,7 @@ def _open_cell_row(r: dict, sha: str, path: str) -> Row:
 def coverage_rows(root: Path = ROOT) -> list[Row]:
     """OPEN and DISAGREE cells. Source: the per-company open-shown files when that directory has any (the flow and the
     orchestrator rewrite one per company; a company without a file has no open cell), else the legacy per-cell export."""
-    files = (
-        sorted((root / OPEN_SHOWN).glob("*.csv"))
-        if (root / OPEN_SHOWN).is_dir()
-        else []
-    )
+    files = handoff.files(root / OPEN_SHOWN)
     out: list[Row] = []
     if files:
         for f in files:

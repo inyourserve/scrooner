@@ -24,6 +24,8 @@ from typing import Any
 
 import psycopg
 
+from scrooner_pipeline.common import handoff
+
 from . import refusals
 from .store import annual_ciks, emit_event
 
@@ -388,7 +390,7 @@ def resolver_served_points(ticker: str, root: Path = ROOT) -> set[str]:
     SERVING_DECISIONS, value non-empty, period_end >= DATA_WINDOW_START). Empty when the file is absent."""
     import csv
 
-    p = root / f"data-team/tags/line_map/resolver/{ticker}.csv"
+    p = handoff.ensure(root / f"data-team/tags/line_map/resolver/{ticker}.csv")
     if not p.is_file():
         return set()
     with p.open(newline="", encoding="utf-8") as fh:
@@ -414,7 +416,7 @@ def resolver_fy_rows(
     """(data_point, period_end, decision, value) of the company's current resolver file, FY rows inside the data window."""
     import csv
 
-    p = root / f"data-team/tags/line_map/resolver/{ticker}.csv"
+    p = handoff.ensure(root / f"data-team/tags/line_map/resolver/{ticker}.csv")
     if not p.is_file():
         return []
     with p.open(newline="", encoding="utf-8") as fh:
@@ -501,7 +503,9 @@ def stale_resolves(
             if m.cik in served
             and m.cik not in busy
             and m.ticker.strip()
-            and (root / f"data-team/tags/line_map/resolver/{m.ticker}.csv").is_file()
+            and handoff.exists(
+                root / f"data-team/tags/line_map/resolver/{m.ticker}.csv"
+            )
         ),
         key=lambda m: m.rank,
     )
@@ -661,7 +665,9 @@ def resolver_missing(conn: psycopg.Connection, members, root: Path = ROOT) -> li
         for m in sorted(members, key=lambda m: m.rank)
         if m.cik in have_fsn
         and m.ticker.strip()  # no ticker: stage 3 dead-letters it (cohort_no_ticker); a batch slot would be wasted
-        and not (root / f"data-team/tags/line_map/resolver/{m.ticker}.csv").is_file()
+        and not handoff.exists(
+            root / f"data-team/tags/line_map/resolver/{m.ticker}.csv"
+        )
     ]
 
 
@@ -716,7 +722,7 @@ def resolver_ready(members, root: Path = ROOT) -> set[str]:
     return {
         m.cik
         for m in members
-        if (root / f"data-team/tags/line_map/resolver/{m.ticker}.csv").is_file()
+        if handoff.exists(root / f"data-team/tags/line_map/resolver/{m.ticker}.csv")
     }
 
 

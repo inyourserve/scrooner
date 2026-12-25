@@ -27,6 +27,8 @@ Readers (thin, never re-derive): mapper/tag_library_rebuild.py (analytics.tag_li
 import base64, csv, glob, gzip, html, json, os, re, sys, collections, datetime
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'))
+sys.path.insert(0, os.path.join(ROOT, 'pipeline', 'src'))
+from scrooner_pipeline.common import handoff  # noqa: E402  (the resolver files may live in Storage)
 LIB = os.path.join(ROOT, 'data-team', 'tags', 'library')
 OUT = os.environ.get('LIBRARY_OUT') or LIB   # tests write to a temp dir; inputs always come from LIB
 CARDS = os.environ.get('CARDS_DIR') or os.path.join(ROOT, 'data-team', 'tags', 'cards')   # tests point this at a copy
@@ -87,7 +89,7 @@ def version_number(v):
 def newest_resolver_version(resolver_dir=None):
     """The newest resolver version in the committed resolver output (line_map/resolver/<TICKER>.csv), as a number."""
     nums = []
-    for p in sorted(glob.glob(os.path.join(resolver_dir or os.path.join(LM, 'resolver'), '*.csv'))):
+    for p in handoff.files(resolver_dir or os.path.join(LM, 'resolver')):
         with open(p, newline='', errors='ignore') as fh:
             nums += [n for n in {version_number(r.get('resolver_version')) for r in csv.DictReader(fh)} if n is not None]
     return max(nums) if nums else None
@@ -165,7 +167,7 @@ def main():
                 add(t, 'polarity', f"{dp}:{polarity_class(pol[dp])}")
 
     # 3. resolver output: usage and served cells
-    outs = sorted(glob.glob(os.path.join(LM, 'resolver', '*.csv')))  # per-company files; else the newest single file
+    outs = [str(p) for p in handoff.files(os.path.join(LM, 'resolver'))]  # per-company files; else the newest single file
     if not outs:
         outs = sorted(glob.glob(os.path.join(LM, 'resolver-all110-*.csv')))[-1:]
     served_total = served_with_el = 0

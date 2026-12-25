@@ -103,6 +103,10 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

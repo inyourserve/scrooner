@@ -19,6 +19,8 @@ import collections, csv, glob, json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
+sys.path.insert(0, os.path.join(ROOT, 'pipeline', 'src'))
+from scrooner_pipeline.common import handoff  # noqa: E402
 csv.field_size_limit(10 ** 8)
 
 
@@ -73,7 +75,7 @@ def main(extract_dir, resolver_csv=None):
 
     # labels of the lines the resolver served, per data point
     if not resolver_csv:
-        split = sorted(glob.glob(os.path.join(ROOT, 'data-team', 'tags', 'line_map', 'resolver', '*.csv')))
+        split = [str(f) for f in handoff.files(os.path.join(ROOT, 'data-team', 'tags', 'line_map', 'resolver'))]
         resolver_csv = split or sorted(glob.glob(os.path.join(ROOT, 'data-team', 'tags', 'line_map', 'resolver-all110-*.csv')))[-1]
     rx = re.compile(r'(?:^|; )-?(\w+)(?:\[[^\]]*\])?=-?[\d.]+ \[R(\d+)\.htm:(\d+)(?:@([\d-]+))?\]')
     L = collections.defaultdict(lambda: dict(n=0, c=set(), e=collections.Counter()))

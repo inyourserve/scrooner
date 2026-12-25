@@ -20,6 +20,8 @@ from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 
+from scrooner_pipeline.common import handoff
+
 LINE_MAP_DIR = Path(__file__).resolve().parents[4] / "data-team" / "tags" / "line_map"
 SPLIT_DIRNAME = "resolver"
 ALL110_RE = re.compile(r"^resolver-all110-(\d{4}-\d{2}-\d{2})\.csv$")
@@ -37,7 +39,7 @@ def _cik_index(d: Path) -> tuple[dict[str, tuple[Path, ...]], tuple[Path, ...]]:
     over the bytes, no CSV parsing (seconds; parsing every row of the ~1 GB directory takes minutes per process)."""
     index: dict[str, list[Path]] = {}
     unknown: list[Path] = []
-    for p in sorted(d.glob("*.csv")):
+    for p in handoff.files(d):
         data = p.read_bytes()
         if not data.lstrip(b'\xef\xbb\xbf"').startswith(b"cik"):
             unknown.append(p)  # cik is not the first column: always read
@@ -53,7 +55,7 @@ def files_for(
     """The CSVs of a resolver directory that can hold a row of these companies: every file with a row of one of the
     `ciks` (a superset is fine, readers filter rows), plus <TICKER>.csv of the `tickers` (rows resolved by ticker).
     Sorted like the full read. None for a single file: read it whole."""
-    if not path.is_dir():
+    if path.is_file():
         return None
     index, unknown = _cik_index(path)
     out = set(unknown)
@@ -70,15 +72,14 @@ def split_dir(line_map_dir: Path = LINE_MAP_DIR) -> Path:
 def split_files(
     line_map_dir: Path = LINE_MAP_DIR, tickers: Iterable[str] | None = None
 ) -> list[Path]:
-    """Per-company files, sorted by ticker; only `tickers` when given (missing tickers are simply absent)."""
+    """Per-company files, sorted by ticker; only `tickers` when given (missing tickers are simply absent). Read through
+    common/handoff.py, so a company the manifest holds in Storage is fetched when its file is not on disk."""
     d = split_dir(line_map_dir)
-    if not d.is_dir():
-        return []
     if tickers is not None:
-        return sorted(p for t in set(tickers) if (p := d / f"{t}.csv").is_file())
-    return sorted(
-        p for p in d.iterdir() if TICKER_FILE_RE.match(p.name) and p.is_file()
-    )
+        return sorted(
+            p for t in set(tickers) if (p := handoff.ensure(d / f"{t}.csv")).is_file()
+        )
+    return [p for p in handoff.files(d) if TICKER_FILE_RE.match(p.name) and p.is_file()]
 
 
 def all110_files(line_map_dir: Path = LINE_MAP_DIR) -> list[Path]:

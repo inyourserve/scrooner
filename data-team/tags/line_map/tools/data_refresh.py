@@ -46,6 +46,7 @@ REPO = HERE.parents[3]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO / 'pipeline' / 'src'))
 import filing_reads  # noqa: E402
+from scrooner_pipeline.common import handoff  # noqa: E402
 from scrooner_pipeline.orchestrator import refusals  # noqa: E402
 from scrooner_pipeline.orchestrator.versions import RULES_CHECKED, behind_rules, record_checked, rules_number  # noqa: E402
 
@@ -72,7 +73,7 @@ def read_csv(p: Path) -> list[dict]:
 def ticker_ciks(rdir: Path) -> dict[str, str]:
     """ticker -> company cik (10 digits) from the resolver files."""
     out = {}
-    for p in sorted(rdir.glob('*.csv')):
+    for p in handoff.files(rdir):
         with open(p, newline='') as fh:
             for r in csv.DictReader(fh):
                 if r.get('ticker') and r.get('cik'):
@@ -84,7 +85,7 @@ def ticker_ciks(rdir: Path) -> dict[str, str]:
 def latest_by_cik(rdir: Path) -> dict[str, tuple[str, set]]:
     """cik -> (latest own period_end, accessions) of the resolver output."""
     out: dict[str, tuple[str, set]] = {}
-    for p in sorted(rdir.glob('*.csv')):
+    for p in handoff.files(rdir):
         for r in read_csv(p):
             c = (r.get('cik') or '').zfill(10)
             mx, accs = out.get(c, ('', set()))
@@ -260,7 +261,7 @@ def oracle(rdir: Path, reads, skips=None) -> dict:
         if (t, e['data_point'], str(e['fiscal_year'])) in skips:
             rev += 1; continue
         if t not in res_cache:
-            p = rdir / f'{t}.csv'
+            p = handoff.ensure(rdir / f'{t}.csv')
             res_cache[t] = read_csv(p) if p.exists() else []
         res = res_cache[t]
         pes = filing_reads.fiscal_periods(res, e) if res else []
@@ -333,6 +334,7 @@ def cmd_prepare(a):
     new_cos = sorted(t for t in sc if t not in tick_cik)
     _write_csv(rules / 'filing_read_cells.csv', merge_cells(old_cells, new_cells, sc), filing_reads.OUT_COLS)
     _write_csv(work / 'skipped.csv', skipped, filing_reads.OUT_COLS + ['reason'])
+    handoff.files(rdir)   # every file of the set on disk before the copy
     shutil.rmtree(work / 'before', ignore_errors=True); shutil.copytree(rdir, work / 'before')
     json.dump(dict(tickers=sc, ciks=sorted(set(sck.values())), new=new_cos), open(work / 'scope.json', 'w'))
     print(json.dumps(dict(tickers=len(sc), new=len(new_cos), scope=sc if len(sc) <= 25 else f'{len(sc)} companies')))
@@ -369,7 +371,7 @@ def cmd_resolve(a):
         if t not in counts:
             print(f'::warning::{t}: no resolver rows from this extract; its file is kept'); continue
         new = read_csv(work / 'split' / f'{t}.csv')
-        old = read_csv(rdir / f'{t}.csv') if (rdir / f'{t}.csv').is_file() else []   # onboarding: no file yet
+        old = read_csv(rdir / f'{t}.csv') if handoff.ensure(rdir / f'{t}.csv').is_file() else []   # onboarding: no file yet
         if rows_key(new) == rows_key(old): continue
         ov = {(r['data_point'], r['period_end'], r.get('grain'), r.get('column')): r.get('value') for r in old}
         nvals += sum(1 for r in new if ov.get((r['data_point'], r['period_end'], r.get('grain'), r.get('column'))) != r.get('value'))

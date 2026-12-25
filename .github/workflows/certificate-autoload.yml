@@ -38,6 +38,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0  # the approver guard reads the Claude-Session trailer of the commit that added each registry row
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       - name: CI is green for this code (before any production write)
         env:
           GH_TOKEN: ${{ github.token }}
