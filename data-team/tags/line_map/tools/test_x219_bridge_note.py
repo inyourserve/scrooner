@@ -110,12 +110,28 @@ def test_the_identity_is_judged_even_where_it_was_already_broken():
     assert not RA._note_ties(dict(v, interest_expense=D("240800000")), taken)
 
 
-def test_a_band_rule_note_figure_that_does_not_tie_no_longer_moves():
-    """IRM FY2018: .113 moved the year with the note's 6.553M interest income, which the net interest line already holds."""
+def test_a_released_note_move_stays_when_reverting_would_not_remove_a_break():
+    """IRM FY2018: .113 moved the year with the note's 6.553M interest income, which the net interest line already holds; the own
+    values break the same identity, so the released move stays, marked."""
     rows, filings, comp = _load("irm")
     y = "2018-12-31"
-    before = {k: (r["value"], r["accession"]) for k, r in _cells(rows, y).items()}
     RA.apply_bridge_vintage(rows, filings, comp)
     cells = _cells(rows, y)
-    assert {k: (r["value"], r["accession"]) for k, r in cells.items()} == before
-    assert "note_tie_failed" in cells["interest_income"]["flags"].split(";")
+    assert {r["accession"] for k, r in cells.items() if k != "operating_expenses"} == {
+        "0001020569-21-000067"
+    }
+    assert "note_tie_open" in cells["interest_income"]["flags"].split(";")
+    assert "note_tie_failed" not in cells["interest_income"]["flags"]
+
+
+def test_a_note_move_is_reverted_only_when_that_removes_a_break():
+    ties = dict(
+        operating_income=D("100123000"),
+        other_income_expense_net=D("0"),
+        income_before_tax=D("100123000"),
+    )
+    broken = dict(ties, income_before_tax=D("90123000"))
+    assert RA._note_move_refused(ties, broken, released=True)
+    assert not RA._note_move_refused(broken, broken, released=True)
+    assert not RA._note_move_refused(broken, ties, released=True)
+    assert RA._note_move_refused(broken, ties, released=False)

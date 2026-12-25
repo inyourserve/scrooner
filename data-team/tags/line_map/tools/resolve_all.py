@@ -637,7 +637,7 @@ def _note_candidate(row, facts, onf, m):
     got = _replay(row, facts)
     if got is None or any('[' in t or t in onf for _, t, _, _ in got[1]): return None
     return dict(status='mapped' if len(got[1]) == 1 else 'component_sum', value=got[0], parts=[(w, t, v, 'NOTE') for w, t, v, _ in got[1]],
-                tags='+'.join(t for _, t, _, _ in got[1]), note=True)
+                tags='+'.join(t for _, t, _, _ in got[1]), note=True, taken=True)
 
 
 def _note_ties(v, taken):
@@ -651,6 +651,16 @@ def _note_ties(v, taken):
     total = sum(signs[k] * v[k] for k in keys)
     if abs(total) > sum(min(_unit(v[k]), scale) / 2 for k in keys): return False
     return all(abs(total - signs[k] * v[k]) >= abs(total) for k in taken if k in keys)
+
+
+def _breaks(v):
+    return sum(g is not None and g[0] > g[1] for g in _bridge_gaps(v))
+
+
+def _note_move_refused(before, after, released):
+    """X219 for a move whose note figure fails the tie (Dhairya 2026-12-25): a new note take is refused; a move .113 already released
+    is reverted only when the year's own values break fewer identities than the moved ones, so a revert never adds a break."""
+    return not released or _breaks(before) < _breaks(after)
 
 
 def _column_opex(lines, arcs, oi):
@@ -687,7 +697,8 @@ def apply_bridge_vintage(rows, filings, compfacts):
     year's elements is built from the column's printed lines. X217: a year whose cell was filled from a later 10-K takes the whole
     bridge from that filing. X219: an interest or other-income figure that column filing gives only in a note (undimensioned, same
     period) joins the bridge when the whole identity then ties, badged derived:note <element>; any note figure the pass would move
-    (the band rule's own too) is under that tie, and a year that fails it keeps its values, flagged note_tie_failed. TKR FY2016: OI 244.4 had been served beside the own filing's other
+    (the band rule's own too) is under that tie: a year that fails it keeps its values, flagged note_tie_failed, except a move .113
+    released, which is reverted only when the own values break fewer identities (else it stays, flagged note_tie_open). TKR FY2016: OI 244.4 had been served beside the own filing's other
     income 58.7; the FY2018 10-K column gives -11.2, opex 461.9, pretax 201.6."""
     import resolve_is
     F = {f['a']: f for f in filings}
@@ -799,7 +810,7 @@ def apply_bridge_vintage(rows, filings, compfacts):
                     built = _column_opex(lines, arcs, oi)
                     if built and own_opex(cik, pe) == D(served['operating_expenses']['value']):
                         cand['operating_expenses'] = dict(status='component_sum' if len(built[1]) > 1 else 'mapped', value=built[0], parts=built[1],
-                                                          tags='+'.join(t for _, t, _, _ in built[1]))
+                                                          tags='+'.join(t for _, t, _, _ in built[1]), built=True)
                 if gp and ('operating_expenses' not in cand or ties(cand['operating_expenses']['value'])):
                     # gross profit moves with the column: GP - opex = OI (TKR FY2021: cost of revenue restated, GP had stayed own)
                     cand['gross_profit'] = dict(status=mine['gross_profit']['status'], value=gp[0], parts=gp[1], tags=mine['gross_profit'].get('tags', ''))
@@ -867,10 +878,13 @@ def apply_bridge_vintage(rows, filings, compfacts):
             after.update({dp: c['value'] for dp, (c, _) in move.items()})
             if _bridge_worse(before, after): break
             taken = [dp for dp, (c, _) in move.items() if c.get('note')]
-            if taken and not _note_ties(after, taken):   # X219: every note figure, the band rule's own too; the year keeps its values
+            if taken and not _note_ties(after, taken):   # X219: every note figure, the band rule's own too
+                # released: the move .113 would make (an operating-income column that restates the year, no new note take or opex build)
+                released = oi is not None and restated and not recite_only and not any(c.get('taken') or c.get('built') for c, _ in move.values())
+                refused = _note_move_refused(before, after, released)
                 for dp in taken:
-                    served[dp]['flags'] = ';'.join(x for x in (served[dp].get('flags', ''), 'note_tie_failed') if x)
-                break
+                    served[dp]['flags'] = ';'.join(x for x in (served[dp].get('flags', ''), 'note_tie_failed' if refused else 'note_tie_open') if x)
+                if refused: break
             for dp, (c, changed) in move.items():
                 r = served[dp]; old = r['value']
                 r.update(status=c['status'], value=c['value'], tags=c['tags'], accession=b['a'], column='comparative',
