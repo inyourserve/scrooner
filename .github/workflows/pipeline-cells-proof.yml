@@ -144,6 +144,17 @@ jobs:
           key: ${{ runner.os }}-fsn-reads-v1-${{ github.run_id }}
           restore-keys: |
             ${{ runner.os }}-fsn-reads-v1-
+      - name: Guard script from this run's own ref
+        if: inputs.write
+        uses: actions/checkout@v4
+        with:
+          path: .ci-guard
+          sparse-checkout: scripts/ci
+      - name: CI is green for this code (before any production write)
+        if: inputs.write
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .ci-guard/scripts/ci/heavy_job_guard.sh require-green "$(git rev-parse HEAD)"
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -205,6 +216,17 @@ jobs:
           key: ${{ runner.os }}-fsn-reads-v1-${{ github.run_id }}
           restore-keys: |
             ${{ runner.os }}-fsn-reads-v1-
+      - name: Guard script from this run's own ref
+        if: inputs.write
+        uses: actions/checkout@v4
+        with:
+          path: .ci-guard
+          sparse-checkout: scripts/ci
+      - name: CI is green for this code (before any production write)
+        if: inputs.write
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .ci-guard/scripts/ci/heavy_job_guard.sh require-green "$(git rev-parse HEAD)"
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true

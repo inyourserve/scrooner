@@ -28,6 +28,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: fsn-extract-predecessors
@@ -78,6 +79,11 @@ jobs:
       APPLY: ${{ inputs.apply }}
     steps:
       - uses: actions/checkout@v4
+      - name: CI is green for this code (before any production write)
+        if: inputs.apply
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/heavy_job_guard.sh require-green
       - uses: astral-sh/setup-uv@v6
       - run: |
           sudo apt-get install -y zstd
