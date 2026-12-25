@@ -541,3 +541,60 @@ def test_every_open_cell_carries_a_reason():
     assert ev["sga_expense"].startswith("blank:no_docmap: nothing served")
     assert ev["cfo"].startswith("proof_disagrees: ")
     assert ev["ppe_net"] == "kept as written"
+
+
+def test_a_split_rebased_badge_is_never_put_on_an_as_printed_value():
+    """Coordinator 2026-12-25: LRCX weighted_basic_shares FY2019 was shown at the printed 152,478,000 under the badge
+    derived:split_rebased(10, ...), because the display write read the CURRENT resolver row (re-based 1,524,780,000)
+    while canonical_fact still held an older serving. The badge must describe the shown value: a split-rebased row whose
+    re-based value is not the shown value opens the cell; the re-based value keeps it shown."""
+    from datetime import date
+
+    why = (
+        "WeightedAverageNumberOfSharesOutstandingBasic=152478000.0000 [R2.htm:16] | why: IS face "
+        "WeightedAverageNumberOfSharesOutstandingBasic; split basis (X142): filed 2019-08-20 before 1 stock split(s) "
+        "(10-for-1 between 2024-08-29 and 2025-08-11 [pair:weighted_basic_shares:0000707549-24-000106>"
+        "0000707549-26-000037]): the mapped value 152478000 x 10 = 1524780000 on the post-split basis (derived; EPS is "
+        "never scaled)"
+    )
+    row = {
+        "decision": "derived_not_printed",
+        "flags": "roles;split_basis_derived",
+        "nodes": why,
+        "locator": "",
+        "value": "1524780000",
+    }
+    steps = {("T", "weighted_basic_shares"): [(date(2019, 6, 30), row)]}
+    kw = dict(
+        _sector="general",
+        tag="WeightedAverageNumberOfSharesOutstandingBasic",
+        parts="WeightedAverageNumberOfSharesOutstandingBasic=152478000@0000707549-19-000124#R2",
+    )
+    stale = _cell(
+        1,
+        "weighted_basic_shares",
+        "2019-06-30",
+        t100.SHOWN_VALUE,
+        shown_value="152478000",
+        **kw,
+    )
+    fresh = _cell(
+        1,
+        "weighted_basic_shares",
+        "2019-06-30",
+        t100.SHOWN_VALUE,
+        shown_value="1524780000",
+        **kw,
+    )
+    t100.attach_badges([stale, fresh], steps)
+    assert fresh["display"] == t100.SHOWN_VALUE
+    assert fresh["_badge"].startswith("derived:split_rebased(10, ")
+    assert (stale["display"], stale["reason_code"], stale["badge"]) == (
+        t100.OPEN,
+        t100.NO_REGISTRY_STEP,
+        "",
+    )
+    assert (
+        "badge on a value not re-based (shown 152478000, re-based 1524780000)"
+        in stale["reason"]
+    )

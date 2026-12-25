@@ -32,7 +32,7 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from itertools import islice, product
 from pathlib import Path
@@ -2526,11 +2526,19 @@ def load_resolver_steps(
                     date.fromisoformat(r["period_end"]),
                     {
                         k: r.get(k) or ""
-                        for k in ("decision", "flags", "nodes", "locator")
+                        for k in ("decision", "flags", "nodes", "locator", "value")
                     },
                 )
             )
     return out
+
+
+def split_value_served(shown: Any, rebased: Any) -> bool:
+    """True when the shown value is the resolver row's re-based (X142) value. Unparseable or missing -> False."""
+    try:
+        return Decimal(str(shown)) == Decimal(str(rebased))
+    except (InvalidOperation, ValueError, TypeError):
+        return False
 
 
 def attach_badges(
@@ -2580,6 +2588,18 @@ def attach_badges(
                     r["_badge_issue"] = ""
                 except reg.BadgeUndecided as exc:
                     r["_badge_issue"] += f"; proof step: {exc}"
+        if (
+            hit is not None
+            and str(r["_badge"] or "").startswith("derived:split_rebased(")
+            and not split_value_served(r.get("shown_value"), hit.get("value"))
+        ):
+            # coordinator 2026-12-25 (LRCX weighted_basic FY2019: 152,478,000 shown under split_rebased(10)): the badge
+            # names the re-based count, so a shown value that is not the resolver's re-based value (an older serving of
+            # the as-printed count) is open work until stage 3 serves the re-based value, never a mislabelled shown cell.
+            r["_badge_issue"] = (
+                f"{r['_badge']} badge on a value not re-based (shown {r.get('shown_value')}, re-based {hit.get('value')})"
+            )
+            r["_badge"], r["badge"] = None, ""
         badge, no_parts = r["_badge"] or "", not str(r.get("parts") or "").strip()
         if no_parts and (
             badge.startswith("derived:sum(")
