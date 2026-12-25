@@ -389,7 +389,15 @@ def test_recheck_ignores_an_open_quarter_cell_but_not_an_open_year_cell(tmp_path
     def run(rows, grains, qi, name):
         exp = _with_cols(
             write(tmp_path / f"{name}.csv", rows),
-            {"grain": grains, "_quarter_instant": qi},
+            {
+                "grain": grains,
+                "_quarter_instant": qi,
+                # a quarter cell carries its quarter, as the export writes it (audit row 7)
+                "fiscal_period": [
+                    "Q4" if g == "Q" or q else ""
+                    for g, q in zip(grains, qi, strict=True)
+                ],
+            },
         )
         return rc.recheck(
             kw["reg"],
@@ -423,7 +431,11 @@ def test_recheck_ignores_an_open_quarter_cell_but_not_an_open_year_cell(tmp_path
             dc.read_coverage(
                 _with_cols(
                     write(tmp_path / "sq.csv", shown_q),
-                    {"grain": ["FY", "Q"], "_quarter_instant": ["", ""]},
+                    {
+                        "grain": ["FY", "Q"],
+                        "_quarter_instant": ["", ""],
+                        "fiscal_period": ["", "Q4"],
+                    },
                 )
             )
         )
