@@ -132,7 +132,7 @@ def not_revenue_line(l, parent_weights):
 
 
 EXCISE_LINE = re.compile(r'(?i)excise|sales\s*(and\s*\w+\s*)?tax')
-NET_REVENUE_LB = re.compile(r'(?i)\b(net\s+(sales|revenues?)|(sales|revenues?),?\s+net|net of\b.*\b(excise|tax))|^(total\s+)?(revenues?|sales)\b')
+NET_REVENUE_LB = re.compile(r'(?i)\b(net\s+(sales|revenues?)|(sales|revenues?),?\s+net|net of\b.*\b(excise|tax))|^(total\s+)?(revenues?|sales)\s*($|[(,])')
 
 
 def net_of_excise(is_, rev):
@@ -150,7 +150,9 @@ def net_of_excise(is_, rev):
         if k >= len(after): continue
         net = after[k]; taxes = sum((abs(l['val']) for l in after[:k]), D(0))
         lb = (net['lb'] or '').strip()
-        if (taxes and NET_REVENUE_LB.search(lb) and not re.search(r'(?i)gross|cost|expense|operating|income', lb)
+        # the label must name net revenue / sales (or be the bare 'Revenues' / 'Sales'): never an expense line ('Sales and marketing')
+        if (taxes and NET_REVENUE_LB.search(lb) and not re.search(r'(?i)gross|cost|expense|operating|income|selling|marketing', lb)
+                and not (EXPENSE_TAG.search(net['tag']) and not re.search(r'Revenue|Sales', net['tag']))
                 and abs(net['val'] - (rev['val'] - taxes)) <= tol(net['val'], rev['val'])):
             return net
     return None
