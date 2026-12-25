@@ -75,11 +75,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  refresh:
+  # An orchestrator run reads resolver files from its plan job to stage 3: never write them beside one. FIFO by run id, so a
+  # run that was queued first goes first and the two can never wait for each other. A run the orchestrator dispatches
+  # itself starts after that orchestrator run has ended.
+  wait-for-turn:
+    name: Wait for earlier orchestrator and re-diff runs
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' || vars.AUTO_RESOLVER_REFRESH != 'false') &&
       (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: scripts/ci
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/heavy_job_guard.sh wait-for-turn pipeline-orchestrator.yml 330 resolver-rediff.yml
+
+  refresh:
+    needs: wait-for-turn
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
