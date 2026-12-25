@@ -1156,3 +1156,60 @@ def test_cli_sync_is_incremental_and_full_is_by_flag(
     assert "'mode': 'full'" in capsys.readouterr().out
     db.rollback()
     assert _queued(db) == {101, 103}
+
+
+class _FakeProof:
+    def __init__(self, company_id, dp, verdict):
+        self.fields = {
+            "company_id": company_id,
+            "data_point_name": dp,
+            "verdict": verdict,
+            "checks": {},
+        }
+
+    def row(self):
+        return dict(self.fields)
+
+
+def test_a_new_or_removed_proof_alone_syncs_its_company(db, tmp_path, monkeypatch):
+    """A proof can change a queue row's class, family and value without any rewrite of the display state: the proof writer
+    records the company, and the next incremental run reads it."""
+    from scrooner_pipeline.proof import runner
+
+    _incremental(db)
+    _company(db, 101, age="3 days")
+    _company(db, 102, age="3 days")
+    root = _tree(tmp_path, [])
+    assert eq.sync(db, root)["scope"]["synced"] == 0
+    monkeypatch.setattr(
+        runner,
+        "_UPSERT",
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict) "
+        "values (%(company_id)s, %(data_point_name)s, 'FY', '2020-12-31', %(verdict)s)",
+    )
+    runner.write_proofs(db, [_FakeProof(101, "a", "DISAGREE")])
+    db.commit()
+    out = eq.sync(db, root)
+    assert out["scope"]["synced"] == 1
+    kinds = "select kind, company_id from ops.exception_queue where closed_at is null"
+    assert ("DISAGREE", 101) in db.execute(kinds).fetchall()
+    assert 102 not in _queued(db)
+    ((planned, outcome, same),) = db.execute(
+        "select e.planned_at, e.plan_outcome, e.occurred_at = p.proved_at from ops.pipeline_event e, analytics.cell_proof p"
+        " where e.source = 'proof.write'"
+    ).fetchall()
+    assert planned is not None and outcome == "no_companies"  # never a planner event
+    assert same  # one transaction: the event carries the proof's own timestamp
+    # a purge that removes a proof is a change too
+    db.execute(
+        "alter table analytics.cell_proof add column period_start date, add column basis text, add column rule_id text"
+    )
+    db.execute(
+        "update analytics.cell_proof set verdict = 'PROVEN', period_start = '2020-01-01', basis = 'latest', rule_id = %s",
+        (runner.RULE_ID,),
+    )
+    db.execute("delete from ops.pipeline_event where source = 'proof.write'")
+    db.commit()
+    assert runner.purge_unserved(db, 101, []) == 1
+    db.commit()
+    assert eq.sync(db, root)["scope"]["synced"] == 1

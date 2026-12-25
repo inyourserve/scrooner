@@ -17,11 +17,12 @@ Builds queue rows from today's separate sources (the live proof and display stat
   CENSUS_FAIL  no persisted source exists yet (stage 5 prints census results only inside the certificate); rows arrive through
                --extra-csv (the Row column names) until stage 5 writes them directly. Orchestrator dead letters the same way.
 
-INCREMENTAL (the default of the sync): the OPEN/DISAGREE cells of only the companies whose display state was rewritten since
-the watermark (ops.pipeline_event, source exception_queue.watermark) are read, upserted and closed; every other kind is
-synced whole. A full pass over every company takes too long on a loaded database: run it by hand on a quiet one with
-`load --apply --sync-closed --full`. Not seen by an incremental run: a new proof that did not rewrite the display state,
-and a company whose display rows were all deleted.
+INCREMENTAL (the default of the sync): the OPEN/DISAGREE cells of only the companies whose display state was rewritten,
+or whose proofs the proof writer changed (proof/marker.py), since the watermark (ops.pipeline_event, source
+exception_queue.watermark) are read, upserted and closed; every other kind is synced whole. A full pass over every
+company takes too long on a loaded database: run it by hand on a quiet one with `load --apply --sync-closed --full`. Not
+seen by an incremental run: a company whose display rows were all deleted, and a cell_proof change made outside the
+proof writer (SQL by hand, or proof code older than the marker); run `--full` for those.
 
 The key of an OPEN/DISAGREE item is the cell (no sha: the display state is rebuilt on every run). The key of a stage 5 item is
 ticker + coverage_sha256 + judge version (a new sha is a new item; the old one closes when the check passes on it).
@@ -58,6 +59,7 @@ from scrooner_pipeline.common import handoff
 from scrooner_pipeline.common.cell_contract import base_name_sql
 from scrooner_pipeline.orchestrator import refusals
 from scrooner_pipeline.orchestrator.store import versions_hash
+from scrooner_pipeline.proof.marker import PROOF_EVENT_KEY, PROOF_EVENT_SOURCE
 
 ROOT = Path(__file__).resolve().parents[4]
 KINDS = (
@@ -444,8 +446,15 @@ WATERMARK_OVERLAP = timedelta(minutes=15)
 FIRST_LOOKBACK = timedelta(hours=24)  # no watermark yet (before the first run)
 WATERMARK_SOURCE = "exception_queue.watermark"
 WATERMARK_KEY = "exception_queue_watermark"
-CHANGED_SQL = """
-select company_id, max(updated_at) from analytics.cell_display_state where updated_at > %s group by 1 order by 2, 1
+# a company changed when its display rows were rewritten, or when the proof writer recorded a new or removed proof (a proof
+# alone can change a row's class, family and value)
+CHANGED_SQL = f"""
+select company_id, max(at) from (
+    select company_id, updated_at as at from analytics.cell_display_state where updated_at > %(since)s
+    union all
+    select (versions->>'{PROOF_EVENT_KEY}')::bigint, occurred_at from ops.pipeline_event
+    where source = '{PROOF_EVENT_SOURCE}' and occurred_at > %(since)s
+) x group by 1 order by 2, 1
 """
 _PROOF_DP_SQL = base_name_sql("p.data_point_name")
 LIVE_DISAGREE_SQL = f"""
@@ -1037,7 +1046,7 @@ def changed_companies(
     `limit` (companies sharing the last change time stay together, so none is skipped)."""
     with conn.cursor() as cur:
         cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
-        cur.execute(CHANGED_SQL, (since,))
+        cur.execute(CHANGED_SQL, {"since": since})
         got = cur.fetchall()
     limit = limit or MAX_CHANGED
     mark = start - WATERMARK_OVERLAP
@@ -1186,7 +1195,7 @@ def main(argv: list[str] | None = None) -> int:
         "--sync-closed",
         action="store_true",
         help="with --apply: also close open rows the sources no longer list (fails closed per kind). Incremental: only "
-        "the companies whose display state changed since the watermark",
+        "the companies whose display state or proofs changed since the watermark",
     )
     ld.add_argument(
         "--full",
