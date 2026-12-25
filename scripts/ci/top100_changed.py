@@ -11,7 +11,7 @@ data-team/tags/line_map/<TICKER>.csv changed. Tickers map to company_id through 
 A ticker not in the summary is reported on stderr and skipped (never guessed). Shared rules (line_map/rules/*) carry
 no company key and are NOT fanned out. More than --max (default 256, the flow's limit) companies is an error (exit 3),
 never a silent truncation. Empty BASE or an all-zero SHA means no diff is possible: exit 2.
-Reads git only; no database, no network."""
+Reads git, and Supabase Storage for a company whose resolver file is held there; no database."""
 
 import argparse
 import csv
@@ -19,11 +19,19 @@ import io
 import re
 import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "pipeline" / "src"))
+
+from scrooner_pipeline.common import handoff  # noqa: E402
 
 RESOLVER = re.compile(r"^data-team/tags/line_map/resolver-all110-[^/]+\.csv$")
 SPLIT = re.compile(
     r"^data-team/tags/line_map/resolver/([A-Z0-9.\-]+)\.csv$"
 )  # one file per company
+POINTER = re.compile(
+    r"^data-team/strategy/handoff/resolver/([A-Z0-9.\-]+)\.csv\.json$"
+)  # the same company's manifest entry when its file lives in Storage (common/handoff.py)
 TICKER_FILE = re.compile(r"^data-team/tags/line_map/([A-Z][A-Z0-9.-]*)\.csv$")
 REQUEST = re.compile(
     r"^data-team/strategy/approvals/requests/[A-Za-z0-9.-]+-request-[0-9-]+\.md$"
@@ -63,17 +71,28 @@ def rows(text):
 
 
 def changed_tickers(base, head):
-    tickers = set()
+    tickers, companies_touched = set(), set()
+
+    def differ(old_text, new_text):
+        old, new = rows(old_text), rows(new_text)
+        for k in set(old) | set(new):
+            if old.get(k) != new.get(k):
+                tickers.add(k[1])
+
     for p in changed_paths(base, head):
-        if RESOLVER.match(p) or SPLIT.match(p):
-            old, new = rows(show(base, p)), rows(show(head, p))
-            for k in set(old) | set(new):
-                if old.get(k) != new.get(k):
-                    tickers.add(k[1])
-        else:
-            m = TICKER_FILE.match(p)
-            if m:
-                tickers.add(m.group(1))
+        if RESOLVER.match(p):
+            differ(show(base, p), show(head, p))
+        elif m := SPLIT.match(p) or POINTER.match(p):
+            companies_touched.add(m.group(1))
+        elif m := TICKER_FILE.match(p):
+            tickers.add(m.group(1))
+    for t in sorted(companies_touched):
+        differ(
+            *(
+                handoff.read_at(Path.cwd(), sha, "resolver", f"{t}.csv")
+                for sha in (base, head)
+            )
+        )
     tickers.discard("")
     return tickers
 

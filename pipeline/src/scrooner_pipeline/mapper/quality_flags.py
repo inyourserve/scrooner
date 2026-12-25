@@ -35,6 +35,7 @@ import structlog
 
 from scrooner_pipeline.mapper import shown_source
 from scrooner_pipeline.common.errors import log_error, safe_rollback
+from scrooner_pipeline.mapper.served_inputs import metrics_to_keep
 
 logger = structlog.get_logger()
 
@@ -308,8 +309,11 @@ def calculate_quality_flags_for_company(
                     )
                 )
 
+    target_ids = list(metric_ids.values())
+    kept = metrics_to_keep(conn, company_id, target_ids, rows, "period_label = 'FY'")
+    target_ids = [i for i in target_ids if i not in kept]
+    rows = [r for r in rows if r["metric_definition_id"] not in kept]
     with conn.cursor() as cur:
-        target_ids = list(metric_ids.values())
         cur.execute(
             "delete from analytics.metric_value where company_id = %s and metric_definition_id = any(%s) and period_label = 'FY'",
             (company_id, target_ids),

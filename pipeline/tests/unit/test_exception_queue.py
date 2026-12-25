@@ -684,6 +684,9 @@ def test_sync_queues_restated_certified_cells_the_corrected_rule_still_fails(
 
     _proof_stubs(db)
     db.execute(
+        "drop table if exists analytics.display_cell_certificate cascade"
+    )  # real 0132 table -> narrow stub
+    db.execute(
         "create table analytics.display_cell_certificate (company_id bigint, data_point text, period_end date, grain text, "
         "fiscal_year int, display text, accession text, shown_value numeric, restate_keys jsonb, invalidated_reason text, "
         "certificate_path text)"
@@ -860,6 +863,70 @@ def test_live_queue_skips_quarter_cells_but_keeps_year_cells(db, tmp_path):
     assert got == {("rev", "rev|FY|2020-12-31"), ("debt", "debt|I|2020-12-31")}
 
 
+def test_a_company_the_resolver_drain_gave_up_on_is_queued_and_closed_when_retried(
+    db, tmp_path
+):
+    """2026-12-25: a refused resolver batch blocked the drain; an exhausted company now waits in the queue instead."""
+    from scrooner_pipeline.orchestrator import refusals
+
+    _tree(tmp_path, [_cov("OPEN", "BLANK", "x", dp="a")])
+    log = tmp_path / "data-team/tags/line_map/CHANGELOG.md"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("| .7 | x |\n")
+    for run in ("1", "2", "3"):
+        refusals.record({"BADCO": "oracle BAD rose"}, run, tmp_path)
+    refusals.record({"ONCE": "tests failed"}, "1", tmp_path)
+    open_rows = (
+        "select ticker, root_cause_family, detail from ops.exception_queue "
+        "where closed_at is null and kind = 'DEAD_LETTER'"
+    )
+    eq.sync(db, tmp_path)
+    ((ticker, family, detail),) = db.execute(open_rows).fetchall()
+    assert ticker == "BADCO" and family == "refresh_refused:exhausted"
+    assert "oracle BAD rose" in detail
+    log.write_text("| .7 | x |\n| .8 | y |\n")  # the next rules release retries it
+    assert eq.sync(db, tmp_path)["closed"]["DEAD_LETTER"] == 1
+    assert db.execute(open_rows).fetchall() == []
+
+
+def test_a_standing_recheck_regression_is_a_cert_withdrawal_row(tmp_path) -> None:
+    a = tmp_path / "data-team/strategy/approvals"
+    (a / "regressions").mkdir(parents=True)
+    old, new = "a" * 64, "b" * 64
+    (a / "registry.csv").write_text(
+        "ticker,date,verdict,coverage_sha256,seed,n,errors,upper_bound_95,approver\n"
+        f"BMY,2026-11-29,PASS,{old},s,32,0,0.09,r\n"
+        f"RECERT,2026-12-22,PASS,{new},s,32,0,0.09,r\n"  # re-certified after its regression: gone
+        f"FAILED,2026-12-22,FAIL,{old},s,32,1,0.14,r\n"  # the approver already ruled: gone
+    )
+    for t, day in (
+        ("BMY", "2026-12-14"),
+        ("BMY", "2026-12-21"),
+        ("RECERT", "2026-12-21"),
+        ("FAILED", "2026-12-21"),
+    ):
+        (a / "regressions" / f"{t}-{day}.md").write_text(
+            f"- certified coverage sha256: `{old}`\n"
+        )
+    rows = eq.regression_rows(tmp_path)
+    assert [(r.ticker, r.kind, r.source_path) for r in rows] == [
+        (
+            "BMY",
+            "CENSUS_FAIL",
+            "data-team/strategy/approvals/regressions/BMY-2026-12-21.md",
+        )
+    ]
+    assert rows[0].idempotency_key == f"CERT_WITHDRAWAL|BMY|RECHECK_REGRESSION|{old}"
+    # the loader reads them: without this nothing consumed approvals/regressions/ (audit row 24)
+    for rel, text in (
+        (eq.STATUS, "rule_id,status\n"),
+        (eq.DRILL, "rule_id,kind,note\n"),
+    ):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    assert rows[0] in eq.build(tmp_path)
+
+
 def _many_companies(c, n):
     """n companies, each with one live OPEN cell and one live DISAGREE cell."""
     _proof_stubs(c)
@@ -940,3 +1007,152 @@ def test_sync_budget_is_below_every_job_that_runs_the_sync():
         ("pipeline-orchestrator.yml", "report"),
     ]
     assert eq.SYNC_BUDGET_S + 180 <= min(minutes(*j) for j in jobs) * 60
+
+
+def _incremental(c):
+    """The stubs plus what the incremental sync needs: the display state's updated_at and ops.pipeline_event (0136)."""
+    _proof_stubs(c)
+    c.execute(
+        "alter table analytics.cell_display_state add column updated_at timestamptz not null default now()"
+    )
+    c.execute(next(iter((ROOT / "pipeline" / "db").glob("*/0136_*.sql"))).read_text())
+    c.commit()
+
+
+def _company(c, cid, age="0 minutes", dps=("a",)):
+    """A company whose display rows were written `age` ago, each cell OPEN."""
+    c.execute(
+        "insert into core.company values (%s, %s, %s) on conflict do nothing",
+        (cid, str(cid), f"T{cid}"),
+    )
+    for dp in dps:
+        c.execute(
+            "insert into analytics.cell_display_state values (%s, %s, '2020-12-31', 'FY', 'OPEN', now() - %s::interval)",
+            (cid, dp, age),
+        )
+    c.commit()
+
+
+def _show(c, cid, age="0 minutes"):
+    """A rewrite of the company's display state: every cell now shown."""
+    c.execute(
+        "update analytics.cell_display_state set display = 'SHOWN_VALUE', updated_at = now() - %s::interval"
+        " where company_id = %s",
+        (age, cid),
+    )
+    c.commit()
+
+
+def _queued(c):
+    return {
+        r[0]
+        for r in c.execute(
+            "select company_id from ops.exception_queue where closed_at is null and kind = 'OPEN'"
+        ).fetchall()
+    }
+
+
+def _marks(c):
+    return c.execute(
+        "select (versions->>'exception_queue_watermark')::timestamptz, planned_at, plan_outcome from ops.pipeline_event"
+        " where source = 'exception_queue.watermark' order by id"
+    ).fetchall()
+
+
+def test_incremental_sync_reads_and_closes_only_the_changed_companies(db, tmp_path):
+    """2026-12-25: a full pass took about 47 minutes on a loaded database. A run reads the companies whose display state was
+    rewritten since the watermark; it never touches another company's rows. No watermark: the last 24 hours."""
+    _incremental(db)
+    _company(db, 101)
+    _company(db, 102)
+    _company(db, 103, age="3 days")
+    root = _tree(tmp_path, [])
+    out = eq.sync(db, root)
+    assert (out["scope"]["no_watermark"], out["scope"]["synced"]) == (True, 2)
+    assert _queued(db) == {101, 102}  # 103 is older than the first lookback
+    ((mark, planned, outcome),) = _marks(db)
+    assert planned is not None and outcome == "no_companies"  # never a planner event
+    now = db.execute("select now()").fetchone()[0]
+    assert now - mark >= eq.WATERMARK_OVERLAP
+    # both are resolved, but only 101 was rewritten after the watermark: 102's row stays; 101 closes although the run found
+    # no OPEN cell at all
+    db.execute(
+        "update analytics.cell_display_state set updated_at = now() - interval '1 hour' where company_id = 102"
+    )
+    db.execute(
+        "update analytics.cell_display_state set display = 'SHOWN_VALUE' where company_id = 102"
+    )
+    _show(db, 101)
+    out = eq.sync(db, root)
+    assert (out["scope"]["mode"], out["scope"]["synced"]) == ("incremental", 1)
+    assert out["closed"]["OPEN"] == 1 and _queued(db) == {102}
+    # a full run reads everything and also moves the watermark
+    out = eq.sync(db, root, full=True)
+    assert out["scope"] == {"mode": "full"} and _queued(db) == {103}
+    assert len(_marks(db)) == 3
+
+
+def test_incremental_sync_rereads_a_write_that_committed_behind_the_watermark(
+    db, tmp_path
+):
+    """A writer's updated_at is its transaction start: a row committing after the sync read, stamped before the sync's start,
+    must be seen by the next run."""
+    _incremental(db)
+    _company(db, 101)
+    root = _tree(tmp_path, [])
+    eq.sync(db, root)
+    _company(db, 102, age="10 minutes")
+    eq.sync(db, root)
+    assert _queued(db) == {101, 102}
+
+
+def test_incremental_cap_takes_the_oldest_changes_and_loses_none(
+    db, tmp_path, monkeypatch
+):
+    _incremental(db)
+    _company(db, 101, age="5 hours")
+    _company(db, 102, age="4 hours")
+    _company(db, 103, age="3 hours")
+    monkeypatch.setattr(eq, "MAX_CHANGED", 1)
+    root = _tree(tmp_path, [])
+    seen = []
+    for _ in range(3):
+        out = eq.sync(db, root)
+        assert out["scope"]["synced"] == 1
+        seen.append(_queued(db))
+    assert seen == [{101}, {101, 102}, {101, 102, 103}]
+
+
+def test_incremental_watermark_does_not_move_when_the_sync_fails(
+    db, tmp_path, monkeypatch
+):
+    _incremental(db)
+    _company(db, 101)
+    root = _tree(tmp_path, [])
+
+    def boom(*a, **k):
+        raise RuntimeError("close failed")
+
+    monkeypatch.setattr(eq, "sync_closed", boom)
+    with pytest.raises(RuntimeError):
+        eq.sync(db, root)
+    db.rollback()
+    assert _marks(db) == []
+
+
+def test_cli_sync_is_incremental_and_full_is_by_flag(
+    db, isolated_database_url, tmp_path, capsys
+):
+    _incremental(db)
+    _company(db, 101)
+    _company(db, 103, age="3 days")
+    args = ["load", "--apply", "--sync-closed", "--db-url", isolated_database_url]
+    args += ["--root", str(_tree(tmp_path, []))]
+    assert eq.main(args) == 0
+    assert "'mode': 'incremental'" in capsys.readouterr().out
+    db.rollback()
+    assert _queued(db) == {101}
+    assert eq.main(args + ["--full"]) == 0
+    assert "'mode': 'full'" in capsys.readouterr().out
+    db.rollback()
+    assert _queued(db) == {101, 103}

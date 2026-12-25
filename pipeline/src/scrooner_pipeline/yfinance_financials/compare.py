@@ -20,11 +20,11 @@ from decimal import Decimal
 import psycopg
 import structlog
 
+from scrooner_pipeline.common.served_names import served_name
 from scrooner_pipeline.yfinance_financials.fetch import PERIOD_MATCH_TOLERANCE_DAYS
 from scrooner_pipeline.yfinance_financials.line_item_map import (
     BANK_INCOMPATIBLE_CONCEPTS,
     BANK_SIC_PREFIXES,
-    CONCEPT_FOR_COMPARISON,
 )
 
 logger = structlog.get_logger()
@@ -165,7 +165,7 @@ def _load_our_values(
     """One query for the whole company, every concept this comparison
     could ever need (raw + resolved names) -- see _load_mapping's own
     comment for the N+1 shape this replaces."""
-    resolved_names = {CONCEPT_FOR_COMPARISON.get(name, name) for name in concept_names}
+    resolved_names = {served_name(name) for name in concept_names}
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -245,7 +245,7 @@ def compare_company(
         if mapped["sign_flip"]:
             external_decimal = -external_decimal
 
-        resolved_name = CONCEPT_FOR_COMPARISON.get(concept_name, concept_name)
+        resolved_name = served_name(concept_name)
         our_value = our_values.get((resolved_name, period_id))
         concept_id = mapped["concept_id"]
 

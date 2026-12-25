@@ -111,6 +111,8 @@ def instance_missing(
     set: it is never owed here (absence is not evidence; it goes to a reader)."""
     by_member: dict[str, list[instance_facts.InstanceFact]] = {}
     for f in instance_facts.at_column(s.adsh, ddate, facts):
+        if f.axis != instance_facts.LOCATION_AXIS:
+            continue  # a sale-leaseback transaction member says nothing about where the obligation is printed
         if f.value == 0 or member_kind(f.member) != "outside_debt":
             continue
         if not any(f.tag == t for fam in LEASE_FAMILIES for t in fam):

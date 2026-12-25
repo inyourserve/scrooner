@@ -64,6 +64,8 @@ Founder-approved target, 2026-11-28; approver review applied the same day (data-
 
 One queue (TARGET table; today OPEN cells, DISAGREE proofs, verifier FAILs and refused resolver refreshes live in separate files).
 
+**Headline DISAGREE cell (one definition; code `top100_coverage.is_grid_disagree`, summary column `disagree_grid`):** a cell of the display grid (template data point x FY, plus the FY-end instant; FY2015 onward; display not HIDDEN_ROW / HIDDEN_YEAR / OUT) whose latest current proof verdict is DISAGREE.
+
 | Exception | Source | Owner | Closes when |
 |---|---|---|---|
 | OPEN cell (no proof, no evidenced hide) | stage 4 | resolver lane | a rule row resolves it, or an evidenced hide is recorded |

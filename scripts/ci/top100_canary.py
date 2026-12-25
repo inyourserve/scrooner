@@ -37,6 +37,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "pipeline" / "src"))
+
+from scrooner_pipeline.common import handoff  # noqa: E402
+
 METRICS = ("open_shown", "self_check_fail", "draw_check_mismatch")
 GUARD_MARKERS = ("HELD_CERTIFIED", "RESTORE_FAILED", "REPROOF_FAILED", "GUARD_ERROR")
 SELF_CHECK_WORK = "verifier_check"  # display_cert.SELF_CHECK_WORK
@@ -113,7 +117,7 @@ def snapshot(canaries: list[dict], repo: Path, base: str, head: str) -> dict:
     comp = {}
     for c in canaries:
         f = repo / OPEN_SHOWN / f"{c['ticker']}.csv"
-        state = count_open_shown(read_csv_rows(f)) if f.exists() else count_open_shown([])
+        state = count_open_shown(read_csv_rows(handoff.ensure(f))) if handoff.exists(f) else count_open_shown([])
         state["certified"] = certified.get(c["company_id"], False)
         comp[c["company_id"]] = {"ticker": c["ticker"], **state}
     expected = parse_expected(added_changelog_lines(repo, base, head))

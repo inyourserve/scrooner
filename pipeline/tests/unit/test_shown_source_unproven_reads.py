@@ -15,6 +15,7 @@ from scrooner_pipeline.mapper import (
     price_metrics,
     shown_source,
 )
+from tests.unit.display_schema import replace_shown_cell_view
 
 D = Decimal
 BS_END = date.today() - timedelta(30)
@@ -44,6 +45,7 @@ class NoCommit:
 class Company:
     def __init__(self, c, sic=None):
         self.c = c
+        replace_shown_cell_view(c)
         c.execute(
             "create table if not exists analytics.shown_cell (company_id bigint, data_point text, period_end date, "
             "grain text, cell_state text, canonical_concept_id bigint, concept_name text, period_id bigint, "

@@ -1,5 +1,5 @@
 """The company page serves proven cells only (audit 2026-12-25 row 9): the whole page query on Postgres, over the
-display state and analytics.shown_cell (pending 0130/0133 + 0135). A raw canonical_fact value never reaches the page.
+display state and analytics.shown_cell (migrations 0130-0143, applied by the CI database build). A raw canonical_fact value never reaches the page.
 Everything is rolled back."""
 
 from __future__ import annotations
@@ -7,7 +7,6 @@ from __future__ import annotations
 import os
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 
 import psycopg
 import pytest
@@ -15,7 +14,6 @@ import pytest
 from company_page import get_company_page_data
 from scrooner_pipeline.mapper import cell_display_state as cds
 
-PENDING = Path(__file__).resolve().parents[3] / "pipeline/db/pending"
 FY = (date(2025, 1, 1), date(2025, 12, 31))
 
 
@@ -31,19 +29,9 @@ def conn():
         connection.rollback()
 
 
-def _schema(c):
-    if c.execute("select to_regclass('analytics.shown_cell')").fetchone()[0]:
-        return
-    for number in ("0130", "0133"):
-        (path,) = PENDING.glob(f"{number}_*.sql")
-        c.execute(path.read_text())
-    c.execute(cds.proposed_0135_sql())
-
-
 @pytest.mark.integration
 def test_page_shows_proven_cells_and_no_raw_value(conn):
     c = conn
-    _schema(c)
     cid = c.execute(
         "insert into core.company (cik, company_name) values ('0000000909', 'PAGE TEST') returning id"
     ).fetchone()[0]
@@ -126,6 +114,9 @@ def test_page_shows_proven_cells_and_no_raw_value(conn):
     fact("gross_profit", Decimal(400))  # raw value, never through the resolver
     fact("stockholders_equity", Decimal(5000), "instant")
     fact("public_float", Decimal(1)) if "public_float" in concepts else None
+    # the display writer fills the serving table (0143) in the same transaction as the display state
+    with c.cursor() as cur:
+        cds.refresh_store_rows(cur, cid)
 
     page = get_company_page_data(c, "ZZPG")
 

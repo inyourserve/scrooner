@@ -106,6 +106,9 @@ class FilingStructure:
     period: date | None
     fy: int | None = None
     fp: str | None = None
+    # the filing's ONE reporting currency (ISO). "USD" until the USD layer serves (common/reporting_currency.USD_LAYER_SERVES);
+    # then the currency of the filing's anchor facts. value()/value_dim() read the prefix "USD" as "this currency".
+    currency: str = "USD"
     pre: list[PreLine] = field(default_factory=list)
     calc_children: dict[str, list[tuple[str, bool]]] = field(
         default_factory=lambda: defaultdict(list)
@@ -147,7 +150,9 @@ class FilingStructure:
         vals = [
             v
             for v in self.dim_num.get((tag, ddate, qtrs, segments), [])
-            if v.uom.upper().startswith(uom_prefix)
+            if v.uom.upper().startswith(
+                self.currency if uom_prefix == "USD" else uom_prefix
+            )
         ]
         return vals[0] if vals else None
 
@@ -162,7 +167,9 @@ class FilingStructure:
         vals = [
             v
             for v in self.num.get((tag, ddate, qtrs), [])
-            if v.uom.upper().startswith(uom_prefix)
+            if v.uom.upper().startswith(
+                self.currency if uom_prefix == "USD" else uom_prefix
+            )
         ]
         return vals[0] if vals else None
 

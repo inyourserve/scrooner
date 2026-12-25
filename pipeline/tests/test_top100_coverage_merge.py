@@ -372,7 +372,11 @@ def test_export_cli_parses_company_ids():
     assert source == mod.RANK_SOURCE
     # no option: the top 100 (ranks None), the hourly default
     assert mod.parse_args([]) == (
-        pathlib.Path("data-team/strategy"), False, None, None, mod.RANK_SOURCE
+        pathlib.Path("data-team/strategy"),
+        False,
+        None,
+        None,
+        mod.RANK_SOURCE,
     )
     assert mod.parse_args(["--ranks", "101-200"])[3] == (101, 200)
     with pytest.raises(SystemExit):
@@ -453,3 +457,39 @@ def test_an_export_appending_badge_and_sector_migrates_the_committed_header(tmp_
         and got[0]["period_end"] == "2026-01-31"
         and got[1]["badge"] == "as_printed"
     )
+
+
+def test_a_summary_with_disagree_grid_appended_merges_with_an_old_header_file(
+    tmp_path,
+):
+    """2026-12-25: the summary gains disagree_grid as its LAST column; the committed (old header) summary and a new
+    export merge both ways, the longer header wins, and old rows carry it blank."""
+    into = tmp_path / "strategy"
+    _write(into / merge.FULL, FH, [])
+    _write(
+        into / merge.SUMMARY,
+        SH,
+        [{"rank": "1", "ticker": "NVDA", "company_id": "2733"}],
+    )
+    src = tmp_path / "export"
+    _write(src / merge.FULL, FH, [])
+    _write(
+        src / merge.SUMMARY,
+        SH + ["disagree_grid"],
+        [{"rank": "2", "ticker": "AAPL", "company_id": "3", "disagree_grid": "4"}],
+    )
+    assert merge.main(["--from", str(src), "--into", str(into), "--summary-only"]) == 0
+    got = _read(into / merge.SUMMARY)
+    assert list(got[0]) == SH + ["disagree_grid"]
+    assert [(r["company_id"], r["disagree_grid"]) for r in got] == [
+        ("2733", ""),
+        ("3", "4"),
+    ]
+    # and an old-header export into the new-header committed file
+    old = tmp_path / "old"
+    _write(old / merge.FULL, FH, [])
+    _write(
+        old / merge.SUMMARY, SH, [{"rank": "1", "ticker": "NVDA", "company_id": "2733"}]
+    )
+    assert merge.main(["--from", str(old), "--into", str(into), "--summary-only"]) == 0
+    assert list(_read(into / merge.SUMMARY)[0]) == SH + ["disagree_grid"]

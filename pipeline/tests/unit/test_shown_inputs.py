@@ -16,6 +16,8 @@ from scrooner_pipeline.mapper import shown_inputs as si
 from scrooner_pipeline.metrics import provenance as prov
 from scrooner_pipeline.metrics.registry import get_registry
 
+from tests.unit.display_schema import before_display_migrations
+
 DB = Path(__file__).parents[2] / "db"
 FY = (date(2024, 1, 1), date(2024, 12, 31))
 
@@ -27,6 +29,7 @@ def _file(n: str) -> str:
 
 
 def _setup(c):
+    before_display_migrations(c)
     c.execute(_file("0130"))
     c.execute(_file("0133"))
     c.execute(cds.proposed_0135_sql())

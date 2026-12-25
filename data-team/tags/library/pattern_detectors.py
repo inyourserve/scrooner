@@ -19,6 +19,8 @@ from decimal import Decimal, InvalidOperation
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
+sys.path.insert(0, os.path.join(ROOT, 'pipeline', 'src'))
+from scrooner_pipeline.common import handoff  # noqa: E402
 RESOLVER_DIR = os.path.join(ROOT, 'data-team', 'tags', 'line_map', 'resolver')
 ROLES_CSV = os.path.join(ROOT, 'data-team', 'tags', 'line_map', 'rules', 'roles.csv')
 PATTERNS_CSV = os.path.join(HERE, 'patterns.csv')
@@ -417,7 +419,6 @@ def live_export_rows():
     url = os.environ.get('SCROONER_DATABASE_URL') or os.environ.get('DATABASE_URL')
     if not url:
         return None
-    sys.path.insert(0, os.path.join(ROOT, 'pipeline', 'src'))
     import psycopg
     from scrooner_pipeline.certification import live_export
     with psycopg.connect(url) as conn:
@@ -462,7 +463,7 @@ def main(argv=None):
     ap.add_argument('--export', help='an export CSV; default: the live top-100 display state')
     ap.add_argument('--live', action='store_true', help='run the FSN detectors (P02, P05, P06) over DATABASE_URL, read-only')
     a = ap.parse_args(argv)
-    res = [r for p in sorted(glob.glob(os.path.join(a.resolver, '*.csv'))) for r in rows_of(p)]
+    res = [r for p in handoff.files(a.resolver) for r in rows_of(str(p))]
     exp = rows_of(a.export) if a.export else live_export_rows()
     if exp is None:
         print('export detectors: no database, keeping the previous export hits')

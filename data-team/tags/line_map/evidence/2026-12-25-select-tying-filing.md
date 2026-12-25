@@ -1,7 +1,7 @@
 # X164 select the tying filing: evidence (2026-12-25)
 
 Rule (narrowed): a later cash-flow column whose sign error alone breaks its own printed totals yields to the latest earlier column that passes it
-(flag `latest_column_fails_own_tie`). Not merged. Amends doc 02 decision 12: founder typed approval in the Dhairya session (scrooner-79), 2026-12-25, quoted there.
+(flag `latest_column_fails_own_tie`). Merged to main at 04101e293 (2026-12-25). Amends doc 02 decision 12: founder typed approval in the Dhairya session (scrooner-79), 2026-12-25, quoted there.
 
 ## AMD FY2021 (cik 2488), before and after
 

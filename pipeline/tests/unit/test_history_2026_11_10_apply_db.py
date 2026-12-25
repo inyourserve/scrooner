@@ -20,8 +20,16 @@ INSERT = """insert into core.company_history_source
     values (%s, %s, %s, %s, %s, %s, %s, %s)"""
 
 
-def _seed(url: str) -> None:
+def _rows_at_apply() -> list[dict]:
+    """The CSV as applied on 2026-11-10: DuPont's Dow Chemical row was retired later (2026-12-25, 0154)."""
     rows = list(csv.DictReader(open(SOURCES)))
+    dow = next(r for r in rows if r["source_cik"] == "0000029915")
+    rows.insert(17, {**dow, "company_id": "4316", "valid_to": "2017-06-30"})
+    return rows
+
+
+def _seed(url: str) -> None:
+    rows = _rows_at_apply()
     with psycopg.connect(url) as conn:
         for cid in sorted({int(r["company_id"]) for r in rows}):
             conn.execute(
@@ -34,8 +42,14 @@ def _seed(url: str) -> None:
 
 def _run(url: str, before: Path, *extra: str) -> subprocess.CompletedProcess:
     env = {**os.environ, "DATABASE_URL": url}
+    sources = before / "sources_at_apply.csv"
+    rows = _rows_at_apply()
+    with open(sources, "w", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
     return subprocess.run(
-        [sys.executable, str(SCRIPT), str(SOURCES), str(PERIODS), str(before), *extra],
+        [sys.executable, str(SCRIPT), str(sources), str(PERIODS), str(before), *extra],
         env=env, capture_output=True, text=True, timeout=300,
     )
 

@@ -43,6 +43,7 @@ on:
     paths:
       - "data-team/tags/line_map/resolver-all110-*.csv"
       - "data-team/tags/line_map/resolver/*.csv"
+      - "data-team/strategy/handoff/resolver/**"
       - "data-team/tags/line_map/*.csv"
   # 2026-11-22: resolver-data-refresh.yml commits with GITHUB_TOKEN, whose push starts no workflow, so it dispatches this
   # one after its push. Same switches and scope; the diff base is the last successful run's head (else HEAD~1).
@@ -73,6 +74,10 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       - name: Companies whose resolver rows changed
         id: c
         run: |

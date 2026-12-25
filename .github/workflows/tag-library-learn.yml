@@ -35,15 +35,20 @@ jobs:
     name: Resolve, learn, rebuild the library
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 340
     env:
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
-      INSTANCE_MIN_INTERVAL: "0.5"
+      # no database secret: a fixed share of the reserve for such jobs (common/sec_rate.py CI_STATIC_RESERVE_RPS)
+      SCROONER_SEC_RUNNER_RPS: "0.3"
       EXTRACT_RUN: ${{ inputs.extract_run_id || github.event.workflow_run.id }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -65,7 +70,7 @@ jobs:
               csv.writer(f).writerows(tk)
           print(len(tk), 'tickers from', src)
           PY
-      - name: Instance evidence for total_debt (sec.gov only, 2 requests a second)
+      - name: Instance evidence for total_debt (sec.gov only, at this job's static share)
         run: |
           test -n "$SEC_USER_AGENT"
           python3 data-team/tags/line_map/tools/instance_evidence.py fetch out/filings.json out/instances
@@ -110,6 +115,9 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
+    env:
+      # the writer switch of common/handoff.py (rule handoff.storage@1): the same value in every writer job
+      SCROONER_RULES_ENABLED: ""
     steps:
       - uses: actions/checkout@v4
         with:
@@ -128,7 +136,10 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -q -b "$branch"
-          git add data-team/tags/library data-team/tags/cards data-team/tags/line_map/resolver
+          git add data-team/tags/library data-team/tags/cards
+          # with the files in Storage the reviewer reads them from the run's artifact: only git mode commits them
+          SINK=$(python3 pipeline/src/scrooner_pipeline/common/handoff.py mode resolver)
+          [ "$SINK" != git ] || git add data-team/tags/line_map/resolver
           if git diff --cached --quiet; then echo "library unchanged"; exit 0; fi
           git commit -q -m "Tag library rebuilt (run $GITHUB_RUN_ID, code $GITHUB_SHA)"
           git push -q origin "$branch"

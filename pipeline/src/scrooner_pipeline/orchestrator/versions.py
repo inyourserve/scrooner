@@ -1,21 +1,33 @@
 """Current versions a company's served cells are compared against (the catch-up sweep, PIPELINE.md section 3).
 
-Per company: the proof DETECTOR_VERSION, a hash of the company's resolver rows (resolver_version ignored, exactly the
+Per company: the proof DETECTOR_VERSION, a hash of the loader/writer code (LOADER_SOURCES), a hash of the company's resolver rows (resolver_version ignored, exactly the
 diff rule of scripts/ci/top100_changed.py, so a pure version bump re-runs nothing) and a hash of the filings loaded for
 it in fsn.filing. Each is read-only and cheap: files plus ONE batched query for the whole cohort.
 """
 
 from __future__ import annotations
 
+import ast
 import csv
 import hashlib
 import io
 import re
 from pathlib import Path
 
+from scrooner_pipeline.common import handoff
+
 ROOT = Path(__file__).resolve().parents[4]
 PROVE = "pipeline/src/scrooner_pipeline/proof/prove.py"
 LINE_MAP = "data-team/tags/line_map"
+# The code that decides what gets loaded and written: a fix in any of it re-runs every served company (catch-up sweep).
+# The orchestrator workflow's push paths and canary diff list the same directories (a test compares them).
+PACKAGE = "pipeline/src/scrooner_pipeline"
+LOADER_SOURCES = (
+    f"{PACKAGE}/fsn_store/**/*.py",
+    f"{PACKAGE}/fsn_store/**/*.json",
+    f"{PACKAGE}/mapper/**/*.py",
+    f"{PACKAGE}/proof/rules.py",
+)
 # Rules release each company was last resolved under. A refresh rewrites resolver/<T>.csv only when rows differ (the
 # resolver_version column ignored), so the file's own stamp cannot say "re-resolved, nothing changed": this ledger does.
 RULES_CHECKED = f"{LINE_MAP}/refresh-state/rules_checked.csv"
@@ -60,6 +72,7 @@ def behind_rules(tickers, root: Path = ROOT) -> set[str]:
     """Tickers with a resolver file whose newest release (file stamp or ledger) is older than the current rules. A file
     with an unreadable stamp counts as behind; a ticker without a file is not listed (that is resolver_missing's)."""
     want, checked, out = current_rules(root), checked_rules(root), set()
+    handoff.files(root / LINE_MAP / "resolver")  # fetch missing files together
     for t in tickers:
         p = root / LINE_MAP / "resolver" / f"{t}.csv"
         if checked.get(t, 0) >= want or not p.is_file():
@@ -80,11 +93,26 @@ def detector_version(root: Path = ROOT) -> str:
     return m.group(1)
 
 
+def loader_sha(root: Path = ROOT) -> str:
+    """Content hash of LOADER_SOURCES. Python files are hashed as their syntax tree, so a comment or formatting change
+    re-runs nothing; any other change does."""
+    h = hashlib.sha256()
+    for pattern in LOADER_SOURCES:
+        found = sorted(root.glob(pattern))
+        if not found:
+            raise RuntimeError(f"loader source {pattern} matches no file")
+        for p in found:
+            text = p.read_text(encoding="utf-8")
+            body = ast.dump(ast.parse(text)) if p.suffix == ".py" else text
+            h.update(f"{p.relative_to(root).as_posix()}\0{body}\0".encode())
+    return h.hexdigest()[:16]
+
+
 def resolver_rows_sha(ticker: str, root: Path = ROOT) -> str:
     """sha256 of the company's resolver + rules rows without the resolver_version column ('none' when it has no file)."""
     h, seen = hashlib.sha256(), False
     for rel in (f"{LINE_MAP}/resolver/{ticker}.csv", f"{LINE_MAP}/{ticker}.csv"):
-        p = root / rel
+        p = handoff.ensure(root / rel)
         if not p.is_file():
             continue
         seen = True
@@ -112,11 +140,12 @@ def filings_sha(conn, ciks: list[str]) -> dict[str, str]:
 
 def current(conn, members, root: Path = ROOT) -> dict[str, dict[str, str]]:
     """cik -> versions dict for every cohort member."""
-    det = detector_version(root)
+    det, loader = detector_version(root), loader_sha(root)
     fs = filings_sha(conn, [m.cik for m in members])
     return {
         m.cik: {
             "detector": det,
+            "loader": loader,
             "resolver_rows": resolver_rows_sha(m.ticker, root),
             "filings": fs[m.cik],
         }

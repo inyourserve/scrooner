@@ -1,5 +1,5 @@
 """fsn_store/handoff.py: what the nightly did not finish becomes orchestrator events (DB test on Postgres 16:
-SCROONER_TEST_DATABASE_URL, throwaway copy; migrations 0135/0136 from db/pending)."""
+SCROONER_TEST_DATABASE_URL, throwaway copy; migrations 0135/0136 from db/migrations)."""
 
 import json
 from pathlib import Path
@@ -15,8 +15,8 @@ DB = Path(__file__).parents[2] / "db"
 def conn(isolated_database_url):
     with psycopg.connect(isolated_database_url) as c:
         c.execute("drop schema if exists ops, fsn cascade")
-        c.execute((DB / "pending/0135_exception_queue.sql").read_text())
-        c.execute((DB / "pending/0136_pipeline_event_work_items.sql").read_text())
+        c.execute((DB / "migrations/0135_exception_queue.sql").read_text())
+        c.execute((DB / "migrations/0136_pipeline_event_work_items.sql").read_text())
         c.execute("create schema fsn; create table fsn.filing (id bigint primary key, cik text, accession text)")
         c.execute("insert into fsn.filing values (1, '0000000001', 'A-LOADED')")
         c.commit()

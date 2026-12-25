@@ -1,12 +1,17 @@
 # Top-100 coverage report (work queue)
 
+> **What the hourly export refreshes on main:** only `top100-coverage-summary.csv` (per-company rows, each with its own `as_of`; merged atomically by `scripts/ci/top100_coverage_merge.py --summary-only`).
+>
+> **Headline DISAGREE = `disagree_grid` in the summary** (display grid: FY plus FY-end instant, 2015 onward, display not HIDDEN_ROW / HIDDEN_YEAR / OUT; see the `top100_coverage.py` docstring and `data-team/PIPELINE.md` section 4). The `DISAGREE` column there is the wider class count and is not a headline.
+
 The one source of the per-cell state is the live table `analytics.cell_display_state` (with the latest `analytics.cell_proof`
 verdict). The committed per-cell `top100-coverage.csv` was deleted on 2026-12-25 (last rebuilt into git 2026-11-16).
 
 - Committed: `top100-coverage-summary.csv` (one row per company: cells, count per class, `pct_proven_plus_reason`, `note`,
   `as_of`).
 - Readers of cell rows: `pipeline/src/scrooner_pipeline/certification/live_export.py` (`live_rows`, same column names) feeds
-  `pattern_detectors.py`, `error_injection.py` and `redcells.py`; `certification/exception_queue.py` reads the two tables.
+  `pattern_detectors.py`, `error_injection.py` and `redcells.py`; `certification/exception_queue.py` reads the two tables
+  (only the companies whose display state changed since its last run; `load --apply --sync-closed --full` reads all).
   `locator_source` and `docmap_status` are not stored and are empty there.
 - Per-cell file: `PYTHONPATH=pipeline/src python3 pipeline/scripts/top100_coverage.py <out_dir>` (read-only) writes one to a
   scratch or artifact directory (git-ignored in `data-team/strategy/`); logic in

@@ -16,6 +16,7 @@ END = date(2024, 12, 31)
 
 class _Struct:
     adsh = "A-10"
+    currency = "USD"
     pre: list = []
 
     def lines_on(self, stmt):
