@@ -268,7 +268,7 @@ class ScriptedCursor:
     def execute(self, sql, params=()):
         sql = " ".join(sql.split())
         self.conn.executed.append((sql, params))
-        if "from analytics.canonical_fact cf" in sql:
+        if "from analytics.canonical_fact f" in sql and "p.fiscal_year, p.fiscal_period" in sql:
             self._rows = self.conn.bounds_rows
         elif "max(lf.period_of_report)" in sql:  # expected period (staleness SQL)
             self._rows = [(self.conn.expected,)]

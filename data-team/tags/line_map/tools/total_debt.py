@@ -42,6 +42,34 @@ NOTE_REF_LB = re.compile(r'(?i)\(\s*notes?\s*[\w.,\s&-]*\)')
 OP_LEASE_LB = re.compile(r'(?i)\blease (liabilit(y|ies)|obligations?)\b')
 FIN_LEASE_LB = re.compile(r'(?i)finance|financing|capital')
 FIN_LEASE_FACT = re.compile(r'^(FinanceLease|CapitalLease)')
+# D24 (Dhairya 2026-12-25 under delegation; founder perimeter 2026-11-04): a BS liability line whose label names a finance or capital lease
+# or a financing obligation (build-to-suit 'Financing obligation, leased facility' CRM FY2018; 'Lease and other financing obligations'
+# NEM FY2019) is debt, custom or us-gaap tag; a label that also names an operating lease is excluded and X160 still applies
+FIN_OBL_LB = re.compile(r'(?i)\b(financ(e|ing)[- ]lease|capital[- ]lease|financing obligations?|build[- ]to[- ]suit)\b')
+NOT_FIN_OBL_LB = re.compile(r'(?i)operating|\btotal\b|accrued|accounts payable|other (current |non-?current |long-term )?liabilit|interest|deferred|right[- ]of[- ]use')
+D23_TOTALS = ('LongTermDebt', 'DebtInstrumentCarryingAmount', 'DebtLongtermAndShorttermCombinedAmount', 'LongTermDebtNoncurrent', 'ShortTermBorrowings')
+LEASE_TAG = re.compile(r'(?i)lease')
+# a maturity schedule or a fair-value / hedge figure is not the note's instrument list (WFC FY2015-17: LongTermDebt = maturities by
+# year, and WFC keeps capital leases inside its debt-note total)
+NOT_INSTRUMENT = re.compile(r'(?i)Maturit|Repayment|FairValue|Hedg|DueIn|DueAfter')
+
+
+def d23_tie(arcs, col_vals, claimed):
+    """D23 (Dhairya 2026-12-25 under delegation): the debt note's total ties EXACTLY to its listed components and none of them is a
+    lease -> a note capital lease is outside that total. Evidence: a calc group of a debt total (D23_TOTALS) whose every child has an
+    undimensioned value in the column, at least two children, no child a lease element or a claimed face node (the current/noncurrent
+    split of the same total is not an instrument list), the children sum exactly to the total, and the
+    total equals the claimed debt (sum of the claimed nodes) or one claimed node. Returns the flag text, or None."""
+    for t in D23_TOTALS:
+        tv = col_vals.get(t)
+        if tv is None or t not in arcs: continue
+        if tv != sum(claimed.values(), D(0)) and tv not in claimed.values(): continue
+        for grp, ch in arcs[t].items():
+            # the note's instrument list, not the face's current/noncurrent split of the same total (a claimed node as a child)
+            if len(ch) < 2 or any(LEASE_TAG.search(c) or NOT_INSTRUMENT.search(c) or c in claimed for c, _ in ch) or any(c not in col_vals for c, _ in ch): continue
+            if sum((col_vals[c] * w for c, w in ch), D(0)) == tv:
+                return f"D23 tie: {t} {tv} = " + ' + '.join(f'{c} {col_vals[c]}' for c, _ in ch) + ' (calc group ' + str(grp) + ', no lease component)'
+    return None
 def operating_lease_line(lb, facts):
     """X160 (BKTI 2022, population audit 2026-12-21): a face line labelled as a lease liability that names neither finance nor capital, in a
     filing with no finance/capital lease fact in the column, is the operating lease liability; operating leases are not debt (doc 02 perimeter:
@@ -80,6 +108,8 @@ def run(filings, vals, flloc):
                 cand.append((l, 'debt from affiliates/related parties: the own label names debt'))   # TMUS 'Long-term debt to affiliates'
             elif l['custom'] and (LABEL_DEBT.search(l['lb']) or LABEL_DEBT.search(header)) and not re.search(r'(?i)interest|operating', l['lb'] + ' ' + l['tag']):
                 cand.append((l, 'custom line, debt label' + ('' if LABEL_DEBT.search(l['lb']) else f" (under header '{header}')")))
+            elif FIN_OBL_LB.search(NOTE_REF_LB.sub(' ', l['lb'])) and not NOT_FIN_OBL_LB.search(l['lb']) and l['val'] is not None:
+                cand.append((l, f"D24: face liability line labelled as a finance/capital lease or financing obligation ('{l['lb']}')"))
         # a debt total whose calc children include fed funds purchased / repos (COF 'Total other debt'): its other children
         # replace it when every child is printed on the face; when the repo part is not printed separately, the line is combined
         onbs0 = {l['tag']: l for l in lines if l['val'] is not None}
@@ -140,6 +170,19 @@ def run(filings, vals, flloc):
                 fv = next(v for t, v, *_ in nodes if t == face_parts[0]); tot_ = vv[col].get(fam)
                 ov = tot_ - fv if tot_ is not None and tot_ >= fv else vv[col].get(other)
                 pars = lease_parent.get(other, set())
+                if ov is None and fam == 'CapitalLeaseObligations':
+                    # D22 (YUMC FY2016-18): the other part exists only located by a BalanceSheetLocationAxis member (FSN drops it):
+                    # outside debt -> added as the instance part, a debt member -> inside, skipped (D12 rule 1, one figure per member)
+                    located = sorted({(m, v) for t, m, v in (LEASES.get(f['a']) or {}).get(col, []) if t == other and m and '=' not in m})
+                    for m, v in located:
+                        name = m.rpartition(':')[2]
+                        name = name[:-len('Member')] if name.endswith('Member') and name != 'Member' else name
+                        if DEBT_MEMBER.search(name):
+                            flags.append(f'{other} located in a debt line ({name}): not added')
+                        else:
+                            nodes.append((f'{other}[BalanceSheetLocation={name}]', v, 'NOTE',
+                                          f"the other part of the face {face_parts[0]}, located in {name} (instance BalanceSheetLocationAxis): outside debt (D22)"))
+                    if located: continue
                 if ov and fam == 'CapitalLeaseObligations' and not (pars and pars & set(onbs) and not pars & tags):
                     # pre-842: absence is not evidence (CVX keeps current capital leases in short-term debt); a non-debt calc parent is
                     flags.append(f'READER CHECK: {other} {ov} beside the face {face_parts[0]} with no location member or non-debt calc parent: not added')
@@ -177,7 +220,7 @@ def run(filings, vals, flloc):
             #   4. none of these: not added, flagged READER CHECK (absence is not evidence: TMUS/WFC/CVS/DIS keep them in debt)
             lf = (LEASES.get(f['a']) or {}).get(col, [])
             if not on_face_lease and not fl:
-                cap_loc = [(t, m, v) for t, m, v in lf if t.startswith('CapitalLeaseObligations') and m]
+                cap_loc = [(t, m, v) for t, m, v in lf if t.startswith('CapitalLeaseObligations') and m and '=' not in m]
                 cap_und = {t: v for t, m, v in lf if t.startswith('CapitalLeaseObligations') and not m}
                 # the balance-sheet amount is the present value split current + noncurrent; a CapitalLeaseObligations total beside
                 # both parts can be the gross minimum payments (AMZN 2015: 7,452 gross = 7,239 present value + 213 imputed interest)
@@ -222,10 +265,18 @@ def run(filings, vals, flloc):
                             nodes += [(t, vv[col].get(t, cap_und.get(t)), 'NOTE', why_) for t in cl_parts]
                         else:
                             nodes.append(('CapitalLeaseObligations', cl, 'NOTE', why_))
+                    elif (tie := d23_tie(arcs, vv[col], {t: v for t, v, *_ in nodes})):
+                        # D23: the debt note's total ties exactly to non-lease components, so the capital lease is outside it
+                        why_ = f'pre-842 capital lease outside the debt total ({tie})'
+                        if cl_parts:
+                            nodes += [(t, vv[col].get(t, cap_und.get(t)), 'NOTE', why_) for t in cl_parts]
+                        else:
+                            nodes.append(('CapitalLeaseObligations', cl, 'NOTE', why_))
                     else:
                         # no location evidence: TMUS, WFC, CVS and DIS keep capital leases inside their debt-note
-                        # totals, so absence is not evidence for capital leases; a reader decides
-                        flags.append(f'READER CHECK: capital lease {cl} in a note with no location member, calc arc or lease-named debt line: not added')
+                        # totals, so absence is not evidence for capital leases; a reader decides (D23 needs an exact tie)
+                        flags.append(f'READER CHECK: capital lease {cl} in a note with no location member, calc arc, lease-named debt line or exact debt-note tie: not added')
+            nodes += slb_current(nodes, (LEASES.get(f['a']) or {}), col)
             # Dhairya 2026-11-16 (AMZN): (a) the current portion of long-term debt is debt wherever it is printed: a claim of the
             # noncurrent element with no current debt part takes the note's LongTermDebtCurrent (AMZN prints it inside 'Accrued expenses
             # and other'), unless a calc arc places it inside a claimed line; (b) pre-842 build-to-suit 'finance lease obligations' are
@@ -247,11 +298,51 @@ def run(filings, vals, flloc):
                             tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes),
                             r_pages='+'.join(loc_ for _, _, loc_, _ in nodes), value=str(total) if nodes else '', flags='; '.join(flags), fl_loc=loc or ''))
     return out
+SLB_AXIS = 'SaleLeasebackTransactionDescriptionAxis'
+
+
+def _month_end(d):
+    """The FSN column of an instance date (the SEC's month-end rounding: 2017-07-01 -> 2017-06-30)."""
+    import calendar
+    from datetime import timedelta
+    d = date.fromisoformat(d)
+    return (d.replace(day=1) - timedelta(days=1) if d.day <= 15 else d.replace(day=calendar.monthrange(d.year, d.month)[1])).isoformat()
+
+
+def slb_current(nodes, by_date, col):
+    """RULEBOOK D21 (ruling 2026-12-25, VIAV FY2017 960.1M): a failed sale-leaseback's financing obligation is debt, current
+    and noncurrent. When the claim takes the undimensioned CapitalLeaseObligationsNoncurrent and no current capital lease, and
+    the instance tags CapitalLeaseObligationsCurrent ONLY per SaleLeasebackTransactionDescriptionAxis member, each member's
+    current fact is added as the part 'CapitalLeaseObligationsCurrent[SaleLeasebackTransactionDescription=Member]', provided the
+    same members' noncurrent facts sum exactly to the taken noncurrent (the members partition that one obligation)."""
+    nc = [v for t, v, *_ in nodes if t == 'CapitalLeaseObligationsNoncurrent']
+    if len(nc) != 1 or any(t.startswith('CapitalLeaseObligationsCurrent') or t == 'CapitalLeaseObligations' for t, *_ in nodes):
+        return []
+    cur, non = {}, {}
+    for d, facts in by_date.items():
+        if _month_end(d) != col: continue
+        for t, m, v in facts:
+            if not m.startswith(SLB_AXIS + '='): continue
+            mem = m.split('=', 1)[1]
+            if t == 'CapitalLeaseObligationsCurrent': cur[mem] = v
+            elif t == 'CapitalLeaseObligationsNoncurrent': non[mem] = v
+    if not cur or set(cur) - set(non) or sum(non.values(), D(0)) != nc[0]:
+        return []
+    out = []
+    for mem, v in sorted(cur.items()):
+        name = mem.rpartition(':')[2]
+        name = name[:-len('Member')] if name.endswith('Member') and name != 'Member' else name
+        out.append((f"CapitalLeaseObligationsCurrent[SaleLeasebackTransactionDescription={name}]", v, 'NOTE',
+                    'current portion of a failed sale-leaseback financing obligation, tagged per transaction only (D21)'))
+    return out
+
+
 def load_evidence(root=None, cache_dir=None):
     """Committed instance evidence (SEC instances; FSN drops these dimensioned/extensible-list facts):
     - finance-lease location (FinanceLeaseLiability*StatementOfFinancialPositionExtensibleList): exam/eras/inputs-notes-eras.jsonl per
       accession, exam/inputs/notes.jsonl for the latest 10-K of each company ('FY0:' + cik);
-    - pre-842 capital leases by BalanceSheetLocationAxis: line_map/_lease-locations-pre842-2026-11-14.csv (fills LEASES).
+    - pre-842 capital leases by BalanceSheetLocationAxis: line_map/_lease-locations-pre842-2026-11-14.csv (fills LEASES);
+    - sale-leaseback obligations by SaleLeasebackTransactionDescriptionAxis: line_map/_debt-sale-leaseback-instance-2026-12-25.csv (D21).
     Plus the per-accession instance cache of standard_run (instance_evidence.py, cache_dir) for every other filing.
     Returns flloc."""
     import os
@@ -271,7 +362,19 @@ def load_evidence(root=None, cache_dir=None):
     for a, v in cf.items(): flloc.setdefault(a, v)
     for a, v in cl.items():
         if a not in LEASES: LEASES[a] = v
+    load_slb(root)   # after the cache, so these rows never hide its facts
     return flloc
+
+
+def load_slb(root=None):
+    """Sale-leaseback financing obligations tagged per transaction (D21) from the committed instance evidence, into LEASES
+    as (tag, 'SaleLeasebackTransactionDescriptionAxis=member', value) under the FSN month-end column."""
+    import os
+    root = root or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
+    for r in csv.DictReader(open(os.path.join(root, 'line_map', '_debt-sale-leaseback-instance-2026-12-25.csv'))):
+        k = (r['tag'], f"{SLB_AXIS}={r['member']}", D(r['value']))
+        cell = LEASES.setdefault(r['adsh'], {}).setdefault(r['ddate'], [])
+        if k not in cell: cell.append(k)
 def total_debt_all(filings, vals, tick, cache_dir=None):
     """total_debt rows for every filing (own and comparative column) from the standard extract (vals: standard_inputs.debt_vals) and the
     committed instance evidence; the former total_debt_all.csv."""

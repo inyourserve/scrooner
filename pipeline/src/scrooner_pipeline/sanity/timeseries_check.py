@@ -35,9 +35,9 @@ from decimal import Decimal
 import psycopg
 import structlog
 
+from scrooner_pipeline.common.served_names import served_name
 from scrooner_pipeline.common.config import settings
 from scrooner_pipeline.db.connection import run_write_with_reconnect
-from scrooner_pipeline.yfinance_financials.line_item_map import CONCEPT_FOR_COMPARISON
 
 logger = structlog.get_logger()
 
@@ -226,9 +226,7 @@ def run_concept(
         SEVERITY_OUTLIER: 0,
         SEVERITY_SIGN_VIOLATION: 0,
     }
-    concept_id = _canonical_concept_id(
-        conn, CONCEPT_FOR_COMPARISON.get(concept_name, concept_name)
-    )
+    concept_id = _canonical_concept_id(conn, served_name(concept_name))
     pairs = _load_yoy_pairs(conn, concept_id, company_id)
     stats["considered"] = len(pairs)
 

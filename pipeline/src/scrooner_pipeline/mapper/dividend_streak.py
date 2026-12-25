@@ -29,7 +29,9 @@ from datetime import date
 import psycopg
 import structlog
 
+from scrooner_pipeline.mapper import shown_source
 from scrooner_pipeline.common.errors import log_error, safe_rollback
+from scrooner_pipeline.mapper.served_inputs import metrics_to_keep
 
 logger = structlog.get_logger()
 
@@ -48,11 +50,11 @@ def _load_fy_history(
 ) -> dict[int, float]:
     with conn.cursor() as cur:
         cur.execute(
-            """
+            f"""
             select p.fiscal_year, cf.value
-            from analytics.canonical_fact cf
+            from {shown_source.fact_relation()} cf
             join core.period p on p.id = cf.period_id
-            where cf.company_id = %s and cf.canonical_concept_id = %s and p.fiscal_period = 'FY'
+            where cf.company_id = %s{shown_source.value_filter()} and cf.canonical_concept_id = %s and p.fiscal_period = 'FY'
             """,
             (company_id, concept_id),
         )
@@ -68,10 +70,10 @@ def _fy_period_dates(
 ):
     with conn.cursor() as cur:
         cur.execute(
-            """
-            select p.start_date, p.end_date from analytics.canonical_fact cf
+            f"""
+            select p.start_date, p.end_date from {shown_source.fact_relation()} cf
             join core.period p on p.id = cf.period_id
-            where cf.company_id = %s and cf.canonical_concept_id = %s and p.fiscal_period = 'FY' and p.fiscal_year = %s
+            where cf.company_id = %s{shown_source.value_filter()} and cf.canonical_concept_id = %s and p.fiscal_period = 'FY' and p.fiscal_year = %s
             limit 1
             """,
             (company_id, concept_id, fiscal_year),
@@ -105,6 +107,10 @@ def calculate_streak_for_company(
         while (fy - 1) in history and history[fy] > history[fy - 1]:
             streak += 1
             fy -= 1
+        reason = None
+        # flag on: stopping at a missing year while older years are proven means the year is unproven, not the end
+        if shown_source.enabled() and (fy - 1) not in history and min(history) < fy - 1:
+            reason = f"input_not_served:dividends_per_share({fy - 1})"
         period = _fy_period_dates(conn, company_id, concept_id, latest_fy)
         start, end = period if period else (date.today(), date.today())
         rows.append(
@@ -114,12 +120,14 @@ def calculate_streak_for_company(
                 "period_start": start,
                 "period_end": end,
                 "period_label": "FY",
-                "value": streak,
-                "is_null_reason": None,
+                "value": None if reason else streak,
+                "is_null_reason": reason,
                 "source_fact_ids": None,
             }
         )
 
+    if metrics_to_keep(conn, company_id, [metric_id], rows, "period_label = 'FY'"):
+        return {"computed": 0, "null": 0}
     with conn.cursor() as cur:
         cur.execute(
             "delete from analytics.metric_value where company_id = %s and metric_definition_id = %s and period_label = 'FY'",

@@ -17,7 +17,6 @@ The pattern: the stages exist, but changes do not flow through to every company 
 
 | # | Stage | Finding | Evidence | Fix (existing module) | Gate |
 |---|---|---|---|---|---|
-| 1 | 3 | Rule releases do not reach most companies: 4,402 of 4,797 resolver files at rules .97, rules at .104 | `git grep` of resolver files; `orchestrator/versions.py` ignores `resolver_version` | producer queues files below the current rules version into the resolver-data-refresh drain | code |
 | 2 | 1 | Skipped SEC index days never recovered: 8 of the last 17 business days never indexed (WMT Q3 10-Q absent) | `jobs/incremental.py:63-102` takes one date per run | process every published date after the last indexed one; freshness gate fails on a missing business day | code |
 | 3 | 1 | Nightly refresh red 17 nights: `fsn_store/new_path.py:41` 15 s timeout fails six stages; metric stages still run | runs 50353013341, 51648607181 | index-served or once-per-run read; stop metric stages after an upstream failure | code (+index migration) |
 | 4 | 1 | A normalizer outage over 4 days loses filings: 215 of 223 filings indexed 2026-11-10 never reached `core.filing` | `reprocess_recent_filers.sh:151` | select raw-index accessions absent from core, no date window | code |
@@ -30,7 +29,6 @@ The pattern: the stages exist, but changes do not flow through to every company 
 | 11 | 6 | Unproven reads with the flag on: market-cap shares, five side writers, quick ratio (missing inventory as zero), EV without debt or cash | `price_metrics.py:303-338`; `expanded_metrics.py:456,891` | route through `shown_source.fact_relation()`; withhold with a reason | code |
 | 12 | 3 | One failed calc check quarantines the whole filing: 1,466 filings, 593 companies, about 34,800 valued rows | `structural_loader.quarantined()` | scope to the failing check's statement | code (S on the fix) |
 | 13 | 3-4 | `era_unmapped` (106k) and `no_docmap` (15k) are catch-all labels over at least eight causes | 1,043-cell sample | reason code from the resolver row in `era_gap_blanks` | code |
-| 14 | 3 | Loader and writer versions are untracked: a loader fix re-runs no company | `versions.current()` | add a loader version and the push paths | code |
 | 15 | M5 | Queue sync cannot finish: `LIVE_DISAGREE_SQL` scans all 6M `cell_proof` rows (20 companies took 10 s) | `exception_queue.py:320` | per-company batches or start from DISAGREE rows | code |
 | 16 | M4 | Dead and deferred items are never re-planned; `db_transient` missing from the retry list; lease has no owner check | `planner.py:385-456`; `worker.py:138,361-508` | sweep re-queues transient dead letters; `locked_by` in finish | code |
 | 17 | M4 | Programs' `PGOPTIONS` timeouts are ignored by the pooler (effective 2 min): dead-letter storms | `show statement_timeout` probe | issue `set statement_timeout` in-session | code |

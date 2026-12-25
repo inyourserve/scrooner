@@ -94,7 +94,11 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # literal "USD" in find_value / uom_matches / _finish / dims; while common/reporting_currency.USD_LAYER_SERVES is False that currency
 # is always "USD", so every verdict is unchanged (test_proof_native_currency pins the switch-off path). When the switch is flipped,
 # non-USD filings are proved for the first time: bump DETECTOR_VERSION in that same change (re-proves every cell).
-PINNED_HASH = "f5724a5368420f9e809bd307179266cf337103c6f1680865daaaf726e2e87236"
+# 2026-12-25 (RULEBOOK D21, VIAV): re-pinned at the same floor; common/instance_facts.py also reads the committed
+# sale-leaseback evidence (SaleLeasebackTransactionDescriptionAxis members) and perimeter.instance_missing skips any axis but
+# BalanceSheetLocation. No existing verdict changes: a lookup hits the new rows only for a part naming their segments (no
+# claim carried one before), and no transaction member ever read as an outside-debt location (names hold no 'Liabilit').
+PINNED_HASH = "c2fee249abc57e8bb00d8d24e4032b71726518c9fd15ca3f122317711a023796"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "perimeter": (

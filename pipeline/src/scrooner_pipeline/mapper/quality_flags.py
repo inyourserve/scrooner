@@ -33,7 +33,9 @@ from decimal import Decimal
 import psycopg
 import structlog
 
+from scrooner_pipeline.mapper import shown_source
 from scrooner_pipeline.common.errors import log_error, safe_rollback
+from scrooner_pipeline.mapper.served_inputs import metrics_to_keep
 
 logger = structlog.get_logger()
 
@@ -65,11 +67,11 @@ def _load_fy_facts(
     id_to_name = {v: k for k, v in concept_ids.items()}
     with conn.cursor() as cur:
         cur.execute(
-            """
+            f"""
             select cf.canonical_concept_id, p.fiscal_year, cf.value
-            from analytics.canonical_fact cf
+            from {shown_source.fact_relation()} cf
             join core.period p on p.id = cf.period_id
-            where cf.company_id = %s and cf.canonical_concept_id = any(%s) and p.fiscal_period = 'FY'
+            where cf.company_id = %s{shown_source.value_filter()} and cf.canonical_concept_id = any(%s) and p.fiscal_period = 'FY'
             """,
             (company_id, list(concept_ids.values())),
         )
@@ -85,11 +87,11 @@ def _fy_period_dates(
 ):
     with conn.cursor() as cur:
         cur.execute(
-            """
+            f"""
             select p.start_date, p.end_date
-            from analytics.canonical_fact cf
+            from {shown_source.fact_relation()} cf
             join core.period p on p.id = cf.period_id
-            where cf.company_id = %s and cf.canonical_concept_id = %s and p.fiscal_period = 'FY' and p.fiscal_year = %s
+            where cf.company_id = %s{shown_source.value_filter()} and cf.canonical_concept_id = %s and p.fiscal_period = 'FY' and p.fiscal_year = %s
             limit 1
             """,
             (company_id, anchor_concept_id, fiscal_year),
@@ -232,14 +234,22 @@ def calculate_quality_flags_for_company(
             while fy in facts["net_income"] and facts["net_income"][fy] > 0:
                 streak += 1
                 fy -= 1
+            reason = None
+            # flag on: a hole with proven years below it is an unproven year, not the start of the streak
+            if (
+                shown_source.enabled()
+                and fy not in facts["net_income"]
+                and min(facts["net_income"]) < fy
+            ):
+                reason = f"input_not_served:net_income({fy})"
             rows.append(
                 _row(
                     company_id,
                     metric_ids["profitable_streak_years"],
                     start,
                     end,
-                    Decimal(streak),
-                    None,
+                    None if reason else Decimal(streak),
+                    reason,
                 )
             )
 
@@ -299,8 +309,11 @@ def calculate_quality_flags_for_company(
                     )
                 )
 
+    target_ids = list(metric_ids.values())
+    kept = metrics_to_keep(conn, company_id, target_ids, rows, "period_label = 'FY'")
+    target_ids = [i for i in target_ids if i not in kept]
+    rows = [r for r in rows if r["metric_definition_id"] not in kept]
     with conn.cursor() as cur:
-        target_ids = list(metric_ids.values())
         cur.execute(
             "delete from analytics.metric_value where company_id = %s and metric_definition_id = any(%s) and period_label = 'FY'",
             (company_id, target_ids),

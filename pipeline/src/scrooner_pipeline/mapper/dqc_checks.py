@@ -24,6 +24,8 @@ from typing import Callable
 
 import psycopg
 
+from scrooner_pipeline.common.cell_contract import base_name
+from scrooner_pipeline.common.served_names import served_name
 from scrooner_pipeline.mapper import company_tag_map as ctm
 
 DEFAULT_CSV = (
@@ -178,10 +180,6 @@ class Ctx:
         ]
 
 
-def _base(name: str) -> str:
-    return name[: -len("_resolved")] if name.endswith("_resolved") else name
-
-
 def _taxonomy(tag: str) -> str:
     return "dei" if tag.startswith("Entity") else "us-gaap"
 
@@ -208,8 +206,12 @@ def load_context(
         for name, ccid, pid, start, end, ptype, value in cur.fetchall():
             cell = Cell(name, ccid, pid, start, end, ptype, Decimal(value))
             ctx.cell_by_name[(name, pid)] = cell
-            # ordered by name: a plain concept comes before its _resolved twin; the first cell is the value compared
-            ctx.by_dp.setdefault(_base(name), {}).setdefault(pid, []).append(cell)
+            ctx.by_dp.setdefault(base_name(name), {}).setdefault(pid, []).append(cell)
+        # the first cell of a data point is the value compared: the SERVED concept's, when there is one
+        for dp, by_period in ctx.by_dp.items():
+            served = served_name(dp)
+            for cells in by_period.values():
+                cells.sort(key=lambda c: c.concept != served)
         cur.execute(
             """
             select cc.name, cf.period_id, c.tag, f.value, f.id

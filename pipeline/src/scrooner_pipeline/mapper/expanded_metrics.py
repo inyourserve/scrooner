@@ -37,7 +37,6 @@ import structlog
 
 from scrooner_pipeline.common.config import settings
 from scrooner_pipeline.common.errors import log_error, safe_rollback
-from scrooner_pipeline.mapper.served_inputs import load_served_concept_ids
 from scrooner_pipeline.mapper import rule_flags, shown_source, ttm_guards
 from scrooner_pipeline.mapper.reason_store import (
     BlankReason,
@@ -125,8 +124,12 @@ OUTPUT_METRIC_NAMES = frozenset(
 
 
 def _load_concept_ids(conn: psycopg.Connection, names: set[str]) -> dict[str, int]:
-    """data point -> the SERVED concept's id (see mapper/served_inputs)."""
-    return load_served_concept_ids(conn, names)
+    with conn.cursor() as cur:
+        cur.execute(
+            "select name, id from analytics.canonical_concept where name = any(%s)",
+            (sorted(names),),
+        )
+        return dict(cur.fetchall())
 
 
 def _latest_metric_value(
@@ -477,6 +480,26 @@ def _shares_outstanding_now_and_1y_ago(
             if FULL_YEAR_MIN_DAYS <= age_days <= FULL_YEAR_MAX_DAYS:
                 return now_value, value
     return now_value, None
+
+
+def _not_presented(
+    conn: psycopg.Connection, company_id: int, concept_id: int | None
+) -> bool:
+    """Flag on only: the newest shown cell of the concept says the filing does not present the line."""
+    if concept_id is None:
+        return False
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""
+            select cf.cell_state from {shown_source.fact_relation()} cf
+            where cf.company_id = %s and cf.canonical_concept_id = %s
+            order by cf.period_end desc
+            limit 1
+            """,
+            (company_id, concept_id),
+        )
+        row = cur.fetchone()
+    return row is not None and row[0] == "not_presented"
 
 
 LATEST_WINDOW_SQL = """
@@ -995,34 +1018,36 @@ def calculate_expanded_metrics_for_company(
         ):
             rows.append(_row(m, None, "missing:market_cap"))
     else:
-        enterprise_value = market_cap
+        enterprise_value: Decimal | None = market_cap
         if total_debt_hit is not None:
             enterprise_value += total_debt_hit[0]
         if cash_hit is not None:
             enterprise_value -= cash_hit[0]
-        ev_reason = (
-            None
-            if (total_debt_hit is not None and cash_hit is not None)
-            else "partial:missing_debt_or_cash"
-        )
+        # EV without debt or cash is a different number, not a partial one: no value.
+        if total_debt_hit is None or cash_hit is None:
+            enterprise_value = None
 
         # EV/EBITDA
-        if ebitda_ttm is None:
+        if enterprise_value is None:
+            rows.append(_row("ev_ebitda", None, "missing:total_debt_or_cash"))
+        elif ebitda_ttm is None:
             rows.append(_row("ev_ebitda", None, no_ebitda))
         elif ebitda_ttm == 0:
             rows.append(_row("ev_ebitda", None, "zero_denominator"))
         elif ebitda_ttm < 0:
             rows.append(_row("ev_ebitda", None, "negative_ratio_undefined"))
         else:
-            rows.append(_row("ev_ebitda", enterprise_value / ebitda_ttm, ev_reason))
+            rows.append(_row("ev_ebitda", enterprise_value / ebitda_ttm, None))
 
         # EV/Sales -- reuses revenue_ttm, already computed price-independently above.
-        if revenue_ttm is None:
+        if enterprise_value is None:
+            rows.append(_row("ev_sales", None, "missing:total_debt_or_cash"))
+        elif revenue_ttm is None:
             rows.append(_row("ev_sales", None, "missing:revenue_ttm"))
         elif revenue_ttm == 0:
             rows.append(_row("ev_sales", None, "zero_denominator"))
         else:
-            rows.append(_row("ev_sales", enterprise_value / revenue_ttm, ev_reason))
+            rows.append(_row("ev_sales", enterprise_value / revenue_ttm, None))
 
         # PEG = Trailing P/E / EPS Growth Rate (as a percentage number)
         trailing_pe = _latest_metric_value(conn, company_id, metric_ids["trailing_pe"])
@@ -1070,8 +1095,26 @@ def calculate_expanded_metrics_for_company(
         # genuine degenerate case, e.g. zero shares_outstanding captured).
         # buyback_yield above already guards this with market_cap == 0 --
         # this direct division needs the same guard, not just a None check.
+        unproven = [
+            name
+            for name, ttm in (
+                ("dividends_paid", dividends_ttm_tsy),
+                ("share_buybacks", buybacks_ttm_tsy),
+            )
+            if ttm is None
+            and shown_source.enabled()
+            and not _not_presented(conn, company_id, concept_ids.get(name))
+        ]
         if market_cap == 0:
             rows.append(_row("total_shareholder_yield", None, "zero_denominator"))
+        elif unproven:
+            rows.append(
+                _row(
+                    "total_shareholder_yield",
+                    None,
+                    "input_not_served:" + ",".join(unproven),
+                )
+            )
         elif tsy_block:
             # RF-02 v2: a stale, unevidenced-zero or misaligned component hides
             # the composite; every offending component is named in the reason.

@@ -223,3 +223,11 @@
   .filing-groups { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .ui-tooltip__content { transition: none; } }
+
+/* Launch rule: a statement cell shows a number only when verified (pipeline common/display_gate.py). */
+.financial-table .cell-unverified { display: inline-block; padding: 1px 6px; border: 1px dashed var(--ds-color-border-default); border-radius: var(--ds-radius-sm); color: var(--ds-color-text-muted); font-size: var(--ds-font-size-12); font-weight: var(--ds-font-weight-medium); white-space: nowrap; cursor: help; }
+.financial-table .cell-badge { margin-left: 2px; color: var(--ds-color-text-muted); font-size: 0.7em; cursor: help; }
+.statement-verify-note { margin-top: var(--ds-space-2); color: var(--ds-color-text-muted); font-size: var(--ds-font-size-12); }
+.statement-verify-note ul { margin: var(--ds-space-1) 0 0; padding-left: 1.1em; }
+.statement-verify-note li + li { margin-top: 2px; }
+.statement-verify-note strong { color: var(--ds-color-text-primary); font-weight: var(--ds-font-weight-medium); }

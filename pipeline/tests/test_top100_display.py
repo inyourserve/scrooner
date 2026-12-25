@@ -142,6 +142,7 @@ def test_verifier_certified_is_the_latest_registry_verdict(tmp_path):
     assert [s["gate_ready"] for s in out] == ["yes"] * 4
     assert t100.SUMMARY_DISPLAY_COLS[-2:] == ["gate_ready", "verifier_certified"]
 
+
 def test_structural_not_presented_is_rejected_for_one_year_of_a_row_shown_elsewhere():
     """Rulings 2026-11-21 item 14 (GILD total_liabilities FY2015): the class means the row is never reported."""
     rows = [
@@ -152,8 +153,29 @@ def test_structural_not_presented_is_rejected_for_one_year_of_a_row_shown_elsewh
     ]
     t100.apply_display(rows)
     t15 = rows[0]
-    assert t15["display"] == "OPEN" and t15["class"] == "BLANK" and t15["hide_class"] == ""
+    assert (
+        t15["display"] == "OPEN" and t15["class"] == "BLANK" and t15["hide_class"] == ""
+    )
     assert t15["reason_code"] == t100.NOT_PRESENTED_BUT_SHOWN
     # a row never reported in any year keeps the class and is hidden as before
     assert rows[2]["display"] == rows[3]["display"] == "HIDDEN_ROW"
     assert rows[2]["class"] == "REASON"
+
+
+def test_headline_disagree_counts_only_cells_a_user_could_be_shown():
+    # the headline DISAGREE is the display grid: class DISAGREE and display SHOWN_VALUE or OPEN; a hidden DISAGREE cell
+    # (HIDDEN_ROW / HIDDEN_YEAR) is in the wide `DISAGREE` class column but not the headline (`disagree_grid`)
+    class Co:
+        rank, ticker, company_id = 1, "T", 1
+
+    rows = [
+        _cell("a", 2020, "DISAGREE", "x"),
+        _cell("b", 2020, "DISAGREE", "x"),
+        _cell("c", 2020, "DISAGREE", "x"),
+        _cell("d", 2020, "PROVEN"),
+    ]
+    for r, disp in zip(rows, ("OPEN", "HIDDEN_ROW", "HIDDEN_YEAR", "SHOWN_VALUE")):
+        r["display"] = disp
+    s = t100.summarize(rows, [Co()], {}, "x")[0]
+    assert s["DISAGREE"] == 3
+    assert s["disagree_grid"] == 1
