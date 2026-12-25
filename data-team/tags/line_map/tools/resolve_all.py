@@ -630,6 +630,29 @@ def _costs_tie(onf, arcs, costs, pt, keep):
     return abs(total - pt['val']) <= resolve_is.tol(total, pt['val'], rev['val'], costs['val'], *[l['val'] for l in keep])
 
 
+def _note_candidate(row, facts, onf, m):
+    """X219: the served interest or other-income cell read from the column filing's own note facts when that column prints the line
+    combined or not at all: the cell's elements, each undimensioned with one value for the period in that filing, none on its face."""
+    if m is not None and m['value'] is not None: return None   # the column prints a line of its own: the face decides
+    got = _replay(row, facts)
+    if got is None or any('[' in t or t in onf for _, t, _, _ in got[1]): return None
+    return dict(status='mapped' if len(got[1]) == 1 else 'component_sum', value=got[0], parts=[(w, t, v, 'NOTE') for w, t, v, _ in got[1]],
+                tags='+'.join(t for _, t, _, _ in got[1]), note=True, taken=True)
+
+
+def _note_ties(v, taken):
+    """X219: OI + other - interest expense + interest income = pretax within half a print unit per term, the unit being the finest a
+    face term shows (a round 340M pretax does not widen it); and no note figure may be one the face lines already hold (XYL FY2016:
+    408 + 2 - 70 = 340 ties without the 2M interest income note, so the note is inside the other-income line)."""
+    signs = dict(operating_income=1, other_income_expense_net=1, income_before_tax=-1, interest_expense=-1, interest_income=1)
+    if v.get('operating_income') is None or v.get('income_before_tax') is None: return False
+    keys = [k for k in signs if v.get(k) is not None]
+    scale = min(_unit(v[k]) for k in keys if k not in taken and v[k])
+    total = sum(signs[k] * v[k] for k in keys)
+    if abs(total) > sum(min(_unit(v[k]), scale) / 2 for k in keys): return False
+    return all(abs(total - signs[k] * v[k]) >= abs(total) for k in taken if k in keys)
+
+
 def _column_opex(lines, arcs, oi):
     """X216: operating expenses from the column's own printed lines between gross profit (else total revenue) and operating income,
     subtotals removed, each signed by its calc weight toward operating income: (value, parts), or None unless every line is in that
@@ -662,7 +685,8 @@ def apply_bridge_vintage(rows, filings, compfacts):
     left as it was, if its cells cite different accessions, is flagged by X199. X215: a year that serves no operating income (bank,
     insurer, single-step face) is proven by the column's pretax calc tree instead. X216: opex the column does not give under the own
     year's elements is built from the column's printed lines. X217: a year whose cell was filled from a later 10-K takes the whole
-    bridge from that filing. TKR FY2016: OI 244.4 had been served beside the own filing's other
+    bridge from that filing. X219: an interest or other-income figure that column filing gives only in a note (undimensioned, same
+    period) joins the bridge when the whole identity then ties, badged derived:note <element>. TKR FY2016: OI 244.4 had been served beside the own filing's other
     income 58.7; the FY2018 10-K column gives -11.2, opex 461.9, pretax 201.6."""
     import resolve_is
     F = {f['a']: f for f in filings}
@@ -751,7 +775,11 @@ def apply_bridge_vintage(rows, filings, compfacts):
                     parts = _signed_nodes(m, v)
                     if parts is None: continue
                     if dp == 'interest_expense' and v < 0 and len(parts) == 1: v, parts = -v, [(-parts[0][0],) + parts[0][1:]]
-                    cand[dp] = dict(status=m['status'], value=v, parts=parts, tags=m['tags'])
+                    cand[dp] = dict(status=m['status'], value=v, parts=parts, tags=m['tags'], note='note_only' in (m.get('flags') or ''))
+                for dp in BRIDGE_BAND:
+                    if dp not in served or dp in cand: continue
+                    noted = _note_candidate(served[dp], facts, onf, res.get(dp))
+                    if noted: cand[dp] = noted
                 opex = _replay(mine.get('operating_expenses'), facts)
                 gp = _replay(mine.get('gross_profit'), facts)
                 rev, cor = _replay(mine.get('revenue'), facts), _replay(mine.get('cost_of_revenue'), facts)
@@ -790,6 +818,7 @@ def apply_bridge_vintage(rows, filings, compfacts):
                 for dp in BRIDGE_DPS:
                     if dp in ('operating_income', 'income_before_tax') or dp not in served: continue
                     m = res.get(dp)
+                    if m is not None and 'note_only' in (m.get('flags') or ''): continue   # X219: no identity, no note figure
                     if dp in BRIDGE_BAND and m is not None and m['value'] is not None and same_as_own(dp):
                         parts = _signed_nodes(m, D(m['value']))
                         if parts is not None and defined(dp, parts) and (dp != 'other_income_expense_net' or D(m['value']) == D(served[dp]['value'])
@@ -836,6 +865,8 @@ def apply_bridge_vintage(rows, filings, compfacts):
             after = dict(before)
             after.update({dp: c['value'] for dp, (c, _) in move.items()})
             if _bridge_worse(before, after): break
+            taken = [dp for dp, (c, _) in move.items() if c.get('taken')]
+            if taken and not _note_ties(after, taken): break   # X219
             for dp, (c, changed) in move.items():
                 r = served[dp]; old = r['value']
                 r.update(status=c['status'], value=c['value'], tags=c['tags'], accession=b['a'], column='comparative',
@@ -844,7 +875,7 @@ def apply_bridge_vintage(rows, filings, compfacts):
                              + ('restates the year\'s operating-income to pretax bridge' if restated else 'filled a cell of this year and prints the same figures (X217)')
                              + f"; {dp} is read from that column"
                              + (f" (own filing {old})" if changed else '') + (f": {c['why']}" if c.get('why') else ''))
-                extra = ['bridge_vintage'] + (['latest_print'] if changed else []) + (['definition_change'] if (cik, d) in restated_revenue else [])
+                extra = ['bridge_vintage'] + (['note_only', 'derived:note ' + '+'.join(t for _, t, _, _ in c['parts'])] if c.get('note') else []) + (['latest_print'] if changed else []) + (['definition_change'] if (cik, d) in restated_revenue else [])
                 flags = [x for x in (r.get('flags') or '').split(';') if x]
                 r['flags'] = ';'.join(flags + [x for x in extra if x not in flags])
             break
