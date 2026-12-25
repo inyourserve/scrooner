@@ -506,6 +506,9 @@ jobs:
       - run: uv sync --project pipeline --locked
       - name: Refresh the exceptions queue from the committed files (idempotent) and report
         run: |
+          # the loader's exit code decides the step (it was piped into head with no pipefail: green on a statement timeout)
+          set -euo pipefail
           export PYTHONPATH=pipeline/src
-          uv run --project pipeline python -m scrooner_pipeline.certification.exception_queue load --apply --sync-closed --db-url "$DATABASE_URL" | head -8
+          uv run --project pipeline python -m scrooner_pipeline.certification.exception_queue load --apply --sync-closed --db-url "$DATABASE_URL" > "$RUNNER_TEMP/queue-sync.txt"
+          head -8 "$RUNNER_TEMP/queue-sync.txt"
           { echo '### Orchestrator state'; echo '```'; uv run --project pipeline python -m scrooner_pipeline.orchestrator report; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

@@ -42,5 +42,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --project pipeline --locked
+      # The loader's exit code decides this step. It used to be piped into `tee | head`, and without pipefail the step was
+      # green while the loader died on a statement timeout: no row was closed from 2026-12-21 22:50Z on, on green runs.
       - run: |
-          PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.certification.exception_queue load --apply --sync-closed --db-url "$DATABASE_URL" | tee -a "$GITHUB_STEP_SUMMARY" | head -12
+          set -euo pipefail
+          PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.certification.exception_queue load --apply --sync-closed --db-url "$DATABASE_URL" > "$RUNNER_TEMP/queue-sync.txt"
+          cat "$RUNNER_TEMP/queue-sync.txt" >> "$GITHUB_STEP_SUMMARY"
+          head -12 "$RUNNER_TEMP/queue-sync.txt"
