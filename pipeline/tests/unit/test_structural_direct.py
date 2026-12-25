@@ -226,7 +226,8 @@ def test_note_fact_serves_with_no_map_row_and_lineage_is_the_filing(
     with psycopg.connect(isolated_database_url) as conn:
         w = W(conn)
         w.filing(ACC1, date(2019, 2, 1), END)
-        fid = w.core_fact(ACC1, "InvestmentIncomeNet", "1234")
+        # the authoritative copy: the authority gate at the write point holds a cell citing any other (hard rule)
+        fid = w.core_fact(ACC1, "InvestmentIncomeNet", "1234", auth=True)
         _csv(tmp_path, _row(ACC1, "1234"), monkeypatch=monkeypatch)
         cells, st = w.cells()
         (c,) = cells

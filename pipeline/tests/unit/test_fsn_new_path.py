@@ -51,12 +51,12 @@ def _period(conn, cid: int) -> int:
     )
 
 
-def _run(conn, rule_id: str, mode: str = "apply") -> str:
+def _run(conn, rule_id: str, mode: str = "apply", ciks: tuple[str, ...] = ()) -> str:
     return str(
         _one(
             conn,
-            "insert into analytics.rule_run (rule_id, rule_version, mode, flag_name, flag_state) values (%s, %s, %s, 'test', 'on') returning run_id",
-            (rule_id, int(rule_id.rsplit("@", 1)[1]), mode),
+            "insert into analytics.rule_run (rule_id, rule_version, mode, flag_name, flag_state, ciks) values (%s, %s, %s, 'test', 'on', %s) returning run_id",
+            (rule_id, int(rule_id.rsplit("@", 1)[1]), mode, list(ciks)),
         )
     )
 
@@ -87,7 +87,7 @@ def test_a_company_is_on_the_new_path_once_an_applied_fsn_write_landed(conn, mon
     _protect(conn, dry_co, concept, _period(conn, dry_co), dry_run, "fsn.select@1")
     _period(conn, plain)
     # the tag-map writer (Engineering, 2026-11-12: rule company_tag_map.select@1, mapper/company_tag_map_plan.py)
-    _protect(conn, tagmap_co, concept, _period(conn, tagmap_co), _run(conn, "company_tag_map.select@1"), "company_tag_map.select@1")
+    _protect(conn, tagmap_co, concept, _period(conn, tagmap_co), _run(conn, "company_tag_map.select@1", ciks=("0000000015",)), "company_tag_map.select@1")
     conn.commit()
     assert new_path.company_ids(conn) == {fsn_co, tagmap_co}
     assert new_path.ciks(conn) == ["0000000011", "0000000015"]
@@ -137,3 +137,42 @@ def test_a_read_failure_fails_closed(conn, monkeypatch):
     with pytest.raises(psycopg.Error):
         new_path.excluded_company_ids(conn)
     conn.rollback()
+
+
+@pytest.mark.integration
+def test_membership_read_does_not_walk_the_protected_cells_of_owned_companies(conn):
+    """12.8M protected rows in production: the old join of all of them to rule_run timed out for 17 nights. A
+    company the owner table already names must cost no protected-row read."""
+    owned = _company(conn, "0000000021")
+    fsn_co = _company(conn, "0000000022")
+    tag_run = _run(conn, "company_tag_map.select@1", ciks=("0000000021",))
+    conn.execute(
+        "insert into analytics.company_value_owner (company_id, owner, note) values (%s, 'company_tag_map', 't')", (owned,)
+    )
+    concept = _concept(conn, "revenue_sanity_resolved")
+    conn.execute(
+        """insert into core.period (company_id, start_date, end_date, period_type, fiscal_year, fiscal_period)
+           select %s, date '1900-01-01' + g, date '1900-01-02' + g, 'duration', 1900, 'Q1' from generate_series(1, 5000) g""",
+        (owned,),
+    )
+    conn.execute(
+        """insert into analytics.slot_protected_cell
+             (company_id, canonical_concept_id, period_id, rule_id, value, run_id, package_sha256)
+           select company_id, %s, id, 'company_tag_map.select@1', 1, %s, 'x' from core.period where company_id = %s""",
+        (concept, tag_run, owned),
+    )
+    _protect(conn, fsn_co, concept, _period(conn, fsn_co), _run(conn, "fsn.select@1"), "fsn.select@1")
+    conn.commit()
+    conn.execute("analyze analytics.slot_protected_cell")
+    conn.commit()
+
+    def rows_read() -> int:
+        return _one(
+            conn,
+            "select seq_tup_read + coalesce(idx_tup_fetch, 0) from pg_stat_xact_user_tables"
+            " where relid = 'analytics.slot_protected_cell'::regclass",
+        )
+
+    before = rows_read()
+    assert new_path.company_ids(conn) == {owned, fsn_co}
+    assert rows_read() - before < 100

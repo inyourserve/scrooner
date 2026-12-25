@@ -224,6 +224,27 @@ def test_a_failed_stage_does_not_hide_and_later_stages_still_run(tmp_path):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("failed", ["facts", "resolve-facts", "calculate"])
+def test_a_failed_upstream_stage_skips_the_metric_stages(tmp_path, failed):
+    out, calls = _run_script(tmp_path, REPO_ROOT, "pipeline/" + SCRIPT_REL, FAKE_FAIL_STAGE=failed)
+    assert out.returncode == 1
+    ran = [c.split()[2] for c in calls if c.startswith("RUN scrooner-map")]
+    metrics = {"growth", "ttm-returns", "ttm-margins", "calculate-piotroski", "calculate-dividend-streak"}
+    assert not metrics & set(ran)
+    assert ("calculate" in ran) == (failed == "calculate")
+    assert "upstream failed" in out.stderr
+    assert out.stdout.count("took ") == 24  # skipped stages are still named
+
+
+@pytest.mark.unit
+def test_a_failed_metric_stage_does_not_skip_the_other_metric_stages(tmp_path):
+    out, calls = _run_script(tmp_path, REPO_ROOT, "pipeline/" + SCRIPT_REL, FAKE_FAIL_STAGE="growth")
+    assert out.returncode == 1
+    assert any(c.endswith("calculate-dividend-streak") for c in calls)
+    assert "upstream failed" not in out.stderr
+
+
+@pytest.mark.unit
 def test_tag_library_is_killed_at_its_cap_and_reported(tmp_path):
     out, _ = _run_script(
         tmp_path, REPO_ROOT, "pipeline/" + SCRIPT_REL,

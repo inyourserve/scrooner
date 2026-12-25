@@ -25,6 +25,14 @@ def base_name_sql(col: str = "data_point_name") -> str:
     )
 
 
+def base_name(name: str) -> str:
+    """Python twin of base_name_sql: the BASE data point of a concept or proof name (revenue_sanity_resolved is revenue,
+    `<dp>_resolved` is `<dp>`). cell_display_state and analytics.shown_cell's display keys use this name."""
+    if name == "revenue_sanity_resolved":
+        return "revenue"
+    return name.removesuffix("_resolved")
+
+
 # Register section 1: the eight cell states.
 STATES = frozenset(
     {

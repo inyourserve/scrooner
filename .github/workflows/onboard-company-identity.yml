@@ -65,6 +65,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAVY_GUARD_SELF: onboard-company-identity.yml
         run: scripts/ci/heavy_job_guard.sh wait-for-write 330
+      - name: CI is green for this code (before any production write)
+        if: inputs.apply
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/heavy_job_guard.sh require-green
 
   identity:
     name: Resolve, propose predecessors, identity

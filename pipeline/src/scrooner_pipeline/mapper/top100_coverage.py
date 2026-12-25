@@ -58,6 +58,7 @@ from scrooner_pipeline.certification.display_cert import (
     PERIODIC_FORMS as CERT_PERIODIC_FORMS,
 )
 from scrooner_pipeline.common import instance_facts
+from scrooner_pipeline.common import redeemable_common as rcom
 from scrooner_pipeline.common import reporting_currency as rcur
 from scrooner_pipeline.common.per_share_guard import (
     FILER_SCALE_REASON,
@@ -1555,6 +1556,9 @@ def build_rows(
     attach_non_usd(
         rows, rcur.reporting_currencies(conn, {r["company_id"] for r in rows})
     )
+    attach_redeemable_common(
+        rows, rcom.load_signals(conn, {r["company_id"] for r in rows})
+    )
     attach_filing_read_hides(rows, load_filing_read_hides())
     attach_presence(rows, load_presence(conn, ids))
     ha.attach_period_presence(rows, periodic_columns, INSTANT_DPS)
@@ -2988,6 +2992,38 @@ def attach_non_usd(rows: list[dict[str, Any]], currencies: Mapping[int, str]) ->
             r["_non_usd"] = cur
 
 
+def attach_redeemable_common(
+    rows: list[dict[str, Any]], signals: Mapping[int, Mapping[date, str]]
+) -> None:
+    """Set `_redeemable_common` (the signal text) on every share-count / per-share row whose balance-sheet date shows redeemable
+    common in temporary equity (common/redeemable_common.py; `signals` from load_signals). The cell is then HELD by
+    hold_redeemable_common, never SHOWN and never hidden. Pure, in place."""
+    for r in rows:
+        sig = signals.get(r["company_id"])
+        if not sig or not rcom.is_held_data_point(r.get("data_point")):
+            continue
+        try:
+            d = date.fromisoformat(str(r["period_end"]))
+        except ValueError:
+            continue
+        if d in sig:
+            r["_redeemable_common"] = sig[d]
+
+
+def hold_redeemable_common(r: dict[str, Any]) -> None:
+    """HOLD one row flagged `_redeemable_common`: a value class becomes HELD with reason redeemable_common_in_temporary_equity
+    (open work, a pipeline state: not in HIDE_ELIGIBLE, so never a hidden row; OPEN is not served). A REASON row keeps its
+    own reason. In place."""
+    if r.get("_redeemable_common") and (
+        r["class"] in ("PROVEN", "DERIVED", "DISAGREE", "UNCHECKED", "HELD")
+        or r.get("_stated_zero")
+    ):
+        r["class"] = "HELD"
+        r["reason_code"] = rcom.REASON
+        r["reason"] = f"{rcom.LABEL}: {r['_redeemable_common']}"
+        r["_stated_zero"] = False
+
+
 def apply_display(rows: list[dict[str, Any]]) -> None:
     """Set row['display'] and row['hide_class'] for every cell. Pure, in place. Precedence per cell: a proven or derived
     value is shown; a year that NO periodic report presents (row['_presented'] false) and that either ends before the
@@ -3019,6 +3055,8 @@ def apply_display(rows: list[dict[str, Any]]) -> None:
                 f"served per-share value {r['shown_value']} is 10^3 or 10^6 times the other columns: filer monetary scale"
             )
             r["_stated_zero"] = False
+    for r in rows:
+        hold_redeemable_common(r)
     for r in rows:
         code = r.get("reason_code")
         is_reason = r["class"] == "REASON"
@@ -3859,6 +3897,7 @@ def apply_quarter_display(
             r["reason_code"] = rcur.NON_USD_REASON
             r["reason"] = f"{rcur.NON_USD_LABEL}: {cur}"
             continue
+        hold_redeemable_common(r)
         if r["class"] in _Q_VALUE_CLASSES and filer_scale_error(
             r["data_point"],
             r.get("shown_value"),
@@ -4149,6 +4188,9 @@ def build_quarter_rows(
                         "_q_presence": ipresence[e] if inst else presence[e],
                     }
                 )
+    attach_redeemable_common(
+        rows, rcom.load_signals(conn, {r["company_id"] for r in rows})
+    )
     apply_quarter_display(rows, fy_rows)
     return rows
 

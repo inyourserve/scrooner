@@ -268,6 +268,7 @@ class Written(dict):
     queued: int
     served: int  # analytics.shown_cell_store rows written (0143), 0 while the table does not exist
     quarters_skipped: int  # grain Q rows not written because the grain CHECK lacks 'Q' (0144 not applied)
+    cert_invalidated: int  # certificate cells stamped invalid right after their company's rewrite (0141/0146)
 
 
 QUARTER_GRAIN = "Q"
@@ -342,6 +343,18 @@ def quarter_instant_keys(rows: Iterable[Mapping[str, Any]]) -> frozenset[tuple]:
     )
 
 
+INVALIDATE_CERTS_SQL = "select analytics.invalidate_display_cell_certificates(%s)"
+
+
+def invalidate_function_exists(conn: Any) -> bool:
+    """True when analytics.invalidate_display_cell_certificates(bigint) exists (0132+; 0141 display/accession, 0146 value)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "select to_regprocedure('analytics.invalidate_display_cell_certificates(bigint)') is not null"
+        )
+        return bool(cur.fetchone()[0])
+
+
 def write_display_state(
     conn: Any,
     table_rows: list[tuple],
@@ -401,6 +414,8 @@ def write_display_state(
     written = Written()
     written.demoted, written.queued, written.served = demoted, 0, 0
     written.quarters_skipped = skipped
+    written.cert_invalidated = 0
+    has_invalidate = invalidate_function_exists(conn)
     for cid, rs in sorted(by_company.items()):
         with conn.transaction(), conn.cursor() as cur:
             cur.execute(
@@ -416,6 +431,12 @@ def write_display_state(
             if has_store:
                 written.served += refresh_store_rows(cur, cid)
         written[cid] = len(rs)
+        if has_invalidate:
+            # right after the company's rewrite, in its own transaction: a certified cell whose display, accession or VALUE
+            # changed (0146, same accession: MA other income 2026-12-25) stops being certified; never by hand
+            with conn.transaction(), conn.cursor() as cur:
+                cur.execute(INVALIDATE_CERTS_SQL, (cid,))
+                written.cert_invalidated += cur.fetchone()[0] or 0
     return written
 
 

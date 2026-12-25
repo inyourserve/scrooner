@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import time
 from collections.abc import Callable
@@ -78,6 +79,26 @@ def _cap_timeout(timeout: int) -> int:
     return max(60, min(timeout, int(WALL_DEADLINE - time.monotonic())))
 
 
+def _kill_group(p: subprocess.Popen, grace: float = 5.0) -> None:
+    """SIGTERM the child's whole process group, wait a short grace, then SIGKILL it."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(p.pid, sig)
+        except ProcessLookupError:
+            break
+        if sig == signal.SIGTERM:
+            try:
+                p.wait(timeout=grace)
+            except subprocess.TimeoutExpired:
+                continue
+            # the leader may exit on TERM while a grandchild ignores it: still send KILL to the group
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    p.wait()
+
+
 def sh(
     cmd: list[str],
     *,
@@ -87,19 +108,22 @@ def sh(
     timeout: int = 6 * 3600,
 ) -> tuple[int, str]:
     log.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with log.open("wb") as fh:
-            p = subprocess.run(
-                cmd,
-                cwd=cwd,
-                env={**os.environ, **(env or {})},
-                stdout=fh,
-                stderr=subprocess.STDOUT,
-                timeout=_cap_timeout(timeout),
-            )
-        code = p.returncode
-    except subprocess.TimeoutExpired:
-        return 124, "command timed out (ReadTimeout)"
+    with log.open("wb") as fh:
+        # own process group: on a timeout the whole tree (uv -> scrooner-proof / flow children) dies, not only the direct
+        # child, so no grandchild keeps a DB session open (the never-reaped sessions of the 2026-12 pooler outage)
+        p = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env={**os.environ, **(env or {})},
+            stdout=fh,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        try:
+            code = p.wait(timeout=_cap_timeout(timeout))
+        except subprocess.TimeoutExpired:
+            _kill_group(p)
+            return 124, "command timed out (ReadTimeout)"
     return code, log.read_text(errors="replace")[-4000:]
 
 
@@ -187,7 +211,7 @@ class FlowRunner:
         return StageResult("done", result)
 
     def review_sync(self, m: cohort.Member) -> str:
-        """Reviewer Desk status sync (migration 0149): after this company's proofs and display state are fresh, mark the
+        """Reviewer Desk status sync (migration 0151): after this company's proofs and display state are fresh, mark the
         reviewer changes whose cell is now PROVEN with the expected value as live. OFF unless REVIEW_INTAKE=on, and never
         fails the stage: it only appends review.change_status rows, so a failure is reported and the next run retries."""
         if os.environ.get("REVIEW_INTAKE", "off").lower() != "on":

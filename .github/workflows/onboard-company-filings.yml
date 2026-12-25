@@ -78,6 +78,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAVY_GUARD_SELF: onboard-company-filings.yml
         run: scripts/ci/heavy_job_guard.sh wait-for-write 330
+      - name: CI is green for this code (before any production write)
+        if: inputs.apply
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/heavy_job_guard.sh require-green
 
   plan:
     name: Resolve the list and the shards

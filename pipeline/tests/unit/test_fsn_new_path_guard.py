@@ -188,7 +188,7 @@ def test_population_writers_refuse_once_a_company_is_on_the_new_path(conn, monke
     cid = _one(conn, "insert into core.company (cik, company_name) values (%s, 'NEW PATH') returning id", (NEW_PATH_CIK,))
     concept = _one(conn, "insert into analytics.canonical_concept (name, statement, combination_mode) values ('np_test', 'income_statement', 'first_match') returning id")
     period = _one(conn, "insert into core.period (company_id, start_date, end_date, period_type, fiscal_year, fiscal_period) values (%s, '2026-07-01', '2026-09-30', 'duration', 2026, 'Q3') returning id", (cid,))
-    run = _one(conn, "insert into analytics.rule_run (rule_id, rule_version, mode, flag_name, flag_state) values ('company_tag_map.select@1', 1, 'apply', 't', 'on') returning run_id")
+    run = _one(conn, "insert into analytics.rule_run (rule_id, rule_version, mode, flag_name, flag_state, ciks) values ('company_tag_map.select@1', 1, 'apply', 't', 'on', %s) returning run_id", ([NEW_PATH_CIK],))
     conn.execute(
         "insert into analytics.slot_protected_cell (company_id, canonical_concept_id, period_id, rule_id, value, run_id, package_sha256) values (%s, %s, %s, 'company_tag_map.select@1', 1, %s, 'x')",
         (cid, concept, period, str(run)),

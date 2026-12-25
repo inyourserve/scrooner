@@ -1,7 +1,9 @@
 """Print GitHub step outputs `python=` and `app=` for ci.yml: which suites a push or pull request needs.
 
 Conservative: when the diff cannot be computed (new branch, force push, shallow history) both are true.
-Python is skipped only when every changed path is app-only (apps/app, packages, mind). The app suite runs only when
+A push to main always runs Python: the diff base (the previous push) may be a commit whose run was cancelled, so its
+changes were never tested and the newer run must not skip them (audit 2026-12-25 row 20).
+Elsewhere Python is skipped only when every changed path is app-only (apps/app, packages, mind). The app suite runs only when
 the app, the design system, or this CI plumbing changed.
 """
 
@@ -39,8 +41,15 @@ def changed_paths(env: dict[str, str]) -> list[str] | None:
     return [p for p in out.splitlines() if p]
 
 
+def areas_for(env: dict[str, str]) -> dict[str, bool]:
+    areas = classify(changed_paths(env))
+    if env.get("EVENT") == "push" and env.get("GITHUB_REF") == "refs/heads/main":
+        areas["python"] = True
+    return areas
+
+
 def main() -> int:
-    areas = classify(changed_paths(dict(os.environ)))
+    areas = areas_for(dict(os.environ))
     for k, v in areas.items():
         print(f"{k}={'true' if v else 'false'}")
     print(areas, file=sys.stderr)

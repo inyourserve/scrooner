@@ -24,5 +24,5 @@ jobs:
       # Beta: advisory only. Entries may cite docs another session has not pushed yet,
       # so a failure here is a hint to fix a path, not a blocker.
       - name: Lint entries (advisory)
-        continue-on-error: true
+        continue-on-error: true  # tolerated: advisory lint of shared-memory entries, no data depends on it
         run: python mind/mind.py lint

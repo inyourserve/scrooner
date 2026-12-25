@@ -195,10 +195,12 @@ def sync_exception_queue(conn) -> dict:
 
 def guarded_producer(name: str, run, conn):
     """A producer that READS for events (new_filings) is retried by the next plan run; a statement timeout in it must not stop
-    the plan, the unblock and the sweep. Loud: stderr and {"error": ...} in the plan JSON, never a silent 0."""
+    the plan, the unblock and the sweep. Loud: stderr and {"error": ...} in the plan JSON, never a silent 0. EVERY exception is
+    guarded, not only the database's: a settings ValidationError raised by an import inside stale_resolves killed every full
+    plan from 2026-12-21 to 2026-12-25 (runs 51658107377, 51745958010), so no sweep, new filing or rule event was planned."""
     try:
         return run()
-    except psycopg.Error as e:
+    except Exception as e:  # noqa: BLE001 -- one producer's failure must not stop the others or the planning
         try:
             conn.rollback()
         except psycopg.Error:
@@ -292,6 +294,7 @@ def cmd_plan(a, conn) -> int:
         "queued": sw.queued,
         "merged": sw.merged,
         "already_done": sw.already_done,
+        "requeued": sw.requeued,
     }
     out["pending_items"] = conn.execute(
         "select count(*) from ops.work_item where status in ('pending','retry_wait') and dry_run = %s",
