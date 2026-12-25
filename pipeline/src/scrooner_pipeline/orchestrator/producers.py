@@ -654,7 +654,7 @@ CHANGED_RUNS_SQL = """select u.cik, r.finished_at from analytics.rule_run r cros
 # one query per chunk of companies, both sides read through their company index (a bitmap heap scan for a large id list)
 # and hash-joined (a lateral probe per proof row did not finish 100 companies in 300 s on 2026-12-25); checks jsonb is read only for the quarantined rows,
 # and the cited check is probed by key (LATERAL LIMIT 1; NOT EXISTS was planned as a scan of all 1.6M filing_check rows)
-# Only the columns of idx_cell_proof_company_stale (0153, not applied) in p, so it can answer with an index-only scan;
+# Only the columns of idx_cell_proof_company_stale (0156, not applied) in p, so it can answer with an index-only scan;
 # checks jsonb is fetched by primary key for the quarantined rows alone. No sequential scan either way (EXPLAIN ANALYZE,
 # one company cold 2.5-3.4 s, ~2 s of it random reads of cell_proof heap pages; 35 ms cached).
 STALE_PROOF_SQL = """with p as materialized (
