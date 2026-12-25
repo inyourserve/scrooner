@@ -1538,7 +1538,7 @@ def test_canary_gate_fails_closed_in_the_orchestrator_workflow():
     jobs = _jobs_text(ROOT_REPO / ".github/workflows/pipeline-orchestrator.yml")
     work, gate = jobs["work"], jobs["canary-gate"]
     # the rest of the companies depend on the gate AND require its success; always() must not override it
-    assert "needs: [plan, canary-gate]" in work
+    assert "needs: [wait-for-fsn-write, plan, canary-gate]" in work
     assert "needs.canary-gate.result == 'success'" in work
     # the gate itself fails when canary work did not succeed or the compare exits non-zero (a regression, an error, missing evidence)
     assert 'needs.canary-work.result }}" = success' in gate and "exit 1" in gate
