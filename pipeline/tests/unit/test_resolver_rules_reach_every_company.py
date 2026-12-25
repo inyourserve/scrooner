@@ -112,7 +112,7 @@ def test_the_plan_puts_behind_companies_in_the_resolver_batch(monkeypatch, capsy
     class Rep:
         events = queued = merged = already_done = 0
         unscoped = no_companies = blocked_on_ingest = 0
-        requeued = 0
+        requeued = deferred = 0
 
     zero = lambda *a, **k: 0  # noqa: E731
     monkeypatch.setattr(cli.cohort, "resolve", lambda *a: members())
