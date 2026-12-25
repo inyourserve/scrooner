@@ -906,6 +906,9 @@ def test_rule_changes_emits_only_changed_companies(lake, tmp_path):
     # a throwaway git repo with the real script: AAA's resolver rows change in the second commit, BBB's do not
     r = tmp_path / "r"
     (r / "scripts/ci").mkdir(parents=True)
+    (r / "pipeline").symlink_to(
+        Path(__file__).parents[2]
+    )  # the script imports common.handoff from here
     (r / "scripts/ci/top100_changed.py").write_text(
         (root / "scripts/ci/top100_changed.py").read_text()
     )
@@ -945,6 +948,9 @@ def test_rule_changes_takes_more_companies_than_the_flow_matrix_cap(lake, tmp_pa
     root = Path(__file__).parents[3]
     r = tmp_path / "r"
     (r / "scripts/ci").mkdir(parents=True)
+    (r / "pipeline").symlink_to(
+        root / "pipeline"
+    )  # the script imports common.handoff from here
     (r / "scripts/ci/top100_changed.py").write_text(
         (root / "scripts/ci/top100_changed.py").read_text()
     )
@@ -3021,6 +3027,8 @@ def test_stale_resolve_replans_served_companies_missing_a_template_point_their_r
         "events": 1,
         "missing_points": 2,
         "by_rank": {"1-100": 2},
+        "checked": 3,
+        "candidates": 3,
     }
     sha = versions.resolver_rows_sha("BBB", tmp_path)
     assert (
@@ -3152,6 +3160,139 @@ def test_stale_resolve_replans_a_company_whose_stored_value_is_older_than_its_re
 def test_stale_resolve_is_a_no_op_without_the_analytics_tables(lake, tmp_path):
     ms = [cohort.Member(1, "AAA", 1, "111")]
     assert producers.stale_resolves(lake, ms, tmp_path)["events"] == 0
+
+
+def _three_stale_companies(lake, tmp_path):
+    lake.execute(
+        "create schema if not exists analytics; "
+        "create table analytics.company_data_point_template (company_id bigint, data_point text, in_template boolean, template_version text); "
+        "create table analytics.canonical_concept (id bigint primary key, name text); "
+        "create table analytics.canonical_fact (id bigserial primary key, company_id bigint, canonical_concept_id bigint, period_id bigint)"
+    )
+    ms = []
+    for cid, tk in enumerate(("AAA", "BBB", "CCC"), 1):
+        cik = str(cid) * 3
+        lake.execute(
+            "insert into analytics.company_data_point_template values (%s,'revenue',true,'catalog-x')",
+            (cid,),
+        )
+        lake.execute(
+            "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at) "
+            "values (%s,3,'{}','{}',md5(%s) || md5(%s),'done',now())",
+            (cik, cik, cik),
+        )
+        lake.execute(
+            "insert into ops.company_served_version (cik, versions, versions_hash, work_item_id) "
+            "select cik, '{}', versions_hash, id from ops.work_item where cik = %s",
+            (cik,),
+        )
+        _resolver_file(tmp_path, tk, [("revenue", "2020-12-31", "mapped", "10")])
+        ms.append(cohort.Member(cid, tk, cid, cik))
+    return ms
+
+
+def _stale_ciks(lake):
+    return [
+        r[0]
+        for r in lake.execute(
+            "select cik from ops.pipeline_event where source = 'stale_resolve' order by id"
+        )
+    ]
+
+
+def _checked(lake):
+    return {
+        r[0]
+        for r in lake.execute(
+            "select cik from ops.pipeline_event where source = 'stale_resolve.checked'"
+        )
+    }
+
+
+def test_stale_resolve_reaches_every_company_within_n_over_chunk_runs(lake, tmp_path):
+    """Release review 2026-12-26: an hourly start offset (hour * 397 mod N) reached 25 of 397 companies in 48 runs. Each run
+    here finishes one chunk only (budget_s=0). Mutations: order by rank alone, or do not stamp -> the same chunk repeats."""
+    ms = _three_stale_companies(lake, tmp_path)
+    runs = [
+        producers.stale_resolves(lake, ms, tmp_path, chunk=2, budget_s=0)
+        for _ in range(2)  # ceil(3 / 2)
+    ]
+    assert [r["checked"] for r in runs] == [2, 2]
+    assert _checked(lake) == {"111", "222", "333"}
+    assert _stale_ciks(lake) == ["111", "222", "333"]
+    # then the oldest-checked first: CCC (stamped with AAA in run 2) is newer than BBB, which run 1 stamped
+    before = dict(
+        lake.execute(
+            "select cik, occurred_at from ops.pipeline_event where source = 'stale_resolve.checked'"
+        ).fetchall()
+    )
+    producers.stale_resolves(lake, ms, tmp_path, chunk=1, budget_s=0)
+    after = dict(
+        lake.execute(
+            "select cik, occurred_at from ops.pipeline_event where source = 'stale_resolve.checked'"
+        ).fetchall()
+    )
+    assert [c for c in after if after[c] != before[c]] == ["222"]
+    assert len(after) == 3  # one row per company, updated in place
+    planner.plan_events(lake, None, cohort={"111", "222", "333"})
+    assert {r[0] for r in items(lake, "status <> 'done'")} == {"111", "222", "333"}
+
+
+def test_stale_resolve_does_not_stamp_a_company_the_cap_left_out(lake, tmp_path):
+    ms = _three_stale_companies(lake, tmp_path)
+    assert producers.stale_resolves(lake, ms, tmp_path, cap=1)["events"] == 1
+    assert _checked(lake) == {"111"}
+    assert producers.stale_resolves(lake, ms, tmp_path, cap=5)["events"] == 2
+
+
+def test_stale_resolve_keeps_emitted_events_when_a_chunk_is_cancelled(
+    lake, tmp_path, monkeypatch, capsys
+):
+    """Run 51801945964: the events were emitted only after every read, so one cancelled chunk dropped all of them.
+    A company is retried once; the second cancel is an error in the plan JSON and a GitHub annotation, and it goes to the
+    back of the queue so the next run reaches the others."""
+    ms = _three_stale_companies(lake, tmp_path)
+    real, calls = producers._stale_inputs, []
+
+    def flaky(conn, ids, drift, timeout_ms):
+        calls.append(ids[0])
+        if ids == [2]:
+            raise psycopg.errors.QueryCanceled("statement timeout")
+        return real(conn, ids, drift, timeout_ms)
+
+    monkeypatch.setattr(producers, "_stale_inputs", flaky)
+    out = producers.stale_resolves(lake, ms, tmp_path, chunk=1)
+    assert calls == [1, 2, 2]
+    assert out["events"] == 1 and out["checked"] == 1
+    assert out["error"].startswith("QueryCanceled")
+    assert _stale_ciks(lake) == ["111"]
+    assert "::error title=stale_resolve incomplete::" in capsys.readouterr().err
+    producers.stale_resolves(lake, ms, tmp_path, chunk=1, budget_s=0)
+    assert _stale_ciks(lake) == ["111", "333"]  # not stuck behind BBB
+
+
+def test_a_cancelled_producer_is_retried_once_then_annotated(capsys):
+    from scrooner_pipeline.orchestrator.__main__ import guarded_producer
+
+    class _Conn:
+        def rollback(self):
+            pass
+
+    calls = []
+
+    def once():
+        calls.append(1)
+        if len(calls) == 1:
+            raise psycopg.errors.QueryCanceled("statement timeout")
+        return 3
+
+    assert guarded_producer("new_filings", once, _Conn()) == 3
+
+    def always():
+        raise psycopg.errors.QueryCanceled("statement timeout")
+
+    assert "error" in guarded_producer("new_filings", always, _Conn())
+    assert "::error title=producer new_filings failed::" in capsys.readouterr().err
 
 
 def test_stage_subprocess_timeout_is_capped_by_the_run_wall_clock(monkeypatch):
