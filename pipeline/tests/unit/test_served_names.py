@@ -34,7 +34,7 @@ SQL_BY_BASE_NAME = re.compile(
 _WRITERS = """mapper/company_tag_map.py mapper/company_tag_map_plan.py mapper/concept_fallback.py
 mapper/conflict_resolution.py corporate_actions/stock_splits.py corporate_actions/share_basis.py
 normalizer/cell_loader.py parsers/main_parser.py""".split()  # build the served rows from raw ones, or map names
-_READS_BOTH_OR_TAGS = """certification/loader.py mapper/top100_coverage.py orchestrator/producers.py
+_READS_BOTH_OR_TAGS = """certification/loader.py orchestrator/producers.py
 statements/classify.py mapper/coverage_matrix.py sanity/period_completeness.py common/display_gate.py""".split()  # ask for served names too
 _MANUAL_ONE_SHOTS = """mapper/bs_anchor_dryrun.py mapper/ttm_guards_dryrun.py mapper/interest_expense_era_release.py
 mapper/slot_is_not_presented.py""".split()  # not imported or scheduled; fix before any rerun (base rows are gone)
