@@ -232,6 +232,16 @@ def apply_bank_cash(rows, notefacts, compfacts, filings):
     return rows
 
 
+def _same_face_stmt(face_stmts, own_acc, later_acc, tag):
+    """X163 (D21): a face part of an own cell may be re-read from a later filing's column only when the later filing prints the element on
+    a face statement the own filing printed it on. An impairment line on the own income statement that the later 10-K prints only on the
+    cash-flow statement is another line (ALV GoodwillImpairmentLoss R6, PNR/AWI/NRG/ZWS likewise): summing its cash-flow figure into the
+    income-statement band judges parts of two statements as one sum. Unknown statements (no face lines held) never block."""
+    own = face_stmts.get(own_acc, {}).get(tag.split('[')[0])
+    later = face_stmts.get(later_acc, {}).get(tag.split('[')[0])
+    return not own or not later or bool(own & later)
+
+
 def apply_latest_print(rows, compfacts, filings=()):
     """One vintage per year (Dhairya rulings 2026-11-17: IS 'one vintage per year, latest print' (Group B); CF 'flow_latest_print' (wave 2B/3A);
     BS 'bs_latest_print' (wave 2A); 'authoritative_copy_follows_line_role' (Group A 3); rounding (Group B): a served own cell takes the
@@ -247,6 +257,12 @@ def apply_latest_print(rows, compfacts, filings=()):
             q = x.split('|')
             if len(q) >= 9 and q[0] in ('IS', 'BS', 'CF', 'EQ', 'SE') and q[3] not in d: d[q[3]] = f"R{q[1]}.htm:{q[2]}"
     face_tags = face_loc
+    face_stmts = {}   # X163: accession -> element -> the face statements (IS/BS/CF/EQ/SE) that print it
+    for f in filings:
+        d = face_stmts.setdefault(f['a'], {})
+        for x in (f.get('lines') or '').split('~'):
+            q = x.split('|')
+            if len(q) >= 9 and q[0] in ('IS', 'BS', 'CF', 'EQ', 'SE'): d.setdefault(q[3], set()).add(q[0])
     by, cand = collections.defaultdict(list), collections.defaultdict(list)
     for r in rows:
         cand[(r['cik'], r['data_point'])].append(r)   # own cells and cells already filled from a comparative column
@@ -286,7 +302,8 @@ def apply_latest_print(rows, compfacts, filings=()):
             # 81,288 total became a part under a new Revenues total in the FY2023 10-K; same element, another line)
             if sum(w * v for w, _, v, _ in mine) == D(r['value']) and all(len(facts.get(t, ())) == 1 for _, t, _, _ in mine) \
                     and all(t.split('[')[0] in face_tags.get(b['accession'], ()) for _, t, _, l in mine if l.startswith('R')) \
-                    and bparts is not None and {t for _, t, _, _ in bparts} <= {t for _, t, _, _ in mine}:
+                    and bparts is not None and {t for _, t, _, _ in bparts} <= {t for _, t, _, _ in mine} \
+                    and all(_same_face_stmt(face_stmts, r['accession'], b['accession'], t) for _, t, _, l in mine if l.startswith('R')):
                 parts, sgn = mine, 1
             else:
                 # 2. an element the later filing no longer uses (SalesRevenueNet -> Revenues, FTNT FY2018): the cell follows the later
