@@ -26,6 +26,9 @@ on:
       - "data-team/tags/line_map/*.csv"
       - "data-team/tags/line_map/rules/*"
       - "pipeline/src/scrooner_pipeline/proof/prove.py"
+      - "pipeline/src/scrooner_pipeline/proof/rules.py"
+      - "pipeline/src/scrooner_pipeline/mapper/**"
+      - "pipeline/src/scrooner_pipeline/fsn_store/**"
   workflow_dispatch:
     inputs:
       ranks:
@@ -167,8 +170,8 @@ jobs:
           # canary gate (SYSTEMS.md #20, ported from top100-auto-trigger): snapshot the 10 canaries' state on main BEFORE any work
           # runs; the gate job compares it with their run. Needs a git range to know which CHANGELOG rows expect a regression.
           CAN=false
-          # a scheduled sweep runs the canary gate only when resolver rows, rules or the proof code changed since the last run
-          if [ "$SWEEP" = true ] && [ -n "$BASE" ] && [ -n "$(git diff --name-only "$BASE" "$HEAD" -- data-team/tags/line_map pipeline/src/scrooner_pipeline/proof)" ]; then CANARY=true; fi
+          # a scheduled sweep runs the canary gate only when resolver rows, rules, loader or proof code changed since the last run
+          if [ "$SWEEP" = true ] && [ -n "$BASE" ] && [ -n "$(git diff --name-only "$BASE" "$HEAD" -- data-team/tags/line_map pipeline/src/scrooner_pipeline/proof pipeline/src/scrooner_pipeline/mapper pipeline/src/scrooner_pipeline/fsn_store)" ]; then CANARY=true; fi
           if [ "$CANARY" = true ] && [ -n "$BASE" ] && [ "$DRY" = "" ]; then
             python3 -I scripts/ci/top100_canary.py snapshot --repo . --base "$BASE" --head "$HEAD" --out canary-before.json
             CAN=true
