@@ -6,7 +6,8 @@
   3 resolve  scripts/top100_flow.sh <company_id> c<company_id> (loader, structural load, tagmap plan, era guard)
   4 prove    the same flow's proof --write, display state export and verifier self-check; this stage reads the flow's
              result line and records it (a HELD_CERTIFIED / guard failure line stops stage 5)
-  6 serve    skipped while rule serve.shown_cell_path@1 is off (PIPELINE.md M3 hard gate: the shown view has no quarter grain)
+  6 serve    rule serve.shown_cell_path@1 on: the company's metric stages (mapper/company_metrics.py), also after a
+             proof_only re-prove; off: skipped with that reason
   5 certify  read-only: top100_open_shown.py + top100_gate.py on the exported coverage, then FILE a request
              (ops.certify_request + the request md in the publish folder). It never records a verdict, a registry row or a
              certificate: only the approver does (display_cert.record_verdict).
@@ -29,6 +30,9 @@ import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
+
+from scrooner_pipeline.common.rule_flags import rule_enabled
+from scrooner_pipeline.mapper.shown_source import SHOWN_CELL_PATH_RULE
 
 from . import cohort
 from .store import NO_ANNUAL, annual_ciks
@@ -165,6 +169,15 @@ class FlowRunner:
         )
         self.fsn = fsn_cmd or ["uv", "run", "--project", "pipeline", "scrooner-fsn"]
         self.proof_cmd = ["uv", "run", "--project", "pipeline", "scrooner-proof"]
+        self.metrics_cmd = [
+            "uv",
+            "run",
+            "--project",
+            "pipeline",
+            "python",
+            "-m",
+            "scrooner_pipeline.mapper.company_metrics",
+        ]
         self.run_url = run_url
 
     def member(self, item: Item) -> cohort.Member:
@@ -178,10 +191,13 @@ class FlowRunner:
     def run(self, stage: int, item: Item) -> StageResult:
         if is_proof_only(
             item.versions
-        ):  # a re-prove job: stage 4 only, nothing else runs or is filed
+        ):  # a re-prove job: stage 4, then the metrics of the changed cells (stage 6); nothing is filed
             if stage == 4:
                 return self.proof_only(item)
-            return StageResult("skipped", {"reason": "proof_only job: stage 4 only"})
+            if stage != 6:
+                return StageResult(
+                    "skipped", {"reason": "proof_only job: stages 4 and 6 only"}
+                )
         return getattr(self, f"stage{stage}")(item)
 
     def proof_only(self, item: Item) -> StageResult:
@@ -552,12 +568,40 @@ class FlowRunner:
         )
 
     def stage6(self, item: Item) -> StageResult:
-        return StageResult(
-            "skipped",
-            {
-                "reason": "serve.shown_cell_path@1 is off (PIPELINE.md M3 hard gate: quarter grain)"
-            },
+        """A changed cell changes metrics: recompute this company's metric values from the proven cells."""
+        if not rule_enabled(SHOWN_CELL_PATH_RULE):
+            return StageResult(
+                "skipped",
+                {
+                    "reason": f"flag off: {SHOWN_CELL_PATH_RULE} (metrics not recomputed)"
+                },
+            )
+        if item.dry_run:
+            return StageResult(
+                "skipped", {"reason": "dry_run: metrics write production rows"}
+            )
+        m = self.member(item)
+        log = self.out / f"metrics-{m.company_id}.log"
+        code, tail = self.run_cmd(
+            [
+                *self.metrics_cmd,
+                "--cik",
+                m.cik,
+            ],
+            log=log,
+            cwd=self.root,
+            timeout=1800,
         )
+        if code != 0:
+            raise classify(code, tail, 6)
+        line = next(
+            (ln for ln in reversed(tail.splitlines()) if "company-metrics:" in ln), ""
+        )
+        if not line:
+            raise Permanent(
+                "metrics exited 0 without a summary line", "no_metrics_summary", 6
+            )
+        return StageResult("done", {"summary": line[:400]})
 
     @staticmethod
     def _summary_note(cv: Path, company_id: int) -> str:
