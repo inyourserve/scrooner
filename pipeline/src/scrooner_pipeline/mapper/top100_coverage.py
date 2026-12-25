@@ -2521,14 +2521,18 @@ REDEEMABLE_NCI_PART_TAGS = (
     "RedeemableNoncontrollingInterestEquityOtherCarryingAmount",
 )
 
-# resolver flag -> the reason code of the OPEN cell (X182, X186)
+# resolver flag -> the reason code of the OPEN cell (X182, X195, X196)
 HOLD_FLAGS = {
     "face_identity_hold": "face_identity_failed",
     "scale_suspect": "scale_suspect",
+    "cor_partial_band": "cost_lines_partial",
 }
 
 # resolver decisions that put a value (or a combined line) in a cell: the rows a badge is read from
 _BADGE_DECISIONS = {"mapped", "component_sum", "derived_not_printed", "combined"}
+
+
+COR_BEFORE_DA_BADGE = "perimeter:cost of revenue excludes depreciation and amortization"
 
 
 def held_flag(row: dict[str, str]) -> str:
@@ -2666,6 +2670,16 @@ def attach_badges(
             # can). A derived-badged cell carrying one printed tag is matched to that fact (BA total_liabilities FY2019-23).
             r["_badge_issue"] = f"{badge} badge without parts"
             r["_badge"], r["badge"] = None, ""
+        if r["_badge"] and r["data_point"] == "gross_profit":
+            # X195 (DIS FY2015-16 'Cost of services (exclusive of depreciation and amortization)'): gross profit over a
+            # cost of revenue that excludes D&A is before D&A, and says so
+            cor = steps.get((r["ticker"], "cost_of_revenue"), ())
+            if any(
+                fsn_end_matches(d, end)
+                and "cor_excludes_da" in (v.get("flags") or "").split(";")
+                for d, v in cor
+            ):
+                r["_badge"] = r["badge"] = COR_BEFORE_DA_BADGE
         if not r["_badge"]:
             # founder 2026-11-22 (badges): a shown cell carries the registry step that produced it. A value that fits no
             # step is open work with the reason, never a shown cell with a blank badge.

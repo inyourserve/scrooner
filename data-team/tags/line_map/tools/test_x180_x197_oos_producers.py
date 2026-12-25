@@ -1,4 +1,4 @@
-"""X180-X187 (resolver, population audit 2026-12-25): eight wrong served values, fixed by the filing's structure.
+"""X180-X184, X195-X197 (resolver, population audit 2026-12-25): eight wrong served values, fixed by the filing's structure.
 Fixtures are the printed face lines of the filings (values as filed). Mutation check: with each rule disabled its test fails."""
 import os, sys
 from decimal import Decimal as D
@@ -134,14 +134,14 @@ def test_x184_afudc_debt_is_interest_and_equity_is_not():
     assert k('Interest expense, net of capitalized interest') != 'IEcap'
 
 
-# X185 ARLP FY2016 (0001558370-19-000892 R4)
+# X195 ARLP FY2016 (0001558370-19-000892 R4)
 ARLP = [_line(9, 'Revenues', 'Revenues', 1931453), _line(10, 'OperatingCostsAndExpensesAbstract', 'EXPENSES:'),
         _line(11, 'CostOfGoodsSoldExcludingDepreciationDepletionAndAmortization', 'Operating expenses (excluding depreciation, depletion and amortization)', 1122678),
         _line(12, 'CostOfGoodsAndServicesSold', 'Transportation expenses'), _line(13, 'OutsideCoalPurchases', 'Outside coal purchases', 1514),
         _line(14, 'GeneralAndAdministrativeExpense', 'General and administrative', 72000)]
 
 
-def test_x185_cost_of_revenue_takes_the_whole_band_including_member_only_lines():
+def test_x195_cost_of_revenue_takes_the_whole_band_including_member_only_lines():
     rows = [_row('cost_of_revenue', 'mapped', 1122678, 'CostOfGoodsSoldExcludingDepreciationDepletionAndAmortization=1122678 [R4.htm:11]')]
     mf = {'A1': 'CostOfGoodsAndServicesSold|4|30111|ProductOrService=ShippingAndHandling;'}
     r = RA.apply_cor_band(rows, [_f(ARLP)], mf)[0]
@@ -150,13 +150,71 @@ def test_x185_cost_of_revenue_takes_the_whole_band_including_member_only_lines()
     assert 'GeneralAndAdministrative' not in r['nodes']
 
 
-def test_x185_a_printed_gross_profit_is_left_to_x162():
+def test_x195_a_printed_gross_profit_is_left_to_x162():
     rows = [_row('cost_of_revenue', 'mapped', 1122678, 'CostOfGoodsSoldExcludingDepreciationDepletionAndAmortization=1122678 [R4.htm:11]')]
     lines = ARLP + [_line(15, 'GrossProfit', 'Gross profit', 5)]
     assert RA.apply_cor_band(rows, [_f(lines)], {})[0]['value'] == D(1122678)
 
 
-# X187 CIEN 10-Q Q1 and Q2 FY2024 (0000936395-24-000008 and -000025 R6 lines 4 and 6, year to date)
+def _cor(lines, anchor_ln, tag, value, calc=''):
+    rows = [_row('cost_of_revenue', 'mapped', value, f'{tag}={value} [R4.htm:{anchor_ln}]')]
+    return RA.apply_cor_band(rows, [dict(_f(lines), calc=calc)], {})[0]
+
+
+# X195 verifier FAIL 2026-12-25: HON FY2015 (0000930413-16-005457 R2) and CLH FY2017 (0000822818-18-000006 R4) print the total
+HON = [_line(3, 'SalesRevenueNet', 'Net Sales', 38581), _line(4, 'CostsAndExpensesAbstract', 'Costs, expenses and other'),
+       _line(5, 'CostOfGoodsSold', 'Cost of products sold', 21775), _line(6, 'CostOfServices', 'Cost of services sold', 4972),
+       _line(7, 'CostOfGoodsAndServicesSold', 'Cost of products and services sold', 26747),
+       _line(8, 'SellingGeneralAndAdministrativeExpense', 'Selling, general and administrative expenses', 5006)]
+CLH = [_line(4, 'Revenues', 'Total revenues', 2944978), _line(5, 'CostOfRevenueAbstract', 'Cost of revenues: (exclusive of items shown separately below)'),
+       _line(6, 'CostOfServices', 'Service revenues', 1641798), _line(7, 'CostOfGoodsSold', 'Product revenues', 420875),
+       _line(8, 'CostOfRevenue', 'Total cost of revenues', 2062673),
+       _line(9, 'SellingGeneralAndAdministrativeExpense', 'Selling, general and administrative expenses', 456648)]
+
+
+def test_x195_a_printed_total_of_the_band_is_not_added_to_its_lines():
+    for tag, value in (('CostOfGoodsAndServicesSold', 26747), ('CostOfGoodsSold', 21775)):
+        r = _cor(HON, 7 if value == 26747 else 5, tag, value)
+        assert r['value'] == D(26747) and r['tags'] in ('', 'CostOfGoodsAndServicesSold') and r['status'] == 'mapped'
+    calc = '1|CostOfRevenue|CostOfServices|1~1|CostOfRevenue|CostOfGoodsSold|1'
+    r = _cor(CLH, 8, 'CostOfRevenue', 2062673, calc)
+    assert r['value'] == D(2062673) and r['status'] == 'mapped' and 'cor_band' not in r['flags']
+
+
+def test_x195_a_total_of_only_some_band_lines_is_left_out_of_the_sum():
+    lines = HON[:5] + [_line(8, 'FreightCosts', 'Freight', 100)]
+    r = _cor(lines, 7, 'CostOfGoodsAndServicesSold', 26747)
+    assert r['value'] == D(26847) and 'CostOfGoodsAndServicesSold=' not in r['nodes']
+
+
+# OXY FY2019 (0000797468-20-000004 R4) and CHRD FY2025 (0001486159-26-000005 R5): no 'cost of' section, no gross profit
+OXY = [_line(2, 'Revenues', 'Net sales', 20393), _line(6, 'CostsAndOtherDeductionsAbstract', 'COSTS AND OTHER DEDUCTIONS'),
+       _line(7, 'ResultsOfOperationsExpenseFromOilAndGasProducingActivities', 'Oil and gas operating expense', 3246),
+       _line(8, 'ResultsOfOperationsTransportationCosts', 'Transportation expense', 621),
+       _line(9, 'CostOfGoodsAndServicesSold', 'Chemical and midstream cost of sales', 2791),
+       _line(10, 'PurchasedCommodities', 'Purchased commodities', 1679),
+       _line(11, 'ResultsOfOperationsGeneralAndAdministrativeRelatedToOilAndGasProducingActivities', 'Selling, general and administrative', 882)]
+CHRD = [_line(8, 'RevenueFromContractWithCustomerExcludingAssessedTax', 'Total revenues', 4877126), _line(9, 'CostsAndExpensesAbstract', 'Operating expenses'),
+        _line(10, 'OperatingLeaseExpense', 'Lease operating expenses', 982610),
+        _line(11, 'ResultsOfOperationsTransportationCosts', 'Gathering, processing and transportation expenses', 290917),
+        _line(12, 'CostOfGoodsAndServicesSold', 'Purchased oil and gas expenses', 975128), _line(13, 'ProductionTaxExpense', 'Production taxes', 291880)]
+
+
+def test_x195_a_partial_band_is_held_not_summed():
+    for lines, ln, v in ((OXY, 9, 2791), (CHRD, 12, 975128)):
+        r = _cor(lines, ln, 'CostOfGoodsAndServicesSold', v)
+        assert r['status'] == 'no_role' and r['value'] is None and RA.COR_PARTIAL in r['flags']
+
+
+def test_x195_lines_excluding_da_are_flagged():
+    rows = [_row('cost_of_revenue', 'mapped', 5340, 'CostOfGoodsSold=5340 [R4.htm:9]')]
+    dis = [_line(7, 'Revenues', 'Total revenues', 55632), _line(8, 'CostOfServices', 'Cost of services (exclusive of depreciation and amortization)', 24653),
+           _line(9, 'CostOfGoodsSold', 'Cost of products (exclusive of depreciation and amortization)', 5340)]
+    r = RA.apply_cor_band(rows, [_f(dis)], {})[0]
+    assert r['value'] == D(29993) and RA.COR_EXCL_DA in r['flags']
+
+
+# X197 CIEN 10-Q Q1 and Q2 FY2024 (0000936395-24-000008 and -000025 R6 lines 4 and 6, year to date)
 def _cien(dep, amort):
     return [_line(2, 'NetIncomeLoss', 'Net income', 49547000, st='CF', rep=6),
             _line(4, 'Depreciation', 'Depreciation of equipment, building, furniture and fixtures, and amortization of leasehold improvements', dep, st='CF', rep=6),
@@ -164,16 +222,16 @@ def _cien(dep, amort):
             _line(20, 'NetCashProvidedByUsedInOperatingActivities', 'Net cash provided by operating activities', 266076000, st='CF', rep=6)]
 
 
-def test_x187_leasehold_depreciation_is_summed_with_intangible_amortization():
+def test_x197_leasehold_depreciation_is_summed_with_intangible_amortization():
     ytd = [resolve_is.resolve_da(resolve_is.parse(_f(_cien(*v)))[0], {})['value'] for v in ((22808000, 10016000), (46016000, 20726000))]
     assert ytd == [D(32824000), D(66742000)] and ytd[1] - ytd[0] == D(33918000)
 
 
-def test_x187_lease_cost_lines_stay_out():
+def test_x197_lease_cost_lines_stay_out():
     assert resolve_is.NOT_DA.search('Amortization of operating lease right-of-use assets') and resolve_is.NOT_DA.search('Amortization of acquired leases')
 
 
-# X186 PBHC FY2024 (0000950170-25-047820)
+# X196 PBHC FY2024 (0000950170-25-047820)
 def _pbhc(v):
     return [_row('net_income', 'mapped', 3383000, ''), _row('shares_outstanding', 'mapped', 4745366, ''),
             _row('weighted_basic_shares', 'component_sum', v, 'x')]
@@ -182,12 +240,12 @@ def _pbhc(v):
 PBHC_EPS = {'A1': 'EarningsPerShareBasic|4|0.54|ClassOfStock=VotingCommonStock;~EarningsPerShareBasic|4|0.54|ClassOfStock=SeriesANonvoting;'}
 
 
-def test_x186_a_count_1000x_off_is_held_not_rescaled():
+def test_x196_a_count_1000x_off_is_held_not_rescaled():
     r = RA.apply_share_scale_guard(_pbhc(6094), PBHC_EPS)[2]
     assert r['status'] == 'no_role' and r['value'] is None and 'scale_suspect' in r['flags']
     r = RA.apply_share_scale_guard(_pbhc(6094), {})[2]   # no EPS: shares outstanding alone
     assert r['status'] == 'no_role'
 
 
-def test_x186_a_count_in_units_is_served():
+def test_x196_a_count_in_units_is_served():
     assert RA.apply_share_scale_guard(_pbhc(6094000), PBHC_EPS)[2]['value'] == D(6094000)

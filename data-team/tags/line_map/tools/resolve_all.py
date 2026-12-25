@@ -127,7 +127,7 @@ def registry_badge(dp, formula):
 OPEX_BADGE_TC = registry_badge('operating_expenses', 'total_costs_and_expenses-cost_of_revenue')   # fallback 2 (X98, X117)
 OPEX_BADGE_SUM = registry_badge('operating_expenses', 'sum(')   # fallback 3: sum of the printed operating lines (X89, X90)
 OPEX_BADGE_GPOI = registry_badge('operating_expenses', 'gross_profit-operating_income')   # fallback 4
-COR_BADGE_BAND = registry_badge('cost_of_revenue', 'sum(')   # X185
+COR_BADGE_BAND = registry_badge('cost_of_revenue', 'sum(')   # X195
 OTHER_IN_TOTAL_LB = re.compile(r'(?i)other \(?(income|expense)|interest|investment income|equity in|foreign (currency|exchange)')
 
 
@@ -1767,7 +1767,7 @@ def _opex_from_costs_block(rows, r, f, tot, isf, cor):
 OPEX_LINE = re.compile(r'^(SellingGeneralAndAdministrativeExpense|ResearchAndDevelopmentExpense\w*|GeneralAndAdministrativeExpense|SellingAndMarketingExpense|MarketingAndAdvertisingExpense|AmortizationOfIntangibleAssets|GoodwillImpairmentLoss)$')
 NONOP_NEXT = re.compile(r'(?i)InterestExpense|InterestIncomeExpense|ExtinguishmentOfDebt|OtherNonoperating|InterestAndOtherIncome|OtherExpenseIncome|other (expense|income)|interest (expense|income)')   # ETN 'Interest expense - net' (InterestIncomeExpenseNet)
 COSTLIKE = re.compile(r'(?i)^(CostOf\w*|CostOfPurchased\w*|\w*Costs\b|RefiningAndMarketingCosts|MineralExtraction\w*|CostOfGoods\w*|InterestExpense\w*|InterestAndDebtExpense|InterestAndOtherFinancialCharges|OtherNonoperating\w*|CostOfServices\w*)\b|cost of (sales|revenues?|products|goods|services)|costs applicable to sales|purchased (crude|commodities)|interest expense|interest and debt|other \(income\)')
-# X185 (population audit 2026-12-25, ARLP FY2016): the cost-of-revenue BAND. With no printed gross profit, the cost lines
+# X195 (population audit 2026-12-25, ARLP FY2016): the cost-of-revenue BAND. With no printed gross profit, the cost lines
 # printed next to the served cost line belong to cost of revenue too: 'Operating expenses (excluding DD&A)' 1,122,678 +
 # 'Transportation expenses' 30,111 (only fact carries ProductOrService=ShippingAndHandling) + 'Outside coal purchases' 1,514.
 _COR_BAND_TAG = re.compile(r'^(CostOf\w+|CostsOf\w+|\w*Purchases|PurchasedCoal\w*|\w*TransportationCosts?|Freight\w*)$')
@@ -1790,6 +1790,42 @@ def _cor_member_fact(tag, accession, memberfacts):
     return (D(got[0][0]), got[0][1]) if len(got) == 1 else None
 
 
+COR_PARTIAL = 'cor_partial_band'
+COR_EXCL_DA = 'cor_excludes_da'
+_COR_HEADER = re.compile(r'(?i)\bcosts? of\b')
+_OPEX_LINE_LB = re.compile(r'(?i)\b(operating|production) (expense|cost)s?\b')
+_OPEX_LINE_NOT = re.compile(r'(?i)total|other|general|administrat|selling|non.?operating')
+
+
+def _cor_totals(parts, arcs):
+    """Split the band into (cost lines, printed totals). A total is the calc parent of other band lines, or equals the sum
+    of two or more cost lines printed directly above it (HON FY2015 'Cost of products and services sold' 26,747 = 21,775 +
+    4,972; CLH, A, YUMC likewise)."""
+    tags = {p[2]['tag'] for p in parts}
+    kept, totals = [], []
+    for p in parts:
+        is_total = bool(children(arcs, p[2]['tag'], tags - {p[2]['tag']}))
+        for k in range(2, len(kept) + 1):
+            above = [x[1] for x in kept[-k:]]
+            is_total = is_total or abs(sum(above, D(0)) - p[1]) <= tol(*above, p[1])
+        (totals if is_total else kept).append(p)
+    return kept, totals
+
+
+def _cor_partial(isf, lo, hi, parts, totals):
+    """True when the face labels no cost-of-revenue section (no 'cost of' header or total; the caller has ruled out a
+    gross-profit line), the band holds lines that are not 'cost of' lines, and an operating-expense line is printed beside
+    the band but outside it (OXY 'Oil and gas operating expense', CHRD 'Lease operating expenses'): the band is partial."""
+    rep = isf[lo]['rep']
+    if totals and any(_COR_HEADER.search(p[2]['lb'] or '') for p in totals): return False
+    if any(l['val'] is None and l['rep'] == rep and _COR_HEADER.search(l['lb'] or '') for l in isf[max(0, lo - 4):hi + 1]): return False
+    if all(_COR_HEADER.search(p[2]['lb'] or '') for p in parts): return False
+    for l in isf[max(0, lo - 3):lo] + isf[hi + 1:hi + 4]:
+        lb = _COR_EXCL.sub('', l['lb'] or '')
+        if l['rep'] == rep and l['val'] is not None and _OPEX_LINE_LB.search(lb) and not _OPEX_LINE_NOT.search(lb): return True
+    return False
+
+
 def apply_cor_band(rows, filings, memberfacts=None):
     F = {f['a']: f for f in filings}
     mf = memberfacts or {}
@@ -1797,7 +1833,8 @@ def apply_cor_band(rows, filings, memberfacts=None):
         if r['data_point'] != 'cost_of_revenue' or (r.get('column') or 'own') != 'own' or r.get('status') != 'mapped' or r['accession'] not in F: continue
         m = re.match(r'^(\w+)=(-?[\d.]+) \[R(\d+)\.htm:(\d+)\]$', (r.get('nodes') or '').split(' | ')[0])
         if not m: continue
-        isf = face(parse(F[r['accession']])[0], 'IS')
+        L, arcs = parse(F[r['accession']])
+        isf = face(L, 'IS')
         if any(l['tag'] == 'GrossProfit' and l['val'] is not None for l in isf): continue   # X162 ties cost of revenue to the printed gross profit
         i = next((k for k, l in enumerate(isf) if l['rep'] == int(m.group(3)) and l['ln'] == int(m.group(4)) and l['tag'] == m.group(1)), None)
         if i is None: continue   # the served cost line anchors the band
@@ -1811,15 +1848,30 @@ def apply_cor_band(rows, filings, memberfacts=None):
             else:
                 got = _cor_member_fact(l['tag'], r['accession'], mf)
                 if got: parts.append((f"{l['tag']}[{got[1]}]", got[0], l))
+        parts, totals = _cor_totals(parts, arcs)
         if len(parts) < 2: continue
-        r.update(status='component_sum', value=sum((v for _, v, _ in parts), D(0)), tags='+'.join(t for t, _, _ in parts),
+        value = sum((v for _, v, _ in parts), D(0))
+        whole = next((p for p in totals if abs(p[1] - value) <= tol(*[x[1] for x in parts], p[1])), None)
+        if whole:   # the face prints the band's total: that line is the value, as printed
+            t, v, l = whole
+            if l is not isf[i]:
+                r.update(value=v, tags=t, nodes=f"{t}={v} [R{l['rep']}.htm:{l['ln']}]", why=f"X195: the printed total '{l['lb']}' of the cost lines")
+            continue
+        if _cor_partial(isf, lo, hi, parts, totals):
+            r.update(status='no_role', value=None,
+                     why=f"held: {COR_PARTIAL}: the face labels no cost-of-revenue section or gross profit and prints an operating-expense line beside '{isf[i]['lb']}'; a partial band is not summed")
+            r['flags'] = ';'.join(y for y in (r.get('flags', ''), COR_PARTIAL) if y)
+            continue
+        if any(_COR_EXCL.search(p[2]['lb'] or '') and re.search(r'(?i)(excluding|exclusive of)\b.*(depreciation|amorti|d&a|dd&a)', p[2]['lb']) for p in parts):
+            r['flags'] = ';'.join(y for y in (r.get('flags', ''), COR_EXCL_DA) if y)
+        r.update(status='component_sum', value=value, tags='+'.join(t for t, _, _ in parts),
                  nodes='; '.join(f"{t}={v} [R{l['rep']}.htm:{l['ln']}]" for t, v, l in parts),
-                 why='X185: no gross profit is printed; cost of revenue is every cost line of the band around ' + f"'{isf[i]['lb']}'")
+                 why='X195: no gross profit is printed; cost of revenue is every cost line of the band around ' + f"'{isf[i]['lb']}'")
         r['flags'] = ';'.join(y for y in (r.get('flags', ''), 'cor_band', COR_BADGE_BAND) if y)
     return rows
 
 
-# X186 (population audit 2026-12-25, PBHC FY2024): a share count tagged at the printed scale ('thousands' left off: class facts
+# X196 (population audit 2026-12-25, PBHC FY2024): a share count tagged at the printed scale ('thousands' left off: class facts
 # 4,714 + 1,380 at decimals 0 beside 6,099,571 shares outstanding and EPS 0.54 on NI 3,383K). Held, never rescaled here.
 SCALE_SUSPECT = 'scale_suspect'
 
@@ -3420,7 +3472,7 @@ if __name__ == '__main__':
     rows = apply_complement_interest(rows, filings, memberfacts)
     rows = apply_other_income_split(rows, filings, notefacts)  # IS family (resolve_is.py) replaces its six data points where decisive
     rows = apply_ci_parent(rows, clines, notefacts, memberfacts)
-    rows = apply_cor_band(rows, filings, memberfacts)   # X185: before opex and gross profit are derived from cost of revenue
+    rows = apply_cor_band(rows, filings, memberfacts)   # X195: before opex and gross profit are derived from cost of revenue
     rows = apply_cost_and_opex(rows, filings)
     rows = apply_expenses_by_nature(rows, filings)
     rows = apply_ap_related(rows, filings)
@@ -3526,7 +3578,7 @@ if __name__ == '__main__':
     rows = apply_net_ie_not_of_income(rows)
     rows = apply_scale_flags(rows)
     rows = apply_share_scale(rows)   # X114
-    rows = apply_share_scale_guard(rows, memberfacts)   # X186
+    rows = apply_share_scale_guard(rows, memberfacts)   # X196
     rows = apply_opex_costs_total_less_cor(rows, filings)
     rows = apply_opex_combined_total_less_cor(rows, filings)   # X117
     rows = apply_bank_cash(rows, notefacts, compfacts, filings)

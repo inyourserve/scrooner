@@ -193,6 +193,16 @@ def _non_economic():
 
 
 NON_ECONOMIC = _non_economic()
+
+
+def _paired_units():
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'paired_exchangeable_units.csv')
+    return {(r['cik'].zfill(10), r['member'], r['accession']): D(r['units']) for r in csv.DictReader(open(p))}
+
+
+# Dhairya ruling 2026-12-25 (ACN Class X): a voting class that stands in for exchangeable units held outside the group counts
+# the economic units once. Where a filing states the paired-unit count and the class count differs, the unit count is used.
+PAIRED_UNITS = _paired_units()
 DERIVE_SHARES = os.environ.get('DERIVE_SHARES', '1') == '1'   # issued - treasury (X67): ON since the founder's approval (doc 02, 2026-11-17 item 5) and the loader's DERIVED_DIRECT path
 
 
@@ -252,6 +262,12 @@ def shares(f, notes, bsby):
     # (ACN: Class A issued 657,964,764 - treasury 36,108,842; Class X prints outstanding). Classes without economic rights are left out
     # (rules/non_economic_share_classes.csv, each with its filing quote; Dhairya wave 3A 2026-11-17)
     noneco = NON_ECONOMIC.get(str(f.get('cik') or '').zfill(10), set()) | nominal_classes({k: v for k, (v, _) in cls.items()})
+    paired = set()
+    for k in list(cls):
+        u = PAIRED_UNITS.get((str(f.get('cik') or '').zfill(10), k.split('=', 1)[1], f.get('a')))
+        if u is not None and u != cls[k][0]:
+            cls[k] = (u, cls[k][1]); paired.add(k)
+    name = lambda k: 'PairedExchangeableUnits' if k in paired else 'CommonStockSharesOutstanding'
     per = collections.defaultdict(dict)
     for s in (f.get('cpv') or '').split('~'):
         x = s.split('|')
@@ -265,7 +281,7 @@ def shares(f, notes, bsby):
         nodes, v = [], D(0)
         for k, (val, r) in cls.items():
             if k.split('=', 1)[1] in noneco: continue
-            nodes.append(f"CommonStockSharesOutstanding[{k}]={val} [{r}]"); v += val
+            nodes.append(f"{name(k)}[{k}]={val} [{r}]"); v += val
         for k in gaps:
             (it, iv, ir), (tt, tv, tr) = per[k]['iss'], per[k]['tre']
             if iv == tv: continue   # fully held in treasury (ACN's 40,000 euro OrdinaryShares): nothing outstanding
@@ -280,7 +296,7 @@ def shares(f, notes, bsby):
     cls = drop_combined_members(cls)
     if cls:
         return dict(status='component_sum' if len(cls) > 1 else 'mapped', value=sum(v for v, _ in cls.values()),
-                    nodes='; '.join(f"CommonStockSharesOutstanding[{k}]={v} [{r}]" for k, (v, r) in cls.items()),
+                    nodes='; '.join(f"{name(k)}[{k}]={v} [{r}]" for k, (v, r) in cls.items()),
                     why=f"class sum over ClassOfStock members of the balance-sheet parenthetical ({len(cls)} classes)", rule='class_sum')
     # open-shown queue 2026-11-16 (ABT, COP, CVX, WFC, LIN): the parenthetical prints shares ISSUED and TREASURY shares, not outstanding:
     # outstanding = issued - treasury, same parenthetical and column (ruling C2, derived_not_printed). CVX FY2022 2,442,676,580 -

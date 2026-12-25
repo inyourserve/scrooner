@@ -296,7 +296,7 @@ DEP_TAG = re.compile(r'^(Depreciation|DepreciationNonproduction|DepreciationDepl
 DEP_LB = re.compile(r'(?i)^depreciation( expense)?( and depletion)?$|^depreciation of')
 AMORT_TAG = re.compile(r'^(AmortizationOfIntangibleAssets|AmortizationOfAcquiredIntangibleAssets|AdjustmentForAmortization|CapitalizedComputerSoftwareAmortization1?|AmortizationOfDeferredCharges|Amortization)$')
 AMORT_LB = re.compile(r'(?i)^amortization( expense)?( of (acquisition-related |purchased |acquired |other |intangible |capitalized |developed )?(intangible|software|assets|technology|customer|contract))?')
-# X187 (CIEN FY2024): 'lease' is a lease-cost line, 'leasehold improvements' is property: 'Depreciation of equipment, ...
+# X197 (CIEN FY2024): 'lease' is a lease-cost line, 'leasehold improvements' is property: 'Depreciation of equipment, ...
 # and amortization of leasehold improvements' is a depreciation line, summed with 'Amortization of intangible assets'
 NOT_DA = re.compile(r'(?i)accretion|impairment|debt (discount|issuance)|deferred (financing|loan|compensation|income|tax|policy|acquisition)|right-of-use|above|below|premium|investments?\b|securities|bond|discount|contract cost|lease(?!hold)|financing cost|stock|share')
 INT_LB = re.compile(r'(?i)^(?!.*inventory)(amortization.*intangible|intangible.*amortization|amortization of (acquired|purchased|acquisition|customer|developed|other acquired)|acquired intangible)')

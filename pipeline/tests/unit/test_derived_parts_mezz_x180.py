@@ -59,3 +59,39 @@ def test_x182_the_held_cell_is_open_on_the_display():
         and r["reason_code"] == "face_identity_failed"
         and r["reason"] == "held: line"
     )
+
+
+def test_x195_gross_profit_over_a_cost_that_excludes_da_is_badged_before_da():
+    from datetime import date
+
+    from scrooner_pipeline.mapper import top100_coverage as tc
+
+    r = {
+        "ticker": "DIS",
+        "data_point": "gross_profit",
+        "period_end": "2016-09-30",
+        "display": tc.SHOWN_VALUE,
+        "shown_value": "25639",
+        "_sector": "general",
+        "parts": "revenue - cost of revenue",
+        "tag": "",
+    }
+    gp = {
+        "decision": "derived_not_printed",
+        "flags": "derived:revenue-cost_of_revenue",
+        "value": "25639",
+    }
+    cor = {
+        "decision": "component_sum",
+        "flags": "cor_band;cor_excludes_da",
+        "value": "29993",
+    }
+    end = date(2016, 9, 30)
+    tc.attach_badges(
+        [r],
+        {
+            ("DIS", "gross_profit"): [(end, gp)],
+            ("DIS", "cost_of_revenue"): [(end, cor)],
+        },
+    )
+    assert r["badge"] == tc.COR_BEFORE_DA_BADGE and r["display"] == tc.SHOWN_VALUE

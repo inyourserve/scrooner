@@ -940,10 +940,12 @@ def test_other_income_never_fills_from_a_relabelled_line_while_interest_sits_ins
     assert ('A19', 'other_income_expense_net') in standard_inputs.comparative_fill(rows, comp, set())
 
 
-def test_class_with_issued_and_treasury_completes_the_class_sum_and_non_economic_classes_drop():
+def test_class_with_issued_and_treasury_completes_the_class_sum_and_non_economic_classes_drop(monkeypatch):
     # ACN FY2025 (wave 3A, WRONG served 302,358 = the Class X count): Class A issued 657,964,764 - treasury 36,108,842 = 621,855,922;
-    # Class X has no dividend or winding-up rights (rules/non_economic_share_classes.csv); OrdinaryShares 40,000 all in treasury
+    # OrdinaryShares 40,000 all in treasury. Class X counts for ACN (ruling Dhairya 2026-12-25: paired stand-in); the
+    # non-economic path is exercised with a listed test issuer
     import resolve_bs
+    monkeypatch.setitem(resolve_bs.NON_ECONOMIC, '0000000001', {'CommonClassX'})
     cpv = '~'.join(['4|10|CommonStockSharesIssued|Ordinary shares, shares issued (in shares)|ClassOfStock=CommonClassA;|657964764',
                     '4|10|CommonStockSharesIssued|Ordinary shares, shares issued (in shares)|ClassOfStock=CommonClassA;EquityComponents=CommonStock;|657965000',
                     '4|10|CommonStockSharesIssued|Ordinary shares, shares issued (in shares)|ClassOfStock=CommonClassX;|302358',
@@ -951,11 +953,17 @@ def test_class_with_issued_and_treasury_completes_the_class_sum_and_non_economic
                     '4|11|CommonStockSharesOutstanding|Ordinary shares, shares outstanding (in shares)|ClassOfStock=CommonClassX;|302358',
                     '4|12|TreasuryStockCommonShares|Treasury shares, ordinary shares (in shares)|ClassOfStock=CommonClassA;|36108842',
                     '4|12|TreasuryStockCommonShares|Treasury shares, ordinary shares (in shares)|ClassOfStock=OrdinaryShares;|40000'])
-    r = resolve_bs.shares(dict(cik='1467373', cpv=cpv), {}, {})
+    r = resolve_bs.shares(dict(cik='1', cpv=cpv), {}, {})
     assert r['value'] == D(621855922) and r['rule'] == 'derived_issued_less_treasury' and 'CommonClassX' in r['why']
     assert 'OrdinaryShares' not in r['nodes'] and 'CommonClassX]' not in r['nodes']   # fully in treasury: no node; non-economic: left out
     r = resolve_bs.shares(dict(cik='999', cpv=cpv), {}, {})   # an economic Class X counts
     assert r['value'] == D(621855922 + 302358)
+    assert resolve_bs.shares(dict(cik='1467373', cpv=cpv), {}, {})['value'] == D(622158280)   # ACN: Class X is in
+    # the guard: a stated paired-unit count that differs from the class count replaces it, so units count once
+    monkeypatch.setitem(resolve_bs.PAIRED_UNITS, ('0001467373', 'CommonClassX', 'acc'), D(290000))
+    r = resolve_bs.shares(dict(a='acc', cik='1467373', cpv=cpv), {}, {})
+    assert r['value'] == D(621855922 + 290000) and 'PairedExchangeableUnits[ClassOfStock=CommonClassX]=290000' in r['nodes']
+    assert resolve_bs.shares(dict(a='other', cik='1467373', cpv=cpv), {}, {})['value'] == D(622158280)
 
 
 def test_working_capital_sign_follows_the_element_when_the_filer_flips_its_calc_weight():
