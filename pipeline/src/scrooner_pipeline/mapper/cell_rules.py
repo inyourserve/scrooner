@@ -579,9 +579,13 @@ def other_income_band(
         status = "combined"
     elif other:
         use = other
-        status = "mapped" if len(other) == 1 else "component_sum"
+        status = "mapped"
     else:
         return None
+    if status == "mapped" and len(use) > 1:
+        # a sum of two or more printed lines is never as_printed: badge derived:sum(printed nonoperating lines) with its
+        # parts (Ritwik condition 2026-12-24, work/audit-other-income)
+        status = "component_sum"
     return status, sum((v for v, _ in use), Decimal(0)), [ln for _, ln in use], note
 
 
@@ -634,3 +638,30 @@ def narrow_trade_receivable(
     if v >= face_value or _unit(v) > _unit(face_value):
         return None
     return NARROW_TRADE_AR, v
+
+
+# ---- other_income_expense_net / interest_income: what is interest (Dhairya ruling 2026-12-25, doc 02)
+# Only a line whose own label says interest is interest. An 'Investment-related income' / 'Investment income' line (AP FY2016
+# InvestmentIncomeInterestAndDividend, GCMG) is inside the other-income band, whatever its element. A single band line that holds
+# interest income (its label names interest, WHR 'Interest and sundry (income) expense'; or the filing reports an interest-income
+# fact the face prints on no line of its own, SHAK 'Other income, net' with InvestmentIncomeInterest 77) is served with the
+# registry's combined step, combined:interest income (population audit 2026-12-21).
+INTEREST_WORD = re.compile(r"(?i)\binterest\b")
+COMBINED_INTEREST_BADGE = "combined:interest income"
+
+
+def names_interest(label: str | None) -> bool:
+    """True when a line's own label says interest."""
+    return bool(INTEREST_WORD.search(label or ""))
+
+
+def band_line_holds_interest(
+    label: str | None,
+    interest_note_value: Decimal | None,
+    face_prints_interest_income: bool,
+) -> bool:
+    """A single other-income band line holds interest income: its label names interest, or the filing reports a nonzero
+    undimensioned interest-income fact and the face prints no interest-income line of its own."""
+    if names_interest(label):
+        return True
+    return bool(interest_note_value) and not face_prints_interest_income
