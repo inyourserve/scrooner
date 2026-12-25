@@ -330,28 +330,37 @@ def _load_facts(conn: psycopg.Connection, company_id: int) -> dict:
 def _rebase_share_counts(
     conn: psycopg.Connection, company_id: int, facts: dict
 ) -> None:
-    """X220: per-share metrics (book value per share) divide by the share count the page shows. canonical_fact holds
-    the count as filed, so a split-rebased display cell replaces its canonical value here. In place."""
+    """X220 / X228: per-share metrics (book value per share) divide by the share count the page shows. canonical_fact
+    holds the count as filed, so a split-rebased display value replaces it, and a nominal pre-spin count is removed
+    (no per-share metric for that period). Matched by period end under both concept names. In place."""
     with conn.cursor() as cur:
         cur.execute(
             """
-            select f.canonical_concept_id, f.period_id, d.value
+            select c.id, d.period_end, case when d.display = 'SHOWN_VALUE' then d.value end
             from analytics.cell_display_state d
-            join analytics.canonical_fact f on f.id = d.canonical_fact_id and f.company_id = d.company_id
-            where d.company_id = %s and d.data_point = 'shares_outstanding' and d.display = 'SHOWN_VALUE'
-              and d.badge like 'derived:split_rebased(%%'
+            join analytics.canonical_concept c on c.name in ('shares_outstanding', 'shares_outstanding_resolved')
+            where d.company_id = %s and d.data_point = 'shares_outstanding' and d.grain = 'I'
+              and ((d.display = 'SHOWN_VALUE' and d.badge like 'derived:split_rebased(%%')
+                   or (d.display = 'OPEN' and d.evidence like 'pre_spin_nominal_shares:%%'))
             """,
             (company_id,),
         )
         rows = cur.fetchall()
-    for concept_id, period_id, value in rows:
+    for concept_id, end, value in rows:
+        by_date = facts["by_end_date"].get(concept_id, {})
+        if end in by_date:
+            if value is None:
+                del by_date[end]
+            else:
+                by_date[end] = (value, by_date[end][1])
         cells = facts["by_period_id"].get(concept_id, {})
-        if period_id not in cells:
-            continue
-        cells[period_id] = (value, cells[period_id][1])
-        _start, end, _fp = facts["periods"][period_id]
-        if end in facts["by_end_date"].get(concept_id, {}):
-            facts["by_end_date"][concept_id][end] = cells[period_id]
+        for period_id in [p for p in cells if facts["periods"][p][1] == end]:
+            if facts["periods"][period_id][0] not in (None, end):
+                continue  # a duration that only ends on that date
+            if value is None:
+                del cells[period_id]
+            else:
+                cells[period_id] = (value, cells[period_id][1])
 
 
 def _sector_group(conn: psycopg.Connection, company_id: int) -> str:

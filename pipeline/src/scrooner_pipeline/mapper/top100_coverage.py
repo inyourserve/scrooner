@@ -1671,7 +1671,9 @@ def _apply_split_basis(conn: Any, rows: list[dict[str, Any]]) -> None:
     )
     if not ids:
         return
-    counts = split_basis.apply(rows, split_basis.load_companies(conn, ids))
+    companies = split_basis.load_companies(conn, ids)
+    counts = split_basis.apply_faces(rows, split_basis.load_faces(), companies)  # X228
+    counts |= split_basis.apply(rows, companies)
     if counts:
         print(f"split basis (X220): {counts}", flush=True)
 

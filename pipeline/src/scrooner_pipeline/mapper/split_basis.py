@@ -22,12 +22,14 @@ filer units errors as splits (WRB 1/667).
 
 from __future__ import annotations
 
+import csv
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from fractions import Fraction
+from pathlib import Path
 from typing import Any
 
 SHARE_TAGS: dict[str, frozenset[str]] = {
@@ -74,6 +76,90 @@ REVIEW = "split_basis_review"
 UNSTATED = "pre_split_basis_unstated"
 
 _PART = re.compile(r"=[^@;]+@(\d{10}-\d{2}-\d{6})")
+
+# X228 (Dhairya 2026-12-26): a share count whose XBRL value is not the number the filing's face prints
+NOMINAL = "pre_spin_nominal_shares"
+FACE_DIFFERS = "filer_xbrl_value_differs"
+SCALE_PREFIX = "as_printed:filer XBRL scale corrected x"
+EXACT_SCALES = (Decimal(1000), Decimal(1000000))
+NOMINAL_MAX = Decimal(
+    1000
+)  # a listed company with 1,000 shares or fewer: a shell before its spin-off
+FACE_CSV = (
+    Path(__file__).resolve().parents[4]
+    / "data-team/tags/line_map/rules/share_face_values.csv"
+)
+
+
+@dataclass(frozen=True)
+class Face:
+    """One filing-read cell: the XBRL value served for it and the value the filing's face prints."""
+
+    xbrl: Decimal
+    face: Decimal
+    accession: str
+
+
+def load_faces(path: Path = FACE_CSV) -> dict[tuple[str, str, str], Face]:
+    with path.open(newline="") as f:
+        return {
+            (r["ticker"], r["data_point"], r["period_end"]): Face(
+                Decimal(r["xbrl_value"]), Decimal(r["face_value"]), r["accession"]
+            )
+            for r in csv.DictReader(f)
+        }
+
+
+def apply_faces(
+    rows: Iterable[dict[str, Any]],
+    faces: Mapping[tuple[str, str, str], Face],
+    companies: Mapping[int, Company],
+) -> dict[str, int]:
+    """X228, in place, before the split step. Only a shown cell still holding the XBRL value of the table row: face =
+    XBRL x exactly 10^3 or 10^6 (or its inverse) -> the face value with a badge naming the correction; face = XBRL and
+    nominal -> OPEN pre_spin_nominal_shares; any other difference -> OPEN. A corrected row is marked so the split
+    step leaves it."""
+    counts: dict[str, int] = {}
+    for r in rows:
+        f = faces.get((str(r.get("ticker")), r["data_point"], str(r.get("period_end"))))
+        if (
+            f is None
+            or r.get("display") != "SHOWN_VALUE"
+            or _dec(r.get("shown_value")) != f.xbrl
+        ):
+            continue
+        scale = next(
+            (k for k in EXACT_SCALES if f.face == f.xbrl * k or f.xbrl == f.face * k),
+            None,
+        )
+        if f.face == f.xbrl and f.xbrl <= NOMINAL_MAX:
+            what = NOMINAL
+            _open(r, what, f"{f.xbrl} shares in {f.accession} are not the public count")
+        elif scale is None:
+            what = FACE_DIFFERS
+            _open(
+                r,
+                what,
+                f"XBRL {f.xbrl} and the face of {f.accession} ({f.face}) differ by no exact 10^3 or 10^6",
+            )
+        else:
+            what = "scale_corrected"
+            c = companies.get(r.get("company_id"))
+            filed = c.filing_dates.get(f.accession) if c else None
+            if c and c.splits and (filed is None or c.later(filed)):
+                what = UNSTATED
+                _open(
+                    r,
+                    what,
+                    "a scale correction and a later split: one badge cannot state both",
+                )
+            else:
+                r["_filed_value"] = format(f.xbrl, "f")
+                r["shown_value"] = format(f.face, "f")
+                r["_badge"] = r["badge"] = f"{SCALE_PREFIX}{scale} ({f.accession})"
+        r["_face"] = True
+        counts[what] = counts.get(what, 0) + 1
+    return counts
 
 
 @dataclass(frozen=True)
@@ -261,8 +347,10 @@ def apply_row(row: dict[str, Any], company: Company) -> str:
             return CONFLICT
     row["shown_value"] = format(value, "f")
     row["_filed_value"] = format(shown, "f")
+    exact = shown * factor.numerator / factor.denominator
+    note = "" if exact == value else ", rounded to a whole share"
     row["_badge"] = row["badge"] = (
-        f"{SPLIT_STEP_PREFIX}{ratio_text(factor)}, {later[0].accession})"
+        f"{SPLIT_STEP_PREFIX}{ratio_text(factor)}, {later[0].accession}{note})"
     )
     row["display"] = "SHOWN_VALUE"
     row["hide_class"] = ""
@@ -307,7 +395,7 @@ def apply(
     counts: dict[str, int] = {}
     for r in rows:
         c = companies.get(r["company_id"])
-        if c is None:
+        if c is None or r.get("_face"):
             continue
         what = apply_row(r, c)
         if what:

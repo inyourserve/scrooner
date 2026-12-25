@@ -64,7 +64,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -1489,7 +1489,27 @@ def filed_value(c: Cell) -> Decimal:
     divided by the split ratio (the cited filing predates the split). Pure."""
     shown = c.value if c.value is not None else Decimal(0)
     r = split_ratio(getattr(c, "badge", None))
-    return shown / r if r else shown
+    if not r:
+        return shown
+    if r >= 1:
+        return shown / r
+    # a reverse split rounds the shown count to a whole share: the printed count is one of those that round to it,
+    # taken at the coarsest precision a filing prints (thousands, millions)
+    lo, hi = (shown - Decimal("0.5")) / r, (shown + Decimal("0.5")) / r
+    for exp in range(12, -1, -1):
+        unit = Decimal(10) ** exp
+        x = (lo / unit).to_integral_value(rounding=ROUND_CEILING) * unit
+        if x <= hi:
+            return x
+    return shown / r
+
+
+def prints_as(printed: Decimal, c: Cell) -> bool:
+    """The filed count is the cell's: equal to filed_value, or for a reverse split rounding to the shown count."""
+    r = split_ratio(getattr(c, "badge", None))
+    if r and r < 1 and c.value is not None:
+        return abs(printed * r - c.value) <= Decimal("0.5")
+    return printed == filed_value(c)
 
 
 def _derived_guard(c: Cell, fl: Filing, res: AutoCheck) -> AutoCheck:

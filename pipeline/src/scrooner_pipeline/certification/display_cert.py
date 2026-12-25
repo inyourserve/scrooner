@@ -1882,7 +1882,10 @@ def check_cell(
             f"implausible per-share value {shown} (> {PER_SHARE_CEILING}); "
             + "; ".join(ev),
         )
-    if not part_ok or (total != shown if c.parts else abs(total) != abs(shown)):
+    same = total == shown if c.parts else abs(total) == abs(shown)
+    if not same and dck.split_ratio(c.badge):
+        same = dck.prints_as(total, c)  # X228: compared at the filing's precision
+    if not part_ok or not same:
         return CellCheck(c, "MISMATCH", total, "; ".join(ev))
     return CellCheck(c, "MATCH" if locator_ok else "LOCATOR", total, "; ".join(ev))
 
