@@ -41,7 +41,7 @@ Weakest sector in the top 1,000: Financials (71.4%), then Real Estate (77.3%). B
 
 ### Migration claims
 
-**Next free number: 0156.** 0102-0110 and 0112 are permanently skipped (decision of scrooner-0f, 2026-11-01): they are listed with a reason in `pipeline/db/migrations/SKIPPED.txt`, `scripts/check_migrations.py` accepts exactly those gaps, and any other gap still fails CI. Claims on those numbers are released: anyone writing that work takes the next free number above 0113. 0111 (applied in production) and 0113 (NOT applied) are now files on main. Claim a number here BEFORE writing the file.
+**Next free number: 0158.** 0102-0110 and 0112 are permanently skipped (decision of scrooner-0f, 2026-11-01): they are listed with a reason in `pipeline/db/migrations/SKIPPED.txt`, `scripts/check_migrations.py` accepts exactly those gaps, and any other gap still fails CI. Claims on those numbers are released: anyone writing that work takes the next free number above 0113. 0111 (applied in production) and 0113 (NOT applied) are now files on main. Claim a number here BEFORE writing the file.
 
 | Number | Owner | Purpose | State |
 |---|---|---|---|
@@ -109,6 +109,8 @@ Weakest sector in the top 1,000: Financials (71.4%), then Real Estate (77.3%). B
 | 0153 | Data Engineer (orchestrator throughput, 2026-12-25) | partial index `idx_cell_display_state_badge_lag` on `analytics.cell_display_state (company_id) where display='SHOWN_VALUE' and badge is null`, CONCURRENTLY (outside a transaction); file `pipeline/db/pending/0153_cell_display_state_badge_lag_index.sql` | written, NOT applied | Behind the display_contract producer's timeout; the chunked query works without it. |
 | 0154 | Data Engineer (history sources: one owner per source CIK period, ruling 2026-12-25) | `core.company_history_source_no_overlap` also refuses predecessor windows of one source CIK overlapping across companies; refuses to apply while one is stored; file `pipeline/db/pending/0154_history_source_one_owner.sql` (branch fix/dow-history-owner); run after `history_reassign --apply` | APPLIED 2026-12-25 13:56Z (founder typed "yes, approve Dow move and 0154"; ledger row 154; after history_reassign --apply moved 20 filings 4316 -> 5347, before-image .runs/dow-reassign-before) |
 | 0155 | Data Engineer (orchestrator dead items, 2026-12-25) | `ops.work_item.status` admits `refused` and `superseded`; existing `dead` rows of cohort_excluded, cohort_no_ticker and superseded move to them (about 70); file `pipeline/db/pending/0155_work_item_refused_superseded_status.sql`; depends on 0136; rollback in its header | written, NOT applied |
+| 0156 | Data Engineer (metric input from shown cells + USD layer, 2026-12-26; absorbs USD draft d57dd51ca) | metric-input-from-shown schema for calculators (native + USD behind a flag, default off); design `.runs/2026-12-26-metric-input-from-shown.md`; branch work/data-engineer/split-rebase-serve (claim branch claim/0155-metric-input-from-shown renumbers to 0156) | claimed, NOT written | Dhairya confirmed 0156 2026-12-26; apply needs founder's typed words |
+| 0157 | Data Engineer (planner stale_proofs, 2026-12-26) | `cell_proof` index for the planner's bounded stale_proofs step, CONCURRENTLY; branch work/planner-stale-proof (renumbers its file from 0156 to 0157) | written on branch, NOT applied | Branch works without it; apply needs founder's typed words |
 
 ### Applying a migration (ledger rule, 0131)
 
