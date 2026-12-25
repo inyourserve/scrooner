@@ -58,6 +58,21 @@ CAPEX_BUY_TAG_NOT = re.compile(r'Business|Intangible|Securit|Proceeds|IncreaseDe
 CAPEX_EP_TAGS = {'PaymentsToExploreAndDevelopOilAndGasProperties', 'PaymentsToAcquireOilAndGasEquipment', 'PaymentsToAcquireWaterSystems'}
 CAPEX_EP_LABEL = re.compile(r'(?i)\bdrilling(,| and| &) (completion|development)|\b(additions?|purchases?|expenditures?) (to|of|for|on) (?:[\w-]+ ){0,3}?(gathering|water)\b[\w ]*\b(systems?|facilities)')
 CAPEX_EP_NOT = re.compile(r'(?i)proceeds|sale of|disposal|reimburs|payable|accru|acreage|unproved|businesses|^(?!.*(develop|drilling|capital)).*\bacquisi')
+# X189 (verifier, x185-verify): acquisitions are not capex. 'Capital expenditures for acquisitions' (EQT FY2014) on any element; a buildings /
+# real-estate element whose label names an acquisition of properties or facilities, not improvements, construction or development (UDR FY2019 'Acquisition of real estate assets');
+# an added line 'Acquisitions of property / real estate / assets' (DVN FY2024 3,808M), except where it names plant, fixed assets or leasehold improvements
+CAPEX_FOR_ACQ = re.compile(r'(?i)capital expenditures? (for|on|related to) (?:[\w-]+ ){0,2}?acquisitions?')
+CAPEX_RE_TAG = re.compile(r'^PaymentsToAcquire(Buildings|(Commercial|Residential)?RealEstate)$')
+CAPEX_RE_ACQ = re.compile(r'(?i)acqui|real estate|propert|facilit|center|hotel')   # a bare 'Purchase of building' (GPS, AAON) stays: an own-use building
+CAPEX_RE_KEEP = re.compile(r'(?i)capital expenditure|improvement|construction|develop|^payments to acquire buildings')
+CAPEX_ACQ = re.compile(r'(?i)\bacquisitions? of (?:(?!fixed)[\w-]+,? ){0,2}?(propert|real estate|assets)')
+CAPEX_ACQ_PPE = re.compile(r'(?i)\bplant\b|leasehold improvement')
+# X190: development, construction-in-progress and infrastructure lines (AMH 'Cash paid for development activity', FANG 'Infrastructure additions');
+# construction of assets counts even 'pending sale/leaseback' (Dow FY2016, ruling Dhairya 2026-12-25)
+CAPEX_BUILD = re.compile(r'(?i)\bdevelopment activit|\bconstruction[- ]in[- ]progress\b|\binfrastructure additions\b|\bconstruction of (?:[\w-]+ )?(assets|property|plant)\b')
+CAPEX_BUILD_NOT = re.compile(r'(?i)investment|advance')
+# X191: an insurer's one line for investment real estate and equipment (AFG): combined until ruled (Dhairya 2026-12-25)
+CAPEX_INV_RE = re.compile(r'(?i)\b(purchases?|acquisitions?|additions?) (of|to) real estate, property')
 BUY_LABEL = re.compile(r'(?i)(repurchase|purchases?|acquisition|retirement|buyback).*(common|treasury|capital stock|shares|own stock|stock)|treasury (stock|shares)')
 BUY_NOT = re.compile(r'(?i)withh|excise|tax|employee|option|exercise|subsidiar|noncontrolling|preferred|swap|accelerated|forward|proceeds|issuance|settlement')
 DIV_LABEL = re.compile(r'(?i)dividends?|distributions?')
@@ -199,7 +214,9 @@ def resolve_cf(f, notes):
     buys = []
     for l in inv:   # X185
         lb = l['lb'] or ''
-        if l['tag'] in have or not CAPEX_BUY.search(lb) or CAPEX_BUY_NOT.search(lb) or HARD_NOT.search(lb): continue
+        build = CAPEX_BUILD.search(lb) and not CAPEX_BUILD_NOT.search(lb)
+        if l['tag'] in have or not (CAPEX_BUY.search(lb) or build) or CAPEX_BUY_NOT.search(lb) or HARD_NOT.search(lb): continue
+        if CAPEX_ACQ.search(lb) and not CAPEX_ACQ_PPE.search(lb): continue   # X189
         if CAPEX_NOT.search(lb) and not CAPEX_PPE_INTANG.search(lb): continue
         if re.match(r'Proceeds|IncreaseDecrease', l['tag']) or not l['custom'] and (CAPEX_BUY_TAG_NOT.search(l['tag']) or ('OilAndGas' in l['tag'] and not re.search(r'(?i)capital expenditure', lb))): continue
         have.add(l['tag']); buys.append(l)
@@ -211,6 +228,8 @@ def resolve_cf(f, notes):
         base = sum(capex_amount(arcs, l) for l in mem)
         buys = [l for l in buys if inv_weight(arcs, l['tag']) is not None or capex_amount(arcs, l) != base]
     mem += buys
+    mem = [l for l in mem if not (CAPEX_FOR_ACQ.search(l['lb'] or '') or (CAPEX_RE_TAG.search(l['tag']) and CAPEX_RE_ACQ.search(l['lb'] or '') and not CAPEX_RE_KEEP.search(l['lb'] or '')))]   # X189
+    mixed = [l for l in inv if CAPEX_INV_RE.search(l['lb'] or '')]
     tagset = {l['tag'] for l in mem}
     if 'PaymentsToAcquirePropertyPlantAndEquipment' in tagset:   # a productive-assets line beside a PP&E line is something else (MCD restaurant purchases)
         mem = [l for l in mem if l['tag'] != 'PaymentsToAcquireProductiveAssets']
@@ -218,7 +237,9 @@ def resolve_cf(f, notes):
     inside = {c for p in mt for c in below(arcs, p)}   # X187: parts of a member total, at any calc depth
     mem = [l for l in mem if l['tag'] not in inside]
     cmb = [l for l in mem if re.search(r'(?i)\band (other )?investments\b', l['lb'] or '')]
-    if cmb and len(cmb) == len(mem):   # NEE: a combined segment line beside other capex lines stays in the sum (Dhairya ruling: NEE capex = sum of the segment lines); PSX 'Capital expenditures and investments': capex printed together with investments in affiliates (founder ruling 2026-11-01 item 3: a combined line is never one concept)
+    if mixed:
+        put('capex', 'combined', '+'.join(l['tag'] for l in mixed), None, fmt(mixed), f"CF investing prints '{mixed[0]['lb']}': investment real estate and equipment in one line; ruling pending (combined_investment_re)", flags='combined_investment_re')
+    elif cmb and len(cmb) == len(mem):   # NEE: a combined segment line beside other capex lines stays in the sum (Dhairya ruling: NEE capex = sum of the segment lines); PSX 'Capital expenditures and investments': capex printed together with investments in affiliates (founder ruling 2026-11-01 item 3: a combined line is never one concept)
         put('capex', 'combined', '+'.join(l['tag'] for l in cmb), None, fmt(cmb), "CF investing section: the capital-purchase line also holds investments ('" + cmb[0]['lb'] + "'): combined")
     elif mem and (gap := [l for l in cf if sections(cf).get(l['ln']) == 'I' and l['val'] is None and l['tag'] in CORE_PPE and not HARD_NOT.search(l['lb'] or '') and has_member_facts(f, l['tag'])]):   # a dash line has no facts (GLW 2020)
         # VLO 2018: 'Deferred turnaround' 915 is valued, 'Capital expenditures' carries members only; never sum an incomplete group

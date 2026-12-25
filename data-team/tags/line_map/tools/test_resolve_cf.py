@@ -157,6 +157,67 @@ def test_x188_development_element_counts_and_property_acquisition_does_not():
     assert r['status'] == 'mapped' and r['value'] == D(50)
 
 
+def _capex(*rows):
+    return resolve_cf(filing([OP, *rows, INV, FIN]), {})['capex']
+
+
+def test_x189_acquisitions_are_not_capex():
+    # DVN FY2024 R5 lines 16-17
+    r = _capex(('PaymentsToAcquirePropertyPlantAndEquipment', 3645000000, True, False, 'Capital expenditures'),
+               ('PaymentsToPropertyAndEquipmentAcquisition', 3808000000, True, True, 'Acquisitions of property and equipment'))
+    assert r['value'] == D(3645000000)
+    # EQT FY2014 R5 lines 25-26
+    r = _capex(('PaymentsToAcquirePropertyPlantAndEquipmentContinuingOperations', 2277472000, True, True, 'Capital expenditures from continuing operations, excluding acquisitions'),
+               ('PaymentsToAcquirePropertyPlantAndEquipment', 174184000, True, False, 'Capital expenditures for acquisitions'))
+    assert r['value'] == D(2277472000)
+    # UDR FY2019 R8 lines 15-19
+    r = _capex(('PaymentsToAcquireBuildings', 1370770000, True, False, 'Acquisition of real estate assets'),
+               ('PaymentsToDevelopRealEstateAssets', 25401000, True, False, 'Development of real estate assets'),
+               ('PaymentsForCapitalImprovements', 167188000, True, False, 'Capital expenditures and other major improvements - real estate assets'),
+               ('PaymentsToAcquireFurnitureAndFixtures', 17159000, True, False, 'Capital expenditures - non-real estate assets'))
+    assert r['value'] == D(209748000)
+
+
+def test_x189_own_building_and_equipment_tags_stay_capex():
+    ppe = ('PaymentsToAcquirePropertyPlantAndEquipment', 100, True, False, 'Purchases of property and equipment')
+    assert _capex(ppe, ('PaymentsToAcquireBuildings', 7, True, False, 'Purchase of building'))['value'] == D(107)
+    assert _capex(ppe, ('PaymentsToAcquireBuildings', 7, True, False, 'Purchase of imaging facilities and other acquisitions'))['value'] == D(100)
+    assert _capex(('PaymentsToAcquireEquipmentAndOtherAcquisitionOfRealEstate', 59, True, True, 'Purchase of fixed assets'))['value'] == D(59)
+
+
+def test_x189_plant_acquisition_line_is_still_capex():
+    r = _capex(('PaymentsForCapitalImprovements', 2, True, False, 'Capital improvements'),
+               ('x_AcqPpe', 9, True, True, 'Acquisitions of property, equipment and leasehold improvements, and other assets'))
+    assert r['value'] == D(11)
+
+
+def test_x190_development_and_infrastructure_lines():
+    # AMH FY2024 R9 lines 34-36
+    r = _capex(('PaymentsForRenovations', 34052000, True, True, 'Cash paid for renovations'),
+               ('PaymentsForCapitalImprovements', 121751000, True, False, 'Recurring and other capital expenditures for single-family properties'),
+               ('PaymentsForDevelopmentActivities', 845851000, True, True, 'Cash paid for development activity'))
+    assert D(845851000) <= r['value'] and 'PaymentsForDevelopmentActivities' in r['tags']
+    # FANG FY2020 R6 lines 26-28
+    r = _capex(('PaymentsToExploreAndDevelopOilAndGasProperties', 1611000000, True, False, 'Drilling, completions and non-operated additions to oil and natural gas properties'),
+               ('Paymentstoaddoilandnaturalgaspropertiesinfrastructure', 108000000, True, True, 'Infrastructure additions to oil and natural gas properties'),
+               ('PaymentsToAcquireOilAndGasEquipment', 140000000, True, False, 'Additions to midstream assets'))
+    assert r['value'] == D(1859000000)
+
+
+def test_x190_construction_pending_sale_leaseback_is_capex():
+    # Dow FY2016 R6 lines 33-35
+    r = _capex(('PaymentsToAcquireProductiveAssets', 3804000000, True, False, 'Capital expenditures'),
+               ('PaymentsToExploreAndDevelopOilAndGasProperties', 113000000, True, False, 'Investment in gas field developments'),
+               ('ConstructionOfAssetsPendingSaleLeaseback', 63000000, True, True, 'Construction of assets pending sale / leaseback'))
+    assert r['value'] == D(3980000000)
+
+
+def test_x191_insurer_real_estate_and_equipment_line_is_held():
+    # AFG FY2020 R8 line 23
+    r = _capex(('PurchasesOfRealEstatePropertyAndEquipment', 60000000, True, True, 'Purchases of real estate, property and equipment'))
+    assert r['status'] == 'combined' and r['value'] is None and r['flags'] == 'combined_investment_re'
+
+
 def test_x187_total_and_parts_are_counted_once():
     total = ('x_CapexTotal', -30, False, True, 'Total capital expenditures')
     parts = [('PaymentsToAcquirePropertyPlantAndEquipment', 20, True, False, 'Capital expenditures, plant'),
