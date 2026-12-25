@@ -222,7 +222,8 @@ jobs:
       - name: Write the done (company, data point) pairs to canonical_fact
         if: inputs.stage == 'select_write'
         run: |
-          set -u
+          set -euo pipefail
+          FAILED=""
           for d in out/cells/*/; do
             # no cells at all (every company failed): the unmatched glob must not crash the step
             [ -f "$d/cells.jsonl.gz" ] || continue
@@ -233,12 +234,14 @@ jobs:
             if [ "$(zcat "out/write/$fam/cells.jsonl.gz" | wc -l)" -eq 0 ]; then continue; fi
             uv run --project pipeline scrooner-cells load "out/write/$fam/cells.jsonl.gz" --family "$fam" --apply \
               --max-backends "$MAX_BACKENDS" --statement-timeout 10min --protect \
-              --report "out/write-$fam.json" || echo "::warning::cell write $fam failed"
+              --report "out/write-$fam.json" || { FAILED="$FAILED $fam"; echo "::error::cell write $fam failed"; }
           done
+          [ -z "$FAILED" ] || { echo "::error::cell write failed for:$FAILED"; exit 1; }
       - name: Plan the done (company, data point) pairs (select_plan; every company rolled back, nothing written)
         if: inputs.stage == 'select_plan'
         run: |
-          set -u
+          set -euo pipefail
+          FAILED=""
           for d in out/cells/*/; do
             [ -f "$d/cells.jsonl.gz" ] || continue
             fam=$(basename "$d")
@@ -248,8 +251,9 @@ jobs:
             if [ "$(zcat "out/write/$fam/cells.jsonl.gz" | wc -l)" -eq 0 ]; then continue; fi
             uv run --project pipeline scrooner-cells load "out/write/$fam/cells.jsonl.gz" --family "$fam" --plan \
               --max-backends "$MAX_BACKENDS" --statement-timeout 10min --protect \
-              --report "out/write-$fam.json" || echo "::warning::cell plan $fam failed"
+              --report "out/write-$fam.json" || { FAILED="$FAILED $fam"; echo "::error::cell plan $fam failed"; }
           done
+          [ -z "$FAILED" ] || { echo "::error::cell plan failed for:$FAILED"; exit 1; }
       - name: Shard outcome (red when the shard had companies and no company report; warn on failures)
         if: always()
         run: python3 pipeline/scripts/fsn_shard_outcome.py out "$CIKS"
@@ -319,7 +323,10 @@ jobs:
         run: |
           set -eu
           [ -d written/write ] || { echo "::warning::shard $SHARD wrote no cells (no out/write): nothing to check"; exit 0; }
-          uv run --project pipeline scrooner-fsn proof-blank --write-dir written/write --out out/proof_blank | tee out/proof_blank.log
+          rc=0
+          uv run --project pipeline scrooner-fsn proof-blank --write-dir written/write --out out/proof_blank > out/proof_blank.log || rc=$?
+          cat out/proof_blank.log
+          [ "$rc" -eq 0 ] || exit "$rc"
           python3 - <<'PY'
           import json
           s = json.load(open("out/proof_blank/summary.json"))
@@ -342,25 +349,29 @@ jobs:
       - name: Plan the defect blanks (every company rolled back, nothing written)
         if: ${{ !inputs.apply }}
         run: |
-          set -u
+          set -euo pipefail
+          FAILED=""
           for d in out/proof_blank/*/; do
             [ -f "$d/cells.jsonl.gz" ] || continue
             fam=$(basename "$d")
             uv run --project pipeline scrooner-cells load "$d/cells.jsonl.gz" --family "$fam" --plan --protect \
               --max-backends "$MAX_BACKENDS" --statement-timeout 10min \
-              --report "out/proof_blank-$fam.json" || echo "::warning::proof_blank plan $fam failed"
+              --report "out/proof_blank-$fam.json" || { FAILED="$FAILED $fam"; echo "::error::proof_blank plan $fam failed"; }
           done
+          [ -z "$FAILED" ] || { echo "::error::proof_blank plan failed for:$FAILED"; exit 1; }
       - name: Load the defect blanks (PRODUCTION WRITE, only with apply=true)
         if: ${{ inputs.apply }}
         run: |
-          set -u
+          set -euo pipefail
+          FAILED=""
           for d in out/proof_blank/*/; do
             [ -f "$d/cells.jsonl.gz" ] || continue
             fam=$(basename "$d")
             uv run --project pipeline scrooner-cells load "$d/cells.jsonl.gz" --family "$fam" --apply --protect \
               --max-backends "$MAX_BACKENDS" --statement-timeout 10min \
-              --report "out/proof_blank-$fam.json" || echo "::warning::proof_blank load $fam failed"
+              --report "out/proof_blank-$fam.json" || { FAILED="$FAILED $fam"; echo "::error::proof_blank load $fam failed"; }
           done
+          [ -z "$FAILED" ] || { echo "::error::proof_blank load failed for:$FAILED"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

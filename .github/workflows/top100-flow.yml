@@ -154,7 +154,14 @@ jobs:
         run: |
           O=".runs/top100_flow/run_c$CID"
           CV="$O/coverage"; [ -d "$O/coverage_held" ] && CV="$O/coverage_held"
-          python3 -I scripts/ci/top100_open_shown.py "$CV" "$CID" ".runs/top100_flow/publish_c$CID" || echo "no open-shown file produced (nothing will be published or deleted)"
+          rc=0
+          python3 -I scripts/ci/top100_open_shown.py "$CV" "$CID" ".runs/top100_flow/publish_c$CID" || rc=$?
+          # 2 = the chain produced no export (it already failed); anything else is a crash of this script
+          case "$rc" in
+            0) ;;
+            2) echo "no open-shown file produced (nothing will be published or deleted)";;
+            *) echo "::error::top100_open_shown.py failed (exit $rc)"; exit "$rc";;
+          esac
       - name: Gate (display column of top100_coverage decides; SKIP until that column exists; nothing is sent early)
         # Reads only this run's coverage CSV (no DB). Writes .runs/top100_flow/publish_c<id>/ with gate.json and, on PASS,
         # the certification csv + request md. A FAIL or SKIP does not fail the job: it is a result, shown in the summary.
@@ -172,8 +179,16 @@ jobs:
           [ -f "$CV/top100-coverage.csv" ] || { echo "gate not run: no coverage csv"; echo '{"decision":"SKIP","reason":"no coverage csv"}' > "$OUT/gate.json"; exit 0; }
           RES=data-team/tags/line_map/resolver; [ -d "$RES" ] || RES=$(ls data-team/tags/line_map/resolver-all110-*.csv 2>/dev/null | sort | tail -1 || true)
           TOK=$(printf '%s' "$LINE" | grep -oE 'RECERT_TOKEN=[^ ]+' | head -1 | cut -d= -f2 || true)
+          rc=0
           python3 -I scripts/ci/top100_gate.py --coverage-csv "$CV/top100-coverage.csv" --company-id "$CID" \
-            --out-dir "$OUT" --resolver "$RES" ${TOK:+--recert-token "$TOK"} || echo "gate exit $? (1 FAIL, 3 SKIP, 2 error): nothing sent"
+            --out-dir "$OUT" --resolver "$RES" ${TOK:+--recert-token "$TOK"} || rc=$?
+          # 1 FAIL and 3 SKIP are results, but only with gate.json written (a traceback also exits 1); 2 is an error
+          case "$rc" in
+            0) ;;
+            1|3) [ -f "$OUT/gate.json" ] || { echo "::error::gate crashed (exit $rc, no gate.json)"; exit 1; }
+                 echo "gate exit $rc (1 FAIL, 3 SKIP): nothing sent";;
+            *) echo "::error::gate error (exit $rc)"; exit 1;;
+          esac
       - name: Record a result line if the chain died before its own
         if: always()
         run: |
@@ -219,7 +234,7 @@ jobs:
         with:
           ref: main
       - uses: actions/download-artifact@v4
-        continue-on-error: true
+        continue-on-error: true  # tolerated: a flow job that died left no artifact; the steps below say so and publish nothing
         with:
           name: flow-${{ matrix.id }}
           path: part

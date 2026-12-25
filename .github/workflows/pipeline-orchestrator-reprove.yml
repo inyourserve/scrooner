@@ -201,6 +201,7 @@ jobs:
           python-version: "3.12"
       - run: uv sync --project pipeline --locked
       - run: |
+          set -euo pipefail
           export PYTHONPATH=pipeline/src
           AFTER=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator proof-counts --ranks "$RANKS" ${TICKERS:+--tickers "$TICKERS"} | tail -1)
           { echo '### Proof verdicts AFTER (newest row per cell)'; echo '```json'; echo "$AFTER" | jq .; echo '```'; echo '```'; uv run --project pipeline python -m scrooner_pipeline.orchestrator report; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -222,7 +223,8 @@ jobs:
     steps:
       - run: |
           set -eu
-          if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].name' | grep -q '^stale-'; then
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].name' > "$RUNNER_TEMP/artifacts.txt"
+          if grep -q '^stale-' "$RUNNER_TEMP/artifacts.txt"; then
             gh workflow run pipeline-orchestrator-reprove.yml --repo "$GITHUB_REPOSITORY" --ref main \
               -f ranks="$RANKS" -f label="$LABEL" -f tickers="$TICKERS" -f only_stale=${{ inputs.only_stale }} -f full=${{ inputs.full }}
             echo "a shard stopped for newer proof rules: dispatched this workflow again on the new main" | tee -a "$GITHUB_STEP_SUMMARY"
