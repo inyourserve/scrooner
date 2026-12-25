@@ -39,6 +39,8 @@ from decimal import Decimal
 from itertools import combinations
 from typing import Any
 
+from scrooner_pipeline.common import company_rules
+
 RULE_ID = "quick_ratio.inventory_evidence@1"
 EVIDENCE_POINT = "inventory"
 # Founder ruling 2026-10-25: a current MaterialsSuppliesAndOther (or materials-captioned non-inventory) face line hides
@@ -71,9 +73,10 @@ REASON_PRESENTED = HIDE_REASONS["presented"]
 REASON_REVIEW = HIDE_REASONS["review"]
 REASON_UNCLASSIFIED = HIDE_REASONS["unclassified"]
 # Registrants whose WIP line was read in their own policy note as client billable costs (not inventory, all years):
-# {cik: filing and paragraph}. The note-text guard applies only after someone read the note, never on a caption.
+# {cik: filing and paragraph}, rows of common/company_rules.csv. The note-text guard applies only after someone read the note, never on a caption.
 CONTRACT_ASSET_NOTE_READ = {
-    "0000029989": "OMC 10-K FY2016 0000029989-17-000004 and FY2015 0000029989-16-000015, Note 2 Significant Accounting Policies",
+    cik: row["evidence"]
+    for cik, row in company_rules.rows("quick_ratio.contract_asset_note_read").items()
 }
 
 # words that make an inventory-named tag NOT a current balance-sheet inventory line (flows, reserves and noncurrent

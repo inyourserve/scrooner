@@ -311,7 +311,7 @@ DISPLAY_CONTRACT = "0140:shown_has_badge"
 DISPLAY_LAG_TIMEOUT_MS = 120_000
 DISPLAY_LAG_CHUNK = 250
 # one probe per company in chunks: a single DISTINCT over 5,000 companies read the whole 944 MB table and hit the
-# statement timeout (2026-12-25). Migration 0152 adds the partial index that makes each probe index-only.
+# statement timeout (2026-12-25). Migration 0153 adds the partial index that makes each probe index-only.
 DISPLAY_LAG_SQL = """select c.id from unnest(%s::bigint[]) as c(id) cross join lateral
    (select 1 from analytics.cell_display_state s
     where s.company_id = c.id and s.display = 'SHOWN_VALUE' and s.badge is null limit 1) hit"""

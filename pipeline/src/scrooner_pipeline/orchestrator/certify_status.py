@@ -7,6 +7,9 @@ Rules (the approver records verdicts; this only mirrors them, it never decides o
     verdict_at = the registry date, verdict_commit = newest commit that wrote that registry row (short sha, if git can tell);
   - else a row with a NEWER request (higher id) for the same ticker and a different coverage sha -> superseded;
   - else open.
+A verdict_fail also writes the judge's failing reasons into its work item's stage 5 detail (key "judge"), read from the
+committed certificate (approvals/certificates/<TICKER>-<sha12>.json), so a FAIL is actionable from the queue; a later
+PASS on that coverage removes them.
 Idempotent; only rows whose status/commit/date would change are written.
 
 Where it runs: certificate-autoload.yml, on every push that changes registry.csv (full history, fetch-depth 0), so a
@@ -22,10 +25,13 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+from psycopg.types.json import Jsonb
 
 REGISTRY = "data-team/strategy/approvals/registry.csv"
 VERDICT_STATUS = {"PASS": "verdict_pass", "FAIL": "verdict_fail"}
@@ -47,6 +53,84 @@ def read_registry(path: Path) -> dict[tuple[str, str], tuple[str, datetime]]:
                 at,
             )
     return out
+
+
+MAX_REASONS = 20
+MAX_REASON_CHARS = 300
+
+
+def _reason(data_point: str, fiscal_year: str, text: str) -> str:
+    return f"{data_point} {fiscal_year}: {text}"[:MAX_REASON_CHARS]
+
+
+def fail_reasons(registry_path: Path, ticker: str, sha: str) -> dict:
+    """Why the judge failed this coverage file: the certificate's wrong reads, FAIL gate findings and MISMATCH cells (its
+    unsettled REVIEW / NOT_FOUND items only when it has none of those), or the registry's numbers when the draw bound
+    alone failed it or no certificate JSON was committed. One entry per cell; `total` counts them all."""
+    with registry_path.open(newline="") as f:
+        row = [
+            r
+            for r in csv.DictReader(f)
+            if r["ticker"].strip().upper() == ticker
+            and r["coverage_sha256"].strip().lower() == sha
+        ][-1]
+    numbers = (
+        f"{row.get('errors') or '?'} error(s) in {row.get('n') or '?'} drawn cells, "
+        f"95% upper bound {row.get('upper_bound_95') or '?'}"
+    )
+    cert = registry_path.parent / "certificates" / f"{ticker}-{sha[:12]}.json"
+    if not cert.is_file():
+        return {
+            "verdict": "FAIL",
+            "reasons": [f"no certificate JSON committed; {numbers}"],
+            "total": 1,
+            "source": registry_path.name,
+        }
+    doc = json.loads(cert.read_text(encoding="utf-8"))
+    if doc["coverage_sha256"] != sha:
+        raise ValueError(f"{cert.name}: certificate is of another coverage file")
+    wrong: dict[tuple[str, str], str] = {}
+    open_items: dict[tuple[str, str], str] = {}
+    for r in (doc.get("draw_check") or {}).get("read_cells") or ():
+        if r["verdict"] == "MISMATCH":
+            key = (r["data_point"], str(r["fiscal_year"]))
+            wrong.setdefault(key, _reason(*key, f"filing read: {r['evidence']}"))
+    for g in doc.get("gate") or ():
+        key = (g["data_point"], str(g["fiscal_year"]))
+        if g["severity"] == "FAIL":
+            wrong.setdefault(key, _reason(*key, g["detail"]))
+        elif g["severity"] == "REVIEW" and not g.get("read_settled"):
+            open_items.setdefault(key, _reason(*key, f"REVIEW {g['detail']}"))
+    for c in doc.get("cells") or ():
+        key = (c["data_point"], str(c["fiscal_year"]))
+        if c["result"] == "MISMATCH":
+            wrong.setdefault(key, _reason(*key, c["detail"]))
+        elif c["result"] not in ("MATCH", "SAMPLED"):
+            open_items.setdefault(key, _reason(*key, f"{c['result']} {c['detail']}"))
+    found = list((wrong or open_items).values()) or [numbers]
+    return {
+        "verdict": "FAIL",
+        "reasons": found[:MAX_REASONS],
+        "total": len(found),
+        "source": f"certificates/{cert.name}",
+    }
+
+
+def record_judge(conn, work_item_id: int, sha: str, judge: dict | None) -> None:
+    """Set (FAIL) or remove (PASS) the judge's reasons on the work item's stage 5 detail, unless that stage has since
+    been run for another coverage file."""
+    same_file = "work_item_id = %s and stage = 5 and coalesce(detail->>'coverage_sha256', %s) = %s"
+    if judge is None:
+        conn.execute(
+            f"update ops.work_item_stage set detail = detail - 'judge' where {same_file} and detail ? 'judge'",
+            (work_item_id, sha, sha),
+        )
+        return
+    conn.execute(
+        f"update ops.work_item_stage set detail = detail || %s where {same_file} "
+        "and detail->'judge' is distinct from %s",
+        (Jsonb({"judge": judge}), work_item_id, sha, sha, Jsonb(judge)),
+    )
 
 
 def is_shallow(repo: Path) -> bool:
@@ -101,14 +185,15 @@ def sync(
     """Set status on every ops.certify_request row; returns the status counts after the sync."""
     reg = read_registry(registry_path)
     rows = conn.execute(
-        "select id, ticker, coverage_sha256, status, verdict_commit, verdict_at from ops.certify_request order by id"
+        "select id, ticker, coverage_sha256, status, verdict_commit, verdict_at, work_item_id "
+        "from ops.certify_request order by id"
     ).fetchall()
     newest: dict[tuple[str, str], int] = {}  # ticker -> id of the newest request
     for rid, tk, *_ in rows:
         newest[tk.upper()] = max(newest.get(tk.upper(), 0), rid)
     commit_cache: dict[tuple[str, str], str | None] = {}
     final: dict[str, int] = {}
-    for rid, tk, sha, status, vcommit, vat in rows:
+    for rid, tk, sha, status, vcommit, vat, work_item_id in rows:
         key = (tk.upper(), sha.lower())
         if key in reg:
             new, at = reg[key]
@@ -123,6 +208,13 @@ def sync(
         else:
             new, at, commit = "open", None, None
         final[new] = final.get(new, 0) + 1
+        if not dry_run and new in VERDICT_STATUS.values():
+            record_judge(
+                conn,
+                work_item_id,
+                sha,
+                fail_reasons(registry_path, *key) if new == "verdict_fail" else None,
+            )
         if (new, commit, at) != (status, vcommit, vat) and not dry_run:
             conn.execute(
                 "update ops.certify_request set status = %s, verdict_commit = %s, verdict_at = %s where id = %s",

@@ -305,7 +305,8 @@ def main(argv: list[str] | None = None) -> int:
         f"- Frame gap (not drawn): {gap_cells:,} SHOWN_VALUE rows in {gap_cos} companies have no recorded value or badge.",
         (
             "- Strata: rank band (`doc/data-moat/team/top1000/universe_5000.csv`; companies not in it are `unranked`) x "
-            "registry statement x badge class. Allocation `display_cert.allocate` (one per stratum, rest proportional)."
+            "registry statement x grain (FY, I, Q) x badge class. Allocation `display_cert.allocate_by_grain`: each grain "
+            "in proportion with a minimum, then one per stratum and the rest proportional."
         ),
         "",
         "## Method",
@@ -335,6 +336,11 @@ def main(argv: list[str] | None = None) -> int:
         "",
         HEAD,
         *[_row(t) for t in pa.roll_up(tallies, 1)],
+        "",
+        "### By grain",
+        "",
+        HEAD,
+        *[_row(t) for t in pa.by_grain(tallies)],
         "",
         "### By badge class",
         "",

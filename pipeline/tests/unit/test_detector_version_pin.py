@@ -89,15 +89,17 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # derived_parts (its owner; it also loads the derived-not-printed family's concepts). Its body leaves the floor hash; the
 # verdicts that change are the rule's (cells with no proof row before, and the derived FY/instant cells it selects;
 # legacy_version 0, so the rule-scoped re-prove selects exactly them).
-# 2026-12-25: re-pinned at the same floor; common/authority.py FaceIndex.statement_filing answers from a column index
-# instead of walking every print (speed only). Same filing: tests/unit/test_statement_filing_index.py compares it with
-# the walk, and one company's 1,707 proof rows (CIK 0000882184) came out identical before and after.
 # 2026-12-25 (RULEBOOK D21, VIAV): re-pinned at the same floor; common/instance_facts.py also reads the committed
 # sale-leaseback evidence (SaleLeasebackTransactionDescriptionAxis members) and perimeter.instance_missing skips any axis but
 # BalanceSheetLocation. No existing verdict changes: a lookup hits the new rows only for a part naming their segments (no
 # claim carried one before), and no transaction member ever read as an outside-debt location (names hold no 'Liabilit').
-# 2026-12-25 (merge): the two 2026-12-25 changes above are combined; the hash is the merged sources'.
-PINNED_HASH = "ea1f59a9a825fd2d480b09ede518aa9f3c3abff91875b206cb3debeeae9451ce"
+# 2026-12-25 (throughput, audit row 18): re-pinned at the same floor; proof/runner.py and proof/shown.py read one company's
+# resolver files (structural_direct.claims_for) instead of parsing the whole directory. Same claims, no verdict changes
+# (test_resolver_per_company_read.py).
+# 2026-12-25 (merge): also common/authority.py FaceIndex.statement_filing answers from a column index instead of walking
+# every print (speed only). Same filing: tests/unit/test_statement_filing_index.py compares it with the walk, and one
+# company's 1,707 proof rows (CIK 0000882184) came out identical before and after.
+PINNED_HASH = "db05ca4f179729f3c494aff88907b0dfeaa1171919170cd218b45c3482772ec6"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "perimeter": (

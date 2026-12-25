@@ -69,7 +69,8 @@ select s.company_id, s.data_point, s.period_end::text, s.grain, s.value::text, c
        (select coalesce(json_agg(json_build_array(t.tag, coalesce(d.segments, ''), v.value::text, fl.accession)
                                  order by v.id), '[]'::json)
           from fsn.value v join fsn.tag t on t.id = v.tag_id join fsn.dim d on d.id = v.dim_id
-          join fsn.filing fl on fl.id = v.filing_id where v.id = any(cf.source_value_ids))
+          join fsn.filing fl on fl.id = v.filing_id where v.id = any(cf.source_value_ids)),
+       coalesce(s.evidence, '')
 from k join analytics.cell_display_state s
   on s.company_id = k.cid and s.data_point = k.dp and s.period_end = k.pe and s.grain = k.g
 left join analytics.canonical_fact cf on cf.id = s.canonical_fact_id
@@ -106,7 +107,7 @@ class FrameKey:
 
     @property
     def stratum(self) -> str:
-        return f"{self.band}|{self.statement}|{self.bclass}"
+        return f"{self.band}|{self.statement}|{self.grain}|{self.bclass}"
 
 
 def build_frame(
@@ -165,7 +166,13 @@ def draw_frame(
     by: dict[str, list[FrameKey]] = defaultdict(list)
     for k in frame:
         by[draw_stratum(k, cover_company)].append(k)
-    alloc = dc.allocate({s: len(v) for s, v in by.items()}, n)
+    sizes = {s: len(v) for s, v in by.items()}
+    # each grain (FY, I, Q) in proportion with a minimum; the cover_company condition keeps its own strata
+    alloc = (
+        dc.allocate(sizes, n)
+        if cover_company
+        else dc.allocate_by_grain(sizes, n, lambda s: s.split("|")[2])
+    )
     rng = random.Random(seed)
     out: list[FrameKey] = []
     for s in sorted(by):
@@ -276,6 +283,21 @@ def weighted_rate(tallies: Iterable[Tally]) -> float | None:
     return sum(t.population / tot * (t.rate or 0.0) for t in ts)
 
 
+def by_grain(tallies: Iterable[Tally]) -> list[Tally]:
+    """Merge stratum tallies (band|statement|grain|badge) by grain: FY, I, Q."""
+    out: dict[str, Tally] = {}
+    for t in tallies:
+        parts = t.name.split("|")
+        key = parts[2] if len(parts) == 4 else "unknown"
+        a = out.setdefault(key, Tally(key))
+        a.population += t.population
+        a.drawn += t.drawn
+        a.match += t.match
+        a.mismatch += t.mismatch
+        a.needs_read += t.needs_read
+    return [out[k] for k in sorted(out)]
+
+
 def roll_up(tallies: Iterable[Tally], level: int) -> list[Tally]:
     """Merge stratum tallies by the first `level` parts of their name (1 = band, 2 = band|statement), or by part
     `-1` alone (badge class) when level is 0."""
@@ -318,17 +340,25 @@ def derived_parts(
 
 
 def to_cell(row: Sequence) -> dc.Cell:
-    """DETAIL_SQL row -> the certifier's Cell (fiscal_year: the period end's year, a label only)."""
-    _cid, dp, pe, _g, value, acc, r_page, badge, fact_tags, value_src = row
+    """DETAIL_SQL row -> the certifier's Cell. fiscal_year is a label only: the period end's year, or the whole period
+    end for a quarter cell (four quarters of one year are four cells). A derived quarter's parts are the inputs its
+    display state records (evidence "parts: ...")."""
+    _cid, dp, pe, g, value, acc, r_page, badge, fact_tags, value_src = row[:10]
+    evidence = str(row[10] or "") if len(row) > 10 else ""
     shown = Decimal(str(value))
     pe = str(pe)[:10]
     srcs = list(value_src or [])
     tags = [t for t in (fact_tags or "").split(",") if t] + [str(s[0]) for s in srcs]
     rp = dc._rpage(r_page)
+    grain = "Q" if g == "Q" else ""
     parts = derived_parts(srcs, shown, rp) if badge.startswith("derived:") else ()
+    if grain and badge.startswith("derived:"):
+        parts = (
+            dc.parse_quarter_parts(evidence) if evidence.startswith("parts:") else ()
+        )
     return dc.Cell(
         data_point=dp,
-        fiscal_year=pe[:4],
+        fiscal_year=pe if grain else pe[:4],
         period_end=pe,
         display=dc.SHOWN,
         value=shown,
@@ -337,6 +367,7 @@ def to_cell(row: Sequence) -> dc.Cell:
         tag=tags[0] if tags else "",
         parts=parts,
         badge=badge or None,
+        grain=grain,
     )
 
 

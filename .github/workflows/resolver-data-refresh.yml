@@ -96,8 +96,8 @@ jobs:
       IN_QUEUE: ${{ inputs.queue }}
       BATCH: ${{ inputs.batch || '150' }}
       IN_REFUSALS: ${{ inputs.refusals || '0' }}
-      # this runner's share of the 2/s SEC total (the orchestrator's ingest holds the other 1/s); sec_rate.wait() reads it
-      SCROONER_SEC_RUNNER_RPS: "1"
+      # no database secret: a fixed share of the reserve for such jobs (common/sec_rate.py CI_STATIC_RESERVE_RPS)
+      SCROONER_SEC_RUNNER_RPS: "0.25"
     steps:
       - uses: actions/checkout@v4
         with:

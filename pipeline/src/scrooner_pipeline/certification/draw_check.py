@@ -62,7 +62,7 @@ import math
 import random
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from functools import cache
@@ -74,7 +74,7 @@ from scrooner_pipeline.common.polarity import is_fixed_positive
 if TYPE_CHECKING:  # import cycle: display_cert imports this module
     from scrooner_pipeline.certification.display_cert import Cell
 
-CHECKER_VERSION = "draw_check@6"  # @6: compound R-page locators parse; @5: calc children all admitted, claim needs a presented gated label; @4: calc totals, registry period type, claimed element (2026-11-29 reads); @3: three-source agreement; @2: fixes from the 2026-11-24 reads
+CHECKER_VERSION = "draw_check@10"  # @10: quarter cells (grain Q) against 3-month facts and stated year-to-date inputs; @6: compound R-page locators parse; @5: calc children all admitted, claim needs a presented gated label; @4: calc totals, registry period type, claimed element (2026-11-29 reads); @3: three-source agreement; @2: fixes from the 2026-11-24 reads
 AUTO_MATCH = "AUTO_MATCH"
 AUTO_MISMATCH = "AUTO_MISMATCH"
 NEEDS_READ = "NEEDS_READ"
@@ -628,8 +628,10 @@ from fsn.filing f
 join fsn.value v on v.filing_id = f.id
 join fsn.tag t on t.id = v.tag_id
 join fsn.dim d on d.id = v.dim_id
-where f.accession = any(%(acc)s) and v.qtrs in (0, 4) and coalesce(v.coreg, '') = '' and v.value is not null
-  and exists (select 1 from unnest(%(pe)s::date[]) p(d) where v.ddate between p.d - 7 and p.d + 7)
+where f.accession = any(%(acc)s) and v.qtrs in (0, 1, 2, 3, 4) and coalesce(v.coreg, '') = '' and v.value is not null
+  and exists (select 1 from unnest(%(pe)s::date[]) p(d)
+              where v.ddate between p.d - 7 and p.d + 7
+                 or (v.qtrs between 1 and 3 and v.ddate between p.d - 105 and p.d - 75))
 """
 FILING_LINE_SQL = """
 select f.accession, t.tag, l.report, l.stmt, coalesce(l.plabel, ''), coalesce(l.line, 0), coalesce(l.negating, false)
@@ -781,16 +783,33 @@ class Filing:
         lines: list[FilingLine],
         calc: Iterable[CalcArc] = (),
     ):
-        self.facts = [f for f in facts if usd_unit(f.uom)]
+        usd = [f for f in facts if usd_unit(f.uom)]
+        # the annual and instant checks see qtrs 0 and 4 only; the 1-3 quarter durations serve the quarter cells
+        self.facts = [f for f in usd if f.qtrs in (0, 4)]
+        self.partial = [f for f in usd if f.qtrs in (1, 2, 3)]
+        self._calc_arcs = list(calc)
+        self._quarter: Filing | None = None
         self.lines = lines
         self._printed: dict[tuple[str, str], list[FilingLine]] = {}
         for ln in lines:
             self._printed.setdefault((ln.accession, ln.tag), []).append(ln)
         self._calc: dict[tuple[str, str], dict[int, list[CalcArc]]] = {}
-        for a in calc:
+        for a in self._calc_arcs:
             self._calc.setdefault((a.accession, a.parent), {}).setdefault(
                 a.grp, []
             ).append(a)
+
+    def quarter_view(self) -> "Filing":
+        """The same filings with the 3-month facts standing where the annual ones stand (instants unchanged), so every
+        family, tier, identity and calculation rule reads a printed quarter exactly as it reads a year."""
+        if self._quarter is None:
+            self._quarter = Filing(
+                [replace(f, qtrs=4) for f in self.partial if f.qtrs == 1]
+                + [f for f in self.facts if f.qtrs == 0],
+                self.lines,
+                self._calc_arcs,
+            )
+        return self._quarter
 
     def calc_total(
         self, acc: str, dp: str, tag: str, period_end: str
@@ -1257,8 +1276,85 @@ def filed_value(c: Cell) -> Decimal:
     return shown / r if r else shown
 
 
+def _check_quarter_parts(c: Cell, fl: Filing) -> AutoCheck:
+    """A derived quarter against its stated inputs (display_cert._quarter_input): the two year-to-date facts in the
+    filings the proof names; EPS and share counts are never derived."""
+    from scrooner_pipeline.certification.display_cert import _quarter_input
+
+    dp, fy = c.key
+    shown = c.value if c.value is not None else Decimal(0)
+    if dp in PER_SHARE or "shares" in dp:
+        return AutoCheck(
+            dp,
+            fy,
+            AUTO_MISMATCH,
+            "parts",
+            None,
+            f"{dp} is never derived (founder 2026-11-17), shown as {c.badge}",
+        )
+    if "," in c.tag:
+        return AutoCheck(
+            dp,
+            fy,
+            NEEDS_READ,
+            "parts",
+            None,
+            f"derived quarter of several tags ({c.tag}): the stated inputs name one; read the filings",
+        )
+    facts = fl.facts + fl.partial
+    total, ev = Decimal(0), []
+    for p in c.parts:
+        f = _quarter_input(facts, p, c.period_end)
+        if f is None:
+            return AutoCheck(
+                dp,
+                fy,
+                NEEDS_READ,
+                "parts",
+                None,
+                f"no fact {p.tag} qtrs={p.qtrs} for quarter ending {c.period_end} in {p.accession}",
+            )
+        magnitude = is_fixed_positive(dp) or dp in MAGNITUDE
+        same = abs(f.value) == abs(p.value) if magnitude else f.value == p.value
+        if not same:
+            return AutoCheck(
+                dp,
+                fy,
+                AUTO_MISMATCH,
+                "parts",
+                f.value,
+                f"input {p.tag} claimed {p.value}, the filing tags {_fmt(f)}",
+            )
+        total += p.sign * p.value
+        ev.append(("-" if p.sign < 0 else "+") + _fmt(f))
+    if total != shown:
+        return AutoCheck(
+            dp,
+            fy,
+            AUTO_MISMATCH,
+            "parts",
+            total,
+            f"inputs give {total}, shown {shown}: " + " ".join(ev),
+        )
+    return AutoCheck(dp, fy, AUTO_MATCH, "parts", total, f"{c.badge}: " + " ".join(ev))
+
+
 def check_cell(c: Cell, fl: Filing) -> AutoCheck:
-    """One drawn SHOWN cell against the cited filing's facts. See the module docstring for the outcomes."""
+    """One drawn SHOWN cell against the cited filing's facts. See the module docstring for the outcomes. A quarter
+    cell is checked against the 10-Q's 3-month facts, a derived quarter against its two stated inputs."""
+    if c.derived_quarter:
+        return _check_quarter_parts(c, fl)
+    if c.grain != "Q" or is_instant(c.data_point):
+        return _check_cell(c, fl)
+    a = _check_cell(c, fl.quarter_view())
+    return replace(
+        a,
+        detail=a.detail.replace("qtrs 4", "qtrs 1"),
+        fact=None if a.fact is None else replace(a.fact, qtrs=1),
+    )
+
+
+def _check_cell(c: Cell, fl: Filing) -> AutoCheck:
     dp, fy = c.key
     shown = filed_value(c)
     badge = c.badge or ""
@@ -2285,6 +2381,14 @@ def three_source_cell(
     """Three-source agreement of one shown cell. A cell the checker found AUTO_MISMATCH is DISAGREE (its FSN source
     differs from the shown value) whatever the other two say."""
     dp, fy = c.key
+    if c.grain == "Q":
+        return SourceCheck(
+            dp,
+            fy,
+            SINGLE,
+            (),
+            "quarter cell: companyfacts and the R page are read for annual and instant figures only",
+        )
     q = _qtrs(dp)
     legs = _legs(c, a, fl)
     out, n_present, bad = [], [], []

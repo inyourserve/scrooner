@@ -84,7 +84,6 @@ def stated_zero_evidence(
     data point, period), the latest file wins; None when there is none (the cell is then not proven). Reads the
     resolver CSV through the loader's own validation, never the DB (the quote is not stored in canonical_fact)."""
     from scrooner_pipeline.mapper import docmap_loader as dl
-    from scrooner_pipeline.mapper import resolver_files as rf
     from scrooner_pipeline.mapper import structural_direct as sd
     from scrooner_pipeline.mapper import structural_loader as sl
 
@@ -97,9 +96,7 @@ def stated_zero_evidence(
     if not row or not row[0]:
         return None
     best = None
-    for c in sd._claims_by_cik(str(path), rf.company_scope()).get(
-        str(row[0]).zfill(10), ()
-    ):
+    for c in sd.claims_for(path, str(row[0]).zfill(10)):
         if (
             sl.stated_kind(c.decision, c.flags) == kind
             and dl.served_concept(c.data_point, {name}) == name

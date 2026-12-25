@@ -2116,7 +2116,7 @@ def test_a_calc_total_with_a_child_outside_the_family_and_allowlist_is_not_cash(
 
 
 def test_checker_version_is_bumped_for_the_approver_review():
-    assert dck.CHECKER_VERSION == "draw_check@6"
+    assert dck.CHECKER_VERSION == "draw_check@10"
 
 
 def test_a_compound_r_page_locator_names_the_cited_page_for_a_claim():

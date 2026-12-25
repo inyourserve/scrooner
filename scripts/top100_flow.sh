@@ -49,8 +49,6 @@ TK=$(q "select string_agg(primary_ticker, '|') from core.company where id in ($I
 # the rule and its cutoff are in pipeline/src/scrooner_pipeline/onboarding/no_filing.py. A failed check stops the run.
 NOFILE=$($PY -m scrooner_pipeline.onboarding.no_filing --company-ids "$IDS" --explain 2> $O/no_filing_why.txt) || { tail -3 $O/no_filing_why.txt; exit 13; }
 echo "no-filing ciks: ${NOFILE:-none}"
-# every resolver reader of this job (structural load, tagmap plan, proof, export) opens only these companies' files
-export SCROONER_RESOLVER_SCOPE="$CIKS,${TK//|/,}"
 R=$O/reads; mkdir -p $R/fixes
 for f in data-team/companies/reads/*-docmap-*; do t=${${f:t}%%-docmap-*}; echo $t | grep -Eqx "$TK" && cp $f $R/; done
 for f in data-team/companies/reads/fixes/*-fixes-*.csv(N); do t=${${f:t}%%-fixes-*}; echo $t | grep -Eqx "$TK" && cp $f $R/fixes/; done

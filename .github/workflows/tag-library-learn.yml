@@ -35,10 +35,11 @@ jobs:
     name: Resolve, learn, rebuild the library
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 340
     env:
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
-      INSTANCE_MIN_INTERVAL: "0.5"
+      # no database secret: a fixed share of the reserve for such jobs (common/sec_rate.py CI_STATIC_RESERVE_RPS)
+      SCROONER_SEC_RUNNER_RPS: "0.3"
       EXTRACT_RUN: ${{ inputs.extract_run_id || github.event.workflow_run.id }}
     steps:
       - uses: actions/checkout@v4
@@ -65,7 +66,7 @@ jobs:
               csv.writer(f).writerows(tk)
           print(len(tk), 'tickers from', src)
           PY
-      - name: Instance evidence for total_debt (sec.gov only, 2 requests a second)
+      - name: Instance evidence for total_debt (sec.gov only, at this job's static share)
         run: |
           test -n "$SEC_USER_AGENT"
           python3 data-team/tags/line_map/tools/instance_evidence.py fetch out/filings.json out/instances

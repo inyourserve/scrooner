@@ -18,6 +18,7 @@ from scrooner_pipeline.orchestrator import (
     versions,
     worker,
 )
+from scrooner_pipeline.orchestrator.worker import has_flag
 
 DB = Path(__file__).parents[2] / "db"
 SQL135 = (DB / "pending/0135_exception_queue.sql").read_text()
@@ -3253,10 +3254,11 @@ def test_sweep_closes_queue_rows_of_dead_letters_resolved_elsewhere(conn):
     assert conn.execute(open_rows).fetchone()[0] == 0
 
 
-def test_sweep_leaves_a_deferred_event_unplanned_instead_of_crashing(
+def test_sweep_promotes_a_reprove_queued_while_it_was_planning(
     conn, monkeypatch
 ):
-    """A re-prove queued between the sweep reading the blocked companies and planning one of them raised AttributeError."""
+    """A re-prove queued between the sweep reading the blocked companies and planning one of them (it once raised
+    AttributeError). The sweep's full-flow event now upgrades that queued item: one pass serves both."""
     real = planner.emit_event
 
     def racing_emit(c, **kw):
@@ -3268,10 +3270,14 @@ def test_sweep_leaves_a_deferred_event_unplanned_instead_of_crashing(
 
     monkeypatch.setattr(planner, "emit_event", racing_emit)
     rep = planner.sweep(conn, {"1": {"v": 1}})
-    assert rep.deferred == 1 and rep.queued == 0 and rep.events == 1
+    assert rep.merged == 1 and rep.deferred == 0 and rep.queued == 0 and rep.events == 1
     assert conn.execute(
-        "select planned_at, plan_outcome from ops.pipeline_event where source = 'sweep'"
-    ).fetchall() == [(None, None)]
+        "select plan_outcome from ops.pipeline_event where source = 'sweep' and planned_at is not null"
+    ).fetchall() == [("merged",)]
+    ((stage, vs),) = conn.execute(
+        "select from_stage, versions from ops.work_item"
+    ).fetchall()
+    assert stage == 3 and not has_flag(vs, "proof_only")
 
 
 def test_db_transient_dead_letter_does_not_hold_a_newer_item(conn):

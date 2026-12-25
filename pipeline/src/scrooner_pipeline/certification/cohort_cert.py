@@ -128,7 +128,14 @@ def load_cohort(
 
 # ---------------------------------------------------------------- draw
 def stratum(c: dc.Cell, rank: int, statements: dict[str, str]) -> str:
-    return f"{statements.get(c.data_point, 'other')}|{c.sector or 'general'}|{rank_band(rank)}"
+    """Annual cells keep the three-part name; a quarter cell's stratum ends with its grain (Q or I)."""
+    name = f"{statements.get(c.data_point, 'other')}|{c.sector or 'general'}|{rank_band(rank)}"
+    return f"{name}|{c.db_grain}" if c.grain else name
+
+
+def _stratum_grain(name: str) -> str:
+    parts = name.split("|")
+    return parts[3] if len(parts) == 4 else "annual"
 
 
 def pool(
@@ -153,7 +160,13 @@ def draw_cohort(
     drawn)). The same companies, export and seed always give the same draw."""
     st = dc.registry_statements() if statements is None else statements
     by = pool(companies, st)
-    alloc = dc.allocate({k: len(v) for k, v in by.items()}, n)
+    sizes = {k: len(v) for k, v in by.items()}
+    # annual strata alone allocate exactly as before; quarter strata get their proportional share with a minimum
+    alloc = (
+        dc.allocate_by_grain(sizes, n, _stratum_grain)
+        if any(_stratum_grain(k) != "annual" for k in sizes)
+        else dc.allocate(sizes, n)
+    )
     rng = random.Random(seed)
     out: list[Drawn] = []
     for k in sorted(by):

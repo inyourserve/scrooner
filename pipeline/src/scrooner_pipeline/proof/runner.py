@@ -317,16 +317,13 @@ def unknown_stored_rules(conn: psycopg.Connection, company_id: int) -> list[str]
 def resolver_debt_flags(cik: str) -> dict[Any, str]:
     """{period_end: flags} of the company's served total_debt resolver rows (the latest file wins): the finance-lease
     location answer the resolver read from the instance (common/debt_perimeter), for the perimeter post-pass."""
-    from scrooner_pipeline.mapper import resolver_files as rf
     from scrooner_pipeline.mapper import structural_direct as sd
 
     path = sd.resolver_path()
     if path is None:
         return {}
     best: dict[Any, Any] = {}
-    for c in sd._claims_by_cik(str(path), rf.company_scope()).get(
-        str(cik).zfill(10), ()
-    ):
+    for c in sd.claims_for(path, str(cik).zfill(10)):
         if c.data_point != "total_debt":
             continue
         b = best.get(c.period_end)

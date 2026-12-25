@@ -701,20 +701,20 @@ def test_a_multi_part_cell_is_compared_at_its_own_value_with_signs(db139):
     assert _st(db, cell) == "stale_restated" and len(_py_fails(db, cell)) == 1
 
 
-def test_restate_sql_in_0139_is_this_template():
+def test_restate_sql_in_0152_is_this_template():
     """The view text is display_cert's templates with the view's expressions: the judge and the view cannot drift apart silently."""
     from scrooner_pipeline.certification import display_cert as dc
 
-    q = "(case c.grain when 'I' then 0 else 4 end)"
+    q = "(case c.grain when 'I' then 0 when 'Q' then 1 else 4 end)"
     face = dc.FACE_FILING_SQL.format(
         d="c.period_end",
         q=q,
         inst="array['Assets', 'LiabilitiesAndStockholdersEquity']",
         flow="array['Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'NetIncomeLoss', 'ProfitLoss', 'NetCashProvidedByUsedInOperatingActivities']",
     )
-    assert face in _sql("0139")
+    assert face in _sql("0152")
     assert (
-        "iprx = base.iprx" not in _sql("0139").split("dimensioned keys: unchanged")[0]
+        "iprx = base.iprx" not in _sql("0152").split("dimensioned keys: unchanged")[0]
     )
 
 
@@ -976,3 +976,75 @@ def test_refuses_an_approver_who_is_the_preparer_of_the_request(tmp_path, prepar
             dl.parse(p, root)
     else:
         assert dl.parse(p, root).ticker == "GILD"
+
+
+# ---- quarter cells (0152) ---------------------------------------------------------------------------------------------
+def _with_quarter_cell(db):
+    """GILD plus one printed quarter cell: the revenue of the quarter ending at a certified year end."""
+    import dataclasses
+
+    cert = dl.parse(GILD, ROOT)
+    fy = _cell(cert, "revenue")
+    q = dataclasses.replace(
+        fy, grain="Q", shown_value=Decimal(250), evidence="sampled", result="SAMPLED", restate_keys=(fy.restate_keys[0],),
+        restate_signs=(),
+    )
+    cert = dataclasses.replace(cert, cells=(*cert.cells, q))
+    db.execute(_sql("0144"))
+    tags = _seed(db, cert)
+    _val(db, cert, tags, q.accession, q.restate_keys[0][0], q.period_end, 1, 250)
+    _val(db, cert, tags, q.accession, q.restate_keys[0][0], q.period_end, 4, fy.shown_value, iprx=1)
+    return cert, q, tags
+
+
+def test_quarter_cells_are_left_out_with_a_reason_until_0152(db, capsys):
+    cert, _q, _tags = _with_quarter_cell(db)
+    db.execute(_sql("0139"))
+    db.commit()
+    assert not dl.quarter_grain_allowed(db)
+    assert dl.load(db, cert, apply=True) == len(cert.cells) - 1
+    assert "1 quarter cells (grain Q) not loaded" in capsys.readouterr().out
+    assert db.execute("select count(*) from analytics.display_cell_certificate where grain = 'Q'").fetchone()[0] == 0
+
+
+def test_0152_certifies_a_quarter_and_restates_it_on_its_own_duration(db):
+    cert, q, tags = _with_quarter_cell(db)
+    db.execute(_sql("0139"))
+    db.execute(_sql("0152"))
+    db.execute(_sql("0152"))  # idempotent
+    db.commit()
+    assert dl.load(db, cert, apply=True) == len(cert.cells)
+    tag = q.restate_keys[0][0]
+    # a later 10-K prints another full-year figure at that date: the year, not the quarter, was restated
+    _later(db, cert, "0000000000-27-000001", "2027-02-01", q.period_end)
+    _val(db, cert, tags, "0000000000-27-000001", "Revenues", q.period_end, 4, 1)
+    _val(db, cert, tags, "0000000000-27-000001", tag, q.period_end, 4, 999999)
+    assert _st(db, q) == "valid"
+    # the next year's 10-Q comparative column prints another figure for the quarter itself
+    _later(db, cert, "0000000000-27-000002", "2027-05-01", _y(q, 1), form="10-Q")
+    _val(db, cert, tags, "0000000000-27-000002", "Revenues", q.period_end, 1, 1)
+    if tag != "Revenues":
+        _val(db, cert, tags, "0000000000-27-000002", tag, q.period_end, 1, 400)
+    else:
+        db.execute("update fsn.value set value = 400 where tag_id = %s and qtrs = 1 and filing_id = "
+                   "(select id from fsn.filing where accession = '0000000000-27-000002')", (tags[tag],))
+        db.commit()
+    assert _st(db, q) == "stale_restated"
+
+
+def test_the_checkers_own_read_returns_quarter_facts_and_the_prior_year_to_date(db):
+    from datetime import date
+
+    from scrooner_pipeline.certification import draw_check as dck
+
+    acc = "0000000000-27-000009"
+    db.execute("insert into fsn.filing (accession, company_id, cik, form, fsn_set, accepted) values (%s, 1, 'x', '10-Q', 's', '2025-01-01')", (acc,))
+    db.execute("insert into fsn.tag (id, tag, version) overriding system value values (900, 'Revenues', 'v')")
+    for ddate, qtrs in ((date(2024, 12, 31), 1), (date(2024, 9, 30), 3), (date(2023, 9, 30), 3)):
+        db.execute(
+            "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) "
+            "select id, 1, 900, %s, %s, 'USD', 0, 1 from fsn.filing where accession = %s",
+            (ddate, qtrs, acc),
+        )
+    facts, _lines = dck.sql_filing_facts(lambda sql, p: db.execute(sql, p).fetchall(), [acc], ["2024-12-31"])
+    assert sorted((f.ddate, f.qtrs) for f in facts) == [("2024-09-30", 3), ("2024-12-31", 1)]

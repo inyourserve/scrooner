@@ -7,6 +7,11 @@ import collections
 from decimal import Decimal as D
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'pipeline/src'))
+from scrooner_pipeline.common import company_rules  # noqa: E402
+
+# companies whose existing fix rows win where the structural sum differs (common/company_rules.csv)
+KEEP_PRIOR = {r['value'] for r in company_rules.rows('total_debt_fixes.keep_prior_row_on_difference').values()}
 SRC = Path('data-team/tags/line_map/total_debt-2026-11-13.csv')
 FIX = Path('data-team/companies/reads/fixes')
 HELD = Path('data-team/tags/line_map/total_debt-held-2026-11-13.csv')
@@ -54,7 +59,7 @@ for r in rows:
     cnt[a] += 1
     cnt['absence_check'] += abs_chk
 print(dict(cnt), 'companies', len(out), 'held', len(held))
-msft_diff = []
+kept_prior_diff = []
 for t, rs in sorted(out.items()):
     f = FIX / f'{t}-fixes-2026-11-13.csv'
     old = list(csv.DictReader(open(f))) if f.exists() else []
@@ -63,9 +68,9 @@ for t, rs in sorted(out.items()):
     for o in old:
         if o['data_point'] == 'total_debt' and o['period_end'] in new_keys:
             n = next(x for x in rs if x['period_end'] == o['period_end'])
-            if t == 'MSFT':
+            if t in KEEP_PRIOR:
                 same = D(o['printed_value']) == D(n['printed_value'])
-                msft_diff.append((o['period_end'], o['printed_value'], n['printed_value'], same))
+                kept_prior_diff.append((t, o['period_end'], o['printed_value'], n['printed_value'], same))
                 if not same:
                     keep_old.append(o)
                     rs[:] = [x for x in rs if x['period_end'] != o['period_end']]
@@ -78,8 +83,8 @@ for t, rs in sorted(out.items()):
             w = csv.DictWriter(fh, COLS, extrasaction='ignore', lineterminator='\n')
             w.writeheader()
             w.writerows(keep_old + rs)
-for m in msft_diff:
-    print('MSFT', m)
+for m in kept_prior_diff:
+    print('kept prior', *m)
 if WRITE:
     with open(HELD, 'w', newline='') as fh:
         w = csv.DictWriter(fh, list(held[0]), lineterminator='\n')

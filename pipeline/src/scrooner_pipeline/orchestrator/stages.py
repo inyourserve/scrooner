@@ -34,7 +34,6 @@ from pathlib import Path
 from scrooner_pipeline.common.rule_flags import rule_enabled
 from scrooner_pipeline.mapper.shown_source import SHOWN_CELL_PATH_RULE
 
-from ..mapper import resolver_files as rf
 from . import cohort
 from .store import NO_ANNUAL, annual_ciks
 from .versions import detector_version
@@ -149,11 +148,6 @@ def sh(
     return code, log.read_text(errors="replace")[-4000:]
 
 
-def resolver_scope(m: cohort.Member) -> dict[str, str]:
-    """Limit the child process's resolver reads to this company (mapper/resolver_files.SCOPE_ENV)."""
-    return {rf.SCOPE_ENV: f"{m.cik},{m.ticker}".rstrip(",")}
-
-
 class FlowRunner:
     def __init__(
         self,
@@ -228,7 +222,7 @@ class FlowRunner:
                 *(["--full"] if has_flag(item.versions, "full") else []),
             ],
             log=log,
-            env={"PGOPTIONS": "-c statement_timeout=900000", **resolver_scope(m)},
+            env={"PGOPTIONS": "-c statement_timeout=900000"},
             cwd=self.root,
         )
         if code != 0:
@@ -302,7 +296,6 @@ class FlowRunner:
             env={
                 "PYTHONPATH": "pipeline/src",
                 "PGOPTIONS": "-c statement_timeout=900000",
-                **resolver_scope(m),
             },
             cwd=self.root,
         )
