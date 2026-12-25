@@ -10,7 +10,8 @@ Builds queue rows from today's separate sources (files in the repo; nothing is r
   NEEDS_READ   approvals/reads/*.csv rows with verdict NEEDS_READ or REVIEW (owner approver, per the 2026-11-28 review)
   DRILL_MISS   data-team/tags/rules/inbox/drill-auto.csv rows whose STATUS.csv status is open (owner tag_expert);
                cells_affected from the note's cells=N
-  DEAD_LETTER  data-team/tags/line_map/refresh-failures/*.md (a refused resolver refresh; owner data_engineer)
+  DEAD_LETTER  data-team/tags/line_map/refresh-failures/*.md (a refused resolver refresh; owner data_engineer);
+               companies of refresh-state/refused.csv refused MAX_REFUSALS times (closed when the ledger drops them)
   CENSUS_FAIL  no persisted source exists yet (stage 5 prints census results only inside the certificate); rows arrive through
                --extra-csv (the Row column names) until stage 5 writes them directly. Orchestrator dead letters the same way.
 
@@ -43,6 +44,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from scrooner_pipeline.common.cell_contract import base_name_sql
+from scrooner_pipeline.orchestrator import refusals
 
 ROOT = Path(__file__).resolve().parents[4]
 KINDS = (
@@ -67,6 +69,7 @@ READS = "data-team/strategy/approvals/reads"
 DRILL = "data-team/tags/rules/inbox/drill-auto.csv"
 STATUS = "data-team/tags/rules/inbox/STATUS.csv"
 FAILURES = "data-team/tags/line_map/refresh-failures"
+REFUSED_PREFIX = "DEAD_LETTER|resolver_refused|"
 
 
 @dataclass(frozen=True)
@@ -288,6 +291,51 @@ def failure_rows(root: Path = ROOT) -> list[Row]:
             )
         )
     return out
+
+
+def refused_rows(root: Path = ROOT) -> list[Row]:
+    """Companies the resolver drain gave up on (refused MAX_REFUSALS times under the current rules release)."""
+    out = []
+    for t, e in sorted(refusals.entries(root).items()):
+        if e["attempts"] < refusals.MAX_REFUSALS:
+            continue
+        out.append(
+            Row(
+                idempotency_key=f"{REFUSED_PREFIX}{t}|.{e['rules']}",
+                kind="DEAD_LETTER",
+                cell_key=f"refresh:{t}",
+                root_cause_family="refresh_refused:exhausted",
+                owner_lane="data_engineer",
+                ticker=t,
+                detail=f"refused {e['attempts']} times (CI run {e['run_id']}): {e['reason']}"[
+                    :400
+                ],
+                source_path=refusals.LEDGER,
+                evidence_locator=refusals.LEDGER,
+            )
+        )
+    return out
+
+
+def close_refused(conn, root: Path, rows: list[Row]) -> int:
+    """Close the drain's rows the ledger no longer lists (the company passed the gate, or a new rules release retries it).
+    Without the ledger file nothing is closed."""
+    if not (root / refusals.LEDGER).is_file():
+        return 0
+    keep = [
+        r.idempotency_key for r in rows if r.idempotency_key.startswith(REFUSED_PREFIX)
+    ]
+    with conn.cursor() as cur:
+        cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
+        cur.execute(
+            "update ops.exception_queue set closed_at = now(), closed_by = 'exception_queue.sync', close_rule_id = %s, "
+            "close_test_path = %s where closed_at is null and kind = 'DEAD_LETTER' "
+            "and starts_with(idempotency_key, %s) and idempotency_key <> all(%s)",
+            (SYNC_CLOSE_RULE, SYNC_CLOSE_TEST, REFUSED_PREFIX, keep),
+        )
+        n = cur.rowcount
+    conn.commit()
+    return n
 
 
 def extra_rows(path: Path) -> list[Row]:
@@ -609,6 +657,7 @@ def build(
         + read_rows(root)
         + drill_rows(root)
         + failure_rows(root)
+        + refused_rows(root)
     )
     if conn is not None:
         rows = drop_stale_open(rows, live_not_open_cells(conn))
@@ -764,7 +813,10 @@ def sync(
     """The event-driven refresh: load the sources (upsert; a reappearing cell reopens) then close what they no longer list."""
     rows = build(root, extra, conn, restate_source)
     loaded = load(conn, rows, apply=True)
-    return {"loaded": loaded, "closed": sync_closed(conn, rows)}
+    closed = sync_closed(conn, rows)
+    if n := close_refused(conn, root, rows):
+        closed["DEAD_LETTER"] = n
+    return {"loaded": loaded, "closed": closed}
 
 
 def close_item(

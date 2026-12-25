@@ -1130,6 +1130,13 @@ def test_resolver_dispatch_hands_the_refresh_one_batch_and_the_rest_as_its_queue
 
 
 # ---- proof rule bumps: re-prove only the affected companies --------------------------------------------------------
+def test_resolver_dispatch_puts_refused_companies_behind_the_rest():
+    """2026-12-25: the refused batch was the first batch again on the next plan run."""
+    miss = [cohort.Member(i, f"T{i}", i, str(i)) for i in range(1, 5)]
+    refused = {"T1": {"attempts": 1}, "T2": {"attempts": 3}}
+    assert producers.resolver_dispatch(miss, 2, refused=refused) == ("T3,T4", "T1")
+
+
 def test_proof_rule_bump_replans_only_companies_with_stale_rows(lake):
     from scrooner_pipeline.proof import rules
 
@@ -1534,11 +1541,17 @@ def _jobs_text(path: Path) -> dict[str, str]:
     return out
 
 
+def _needs(job: str) -> set[str]:
+    """The job's `needs:` as a set, `[a, b]` or a single name (no YAML parser in the locked dependencies)."""
+    line = next(ln for ln in job.splitlines() if ln.startswith("    needs:"))
+    return {x.strip() for x in line.split(":", 1)[1].strip().strip("[]").split(",")}
+
+
 def test_canary_gate_fails_closed_in_the_orchestrator_workflow():
     jobs = _jobs_text(ROOT_REPO / ".github/workflows/pipeline-orchestrator.yml")
     work, gate = jobs["work"], jobs["canary-gate"]
     # the rest of the companies depend on the gate AND require its success; always() must not override it
-    assert "needs: [wait-for-fsn-write, plan, canary-gate]" in work
+    assert {"plan", "canary-gate"} <= _needs(work)
     assert "needs.canary-gate.result == 'success'" in work
     # the gate itself fails when canary work did not succeed or the compare exits non-zero (a regression, an error, missing evidence)
     assert 'needs.canary-work.result }}" = success' in gate and "exit 1" in gate
