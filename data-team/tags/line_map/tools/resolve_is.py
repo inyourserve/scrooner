@@ -252,7 +252,10 @@ def resolve_band(L, arcs, notes, acc=None):
     if ie and (nt or mx) and all(AFFIL_LB.search(l['lb'] or '') or l['tag'].startswith('RelatedParty') for l in ie):
         ie = []   # CEG: 'Interest expense to affiliates' beside 'Interest expense, net' is a part, not the data point: the net-line path below
     if ie:
-        out['interest_expense'] = mk('interest_expense', 'mapped' if len(ie) == 1 else 'component_sum', ie, f"{where}: interest expense line(s), gross", flags='band')
+        # X226: a line under an income-positive NET element (InterestIncomeExpenseNonoperatingNet: AMT 'Interest expense, TV Azteca, net' (0.1) is the fact -100,000)
+        # is an expense of its negated value; the plain sum took -0.1 off the gross line (825.5 - 0.1 = 825.4, the filing adds 825.5 + 0.1)
+        out['interest_expense'] = mk('interest_expense', 'mapped' if len(ie) == 1 else 'component_sum', ie, f"{where}: interest expense line(s), gross", flags='band',
+                                     value=sum((-l['val'] if NET_TAG.match(l['tag']) else l['val'] for l in ie), D(0)))
     elif nt or mx:
         src = next((l for l in nt + mx if re.search(r'(?i)\bexpense\b', l['lb'] or '')), (nt + mx)[0])   # the expense line, not 'interest and other income'
         cands = [t for t in GROSS_IE_FAMILY if notes.get((t, 4)) is not None]   # X153: the whole gross interest-expense family of roles.csv, not four elements (AGCO FY2025 InterestExpenseOperating)

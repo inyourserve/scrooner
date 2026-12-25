@@ -605,6 +605,28 @@ def apply_interest_incurred_hold(rows, filings):
     return rows
 
 
+def bridge_other_op_adj(onf, arcs, oi_tag, covered):
+    """X225 (X198 tie): the face lines that are CALC CHILDREN of operating income but are neither the top line, cost of revenue nor an opex
+    part (equity income, a gain printed below the opex total, a casualty line): their weighted sum is what GP - opex must be adjusted by
+    to reach OI (GP - opex +- other operating items = OI). A subtotal of covered lines (the costs total) is not an item. Returns
+    (sum of weight x value, [tags]). `covered`: element names (no member suffix) the top / cost / opex replay already counts. Pure."""
+    kids = children(arcs, oi_tag, onf) or []
+    total, items = D(0), []
+    for c, w in kids:
+        l = onf.get(c)
+        if l is None or l.get('val') is None or c in covered: continue
+        if {x for x, _ in (children(arcs, c, onf) or []) if x in onf} & covered: continue
+        total += D(w) * l['val']; items.append(c)
+    return total, items
+
+
+def rev_tag_of(mine):
+    """The element name of the revenue row's first node (the top line the bridge replays), '' when none."""
+    r = mine.get('revenue') if mine else None
+    m = LP_NODE.search((r.get('nodes') or '').split(' | ')[0]) if r else None
+    return m.group(2) if m else ''
+
+
 def apply_bridge_vintage(rows, filings, compfacts):
     """X198 (Dhairya 2026-12-25, decision 12): the bridge of one company-year - operating income, operating expenses, other income,
     interest lines, pretax (and gross profit, which opex and OI hang from) - comes from ONE filing's column, so OI + other income - net interest = pretax. When the latest later
@@ -685,8 +707,12 @@ def apply_bridge_vintage(rows, filings, compfacts):
             gp = _replay(mine.get('gross_profit'), facts)
             rev, cor = _replay(mine.get('revenue'), facts), _replay(mine.get('cost_of_revenue'), facts)
             top = gp[0] if gp else rev[0] - cor[0] if rev and cor else None
-            ties = lambda v: top is not None and abs(top - v - oi['val']) <= resolve_is.tol(top, v, oi['val'])
-            single_step = lambda v: rev is not None and abs(rev[0] - v - oi['val']) <= resolve_is.tol(rev[0], v, oi['val'])
+            covered = {t.split('[')[0] for x in (opex, gp, rev, cor) if x for _, t, _, _ in x[1]} | {'GrossProfit', rev_tag_of(mine)}
+            adj, _adj_items = bridge_other_op_adj(onf, arcs, oi['tag'], covered)   # X225
+            ties = lambda v: top is not None and (abs(top - v - oi['val']) <= resolve_is.tol(top, v, oi['val'])
+                                                  or (adj != 0 and abs(top - v + adj - oi['val']) <= resolve_is.tol(top, v, oi['val'], adj)))
+            single_step = lambda v: rev is not None and (abs(rev[0] - v - oi['val']) <= resolve_is.tol(rev[0], v, oi['val'])
+                                                         or (adj != 0 and abs(rev[0] - v + adj - oi['val']) <= resolve_is.tol(rev[0], v, oi['val'], adj)))
             served = {dp: r for dp, r in cells.items() if r['status'] in BRIDGE_SERVED and r.get('value') not in (None, '')}
             if opex and (ties(opex[0]) or ('gross_profit' not in served and top is None and single_step(opex[0]) and (cik, d) in revenue
                                                   and 'operating_expenses' in served and 'operating_income' in served

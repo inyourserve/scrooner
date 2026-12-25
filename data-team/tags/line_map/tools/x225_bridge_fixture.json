@@ -1,0 +1,424 @@
+[
+{
+"a": "0001104659-23-118329",
+"cik": "0000868857",
+"p": "2023-09-30",
+"date": "2021-09-30",
+"lines": "IS|4|1|RevenueFromContractWithCustomerExcludingAssessedTax|0|0|terseLabel|Revenue|14378461000.0000~IS|4|2|CostOfRevenue|0|0|terseLabel|Cost of revenue|13432996000.0000~IS|4|3|GrossProfit|0|0|totalLabel|Gross profit|945465000.0000~IS|4|4|IncomeLossFromEquityMethodInvestments|0|0|terseLabel|Equity in (losses) earnings of joint ventures|-279352000.0000~IS|4|5|GeneralAndAdministrativeExpense|0|1|negatedLabel|General and administrative expenses|153575000.0000~IS|4|6|RestructuringCosts|0|1|negatedLabel|Restructuring costs|188404000.0000~IS|4|7|OperatingIncomeLoss|0|0|totalLabel|Income from operations|324134000.0000~IS|4|8|OtherNonoperatingIncome|0|0|verboseLabel|Other income|8357000.0000~IS|4|9|InvestmentIncomeInterest|0|0|verboseLabel|Interest income|40251000.0000~IS|4|10|InterestIncomeExpenseNet|0|0|terseLabel|Interest expense|-159342000.0000~IS|4|11|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|0|0|totalLabel|Income from continuing operations before taxes|213400000.0000~IS|4|12|IncomeTaxExpenseBenefit|0|0|verboseLabel|Income tax expense for continuing operations|56052000.0000~IS|4|13|IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest|0|0|totalLabel|Net income from continuing operations|157348000.0000~IS|4|14|IncomeLossFromDiscontinuedOperationsNetOfTax|0|0|terseLabel|Net loss from discontinued operations|-57207000.0000~IS|4|15|ProfitLoss|0|0|totalLabel|Net income|100141000.0000~IS|4|16|NetIncomeLossAttributableToRedeemableNoncontrollingInterestFromContinuingOperations|1|1|negatedLabel|Net income attributable to noncontrolling interests from continuing operations|43262000.0000~IS|4|17|NetIncomeLossAttributableToNonredeemableNoncontrollingInterest|0|1|negatedLabel|Net (loss) income attributable to noncontrolling interests from discontinued operations|1547000.0000~IS|4|18|NetIncomeLossAttributableToNoncontrollingInterest|0|1|negatedTotalLabel|Net income attributable to noncontrolling interests|44809000.0000~IS|4|19|IncomeLossFromContinuingOperations|0|0|terseLabel|Net income attributable to AECOM from continuing operations|114086000.0000~IS|4|20|IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity|0|0|terseLabel|Net loss attributable to AECOM from discontinued operations|-58754000.0000~IS|4|21|NetIncomeLoss|0|0|totalLabel|Net income attributable to AECOM|55332000.0000~IS|4|22|EarningsPerShareAbstract|0|0|verboseLabel|Net income (loss) attributable to AECOM per share:|~IS|4|23|IncomeLossFromContinuingOperationsPerBasicShare|0|0|terseLabel|Basic continuing operations per share|0.8200~IS|4|24|IncomeLossFromDiscontinuedOperationsNetOfTaxPerBasicShare|0|0|terseLabel|Basic discontinued operations per share|-0.4200~IS|4|25|EarningsPerShareBasic|0|0|verboseLabel|Basic earnings per share|0.4000~IS|4|26|IncomeLossFromContinuingOperationsPerDilutedShare|0|0|terseLabel|Diluted continuing operations per share|0.8100~IS|4|27|IncomeLossFromDiscontinuedOperationsNetOfTaxPerDilutedShare|0|0|terseLabel|Diluted discontinued operations per share|-0.4200~IS|4|28|EarningsPerShareDiluted|0|0|verboseLabel|Diluted earnings per share|0.3900~IS|4|29|WeightedAverageNumberOfSharesOutstandingAbstract|0|0|terseLabel|Weighted average shares outstanding:|~IS|4|30|WeightedAverageNumberOfSharesOutstandingBasic|0|0|terseLabel|Basic|138614000.0000~IS|4|31|WeightedAverageNumberOfDilutedSharesOutstanding|0|0|terseLabel|Diluted|140109000.0000",
+"calc": "15|ProfitLoss|IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest|1~15|ProfitLoss|IncomeLossFromDiscontinuedOperationsNetOfTax|1~15|GrossProfit|CostOfRevenue|-1~15|GrossProfit|RevenueFromContractWithCustomerExcludingAssessedTax|1~16|WeightedAverageNumberOfDilutedSharesOutstanding|WeightedAverageNumberOfSharesOutstandingBasic|1~15|OperatingIncomeLoss|GeneralAndAdministrativeExpense|-1~15|OperatingIncomeLoss|GrossProfit|1~15|OperatingIncomeLoss|IncomeLossFromEquityMethodInvestments|1~15|OperatingIncomeLoss|RestructuringCosts|-1~15|NetIncomeLoss|IncomeLossFromContinuingOperations|1~15|NetIncomeLoss|IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity|1~15|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|InterestIncomeExpenseNet|1~15|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|OperatingIncomeLoss|1~15|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|InvestmentIncomeInterest|1~15|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|OtherNonoperatingIncome|1~15|NetIncomeLossAttributableToNoncontrollingInterest|NetIncomeLossAttributableToNonredeemableNoncontrollingInterest|1~15|NetIncomeLossAttributableToNoncontrollingInterest|NetIncomeLossAttributableToRedeemableNoncontrollingInterestFromContinuingOperations|1~15|IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest|IncomeTaxExpenseBenefit|-1~15|IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|1",
+"facts": {
+"NetIncomeLoss": [
+"173185000.0000"
+],
+"WeightedAverageNumberOfDilutedSharesOutstanding": [
+"149676000.0000",
+"149700000.0000"
+],
+"WeightedAverageNumberOfSharesOutstandingBasic": [
+"147279000.0000",
+"147300000.0000"
+],
+"GeneralAndAdministrativeExpense": [
+"155072000.0000"
+],
+"IncomeLossFromContinuingOperationsPerBasicShare": [
+"2.0000"
+],
+"IncomeLossFromContinuingOperationsPerDilutedShare": [
+"1.9700"
+],
+"InvestmentIncomeInterest": [
+"6720000.0000"
+],
+"CostOfRevenue": [
+"12542431000.0000"
+],
+"OtherNonoperatingIncome": [
+"10883000.0000"
+],
+"InterestIncomeExpenseNet": [
+"-238352000.0000"
+],
+"IncomeTaxExpenseBenefit": [
+"89000000.0000",
+"89011000.0000"
+],
+"IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest": [
+"408804000.0000"
+],
+"GrossProfit": [
+"798421000.0000"
+],
+"EarningsPerShareDiluted": [
+"1.1600"
+],
+"EarningsPerShareBasic": [
+"1.1800"
+],
+"NetIncomeLossAttributableToNonredeemableNoncontrollingInterest": [
+"4686000.0000"
+],
+"IncomeLossFromContinuingOperations": [
+"294684000.0000"
+],
+"IncomeLossFromDiscontinuedOperationsNetOfTaxPerDilutedShare": [
+"-0.8100"
+],
+"IncomeLossFromDiscontinuedOperationsNetOfTaxPerBasicShare": [
+"-0.8200"
+],
+"IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity": [
+"-121499000.0000"
+],
+"IncomeLossFromDiscontinuedOperationsNetOfTax": [
+"-116813000.0000"
+],
+"IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest": [
+"319793000.0000"
+],
+"OperatingIncomeLoss": [
+"629553000.0000"
+],
+"ProfitLoss": [
+"202980000.0000"
+],
+"NetIncomeLossAttributableToNoncontrollingInterest": [
+"29795000.0000"
+],
+"RestructuringCosts": [
+"48840000.0000"
+],
+"RevenueFromContractWithCustomerExcludingAssessedTax": [
+"13340852000.0000"
+],
+"IncomeLossFromEquityMethodInvestments": [
+"35044000.0000"
+],
+"NetIncomeLossAttributableToRedeemableNoncontrollingInterestFromContinuingOperations": [
+"25109000.0000"
+]
+}
+},
+{
+"a": "0000916540-20-000007",
+"cik": "0000916540",
+"p": "2019-12-31",
+"date": "2017-12-31",
+"lines": "IS|4|1|StatementLineItems|0|0|terseLabel|Statement [Line Items]|~IS|4|2|RevenueFromContractWithCustomerExcludingAssessedTax|0|0|terseLabel|Net sales|3363905000.0000~IS|4|3|CostsAndExpensesAbstract|0|0|terseLabel|Costs and expenses:|~IS|4|4|CostOfGoodsAndServicesSold|0|0|terseLabel|Cost of sales and operating expenses|2589085000.0000~IS|4|5|GainLossOnDispositionOfAssets1|0|1|negatedTerseLabel|Loss/(gain) on sale of assets|20582000.0000~IS|4|6|SellingGeneralAndAdministrativeExpense|0|0|terseLabel|Selling, general and administrative expense|358523000.0000~IS|4|7|RestructuringCostsAndAssetImpairmentCharges|0|0|terseLabel|Restructuring Costs and Asset Impairment Charges|0.0000~IS|4|8|DepreciationAndAmortization|0|0|terseLabel|Depreciation and amortization|325510000.0000~IS|4|9|CostsAndExpenses|0|0|totalLabel|Total costs and expenses|3252536000.0000~IS|4|10|EquityInIncomeLossfromSubsidiarybeforeTax|1|0|terseLabel|Equity In Income (Loss) from Subsidiary, before Tax|364452000.0000~IS|4|11|OperatingIncomeLoss|0|0|totalLabel|Operating income|475821000.0000~IS|4|12|NonoperatingIncomeExpenseAbstract|0|0|terseLabel|Other expense:|~IS|4|13|InterestExpense|0|1|negatedLabel|Interest expense|78674000.0000~IS|4|14|GainsLossesOnExtinguishmentOfDebt|0|0|terseLabel|Gain (Loss) on Extinguishment of Debt|-12126000.0000~IS|4|15|ForeignCurrencyTransactionGainLossBeforeTax|0|0|terseLabel|Foreign currency losses|-1311000.0000~IS|4|16|GainLossOnSaleOfBusiness|0|0|terseLabel|Gain (Loss) on Disposition of Business|2967000.0000~IS|4|17|OtherNonoperatingIncomeExpense|0|0|terseLabel|Other expense, net|-6671000.0000~IS|4|18|NonoperatingIncomeExpense|0|0|totalLabel|Total other expense|-95815000.0000~IS|4|19|IncomeLossFromEquityMethodInvestments|0|0|terseLabel|Equity in net income of other unconsolidated subsidiaries|428000.0000~IS|4|20|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|0|0|totalLabel|Income from operations before income taxes|380434000.0000~IS|4|21|IncomeTaxExpenseBenefit|0|0|terseLabel|Income tax expense/(benefit)|59467000.0000~IS|4|22|ProfitLoss|0|0|terseLabel|Net income|320967000.0000~IS|4|23|NetIncomeLossAttributableToNoncontrollingInterest|0|1|negatedTerseLabel|Net income attributable to noncontrolling interests|8367000.0000~IS|4|24|NetIncomeLoss|0|0|totalLabel|Net income attributable to Darling|312600000.0000~IS|4|25|EarningsPerShareAbstract|0|0|terseLabel|Net income per share:|~IS|4|26|EarningsPerShareBasic|0|0|terseLabel|Basic (in dollars per share)|1.9000~IS|4|27|EarningsPerShareDiluted|0|0|terseLabel|Diluted (in dollars per share)|1.8600",
+"calc": "4|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|OperatingIncomeLoss|1~4|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|NonoperatingIncomeExpense|1~4|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|IncomeLossFromEquityMethodInvestments|1~4|NonoperatingIncomeExpense|InterestExpense|-1~4|NonoperatingIncomeExpense|GainsLossesOnExtinguishmentOfDebt|1~4|NonoperatingIncomeExpense|OtherNonoperatingIncomeExpense|1~4|NonoperatingIncomeExpense|GainLossOnSaleOfBusiness|1~4|NonoperatingIncomeExpense|ForeignCurrencyTransactionGainLossBeforeTax|1~4|OperatingIncomeLoss|CostsAndExpenses|-1~4|OperatingIncomeLoss|RevenueFromContractWithCustomerExcludingAssessedTax|1~4|OperatingIncomeLoss|EquityInIncomeLossfromSubsidiarybeforeTax|1~4|CostsAndExpenses|DepreciationAndAmortization|1~4|CostsAndExpenses|SellingGeneralAndAdministrativeExpense|1~4|CostsAndExpenses|CostOfGoodsAndServicesSold|1~4|CostsAndExpenses|GainLossOnDispositionOfAssets1|-1~4|CostsAndExpenses|RestructuringCostsAndAssetImpairmentCharges|1~4|NetIncomeLoss|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|1~4|NetIncomeLoss|IncomeTaxExpenseBenefit|-1~4|NetIncomeLoss|NetIncomeLossAttributableToNoncontrollingInterest|-1",
+"facts": {
+"DepreciationAndAmortization": [
+"302100000.0000"
+],
+"CostsAndExpenses": [
+"3521045000.0000"
+],
+"NonoperatingIncomeExpense": [
+"-105510000.0000"
+],
+"CostOfGoodsAndServicesSold": [
+"2875680000.0000"
+],
+"EarningsPerShareBasic": [
+"0.7800"
+],
+"EarningsPerShareDiluted": [
+"0.7700"
+],
+"IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest": [
+"64200000.0000"
+],
+"IncomeTaxExpenseBenefit": [
+"-69154000.0000"
+],
+"InterestExpense": [
+"88926000.0000"
+],
+"NetIncomeLoss": [
+"128468000.0000"
+],
+"OtherNonoperatingIncomeExpense": [
+"-8801000.0000"
+],
+"SellingGeneralAndAdministrativeExpense": [
+"343502000.0000"
+],
+"GainsLossesOnExtinguishmentOfDebt": [
+"0.0000"
+],
+"IncomeLossFromEquityMethodInvestments": [
+"265000.0000"
+],
+"OperatingIncomeLoss": [
+"169445000.0000"
+],
+"RevenueFromContractWithCustomerExcludingAssessedTax": [
+"3662251000.0000"
+],
+"ForeignCurrencyTransactionGainLossBeforeTax": [
+"-6898000.0000"
+],
+"NetIncomeLossAttributableToNoncontrollingInterest": [
+"4886000.0000"
+],
+"ProfitLoss": [
+"133354000.0000"
+],
+"RestructuringCostsAndAssetImpairmentCharges": [
+"0.0000"
+],
+"GainLossOnSaleOfBusiness": [
+"-885000.0000"
+],
+"GainLossOnDispositionOfAssets1": [
+"237000.0000"
+],
+"EquityInIncomeLossfromSubsidiarybeforeTax": [
+"28239000.0000"
+]
+}
+},
+{
+"a": "0001628280-19-001968",
+"cik": "0001289490",
+"p": "2018-12-31",
+"date": "2016-12-31",
+"lines": "IS|4|1|RevenuesAbstract|0|0|terseLabel|Revenues:|~IS|4|2|OperatingLeasesIncomeStatementMinimumLeaseRevenue|0|0|terseLabel|Property rental|1039340000.0000~IS|4|3|DirectPremiumsEarned|0|0|terseLabel|Tenant reinsurance|115507000.0000~IS|4|4|RevenueFromContractWithCustomerExcludingAssessedTax|0|0|terseLabel|Management fees and other income|41757000.0000~IS|4|5|Revenues|0|0|totalLabel|Total revenues|1196604000.0000~IS|4|6|CostsAndExpensesAbstract|0|0|terseLabel|Expenses:|~IS|4|7|CostOfRevenue|0|0|terseLabel|Property operations|291695000.0000~IS|4|8|TenantReinsuranceExpense|1|0|terseLabel|Tenant reinsurance|25707000.0000~IS|4|9|AcquisitionRelatedCosts|1|0|terseLabel|Acquisition related costs and other|0.0000~IS|4|10|GeneralAndAdministrativeExpense|0|0|terseLabel|General and administrative|81256000.0000~IS|4|11|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation and amortization|209050000.0000~IS|4|12|CostsAndExpenses|0|0|totalLabel|Total expenses|607708000.0000~IS|4|13|GainsLossesOnRealEstateTransactionsandEarnOutFromPriorAcquisitionandSaleofOtherAssets|1|0|terseLabel|Gain on real estate transactions, earnout on prior acquisitions and impairment of real estate|30807000.0000~IS|4|14|OperatingIncomeLoss|0|0|totalLabel|Income from operations|619703000.0000~IS|4|15|InterestExpense|0|1|negatedLabel|Interest expense|178436000.0000~IS|4|16|AmortizationOfDebtDiscountPremium|0|1|negatedLabel|Non-cash interest expense related to amortization of discount on equity component of exchangeable senior notes|4687000.0000~IS|4|17|InvestmentIncomeInterest|0|0|terseLabel|Interest income|5292000.0000~IS|4|18|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|0|0|totalLabel|Income before equity in earnings of unconsolidated real estate ventures and income tax expense|441872000.0000~IS|4|19|IncomeLossFromEquityMethodInvestments|0|0|verboseLabel|Equity in earnings of unconsolidated real estate ventures|14452000.0000~IS|4|20|GainLossOnSaleOfRealEstateAssetsAndPurchaseOfPartnersInterests|1|0|terseLabel|Equity in earnings of unconsolidated real estate ventures - gain on sale of real estate assets and purchase of joint venture partners' interests|0.0000~IS|4|21|IncomeTaxExpenseBenefit|0|1|negatedLabel|Income tax expense|9244000.0000~IS|4|22|ProfitLoss|0|0|totalLabel|Net income|447080000.0000~IS|4|23|NoncontrollingInterestInNetIncomeLossPreferredUnitHoldersRedeemable|0|1|negatedLabel|Net income allocated to Preferred Operating Partnership noncontrolling interests|13995000.0000~IS|4|24|MinorityInterestInNetIncomeLossOperatingPartnershipsAndOther|1|1|negatedLabel|Net income allocated to Operating Partnership and other noncontrolling interests|17796000.0000~IS|4|25|NetIncomeLoss|0|0|totalLabel|Net income attributable to common stockholders|415289000.0000~IS|4|26|EarningsPerShareBasicAndDilutedAbstract|0|0|terseLabel|Earnings per common share|~IS|4|27|EarningsPerShareBasic|0|0|terseLabel|Basic (in dollars per share)|3.2900~IS|4|28|EarningsPerShareDiluted|0|0|terseLabel|Diluted (in dollars per share)|3.2700~IS|4|29|WeightedAverageNumberOfSharesOutstandingDilutedDisclosureItemsAbstract|0|0|verboseLabel|Weighted average number of shares|~IS|4|30|WeightedAverageNumberOfSharesOutstandingBasic|0|0|verboseLabel|Basic (in shares)|126087487.0000~IS|4|31|WeightedAverageNumberOfDilutedSharesOutstanding|0|0|terseLabel|Diluted (in shares)|133159033.0000",
+"calc": "11|CostsAndExpenses|DepreciationDepletionAndAmortization|1~11|CostsAndExpenses|GeneralAndAdministrativeExpense|1~11|CostsAndExpenses|CostOfRevenue|1~11|CostsAndExpenses|AcquisitionRelatedCosts|1~11|CostsAndExpenses|TenantReinsuranceExpense|1~11|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|InvestmentIncomeInterest|1~11|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|InterestExpense|-1~11|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|AmortizationOfDebtDiscountPremium|-1~11|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|OperatingIncomeLoss|1~5|WeightedAverageNumberOfDilutedSharesOutstanding|WeightedAverageNumberOfSharesOutstandingBasic|1~11|Revenues|DirectPremiumsEarned|1~11|Revenues|RevenueFromContractWithCustomerExcludingAssessedTax|1~11|Revenues|OperatingLeasesIncomeStatementMinimumLeaseRevenue|1~4|ProfitLoss|InvestmentIncomeInterest|1~11|ProfitLoss|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|1~4|ProfitLoss|IncomeLossFromEquityMethodInvestments|1~11|ProfitLoss|IncomeLossFromEquityMethodInvestments|1~11|ProfitLoss|IncomeTaxExpenseBenefit|-1~4|ProfitLoss|IncomeTaxExpenseBenefit|-1~4|ProfitLoss|InterestExpense|-1~4|ProfitLoss|GeneralAndAdministrativeExpense|-1~4|ProfitLoss|AmortizationOfDebtDiscountPremium|-1~4|ProfitLoss|RevenueFromContractWithCustomerExcludingAssessedTax|1~4|ProfitLoss|OperatingIncomeLoss|1~11|ProfitLoss|GainLossOnSaleOfRealEstateAssetsAndPurchaseOfPartnersInterests|1~4|ProfitLoss|GainLossOnSaleOfRealEstateAssetsAndPurchaseOfPartnersInterests|1~4|ProfitLoss|GainsLossesOnRealEstateTransactionsandEarnOutFromPriorAcquisitionandSaleofOtherAssets|1~11|NetIncomeLoss|NoncontrollingInterestInNetIncomeLossPreferredUnitHoldersRedeemable|-1~11|NetIncomeLoss|ProfitLoss|1~11|NetIncomeLoss|MinorityInterestInNetIncomeLossOperatingPartnershipsAndOther|-1~11|OperatingIncomeLoss|CostsAndExpenses|-1~11|OperatingIncomeLoss|Revenues|1~11|OperatingIncomeLoss|GainsLossesOnRealEstateTransactionsandEarnOutFromPriorAcquisitionandSaleofOtherAssets|1",
+"facts": {
+"CostsAndExpenses": [
+"542037000.0000"
+],
+"CostOfRevenue": [
+"250005000.0000"
+],
+"InvestmentIncomeInterest": [
+"10998000.0000"
+],
+"AmortizationOfDebtDiscountPremium": [
+"4980000.0000"
+],
+"GeneralAndAdministrativeExpense": [
+"81806000.0000"
+],
+"WeightedAverageNumberOfSharesOutstandingBasic": [
+"125087554.0000"
+],
+"WeightedAverageNumberOfDilutedSharesOutstanding": [
+"125948076.0000"
+],
+"NetIncomeLoss": [
+"366127000.0000"
+],
+"IncomeTaxExpenseBenefit": [
+"15847000.0000"
+],
+"IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments": [
+"330842000.0000"
+],
+"EarningsPerShareDiluted": [
+"2.9100"
+],
+"EarningsPerShareBasic": [
+"2.9200"
+],
+"DepreciationDepletionAndAmortization": [
+"182560000.0000"
+],
+"InterestExpense": [
+"133479000.0000"
+],
+"GainsLossesOnRealEstateTransactionsandEarnOutFromPriorAcquisitionandSaleofOtherAssets": [
+"8465000.0000"
+],
+"IncomeLossFromEquityMethodInvestments": [
+"12895000.0000"
+],
+"OperatingIncomeLoss": [
+"458303000.0000"
+],
+"RevenueFromContractWithCustomerExcludingAssessedTax": [
+"39842000.0000"
+],
+"Revenues": [
+"991875000.0000"
+],
+"DirectPremiumsEarned": [
+"87291000.0000"
+],
+"ProfitLoss": [
+"397089000.0000"
+],
+"NoncontrollingInterestInNetIncomeLossPreferredUnitHoldersRedeemable": [
+"14700000.0000"
+],
+"OperatingLeasesIncomeStatementMinimumLeaseRevenue": [
+"864742000.0000"
+],
+"AcquisitionRelatedCosts": [
+"12111000.0000"
+],
+"GainLossOnSaleOfRealEstateAssetsAndPurchaseOfPartnersInterests": [
+"69199000.0000"
+],
+"MinorityInterestInNetIncomeLossOperatingPartnershipsAndOther": [
+"16262000.0000"
+],
+"TenantReinsuranceExpense": [
+"15555000.0000"
+]
+}
+},
+{
+"a": "0001628280-20-002202",
+"cik": "0001289490",
+"p": "2019-12-31",
+"date": "2017-12-31",
+"lines": "IS|4|1|RevenuesAbstract|0|0|terseLabel|Revenues:|~IS|4|2|LeaseIncome|0|0|terseLabel|Property rental|1130177000.0000~IS|4|3|OperatingLeasesIncomeStatementMinimumLeaseRevenue|0|0|terseLabel|Property rental|~IS|4|4|DirectPremiumsEarned|0|0|terseLabel|Tenant reinsurance|128387000.0000~IS|4|5|RevenueFromContractWithCustomerExcludingAssessedTax|0|0|terseLabel|Management fees and other income|49890000.0000~IS|4|6|Revenues|0|0|totalLabel|Total revenues|1308454000.0000~IS|4|7|CostsAndExpensesAbstract|0|0|terseLabel|Expenses:|~IS|4|8|CostOfRevenue|0|0|terseLabel|Property operations|336050000.0000~IS|4|9|TenantReinsuranceExpense|1|0|terseLabel|Tenant reinsurance|29376000.0000~IS|4|10|GeneralAndAdministrativeExpense|0|0|terseLabel|General and administrative|89418000.0000~IS|4|11|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation and amortization|219857000.0000~IS|4|12|CostsAndExpenses|0|0|totalLabel|Total expenses|674701000.0000~IS|4|13|GainsLossesOnRealEstateTransactionsNetOfImpairmentOfRealEstate|1|0|terseLabel|Gain on real estate transactions and impairment of real estate|1205000.0000~IS|4|14|OperatingIncomeLoss|0|0|totalLabel|Income from operations|634958000.0000~IS|4|15|InterestExpenseExcludingAmortizationofDebtDiscountPremium|1|1|negatedLabel|Interest expense|186526000.0000~IS|4|16|AmortizationOfDebtDiscountPremium|0|1|negatedLabel|Non-cash interest expense related to amortization of discount on equity component of exchangeable senior notes|4742000.0000~IS|4|17|InvestmentIncomeInterest|0|0|terseLabel|Interest income|7467000.0000~IS|4|18|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|0|0|totalLabel|Income before equity in earnings of unconsolidated real estate ventures and income tax expense|451157000.0000~IS|4|19|IncomeLossFromEquityMethodInvestments|0|0|verboseLabel|Equity in earnings of unconsolidated real estate ventures|11274000.0000~IS|4|20|IncomeTaxExpenseBenefit|0|1|negatedLabel|Income tax expense|11308000.0000~IS|4|21|ProfitLoss|0|0|totalLabel|Net income|451123000.0000~IS|4|22|NoncontrollingInterestInNetIncomeLossPreferredUnitHoldersRedeemable|0|1|negatedLabel|Net income allocated to Preferred Operating Partnership noncontrolling interests|12492000.0000~IS|4|23|MinorityInterestInNetIncomeLossOperatingPartnershipsAndOther|1|1|negatedLabel|Net income allocated to Operating Partnership and other noncontrolling interests|18664000.0000~IS|4|24|NetIncomeLoss|0|0|totalLabel|Net income attributable to common stockholders|419967000.0000~IS|4|25|EarningsPerShareBasicAndDilutedAbstract|0|0|terseLabel|Earnings per common share|~IS|4|26|EarningsPerShareBasic|0|0|terseLabel|Basic (in dollars per share)|3.2700~IS|4|27|EarningsPerShareDiluted|0|0|terseLabel|Diluted (in dollars per share)|3.2400~IS|4|28|WeightedAverageNumberOfSharesOutstandingDilutedDisclosureItemsAbstract|0|0|verboseLabel|Weighted average number of shares|~IS|4|29|WeightedAverageNumberOfSharesOutstandingBasic|0|0|verboseLabel|Basic (in shares)|128203568.0000~IS|4|30|WeightedAverageNumberOfDilutedSharesOutstanding|0|0|terseLabel|Diluted (in shares)|136433769.0000",
+"calc": "10|ProfitLoss|IncomeTaxExpenseBenefit|-1~10|ProfitLoss|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|1~10|ProfitLoss|IncomeLossFromEquityMethodInvestments|1~10|OperatingIncomeLoss|CostsAndExpenses|-1~10|OperatingIncomeLoss|Revenues|1~10|OperatingIncomeLoss|GainsLossesOnRealEstateTransactionsNetOfImpairmentOfRealEstate|1~11|WeightedAverageNumberOfDilutedSharesOutstanding|WeightedAverageNumberOfSharesOutstandingBasic|1~10|CostsAndExpenses|CostOfRevenue|1~10|CostsAndExpenses|GeneralAndAdministrativeExpense|1~10|CostsAndExpenses|DepreciationDepletionAndAmortization|1~10|CostsAndExpenses|TenantReinsuranceExpense|1~10|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|OperatingIncomeLoss|1~10|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|AmortizationOfDebtDiscountPremium|-1~10|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|InvestmentIncomeInterest|1~10|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|InterestExpenseExcludingAmortizationofDebtDiscountPremium|-1~10|NetIncomeLoss|ProfitLoss|1~10|NetIncomeLoss|NoncontrollingInterestInNetIncomeLossPreferredUnitHoldersRedeemable|-1~10|NetIncomeLoss|MinorityInterestInNetIncomeLossOperatingPartnershipsAndOther|-1~10|Revenues|DirectPremiumsEarned|1~10|Revenues|LeaseIncome|1~10|Revenues|OperatingLeasesIncomeStatementMinimumLeaseRevenue|1~10|Revenues|RevenueFromContractWithCustomerExcludingAssessedTax|1",
+"facts": {
+"EarningsPerShareDiluted": [
+"3.7600"
+],
+"IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments": [
+"502516000.0000"
+],
+"IncomeTaxExpenseBenefit": [
+"3625000.0000"
+],
+"NetIncomeLoss": [
+"479013000.0000"
+],
+"WeightedAverageNumberOfDilutedSharesOutstanding": [
+"134155771.0000"
+],
+"WeightedAverageNumberOfSharesOutstandingBasic": [
+"125967831.0000"
+],
+"CostsAndExpenses": [
+"563404000.0000"
+],
+"GeneralAndAdministrativeExpense": [
+"78961000.0000"
+],
+"AmortizationOfDebtDiscountPremium": [
+"5103000.0000"
+],
+"InvestmentIncomeInterest": [
+"6736000.0000"
+],
+"CostOfRevenue": [
+"271974000.0000"
+],
+"DepreciationDepletionAndAmortization": [
+"193296000.0000"
+],
+"EarningsPerShareBasic": [
+"3.7900"
+],
+"TenantReinsuranceExpense": [
+"19173000.0000"
+],
+"MinorityInterestInNetIncomeLossOperatingPartnershipsAndOther": [
+"20220000.0000"
+],
+"InterestExpenseExcludingAmortizationofDebtDiscountPremium": [
+"153511000.0000"
+],
+"GainsLossesOnRealEstateTransactionsNetOfImpairmentOfRealEstate": [
+"112789000.0000"
+],
+"OperatingLeasesIncomeStatementMinimumLeaseRevenue": [
+"967229000.0000"
+],
+"NoncontrollingInterestInNetIncomeLossPreferredUnitHoldersRedeemable": [
+"14989000.0000"
+],
+"ProfitLoss": [
+"514222000.0000"
+],
+"Revenues": [
+"1105009000.0000"
+],
+"DirectPremiumsEarned": [
+"98401000.0000"
+],
+"RevenueFromContractWithCustomerExcludingAssessedTax": [
+"39379000.0000"
+],
+"OperatingIncomeLoss": [
+"654394000.0000"
+],
+"IncomeLossFromEquityMethodInvestments": [
+"15331000.0000"
+]
+}
+},
+{
+"a": "0000048465-25-000059",
+"cik": "0000048465",
+"p": "2025-10-31",
+"date": "2023-10-31",
+"lines": "IS|3|1|RevenueFromContractWithCustomerIncludingAssessedTax|0|0|terseLabel|Net Sales|12106160000.0000~IS|3|2|CostOfGoodsAndServicesSold|0|0|terseLabel|Cost of Products Sold|10214344000.0000~IS|3|3|GrossProfit|0|0|totalLabel|Gross Profit|1891816000.0000~IS|3|4|SellingGeneralAndAdministrativeExpense|0|0|terseLabel|Selling, General, and Administrative|996624000.0000~IS|3|5|IncomeLossFromEquityMethodInvestments|0|0|terseLabel|Equity in Earnings of Affiliates|-105839000.0000~IS|3|6|GoodwillAndIntangibleAssetImpairment|0|0|terseLabel|Goodwill and Intangible Impairment|70751000.0000~IS|3|7|OperatingIncomeLoss|0|0|totalLabel|Operating Income|718603000.0000~IS|3|8|InvestmentIncomeNonoperating|0|0|terseLabel|Interest Income|24227000.0000~IS|3|9|InterestExpenseNonoperating|0|0|verboseLabel|Interest Expense|78038000.0000~IS|3|10|OtherOperatingIncomeExpenseNet|0|0|terseLabel|Other Income (Expense), Net|-1344000.0000~IS|3|11|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|0|0|totalLabel|Earnings Before Income Taxes|663449000.0000~IS|3|12|IncomeTaxExpenseBenefit|0|0|terseLabel|Provision for Income Taxes|185684000.0000~IS|3|13|ProfitLoss|0|0|totalLabel|Net Earnings|477764000.0000~IS|3|14|NetIncomeLossAttributableToNoncontrollingInterest|0|0|terseLabel|Less: Net Earnings (Loss) Attributable to Noncontrolling Interest|-433000.0000~IS|3|15|NetIncomeLoss|0|0|totalLabel|Net Earnings Attributable to Hormel Foods Corporation|478197000.0000~IS|3|16|EarningsPerShareBasicAndDilutedEPSAbstract|1|0|terseLabel|Net Earnings Per Share:|~IS|3|17|EarningsPerShareBasic|0|0|terseLabel|Basic (in dollars per share)|0.8700~IS|3|18|EarningsPerShareDiluted|0|0|terseLabel|Diluted (in dollars per share)|0.8700~IS|3|19|WeightedAverageNumberOfSharesOutstandingAbstract|0|0|terseLabel|Weighted-average Shares Outstanding:|~IS|3|20|WeightedAverageNumberOfSharesOutstandingBasic|0|0|terseLabel|Basic (in shares)|550164000.0000~IS|3|21|WeightedAverageNumberOfDilutedSharesOutstanding|0|0|terseLabel|Diluted (in shares)|550496000.0000",
+"calc": "10|GrossProfit|CostOfGoodsAndServicesSold|-1~10|GrossProfit|RevenueFromContractWithCustomerIncludingAssessedTax|1~10|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|InterestExpenseNonoperating|-1~10|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|InvestmentIncomeNonoperating|1~10|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|OperatingIncomeLoss|1~10|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|OtherOperatingIncomeExpenseNet|1~23|WeightedAverageNumberOfDilutedSharesOutstanding|WeightedAverageNumberOfSharesOutstandingBasic|1~10|OperatingIncomeLoss|SellingGeneralAndAdministrativeExpense|-1~10|OperatingIncomeLoss|GrossProfit|1~10|OperatingIncomeLoss|IncomeLossFromEquityMethodInvestments|1~10|OperatingIncomeLoss|GoodwillAndIntangibleAssetImpairment|-1~10|NetIncomeLoss|NetIncomeLossAttributableToNoncontrollingInterest|-1~10|NetIncomeLoss|ProfitLoss|1~10|ProfitLoss|IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|1~10|ProfitLoss|IncomeTaxExpenseBenefit|-1",
+"facts": {
+"IncomeTaxExpenseBenefit": [
+"220552000.0000"
+],
+"IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest": [
+"1013472000.0000"
+],
+"GrossProfit": [
+"1999841000.0000"
+],
+"EarningsPerShareDiluted": [
+"1.4500"
+],
+"EarningsPerShareBasic": [
+"1.4500"
+],
+"CostOfGoodsAndServicesSold": [
+"10110169000.0000"
+],
+"NetIncomeLoss": [
+"793572000.0000"
+],
+"SellingGeneralAndAdministrativeExpense": [
+"942167000.0000"
+],
+"WeightedAverageNumberOfDilutedSharesOutstanding": [
+"548982000.0000"
+],
+"WeightedAverageNumberOfSharesOutstandingBasic": [
+"546421000.0000"
+],
+"InterestExpenseNonoperating": [
+"73402000.0000"
+],
+"InvestmentIncomeNonoperating": [
+"23501000.0000"
+],
+"ProfitLoss": [
+"792920000.0000"
+],
+"NetIncomeLossAttributableToNoncontrollingInterest": [
+"-653000.0000"
+],
+"GoodwillAndIntangibleAssetImpairment": [
+"28383000.0000"
+],
+"OtherOperatingIncomeExpenseNet": [
+"-8673000.0000"
+],
+"RevenueFromContractWithCustomerIncludingAssessedTax": [
+"12110010000.0000"
+],
+"IncomeLossFromEquityMethodInvestments": [
+"42754000.0000"
+],
+"OperatingIncomeLoss": [
+"1072046000.0000"
+]
+}
+}
+]
