@@ -1,4 +1,4 @@
-"""X228-X230: X87 picks the filing (latest 10-K column), X140 asks whether its line is the same concept as OUR definition.
+"""X228-X231: X87 picks the filing (latest 10-K column), X140 asks whether its line is the same concept as OUR definition.
 Values and accessions are the real filings' (FILING-CHECKED, sec.gov R pages, 2026-12-26):
   GILD FY2019 R&D: FY2020 10-K 0000882095-21-000008 R4 prints R&D 4,055 and acquired IPR&D 5,051 on its own line (own print 9,106)
   MRK FY2019 cfo: FY2021 10-K 0000310158-22-000003 R9 prints continuing 8,884 and discontinued 4,556, no total (own total 13,440)
@@ -124,3 +124,18 @@ def test_jnj_a_working_capital_line_served_badged_follows_the_latest_print():
     other = [dict(rows[0], data_point='cfo'), dict(rows[1], data_point='cfo')]
     out = resolve_all.apply_badged_latest_print(rows + other, comp, _face('CF', T), {id(rows[0])})
     assert out[0]['value'] == D(287000000) and out[2]['value'] == '-3000000'   # only the rows served badged
+
+
+def test_x231_an_investment_income_line_in_the_other_income_band_is_not_also_interest_income():
+    tag = 'InvestmentIncomeNet'
+    held = cell_rules.interest_income_held_by_band
+    assert held('Investment income', tag, [tag, 'OtherNonoperatingIncomeExpense'])
+    assert not held('Interest income', tag, [tag])
+    assert not held('Investment income', tag, ['OtherNonoperatingIncomeExpense'])
+    f = dict(a='A', lines=f'IS|4|10|{tag}|0|0|role|Investment income|25000000', calc='')
+    base = dict(cik='1', ticker='MA', period_end='2015-12-31', accession='A', column='own', why='', tags=tag)
+    oie = dict(base, data_point='other_income_expense_net', status='component_sum', value=D(-59000000), flags='',
+               nodes=f'{tag}=25000000 [R4.htm:10]; OtherNonoperatingIncomeExpense=-84000000 [R4.htm:12]')
+    ii = lambda: dict(base, data_point='interest_income', status='combined', value=None, flags='', nodes=f'{tag}=25000000 [R4.htm:10]')
+    assert resolve_all.apply_combined_badged_lines([oie, ii()], [f])[1]['status'] == 'combined'
+    assert resolve_all.apply_combined_badged_lines([ii()], [f])[0]['status'] == 'mapped'   # no band holds it: served as before

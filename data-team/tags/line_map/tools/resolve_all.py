@@ -3251,6 +3251,9 @@ def apply_combined_badged_lines(rows, filings):
     F = {f['a']: f for f in filings}
     taken = {(r['accession'], r.get('column') or 'own', t): r['data_point'] for r in rows if r.get('status') in ('mapped', 'component_sum')
              for t in _whole_line_tags(r)}
+    from scrooner_pipeline.mapper import cell_rules
+    band = {(r.get('cik'), str(r.get('period_end'))): set(_NODE_TAGS.findall((r.get('nodes') or '').split(' | why')[0])) for r in rows
+            if r['data_point'] == 'other_income_expense_net' and r.get('status') in ('mapped', 'component_sum')}
     for r in rows:
         dp = r['data_point']
         if r.get('status') != 'combined' or dp not in eligible or (r.get('column') or 'own') != 'own' or r['accession'] not in F: continue
@@ -3264,6 +3267,9 @@ def apply_combined_badged_lines(rows, filings):
         if not label: continue
         v = -num if neg else num
         if not dp.endswith('_change') and v <= 0: continue
+        if dp == 'interest_income' and cell_rules.interest_income_held_by_band(label, tag, band.get((r.get('cik'), str(r.get('period_end'))), ())):
+            r['why'] = (r.get('why') or '') + f" | X231: '{label}' does not say interest and other_income_expense_net counts it; it is not served twice"
+            continue
         if expense_line_for_income_role(dp, label):   # X146: 'Interest expense - net' is no interest income (LIN FY2014-18)
             r['why'] = (r.get('why') or '') + f" | X146: '{label}' names an expense only; it never serves {dp}"
             r['flags'] = ';'.join(x for x in ((r.get('flags') or ''), 'label_direction') if x)

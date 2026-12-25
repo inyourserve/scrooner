@@ -746,3 +746,9 @@ def printed_at_statement_scale(statement_values: Iterable[Decimal], own: Decimal
     statement prints other figures as finely as the own print. statement_values: that statement's money values in the column."""
     units = [_unit(v) for v in statement_values if v == v.to_integral_value() and abs(v) >= 1000]
     return bool(units) and min(units) <= _unit(own)
+
+
+def interest_income_held_by_band(label: str | None, tag: str, band_tags: Iterable[str]) -> bool:
+    """X231 (doc 02, Dhairya ruling 2026-12-25): a line whose label does not say interest ('Investment income', MA) and that
+    other_income_expense_net counts is not also served as interest_income: one amount, one data point."""
+    return not names_interest(label) and tag in set(band_tags)
