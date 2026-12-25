@@ -122,6 +122,11 @@ def cos_nature(tag, lb): return bool(COR_HINT.search(tag) or COS_LABEL.search(lb
 COS_LABEL_INNER = re.compile(r'(?i)costs? of (services?|revenues?|sales|goods sold)\b')
 COS_INNER_NOT = re.compile(r'(?i)\b(excluding|exclusive|excludes|net of|less|before|other than)\b|^total\b|^(selling|general|depreciation|amortization)')
 COS_INNER_NOT_TAG = re.compile(r'SellingGeneralAndAdministrative|GeneralAndAdministrative|SellingAndMarketing|Depreciation|Amortization')
+# X165 v2: a non-cost-of-sales line inside the leading block that is a gain / loss / exit / divestiture / disposal / impairment / restructuring item is
+# an other operating item, never cost of revenue (ENSG 'Losses related to divestitures' BusinessExitCosts1, 'Gain related to divestitures').
+COS_ITEM_TAG = re.compile(r'BusinessExitCosts|GainLoss|Gains?On|LossOn|Gain|Loss|Impairment|Restructuring|Disposal|Divestiture|ExitCost|Litigation')
+COS_ITEM_LB = re.compile(r'(?i)\b(gains?|loss(es)?|divestitures?|disposals?|impairments?|restructuring|exit|litigation|class action|settlement)\b')
+def cos_item(tag, lb): return bool(COS_ITEM_TAG.search(tag) or COS_ITEM_LB.search(lb or ''))
 def cos_nature_inner(tag, lb):
     lb = lb or ''
     return bool(COS_LABEL_INNER.search(lb) and not COS_INNER_NOT.search(lb) and not COS_INNER_NOT_TAG.search(tag))
@@ -368,7 +373,7 @@ def resolve(f):
                     order = sorted(inner, key=lambda xw: iby[xw[0]]['ln'])
                     idx = [i for i, (x, ww) in enumerate(order) if cos_nature(x, iby[x]['lb']) or cos_nature_inner(x, iby[x]['lb'])]   # X165
                     if idx and idx[0] == 0:   # cost-of-sales lines lead the band: the block up to the last one is cost of sales
-                        cn = [x for x, ww in order[:idx[-1] + 1] if ww > 0]
+                        cn = [x for x, ww in order[:idx[-1] + 1] if ww > 0 and (cos_nature(x, iby[x]['lb']) or cos_nature_inner(x, iby[x]['lb']) or not cos_item(x, iby[x]['lb']))]   # X165 v2
                     else:                     # scattered (UNH): only the lines that are cost of sales by nature
                         cn = [order[i][0] for i in idx if order[i][1] > 0]
                         # interleaved: another cost line sits between two cost-of-sales lines (ORCL prints its cloud and
@@ -401,8 +406,13 @@ def resolve(f):
             elif len(neg) == 1 and not opened:
                 x = iby[neg[0]]; put('operating_expenses', 'mapped', [dict(node(x, ''), st='IS')], x['val'], f"IS line {x['ln']}: the expense node between {'/'.join(top)} and OI" + (' (other lines there are gains/income)' if len(rest) > 1 else ''))
             else:
+                # X166: lines printed BELOW the opened opex total and above operating income (MUSA 'Loss on sale of assets') are other operating
+                # items, not opex: opex = the printed total - cost of revenue.
+                below = [(c, w) for c, w in rest if opened and any(iby[c]['ln'] > iby[o]['ln'] and iby[c]['rep'] == iby[o]['rep'] for o in opened if o in iby)]
+                other_op = []
+                if below and len(below) < len(rest): rest = [x for x in rest if x not in below]; other_op = below
                 v = -sum(iby[c]['val'] * w for c, w in rest)
-                put('operating_expenses', 'component_sum', [dict(node(iby[c], ''), st='IS', neg=w > 0) for c, w in rest], v, f"IS: -sum(weight x value) of the lines between {'/'.join(top)} and OI" + (f" (opened {'+'.join(opened)} without cost of revenue)" if opened else ''))
+                put('operating_expenses', 'component_sum', [dict(node(iby[c], ''), st='IS', neg=w > 0) for c, w in rest], v, f"IS: -sum(weight x value) of the lines between {'/'.join(top)} and OI" + (f" (opened {'+'.join(opened)} without cost of revenue)" if opened else '') + (f"; X166 other operating items printed below the total, not opex (GP - opex + these = OI): {'+'.join(c for c, _ in other_op)}" if other_op else ''))
     elif 'NoninterestExpense' in iby and rev is not None and re.search(r'(?i)interest', rev['tag'] + rev['lb'] + ' '.join(c for c, _ in kids(rev['tag']))):
         x = iby['NoninterestExpense']; put('operating_expenses', 'mapped', [dict(node(x, ''), st='IS')], x['val'], 'bank IS: the noninterest expense total (ruling: bank opex = NoninterestExpense)')
     # pretax / tax / net income

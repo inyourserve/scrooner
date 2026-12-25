@@ -39,3 +39,26 @@ def test_label_guard_counterexamples():
     assert not n('CostsAndExpenses', 'Total costs and expenses') and not n('X', 'Total cost of services')
     assert not n('DepreciationAndAmortization', 'Depreciation and amortization related to cost of services')
     assert not n('GeneralAndAdministrativeExpense', 'General and administrative') and not n('X', 'Operating expenses, net of cost of revenue')
+
+
+# ---- X165 v2 / X166: ENSG (divestiture, litigation lines inside the cost block) and MUSA (other operating item below the opex total)
+# Fixture x165_ensg_musa_real_extract_fixture.json: real IS faces of ENSG 0001125376-17-000013 (FY2016), 0001125376-18-000028 (FY2017) and
+# MUSA 0001573516-18-000010 (FY2017), cut from the standard extract run 47624167347 (extract.sql). Filing-checked values (Dhairya 2026-12-25):
+# MUSA FY2017 opex 774,795K = 'Total operating expenses' 12,539,410 - cost of revenue 11,764,615; 'Loss on sale of assets' -3,950 is below the total.
+FX2 = {f['a']: f for f in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'x165_ensg_musa_real_extract_fixture.json')))}
+
+
+def _dp(a, k): return resolve.resolve(FX2[a])[0][k]
+
+
+def test_divestiture_and_litigation_lines_stay_out_of_cost_of_revenue_ensg():
+    r = _dp('0001125376-18-000028', 'cost_of_revenue')   # FY2017 own face: 1,497,703 cost of services + 131,919 rent; not the 2,321 divestiture loss nor the -11,000 charge
+    assert D(r['value']) == D(1629622000) and 'BusinessExitCosts1' not in r['tags'] and 'GainLossRelatedToLitigationSettlement' not in r['tags']
+    assert D(_dp('0001125376-17-000013', 'cost_of_revenue')['value']) == D(1466395000)
+    assert D(_dp('0001125376-17-000013', 'operating_expenses')['value']) == D(96622000)
+
+
+def test_other_operating_item_below_the_opex_total_is_not_opex_musa():
+    r = _dp('0001573516-18-000010', 'operating_expenses')
+    assert D(r['value']) == D(774795000) and 'GainLossOnSaleOfPropertyPlantEquipment' not in r['tags'] and 'X166' in r['path']
+    assert D(_dp('0001573516-18-000010', 'cost_of_revenue')['value']) == D(11764615000)
