@@ -143,6 +143,10 @@ jobs:
       canary: ${{ steps.p.outputs.canary }}
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      # classify_expectations reads the stored SEC submissions payloads (Storage, no SEC request); settings needs all three
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       HEAD_SHA: ${{ github.sha }}

@@ -258,12 +258,24 @@ def cmd_plan(a, conn) -> int:
     )
     if getattr(a, "canary_label", ""):
         out["canary"] = producers.canary_events(conn, members, a.canary_label)
-    out["new_filing_events"] = guarded_producer(
-        "new_filings", lambda: producers.new_filings(conn, members), conn
+    # first record the missing filings that have no XBRL; a company not classified this run gets no ingest event yet
+    expected = guarded_producer(
+        "classify_expectations",
+        lambda: producers.classify_expectations(conn, members, write=not a.dry_run),
+        conn,
     )
-    out["first_load_events"] = guarded_producer(
-        "first_loads", lambda: producers.first_loads(conn, members), conn
-    )
+    if "error" in expected:
+        out["expectations"] = expected
+    else:
+        held = expected["held"]
+        out["expectations"] = {**expected, "held": len(held)}
+        askable = [m for m in members if m.cik not in held]
+        out["new_filing_events"] = guarded_producer(
+            "new_filings", lambda: producers.new_filings(conn, askable), conn
+        )
+        out["first_load_events"] = guarded_producer(
+            "first_loads", lambda: producers.first_loads(conn, askable), conn
+        )
     out["rank_change_events"] = producers.rank_changes(conn, members, a.ranks)
     out["display_contract_events"] = guarded_producer(
         "display_contract",

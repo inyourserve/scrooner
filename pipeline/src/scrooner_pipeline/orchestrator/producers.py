@@ -25,6 +25,7 @@ from typing import Any
 import psycopg
 
 from scrooner_pipeline.common import handoff
+from scrooner_pipeline.fsn_store import expectation
 
 from . import refusals
 from .store import annual_ciks, emit_event
@@ -55,7 +56,7 @@ NEW_FILINGS_SQL = """select c.cik, array_agg(f.accession_number order by f.acces
    from core.filing f join core.company c on c.id = f.company_id
    where c.cik = any(%s) and f.form = any(%s) and f.period_of_report >= %s
      and not exists (select 1 from fsn.filing x where x.accession = f.accession_number)
-     and exists (select 1 from fsn.filing y where y.cik = c.cik)
+     and exists (select 1 from fsn.filing y where y.cik = c.cik){expected}
    group by c.cik"""
 
 
@@ -71,6 +72,28 @@ def _read_capped(conn: psycopg.Connection, sql: str, params, timeout_ms: int) ->
         conn.execute("select set_config('statement_timeout', %s, false)", (prev,))
 
 
+def _expected(conn: psycopg.Connection) -> str:
+    """Extra WHERE terms: leave out filings with no XBRL and the company's excluded history windows."""
+    terms = [expectation.not_classified("f.accession_number")]
+    if expectation.has_table(conn, "core.company_history_source"):
+        terms.append(expectation.not_excluded("f.company_id", "f.period_of_report"))
+    return "".join(f"\n     and {t}" for t in terms)
+
+
+def classify_expectations(
+    conn: psycopg.Connection, members, *, write: bool = True, load=None
+) -> dict:
+    """Record the cohort's missing filings that have no XBRL, before any event asks stage 1 for them."""
+    return expectation.classify(
+        conn,
+        [m.cik for m in members],
+        forms=PERIODIC,
+        since=SINCE,
+        write=write,
+        load=load,
+    )
+
+
 def new_filings(
     conn: psycopg.Connection,
     members,
@@ -83,11 +106,12 @@ def new_filings(
     load). A company with no FSN load at all is the bulk loader's job (pipeline-fsn-load-bulk, SEC bulk sets): it waits as
     blocked_on_ingest instead of costing ~15 SEC requests per filing at 1 request/second (4,379 companies would take days)."""
     ciks = sorted({m.cik for m in members})
+    sql = NEW_FILINGS_SQL.format(expected=_expected(conn))
     rows: list = []
     for i in range(0, len(ciks), chunk):
         rows += _read_capped(
             conn,
-            NEW_FILINGS_SQL,
+            sql,
             (ciks[i : i + chunk], list(PERIODIC), since),
             timeout_ms,
         )
@@ -98,7 +122,11 @@ def new_filings(
                 conn,
                 cik=cik,
                 cause="new_filing",
-                versions={"accessions": list(accs), "from_stage": 1},
+                versions={
+                    "accessions": list(accs),
+                    "from_stage": 1,
+                    "ingest": expectation.INGEST_CONTRACT,
+                },
                 source="collector",
             )
     return new
@@ -108,7 +136,7 @@ FIRST_LOAD_CAP = 5  # first FSN loads per plan run (~15 SEC requests per filing 
 FIRST_LOAD_SQL = """select c.cik, array_agg(f.accession_number order by f.accession_number)
    from core.filing f join core.company c on c.id = f.company_id
    where c.cik = any(%s) and f.form = any(%s) and f.period_of_report >= %s
-     and not exists (select 1 from fsn.filing y where y.cik = c.cik)
+     and not exists (select 1 from fsn.filing y where y.cik = c.cik){expected}
    group by c.cik"""
 
 
@@ -125,11 +153,12 @@ def first_loads(
     owner (14 items since 2026-11-29). Companies with a waiting item go first, then rank order; the cap bounds the SEC cost
     per run, and the event is idempotent per accession list, so a later run takes the next ones."""
     ciks = sorted({m.cik for m in members})
+    sql = FIRST_LOAD_SQL.format(expected=_expected(conn))
     rows: list = []
     for i in range(0, len(ciks), NEW_FILINGS_CHUNK):
         rows += _read_capped(
             conn,
-            FIRST_LOAD_SQL,
+            sql,
             (ciks[i : i + NEW_FILINGS_CHUNK], list(PERIODIC), since),
             timeout_ms,
         )
@@ -145,6 +174,8 @@ def first_loads(
         r[0]
         for r in conn.execute(
             "select distinct cik from ops.pipeline_event where cause = 'new_filing' and versions ? 'first_load'"
+            " and versions->>'ingest' = %s",
+            (str(expectation.INGEST_CONTRACT),),
         )
     }
     rows = [r for r in rows if r[0] not in tried]
@@ -161,6 +192,7 @@ def first_loads(
                     "accessions": list(accs),
                     "from_stage": 1,
                     "first_load": True,
+                    "ingest": expectation.INGEST_CONTRACT,
                 },
                 source="collector",
             )
