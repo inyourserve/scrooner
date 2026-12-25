@@ -14,6 +14,7 @@ Every producer is idempotent (events are unique on cik, cause, versions) and ret
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -134,6 +135,9 @@ def new_filings(
 
 
 FIRST_LOAD_CAP = 5  # first FSN loads per plan run (~15 SEC requests per filing at 1 request/second each)
+FIRST_LOAD_ATTEMPTS = 3  # asks for one list of filings, then dead letter
+FIRST_LOAD_RETRY_HOURS = 24  # between two asks: plan runs come many times a day
+FIRST_LOAD_FAILED = "first_load_failed"
 FIRST_LOAD_SQL = """select c.cik, array_agg(f.accession_number order by f.accession_number)
    from core.filing f join core.company c on c.id = f.company_id
    where c.cik = any(%s) and f.form = any(%s) and f.period_of_report >= %s
@@ -147,12 +151,14 @@ def first_loads(
     since: str = SINCE,
     *,
     cap: int = FIRST_LOAD_CAP,
+    retry_after_hours: int = FIRST_LOAD_RETRY_HOURS,
     timeout_ms: int = NEW_FILINGS_TIMEOUT_MS,
 ) -> int:
     """new_filing events (from stage 1) for at most `cap` cohort companies that have periodic filings in core.filing but NO
     fsn.filing row. new_filings leaves them to the manual bulk loader, so their items waited in blocked_on_ingest with no
     owner (14 items since 2026-11-29). Companies with a waiting item go first, then rank order; the cap bounds the SEC cost
-    per run, and the event is idempotent per accession list, so a later run takes the next ones."""
+    per run. A load that left no fsn row is asked again after retry_after_hours, FIRST_LOAD_ATTEMPTS times in all for the
+    same list of filings, then the company's item is dead-lettered; a new filing reopens it."""
     ciks = sorted({m.cik for m in members})
     sql = FIRST_LOAD_SQL.format(expected=_expected(conn))
     rows: list = []
@@ -171,33 +177,94 @@ def first_loads(
             "select distinct cik from ops.work_item where status = 'blocked_on_ingest'"
         )
     }
-    tried = {  # a first load already asked for (running, done or dead-lettered) never holds a cap slot again
+    in_flight = {
         r[0]
         for r in conn.execute(
-            "select distinct cik from ops.pipeline_event where cause = 'new_filing' and versions ? 'first_load'"
-            " and versions->>'ingest' = %s",
+            "select cik from ops.work_item where status in ('pending', 'running', 'retry_wait') and not dry_run"
+            " union select cik from ops.pipeline_event where cause = 'new_filing' and versions ? 'first_load'"
+            " and planned_at is null and versions->>'ingest' = %s",
             (str(expectation.INGEST_CONTRACT),),
         )
     }
-    rows = [r for r in rows if r[0] not in tried]
+    dead = dict(
+        conn.execute(
+            "select cik, bool_and(error_class = %s) from ops.work_dead_letter where resolved_at is null group by cik",
+            (FIRST_LOAD_FAILED,),
+        ).fetchall()
+    )
     rank = {m.cik: m.rank for m in members}
     rows.sort(key=lambda r: (r[0] not in waiting, rank.get(r[0], 10**9), r[0]))
     new = 0
-    with conn.transaction():
-        for cik, accs in rows[:cap]:
+    for cik, accs in rows:
+        # attempts count per list of missing filings: a new filing starts a new budget
+        tried, recent = conn.execute(
+            "select count(*), coalesce(max(occurred_at) > now() - make_interval(hours => %s), false)"
+            " from ops.pipeline_event where cause = 'new_filing' and versions ? 'first_load'"
+            " and cik = %s and versions->>'ingest' = %s and versions->'accessions' = %s::jsonb",
+            (
+                retry_after_hours,
+                cik,
+                str(expectation.INGEST_CONTRACT),
+                json.dumps(list(accs)),
+            ),
+        ).fetchone()
+        if cik in dead:
+            # only our own dead letter is reopened, and only by a filing that was never asked for
+            if tried or not dead[cik]:
+                continue
+        elif cik in in_flight or recent:
+            continue
+        if tried >= FIRST_LOAD_ATTEMPTS:
+            _dead_letter_first_load(conn, cik, accs, tried)
+            continue
+        if new >= cap:
+            continue
+        versions = {
+            "accessions": list(accs),
+            "from_stage": 1,
+            "first_load": True,
+            "ingest": expectation.INGEST_CONTRACT,
+        }
+        if tried:
+            versions["attempt"] = tried + 1
+        with conn.transaction():
+            if cik in dead:
+                conn.execute(
+                    "update ops.work_dead_letter set resolved_at = now(), resolution = 'new_filing_reopens'"
+                    " where cik = %s and error_class = %s and resolved_at is null",
+                    (cik, FIRST_LOAD_FAILED),
+                )
             new += emit_event(
                 conn,
                 cik=cik,
                 cause="new_filing",
-                versions={
-                    "accessions": list(accs),
-                    "from_stage": 1,
-                    "first_load": True,
-                    "ingest": expectation.INGEST_CONTRACT,
-                },
+                versions=versions,
                 source="collector",
             )
     return new
+
+
+def _dead_letter_first_load(
+    conn: psycopg.Connection, cik: str, accessions, attempts: int
+) -> None:
+    """The waiting item of a company whose first load never produced an fsn row becomes a visible dead letter."""
+    from .worker import _dead_letter, _queue_row
+
+    error = (
+        f"first FSN load asked {attempts} times and fsn.filing still has no row for this company; missing: "
+        + ", ".join(accessions)
+    )
+    with conn.transaction():
+        row = conn.execute(
+            """update ops.work_item set status = 'dead', error_class = %s, last_error = %s, attempts = %s,
+                      finished_at = now(), updated_at = now()
+               where cik = %s and status = 'blocked_on_ingest' and not dry_run returning id""",
+            (FIRST_LOAD_FAILED, error[:4000], attempts, cik),
+        ).fetchone()
+        if row is None:
+            return  # already dead-lettered, or no waiting item
+        _dead_letter(conn, row[0], cik, 1, FIRST_LOAD_FAILED, error, attempts)
+    _queue_row(conn, row[0], cik, 1, FIRST_LOAD_FAILED, error)
 
 
 SERVED_POPULATION = 5000
@@ -487,13 +554,67 @@ def resolver_served_points(ticker: str, root: Path = ROOT) -> set[str]:
 END_TOLERANCE_DAYS = 7  # a resolver period_end vs canonical period end_date: the FSN month-end rounding of a 52/53-week year
 # lateral + offset 0 force one index range scan per company and one pkey probe per period: with `f.company_id = any(500 ids)`
 # the planner read the whole (family, company_id) index and hash-joined all FY periods, once per chunk (2026-12-25)
-VALUE_DRIFT_SQL = """select x.id, c.name, p.end_date, f.value
+VALUE_DRIFT_SQL = """select x.id, c.name, p.end_date, f.value, f.family
    from unnest(%s::bigint[]) as x(id)
-   cross join lateral (select canonical_concept_id, period_id, value from analytics.canonical_fact
+   cross join lateral (select canonical_concept_id, period_id, value, family from analytics.canonical_fact
                        where company_id = x.id offset 0) f
    join analytics.canonical_concept c on c.id = f.canonical_concept_id and c.name = any(%s)
    cross join lateral (select end_date from core.period
                        where id = f.period_id and fiscal_period = 'FY' and end_date >= %s offset 0) p"""
+
+
+# canonical_fact families whose proof reads the CURRENT resolver row's own evidence (quote and locator), by resolver flag
+# (mapper/structural_loader.STATED_FLAGS; not imported for the same settings reason as CONCEPT_ALIASES, a parity test pins it)
+STATED_KINDS = ("stated_zero", "text_stated")
+
+
+def _stated_kind(decision: str, flags: str) -> str:
+    fl = {f.strip() for f in flags.replace(",", ";").split(";")}
+    return next((k for k in STATED_KINDS if decision == "mapped" and k in fl), "")
+
+
+def resolver_source_kinds(
+    ticker: str, root: Path = ROOT
+) -> list[tuple[str, date, str]]:
+    """(data_point, period_end, stated kind or "") of every value row of the current resolver file, FY and instant rows
+    inside the data window."""
+    import csv
+
+    p = handoff.ensure(root / f"data-team/tags/line_map/resolver/{ticker}.csv")
+    if not p.is_file():
+        return []
+    with p.open(newline="", encoding="utf-8") as fh:
+        return [
+            (
+                r["data_point"],
+                date.fromisoformat(r["period_end"]),
+                _stated_kind(r.get("decision") or "", r.get("flags") or ""),
+            )
+            for r in csv.DictReader(fh)
+            if (r.get("grain") or "FY") in ("FY", "A", "I")
+            and (r.get("period_end") or "") >= DATA_WINDOW_START
+            and r.get("decision") in SERVING_DECISIONS
+            and (r.get("value") or "").strip()
+        ]
+
+
+def kind_drift(served: dict[str, list[tuple]], rows, template: set[str]) -> list[str]:
+    """Cells stored under a stated source kind (family company_tag_map:text_stated / :stated_zero) that the current
+    resolver file now sources another way, "dp@end": the number can be unchanged (BMY accounts_receivable 2015-2025:
+    text_stated -> note fact), so value_drift never sees it, while the proof looks for a stated row that is gone.
+    `served`: data_point -> [(period end, value, family)]."""
+    out = set()
+    for dp, end, kind in rows:
+        if dp not in template:
+            continue
+        stored = {
+            f.partition(":")[2]
+            for e, _v, f in served.get(dp, ())
+            if abs((e - end).days) <= END_TOLERANCE_DAYS and f
+        }
+        if any(k in STATED_KINDS and k != kind for k in stored):
+            out.add(f"{dp}@{end}")
+    return sorted(out)
 
 
 def resolver_fy_rows(
@@ -533,7 +654,7 @@ def value_drift(
             continue
         stored = [
             v
-            for e, v in served.get(dp, ())
+            for e, v, *_ in served.get(dp, ())
             if abs((e - end).days) <= END_TOLERANCE_DAYS
         ]
         if not stored:
@@ -558,7 +679,7 @@ def stale_resolves(
 ) -> dict[str, Any]:
     """One stage-3 rule_version event per SERVED cohort company whose canonical_fact lacks a data point that is both in its
     current template (analytics.company_data_point_template, in_template) and served by its current resolver file, or holds
-    an older value (value_drift). Members with a queued or running item or an open dead letter are left alone (that item or
+    an older value (value_drift) or a stated source kind the file no longer has (kind_drift). Members with a queued or running item or an open dead letter are left alone (that item or
     its owner comes first). The event is keyed on (template version, resolver rows sha, the missing data points), so a
     re-resolve that cannot close a gap with the same inputs is never planned again; a new resolver file, template or gap
     re-opens it. At most `cap` NEW events per call, about `budget_s` seconds of checking: chunks of the never-checked, then
@@ -656,15 +777,17 @@ def stale_resolves(
             missing = sorted(
                 d for d in want if not any(c in names for c in concept_candidates(d))
             )
-            changed = (
-                value_drift(
-                    stored.get(m.company_id, {}),
-                    resolver_fy_rows(m.ticker, root),
-                    set(dps),
+            changed: list[str] = []
+            if drift:
+                mine = stored.get(m.company_id, {})
+                changed = sorted(
+                    set(value_drift(mine, resolver_fy_rows(m.ticker, root), set(dps)))
+                    | set(
+                        kind_drift(
+                            mine, resolver_source_kinds(m.ticker, root), set(dps)
+                        )
+                    )
                 )
-                if drift
-                else []
-            )
             if not missing and not changed:
                 done.append(m.cik)
                 continue
@@ -727,7 +850,7 @@ def _has_values(conn) -> bool:
 
 def _stale_inputs(conn, ids, drift: bool, timeout_ms: int):
     """For one chunk: template per company, concept names it holds in canonical_fact, and (drift) its stored FY values as
-    company_id -> data_point -> [(period end, value)]."""
+    company_id -> data_point -> [(period end, value, family)]."""
     tmpl: dict[int, tuple[str, list[str]]] = {}
     have: dict[int, set[str]] = {}
     for cid, tv, dps in _read_capped(conn, TEMPLATE_SQL, (ids,), timeout_ms):
@@ -739,7 +862,7 @@ def _stale_inputs(conn, ids, drift: bool, timeout_ms: int):
         owner = {
             c: d for _, ds in tmpl.values() for d in ds for c in concept_candidates(d)
         }
-        for cid, name, end, value in _read_capped(
+        for cid, name, end, value, family in _read_capped(
             conn,
             VALUE_DRIFT_SQL,
             (ids, sorted(owner), DATA_WINDOW_START),
@@ -747,7 +870,7 @@ def _stale_inputs(conn, ids, drift: bool, timeout_ms: int):
         ):
             if value is not None:
                 stored.setdefault(cid, {}).setdefault(owner[name], []).append(
-                    (end, value)
+                    (end, value, family)
                 )
     return tmpl, have, stored
 

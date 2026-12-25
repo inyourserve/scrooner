@@ -130,3 +130,55 @@ def test_plan_apply_restore_round_trip(conn, tmp_path):
     )
     assert _one(conn, "select value from analytics.canonical_fact where company_id = %s and canonical_concept_id = %s "
                       "and period_id = %s", (s["company"], s["cc"], s["period"])) == Decimal("-0.404")  # fmt: skip
+
+
+def _own(conn, company_id):
+    conn.execute(
+        "insert into analytics.company_value_owner (company_id, owner) values (%s, 'company_tag_map')",
+        (company_id,),
+    )
+
+
+def _state(conn, s):
+    return (
+        _one(conn, "select value from analytics.canonical_fact where company_id = %s and period_id = %s",
+             (s["company"], s["period"])) if _one(conn, "select count(*) from analytics.canonical_fact where company_id = %s",
+                                                  (s["company"],)) else None,
+        _one(conn, "select is_authoritative from core.fact where id = %s", (s["fact"],)),
+        _one(conn, "select count(*) from analytics.rule_run"),
+        _one(conn, "select count(*) from analytics.fact_authority_retired where restored_at is null"),
+        _one(conn, "select count(*) from analytics.canonical_fact_retired"),
+    )  # fmt: skip
+
+
+@pytest.mark.integration
+def test_an_owned_company_is_refused_with_nothing_written(conn, tmp_path):
+    s = seed(conn)
+    with conn.cursor() as cur:
+        plan = tr.build_plan(cur, [s["company"]])
+    (tmp_path / "company_ids.txt").write_text(f"{s['company']}\n")
+    (tmp_path / "PACKAGE.json").write_text(
+        json.dumps({"digest": plan.digest(), "company_ids_file": "company_ids.txt"})
+    )
+
+    conn.execute("savepoint owned")
+    _own(conn, s["company"])
+    before = _state(conn, s)
+    with pytest.raises(tr.ReleaseRefused, match="tagmap-plan"):
+        tr.apply(conn, tmp_path, plan.digest(), tr.CONFIRM_TOKEN, environ=ON)
+    assert _state(conn, s) == before
+    conn.execute("rollback to savepoint owned")
+
+    out = tr.apply(conn, tmp_path, plan.digest(), tr.CONFIRM_TOKEN, environ=ON)
+    _own(conn, s["company"])  # owned after the apply
+    before = _state(conn, s)
+    with pytest.raises(tr.ReleaseRefused, match="tagmap-plan"):
+        tr.restore(conn, out["run_id"], tr.CONFIRM_TOKEN)
+    assert _state(conn, s) == before
+    # a run that only demoted facts is refused too: the demotion log alone names the company
+    conn.execute(
+        "delete from analytics.canonical_fact_retired where run_id = %s",
+        (out["run_id"],),
+    )
+    with pytest.raises(tr.ReleaseRefused, match="tagmap-plan"):
+        tr.restore(conn, out["run_id"], tr.CONFIRM_TOKEN)

@@ -9,6 +9,7 @@ from decimal import Decimal
 
 import psycopg
 import pytest
+from scrooner_pipeline.common.value_owner import run_company_ids
 from scrooner_pipeline.normalizer import cell_loader as cl
 
 POINTS = {"capex_resolved", "cash_and_equivalents_resolved", "revenue_sanity_resolved"}
@@ -814,4 +815,109 @@ def test_tp_cells_load_onto_the_existing_ytd_periods_by_exact_dates_and_end(
     assert (
         _one(conn, "select count(*) from core.period where company_id = %s", (cid,))
         == periods_before + 1
+    )
+
+
+@pytest.mark.integration
+def test_an_owned_company_is_refused_before_periods_reasons_or_protection(
+    conn, tmp_path
+):
+    cid, _pid, _fact, _ccid, _cash_id = _seed(conn)
+    conn.execute(
+        "insert into analytics.company_value_owner (company_id, owner) values (%s, 'company_tag_map')",
+        (cid,),
+    )
+    conn.commit()
+    path = _write(
+        tmp_path,
+        [
+            _row(
+                company_id=cid,
+                period_start=None,
+                period_end=None,
+                fiscal_year=2024,
+                fiscal_period="Q1",
+                period_type="duration",
+                fsn_end="2024-03-31",
+            )
+        ],
+    )
+    tables = (
+        "analytics.canonical_fact",
+        "analytics.cell_blank_reason",
+        "analytics.slot_protected_cell",
+        "analytics.rule_run",
+        "core.period",
+    )
+
+    def state():
+        return {
+            t: conn.execute(f"select * from {t} order by 1, 2, 3").fetchall()
+            for t in tables
+        }
+
+    before = state()
+    with pytest.raises(cl.OwnedCompanyRefused, match=f"company_id {cid}.*tagmap-plan"):
+        cl.load(conn, "capex_da_cash_debt", [path], apply=True, protect=True)
+    conn.rollback()
+    assert state() == before
+    with pytest.raises(cl.OwnedCompanyRefused):
+        cl.restore(
+            conn, tmp_path, [cid], ["capex_resolved"], apply=True
+        )  # before the before-image is even read
+    assert state() == before
+    # plan mode still runs (the pilot plans against production); it writes only its own audit run
+    cl.load(conn, "capex_da_cash_debt", [path], apply=False)
+    assert {t: v for t, v in state().items() if t != "analytics.rule_run"} == {
+        t: v for t, v in before.items() if t != "analytics.rule_run"
+    }
+
+
+@pytest.mark.integration
+def test_the_restore_company_lookup_runs_on_the_migrated_schema(conn):
+    with conn.cursor() as cur:
+        assert (
+            run_company_ids(
+                cur, "00000000-0000-0000-0000-000000000000", blank_reasons=True
+            )
+            == []
+        )
+
+
+@pytest.mark.integration
+def test_ownership_taken_during_a_load_stops_that_company(conn, tmp_path, monkeypatch):
+    cid, _pid, _fact, _ccid, _cash_id = _seed(conn)
+    path = _write(
+        tmp_path,
+        [
+            _row(
+                company_id=cid,
+                period_start=None,
+                period_end=None,
+                fiscal_year=2024,
+                fiscal_period="Q1",
+                period_type="duration",
+                fsn_end="2024-03-31",
+            )
+        ],
+    )
+    answers = iter([[], [cid]])  # free at the start, owned when its transaction opens
+    monkeypatch.setattr(cl, "owned_company_ids", lambda cur, ids: next(answers))
+    before = conn.execute(
+        "select * from analytics.canonical_fact order by 1"
+    ).fetchall()
+    with pytest.raises(cl.OwnedCompanyRefused):
+        cl.load(conn, "capex_da_cash_debt", [path], apply=True, protect=True)
+    conn.rollback()
+    assert (
+        conn.execute("select * from analytics.canonical_fact order by 1").fetchall()
+        == before
+    )
+    assert (
+        _one(
+            conn,
+            "select count(*) from analytics.slot_protected_cell where company_id = %s",
+            (cid,),
+        )
+        == 0
     )

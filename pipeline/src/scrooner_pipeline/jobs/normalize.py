@@ -8,6 +8,7 @@ from pathlib import Path
 import structlog
 import typer
 
+from scrooner_pipeline.common.blocked_writes import fail_on_blocked_writes
 from scrooner_pipeline.db.connection import get_connection
 from scrooner_pipeline.normalizer.dedupe import conflict_summary, resolve_authoritative
 from scrooner_pipeline.normalizer.derived import derive_interim_quarters, derive_q4
@@ -369,6 +370,7 @@ if __name__ == "__main__":
 
 
 @app.command("demote-coregistrant-facts")
+@fail_on_blocked_writes
 def demote_coregistrant_facts_cmd(
     ciks: str = typer.Option(
         ..., help="Comma-separated CIKs of the co-registrants to clean."

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import typer
 
+from scrooner_pipeline.common.blocked_writes import fail_on_blocked_writes
 from scrooner_pipeline.db.connection import get_connection
 from scrooner_pipeline.sanity.yfinance_check import (
     critical_finding_company_ids,
@@ -146,6 +147,7 @@ def report_cmd(
 
 
 @app.command("investigate")
+@fail_on_blocked_writes
 def investigate_cmd() -> None:
     """For every current critical/major analytics.data_sanity_check
     finding: traces every raw core.fact row under each currently-mapped
@@ -173,6 +175,7 @@ def investigate_cmd() -> None:
 
 
 @app.command("sweep-internal-tag-preferences")
+@fail_on_blocked_writes
 def sweep_internal_tag_preferences_cmd() -> None:
     """Root cause 1 bulk sweep (2026-10-02, revenue_zero_check): reaches
     the WHOLE real_operating_company population in one pass instead of

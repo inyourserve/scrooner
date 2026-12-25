@@ -11,6 +11,11 @@ class _FakeConnection:
     fn() to completion -- the exact real-world sequence this helper
     exists to tolerate."""
 
+    autocommit = True  # get_connection() names the session (application_name) before handing it over
+
+    def execute(self, *_args):
+        return None
+
     def __init__(self, fail_on_exit: bool):
         self.fail_on_exit = fail_on_exit
 
@@ -68,6 +73,11 @@ class TestRunToleratingExitCommitFailure:
 
 
 class _RetryConn:
+    autocommit = True  # get_connection() names the session (application_name) before handing it over
+
+    def execute(self, *_args):
+        return None
+
     def __init__(self, name):
         self.name = name
         self.closed = False

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import typer
 
+from scrooner_pipeline.common.blocked_writes import fail_on_blocked_writes
 from scrooner_pipeline.db.connection import (
     get_connection,
     run_tolerating_exit_commit_failure,
@@ -150,6 +151,7 @@ def unmapped_tags_cmd(
 
 
 @app.command("resolve-facts")
+@fail_on_blocked_writes
 def resolve_facts_cmd(
     ciks: str = typer.Option(
         None, help="Comma-separated CIKs to restrict to (default: golden set)."
@@ -415,6 +417,7 @@ def seed_company_tag_map_cmd(
 
 
 @app.command("tagmap-plan")
+@fail_on_blocked_writes
 def tagmap_plan_cmd(
     company_ids: str = typer.Option(
         ..., "--company-ids", help="Comma-separated core.company ids."
@@ -576,6 +579,7 @@ def certified_guard_cmd(
 
 
 @app.command("restore-before-image")
+@fail_on_blocked_writes
 def restore_before_image_cmd(
     company_id: int = typer.Option(..., "--company-id"),
     directory: Path = typer.Option(
@@ -585,6 +589,11 @@ def restore_before_image_cmd(
         False, "--apply", help="Commit (default: dry run, rolled back)."
     ),
     statement_timeout: str = typer.Option("300s", help="Per-statement cap."),
+    keep_source_kind: bool = typer.Option(
+        False,
+        "--keep-source-kind",
+        help="Certified-guard hold: an unchanged value keeps its new source when the image's was a stated claim.",
+    ),
 ) -> None:
     """Put exactly this company's canonical_fact, cell_blank_reason and slot_protected_cell rows back from a
     tagmap-plan before-image: one transaction, batched copy through temp tables."""
@@ -592,7 +601,13 @@ def restore_before_image_cmd(
 
     with get_connection() as conn:
         conn.execute(f"set statement_timeout = '{statement_timeout}'")
-        rep = cg.restore_before_image(conn, company_id, directory, apply=apply)
+        rep = cg.restore_before_image(
+            conn,
+            company_id,
+            directory,
+            apply=apply,
+            keep_source_kind=keep_source_kind,
+        )
     typer.echo(
         f"restore-before-image [{rep['mode']}] company {company_id}: {rep['counts']}"
     )
@@ -641,6 +656,7 @@ def dqc_check_cmd(
 
 
 @app.command("split-rebase")
+@fail_on_blocked_writes
 def split_rebase_cmd(
     ciks: str = typer.Option(
         ..., help="Comma-separated CIKs (always explicit: cohort / recent filers)."
@@ -689,6 +705,7 @@ def split_rebase_cmd(
 
 
 @app.command("split-rebase-restore")
+@fail_on_blocked_writes
 def split_rebase_restore_cmd(
     run_id: str = typer.Option(..., help="Run id printed by split-rebase."),
 ) -> None:
@@ -702,6 +719,7 @@ def split_rebase_restore_cmd(
 
 
 @app.command("resolve-concept-fallbacks")
+@fail_on_blocked_writes
 def resolve_concept_fallbacks_cmd(
     ciks: str = typer.Option(
         None, help="Comma-separated CIKs to restrict to (default: golden set)."
@@ -730,6 +748,7 @@ def resolve_concept_fallbacks_cmd(
 
 
 @app.command("resolve-statement-fallbacks")
+@fail_on_blocked_writes
 def resolve_statement_fallbacks_cmd() -> None:
     """Migration 0047 / 2026-09-07: gross_profit_resolved,
     cost_of_revenue_resolved, operating_expenses_resolved -- derives a
@@ -747,6 +766,7 @@ def resolve_statement_fallbacks_cmd() -> None:
 
 
 @app.command("resolve-balance-sheet-fallback")
+@fail_on_blocked_writes
 def resolve_balance_sheet_fallback_cmd() -> None:
     """2026-10-05: total_liabilities_resolved/stockholders_equity_resolved
     from Assets = Liabilities + StockholdersEquity (+ NCI/temporary
@@ -808,6 +828,7 @@ def balance_identity_dry_run_cmd(
 
 
 @app.command("resolve-revenue")
+@fail_on_blocked_writes
 def resolve_revenue_cmd(
     include_parser: bool = typer.Option(
         False,
@@ -833,6 +854,7 @@ def resolve_revenue_cmd(
 
 
 @app.command("resolve-dedup-holes")
+@fail_on_blocked_writes
 def resolve_dedup_holes_cmd() -> None:
     """mapper/dedup_majority_resolver.py (2026-10-03): population-wide fix
     for the Stage 2e "all-non-authoritative" dedup-hole bug, generalized
@@ -854,6 +876,7 @@ def resolve_dedup_holes_cmd() -> None:
 
 
 @app.command("resolve-employee-count-fallback")
+@fail_on_blocked_writes
 def resolve_employee_count_fallback_cmd(
     ciks: str = typer.Option(
         ..., help="Comma-separated CIKs to restrict to -- no default, always explicit."
@@ -872,6 +895,7 @@ def resolve_employee_count_fallback_cmd(
 
 
 @app.command("resolve-conflict-fills")
+@fail_on_blocked_writes
 def resolve_conflict_fills_cmd() -> None:
     """Migration 0059 / 2026-09-09: fills a statement-table cell that's
     null specifically because dedupe.py correctly flagged 2+ disagreeing
@@ -1394,6 +1418,7 @@ def run_parser_cmd(
 
 
 @app.command("resolve-parser-results")
+@fail_on_blocked_writes
 def resolve_parser_results_cmd(
     concept_name: str = typer.Argument(
         ..., help="Concept whose analytics.concept_parser_result rows to merge."

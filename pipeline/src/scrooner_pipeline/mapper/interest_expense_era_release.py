@@ -39,9 +39,16 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from scrooner_pipeline.common.blocked_writes import fail_on_blocked_writes
 from scrooner_pipeline.common import cell_store as cs
 from scrooner_pipeline.common.cell_contract import CellKey
 from scrooner_pipeline.common.rule_flags import rule_enabled
+from scrooner_pipeline.db.connection import connect
+from scrooner_pipeline.common.value_owner import (
+    owned_company_ids,
+    refusal,
+    run_company_ids,
+)
 from scrooner_pipeline.mapper import canonical_archive as ca
 
 RULE_ID = "interest_expense.era_tag_fill@1"
@@ -235,6 +242,12 @@ def apply(
             raise ReleaseRefused(
                 "migration 0113 (analytics.slot_protected_cell) is not applied; nothing applied"
             )
+        owned = owned_company_ids(
+            cur,
+            [c.company_id for c in cells] + [int(h["company_id"]) for h in holds],
+        )
+        if owned:
+            raise ReleaseRefused(refusal("interest_expense_era_release apply", owned))
         problems = stale_cells(cur, cells, holds)
         ids = _concept_ids(cur)
     if problems:
@@ -312,6 +325,10 @@ def apply(
 def restore(conn: Any, run_id: str, confirm: str) -> dict[str, Any]:
     if confirm != CONFIRM_TOKEN:
         raise ReleaseRefused("confirm token mismatch; nothing restored")
+    with conn.cursor() as cur:
+        owned = owned_company_ids(cur, run_company_ids(cur, run_id, blank_reasons=True))
+    if owned:
+        raise ReleaseRefused(refusal("interest_expense_era_release restore", owned))
     rb = cs.start_rule_run(
         conn,
         RULE_ID,
@@ -346,12 +363,9 @@ def _date(s: str):
     return date.fromisoformat(s)
 
 
+@fail_on_blocked_writes
 def main(argv: list[str] | None = None) -> int:
     import csv
-
-    import psycopg
-
-    from scrooner_pipeline.common.config import settings
 
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("cmd", choices=["build", "dry-run", "apply", "restore"])
@@ -367,9 +381,7 @@ def main(argv: list[str] | None = None) -> int:
                 json.dumps(build(list(csv.DictReader(fh)), args.package_dir), indent=1)
             )
         return 0
-    with psycopg.connect(
-        settings.database_url, autocommit=args.cmd == "dry-run"
-    ) as conn:
+    with connect(autocommit=args.cmd == "dry-run") as conn:
         conn.execute("set statement_timeout = '120s'")
         if args.cmd == "dry-run":
             out = dry_run(
