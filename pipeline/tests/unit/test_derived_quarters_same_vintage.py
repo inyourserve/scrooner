@@ -248,7 +248,8 @@ def test_copies_sign_ambiguity_and_forms():
         (US, "A", P_FY, Decimal(5), 4, "x3", D(2017, 4, 1), "8-K", end, end),  # not periodic
     ]
     got = copies_from_rows(rows, tag_rows)[(CFO, P_FY)]
-    assert [(c.accession, c.value) for c in got] == [("x1", Decimal(-5))]
+    assert [(c.accession, c.value) for c in got if c.periodic] == [("x1", Decimal(-5))]
+    assert [c.accession for c in got if not c.periodic] == ["x3"]  # an 8-K: a recast witness only
 
 
 def test_tag_rows_drop_double_signed_tags_and_scaled_concepts():
@@ -327,3 +328,56 @@ def test_a_non_authoritative_same_filing_pair_is_not_rule_1():
     assert got is not None
     a, b, basis = got
     assert (a.fact_ids, b.fact_ids, basis) == ((3,), (4,), "original_pair")
+
+
+def _rule3(extra_rows=(), filings=()):
+    """MKTX CFO without the Q3 2016 10-Q: only rule 3 (FY2017-cycle comparatives) can pair FY and 9M 2016."""
+    rows = _db_rows([f for f in FACTS if f[4] != "m9_16"]) + list(extra_rows)
+    copies = dq.YtdCopies(copies_from_rows(rows, TAG_ROWS))
+    copies.filings = tuple(filings)
+    cells = _served(CFO, SERVED_CFO)
+    stats = {"held": [], "blanks": []}
+    add_derived_quarters(cells, stats, INFO, PERIODS, copies)
+    return {c["period_id"]: c for c in cells if c.get("_derived_quarter")}, stats
+
+
+def test_rule_3_names_both_accessions():
+    got, _ = _rule3()
+    q4 = got[P_Q4]
+    assert q4["value"] == Decimal(56607000)
+    assert q4["_vintage_accessions"] == (F["ka_17"][0], F["m9_17"][0])
+    assert F["ka_17"][0] in q4["serve_note"] and F["m9_17"][0] in q4["serve_note"]
+
+
+def test_rule_3_a_recast_between_the_two_filings_forces_a_hold():
+    """Ruling 2026-12-25 (decision 12 guard): an amendment of that fiscal year, a recast 8-K or a restating print
+    filed between the Q3 2017 10-Q (2017-10-27) and the 10-K/A (2018-02-23) means the two comparatives may not share
+    a basis: rule 4, a held blank with the reason."""
+    amend = dq.Filing("0001564590-17-099999", "10-Q/A", D(2017, 12, 1), D(2017, 9, 30))
+    got, stats = _rule3(filings=[amend])
+    assert P_Q4 not in got
+    assert (P_Q4, "mixed_vintage_inputs") in {(h["period_id"], h["reason"]) for h in stats["held"]}
+    # a recast 8-K printing the FY between the two filings
+    k8 = (US, CFO_CONT, P_FY, Decimal(89747000), 900, "0001564590-18-000500", D(2018, 1, 15), "8-K", D(2018, 1, 15), D(2016, 12, 31))
+    got, _ = _rule3(extra_rows=[k8])
+    assert P_Q4 not in got
+    # a filing between them printing the FY with another value (a restatement)
+    # (a 10-K/A of FY2016 filed 2017-12-05; with no filings list the copy itself is the witness)
+    rq = (US, CFO_CONT, P_FY, Decimal(90000000), 901, "0001564590-17-088888", D(2017, 12, 5), "10-K/A", D(2016, 12, 31), D(2016, 12, 31))
+    got, _ = _rule3(extra_rows=[rq])
+    assert P_Q4 not in got
+
+
+def test_rule_3_ignores_filings_outside_the_window_and_unrelated_amendments():
+    early = dq.Filing("a1", "10-Q/A", D(2017, 9, 1), D(2017, 6, 30))  # before the 10-Q
+    unrelated = dq.Filing("a2", "10-Q/A", D(2018, 1, 10), D(2014, 9, 30))  # another fiscal year
+    plain = dq.Filing("a3", "8-K", D(2018, 1, 10), D(2018, 1, 10))  # an 8-K with no print of the inputs
+    got, _ = _rule3(filings=[early, unrelated, plain])
+    assert got[P_Q4]["value"] == Decimal(56607000)
+
+
+def test_an_8k_is_never_a_pair_member():
+    k8 = ("0000000000-17-000001", D(2017, 1, 30), "8-K", D(2017, 1, 30))
+    a = Copy(k8[0], k8[1], k8[2], k8[3], Decimal(100), (1,), periodic=False)
+    b = Copy(k8[0], k8[1], k8[2], k8[3], Decimal(70), (2,), periodic=False)
+    assert pick_pair([a], [b], D(2016, 12, 31), D(2016, 9, 30)) is None

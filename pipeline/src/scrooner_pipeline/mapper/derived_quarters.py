@@ -21,7 +21,11 @@ periodic-form filing's print of the concept's mapped tags (`copies`, loaded by l
      amendment of that filing wins over it), the filings the proof derives the quarter from (prove.prove_derived);
   3. else the next-year comparative pair: each input from the NEXT fiscal year's filing of the same period type (the
      next 10-K's prior-year column, the next year's same-quarter 10-Q's prior-year YTD column), both restated on
-     that year's basis (MKTX FY2017 operating income exists only as the FY2018 filings' comparatives);
+     that year's basis (MKTX FY2017 operating income exists only as the FY2018 filings' comparatives). Ruling
+     (Dhairya 2026-12-25, decision 12, latest restated basis) with a guard: both comparatives must be on ONE
+     restatement basis, so no amendment (form /A) of a filing of that fiscal year or the next, no recast 8-K (an 8-K
+     carrying a fact of either input) and no restating filing (a print of either input with another value) may be
+     filed between the two filings used; if one is, rule 4. The serve note names both accessions;
   4. else no value: the quarter stays blank with reason mixed_vintage_inputs (held, owner period_engineer).
 An input whose copies are unknown (no key in `copies`) cannot be placed in a vintage: rule 4.
 """
@@ -67,6 +71,24 @@ class Copy:
     # own period's print or the next year's comparative (rules 2-3), never in rule 1 (HOMB 0001193125-16-759691,
     # a Q3 2016 10-Q, tags FY2015 amortization 862K and 9M 2015 3,217K, both non-authoritative)
     trusted: bool = True
+    # False for a print in a non-periodic form (8-K): never a pair member, only a recast witness for rule 3
+    periodic: bool = True
+
+
+@dataclass(frozen=True)
+class Filing:
+    """One of the company's filings (core.filing via the shared company_core_filings rule)."""
+
+    accession: str
+    form: str
+    filed: date | None
+    por: date | None
+
+
+class YtdCopies(dict):
+    """(canonical concept id, period id) -> [Copy]; .filings: the company's filings (rule 3's recast guard)."""
+
+    filings: tuple[Filing, ...] = ()
 
 
 def _latest(copies: list[Copy]) -> Copy:
@@ -85,11 +107,58 @@ def _own_period(copies: list[Copy], end: date, years: int = 0) -> Copy | None:
     return _latest(own) if own else None
 
 
+RECAST_POR_DAYS = 375  # an amendment "of that fiscal year or the next": period of report within this of the FY end
+
+
+def recast_between(
+    a: Copy,
+    b: Copy,
+    big: list[Copy],
+    small: list[Copy],
+    big_end: date,
+    filings: tuple[Filing, ...] | list[Filing] = (),
+) -> str | None:
+    """Rule 3's guard: why the two comparatives may not share a restatement basis, or None. Pure. A witness is a
+    filing filed strictly between the two filings used: an amendment (form /A) whose period of report lies within a
+    year of the minuend's end, an 8-K printing either input (a recast), or any filing printing either input with a
+    value other than the one used. An unknown filing date cannot be ordered: it is a witness."""
+    if a.filed is None or b.filed is None:
+        return "filing date unknown"
+    lo, hi = min(a.filed, b.filed), max(a.filed, b.filed)
+    used = {a.accession, b.accession}
+
+    def inside(d: date | None) -> bool:
+        return d is None or lo < d < hi
+
+    for copies, chosen in ((big, a), (small, b)):
+        for c in copies:
+            if c.accession in used or not inside(c.filed):
+                continue
+            if not c.periodic:
+                return f"recast {c.form} {c.accession} prints the input between {lo} and {hi}"
+            if c.value != chosen.value:
+                return f"{c.form} {c.accession} restates the input ({c.value} vs {chosen.value})"
+    for f in filings:
+        if f.accession in used or not f.form.endswith("/A") or not inside(f.filed):
+            continue
+        if f.por is None or abs((f.por - big_end).days) <= RECAST_POR_DAYS:
+            return f"amendment {f.form} {f.accession} filed between {lo} and {hi}"
+    return None
+
+
 def pick_pair(
-    big: list[Copy], small: list[Copy], big_end: date, small_end: date
+    big: list[Copy],
+    small: list[Copy],
+    big_end: date,
+    small_end: date,
+    filings: tuple[Filing, ...] | list[Filing] = (),
 ) -> tuple[Copy, Copy, str] | None:
     """The same-vintage pair (minuend copy, subtrahend copy, basis) or None. Pure. basis 'same_filing' (rule 1) or
-    'original_pair' (rule 2) or 'next_year_comparative_pair' (rule 3); see the module docstring."""
+    'original_pair' (rule 2) or 'next_year_comparative_pair' (rule 3, only without a recast_between witness); see
+    the module docstring. Non-periodic copies (8-K) are witnesses only."""
+    all_big, all_small = big, small
+    big = [c for c in big if c.periodic]
+    small = [c for c in small if c.periodic]
     by_acc = {c.accession: c for c in small if c.trusted}
     common = [c for c in big if c.trusted and c.accession in by_acc]
     if common:
@@ -99,7 +168,11 @@ def pick_pair(
     if a is not None and b is not None:
         return a, b, "original_pair"
     a, b = _own_period(big, big_end, 1), _own_period(small, small_end, 1)
-    if a is not None and b is not None:
+    if (
+        a is not None
+        and b is not None
+        and recast_between(a, b, all_big, all_small, big_end, filings) is None
+    ):
         return a, b, "next_year_comparative_pair"
     return None
 
@@ -157,6 +230,7 @@ def derive_quarters(
     """The derived quarter cells (pure); `cells`/`stats` are not touched. copies: (canonical concept id, period id)
     -> every filing's print of that year-to-date input. A quarter whose inputs have no same-vintage pair is appended
     to `refused` (when given) as {canonical_concept_id, period_id, reason, inputs}."""
+    filings = getattr(copies, "filings", ())
     copies = copies or {}
     by_dates = {(s, e): pid for pid, (s, e, t) in periods.items() if t != "instant"}
     held = {(h["canonical_concept_id"], h["period_id"]) for h in stats["held"]}
@@ -193,6 +267,7 @@ def derive_quarters(
                 copies.get((cid, b["period_id"]), []),
                 a_end,
                 b_end,
+                filings,
             )
             if pair is None:
                 if refused is not None:
@@ -216,11 +291,12 @@ def derive_quarters(
                     "source_value_ids": sorted(set(ca.value_ids) | set(cb.value_ids)),
                     "serve_note": (
                         f"{LABEL}: {big} {ca.value} ({ca.accession}) - {small} {cb.value} ({cb.accession}),"
-                        f" one vintage: {basis} ({RULE_ID})"
+                        f" one vintage: {basis} ({RULE_ID}; accessions {ca.accession}, {cb.accession})"
                     ),
                     "_scaled": False,
                     "_derived_quarter": True,
                     "_vintage_basis": basis,
+                    "_vintage_accessions": (ca.accession, cb.accession),
                 }
             )
     return out
@@ -320,7 +396,15 @@ def copies_from_rows(
         cur = per.setdefault(
             k,
             {
-                "copy": Copy(acc, filed, form, por, v, (fact_id,)),
+                "copy": Copy(
+                    acc,
+                    filed,
+                    form,
+                    por,
+                    v,
+                    (fact_id,),
+                    periodic=form in PERIODIC_FORMS_DOMESTIC,
+                ),
                 "values": set(),
                 "auth": False,
             },
@@ -331,7 +415,8 @@ def copies_from_rows(
     for row in rows:
         taxonomy, tag, period_id, value, fact_id, acc, filed, form, por, end = row[:10]
         auth = bool(row[10]) if len(row) > 10 else True
-        if form not in PERIODIC_FORMS_DOMESTIC:
+        periodic = form in PERIODIC_FORMS_DOMESTIC
+        if not periodic and not form.startswith("8-K"):
             continue
         hits: set[tuple[int, int]] = set()
         for cid, sign, era_from, era_to in tag_rows.get((taxonomy, tag), ()):
@@ -350,7 +435,8 @@ def copies_from_rows(
             add(cid, period_id, sign, value, fact_id, acc, filed, form, por, auth)
     out: dict[tuple[int, int], list[Copy]] = defaultdict(list)
     for (cid, period_id, _acc), d in per.items():
-        if len(d["values"]) == 1:
+        # a non-periodic (8-K) print is kept even when ambiguous: it only ever witnesses a recast
+        if len(d["values"]) == 1 or not d["copy"].periodic:
             out[(cid, period_id)].append(replace(d["copy"], trusted=d["auth"]))
     return dict(out)
 
@@ -446,10 +532,12 @@ def load_ytd_copies(
         cur.execute(
             "with "
             + core_filings_cte("co.id = %s", HAS_FACT)
-            + " select id from company_core_filings",
+            + " select id, accession, form, filed, period from company_core_filings",
             (company_id,),
         )
-        filing_ids = [r[0] for r in cur.fetchall()]
+        frows = cur.fetchall()
+        filing_ids = [r[0] for r in frows]
+        filings = tuple(Filing(r[1], r[2], r[3], r[4]) for r in frows)
         fmeta: dict[int, tuple] = {}
         if fids:
             cur.execute(
@@ -577,4 +665,6 @@ def load_ytd_copies(
             for (cid, pid, _acc), d in fsn_rows.items():
                 if len(d["values"]) == 1:
                     copies.setdefault((cid, pid), []).append(d["copy"])
-    return merge_served_copies(copies, served)
+    out = YtdCopies(merge_served_copies(copies, served))
+    out.filings = filings
+    return out

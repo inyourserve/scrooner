@@ -56,7 +56,7 @@ def test_load_ytd_copies_reads_every_periodic_print_of_the_inputs(isolated_datab
         fy_orig = fact(cont, "fy", "k_16", 80289000, auth=False)
         fact(cont, "fy", "ka_17", 89747000)
         fact(cont, "fy", "coreg", 11111000)  # a co-registrant's filing: never a copy
-        fact(cont, "fy", "eightk", 80300000)  # not a periodic form: never a copy
+        fact(cont, "fy", "eightk", 80300000)  # an 8-K: never a pair member, only a recast witness
         conn.execute("update core.fact set is_derived = true where id = %s", (fact(tot, "fy", "m9_17", 1),))  # derived: never
         conn.commit()
 
@@ -72,7 +72,9 @@ def test_load_ytd_copies_reads_every_periodic_print_of_the_inputs(isolated_datab
         periods = {per["m9"]: (date(2016, 1, 1), date(2016, 9, 30), "duration"), per["fy"]: (date(2016, 1, 1), date(2016, 12, 31), "duration")}
         copies = load_ytd_copies(conn, co, rows, cells, {cfo: ("tq_cfo", "cash_flow")}, periods)
 
-        fy = sorted((c.accession, c.value) for c in copies[(cfo, per["fy"])])
+        fy = sorted((c.accession, c.value) for c in copies[(cfo, per["fy"])] if c.periodic)
+        assert [c.accession for c in copies[(cfo, per["fy"])] if not c.periodic] == ["0001564590-17-000002"]  # witness
+        assert {f.accession for f in copies.filings} >= {"0001564590-17-001915", "0001564590-18-002919"}
         assert fy == [("0001564590-17-001915", Decimal(80289000)), ("0001564590-18-002919", Decimal(89747000))]
         assert len(copies[(cfo, per["m9"])]) == 2
         a, b, basis = pick_pair(copies[(cfo, per["fy"])], copies[(cfo, per["m9"])], date(2016, 12, 31), date(2016, 9, 30))
