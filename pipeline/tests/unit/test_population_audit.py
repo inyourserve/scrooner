@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import math
 import random
+import subprocess
+import sys
 from decimal import Decimal as D
+from pathlib import Path
 
 import pytest
 from scrooner_pipeline.certification import draw_check as dck
 from scrooner_pipeline.certification import population_audit as pa
 
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts/population_audit.py"
 STMT = {
     "revenue": "income_statement",
     "total_assets": "balance_sheet",
@@ -134,10 +138,8 @@ def test_tally_counts_reads_apart_and_never_as_matches() -> None:
     assert pooled.rate == pytest.approx(1 / 98)
     assert by["b"].rate is None and by["b"].decided == 0
     assert by["c"].drawn == 0 and by["c"].population == 5
-    assert pooled.conservative_upper_cp == pytest.approx(
-        pa.clopper_pearson_upper(3, 100)
-    )
-    assert pooled.conservative_upper_cp > pooled.upper_cp
+    assert pooled.upper_bound == pytest.approx(pa.clopper_pearson_upper(3, 100))
+    assert pooled.upper_bound > pooled.read_cells_upper_cp
     assert pa.weighted_rate(ts) == pytest.approx(1 / 98)
     bands = pa.roll_up(
         [
@@ -223,3 +225,70 @@ def test_cover_company_draw_reaches_every_company_and_statement_family() -> None
     assert {(k.company_id, k.statement) for k in d} == pairs
     assert pa.draw_frame(list(reversed(f)), n, "seed", cover_company=True) == d
     assert {(k.company_id, k.statement) for k in pa.draw_frame(f, n, "seed")} != pairs
+
+
+def test_shards_partition_the_covering_draw_by_company() -> None:
+    f = _frame()
+    pairs = pa.coverage_pairs(f)
+    drawn = pa.draw_frame(f, pairs + 20, "s1", cover_company=True)
+    assert pa.uncovered_pairs(f, drawn) == []
+    parts = [pa.shard_draw(drawn, (i, 3)) for i in (1, 2, 3)]
+    assert sorted(k for p in parts for k in p) == sorted(
+        drawn
+    )  # a partition: nothing lost, nothing twice
+    for i, p in enumerate(parts, 1):
+        assert all(k.company_id % 3 == i - 1 for k in p)
+    assert pa.parse_shard(None) == (1, 1) and pa.parse_shard("2/4") == (2, 4)
+    for bad in ("0/4", "5/4", "1/5"):
+        with pytest.raises(ValueError):
+            pa.parse_shard(bad)
+
+
+def test_bound_is_finite_at_large_n() -> None:
+    # comb(14002, i) as an integer overflowed float (audit row 25)
+    up = pa.clopper_pearson_upper(240, 14002)
+    assert 240 / 14002 < up < 0.02
+    assert up == pytest.approx(pa.wilson_upper(240, 14002), rel=0.02)
+
+
+def _cells_csv(tmp_path, rows: list[tuple[str, str]]):
+    f = tmp_path / "cells.csv"
+    f.write_text(
+        "stratum,outcome,read_verdict\n" + "".join(f"s,{o},{v}\n" for o, v in rows)
+    )
+    return f
+
+
+def _run(cells) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), "--from-cells", str(cells)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_program_fails_while_unread_cells_put_the_bound_above_the_bar(tmp_path) -> None:
+    # 390 matches and 10 unread: 0 wrong of the read cells, but the bound must count the 10 (audit row 25)
+    rows = [(dck.AUTO_MATCH, "")] * 390 + [(dck.NEEDS_READ, "")] * 10
+    r = _run(_cells_csv(tmp_path, rows))
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "unread 10" in r.stdout and "ABOVE the 1.5% bar" in r.stdout
+
+
+def test_program_passes_once_the_reads_match(tmp_path) -> None:
+    rows = [(dck.AUTO_MATCH, "")] * 390 + [(dck.NEEDS_READ, "MATCH")] * 10
+    r = _run(_cells_csv(tmp_path, rows))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "unread 0" in r.stdout and "within the 1.5% bar" in r.stdout
+
+
+def test_a_read_mismatch_counts_as_an_error() -> None:
+    _t, pooled = pa.score_cells(
+        [
+            {"stratum": "s", "outcome": dck.NEEDS_READ, "read_verdict": "MISMATCH"},
+            {"stratum": "s", "outcome": dck.AUTO_MISMATCH, "read_verdict": "MATCH"},
+            {"stratum": "s", "outcome": dck.NEEDS_READ, "read_verdict": "REVIEW"},
+        ]
+    )
+    assert (pooled.match, pooled.mismatch, pooled.needs_read) == (1, 1, 1)

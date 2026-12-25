@@ -58,6 +58,9 @@ from scrooner_pipeline.common.rule_flags import rule_enabled
 from scrooner_pipeline.common.errors import log_error, safe_rollback
 from scrooner_pipeline.mapper import shown_source
 from scrooner_pipeline.mapper.ttm import _trailing_quarters
+from scrooner_pipeline.common import fx_convert, usd_guard
+from scrooner_pipeline.common import reporting_currency as rcur
+from scrooner_pipeline.metrics import usd_layer
 
 logger = structlog.get_logger()
 
@@ -245,7 +248,7 @@ def _latest_instant_fact(
             from {shown_source.fact_relation()} cf
             join core.period p on p.id = cf.period_id
             where cf.company_id = %s and cf.canonical_concept_id = %s{shown_source.value_filter()}
-            order by p.end_date desc
+            order by p.end_date desc, p.start_date desc
             limit 1
             """,
             (company_id, concept_id),
@@ -299,7 +302,10 @@ def _load_shares_outstanding_fallback(
     data) has nothing; never overrides a working value. No source_fact_ids
     (this isn't sourced from core.fact at all) -- lineage instead is the
     row's own accession_number, inspectable directly in
-    core.shares_outstanding_fallback."""
+    core.shares_outstanding_fallback.
+    Flag serve.shown_cell_path@1 on: None, a cover-page count is not a proven cell."""
+    if shown_source.enabled():
+        return None
     with conn.cursor() as cur:
         cur.execute(
             "select shares, filing_date from core.shares_outstanding_fallback where company_id = %s",
@@ -316,7 +322,10 @@ def _load_latest_diluted_weighted_shares(
     Outstanding. Multi-class filers (Comcast, UPS, Ford, Mastercard) tag
     their point-in-time share count per class, which the Company Facts API
     strips, but they still file this total undimensioned. Read from
-    core.fact (authoritative only) because no canonical concept holds it."""
+    core.fact (authoritative only) because no canonical concept holds it.
+    Flag serve.shown_cell_path@1 on: None; the caller reads the proven weighted_diluted_shares cell instead."""
+    if shown_source.enabled():
+        return None
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -383,6 +392,25 @@ def _choose_shares(
     return None, "stale:shares_outstanding"
 
 
+FX_RATES_SQL = "select rate_date, currency, rate, quote_basis, fetched_at from raw.fx_rate_h10 where currency = %s"
+
+
+def _usd_context(
+    conn: psycopg.Connection, company_id: int
+) -> tuple[str, fx_convert.FxTable] | None:
+    """(currency, rate table) for a non-USD reporter while the USD layer serves, else None (the native-equals-USD path, unchanged).
+    Price ratios of such a company use the USD price with USD-layer financials (decision 2026-12-25 rule 4)."""
+    if not rcur.USD_LAYER_SERVES:
+        return None
+    ccy = rcur.reporting_currencies(conn, [company_id]).get(company_id)
+    if not ccy:
+        return None
+    with conn.cursor() as cur:
+        cur.execute(FX_RATES_SQL, (ccy,))
+        rows = [fx_convert.Rate(d, c, r, q, f) for d, c, r, q, f in cur.fetchall()]
+    return ccy, fx_convert.build_table(rows)
+
+
 def calculate_price_metrics_for_company(
     conn: psycopg.Connection,
     company_id: int,
@@ -414,13 +442,24 @@ def calculate_price_metrics_for_company(
         else:
             price_reason = None
 
+    usd_ctx = _usd_context(conn, company_id)
+
+    def _q(name: str, series):
+        if usd_ctx is None:
+            return series
+        uc = "per_share" if name in PER_SHARE_TTM_CONCEPTS else "money"
+        return usd_layer.quarterly_to_usd(series, *usd_ctx, uc)
+
+    def _inst(hit):
+        return hit if usd_ctx is None else usd_layer.instant_to_usd(hit, *usd_ctx)
+
     never_derive = rule_enabled(RULE_PER_SHARE_TTM)
     per_share_original: dict[str, dict] = {}
     if never_derive:
         # Quarterly diluted EPS is not loaded at all: it is never summed and
         # never sets the anchor (TTM EPS comes from the filed FY, below).
         quarterly = {
-            name: _load_quarterly_facts(conn, company_id, concept_ids[name])
+            name: _q(name, _load_quarterly_facts(conn, company_id, concept_ids[name]))
             for name in TTM_CONCEPTS
             if name in concept_ids and name != "diluted_eps"
         }
@@ -439,7 +478,7 @@ def calculate_price_metrics_for_company(
         anchor = _current_quarter(revenue_q, net_income_q)
     else:
         quarterly = {
-            name: _load_quarterly_facts(conn, company_id, concept_ids[name])
+            name: _q(name, _load_quarterly_facts(conn, company_id, concept_ids[name]))
             for name in TTM_CONCEPTS
             if name in concept_ids
         }
@@ -475,7 +514,13 @@ def calculate_price_metrics_for_company(
             ttm["diluted_eps"] = _ttm_eps_at_anchor(
                 anchor,
                 _anchor_end(anchor, revenue_q, net_income_q),
-                _load_annual_facts(conn, company_id, concept_ids["diluted_eps"]),
+                _load_annual_facts(conn, company_id, concept_ids["diluted_eps"])
+                if usd_ctx is None
+                else usd_layer.annual_to_usd(
+                    _load_annual_facts(conn, company_id, concept_ids["diluted_eps"]),
+                    *usd_ctx,
+                    "per_share",
+                ),
             )
 
     primary_shares = (
@@ -483,14 +528,26 @@ def calculate_price_metrics_for_company(
         if "shares_outstanding" in concept_ids
         else None
     )
+    if shown_source.enabled():
+        weighted_shares = (
+            _latest_instant_fact(
+                conn, company_id, concept_ids["weighted_diluted_shares"]
+            )
+            if "weighted_diluted_shares" in concept_ids
+            else None
+        )
+    else:
+        weighted_shares = _load_latest_diluted_weighted_shares(conn, company_id)
     shares_hit, shares_reason = _choose_shares(
         primary_shares,
-        _load_latest_diluted_weighted_shares(conn, company_id),
+        weighted_shares,
         _load_shares_outstanding_fallback(conn, company_id),
         date.today(),
     )
     equity_hit = (
-        _latest_instant_fact(conn, company_id, concept_ids["stockholders_equity"])
+        _inst(
+            _latest_instant_fact(conn, company_id, concept_ids["stockholders_equity"])
+        )
         if "stockholders_equity" in concept_ids
         else None
     )
@@ -669,6 +726,7 @@ def calculate_price_metrics_for_company(
             """,
             rows,
         )
+        usd_guard.enforce(conn, company_id)
         conn.commit()
 
     stats["computed"] = sum(1 for r in rows if r["value"] is not None)
@@ -692,7 +750,9 @@ def calculate_price_metrics(conn: psycopg.Connection, ciks: set[str]) -> dict:
             (price_metric_names,),
         )
         metric_ids = dict(cur.fetchall())
-    concept_ids = _load_concept_ids(conn, TTM_CONCEPTS | INSTANT_CONCEPTS)
+    concept_ids = _load_concept_ids(
+        conn, TTM_CONCEPTS | INSTANT_CONCEPTS | {"weighted_diluted_shares"}
+    )
 
     with conn.cursor() as cur:
         cur.execute(

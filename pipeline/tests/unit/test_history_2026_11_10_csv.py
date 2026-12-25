@@ -13,6 +13,8 @@ spec = importlib.util.spec_from_file_location("apply_t1", ROOT / "data-team/42-r
 ap = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ap)
 SRC = list(csv.DictReader(open(ROOT / "data-team/47-fsn-store/company_history_sources.csv")))
+# DuPont's Dow Chemical row was live at this apply and was retired 2026-12-25 (0154): put it back for the replay
+SRC.insert(17, {**next(r for r in SRC if r["source_cik"] == "0000029915"), "company_id": "4316", "valid_to": "2017-06-30"})
 PER = list(csv.DictReader(open(ROOT / "data-team/47-fsn-store/company_history_periods.csv")))
 
 

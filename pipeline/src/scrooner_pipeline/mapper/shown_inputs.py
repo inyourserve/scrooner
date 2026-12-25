@@ -20,12 +20,14 @@ from collections.abc import Iterable
 from decimal import Decimal
 from typing import Any
 
+from scrooner_pipeline.mapper import shown_source
 from scrooner_pipeline.metrics.provenance import InputCell
 
-SHOWN_CELL_SQL = """select canonical_concept_id, concept_name, period_id, start_date, period_end, fiscal_period,
+# shown_source resolves names: a row comes back under every concept id (base or resolved) its data point can be asked by
+SHOWN_CELL_SQL = f"""select canonical_concept_id, concept_name, period_id, start_date, period_end, fiscal_period,
        period_type, cell_state, value, source_fact_ids, badge, proof_id
-from analytics.shown_cell
-where company_id = %s"""
+from {shown_source.shown_relation()} cf
+where cf.company_id = %s"""
 
 
 def zero_when_absent_union() -> frozenset[str]:

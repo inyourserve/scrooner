@@ -1,12 +1,13 @@
 """Pattern detectors: the tag expert hunts every occurrence of a known gap class instead of waiting for a verifier fail.
 
-    python3 data-team/tags/library/pattern_detectors.py                 (repo root; resolver + export detectors, no DB)
+    python3 data-team/tags/library/pattern_detectors.py                 (repo root; resolver detectors, plus the export
+                                                            detectors when DATABASE_URL and the pipeline env are there)
     pipeline/.venv/bin/python data-team/tags/library/pattern_detectors.py --live   (+ the FSN detectors, read-only SELECTs)
 
 Founder 2026-11-22: "why were these gaps not found before?" Every check tested cells we already had; none asked what
 else the filing states. Each pattern in patterns.csv (id, what, detector, rule id, test, card) has one detector here,
 a pure function over rows the resolver (data-team/tags/line_map/resolver/<TICKER>.csv), the display export
-(data-team/strategy/top100-coverage.csv) or FSN facts already hold. The run writes pattern_hits.csv (one row per hit
+(the live display state, certification/live_export.py; --export FILE for a copy) or FSN facts already hold. The run writes pattern_hits.csv (one row per hit
 cell); build_library.py folds the hits into each element's known_problems, so the library shows every element's open
 pattern hits. Without --live the FSN patterns keep their previous hits (marked by `source`), so a no-DB rebuild never
 silently drops them.
@@ -18,9 +19,10 @@ from decimal import Decimal, InvalidOperation
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
+sys.path.insert(0, os.path.join(ROOT, 'pipeline', 'src'))
+from scrooner_pipeline.common import handoff  # noqa: E402
 RESOLVER_DIR = os.path.join(ROOT, 'data-team', 'tags', 'line_map', 'resolver')
 ROLES_CSV = os.path.join(ROOT, 'data-team', 'tags', 'line_map', 'rules', 'roles.csv')
-EXPORT_CSV = os.path.join(ROOT, 'data-team', 'strategy', 'top100-coverage.csv')
 PATTERNS_CSV = os.path.join(HERE, 'patterns.csv')
 OUT = os.environ.get('PATTERN_OUT') or HERE
 HIT_COLUMNS = ['pattern_id', 'ticker', 'data_point', 'period_end', 'element', 'accession', 'layer', 'source', 'detail']
@@ -411,7 +413,22 @@ def load_patterns(path=PATTERNS_CSV):
     return rows_of(path)
 
 
+def live_export_rows():
+    """The top-100 display rows from the live database (read-only), or None with no DATABASE_URL or no pipeline env (the
+    library rebuild workflows run without a database; their export-layer hits are then carried over, marked previous)."""
+    url = os.environ.get('SCROONER_DATABASE_URL') or os.environ.get('DATABASE_URL')
+    if not url:
+        return None
+    import psycopg
+    from scrooner_pipeline.certification import live_export
+    with psycopg.connect(url) as conn:
+        conn.read_only = True
+        return live_export.live_rows(conn)
+
+
 def run(resolver_rows, export_rows, dup=None, presented=None, dp_tags=None, previous=()):
+    have_export = export_rows is not None
+    export_rows = export_rows or []
     hits = []
     hits += p01_text_stated_years(resolver_rows)
     hits += p03_share_scale(resolver_rows, 'resolver') + p03_share_scale(export_rows, 'export')
@@ -425,7 +442,10 @@ def run(resolver_rows, export_rows, dup=None, presented=None, dp_tags=None, prev
     if dup is None or presented is None:   # keep the last live run's FSN hits, marked as such
         keep = [p for p, done in (('P02', dup is not None), ('P05', presented is not None), ('P06', presented is not None)) if not done]
         hits += [dict(h, source=h['source'] if h['source'].startswith('previous:') else 'previous:' + h['source'])
-                 for h in previous if h['pattern_id'] in keep]
+                 for h in previous if h['pattern_id'] in keep and (have_export or h['layer'] != 'export')]
+    if not have_export:   # no export rows this run: its hits are unknown, not gone
+        hits += [dict(h, source=h['source'] if h['source'].startswith('previous:') else 'previous:' + h['source'])
+                 for h in previous if h['layer'] == 'export']
     return sorted(hits, key=lambda h: (h['pattern_id'], h['ticker'], h['data_point'], h['period_end'], h['layer']))
 
 
@@ -440,18 +460,20 @@ def summary(hits, patterns=()):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--resolver', default=RESOLVER_DIR)
-    ap.add_argument('--export', default=EXPORT_CSV)
+    ap.add_argument('--export', help='an export CSV; default: the live top-100 display state')
     ap.add_argument('--live', action='store_true', help='run the FSN detectors (P02, P05, P06) over DATABASE_URL, read-only')
     a = ap.parse_args(argv)
-    res = [r for p in sorted(glob.glob(os.path.join(a.resolver, '*.csv'))) for r in rows_of(p)]
-    exp = rows_of(a.export)
+    res = [r for p in handoff.files(a.resolver) for r in rows_of(str(p))]
+    exp = rows_of(a.export) if a.export else live_export_rows()
+    if exp is None:
+        print('export detectors: no database, keeping the previous export hits')
     tags = dp_tags_of(resolver_rows=res)
     dup = presented = None
     if a.live:
         import psycopg
         with psycopg.connect(os.environ.get('SCROONER_DATABASE_URL') or os.environ['DATABASE_URL']) as conn:
             conn.read_only = True
-            dup, presented = live_facts(res, exp, tags, conn)
+            dup, presented = live_facts(res, exp or [], tags, conn)
     hits = run(res, exp, dup, presented, tags, previous=rows_of(os.path.join(OUT, 'pattern_hits.csv')))
     os.makedirs(OUT, exist_ok=True)
     with open(os.path.join(OUT, 'pattern_hits.csv'), 'w', newline='') as fh:

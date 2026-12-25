@@ -23,6 +23,8 @@ in this project.
 import psycopg
 import structlog
 
+from scrooner_pipeline.common import company_rules
+
 logger = structlog.get_logger()
 
 # (min_code, max_code, sector) -- checked in order, first match wins.
@@ -121,39 +123,19 @@ SECTOR_RANGES: list[tuple[int, int, str]] = [
 
 OTHER = "Other"
 
-# Curated per-company override, CIKs only (zero-padded to 10 digits, matching
-# core.company.cik) -- SIC 7389 ("Business Services, NEC," carved out to "Other"
-# above) has no coherent sector as a whole, but this one sub-cluster is a real,
-# well-known exception: card networks and financial-data/credit companies. Found
-# live 2026-09-06 by fetching yfinance's own sector/industry field for the full
-# 112-company SIC 7389 population -- a bounded, one-time reference-data lookup,
-# dev-tool use only, never a production dependency (doc/planning/y-finance.md sec.
-# 3.4/4) -- then hand-reviewing which ones classify as "Credit Services" /
-# "Financial Data & Stock Exchanges" / "Capital Markets" under Yahoo's own
-# "Financial Services" sector. This project writes its own sector name
-# ("Financials," not Yahoo's), same "inspired by, not reproducing" discipline as
-# the whole SECTOR_RANGES table -- Yahoo's classification is a reference used to
-# inform the decision, never copied or stored as a fact. Small, reviewed allowlist,
-# same "automate detection, keep acceptance human" discipline as Company Master
-# 4a's ticker-change-date confirmations.
-SIC_7389_FINANCIALS_OVERRIDE_CIKS: set[str] = {
-    "0000849145",  # Heritage Global Inc. (HGBL)
-    "0001141391",  # Mastercard Inc (MA)
-    "0001408198",  # MSCI Inc. (MSCI)
-    "0001633917",  # PayPal Holdings, Inc. (PYPL)
-    "0001101433",  # QuoteMedia Inc (QMCI)
-    "0001662991",  # Sezzle Inc. (SEZL)
-    "0001192323",  # Superstar Platforms Inc. (SPST)
-    "0001403161",  # Visa Inc. (V)
-    "0001365135",  # Western Union Co (WU)
-}
+# Per-company sector overrides are rows of common/company_rules.csv (rule sector.override: cik, sector, reason,
+# evidence). SIC 7389 ("Business Services, NEC", carved out to "Other" above) has no coherent sector as a whole, but card
+# networks and financial-data companies inside it are Financials: found live 2026-09-06 by a one-time review of that SIC
+# population (yfinance as a dev-tool reference only, never a production dependency or a stored fact).
+SECTOR_OVERRIDES = company_rules.rows("sector.override")
 
 
 def classify_sector(sic_code: str | None, cik: str | None = None) -> tuple[str, str]:
     """Returns (sector, reason). reason is always a real, traceable
     explanation -- either the matched range or why it fell through."""
-    if cik is not None and cik in SIC_7389_FINANCIALS_OVERRIDE_CIKS:
-        return "Financials", "sic_7389_financials_override"
+    override = SECTOR_OVERRIDES.get(cik) if cik is not None else None
+    if override is not None:
+        return override["value"], override["reason"]
     if sic_code is None or not sic_code.strip():
         return OTHER, "no_sic_code"
     try:

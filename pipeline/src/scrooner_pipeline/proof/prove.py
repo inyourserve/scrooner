@@ -38,7 +38,7 @@ from scrooner_pipeline.common.polarity import apply_polarity
 from scrooner_pipeline.common.tag_aliases import with_aliases
 from scrooner_pipeline.proof.dims import find_value_dim, split_part
 from scrooner_pipeline.proof.fsn import FilingStructure, NumValue, PreLine, fsn_ddate
-from scrooner_pipeline.proof.rules import RULES_KEY, rules_used
+from scrooner_pipeline.proof.rules import RULES_KEY, TEXT_NOT_STORED, rules_used
 
 # the tags mapper/concept_fallback.compute_total_debt sums into total_debt_resolved (DebtInstrumentCarryingAmount is
 # only its cross-check, never a part): the registry's debt composition, rule debt_composition. Kept here so the proof
@@ -245,29 +245,23 @@ def never_derived(data_point: str) -> bool:
 def find_value(
     structure: FilingStructure, tag: str, ddate: date, qtrs: int, cls: str
 ) -> NumValue | None:
-    """The filing's value of the tag at (ddate, qtrs) in the unit the class expects:
-    shares -> 'shares'; per_share -> 'USD/shares' (FSN may also carry plain 'USD', INTC EPS);
-    money -> 'USD' without a per-unit denominator."""
+    """The filing's value of the tag at (ddate, qtrs) in the unit the class expects, in the filing's ONE reporting currency
+    (structure.currency, USD unless the USD layer serves; never a mix of units inside one proof):
+    shares -> 'shares'; per_share -> '<CCY>/shares' (FSN may also carry plain '<CCY>', INTC EPS);
+    money -> '<CCY>' without a per-unit denominator."""
     for v in structure.num.get((tag, ddate, qtrs), []):
-        u = v.uom.upper()
-        if cls == "shares":
-            ok = u.startswith("SHARES")
-        elif cls == "per_share":
-            ok = u.startswith("USD")
-        else:
-            ok = u.startswith("USD") and "/" not in u
-        if ok:
+        if uom_matches(v.uom, cls, structure.currency):
             return v
     return None
 
 
-def uom_matches(uom: str, cls: str) -> bool:
+def uom_matches(uom: str, cls: str, currency: str = "USD") -> bool:
     u = uom.upper()
     if cls == "shares":
         return u.startswith("SHARES")
     if cls == "per_share":
-        return u.startswith("USD")
-    return u.startswith("USD") and "/" not in u
+        return u.startswith(currency)
+    return u.startswith(currency) and "/" not in u
 
 
 @dataclass(frozen=True)
@@ -432,6 +426,8 @@ class Shown:
     # era: the data point is split from a note, and the split parts must sum to that printed combined line
     # (founder decision 2026-11-16; proof/identities._check_splits)
     combined_splits: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    # rule computed_quarter_source changed this cell's derived flag or source filing
+    computed_source: bool = False
     # copies of the cell that are no authority for it (rule authority_copy_role, shown.py:authority_skips): (accession,
     # value, why) with why coarser_print (ruling 15: the finer figure wins), filer_scale (a per-share copy 10^3/10^6 too
     # large) or sub_line (the copy's tag is a calc child of another copy of the cell in that filing: PFE 'Product revenues')
@@ -578,7 +574,7 @@ def cf_instant_line(
         if pre.stmt != "CF":
             continue
         for nv in structure.num.get((pre.tag, ddate, 0), ()):
-            if uom_matches(nv.uom, cls) and same(
+            if uom_matches(nv.uom, cls, structure.currency) and same(
                 value, nv.value, slack_for(cls, nv.dcml, scale)
             ):
                 return pre, nv
@@ -620,7 +616,52 @@ def prove_on_cf_column(
         cf_nv.dcml,
         1,
         f"the cash-flow statement's printed {cf_pre.tag} line at {ddate}",
+        currency=structure.currency,
     )
+
+
+def prove_on_equity_column(
+    p: Proof, shown: Shown, structure: FilingStructure, cls: str, ddate: date
+) -> Proof | None:
+    """Rule equity_statement_column: a parent-equity balance dated before the filing's first balance-sheet column that
+    the filing's statement of changes in equity prints as an opening balance (MKTX 2015-12-31 in the FY2018 10-K, whose
+    balance sheet prints 2018 and 2017): presented by that filing, proven on the EQ line. None when it prints none."""
+    if shown.data_point_name != "stockholders_equity_resolved":
+        return None
+    for pre in structure.pre:
+        if pre.stmt != "EQ" or pre.tag != "StockholdersEquity":
+            continue
+        for nv in structure.num.get((pre.tag, ddate, 0), ()):
+            if not uom_matches(nv.uom, cls, structure.currency) or not same(
+                shown.value, nv.value, slack_for(cls, nv.dcml, shown.presentation_scale)
+            ):
+                continue
+            p.fsn_stmt = "EQ"
+            p.position_tag, p.fsn_line, p.fsn_label = pre.tag, pre.line, pre.label
+            p.checks["equity_statement_column"] = {
+                "status": "pass",
+                "accession": structure.adsh,
+                "report": pre.report,
+                "line": pre.line,
+                "tag": pre.tag,
+            }
+            p.checks["period_length"] = {"status": "pass", "qtrs": 0}
+            p.checks["statement_face"] = {
+                "status": "pass",
+                "why": f"the statement of changes in equity of {structure.adsh} prints the balance at {ddate}",
+            }
+            return _finish(
+                p,
+                shown,
+                cls,
+                nv.value,
+                nv.uom,
+                nv.dcml,
+                1,
+                f"the equity statement's printed {pre.tag} balance at {ddate}",
+                currency=structure.currency,
+            )
+    return None
 
 
 def first_balance_sheet_date(structure: FilingStructure) -> date | None:
@@ -959,6 +1000,7 @@ def _finish(
     label: str,
     tol_override: Decimal | None = None,
     single_element: bool = True,
+    currency: str = "USD",
 ) -> Proof:
     """unit_scale + value comparison -> verdict (shared by every proof path). single_element: one printed fact
     (not a component sum): the concept's fixed polarity applies (common/polarity.py, the table the serve path
@@ -978,7 +1020,7 @@ def _finish(
         or (Decimal("0.5") <= abs(shown.value / expect) <= Decimal(2))
     )
     p.checks["unit_scale"] = {
-        "status": "pass" if (uom_matches(uom, cls) and mag_ok) else "fail",
+        "status": "pass" if (uom_matches(uom, cls, currency) and mag_ok) else "fail",
         "uom": uom,
         "dcml": dcml,
         "class": cls,
@@ -1050,7 +1092,7 @@ def prove_note(shown: Shown, structure: FilingStructure, p: Proof) -> Proof:
                 for (tg, d, _q), vs in structure.num.items()
                 if tg == t and d == ddate
                 for v in vs
-                if uom_matches(v.uom, cls)
+                if uom_matches(v.uom, cls, structure.currency)
             }
         )
         if alt:
@@ -1089,7 +1131,15 @@ def prove_note(shown: Shown, structure: FilingStructure, p: Proof) -> Proof:
     p.checks["identity_tie"] = {"status": "n/a"}
     p.checks["components_sum"] = {"status": "n/a", "why": "note fact"}
     return _finish(
-        p, shown, cls, nv.value, nv.uom, nv.dcml, claim.sign, f"the note fact {nv.tag}"
+        p,
+        shown,
+        cls,
+        nv.value,
+        nv.uom,
+        nv.dcml,
+        claim.sign,
+        f"the note fact {nv.tag}",
+        currency=structure.currency,
     )
 
 
@@ -1266,6 +1316,7 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
         "the sum of " + ",".join(t for _s, t in claim.parts),
         tol_override=part_tol,
         single_element=False,
+        currency=structure.currency,
     )
 
 
@@ -1320,9 +1371,42 @@ def text_stated_problem(shown: Shown) -> str | None:
     return None
 
 
+# Audit row 27: the quote, locator and value of a stated claim come from the claim itself. Proving it needs the quote
+# found in the stored text of that accession, and Scrooner stores no filing text (raw.sec_filing_documents has no stored
+# document; the fsn store holds statement lines and values only). So a complete claim is UNCHECKED, never PROVEN.
+
+
+def _unchecked_stated(
+    p: Proof,
+    check: str,
+    value: Decimal,
+    accession: str,
+    locator: str,
+    quote: str,
+    qperiod: str,
+) -> Proof:
+    # an UNCHECKED row carries no reason_code (0114 check): the reason is in checks and reason_text
+    p.verdict, p.reason_code = UNCHECKED, None
+    p.position_value, p.position_accession = value, accession
+    p.checks[check] = {
+        "status": "unchecked",
+        "why": TEXT_NOT_STORED,
+        "accession": accession,
+        "locator": locator,
+        "quote": quote,
+        "quote_period": qperiod,
+        "value": str(value),
+    }
+    p.reason_text = (
+        f"{TEXT_NOT_STORED}: the claim quotes filing {accession} ({locator}) for {qperiod}, but its text is not stored, "
+        f"so the quote is not verified: {quote}"
+    )
+    return p
+
+
 def prove_text_stated(shown: Shown, p: Proof) -> Proof:
-    """Rule `text_stated` (proof/rules.py): PROVEN when the filing's own quoted statement of the value is present for the
-    cell's period and equals it; DISAGREE (text_stated_evidence_incomplete) otherwise."""
+    """Rule `text_stated` (proof/rules.py): DISAGREE (text_stated_evidence_incomplete) when the claim's evidence is
+    incomplete or contradicts the cell; else UNCHECKED filing_text_not_stored (the quote cannot be located)."""
     why = text_stated_problem(shown)
     if why or shown.text_stated_evidence is None:
         p.verdict, p.reason_code = DISAGREE, "text_stated_evidence_incomplete"
@@ -1330,24 +1414,14 @@ def prove_text_stated(shown: Shown, p: Proof) -> Proof:
         p.checks["text_stated"] = {"status": "fail", "why": why}
         return p
     quote, locator, accession, qperiod, value = shown.text_stated_evidence
-    p.verdict, p.reason_code = PROVEN, None
-    p.position_value = value
-    p.position_accession = accession
-    p.checks["text_stated"] = {
-        "status": "pass",
-        "accession": accession,
-        "locator": locator,
-        "quote": quote,
-        "quote_period": qperiod,
-        "value": str(value),
-    }
-    p.reason_text = f"the filing states {value} for {qperiod}: {quote}"
-    return p
+    return _unchecked_stated(
+        p, "text_stated", value, accession, locator, quote, qperiod
+    )
 
 
 def prove_stated_zero(shown: Shown, p: Proof) -> Proof:
-    """Rule `stated_zero` (proof/rules.py): PROVEN when the filing's own quoted statement of the zero is present for the
-    cell's period; DISAGREE (stated_zero_evidence_incomplete) otherwise."""
+    """Rule `stated_zero` (proof/rules.py): DISAGREE (stated_zero_evidence_incomplete) when the claim's evidence is
+    incomplete or the value is not 0; else UNCHECKED filing_text_not_stored (the quote cannot be located)."""
     why = stated_zero_problem(shown)
     if why or shown.stated_zero_evidence is None:
         p.verdict, p.reason_code = DISAGREE, "stated_zero_evidence_incomplete"
@@ -1355,18 +1429,9 @@ def prove_stated_zero(shown: Shown, p: Proof) -> Proof:
         p.checks["stated_zero"] = {"status": "fail", "why": why}
         return p
     quote, locator, accession, qperiod = shown.stated_zero_evidence
-    p.verdict, p.reason_code = PROVEN, None
-    p.position_value = Decimal(0)
-    p.position_accession = accession
-    p.checks["stated_zero"] = {
-        "status": "pass",
-        "accession": accession,
-        "locator": locator,
-        "quote": quote,
-        "quote_period": qperiod,
-    }
-    p.reason_text = f"the filing states the zero for {qperiod}: {quote}"
-    return p
+    return _unchecked_stated(
+        p, "stated_zero", Decimal(0), accession, locator, quote, qperiod
+    )
 
 
 def printed_zero_proven(shown: Shown) -> bool:
@@ -1552,9 +1617,14 @@ def _prove_cell(
             for (t, d, q), vs in structure.num.items()
             if t == line.tag and d == ddate
             for v in vs
-            if uom_matches(v.uom, cls)
+            if uom_matches(v.uom, cls, structure.currency)
         ]
         if alt:
+            d = prove_quarter_from_ytd(
+                shown, structure, prior_structure, fsn_set, line.tag
+            )
+            if d is not None:
+                return d
             p.verdict, p.reason_code = DISAGREE, "period_length_mismatch"
             p.checks["period_length"] = {
                 "status": "fail",
@@ -1609,7 +1679,10 @@ def _prove_cell(
             qtrs == 0
             and (first := first_balance_sheet_date(structure))
             and ddate < first
-            and (done := prove_on_cf_column(p, shown, structure, cls, ddate))
+            and (
+                done := prove_on_cf_column(p, shown, structure, cls, ddate)
+                or prove_on_equity_column(p, shown, structure, cls, ddate)
+            )
             is not None
         ):
             return done
@@ -1668,6 +1741,7 @@ def _prove_cell(
             f"the non-interest band lines of the printed {line.tag}",
             tol_override=max(band[1], tol),
             single_element=False,
+            currency=structure.currency,
         )
     return _finish(
         p,
@@ -1678,6 +1752,7 @@ def _prove_cell(
         nv.dcml,
         sign,
         f"the printed {line.tag} line",
+        currency=structure.currency,
     )
 
 
@@ -1701,6 +1776,37 @@ def _role_label_misfit(p: Any, shown: Shown, line: PreLine) -> bool:
         "(rules/roles.csv fallback_label_not): a filer mistag, not the concept"
     )
     return True
+
+
+def prove_quarter_from_ytd(
+    shown: Shown,
+    structure: FilingStructure,
+    prior_structure: FilingStructure | None,
+    fsn_set: str | None,
+    tag: str,
+) -> Proof | None:
+    """Rule quarter_from_ytd: the face prints only year-to-date columns for the line (AES, MKTX: a year-to-date 0
+    buyback line), so a served quarter is the difference of two printed year-to-date lines, the same rule as a quarter
+    fact found only in a note. None unless that subtraction PROVES the value."""
+    if shown.period_grain != "Q" or never_derived(shown.data_point_name):
+        return None
+    d = prove_derived(
+        replace(shown, is_derived=True),
+        structure,
+        prior_structure,
+        fsn_set,
+        require_face=True,
+    )
+    if d.verdict != PROVEN:
+        return None
+    why = f"{structure.adsh} prints {tag} only as year-to-date"
+    d.checks["statement_face"] = {
+        "status": "derived",
+        "why": why,
+        "rule": "quarter_column_by_subtraction",
+    }
+    d.checks["quarter_from_ytd"] = {"status": "pass", "why": why}
+    return d
 
 
 def prove_derived(
@@ -1810,9 +1916,9 @@ def prove_derived(
         "ytd_qtrs": ytd_n.qtrs,
         "prior_qtrs": ytd_prev.qtrs,
     }
-    uom_ok = ytd_n.uom.upper().startswith("USD") and ytd_prev.uom.upper().startswith(
-        "USD"
-    )
+    uom_ok = ytd_n.uom.upper().startswith(
+        structure.currency
+    ) and ytd_prev.uom.upper().startswith(structure.currency)
     mag_ok = (
         shown.value == 0
         or q == 0

@@ -19,6 +19,7 @@ ONLY from the same filing column, by one of these routes (recorded as `route` in
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Sequence
 from datetime import date
 from decimal import Decimal
@@ -43,7 +44,7 @@ CHECK_MEMBERS: dict[str, tuple[str, ...]] = {
 class CheckRow:
     """One fsn.filing_check row of a filing column."""
 
-    __slots__ = ("check_id", "children", "lhs", "ok", "rhs", "stmt", "tol")
+    __slots__ = ("check_id", "children", "face_gap", "lhs", "ok", "rhs", "stmt", "tol")
 
     def __init__(
         self,
@@ -57,6 +58,8 @@ class CheckRow:
     ) -> None:
         self.stmt, self.check_id, self.ok = stmt, check_id, ok
         self.lhs, self.rhs, self.tol, self.children = lhs, rhs, tol, children
+        # set when a failed row passes on the face-complete sum (face_gap_tie)
+        self.face_gap: dict[str, Any] | None = None
 
 
 def related_tags(row: CheckRow, dp: str, tags: tuple[str, ...]) -> bool:
@@ -128,6 +131,94 @@ def lifting_row(
         None,
     )
     return tie if own is not None else None
+
+
+FACE_GAP_RULE = "filer_calc_omits_face_line"
+FACE_GAP_PARENT = "LiabilitiesAndStockholdersEquity"
+
+# temporary equity and noncontrolling interests, the lines a balance sheet prints between liabilities and equity
+_MEZZANINE_TAG = re.compile(
+    r"Redeemable|TemporaryEquity|MinorityInterest|NoncontrollingInterest"
+)
+_MEZZANINE_LABEL = re.compile(
+    r"redeemable|temporary equity|non-?controlling interest|minority interest",
+    re.IGNORECASE,
+)
+# totals that hold equity or liabilities whatever their name says
+_NOT_MEZZANINE = re.compile(
+    r"StockholdersEquity|PartnersCapital|^Liabilit|IncludingPortion"
+)
+# calc children that are not liability lines: they never set where the liabilities section ends
+_EQUITY_SIDE = re.compile(
+    r"Equity|PartnersCapital|MembersCapital|Redeemable|MinorityInterest|NoncontrollingInterest|RetainedEarnings|"
+    r"Stock|PaidInCapital|ComprehensiveIncome"
+)
+
+
+def face_gap_tie(
+    failed: CheckRow,
+    face: Sequence[tuple[int, int, str, str, bool]],
+    value_of: Callable[[str], Decimal | None],
+    descendants: Iterable[str] = (),
+) -> dict[str, Any] | None:
+    """Rule filer_calc_omits_face_line (Dhairya, 2026-12-25). The filer's L&SE calc group leaves out lines the balance
+    sheet prints between liabilities and equity: redeemable stock, temporary equity, noncontrolling interests. The
+    total is checked against the face-complete sum: it passes only when the group's residual equals, within the
+    filer's rounding, the sum of ALL those printed lines (AES FY2017: 36,124 - 32,436 = 782 + 2,906). A residual that
+    needs any other line stays failed. Only lines printed between the end of the liabilities section (the last of the
+    `Liabilities` total and the group's liability children) and the L&SE total count; a balance sheet where neither is
+    printed stays failed. `face` = the balance sheet's (report, line, tag, label, is_custom);
+    `descendants` = calc descendants of the group's children (already inside the sum). Pure."""
+    if (
+        failed.ok
+        or failed.stmt != "BS"
+        or failed.check_id.split(":")[:2] != ["calc", FACE_GAP_PARENT]
+        or failed.lhs is None
+        or failed.rhs is None
+        or failed.tol is None
+    ):
+        return None
+    children = set(failed.children)
+    inside = children | set(descendants)
+    for report, total_line, tag, _label, _custom in face:
+        if tag != FACE_GAP_PARENT:
+            continue
+        above = [f for f in face if f[0] == report and f[1] < total_line]
+        liabilities_end = max(
+            (
+                f[1]
+                for f in above
+                if f[2] == "Liabilities"
+                or (f[2] in children and not _EQUITY_SIDE.search(f[2]))
+            ),
+            default=None,
+        )
+        if liabilities_end is None:
+            continue
+        lines: dict[str, Decimal] = {}
+        for _r, line, t, label, custom in above:
+            if line <= liabilities_end or t in inside or _NOT_MEZZANINE.search(t):
+                continue
+            if not (
+                _MEZZANINE_TAG.search(t) or (custom and _MEZZANINE_LABEL.search(label))
+            ):
+                continue
+            v = value_of(t)
+            if v:
+                lines[t] = v
+        total = sum(lines.values(), Decimal(0))
+        if (
+            abs(total) > 2 * failed.tol
+            and abs(failed.lhs - failed.rhs - total) <= failed.tol
+        ):
+            return {
+                "rule": FACE_GAP_RULE,
+                "check_id": failed.check_id,
+                "total": str(failed.lhs),
+                "calc_sum": str(failed.rhs),
+                "omitted_face_lines": {t: str(v) for t, v in lines.items()},
+            }
+    return None
 
 
 def residual_line_tie(

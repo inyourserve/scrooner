@@ -14,6 +14,11 @@
 #       after max_minutes (default 330). Used as the first job of the scheduled heavy
 #       workflows, so a late-starting nightly job never runs beside a write.
 #
+#   heavy_job_guard.sh require-green [sha]
+#       Exit 0 only when the newest finished ci.yml result on main for sha (default: HEAD) or its nearest ancestor
+#       is a success of the Python job. Fails CLOSED (red, not on main, no result, API error). Called by every
+#       workflow that writes production data, before the write (audit 2026-12-25 row 19).
+#
 # Needs GH_TOKEN (the workflow's github.token with `actions: read`) and GITHUB_REPOSITORY.
 set -euo pipefail
 
@@ -164,10 +169,51 @@ wait_for_turn() {
   done
 }
 
+# the `name:` of the Python job in ci.yml (test_ci_require_green.py keeps them equal)
+CI_PYTHON_JOB="Python tests and correctness lint"
+
+deny() {
+  echo "::error::require-green: $*; no production write"
+  exit 1
+}
+
+require_green() {
+  local sha=${1:-} where runs history candidate id result conclusion
+  [ -n "$sha" ] || sha=$(git rev-parse HEAD) || deny "no sha"
+  : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
+  # only code that is on main: a branch commit would otherwise borrow a main ancestor's green result
+  where=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$sha" --jq .status) || deny "GitHub API error comparing $sha with main"
+  case "$where" in identical|behind) ;; *) deny "$sha is not on main ($where)";; esac
+  runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push --status completed \
+          --limit 100 --json databaseId,headSha,conclusion --jq '.[] | "\(.headSha) \(.databaseId) \(.conclusion)"') \
+    || deny "GitHub API error listing ci.yml runs"
+  history=$(gh api "repos/$GITHUB_REPOSITORY/commits?sha=$sha&per_page=100" --jq '.[].sha') \
+    || deny "GitHub API error listing the history of $sha"
+  # newest commit first; a commit with no run (bot pushes start none) or a Python job that never ran (skipped, or cancelled
+  # while pending) says nothing. One that STARTED and was cancelled (the job timeout reports as cancelled) is not green.
+  for candidate in $history; do
+    while read -r id result; do
+      [ -n "$id" ] || continue
+      [ "$result" != startup_failure ] || deny "ci.yml run $id for $candidate did not start"
+      conclusion=$(gh run view "$id" --repo "$GITHUB_REPOSITORY" --json jobs \
+        --jq ".jobs[] | select(.name == \"$CI_PYTHON_JOB\")
+              | if .conclusion == \"cancelled\" and any(.steps[]?; .conclusion == \"success\") then \"cut_short\" else .conclusion end") \
+        || deny "GitHub API error reading ci.yml run $id"
+      case "$conclusion" in
+        success) echo "require-green: ci.yml Python job succeeded on $candidate (run $id), covering $sha"; return 0;;
+        ""|skipped|cancelled) ;;
+        *) deny "ci.yml Python job is '$conclusion' on $candidate (run $id), the newest result covering $sha";;
+      esac
+    done <<<"$(awk -v s="$candidate" '$1 == s {print $2, $3}' <<<"$runs")"
+  done
+  deny "no finished ci.yml Python result for $sha or its last 100 ancestors"
+}
+
 case "${1:-}" in
+  require-green) shift; require_green "$@" ;;
   wait-for-turn) shift; wait_for_turn "$@" ;;
   wait-for-idle) shift; wait_for_idle "$@" ;;
   refuse-if-heavy) refuse_if_heavy ;;
   wait-for-write) shift; wait_for_write "$@" ;;
-  *) echo "usage: $0 refuse-if-heavy | wait-for-write [max_minutes] | wait-for-idle max_minutes workflow... | wait-for-turn workflow [max_minutes]" >&2; exit 2 ;;
+  *) echo "usage: $0 refuse-if-heavy | wait-for-write [max_minutes] | wait-for-idle max_minutes workflow... | wait-for-turn workflow [max_minutes] | require-green [sha]" >&2; exit 2 ;;
 esac

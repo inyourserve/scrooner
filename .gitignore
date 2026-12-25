@@ -53,3 +53,11 @@ doc/design/*.pdf
 # Tag library large outputs live in Storage repo-archive (data-team/strategy/storage-manifest.csv), not git (founder rule 2026-11-20)
 data-team/tags/library/library.csv
 data-team/tags/library/library.json
+
+# per-cell top-100 export: a local scratch output of top100_coverage.py, never committed (live: analytics.cell_display_state)
+data-team/strategy/top100-coverage.csv
+
+# generated hand-off sets: the bytes live in Supabase Storage, git holds data-team/strategy/handoff/ pointers
+# (pipeline/src/scrooner_pipeline/common/handoff.py; `handoff.py hydrate` restores them)
+data-team/tags/line_map/resolver/
+data-team/strategy/open-shown/

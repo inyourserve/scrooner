@@ -37,6 +37,7 @@ from scrooner_pipeline.collector.storage import (
     SupabaseStorageClient,
     strip_bucket_prefix,
 )
+from scrooner_pipeline.common import company_rules
 
 logger = structlog.get_logger()
 
@@ -168,13 +169,10 @@ def build_ticker_dating(
 # automatic, but application requires explicit, reviewed confirmation --
 # same discipline as Mapper's approved/provisional/rejected concept_mapping
 # states (doc 11), not a blanket default.
-CONFIRMED_TICKER_PROXY_CIKS = {
-    # Block/Square: SQ -> XYZ ticker change was publicly announced
-    # concurrently with the Square, Inc. -> Block, Inc. rename (Dec 2021) --
-    # independently verifiable public record, not inferred from this
-    # payload alone.
-    "0001512673",
-}
+# rows of common/company_rules.csv (rule history.ticker_proxy_confirmed), each independently verified
+CONFIRMED_TICKER_PROXY_CIKS = frozenset(
+    company_rules.rows("history.ticker_proxy_confirmed")
+)
 
 
 def candidate_ticker_proxy_date(name_history: list[dict]) -> date | None:

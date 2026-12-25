@@ -1,5 +1,0 @@
-work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
-proof,34,CAT,251,gross_profit,2015,2015-12-31,DERIVED,no_registry_step,shown value fits no registry step: derived:revenue-cost_of_revenue badge without parts,13465000000.0000,0000018230-18-000042,R2.htm,
-proof,34,CAT,251,gross_profit,2016,2016-12-31,DERIVED,no_registry_step,shown value fits no registry step: derived:revenue-cost_of_revenue badge without parts,10493000000.0000,0000018230-19-000034,R2.htm,
-proof,34,CAT,251,gross_profit,2017,2017-12-31,DERIVED,no_registry_step,shown value fits no registry step: derived:revenue-cost_of_revenue badge without parts,14202000000.0000,0000018230-20-000056,R2.htm,
-proof,34,CAT,251,stockholders_equity,2016,2016-12-31,PROVEN,no_registry_step,shown value fits no registry step: derived:total_equity-noncontrolling_interest badge without parts,13137000000,0000018230-18-000042,"R5.htm (derived: StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest 'Total stockholders' equity' 13,213 - MinorityInterest 'Noncontrolling interests' 76) of 0000018230-18-000042, read FY2016 10-K",

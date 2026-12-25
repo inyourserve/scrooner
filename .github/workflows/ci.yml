@@ -46,7 +46,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 30 was passed by the tests alone on 2026-12-25 (25 min of pytest, run 51767031354, 4855 passed, job cancelled)
+    timeout-minutes: 45
     # A real Postgres for the DB-backed tests (added 2026-11-03). Before this, every
     # test that needs SCROONER_TEST_DATABASE_URL was skipped in CI (107 of them), so
     # no SQL path had ever run here. Never mark a failing DB test as skipped to get green.
@@ -73,6 +74,10 @@ jobs:
       SCROONER_TEST_DATABASE_URL: postgresql://scrooner_test:scrooner_test@localhost:5432/scrooner_test
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -83,6 +88,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install locked pipeline dependencies
+        id: pipeline_deps
         run: uv sync --project pipeline --locked --dev
       - name: Install locked backend dependencies
         run: uv sync --project apps/backend --locked --dev
@@ -93,6 +99,14 @@ jobs:
           for migration in pipeline/db/migrations/*.sql; do
             psql --set ON_ERROR_STOP=1 --file "$migration"
           done
+      # scripts/top100_flow.sh is zsh and its test runs it (test_ci_masked_failures.py)
+      - name: Ensure zsh and zstd
+        run: |
+          if ! command -v zsh >/dev/null || ! command -v zstd >/dev/null; then
+            # `apt-get update` took most of 3.5 minutes; try the image's package lists first
+            sudo apt-get install -y -qq --no-install-recommends zsh zstd \
+              || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh zstd; }
+          fi
       # Storage read for the tests that need an archived >5 MB file (tag library.csv, common/repo_archive.py). conftest
       # pins SUPABASE_* to placeholders; only the archived_repo_file fixture reads these. Unset (fork PR): those tests
       # skip with the reason; set but the download fails: they fail.
@@ -103,7 +117,10 @@ jobs:
         run: uv run --project pipeline pytest pipeline/tests -rs
       # The structural resolver and tag library (data-team/tags) decide served values; their tests gate main too
       # (Ritwik measurement 2026-11-17: 184 resolver tests ran only in tag-library-learn, which had never run)
+      # Also runs when an earlier step is red ("Pipeline tests" used to skip it, hiding resolver failures); it stays a
+      # step of this job so require-green (heavy_job_guard.sh) still counts it.
       - name: Resolver and tag-library tests
+        if: ${{ !cancelled() && steps.pipeline_deps.outcome == 'success' }}
         run: uv run --project pipeline pytest data-team/tags/line_map/tools data-team/tags/library -rs -p no:cacheprovider
       # One tag library (2026-11-22): every resolver release rebuilds it (line_map/CHANGELOG.md, README "Releasing").
       # Fails while library/coverage.json names an older resolver version than the newest in line_map/resolver/*.csv.
@@ -240,15 +257,42 @@ jobs:
         run: python scripts/check_docs.py
       - name: Check common secret patterns
         run: python scripts/check_secrets.py
+      # The open-source binary, not gitleaks-action (2026-12-25): the action asks api.github.com for the owner type and,
+      # when that call is rate limited, demands a paid GITLEAKS_LICENSE and fails a repo with no leak (run 51793350632).
+      # Same version, flags and commit range as the action used: the pushed commits, or the pull request's commits.
       - name: Gitleaks
-        uses: gitleaks/gitleaks-action@v2
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_VERSION: "8.24.3"
+          GITLEAKS_SHA256: 9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            range="$PR_BASE..$PR_HEAD"
+          else
+            first="$(jq -r '.commits[0].id // empty' "$GITHUB_EVENT_PATH")"
+            last="$(jq -r '.commits[-1].id // empty' "$GITHUB_EVENT_PATH")"
+            if [ -z "$first" ]; then echo "No commits to scan"; exit 0; fi
+            if [ "$first" = "$last" ]; then range="-1 $last"; else range="$first^..$last"; fi
+          fi
+          # gitleaks reports "no leaks" for a range git cannot read, so read it first
+          git rev-list --quiet ${range#-1 }
+          tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$tarball"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$tarball" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" gitleaks
+          case "$range" in
+            -1\ *) log_opts="$range" ;;
+            *) log_opts="--no-merges --first-parent $range" ;;
+          esac
+          "$RUNNER_TEMP/gitleaks" detect --redact -v --exit-code=2 --log-opts="$log_opts"
 
   advisory-quality:
     name: Advisory formatting, typing, and dependency audits
     runs-on: ubuntu-latest
-    continue-on-error: true
+    continue-on-error: true  # tolerated: advisory job (format, types, audits); the required jobs gate main
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

@@ -34,8 +34,8 @@ Resolver resolver-all110-.95. 10 elements named in this card have library knowle
 - **Meaning:** Interest Expense, Operating and Nonoperating (us-gaap, duration, debit). Amount of interest expense classified as operating and nonoperating. Includes, but is not limited to, cost of borrowing accounted for as interest expense.
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+4 more)
 - **Data point:** interest_expense; other_income_expense_net; interest_income; operating_expenses; revenue; polarity interest_expense:positive; role interest_expense:primary#1
-- **Rules:** X115; X157; I21; I20; I22; I23; I24; resolver functions resolve_band; family resolve_all.NARROW[interest_expense]
-- **Evidence:** 3223 companies, 25891 served, 24594 proven, 110 certified cells; last verified 2026-11-15
+- **Rules:** X115; X157; X169; X213; I21; I20; I22; I23; I24; resolver functions resolve_band; family resolve_all.NARROW[interest_expense]
+- **Evidence:** 3223 companies, 25886 served, 24594 proven, 110 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 1 companies, e.g. META interest_expense 2021-12-31 (export) (pattern_hits.csv); pattern P07 line_double_count: 50 open hit(s) at 10 companies, e.g. EFC interest_expense 2014-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (50); P05 (2)
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToInterestExpenseNet@2013; CashFlowHedgeGainReclassifiedToInterestExpense@2013; CashFlowHedgeLossReclassifiedToInterestExpense@2013; InterestExpenseRelatedParty@2023
@@ -45,16 +45,16 @@ Resolver resolver-all110-.95. 10 elements named in this card have library knowle
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+7 more)
 - **Data point:** interest_expense; net_interest_income; interest_income; revenue; other_income_expense_net; gross_profit; operating_expenses; income_before_tax; polarity interest_expense:positive; net_interest_income:signed; role interest_expense:combined#2; net_interest_income:primary#1
 - **Rules:** X90; X125; X158; I20; I21; I22; I23; I24
-- **Evidence:** 974 companies, 9509 served, 686 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P07 line_double_count: 592 open hit(s) at 42 companies, e.g. ACNB net_interest_income 2014-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P07 (592)
+- **Evidence:** 974 companies, 9495 served, 686 proven, 0 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 532 open hit(s) at 39 companies, e.g. ACNB net_interest_income 2014-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (532)
 - **Deprecation:** replaces InterestRevenueExpense@2012
 
 ### `Deposits`
 - **Meaning:** Deposits (us-gaap, instant, credit). The aggregate of all deposit liabilities held by the entity, including foreign and domestic, interest and noninterest bearing; may include demand deposits, saving deposits, Negotiable Order of Withdrawal (NOW) and time deposits among others...
 - **Data point definition:** deposits: Total deposits at period end. [not applicable: general,insurer,equity_reit,utility,bdc]; total_liabilities: Total liabilities as printed.
 - **Data point:** deposits; total_liabilities; role deposits:primary#1
-- **Rules:** none
+- **Rules:** X185
 - **Evidence:** 308 companies, 3285 served, 355 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
@@ -64,7 +64,7 @@ Resolver resolver-all110-.95. 10 elements named in this card have library knowle
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+2 more)
 - **Data point:** interest_expense; other_income_expense_net; interest_income; operating_expenses; polarity interest_expense:positive; role interest_expense:primary#3
 - **Rules:** I20; I21; I22; I23; I24; family resolve_all.NARROW[interest_expense]
-- **Evidence:** 533 companies, 2607 served, 1434 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 532 companies, 2604 served, 1434 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 2 open hit(s) at 1 companies, e.g. FUST interest_expense 2020-09-30 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (2)
 - **Deprecation:** replaces DebtInstrumentConvertibleInterestExpense@2013
@@ -74,16 +74,16 @@ Resolver resolver-all110-.95. 10 elements named in this card have library knowle
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+2 more)
 - **Data point:** interest_expense; other_income_expense_net; interest_income; operating_expenses; polarity interest_expense:positive; role interest_expense:combined#1
 - **Rules:** X157; I20; I21; I22; I23; I24
-- **Evidence:** 673 companies, 2539 served, 51 proven, 1 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P07 line_double_count: 6 open hit(s) at 2 companies, e.g. PAYX interest_income 2023-05-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P07 (6)
+- **Evidence:** 673 companies, 2543 served, 51 proven, 1 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 14 open hit(s) at 2 companies, e.g. PAYX interest_income 2015-05-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (14)
 
 ### `InterestExpenseOperating`
 - **Meaning:** Interest Expense, Operating (us-gaap, duration, debit). Amount of interest expense classified as operating.
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+1 more)
 - **Data point:** interest_expense; other_income_expense_net; interest_income; polarity interest_expense:positive; role interest_expense:primary#5
 - **Rules:** X157; I20; I21; I22; I23; I24
-- **Evidence:** 447 companies, 880 served, 142 proven, 4 certified cells; last verified 2026-11-15
+- **Evidence:** 449 companies, 884 served, 142 proven, 4 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 

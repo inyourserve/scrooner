@@ -1,0 +1,103 @@
+"""The guard on a migrated scratch database: a CAD reporter keeps no money or price-based metric value."""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+import psycopg
+import pytest
+
+from scrooner_pipeline.common import usd_guard
+from scrooner_pipeline.screener.resolve import resolve_most_recent_values
+
+END = date(2025, 12, 31)
+METRICS = ("ebitda", "gross_margin", "market_cap", "ev_ebitda")
+
+
+def _company(conn, cik: str, unit: str) -> int:
+    """A registrant with no fsn filing whose balance sheet is tagged in `unit`."""
+    one = lambda sql, *p: conn.execute(sql, p).fetchone()[0]  # noqa: E731
+    cid = one(
+        "insert into core.company (cik, company_name) values (%s, %s) returning id",
+        cik,
+        f"Co {unit}",
+    )
+    concept = one(
+        "insert into core.concept (taxonomy, tag) values ('us-gaap', 'Assets') "
+        "on conflict (taxonomy, tag) do update set tag = excluded.tag returning id"
+    )
+    unit_id = one(
+        "insert into core.unit (unit_name) values (%s) "
+        "on conflict (unit_name) do update set unit_name = excluded.unit_name returning id",
+        unit,
+    )
+    period = one(
+        "insert into core.period (company_id, start_date, end_date, period_type, fiscal_year, fiscal_period) "
+        "values (%s, %s, %s, 'instant', 2025, 'FY') returning id",
+        cid, END, END,
+    )  # fmt: skip
+    raw = one(
+        "insert into raw.sec_companyfacts (cik, source_url, sha256, storage_path, http_status) "
+        "values (%s, 'u', %s, %s, 200) returning id",
+        cik, cik, cik,
+    )  # fmt: skip
+    filing = one(
+        "insert into core.filing (company_id, accession_number, form) values (%s, %s, '40-F') returning id",
+        cid,
+        cik,
+    )
+    conn.execute(
+        "insert into core.fact (company_id, concept_id, unit_id, period_id, filing_id, raw_object_id, value, "
+        "is_derived, is_authoritative) values (%s, %s, %s, %s, %s, %s, 1, false, true)",
+        (cid, concept, unit_id, period, filing, raw),
+    )
+    return cid
+
+
+def _build(conn):
+    ids = {}
+    for name in METRICS:
+        ids[name] = conn.execute(
+            "insert into analytics.metric_definition (metric_name, formula_version, formula_description) "
+            "values (%s, 1, 'test') returning id",
+            (name,),
+        ).fetchone()[0]
+    cad, usd = _company(conn, "0990100001", "cad"), _company(conn, "0990100002", "usd")
+    for cid in (cad, usd):
+        for name, mid in ids.items():
+            conn.execute(
+                "insert into analytics.metric_value (company_id, metric_definition_id, period_start, period_end, "
+                "period_label, value) values (%s, %s, %s, %s, 'TTM', 7909000000)",
+                (cid, mid, date(2025, 1, 1), END),
+            )
+    return ids, cad, usd
+
+
+def _values(conn, cid):
+    return {
+        name: (value, reason)
+        for name, value, reason in conn.execute(
+            "select d.metric_name, v.value, v.is_null_reason from analytics.metric_value v "
+            "join analytics.metric_definition d on d.id = v.metric_definition_id where v.company_id = %s",
+            (cid,),
+        )
+    }
+
+
+def test_cad_company_has_no_money_metric(isolated_database_url):
+    with psycopg.connect(isolated_database_url) as conn:
+        ids, cad, usd = _build(conn)
+        resolved = resolve_most_recent_values(conn, list(ids.values()), as_of=END)
+        assert resolved[(cad, ids["ebitda"])]["value"] is None
+        assert resolved[(usd, ids["ebitda"])]["value"] == Decimal(7909000000)
+
+        assert usd_guard.enforce(conn, cad) == 2
+        assert usd_guard.enforce(conn, usd) == 0
+        got = _values(conn, cad)
+        for name in ("ebitda", "ev_ebitda"):
+            assert got[name] == (None, "non_usd_reporting"), name
+        for name in ("gross_margin", "market_cap"):
+            assert got[name][0] == Decimal(7909000000), name
+        assert all(v == Decimal(7909000000) for v, _ in _values(conn, usd).values())
+        conn.rollback()

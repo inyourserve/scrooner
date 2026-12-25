@@ -36,13 +36,12 @@ import math
 import random
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
 from functools import lru_cache
-from math import comb
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -260,6 +259,9 @@ class Part:
     sign: int = (
         1  # -1 when the proof subtracts this fact ("-Tag=..." in the parts column)
     )
+    # duration of this part's own fact, only for a quarter derived by subtraction ("Tag[4q]=..."): its parts differ in
+    # duration and period end from the cell
+    qtrs: int | None = None
 
 
 @dataclass(frozen=True)
@@ -287,6 +289,9 @@ class Cell:
     proof: str = (
         ""  # the export's proof_verdict (PROVEN, UNCHECKED, ...); "" when absent
     )
+    # "" = an annual cell (grain FY or a year-end I); "Q" = a fiscal quarter's duration (grain Q); "QI" = the balance
+    # sheet at a quarter end (grain I). A quarter cell's fiscal_year carries the quarter ("2024Q1") so keys never collide.
+    grain: str = ""
 
     @property
     def hide_basis(self) -> str | None:
@@ -300,7 +305,21 @@ class Cell:
 
     @property
     def qtrs(self) -> int:
-        return 0 if self.data_point in INSTANT_DPS else 4
+        if self.data_point in INSTANT_DPS:
+            return 0
+        return 1 if self.grain == "Q" else 4
+
+    @property
+    def db_grain(self) -> str:
+        """analytics.cell_display_state grain: Q quarter duration, I instant, FY annual duration."""
+        if self.grain == "Q":
+            return "Q"
+        return "I" if self.data_point in INSTANT_DPS else "FY"
+
+    @property
+    def derived_quarter(self) -> bool:
+        """A quarter shown as the difference of two printed year-to-date lines (Q4 = FY - 9M, founder 2026-11-04)."""
+        return self.grain == "Q" and any(p.qtrs is not None for p in self.parts)
 
 
 _PART_RX = re.compile(
@@ -323,6 +342,56 @@ def parse_parts(text: str) -> tuple[Part, ...]:
             Part(m["tag"], dims, Decimal(m["val"]), m["acc"], r, -1 if m["neg"] else 1)
         )
     return tuple(out)
+
+
+_QPART_RX = re.compile(
+    r"^(?P<neg>-?)(?P<tag>[A-Za-z0-9_:]+)\[(?P<q>[1-4])q\]=(?P<val>-?[0-9.]+)@(?P<acc>[0-9-]+)$"
+)
+
+
+def parse_quarter_parts(text: str) -> tuple[Part, ...]:
+    """The parts of a quarter derived by subtraction, as top100_coverage.derived_quarter_parts writes them:
+    "<tag>[4q]=<ytd>@<acc>; -<tag>[3q]=<prior>@<acc>". No R page: the proof's inputs name filings only."""
+    out = []
+    for raw in (text or "").removeprefix("parts:").split(";"):
+        raw = raw.strip()
+        if not raw:
+            continue
+        m = _QPART_RX.match(raw)
+        if not m:
+            raise ValueError(f"unparseable quarter part: {raw!r}")
+        out.append(
+            Part(
+                m["tag"].split(":")[-1],
+                "",
+                Decimal(m["val"]),
+                m["acc"],
+                "",
+                -1 if m["neg"] else 1,
+                int(m["q"]),
+            )
+        )
+    return tuple(out)
+
+
+def quarter_grain_of(r: dict) -> str:
+    """ "Q", "QI" or "" (annual) for a coverage row."""
+    if (r.get("grain") or r.get("_grain") or "").strip().upper() == "Q":
+        return "Q"
+    flag = str(r.get("quarter_instant") or r.get("_quarter_instant") or "")
+    return "QI" if flag.strip().lower() in ("true", "1", "yes") else ""
+
+
+def coverage_fiscal_label(r: dict) -> str:
+    """The Cell.fiscal_year of a coverage row: the fiscal year, plus the quarter for a quarter cell ("2024Q1")."""
+    if not quarter_grain_of(r):
+        return r["fiscal_year"]
+    fp = (r.get("fiscal_period") or "").strip().upper()
+    if not re.fullmatch(r"Q[1-4]", fp):
+        raise ValueError(
+            f"quarter row without a fiscal_period: {r.get('data_point')} {r.get('period_end')}"
+        )
+    return f"{r['fiscal_year']}{fp}"
 
 
 def norm_dims(seg: str) -> str:
@@ -363,10 +432,8 @@ def is_unproven_quarter_row(r: dict) -> bool:
     is not a shown, proven value. Quarter cells land OPEN or hidden while their proofs arrive (271 OPEN
     quarter_instant_never_derived total_debt cells at certified BA, PFE, JNJ, MRK, 2026-12-25); a certificate and the weekly
     re-check judge the FY and year-end I cells only, plus any quarter cell that is SHOWN_VALUE (shown means proven). The
-    export has no such column today (quarter rows are never written to the CSVs), so this only guards the day they are."""
-    quarter = (r.get("grain") or r.get("_grain") or "").strip().upper() == "Q" or (
-        r.get("_quarter_instant") or ""
-    ).strip().lower() in ("true", "1", "yes")
+    export writes shown quarter rows to top100-coverage-quarters.csv; the gate appends them to a certification file."""
+    quarter = bool(quarter_grain_of(r))
     display = (r.get("display") or r.get("display_class") or "").strip()
     return quarter and display != SHOWN
 
@@ -386,17 +453,25 @@ def read_coverage(path: Path) -> list[Cell]:
         if is_unproven_quarter_row(r):
             continue
         parts = r.get("parts", "") or ""
+        grain = quarter_grain_of(r)
+        badge = (r.get("badge") or "").strip()
+        derived_q = grain == "Q" and badge.startswith("derived:") and "q]=" in parts
         cells.append(
             Cell(
                 data_point=r["data_point"],
-                fiscal_year=r["fiscal_year"],
+                fiscal_year=coverage_fiscal_label(r),
                 period_end=r.get("period_end", ""),
                 display=r[col],
                 value=_dec(r.get("shown_value", "")),
                 accession=r.get("accession", "").strip(),
                 r_page=_rpage(r.get("r_page", "")),
                 tag=(r.get("tag", "") or "").strip(),
-                parts=parse_parts(parts) if "@" in parts else (),
+                parts=parse_quarter_parts(parts)
+                if derived_q
+                else parse_parts(parts)
+                if "@" in parts
+                else (),
+                grain=grain,
                 reason_code=(r["reason_code"] or "").strip()
                 if "reason_code" in r
                 else None,
@@ -437,14 +512,14 @@ def gate(cells: list[Cell]) -> list[Finding]:
         elif c.display == SHOWN:
             if c.value is None:
                 out.append(Finding("gate", *c.key, "FAIL", "shown cell has no value"))
-            if not c.accession or not c.r_page:
+            if not c.accession or not (c.r_page or c.derived_quarter):
                 out.append(
                     Finding(
                         "gate", *c.key, "FAIL", "shown cell has no accession or R page"
                     )
                 )
             for p in c.parts:
-                if not p.accession or not p.r_page:
+                if not p.accession or not (p.r_page or c.derived_quarter):
                     out.append(
                         Finding(
                             "gate",
@@ -521,6 +596,39 @@ def stratum(c: Cell, statements: dict[str, str]) -> str:
     return f"{statements.get(c.data_point, 'other')}|{badge_class(c)}"
 
 
+GRAIN_MIN = 30  # per-grain minimum drawn cells (or the whole grain, or half an equal share of n)
+
+
+def allocate_by_grain(
+    sizes: dict[str, int],
+    n: int,
+    grain_of: Callable[[str], str],
+    floor: int = GRAIN_MIN,
+) -> dict[str, int]:
+    """n draws over strata of several grains: each grain gets its proportional share, raised to
+    min(floor, its cells, half an equal share of n) when the share is below that; inside a grain, `allocate`."""
+    by: dict[str, dict[str, int]] = defaultdict(dict)
+    for s, v in sizes.items():
+        if v > 0:
+            by[grain_of(s)][s] = v
+    totals = {g: sum(v.values()) for g, v in by.items()}
+    n = max(0, min(n, sum(totals.values())))
+    least = {g: min(floor, t, n // (2 * len(totals))) for g, t in totals.items()}
+    fixed: dict[str, int] = {}
+    while True:
+        share = allocate(
+            {g: t for g, t in totals.items() if g not in fixed}, n - sum(fixed.values())
+        )
+        low = [g for g, v in share.items() if v < least[g]]
+        if not low:
+            break
+        fixed.update({g: least[g] for g in low})
+    out: dict[str, int] = {}
+    for g, quota in {**share, **fixed}.items():
+        out.update(allocate(by[g], quota))
+    return out
+
+
 def draw_pool(cells: list[Cell]) -> list[Cell]:
     """Shown cells the draw may pick: every SHOWN_VALUE except total_debt (a census of its own)."""
     return sorted(
@@ -557,15 +665,29 @@ def allocate(sizes: dict[str, int], n: int) -> dict[str, int]:
     return alloc
 
 
+def _draw_strata(pool: list[Cell], statements: dict[str, str]) -> dict[str, list[Cell]]:
+    """Stratum -> pool cells. With any quarter cell in the pool the grain joins the name ("statement|badge|Q");
+    without one the names (and so the seeded draw of an annual coverage file) are unchanged."""
+    grained = any(c.grain for c in pool)
+    by: dict[str, list[Cell]] = defaultdict(list)
+    for c in pool:
+        k = stratum(c, statements)
+        by[f"{k}|{c.db_grain}" if grained else k].append(c)
+    return by
+
+
 def strata(
     cells: list[Cell], n: int = DRAW_SIZE, statements: dict[str, str] | None = None
 ) -> dict[str, tuple[int, int]]:
     """stratum -> (shown cells in the pool, cells to draw)."""
     st = registry_statements() if statements is None else statements
-    sizes: dict[str, int] = defaultdict(int)
-    for c in draw_pool(cells):
-        sizes[stratum(c, st)] += 1
-    alloc = allocate(dict(sizes), n)
+    pool = draw_pool(cells)
+    sizes = {k: len(v) for k, v in _draw_strata(pool, st).items()}
+    alloc = (
+        allocate_by_grain(sizes, n, lambda s: s.split("|")[2])
+        if any(c.grain for c in pool)
+        else allocate(sizes, n)
+    )
     return {k: (sizes[k], alloc.get(k, 0)) for k in sorted(sizes)}
 
 
@@ -577,9 +699,7 @@ def draw(
 ) -> list[Cell]:
     """Seeded stratified draw of min(n, pool) shown cells (statement x badge class)."""
     st = registry_statements() if statements is None else statements
-    by: dict[str, list[Cell]] = defaultdict(list)
-    for c in draw_pool(cells):
-        by[stratum(c, st)].append(c)
+    by = _draw_strata(draw_pool(cells), st)
     rng = random.Random(seed)
     out: list[Cell] = []
     for k, (_size, take) in strata(cells, n, st).items():
@@ -719,10 +839,12 @@ RESTATE_ANCHORS_FLOW = (
 # same text with c.period_end and the grain's qtrs (test_restate_sql_in_0139_is_this_template).
 FACE_WINDOW_SQL = """(case when lf.form ~ '^(10-K|20-F|40-F)' then
         (case when {q} = 0 then (abs({d} - lf.period) <= 10 or abs({d} - (lf.period - interval '1 year')::date) <= 10)
-              else (abs({d} - lf.period) <= 10 or abs({d} - (lf.period - interval '1 year')::date) <= 10
-                    or abs({d} - (lf.period - interval '2 year')::date) <= 10) end)
-      else ({q} = 0 and (abs({d} - lf.period) <= 10
-              or (lf.fye is not null and to_char({d}, 'MMDD') = lf.fye and {d} < lf.period and {d} >= lf.period - 366))) end)"""
+              when {q} = 4 then (abs({d} - lf.period) <= 10 or abs({d} - (lf.period - interval '1 year')::date) <= 10
+                    or abs({d} - (lf.period - interval '2 year')::date) <= 10)
+              else false end)
+      else (({q} = 0 and (abs({d} - lf.period) <= 10
+              or (lf.fye is not null and to_char({d}, 'MMDD') = lf.fye and {d} < lf.period and {d} >= lf.period - 366)))
+            or ({q} = 1 and (abs({d} - lf.period) <= 10 or abs({d} - (lf.period - interval '1 year')::date) <= 10))) end)"""
 FACE_ANCHOR_SQL = """exists (select 1 from fsn.value a join fsn.tag at on at.id = a.tag_id
           where a.filing_id = lf.id and a.ddate = {d} and a.qtrs = {q} and a.dim_id = 0
             and coalesce(a.coreg, '') = '' and a.value is not null
@@ -1472,6 +1594,32 @@ class SqlFactSource:
         """The automated draw checker's own read of the cited filings (draw_check.FILING_FACT_SQL)."""
         return dck.sql_filing_facts(self._qc, accessions, period_ends)
 
+    def ytd_reads(self, accessions):
+        """(YTD facts, lines, {cited accession: earlier 10-Q accessions}) for draw_check.period_subtraction."""
+        acc = sorted(set(accessions))
+        priors: dict[str, set[str]] = {}
+        for c, p in self._q(dck.PRIOR_FILING_SQL, {"acc": acc}):
+            priors.setdefault(c, set()).add(p)
+        both = sorted(set(acc).union(*priors.values()))
+        facts = [
+            dck.FilingFact(
+                a,
+                t,
+                str(d)[:10],
+                int(q),
+                s or "",
+                Decimal(str(v)),
+                32767 if m is None else int(m),
+                u or "",
+            )  # fmt: skip
+            for a, t, d, q, s, v, m, u in self._q(dck.YTD_FACT_SQL, {"acc": both})
+        ]
+        lines = [
+            dck.FilingLine(a, t, int(r), s, p, int(ln), bool(n))
+            for a, t, r, s, p, ln, n in self._q(dck.FILING_LINE_SQL, {"acc": both})
+        ]
+        return facts, lines, priors
+
     def filing_calc(self, accessions):
         """The cited filings' calculation arcs (draw_check.FILING_CALC_SQL)."""
         return dck.sql_filing_calc(self._qc, accessions)
@@ -1620,6 +1768,54 @@ class CellCheck:
     settled: dck.Read | None = None  # a derived-census read (apply_finding_reads)
 
 
+def check_quarter_parts(c: Cell, facts: list[Fact]) -> CellCheck:
+    """A derived quarter against its stated inputs: the year-to-date fact at the quarter end and the shorter
+    year-to-date fact one quarter earlier, each in its named filing; their signed sum is the shown value."""
+    total, ev = Decimal(0), []
+    for p in c.parts:
+        f = _quarter_input(facts, p, c.period_end)
+        if f is None:
+            return CellCheck(
+                c,
+                "NOT_FOUND",
+                None,
+                f"no fsn fact {p.tag} qtrs={p.qtrs} for quarter ending {c.period_end} in {p.accession}",
+            )
+        total += p.sign * f.value
+        ev.append(
+            f"{'-' if p.sign < 0 else ''}{p.tag}[{p.qtrs}q]={f.value}@{f.accession} ({f.ddate})"
+        )
+        if f.value != p.value:
+            return CellCheck(
+                c,
+                "MISMATCH",
+                f.value,
+                f"part {p.tag} claimed {p.value}; " + "; ".join(ev),
+            )
+    shown = c.value if c.value is not None else Decimal(0)
+    if total != shown:
+        return CellCheck(c, "MISMATCH", total, "; ".join(ev))
+    return CellCheck(c, "MATCH", total, "; ".join(ev))
+
+
+def _quarter_input(facts, p: Part, period_end: str):
+    """The fact of a derived quarter's input. The subtracted (prior) year-to-date ends one fiscal quarter earlier:
+    12 to 15 weeks before the quarter's end."""
+    lo, hi = (0, 7) if p.sign > 0 else (75, 105)
+    cand = [
+        f
+        for f in facts
+        if f.accession == p.accession
+        and f.tag == p.tag
+        and f.dims == ""
+        and f.qtrs == p.qtrs
+        and lo <= _days(f.ddate, period_end) <= hi
+        and (p.sign > 0 or f.ddate < period_end)
+    ]
+    cand.sort(key=lambda f: -f.dcml)
+    return cand[0] if cand else None
+
+
 def check_cell(
     c: Cell,
     facts: list[Fact],
@@ -1635,6 +1831,8 @@ def check_cell(
     page of that filing is a note page, and the part counts as located when its undimensioned fact exists in the cited
     filing at the period (it was just found by _pick). A cited FACE page that does not carry the tag stays LOCATOR, and
     so does every cell when `face_pages` is None (the source cannot tell)."""
+    if c.derived_quarter:
+        return check_quarter_parts(c, facts)
     if not c.tag and not c.parts:
         # printed (badge) but untagged: a sentence located by its quote; no fact to match, the approver reads it
         return CellCheck(
@@ -2010,53 +2208,14 @@ HIDE_CLASSES = frozenset(
 # hide classes whose hidden year inside the filing window is judged by the printed-line test, not the allowlist
 LINE_NOT_PURE = frozenset({ONLY_COMBINED, HC_AFTER_TAX})
 
-# Dhairya ruling 2026-11-22 (resolver .90 X129, the export's verified_absent hide class): a year hidden because a
-# full-text search of every 10-K and 10-Q found no amount is verified_absent for ANY data point, evidenced by the
-# search quote in the cell's evidence. Same test as mapper.top100_coverage.full_search_evidenced (that module imports
-# this one, so the test lives here too; test_display_cert keeps the two in step).
-_FULL_SEARCH_RE = re.compile(r"full[- ](?:text|document) search", re.I)
-_NO_AMOUNT_RE = re.compile(
-    r"\b0 (?:hits|matches)\b|returns 0\b|finds? no\b|no 10-K or 10-Q (?:states|prints)|finds only|finds? ['\x22][^'\x22]{1,60}['\x22] only in (?:the title|product|risk)|\bhits only\b|\bnone from\b",
-    re.I,
-)
-
-
-def full_search_evidenced(evidence: str | None) -> bool:
-    """True when a hide quote records a full-text search of the filings that found no amount. Pure."""
-    ev = evidence or ""
-    return bool(_FULL_SEARCH_RE.search(ev) and _NO_AMOUNT_RE.search(ev))
-
-
-def search_evidenced_absent(c: Cell) -> bool:
-    """A verified_absent year evidenced by a full-text search quote: valid for any data point (still subject to the
-    printed-line test in check_hidden_years)."""
-    return c.hide_class == HC_VERIFIED_ABSENT and full_search_evidenced(c.evidence)
-
-
-def search_scope_gap(c: Cell, cik: str | None) -> str:
-    """doc 02 Dhairya ruling 2026-11-22 (NOT DISCLOSED): every 10-K and 10-Q presenting the period was searched.
-    The quote must name the scope that guarantees it: the company's CIK and the form types that present the
-    period (10-K for a duration; 10-K and 10-Q for an instant, since a 10-Q shows the prior year-end column).
-    Returns what is missing, or "" when the scope covers them."""
-    ev = c.evidence or ""
-    missing = []
-    if cik and cik.lstrip("0") not in ev:
-        missing.append(f"CIK {cik.lstrip('0')}")
-    if "10-K" not in ev:
-        missing.append("10-K")
-    if c.data_point in INSTANT_DPS and "10-Q" not in ev:
-        missing.append("10-Q (an instant: 10-Qs present the year-end column)")
-    return ", ".join(missing)
+# Founder decision 2026-12-25 (doc 02, "open the 192 hides"): a "searched every filing, found nothing" sentence cannot be
+# verified, so it hides nothing. A verified_absent year inside the filing window needs the VERIFIED_ABSENT_HIDE allowlist.
 
 
 def line_tested_hide(c: Cell) -> bool:
-    """A hidden year inside the filing window that is judged by the printed-line test: an allowlisted data point,
-    a not-pure line (only combined, only after tax) or a search-evidenced verified absence."""
-    return (
-        c.data_point in HIDE_YEAR_ALLOWLIST
-        or c.hide_basis in LINE_NOT_PURE
-        or search_evidenced_absent(c)
-    )
+    """A hidden year inside the filing window that is judged by the printed-line test: an allowlisted data point or
+    a not-pure line (only combined, only after tax)."""
+    return c.data_point in HIDE_YEAR_ALLOWLIST or c.hide_basis in LINE_NOT_PURE
 
 
 def _hide_fail(c: Cell, why: str) -> Finding:
@@ -2094,16 +2253,12 @@ def check_hide_reasons(cells: list[Cell]) -> list[Finding]:
                         "verified_absent applies to a year, not a whole row (that is structural_not_presented)",
                     )
                 )
-            elif (
-                hc == HC_VERIFIED_ABSENT
-                and c.data_point not in HIDE_YEAR_ALLOWLIST
-                and not full_search_evidenced(c.evidence)
-            ):
+            elif hc == HC_VERIFIED_ABSENT and c.data_point not in HIDE_YEAR_ALLOWLIST:
                 out.append(
                     _hide_fail(
                         c,
                         f"verified_absent, but {c.data_point} is not on the VERIFIED_ABSENT_HIDE allowlist "
-                        "and the cell carries no full-text search evidence",
+                        "(a search sentence is not evidence, doc 02 2026-12-25)",
                     )
                 )
             continue
@@ -2291,7 +2446,6 @@ def check_hidden_years(
     cells: list[Cell],
     year_ends: dict[str, list[str]],
     lines: dict[str, set[str]] | None = None,
-    cik: str | None = None,
 ) -> list[Finding]:
     out = []
     lines = lines or {}
@@ -2327,25 +2481,7 @@ def check_hidden_years(
                     *c.key,
                     "FAIL",
                     f"periodic filing {presenting[0]} presents {c.period_end} (own or comparative column): not a pre-filing year, "
-                    f"and {c.data_point} is neither on the hide allowlist nor hidden as reported only combined "
-                    "nor a verified absence evidenced by a full-text search",
-                )
-            )
-            continue
-        gap = (
-            search_scope_gap(c, cik)
-            if search_evidenced_absent(c)
-            and c.data_point not in HIDE_YEAR_ALLOWLIST
-            and c.hide_basis not in LINE_NOT_PURE
-            else ""
-        )
-        if gap:
-            out.append(
-                Finding(
-                    "hidden_year",
-                    *c.key,
-                    "FAIL",
-                    f"not-disclosed search evidence does not cover every presenting filing: {gap}",
+                    f"and {c.data_point} is neither on the hide allowlist nor hidden as reported only combined",
                 )
             )
             continue
@@ -2367,14 +2503,15 @@ def check_hidden_years(
                     "hidden_year",
                     *c.key,
                     "INFO",
-                    f"{'only combined' if c.hide_basis == ONLY_COMBINED else 'only after tax' if c.hide_basis == HC_AFTER_TAX else 'allowlisted' if c.data_point in HIDE_YEAR_ALLOWLIST else 'search-evidenced verified absence'}: {len(presenting)} periodic filing(s) present {c.period_end}, none prints a {c.data_point} line",
+                    f"{'only combined' if c.hide_basis == ONLY_COMBINED else 'only after tax' if c.hide_basis == HC_AFTER_TAX else 'allowlisted'}: {len(presenting)} periodic filing(s) present {c.period_end}, none prints a {c.data_point} line",
                 )
             )
     return out
 
 
 def clopper_pearson_upper(k: int, n: int, alpha: float = 0.05) -> float:
-    """Exact one-sided upper bound: the p with P(X <= k | n, p) = alpha."""
+    """Exact one-sided upper bound: the p with P(X <= k | n, p) = alpha. The CDF is summed in log space: comb(n, i)
+    as an integer does not fit a float at large n (240 errors in 14,002 cells raised OverflowError)."""
     if n <= 0:
         return 1.0
     if k >= n:
@@ -2382,8 +2519,15 @@ def clopper_pearson_upper(k: int, n: int, alpha: float = 0.05) -> float:
     lo, hi = 0.0, 1.0
     for _ in range(100):
         p = (lo + hi) / 2
-        cdf = sum(comb(n, i) * p**i * (1 - p) ** (n - i) for i in range(k + 1))
-        lo, hi = (p, hi) if cdf > alpha else (lo, p)
+        step = math.log(p) - math.log1p(-p)
+        term = n * math.log1p(-p)  # log P(X = 0)
+        terms = [term]
+        for i in range(k):
+            term += math.log((n - i) / (i + 1)) + step
+            terms.append(term)
+        top = max(terms)
+        log_cdf = top + math.log(math.fsum(math.exp(t - top) for t in terms))
+        lo, hi = (p, hi) if log_cdf > math.log(alpha) else (lo, p)
     return hi
 
 
@@ -2536,7 +2680,47 @@ def auto_check(sample: list[Cell], source) -> list[dck.AutoCheck] | None:
         raise SourceBroken(
             "draw checker read no facts for the drawn filings: source broken"
         )
-    return dck.check_draw(sample, *got, dck.read_calc(source, dck.needs(sample)[0]))
+    checks = dck.check_draw(sample, *got, dck.read_calc(source, dck.needs(sample)[0]))
+    return period_reads(sample, checks, source)
+
+
+def period_reads(
+    sample: list[Cell], checks: list[dck.AutoCheck], source
+) -> list[dck.AutoCheck]:
+    """Quarters derived by subtraction get one more read (the earlier 10-Qs' YTD figures, every face line). A match
+    needs the subtraction exact on the faces with no sibling line left out (draw_check.period_subtraction): agreeing
+    with the proof's stated inputs alone is not enough (AR capex, CIEN D&A), so such a match without that
+    confirmation is NEEDS_READ, and so is every one when the source cannot read the earlier filings."""
+    read = getattr(source, "ytd_reads", None)
+    todo = [
+        i
+        for i, (c, a) in enumerate(zip(sample, checks, strict=True))
+        if (
+            (a.outcome == dck.NEEDS_READ and c.badge in dck.PERIOD_BADGES)
+            or (a.outcome == dck.AUTO_MATCH and c.derived_quarter)
+        )
+        and c.accession
+        and dck.family_tags(c.data_point)
+    ]
+    out = list(checks)
+    found: dict[int, dck.AutoCheck] = {}
+    if read is not None and todo:
+        facts, lines, priors = read({sample[i].accession for i in todo})
+        fl = dck.Filing(facts, lines)
+        for i in todo:
+            r = dck.period_subtraction(
+                sample[i], fl, priors.get(sample[i].accession, set())
+            )
+            if r is not None:
+                found[i] = r
+    for i, (c, a) in enumerate(zip(sample, checks, strict=True)):
+        if i in found:
+            out[i] = found[i]
+        elif a.outcome == dck.AUTO_MATCH and c.derived_quarter:
+            out[i] = dck.to_read(
+                a, "the subtraction is not confirmed on the filing faces"
+            )
+    return out
 
 
 class SourceBroken(RuntimeError):
@@ -2576,14 +2760,16 @@ def identity_web_check(
     by_acc: dict[str, list[Cell]] = defaultdict(list)
     for c in members:
         by_acc[c.accession].append(c)
-    census: dict[tuple[str, str], dck.AutoCheck] = {}
+    checked: list[Cell] = []
+    checks: list[dck.AutoCheck] = []
     for acc, cs in by_acc.items():
         accs = {acc} | {p.accession for c in cs for p in c.parts}
         fl_f = [f for f in facts if f.accession in accs]
         fl_l = [ln for ln in lines if ln.accession in accs]
         fl_c = [a for a in calc if a.accession in accs]
-        for a in dck.check_draw(cs, fl_f, fl_l, fl_c):
-            census[a.key] = a
+        checked += cs
+        checks += dck.check_draw(cs, fl_f, fl_l, fl_c)
+    census = {a.key: a for a in period_reads(checked, checks, source)}
     auto = {k: a.outcome for k, a in census.items()}
     proof = {c.key: c.proof for c in members}
     return idw.identity_web(members, wf, auto, proof), census
@@ -2771,7 +2957,8 @@ def _certify(
     run.cells = p.cells
     run.strata = p.strata
     run.mechanical = mechanical
-    run.hides += check_hide_reasons(p.cells)
+    annual = [c for c in p.cells if not c.grain]
+    run.hides += check_hide_reasons(annual)
     if hasattr(source, "restate_prints"):
         run.gate += restate_findings(
             [
@@ -2786,7 +2973,7 @@ def _certify(
                     dck.filed_value(c) if dck.split_ratio(c.badge) else c.value,
                 )
                 for c in p.cells
-                if c.display == SHOWN and (c.tag or c.parts)
+                if c.display == SHOWN and (c.tag or c.parts) and not c.derived_quarter
             ],
             source,
         )
@@ -2843,7 +3030,7 @@ def _certify(
     except SourceBroken as e:
         run.auto = None
         run.gate.append(Finding("gate", "*", "*", "FAIL", str(e)))
-    got_web = identity_web_check(p.cells, cik, source)
+    got_web = identity_web_check(annual, cik, source)
     if got_web is not None:
         from scrooner_pipeline.proof import identity_web as idw
 
@@ -2889,18 +3076,16 @@ def _certify(
             )
         )
         return run
-    run.hides += check_hidden_rows(
-        p.cells, [f for f in company if f.tag != CONTROL_TAG]
-    )
+    run.hides += check_hidden_rows(annual, [f for f in company if f.tag != CONTROL_TAG])
     if counts.get(HIDDEN_YEAR):
         allow = {
             c.data_point
-            for c in p.cells
+            for c in annual
             if c.display == HIDDEN_YEAR and line_tested_hide(c)
         }
         lines: dict[str, set[str]] = {}
         if allow:
-            tags = frozenset().union(*(row_tags(p.cells, dp) for dp in allow)) | {
+            tags = frozenset().union(*(row_tags(annual, dp) for dp in allow)) | {
                 CONTROL_TAG
             }
             lines = source.presented_lines(cik, tags)
@@ -2916,7 +3101,7 @@ def _certify(
                     )
                 )
                 return run
-        run.hides += check_hidden_years(p.cells, year_ends, lines, cik)
+        run.hides += check_hidden_years(annual, year_ends, lines)
     return run
 
 
@@ -3005,6 +3190,7 @@ def bound(run: Run) -> dict:
             {
                 "statement": key.split("|")[0],
                 "badge_class": key.split("|")[1],
+                **({"grain": key.split("|")[2]} if key.count("|") == 2 else {}),
                 "cells": m,
                 "drawn": a,
             }
@@ -3013,7 +3199,7 @@ def bound(run: Run) -> dict:
     }
 
 
-def render(run: Run, today: str, approver: str = "Ritwik (cloud), approver") -> str:
+def render(run: Run, today: str, approver: str) -> str:
     n, k = len(run.shown), run.errors
     ub = clopper_pearson_upper(k, n)
     b = bound(run)
@@ -3287,12 +3473,13 @@ def certified_tickers(registry: Path) -> list[str]:
 
 
 def pooled_bound(registry: Path) -> tuple[int, int, float]:
-    """Pool the random shown draws of every PASS row (latest per ticker)."""
+    """Pool the random shown draws of every row (latest per ticker), whatever its verdict: pooling only PASS rows drops
+    exactly the draws that found errors."""
     if not Path(registry).exists():
         return 0, 0, 1.0
-    passed = [r for r in latest_rows(_read_rows(registry)) if r["verdict"] == "PASS"]
-    n = sum(int(r["n"]) for r in passed)
-    k = sum(int(r["errors"]) for r in passed)
+    rows = latest_rows(_read_rows(registry))
+    n = sum(int(r["n"]) for r in rows)
+    k = sum(int(r["errors"]) for r in rows)
     return n, k, clopper_pearson_upper(k, n)
 
 
@@ -3372,11 +3559,6 @@ CERTIFICATE_SCHEMA = "display-certificate/1"
 CERTIFICATE_SCHEMA_PATH = (
     Path(__file__).parent / "schemas" / "display_certificate.v1.schema.json"
 )
-
-
-def _grain(dp: str) -> str:
-    """analytics.cell_display_state grain (0130): 'I' instant, 'FY' annual duration."""
-    return "I" if dp in INSTANT_DPS else "FY"
 
 
 def draw_check_block(run: Run) -> dict:
@@ -3505,7 +3687,7 @@ def certificate(
                 "data_point": c.data_point,
                 "fiscal_year": c.fiscal_year,
                 "period_end": c.period_end,
-                "grain": _grain(c.data_point),
+                "grain": c.db_grain,
                 "display": c.display,
                 "hide_class": c.hide_class or None,
                 "reason_code": c.reason_code or None,
@@ -3521,6 +3703,7 @@ def certificate(
                         "sign": x.sign,
                         "accession": x.accession,
                         "r_page": x.r_page,
+                        **({} if x.qtrs is None else {"qtrs": x.qtrs}),
                     }
                     for x in c.parts
                 ],
@@ -3618,6 +3801,9 @@ def _gate_item(f: Finding) -> dict:
 BADGE_VALUE_KINDS = ("combined:", "derived:")
 
 
+QUARTER_DERIVED_BADGES = ("derived:fy-9m", "derived:9m-6m", "derived:6m-q1")
+
+
 def has_value_badge(c: Cell) -> bool:
     return bool(c.badge) and str(c.badge).startswith(BADGE_VALUE_KINDS)
 
@@ -3671,8 +3857,15 @@ def check_badges(cells: list[Cell], defs: dict | None = None) -> list[Finding]:
             why = f"no data_points.csv row for {c.data_point}/{c.sector}"
         elif not d.applies:
             why = f"{c.data_point} is not applicable to sector {c.sector}: a shown value is wrong"
-        elif c.badge.startswith("derived:") and d.never_derive:
+        elif c.badge.startswith("derived:") and (
+            d.never_derive or (c.derived_quarter and c.data_point in PER_SHARE_DPS)
+        ):
             why = f"{c.data_point} is never derived (founder 2026-11-17), badge {c.badge!r}"
+        elif c.derived_quarter:
+            # Q4 = FY - 9M (and Q3, Q2) by subtraction of two printed year-to-date lines, two filings by construction
+            # (founder 2026-11-04); EPS and share counts stay never derived (the branch above)
+            if c.badge not in QUARTER_DERIVED_BADGES:
+                why = f"derived quarter badge {c.badge!r} is not one of {', '.join(QUARTER_DERIVED_BADGES)}"
         elif not badge_allowed(c.badge, d.badges):
             why = f"badge {c.badge!r} is not a {c.data_point}/{c.sector} fallback step ({' | '.join(d.badges)})"
         elif not c.badge.startswith("derived:") and _FORMULA_LOCATOR_RE.search(

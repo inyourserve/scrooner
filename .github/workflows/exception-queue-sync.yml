@@ -1,7 +1,7 @@
 name: Exceptions queue sync (source files changed -> ops.exception_queue)
 
 # PIPELINE.md M5, event-driven: the queue's source files (drill proposals + STATUS, approvals registry and reads, open-shown census,
-# coverage export, resolver refresh failures) are the truth; when one changes on main the DB rows follow without anyone running the
+# resolver refresh failures; OPEN and DISAGREE cells are read live from the database) are the truth; when one changes on main the DB rows follow without anyone running the
 # loader. Loads (upserts; a reappearing cell reopens) and closes the open rows the sources no longer list (fails closed per kind: a
 # kind with no source row at all is never mass-closed). One connection, idempotent, no heavy-job interlock. The orchestrator's plan
 # step runs the same sync on every run (`orchestrator plan`), so a missed push is covered by the next run.
@@ -12,12 +12,14 @@ on:
       - "data-team/tags/rules/inbox/**"
       - "data-team/strategy/approvals/**"
       - "data-team/strategy/open-shown/**"
-      - "data-team/strategy/top100-coverage.csv"
+      - "data-team/strategy/handoff/open-shown/**"
       - "data-team/tags/line_map/refresh-failures/**"
+      - "data-team/tags/line_map/refresh-state/refused.csv"
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: exception-queue-sync
@@ -27,13 +29,21 @@ jobs:
   sync:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45  # the live reads run per company batch: a loaded database makes the run long, never one statement
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      - name: CI is green for this code (before any production write)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/heavy_job_guard.sh require-green
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -42,5 +52,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --project pipeline --locked
+      # The loader's exit code decides this step. It used to be piped into `tee | head`, and without pipefail the step was
+      # green while the loader died on a statement timeout: no row was closed from 2026-12-21 22:50Z on, on green runs.
       - run: |
-          PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.certification.exception_queue load --apply --sync-closed --db-url "$DATABASE_URL" | tee -a "$GITHUB_STEP_SUMMARY" | head -12
+          set -euo pipefail
+          PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.certification.exception_queue load --apply --sync-closed --db-url "$DATABASE_URL" > "$RUNNER_TEMP/queue-sync.txt"
+          cat "$RUNNER_TEMP/queue-sync.txt" >> "$GITHUB_STEP_SUMMARY"
+          head -12 "$RUNNER_TEMP/queue-sync.txt"

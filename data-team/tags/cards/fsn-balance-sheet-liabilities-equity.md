@@ -444,16 +444,16 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Data point definition:** shares_outstanding: Common shares outstanding at period end (all economic classes).
 - **Data point:** shares_outstanding; role shares_outstanding:primary#1
 - **Rules:** X67; X111; B23; B24; B29; resolver functions DERIVED_YIELDS_TO; comparative_fill; fill_printed_zero_and_comparative; shares
-- **Evidence:** 4413 companies, 43163 served, 2408 proven, 125 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P03 share_scale: 104 open hit(s) at 86 companies, e.g. ACHV shares_outstanding 2015-12-31 (resolver) (pattern_hits.csv); pattern P04 round_share_count: 44 open hit(s) at 19 companies, e.g. ATXG shares_outstanding 2017-03-31 (resolver) (pattern_hits.csv); pattern P05 comparative_only_year_hidden: 1 open hit(s) at 1 companies, e.g. WFC shares_outstanding 2023-12-31 (export) (pattern_hits.csv); pattern P08 derived_without_parts: 254 open hit(s) at 39 companies, e.g. AAON shares_outstanding 2014-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P08 (254); P03 (104); P04 (44); P05 (1)
+- **Evidence:** 4413 companies, 43165 served, 2408 proven, 125 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P03 share_scale: 106 open hit(s) at 87 companies, e.g. ACHV shares_outstanding 2015-12-31 (resolver) (pattern_hits.csv); pattern P04 round_share_count: 44 open hit(s) at 19 companies, e.g. ATXG shares_outstanding 2017-03-31 (resolver) (pattern_hits.csv); pattern P05 comparative_only_year_hidden: 1 open hit(s) at 1 companies, e.g. WFC shares_outstanding 2023-12-31 (export) (pattern_hits.csv); pattern P08 derived_without_parts: 316 open hit(s) at 49 companies, e.g. AAON shares_outstanding 2014-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P08 (316); P03 (106); P04 (44); P05 (1)
 
 ### `LiabilitiesCurrent`
 - **Meaning:** Liabilities, Current (us-gaap, instant, credit). Total obligations incurred as part of normal operations that are expected to be paid during the following twelve months or within one business cycle, if longer.
 - **Data point definition:** current_liabilities: Total current liabilities as printed on a classified balance sheet. [not applicable: bank,insurer,bdc]; stockholders_equity: Equity attributable to the parent at period end. (+2 more)
 - **Data point:** current_liabilities; total_liabilities; stockholders_equity; total_assets
 - **Rules:** X39; C03; C09; B01; B04; resolver functions resolve; regions; resolve_family
-- **Evidence:** 3903 companies, 42804 served, 32338 proven, 225 certified cells; last verified 2026-11-15
+- **Evidence:** 3903 companies, 42802 served, 32338 proven, 225 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 112 open hit(s) at 11 companies, e.g. DKL current_liabilities 2014-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (112)
 - **Deprecation:** replaces EquityMethodInvestmentSummarizedFinancialInformationCurrentLiabilities@2020; FreshStartAdjustmentIncreaseDecreaseCurrentLiabilities@2021; PostconfirmationCurrentLiabilities@2021; PreconfirmationCurrentLiabilities@2021 (+3 more)
@@ -462,7 +462,7 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Meaning:** Equity, Attributable to Parent (us-gaap, instant, credit). Amount of equity (deficit) attributable to parent. Excludes temporary equity and equity attributable to noncontrolling interest.
 - **Data point definition:** stockholders_equity: Equity attributable to the parent at period end.; total_assets: Total assets as printed. (+1 more)
 - **Data point:** stockholders_equity; total_liabilities; total_assets
-- **Rules:** X78; C06; resolver functions resolve
+- **Rules:** X78; X173; C06; D27; resolver functions resolve
 - **Evidence:** 4597 companies, 42202 served, 22897 proven, 217 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
@@ -473,7 +473,7 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Data point definition:** stockholders_equity: Equity attributable to the parent at period end.; total_liabilities: Total liabilities as printed.
 - **Data point:** total_liabilities; stockholders_equity
 - **Rules:** C03; F02; B25; resolver functions resolve; run; apply_tl_corroboration
-- **Evidence:** 4296 companies, 37519 served, 29466 proven, 176 certified cells; last verified 2026-11-15
+- **Evidence:** 4296 companies, 37521 served, 29466 proven, 176 certified cells; last verified 2026-11-15
 - **Known problems:** filer XBRL error 0000101829-20-000013: RTX (UTX) FY2019 10-K utx-20191231.htm consolidated balance sheet prints Total Liabilities 95,390 (2018: 93,492);  the XBRL tags only the 2018 value (R4.htm show; pattern P07 line_double_count: 210 open hit(s) at 23 companies, e.g. AAMI stockholders_equity 2020-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (210)
 - **Deprecation:** replaces EquityMethodInvestmentSummarizedFinancialInformationLiabilities@2020; FreshStartAdjustmentIncreaseDecreaseLiabilities@2021; PostconfirmationLiabilities@2021; PreconfirmationLiabilities@2021 (+4 more)
@@ -483,7 +483,7 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Data point definition:** accounts_payable: Trade accounts payable at period end. [not applicable: bank]; total_liabilities: Total liabilities as printed.
 - **Data point:** accounts_payable; total_liabilities; role accounts_payable:primary#1
 - **Rules:** B16; B17; B18; B19; family resolve_all.NARROW[accounts_payable]
-- **Evidence:** 3248 companies, 28657 served, 3404 proven, 205 certified cells; last verified 2026-11-15
+- **Evidence:** 3248 companies, 28659 served, 3404 proven, 205 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces AccountsPayableRelatedPartiesCurrent@2023; FreshStartAdjustmentIncreaseDecreaseAccountsPayable@2021; PostconfirmationAccountsPayable@2021; PreconfirmationAccountsPayable@2021
@@ -492,8 +492,8 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Meaning:** Long-Term Debt, Excluding Current Maturities (us-gaap, instant, credit). Amount, after deduction of unamortized premium (discount) and debt issuance cost, of long-term debt classified as noncurrent. Excludes lease obligation.
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
-- **Rules:** D14; resolver functions run
-- **Evidence:** 1771 companies, 14710 served, 203 proven, 10 certified cells; last verified 2026-11-15
+- **Rules:** D14; D23; resolver functions run; d23_tie
+- **Evidence:** 1771 companies, 14714 served, 203 proven, 10 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces NonRecourseDebt@2022
@@ -503,7 +503,7 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
 - **Rules:** D14; resolver functions run
-- **Evidence:** 1475 companies, 8532 served, 5 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 1475 companies, 8534 served, 5 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseCurrentMaturitiesOfLongTermDebt@2021; NonRecourseDebt@2022; PostconfirmationCurrentMaturitiesOfLongTermDebt@2021; PreconfirmationCurrentMaturitiesOfLongTermDebt@2021
@@ -513,7 +513,7 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
 - **Rules:** none
-- **Evidence:** 469 companies, 4417 served, 40 proven, 5 certified cells; last verified 2026-11-15
+- **Evidence:** 468 companies, 4414 served, 40 proven, 5 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -521,8 +521,8 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Meaning:** Short-Term Debt (us-gaap, instant, credit). Reflects the total carrying amount as of the balance sheet date of debt having initial terms less than one year or the normal operating cycle, if longer.
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
-- **Rules:** none
-- **Evidence:** 673 companies, 3681 served, 13 proven, 6 certified cells; last verified 2026-11-15
+- **Rules:** D23; resolver functions d23_tie
+- **Evidence:** 673 companies, 3682 served, 13 proven, 6 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseShortTermBorrowings@2021; PostconfirmationShortTermBorrowings@2021; PreconfirmationShortTermBorrowings@2021
@@ -532,9 +532,9 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Data point definition:** shares_outstanding: Common shares outstanding at period end (all economic classes).
 - **Data point:** shares_outstanding
 - **Rules:** none
-- **Evidence:** 436 companies, 3658 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** pattern P03 share_scale: 5 open hit(s) at 3 companies, e.g. EXE shares_outstanding 2019-12-31 (resolver) (pattern_hits.csv); pattern P04 round_share_count: 22 open hit(s) at 3 companies, e.g. BMY shares_outstanding 2014-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P04 (22); P03 (5)
+- **Evidence:** 436 companies, 3655 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** pattern P03 share_scale: 4 open hit(s) at 2 companies, e.g. KLNG shares_outstanding 2021-12-31 (resolver) (pattern_hits.csv); pattern P04 round_share_count: 22 open hit(s) at 3 companies, e.g. BMY shares_outstanding 2014-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P04 (22); P03 (4)
 
 ### `AccountsPayableAndAccruedLiabilitiesCurrent`
 - **Meaning:** Accounts Payable and Accrued Liabilities, Current (us-gaap, instant, credit). Sum of the carrying values as of the balance sheet date of obligations incurred through that date and due within one year (or the operating cycle, if longer), including liabilities incurred (and for which invoices have typically been receiv...
@@ -550,7 +550,7 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
 - **Data point:** total_debt
 - **Rules:** X57
-- **Evidence:** 717 companies, 2856 served, 22 proven, 3 certified cells; last verified 2026-11-15
+- **Evidence:** 725 companies, 2908 served, 22 proven, 3 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -558,7 +558,7 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Meaning:** Long-Term Debt (us-gaap, instant, credit). Amount, after deduction of unamortized premium (discount) and debt issuance cost, of long-term debt. Excludes lease obligation.
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
-- **Rules:** D11; resolver functions run
+- **Rules:** D11; D23; resolver functions run; d23_tie
 - **Evidence:** 535 companies, 2796 served, 68 proven, 2 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
@@ -569,7 +569,7 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Data point definition:** total_liabilities: Total liabilities as printed.
 - **Data point:** total_liabilities
 - **Rules:** none
-- **Evidence:** 321 companies, 2737 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 321 companies, 2738 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces DueToAffiliateNoncurrent@2023; DueToEmployeesNoncurrent@2023; DueToOfficersOrStockholdersNoncurrent@2023; DueToOtherRelatedPartiesNoncurrent@2023 (+5 more)
@@ -583,15 +583,6 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
-### `LongTermDebtAndCapitalLeaseObligationsCurrent`
-- **Meaning:** Long-Term Debt and Lease Obligation, Current (us-gaap, instant, credit). Amount of long-term debt and lease obligation, classified as current.
-- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
-- **Data point:** total_debt; total_liabilities
-- **Rules:** none
-- **Evidence:** 360 companies, 2587 served, 0 proven, 0 certified cells; last verified 2026-11-02
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
 ### `FinanceLeaseLiabilityCurrent`
 - **Meaning:** Finance Lease, Liability, Current (us-gaap, instant, credit). Present value of lessee's discounted obligation for lease payments from finance lease, classified as current.
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
@@ -601,12 +592,21 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
+### `LongTermDebtAndCapitalLeaseObligationsCurrent`
+- **Meaning:** Long-Term Debt and Lease Obligation, Current (us-gaap, instant, credit). Amount of long-term debt and lease obligation, classified as current.
+- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
+- **Data point:** total_debt; total_liabilities
+- **Rules:** none
+- **Evidence:** 359 companies, 2586 served, 0 proven, 0 certified cells; last verified 2026-11-02
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
 ### `TreasuryStockShares`
 - **Meaning:** Treasury Stock, Shares (Deprecated 2023) (us-gaap, instant). Number of common and preferred shares that were previously issued and that were repurchased by the issuing entity and held in treasury on the financial statement date. This stock has no voting rights and receives no dividends.
 - **Data point definition:** shares_outstanding: Common shares outstanding at period end (all economic classes).
 - **Data point:** shares_outstanding
 - **Rules:** none
-- **Evidence:** 396 companies, 2436 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 396 companies, 2433 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** pattern P04 round_share_count: 1 open hit(s) at 1 companies, e.g. ZBH shares_outstanding 2015-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P04 (1)
 - **Deprecation:** replaced by TreasuryStockCommonShares@2023; TreasuryStockPreferredShares@2023; replaces TreasuryStockNumberOfSharesHeld@2016
@@ -616,7 +616,7 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Data point definition:** stockholders_equity: Equity attributable to the parent at period end.; total_liabilities: Total liabilities as printed.
 - **Data point:** stockholders_equity; total_liabilities
 - **Rules:** none
-- **Evidence:** 605 companies, 2371 served, 2197 proven, 12 certified cells; last verified 2026-11-15
+- **Evidence:** 606 companies, 2372 served, 2197 proven, 12 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces CumulativeEffectOfNewAccountingPrincipleInPeriodOfAdoption@2020; EquityMethodInvestmentSummarizedFinancialInformationEquity@2020; ImpactOfRestatementOnOpeningRetainedEarningsNetOfTax@2020; StockholdersEquityIncludingPortionAttributableToNoncontrollingInterestAdjustedBalance1@2020
@@ -626,7 +626,7 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
 - **Data point:** total_debt
 - **Rules:** none
-- **Evidence:** 378 companies, 2326 served, 4 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 378 companies, 2327 served, 4 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -684,7 +684,7 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
 - **Rules:** none
-- **Evidence:** 152 companies, 998 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 152 companies, 999 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -720,8 +720,8 @@ Resolver resolver-all110-.95. 51 elements named in this card have library knowle
 - **Meaning:** Equity, Attributable to Noncontrolling Interest (us-gaap, instant, credit). Amount of equity (deficit) attributable to noncontrolling interest. Excludes temporary equity.
 - **Data point definition:** stockholders_equity: Equity attributable to the parent at period end.; total_liabilities: Total liabilities as printed.
 - **Data point:** stockholders_equity; total_liabilities
-- **Rules:** none
-- **Evidence:** 134 companies, 563 served, 0 proven, 0 certified cells; last verified -
+- **Rules:** X173
+- **Evidence:** 135 companies, 576 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces EquityMethodInvestmentSummarizedFinancialInformationMinorityInterest@2020; NoncontrollingInterestBalanceSheetLocation@2016

@@ -462,7 +462,7 @@ def test_certify_pass_fail_and_wrong_cik(tmp_path):
         dc.certify("T", "1", cov, Src([fact("Revenues", "100")], years={})).verdict
         == "FAIL"
     )
-    assert "PASS" in dc.render(ok, "2026-11-16")
+    assert "PASS" in dc.render(ok, "2026-11-16", "a")
 
 
 def test_bundle_source_round_trip(tmp_path):
@@ -485,7 +485,9 @@ def test_bundle_source_round_trip(tmp_path):
         dc._lit("x'; drop table y; --")
 
 
-def test_pooled_bound_uses_latest_pass_rows(tmp_path):
+def test_pooled_bound_uses_the_latest_row_of_every_company_whatever_its_verdict(
+    tmp_path,
+):
     reg = tmp_path / "r.csv"
     with open(reg, "w", newline="") as fh:
         w = csv.writer(fh)
@@ -495,7 +497,8 @@ def test_pooled_bound_uses_latest_pass_rows(tmp_path):
         w.writerow(["B", "d", "PASS", "", "", 32, 0, "", ""])
         w.writerow(["C", "d", "FAIL", "", "", 32, 2, "", ""])
     n, k, ub = dc.pooled_bound(reg)
-    assert (n, k) == (64, 0) and ub == pytest.approx(dc.clopper_pearson_upper(0, 64))
+    # A's superseded FAIL row does not count; C's FAIL draw (2 errors) does (audit row 25)
+    assert (n, k) == (96, 2) and ub == pytest.approx(dc.clopper_pearson_upper(2, 96))
 
 
 def test_read_request(tmp_path):
@@ -1474,8 +1477,8 @@ def test_norm_dims_drops_the_statement_prefix_like_fsn():
     )
 
 
-# Dhairya ruling 2026-11-22 (resolver .90 X129): a year hidden because a full-text search of every 10-K and 10-Q
-# found no amount is verified_absent for ANY data point (GILD interest_income FY2015-21, CRWD FY2018-20).
+# Founder 2026-12-25 (doc 02, "open the 192 hides"): a search sentence hides nothing. It supersedes the search-quote half
+# of the 2026-11-22 NOT DISCLOSED ruling (these tests encoded it).
 GILD_SEARCH = (
     "HIDE never_reported for FY2019: no 10-K or 10-Q states a FY2019 interest-income amount. EDGAR full-text search "
     'ciks=0000882095 forms=10-K q="interest income": 6 hits = FY2015, FY2021 10-Ks; '
@@ -1500,48 +1503,28 @@ def _va(evidence, dp="interest_income"):
     )
 
 
-def test_search_evidenced_verified_absent_year_passes_for_any_data_point():
-    """Mutation: drop search_evidenced_absent from line_tested_hide (or the check_hide_reasons exemption) -> FAIL."""
-    hid = _va(GILD_SEARCH)
-    assert dc.check_hide_reasons([hid]) == []
-    ye = {"A": ["2019-12-31|4"]}
-    (f,) = dc.check_hidden_years([hid], ye, {"A": {"Assets"}})
-    assert f.severity == "INFO" and "search-evidenced" in f.detail
-
-
-def test_unevidenced_verified_absent_year_off_the_allowlist_still_fails():
+def test_a_verified_absent_year_off_the_allowlist_fails_whatever_its_search_sentence_says():
     ye = {"A": ["2019-12-31|4"]}
     for ev in (
         "",
         "absent in own filing",
         "EDGAR full-text search q=interest income: 6 hits",
+        GILD_SEARCH,
     ):
         hid = _va(ev)
         assert [f.severity for f in dc.check_hide_reasons([hid])] == ["FAIL"]
         assert [f.severity for f in dc.check_hidden_years([hid], ye, {})] == ["FAIL"]
-    # the search quote never rescues another hide class
-    other = dc.Cell(
-        "interest_income",
-        "2019",
-        "2019-12-31",
-        dc.HIDDEN_YEAR,
-        None,
-        "",
-        "",
-        "",
-        (),
-        "structural_not_presented",
-        "structural_not_presented",
-        evidence=GILD_SEARCH,
-    )
-    assert [f.severity for f in dc.check_hidden_years([other], ye, {})] == ["FAIL"]
 
 
-def test_search_evidenced_verified_absent_year_fails_when_a_presenting_filing_prints_the_line():
-    hid = _va(GILD_SEARCH)
+def test_an_allowlisted_absent_year_is_still_judged_by_the_printed_line():
+    # the structural side of the boundary: allowlist + no presenting filing prints the line stays a valid hide
     ye = {"A": ["2019-12-31|4"], "B": ["2020-12-31|4", "2019-12-31|4"]}
-    (f,) = dc.check_hidden_years([hid], ye, {"B": {"InvestmentIncomeInterest"}})
-    assert f.severity == "FAIL" and "prints the line" in f.detail
+    hid = _va("", dp="dividends_paid")
+    assert dc.check_hide_reasons([hid]) == []
+    (ok,) = dc.check_hidden_years([hid], ye, {"B": {"Assets"}})
+    assert ok.severity == "INFO" and "allowlisted" in ok.detail
+    (bad,) = dc.check_hidden_years([hid], ye, {"B": {"PaymentsOfDividendsCommonStock"}})
+    assert bad.severity == "FAIL" and "prints the line" in bad.detail
 
 
 def test_read_coverage_carries_the_evidence_column(tmp_path):
@@ -1569,17 +1552,7 @@ def test_read_coverage_carries_the_evidence_column(tmp_path):
             ]
         )
     (c,) = dc.read_coverage(p)
-    assert c.evidence == GILD_SEARCH and dc.search_evidenced_absent(c)
-
-
-def test_full_search_test_matches_the_export_s():
-    """The export (mapper.top100_coverage, which imports this module) hides with the same test; keep them in step."""
-    src = (
-        Path(__file__).resolve().parents[2]
-        / "src/scrooner_pipeline/mapper/top100_coverage.py"
-    ).read_text()
-    assert f'r"{dc._FULL_SEARCH_RE.pattern}"' in src
-    assert f'r"{dc._NO_AMOUNT_RE.pattern}"' in src
+    assert c.evidence == GILD_SEARCH
 
 
 # ---------------------------------------------------------------- resolver .92 X130 included_in hides
@@ -1647,57 +1620,6 @@ def test_included_in_hidden_year_is_info_and_unevidenced_still_fails():
     ] == ["INFO"]
     # the target is not shown that year: the printed-line test applies and FAILs
     assert dc.check_hidden_years([old_opex, yr], ye, lines)[0].severity == "FAIL"
-
-
-def test_not_disclosed_search_must_cover_every_presenting_filing():
-    """doc 02 (850315d0): NOT DISCLOSED needs every presenting 10-K and 10-Q searched; the quote names the scope."""
-    ev_ok = 'EDGAR full-text search ciks=0000882095 forms=10-K 2015-01-01..2026-11-22 q="interest income": finds no FY2018 amount'
-    shown = cell(
-        dp="interest_income", tag="InvestmentIncomeNonoperating", pe="2024-12-31"
-    )
-
-    def hid(ev, dp="interest_income"):
-        return dc.Cell(
-            dp,
-            "2018",
-            "2018-12-31",
-            dc.HIDDEN_YEAR,
-            None,
-            "",
-            "",
-            "",
-            (),
-            "x",
-            "verified_absent",
-            evidence=ev,
-        )
-
-    ye = {"A": ["2018-12-31|4", "2018-12-31|0"]}
-    assert [
-        f.severity for f in dc.check_hidden_years([shown, hid(ev_ok)], ye, {}, "882095")
-    ] == ["INFO"]
-    other_cik = ev_ok.replace("0000882095", "0000012927")
-    assert [
-        f.severity
-        for f in dc.check_hidden_years([shown, hid(other_cik)], ye, {}, "882095")
-    ] == ["FAIL"]
-    no_10k = ev_ok.replace("forms=10-K", "forms=8-K")
-    assert [
-        f.severity
-        for f in dc.check_hidden_years([shown, hid(no_10k)], ye, {}, "882095")
-    ] == ["FAIL"]
-    # an instant needs the 10-Qs in scope too (they present the prior year-end column)
-    inst = [
-        cell(
-            dp="accounts_receivable",
-            tag="AccountsReceivableNetCurrent",
-            pe="2024-12-31",
-        ),
-        hid(ev_ok, "accounts_receivable"),
-    ]
-    assert [f.severity for f in dc.check_hidden_years(inst, ye, {}, "882095")] == [
-        "FAIL"
-    ]
 
 
 # ---- restatement census (decision 12, 2026-11-29): the latest FACE-COLUMN filing rebuilds the cell

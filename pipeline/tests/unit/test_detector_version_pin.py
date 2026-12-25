@@ -89,9 +89,57 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # derived_parts (its owner; it also loads the derived-not-printed family's concepts). Its body leaves the floor hash; the
 # verdicts that change are the rule's (cells with no proof row before, and the derived FY/instant cells it selects;
 # legacy_version 0, so the rule-scoped re-prove selects exactly them).
-PINNED_HASH = "c10a6fcac63ff9a4e8fdd84804600f10d34603c68078586f67796ccac6afb774"
+# 2026-12-25 (reporting currency, work/reporting-currency-2): re-pinned at the same floor and the same rule versions (component_parts
+# stays v3, cf_period_column v1). The proof now reads the filing's ONE currency (FilingStructure.currency, set by fsn_db.filing_currency) instead of the
+# literal "USD" in find_value / uom_matches / _finish / dims; while common/reporting_currency.USD_LAYER_SERVES is False that currency
+# is always "USD", so every verdict is unchanged (test_proof_native_currency pins the switch-off path). When the switch is flipped,
+# non-USD filings are proved for the first time: bump DETECTOR_VERSION in that same change (re-proves every cell).
+# 2026-12-25 (RULEBOOK D21, VIAV): re-pinned at the same floor; common/instance_facts.py also reads the committed
+# sale-leaseback evidence (SaleLeasebackTransactionDescriptionAxis members) and perimeter.instance_missing skips any axis but
+# BalanceSheetLocation. No existing verdict changes: a lookup hits the new rows only for a part naming their segments (no
+# claim carried one before), and no transaction member ever read as an outside-debt location (names hold no 'Liabilit').
+# 2026-12-25 (throughput, audit row 18): re-pinned at the same floor; proof/runner.py and proof/shown.py read one company's
+# resolver files (structural_direct.claims_for) instead of parsing the whole directory. Same claims, no verdict changes
+# (test_resolver_per_company_read.py).
+# 2026-12-25 (merge of the two re-pins above: reporting currency + audit row 18): the combined tree of both; same floor.
+# 2026-12-25 (merge): also common/authority.py FaceIndex.statement_filing answers from a column index instead of walking
+# every print (speed only). Same filing: tests/unit/test_statement_filing_index.py compares it with the walk, and one
+# company's 1,707 proof rows (CIK 0000882184) came out identical before and after.
+# 2026-12-25 (audit row 27): re-pinned at the same floor; prove.py imports TEXT_NOT_STORED. The verdicts that change are
+# rules stated_zero and text_stated (v2), which own the changed code and select exactly their own cells.
+# 2026-12-25 (rule filer_calc_omits_face_line): re-pinned at the same floor. The verdicts that change are the new rule's
+# (legacy_version 0; it owns face_gap_tie, apply_face_gaps and mark_face_gaps); outside those, the change is its
+# constants, the CheckRow.face_gap slot and the two calls into it.
+# 2026-12-25 (face_gap_tie review fix: lines count only after the liabilities section): re-pinned at the same floor;
+# outside the rule's owners the change is its _EQUITY_SIDE constant.
+# 2026-12-25 (AES / MKTX quarter cells): re-pinned at the same floor. The changed verdicts are owned by four new rules
+# (computed_quarter_source, quarter_from_ytd, equity_statement_column, prior_quarter_vintage; all legacy_version 0) and by
+# resolver_beats_combined v7 (load_shown reads source fact periods). Outside their owners only the call sites and the
+# Shown.computed_source field changed; no verdict a rule does not select.
+# 2026-12-26 (merge of the two re-pins above): the combined tree of both; same floor, no new rule.
+PINNED_HASH = "aa124126f707f8e1dfb44e56093eb71feef31e3fb23cf59dc99fe020fe153b39"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "filer_calc_omits_face_line": (
+        1,
+        "ee71d801e8893272f9f05556654ffba49978c9acc25942080131d5aaaea0b725",
+    ),
+    "prior_quarter_vintage": (
+        1,
+        "bb8656b07c09999cecaa21ea270235020da06cd3b93f295b76c99f1b9b0f6599",
+    ),
+    "equity_statement_column": (
+        1,
+        "29d3267b746729670b4d2eae1d2527b99eae8eb023547a8c25d8c266f24e4ab5",
+    ),
+    "quarter_from_ytd": (
+        1,
+        "9d41e2241036edf8ae346b68804a036a8f4116b1349cc31efefad032c5c368de",
+    ),
+    "computed_quarter_source": (
+        1,
+        "5353ccf7ebc629d4733cc03a3f4731764a9e2ae6a3196ef2af1f9b5e2e39a918",
+    ),
     "perimeter": (
         3,
         "7e177e3fa2d7ff34d44edbf1f530362d4e0107f36d659a57131c8b48acff9e3a",
@@ -126,7 +174,7 @@ RULE_PINS = {
     ),
     "component_parts": (
         3,
-        "8238832bae65593ba5beaf09b8832bc840d6f436be7af1c0e86d419b004bf94c",
+        "1fb6ae2f7a23f4ae3e8a3f005b2f09e454bbb4579e151d380e3fd40c891cb8c6",
     ),
     "non_interest_band": (
         1,
@@ -137,8 +185,8 @@ RULE_PINS = {
         "749f4d585ca3f87988255c6e2fc9720f404403f8192015a983e7480ea6eef2f7",
     ),
     "resolver_beats_combined": (
-        6,
-        "9ec92926c5cb7ffb09835bcd2108f895c94f161cf023c951ebbb73ab5b743b11",
+        7,
+        "0b7b97499dad3fbbc5b4e8bbef277ac703b058b6a02c37ad3e7fff23b5846afd",
     ),
     "authority_tag_sum": (
         2,
@@ -161,16 +209,16 @@ RULE_PINS = {
         "a0680a9dd345c1e43f261f5a685ac97466d047564527d875e30ff4e55918d364",
     ),
     "stated_zero": (
-        1,
-        "c69cb33c7d31bdd099334c657ac49296a6c3a9150c0e69466be406db9fdc6b5f",
+        2,
+        "5dc5bf96d902ea01c6c04d749e32e143108baa75e1e80012cb5d758b9681eb80",
     ),
     "text_stated": (
-        1,
-        "4c0d6c12693cd5225b11b41d775bc64af17234db1efd2e27390d14320abd2059",
+        2,
+        "9baefb34e5e3fd4bca1204e7a2bbafe0f043ce2a506d40c931cb8ed60d091d6d",
     ),
     "cf_period_column": (
         1,
-        "9484e8892325265ebcf3b0c70e3ac0d78674a8b352f75667f1ab5ae282cf5b91",
+        "d4b9fc61c6d1c744d50aca90d7a026c34602bd4bd29187f88f41f474f9a46483",
     ),
     "debt_composition": (
         1,
@@ -190,6 +238,10 @@ RULE_PINS = {
 # So a bump is not done when this pin is re-set: it is done when the re-prove has run (the component_parts v1->v3 bumps
 # left ~460 PROVEN cells reported as missing proof, open shown 1,485 -> 1,648, values unchanged).
 RULE_VERSIONS = {
+    "prior_quarter_vintage": 1,
+    "equity_statement_column": 1,
+    "quarter_from_ytd": 1,
+    "computed_quarter_source": 1,
     "role_label_fit": 1,
     "claim": 1,
     "period_length": 1,
@@ -206,17 +258,18 @@ RULE_VERSIONS = {
     "non_interest_band": 1,
     "filer_xbrl_correction": 1,
     "quarantine_lifted": 1,
+    "filer_calc_omits_face_line": 1,
     "perimeter": 3,
     "identities": 1,
     "component_sum_authority": 3,
-    "resolver_beats_combined": 6,
+    "resolver_beats_combined": 7,
     "authority_tag_sum": 2,
     "authority_copy_role": 3,
     "printed_zero_note": 1,
     "element_family": 1,
     "split_parts": 2,
-    "stated_zero": 1,
-    "text_stated": 1,
+    "stated_zero": 2,
+    "text_stated": 2,
     "debt_composition": 1,
     "identity_costs_and_expenses": 1,
     "perimeter_family_total": 3,

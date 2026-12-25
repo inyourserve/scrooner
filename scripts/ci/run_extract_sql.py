@@ -22,7 +22,13 @@ import hashlib
 import json
 import os
 import re
+import sys
 from decimal import Decimal
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'pipeline' / 'src'))
+
+from scrooner_pipeline.common import handoff  # noqa: E402
 
 LEAD_SET = re.compile(r"\A\s*(?:--[^\n]*\n\s*)*(set\s+statement_timeout\s*=\s*'\d+s'\s*;)", re.I)
 MAX_TIMEOUT_S = 900
@@ -242,7 +248,7 @@ def ciks_from_csv(path, conn_factory=connect):
     """CIKs of one csv, or of every *.csv in a directory (the per-company resolver files
     data-team/tags/line_map/resolver/<TICKER>.csv since 75175bed; the single resolver-all110 file no longer exists)."""
     if os.path.isdir(path):
-        files = sorted(glob.glob(os.path.join(path, '*.csv')))
+        files = [str(p) for p in handoff.files(path)]
         if not files:
             raise SystemExit(f'no csv in {path}')
         return sorted({c for f in files for c in ciks_from_csv(f, conn_factory)}, key=int)

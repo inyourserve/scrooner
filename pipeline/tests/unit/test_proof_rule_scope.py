@@ -109,6 +109,10 @@ def _stored(i, sh, dv=FLOOR, rec="legacy"):
         sh.period_end,
         dv,
         checks,
+        sh.value,
+        sh.accession,
+        PROVEN,
+        None,
     )
 
 

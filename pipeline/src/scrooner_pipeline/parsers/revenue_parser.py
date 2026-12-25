@@ -63,6 +63,7 @@ from decimal import Decimal
 import psycopg
 import structlog
 
+from scrooner_pipeline.common.served_names import served_name
 from scrooner_pipeline.common.errors import safe_rollback
 from scrooner_pipeline.common.sec_client import SECClient
 from scrooner_pipeline.segments.segment_revenue import (
@@ -406,7 +407,7 @@ def find_gap_companies(
               {cik_filter}
             order by c.cik
             """,
-            (CONCEPT_NAME, CONCEPT_NAME, PARSER_NAME, *params),
+            (served_name(CONCEPT_NAME), CONCEPT_NAME, PARSER_NAME, *params),
         )
         return cur.fetchall()
 

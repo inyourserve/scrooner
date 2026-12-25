@@ -22,7 +22,10 @@ from decimal import Decimal
 import psycopg
 import structlog
 
+from scrooner_pipeline.common import usd_guard
+from scrooner_pipeline.mapper import shown_source
 from scrooner_pipeline.common.errors import log_error, safe_rollback
+from scrooner_pipeline.mapper.served_inputs import metrics_to_keep
 
 logger = structlog.get_logger()
 
@@ -51,11 +54,11 @@ def calculate_tax_reconciliation_for_company(
     id_to_name = {v: k for k, v in concept_ids.items()}
     with conn.cursor() as cur:
         cur.execute(
-            """
+            f"""
             select cf.canonical_concept_id, cf.period_id, cf.value, p.start_date, p.end_date, p.fiscal_period
-            from analytics.canonical_fact cf
+            from {shown_source.fact_relation()} cf
             join core.period p on p.id = cf.period_id
-            where cf.company_id = %s and cf.canonical_concept_id = any(%s)
+            where cf.company_id = %s{shown_source.value_filter()} and cf.canonical_concept_id = any(%s)
             """,
             (company_id, list(concept_ids.values())),
         )
@@ -132,6 +135,8 @@ def calculate_tax_reconciliation_for_company(
             }
         )
 
+    if metrics_to_keep(conn, company_id, [metric_id], rows, "true"):
+        return {"computed": 0, "null": 0}
     with conn.cursor() as cur:
         cur.execute(
             "delete from analytics.metric_value where company_id = %s and metric_definition_id = %s",
@@ -149,6 +154,7 @@ def calculate_tax_reconciliation_for_company(
                 """,
                 rows,
             )
+        usd_guard.enforce(conn, company_id)
         conn.commit()
 
     computed = sum(1 for r in rows if r["value"] is not None)

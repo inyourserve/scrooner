@@ -46,6 +46,10 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci/heavy_job_guard.sh wait-for-write 330
+      - name: CI is green for this code (before any production write)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/heavy_job_guard.sh require-green
 
   filing-index:
     needs: wait-for-fsn-write
@@ -142,6 +146,9 @@ jobs:
           # the FSN write owns (the hybrid is their only writer); derived metrics still recompute for
           # every company. Turn on together with FSN_NIGHTLY_STAGE=write, never before (founder's typed words).
           HYBRID_NEW_PATH: ${{ vars.HYBRID_NEW_PATH || 'off' }}
+          # issued in-session by db/connection.apply_session_timeout. Without it the pooler's 2 minutes apply, and
+          # facts/dedupe for the largest filers (Citigroup, Duke) timed out into dead letters on 2026-12-24.
+          PGOPTIONS: "-c statement_timeout=600000"
         run: pipeline/scripts/reprocess_recent_filers.sh
 
   operational-gate:

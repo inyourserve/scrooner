@@ -1,0 +1,164 @@
+"""A non-USD reporter yields no USD money metric (common/usd_guard.py)."""
+
+import re
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+import scrooner_pipeline
+from scrooner_pipeline.common import usd_guard
+from scrooner_pipeline.screener import missing_reasons, resolve
+
+CAD_CO, USD_CO = 241, 5
+METRICS = {
+    1: "ebitda",
+    2: "ev_ebitda",
+    3: "gross_margin",
+    4: "market_cap",
+    5: "unknown_metric",
+}
+WITHHELD_IDS = {1, 2, 5}
+
+
+class _Cursor:
+    def __init__(self, conn):
+        self.conn, self.rows, self.rowcount = conn, [], 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def execute(self, sql, params=None):
+        c = self.conn
+        c.log.append((sql, params))
+        if (
+            "from unnest(%(ids)s::bigint[]) as c(cid)\ncross join lateral (\n    select f.id"
+            in sql
+        ):
+            self.rows = [(i, c.fsn[i]) for i in params["ids"] if i in c.fsn]
+        elif "from core.fact" in sql:
+            self.rows = [(i, u) for i in params["ids"] for u in c.core.get(i, ())]
+        elif "update analytics.metric_value" in sql:
+            self.rows, self.rowcount = [], 2
+        elif "metric_name <> all(%s)" in sql:
+            ids, safe = params
+            self.rows = [(i,) for i in ids if METRICS[i] not in safe]
+        else:
+            raise AssertionError(sql)
+
+    def fetchall(self):
+        return self.rows
+
+
+class _Conn:
+    def __init__(self, fsn=None, core=None):
+        self.fsn, self.core, self.log = fsn or {}, core or {}, []
+
+    def cursor(self):
+        return _Cursor(self)
+
+    def updates(self):
+        return [p for s, p in self.log if "update analytics.metric_value" in s]
+
+
+def test_neutral_set_holds_no_money_and_no_price_ratio():
+    neutral = usd_guard.currency_neutral_metrics()
+    for name in (
+        "ebitda", "fcf", "net_cash", "working_capital", "book_value_per_share", "fcf_per_share",
+        "cash_returned_to_shareholders", "ev_ebitda", "ev_sales", "trailing_pe", "price_to_sales",
+        "price_to_book", "dividend_yield", "buyback_yield", "total_shareholder_yield", "fcf_yield",
+        "peg_ratio", "ar_change_reconciliation_gap", "net_interest_income",
+    ):  # fmt: skip
+        assert name not in neutral, name
+    for name in (
+        "gross_margin",
+        "roe",
+        "current_ratio",
+        "revenue_growth_yoy",
+        "market_cap",
+    ):
+        assert name in neutral, name
+
+
+def test_enforce_blanks_a_cad_company_and_leaves_usd_alone():
+    conn = _Conn(fsn={CAD_CO: "CAD", USD_CO: "USD"})
+    assert usd_guard.enforce(conn, USD_CO) == 0
+    assert conn.updates() == []
+    usd_guard.enforce(conn, CAD_CO)
+    ((reason, company_id, neutral),) = conn.updates()
+    assert (reason, company_id) == ("non_usd_reporting", CAD_CO)
+    assert "ebitda" not in neutral and "gross_margin" in neutral
+
+
+@pytest.mark.parametrize(
+    "units,expected",
+    [
+        (["cad"], "CAD"),
+        (["cny", "usd"], "CNY"),
+        (["usd"], None),
+        (["shares"], None),
+        ([], None),
+    ],
+)
+def test_filer_without_an_fsn_annual_report_is_read_from_core(units, expected):
+    conn = _Conn(core={7: units})
+    assert usd_guard.non_usd_companies(conn, [7]).get(7) == expected
+
+
+def test_screener_never_resolves_a_cad_amount():
+    conn = _Conn(fsn={CAD_CO: "CAD", USD_CO: "USD"})
+    result = {
+        (cid, mid): {"value": Decimal("7909000000"), "is_null_reason": None}
+        for cid in (CAD_CO, USD_CO)
+        for mid in METRICS
+    }
+    hidden = resolve._suppress_non_usd(conn, result, list(METRICS))
+    assert hidden == len(WITHHELD_IDS)
+    for (cid, mid), data in result.items():
+        gone = cid == CAD_CO and mid in WITHHELD_IDS
+        assert (data["value"] is None) is gone, (cid, mid)
+        assert data["is_null_reason"] == ("non_usd_reporting" if gone else None)
+
+
+def test_resolve_applies_the_rule(monkeypatch):
+    seen = []
+    monkeypatch.setattr(resolve, "_suppress_non_usd", lambda *a: seen.append(a) or 0)
+    monkeypatch.setattr(resolve, "_suppress_for_banks", lambda *a: 0)
+    monkeypatch.setattr(resolve, "_suppress_stale", lambda *a: 0)
+
+    class Plain(_Conn):
+        def cursor(self):
+            cur = _Cursor(self)
+            cur.execute = lambda *a: None
+            return cur
+
+    resolve.resolve_most_recent_values(Plain(), [1], as_of=date(2026, 12, 25))
+    assert len(seen) == 1
+
+
+def test_the_reason_has_its_own_label():
+    entry = missing_reasons.reason_entry("non_usd_reporting")
+    assert entry["label"].startswith("Reported in a non-USD currency")
+
+
+def test_every_metric_value_writer_enforces_the_guard():
+    root = Path(scrooner_pipeline.__file__).parent
+    writers = [
+        p
+        for p in root.rglob("*.py")
+        if re.search(r"insert\s+into\s+analytics\.metric_value\b", p.read_text())
+        and p.name
+        != "shown_path_dry_run.py"  # intercepts the statements, writes nothing
+    ]
+    assert len(writers) >= 10
+    for path in writers:
+        text = path.read_text()
+        start = re.search(r"insert\s+into\s+analytics\.metric_value\b", text).start()
+        tail = text[start:]
+        assert re.search(
+            r"usd_guard\.enforce\(conn, company_id\)\n\s+conn\.commit\(\)", tail
+        ), path.name

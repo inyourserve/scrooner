@@ -373,7 +373,7 @@ POPULATION_QUERIES = {
             from analytics.canonical_fact cf
             join analytics.canonical_concept cc on cc.id = cf.canonical_concept_id
             join core.period p on p.id = cf.period_id
-            where cc.name = 'dividends_per_share' and p.fiscal_period = 'FY'
+            where cc.name = 'dividends_per_share_resolved' and p.fiscal_period = 'FY'
         )
         select distinct c.id from core.company c
         where c.status = 'active' and (
@@ -405,8 +405,7 @@ POPULATION_QUERIES = {
         join analytics.canonical_concept cc on cc.id = cf.canonical_concept_id
         join core.company c on c.id = cf.company_id
         where c.status = 'active'
-          and cc.name in ('dividends_paid', 'dividends_paid_resolved',
-                           'dividends_per_share', 'dividends_per_share_resolved')
+          and cc.name in ('dividends_paid_resolved', 'dividends_per_share_resolved')
     """,
     "buyback_company": """
         with latest_bb as (

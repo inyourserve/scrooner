@@ -14,12 +14,17 @@ usage: orchestrator_publish.py PARTS_DIR [--repo .] [--run-url URL] [--retries 3
 
 import argparse
 import json
+import os
 import random
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "pipeline" / "src"))
+
+from scrooner_pipeline.common import handoff  # noqa: E402
 
 
 def git(repo, *a, check=True):
@@ -55,14 +60,11 @@ def apply(repo: Path, parts: Path) -> list[str]:
             tk, n = d["ticker"], int(d["open"])
             if not tk or any(ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-" for ch in tk):
                 raise ValueError(f"bad ticker {tk!r}")
-            f = repo / "data-team/strategy/open-shown" / f"{tk}.csv"
+            name = f"{tk}.csv"
             if n > 0:
-                f.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(pub / "open-shown.csv", f)
-                paths.append(str(f.relative_to(repo)))
-            elif f.exists():
-                f.unlink()
-                paths.append(str(f.relative_to(repo)))
+                paths += handoff.write(repo, "open-shown", name, pub / "open-shown.csv")
+            elif handoff.exists(repo / handoff.SETS["open-shown"] / name):
+                paths += handoff.write(repo, "open-shown", name, None)
         if cv is not None:
             r = subprocess.run([sys.executable, "-I", "scripts/ci/top100_coverage_merge.py", "--from", str(cv), "--into",
                                 "data-team/strategy", "--company-ids", cid, "--summary-only"], cwd=repo, capture_output=True, text=True)
@@ -98,6 +100,10 @@ def publish(repo: Path, parts: Path, run_url: str = "", retries: int = 30, push:
             if not push:
                 return "committed (no push)"
             git(repo, "push", "-q", "origin", "HEAD:main")
+            requests = [p for p in paths if p.startswith("data-team/strategy/approvals/requests/")]
+            if requests and os.environ.get("GITHUB_OUTPUT"):  # the workflow dispatches the judge on this
+                with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+                    fh.write(f"requests={len(requests)}\n")
             return "pushed"
         except RuntimeError as e:
             last = str(e)

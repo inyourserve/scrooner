@@ -322,3 +322,9 @@ cik,adsh,instance,ddate,tag,balance_sheet_location_member,value,decimals,r_page
 0001413329,0001413329-20-000007,pm123119form10kwrapinc_htm.xml,2018-12-31,CapitalLeaseObligationsNoncurrent,,33000000,-6,
 0001744489,0001744489-19-000225,fy2019q410k_htm.xml,2019-09-28,CapitalLeaseObligationsCurrent,,5000000,-6,
 0001744489,0001744489-19-000225,fy2019q410k_htm.xml,2019-09-28,CapitalLeaseObligationsNoncurrent,,146000000,-6,
+0001673358,0001564590-17-003681,yumc-20161231.xml,2016-12-31,CapitalLeaseObligationsCurrent,yumc:AccountsPayableAndOtherCurrentLiabilitiesMember,1000000,-6,R69.htm
+0001673358,0001564590-17-003681,yumc-20161231.xml,2015-12-31,CapitalLeaseObligationsCurrent,yumc:AccountsPayableAndOtherCurrentLiabilitiesMember,1000000,-6,R69.htm
+0001673358,0001564590-18-003524,yumc-20171231.xml,2017-12-31,CapitalLeaseObligationsCurrent,yumc:AccountsPayableAndOtherCurrentLiabilitiesMember,1000000,-6,R67.htm
+0001673358,0001564590-18-003524,yumc-20171231.xml,2016-12-31,CapitalLeaseObligationsCurrent,yumc:AccountsPayableAndOtherCurrentLiabilitiesMember,1000000,-6,R67.htm
+0001673358,0001564590-19-004944,yumc-20181231.xml,2018-12-31,CapitalLeaseObligationsCurrent,yumc:AccountsPayableAndOtherCurrentLiabilitiesMember,2000000,-6,R69.htm
+0001673358,0001564590-19-004944,yumc-20181231.xml,2017-12-31,CapitalLeaseObligationsCurrent,yumc:AccountsPayableAndOtherCurrentLiabilitiesMember,1000000,-6,R69.htm

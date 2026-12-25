@@ -62,7 +62,7 @@ import math
 import random
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from functools import cache
@@ -74,7 +74,7 @@ from scrooner_pipeline.common.polarity import is_fixed_positive
 if TYPE_CHECKING:  # import cycle: display_cert imports this module
     from scrooner_pipeline.certification.display_cert import Cell
 
-CHECKER_VERSION = "draw_check@6"  # @6: compound R-page locators parse; @5: calc children all admitted, claim needs a presented gated label; @4: calc totals, registry period type, claimed element (2026-11-29 reads); @3: three-source agreement; @2: fixes from the 2026-11-24 reads
+CHECKER_VERSION = "draw_check@11"  # @11: the two 2026-12-25 "@10" rule sets together (quarter cells checked against 3-month facts and stated inputs; the @7-@10 guards, run on printed quarters too); @10: a quarter rebuilt by subtraction is a match only when no sibling line of the family is left out on the face (AR capex, CIEN D&A), else NEEDS_READ; @9: temporary equity read from the balance sheet face (no tag list), an unclassified line there -> NEEDS_READ; capitalized interest is interest, an unknown interest label -> NEEDS_READ; redeemable/nominal/preferred classes are not shares outstanding, Up-C Class B needs pairing evidence; a derived subtotal needs every face line of its band counted or excluded (dimension-only lines included); share and per-share matches need the EPS x shares and scale cross-checks; quarter subtraction and revenue - cost of revenue are recomputed exactly from the faces; @8: other_income identity uses only printed interest lines (a net line is a subtotal only if it equals the lines above), an interest fact not on the face is never subtracted, ambiguous interest sign/role -> NEEDS_READ; @7: a derived cell's parts must also be the full set of the filing's face lines of the role (derived_complete), else NEEDS_READ; @6: compound R-page locators parse; @5: calc children all admitted, claim needs a presented gated label; @4: calc totals, registry period type, claimed element (2026-11-29 reads); @3: three-source agreement; @2: fixes from the 2026-11-24 reads
 AUTO_MATCH = "AUTO_MATCH"
 AUTO_MISMATCH = "AUTO_MISMATCH"
 NEEDS_READ = "NEEDS_READ"
@@ -490,11 +490,47 @@ TOTAL_EQUITY = (
     "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
     "StockholdersEquity",
 )
-TEMP_EQUITY = (
-    "TemporaryEquityCarryingAmountAttributableToParent",
-    "TemporaryEquityCarryingAmountIncludingPortionAttributableToNoncontrollingInterest",
-    "RedeemableNoncontrollingInterestEquityCarryingAmount",
+# Temporary (mezzanine) equity is read from the balance sheet face (_temporary_equity), never from a list of tags
+# (draw_check@9: MCK 2026 tags it RedeemableNoncontrollingInterestEquityCommonCarryingAmount, which no list held).
+_TEMP_TAG = re.compile(r"^(TemporaryEquity|Redeemable)")
+_TEMP_NOT_AMOUNT = re.compile(
+    r"Shares|PerShare|ParOrStated|LiquidationPreference|Liabilit|Abstract$|Member$"
 )
+_TEMP_LABEL = re.compile(
+    r"redeemable|temporary equity|mezzanine|subject to (possible )?redemption"
+)
+_LIABILITY_LINE = re.compile(
+    r"liabilit|debt|payable|borrowing|accrued|accrual|deferred|obligation|reserve|deposit|notes?\b|loans?\b|"
+    r"line of credit|commercial paper|unearned|advances?\b|taxes|pension|benefits|compensation|due to|warrant|"
+    r"self insurance|contingen|debentures"
+)
+_EQUITY_TAG = re.compile(
+    r"^(StockholdersEquity|PartnersCapital|MembersEquity|CommonStock|PreferredStock|CommonUnit|LimitedPartners|"
+    r"GeneralPartner|AdditionalPaidInCapital|RetainedEarnings)"
+)
+_EQUITY_HEADING = re.compile(
+    r"(stockholders|shareholders|shareowners|members|partners).*(equity|deficit|deficiency|capital|investment)|"
+    r"^(equity|deficit)$"
+)
+# Capitalized interest, "interest during construction" and the DEBT part of AFUDC are interest (ruling 2026-12-25;
+# the equity part of AFUDC is not).
+_CAP_INTEREST = re.compile(
+    r"capitali[sz]ed interest|interest capitali[sz]ed|interest (charged )?(during|to) construction|"
+    r"allowance for borrowed funds|borrowed funds used during construction|afudc (debt|borrowed)|(debt|borrowed) afudc"
+)
+# the interest lines the band rule knows; any other face label with "interest" sends a match to a read
+_KNOWN_INTEREST = re.compile(
+    r"interest (income|expense|and dividend|and debt|and investment|and other|cost|earned|charges)|"
+    r"(net|total|other|dividends? and|investment and) interest|^interest( net)?( income| expense)?( net)?$|"
+    r"(income|expenses?) (from |on |of )?interest|investment (and other )?income|interest dividends?|dividends? interest"
+)
+
+
+def _capitalized_interest(label: str) -> bool:
+    lab = _norm_label(label)
+    return bool(_CAP_INTEREST.search(lab)) and not re.search(
+        r"net of|^interest expense(?! capitali)", lab
+    )
 
 
 # A tag that holds the data point only when the filing prints it with this label (normalized, _norm_label).
@@ -628,8 +664,10 @@ from fsn.filing f
 join fsn.value v on v.filing_id = f.id
 join fsn.tag t on t.id = v.tag_id
 join fsn.dim d on d.id = v.dim_id
-where f.accession = any(%(acc)s) and v.qtrs in (0, 4) and coalesce(v.coreg, '') = '' and v.value is not null
-  and exists (select 1 from unnest(%(pe)s::date[]) p(d) where v.ddate between p.d - 7 and p.d + 7)
+where f.accession = any(%(acc)s) and v.qtrs in (0, 1, 2, 3, 4) and coalesce(v.coreg, '') = '' and v.value is not null
+  and exists (select 1 from unnest(%(pe)s::date[]) p(d)
+              where v.ddate between p.d - 7 and p.d + 7
+                 or (v.qtrs between 1 and 3 and v.ddate between p.d - 105 and p.d - 75))
 """
 FILING_LINE_SQL = """
 select f.accession, t.tag, l.report, l.stmt, coalesce(l.plabel, ''), coalesce(l.line, 0), coalesce(l.negating, false)
@@ -781,16 +819,37 @@ class Filing:
         lines: list[FilingLine],
         calc: Iterable[CalcArc] = (),
     ):
-        self.facts = [f for f in facts if usd_unit(f.uom)]
+        usd = [f for f in facts if usd_unit(f.uom)]
+        # the annual and instant checks see qtrs 0 and 4 only; the 1-3 quarter durations serve the quarter cells
+        self.facts = [f for f in usd if f.qtrs in (0, 4)]
+        self.partial = [f for f in usd if f.qtrs in (1, 2, 3)]
+        self._calc_arcs = list(calc)
+        self._quarter: Filing | None = None
         self.lines = lines
         self._printed: dict[tuple[str, str], list[FilingLine]] = {}
         for ln in lines:
             self._printed.setdefault((ln.accession, ln.tag), []).append(ln)
         self._calc: dict[tuple[str, str], dict[int, list[CalcArc]]] = {}
-        for a in calc:
+        for a in self._calc_arcs:
             self._calc.setdefault((a.accession, a.parent), {}).setdefault(
                 a.grp, []
             ).append(a)
+
+    def pool(self, qtrs: int) -> list[FilingFact]:
+        """The facts that hold a duration of `qtrs` quarters."""
+        return self.partial if qtrs in (1, 2, 3) else self.facts
+
+    def quarter_view(self) -> "Filing":
+        """The same filings with the 3-month facts standing where the annual ones stand (instants unchanged), so every
+        family, tier, identity and calculation rule reads a printed quarter exactly as it reads a year."""
+        if self._quarter is None:
+            self._quarter = Filing(
+                [replace(f, qtrs=4) for f in self.partial if f.qtrs == 1]
+                + [f for f in self.facts if f.qtrs == 0],
+                self.lines,
+                self._calc_arcs,
+            )
+        return self._quarter
 
     def calc_total(
         self, acc: str, dp: str, tag: str, period_end: str
@@ -826,7 +885,7 @@ class Filing:
     ) -> FilingFact | None:
         cand = [
             f
-            for f in self.facts
+            for f in self.pool(qtrs)
             if f.accession == acc
             and f.tag == tag
             and f.dims == dims
@@ -868,7 +927,7 @@ class Filing:
                 and g.tag.startswith("IncomeLossFromDiscontinuedOperations")
                 and g.dims == ""
                 and g.value != 0
-                for g in self.facts
+                for g in self.pool(f.qtrs)
             )
         return True
 
@@ -986,6 +1045,34 @@ class Filing:
                 and (lab == want or (len(want) >= 12 and want in lab))
             }
         )
+
+
+def _dimensioned(
+    fl: Filing, acc: str, tag: str, period_end: str, qtrs: int
+) -> FilingFact | None:
+    return next(
+        (
+            f
+            for f in fl.pool(qtrs)
+            if f.accession == acc
+            and f.tag == tag
+            and f.dims
+            and f.qtrs == qtrs
+            and f.value != 0
+            and _days(f.ddate, period_end) <= 7
+        ),
+        None,
+    )
+
+
+def line_value(
+    fl: Filing, acc: str, tag: str, period_end: str, qtrs: int
+) -> FilingFact | None:
+    """What a printed face line holds at the period: its undimensioned fact, else a member's (ARLP 2016 prints
+    "Transportation expenses" tagged with only a ShippingAndHandling member). For completeness, never for a value."""
+    return fl.fact(acc, tag, period_end, qtrs) or _dimensioned(
+        fl, acc, tag, period_end, qtrs
+    )
 
 
 def _norm_label(s: str) -> str:
@@ -1110,6 +1197,22 @@ def _check_parts(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck:
             total,
             f"parts sum to {total}, shown {shown}: " + " ".join(ev),
         )
+    if badge.startswith("derived:"):
+        from scrooner_pipeline.certification import derived_complete as dcomp
+
+        v = dcomp.check(c, fl)
+        if v.state == dcomp.INCOMPLETE:
+            return AutoCheck(
+                dp,
+                fy,
+                NEEDS_READ,
+                "parts",
+                total,
+                "parts are present and sum to the shown value, completeness not proven: "
+                + v.detail,
+            )
+        if v.state == dcomp.COMPLETE:
+            ev.append("| complete: " + v.detail)
     return AutoCheck(
         dp, fy, AUTO_MATCH, "parts", total, f"{len(c.parts)} parts: " + " ".join(ev)
     )
@@ -1155,7 +1258,10 @@ def _derived_no_parts(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck:
         # a sum of the printed nonoperating lines given as one figure: the band rule rebuilds it (VZ, KO)
         return _other_income(c, fl, shown)
     if dp in IDENTITY_FORMULAS and (not c.badge or formula == IDENTITY_FORMULAS[dp]):
-        return _identity(c, fl, shown)
+        r = _identity(c, fl, shown)
+        if r.outcome == NEEDS_READ and (rl := revenue_less_cost(c, fl)) is not None:
+            return rl
+        return r
     return AutoCheck(
         dp,
         fy,
@@ -1164,6 +1270,136 @@ def _derived_no_parts(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck:
         None,
         f"derived {c.badge or '(no badge)'} with no parts: the formula is not an identity the facts rebuild",
     )
+
+
+def _temp_tag(tag: str) -> bool:
+    return bool(_TEMP_TAG.search(tag)) and not _TEMP_NOT_AMOUNT.search(tag)
+
+
+def _less_totals(got: list[tuple[str, Decimal, bool]]) -> Decimal:
+    """Sum of (tag, value, is_total) amounts, a total that equals the rest standing alone (never added to them)."""
+    for i, (_t, v, total) in enumerate(got):
+        if (
+            total
+            and len(got) > 1
+            and v == sum((x[1] for x in got[:i] + got[i + 1 :]), Decimal(0))
+        ):
+            return v
+    return sum((x[1] for x in got), Decimal(0))
+
+
+def _temporary_equity(
+    fl: Filing, acc: str, pe: str, equity_tag: str
+) -> tuple[Decimal, str]:
+    """(temporary equity, why it cannot be read). The mezzanine band is read off the balance sheet face: every
+    Redeemable*/TemporaryEquity* line, every line labelled as one above the equity section, and nothing else may sit
+    between the last liability line and the equity section. A non-empty reason means NEEDS_READ. A filing with no face
+    lines to read falls back to the whole Redeemable*/TemporaryEquity* carrying-amount fact family."""
+    reports = sorted(
+        {
+            ln.report
+            for ln in fl.printed(acc, equity_tag, "BS")
+            if any(
+                x.accession == acc
+                and x.report == ln.report
+                and x.tag in ("Assets", "LiabilitiesAndStockholdersEquity")
+                for x in fl.lines
+            )
+        }
+    )
+    face = sorted(
+        (
+            ln
+            for ln in fl.lines
+            if reports and ln.accession == acc and ln.report == reports[0]
+        ),
+        key=lambda ln: ln.line,
+    )
+
+    def temp_line(ln: FilingLine, above_equity: bool) -> bool:
+        if ln.tag.startswith("LiabilitiesAndStockholdersEquity"):
+            return False
+        if _temp_tag(ln.tag):
+            return True
+        lab = _norm_label(ln.plabel)
+        return (
+            above_equity
+            and not ln.tag.endswith("Abstract")
+            and "liabilit" not in lab
+            and bool(_TEMP_LABEL.search(lab))
+        )
+
+    def heading(ln: FilingLine) -> bool:
+        lab = _norm_label(ln.plabel)
+        return (
+            fl.fact(acc, ln.tag, pe, 0) is None
+            and not ln.tag.startswith("LiabilitiesAndStockholdersEquity")
+            and "liabilit" not in lab
+            and not _TEMP_LABEL.search(lab)
+            and bool(_EQUITY_HEADING.search(lab))
+        )
+
+    start = next((i for i, ln in enumerate(face) if heading(ln)), None)
+    if start is None:
+        start = next(
+            (
+                i
+                for i, ln in enumerate(face)
+                if _EQUITY_TAG.search(ln.tag) and not temp_line(ln, True)
+            ),
+            None,
+        )
+    facts = {
+        f.tag: f.value
+        for f in fl.facts
+        if _temp_tag(f.tag)
+        and "CarryingAmount" in f.tag
+        and fl.fact(acc, f.tag, pe, 0) == f
+        and f.value != 0
+    }
+    if start is None:
+        vals = [(t, v, True) for t, v in sorted(facts.items())]
+        total = _less_totals(vals)
+        if len(vals) > 1 and total == sum((v for _t, v, _x in vals), Decimal(0)):
+            return Decimal(0), (
+                f"no face to read and several temporary-equity facts ({', '.join(sorted(facts))})"
+            )
+        return total, ""
+
+    got: dict[str, tuple[str, Decimal, bool]] = {}
+    for i, ln in enumerate(face):
+        if not temp_line(ln, i < start):
+            continue
+        f = fl.fact(acc, ln.tag, pe, 0)
+        if f is None:
+            if _dimensioned(fl, acc, ln.tag, pe, 0) is not None:
+                return Decimal(0), (
+                    f"temporary-equity line {ln.plabel!r} has only dimensioned facts"
+                )
+            continue
+        if sum(x.tag == ln.tag for x in face) > 1:
+            return Decimal(0), f"temporary-equity element {ln.tag} is printed twice"
+        got[ln.tag] = (
+            ln.tag,
+            f.value,
+            ln.plabel.strip().lower().startswith("total"),
+        )
+    for ln in reversed(face[:start]):
+        f = line_value(fl, acc, ln.tag, pe, 0)
+        if f is None or f.value == 0 or ln.tag in got:
+            continue
+        if _LIABILITY_LINE.search(_norm_label(ln.plabel)) or re.search(
+            r"Liabilit|Debt|Payable", ln.tag
+        ):
+            break
+        return Decimal(0), (
+            f"line {ln.plabel!r} {_fmt(f)} between liabilities and equity is neither a liability nor temporary equity"
+        )
+    if not got and facts:
+        return Decimal(0), (
+            f"temporary-equity facts the balance sheet face does not print ({', '.join(sorted(facts))})"
+        )
+    return _less_totals(list(got.values())), ""
 
 
 def _identity(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck:
@@ -1176,10 +1412,9 @@ def _identity(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck:
         a = _first(fl, acc, ("Assets", "LiabilitiesAndStockholdersEquity"), pe, 0)
         e = _first(fl, acc, TOTAL_EQUITY, pe, 0)
         if a and e:
-            temp = sum(
-                (f.value for t in TEMP_EQUITY if (f := fl.fact(acc, t, pe, 0))),
-                Decimal(0),
-            )
+            temp, why = _temporary_equity(fl, acc, pe, e.tag)
+            if why:
+                return AutoCheck(dp, fy, NEEDS_READ, "identity", None, why)
             val, ev = (
                 a.value - e.value - temp,
                 f"{_fmt(a)} - {_fmt(e)} - temporary equity {temp}",
@@ -1257,8 +1492,462 @@ def filed_value(c: Cell) -> Decimal:
     return shown / r if r else shown
 
 
+def _derived_guard(c: Cell, fl: Filing, res: AutoCheck) -> AutoCheck:
+    """A derived AUTO_MATCH never stands when the filing shows something the derivation may have left out
+    (2026-12-25 out-of-sample reads): temporary-equity shares beside a share count (CSTAF), or another printed
+    cost-of-revenue line that is not counted in a gross profit (PNTG "Rent - cost of services")."""
+    if res.outcome != AUTO_MATCH:
+        return res
+    acc, pe = c.accession, c.period_end
+    dp = c.data_point
+    why = ""
+    if dp == "shares_outstanding" and any(
+        f.accession == acc
+        and f.tag.startswith("TemporaryEquityShares")
+        and f.value != 0
+        and _days(f.ddate, pe) <= 7
+        for f in fl.facts
+    ):
+        why = "temporary-equity shares exist beside the share count"
+    elif dp == "gross_profit" and res.method != "family":
+        counted = {p.tag for p in c.parts} | {_cited_tag(c)}
+        counted |= {f.tag for f in fl.tier(acc, "cost_of_revenue", pe)[1]}
+        for ln in fl.lines:
+            if (
+                ln.accession == acc
+                and ln.stmt == "IS"
+                and ln.tag not in counted
+                and re.search(r"\bcost of\b", _norm_label(ln.plabel))
+                and (f := fl.fact(acc, ln.tag, pe, 4)) is not None
+                and f.value != 0
+            ):
+                why = (
+                    f"another printed cost line {ln.plabel!r} {_fmt(f)} is not counted"
+                )
+                break
+        why = why or _cost_block_unaccounted(c, fl)
+    elif dp == "cost_of_revenue" and c.parts:
+        why = _cost_block_unaccounted(c, fl)
+    elif dp == "other_income_expense_net" and c.parts and res.method == "parts":
+        why = _nonoperating_unaccounted(c, fl)
+    if not why:
+        return res
+    return AutoCheck(
+        res.data_point,
+        res.fiscal_year,
+        NEEDS_READ,
+        res.method,
+        res.filing_value,
+        f"{why} ({CHECKER_VERSION}): read the filing; was {res.method} match",
+    )
+
+
+# operating expense lines that are not cost of revenue (the explicit exclusions of the gross profit band)
+_OPEX_LINE = re.compile(
+    r"selling|general|administrati|\bsg a\b|research|development|marketing|advertising|depreciation|amorti[sz]|"
+    r"restructur|impairment|acquisition|merger|litigation|(stock|share) based|operating (expenses|costs) total"
+)
+_BLOCK_END = frozenset(
+    {"OperatingIncomeLoss", "CostsAndExpenses", "OperatingExpenses", "BenefitsLossesAndExpenses"}
+)  # fmt: skip
+
+
+def _is_total(ln: FilingLine) -> bool:
+    return ln.plabel.strip().lower().startswith("total")
+
+
+def _cost_block_unaccounted(c: Cell, fl: Filing) -> str:
+    """ "" when every income statement line between the revenue total and the end of the cost block is counted in the
+    cost of revenue or is an operating expense by its label; else why (NEEDS_READ). The block ends at a printed
+    "total cost of ..." line, else at operating income or the total of costs and expenses."""
+    acc, pe = c.accession, c.period_end
+    revenue = set(family_tags("revenue"))
+    cost = set(family_tags("cost_of_revenue")) | {p.tag for p in c.parts}
+    cost |= {f.tag for f in fl.tier(acc, "cost_of_revenue", pe)[1]}
+    reports: dict[int, list[FilingLine]] = {}
+    for ln in fl.lines:
+        if ln.accession == acc and ln.stmt == "IS":
+            reports.setdefault(ln.report, []).append(ln)
+
+    def is_cost(ln: FilingLine) -> bool:
+        return ln.tag in cost or bool(
+            re.search(r"\bcosts? of\b", _norm_label(ln.plabel))
+        )
+
+    # what the value holds: a line with only a member's fact was never in it, whatever its element
+    held = {
+        ln.tag
+        for ln in fl.lines
+        if ln.accession == acc and is_cost(ln) and fl.fact(acc, ln.tag, pe, 4)
+    }
+    for rep in sorted(reports):
+        lines = sorted(reports[rep], key=lambda ln: ln.line)
+        first = next(
+            (ln for ln in lines if is_cost(ln) and line_value(fl, acc, ln.tag, pe, 4)),
+            None,
+        )
+        if first is None:
+            continue
+        before = [
+            ln
+            for ln in lines
+            if ln.line < first.line
+            and (
+                ln.tag in revenue
+                or "revenue" in _norm_label(ln.plabel)
+                or "sales" in _norm_label(ln.plabel)
+            )
+            and line_value(fl, acc, ln.tag, pe, 4)
+        ]
+        if not before:
+            return "no revenue line is printed before the cost of revenue: the cost block cannot be bounded"
+        start = next((ln for ln in before if _is_total(ln)), before[-1])
+        after = [ln for ln in lines if ln.line > start.line]
+        closing = next((ln for ln in after if is_cost(ln) and _is_total(ln)), None)
+        end = closing or next((ln for ln in after if ln.tag in _BLOCK_END), None)
+        if end is None:
+            return "the cost block has no printed end (no total cost, costs and expenses or operating income line)"
+        for ln in after:
+            if ln.line >= end.line:
+                break
+            f = line_value(fl, acc, ln.tag, pe, 4)
+            if f is None or f.value == 0 or ln.tag in held:
+                continue
+            lab = _norm_label(ln.plabel)
+            if closing is None and _OPEX_LINE.search(lab):
+                continue
+            if ln.tag in revenue:
+                continue
+            if closing is not None:
+                continue  # a component the printed total cost line already holds
+            return f"printed line {ln.plabel!r} {_fmt(f)} in the cost block is neither counted nor an operating expense"
+        return ""
+    return "no income statement face prints the cost of revenue: the cost block cannot be read"
+
+
+def _nonoperating_unaccounted(c: Cell, fl: Filing) -> str:
+    """ "" when every line between operating income and pretax income is a part, an interest line or a total; else why."""
+    acc, pe = c.accession, c.period_end
+    pretax = {f.tag for f in fl.tier(acc, "income_before_tax", pe)[1]}
+    parts = {p.tag for p in c.parts}
+    for o in fl.printed(acc, "OperatingIncomeLoss", "IS"):
+        lines = sorted(
+            (ln for ln in fl.lines if ln.accession == acc and ln.report == o.report),
+            key=lambda ln: ln.line,
+        )
+        p = next((ln for ln in lines if ln.line > o.line and ln.tag in pretax), None)
+        if p is None:
+            continue
+        for ln in lines:
+            if not o.line < ln.line < p.line or ln.tag in parts:
+                continue
+            f = line_value(fl, acc, ln.tag, pe, 4)
+            lab = _norm_label(ln.plabel)
+            if (
+                f is None
+                or f.value == 0
+                or ln.tag == "NonoperatingIncomeExpense"
+                or _is_total(ln)
+                or _capitalized_interest(ln.plabel)
+                or _KNOWN_INTEREST.search(lab)
+                or re.search(r"income tax|net (income|loss)|noncontrolling", lab)
+            ):
+                continue
+            return f"printed line {ln.plabel!r} {_fmt(f)} between operating income and pretax is not counted"
+        return ""
+    return "no income statement prints operating income and pretax income: the nonoperating band cannot be read"
+
+
+def _interest_guard(c: Cell, fl: Filing, res: AutoCheck) -> AutoCheck:
+    """other_income_expense_net excludes every interest line. A part printed as capitalized interest makes the match
+    a mismatch (NUVR 2019 "Interest During Construction"); a face label with "interest" that no interest pattern
+    knows sends the match to a read."""
+    if res.outcome != AUTO_MATCH:
+        return res
+    acc, pe = c.accession, c.period_end
+    lines = [ln for ln in fl.lines if ln.accession == acc and ln.stmt == "IS"]
+    cap = {ln.tag for ln in lines if _capitalized_interest(ln.plabel)}
+    inside = [p for p in c.parts if p.tag in cap]
+    if inside:
+        without = (c.value or Decimal(0)) - sum(
+            (p.sign * p.value for p in inside), Decimal(0)
+        )
+        return AutoCheck(
+            res.data_point,
+            res.fiscal_year,
+            AUTO_MISMATCH,
+            "parts",
+            without,
+            "capitalized interest is interest, not other income: "
+            + " ".join(f"{p.tag}={p.value}" for p in inside)
+            + f"; without it {without}",
+        )
+    for ln in lines:
+        lab = _norm_label(ln.plabel)
+        rest = re.sub(r"non ?controlling interests?|minority interests?", "", lab)
+        if (
+            "interest" in rest
+            and not _capitalized_interest(ln.plabel)
+            and not _KNOWN_INTEREST.search(lab)
+            and (f := line_value(fl, acc, ln.tag, pe, 4)) is not None
+            and f.value != 0
+        ):
+            return to_read(res, f"unrecognised interest line {ln.plabel!r} {_fmt(f)}")
+    return res
+
+
+def to_read(res: AutoCheck, why: str) -> AutoCheck:
+    return AutoCheck(
+        res.data_point,
+        res.fiscal_year,
+        NEEDS_READ,
+        res.method,
+        res.filing_value,
+        f"{why} ({CHECKER_VERSION}): read the filing; was {res.method} match",
+    )
+
+
+# share classes that are not common shares with residual rights (ruling 2026-12-25: nominal, redeemable, preferred)
+_NOT_COMMON = re.compile(
+    r"preferred|(?<!non)(?<!non )redeemable|nominal|deferred (share|stock)"
+)
+_PAIRED = re.compile(r"class [bv]\b.*exchang|exchang.*class [bv]\b")
+
+
+def _share_class_guard(c: Cell, fl: Filing, res: AutoCheck) -> AutoCheck:
+    """A class sum for shares_outstanding, as exchanged: a nominal, redeemable or preferred class in it is a mismatch
+    (RPRX "Class R Redeemable Shares"); a Class B / V beside a noncontrolling interest (an Up-C shape) counts only
+    when the filing's lines say it exchanges into the listed shares, else a read."""
+    if res.outcome != AUTO_MATCH:
+        return res
+    acc = c.accession
+
+    def words(dims: str) -> str:
+        """The class member name and the label the filing prints for it."""
+        names = [m.rsplit("=", 1)[-1] for m in dims.split(";") if m]
+        members = {f"{n}Member" for n in names}
+        labels = [
+            ln.plabel for ln in fl.lines if ln.accession == acc and ln.tag in members
+        ]
+        split = [
+            re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", n)
+            for n in names
+        ]
+        return _norm_label(" ".join(split + labels))
+
+    out = [p for p in c.parts if p.dims and _NOT_COMMON.search(words(p.dims))]
+    if out:
+        without = (c.value or Decimal(0)) - sum(
+            (p.sign * p.value for p in out), Decimal(0)
+        )
+        return AutoCheck(
+            res.data_point,
+            res.fiscal_year,
+            AUTO_MISMATCH,
+            "parts",
+            without,
+            "a class with no residual rights is not common stock: "
+            + " ".join(f"[{p.dims}]={p.value}" for p in out)
+            + f"; without it {without}",
+        )
+    up_c = any(p.dims and re.search(r"\bclass [bv]\b", words(p.dims)) for p in c.parts)
+    nci = any(
+        f.accession == acc and f.tag == "MinorityInterest" and f.value != 0
+        for f in fl.facts
+    )
+    paired = any(
+        ln.accession == acc and _PAIRED.search(_norm_label(ln.plabel))
+        for ln in fl.lines
+    )
+    if up_c and nci and not paired:
+        return to_read(
+            res,
+            "Class B/V beside a noncontrolling interest and no line shows it pairs 1:1 with an exchangeable unit",
+        )
+    return res
+
+
+_WEIGHTED = {
+    "weighted_basic_shares": (
+        "WeightedAverageNumberOfSharesOutstandingBasic",
+        "EarningsPerShareBasic",
+    ),
+    "weighted_diluted_shares": (
+        "WeightedAverageNumberOfDilutedSharesOutstanding",
+        "EarningsPerShareDiluted",
+    ),
+}
+_NI_TAGS = {
+    "Basic": (
+        "NetIncomeLossAvailableToCommonStockholdersBasic",
+        "NetIncomeLoss",
+        "ProfitLoss",
+    ),
+    "Diluted": (
+        "NetIncomeLossAvailableToCommonStockholdersDiluted",
+        "NetIncomeLoss",
+        "ProfitLoss",
+    ),
+}
+_CONTINUING_EPS = {
+    "Basic": "IncomeLossFromContinuingOperationsPerBasicShare",
+    "Diluted": "IncomeLossFromContinuingOperationsPerDilutedShare",
+}
+_EPS_DPS = {"basic_eps": "weighted_basic_shares", "diluted_eps": "weighted_diluted_shares"}  # fmt: skip
+SHARE_DPS = frozenset({*_WEIGHTED, *_EPS_DPS, "shares_outstanding"})
+
+
+def _class_values(fl: Filing, acc: str, tags: tuple[str, ...], pe: str, q: int) -> dict[str, Decimal]:  # fmt: skip
+    """{dims: value} of the first of `tags` the filing tags at the period: undimensioned alone, else by share class."""
+    for t in tags:
+        if (f := fl.fact(acc, t, pe, q)) is not None:
+            return {"": f.value}
+        by = {
+            f.dims: f.value
+            for f in fl.facts
+            if f.accession == acc
+            and f.tag == t
+            and f.qtrs == q
+            and f.dims.startswith("ClassOfStock=")
+            and f.dims.count("=") == 1
+            and _days(f.ddate, pe) <= 7
+        }
+        if by:
+            return by
+    return {}
+
+
+def _share_cross_check(c: Cell, fl: Filing, res: AutoCheck) -> AutoCheck:
+    """A share or per-share match stands only when the filing's own figures agree with it independently: weighted shares
+    x EPS = net income within 2%, and the weighted count within a factor of 5 of the shares outstanding (PBHC 2024
+    tagged its weighted shares without the thousands scale). A figure that is missing is a check not passed."""
+    if res.outcome != AUTO_MATCH:
+        return res
+    acc, pe, dp = c.accession, c.period_end, c.data_point
+    wdp = _EPS_DPS.get(dp, dp)
+    q = 0 if dp == "shares_outstanding" else 4
+    weighted = _class_values(
+        fl, acc, (_WEIGHTED.get(wdp, _WEIGHTED["weighted_basic_shares"])[0],), pe, 4
+    )
+    if q == 0:
+        count, other = abs(c.value or Decimal(0)), sum(weighted.values(), Decimal(0))
+    else:
+        side = "Diluted" if wdp == "weighted_diluted_shares" else "Basic"
+        eps = _class_values(fl, acc, (_WEIGHTED[wdp][1], "EarningsPerShareBasicAndDiluted", _CONTINUING_EPS[side]), pe, 4)  # fmt: skip
+        ni = next((f.value for t in _NI_TAGS[side] if (f := fl.fact(acc, t, pe, 4))), None)  # fmt: skip
+        if not weighted or not eps or ni is None or ni == 0:
+            return to_read(res, "weighted shares x EPS cannot be checked against net income")  # fmt: skip
+        if "" in eps:
+            product = sum(weighted.values(), Decimal(0)) * eps[""]
+        elif set(weighted) <= set(eps):
+            product = sum((v * eps[d] for d, v in weighted.items()), Decimal(0))
+        else:
+            return to_read(res, "no EPS for every share class")
+        if abs(product - ni) > abs(ni) * Decimal("0.02"):
+            return to_read(res, f"weighted shares x EPS = {product:f}, net income {ni:f}")  # fmt: skip
+        count = sum(weighted.values(), Decimal(0))
+        other = sum(
+            _class_values(fl, acc, ("CommonStockSharesOutstanding", "SharesOutstanding", "CommonStockSharesIssued"), pe, 0).values(),
+            Decimal(0),
+        )  # fmt: skip
+    if not count or not other:
+        return to_read(res, "no second share count to check the scale against")
+    if not Decimal("0.2") <= abs(count / other) <= 5:
+        return to_read(res, f"share count {count:f} and {other:f} differ in scale")
+    return res
+
+
+def _check_quarter_parts(c: Cell, fl: Filing) -> AutoCheck:
+    """A derived quarter against its stated inputs (display_cert._quarter_input): the two year-to-date facts in the
+    filings the proof names; EPS and share counts are never derived."""
+    from scrooner_pipeline.certification.display_cert import _quarter_input
+
+    dp, fy = c.key
+    shown = c.value if c.value is not None else Decimal(0)
+    if dp in PER_SHARE or "shares" in dp:
+        return AutoCheck(
+            dp,
+            fy,
+            AUTO_MISMATCH,
+            "parts",
+            None,
+            f"{dp} is never derived (founder 2026-11-17), shown as {c.badge}",
+        )
+    if "," in c.tag:
+        return AutoCheck(
+            dp,
+            fy,
+            NEEDS_READ,
+            "parts",
+            None,
+            f"derived quarter of several tags ({c.tag}): the stated inputs name one; read the filings",
+        )
+    facts = fl.facts + fl.partial
+    total, ev = Decimal(0), []
+    for p in c.parts:
+        f = _quarter_input(facts, p, c.period_end)
+        if f is None:
+            return AutoCheck(
+                dp,
+                fy,
+                NEEDS_READ,
+                "parts",
+                None,
+                f"no fact {p.tag} qtrs={p.qtrs} for quarter ending {c.period_end} in {p.accession}",
+            )
+        magnitude = is_fixed_positive(dp) or dp in MAGNITUDE
+        same = abs(f.value) == abs(p.value) if magnitude else f.value == p.value
+        if not same:
+            return AutoCheck(
+                dp,
+                fy,
+                AUTO_MISMATCH,
+                "parts",
+                f.value,
+                f"input {p.tag} claimed {p.value}, the filing tags {_fmt(f)}",
+            )
+        total += p.sign * p.value
+        ev.append(("-" if p.sign < 0 else "+") + _fmt(f))
+    if total != shown:
+        return AutoCheck(
+            dp,
+            fy,
+            AUTO_MISMATCH,
+            "parts",
+            total,
+            f"inputs give {total}, shown {shown}: " + " ".join(ev),
+        )
+    return AutoCheck(dp, fy, AUTO_MATCH, "parts", total, f"{c.badge}: " + " ".join(ev))
+
+
 def check_cell(c: Cell, fl: Filing) -> AutoCheck:
-    """One drawn SHOWN cell against the cited filing's facts. See the module docstring for the outcomes."""
+    """One drawn SHOWN cell against the cited filing's facts. See the module docstring for the outcomes. A quarter
+    cell is checked against the 10-Q's 3-month facts, a derived quarter against its two stated inputs."""
+    if c.derived_quarter:
+        return _check_quarter_parts(c, fl)
+    if c.grain != "Q" or is_instant(c.data_point):
+        return _guarded_check(c, fl)
+    a = _guarded_check(c, fl.quarter_view())
+    return replace(
+        a,
+        detail=a.detail.replace("qtrs 4", "qtrs 1"),
+        fact=None if a.fact is None else replace(a.fact, qtrs=1),
+    )
+
+
+def _guarded_check(c: Cell, fl: Filing) -> AutoCheck:
+    """_check_cell plus the guards a match must also pass."""
+    res = _check_cell(c, fl)
+    if c.data_point == "other_income_expense_net":
+        return _interest_guard(c, fl, res)
+    if c.data_point in SHARE_DPS:
+        if c.data_point == "shares_outstanding" and c.parts:
+            res = _share_class_guard(c, fl, res)
+        return _share_cross_check(c, fl, res)
+    return res
+
+
+def _check_cell(c: Cell, fl: Filing) -> AutoCheck:
     dp, fy = c.key
     shown = filed_value(c)
     badge = c.badge or ""
@@ -1282,8 +1971,10 @@ def check_cell(c: Cell, fl: Filing) -> AutoCheck:
         )
     if len(c.parts) > 1 or badge.startswith("derived:"):
         if c.parts:
-            return _check_parts(c, fl, shown)
-        return _derived_no_parts(c, fl, shown)
+            res = _check_parts(c, fl, shown)
+        else:
+            res = _derived_no_parts(c, fl, shown)
+        return _derived_guard(c, fl, res) if badge.startswith("derived:") else res
     if not c.accession or not c.period_end:
         return AutoCheck(
             dp, fy, NEEDS_READ, "none", None, "no filing or period to check"
@@ -1427,6 +2118,8 @@ def check_cell(c: Cell, fl: Filing) -> AutoCheck:
         )
     if (pr := _printed_elsewhere(c, fl, shown, got)) is not None:
         return pr
+    if (tl := _total_assets_tie(c, fl, shown)) is not None:
+        return tl
     return AutoCheck(
         dp,
         fy,
@@ -1438,6 +2131,39 @@ def check_cell(c: Cell, fl: Filing) -> AutoCheck:
         + f", shown {shown}",
         got[0],
     )
+
+
+def _total_assets_tie(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck | None:
+    """NAPD 2017/2018 (R2 of 0001703625-18-000013): the filer tags its printed 'Total Assets' line AssetsNoncurrent and
+    puts Assets on 'Total Fixed Assets', so the family tier (Assets) disagrees with a right total. A shown total assets
+    that equals the balance sheet face line labelled 'Total assets' AND ties to the face's total liabilities and equity
+    is the filing's own total: no mismatch on the tag tier alone. Needs both; any other total_assets mismatch stands."""
+    if c.data_point != "total_assets":
+        return None
+    acc, pe = c.accession, c.period_end
+    le = fl.fact(acc, "LiabilitiesAndStockholdersEquity", pe, 0)
+    if le is None or le.value != shown:
+        return None
+    for ln in fl.lines:
+        if (
+            ln.accession == acc
+            and ln.stmt == "BS"
+            and _norm_label(ln.plabel)
+            == "assets"  # "Total assets" with its prefix removed
+            and (f := fl.fact(acc, ln.tag, pe, 0)) is not None
+            and f.value == shown
+            and fl.printed(acc, "LiabilitiesAndStockholdersEquity", "BS")
+        ):
+            return AutoCheck(
+                c.data_point,
+                c.fiscal_year,
+                AUTO_MATCH,
+                "label",
+                f.value,
+                f"the printed line 'Total assets' ({_fmt(f)}) equals the shown value and total liabilities and equity {le.value}",
+                f,
+            )
+    return None
 
 
 def _cited_tag(c: Cell) -> str:
@@ -1587,6 +2313,8 @@ def _interest_effect(label: str, v: Decimal) -> Decimal | None:
     """The effect on pretax of a printed interest line in the nonoperating band, from its label; None for a line
     that combines interest with other items ("Interest and other income, net"): the band cannot be split there."""
     lab = _norm_label(label)
+    if _capitalized_interest(label):
+        return v  # a credit for interest charged to construction
     if re.search(
         r"\b(other|investment|gains?|losses?)\b", lab
     ):  # "interest and dividend income" is interest (BLK)
@@ -1597,6 +2325,20 @@ def _interest_effect(label: str, v: Decimal) -> Decimal | None:
     if inc and not exp:
         return abs(v)
     return v  # "interest income (expense), net": a credit-signed net element
+
+
+def _interest_ambiguous(label: str, tag: str, v: Decimal) -> bool:
+    """True when a printed interest line's sign or role cannot be told from its label, tag and value: a combined
+    "interest income (expense)" label, or a value whose sign contradicts the label (a negative InterestExpense
+    printed as "Interest income (expense)": EBF 2024). Only a credit-signed net element (InterestIncomeExpense*Net)
+    is trusted with a combined label or a negative value."""
+    lab = _norm_label(label)
+    if tag.startswith("InterestIncomeExpense") and "Net" in tag:
+        return False
+    exp, inc = "expense" in lab, "income" in lab
+    if exp and inc:
+        return True
+    return v < 0 and (exp or inc)
 
 
 _NET_INTEREST_LABEL = re.compile(
@@ -1623,6 +2365,10 @@ class Band:
     combined: tuple[
         FilingFact, ...
     ] = ()  # band lines that combine interest with other items
+    ambiguous: bool = (
+        False  # an interest line's sign or role cannot be told: never a match
+    )
+    unprinted_interest: bool = False  # an interest income fact the face does not print exists: it may sit inside a line; no mismatch
 
 
 def _band(fl: Filing, acc: str, pe: str) -> Band | None:
@@ -1655,19 +2401,46 @@ def _band(fl: Filing, acc: str, pe: str) -> Band | None:
             if ln.accession == acc
             and ln.report == o.report
             and o.line < ln.line < p.line
-            and re.search(
-                r"interest|investment (and other )?income", _norm_label(ln.plabel)
+            and (
+                re.search(
+                    r"interest|investment (and other )?income", _norm_label(ln.plabel)
+                )
+                or _capitalized_interest(ln.plabel)
             )
         ),
         key=lambda ln: ln.line,
     )
     nets = [
-        ln
+        (i, ln)
         for i, ln in enumerate(band)
         if i > 0 and _NET_INTEREST_LABEL.search(_norm_label(ln.plabel))
     ]
     if nets:
-        band = [ln for ln in band if ln.line >= nets[0].line]
+        # a printed net line is a subtotal of the lines above it only when it equals them (WMT: detail lines above it
+        # that the interest pattern drops, or the above lines' effects sum to it); otherwise it is a separate line
+        # and every interest line counts (FSLR "Interest income" then "Interest expense, net")
+        i0, nl = nets[0]
+        nf = fl.fact(acc, nl.tag, pe, 4)
+        dropped = any(
+            ln.accession == acc
+            and ln.report == o.report
+            and o.line < ln.line < nl.line
+            and ln not in band
+            for ln in fl.lines
+        )
+        above = [fl.fact(acc, b.tag, pe, 4) for b in band[:i0]]
+        eff_above = [
+            None if f is None else _interest_effect(b.plabel, f.value)
+            for b, f in zip(band[:i0], above)
+        ]
+        eff_net = None if nf is None else _interest_effect(nl.plabel, nf.value)
+        sums = (
+            eff_net is not None
+            and all(e is not None for e in eff_above)
+            and sum((e for e in eff_above if e is not None), Decimal(0)) == eff_net
+        )
+        if dropped or sums:
+            band = [ln for ln in band if ln.line >= nl.line]
     val = pt.value - oi.value
     tol, coarse = (
         _half_unit(pt) + _half_unit(oi),
@@ -1680,9 +2453,33 @@ def _band(fl: Filing, acc: str, pe: str) -> Band | None:
         False,
     )
     combined: list[FilingFact] = []
+    ambiguous = False
+    # a discontinued-operations (or other non-other) line printed between operating income and pretax is no part of
+    # other income (CUEN 2017): the identity is refused
+    for ln in fl.lines:
+        if (
+            ln.accession == acc
+            and ln.report == o.report
+            and o.line < ln.line < p.line
+            and (
+                re.search(
+                    r"discontinued|extraordinary|income tax|net (income|loss)|noncontrolling|minority",
+                    _norm_label(ln.plabel),
+                )
+                or "Discontinued" in ln.tag
+            )
+        ):
+            ambiguous = True
+            complete = False
+            ev.append(f"non-other line in the band {ln.plabel!r}")
     for ln in band:
         lab = _norm_label(ln.plabel)
         f = fl.fact(acc, ln.tag, pe, 4)
+        if f is not None and _interest_ambiguous(ln.plabel, ln.tag, f.value):
+            complete = False
+            ambiguous = True
+            ev.append(f"ambiguous interest sign/role {ln.plabel!r} {_fmt(f)}")
+            continue
         eff = None if f is None else _interest_effect(ln.plabel, f.value)
         if f is None or eff is None:
             complete = False
@@ -1696,25 +2493,15 @@ def _band(fl: Filing, acc: str, pe: str) -> Band | None:
         tol += _half_unit(f)
         coarse |= f.dcml <= ROUNDED_MENTION_DCML
         ev.append(f"{'+' if eff < 0 else '-'} {ln.plabel!r} {_fmt(f)}")
-    out = Band(val, " ".join(ev), complete, tol, coarse, None, tuple(combined))
+    out = Band(
+        val, " ".join(ev), complete, tol, coarse, None, tuple(combined), ambiguous
+    )
     if not printed_income:
+        # an interest income fact the face does not print (a note fact: VZ InterestIncomeOther inside "Other, net")
+        # is never subtracted; it only keeps a non-matching value from being called wrong
         ii = _one(fl.tier(acc, "interest_income", pe)[1])
         if ii is not None and not fl.printed(acc, ii.tag, "IS"):
-            v2, t2 = val - abs(ii.value), tol + _half_unit(ii)
-            c2 = coarse or ii.dcml <= ROUNDED_MENTION_DCML
-            e2 = out.evidence + f" - interest income inside the band {_fmt(ii)}"
-            if net_line:
-                out = Band(
-                    val,
-                    out.evidence,
-                    complete,
-                    tol,
-                    coarse,
-                    (v2, t2, c2, e2),
-                    tuple(combined),
-                )
-            else:
-                out = Band(v2, e2, complete, t2, c2, None, tuple(combined))
+            out = replace(out, unprinted_interest=True)
     return out
 
 
@@ -1751,7 +2538,7 @@ def _other_income(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck:
         if bd.alt is not None:
             cands.append((bd.alt[0], bd.alt[1], bd.alt[2], "band: " + bd.alt[3]))
     comb = fl.fact(acc, "NonoperatingIncomeExpense", pe, 4)
-    if comb is not None:
+    if comb is not None and not (bd is not None and bd.ambiguous):
         for it in ("InterestIncomeOther", "InvestmentIncomeInterest"):
             if (i := fl.fact(acc, it, pe, 4)) is not None:
                 cands.append(
@@ -1762,7 +2549,7 @@ def _other_income(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck:
                         f"interest split: {_fmt(comb)} - {_fmt(i)}",
                     )
                 )
-    if bd is not None and not bd.complete:
+    if bd is not None and not bd.complete and not bd.ambiguous:
         # a printed band line combining interest with other items ("Investment and other income, net", V, QCOM):
         # the shown value is that printed line (the badge should say combined)
         for f in bd.combined:
@@ -1802,7 +2589,13 @@ def _other_income(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck:
             v,
             f"{v} equals the shown {shown} within its inputs' rounding ({tol}): {why}",
         )
-    if bd is not None and bd.complete and not near and not any(x[2] for x in cands):
+    if (
+        bd is not None
+        and bd.complete
+        and not bd.unprinted_interest
+        and not near
+        and not any(x[2] for x in cands)
+    ):
         return AutoCheck(
             dp,
             fy,
@@ -1821,6 +2614,267 @@ def _other_income(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck:
         bd.value if bd else None,
         f"the band at {pe} in {acc} does not settle it "
         f"({bd.evidence if bd else 'no printed operating income and pretax lines'}): read the printed nonoperating lines",
+    )
+
+
+# A quarter derived by subtraction: badge formula -> (quarters of the cited filing's YTD, quarters of the earlier one)
+PERIOD_BADGES: dict[str, tuple[int, int]] = {
+    "derived:fy-9m": (4, 3),
+    "derived:9m-6m": (3, 2),
+    "derived:6m-q1": (2, 1),
+}
+# the cited filing and the company's 10-Qs of the 200 days before it
+PRIOR_FILING_SQL = """
+select c.accession, f.accession from fsn.filing c
+join fsn.filing f on f.company_id = c.company_id and f.form in ('10-Q', '10-Q/A')
+  and f.accepted < c.accepted and f.accepted >= c.accepted - interval '200 days'
+where c.accession = any(%(acc)s)
+"""
+# materialized face elements first, then index probes on fsn.value (filing_id, tag_id): a filing tags thousands of values
+YTD_FACT_SQL = """
+with face as materialized (
+  select distinct f.id as filing_id, f.accession, l.tag_id from fsn.filing f join fsn.line l on l.filing_id = f.id
+  where f.accession = any(%(acc)s) and l.stmt in ('IS', 'CF'))
+select face.accession, t.tag, v.ddate::text, v.qtrs, coalesce(d.segments, ''), v.value, v.dcml,
+       coalesce(v.uom, '')
+from face
+join fsn.value v on v.filing_id = face.filing_id and v.tag_id = face.tag_id
+join fsn.tag t on t.id = v.tag_id
+join fsn.dim d on d.id = v.dim_id
+where v.qtrs between 1 and 4 and coalesce(v.coreg, '') = '' and v.value is not null
+"""
+
+
+def family_tags(dp: str) -> list[str]:
+    return [t for tags in FAMILIES.get(dp, ()) for t in tags]
+
+
+# A quarter rebuilt by subtraction proves the arithmetic of one element, not that the element is the whole figure
+# (AR 2018 capex served "other property and equipment" 2M of 492M; CIEN D&A served depreciation without intangibles).
+# So every other line of the same family on the face must be excluded by a recorded ruling; else the cell is read.
+# Excluded from capex: proceeds; oil and gas property and acreage acquisitions (doc 02, 2026-11-04, item 3).
+_CAPEX_RULED_OUT = re.compile(
+    r"proceeds|\bsales?\b|disposal|unproved|unevaluated|acreage|proved propert|"
+    r"acquisitions? of (proved |unproved )?(oil|gas|mineral|leasehold)"
+)
+# wording that keeps a line in capex even beside "investment" or "intangible" (software is capex, same ruling)
+_CAPEX_WORDS = re.compile(
+    r"property|properties|equipment|\bplant\b|capital (expenditure|spending|investment)|drilling|construction|software|"
+    r"turnaround|tenant improvement|fleet|additions"
+)
+_NOT_CAPEX_OTHER = re.compile(
+    r"securit|invest|intangible|licen[cs]e|patent|trademark|goodwill|business|compan(y|ies)|subsidiar|\bloans?\b|"
+    r"net cash|restricted|derivative|notes? receivable|marketable"
+)
+# Buybacks exclude withholding, excise, employee plans, option items, subsidiary buybacks, swaps (doc 02, item 4)
+_BUYBACK_RULED_OUT = re.compile(
+    r"withholding|\btax|excise|employee stock purchase|option|subsidiar|noncontrolling|swap|proceeds"
+)
+_BUYBACK_WORDS = re.compile(
+    r"repurchas|buy ?back|treasury|(purchases?|redemptions?|acquisitions?) of .*(stock|shares|units)|"
+    r"(stock|shares|units) (acquired|purchased|repurchased|redeemed)"
+)
+# data point -> (cash flow section, label wording of a sibling line)
+_SIBLING_WORDS: dict[str, tuple[str, str]] = {
+    "sbc": ("operating", r"(stock|share|equity|unit) (based|settled)|(stock|share) (option|comp)|restricted (stock|share|unit)|equity (award|comp)"),
+    "cf_ap_change": ("operating", r"payable"),
+    "cf_ar_change": ("operating", r"receivable"),
+    "cf_inventory_change": ("operating", r"inventor"),
+    "dividends_paid": ("financing", r"dividend|distribution"),
+    "cfo": ("any", r"operating activities|discontinued.*operating|operating.*discontinued"),
+    "cash_flow_investing": ("any", r"investing activities|discontinued.*investing|investing.*discontinued"),
+    "cash_flow_financing": ("any", r"financing activities|discontinued.*financing|financing.*discontinued"),
+    "cash_paid_for_interest": ("any", r"interest.*paid|paid.*interest"),
+    "cash_paid_for_income_taxes": ("any", r"tax(es)?.*paid|paid.*tax"),
+    "sga_expense": ("any", r"selling|marketing|advertis|general|administrative|\bsg a\b|promotion"),
+    "interest_expense": ("any", r"interest(?!.*income)|interest.*expense"),
+    "interest_income": ("any", r"interest(?!.*expense)|interest.*income"),
+    "gross_profit": ("any", r"gross (profit|margin)"),
+    "operating_income": ("any", r"operating (income|loss|profit)|(income|loss|profit) from operations"),
+    "income_before_tax": ("any", r"before .*tax"),
+    "net_income": ("any", r"(?!x)x"),
+    "revenue": ("any", r"revenue|\bsales\b"),
+    "operating_expenses": ("any", r"operating (expense|cost)|costs and expenses"),
+}  # fmt: skip
+_SECTIONS = {
+    "operating": ("NetCashProvidedByUsedInOperatingActivities", None),
+    "investing": (
+        "NetCashProvidedByUsedInInvestingActivities",
+        "NetCashProvidedByUsedInOperatingActivities",
+    ),
+    "financing": (
+        "NetCashProvidedByUsedInFinancingActivities",
+        "NetCashProvidedByUsedInInvestingActivities",
+    ),
+}
+
+
+def _sibling_line(
+    fl: Filing, acc: str, pe: str, q: int, dp: str, stmt: str, used: set[str]
+) -> str:
+    """ "" when no other line of the data point's family is printed with a value on the face the used lines sit on
+    (dimension-only lines included); else why. A data point or face with no rule is not proven."""
+    from scrooner_pipeline.certification import derived_complete as dcomp
+
+    if dp == "capex":
+        section, words = "investing", ""
+    elif dp == "depreciation_and_amortization":
+        section, words = "operating", ""
+    elif dp == "share_buybacks":
+        section, words = "financing", ""
+    elif dp in _SIBLING_WORDS:
+        section, words = _SIBLING_WORDS[dp]
+    else:
+        return f"no sibling-line rule for {dp}"
+    report = dcomp._report_lines(fl, acc, stmt, used)
+    if report is None:
+        return f"the {stmt} face does not print {sorted(used)} together"
+    lines = report
+    if stmt == "CF" and section != "any":
+        end, start = _SECTIONS[section]
+        got = dcomp._cf_span(fl, acc, used, end, start)
+        if got is None or not used <= {ln.tag for ln in got[1]}:
+            return f"the {section} section of the cash flow face cannot be bounded"
+        lines = got[1]
+    elif stmt == "IS" and dp in ("capex", "share_buybacks"):
+        return f"{dp} read off an income statement"
+    total_line = all(_is_total(ln) for ln in report if ln.tag in used)
+    for ln in lines:
+        f = line_value(fl, acc, ln.tag, pe, q)
+        if ln.tag in used or f is None or f.value == 0:
+            continue
+        lab = _norm_label(ln.plabel)
+        if dp == "capex":
+            if _CAPEX_RULED_OUT.search(lab):
+                continue
+            if not _CAPEX_WORDS.search(lab) and _NOT_CAPEX_OTHER.search(lab):
+                continue
+        elif dp == "depreciation_and_amortization":
+            both = f"{lab} {ln.tag.lower()}"
+            if not dcomp._DA_WORD.search(both) or dcomp._DA_OTHER.search(both):
+                continue
+        elif dp == "share_buybacks":
+            if _BUYBACK_RULED_OUT.search(lab) or not _BUYBACK_WORDS.search(lab):
+                continue
+        else:
+            if not re.search(words, lab):
+                continue
+            if dp == "revenue" and (total_line or re.search(r"\bcosts? of\b", lab)):
+                continue
+            if dp == "operating_expenses" and total_line:
+                continue
+        return f"sibling line {ln.plabel!r} {_fmt(f)} is not in the figure"
+    return ""
+
+
+def period_subtraction(c: Cell, fl: Filing, priors: set[str]) -> AutoCheck | None:
+    """A quarter served as YTD minus the earlier YTD: AUTO_MATCH only when the difference equals the shown value
+    exactly, for every family line of the deciding tier, each YTD printed on the same statement of its own filing,
+    the earlier filings agreeing on one figure, and no sibling line of the family left out on either face. Anything
+    else: None, or NEEDS_READ naming the sibling line; never a mismatch.
+    `fl` holds the cited filing's and the earlier filings' YTD facts and lines."""
+    spec = PERIOD_BADGES.get(c.badge or "")
+    if spec is None or c.value is None:
+        return None
+    big_q, small_q = spec
+    dp, fy = c.key
+    acc, pe, shown = c.accession, c.period_end, c.value
+    end = date.fromisoformat(pe[:10])
+    for tags in FAMILIES.get(dp, ()):
+        if dp == "net_income":
+            tags = tuple(t for t in tags if t != "ProfitLoss")
+        lines: list[tuple[str, FilingFact, str]] = []
+        for t in tags:
+            big = fl.fact(acc, t, pe, big_q)
+            stmts = {ln.stmt for ln in fl.printed(acc, t)} & {"IS", "CF"}
+            if big is not None and stmts and fl._admit(acc, dp, big, pe):
+                lines.extend((t, big, s) for s in sorted(stmts))
+        if not lines:
+            continue
+        ev = []
+        for t, big, stmt in lines:
+            small = [
+                f
+                for f in fl.pool(small_q)
+                if f.accession in priors
+                and f.tag == t
+                and f.qtrs == small_q
+                and f.dims == ""
+                and 75 <= (end - date.fromisoformat(f.ddate[:10])).days <= 105
+                and fl.printed(f.accession, t, stmt)
+            ]
+            if len({f.value for f in small}) != 1:
+                return None
+            s = small[0]
+            if is_fixed_positive(dp) or dp in MAGNITUDE:
+                if big.value * s.value < 0 or abs(big.value) < abs(s.value):
+                    return None
+                diff = abs(big.value) - abs(s.value)
+            else:
+                diff = big.value - s.value
+            if diff != shown:
+                return None
+            on_stmt = {u for u, _b, st in lines if st == stmt}
+            why = _sibling_line(fl, acc, pe, big_q, dp, stmt, on_stmt) or _sibling_line(
+                fl, s.accession, s.ddate, small_q, dp, stmt, {t}
+            )
+            if why:
+                return AutoCheck(
+                    dp,
+                    fy,
+                    NEEDS_READ,
+                    "period",
+                    None,
+                    f"{why} ({CHECKER_VERSION}): the subtraction of {t} is exact but the figure may be wider",
+                )
+            ev.append(
+                f"{_fmt(big)} [{acc} {stmt}] - {_fmt(s)} [{s.accession} {stmt}] = {diff}"
+            )
+        return AutoCheck(
+            dp, fy, AUTO_MATCH, "period", shown, "period subtraction: " + "; ".join(ev)
+        )
+    return None
+
+
+def revenue_less_cost(c: Cell, fl: Filing) -> AutoCheck | None:
+    """gross_profit derived as revenue - cost of revenue: the income statement's one total revenue line less its
+    "total cost of ..." line, or less the sum of every "cost of ..." line it prints (ARQ 2016 prints three; leaving
+    one out is no match). Exact, else None; _cost_block_unaccounted then asks for every other line of the block."""
+    if (
+        c.data_point != "gross_profit"
+        or c.badge != "derived:revenue-cost_of_revenue"
+        or c.parts
+        or c.value is None
+    ):
+        return None
+    acc, pe = c.accession, c.period_end
+    face = [
+        (ln, _norm_label(ln.plabel), f)
+        for ln in fl.lines
+        if ln.accession == acc
+        and ln.stmt == "IS"
+        and (f := fl.fact(acc, ln.tag, pe, 4)) is not None
+    ]
+    family = set(family_tags("revenue"))
+    total = [f for ln, _lab, f in face if ln.tag in family and _is_total(ln)]
+    rev = {f.value for f in total or [f for ln, _lab, f in face if ln.tag in family]}
+    costs = {ln.tag: (ln, f) for ln, lab, f in face if re.search(r"\bcosts? of\b", lab)}
+    totals = [f for ln, f in costs.values() if _is_total(ln)]
+    if len(rev) != 1 or not costs or len({f.value for f in totals}) > 1:
+        return None
+    use = totals[:1] or [f for _ln, f in costs.values()]
+    r = next(iter(rev))
+    cost = sum((abs(f.value) for f in use), Decimal(0))
+    if r - cost != c.value:
+        return None
+    dp, fy = c.key
+    return AutoCheck(
+        dp,
+        fy,
+        AUTO_MATCH,
+        "identity",
+        r - cost,
+        f"face revenue {r} - " + " - ".join(_fmt(f) for f in use),
     )
 
 
@@ -2285,6 +3339,14 @@ def three_source_cell(
     """Three-source agreement of one shown cell. A cell the checker found AUTO_MISMATCH is DISAGREE (its FSN source
     differs from the shown value) whatever the other two say."""
     dp, fy = c.key
+    if c.grain == "Q":
+        return SourceCheck(
+            dp,
+            fy,
+            SINGLE,
+            (),
+            "quarter cell: companyfacts and the R page are read for annual and instant figures only",
+        )
     q = _qtrs(dp)
     legs = _legs(c, a, fl)
     out, n_present, bad = [], [], []

@@ -5,6 +5,13 @@ import pytest
 from scrooner_pipeline.mapper import expanded_metrics
 
 from test_price_metrics import PriceConnection, quarterly
+from scrooner_pipeline.common import usd_guard
+
+
+@pytest.fixture(autouse=True)
+def _usd_reporter(monkeypatch):
+    """The fake connection is a USD reporter; the non-USD guard is tested in test_usd_guard.py."""
+    monkeypatch.setattr(usd_guard, "enforce", lambda conn, company_id: 0)
 
 
 OUTPUT_NAMES = (
@@ -380,7 +387,7 @@ def test_latest_window_query_equals_old_group_by_and_uses_the_new_index(isolated
 
     import psycopg
 
-    mig = Path(__file__).resolve().parents[2] / "db/pending/0147_institutional_ownership_latest_window_index.sql"
+    mig = Path(__file__).resolve().parents[2] / "db/migrations/0147_institutional_ownership_latest_window_index.sql"
     index_sql = mig.read_text().split("set statement_timeout = 0;")[1]
     cases = {
         1: [("z1", "2025-03-01"), ("z2", "2025-06-01"), ("z2", "2025-05-01"), ("z1", None)],

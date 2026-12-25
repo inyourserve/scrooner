@@ -49,6 +49,8 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Protocol
 
+from scrooner_pipeline.mapper import shown_source
+
 QUARTER_MIN_DAYS, QUARTER_MAX_DAYS = 61, 121
 ADJACENT_SLACK_DAYS = 7
 WINDOW_MIN_DAYS, WINDOW_MAX_DAYS = 350, 385
@@ -341,12 +343,12 @@ def load_quarter_bounds(
         return out
     with conn.cursor() as cur:
         cur.execute(
-            """
+            f"""
             select cf.canonical_concept_id, p.fiscal_year, p.fiscal_period,
                    p.start_date, p.end_date
-            from analytics.canonical_fact cf
+            from {shown_source.fact_relation()} cf
             join core.period p on p.id = cf.period_id
-            where cf.company_id = %s and cf.canonical_concept_id = any(%s)
+            where cf.company_id = %s{shown_source.value_filter()} and cf.canonical_concept_id = any(%s)
               and p.fiscal_period in ('Q1', 'Q2', 'Q3', 'Q4')
             """,
             (company_id, list(concept_ids)),

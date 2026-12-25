@@ -13,6 +13,8 @@ import pytest
 from scrooner_pipeline.mapper import cell_display_state as cds
 from scrooner_pipeline.mapper import top100_coverage as t100
 
+from tests.unit.display_schema import before_display_migrations
+
 DB = Path(__file__).parents[2] / "db"
 
 
@@ -32,6 +34,7 @@ def test_pending_0144_is_the_rendered_sql():
 @pytest.fixture
 def db(isolated_database_url):
     with psycopg.connect(isolated_database_url) as c:
+        before_display_migrations(c)
         for n in ("0130", "0133", "0140", "0142", "0143"):
             c.execute(_file(n))
         cid = c.execute(

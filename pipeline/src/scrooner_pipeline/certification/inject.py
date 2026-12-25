@@ -1,7 +1,7 @@
 """Error-injection harness: how much of each known error class do the certification checks catch?
 
-Plants known errors, one class at a time, into a copy of the top-100 display export (data-team/strategy/
-top100-coverage.csv is read, never written) and runs every existing check on the mutated copy and on the untouched
+Plants known errors, one class at a time, into a copy of the top-100 display rows (the live display state read
+through certification/live_export.py, never written back) and runs every existing check on the mutated copy and on the untouched
 copy: the flow self-check / certify_display mechanical census (gate, badges, hide classes, hidden rows and years,
 derived and total_debt census), the drawn-cell fact match (display_cert.check_cell / check_derived), the automated draw
 checker (draw_check) and the tag expert's pattern detectors (data-team/tags/library/pattern_detectors.py: P02, P03,

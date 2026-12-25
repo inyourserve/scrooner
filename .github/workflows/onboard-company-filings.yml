@@ -78,6 +78,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAVY_GUARD_SELF: onboard-company-filings.yml
         run: scripts/ci/heavy_job_guard.sh wait-for-write 330
+      - name: CI is green for this code (before any production write)
+        if: inputs.apply
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/heavy_job_guard.sh require-green
 
   plan:
     name: Resolve the list and the shards
@@ -214,6 +219,10 @@ jobs:
       PYTHONPATH: pipeline/src
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       - name: Restore the FSN read cache (validated inside by fsn.filing.src_sha256)
         uses: actions/cache@v4
         with:

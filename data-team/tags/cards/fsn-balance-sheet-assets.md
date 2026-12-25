@@ -206,7 +206,7 @@ Resolver resolver-all110-.95. 33 elements named in this card have library knowle
 - **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.; total_assets: Total assets as printed.
 - **Data point:** cash_and_equivalents; total_assets; role cash_and_equivalents:primary#1
 - **Rules:** B05; B06; B07; B08; family resolve_all.NARROW[cash_and_equivalents]
-- **Evidence:** 4223 companies, 37165 served, 22866 proven, 202 certified cells; last verified 2026-11-15
+- **Evidence:** 4223 companies, 37166 served, 22866 proven, 202 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 2 companies, e.g. DELL cash_and_equivalents 2015-01-30 (export) (pattern_hits.csv); pattern P07 line_double_count: 94 open hit(s) at 12 companies, e.g. AIXN cash_and_equivalents 2015-05-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (94); P05 (2)
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseCashAndCashEquivalents@2021; PostconfirmationCashAndCashEquivalents@2021; PreconfirmationCashAndCashEquivalents@2021
@@ -236,7 +236,7 @@ Resolver resolver-all110-.95. 33 elements named in this card have library knowle
 - **Data point definition:** goodwill: Goodwill at period end as printed.
 - **Data point:** goodwill; role goodwill:primary#1
 - **Rules:** X78; B20
-- **Evidence:** 2948 companies, 26120 served, 4387 proven, 212 certified cells; last verified 2026-11-15
+- **Evidence:** 2948 companies, 26122 served, 4387 proven, 212 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces BusinessCombinationGoodwillRecognizedSegmentAllocation@2013; FreshStartAdjustmentIncreaseDecreaseGoodwill@2021; FreshStartAdjustmentIncreaseDecreaseReorganizationValueInExcessOfAmountsAllocableToIdentifiableAssets@2021; PostconfirmationGoodwill@2021 (+2 more)
@@ -246,7 +246,7 @@ Resolver resolver-all110-.95. 33 elements named in this card have library knowle
 - **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
 - **Data point:** accounts_receivable; role accounts_receivable:primary#1
 - **Rules:** B09; B10; B11; B12; B13; B30
-- **Evidence:** 2814 companies, 24009 served, 3022 proven, 166 certified cells; last verified 2026-11-15
+- **Evidence:** 2817 companies, 24060 served, 3022 proven, 166 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces AccountsReceivableRelatedPartiesCurrent@2023
@@ -273,7 +273,7 @@ Resolver resolver-all110-.95. 33 elements named in this card have library knowle
 - **Meaning:** Intangible Asset, Finite-Lived, after Accumulated Amortization (us-gaap, instant, debit). Amount, after accumulated amortization, of finite-lived intangible asset. Excludes goodwill and capitalized cost for software to be sold, leased, or marketed.
 - **Data point:** intangible_assets; role intangible_assets:primary#2
 - **Rules:** B21
-- **Evidence:** 1435 companies, 9015 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 1435 companies, 9016 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FiniteLivedIntangibleAssetsFutureAmortizationExpense@2012; FreshStartAdjustmentIncreaseDecreaseAmortizableIntangibleAssets@2021; PostconfirmationAmortizableIntangibleAssets@2021; PreconfirmationAmortizableIntangibleAssetsNet@2021
@@ -283,7 +283,7 @@ Resolver resolver-all110-.95. 33 elements named in this card have library knowle
 - **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
 - **Data point:** accounts_receivable; role accounts_receivable:primary#2
 - **Rules:** B09; B10; B11; B12; B13; B30
-- **Evidence:** 434 companies, 3126 served, 498 proven, 23 certified cells; last verified 2026-11-15
+- **Evidence:** 431 companies, 3113 served, 498 proven, 23 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseReceivablesNet@2021; PostconfirmationReceivablesNet@2021; PreconfirmationReceivablesNet@2021
@@ -302,7 +302,7 @@ Resolver resolver-all110-.95. 33 elements named in this card have library knowle
 - **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
 - **Data point:** accounts_receivable; role accounts_receivable:primary#4
 - **Rules:** X100; B09; B10; B11; B12; B13; B30
-- **Evidence:** 330 companies, 1981 served, 141 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 330 companies, 1982 served, 141 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces AccountsReceivableRelatedParties@2023
@@ -330,7 +330,7 @@ Resolver resolver-all110-.95. 33 elements named in this card have library knowle
 - **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
 - **Data point:** accounts_receivable; role accounts_receivable:primary#5
 - **Rules:** B09; B10; B11; B12; B13; B30
-- **Evidence:** 201 companies, 970 served, 95 proven, 1 certified cells; last verified 2026-11-15
+- **Evidence:** 201 companies, 960 served, 95 proven, 1 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -348,7 +348,7 @@ Resolver resolver-all110-.95. 33 elements named in this card have library knowle
 - **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
 - **Data point:** accounts_receivable; role accounts_receivable:primary#3
 - **Rules:** B09; B10; B11; B12; B13; B30
-- **Evidence:** 86 companies, 639 served, 159 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 85 companies, 636 served, 159 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -367,7 +367,7 @@ Resolver resolver-all110-.95. 33 elements named in this card have library knowle
 - **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
 - **Data point:** accounts_receivable; role accounts_receivable:primary#7
 - **Rules:** B09; B10; B11; B12; B13; B30
-- **Evidence:** 45 companies, 215 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 45 companies, 209 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 

@@ -132,8 +132,8 @@ def test_parse_backtest_summary():
 
 # ---------- database ----------
 class FakeBacktester:
-    def __init__(self, ok=True):
-        self.ok, self.calls = ok, []
+    def __init__(self, ok=True, applied=True):
+        self.ok, self.applied, self.calls = ok, applied, []
 
     def run(self, rule_row, ticker):
         self.calls.append((rule_row["rule_id"], ticker))
@@ -145,7 +145,26 @@ class FakeBacktester:
             "backtest graded 12 key rows of this company: 2 fixed, "
             + ("0" if self.ok else "3")
             + " regressions",
+            applied=self.applied,
+            applied_detail="the engine now maps x" if self.applied else "with the rule the engine still predicts x as combined",
         )
+
+
+@pytest.mark.unit
+def test_rule_applied_needs_the_proposed_tag_mapped(tmp_path):
+    from scrooner_pipeline.review.backtest_gate import rule_applied
+
+    row = {"data_point": "dividends_paid", "when": '{"cik":"0000320193","tag":"PaymentsOfDividends","stmt":"CF"}'}
+    pred = tmp_path / "AAPL-prediction.csv"
+    header = "ticker,data_point,status,tags,rule\n"
+    pred.write_text(header + "AAPL,dividends_paid,mapped,us-gaap:Other;us-gaap:PaymentsOfDividends,override\n")
+    assert rule_applied(pred, row)[0] is True
+    pred.write_text(header + "AAPL,dividends_paid,combined,us-gaap:PaymentsOfDividends,label demote\n")
+    ok, why = rule_applied(pred, row)
+    assert ok is False and "combined" in why and "label demote" in why
+    pred.write_text(header + "AAPL,dividends_paid,mapped,us-gaap:PaymentsOfDividendsCommonStock,lib\n")
+    assert rule_applied(pred, row)[0] is False  # another tag picked: the rule changed nothing
+    assert rule_applied(tmp_path / "missing.csv", row)[0] is False
 
 
 @pytest.fixture
@@ -391,6 +410,11 @@ def test_mapping_change_becomes_a_rule_row_only_when_the_backtest_passes(
     assert (
         len(list(csv.DictReader(open(rules_dir / "inbox" / RI.INBOX_FILE)))) == 1
     )  # the failed one wrote no rule row
+
+    inert = add(conn, "proposal:39", kind="mapping_change", proposed_data_point="cash_and_equivalents", proposed_value=None, served_value=None, tag="CashAndCashEquivalents", fsn_report=None, fsn_line=None, ticker="AAA")  # fmt: skip
+    intake(conn, rules_dir, FakeBacktester(True, applied=False))
+    assert statuses(conn, inert)[-1] == "needs_human"  # a clean backtest of a rule that changes nothing is no pass
+    assert len(list(csv.DictReader(open(rules_dir / "inbox" / RI.INBOX_FILE)))) == 1  # and it wrote no rule row
 
     unknown = add(
         conn,
