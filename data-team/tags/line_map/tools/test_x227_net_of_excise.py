@@ -61,3 +61,22 @@ def test_no_change_when_the_arithmetic_or_the_net_line_is_missing():
     # no net revenue line: a gross profit line that happens to equal gross less tax is not revenue
     gp = [("Revenues", "Sales", 100), ("ExciseAndSalesTaxes", "Excise taxes", 30), ("GrossProfit", "Gross profit", 70)]
     assert _revenue(gp)["value"] == D(100000)
+
+
+def test_the_arithmetic_must_hold_at_real_scale():
+    # non-round figures: 'Net sales' 292,146 is 5,000 off 343,934 - 46,788 = 297,146 and is refused
+    rows = [(GROSS, "Revenue", 343934), ("ExciseAndSalesTaxes", "Excise taxes", 46788), (NET, "Net sales", 292146)]
+    assert _revenue(rows)["value"] == D(343934000)
+
+
+def test_an_expense_line_equal_to_gross_less_tax_is_never_revenue():
+    # constructed: the line after the taxes equals gross less tax exactly but is a selling expense
+    for tag, label in (
+        ("SellingAndMarketingExpense", "Sales and marketing"),
+        ("SalesAndMarketing", "Sales and marketing"),  # custom element: the label alone refuses it
+        ("SellingExpense", "Net sales"),  # expense element: the element alone refuses it
+        ("CustomLine", "Sales commissions"),
+    ):
+        rows = [(GROSS, "Revenue", 343934), ("ExciseAndSalesTaxes", "Excise taxes", 46788), (tag, label, 297146)]
+        assert _revenue(rows)["value"] == D(343934000), (tag, label)
+
