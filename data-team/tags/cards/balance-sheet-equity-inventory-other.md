@@ -115,7 +115,7 @@ Resolver resolver-all110-.95. 63 elements named in this card have library knowle
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+5 more)
 - **Data point:** research_and_development; operating_expenses; revenue; cost_of_revenue; gross_profit; other_income_expense_net; polarity research_and_development:positive; role research_and_development:primary#1
 - **Rules:** I19
-- **Evidence:** 2176 companies, 22468 served, 2774 proven, 147 certified cells; last verified 2026-11-15
+- **Evidence:** 2176 companies, 22466 served, 2774 proven, 147 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 420 open hit(s) at 58 companies, e.g. ALDX research_and_development 2014-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (420)
 
@@ -124,7 +124,7 @@ Resolver resolver-all110-.95. 63 elements named in this card have library knowle
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+5 more)
 - **Data point:** operating_expenses; revenue; operating_income; cost_of_revenue; gross_profit; other_income_expense_net; polarity operating_expenses:positive; role operating_expenses:primary#1
 - **Rules:** I14; I09; I10; I11; I12; I13; family resolve_all.NARROW[operating_expenses]
-- **Evidence:** 2485 companies, 21722 served, 11930 proven, 33 certified cells; last verified 2026-11-15
+- **Evidence:** 2485 companies, 21721 served, 11930 proven, 33 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 5482 open hit(s) at 676 companies, e.g. AAAU operating_expenses 2019-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (5482)
 

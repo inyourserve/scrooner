@@ -4593,3 +4593,22 @@
 - ~ WarehouseAgreementBorrowings: data_point, served_cells
 - ~ WeightedAverageNumberOfDilutedSharesOutstanding: served_cells
 - ~ WeightedAverageNumberOfSharesOutstandingBasic: served_cells
+
+## 2026-12-25 (resolver-all110-.95): 17 element changes, 36393 rows, coverage 65.9%
+- ~ CostOfGoodsAndServicesSold: rule_id, served_cells
+- ~ CostsAndExpensesRelatedParty: rule_id
+- ~ DepartmentOfEnergyCostShare: served_cells
+- ~ GeneralAndAdministrativeExpense: served_cells
+- ~ GrossProfit: rule_id, served_cells
+- ~ InterestIncomeExpenseNonoperatingNet: served_cells, known_problems
+- ~ InvestmentIncomeInterestAndDividend: served_cells
+- ~ InvestmentIncomeNet: served_cells, known_problems
+- ~ NetIncomeLoss: served_cells
+- ~ OperatingCostsAndExpenses: served_cells
+- ~ OperatingExpenses: served_cells
+- ~ OperatingIncomeLoss: served_cells
+- ~ OtherCostShareInterestExpense: served_cells
+- ~ OtherExpenses: served_cells
+- ~ ResearchAndDevelopmentExpense: served_cells
+- + SponsoredCostShare
+- ~ StoreImpairment: rule_id

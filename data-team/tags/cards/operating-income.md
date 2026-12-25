@@ -135,7 +135,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+4 more)
 - **Data point:** net_income; revenue; other_income_expense_net; income_before_tax; gross_profit; role net_income:primary#1
 - **Rules:** X77; X140; C29; resolver functions resolve
-- **Evidence:** 4600 companies, 41776 served, 28185 proven, 187 certified cells; last verified 2026-11-15
+- **Evidence:** 4600 companies, 41775 served, 28185 proven, 187 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 112 open hit(s) at 38 companies, e.g. AAPI net_income 2021-04-30 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (112)
 - **Deprecation:** replaces InvestmentCompanyNetAssetsFromOperationsIncreaseDecrease@2023; RestatementOfPriorYearIncomeNetOfTax@2020
@@ -155,7 +155,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+5 more)
 - **Data point:** operating_income; other_income_expense_net; income_before_tax; operating_expenses; revenue; gross_profit
 - **Rules:** C13; resolver functions resolve
-- **Evidence:** 3827 companies, 36956 served, 34797 proven, 151 certified cells; last verified 2026-11-15
+- **Evidence:** 3827 companies, 36955 served, 34797 proven, 151 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 252 open hit(s) at 34 companies, e.g. ADAM income_before_tax 2019-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (252)
 
@@ -194,7 +194,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+5 more)
 - **Data point:** operating_expenses; revenue; operating_income; cost_of_revenue; gross_profit; other_income_expense_net; polarity operating_expenses:positive; role operating_expenses:primary#1
 - **Rules:** I14; I09; I10; I11; I12; I13; family resolve_all.NARROW[operating_expenses]
-- **Evidence:** 2485 companies, 21722 served, 11930 proven, 33 certified cells; last verified 2026-11-15
+- **Evidence:** 2485 companies, 21721 served, 11930 proven, 33 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 5482 open hit(s) at 676 companies, e.g. AAAU operating_expenses 2019-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (5482)
 
@@ -202,8 +202,8 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Meaning:** Gross Profit (us-gaap, duration, credit). Aggregate revenue less cost of goods and services sold or operating expenses directly attributable to the revenue generation activity.
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+4 more)
 - **Data point:** gross_profit; operating_expenses; revenue; other_income_expense_net; income_before_tax
-- **Rules:** X36; X56; X80; C10; I08; resolver functions apply_absent_in_own_filing; resolve; derive_gross_profit
-- **Evidence:** 2064 companies, 18886 served, 17157 proven, 93 certified cells; last verified 2026-11-15
+- **Rules:** X36; X56; X80; X162; C10; I08; resolver functions apply_absent_in_own_filing; resolve; derive_gross_profit
+- **Evidence:** 2064 companies, 18884 served, 17157 proven, 93 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 128 open hit(s) at 26 companies, e.g. AGLY gross_profit 2019-06-30 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (128)
 - **Deprecation:** replaces EquityMethodInvestmentSummarizedFinancialInformationGrossProfitLoss@2020
@@ -222,8 +222,8 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Meaning:** Cost of Product and Service Sold (us-gaap, duration, debit). The aggregate costs related to goods produced and sold and services rendered by an entity during the reporting period. This excludes costs incurred during the reporting period related to financial services rendered and other revenue generat...
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+4 more)
 - **Data point:** cost_of_revenue; gross_profit; operating_expenses; revenue; other_income_expense_net; polarity cost_of_revenue:positive; role cost_of_revenue:primary#2
-- **Rules:** I02; I03; I04
-- **Evidence:** 1749 companies, 17964 served, 16174 proven, 132 certified cells; last verified 2026-11-15
+- **Rules:** D20; I02; I03; I04
+- **Evidence:** 1749 companies, 17962 served, 16174 proven, 132 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 38 open hit(s) at 12 companies, e.g. AQMS cost_of_revenue 2025-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (38)
 - **Deprecation:** replaces AdvertisingRevenueCost@2018; AssetManagementCosts@2018; CasinoExpenses@2018; ConcessionsCosts@2018 (+62 more)
@@ -328,9 +328,9 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+2 more)
 - **Data point:** interest_expense; other_income_expense_net; interest_income; operating_expenses; polarity interest_expense:positive; role interest_expense:combined#1
 - **Rules:** X157; I20; I21; I22; I23; I24
-- **Evidence:** 674 companies, 2546 served, 51 proven, 1 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P07 line_double_count: 4 open hit(s) at 1 companies, e.g. PAYX interest_income 2023-05-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P07 (4)
+- **Evidence:** 674 companies, 2547 served, 51 proven, 1 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 6 open hit(s) at 2 companies, e.g. PAYX interest_income 2023-05-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (6)
 
 ### `InterestExpenseOperating`
 - **Meaning:** Interest Expense, Operating (us-gaap, duration, debit). Amount of interest expense classified as operating.
@@ -356,7 +356,7 @@ Resolver resolver-all110-.95. 35 elements named in this card have library knowle
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+4 more)
 - **Data point:** operating_expenses; other_income_expense_net; revenue; cost_of_revenue; gross_profit
 - **Rules:** none
-- **Evidence:** 209 companies, 763 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 208 companies, 762 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces RelatedPartyTransactionExpensesFromTransactionsWithRelatedParty@2023
