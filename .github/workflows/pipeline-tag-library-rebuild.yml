@@ -24,6 +24,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 # Own queue: a push-triggered dry run must not cancel or wait behind the heavy-db-jobs queue.
 concurrency:
@@ -42,6 +43,11 @@ jobs:
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
     steps:
       - uses: actions/checkout@v4
+      - name: CI is green for this code (before any production write)
+        if: inputs.apply || github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/heavy_job_guard.sh require-green
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true

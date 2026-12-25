@@ -408,7 +408,7 @@ def test_clean_rerun_auto_resolves_the_dead_letter(conn):
         "values ('1',3,'{}','{}',repeat('e',64),'running','w',now()+interval '1 hour') returning id"
     )
     wid = conn.execute("select max(id) from ops.work_item").fetchone()[0]
-    worker.finish(conn, worker.Item(wid, "1", 3, [], {}, False, 0), {"v": 1})
+    worker.finish(conn, worker.Item(wid, "1", 3, [], {}, False, 0, "w"), {"v": 1})
     assert conn.execute(
         "select resolution, resolved_at is not null from ops.work_dead_letter"
     ).fetchone() == ("rerun_passed", True)
@@ -1263,6 +1263,7 @@ def test_proof_only_run_leaves_an_open_dead_letter_open(lake):
         {"rule_version": [{"proof_only": True}]},
         False,
         0,
+        "w",
     )
     assert worker.run_item(lake, item, Fake(), lambda c: {"v": 1}) == "done"
     assert (
@@ -2092,7 +2093,7 @@ def test_a_transient_failure_release_and_block_fold_into_the_queued_item(conn):
             "update ops.work_item set lease_expires_at = now() + interval '1 hour' where id = %s",
             (old,),
         )
-        it = worker.Item(old, "1", 4, ["rule_version"], {}, False, 0)
+        it = worker.Item(old, "1", 4, ["rule_version"], {}, False, 0, "w")
         if mode == "fail":
             assert (
                 worker.fail(conn, it, worker.Transient("503"), 4, backoff_base=0)
@@ -2516,7 +2517,7 @@ def test_a_timed_out_producer_never_keeps_resolved_items_blocked(
     monkeypatch.setattr(
         planner,
         "sweep",
-        lambda *a, **k: argparse.Namespace(queued=0, merged=0, already_done=0),
+        lambda *a, **k: planner.PlanReport(),
     )
     monkeypatch.setattr(versions, "current", lambda *a, **k: {})
     a = argparse.Namespace(
@@ -2987,3 +2988,94 @@ def test_full_flow_event_leaves_a_running_reprove_alone(lake):
     assert lake.execute(
         "select from_stage from ops.work_item where status = 'pending'"
     ).fetchall() == [(3,)]
+
+
+def _transient_dead(conn, cik="1", error="db_transient"):
+    """A company whose item died on infrastructure, old enough for the sweep to take it again."""
+    conn.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash) values (%s, 3, '{rule_version}', "
+        "'{\"rule_version\": [{\"manual\": \"x\"}]}', md5(%s) || md5(%s))",
+        (cik, cik, cik),
+    )
+    for _ in range(store.MAX_ATTEMPTS):
+        item = worker.claim(conn, who="w")
+        assert item is not None
+        worker.fail(
+            conn, item, worker.Transient("pooler", error), 3, backoff_base=0
+        )
+    conn.execute(
+        "update ops.work_dead_letter set created_at = now() - interval '7 hour' where resolved_at is null"
+    )
+    return item.id
+
+
+def test_sweep_requeues_an_infrastructure_dead_letter_a_bounded_number_of_times(conn):
+    """2026-12-25 audit row 16: a company dead-lettered on a pooler drop or timeout was never planned again."""
+    wanted = {"1": {"v": 1}}
+    first = _transient_dead(conn)
+    for n in range(1, store.MAX_REQUEUES + 1):
+        rep = planner.sweep(conn, wanted)
+        assert rep.requeued == 1, n
+        item = worker.claim(conn, who="w")
+        assert item is not None and item.id != first and item.from_stage == 3
+        assert item.versions == {"rule_version": [{"manual": "x"}]}
+        for _ in range(store.MAX_ATTEMPTS):
+            worker.fail(conn, item, worker.Transient("pooler"), 3, backoff_base=0)
+            item = worker.claim(conn, who="w") or item
+        conn.execute(
+            "update ops.work_dead_letter set created_at = now() - interval '7 hour' where resolved_at is null"
+        )
+    assert planner.sweep(conn, wanted).requeued == 0  # the budget is spent
+    assert (
+        conn.execute(
+            "select count(*) from ops.work_dead_letter where resolved_at is null"
+        ).fetchone()[0]
+        == 1
+    )  # and it stays visible to its owner
+
+
+def test_sweep_leaves_fresh_and_data_dead_letters_alone(conn):
+    _transient_dead(conn)
+    conn.execute("update ops.work_dead_letter set created_at = now()")
+    assert planner.sweep(conn, {"1": {"v": 1}}).requeued == 0
+    conn.execute(
+        "update ops.work_dead_letter set created_at = now() - interval '7 hour', error_class = 'worker_bug'"
+    )
+    assert planner.sweep(conn, {"1": {"v": 1}}).requeued == 0
+
+
+def test_db_transient_dead_letter_does_not_hold_a_newer_item(conn):
+    _transient_dead(conn)
+    conn.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash) "
+        "values ('1', 3, '{new_filing}', '{}', md5('n') || md5('n'))"
+    )
+    assert worker.claim(conn, who="w") is not None
+
+
+@pytest.mark.parametrize("write", ["checkpoint", "finish", "fail"])
+def test_a_worker_that_lost_its_lease_writes_nothing(conn, write):
+    """A reaped item re-claimed by another worker: the first worker's late checkpoint, finish or failure is refused."""
+    conn.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash) "
+        "values ('1', 3, '{rule_version}', '{}', md5('a') || md5('a'))"
+    )
+    old = worker.claim(conn, who="first")
+    conn.execute(
+        "update ops.work_item set lease_expires_at = now() - interval '1 second'"
+    )
+    new = worker.claim(conn, who="second")
+    assert new is not None and new.id == old.id
+    state = "select status, locked_by, attempts, lease_expires_at from ops.work_item"
+    before = conn.execute(state).fetchone()
+    if write == "fail":
+        assert worker.fail(conn, old, worker.Permanent("late"), 3) == "lease_lost"
+    else:
+        with pytest.raises(worker.LeaseLost):
+            if write == "checkpoint":
+                worker._checkpoint(conn, old, 3, worker.StageResult())
+            else:
+                worker.finish(conn, old, {"v": 1})
+    assert conn.execute(state).fetchone() == before
+    for table in ("work_item_stage", "work_dead_letter", "company_served_version"):
+        assert conn.execute(f"select count(*) from ops.{table}").fetchone()[0] == 0
