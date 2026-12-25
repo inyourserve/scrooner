@@ -22,6 +22,10 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "pipeline" / "src"))
+
+from scrooner_pipeline.common import handoff  # noqa: E402
+
 
 def git(repo, *a, check=True):
     r = subprocess.run(["git", *a], cwd=repo, capture_output=True, text=True)
@@ -56,14 +60,11 @@ def apply(repo: Path, parts: Path) -> list[str]:
             tk, n = d["ticker"], int(d["open"])
             if not tk or any(ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-" for ch in tk):
                 raise ValueError(f"bad ticker {tk!r}")
-            f = repo / "data-team/strategy/open-shown" / f"{tk}.csv"
+            name = f"{tk}.csv"
             if n > 0:
-                f.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(pub / "open-shown.csv", f)
-                paths.append(str(f.relative_to(repo)))
-            elif f.exists():
-                f.unlink()
-                paths.append(str(f.relative_to(repo)))
+                paths += handoff.write(repo, "open-shown", name, pub / "open-shown.csv")
+            elif handoff.exists(repo / handoff.SETS["open-shown"] / name):
+                paths += handoff.write(repo, "open-shown", name, None)
         if cv is not None:
             r = subprocess.run([sys.executable, "-I", "scripts/ci/top100_coverage_merge.py", "--from", str(cv), "--into",
                                 "data-team/strategy", "--company-ids", cid, "--summary-only"], cwd=repo, capture_output=True, text=True)

@@ -389,9 +389,14 @@ def output_changed(repo: Path) -> bool:
     """True when the resolver files, rules/filing_read_cells.csv or the rules-checked ledger differ from HEAD, NEW (untracked) files included. The
     workflow used `git diff --quiet`, which ignores untracked files, so the first onboarding batch (run 47561923995: 149 new
     resolver/<T>.csv written) was reported as "nothing changed" and never committed."""
-    out = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=all', '--',
-                          'data-team/tags/line_map/resolver', 'data-team/tags/line_map/rules/filing_read_cells.csv', RULES_CHECKED,
-                          refusals.LEDGER],
+    paths = ['data-team/tags/line_map/rules/filing_read_cells.csv', RULES_CHECKED, refusals.LEDGER]
+    # a company held in Storage is compared with its manifest entry, not with git (common/handoff.py)
+    if handoff.pointers(repo, 'resolver'):
+        if handoff.dirty(repo, 'resolver'):
+            return True
+    else:
+        paths.append('data-team/tags/line_map/resolver')
+    out = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=all', '--', *paths],
                          cwd=repo, capture_output=True, text=True, check=True).stdout
     return bool(out.strip())
 

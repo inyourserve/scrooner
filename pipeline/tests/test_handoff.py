@@ -293,3 +293,172 @@ def test_every_job_that_reads_a_set_hydrates_it_first():
             if m and "uses: ./.github/actions/handoff-hydrate" not in code:
                 missing.append(f"{wf.name}:{job.split(':')[0]} ({m.group(0)})")
     assert not missing, missing
+
+
+# ---- writers (rule handoff.storage@1)
+
+ON = {"SCROONER_RULES_ENABLED": "handoff.storage@1"}
+WRITERS = {
+    "resolver-data-refresh.yml": "refresh",
+    "top100-flow.yml": "publish",
+    "pipeline-orchestrator.yml": "publish",
+    "tag-library-learn.yml": "commit",
+}
+
+
+def repo_with(tmp_path, files):
+    def git(*a):
+        return subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *a],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    git("init", "-q")
+    for set_name, ticker, text in files:
+        git_file(tmp_path, set_name, ticker, text)
+    (tmp_path / "keep").write_text("k")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    return git
+
+
+def test_the_rule_is_off_by_default_and_git_mode_writes_the_file(tmp_path, store):
+    src = tmp_path / "new.csv"
+    src.write_text("x\n1\n")
+    assert handoff.writer_mode(tmp_path, "open-shown", {}) == "git"
+    paths = handoff.write(tmp_path, "open-shown", "AAA.csv", src, {})
+    assert paths == [f"{OPEN}/AAA.csv"] and not store.objects
+    assert (tmp_path / OPEN / "AAA.csv").read_text() == "x\n1\n"
+    assert handoff.write(tmp_path, "open-shown", "AAA.csv", None, {}) == paths
+    assert handoff.write(tmp_path, "open-shown", "AAA.csv", None, {}) == []
+
+
+def test_storage_mode_uploads_then_points_and_removal_is_a_tombstone(tmp_path, store):
+    repo_with(tmp_path, [("open-shown", "AAA", "old\n")])
+    src = tmp_path / "new.csv"
+    src.write_text("x\n1\n")
+    pointed = "data-team/strategy/handoff/open-shown/AAA.csv.json"
+    assert handoff.write(tmp_path, "open-shown", "AAA.csv", src, ON) == [pointed]
+    ptr = handoff.pointer(tmp_path, "open-shown", "AAA.csv")
+    assert ra.get_object(ptr["sha256"], tmp_path) == b"x\n1\n" and ptr["bytes"] == 4
+    assert handoff.write(tmp_path, "open-shown", "AAA.csv", src, ON) == []  # same
+    removed = handoff.write(tmp_path, "open-shown", "AAA.csv", None, ON)
+    assert removed == [pointed, f"{OPEN}/AAA.csv"]  # the git copy goes too
+    assert not handoff.exists(tmp_path / OPEN / "AAA.csv")
+
+
+def test_a_failed_upload_leaves_the_manifest_unchanged(tmp_path, store, monkeypatch):
+    git_file(tmp_path, "resolver", "AAA", rows("AAA"))
+    git_file(tmp_path, "resolver", "BBB", rows("BBB"))
+    real = ra._put
+
+    def put(path, blob):
+        if ra.hashlib.sha256(rows("BBB").encode()).hexdigest() in path:
+            raise OSError("upload refused")
+        real(path, blob)
+
+    monkeypatch.setattr(ra, "_put", put)
+    with pytest.raises(OSError):
+        handoff.publish(tmp_path, "resolver", ["AAA.csv", "BBB.csv"])
+    assert handoff.pointers(tmp_path, "resolver") == {}
+
+
+def test_publish_records_the_rules_version(tmp_path, store):
+    git_file(tmp_path, "resolver", "AAA", rows("AAA"))
+    handoff.publish(tmp_path, "resolver", ["AAA.csv"])
+    ptr = handoff.pointer(tmp_path, "resolver", "AAA.csv")
+    assert ptr["rules_version"] == "resolver-all110-.5"
+
+
+def test_a_git_writer_is_refused_once_the_manifest_holds_files(tmp_path, store):
+    held(tmp_path, "resolver", "AAA", rows("AAA"))
+    with pytest.raises(RuntimeError, match="is off for this writer"):
+        handoff.writer_mode(tmp_path, "resolver", {})
+    assert handoff.writer_mode(tmp_path, "resolver", ON) == "storage"
+
+
+def test_dirty_finds_new_changed_and_ignored_output(tmp_path, store):
+    repo_with(tmp_path, [("resolver", "AAA", rows("AAA")), ("resolver", "BBB", "b\n")])
+    assert handoff.dirty(tmp_path, "resolver") == []
+    git_file(tmp_path, "resolver", "BBB", rows("BBB"))
+    git_file(tmp_path, "resolver", "NEW", rows("NEW"))
+    assert handoff.dirty(tmp_path, "resolver") == ["BBB.csv", "NEW.csv"]
+    (tmp_path / ".gitignore").write_text(f"{RES}/\n")  # after the cutover
+    assert handoff.dirty(tmp_path, "resolver") == ["BBB.csv", "NEW.csv"]
+    handoff.publish(tmp_path, "resolver", handoff.dirty(tmp_path, "resolver"))
+    assert handoff.dirty(tmp_path, "resolver") == []
+    git_file(tmp_path, "resolver", "NEW", rows("NEW", value="2"))
+    assert handoff.dirty(tmp_path, "resolver") == ["NEW.csv"]
+
+
+def test_the_refresh_sees_its_output_when_the_directory_is_ignored(tmp_path, store):
+    spec = importlib.util.spec_from_file_location(
+        "handoff_data_refresh_w",
+        ROOT / "data-team/tags/line_map/tools/data_refresh.py",
+    )
+    refresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(refresh)
+    repo_with(tmp_path, [])
+    (tmp_path / ".gitignore").write_text(f"{RES}/\n")
+    held(tmp_path, "resolver", "AAA", rows("AAA"))
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "p"],
+        cwd=tmp_path,
+        check=True,
+    )
+    handoff.hydrate(tmp_path)
+    assert refresh.output_changed(tmp_path) is False
+    git_file(tmp_path, "resolver", "AAA", rows("AAA", value="2"))
+    assert refresh.output_changed(tmp_path) is True
+
+
+def test_orchestrator_publish_commits_the_pointer_not_the_file(
+    tmp_path, store, monkeypatch
+):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    repo_with(repo, [("open-shown", "GONE", "x\n")])
+    for cid, ticker, n in (("7", "AAA", 1), ("8", "GONE", 0)):
+        pub = tmp_path / f"parts/s/publish_c{cid}"
+        pub.mkdir(parents=True)
+        (pub / "open-shown.json").write_text(json.dumps({"ticker": ticker, "open": n}))
+        (pub / "open-shown.csv").write_text("cell\nx\n")
+    monkeypatch.setenv("SCROONER_RULES_ENABLED", "handoff.storage@1")
+    paths = script("orchestrator_publish").apply(repo, tmp_path / "parts")
+    assert paths == [
+        "data-team/strategy/handoff/open-shown/AAA.csv.json",
+        "data-team/strategy/handoff/open-shown/GONE.csv.json",
+        f"{OPEN}/GONE.csv",
+    ]
+    subprocess.run(["git", "add", "--", *paths], cwd=repo, check=True)
+
+
+def test_every_writer_job_carries_the_same_switch_and_goes_through_the_accessor():
+    values = {}
+    for name, job in WRITERS.items():
+        body = (ROOT / ".github/workflows" / name).read_text()
+        text = body.split(f"\n  {job}:\n", 1)[1]
+        text = re.split(r"(?m)^  (?=[A-Za-z0-9_-]+:\s*$)", text)[0]
+        values[name] = re.findall(r"SCROONER_RULES_ENABLED: (\S+)", text)
+        assert "handoff.py" in text or "orchestrator_publish.py" in text, name
+    assert len({tuple(v) for v in values.values()}) == 1, values
+    assert all(len(v) == 1 for v in values.values()), values
+    # no workflow commits a file of either set around the accessor
+    for wf in (ROOT / ".github/workflows").glob("*.yml"):
+        code = "\n".join(
+            ln for ln in wf.read_text().splitlines() if not ln.lstrip().startswith("#")
+        )
+        for line in code.splitlines():
+            if re.search(
+                r"git (add|rm)\b.*(line_map/resolver|L/resolver|open-shown)", line
+            ):
+                assert (
+                    '"$SINK" != git' in line or "git add $L/resolver/*.csv" in line
+                ), (
+                    wf.name,
+                    line,
+                )

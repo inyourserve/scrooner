@@ -514,6 +514,11 @@ jobs:
     permissions:
       contents: write
       actions: write  # to dispatch the judge
+    env:
+      # the writer switch of common/handoff.py (rule handoff.storage@1): the same value in every writer job
+      SCROONER_RULES_ENABLED: ""
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
     steps:
       - uses: actions/checkout@v4
         with:
