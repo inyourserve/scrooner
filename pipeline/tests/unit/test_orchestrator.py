@@ -3,6 +3,7 @@
 
 import itertools
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -3753,3 +3754,178 @@ def test_connect_retries_a_connection_error_a_bounded_number_of_times(
         with pytest.raises(psycopg.OperationalError):
             cli.connect()
         assert waits == [5, 10, 20, 40]
+
+
+def _plan_on(monkeypatch, url, fake_plan):
+    from scrooner_pipeline.orchestrator import __main__ as cli
+
+    opened = []
+
+    def connect():
+        opened.append(psycopg.connect(url, autocommit=True))
+        return opened[-1]
+
+    monkeypatch.setattr(cli, "connect", connect)
+    monkeypatch.setattr(cli, "cmd_plan", fake_plan)
+    return cli, opened
+
+
+@pytest.mark.parametrize("where", ["planner", "producer", "queue_sync"])
+def test_a_plan_whose_backend_is_terminated_runs_once_more_on_a_new_connection(
+    where, lake, isolated_database_url, monkeypatch, capsys
+):
+    """Run 51834589105: Postgres restarted under the planner (AdminShutdown) and the plan job failed. Mutations: no retry in
+    run_plan -> the planner case raises; let guarded_producer or sync_exception_queue swallow it -> one connection only."""
+    from scrooner_pipeline.certification import exception_queue as eq
+
+    calls = []
+
+    def die(conn):
+        calls.append(1)
+        if len(calls) == 1:
+            lake.execute("select pg_terminate_backend(%s)", (conn.info.backend_pid,))
+        conn.execute("select 1")
+        return {}
+
+    def fake_plan(a, conn):
+        if where == "producer":
+            cli.guarded_producer("p", lambda: die(conn), conn)
+        elif where == "queue_sync":
+            monkeypatch.setattr(eq, "sync", die)
+            cli.sync_exception_queue(conn)
+        else:
+            die(conn)
+        return 0
+
+    cli, opened = _plan_on(monkeypatch, isolated_database_url, fake_plan)
+    assert cli.main(["plan"]) == 0
+    assert len(opened) == 2 and len(calls) == 2
+    assert "::warning title=plan connection lost::" in capsys.readouterr().err
+
+
+def test_a_plan_that_loses_two_connections_fails(
+    lake, isolated_database_url, monkeypatch
+):
+    def fake_plan(a, conn):
+        lake.execute("select pg_terminate_backend(%s)", (conn.info.backend_pid,))
+        conn.execute("select 1")
+
+    cli, opened = _plan_on(monkeypatch, isolated_database_url, fake_plan)
+    with pytest.raises(psycopg.OperationalError):
+        cli.main(["plan"])
+    assert len(opened) == 2
+
+
+def test_a_failed_statement_on_a_live_connection_is_not_retried(
+    lake, isolated_database_url, monkeypatch
+):
+    def fake_plan(a, conn):
+        conn.execute("set statement_timeout = 10")
+        conn.execute("select pg_sleep(1)")
+
+    cli, opened = _plan_on(monkeypatch, isolated_database_url, fake_plan)
+    with pytest.raises(psycopg.errors.QueryCanceled):
+        cli.main(["plan"])
+    assert len(opened) == 1
+
+
+def _plan_job_env() -> str:
+    text = (
+        Path(__file__).parents[3] / ".github/workflows/pipeline-orchestrator.yml"
+    ).read_text()
+    job = text.split("\n  plan:\n", 1)[1].split("\n  resolver:\n", 1)[0]
+    return job.split("\n    env:\n", 1)[1].split("\n    steps:\n", 1)[0]
+
+
+def test_a_settings_error_in_a_producer_fails_the_plan(monkeypatch):
+    """Run 51834589105: the plan job lacked three settings, classify_expectations warned and the plan went on without it."""
+    from pydantic import BaseModel, ValidationError
+
+    from scrooner_pipeline.orchestrator.__main__ import guarded_producer
+
+    class Settings(BaseModel):
+        sec_user_agent: str
+
+    class _Conn:
+        def rollback(self):
+            pass
+
+    with pytest.raises(ValidationError):
+        guarded_producer("classify_expectations", lambda: Settings(), _Conn())
+
+
+def test_the_plan_job_env_declares_every_required_setting(monkeypatch):
+    for name in (
+        "DATABASE_URL",
+        "SUPABASE_URL",
+        "SUPABASE_SERVICE_ROLE_KEY",
+        "SEC_USER_AGENT",
+    ):
+        monkeypatch.setenv(name, os.environ.get(name) or "postgresql://x@localhost/x")
+    from scrooner_pipeline.common.config import Settings
+
+    env = _plan_job_env()
+    missing = [
+        name.upper()
+        for name, f in Settings.model_fields.items()
+        if f.is_required() and f"\n      {name.upper()}: " not in f"\n{env}"
+    ]
+    assert missing == []
+
+
+def test_stale_rule_companies_read_in_chunks_equal_the_one_statement_scan(
+    lake, monkeypatch
+):
+    """Run 51836371897: the single scan of cell_proof hit its 300 s timeout. The chunked reads must give the same sets.
+    Mutations: stop after the first chunk; replace a company set per chunk instead of adding to it; `@>` for `<@`."""
+    lake.execute("create schema if not exists analytics")
+    lake.execute(
+        "create table analytics.cell_proof (id bigserial primary key, company_id bigint, checks jsonb, verdict text)"
+    )
+    lake.execute(
+        "insert into core.company (id, cik) select n, 'c' || n from generate_series(101, 112) n"
+    )
+    current = {"a": 2, "b": 3}
+    records = [
+        {"a": 2, "b": 3},  # current
+        {"a": 2},  # current, a subset
+        {"a": 1, "b": 3},  # a stale
+        {"b": 4},  # b newer than the code
+        {"gone": 1},  # a rule no longer registered
+        {"a": 1, "b": 1},
+        {"a": 2, "b": 3, "old": 1},  # holds every current rule AND a removed one
+        {},
+        ["a"],  # not an object
+        None,
+    ]
+    for n, rec in enumerate(records):
+        for company in (101 + n, 112 - n):
+            lake.execute(
+                "insert into analytics.cell_proof (company_id, checks, verdict) values (%s, %s::jsonb, %s)",
+                (
+                    company,
+                    None if rec is None else json.dumps({"rules": rec}),
+                    "DISAGREE" if n % 3 == 0 else "PROVEN",
+                ),
+            )
+    whole: dict[str, set[str]] = {}
+    for cik, rid in lake.execute(
+        """select distinct c.cik, r.key from analytics.cell_proof p join core.company c on c.id = p.company_id,
+                  jsonb_each_text(p.checks -> 'rules') r
+           where jsonb_typeof(p.checks -> 'rules') = 'object'
+             and r.value::int is distinct from (%s::jsonb ->> r.key)::int""",
+        (json.dumps(current),),
+    ).fetchall():
+        whole.setdefault(rid, set()).add(cik)
+    opened = sorted(
+        r[0]
+        for r in lake.execute(
+            "select distinct c.cik from analytics.cell_proof p join core.company c on c.id = p.company_id "
+            "where p.verdict in ('DISAGREE', 'UNCHECKED')"
+        ).fetchall()
+    )
+    monkeypatch.setattr(planner, "PROOF_CHUNK", 2)
+    usage = planner.ProofRuleUsage(lake, current)
+    assert set(whole) == {"a", "b", "gone", "old"}
+    assert usage.stale() == {k: sorted(v) for k, v in whole.items()}
+    assert usage.open_verdict_companies() == opened and len(opened) > 2

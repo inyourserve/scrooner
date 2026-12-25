@@ -71,10 +71,32 @@ class DbRuleUsage:
         return sorted(r[0] for r in rows) or None
 
 
+# analytics.cell_proof (7 GB, 6M rows on 2026-12-26) is read a few companies at a time, through its company_id index: one
+# statement over the whole table ran into its 300 s statement_timeout and failed the plan (run 51836371897).
+PROOF_CHUNK = 25
+# the company ids cell_proof holds, one index probe each (a `select distinct` would read the whole table)
+PROOF_COMPANIES_SQL = """with recursive t(id) as (
+    select min(company_id) from analytics.cell_proof
+    union all
+    select (select min(company_id) from analytics.cell_proof where company_id > t.id) from t where t.id is not null)
+select id from t where id is not null"""
+# `<@` first: a row whose whole record is current (almost every row) costs one containment test, not one row per rule
+STALE_SQL = """select distinct c.cik, r.key
+   from analytics.cell_proof p join core.company c on c.id = p.company_id,
+        jsonb_each_text(p.checks -> 'rules') r
+   where p.company_id = any(%s)
+     and jsonb_typeof(p.checks -> 'rules') = 'object'
+     and not (p.checks -> 'rules' <@ %s::jsonb)
+     and r.value::int is distinct from (%s::jsonb ->> r.key)::int"""
+OPEN_VERDICT_SQL = """select c.cik from core.company c
+   where c.id = any(%s) and exists (select 1 from analytics.cell_proof p
+                                    where p.company_id = c.id and p.verdict in ('DISAGREE', 'UNCHECKED'))"""
+
+
 class ProofRuleUsage:
     """Companies whose stored proof rows used a proof rule at a version that is no longer current (proof/rules.py): the
-    cells `proof_stale` reports until a scoped re-prove runs. One read-only scan of analytics.cell_proof for ALL rules
-    (cached), so a bump of one rule re-proves only the companies whose rows recorded it at an older version. A rule id
+    cells `proof_stale` reports until a scoped re-prove runs. One read-only pass over analytics.cell_proof for ALL rules
+    (cached; PROOF_CHUNK companies per statement, each under `timeout`), so a bump of one rule re-proves only the companies whose rows recorded it at an older version. A rule id
     is `proof:<rule>`; anything else is delegated to `fallback` (DbRuleUsage). Rows without a rules record (legacy) are
     stamped by the scoped run itself and are not selected here; a cell that would only now start to use a rule is not
     knowable from stored rows (the daily sweep and the floor bump cover those)."""
@@ -100,33 +122,33 @@ class ProofRuleUsage:
         self.selectorless = set(selectorless)
         self._stale: dict[str, list[str]] | None = None
         self._open: list[str] | None = None
+        self._ids: list[int] | None = None
+
+    def _by_company(self, sql: str, *params) -> list:
+        """`sql` over every company with proof rows, PROOF_CHUNK ids (its first parameter) per statement."""
+        self.conn.execute(f"set statement_timeout = '{self.timeout}'")
+        if self._ids is None:
+            self._ids = [
+                r[0] for r in self.conn.execute(PROOF_COMPANIES_SQL).fetchall()
+            ]
+        rows: list = []
+        for i in range(0, len(self._ids), PROOF_CHUNK):
+            rows += self.conn.execute(
+                sql, (self._ids[i : i + PROOF_CHUNK], *params)
+            ).fetchall()
+        return rows
 
     def open_verdict_companies(self) -> list[str]:
         if self._open is None:
-            self.conn.execute(f"set statement_timeout = '{self.timeout}'")
-            self._open = sorted(
-                r[0]
-                for r in self.conn.execute(
-                    """select distinct c.cik from analytics.cell_proof p join core.company c on c.id = p.company_id
-                       where p.verdict in ('DISAGREE', 'UNCHECKED')"""
-                ).fetchall()
-            )
+            self._open = sorted({r[0] for r in self._by_company(OPEN_VERDICT_SQL)})
         return self._open
 
     def stale(self) -> dict[str, list[str]]:
         if self._stale is None:
-            self.conn.execute(f"set statement_timeout = '{self.timeout}'")
-            rows = self.conn.execute(
-                """select distinct c.cik, r.key
-                   from analytics.cell_proof p join core.company c on c.id = p.company_id,
-                        jsonb_each_text(p.checks -> 'rules') r
-                   where jsonb_typeof(p.checks -> 'rules') = 'object'
-                     and r.value::int is distinct from (%s::jsonb ->> r.key)::int""",
-                (json.dumps(self.current),),
-            ).fetchall()
-            out: dict[str, list[str]] = {}
-            for cik, rid in rows:
-                out.setdefault(rid, []).append(cik)
+            cur = json.dumps(self.current)
+            out: dict[str, set[str]] = {}
+            for cik, rid in self._by_company(STALE_SQL, cur, cur):
+                out.setdefault(rid, set()).add(cik)
             self._stale = {k: sorted(v) for k, v in out.items()}
         return self._stale
 

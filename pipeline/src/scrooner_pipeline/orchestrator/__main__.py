@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 import psycopg
+from pydantic import ValidationError
 
 from . import (
     certify_status,
@@ -191,6 +192,21 @@ def cmd_plan_tickers(a, conn, members) -> int:
     return 0
 
 
+def connection_lost(conn, e: BaseException) -> bool:
+    """The session is gone (server shutdown or restart, terminated backend, dropped socket), as opposed to a statement that
+    failed on a live session: nothing more can run on this connection."""
+    if not isinstance(e, psycopg.OperationalError):
+        return False
+    if isinstance(e, (psycopg.errors.AdminShutdown, psycopg.errors.CrashShutdown)):
+        return True
+    return bool(getattr(conn, "closed", False) or getattr(conn, "broken", False))
+
+
+def settings_error(e: BaseException) -> bool:
+    """common.config.Settings could not be built: the job's env is wrong, so every later run fails the same way."""
+    return isinstance(e, ValidationError) and e.title == "Settings"
+
+
 def sync_exception_queue(conn) -> dict:
     """Every plan run refreshes ops.exception_queue from the repo files (loads, reopens, and closes what the sources no longer list)."""
     from scrooner_pipeline.certification import exception_queue as eq
@@ -200,8 +216,8 @@ def sync_exception_queue(conn) -> dict:
     except Exception as e:  # noqa: BLE001 -- the refresh is reporting, not planning: a statement timeout in its restate scan
         # (2026-12-05) must not stop the plan, the canary and the sweep. It is loud (stderr + the plan JSON), and the
         # "Exceptions queue refresh" job at the end of the run repeats it.
-        import sys
-
+        if connection_lost(conn, e) or settings_error(e):
+            raise
         try:
             conn.rollback()
         except Exception:  # noqa: BLE001
@@ -217,7 +233,9 @@ def guarded_producer(name: str, run, conn):
     """A producer that READS for events (new_filings) is retried by the next plan run; a statement timeout in it must not stop
     the plan, the unblock and the sweep. Loud: stderr and {"error": ...} in the plan JSON, never a silent 0. EVERY exception is
     guarded, not only the database's: a settings ValidationError raised by an import inside stale_resolves killed every full
-    plan from 2026-12-21 to 2026-12-25 (runs 51658107377, 51745958010), so no sweep, new filing or rule event was planned."""
+    plan from 2026-12-21 to 2026-12-25 (runs 51658107377, 51745958010), so no sweep, new filing or rule event was planned.
+    Two exceptions are raised, not guarded: a lost connection (run_plan reconnects and runs the plan once more) and a Settings
+    error (the job's env is wrong; run 51834589105 planned without classify_expectations' events)."""
     try:
         try:
             return run()
@@ -227,6 +245,8 @@ def guarded_producer(name: str, run, conn):
             print(f"WARNING producer {name} cancelled, retrying: {e}", file=sys.stderr)
             return run()
     except Exception as e:  # noqa: BLE001 -- one producer's failure must not stop the others or the planning
+        if connection_lost(conn, e) or settings_error(e):
+            raise
         try:
             conn.rollback()
         except psycopg.Error:
@@ -359,6 +379,26 @@ def cmd_plan(a, conn) -> int:
     out["matrix"] = {"shard": list(range(min(a.shards, max(out["pending_items"], 1))))}
     print(json.dumps(out))
     return 0
+
+
+def run_plan(a) -> int:
+    """The plan on its own connection; when that connection is lost (Postgres restarted under run 51834589105 while a planner
+    query ran) the WHOLE plan runs once more on a new one, then fails. Safe to repeat: events are unique on cik, cause,
+    versions and plan_events commits per chunk. The counts in the JSON are the second pass's; pending_items is read from the DB."""
+    for attempt in (1, 2):
+        conn = connect()
+        try:
+            return cmd_plan(a, conn)
+        except psycopg.OperationalError as e:
+            if attempt == 2 or not connection_lost(conn, e):
+                raise
+            print(  # stderr: the plan job reads the last stdout line as JSON
+                f"::warning title=plan connection lost::{type(e).__name__}; running the plan once more on a new connection",
+                file=sys.stderr,
+            )
+        finally:
+            conn.close()
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def _runner(a, conn, members):
@@ -535,13 +575,13 @@ def main(argv=None) -> int:
     r.add_argument("--by", required=True)
     r.add_argument("--note", required=True)
     a = ap.parse_args(argv)
+    if a.cmd == "plan":
+        return run_plan(a)
     conn = connect_resilient() if a.cmd in ("work", "ingest") else connect()
     if a.cmd == "reprove":
         return cmd_reprove(a, conn)
     if a.cmd == "proof-counts":
         return cmd_counts(a, conn)
-    if a.cmd == "plan":
-        return cmd_plan(a, conn)
     if a.cmd == "ingest":
         return cmd_work(a, conn, ingest=True)
     if a.cmd == "work":
