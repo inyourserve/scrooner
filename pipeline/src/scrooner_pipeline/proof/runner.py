@@ -363,11 +363,15 @@ def fresh_rules_moved(
     return {rid for rid, v in used.items() if eff.get(rid) != v}
 
 
-def _as_stored(checks: dict[str, Any]) -> dict[str, Any]:
-    """The checks payload as jsonb gives it back (Decimal and date as text, tuple as list), without the rule record."""
+# checks keys that do not move a row on their own: the rule record (compared by reproof_rules) and the claim, which says
+# where the expected line came from (about 700 rows per company differ only there since company_tag_map.select)
+_NOT_A_RESULT = (RULES_KEY, "claim")
+
+
+def _result_checks(checks: dict[str, Any]) -> dict[str, Any]:
+    """The checks that are a result, as jsonb gives them back (Decimal and date as text, tuple as list)."""
     out = json.loads(json.dumps(checks, default=_json_default))
-    out.pop(RULES_KEY, None)
-    return out
+    return {k: v for k, v in out.items() if k not in _NOT_A_RESULT}
 
 
 def result_moved(
@@ -380,7 +384,7 @@ def result_moved(
         out.append("verdict_changed")
     if reason_code != p.reason_code:
         out.append("reason_code_changed")
-    if {k: v for k, v in checks.items() if k != RULES_KEY} != _as_stored(p.checks):
+    if _result_checks(checks) != _result_checks(p.checks):
         out.append("checks_changed")
     return out
 
@@ -393,7 +397,7 @@ def scope_proofs(
 ) -> tuple[list[Proof], list[tuple[int, dict[str, int]]], int, Counter]:
     """Rule-scoped re-prove (ONE-PATH step 1). Split a company's fresh proofs against its stored rows:
     to_write  cells with no stored row, a row of another floor version, or a row whose judged value or filing, rules
-              (reproof_rules), verdict, reason_code or checks payload moved (result_moved);
+              (reproof_rules), verdict, reason_code or checks (claim aside) moved (result_moved);
     to_stamp  (row id, rule record) of unselected LEGACY rows (no record yet): their verdict stands, the record is added;
     kept      unselected rows that already carry a current record (untouched);
     why       count of the rules or changes that selected cells.

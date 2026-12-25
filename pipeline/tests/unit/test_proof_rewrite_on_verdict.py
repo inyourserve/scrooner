@@ -100,3 +100,10 @@ def test_a_changed_checks_payload_alone_is_rewritten():
     fresh.checks["identity"]["rhs"] = "11"
     to_write, _stamps, kept, why = runner.scope_proofs(_Conn(stored), 1, [fresh])
     assert to_write == [fresh] and kept == 0 and list(why) == ["checks_changed"]
+
+
+def test_a_claim_only_change_is_not_written():
+    (stored,), (fresh,) = _proofs(check_ok=True), _proofs(check_ok=True)
+    fresh.checks["claim"] = {"source": "company_tag_map", "stmt": "IS"}
+    to_write, _stamps, kept, why = runner.scope_proofs(_Conn(stored), 1, [fresh])
+    assert to_write == [] and kept == 1 and not why
