@@ -41,7 +41,7 @@ Weakest sector in the top 1,000: Financials (71.4%), then Real Estate (77.3%). B
 
 ### Migration claims
 
-**Next free number: 0155.** 0102-0110 and 0112 are permanently skipped (decision of scrooner-0f, 2026-11-01): they are listed with a reason in `pipeline/db/migrations/SKIPPED.txt`, `scripts/check_migrations.py` accepts exactly those gaps, and any other gap still fails CI. Claims on those numbers are released: anyone writing that work takes the next free number above 0113. 0111 (applied in production) and 0113 (NOT applied) are now files on main. Claim a number here BEFORE writing the file.
+**Next free number: 0156.** 0102-0110 and 0112 are permanently skipped (decision of scrooner-0f, 2026-11-01): they are listed with a reason in `pipeline/db/migrations/SKIPPED.txt`, `scripts/check_migrations.py` accepts exactly those gaps, and any other gap still fails CI. Claims on those numbers are released: anyone writing that work takes the next free number above 0113. 0111 (applied in production) and 0113 (NOT applied) are now files on main. Claim a number here BEFORE writing the file.
 
 | Number | Owner | Purpose | State |
 |---|---|---|---|
@@ -108,6 +108,7 @@ Weakest sector in the top 1,000: Financials (71.4%), then Real Estate (77.3%). B
 | 0152 | Data Engineer (pipeline audit row 7, quarter cells in certification) | `analytics.display_cell_certificate` grain CHECK admits 'Q' and `display_cell_certificate_status` reads a quarter's own duration; file `pipeline/db/pending/0152_display_certificate_quarter_grain.sql`; depends on 0139; rollback in its header | written, NOT applied |
 | 0153 | Data Engineer (orchestrator throughput, 2026-12-25) | partial index `idx_cell_display_state_badge_lag` on `analytics.cell_display_state (company_id) where display='SHOWN_VALUE' and badge is null`, CONCURRENTLY (outside a transaction); file `pipeline/db/pending/0153_cell_display_state_badge_lag_index.sql` | written, NOT applied | Behind the display_contract producer's timeout; the chunked query works without it. |
 | 0154 | Data Engineer (history sources: one owner per source CIK period, ruling 2026-12-25) | `core.company_history_source_no_overlap` also refuses predecessor windows of one source CIK overlapping across companies; refuses to apply while one is stored; file `pipeline/db/pending/0154_history_source_one_owner.sql` (branch fix/dow-history-owner); run after `history_reassign --apply` | APPLIED 2026-12-25 13:56Z (founder typed "yes, approve Dow move and 0154"; ledger row 154; after history_reassign --apply moved 20 filings 4316 -> 5347, before-image .runs/dow-reassign-before) |
+| 0155 | Data Engineer (split re-base; shared with the USD layer) | metric inputs come from the shown cell: `cell_display_state` and `shown_cell_store` gain `as_filed_value`, `basis_factor`, `usd_value`, `usd_badge`; `metric_value.native_value`; `analytics.shown_cell` guard over the as-filed value. Absorbs the USD engineer's unpushed draft claim (d57dd51ca, work/fx/usd-layer). Design: `.runs/2026-12-26-metric-input-from-shown.md` | claimed 2026-12-26; not written, NOT applied |
 
 ### Applying a migration (ledger rule, 0131)
 
