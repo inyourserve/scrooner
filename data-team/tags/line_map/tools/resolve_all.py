@@ -605,6 +605,53 @@ def apply_interest_incurred_hold(rows, filings):
     return rows
 
 
+def _node_elements(row):
+    """The elements (with dimension) a served cell cites."""
+    return {t + dim for _, t, dim, _, _ in LP_NODE.findall((row.get('nodes') or '').split(' | ')[0])}
+
+
+def _column_pretax_ties(onf, arcs, pt):
+    """X215: the column proves itself without an operating-income line: the printed pretax is the sum of its calc children."""
+    import resolve_is
+    kids = [(c, w) for c, w in (resolve_is.children(arcs, pt['tag'], onf) or []) if c in onf]
+    if not kids: return False
+    total = sum((w * onf[c]['val'] for c, w in kids), D(0))
+    return abs(total - pt['val']) <= resolve_is.tol(total, pt['val'], *[onf[c]['val'] for c, _ in kids])
+
+
+def _costs_tie(onf, arcs, costs, pt, keep):
+    """X215: total revenue - the printed cost total + the signed lines after it = pretax, on the column."""
+    import resolve_is
+    if costs is None or pt is None: return False
+    rev = next((l for l in reversed(list(onf.values())) if l['ln'] < costs['ln'] and resolve_is.REV_TAG.match(l['tag'])), None)
+    if rev is None: return False
+    wt = resolve_is.weights(arcs, pt['tag'], onf)
+    total = rev['val'] - costs['val'] + sum((wt.get(l['tag'], D(1)) * l['val'] for l in keep), D(0))
+    return abs(total - pt['val']) <= resolve_is.tol(total, pt['val'], rev['val'], costs['val'], *[l['val'] for l in keep])
+
+
+def _column_opex(lines, arcs, oi):
+    """X216: operating expenses from the column's own printed lines between gross profit (else total revenue) and operating income,
+    subtotals removed, each signed by its calc weight toward operating income: (value, parts), or None unless every line is in that
+    calc tree and top line - value = operating income."""
+    import resolve_is
+    fl = [l for l in resolve_is.face(lines, 'IS') if l['val'] is not None]
+    above = [l for l in fl if l['ln'] < oi['ln']]
+    top = next((l for l in reversed(above) if l['tag'] == 'GrossProfit'), None) \
+        or next((l for l in reversed(above) if resolve_is.REV_TAG.match(l['tag'])), None)
+    if top is None: return None
+    between = [l for l in above if l['ln'] > top['ln']]
+    by = {l['tag']: l for l in between}
+    sub = {l['tag'] for l in between if len([c for c, _ in (resolve_is.children(arcs, l['tag'], by) or []) if c in by and c != l['tag']]) >= 2}
+    leaves = [l for l in between if l['tag'] not in sub]
+    wt = resolve_is.weights(arcs, oi['tag'], {l['tag']: l for l in fl})
+    if not leaves or any(wt.get(l['tag']) not in (1, -1) for l in leaves): return None
+    parts = [(-int(wt[l['tag']]), l['tag'], l['val'], f"R{l['rep']}.htm:{l['ln']}") for l in leaves]
+    value = sum((w * v for w, _, v, _ in parts), D(0))
+    if abs(top['val'] - value - oi['val']) > resolve_is.tol(top['val'], value, oi['val']): return None
+    return value, parts
+
+
 def apply_bridge_vintage(rows, filings, compfacts):
     """X198 (Dhairya 2026-12-25, decision 12): the bridge of one company-year - operating income, operating expenses, other income,
     interest lines, pretax (and gross profit, which opex and OI hang from) - comes from ONE filing's column, so OI + other income - net interest = pretax. When the latest later
@@ -612,7 +659,10 @@ def apply_bridge_vintage(rows, filings, compfacts):
     pretax by the elements that filing uses for its own year, other income and the interest lines by the band rule over the lines
     that column prints. Applied to the whole served bridge or not at all: the column must tie (OI + band = pretax), give every served cell, be no older
     than any filing a cell already cites, and never break an identity that held; a reviewed filing read is never overwritten. A year
-    left as it was, if its cells cite different accessions, is flagged by X199. TKR FY2016: OI 244.4 had been served beside the own filing's other
+    left as it was, if its cells cite different accessions, is flagged by X199. X215: a year that serves no operating income (bank,
+    insurer, single-step face) is proven by the column's pretax calc tree instead. X216: opex the column does not give under the own
+    year's elements is built from the column's printed lines. X217: a year whose cell was filled from a later 10-K takes the whole
+    bridge from that filing. TKR FY2016: OI 244.4 had been served beside the own filing's other
     income 58.7; the FY2018 10-K column gives -11.2, opex 461.9, pretax 201.6."""
     import resolve_is
     F = {f['a']: f for f in filings}
@@ -627,10 +677,24 @@ def apply_bridge_vintage(rows, filings, compfacts):
     by_cik = collections.defaultdict(list)
     for f in filings: by_cik[f['cik']].append(f)
     by_year = {}
+
+    def own_opex(cik, pe):
+        """X216: the same construction on the filing that reports this year as its own: the definition is proven only when it gives
+        the figure this year serves."""
+        for f in by_cik.get(cik, ()):
+            if abs((date.fromisoformat(str(f['p'])) - pe).days) > 45: continue
+            L, arcs = resolve_is.parse(f)
+            oi = next((l for l in resolve_is.face(L, 'IS') if l['val'] is not None and (resolve_is.OI_TAG.match(l['tag']) or resolve_is.OI_LB.search(l['lb'] or ''))), None)
+            built = oi and _column_opex(L, arcs, oi)
+            return built[0] if built else None
+        return None
     restated_revenue = {(r['cik'], str(r['period_end'])) for r in rows if r['data_point'] == 'revenue' and 'definition_change' in (r.get('flags') or '')}
     revenue = {(r['cik'], str(r['period_end'])): D(r['value']) for r in rows if r['data_point'] == 'revenue' and r['status'] in BRIDGE_SERVED and r.get('value') not in (None, '')}
     for (cik, d), cells in _bridge_years(rows).items():
         pe = date.fromisoformat(d)
+        served = {dp: r for dp, r in cells.items() if r['status'] in BRIDGE_SERVED and r.get('value') not in (None, '')}
+        no_oi = 'operating_income' not in served
+        recite_only = False   # X217: the FY+2 column restates nothing; only a re-citation to the filling filing is left
         for k in (2, 1):
             b = next((f for f in by_cik.get(cik, ()) if abs((date.fromisoformat(str(f['p'])) - pe).days - 365 * k) <= 45), None)
             if b is None: continue
@@ -643,14 +707,19 @@ def apply_bridge_vintage(rows, filings, compfacts):
             L, arcs = resolve_is.parse(b)
             lines = [dict(l, val=notes.get((l['tag'], 4))) for l in L if l['st'] == 'IS']
             band = resolve_is.band(lines, arcs)
-            if band is None: continue
-            oi, pt, keep, _ = band
-            if not (resolve_is.OI_TAG.match(oi['tag']) or resolve_is.OI_LB.search(oi['lb'] or '')): break
+            if band is None and not no_oi: continue
+            oi = pt = None
+            keep = []
+            costs = None   # X215: the printed cost total the band starts after, when there is no operating-income line
+            if band is not None:
+                oi, pt, keep, _ = band
+                if not (resolve_is.OI_TAG.match(oi['tag']) or resolve_is.OI_LB.search(oi['lb'] or '')):
+                    if not no_oi: break
+                    costs, oi = oi, None
             # the column as the face strings the band rule reads
             col = '~'.join('|'.join(['IS', str(l['rep']), str(l['ln']), l['tag'], str(int(l['custom'])), str(int(l['neg'])), l['prole'], l['lb'], '' if l['val'] is None else str(l['val'])]) for l in lines)
             res = resolve_is.resolve_band(*resolve_is.parse(dict(b, lines=col)), notes)
-            if any('identity_break' in m.get('flags', '') for m in res.values()): break
-            cand = {}
+            if oi is not None and any('identity_break' in m.get('flags', '') for m in res.values()): break
             # the band rule must give what that filing's final rows give for its OWN year, or a later pass decides there and the bare
             # band on its comparative column is not how the filing is resolved (ARW FY2018: bare band 'combined', served lines split)
             own_res = resolve_is.resolve_band(L, arcs, resolve_is.note_facts(None), None)
@@ -660,51 +729,95 @@ def apply_bridge_vintage(rows, filings, compfacts):
                 if r is None: return False
                 if m is None or m['value'] is None: return r['status'] not in BRIDGE_SERVED
                 return r['status'] in BRIDGE_SERVED and r.get('value') not in (None, '') and abs(D(r['value'])) == abs(D(m['value']))
-            for dp, line in (('operating_income', oi), ('income_before_tax', pt)):
-                got = _replay(mine.get(dp), facts)
-                if got and got[0] == line['val']: cand[dp] = dict(status=mine[dp]['status'], value=got[0], parts=got[1], tags=mine[dp].get('tags', ''))
-                elif dp not in mine or mine[dp]['status'] not in BRIDGE_SERVED:
-                    cand[dp] = dict(status='mapped', value=line['val'], parts=[(1, line['tag'], line['val'], f"R{line['rep']}.htm:{line['ln']}")], tags=line['tag'])
-            if not {'operating_income', 'income_before_tax'} <= set(cand): break   # the served element is not the column's line: no proof
-            onf = {l['tag']: l for l in resolve_is.face(lines, 'IS') if l['val'] is not None}
-            wt = resolve_is.weights(arcs, pt['tag'], onf)
-            total = oi['val'] + sum(wt.get(l['tag'], D(1)) * l['val'] for l in keep)
-            if abs(total - pt['val']) > resolve_is.tol(total, pt['val'], *[l['val'] for l in keep]): break   # the column does not tie: no proof
-            for dp in BRIDGE_BAND:
-                m = res.get(dp)
-                if m is None or ('note_only' not in (m.get('flags') or '') and not same_as_own(dp)): continue
-                if m['value'] is None:
-                    if dp == 'other_income_expense_net': cand[dp] = dict(status=m['status'], value=None, parts=[], tags=m['tags'], why=m['why'])
-                    continue
-                v = D(m['value'])
-                parts = _signed_nodes(m, v)
-                if parts is None: continue
-                if dp == 'interest_expense' and v < 0 and len(parts) == 1: v, parts = -v, [(-parts[0][0],) + parts[0][1:]]
-                cand[dp] = dict(status=m['status'], value=v, parts=parts, tags=m['tags'])
-            opex = _replay(mine.get('operating_expenses'), facts)
-            gp = _replay(mine.get('gross_profit'), facts)
-            rev, cor = _replay(mine.get('revenue'), facts), _replay(mine.get('cost_of_revenue'), facts)
-            top = gp[0] if gp else rev[0] - cor[0] if rev and cor else None
-            ties = lambda v: top is not None and abs(top - v - oi['val']) <= resolve_is.tol(top, v, oi['val'])
-            single_step = lambda v: rev is not None and abs(rev[0] - v - oi['val']) <= resolve_is.tol(rev[0], v, oi['val'])
-            served = {dp: r for dp, r in cells.items() if r['status'] in BRIDGE_SERVED and r.get('value') not in (None, '')}
-            if opex and (ties(opex[0]) or ('gross_profit' not in served and top is None and single_step(opex[0]) and (cik, d) in revenue
-                                                  and 'operating_expenses' in served and 'operating_income' in served
-                                                  and abs(revenue[(cik, d)] - D(served['operating_expenses']['value']) - D(served['operating_income']['value'])) <= resolve_is.tol(revenue[(cik, d)], D(served['operating_income']['value'])))):
-                cand['operating_expenses'] = dict(status=mine['operating_expenses']['status'], value=opex[0], parts=opex[1], tags=mine['operating_expenses'].get('tags', ''))
-            elif top is not None and 'operating_expenses' in mine and mine['operating_expenses']['status'] == 'derived':
-                cand['operating_expenses'] = dict(status='derived', value=top - oi['val'], parts=[(1, 'GrossProfit', top, f"R{oi['rep']}.htm"), (-1, 'OperatingIncomeLoss', oi['val'], f"R{oi['rep']}.htm:{oi['ln']}")], tags='GrossProfit+OperatingIncomeLoss')
-            if gp and ('operating_expenses' not in cand or ties(cand['operating_expenses']['value'])):
-                # gross profit moves with the column: GP - opex = OI (TKR FY2021: cost of revenue restated, GP had stayed own)
-                cand['gross_profit'] = dict(status=mine['gross_profit']['status'], value=gp[0], parts=gp[1], tags=mine['gross_profit'].get('tags', ''))
+            cand = {}
+            if oi is not None:
+                for dp, line in (('operating_income', oi), ('income_before_tax', pt)):
+                    got = _replay(mine.get(dp), facts)
+                    if got and got[0] == line['val']: cand[dp] = dict(status=mine[dp]['status'], value=got[0], parts=got[1], tags=mine[dp].get('tags', ''))
+                    elif dp not in mine or mine[dp]['status'] not in BRIDGE_SERVED:
+                        cand[dp] = dict(status='mapped', value=line['val'], parts=[(1, line['tag'], line['val'], f"R{line['rep']}.htm:{line['ln']}")], tags=line['tag'])
+                if not {'operating_income', 'income_before_tax'} <= set(cand): break   # the served element is not the column's line: no proof
+                onf = {l['tag']: l for l in resolve_is.face(lines, 'IS') if l['val'] is not None}
+                wt = resolve_is.weights(arcs, pt['tag'], onf)
+                total = oi['val'] + sum(wt.get(l['tag'], D(1)) * l['val'] for l in keep)
+                if abs(total - pt['val']) > resolve_is.tol(total, pt['val'], *[l['val'] for l in keep]): break   # the column does not tie: no proof
+                for dp in BRIDGE_BAND:
+                    m = res.get(dp)
+                    if m is None or ('note_only' not in (m.get('flags') or '') and not same_as_own(dp)): continue
+                    if m['value'] is None:
+                        if dp == 'other_income_expense_net': cand[dp] = dict(status=m['status'], value=None, parts=[], tags=m['tags'], why=m['why'])
+                        continue
+                    v = D(m['value'])
+                    parts = _signed_nodes(m, v)
+                    if parts is None: continue
+                    if dp == 'interest_expense' and v < 0 and len(parts) == 1: v, parts = -v, [(-parts[0][0],) + parts[0][1:]]
+                    cand[dp] = dict(status=m['status'], value=v, parts=parts, tags=m['tags'])
+                opex = _replay(mine.get('operating_expenses'), facts)
+                gp = _replay(mine.get('gross_profit'), facts)
+                rev, cor = _replay(mine.get('revenue'), facts), _replay(mine.get('cost_of_revenue'), facts)
+                top = gp[0] if gp else rev[0] - cor[0] if rev and cor else None
+                ties = lambda v: top is not None and abs(top - v - oi['val']) <= resolve_is.tol(top, v, oi['val'])
+                single_step = lambda v: rev is not None and abs(rev[0] - v - oi['val']) <= resolve_is.tol(rev[0], v, oi['val'])
+                if opex and (ties(opex[0]) or ('gross_profit' not in served and top is None and single_step(opex[0]) and (cik, d) in revenue
+                                                      and 'operating_expenses' in served and 'operating_income' in served
+                                                      and abs(revenue[(cik, d)] - D(served['operating_expenses']['value']) - D(served['operating_income']['value'])) <= resolve_is.tol(revenue[(cik, d)], D(served['operating_income']['value'])))):
+                    cand['operating_expenses'] = dict(status=mine['operating_expenses']['status'], value=opex[0], parts=opex[1], tags=mine['operating_expenses'].get('tags', ''))
+                elif top is not None and 'operating_expenses' in mine and mine['operating_expenses']['status'] == 'derived':
+                    cand['operating_expenses'] = dict(status='derived', value=top - oi['val'], parts=[(1, 'GrossProfit', top, f"R{oi['rep']}.htm"), (-1, 'OperatingIncomeLoss', oi['val'], f"R{oi['rep']}.htm:{oi['ln']}")], tags='GrossProfit+OperatingIncomeLoss')
+                if 'operating_expenses' in served and 'operating_expenses' not in cand:
+                    # X216: the own-year elements do not give this column's opex; its printed lines do, when the same construction on the
+                    # filing's own column reproduces the figure that filing serves
+                    built = _column_opex(lines, arcs, oi)
+                    if built and own_opex(cik, pe) == D(served['operating_expenses']['value']):
+                        cand['operating_expenses'] = dict(status='component_sum' if len(built[1]) > 1 else 'mapped', value=built[0], parts=built[1],
+                                                          tags='+'.join(t for _, t, _, _ in built[1]))
+                if gp and ('operating_expenses' not in cand or ties(cand['operating_expenses']['value'])):
+                    # gross profit moves with the column: GP - opex = OI (TKR FY2021: cost of revenue restated, GP had stayed own)
+                    cand['gross_profit'] = dict(status=mine['gross_profit']['status'], value=gp[0], parts=gp[1], tags=mine['gross_profit'].get('tags', ''))
 
+            else:
+                # X215: no operating-income line. The column is proven by the calc tree of its printed pretax
+                onf = {l['tag']: l for l in resolve_is.face(lines, 'IS') if l['val'] is not None}
+                got = _replay(mine.get('income_before_tax'), facts)
+                line = next((l for l in onf.values() if got and l['val'] == got[0] and _is_pretax(l)), None)
+                if line is None or not _column_pretax_ties(onf, arcs, line): continue
+                cand['income_before_tax'] = dict(status=mine['income_before_tax']['status'], value=got[0], parts=got[1], tags=mine['income_before_tax'].get('tags', ''))
+                tree = resolve_is.weights(arcs, line['tag'], onf)
+                # no identity to hold a definition: a line moves only when the column gives it by the elements the served cell cites
+                # (AFL: the later filing's opex element is a part of the total this year serves)
+                defined = lambda dp, parts: dp in served and {t for _, t, _, _ in parts} == _node_elements(served[dp])
+                if not defined('income_before_tax', cand['income_before_tax']['parts']) and served.get('income_before_tax', {}).get('accession') != b['a']: continue
+                for dp in BRIDGE_DPS:
+                    if dp in ('operating_income', 'income_before_tax') or dp not in served: continue
+                    m = res.get(dp)
+                    if dp in BRIDGE_BAND and m is not None and m['value'] is not None and same_as_own(dp):
+                        parts = _signed_nodes(m, D(m['value']))
+                        if parts is not None and defined(dp, parts) and (dp != 'other_income_expense_net' or D(m['value']) == D(served[dp]['value'])
+                                                                          or _costs_tie(onf, arcs, costs, pt, keep)):
+                            cand[dp] = dict(status=m['status'], value=D(m['value']), parts=parts, tags=m['tags'])
+                            continue
+                    got = _replay(mine.get(dp), facts)
+                    # other income is a residual of the face: without an operating-income line a changed figure needs the anchor tie
+                    if dp == 'other_income_expense_net' and got and got[0] != D(served[dp]['value']) and not _costs_tie(onf, arcs, costs, pt, keep): continue
+                    # the own-year elements, each a line of this pretax's calc tree; a multi-part opex or other income may have lost a line
+                    if got and all(t in tree for _, t, _, _ in got[1]) and defined(dp, got[1]):
+                        cand[dp] = dict(status=mine[dp]['status'], value=got[0], parts=got[1], tags=mine[dp].get('tags', ''))
             def restates(dp, c):
                 if c['value'] is None: return False
                 old, new = D(served[dp]['value']), c['value']
                 # a rounded later copy never replaces a precise figure; a finer or equal print that differs is a restatement
                 # (IREN FY2024: own other income -5,000,000 is -253,000 - 4,747,000, the latest column prints -3,966,000)
+                if no_oi and new == -old: return False   # with no identity to judge it, the same figure with the other sign is no restatement (VTR FY2022)
                 return new != old and not (_unit(new) > _unit(old) and abs(new - old) <= _unit(new) / 2 * max(1, len(c['parts'])))
-            if not (any(restates(dp, c) for dp, c in cand.items() if dp in served) or any('latest_print' in (r.get('flags') or '') for r in cells.values())): break
+            restated = any(restates(dp, c) for dp, c in cand.items() if dp in served) or any('latest_print' in (r.get('flags') or '') for r in cells.values())
+            filled_here = any(r['accession'] == b['a'] for r in served.values())   # X217
+            if recite_only and any(c['value'] is None or D(served[dp]['value']) != c['value'] for dp, c in cand.items() if dp in served): break
+            if not restated and not filled_here:
+                # X217: a cell filled from the FY+1 10-K: that filing may still take the whole bridge
+                if k == 2 and len({r['accession'] for r in served.values()}) > 1:
+                    recite_only = True
+                    continue
+                break
             # all of the served bridge or nothing: a partly moved bridge is a new mix
             if any(r['accession'] != b['a'] and (dp not in cand or 'filing_read' in (r.get('flags') or '') or (r['accession'] in F and str(F[r['accession']]['p']) > str(b['p'])))
                    for dp, r in served.items()): break
@@ -727,7 +840,9 @@ def apply_bridge_vintage(rows, filings, compfacts):
                 r = served[dp]; old = r['value']
                 r.update(status=c['status'], value=c['value'], tags=c['tags'], accession=b['a'], column='comparative',
                          nodes='; '.join(f"{'-' if w < 0 else ''}{t}={v} [{loc}@{b['a']}]" for w, t, v, loc in c['parts']),
-                         why=f"one vintage per bridge (decision 12): the FY+{k} 10-K {b['a']} restates the year's operating-income to pretax bridge; {dp} is read from that column"
+                         why=f"one vintage per bridge (decision 12): the FY+{k} 10-K {b['a']} "
+                             + ('restates the year\'s operating-income to pretax bridge' if restated else 'filled a cell of this year and prints the same figures (X217)')
+                             + f"; {dp} is read from that column"
                              + (f" (own filing {old})" if changed else '') + (f": {c['why']}" if c.get('why') else ''))
                 extra = ['bridge_vintage'] + (['latest_print'] if changed else []) + (['definition_change'] if (cik, d) in restated_revenue else [])
                 flags = [x for x in (r.get('flags') or '').split(';') if x]
