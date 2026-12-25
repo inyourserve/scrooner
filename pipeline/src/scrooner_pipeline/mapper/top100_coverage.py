@@ -4319,12 +4319,13 @@ def main(
         "company_id",
         "cells",
         *CLASSES,
-        "disagree_grid",
         *PAGELESS_COLS,
         "pct_proven_plus_reason",
         *SUMMARY_DISPLAY_COLS,
         "note",
         "as_of",
+        # LAST: the summary merge only accepts appended columns (scripts/ci/top100_coverage_merge.py APPENDABLE)
+        "disagree_grid",
     ]
     write_csv(out_dir / "top100-coverage-summary.csv", summary, scols)
     oq = open_rows(rows)
