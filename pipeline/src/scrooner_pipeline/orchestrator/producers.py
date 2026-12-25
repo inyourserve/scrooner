@@ -599,11 +599,11 @@ def _stored_values(conn, ids, tmpl, chunk, timeout_ms):
 # longer fails, or the row was judged before FILING_CHECK_REFRESHED, when stage 3 began re-running the current checker
 # before the proof (483a4efcf).
 FILING_CHECK_REFRESHED = "2026-12-21 17:29:00+00"
-STALE_PROOF_CHUNK = 10  # ~45 s per 5 companies cold on a loaded database (2026-12-25)
-STALE_PROOF_BUDGET_S = 900  # the plan job's time for this scan; what it did not reach is reported as `unscanned`
-STALE_PROOF_TIMEOUT_MS = 300_000
-# one query per chunk of companies, both sides read by their company index and hash-joined (a lateral probe per proof row
-# did not finish 100 companies in 300 s on 2026-12-25); checks jsonb is read only for the quarantined rows,
+STALE_PROOF_CHUNK = 1000  # one statement for the top 1,000: 999 s on a loaded database, while 100 ids missed 300 s (2026-12-25)
+STALE_PROOF_BUDGET_S = 1200  # the plan job's time for this scan; what it did not reach is reported as `unscanned`
+STALE_PROOF_TIMEOUT_MS = 1_500_000
+# one query per chunk of companies, both sides read through their company index (a bitmap heap scan for a large id list)
+# and hash-joined (a lateral probe per proof row did not finish 100 companies in 300 s on 2026-12-25); checks jsonb is read only for the quarantined rows,
 # and the cited check is probed by key (LATERAL LIMIT 1; NOT EXISTS was planned as a scan of all 1.6M filing_check rows)
 STALE_PROOF_SQL = """with p as materialized (
     select company_id, data_point_name, period_grain, period_start, period_end, shown_value,
