@@ -817,6 +817,47 @@ def stated_family_concepts(conn: psycopg.Connection, company_id: int) -> set[str
         return {n for (n,) in cur.fetchall()}
 
 
+def derived_and_source(
+    grain: str,
+    shown_value: Decimal,
+    end: date,
+    srcs: list[tuple],
+    core_ids: list[int],
+    facts: dict[int, tuple],
+    fact_period: dict[int, tuple[date | None, date]],
+    from_loader: bool,
+) -> tuple[bool, str | None]:
+    """(is the cell computed or derived, the accession it came from). `srcs` are (tag, accession, filed, derived,
+    value) of every source; `core_ids` the core facts among them. Pure.
+
+    A quarter is computed when its value equals none of its source facts (FY - 9M), or it has several source facts of
+    which none STATES the quarter (AES dividends: H1 172 - Q1 86 = 86 equals the Q1 fact, which is another period).
+
+    The proof compares the value against the filing it CAME FROM: among the source facts, prefer those whose value
+    equals the canonical value (a later filing's recast comparative must not be the reference for an as-filed value:
+    MSFT FY2016 total assets 193,694M as filed vs 193,468M recast in the FY2017 10-K), then the latest-filed of those.
+    A computed quarter comes from the filing of its longer year-to-date, the source ending at the cell's end: the other
+    input may be a later restated comparative (MKTX Q4 2016)."""
+    at_end = [f for f in core_ids if abs((fact_period[f][1] - end).days) <= 7]
+    computed = grain == "Q" and bool(srcs) and all(v != shown_value for *_r, v in srcs)
+    if grain == "Q" and not computed and len(core_ids) >= 2 and not from_loader:
+        computed = not any(
+            facts[f][4] == shown_value
+            and (start := fact_period[f][0]) is not None
+            and (fact_period[f][1] - start).days < 150
+            for f in at_end
+        )
+    derived = computed or any(der for _t, _a, _d, der, _v in srcs)
+    carriers = [
+        (acc, fdate) for _t, acc, fdate, _der, v in srcs if acc and v == shown_value
+    ]
+    if computed and any(facts[f][1] for f in at_end):
+        carriers = [(facts[f][1], facts[f][2]) for f in at_end if facts[f][1]]
+    pool = carriers or [(acc, fdate) for _t, acc, fdate, _der, _v in srcs if acc]
+    accession = max(pool, key=lambda af: af[1] or date.min)[0] if pool else None
+    return derived, accession
+
+
 def load_shown(
     conn: psycopg.Connection, company_id: int, *, floor: date = HISTORY_FLOOR
 ) -> list[Shown]:
@@ -847,6 +888,7 @@ def load_shown(
         rows = cur.fetchall()
         fact_ids = sorted({f for r in rows for f in (r[6] or [])})
         facts: dict[int, tuple[str, str | None, date | None, bool, Decimal]] = {}
+        fact_period: dict[int, tuple[date | None, date]] = {}
         # a cell built from the filing's own XBRL (value_source fsn_xbrl, e.g. a component sum with a custom
         # tag) carries fsn.value ids, not core.fact ids: tag, accession and filing date come from fsn
         value_ids = sorted({v for r in rows for v in (r[8] or [])})
@@ -867,16 +909,19 @@ def load_shown(
         for i in range(0, len(fact_ids), 5000):
             cur.execute(
                 """
-                select f.id, c.tag, fl.accession_number, fl.filing_date, f.is_derived, f.value
+                select f.id, c.tag, fl.accession_number, fl.filing_date, f.is_derived, f.value,
+                       pd.start_date, pd.end_date
                 from core.fact f
                 join core.concept c on c.id = f.concept_id
+                join core.period pd on pd.id = f.period_id
                 left join core.filing fl on fl.id = f.filing_id
                 where f.id = any(%s)
                 """,
                 (fact_ids[i : i + 5000],),
             )
-            for fid, tag, acc, fdate, der, fval in cur.fetchall():
+            for fid, tag, acc, fdate, der, fval, pstart, pend in cur.fetchall():
                 facts[fid] = (tag, acc, fdate, bool(der), Decimal(fval))
+                fact_period[fid] = (pstart, pend)
     out: list[Shown] = []
     filing_checks = load_filing_checks(conn, company_id)
     face = load_face_indexes(conn, [company_id])[company_id]
@@ -905,22 +950,11 @@ def load_shown(
         srcs = [facts[f] for f in (src or []) if f in facts]
         srcs += [fsn_facts[v] for v in (src_vals or []) if v in fsn_facts]
         tags = tuple(sorted({t for t, _a, _d, _der, _v in srcs if t}))
-        # derived: a source fact is derived, or (cell loader cells) a quarter whose value equals
-        # none of its source facts was computed from them (FY - 9M, YTD differences)
-        derived = any(der for _t, _a, _d, der, _v in srcs) or (
-            grain == "Q" and bool(srcs) and all(v != Decimal(value) for *_r, v in srcs)
-        )
-        # The proof compares the value against the filing it CAME FROM: among the
-        # source facts, prefer those whose value equals the canonical value (a
-        # later filing's recast comparative must not be the reference for an
-        # as-filed value: MSFT FY2016 total assets 193,694M as filed vs 193,468M
-        # recast in the FY2017 10-K), then the latest-filed of those.
         shown_value = Decimal(value)
-        carriers = [
-            (acc, fdate) for _t, acc, fdate, _der, v in srcs if acc and v == shown_value
-        ]
-        pool = carriers or [(acc, fdate) for _t, acc, fdate, _der, _v in srcs if acc]
-        accession = max(pool, key=lambda af: af[1] or date.min)[0] if pool else None
+        derived, accession = derived_and_source(
+            grain, shown_value, end, srcs, [f for f in (src or []) if f in facts],
+            facts, fact_period, bool(src_vals),
+        )  # fmt: skip
         pz = family == PRINTED_ZERO_FAMILY and Decimal(value) == 0
         sz = family == STATED_ZERO_FAMILY
         sz_ev = stated_zero_evidence(conn, company_id, name, end) if sz else None

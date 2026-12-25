@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -240,6 +241,35 @@ def _nearest_filing(
     return best[2], best[3]
 
 
+_CONTINUING = "ContinuingOperations"
+
+
+def _with_total_element(
+    prior: FilingStructure, tags: tuple[str, ...]
+) -> FilingStructure | None:
+    """The prior-quarter filing with its cash-flow TOTAL line also readable under the ...ContinuingOperations element a
+    later filing uses for the same line. Only when it has no discontinued-operations cash flow and never uses that
+    element itself (then total = continuing). None when nothing applies. Pure."""
+    face = {pre.tag for pre in prior.pre if pre.stmt == "CF"}
+    if any("DiscontinuedOperations" in t for t in face):
+        return None
+    alias = {
+        t.removesuffix(_CONTINUING): t
+        for t in tags
+        if t.startswith("NetCashProvidedByUsedIn")
+        and t.endswith(_CONTINUING)
+        and t.removesuffix(_CONTINUING) in face
+        and not any(k[0] == t for k in prior.num)
+    }
+    if not alias:
+        return None
+    num = prior.num.copy()
+    for (tag, d, q), values in prior.num.items():
+        if tag in alias:
+            num[(alias[tag], d, q)] = values
+    return replace(prior, num=num)
+
+
 def prove_company(
     conn: psycopg.Connection,
     company_id: int,
@@ -320,6 +350,12 @@ def prove_company(
                 again = prove_cell(s, structure, q, comp)
                 if again.verdict == PROVEN:
                     p = again
+            # no prior year-to-date of the same vintage: the ORIGINAL prior filing's total line, when the element alone
+            # differs (MKTX 2016). Its verdict stands either way: a value mixing vintages does not subtract
+            if p.verdict == UNCHECKED and s.is_derived and prior is not None:
+                total = _with_total_element(prior, s.tags)
+                if total is not None:
+                    p = prove_cell(s, structure, q, total)
             if structure is None and acc and q in cache.missing_quarters:
                 p.reason_text = f"FSN quarter {q} is not in the fsn-notes bucket yet"
             proofs.append(p)

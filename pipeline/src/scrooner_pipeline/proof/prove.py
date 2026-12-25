@@ -618,6 +618,50 @@ def prove_on_cf_column(
     )
 
 
+def prove_on_equity_column(
+    p: Proof, shown: Shown, structure: FilingStructure, cls: str, ddate: date
+) -> Proof | None:
+    """Rule equity_statement_column: a parent-equity balance dated before the filing's first balance-sheet column that
+    the filing's statement of changes in equity prints as an opening balance (MKTX 2015-12-31 in the FY2018 10-K, whose
+    balance sheet prints 2018 and 2017): presented by that filing, proven on the EQ line. None when it prints none."""
+    if shown.data_point_name != "stockholders_equity_resolved":
+        return None
+    for pre in structure.pre:
+        if pre.stmt != "EQ" or pre.tag != "StockholdersEquity":
+            continue
+        for nv in structure.num.get((pre.tag, ddate, 0), ()):
+            if not uom_matches(nv.uom, cls, structure.currency) or not same(
+                shown.value, nv.value, slack_for(cls, nv.dcml, shown.presentation_scale)
+            ):
+                continue
+            p.fsn_stmt = "EQ"
+            p.position_tag, p.fsn_line, p.fsn_label = pre.tag, pre.line, pre.label
+            p.checks["equity_statement_column"] = {
+                "status": "pass",
+                "accession": structure.adsh,
+                "report": pre.report,
+                "line": pre.line,
+                "tag": pre.tag,
+            }
+            p.checks["period_length"] = {"status": "pass", "qtrs": 0}
+            p.checks["statement_face"] = {
+                "status": "pass",
+                "why": f"the statement of changes in equity of {structure.adsh} prints the balance at {ddate}",
+            }
+            return _finish(
+                p,
+                shown,
+                cls,
+                nv.value,
+                nv.uom,
+                nv.dcml,
+                1,
+                f"the equity statement's printed {pre.tag} balance at {ddate}",
+                currency=structure.currency,
+            )
+    return None
+
+
 def first_balance_sheet_date(structure: FilingStructure) -> date | None:
     """The earliest balance-sheet column date the filing prints (the dates it values total assets, or total
     liabilities and equity). None when it prints none."""
@@ -1645,7 +1689,10 @@ def _prove_cell(
             qtrs == 0
             and (first := first_balance_sheet_date(structure))
             and ddate < first
-            and (done := prove_on_cf_column(p, shown, structure, cls, ddate))
+            and (
+                done := prove_on_cf_column(p, shown, structure, cls, ddate)
+                or prove_on_equity_column(p, shown, structure, cls, ddate)
+            )
             is not None
         ):
             return done
