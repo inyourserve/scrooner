@@ -674,7 +674,9 @@ def work_loop(
             time.sleep(max(float(nxt), 0) + 1 if nxt > 0 else idle_wait_s)
             continue
         n += 1
-        log(f"work item {item.id} cik {item.cik}: started")  # a stage can run for an hour; show it is alive
+        log(
+            f"work item {item.id} cik {item.cik}: started"
+        )  # a stage can run for an hour; show it is alive
         out = run_item(
             conn,
             item,

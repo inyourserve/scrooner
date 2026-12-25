@@ -341,7 +341,9 @@ def cmd_work(a, conn, ingest: bool = False) -> int:
     def served(cik: str):
         return versions.current(conn, [by_cik[cik]])[cik]
 
-    t_end = time.monotonic() + a.wall_clock  # one wall clock for the item loop AND the proof loop (was 2x)
+    t_end = (
+        time.monotonic() + a.wall_clock
+    )  # one wall clock for the item loop AND the proof loop (was 2x)
     stages.WALL_DEADLINE = t_end
     tally = worker.work_loop(
         conn,
