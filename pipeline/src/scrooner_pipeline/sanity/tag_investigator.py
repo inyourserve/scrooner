@@ -56,6 +56,7 @@ from typing import Any
 
 import psycopg
 import structlog
+from scrooner_pipeline.common.served_names import served_name
 
 logger = structlog.get_logger()
 
@@ -162,7 +163,7 @@ def _latest_period_id(
             order by p.end_date desc
             limit 1
             """,
-            (company_id, concept_name),
+            (company_id, served_name(concept_name)),
         )
         row = cur.fetchone()
         return row[0] if row else None

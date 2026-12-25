@@ -69,10 +69,7 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.common.errors import log_error, safe_rollback
-from scrooner_pipeline.mapper.served_inputs import (
-    load_served_concept_ids,
-    metrics_to_keep,
-)
+from scrooner_pipeline.mapper.served_inputs import metrics_to_keep
 from scrooner_pipeline.mapper import bs_anchor, rule_flags
 from scrooner_pipeline.mapper.rule_flags import DECISIONS, GuardDecision
 from scrooner_pipeline.common.rule_flags import rule_enabled
@@ -271,12 +268,10 @@ def _load_target_metrics(conn: psycopg.Connection) -> list[dict]:
                     """,
                     (metric_id,),
                 )
-                # (concept_name, served concept_id, role, is_instant)
-                found = cur2.fetchall()
-                served = load_served_concept_ids(conn, {r[0] for r in found})
+                # (concept_name, concept_id, role, is_instant)
                 inputs = [
-                    (name, served[name], role, statement == "balance_sheet")
-                    for name, _cid, role, statement in found
+                    (name, cid, role, statement == "balance_sheet")
+                    for name, cid, role, statement in cur2.fetchall()
                 ]
                 targets.append({"id": metric_id, "name": metric_name, "inputs": inputs})
     return targets

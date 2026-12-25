@@ -24,6 +24,7 @@ import structlog
 
 from scrooner_pipeline.mapper import shown_source
 from scrooner_pipeline.common.errors import log_error, safe_rollback
+from scrooner_pipeline.mapper.served_inputs import metrics_to_keep
 
 logger = structlog.get_logger()
 
@@ -133,6 +134,8 @@ def calculate_tax_reconciliation_for_company(
             }
         )
 
+    if metrics_to_keep(conn, company_id, [metric_id], rows, "true"):
+        return {"computed": 0, "null": 0}
     with conn.cursor() as cur:
         cur.execute(
             "delete from analytics.metric_value where company_id = %s and metric_definition_id = %s",
