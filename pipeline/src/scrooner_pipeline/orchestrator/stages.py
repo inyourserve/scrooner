@@ -203,11 +203,15 @@ class FlowRunner:
 
     def proof_only(self, item: Item) -> StageResult:
         """scrooner-proof run --ciks <cik> --write: rule-scoped (only cells with no current row or a changed rule are
-        written; DISAGREE rows of an old detector version are re-judged). Writes analytics.cell_proof only: no canonical_fact,
-        no display state, no served versions. One process and one DB connection per company."""
+        written; DISAGREE rows of an old detector version are re-judged). The company's fsn.filing_check rows are refreshed
+        first (refresh_checks); apart from those it writes analytics.cell_proof (and the display state derived from it,
+        refresh_display): no canonical_fact, no served versions. One company per item, one process at a time."""
         m = self.member(item)
         log = self.out / f"proof-{m.company_id}.log"
         rep = self.out / f"proof-{m.company_id}.jsonl"
+        checks = self.refresh_checks(
+            m
+        )  # raises: never prove against stale filing checks
         code, tail = self.run_cmd(
             [
                 *self.proof_cmd,
@@ -238,11 +242,55 @@ class FlowRunner:
                 4,
             )
         refreshed = self.refresh_display(m)
-        result = {"summary": line[:400], "display_refresh": refreshed}
+        result = {
+            "summary": line[:400],
+            "filing_checks": checks,
+            "display_refresh": refreshed,
+        }
         review = self.review_sync(m)
         if review:
             result["review_sync"] = review
         return StageResult("done", result)
+
+    def refresh_checks(self, m: cohort.Member) -> str:
+        """fsn_store.checks --apply for this company before its proof: fsn.filing_check is written at FSN load by that
+        day's checker and the proof reads it, so without this a re-prove judges cells against stale checks. Any failure
+        fails the stage, and the company is not proven. A proof_only item is one company, so this is one call per item."""
+        code, tail = self.run_cmd(
+            [
+                "uv",
+                "run",
+                "--project",
+                "pipeline",
+                "python",
+                "-m",
+                "scrooner_pipeline.fsn_store.checks",
+                "--company-ids",
+                str(m.company_id),
+                "--apply",
+                "--statement-timeout",
+                "10min",
+            ],
+            log=self.out / f"checks-{m.company_id}.log",
+            cwd=self.root,
+        )
+        if code != 0:
+            raise classify(code, tail, 4)
+        line = next(
+            (
+                ln
+                for ln in reversed(tail.splitlines())
+                if f"filing-check refresh {m.company_id}:" in ln
+            ),
+            "",
+        )
+        if not line:
+            raise Permanent(
+                "filing-check refresh exited 0 without its summary line",
+                "no_check_refresh",
+                4,
+            )
+        return line[:400]
 
     def review_sync(self, m: cohort.Member) -> str:
         """Reviewer Desk status sync (migration 0151): after this company's proofs and display state are fresh, mark the
