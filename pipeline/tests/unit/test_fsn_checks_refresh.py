@@ -31,6 +31,8 @@ class _Cur:
             self.rows = sorted(
                 {(r[0], r[-1].get("stamp")) for r in self.conn.stored}, key=str
             )
+        elif "from fsn.line" in sql:
+            self.rows = [(f,) for f in params[0] if f in self.conn.printed]
         elif "from fsn.filing_check" in sql:
             self.rows = [r for r in self.conn.stored if r[0] in params[0]]
         else:
@@ -47,6 +49,7 @@ class _Conn:
     def __init__(self, stored, filings=FILINGS):
         self.stored, self.deleted, self.inserted = stored, [], []
         self.filings = filings
+        self.printed = {f[0] for f in filings}
 
     def cursor(self):
         return _Cur(self)
@@ -196,3 +199,26 @@ def test_the_fsn_load_stamps_its_rows(monkeypatch):
     conn = _Conn([])
     checks.check_filing(conn, 1)
     assert [r[-1].split('"stamp": "')[1][:16] for r in conn.inserted] == [_stamp(1)]
+
+
+def test_a_filing_with_no_statement_line_and_no_row_is_not_rechecked(monkeypatch):
+    checked = []
+    monkeypatch.setattr(
+        checks,
+        "filing_check_rows",
+        lambda conn, fid: checked.append(fid) or _fresh(fid),
+    )
+    conn = _Conn([_current()[1]])
+    conn.printed = set()  # filing 1 is a Part III amendment
+    got = checks.refresh_company(conn, 7, apply=True)
+    assert checked == [] and got == {"filings": 2, "filings_stale": 0}
+    checks.refresh_company(conn, 7, apply=True, full=True)
+    assert checked == [1, 2]
+
+
+def test_old_rows_of_a_filing_with_no_statement_line_are_still_replaced(monkeypatch):
+    monkeypatch.setattr(checks, "filing_check_rows", lambda conn, fid: ([], {}))
+    conn = _Conn([(1, "CF", D, 4, "cf_parts_eq_change", True, {})])
+    conn.printed = set()  # filing 2 has neither rows nor lines
+    got = checks.refresh_company(conn, 7, apply=True)
+    assert got["filings_stale"] == 1 and conn.deleted == [1]

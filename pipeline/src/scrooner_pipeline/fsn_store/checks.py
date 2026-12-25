@@ -1247,7 +1247,7 @@ def refresh_company(
     and discontinued flows inside it) never reached the stored rows the proof reads: 5,562 cf_parts_eq_change
     rows failed under the old fallback, ~2,000 top-1,000 cells OPEN on them (2026-12-21).
 
-    Stale = the filing has no check row, or a row whose stamp is not the current check_stamp (older checker, newer
+    Stale = the filing prints a statement and has no check row, or a row whose stamp is not the current check_stamp (older checker, newer
     FSN extract or correction rows, or rows written before stamps). A company with no stale filing costs two queries
     and writes nothing. `full` re-checks every filing. Returns counts, including fail_to_ok / ok_to_fail per check so
     a dry run shows what a refresh would move."""
@@ -1267,6 +1267,15 @@ def refresh_company(
             held[fid].add(got)
         stamps = {fid: check_stamp(acc, fs, sha) for fid, acc, fs, sha in filings}
         ids = [fid for fid in stamps if full or held.get(fid) != {stamps[fid]}]
+        unchecked = [fid for fid in ids if fid not in held]
+        if unchecked and not full:
+            # a filing with no statement line (a 10-K/A of Part III only) gives no check row: not stale for lack of one
+            cur.execute(
+                "select distinct filing_id from fsn.line where filing_id = any(%s) and stmt in ('IS', 'BS', 'CF', 'CI')",
+                (unchecked,),
+            )
+            printed = {r[0] for r in cur.fetchall()}
+            ids = [fid for fid in ids if fid in held or fid in printed]
         stored: dict[int, dict[tuple, tuple[bool, tuple[str, ...]]]] = defaultdict(dict)
         if ids:
             cur.execute(
