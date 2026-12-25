@@ -322,6 +322,6 @@ def test_added_member_values_make_the_filings_checks_stale(apply):
     }
     conn = _Recorder()
     dim_note._plan(conn, [row], {}, {}, {ADSH: (7, 1)}, apply=apply)
-    stale = [p for s, p in conn.sql if "detail - 'stamp'" in s]
+    stale = [p for s, p in conn.sql if "{stamp,dirty}" in s]
     # an unknown tag / dimension keeps the row out of the existing-rows lookup; it is still to be added
     assert stale == ([([7],)] if apply else [])

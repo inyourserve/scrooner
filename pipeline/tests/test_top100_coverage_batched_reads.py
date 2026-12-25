@@ -47,3 +47,10 @@ def test_derived_part_facts_are_read_a_few_accessions_at_a_time(monkeypatch):
     got = tc.load_derived_part_facts(None, [])
     assert [len(a) for a in asked] == [tc.FACT_BATCH, tc.FACT_BATCH, 1]
     assert got == [(a, "Assets") for a in sorted(accs)]
+
+
+def test_served_values_are_read_a_few_companies_at_a_time():
+    conn, ids = _Conn(), list(range(1, 13))
+    got = tc.load_served(conn, ids, ["revenue"])
+    assert max(map(len, conn.asked)) <= tc.BLANK_BATCH < len(ids)
+    assert [r[0] for r in got] == ids

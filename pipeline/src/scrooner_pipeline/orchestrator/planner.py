@@ -33,6 +33,7 @@ from .store import (
     MAX_REQUEUES,
     REQUEUE_AFTER_S,
     annual_ciks,
+    closed_status,
     STAGE_ORDER,
     emit_event,
     stage_index,
@@ -194,7 +195,7 @@ def reblock_without_annual(conn: psycopg.Connection) -> int:
 
 def retire_excluded(conn: psycopg.Connection, reasons: dict[str, str]) -> int:
     """Queued items (pending, retry_wait, blocked_*) of companies the rank source excludes or cannot name (no ticker:
-    cohort.retired) are closed as dead `cohort_excluded`, and their open dead letters are resolved with the same reason.
+    cohort.retired) are closed as `cohort_excluded` (status refused; dead before migration 0155), and their open dead letters are resolved with the same reason.
     No plan, sweep or worker ever takes them (cohort.resolve drops them), so they would wait forever (2026-12-21: 7
     blocked_on_ingest foreign filers and an acquired company; 52 dead letters for companies with no ticker)."""
     if not reasons:
@@ -203,11 +204,11 @@ def retire_excluded(conn: psycopg.Connection, reasons: dict[str, str]) -> int:
     why = [f"cohort_excluded: {reasons[c]}"[:4000] for c in ciks]
     with conn.transaction():
         n = conn.execute(
-            """update ops.work_item w set status = 'dead', error_class = 'cohort_excluded', last_error = r.why,
+            """update ops.work_item w set status = %s, error_class = 'cohort_excluded', last_error = r.why,
                       locked_by = null, lease_expires_at = null, finished_at = now(), updated_at = now()
                from unnest(%s::text[], %s::text[]) as r(cik, why)
                where w.cik = r.cik and w.status in ('pending', 'retry_wait', 'blocked_on_ingest', 'blocked_on_resolver')""",
-            (ciks, why),
+            (closed_status(conn, "refused"), ciks, why),
         ).rowcount
         n += conn.execute(
             """update ops.work_dead_letter d set resolved_at = now(), resolution = r.why

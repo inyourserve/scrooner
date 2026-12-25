@@ -1100,6 +1100,24 @@ BLANK_BATCH = 5
 FACT_BATCH = 50
 
 
+def load_served(conn: Any, ids: list[int], names: list[str]) -> list[tuple]:
+    """(company, concept, start, end, value, family, fact id) of the served FY facts. Read BLANK_BATCH companies at a
+    time: over 100 companies the planner scans all of canonical_fact and core.period (3 minutes, run 51845664782);
+    a few companies use the company indexes (under half a second)."""
+    out: list[tuple] = []
+    for i in range(0, len(ids), BLANK_BATCH):
+        out.extend(
+            conn.execute(
+                """select f.company_id, c.name, p.start_date, p.end_date, f.value, f.family, f.id
+                   from analytics.canonical_fact f join core.period p on p.id = f.period_id
+                   join analytics.canonical_concept c on c.id = f.canonical_concept_id
+                   where f.company_id = any(%s) and c.name = any(%s) and p.fiscal_period = 'FY' and p.fiscal_year >= %s""",
+                (ids[i : i + BLANK_BATCH], names, FIRST_FY),
+            ).fetchall()
+        )
+    return out
+
+
 def load_latest_blanks(
     conn: Any, ids: list[int], names: list[str]
 ) -> dict[tuple[int, str, date, date], tuple]:
@@ -1322,13 +1340,7 @@ def build_rows(
     served: dict[tuple[int, str, date, date], Decimal] = {}
     served_family: dict[tuple[int, str, date, date], str] = {}
     served_fact_id: dict[tuple[int, str, date, date], int] = {}
-    for cid, name, s, e, v, fam, fid in conn.execute(
-        """select f.company_id, c.name, p.start_date, p.end_date, f.value, f.family, f.id
-           from analytics.canonical_fact f join core.period p on p.id = f.period_id
-           join analytics.canonical_concept c on c.id = f.canonical_concept_id
-           where f.company_id = any(%s) and c.name = any(%s) and p.fiscal_period = 'FY' and p.fiscal_year >= %s""",
-        (ids, names, FIRST_FY),
-    ).fetchall():
+    for cid, name, s, e, v, fam, fid in load_served(conn, ids, names):
         served[(cid, name, s, e)] = v
         served_family[(cid, name, s, e)] = fam or ""
         served_fact_id[(cid, name, s, e)] = fid
