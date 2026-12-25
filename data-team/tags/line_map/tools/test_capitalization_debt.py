@@ -224,3 +224,58 @@ def test_d22_other_capital_lease_part_located_only_by_member_is_added():
     finally:
         total_debt.LEASES.pop(a, None)
         if saved is not None: total_debt.LEASES[a] = saved
+
+
+def _face(a, rows, calc=''):
+    return dict(cik='1', a=a, p='2019-12-31', fd='2020-02-20', calc=calc,
+                lines='~'.join(f"BS|4|{i + 1}|{t}|{1 if c else 0}|0||{lb}|{'' if v is None else v}" for i, (t, c, lb, v) in enumerate(rows)))
+
+
+def test_d24_face_finance_lease_or_financing_obligation_line_is_debt():
+    # NEM FY2019 (0001164727-21-000027, FY2020 10-K comparative): debt 0 + 6,138 and the custom face lines 'Current lease and other
+    # financing obligations' 100 and 'Lease and other financing obligations' 596 -> 6,834 (ruling D24, 2026-12-25)
+    rows = [('Assets', 0, 'Total assets', 40000), ('LeaseAndOtherFinancingObligationsCurrent', 1, 'Current lease and other financing obligations (Note 26)', 100),
+            ('DebtCurrent', 0, 'Debt (Note 25)', 0), ('LongTermDebtNoncurrent', 0, 'Debt (Note 25)', 6138),
+            ('LeaseAndOtherFinancingObligationsNoncurrent', 1, 'Lease and other financing obligations (Note 26)', 596),
+            ('OperatingLeaseLiabilityNoncurrent', 0, 'Operating lease and other financing obligations', 77),
+            ('OtherLiabilitiesNoncurrent', 0, 'Other liabilities, including financing obligations', 900),
+            ('StockholdersEquity', 0, 'Total equity', 20000)]
+    own = _own(total_debt.run([_face('0001164727-21-000027', rows)], [], {}))
+    assert D(own['value']) == D(6834), own
+    # CRM FY2018: build-to-suit 'Financing obligation, leased facility' (custom) 198,226 beside debt 1,719,498 (us-gaap tag line too)
+    rows = [('Assets', 0, 'Total assets', 21000000), ('LongTermDebtCurrent', 0, 'Debt, current', 1024717), ('LongTermDebtNoncurrent', 0, 'Debt, noncurrent', 694781),
+            ('FinancingObligationLeasedFacility', 1, 'Financing obligation, leased facility', 198226), ('StockholdersEquity', 0, 'Total stockholders equity', 9000000)]
+    own = _own(total_debt.run([_face('0001108524-18-000011', rows)], [], {}))
+    assert D(own['value']) == D(1024717 + 694781 + 198226), own
+
+
+def test_d23_capital_lease_outside_an_exactly_tied_debt_note_total():
+    # DIS FY2019: face current 8,857 + noncurrent 38,129 = note LongTermDebt 46,986 = commercial paper 5,342 + notes 39,424 + other 2,220
+    # (no lease component) -> the note capital leases 5 + 146 are outside the debt total: 47,137 (ruling D23, 2026-12-25)
+    rows = [('Assets', 0, 'Total assets', 190000), ('LongTermDebtCurrent', 0, 'Current portion of borrowings', 8857),
+            ('LongTermDebtNoncurrent', 0, 'Borrowings', 38129), ('StockholdersEquity', 0, 'Total equity', 90000)]
+    calc = '9|LongTermDebt|CommercialPaper|1~9|LongTermDebt|SeniorNotes|1~9|LongTermDebt|OtherLongTermDebt|1'
+    f = _face('0001744489-19-000225', rows, calc)
+    notes = (('LongTermDebt', 46986), ('CommercialPaper', 5342), ('SeniorNotes', 39424), ('OtherLongTermDebt', 2220),
+             ('CapitalLeaseObligationsCurrent', 5), ('CapitalLeaseObligationsNoncurrent', 146))
+    own = _own(total_debt.run([f], _vals(f, *((t, '2019-12-31', v) for t, v in notes)), {}))
+    assert D(own['value']) == D(47137) and 'D23 tie: LongTermDebt 46986' in own['parts'], own
+    # no exact tie (the components miss by 1): a reader decides
+    off = tuple((t, v + (1 if t == 'OtherLongTermDebt' else 0)) for t, v in notes)
+    r = _own(total_debt.run([f], _vals(f, *((t, '2019-12-31', v) for t, v in off)), {}))
+    assert D(r['value']) == D(46986) and 'READER CHECK' in r['flags'], r
+    # the face current/noncurrent split of the same total is not an instrument list
+    g = _face('0001744489-19-000225', rows, '9|LongTermDebt|LongTermDebtCurrent|1~9|LongTermDebt|LongTermDebtNoncurrent|1')
+    r = _own(total_debt.run([g], _vals(g, *((t, '2019-12-31', v) for t, v in notes)), {}))
+    assert D(r['value']) == D(46986) and 'READER CHECK' in r['flags'], r
+
+
+def test_d23_a_maturity_schedule_is_not_an_instrument_list():
+    # WFC FY2015: LongTermDebt ties to its maturities by year; WFC keeps capital leases inside the debt-note total: no D23 tie
+    rows = [('Assets', 0, 'Total assets', 1800000), ('LongTermDebt', 0, 'Long-term debt', 199536), ('StockholdersEquity', 0, 'Total equity', 190000)]
+    calc = '9|LongTermDebt|LongTermDebtMaturitiesRepaymentsOfPrincipalInNextTwelveMonths|1~9|LongTermDebt|LongTermDebtMaturitiesRepaymentsOfPrincipalAfterYearFive|1'
+    f = _face('0000072971-16-001045', rows, calc)
+    notes = (('LongTermDebtMaturitiesRepaymentsOfPrincipalInNextTwelveMonths', 36), ('LongTermDebtMaturitiesRepaymentsOfPrincipalAfterYearFive', 199500),
+             ('CapitalLeaseObligations', 8))
+    r = _own(total_debt.run([f], _vals(f, *((t, '2019-12-31', v) for t, v in notes)), {}))
+    assert D(r['value']) == D(199536) and 'READER CHECK' in r['flags'], r

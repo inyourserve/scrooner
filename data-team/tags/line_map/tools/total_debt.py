@@ -42,6 +42,34 @@ NOTE_REF_LB = re.compile(r'(?i)\(\s*notes?\s*[\w.,\s&-]*\)')
 OP_LEASE_LB = re.compile(r'(?i)\blease (liabilit(y|ies)|obligations?)\b')
 FIN_LEASE_LB = re.compile(r'(?i)finance|financing|capital')
 FIN_LEASE_FACT = re.compile(r'^(FinanceLease|CapitalLease)')
+# D24 (Dhairya 2026-12-25 under delegation; founder perimeter 2026-11-04): a BS liability line whose label names a finance or capital lease
+# or a financing obligation (build-to-suit 'Financing obligation, leased facility' CRM FY2018; 'Lease and other financing obligations'
+# NEM FY2019) is debt, custom or us-gaap tag; a label that also names an operating lease is excluded and X160 still applies
+FIN_OBL_LB = re.compile(r'(?i)\b(financ(e|ing)[- ]lease|capital[- ]lease|financing obligations?|build[- ]to[- ]suit)\b')
+NOT_FIN_OBL_LB = re.compile(r'(?i)operating|\btotal\b|accrued|accounts payable|other (current |non-?current |long-term )?liabilit|interest|deferred|right[- ]of[- ]use')
+D23_TOTALS = ('LongTermDebt', 'DebtInstrumentCarryingAmount', 'DebtLongtermAndShorttermCombinedAmount', 'LongTermDebtNoncurrent', 'ShortTermBorrowings')
+LEASE_TAG = re.compile(r'(?i)lease')
+# a maturity schedule or a fair-value / hedge figure is not the note's instrument list (WFC FY2015-17: LongTermDebt = maturities by
+# year, and WFC keeps capital leases inside its debt-note total)
+NOT_INSTRUMENT = re.compile(r'(?i)Maturit|Repayment|FairValue|Hedg|DueIn|DueAfter')
+
+
+def d23_tie(arcs, col_vals, claimed):
+    """D23 (Dhairya 2026-12-25 under delegation): the debt note's total ties EXACTLY to its listed components and none of them is a
+    lease -> a note capital lease is outside that total. Evidence: a calc group of a debt total (D23_TOTALS) whose every child has an
+    undimensioned value in the column, at least two children, no child a lease element or a claimed face node (the current/noncurrent
+    split of the same total is not an instrument list), the children sum exactly to the total, and the
+    total equals the claimed debt (sum of the claimed nodes) or one claimed node. Returns the flag text, or None."""
+    for t in D23_TOTALS:
+        tv = col_vals.get(t)
+        if tv is None or t not in arcs: continue
+        if tv != sum(claimed.values(), D(0)) and tv not in claimed.values(): continue
+        for grp, ch in arcs[t].items():
+            # the note's instrument list, not the face's current/noncurrent split of the same total (a claimed node as a child)
+            if len(ch) < 2 or any(LEASE_TAG.search(c) or NOT_INSTRUMENT.search(c) or c in claimed for c, _ in ch) or any(c not in col_vals for c, _ in ch): continue
+            if sum((col_vals[c] * w for c, w in ch), D(0)) == tv:
+                return f"D23 tie: {t} {tv} = " + ' + '.join(f'{c} {col_vals[c]}' for c, _ in ch) + ' (calc group ' + str(grp) + ', no lease component)'
+    return None
 def operating_lease_line(lb, facts):
     """X160 (BKTI 2022, population audit 2026-12-21): a face line labelled as a lease liability that names neither finance nor capital, in a
     filing with no finance/capital lease fact in the column, is the operating lease liability; operating leases are not debt (doc 02 perimeter:
@@ -80,6 +108,8 @@ def run(filings, vals, flloc):
                 cand.append((l, 'debt from affiliates/related parties: the own label names debt'))   # TMUS 'Long-term debt to affiliates'
             elif l['custom'] and (LABEL_DEBT.search(l['lb']) or LABEL_DEBT.search(header)) and not re.search(r'(?i)interest|operating', l['lb'] + ' ' + l['tag']):
                 cand.append((l, 'custom line, debt label' + ('' if LABEL_DEBT.search(l['lb']) else f" (under header '{header}')")))
+            elif FIN_OBL_LB.search(NOTE_REF_LB.sub(' ', l['lb'])) and not NOT_FIN_OBL_LB.search(l['lb']) and l['val'] is not None:
+                cand.append((l, f"D24: face liability line labelled as a finance/capital lease or financing obligation ('{l['lb']}')"))
         # a debt total whose calc children include fed funds purchased / repos (COF 'Total other debt'): its other children
         # replace it when every child is printed on the face; when the repo part is not printed separately, the line is combined
         onbs0 = {l['tag']: l for l in lines if l['val'] is not None}
@@ -235,10 +265,17 @@ def run(filings, vals, flloc):
                             nodes += [(t, vv[col].get(t, cap_und.get(t)), 'NOTE', why_) for t in cl_parts]
                         else:
                             nodes.append(('CapitalLeaseObligations', cl, 'NOTE', why_))
+                    elif (tie := d23_tie(arcs, vv[col], {t: v for t, v, *_ in nodes})):
+                        # D23: the debt note's total ties exactly to non-lease components, so the capital lease is outside it
+                        why_ = f'pre-842 capital lease outside the debt total ({tie})'
+                        if cl_parts:
+                            nodes += [(t, vv[col].get(t, cap_und.get(t)), 'NOTE', why_) for t in cl_parts]
+                        else:
+                            nodes.append(('CapitalLeaseObligations', cl, 'NOTE', why_))
                     else:
                         # no location evidence: TMUS, WFC, CVS and DIS keep capital leases inside their debt-note
-                        # totals, so absence is not evidence for capital leases; a reader decides
-                        flags.append(f'READER CHECK: capital lease {cl} in a note with no location member, calc arc or lease-named debt line: not added')
+                        # totals, so absence is not evidence for capital leases; a reader decides (D23 needs an exact tie)
+                        flags.append(f'READER CHECK: capital lease {cl} in a note with no location member, calc arc, lease-named debt line or exact debt-note tie: not added')
             nodes += slb_current(nodes, (LEASES.get(f['a']) or {}), col)
             # Dhairya 2026-11-16 (AMZN): (a) the current portion of long-term debt is debt wherever it is printed: a claim of the
             # noncurrent element with no current debt part takes the note's LongTermDebtCurrent (AMZN prints it inside 'Accrued expenses
