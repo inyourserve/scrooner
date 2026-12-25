@@ -47,12 +47,13 @@ def classify(badge, value, cands, end):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--chunk", type=int, default=200)
-    ap.add_argument("--timeout-ms", type=int, default=120000)
+    ap.add_argument("--chunk", type=int, default=25)
+    ap.add_argument("--timeout-ms", type=int, default=60000)
     a = ap.parse_args()
     steps = t100.load_resolver_steps()
     out, per_company = Counter(), Counter()
     with get_connection() as conn:
+        conn.autocommit = True  # one statement per transaction: no AccessShare lock held between chunks (blocked 0148)
         conn.execute("set default_transaction_read_only = on")
         conn.execute(f"set statement_timeout = {int(a.timeout_ms)}")
         ids = [r[0] for r in conn.execute(IDS_SQL)]
