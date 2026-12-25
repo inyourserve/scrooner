@@ -1,7 +1,0 @@
-work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
-blank,3915,TETH,3986,cash_flow_financing,2025,2025-12-31,BLANK,no_docmap,,,,,
-blank,3915,TETH,3986,cash_flow_investing,2025,2025-12-31,BLANK,no_docmap,,,,,
-blank,3915,TETH,3986,cfo,2025,2025-12-31,BLANK,no_docmap,,,,,
-blank,3915,TETH,3986,income_before_tax,2025,2025-12-31,BLANK,no_docmap,,,,,
-blank,3915,TETH,3986,income_tax_expense,2025,2025-12-31,BLANK,no_docmap,,,,,
-blank,3915,TETH,3986,total_liabilities,2025,2025-12-31,BLANK,no_docmap,,,,,

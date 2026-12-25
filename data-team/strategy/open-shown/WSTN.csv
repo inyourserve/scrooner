@@ -1,3 +1,0 @@
-work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
-blank,3399,WSTN,4819,income_before_tax,2026,2026-06-30,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
-verifier_check,3399,WSTN,4819,income_tax_expense,2026,2026-06-30,PROVEN,,verifier self-check gate: shown cell has no accession or R page,0,0001213900-26-104251,,

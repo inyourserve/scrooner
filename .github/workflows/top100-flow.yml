@@ -233,7 +233,7 @@ jobs:
     env:
       CID: ${{ matrix.id }}
       # the writer switch of common/handoff.py (rule handoff.storage@1): the same value in every writer job
-      SCROONER_RULES_ENABLED: ""
+      SCROONER_RULES_ENABLED: "handoff.storage@1"
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
     steps:

@@ -99,7 +99,7 @@ jobs:
       # no database secret: a fixed share of the reserve for such jobs (common/sec_rate.py CI_STATIC_RESERVE_RPS)
       SCROONER_SEC_RUNNER_RPS: "0.25"
       # the writer switch of common/handoff.py (rule handoff.storage@1): the same value in every writer job
-      SCROONER_RULES_ENABLED: ""
+      SCROONER_RULES_ENABLED: "handoff.storage@1"
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
     steps:

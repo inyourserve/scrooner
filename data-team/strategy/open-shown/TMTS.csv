@@ -1,3 +1,0 @@
-work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
-gap_fill,2759,TMTS,5182,cash_and_equivalents,2025,2025-12-31,REASON,structural_not_presented,"no cash_and_equivalents line on the balance sheet face in its position, and no undimensioned note fact at the balance-sheet date; filing checks: calc LiabilitiesAndStockholdersEquity: ok",,0001213900-26-035728,R3.htm,
-proof,2759,TMTS,5182,shares_outstanding,2025,2025-12-31,UNCHECKED,no_proof_row,0001213900-26-035728 carries no CommonStockSharesOutstanding[ClassOfStock=CommonClassB] fact for the column ending 2025-12-31,7666667.0000,0001213900-26-035728,R4.htm,
