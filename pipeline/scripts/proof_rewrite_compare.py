@@ -29,7 +29,7 @@ os.environ.setdefault("SCROONER_RULES_ENABLED", "company_tag_map.select@1")
 
 def refreshed_checks(conn, company_id: int):
     from scrooner_pipeline.fsn_store.checks import filing_check_rows
-    from scrooner_pipeline.proof.identities import CheckRow, apply_face_gaps_if_any
+    from scrooner_pipeline.proof.identities import CheckRow
 
     out = defaultdict(list)
     for fid, acc in conn.execute(
@@ -38,13 +38,11 @@ def refreshed_checks(conn, company_id: int):
         for r in filing_check_rows(conn, fid)[0]:
             _f, stmt, ddate, qtrs, check_id, ok, lhs, rhs, tol, detail = r
             kids = tuple(str(k[0]) for k in ((detail or {}).get("children") or []) if k)
-            d = lambda x: None if x is None else Decimal(x)  # noqa: E731
+            d = lambda x: None if x is None else Decimal(x)
             out[(acc, ddate, int(qtrs))].append(
                 CheckRow(stmt, check_id, bool(ok), d(lhs), d(rhs), d(tol), kids)
             )
-    checks = dict(out)
-    apply_face_gaps_if_any(conn, checks)
-    return checks
+    return dict(out)
 
 
 def compare(conn, company_id: int, cik: str, cache, mode: str) -> None:
@@ -72,7 +70,7 @@ def compare(conn, company_id: int, cik: str, cache, mode: str) -> None:
         proofs, structures, resolver_flags=runner.resolver_debt_flags(cik)
     )
     runner.apply_derived_parts(proofs, structures)
-    written, stamps, kept, why = runner.scope_proofs(conn, company_id, proofs)
+    written, stamps, kept, _why = runner.scope_proofs(conn, company_id, proofs)
 
     def key(p):
         s = p.shown
