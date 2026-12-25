@@ -188,3 +188,16 @@ def test_x211_latest_print_keeps_an_interest_part_a_magnitude_when_the_later_fil
     face = [dict(cik='1', a=x, lines='IS|2|8|InterestAndOtherNonOperatingExpenses|0|1||Interest and other expenses, net|1') for x in (a, b)]
     r = resolve_all.apply_latest_print(rows, comp, face)[0]
     assert D(r['value']) == D(-4400000), r
+
+
+# ---- X212 SUPN: the FY2016 10-K restates 2015-12-31 with the royalty-sale liability the FY2015 10-K did not print
+def test_x212_own_year_is_held_when_the_next_10k_restates_it_with_a_royalty_sale_liability():
+    import total_debt
+    def row(column, period, filing_period, status, value, flags):
+        return dict(cik='1', accession='a' + filing_period, filing_period=filing_period, column=column, period_end=period, status=status,
+                    tags='ConvertibleLongTermNotesPayable', parts='p', r_pages='R2', value=value, flags=flags, fl_loc='')
+    rows = [row('own', '2015-12-31', '2015-12-31', 'mapped', '7189000', ''),
+            row('comparative', '2015-12-31', '2016-12-31', 'combined', '', 'debt_royalty_sale_definition_pending'),
+            row('own', '2014-12-31', '2014-12-31', 'mapped', '26947000', '')]
+    out = total_debt.hold_later_royalty_years(rows)
+    assert out[0]['status'] == 'combined' and out[0]['value'] == '' and out[2]['value'] == '26947000'

@@ -391,6 +391,19 @@ def total_debt_all(filings, vals, tick, cache_dir=None):
     committed instance evidence; the former total_debt_all.csv."""
     rows = run(filings, vals, load_evidence(cache_dir=cache_dir))
     for r in rows: r['ticker'] = tick.get(r['cik'].zfill(10), '')
+    return hold_later_royalty_years(rows)
+
+
+def hold_later_royalty_years(rows):
+    """X212 (population audit 2026-12-21, SUPN FY2015): the FY2015 10-K printed convertible notes only; the FY2016 10-K restates the
+    same date with a royalty-sale liability (497 + 30,031). A year whose later column is held for that reason is held in its own
+    column too: the own print is not the company's figure for the date."""
+    later = {(r['cik'], r['period_end']): r for r in rows if r['column'] != 'own' and r['flags'] == 'debt_royalty_sale_definition_pending'}
+    for r in rows:
+        x = later.get((r['cik'], r['period_end']))
+        if x and r['column'] == 'own' and x['filing_period'] > r['filing_period'] and r['status'] in ('mapped', 'component_sum'):
+            r.update(status='combined', value='', tags=x['tags'], parts=f"restated in {x['accession']}: {x['parts']}", r_pages='',
+                     flags='debt_royalty_sale_definition_pending')
     return rows
 if __name__ == '__main__':
     import standard_inputs
