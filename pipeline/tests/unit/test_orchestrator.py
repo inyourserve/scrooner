@@ -939,6 +939,40 @@ def test_rule_changes_emits_only_changed_companies(lake, tmp_path):
     assert lake.execute("select cik from ops.pipeline_event").fetchall() == [("111",)]
 
 
+def test_rule_changes_takes_more_companies_than_the_flow_matrix_cap(lake, tmp_path):
+    """2026-12-25: 277 changed companies exceeded top100_changed.py's default cap of 256, the producer raised and every full
+    plan died before the sweep, so no dead letter was re-queued."""
+    root = Path(__file__).parents[3]
+    r = tmp_path / "r"
+    (r / "scripts/ci").mkdir(parents=True)
+    (r / "scripts/ci/top100_changed.py").write_text(
+        (root / "scripts/ci/top100_changed.py").read_text()
+    )
+    (r / "data-team/strategy").mkdir(parents=True)
+    ms = [cohort.Member(i, f"T{i}", i, str(i)) for i in range(1, 301)]
+    (r / "data-team/strategy/top100-coverage-summary.csv").write_text(
+        "rank,ticker,company_id\n" + "".join(f"{i},T{i},{i}\n" for i in range(1, 301))
+    )
+    rd = r / "data-team/tags/line_map"
+    rd.mkdir(parents=True)
+    g = lambda *a: subprocess.run(
+        ["git", *a], cwd=r, check=True, capture_output=True, text=True
+    ).stdout.strip()  # noqa: E731
+    g("init", "-q")
+    g("config", "user.email", "t@t")
+    g("config", "user.name", "t")
+    g("add", "-A")
+    g("commit", "-qm", "a")
+    base = g("rev-parse", "HEAD")
+    hdr = "cik,ticker,data_point,period_end,grain,value\n"
+    for i in range(1, 301):
+        (rd / f"T{i}.csv").write_text(hdr + f"{i},T{i},x,2024-12-31,FY,1\n")
+    g("add", "-A")
+    g("commit", "-qm", "b")
+    out = producers.rule_changes(lake, ms, base, g("rev-parse", "HEAD"), r)
+    assert out["company_events"] == 300
+
+
 # ---- publish script ----------------------------------------------------------------------------------------------
 def _load_publish():
     import importlib.util
@@ -3287,6 +3321,29 @@ def test_db_transient_dead_letter_does_not_hold_a_newer_item(conn):
         "values ('1', 3, '{new_filing}', '{}', md5('n') || md5('n'))"
     )
     assert worker.claim(conn, who="w") is not None
+
+
+@pytest.mark.parametrize("queued_proof_only", [False, True])
+def test_sweep_folds_a_dead_letter_into_an_item_queued_before_it(
+    conn, queued_proof_only
+):
+    """An event that arrives while an item runs queues a second item. When the first then dies on infrastructure, the
+    second is older than the dead letter: never claimed (DEAD_LETTER_OPEN) and, having a queued item, never re-queued."""
+    _transient_dead(conn)
+    vs = {"new_filing": [{"proof_only": True} if queued_proof_only else {"a": 1}]}
+    conn.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, created_at) "
+        "values ('1', %s, '{new_filing}', %s::jsonb, md5('o') || md5('o'), now() - interval '8 hour')",
+        (4 if queued_proof_only else 3, json.dumps(vs)),
+    )
+    assert worker.claim(conn, who="w") is None  # stuck
+    assert planner.requeue_transient_dead(conn, {"1"}) == 1
+    item = worker.claim(conn, who="w")
+    assert item is not None and item.from_stage == 3
+    assert item.causes == ["new_filing", "rule_version"]
+    assert not has_flag(item.versions, "proof_only")
+    assert item.versions["rule_version"] == [{"manual": "x"}]
+    assert conn.execute("select count(*) from ops.work_item").fetchone()[0] == 2
 
 
 @pytest.mark.parametrize("write", ["checkpoint", "finish", "fail"])
