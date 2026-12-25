@@ -75,13 +75,25 @@ def test_band_perimeters_of_the_later_columns_acm_and_hrl():
             assert res[dp]['value'] is not None and abs(D(res[dp]['value'])) == v
 
 
-# ---- X226: AMT FY2018 interest expense in the FY2020 10-K column (FILING-CHECKED: SEC R4 of 0001053507-21-000026, 2026-12-25):
-# 'Interest expense, TV Azteca, net' (0.1) and 'Interest expense' (825.5), both printed as expenses in the other income (expense) block.
-# The element is income-positive (fact -100,000); the old plain sum gave 825.4M, the filing's expense lines add to 825.6M.
-def test_amt_tv_azteca_net_interest_expense_line_adds_to_the_expense_fy2018():
-    f = json.load(open(os.path.join(HERE, 'x226_amt_fixture.json')))
+# ---- X226 (Dhairya ruling 2026-12-25): AMT 'TV Azteca, net' is interest on the note receivable: interest_income at its net sign, never in interest_expense.
+# FILING-CHECKED: SEC R4 of 0001053507-21-000026 prints 'Interest expense, TV Azteca, net' (0.1) beside 'Interest income' 54.7 and 'Interest expense' (825.5) for FY2018;
+# the FY2019 10-K (0001053507-20-000028) prints the same line as 'Interest (expense) income, TV Azteca, net'. Same perimeter in both: IE 825.5M, II 54.6M.
+def _amt_band(fixture):
+    f = json.load(open(os.path.join(HERE, fixture)))
     notes = {(t, 4): D(v[0]) for t, v in f['facts'].items() if len(v) == 1}
     L, arcs = resolve_is.parse(dict(f)); lines = [dict(l, val=notes.get((l['tag'], 4))) for l in L if l['st'] == 'IS']
     col = '~'.join('|'.join(['IS', str(l['rep']), str(l['ln']), l['tag'], str(int(l['custom'])), str(int(l['neg'])), l['prole'], l['lb'], '' if l['val'] is None else str(l['val'])]) for l in lines)
-    res = resolve_is.resolve_band(*resolve_is.parse(dict(f, lines=col)), notes)
-    assert D(res['interest_expense']['value']) == D(825600000)
+    return resolve_is.resolve_band(*resolve_is.parse(dict(f, lines=col)), notes)
+
+
+def test_amt_tv_azteca_net_line_is_interest_income_not_interest_expense_in_both_filings():
+    for fx in ('x226_amt_fixture.json', 'x226_amt_fy2019_10k_fixture.json'):
+        res = _amt_band(fx)
+        assert D(res['interest_expense']['value']) == D(825500000)
+        assert D(res['interest_income']['value']) == D(54600000) and 'InterestIncomeExpenseNonoperatingNet' in res['interest_income']['tags']
+
+
+def test_counterparty_net_label_rule_does_not_catch_plain_net_interest_lines():
+    m = resolve_is.COUNTERPARTY_NET_LB.match
+    assert m('Interest expense, TV Azteca, net') and m('Interest (expense) income, TV Azteca')
+    assert not any(m(x) for x in ('Interest expense, net', 'Interest (expense) income, net', 'Interest expense, net of capitalized interest', 'Interest income, net'))

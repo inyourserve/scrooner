@@ -1,0 +1,88 @@
+{
+"a": "0001053507-20-000028",
+"cik": "0001053507",
+"p": "2019-12-31",
+"date": "2018-12-31",
+"lines": "IS|4|1|StatementTable|0|0|terseLabel|Statement [Table]|~IS|4|2|ProductOrServiceAxis|0|0|terseLabel|Product and Service [Axis]|~IS|4|3|ProductsAndServicesDomain|0|0|terseLabel|Product and Service [Domain]|~IS|4|4|PropertyRevenueMember|1|0|terseLabel|Property|~IS|4|5|ServicesRevenueMember|1|0|terseLabel|Services|~IS|4|6|StatementLineItems|0|0|terseLabel|Statement [Line Items]|~IS|4|7|RevenuesAbstract|0|0|terseLabel|REVENUES:|~IS|4|8|RevenueFromContractWithCustomerExcludingAssessedTax|0|0|verboseLabel|Revenue from contracts with customers|527200000.0000~IS|4|9|Revenues|0|0|terseLabel|Revenues|7580300000.0000~IS|4|10|CostsAndExpensesAbstract|0|0|terseLabel|OPERATING EXPENSES:|~IS|4|11|DirectCostsOfLeasedAndRentedPropertyOrEquipment|0|0|verboseLabel|Property|2173700000.0000~IS|4|12|CostOfGoodsAndServicesSold|0|0|terseLabel|Services|43100000.0000~IS|4|13|DepreciationAmortizationAndAccretionNet|0|0|terseLabel|Depreciation, amortization and accretion|1778400000.0000~IS|4|14|SellingGeneralAndAdministrativeExpense|0|0|terseLabel|Selling, general, administrative and development expense|730400000.0000~IS|4|15|OtherCostAndExpenseOperating|0|0|terseLabel|Other operating expenses|166300000.0000~IS|4|16|CostsAndExpenses|0|0|totalLabel|Total operating expenses|4891900000.0000~IS|4|17|OperatingIncomeLoss|0|0|totalLabel|OPERATING INCOME|2688400000.0000~IS|4|18|NonoperatingIncomeExpenseAbstract|0|0|terseLabel|OTHER INCOME (EXPENSE):|~IS|4|19|InterestIncomeExpenseNonoperatingNet|0|0|terseLabel|Interest (expense) income, TV Azteca|0.0000~IS|4|20|InterestIncomeOther|0|0|terseLabel|Interest income|46800000.0000~IS|4|21|InterestExpense|0|1|negatedLabel|Interest expense|814200000.0000~IS|4|22|GainsLossesOnExtinguishmentOfDebt|0|0|terseLabel|Loss on retirement of long-term obligations|-22200000.0000~IS|4|23|OtherNonoperatingIncomeExpense|0|0|terseLabel|Other income (including foreign currency gains (losses) of $6.1, ($4.5), and $26.4, respectively)|17600000.0000~IS|4|24|NonoperatingIncomeExpense|0|0|totalLabel|Total other expense|-772000000.0000~IS|4|25|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|0|0|totalLabel|INCOME FROM CONTINUING OPERATIONS BEFORE INCOME TAXES|1916400000.0000~IS|4|26|IncomeTaxExpenseBenefit|0|1|negatedLabel|Income tax benefit (provision)|-200000.0000~IS|4|27|ProfitLoss|0|0|totalLabel|NET INCOME|1916600000.0000~IS|4|28|NetIncomeLossAttributableToNoncontrollingInterest|0|1|negatedLabel|Net (income) loss attributable to noncontrolling interests|28800000.0000~IS|4|29|NetIncomeLoss|0|0|totalLabel|NET INCOME ATTRIBUTABLE TO AMERICAN TOWER CORPORATION STOCKHOLDERS|1887800000.0000~IS|4|30|PreferredStockDividendsIncomeStatementImpact|0|1|negatedLabel|Dividends on preferred stock|0.0000~IS|4|31|NetIncomeLossAvailableToCommonStockholdersBasic|0|0|totalLabel|NET INCOME ATTRIBUTABLE TO AMERICAN TOWER CORPORATION COMMON STOCKHOLDERS|1887800000.0000~IS|4|32|EarningsPerShareAbstract|0|0|terseLabel|NET INCOME PER COMMON SHARE AMOUNTS:|~IS|4|33|EarningsPerShareBasic|0|0|terseLabel|Basic net income attributable to American Tower Corporation common stockholders (in dollars per share)|4.2700~IS|4|34|EarningsPerShareDiluted|0|0|verboseLabel|Diluted net income attributable to American Tower Corporation common stockholders (in dollars per share)|4.2400~IS|4|35|WeightedAverageNumberOfSharesOutstandingAbstract|0|0|terseLabel|WEIGHTED AVERAGE COMMON SHARES OUTSTANDING:|~IS|4|36|WeightedAverageNumberOfSharesOutstandingBasic|0|0|verboseLabel|BASIC (in shares)|442319000.0000~IS|4|37|WeightedAverageNumberOfDilutedSharesOutstanding|0|0|terseLabel|DILUTED (in shares)|445520000.0000",
+"calc": "5|Revenues|RevenueFromContractWithCustomerExcludingAssessedTax|1~11|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|OperatingIncomeLoss|1~11|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|NonoperatingIncomeExpense|1~11|CostsAndExpenses|SellingGeneralAndAdministrativeExpense|1~11|CostsAndExpenses|CostOfGoodsAndServicesSold|1~11|CostsAndExpenses|OtherCostAndExpenseOperating|1~11|CostsAndExpenses|DepreciationAmortizationAndAccretionNet|1~11|CostsAndExpenses|DirectCostsOfLeasedAndRentedPropertyOrEquipment|1~11|ProfitLoss|IncomeTaxExpenseBenefit|-1~11|ProfitLoss|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|1~11|NetIncomeLossAvailableToCommonStockholdersBasic|NetIncomeLoss|1~11|NetIncomeLossAvailableToCommonStockholdersBasic|PreferredStockDividendsIncomeStatementImpact|-1~11|NetIncomeLoss|ProfitLoss|1~11|NetIncomeLoss|NetIncomeLossAttributableToNoncontrollingInterest|-1~24|WeightedAverageNumberOfDilutedSharesOutstanding|WeightedAverageNumberOfSharesOutstandingBasic|1~11|NonoperatingIncomeExpense|InterestExpense|-1~11|NonoperatingIncomeExpense|GainsLossesOnExtinguishmentOfDebt|1~11|NonoperatingIncomeExpense|OtherNonoperatingIncomeExpense|1~11|NonoperatingIncomeExpense|InterestIncomeOther|1~11|NonoperatingIncomeExpense|InterestIncomeExpenseNonoperatingNet|1~11|OperatingIncomeLoss|CostsAndExpenses|-1~11|OperatingIncomeLoss|Revenues|1",
+"facts": {
+"CostOfGoodsAndServicesSold": [
+"49100000.0000"
+],
+"EarningsPerShareBasic": [
+"2.7900"
+],
+"EarningsPerShareDiluted": [
+"2.7700"
+],
+"IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments": [
+"1154600000.0000"
+],
+"IncomeTaxExpenseBenefit": [
+"-110100000.0000"
+],
+"InterestExpense": [
+"825500000.0000"
+],
+"NetIncomeLoss": [
+"1236400000.0000"
+],
+"OtherNonoperatingIncomeExpense": [
+"23800000.0000"
+],
+"SellingGeneralAndAdministrativeExpense": [
+"733200000.0000"
+],
+"WeightedAverageNumberOfDilutedSharesOutstanding": [
+"442960000.0000"
+],
+"WeightedAverageNumberOfSharesOutstandingBasic": [
+"439606000.0000"
+],
+"DepreciationAmortizationAndAccretionNet": [
+"2110800000.0000"
+],
+"NetIncomeLossAvailableToCommonStockholdersBasic": [
+"1227000000.0000"
+],
+"CostsAndExpenses": [
+"5535100000.0000"
+],
+"InterestIncomeOther": [
+"54700000.0000"
+],
+"NonoperatingIncomeExpense": [
+"-750400000.0000"
+],
+"PreferredStockDividendsIncomeStatementImpact": [
+"9400000.0000"
+],
+"InterestIncomeExpenseNonoperatingNet": [
+"-100000.0000"
+],
+"GainsLossesOnExtinguishmentOfDebt": [
+"-3300000.0000"
+],
+"OperatingIncomeLoss": [
+"1905000000.0000"
+],
+"RevenueFromContractWithCustomerExcludingAssessedTax": [
+"491300000.0000"
+],
+"OtherCostAndExpenseOperating": [
+"513300000.0000"
+],
+"Revenues": [
+"7440100000.0000"
+],
+"NetIncomeLossAttributableToNoncontrollingInterest": [
+"28300000.0000"
+],
+"ProfitLoss": [
+"1264700000.0000"
+],
+"DirectCostsOfLeasedAndRentedPropertyOrEquipment": [
+"2128700000.0000"
+]
+}
+}

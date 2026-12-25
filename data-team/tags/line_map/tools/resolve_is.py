@@ -42,6 +42,9 @@ def _cr():
     return cell_rules
 
 
+COUNTERPARTY_NET_LB = re.compile(r'(?i)^interest\b[^,]*,(?!\s*net\b)\s*[^,]+(,\s*net)?\s*$')
+
+
 def kind(l):
     t, lb = l['tag'], l['lb'] or ''
     if t.startswith('InterestCostsCapitalized') or re.search(r'(?i)^(less:? )?(capitalized interest|interest capitalized)', lb): return 'IEcap'  # SCCO: an offset to gross interest; neither other income nor gross IE
@@ -49,6 +52,10 @@ def kind(l):
     # mixed line; the element name alone never makes it mixed (it would pull the band down to the labelled other line, dropping
     # 'Loss on extinguishment of debt')
     if t in ('InterestAndOtherIncome', 'InterestAndOtherNet') and re.match(r'(?i)^(total )?interest income\s*$', lb.strip()): return 'II'
+    # X226 (Dhairya ruling 2026-12-25, AMT 'Interest expense, TV Azteca, net' / 'Interest (expense) income, TV Azteca, net'): a net-interest line of a COUNTERPARTY
+    # (label 'interest ..., <counterparty>[, net]' on an income-positive NET element; 'Interest expense, net' has no counterparty) is interest on the filer's note receivable: interest income at its net sign,
+    # never netted into interest expense (the company's own debt interest only).
+    if NET_TAG.match(t) and COUNTERPARTY_NET_LB.match(lb): return 'II'
     if MIXED_LB.search(lb) or t in ('InterestAndOtherIncome', 'InterestAndOtherNet', 'InterestAndOtherFinancialCharges', 'InterestAndOtherIncomeExpenseNet'): return 'mixed'
     if NETINT_LB.search(lb) or (NET_TAG.match(t) and not IE_LB.search(lb) and not II_LB.search(lb)): return 'netint'
     # X147 (approver FAIL ETS FY2025, b742be713): a NET interest element whose label names both income and expense ('Interest
@@ -252,10 +259,7 @@ def resolve_band(L, arcs, notes, acc=None):
     if ie and (nt or mx) and all(AFFIL_LB.search(l['lb'] or '') or l['tag'].startswith('RelatedParty') for l in ie):
         ie = []   # CEG: 'Interest expense to affiliates' beside 'Interest expense, net' is a part, not the data point: the net-line path below
     if ie:
-        # X226: a line under an income-positive NET element (InterestIncomeExpenseNonoperatingNet: AMT 'Interest expense, TV Azteca, net' (0.1) is the fact -100,000)
-        # is an expense of its negated value; the plain sum took -0.1 off the gross line (825.5 - 0.1 = 825.4, the filing adds 825.5 + 0.1)
-        out['interest_expense'] = mk('interest_expense', 'mapped' if len(ie) == 1 else 'component_sum', ie, f"{where}: interest expense line(s), gross", flags='band',
-                                     value=sum((-l['val'] if NET_TAG.match(l['tag']) else l['val'] for l in ie), D(0)))
+        out['interest_expense'] = mk('interest_expense', 'mapped' if len(ie) == 1 else 'component_sum', ie, f"{where}: interest expense line(s), gross", flags='band')
     elif nt or mx:
         src = next((l for l in nt + mx if re.search(r'(?i)\bexpense\b', l['lb'] or '')), (nt + mx)[0])   # the expense line, not 'interest and other income'
         cands = [t for t in GROSS_IE_FAMILY if notes.get((t, 4)) is not None]   # X153: the whole gross interest-expense family of roles.csv, not four elements (AGCO FY2025 InterestExpenseOperating)
