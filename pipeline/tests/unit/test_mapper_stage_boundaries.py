@@ -19,6 +19,9 @@ class MetricCursor:
     def execute(self, sql, params=()):
         self.conn.executed.append((" ".join(sql.split()), params))
 
+    def fetchall(self):
+        return []  # no stored metric rows, so nothing is kept back
+
     def executemany(self, sql, rows):
         self.conn.rows.extend(dict(row) for row in rows)
 

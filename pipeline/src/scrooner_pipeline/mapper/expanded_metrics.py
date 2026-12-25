@@ -37,6 +37,7 @@ import structlog
 
 from scrooner_pipeline.common.config import settings
 from scrooner_pipeline.common.errors import log_error, safe_rollback
+from scrooner_pipeline.mapper.served_inputs import load_served_concept_ids
 from scrooner_pipeline.mapper import rule_flags, shown_source, ttm_guards
 from scrooner_pipeline.mapper.reason_store import (
     BlankReason,
@@ -124,12 +125,8 @@ OUTPUT_METRIC_NAMES = frozenset(
 
 
 def _load_concept_ids(conn: psycopg.Connection, names: set[str]) -> dict[str, int]:
-    with conn.cursor() as cur:
-        cur.execute(
-            "select name, id from analytics.canonical_concept where name = any(%s)",
-            (sorted(names),),
-        )
-        return dict(cur.fetchall())
+    """data point -> the SERVED concept's id (see mapper/served_inputs)."""
+    return load_served_concept_ids(conn, names)
 
 
 def _latest_metric_value(
