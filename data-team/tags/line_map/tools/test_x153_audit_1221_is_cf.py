@@ -91,17 +91,25 @@ def _epd_row():
                 nodes='DepreciationAndAccretion=1797.0000 [R6.htm:4] | why: face prints only the combined line', flags='roles;da_incl_accretion', why='x')
 
 
-def test_x153_da_line_holding_accretion_stays_open_x200():
-    # X200 (Dhairya ruling 2026-12-25) supersedes X153 for a line that holds accretion: 'Depreciation and accretion' plus the amortization
-    # add-backs is never served as D&A; the cell stays OPEN (combined). Mutation: without the X200 guard it is served 1797 + 177 + 232
+def test_x153_da_adds_the_printed_amortization_addbacks():
     r = RA.apply_combined_badged_lines([_epd_row()], [dict(a='A1', lines=EPD_CF, calc='')])[0]
-    assert r['status'] == 'combined' and r['value'] is None
+    assert r['status'] == 'component_sum' and r['value'] == D(1797 + 177 + 232)   # debt-issuance amortization is not D&A
+    assert any(x.startswith('combined:Depreciation and accretion plus') for x in r['flags'].split(';'))
 
 
-def test_x153_a_line_that_names_amortization_and_accretion_stays_open_x200():
+def test_x153_a_line_that_names_amortization_takes_no_addbacks():
     cf = EPD_CF.replace('Depreciation and accretion', 'Depreciation, amortization and accretion')
     r = RA.apply_combined_badged_lines([_epd_row()], [dict(a='A1', lines=cf, calc='')])[0]
-    assert r['status'] == 'combined' and r['value'] is None
+    assert r['value'] == D(1797) and r['status'] == 'mapped'
+
+
+def test_x200_plain_label_combined_da_badge_names_accretion():
+    # X200 (option c): a D&A line combined on evidence (accretion element, plain label) is served with a badge that names what it includes.
+    # Mutation: without the X200 badge clause the badge is 'combined:Depreciation and amortization'
+    cf = EPD_CF.replace('DepreciationAndAccretion|0|0|label|Depreciation and accretion', 'DepreciationAmortizationAndAccretionNet|0|0|label|Depreciation and amortization')
+    row = dict(_epd_row(), nodes='DepreciationAmortizationAndAccretionNet=1797.0000 [R6.htm:4] | why: face prints only the combined line')
+    r = RA.apply_combined_badged_lines([row], [dict(a='A1', lines=cf, calc='')])[0]
+    assert r['status'] in ('mapped', 'component_sum') and any('includes accretion' in x for x in r['flags'].split(';')), r['flags']
 
 
 # ---- fix 2026-12-25 (Dhairya population diff): TWLO FY2020 'Purchases of long-lived and intangible assets' (PP&E element) 59.1M stays capex
