@@ -1130,6 +1130,13 @@ def test_resolver_dispatch_hands_the_refresh_one_batch_and_the_rest_as_its_queue
 
 
 # ---- proof rule bumps: re-prove only the affected companies --------------------------------------------------------
+def test_resolver_dispatch_puts_refused_companies_behind_the_rest():
+    """2026-12-25: the refused batch was the first batch again on the next plan run."""
+    miss = [cohort.Member(i, f"T{i}", i, str(i)) for i in range(1, 5)]
+    refused = {"T1": {"attempts": 1}, "T2": {"attempts": 3}}
+    assert producers.resolver_dispatch(miss, 2, refused=refused) == ("T3,T4", "T1")
+
+
 def test_proof_rule_bump_replans_only_companies_with_stale_rows(lake):
     from scrooner_pipeline.proof import rules
 

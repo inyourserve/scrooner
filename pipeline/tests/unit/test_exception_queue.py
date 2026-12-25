@@ -856,3 +856,29 @@ def test_live_queue_skips_quarter_cells_but_keeps_year_cells(db, tmp_path):
         ).fetchall()
     }
     assert got == {("rev", "rev|FY|2020-12-31"), ("debt", "debt|I|2020-12-31")}
+
+
+def test_a_company_the_resolver_drain_gave_up_on_is_queued_and_closed_when_retried(
+    db, tmp_path
+):
+    """2026-12-25: a refused resolver batch blocked the drain; an exhausted company now waits in the queue instead."""
+    from scrooner_pipeline.orchestrator import refusals
+
+    _tree(tmp_path, [_cov("OPEN", "BLANK", "x", dp="a")])
+    log = tmp_path / "data-team/tags/line_map/CHANGELOG.md"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("| .7 | x |\n")
+    for run in ("1", "2", "3"):
+        refusals.record({"BADCO": "oracle BAD rose"}, run, tmp_path)
+    refusals.record({"ONCE": "tests failed"}, "1", tmp_path)
+    open_rows = (
+        "select ticker, root_cause_family, detail from ops.exception_queue "
+        "where closed_at is null and kind = 'DEAD_LETTER'"
+    )
+    eq.sync(db, tmp_path)
+    ((ticker, family, detail),) = db.execute(open_rows).fetchall()
+    assert ticker == "BADCO" and family == "refresh_refused:exhausted"
+    assert "oracle BAD rose" in detail
+    log.write_text("| .7 | x |\n| .8 | y |\n")  # the next rules release retries it
+    assert eq.sync(db, tmp_path)["closed"]["DEAD_LETTER"] == 1
+    assert db.execute(open_rows).fetchall() == []
