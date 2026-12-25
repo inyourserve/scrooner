@@ -47,6 +47,7 @@ jobs:
           FROM: ${{ inputs.from }}
           TO: ${{ inputs.to }}
         run: |
+          set -euo pipefail
           ARGS=""
           [ -n "$FROM" ] && ARGS="$ARGS --from $FROM"
           [ -n "$TO" ] && ARGS="$ARGS --to $TO"
