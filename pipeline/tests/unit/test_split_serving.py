@@ -178,6 +178,12 @@ def test_eps_restated_after_the_split_carries_no_basis_badge():
     assert r["shown_value"] == "2.99" and r["badge"] == "as_printed"
 
 
+def test_a_zero_dividend_has_no_share_basis():
+    r = _row("dividends_per_share", "2019-09-28", "0", accession="A-19")
+    co = _company((AAPL_4,), dates={"A-19": date(2019, 10, 31)})
+    assert sb.apply_row(r, co) == "" and r["badge"] == "as_printed"
+
+
 def test_a_derived_dps_on_a_pre_split_basis_is_open():
     r = _row(
         "dividends_per_share",

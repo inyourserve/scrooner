@@ -276,8 +276,8 @@ def _per_share(
     row: dict[str, Any], shown: Decimal, badge: str, company: Company
 ) -> str:
     """EPS / DPS: the value is never touched; a pre-split value says so."""
-    if row.get("display") != "SHOWN_VALUE":
-        return ""
+    if row.get("display") != "SHOWN_VALUE" or shown == 0:
+        return ""  # a zero is the same on every share basis
     filed = source_filing(row, shown, period_prints(row, company), company)
     if filed is None:
         filed = company.filing_dates.get(str(row.get("accession") or ""))
