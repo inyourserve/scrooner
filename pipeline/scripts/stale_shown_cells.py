@@ -18,6 +18,7 @@ from datetime import date
 
 from scrooner_pipeline.db.connection import get_connection
 from scrooner_pipeline.mapper import top100_coverage as t100
+from scrooner_pipeline.orchestrator import cohort
 
 SQL = """select s.company_id, l.ticker, s.data_point, s.period_end, s.badge, s.value
  from analytics.cell_display_state s
@@ -51,6 +52,7 @@ def main() -> int:
     ap.add_argument("--timeout-ms", type=int, default=60000)
     a = ap.parse_args()
     steps = t100.load_resolver_steps()
+    rank = {cid: rk for rk, _tk, cid in cohort.summary_members()}
     out, per_company = Counter(), Counter()
     with get_connection() as conn:
         conn.autocommit = True  # one statement per transaction: no AccessShare lock held between chunks (blocked 0148)
@@ -69,15 +71,16 @@ def main() -> int:
                     kind.append("badge_combined")
                 if str(badge or "").startswith("derived:split_rebased("):
                     kind.append("badge_split_rebased")
+                band = "certified" if cid in cert else "top1000" if rank.get(cid, 10**9) <= 1000 else "rest"
                 for k in kind + ["any"]:
                     out[k] += 1
-                    if cid in cert:
-                        out[k + "@certified"] += 1
-                per_company[(tk, cid in cert)] += 1
+                    out[f"{k}@{band}"] += 1
+                per_company[(tk, band)] += 1
     for k, v in sorted(out.items()):
         print(f"{k}: {v}")
-    print("companies affected:", len(per_company), "certified:", sum(1 for _, c in per_company if c))
-    print("top:", per_company.most_common(15))
+    print("companies affected:", len(per_company), dict(Counter(b for _, b in per_company)))
+    for (tk, band), n in per_company.most_common(20):
+        print(f"top: {tk} {band} {n}")
     return 0
 
 
