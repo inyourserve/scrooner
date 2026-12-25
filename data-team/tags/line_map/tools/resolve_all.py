@@ -417,6 +417,14 @@ def apply_latest_print(rows, compfacts, filings=()):
                 sgn, how = 1, f"the way it resolves {dp}"
             new = sgn * sum(w * next(iter(facts[t])) for w, t, _, _ in parts)
             old = D(r['value'])
+            if dp == 'other_income_expense_net' and 'interest_split' in (r.get('flags') or '').split(';') and parts is not mine:
+                # X169 (APH FY2017): the own cell is the face line less the interest parts its calc breakdown names (X146 / ruling 2026-11-16);
+                # a later filing's recompute from ITS line elements must take the same interest parts out, from its own column for the year,
+                # or the cell keeps the own print when that column has no single fact for them
+                ints = [(w, t) for w, t, _, l in mine if l == 'NOTE']
+                if not ints or any(len(facts.get(t, ())) != 1 for _, t in ints): continue
+                new += sgn * sum(w * next(iter(facts[t])) for w, t in ints)
+                parts = list(parts) + [(w, t, None, 'NOTE') for w, t in ints]
             # X115 (.88, DIS interest_expense FY2021-22): the later column takes the concept's sign too (rules/polarity.csv): a single
             # mapped element the later filing stores negated (InterestExpense -1,546 in the FY2023 10-K) is normalised; the node keeps the raw fact
             pol = POLARITY.get(dp)
@@ -2978,14 +2986,33 @@ def _band_label(s):
     return re.sub(r'\s+', ' ', s).strip().removeprefix('total ').strip()
 
 
-def _band_interest_effect(label, v):
-    """The effect on pretax of a printed interest line of the band, from its label; None when the line also holds other items."""
+def _band_interest_effect(label, v, tag=None):
+    """The effect on pretax of a printed interest line of the band, from its label; None when the line also holds other items.
+    X169: a combined net line ('Interest income (expense)') takes its signed face value through its element's polarity: an expense
+    element (InterestExpense, EBF FY2024 -3,973 = interest income 3,973) enters as -v, an income or net-income element as +v."""
     lab = _band_label(label)
     if re.search(r'\b(other|investment|gains?|losses?)\b', lab): return None
     exp, inc = 'expense' in lab, 'income' in lab
     if exp and not inc: return -abs(v)
     if inc and not exp: return abs(v)
-    return v if exp and inc else None
+    if exp and inc:
+        if tag and re.match(r'^(InterestExpense\w*|InterestAndDebtExpense)$', tag): return -v
+        return v
+    return None
+
+
+def _net_line_totals_the_lines_above(net, above):
+    """X169 (population audit 2026-12-25, FSLR FY2017 'Interest income' 35,704 above 'Interest expense, net' 25,765): a label 'Interest
+    expense, net' / 'interest, net' is a net of the interest lines printed above it only when it is their arithmetic total; a line
+    that is net of capitalized interest or hedging (not of interest income) leaves the interest income above it a line of its own.
+    The lines above count as inside the net line when their effects on pretax add up to the net line's own effect."""
+    if not above: return True
+    effs = [_band_interest_effect(l['lb'], l['val'], l['tag']) if l['val'] is not None else None for l in above]
+    ne = _band_interest_effect(net['lb'], net['val'], net['tag']) if net['val'] is not None else None
+    if any(not (_BAND_INT_EL.match(l['tag']) or _PURE_INT_LB.match(_band_label(l['lb']))) for l in above): return True   # a subtotal such as 'Income before interest expense and income taxes' (EOG) is no interest line: the earlier behaviour stands
+    if ne is None or any(e is None for e in effs): return True   # cannot judge: the earlier behaviour stands
+    t = sum(effs, D(0))
+    return abs(t - ne) <= tol(t, ne, *[l['val'] for l in above], net['val'])
 
 
 def apply_other_income_band(rows, filings):
@@ -3001,13 +3028,18 @@ def apply_other_income_band(rows, filings):
         if not mp or not mo or mp.group(3) != mo.group(3) or not int(mo.group(4)) < int(mp.group(4)): continue
         rep, lo, hi = int(mo.group(3)), int(mo.group(4)), int(mp.group(4))
         L, _ = parse(F[r['accession']])
-        band = sorted((l for l in L if l['st'] == 'IS' and l['rep'] == rep and lo < l['ln'] < hi and not l['tag'].endswith('Abstract') and (_BAND_INT_LB.search(_band_label(l['lb'])) or _BAND_INT_EL.match(l['tag']))), key=lambda l: l['ln'])
+        tax_ln = min((l['ln'] for l in L if l['st'] == 'IS' and l['rep'] == rep and lo < l['ln'] < hi and re.match(r'^IncomeTaxExpenseBenefit', l['tag'])), default=hi)   # X169: a line printed after the income-tax line is below pretax
+        band = sorted((l for l in L if l['st'] == 'IS' and l['rep'] == rep and lo < l['ln'] < min(hi, tax_ln) and not l['tag'].endswith('Abstract') and (_BAND_INT_LB.search(_band_label(l['lb'])) or _BAND_INT_EL.match(l['tag']) or resolve_is.is_discontinued(l))), key=lambda l: l['ln'])
         nets = [l for i, l in enumerate(band) if i > 0 and _NET_INT_LB.search(_band_label(l['lb']))]
-        if nets: band = [l for l in band if l['ln'] >= nets[0]['ln']]
+        if nets and _net_line_totals_the_lines_above(nets[0], [l for l in band if l['ln'] < nets[0]['ln']]):
+            band = [l for l in band if l['ln'] >= nets[0]['ln']]   # X169: only a net line that IS the total of the interest lines above it replaces them
         val = D(mp.group(2)) - D(mo.group(2))
         parts, ok = [], True
         for l in band:
-            eff = None if l['val'] is None or not (_BAND_INT_EL.match(l['tag']) or _PURE_INT_LB.match(_band_label(l['lb']))) else _band_interest_effect(l['lb'], l['val'])
+            if l['val'] is not None and resolve_is.is_discontinued(l):
+                # X169: a discontinued-operations line printed between operating income and pretax is part of pretax - OI, never other income
+                val -= l['val']; parts.append(f"{'-' if l['val'] > 0 else ''}{l['tag']}={l['val']} [R{l['rep']}.htm:{l['ln']}]"); continue
+            eff = None if l['val'] is None or not (_BAND_INT_EL.match(l['tag']) or _PURE_INT_LB.match(_band_label(l['lb']))) else _band_interest_effect(l['lb'], l['val'], l['tag'])
             if eff is None: ok = False; break
             val -= eff
             parts.append(f"{'' if eff < 0 else '-'}{l['tag']}={l['val']} [R{l['rep']}.htm:{l['ln']}]")
