@@ -162,7 +162,7 @@ Resolver resolver-all110-.95. 39 elements named in this card have library knowle
 - **Data point definition:** cash_paid_for_interest: Cash paid for interest, net of amounts capitalized (InterestPaidNet).
 - **Data point:** cash_paid_for_interest; polarity cash_paid_for_interest:positive; role cash_paid_for_interest:primary#1
 - **Rules:** K35
-- **Evidence:** 3771 companies, 27269 served, 1627 proven, 159 certified cells; last verified 2026-11-15
+- **Evidence:** 3771 companies, 27270 served, 1627 proven, 159 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -171,7 +171,7 @@ Resolver resolver-all110-.95. 39 elements named in this card have library knowle
 - **Data point definition:** interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter).; interest_income: Consolidated interest income for the period (X94). (+4 more)
 - **Data point:** interest_expense; other_income_expense_net; interest_income; operating_expenses; revenue; polarity interest_expense:positive; role interest_expense:primary#1
 - **Rules:** X115; X157; I21; I20; I22; I23; I24; resolver functions resolve_band; family resolve_all.NARROW[interest_expense]
-- **Evidence:** 3223 companies, 25890 served, 24594 proven, 110 certified cells; last verified 2026-11-15
+- **Evidence:** 3223 companies, 25892 served, 24594 proven, 110 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 1 companies, e.g. META interest_expense 2021-12-31 (export) (pattern_hits.csv); pattern P07 line_double_count: 50 open hit(s) at 10 companies, e.g. EFC interest_expense 2014-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (50); P05 (2)
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToInterestExpenseNet@2013; CashFlowHedgeGainReclassifiedToInterestExpense@2013; CashFlowHedgeLossReclassifiedToInterestExpense@2013; InterestExpenseRelatedParty@2023
@@ -190,7 +190,7 @@ Resolver resolver-all110-.95. 39 elements named in this card have library knowle
 - **Data point definition:** income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax).; interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter). (+5 more)
 - **Data point:** interest_income; other_income_expense_net; interest_expense; revenue; income_before_tax; operating_expenses; polarity interest_income:signed; role interest_income:primary#2
 - **Rules:** I26; I27; family resolve_all.NARROW[interest_income]
-- **Evidence:** 1769 companies, 12051 served, 1444 proven, 119 certified cells; last verified 2026-11-15
+- **Evidence:** 1769 companies, 12056 served, 1444 proven, 119 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 4 open hit(s) at 3 companies, e.g. AMGN interest_income 2021-12-31 (export) (pattern_hits.csv); pattern P06 own_10k_year_hidden: 5 open hit(s) at 1 companies, e.g. CRM interest_income 2015-01-31 (export) (pattern_hits.csv); pattern P07 line_double_count: 72 open hit(s) at 14 companies, e.g. ARI interest_income 2014-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (72); P06 (5); P05 (4)
 
@@ -246,7 +246,7 @@ Resolver resolver-all110-.95. 39 elements named in this card have library knowle
 - **Data point definition:** income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax).; interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter). (+6 more)
 - **Data point:** other_income_expense_net; income_before_tax; revenue; interest_income; interest_expense; operating_income; operating_expenses; polarity other_income_expense_net:signed; role other_income_expense_net:primary#1
 - **Rules:** I29; I28; I30; I31; I32; I33; I34; I35; resolver functions resolve_band
-- **Evidence:** 1243 companies, 5365 served, 242 proven, 15 certified cells; last verified 2026-11-15
+- **Evidence:** 1243 companies, 5367 served, 242 proven, 15 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 28 open hit(s) at 8 companies, e.g. AGNC other_income_expense_net 2021-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (28)
 
@@ -273,7 +273,7 @@ Resolver resolver-all110-.95. 39 elements named in this card have library knowle
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+4 more)
 - **Data point:** operating_expenses; revenue; cost_of_revenue; gross_profit; operating_income
 - **Rules:** X117; I09; resolver functions apply_cost_and_opex
-- **Evidence:** 653 companies, 2777 served, 190 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 653 companies, 2778 served, 190 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces DevelopmentStageEnterpriseCumulativeExpense@2012

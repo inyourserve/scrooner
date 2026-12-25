@@ -349,9 +349,9 @@ def test_hand_fix_row_wins_its_cell(isolated_database_url, tmp_path, monkeypatch
             "no stored fact",
         ),  # nothing stored for that accession and column
         (
-            _row(ACC1, "100", check="calc A: FAIL"),
+            _row(ACC1, "100", check="filing integrity: FAIL"),
             "quarantined",
-        ),  # the filing's own calc check failed
+        ),  # a filing-level check failed
     ],
 )
 def test_value_mismatch_or_missing_fact_rejects_the_claim(
@@ -999,3 +999,23 @@ def test_stx_shape_a_later_scale_copy_loses_to_the_resolver_cell():
         cells, stats = [{**key, "value": later, "_accession": old_acc}], {"held": [], "blanks": []}
         sd.apply_direct(conn, cells, stats, [direct])
         assert [c["value"] for c in cells] == [served]
+
+
+def test_a_later_filings_other_element_is_no_restated_column_of_the_claimed_line():
+    """X210, EPD FY2020: the resolver claims 'Depreciation, amortization and accretion' 2,071.9M from the FY2020 10-K; the
+    FY2022 10-K prints a narrower 'Depreciation and accretion' 1,697M (amortization apart), which the tag-era path reads."""
+    own, late = "0001061219-21-000009", "0001061219-23-000006"
+    conn = _FiledConn({late: date(2023, 2, 28)})
+    key = {"canonical_concept_id": 290, "period_id": 411726}
+    direct = {
+        **key,
+        "value": Decimal(2071900000),
+        "_accession": own,
+        "_filed": date(2021, 3, 1),
+        "_restate": ("depreciation_and_amortization", "2020", "2020-12-31", 4, own, [("DepreciationAmortizationAndAccretionNet", "", 1)], Decimal(2071900000)),
+    }
+    for tag, served in (("DepreciationAndAccretion", Decimal(2071900000)), ("DepreciationAmortizationAndAccretionNet", Decimal(1697000000))):
+        later = {**key, "value": Decimal(1697000000), "_accession": late, "_dcml_keys": [(late, tag, date(2020, 12, 31))]}
+        cells, stats = [later], {"held": [], "blanks": []}
+        sd.apply_direct(conn, cells, stats, [direct])
+        assert [c["value"] for c in cells] == [served], tag

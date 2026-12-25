@@ -81,7 +81,7 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+4 more)
 - **Data point:** net_income; revenue; other_income_expense_net; income_before_tax; gross_profit; role net_income:primary#1
 - **Rules:** X77; X140; C29; resolver functions resolve
-- **Evidence:** 4600 companies, 41777 served, 28185 proven, 187 certified cells; last verified 2026-11-15
+- **Evidence:** 4600 companies, 41778 served, 28185 proven, 187 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 112 open hit(s) at 38 companies, e.g. AAPI net_income 2021-04-30 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (112)
 - **Deprecation:** replaces InvestmentCompanyNetAssetsFromOperationsIncreaseDecrease@2023; RestatementOfPriorYearIncomeNetOfTax@2020
@@ -91,7 +91,7 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Data point definition:** cfo: Net cash provided by (used in) operating activities as printed.
 - **Data point:** cfo; polarity cfo:signed; role cfo:primary#1
 - **Rules:** X84
-- **Evidence:** 4646 companies, 39718 served, 40731 proven, 207 certified cells; last verified 2026-11-15
+- **Evidence:** 4646 companies, 39719 served, 40731 proven, 207 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -100,7 +100,7 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Data point definition:** cash_paid_for_interest: Cash paid for interest, net of amounts capitalized (InterestPaidNet).
 - **Data point:** cash_paid_for_interest; polarity cash_paid_for_interest:positive; role cash_paid_for_interest:primary#1
 - **Rules:** K35
-- **Evidence:** 3771 companies, 27269 served, 1627 proven, 159 certified cells; last verified 2026-11-15
+- **Evidence:** 3771 companies, 27270 served, 1627 proven, 159 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -109,7 +109,7 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Data point definition:** share_buybacks: Cash repurchases of the company's own common stock;  excludes tax-withholding shares, excise tax, employee-plan purchases, subsidiary buybacks and swaps (founder 2026-11-04).
 - **Data point:** share_buybacks; polarity share_buybacks:positive; role share_buybacks:primary#1
 - **Rules:** K10; K11; K12; K13; K14; K15; K16; resolver functions resolve_cf; family resolve_all.NARROW[share_buybacks]
-- **Evidence:** 2794 companies, 21552 served, 29887 proven, 198 certified cells; last verified 2026-11-15
+- **Evidence:** 2794 companies, 21553 served, 29887 proven, 198 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P06 own_10k_year_hidden: 1 open hit(s) at 1 companies, e.g. AXP share_buybacks 2018-12-31 (export) (pattern_hits.csv)
 - **Pattern hits:** P06 (1)
 
@@ -118,7 +118,7 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Data point definition:** cash_paid_for_income_taxes: Cash paid for income taxes, net of refunds, as printed.
 - **Data point:** cash_paid_for_income_taxes; polarity cash_paid_for_income_taxes:signed; role cash_paid_for_income_taxes:primary#1
 - **Rules:** K32; K34; K33
-- **Evidence:** 3488 companies, 21505 served, 1547 proven, 124 certified cells; last verified 2026-11-15
+- **Evidence:** 3489 companies, 21506 served, 1547 proven, 124 certified cells; last verified 2026-11-15
 - **Known problems:** filer XBRL error 0000040545-17-000010: GE FY2016 10-K R7.htm statement of cash flows: Cash recovered (paid) during the year for income taxes (7,469): 7,469 paid;  IncomeTaxesPaidNet is positive for ta; filer XBRL error 0000040545-16-000145: GE FY2016 10-K R7.htm (0000040545-17-000010) prints the FY2015 column: Cash recovered (paid) during the year for income taxes (2,486): 2,486 paid;  the FY2015 10 (+2 more)
 - **Pattern hits:** none
 
@@ -146,7 +146,7 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Data point definition:** dividends_paid: Cash dividends paid to common shareholders.
 - **Data point:** dividends_paid; polarity dividends_paid:positive; role dividends_paid:primary#1
 - **Rules:** K23; K17; K18; K19; K20; K21; K22; resolver functions apply_note_split; family resolve_all.NARROW[dividends_paid]
-- **Evidence:** 1120 companies, 10343 served, 18541 proven, 82 certified cells; last verified 2026-11-15
+- **Evidence:** 1120 companies, 10344 served, 18541 proven, 82 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -191,7 +191,7 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Meaning:** Long-Term Debt (us-gaap, instant, credit). Amount, after deduction of unamortized premium (discount) and debt issuance cost, of long-term debt. Excludes lease obligation.
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
-- **Rules:** D11; resolver functions run
+- **Rules:** D11; D23; resolver functions run; d23_tie
 - **Evidence:** 535 companies, 2796 served, 68 proven, 2 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
@@ -202,7 +202,7 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+5 more)
 - **Data point:** income_before_tax; revenue; other_income_expense_net; operating_expenses; gross_profit; interest_income
 - **Rules:** none
-- **Evidence:** 500 companies, 2714 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 500 companies, 2715 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** filer XBRL error 0001562762-20-000064: T FY2019 10-K t-20191231.htm consolidated statements of income: Equity in net income (loss) of affiliates 6 (2018: (48));  the XBRL fact is -6 and the printed to; pattern P07 line_double_count: 26 open hit(s) at 2 companies, e.g. AB income_before_tax 2014-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (26)
 - **Deprecation:** replaces IncomeLossFromEquityMethodInvestmentsMember@2013; MinorityInterestAndEarningsLossesEquityInvestmentsMember@2013

@@ -13,7 +13,9 @@ from pathlib import Path
 
 import psycopg
 import pytest
+from scrooner_pipeline.certification import certificate_autoload, registry_check
 from scrooner_pipeline.certification import display_cert_load as dl
+from scrooner_pipeline.certification import recheck as rc
 
 ROOT = Path(__file__).resolve().parents[3]
 DB = ROOT / "pipeline" / "db"
@@ -699,20 +701,20 @@ def test_a_multi_part_cell_is_compared_at_its_own_value_with_signs(db139):
     assert _st(db, cell) == "stale_restated" and len(_py_fails(db, cell)) == 1
 
 
-def test_restate_sql_in_0139_is_this_template():
+def test_restate_sql_in_0152_is_this_template():
     """The view text is display_cert's templates with the view's expressions: the judge and the view cannot drift apart silently."""
     from scrooner_pipeline.certification import display_cert as dc
 
-    q = "(case c.grain when 'I' then 0 else 4 end)"
+    q = "(case c.grain when 'I' then 0 when 'Q' then 1 else 4 end)"
     face = dc.FACE_FILING_SQL.format(
         d="c.period_end",
         q=q,
         inst="array['Assets', 'LiabilitiesAndStockholdersEquity']",
         flow="array['Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'NetIncomeLoss', 'ProfitLoss', 'NetCashProvidedByUsedInOperatingActivities']",
     )
-    assert face in _sql("0139")
+    assert face in _sql("0152")
     assert (
-        "iprx = base.iprx" not in _sql("0139").split("dimensioned keys: unchanged")[0]
+        "iprx = base.iprx" not in _sql("0152").split("dimensioned keys: unchanged")[0]
     )
 
 
@@ -905,3 +907,144 @@ def test_migration_0146_invalidates_a_changed_value_with_the_same_accession(db, 
         "select invalidated_reason, count(*) from analytics.display_cell_certificate where invalidated_at is not null group by 1"
     ).fetchall() == [("value", 3)]
     assert db.execute("select analytics.invalidate_display_cell_certificates(%s)", (cert.company_id,)).fetchone()[0] == 0  # idempotent
+
+
+def _regression_root(tmp_path, ticker, sha, day="2026-12-21"):
+    """A repo root with a PASS registry row for `sha` and a later re-check regression entry for it."""
+    a = tmp_path / "data-team/strategy/approvals"
+    (a / "regressions").mkdir(parents=True)
+    (a / "registry.csv").write_text(
+        "ticker,date,verdict,coverage_sha256\n" + f"{ticker},2026-11-22,PASS,{sha}\n"
+    )
+    (a / "regressions" / f"{ticker}-{day}.md").write_text(
+        f"# Certified regression: {ticker}, {day}\n\n- certified coverage sha256: `{sha}`\n"
+    )
+    return tmp_path
+
+
+def test_a_regression_withdraws_the_certificate_and_queues_it_and_it_is_not_reloaded(db, tmp_path):
+    cert = dl.parse(GILD, ROOT)
+    _seed(db, cert)
+    db.execute("alter table core.company add column primary_ticker text")
+    db.execute("update core.company set primary_ticker = 'GILD'")
+    db.execute("create schema if not exists ops")
+    db.execute(_sql("0135"))
+    db.commit()
+    dl.load(db, cert, apply=True)
+    root = _regression_root(tmp_path, "GILD", cert.sample_hash)
+
+    assert rc.withdraw_certificates(db, ["GILD"], False, root) == {"GILD": 506}  # dry run writes nothing
+    assert _statuses(db) == {"valid": 506}
+    assert db.execute("select count(*) from ops.exception_queue").fetchone()[0] == 0
+    db.rollback()
+
+    assert rc.withdraw_certificates(db, ["GILD"], True, root) == {"GILD": 506}
+    assert _statuses(db) == {"invalidated": 506}
+    assert db.execute("select state from analytics.company_certification_derived").fetchone()[0] == "stale"
+    q = db.execute("select idempotency_key, kind, owner_lane, ticker, closed_at from ops.exception_queue").fetchall()
+    assert q == [(f"CERT_WITHDRAWAL|GILD|RECHECK_REGRESSION|{cert.sample_hash}", "CENSUS_FAIL", "approver", "GILD", None)]
+    db.rollback()
+    assert rc.withdraw_certificates(db, ["GILD"], True, root) == {"GILD": 0}  # idempotent
+
+    # the registry still says PASS: neither the autoload nor a hand load brings the certificate back
+    reg = registry_check.read_registry(root / "data-team/strategy/approvals/registry.csv")
+    withdrawn = registry_check.read_withdrawn(db)
+    assert certificate_autoload.select(reg, registry_check.read_db(db), [], withdrawn=withdrawn) == []
+    mm = registry_check.check(db, root / "data-team/strategy/approvals/registry.csv", with_stale=False)
+    assert [(t, k) for t, k, _d in mm] == [("GILD", "WITHDRAWN")]
+    with pytest.raises(RuntimeError, match="rolled back"):
+        dl.load(db, cert, True, dl.make_verify(cert, root / "data-team/strategy/approvals/registry.csv"))
+
+
+def test_withdrawal_needs_a_standing_regression(tmp_path):
+    with pytest.raises(ValueError, match="no standing regression"):
+        rc.withdraw_certificates(None, ["GILD"], True, tmp_path)
+
+
+@pytest.mark.parametrize(("preparer", "refused"), [("Ritwik (agent)", True), (" ritwik ", True), ("cohort-cert preparer (agent)", False)])
+def test_refuses_an_approver_who_is_the_preparer_of_the_request(tmp_path, preparer, refused):
+    def request(d, cov):
+        reqs = tmp_path / "data-team/strategy/approvals/requests"
+        reqs.mkdir(parents=True)
+        (reqs / "GILD-request-2026-11-16.md").write_text(
+            f"- sha256: `{d['coverage_sha256']}`\n- preparer: `{preparer}`\n"
+        )
+
+    p, root = _tamper(tmp_path, request)  # the certificate's approver is "Ritwik (cloud), approver" or "Ritwik (cloud)"
+    if refused:
+        with pytest.raises(ValueError, match="is the preparer"):
+            dl.parse(p, root)
+    else:
+        assert dl.parse(p, root).ticker == "GILD"
+
+
+# ---- quarter cells (0152) ---------------------------------------------------------------------------------------------
+def _with_quarter_cell(db):
+    """GILD plus one printed quarter cell: the revenue of the quarter ending at a certified year end."""
+    import dataclasses
+
+    cert = dl.parse(GILD, ROOT)
+    fy = _cell(cert, "revenue")
+    q = dataclasses.replace(
+        fy, grain="Q", shown_value=Decimal(250), evidence="sampled", result="SAMPLED", restate_keys=(fy.restate_keys[0],),
+        restate_signs=(),
+    )
+    cert = dataclasses.replace(cert, cells=(*cert.cells, q))
+    db.execute(_sql("0144"))
+    tags = _seed(db, cert)
+    _val(db, cert, tags, q.accession, q.restate_keys[0][0], q.period_end, 1, 250)
+    _val(db, cert, tags, q.accession, q.restate_keys[0][0], q.period_end, 4, fy.shown_value, iprx=1)
+    return cert, q, tags
+
+
+def test_quarter_cells_are_left_out_with_a_reason_until_0152(db, capsys):
+    cert, _q, _tags = _with_quarter_cell(db)
+    db.execute(_sql("0139"))
+    db.commit()
+    assert not dl.quarter_grain_allowed(db)
+    assert dl.load(db, cert, apply=True) == len(cert.cells) - 1
+    assert "1 quarter cells (grain Q) not loaded" in capsys.readouterr().out
+    assert db.execute("select count(*) from analytics.display_cell_certificate where grain = 'Q'").fetchone()[0] == 0
+
+
+def test_0152_certifies_a_quarter_and_restates_it_on_its_own_duration(db):
+    cert, q, tags = _with_quarter_cell(db)
+    db.execute(_sql("0139"))
+    db.execute(_sql("0152"))
+    db.execute(_sql("0152"))  # idempotent
+    db.commit()
+    assert dl.load(db, cert, apply=True) == len(cert.cells)
+    tag = q.restate_keys[0][0]
+    # a later 10-K prints another full-year figure at that date: the year, not the quarter, was restated
+    _later(db, cert, "0000000000-27-000001", "2027-02-01", q.period_end)
+    _val(db, cert, tags, "0000000000-27-000001", "Revenues", q.period_end, 4, 1)
+    _val(db, cert, tags, "0000000000-27-000001", tag, q.period_end, 4, 999999)
+    assert _st(db, q) == "valid"
+    # the next year's 10-Q comparative column prints another figure for the quarter itself
+    _later(db, cert, "0000000000-27-000002", "2027-05-01", _y(q, 1), form="10-Q")
+    _val(db, cert, tags, "0000000000-27-000002", "Revenues", q.period_end, 1, 1)
+    if tag != "Revenues":
+        _val(db, cert, tags, "0000000000-27-000002", tag, q.period_end, 1, 400)
+    else:
+        db.execute("update fsn.value set value = 400 where tag_id = %s and qtrs = 1 and filing_id = "
+                   "(select id from fsn.filing where accession = '0000000000-27-000002')", (tags[tag],))
+        db.commit()
+    assert _st(db, q) == "stale_restated"
+
+
+def test_the_checkers_own_read_returns_quarter_facts_and_the_prior_year_to_date(db):
+    from datetime import date
+
+    from scrooner_pipeline.certification import draw_check as dck
+
+    acc = "0000000000-27-000009"
+    db.execute("insert into fsn.filing (accession, company_id, cik, form, fsn_set, accepted) values (%s, 1, 'x', '10-Q', 's', '2025-01-01')", (acc,))
+    db.execute("insert into fsn.tag (id, tag, version) overriding system value values (900, 'Revenues', 'v')")
+    for ddate, qtrs in ((date(2024, 12, 31), 1), (date(2024, 9, 30), 3), (date(2023, 9, 30), 3)):
+        db.execute(
+            "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) "
+            "select id, 1, 900, %s, %s, 'USD', 0, 1 from fsn.filing where accession = %s",
+            (ddate, qtrs, acc),
+        )
+    facts, _lines = dck.sql_filing_facts(lambda sql, p: db.execute(sql, p).fetchall(), [acc], ["2024-12-31"])
+    assert sorted((f.ddate, f.qtrs) for f in facts) == [("2024-09-30", 3), ("2024-12-31", 1)]

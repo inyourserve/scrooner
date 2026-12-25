@@ -1,19 +1,19 @@
 {
- "source": "standard extract (fsn.line / fsn.value face rows), CI run 47631719505; TKR CIK 98362, FY2016 own 10-K and the FY2018 10-K that restates it (ASU 2017-07); rows = resolver output before X190",
+ "source": "Base rows: resolver output of the 2026-12-25 popdiff run (main + X173 + X200) before the bridge pass; face rows from the standard extract (fsn.line / fsn.value). TKR FY2016: the FY2018 own-year opex row already cites the FY2020 10-K.",
  "filings": [
   {
    "cik": "0000098362",
    "a": "0000098362-17-000031",
    "p": "2016-12-31",
    "lines": "IS|2|1|SalesRevenueGoodsNet|0|0|terseLabel|Net sales|2669800000.0000~IS|2|2|CostOfGoodsSold|0|0|verboseLabel|Cost of products sold|1975000000.0000~IS|2|3|GrossProfit|0|0|totalLabel|Gross Profit|694800000.0000~IS|2|4|SellingGeneralAndAdministrativeExpense|0|0|verboseLabel|Selling, general and administrative expenses|450000000.0000~IS|2|5|RestructuringSettlementAndImpairmentProvisions|0|0|verboseLabel|Impairment and restructuring charges|21700000.0000~IS|2|6|GainLossOnSaleOfBusiness|0|1|negatedTerseLabel|Gain (Loss) on Disposition of Business|0.0000~IS|2|7|PensionSettlementCharges|1|0|terseLabel|Pension Settlement Charges|28100000.0000~IS|2|8|OperatingIncomeLoss|0|0|totalLabel|Operating Income (Loss)|195000000.0000~IS|2|9|InterestExpense|0|1|negatedLabel|Interest expense|33500000.0000~IS|2|10|InvestmentIncomeInterest|0|0|verboseLabel|Interest income|1900000.0000~IS|2|11|ContinuedDumpingAndSubsidyOffsetActReceiptNetOfExpenses|1|0|terseLabel|Continued Dumping And Subsidy Offset Act Receipt Net Of Expenses|59600000.0000~IS|2|12|GainsLossesOnSalesOfOtherRealEstate|0|0|terseLabel|Gains (Losses) on Sales of Other Real Estate|0.0000~IS|2|13|OtherNonoperatingIncomeExpense|0|0|terseLabel|Other Nonoperating Income (Expense)|-900000.0000~IS|2|14|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|0|0|totalLabel|Income (Loss) From Continuing Operations Before Income Taxes|222100000.0000~IS|2|15|IncomeTaxExpenseBenefit|0|0|verboseLabel|Provision (benefit) for income taxes|69200000.0000~IS|2|16|IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest|0|0|terseLabel|Income (Loss) from Continuing Operations, Including Portion Attributable to Noncontrolling Interest|152900000.0000~IS|2|17|IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity|0|0|terseLabel|Income (Loss) from Discontinued Operations, Net of Tax, Attributable to Parent|0.0000~IS|2|18|ProfitLoss|0|0|totalLabel|Net Income (Loss)|152900000.0000~IS|2|19|NetIncomeLossAttributableToNoncontrollingInterest|0|0|verboseLabel|Less: Net income attributable to noncontrolling interest|300000.0000~IS|2|20|NetIncomeLoss|0|0|totalLabel|Net Income (Loss) Attributable to The Timken Company|152600000.0000~IS|2|21|IncomeLossFromContinuingOperations|0|0|terseLabel|Income (Loss) from Continuing Operations Attributable to Parent|152600000.0000~IS|2|22|EarningsPerShareAbstract|0|0|verboseLabel|Net Income (Loss) per Common Share Attributable to The Timken Company Common Shareholders|~IS|2|23|IncomeLossFromContinuingOperationsPerBasicShare|0|0|terseLabel|Income (Loss) from Continuing Operations, Per Basic Share|1.9400~IS|2|24|DiscontinuedOperationIncomeLossFromDiscontinuedOperationNetOfTaxPerBasicShare|0|0|terseLabel|Discontinued Operation, Income (Loss) from Discontinued Operation, Net of Tax, Per Basic Share|0.0000~IS|2|25|EarningsPerShareBasic|0|0|terseLabel|Basic earnings per share (in dollars per share)|1.9400~IS|2|26|IncomeLossFromContinuingOperationsPerDilutedShare|0|0|terseLabel|Income (Loss) from Continuing Operations, Per Diluted Share|1.9200~IS|2|27|DiscontinuedOperationIncomeLossFromDiscontinuedOperationNetOfTaxPerDilutedShare|0|0|terseLabel|Discontinued Operation, Income (Loss) from Discontinued Operation, Net of Tax, Per Diluted Share|0.0000~IS|2|28|EarningsPerShareDiluted|0|0|terseLabel|Diluted earnings per share (in dollars per share)|1.9200~IS|2|29|CommonStockDividendsPerShareDeclared|0|0|verboseLabel|Dividends per share (in dollars per share)|1.0400",
-   "calc": "18|ProfitLoss|IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest|1~18|ProfitLoss|IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity|1~18|GrossProfit|CostOfGoodsSold|-1~8|GrossProfit|CostOfGoodsSold|-1~18|GrossProfit|SalesRevenueGoodsNet|1~8|GrossProfit|SalesRevenueGoodsNet|1~18|OperatingIncomeLoss|GainLossOnSaleOfBusiness|1~18|OperatingIncomeLoss|GrossProfit|1~18|OperatingIncomeLoss|RestructuringSettlementAndImpairmentProvisions|-1~18|OperatingIncomeLoss|SellingGeneralAndAdministrativeExpense|-1~18|OperatingIncomeLoss|PensionSettlementCharges|-1~18|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|GainsLossesOnSalesOfOtherRealEstate|1~8|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|GrossProfit|1~18|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|InterestExpense|-1~8|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|InterestExpense|-1~18|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|InvestmentIncomeInterest|1~18|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|OperatingIncomeLoss|1~18|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|OtherNonoperatingIncomeExpense|1~8|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|OtherNonoperatingIncomeExpense|1~8|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|SellingGeneralAndAdministrativeExpense|-1~18|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|ContinuedDumpingAndSubsidyOffsetActReceiptNetOfExpenses|1~18|NetIncomeLoss|NetIncomeLossAttributableToNoncontrollingInterest|-1~18|NetIncomeLoss|ProfitLoss|1"
+   "calc": "1|IncomeTaxExpenseBenefit|CurrentIncomeTaxExpenseBenefit|1~1|IncomeTaxExpenseBenefit|DeferredIncomeTaxExpenseBenefit|1~5|IncomeTaxExpenseBenefit|DeferredOtherTaxExpenseBenefit|1~5|IncomeTaxExpenseBenefit|ForeignIncomeTaxExpenseBenefitContinuingOperations|1~5|IncomeTaxExpenseBenefit|IncomeTaxReconciliationDeductionsQualifiedProductionActivities|-1~5|IncomeTaxExpenseBenefit|IncomeTaxReconciliationStateAndLocalIncomeTaxes|1~5|IncomeTaxExpenseBenefit|IncomeTaxReconciliationTaxContingenciesForeign|1~5|IncomeTaxExpenseBenefit|IncomeTaxReconciliationOtherAdjustments|1~5|IncomeTaxExpenseBenefit|IncomeTaxReconciliationTaxCreditsResearch|-1~5|IncomeTaxExpenseBenefit|IncomeTaxReconciliationForeignIncomeTaxRateDifferential|1~5|IncomeTaxExpenseBenefit|IncomeTaxReconciliationIncomeTaxExpenseBenefitAtFederalStatutoryIncomeTaxRate|1~5|IncomeTaxExpenseBenefit|IncomeTaxReconciliationTaxCreditsForeign|-1~5|IncomeTaxExpenseBenefit|TaxAdjustmentsSettlementsAndUnusualProvisions|1~5|IncomeTaxExpenseBenefit|ValuationAllowancesAndReservesAdjustments|-1~5|IncomeTaxExpenseBenefit|DeferredTaxLiabilityonForeignEarningsRepatriated|-1~18|ProfitLoss|IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest|1~18|ProfitLoss|IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity|1~18|GrossProfit|CostOfGoodsSold|-1~8|GrossProfit|CostOfGoodsSold|-1~18|GrossProfit|SalesRevenueGoodsNet|1~8|GrossProfit|SalesRevenueGoodsNet|1~18|OperatingIncomeLoss|GainLossOnSaleOfBusiness|1~18|OperatingIncomeLoss|GrossProfit|1~18|OperatingIncomeLoss|RestructuringSettlementAndImpairmentProvisions|-1~18|OperatingIncomeLoss|SellingGeneralAndAdministrativeExpense|-1~18|OperatingIncomeLoss|PensionSettlementCharges|-1~18|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|GainsLossesOnSalesOfOtherRealEstate|1~8|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|GrossProfit|1~18|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|InterestExpense|-1~8|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|InterestExpense|-1~18|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|InvestmentIncomeInterest|1~18|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|OperatingIncomeLoss|1~18|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|OtherNonoperatingIncomeExpense|1~8|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|OtherNonoperatingIncomeExpense|1~8|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|SellingGeneralAndAdministrativeExpense|-1~18|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|ContinuedDumpingAndSubsidyOffsetActReceiptNetOfExpenses|1~8|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|TransactionCostsfromSpinoff|-1~12|RestructuringSettlementAndImpairmentProvisions|BusinessExitCosts1|1~12|RestructuringSettlementAndImpairmentProvisions|SeveranceCosts1|1~12|RestructuringSettlementAndImpairmentProvisions|TangibleAssetImpairmentCharges|1~18|NetIncomeLoss|NetIncomeLossAttributableToNoncontrollingInterest|-1~18|NetIncomeLoss|ProfitLoss|1"
   },
   {
    "cik": "0000098362",
    "a": "0000098362-19-000038",
    "p": "2018-12-31",
    "lines": "IS|2|1|RevenueFromContractWithCustomerExcludingAssessedTax|0|0|terseLabel|Revenue from Contract with Customer, Excluding Assessed Tax|3580800000.0000~IS|2|2|CostOfGoodsAndServicesSold|0|0|terseLabel|Cost of Goods and Services Sold|2540700000.0000~IS|2|3|GrossProfit|0|0|totalLabel|Gross Profit|1040100000.0000~IS|2|4|SellingGeneralAndAdministrativeExpense|0|0|verboseLabel|Selling, general and administrative expenses|580700000.0000~IS|2|5|RestructuringSettlementAndImpairmentProvisions|0|0|verboseLabel|Impairment and restructuring charges|4900000.0000~IS|2|6|GainLossOnSaleOfBusiness|0|1|negatedTerseLabel|Gain (Loss) on Disposition of Business|-800000.0000~IS|2|7|OperatingIncomeLoss|0|0|totalLabel|Operating Income|454500000.0000~IS|2|8|InterestExpense|0|1|negatedLabel|Interest expense|51700000.0000~IS|2|9|InvestmentIncomeInterest|0|0|verboseLabel|Interest income|2100000.0000~IS|2|10|ContinuedDumpingAndSubsidyOffsetActReceiptNetOfExpenses|1|0|terseLabel|Continued Dumping And Subsidy Offset Act Receipt Net Of Expenses|0.0000~IS|2|11|NetPeriodicDefinedBenefitsExpenseReversalOfExpenseExcludingServiceCostComponent|0|0|terseLabel|Net Periodic Defined Benefits Expense (Reversal of Expense), Excluding Service Cost Component|6200000.0000~IS|2|12|OtherNonoperatingIncomeExpense|0|0|terseLabel|Other Nonoperating Income (Expense)|9400000.0000~IS|2|13|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|0|0|totalLabel|Income Before Income Taxes|408100000.0000~IS|2|14|IncomeTaxExpenseBenefit|0|0|verboseLabel|Provision for income taxes|102600000.0000~IS|2|15|ProfitLoss|0|0|totalLabel|Net Income|305500000.0000~IS|2|16|NetIncomeLossAttributableToNoncontrollingInterest|0|0|verboseLabel|Less: Net income (loss) attributable to noncontrolling interest|2700000.0000~IS|2|17|NetIncomeLoss|0|0|totalLabel|Net Income Attributable to The Timken Company|302800000.0000~IS|2|18|IncomeLossFromContinuingOperations|0|0|terseLabel|Income (Loss) from Continuing Operations Attributable to Parent|~IS|2|19|EarningsPerShareAbstract|0|0|verboseLabel|Net Income per Common Share Attributable to The Timken Company Common Shareholders|~IS|2|20|EarningsPerShareBasic|0|0|terseLabel|Earnings Per Share, Basic|3.9300~IS|2|21|EarningsPerShareDiluted|0|0|terseLabel|Earnings Per Share, Diluted|3.8600~IS|2|22|CommonStockDividendsPerShareDeclared|0|0|verboseLabel|Dividends per share (in dollars per share)|1.1100",
-   "calc": "14|OperatingIncomeLoss|GainLossOnSaleOfBusiness|1~14|OperatingIncomeLoss|SellingGeneralAndAdministrativeExpense|-1~14|OperatingIncomeLoss|GrossProfit|1~14|OperatingIncomeLoss|RestructuringSettlementAndImpairmentProvisions|-1~14|ProfitLoss|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|1~14|ProfitLoss|IncomeTaxExpenseBenefit|-1~14|NetIncomeLoss|NetIncomeLossAttributableToNoncontrollingInterest|-1~14|NetIncomeLoss|ProfitLoss|1~14|GrossProfit|CostOfGoodsAndServicesSold|-1~14|GrossProfit|RevenueFromContractWithCustomerExcludingAssessedTax|1~14|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|InvestmentIncomeInterest|1~14|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|NetPeriodicDefinedBenefitsExpenseReversalOfExpenseExcludingServiceCostComponent|-1~14|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|InterestExpense|-1~14|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|OperatingIncomeLoss|1~14|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|OtherNonoperatingIncomeExpense|1~14|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|ContinuedDumpingAndSubsidyOffsetActReceiptNetOfExpenses|1"
+   "calc": "14|OperatingIncomeLoss|GainLossOnSaleOfBusiness|1~14|OperatingIncomeLoss|SellingGeneralAndAdministrativeExpense|-1~14|OperatingIncomeLoss|GrossProfit|1~14|OperatingIncomeLoss|RestructuringSettlementAndImpairmentProvisions|-1~14|ProfitLoss|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|1~14|ProfitLoss|IncomeTaxExpenseBenefit|-1~14|NetIncomeLoss|NetIncomeLossAttributableToNoncontrollingInterest|-1~14|NetIncomeLoss|ProfitLoss|1~14|GrossProfit|CostOfGoodsAndServicesSold|-1~14|GrossProfit|RevenueFromContractWithCustomerExcludingAssessedTax|1~4|RestructuringSettlementAndImpairmentProvisions|BusinessExitCosts1|1~4|RestructuringSettlementAndImpairmentProvisions|TangibleAssetImpairmentCharges|1~4|RestructuringSettlementAndImpairmentProvisions|SeveranceCosts1|1~14|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|InvestmentIncomeInterest|1~1|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic|1~1|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign|1~14|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|NetPeriodicDefinedBenefitsExpenseReversalOfExpenseExcludingServiceCostComponent|-1~14|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|InterestExpense|-1~14|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|OperatingIncomeLoss|1~14|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|OtherNonoperatingIncomeExpense|1~14|IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|ContinuedDumpingAndSubsidyOffsetActReceiptNetOfExpenses|1~1|IncomeTaxExpenseBenefit|DeferredIncomeTaxExpenseBenefit|1~3|IncomeTaxExpenseBenefit|IncomeTaxReconciliationDeductionsQualifiedProductionActivities|-1~3|IncomeTaxExpenseBenefit|IncomeTaxReconciliationForeignIncomeTaxRateDifferential|1~3|IncomeTaxExpenseBenefit|IncomeTaxReconciliationIncomeTaxExpenseBenefitAtFederalStatutoryIncomeTaxRate|1~3|IncomeTaxExpenseBenefit|IncomeTaxReconciliationOtherAdjustments|1~3|IncomeTaxExpenseBenefit|IncomeTaxReconciliationOtherReconcilingItems|1~3|IncomeTaxExpenseBenefit|IncomeTaxReconciliationStateAndLocalIncomeTaxes|1~3|IncomeTaxExpenseBenefit|IncomeTaxReconciliationTaxContingenciesForeign|1~3|IncomeTaxExpenseBenefit|IncomeTaxReconciliationTaxCreditsForeign|-1~3|IncomeTaxExpenseBenefit|IncomeTaxReconciliationTaxExemptIncome|-1~1|IncomeTaxExpenseBenefit|CurrentIncomeTaxExpenseBenefit|1~3|IncomeTaxExpenseBenefit|ValuationAllowancesAndReservesAdjustments|-1~3|IncomeTaxExpenseBenefit|TaxAdjustmentsSettlementsAndUnusualProvisions|1"
   }
  ],
  "compfacts": {
@@ -27,12 +27,12 @@
    "data_point": "revenue",
    "period_end": "2016-12-31",
    "status": "mapped",
-   "value": "2669800000",
-   "nodes": "SalesRevenueGoodsNet=2669800000.0000 [R2.htm:1] | why: IS line 1: top line, +1 child of GrossProfit",
-   "tags": "",
+   "value": "2669800000.0000",
+   "nodes": "SalesRevenueGoodsNet=2669800000.0000 [R2.htm:1]",
+   "tags": "SalesRevenueGoodsNet",
    "accession": "0000098362-17-000031",
    "column": "own",
-   "flags": "core"
+   "flags": ""
   },
   {
    "cik": "0000098362",
@@ -40,12 +40,12 @@
    "data_point": "cost_of_revenue",
    "period_end": "2016-12-31",
    "status": "mapped",
-   "value": "1963500000",
-   "nodes": "CostOfGoodsAndServicesSold=1963500000.0000 [R2.htm:2@0000098362-19-000038] | why: latest print: the FY+2 10-K 0000098362-19-000038 re-presents the year as 1963500000.0000 (own filing 1975000000.0000), recomputed from the way it resolves cost_of_revenue; one vintage per year (rulings 2026-11-17)",
-   "tags": "",
+   "value": "1963500000.0000",
+   "nodes": "CostOfGoodsAndServicesSold=1963500000.0000 [R2.htm:2@0000098362-19-000038]",
+   "tags": "CostOfGoodsAndServicesSold",
    "accession": "0000098362-19-000038",
    "column": "comparative",
-   "flags": "core;latest_print"
+   "flags": "latest_print"
   },
   {
    "cik": "0000098362",
@@ -53,12 +53,12 @@
    "data_point": "gross_profit",
    "period_end": "2016-12-31",
    "status": "mapped",
-   "value": "706300000",
-   "nodes": "GrossProfit=706300000.0000 [R2.htm:3@0000098362-19-000038] | why: latest print: the FY+2 10-K 0000098362-19-000038 re-presents the year as 706300000.0000 (own filing 694800000.0000), recomputed from its own elements; one vintage per year (rulings 2026-11-17)",
-   "tags": "",
+   "value": "706300000.0000",
+   "nodes": "GrossProfit=706300000.0000 [R2.htm:3@0000098362-19-000038]",
+   "tags": "GrossProfit",
    "accession": "0000098362-19-000038",
    "column": "comparative",
-   "flags": "core;latest_print"
+   "flags": "latest_print"
   },
   {
    "cik": "0000098362",
@@ -66,12 +66,12 @@
    "data_point": "operating_expenses",
    "period_end": "2016-12-31",
    "status": "component_sum",
-   "value": "499800000",
-   "nodes": "-GainLossOnSaleOfBusiness=0.0000 [R2.htm:6]; RestructuringSettlementAndImpairmentProvisions=21700000.0000 [R2.htm:5]; SellingGeneralAndAdministrativeExpense=450000000.0000 [R2.htm:4]; PensionSettlementCharges=28100000.0000 [R2.htm:7] | why: IS: -sum(weight x value) of the lines between GrossProfit and OI",
-   "tags": "",
+   "value": "499800000.0000",
+   "nodes": "-GainLossOnSaleOfBusiness=0.0000 [R2.htm:6]; RestructuringSettlementAndImpairmentProvisions=21700000.0000 [R2.htm:5]; SellingGeneralAndAdministrativeExpense=450000000.0000 [R2.htm:4]; PensionSettlementCharges=28100000.0000 [R2.htm:7]",
+   "tags": "GainLossOnSaleOfBusiness+RestructuringSettlementAndImpairmentProvisions+SellingGeneralAndAdministrativeExpense+PensionSettlementCharges",
    "accession": "0000098362-17-000031",
    "column": "own",
-   "flags": "core"
+   "flags": ""
   },
   {
    "cik": "0000098362",
@@ -79,12 +79,12 @@
    "data_point": "operating_income",
    "period_end": "2016-12-31",
    "status": "mapped",
-   "value": "244400000",
-   "nodes": "OperatingIncomeLoss=244400000.0000 [R2.htm:7@0000098362-19-000038] | why: latest print: the FY+2 10-K 0000098362-19-000038 re-presents the year as 244400000.0000 (own filing 195000000.0000), recomputed from its own elements; one vintage per year (rulings 2026-11-17)",
-   "tags": "",
+   "value": "244400000.0000",
+   "nodes": "OperatingIncomeLoss=244400000.0000 [R2.htm:7@0000098362-19-000038]",
+   "tags": "OperatingIncomeLoss",
    "accession": "0000098362-19-000038",
    "column": "comparative",
-   "flags": "core;latest_print"
+   "flags": "latest_print"
   },
   {
    "cik": "0000098362",
@@ -92,12 +92,12 @@
    "data_point": "income_before_tax",
    "period_end": "2016-12-31",
    "status": "mapped",
-   "value": "201600000",
-   "nodes": "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments=201600000.0000 [R2.htm:13@0000098362-19-000038] | why: latest print: the FY+2 10-K 0000098362-19-000038 re-presents the year as 201600000.0000 (own filing 222100000.0000), recomputed from its own elements; one vintage per year (rulings 2026-11-17)",
-   "tags": "",
+   "value": "201600000.0000",
+   "nodes": "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments=201600000.0000 [R2.htm:13@0000098362-19-000038]",
+   "tags": "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
    "accession": "0000098362-19-000038",
    "column": "comparative",
-   "flags": "core_fallback;latest_print"
+   "flags": "latest_print"
   },
   {
    "cik": "0000098362",
@@ -105,12 +105,12 @@
    "data_point": "interest_expense",
    "period_end": "2016-12-31",
    "status": "mapped",
-   "value": "33500000",
-   "nodes": "InterestExpense=33500000.0000 [R2.htm:9] | why: IS lines between OperatingIncomeLoss (R2:8) and pretax (R2:14): interest expense line(s), gross",
-   "tags": "",
+   "value": "33500000.0000",
+   "nodes": "InterestExpense=33500000.0000 [R2.htm:9]",
+   "tags": "InterestExpense",
    "accession": "0000098362-17-000031",
    "column": "own",
-   "flags": "roles;band"
+   "flags": "band"
   },
   {
    "cik": "0000098362",
@@ -118,12 +118,12 @@
    "data_point": "interest_income",
    "period_end": "2016-12-31",
    "status": "mapped",
-   "value": "1900000",
-   "nodes": "InvestmentIncomeInterest=1900000.0000 [R2.htm:10] | why: IS lines between OperatingIncomeLoss (R2:8) and pretax (R2:14): interest income line(s)",
-   "tags": "",
+   "value": "1900000.0000",
+   "nodes": "InvestmentIncomeInterest=1900000.0000 [R2.htm:10]",
+   "tags": "InvestmentIncomeInterest",
    "accession": "0000098362-17-000031",
    "column": "own",
-   "flags": "roles;band"
+   "flags": "band"
   },
   {
    "cik": "0000098362",
@@ -131,12 +131,12 @@
    "data_point": "other_income_expense_net",
    "period_end": "2016-12-31",
    "status": "component_sum",
-   "value": "58700000",
-   "nodes": "ContinuedDumpingAndSubsidyOffsetActReceiptNetOfExpenses=59600000.0000 [R2.htm:11]; GainsLossesOnSalesOfOtherRealEstate=0.0000 [R2.htm:12]; OtherNonoperatingIncomeExpense=-900000.0000 [R2.htm:13] | why: IS lines between OperatingIncomeLoss (R2:8) and pretax (R2:14): the line(s) that are not interest expense or interest income",
-   "tags": "",
+   "value": "58700000.0000",
+   "nodes": "ContinuedDumpingAndSubsidyOffsetActReceiptNetOfExpenses=59600000.0000 [R2.htm:11]; GainsLossesOnSalesOfOtherRealEstate=0.0000 [R2.htm:12]; OtherNonoperatingIncomeExpense=-900000.0000 [R2.htm:13]",
+   "tags": "ContinuedDumpingAndSubsidyOffsetActReceiptNetOfExpenses+GainsLossesOnSalesOfOtherRealEstate+OtherNonoperatingIncomeExpense",
    "accession": "0000098362-17-000031",
    "column": "own",
-   "flags": "roles;band"
+   "flags": "band"
   },
   {
    "cik": "0000098362",
@@ -144,12 +144,12 @@
    "data_point": "revenue",
    "period_end": "2018-12-31",
    "status": "mapped",
-   "value": "3580800000",
-   "nodes": "RevenueFromContractWithCustomerExcludingAssessedTax=3580800000.0000 [R2.htm:1] | why: IS line 1: top line, +1 child of GrossProfit",
-   "tags": "",
+   "value": "3580800000.0000",
+   "nodes": "RevenueFromContractWithCustomerExcludingAssessedTax=3580800000.0000 [R2.htm:1]",
+   "tags": "RevenueFromContractWithCustomerExcludingAssessedTax",
    "accession": "0000098362-19-000038",
    "column": "own",
-   "flags": "core"
+   "flags": ""
   },
   {
    "cik": "0000098362",
@@ -157,12 +157,12 @@
    "data_point": "cost_of_revenue",
    "period_end": "2018-12-31",
    "status": "mapped",
-   "value": "2540700000",
-   "nodes": "CostOfGoodsAndServicesSold=2540700000.0000 [R2.htm:2] | why: IS: the -1 child(ren) of GrossProfit line 3",
-   "tags": "",
+   "value": "2540700000.0000",
+   "nodes": "CostOfGoodsAndServicesSold=2540700000.0000 [R2.htm:2]",
+   "tags": "CostOfGoodsAndServicesSold",
    "accession": "0000098362-19-000038",
    "column": "own",
-   "flags": "core"
+   "flags": ""
   },
   {
    "cik": "0000098362",
@@ -170,12 +170,12 @@
    "data_point": "gross_profit",
    "period_end": "2018-12-31",
    "status": "mapped",
-   "value": "1040100000",
-   "nodes": "GrossProfit=1040100000.0000 [R2.htm:3] | why: IS line 3: calc parent of revenue (+1) and cost (-1)",
-   "tags": "",
+   "value": "1040100000.0000",
+   "nodes": "GrossProfit=1040100000.0000 [R2.htm:3]",
+   "tags": "GrossProfit",
    "accession": "0000098362-19-000038",
    "column": "own",
-   "flags": "core"
+   "flags": ""
   },
   {
    "cik": "0000098362",
@@ -183,12 +183,12 @@
    "data_point": "operating_expenses",
    "period_end": "2018-12-31",
    "status": "component_sum",
-   "value": "586400000",
-   "nodes": "-GainLossOnSaleOfBusiness=-800000.0000 [R2.htm:6]; SellingGeneralAndAdministrativeExpense=580700000.0000 [R2.htm:4]; RestructuringSettlementAndImpairmentProvisions=4900000.0000 [R2.htm:5] | why: IS: -sum(weight x value) of the lines between GrossProfit and OI",
-   "tags": "",
-   "accession": "0000098362-19-000038",
-   "column": "own",
-   "flags": "core"
+   "value": "585600000.0000",
+   "nodes": "SellingGeneralAndAdministrativeExpense=580700000.0000 [R2.htm:4@0000098362-21-000039]; RestructuringSettlementAndImpairmentProvisions=4900000.0000 [R2.htm:5@0000098362-21-000039]",
+   "tags": "GainLossOnSaleOfBusiness+SellingGeneralAndAdministrativeExpense+RestructuringSettlementAndImpairmentProvisions",
+   "accession": "0000098362-21-000039",
+   "column": "comparative",
+   "flags": "latest_print"
   },
   {
    "cik": "0000098362",
@@ -196,12 +196,12 @@
    "data_point": "operating_income",
    "period_end": "2018-12-31",
    "status": "mapped",
-   "value": "454500000",
-   "nodes": "OperatingIncomeLoss=454500000.0000 [R2.htm:7] | why: IS line 7",
-   "tags": "",
+   "value": "454500000.0000",
+   "nodes": "OperatingIncomeLoss=454500000.0000 [R2.htm:7]",
+   "tags": "OperatingIncomeLoss",
    "accession": "0000098362-19-000038",
    "column": "own",
-   "flags": "core"
+   "flags": ""
   },
   {
    "cik": "0000098362",
@@ -209,12 +209,12 @@
    "data_point": "income_before_tax",
    "period_end": "2018-12-31",
    "status": "mapped",
-   "value": "408100000",
-   "nodes": "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments=408100000.0000 [R2.htm:13] | why: IS: +1 child of ProfitLoss",
-   "tags": "",
+   "value": "408100000.0000",
+   "nodes": "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments=408100000.0000 [R2.htm:13]",
+   "tags": "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
    "accession": "0000098362-19-000038",
    "column": "own",
-   "flags": "core"
+   "flags": ""
   },
   {
    "cik": "0000098362",
@@ -222,12 +222,12 @@
    "data_point": "interest_expense",
    "period_end": "2018-12-31",
    "status": "mapped",
-   "value": "51700000",
-   "nodes": "InterestExpense=51700000.0000 [R2.htm:8] | why: IS lines between OperatingIncomeLoss (R2:7) and pretax (R2:13): interest expense line(s), gross",
-   "tags": "",
+   "value": "51700000.0000",
+   "nodes": "InterestExpense=51700000.0000 [R2.htm:8]",
+   "tags": "InterestExpense",
    "accession": "0000098362-19-000038",
    "column": "own",
-   "flags": "roles;band"
+   "flags": "band"
   },
   {
    "cik": "0000098362",
@@ -235,12 +235,12 @@
    "data_point": "interest_income",
    "period_end": "2018-12-31",
    "status": "mapped",
-   "value": "2100000",
-   "nodes": "InvestmentIncomeInterest=2100000.0000 [R2.htm:9] | why: IS lines between OperatingIncomeLoss (R2:7) and pretax (R2:13): interest income line(s)",
-   "tags": "",
+   "value": "2100000.0000",
+   "nodes": "InvestmentIncomeInterest=2100000.0000 [R2.htm:9]",
+   "tags": "InvestmentIncomeInterest",
    "accession": "0000098362-19-000038",
    "column": "own",
-   "flags": "roles;band"
+   "flags": "band"
   },
   {
    "cik": "0000098362",
@@ -248,12 +248,12 @@
    "data_point": "other_income_expense_net",
    "period_end": "2018-12-31",
    "status": "component_sum",
-   "value": "3200000",
-   "nodes": "ContinuedDumpingAndSubsidyOffsetActReceiptNetOfExpenses=0.0000 [R2.htm:10]; NetPeriodicDefinedBenefitsExpenseReversalOfExpenseExcludingServiceCostComponent=6200000.0000 [R2.htm:11]; OtherNonoperatingIncomeExpense=9400000.0000 [R2.htm:12] | why: IS lines between OperatingIncomeLoss (R2:7) and pretax (R2:13): the line(s) that are not interest expense or interest income",
-   "tags": "",
+   "value": "3200000.0000",
+   "nodes": "ContinuedDumpingAndSubsidyOffsetActReceiptNetOfExpenses=0.0000 [R2.htm:10]; NetPeriodicDefinedBenefitsExpenseReversalOfExpenseExcludingServiceCostComponent=6200000.0000 [R2.htm:11]; OtherNonoperatingIncomeExpense=9400000.0000 [R2.htm:12]",
+   "tags": "ContinuedDumpingAndSubsidyOffsetActReceiptNetOfExpenses+NetPeriodicDefinedBenefitsExpenseReversalOfExpenseExcludingServiceCostComponent+OtherNonoperatingIncomeExpense",
    "accession": "0000098362-19-000038",
    "column": "own",
-   "flags": "roles;band"
+   "flags": "band"
   }
  ]
 }

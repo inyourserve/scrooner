@@ -96,7 +96,7 @@ def stated_zero_evidence(
     if not row or not row[0]:
         return None
     best = None
-    for c in sd._claims_by_cik(str(path)).get(str(row[0]).zfill(10), ()):
+    for c in sd.claims_for(path, str(row[0]).zfill(10)):
         if (
             sl.stated_kind(c.decision, c.flags) == kind
             and dl.served_concept(c.data_point, {name}) == name

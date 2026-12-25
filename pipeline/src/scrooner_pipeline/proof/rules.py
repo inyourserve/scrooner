@@ -34,6 +34,8 @@ from typing import Any
 
 # the key inside analytics.cell_proof.checks that carries the record
 RULES_KEY = "rules"
+# why a stated_zero / text_stated claim stays UNCHECKED: no filing text is stored to find its quote in (audit row 27)
+TEXT_NOT_STORED = "filing_text_not_stored"
 
 
 @dataclass(frozen=True)
@@ -437,28 +439,32 @@ RULES: dict[str, Rule] = {
         # stated zero (ruling 2026-11-16): a cell served from a zero the filing states, value_source stated_zero
         Rule(
             "stated_zero",
-            1,
+            2,
             legacy_version=0,
             check_keys=("stated_zero",),
             applies=_stated_zero,
             owners=(
                 "proof/prove.py:stated_zero_problem",
                 "proof/prove.py:prove_stated_zero",
+                "proof/prove.py:_unchecked_stated",
             ),
-            note="v1: PROVEN when the exact quote, accession, locator and a quote period equal to the cell's are present",
+            note="v2 (audit row 27): never PROVEN from the claim's own fields; a complete claim is UNCHECKED "
+            "filing_text_not_stored until the quote can be located in stored filing text",
         ),
         # text stated (Dhairya 2026-11-16): a NONZERO value stated in filing text, value_source text_stated
         Rule(
             "text_stated",
-            1,
+            2,
             legacy_version=0,
             check_keys=("text_stated",),
             applies=_text_stated,
             owners=(
                 "proof/prove.py:text_stated_problem",
                 "proof/prove.py:prove_text_stated",
+                "proof/prove.py:_unchecked_stated",
             ),
-            note="v1: PROVEN when the exact quote, accession, locator, a quote period equal to the cell's and the stated value equal to the cell are present",
+            note="v2 (audit row 27): never PROVEN from the claim's own fields; a complete claim is UNCHECKED "
+            "filing_text_not_stored until the quote can be located in stored filing text",
         ),
     )
 }

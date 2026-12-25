@@ -44,7 +44,7 @@ from functools import lru_cache
 from itertools import islice, product
 from pathlib import Path
 from typing import Any
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 from scrooner_pipeline.certification.display_cert import (
     HIDE_FAMILY,
@@ -73,10 +73,12 @@ from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.mapper import comparative_guard as cg
 from scrooner_pipeline.mapper import hide_audit as ha
 from scrooner_pipeline.mapper import resolver_files as rf
+from scrooner_pipeline.mapper import docmap_loader as dl
+from scrooner_pipeline.mapper import gap_reasons as gr
 from scrooner_pipeline.mapper import structural_loader as sl
 from scrooner_pipeline.mapper.note_report_lookup import load_lookup
 from scrooner_pipeline.proof.prove import DETECTOR_VERSION, unit_class
-from scrooner_pipeline.proof.rules import row_is_current, stale_rules
+from scrooner_pipeline.proof.rules import TEXT_NOT_STORED, row_is_current, stale_rules
 
 CLASSES = ("PROVEN", "REASON", "DERIVED", "HELD", "DISAGREE", "UNCHECKED", "BLANK")
 REASON_STATES = {
@@ -579,30 +581,44 @@ def load_fix_pages(
 
 def instance_pages(path: Path | None = None) -> dict[tuple[str, str], str]:
     """(accession, 'Tag[Axis=Member]') -> 'R<n>.htm' from the r_page column of the committed instance-facts file
-    (read here, not in common/instance_facts.py, which is a hashed proof source). A conflicting page drops the key."""
+    (read here, not in common/instance_facts.py, which is a hashed proof source), every file of FACTS_PATHS (or the one path
+    given; a row with an `axis` column names its own axis). A conflicting page drops the key."""
     out: dict[tuple[str, str], str] = {}
     bad: set[tuple[str, str]] = set()
-    p = path or instance_facts.FACTS_PATH
-    if not p.exists():
-        return out
-    with p.open(newline="") as fh:
-        for r in csv.DictReader(fh):
-            member = (r.get("balance_sheet_location_member") or "").strip()
-            page = (r.get("r_page") or "").strip()
-            if not member or not page:
-                continue
-            name = member.rpartition(":")[2]
-            if name.endswith("Member") and name != "Member":
-                name = name[: -len("Member")]
-            k = (
-                r["adsh"].strip(),
-                instance_facts.part_tag(
-                    r["tag"].strip(), f"{instance_facts.LOCATION_AXIS}={name};"
-                ),
-            )
-            if k in out and out[k] != page:
-                bad.add(k)
-            out[k] = page
+    for p in (path,) if path else instance_facts.FACTS_PATHS:
+        if not p.exists():
+            continue
+        with p.open(newline="") as fh:
+            for r in csv.DictReader(fh):
+                raw_axis = (r.get("axis") or "").strip()
+                member = (
+                    (
+                        r.get("member")
+                        if raw_axis
+                        else r.get("balance_sheet_location_member")
+                    )
+                    or ""
+                ).strip()
+                page = (r.get("r_page") or "").strip()
+                if not member or not page:
+                    continue
+                name = member.rpartition(":")[2]
+                if name.endswith("Member") and name != "Member":
+                    name = name[: -len("Member")]
+                axis = (
+                    raw_axis.rpartition(":")[2]
+                    if raw_axis
+                    else instance_facts.LOCATION_AXIS
+                )
+                if axis.endswith("Axis") and axis != "Axis":
+                    axis = axis[: -len("Axis")]
+                k = (
+                    r["adsh"].strip(),
+                    instance_facts.part_tag(r["tag"].strip(), f"{axis}={name};"),
+                )
+                if k in out and out[k] != page:
+                    bad.add(k)
+                out[k] = page
     for k in bad:
         del out[k]
     return out
@@ -810,9 +826,10 @@ def classify(
     if combined_evidence:
         return "REASON", COMBINED
     # era_unmapped: the era guard found no filing-checked mapping for that year. A gap in the map, not a reason.
-    if blank_reason == UNMAPPED or (
-        tagmap_decision and tagmap_reason_class == UNMAPPED and not blank_state
-    ):
+    # a stored gap code (mapper/gap_reasons.GAP_CODES) is the specific cause of the same gap: it stays BLANK
+    if blank_reason in gr.GAP_CODES:
+        return "BLANK", blank_reason
+    if tagmap_decision and tagmap_reason_class == UNMAPPED and not blank_state:
         return "BLANK", UNMAPPED
     # not_in_template on a data point the company's current template includes is a contradiction, never a reason
     if in_template and (
@@ -1022,6 +1039,17 @@ def pick_fy_period(
     return max(periods, key=lambda se: (se[1], -se[0].toordinal()))
 
 
+def _with_stated_why(proof: tuple) -> tuple:
+    """(verdict, reason_code, ..., checks): an UNCHECKED row has no reason_code (0114 check), so a stated claim's reason
+    is read back from its check, and the cell says why it is open instead of `proof_unchecked`. Pure."""
+    checks = proof[-1] or {}
+    if proof[0] == "UNCHECKED" and not proof[1]:
+        for key in ("stated_zero", "text_stated"):
+            if (checks.get(key) or {}).get("why") == TEXT_NOT_STORED:
+                return (proof[0], TEXT_NOT_STORED, *proof[2:])
+    return proof
+
+
 def load_current_proofs(
     conn: Any,
     ids: list[int],
@@ -1058,7 +1086,7 @@ def load_current_proofs(
         ).fetchall():
             # ONE-PATH step 1: current = at the floor AND every rule the row used is at its current version
             if row_is_current(DETECTOR_VERSION, row[13], DETECTOR_VERSION):
-                proofs[(row[0], row[1], row[2], row[3])] = row[4:]
+                proofs[(row[0], row[1], row[2], row[3])] = _with_stated_why(row[4:])
             elif stale is not None:
                 stale[(row[0], row[1], row[2], row[3])] = stale_rules(row[13])
     return proofs
@@ -1243,18 +1271,24 @@ def build_rows(
     templates = {c.company_id: company_template(reads_dir, c.ticker) for c in companies}
     live = list(companies)
     ids = [c.company_id for c in live]
+    # the resolver loaders below read these companies' files only: every result is keyed by ticker, and reading the
+    # whole directory (~1 GB) once per loader took minutes per company export
+    tickers = {c.ticker for c in live}
     annual = _annual_filings(conn, ids)
     periods = _fy_periods(conn, ids, today, annual)
     names = sorted(
         {n for c in live for dp in templates[c.company_id] for n in candidates(dp)}
     )
-    concept_id = {
-        n: i
-        for i, n in conn.execute(
-            "select id, name from analytics.canonical_concept where name = any(%s)",
-            (names,),
-        ).fetchall()
-    }
+    concept_id: dict[str, int] = {}
+    statement_of: dict[str, str] = {}
+    for i, n, st in conn.execute(
+        "select id, name, statement from analytics.canonical_concept where name = any(%s)",
+        (names,),
+    ).fetchall():
+        concept_id[n], statement_of[n] = i, st
+    from scrooner_pipeline.mapper import structural_direct as sd
+
+    gaps = gr.load_companies(conn, ids, sd.resolver_path())
     served: dict[tuple[int, str, date, date], Decimal] = {}
     served_family: dict[tuple[int, str, date, date], str] = {}
     served_fact_id: dict[tuple[int, str, date, date], int] = {}
@@ -1470,6 +1504,23 @@ def build_rows(
                     earliest.get(c.company_id),
                     columns.get(c.company_id),
                 )
+                # a residual gap code is refined to its cause from the resolver rows and the stored filing periods
+                served_as = dl.served_concept(dp, set(concept_id))
+                concept = next(
+                    (n for n in (served_as, *cand) if n in concept_id), served_as
+                )
+                if cls == "BLANK" and code in (UNMAPPED, NO_DOCMAP):
+                    cause = gr.gap_reason(
+                        gaps.get(c.company_id),
+                        concept,
+                        set(concept_id),
+                        statement_of.get(concept, ""),
+                        e,
+                        ptype == "instant",
+                    )
+                    if cause:
+                        code, ptext = cause, f"{gr.TEXT[cause]} ({cause})"
+                        brow = None
                 # reason text only on a non-PROVEN cell; a combined reason quotes the printed label of its evidence
                 reason_text = reason_fields(
                     cls,
@@ -1545,24 +1596,24 @@ def build_rows(
                         "_first_10k": min(in_window)[1] if in_window else "",
                     }
                 )
-    rows, _out = split_out_of_template(rows, load_not_in_template())
+    rows, _out = split_out_of_template(rows, load_not_in_template(tickers=tickers))
     OUT_CELLS.clear()
     OUT_CELLS.extend(_out)
     resolve_derived(
         rows, load_input_prints(conn, rows), load_direct_derived(conn, rows)
     )
-    attach_only_combined(rows, load_only_combined())
-    attach_absent_in_own(rows, load_absent_in_own())
+    attach_only_combined(rows, load_only_combined(tickers=tickers))
+    attach_absent_in_own(rows, load_absent_in_own(tickers=tickers))
     attach_non_usd(
         rows, rcur.reporting_currencies(conn, {r["company_id"] for r in rows})
     )
     attach_redeemable_common(
         rows, rcom.load_signals(conn, {r["company_id"] for r in rows})
     )
-    attach_filing_read_hides(rows, load_filing_read_hides())
+    attach_filing_read_hides(rows, load_filing_read_hides(tickers=tickers))
     attach_presence(rows, load_presence(conn, ids))
     ha.attach_period_presence(rows, periodic_columns, INSTANT_DPS)
-    vocab = ha.build_vocab(resolver_dir=RESOLVER_DIR)
+    vocab = ha.build_vocab(resolver_dir=RESOLVER_DIR, tickers=tickers)
     ha.attach_line_hits(
         rows,
         ha.hits_by_row(
@@ -1575,7 +1626,7 @@ def build_rows(
         periodic_columns,
         INSTANT_DPS,
     )
-    attach_stated_zero(rows, load_stated_zero())
+    attach_stated_zero(rows, load_stated_zero(tickers=tickers))
     apply_display(rows)
     record_derived_parts(rows, load_derived_part_facts(conn, rows))
     # hide audit rule 4 (approver FAIL a1637b23c, SCHW shares_outstanding FY2022-25): a line-tested hidden year whose
@@ -1593,7 +1644,7 @@ def build_rows(
             periodic_columns,
             INSTANT_DPS,
         )
-    attach_badges(rows, load_resolver_steps())
+    attach_badges(rows, load_resolver_steps(tickers=tickers))
     hold_inconsistent_totals(rows)
     note: dict[int, str] = {}
     for c in companies:
@@ -1775,7 +1826,6 @@ def load_direct_derived(
     path = sd.resolver_path()
     if not pend or path is None:
         return out
-    by_cik = sd._claims_by_cik(str(path))
     ciks = dict(
         conn.execute(
             "select id, cik from core.company where id = any(%s)",
@@ -1788,7 +1838,7 @@ def load_direct_derived(
         claim = next(
             (
                 c
-                for c in by_cik.get(cik, ())
+                for c in sd.claims_for(path, cik)
                 if c.decision == sd.DERIVED
                 and c.data_point == r["data_point"]
                 and fsn_end_matches(c.period_end, pe)
@@ -1959,6 +2009,7 @@ OC_EVIDENCE_RE = re.compile(r"reported only combined: ([^|,]*)")
 
 def load_not_in_template(
     resolver_dir: Path = RESOLVER_DIR,
+    tickers: Collection[str] | None = None,
 ) -> set[tuple[str, str]]:
     """(ticker, data_point) pairs the CURRENT resolver (resolver_files: the per-company directory, else the newest resolver-all110-*.csv) decides `not_in_template` in every
     one of its rows (resolver .57: the bank data points for the non-bank companies). The pair is outside the company's
@@ -1967,7 +2018,7 @@ def load_not_in_template(
     seen: dict[tuple[str, str], bool] = {}
     if not files:
         return set()
-    with rf.open_rows(resolver_dir) as rows:
+    with rf.open_rows(resolver_dir, tickers) as rows:
         for r in rows:
             key = (r["ticker"], r["data_point"])
             seen[key] = seen.get(key, True) and r.get("decision") == "not_in_template"
@@ -1987,6 +2038,7 @@ def split_out_of_template(
 
 def load_only_combined(
     resolver_dir: Path = RESOLVER_DIR,
+    tickers: Collection[str] | None = None,
 ) -> dict[tuple[str, str, str], tuple[str, str, str]]:
     """(ticker, data_point, period_end) -> (hide kind 'row'|'years', evidence text, accession) from the CURRENT resolver
     file on main (the newest resolver-all110-*.csv; the flags are read, never recomputed, and no resolver version is
@@ -1996,7 +2048,7 @@ def load_only_combined(
     out: dict[tuple[str, str, str], tuple[str, str, str]] = {}
     if not files:
         return out
-    with rf.open_rows(resolver_dir) as rows:
+    with rf.open_rows(resolver_dir, tickers) as rows:
         for r in rows:
             flags = (r.get("flags") or "").split(";")
             if "only_combined" not in flags or r.get("grain") != "FY":
@@ -2075,6 +2127,7 @@ VERIFIED_ABSENT_HIDE = frozenset(
 
 def load_absent_in_own(
     resolver_dir: Path = RESOLVER_DIR,
+    tickers: Collection[str] | None = None,
 ) -> dict[tuple[str, str], tuple[dict[str, str], list[date]]]:
     """Only VERIFIED_ABSENT_HIDE data points. (ticker, data_point) -> ({period_end: own accession} for cells the CURRENT resolver (resolver_files: the per-company directory, else the newest resolver-all110-*.csv)
     decides `not_presented` in the year's own 10-K, the resolver periods where the line IS printed). The resolver has no
@@ -2090,7 +2143,7 @@ def load_absent_in_own(
     # rows carrying the same accession (any data point)
     own_period: dict[tuple[str, str], date] = {}
     comparative: list[tuple[tuple[str, str], str, date]] = []
-    with rf.open_rows(resolver_dir) as rows:
+    with rf.open_rows(resolver_dir, tickers) as rows:
         for r in rows:
             key = (r["ticker"], r["data_point"])
             if r.get("column") == "own" and r.get("accession"):
@@ -2177,6 +2230,7 @@ StatedRec = tuple[str, str, str, str, Decimal]
 
 def load_stated_zero(
     resolver_dir: Path = RESOLVER_DIR,
+    tickers: Collection[str] | None = None,
 ) -> dict[tuple[str, str], dict[str, StatedRec]]:
     """Rulings 2026-11-16 (Dhairya): (ticker, data_point) -> {period_end: (accession, locator, quote, kind, value)} for
     every VALID stated_zero / text_stated row of the newest resolver-all110-*.csv (same validation as serving: quote,
@@ -2186,7 +2240,7 @@ def load_stated_zero(
     out: dict[tuple[str, str], dict[str, StatedRec]] = defaultdict(dict)
     if not files:
         return {}
-    with rf.open_rows(resolver_dir) as rows:
+    with rf.open_rows(resolver_dir, tickers) as rows:
         for r in rows:
             kind = sl.stated_kind(r.get("decision", ""), r.get("flags", ""))
             if not kind:
@@ -2310,14 +2364,20 @@ def locator_part(locator: str, accession: str, value: Decimal) -> str:
 # (a period-level test would make every year inside the filing window unhideable). Not matched: a line printed under a
 # custom tag or only by label, which the family list cannot see.
 _FAMILY_TAGS = sorted({t for tags in HIDE_FAMILY.values() for t in tags})
+# materialized steps fix the join order: facts of the filings, then the tag family, then "rendered". As one join the
+# planner tested fsn.line (a BitmapAnd of two indexes) for EVERY value row before the tag filter: 320 s for one company's
+# 52 filings against 12 s this way, the longest statement of the per-company export (2026-12-25).
 _PRESENCE_SQL = """
-select v.filing_id, t.tag, v.ddate, v.qtrs
-from fsn.value v
-join fsn.tag t on t.id = v.tag_id
+with tg as materialized (select id, tag from fsn.tag where tag = any(%(tags)s)),
+ln as materialized (select distinct filing_id, tag_id from fsn.line where filing_id = any(%(ids)s)),
+v as materialized (
+  select x.filing_id, x.tag_id, x.ddate, x.qtrs, x.dim_id from unnest(%(ids)s::bigint[]) as f(id)
+  cross join lateral (select filing_id, tag_id, ddate, qtrs, dim_id from fsn.value
+    where filing_id = f.id and coalesce(coreg, '') = '' and value is not null and qtrs in (0, 4) offset 0) x)
+select v.filing_id, tg.tag, v.ddate, v.qtrs from v
+join tg on tg.id = v.tag_id
+join ln on ln.filing_id = v.filing_id and ln.tag_id = v.tag_id
 join fsn.dim d on d.id = v.dim_id and d.segments = ''
-where v.filing_id = any(%s) and coalesce(v.coreg, '') = '' and v.value is not null
-  and v.qtrs in (0, 4) and t.tag = any(%s)
-  and exists (select 1 from fsn.line l where l.filing_id = v.filing_id and l.tag_id = v.tag_id)
 """
 
 
@@ -2337,7 +2397,7 @@ def load_presence(
         if not owner:
             continue
         for fid, tag, dd, q in conn.execute(
-            _PRESENCE_SQL, (list(owner), tags)
+            _PRESENCE_SQL, {"ids": list(owner), "tags": tags}
         ).fetchall():
             out[owner[fid]].append((dd, tag, int(q)))
     return out
@@ -2446,6 +2506,7 @@ def not_separately_stated_problem(data_point: str, evidence: str) -> str:
 
 def load_filing_read_hides(
     resolver_dir: Path = RESOLVER_DIR,
+    tickers: Collection[str] | None = None,
 ) -> dict[tuple[str, str, str], ReaderHide]:
     """(ticker, data_point, period_end) -> ReaderHide for every resolver row flagged `filing_read_hide;<class>` (read,
     never recomputed). A class outside READER_HIDE_CLASSES is skipped (the cell stays what it was: open work). A derived
@@ -2453,7 +2514,7 @@ def load_filing_read_hides(
     out: dict[tuple[str, str, str], ReaderHide] = {}
     if not rf.resolver_files(resolver_dir):
         return out
-    with rf.open_rows(resolver_dir) as rows:
+    with rf.open_rows(resolver_dir, tickers) as rows:
         for r in rows:
             flags = (r.get("flags") or "").split(";")
             if FILING_READ_HIDE not in flags:
@@ -2532,13 +2593,14 @@ _BADGE_DECISIONS = {"mapped", "component_sum", "derived_not_printed", "combined"
 
 def load_resolver_steps(
     resolver_dir: Path = RESOLVER_DIR,
+    tickers: Collection[str] | None = None,
 ) -> dict[tuple[str, str], list[tuple[date, dict[str, str]]]]:
     """(ticker, data_point) -> [(resolver period_end, {decision, flags, nodes, locator})] for the rows whose decision names a
     fallback step (the CURRENT resolver output, read through resolver_files). Missing file: empty."""
     out: dict[tuple[str, str], list[tuple[date, dict[str, str]]]] = defaultdict(list)
     if not rf.resolver_files(resolver_dir):
         return out
-    with rf.open_rows(resolver_dir) as rows:
+    with rf.open_rows(resolver_dir, tickers) as rows:
         for r in rows:
             if r.get("decision") not in _BADGE_DECISIONS:
                 continue
@@ -3479,6 +3541,31 @@ def summarize(
     return out
 
 
+QUARTERS_CSV = "top100-coverage-quarters.csv"
+QUARTER_CSV_COLUMNS = [
+    *CSV_COLUMNS,
+    "grain",
+    "fiscal_period",
+    "period_start",
+    "quarter_instant",
+]
+
+
+def quarter_export_rows(qrows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The SHOWN quarter cells as coverage rows: what certification draws from beside the annual export (the gate
+    appends a company's rows to its certification coverage file). Open and hidden quarter cells are not exported."""
+    return [
+        {
+            **r,
+            "sector": r.get("sector") or r.get("_sector") or "general",
+            "grain": r.get("_grain") or Q_GRAIN,
+            "quarter_instant": "true" if r.get("_quarter_instant") else "",
+        }
+        for r in qrows
+        if r.get("display") == SHOWN_VALUE
+    ]
+
+
 def write_csv(path: Path, rows: list[dict[str, Any]], columns: list[str]) -> None:
     # the hourly export writes to a fresh $RUNNER_TEMP/cov that nothing else creates (failed runs 44840727260, 44878997358)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -3889,8 +3976,12 @@ def apply_quarter_display(
         r.setdefault("parts", "")
         by_row[(r["company_id"], r["data_point"])].append(r)
         cur = r.get("_non_usd") or non_usd.get(r["company_id"])
-        if cur and rcur.is_monetary_data_point(
-            r.get("data_point") or "", unit_class(r.get("data_point") or "")
+        if (
+            cur
+            and not rcur.USD_LAYER_SERVES  # the one switch, same as the FY grain (apply_display)
+            and rcur.is_monetary_data_point(
+                r.get("data_point") or "", unit_class(r.get("data_point") or "")
+            )
         ):
             r["_non_usd"] = cur
             r["display"], r["hide_class"] = HIDDEN_ROW, HC_NON_USD
@@ -4313,6 +4404,10 @@ def main(
     _display_state(rows + qrows, out_cells, now, write_display_state)
     summary = summarize(rows, companies, notes, as_of, load_verifier_verdicts())
     write_csv(out_dir / "top100-coverage.csv", rows, CSV_COLUMNS)
+    if quarters:
+        write_csv(
+            out_dir / QUARTERS_CSV, quarter_export_rows(qrows), QUARTER_CSV_COLUMNS
+        )
     scols = [
         "rank",
         "ticker",

@@ -15,6 +15,8 @@ pipeline-recompute.yml; never a repository variable, which would reach the
 nightly and split the population on the first live run):
   SCROONER_RULES_ENABLED   comma/space separated rule IDs in mode on
   SCROONER_RULES_DRYRUN    comma/space separated rule IDs in mode dry_run
+The one exception moves no value: handoff.storage@1 (where generated files are stored) is a committed literal in the
+env of the four hand-off writer jobs.
 A rule in both lists is an error (an ambiguous flag stops the run). A
 malformed ID is an error. An ID that is well formed but not in RULES is an
 error too: that is a typo, and a typo that silently meant "off" would hide a
@@ -65,6 +67,12 @@ def _r(rule_id: str, rf: str, lane: str, what: str, dry_run: bool = False) -> Ru
 RULES: dict[str, Rule] = {
     r.rule_id: r
     for r in (
+        _r(
+            "handoff.storage@1",
+            "-",
+            "data",
+            "writers of resolver and open-shown files upload them to Supabase Storage and commit only the manifest pointer (common/handoff.py; audit row 28)",
+        ),
         _r(
             "serve.shown_cell_path@1",
             "-",

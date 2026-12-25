@@ -15,7 +15,7 @@ fiscal year (the filing's OWN column; a later filing is never carried back):
 - stmts: per part ('BS+BS+NOTE') or one for all; the r_pages tokens may carry it too ('BS R5:21+BS R5:22+NOTE').
 - r_pages: per part 'R5:21' (report 5, line 21) or one token for all parts; NOTE = no R page.
 - filing_checks: the filer's own calc arithmetic on the filing ('calc Assets: ok;calc ...: FAIL'). A filing with any
-  FAIL is quarantined: none of its rows load (STRUCTURAL-MAPPING.md section 2).
+  FAIL quarantines the statement that check is about (STRUCTURAL-MAPPING.md section 2); the other statements load.
 - era: each row covers its own fiscal year (day after the previous year ended .. period_end; 52/53-week neighbours
   close, as docmap fixes do) unless era_from/era_to are given. --open-last leaves each series' last era open-ended.
 - three shapes are recognised: the per-filing line_map CSVs (<TICKER>.csv), the per-cell shape above (also the
@@ -55,12 +55,13 @@ import psycopg
 
 from scrooner_pipeline.common import filer_xbrl_errors as fxe
 from scrooner_pipeline.common import fsn_dropped_facts as fsn_dropped
-from scrooner_pipeline.common import member_facts
+from scrooner_pipeline.common import handoff, member_facts
 from scrooner_pipeline.common.company_filings import core_filings_cte
-from scrooner_pipeline.mapper import comparative_guard as cg
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
-from scrooner_pipeline.mapper import reason_guard as rg
+from scrooner_pipeline.mapper import comparative_guard as cg
 from scrooner_pipeline.mapper import docmap_loader as dl
+from scrooner_pipeline.mapper import reason_guard as rg
+from scrooner_pipeline.mapper import resolver_files as rf
 from scrooner_pipeline.mapper.company_tag_map import STATEMENT_CODE
 from scrooner_pipeline.mapper.company_tag_map_seed import (
     INSERT,
@@ -564,9 +565,13 @@ def role_stmts(path: Path) -> dict[str, str]:
     return {}
 
 
-def read_claims(path: Path) -> tuple[list[Claim], list[dict], dict[str, int]]:
-    """Every recognised file under `path` -> claims, rejects, counters. Pure (no DB)."""
-    files = [path] if path.is_file() else sorted(path.glob("*.csv"))
+def read_claims(
+    path: Path, files: list[Path] | None = None
+) -> tuple[list[Claim], list[dict], dict[str, int]]:
+    """Every recognised file under `path` -> claims, rejects, counters. Pure (no DB). `files` restricts a directory
+    read to those CSVs of it (resolver_files.files_for: the files of the companies asked for)."""
+    if files is None:
+        files = [path] if path.is_file() else handoff.files(path)
     roles = role_stmts(path)
     claims: list[Claim] = []
     rejects: list[dict] = []
@@ -955,9 +960,47 @@ def reason_evidence(
     }
 
 
-def quarantined(c: Claim) -> str | None:
+FACE_STATEMENTS = frozenset({"BS", "IS", "CF", "CI", "EQ"})
+CALC_FAIL_RE = re.compile(r"^calc (\w+): FAIL\b")
+PATH_STMT_RE = re.compile(r"\s*(BS|IS|CF|CI|EQ)\b")
+
+
+def check_statement(check: str) -> str | None:
+    """The statement a failed check is about. tools/resolve.py emits two calc checks: the balance sheet's L&SE root and
+    the cash flow's change-in-cash root ('...PeriodIncreaseDecrease...'). None = not of that form: nothing says which
+    statement failed, so it is a filing-level failure. Pure."""
+    m = CALC_FAIL_RE.match(check)
+    if not m:
+        return None
+    return "CF" if "PeriodIncreaseDecrease" in m.group(1) else "BS"
+
+
+def quarantined(c: Claim, home: str) -> str | None:
+    """Why this claim may not load, or None. `home` is the statement code of the claim's concept.
+
+    A failed calc check quarantines the STATEMENT it is about, never the other statements of the filing. A claim
+    touches its concept's statement, every statement its parts were read from and the statement its path names; any
+    failed one of those quarantines it. A failure that names no statement, or a claim whose statement is unknown, is
+    quarantined as the whole filing was. Pure."""
     bad = [x.strip() for x in c.checks.split(";") if re.search(r"\bFAIL\b", x)]
-    return "; ".join(bad) if bad else None
+    if not bad:
+        return None
+    pm = PATH_STMT_RE.match(c.path or "")
+    mine = {
+        home,
+        *(s or "" for s in c.stmts),
+        pm.group(1) if pm else "",
+    } & FACE_STATEMENTS
+    failed = [(x, check_statement(x)) for x in bad]
+    if not mine or any(st is None for _, st in failed):
+        return f"filing quarantined, its own calc check failed: {'; '.join(bad)}"
+    hit = [(x, st) for x, st in failed if st in mine]
+    if not hit:
+        return None
+    return (
+        f"statement {'+'.join(sorted({str(st) for _, st in hit}))} quarantined, its own calc check failed: "
+        + "; ".join(x for x, _ in hit)
+    )
 
 
 def evidence_text(c: Claim) -> str:
@@ -1665,7 +1708,23 @@ def load(
     since: date = SINCE,
     open_last: bool = False,
 ) -> dict:
-    claims, rejects, counts = read_claims(path)
+    by_ticker = dl.companies_by_ticker(conn)
+    with conn.cursor() as cur:
+        cur.execute("select cik, id from core.company where cik is not null")
+        by_cik = {c: i for c, i in cur.fetchall()}
+    files = None
+    if company_ids is not None:
+        # only these companies' files: the whole directory is ~1 GB and was parsed once per company run
+        files = rf.files_for(
+            path,
+            [c for c, i in by_cik.items() if i in company_ids],
+            [
+                t
+                for t, hits in by_ticker.items()
+                if any(i in company_ids for i, _ in hits)
+            ],
+        )
+    claims, rejects, counts = read_claims(path, files)
     stats: dict[str, Any] = {
         **counts,
         "claims": len(claims),
@@ -1685,10 +1744,6 @@ def load(
     concept_ids = {n: i for n, i, _ in cc}
     names_by_id = {i: n for n, i in concept_ids.items()}
     concept_statement = {n: s for n, _, s in cc}
-    by_ticker = dl.companies_by_ticker(conn)
-    with conn.cursor() as cur:
-        cur.execute("select cik, id from core.company where cik is not null")
-        by_cik = {c: i for c, i in cur.fetchall()}
     # resolve companies
     resolved: list[tuple[Claim, date, date | None, int, str]] = []
     for c, a, b in cells:
@@ -1817,9 +1872,17 @@ def load(
                 stats["refused_comparative"] = stats.get("refused_comparative", 0) + 1
                 reject(f"no-filing reason refused, a filing presents the period: {pw}")
                 continue
-        q = quarantined(c)
+        q = quarantined(
+            c,
+            STATEMENT_CODE.get(
+                concept_statement.get(
+                    dl.served_concept(c.data_point, set(concept_ids)), ""
+                ),
+                "",
+            ),
+        )
         if q:
-            reject(f"filing quarantined, its own calc check failed: {q}")
+            reject(q)
             continue
         if c in refuted:
             e = refuted[c][0][0]

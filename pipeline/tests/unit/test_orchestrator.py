@@ -1,7 +1,9 @@
 """Orchestrator (PIPELINE.md M4): event log, planner, sweep, worker, stage runner. DB tests run on Postgres 16
 (SCROONER_TEST_DATABASE_URL; CI: postgres:16) over migrations 0135 and 0136 on a throwaway database copy."""
 
+import itertools
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -16,10 +18,11 @@ from scrooner_pipeline.orchestrator import (
     versions,
     worker,
 )
+from scrooner_pipeline.orchestrator.worker import has_flag
 
 DB = Path(__file__).parents[2] / "db"
-SQL135 = (DB / "pending/0135_exception_queue.sql").read_text()
-SQL136 = (DB / "pending/0136_pipeline_event_work_items.sql").read_text()
+SQL135 = (DB / "migrations/0135_exception_queue.sql").read_text()
+SQL136 = (DB / "migrations/0136_pipeline_event_work_items.sql").read_text()
 
 
 @pytest.fixture
@@ -880,6 +883,24 @@ def test_display_contract_lag_reproves_only_companies_with_unbadged_shown_rows(l
     assert worker.is_proof_only(versions_of_item)
 
 
+def test_display_contract_lag_covers_every_chunk(lake):
+    lake.execute(
+        "create schema analytics; create table analytics.cell_display_state (company_id bigint, data_point text, "
+        "display text, badge text)"
+    )
+    lake.execute(
+        "insert into analytics.cell_display_state values (1,'revenue','SHOWN_VALUE',null), (1,'sbc','SHOWN_VALUE',null), "
+        "(2,'revenue','SHOWN_VALUE','x'), (3,'revenue','SHOWN_VALUE',null)"
+    )
+    ms = [
+        cohort.Member(i, t, i, str(i) * 3)
+        for i, t in ((1, "AAA"), (2, "BBB"), (3, "CCC"))
+    ]
+    assert (
+        producers.display_contract_lag(lake, ms, chunk=1) == 2
+    )  # AAA and CCC, once each
+
+
 def test_rule_changes_emits_only_changed_companies(lake, tmp_path):
     root = Path(__file__).parents[3]
     # a throwaway git repo with the real script: AAA's resolver rows change in the second commit, BBB's do not
@@ -1130,6 +1151,13 @@ def test_resolver_dispatch_hands_the_refresh_one_batch_and_the_rest_as_its_queue
 
 
 # ---- proof rule bumps: re-prove only the affected companies --------------------------------------------------------
+def test_resolver_dispatch_puts_refused_companies_behind_the_rest():
+    """2026-12-25: the refused batch was the first batch again on the next plan run."""
+    miss = [cohort.Member(i, f"T{i}", i, str(i)) for i in range(1, 5)]
+    refused = {"T1": {"attempts": 1}, "T2": {"attempts": 3}}
+    assert producers.resolver_dispatch(miss, 2, refused=refused) == ("T3,T4", "T1")
+
+
 def test_proof_rule_bump_replans_only_companies_with_stale_rows(lake):
     from scrooner_pipeline.proof import rules
 
@@ -1534,12 +1562,40 @@ def _jobs_text(path: Path) -> dict[str, str]:
     return out
 
 
+def _needs(job: str) -> set[str]:
+    """The job's `needs:` as a set, `[a, b]` or a single name (no YAML parser in the locked dependencies)."""
+    line = next(ln for ln in job.splitlines() if ln.startswith("    needs:"))
+    return {x.strip() for x in line.split(":", 1)[1].strip().strip("[]").split(",")}
+
+
 def test_canary_gate_fails_closed_in_the_orchestrator_workflow():
     jobs = _jobs_text(ROOT_REPO / ".github/workflows/pipeline-orchestrator.yml")
     work, gate = jobs["work"], jobs["canary-gate"]
-    # the rest of the companies depend on the gate AND require its success; always() must not override it
-    assert "needs: [wait-for-fsn-write, plan, canary-gate]" in work
-    assert "needs.canary-gate.result == 'success'" in work
+    # the rest of the companies depend on the gate AND, when the canary ran, require its success. The condition uses
+    # always() (a skipped gate on a non-canary run must not skip the work), so it is evaluated for every outcome here.
+    assert {"wait-for-fsn-write", "plan", "canary-gate"} <= _needs(work)
+    (cond,) = re.findall(r"^    if: (.+)$", work, re.M)
+    expr = cond.replace("&&", " and ").replace("||", " or ").replace("always()", "True")
+    names = {
+        "needs.plan.outputs.pending": "pending",
+        "needs.plan.result": "plan",
+        "needs.plan.outputs.canary": "canary",
+        "needs.canary-gate.result": "gate",
+    }
+    for ref, name in names.items():
+        expr = expr.replace(ref, name)
+    results = ("success", "failure", "cancelled", "skipped")
+    for pending, plan, canary, result in itertools.product(
+        ("0", "3"), results, ("true", "false"), results
+    ):
+        env = {"pending": pending, "plan": plan, "canary": canary, "gate": result}
+        runs = eval(expr, {"__builtins__": {}}, env)
+        want = (
+            pending != "0"
+            and plan == "success"
+            and (canary != "true" or result == "success")
+        )
+        assert runs == want, env
     # the gate itself fails when canary work did not succeed or the compare exits non-zero (a regression, an error, missing evidence)
     assert 'needs.canary-work.result }}" = success' in gate and "exit 1" in gate
     assert "top100_canary.py compare" in gate and '[ "$rc" -eq 0 ] && {' in gate
@@ -2284,11 +2340,11 @@ def test_a_concurrent_planner_that_wins_the_insert_race_makes_the_loser_merge(co
     assert labels == {"winner", "a"}
 
 
-def test_a_canary_event_promotes_a_queued_reprove_to_a_full_flow_other_full_events_still_defer(
+def test_any_full_flow_event_promotes_a_queued_reprove(
     lake,
 ):
     """2026-11-30..12-05: six canaries held a pending proof_only item, the canary event was deferred, the canary run had no
-    evidence for them and the gate blocked every run. A canary event now promotes the item (a full flow includes stage 4)."""
+    evidence for them and the gate blocked every run. Any full-flow event now promotes the item (a full flow includes stage 4)."""
     queue(lake, "1", from_stage=4)
     lake.execute(
         "update ops.work_item set versions = %s::jsonb where cik = '1'",
@@ -2302,15 +2358,12 @@ def test_a_canary_event_promotes_a_queued_reprove_to_a_full_flow_other_full_even
         cause="rule_version",
         versions={"rule": "resolver:AAA", "from_stage": 3},
         source="t",
-    )  # an ordinary full-flow event still defers
+    )  # an ordinary full-flow event
     rep = planner.plan_events(lake)
-    assert (
-        rep.events == 1
-        and lake.execute(
-            "select count(*) from ops.pipeline_event where planned_at is null"
-        ).fetchone()[0]
-        == 1
-    )
+    assert rep.events == 1 and rep.merged == 1
+    assert lake.execute(
+        "select from_stage, versions::text like '%%proof_only%%' from ops.work_item where cik = '1'"
+    ).fetchall() == [(3, False)]
     store.emit_event(
         lake,
         cik="1",
@@ -3076,6 +3129,58 @@ def test_a_producer_failing_with_any_exception_does_not_stop_the_plan(capsys):
     assert guarded_producer("ok", lambda: 7, conn) == 7
 
 
+def _queue_reprove(conn, cik):
+    store.emit_event(
+        conn,
+        cik=cik,
+        cause="rule_version",
+        versions={"rule": "proof:x", "proof_only": True, "from_stage": 4},
+        source="t",
+    )
+    planner.plan_events(conn)
+
+
+def test_full_flow_event_upgrades_a_queued_reprove_item(lake):
+    _queue_reprove(lake, "111")
+    wid = lake.execute("select id from ops.work_item").fetchone()[0]
+    lake.execute(
+        "insert into ops.work_item_stage (work_item_id, stage, stage_name, status, attempt, detail) "
+        "values (%s, 4, 'prove', 'done', 0, '{}')",
+        (wid,),
+    )
+    lake.execute("update ops.work_item set status = 'retry_wait'")
+    ev(lake, "111", "rule_version", stale_resolve={"template": "t1"}, from_stage=5)
+    rep = planner.plan_events(lake)
+    assert rep.merged == 1
+    row = lake.execute(
+        "select id, from_stage, versions, status from ops.work_item"
+    ).fetchall()
+    assert len(row) == 1 and row[0][0] == wid and row[0][1] == 3
+    assert not worker.has_flag(row[0][2], "proof_only")
+    assert len(row[0][2]["rule_version"]) == 2  # both events, one pass
+    # the flow must run its own stage 4, not skip it for the earlier re-prove checkpoint
+    assert not lake.execute("select 1 from ops.work_item_stage").fetchall()
+
+
+def test_full_flow_event_leaves_a_running_reprove_alone(lake):
+    _queue_reprove(lake, "111")
+    lake.execute(
+        "update ops.work_item set status = 'running', locked_by = 'w', lease_expires_at = now() + interval '1 hour'"
+    )
+    before = lake.execute("select from_stage, versions from ops.work_item").fetchone()
+    ev(lake, "111", "rule_version", stale_resolve={"template": "t1"})
+    planner.plan_events(lake)
+    assert (
+        lake.execute(
+            "select from_stage, versions from ops.work_item where status = 'running'"
+        ).fetchone()
+        == before
+    )
+    assert lake.execute(
+        "select from_stage from ops.work_item where status = 'pending'"
+    ).fetchall() == [(3,)]
+
+
 def _transient_dead(conn, cik="1", error="db_transient"):
     """A company whose item died on infrastructure, old enough for the sweep to take it again."""
     conn.execute(
@@ -3126,6 +3231,53 @@ def test_sweep_leaves_fresh_and_data_dead_letters_alone(conn):
         "update ops.work_dead_letter set created_at = now() - interval '7 hour', error_class = 'worker_bug'"
     )
     assert planner.sweep(conn, {"1": {"v": 1}}).requeued == 0
+
+
+def test_a_dead_letter_the_sweep_requeues_closes_its_exception_queue_row(conn):
+    """2026-12-25: the queue row stayed open after the item was re-queued, so it listed work nobody had to do."""
+    _transient_dead(conn)
+    open_rows = "select count(*) from ops.exception_queue where kind = 'DEAD_LETTER' and closed_at is null"
+    assert conn.execute(open_rows).fetchone()[0] == 1
+    assert planner.requeue_transient_dead(conn, {"1"}) == 1
+    assert conn.execute(open_rows).fetchone()[0] == 0
+
+
+def test_sweep_closes_queue_rows_of_dead_letters_resolved_elsewhere(conn):
+    _transient_dead(conn)
+    conn.execute(
+        "update ops.work_dead_letter set resolved_at = now(), resolution = 'rerun_passed'"
+    )
+    planner.sweep(conn, {}, dry_run=True)
+    open_rows = "select count(*) from ops.exception_queue where closed_at is null"
+    assert conn.execute(open_rows).fetchone()[0] == 1  # a dry run writes nothing
+    planner.sweep(conn, {})
+    assert conn.execute(open_rows).fetchone()[0] == 0
+
+
+def test_sweep_promotes_a_reprove_queued_while_it_was_planning(
+    conn, monkeypatch
+):
+    """A re-prove queued between the sweep reading the blocked companies and planning one of them (it once raised
+    AttributeError). The sweep's full-flow event now upgrades that queued item: one pass serves both."""
+    real = planner.emit_event
+
+    def racing_emit(c, **kw):
+        c.execute(
+            "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash) "
+            """values ('1', 4, '{rule_version}', '{"rule_version": [{"proof_only": true}]}', repeat('e', 64))"""
+        )
+        return real(c, **kw)
+
+    monkeypatch.setattr(planner, "emit_event", racing_emit)
+    rep = planner.sweep(conn, {"1": {"v": 1}})
+    assert rep.merged == 1 and rep.deferred == 0 and rep.queued == 0 and rep.events == 1
+    assert conn.execute(
+        "select plan_outcome from ops.pipeline_event where source = 'sweep' and planned_at is not null"
+    ).fetchall() == [("merged",)]
+    ((stage, vs),) = conn.execute(
+        "select from_stage, versions from ops.work_item"
+    ).fetchall()
+    assert stage == 3 and not has_flag(vs, "proof_only")
 
 
 def test_db_transient_dead_letter_does_not_hold_a_newer_item(conn):

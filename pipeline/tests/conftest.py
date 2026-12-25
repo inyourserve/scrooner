@@ -25,6 +25,8 @@ import pytest
 os.environ["DATABASE_URL"] = (
     "postgresql://scrooner_test:unused@127.0.0.1:9/scrooner_test"
 )
+# CI runs under GITHUB_ACTIONS: tests never take the cross-runner SEC gate (common/sec_rate.py)
+os.environ["SCROONER_SEC_LIMITER"] = "local"
 os.environ["SUPABASE_URL"] = "https://scrooner-test.invalid"
 os.environ["SUPABASE_SERVICE_ROLE_KEY"] = "test-only-not-a-secret"
 os.environ["SEC_USER_AGENT"] = "Scrooner test suite test@example.invalid"
@@ -237,7 +239,9 @@ def archived_repo_file(monkeypatch):
         path = repo_archive.resolve(repo_path, **kw)
         if path is None:
             if configured:
-                pytest.fail(f"{repo_path}: Storage is configured but resolve returned nothing")
+                pytest.fail(
+                    f"{repo_path}: Storage is configured but resolve returned nothing"
+                )
             pytest.skip(
                 f"{repo_path} is archived in Supabase Storage and Storage is not configured for tests "
                 f"(set {' and '.join(STORAGE_TEST_ENV)} to run this test)"

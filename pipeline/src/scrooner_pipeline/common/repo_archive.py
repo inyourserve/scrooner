@@ -19,9 +19,12 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import gzip
 import hashlib
 import os
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -86,6 +89,66 @@ def _put(storage_path: str, body: bytes) -> None:
     )
     with urllib.request.urlopen(req, timeout=600) as r:
         r.read()
+
+
+# Content-addressed, gzip-compressed objects (the hand-off store, common/handoff.py): the object name is the sha256 of the
+# uncompressed bytes, so an object never changes, is downloaded once per machine and is verified on every read.
+
+
+def object_path(digest: str) -> str:
+    return f"{BUCKET}/cas/{digest[:2]}/{digest}.gz"
+
+
+def _cache_file(digest: str, root: Path) -> Path:
+    return root / ".runs" / "repo-archive" / "cas" / f"{digest}.gz"
+
+
+def _verified(blob: bytes, digest: str, where: str) -> bytes:
+    try:
+        body = gzip.decompress(blob)
+    except (OSError, EOFError) as e:
+        raise RuntimeError(f"repo_archive: {where}: not a gzip object ({e})") from e
+    got = hashlib.sha256(body).hexdigest()
+    if got != digest:
+        raise RuntimeError(f"repo_archive: {where}: sha256 {got} != {digest}")
+    return body
+
+
+def get_object(digest: str, root: Path = ROOT, attempts: int = 3) -> bytes:
+    """The bytes whose sha256 is `digest`, from the local cache or Storage. A missing object raises."""
+    cached = _cache_file(digest, root)
+    if cached.exists():
+        try:
+            return _verified(cached.read_bytes(), digest, str(cached))
+        except RuntimeError as e:  # a damaged cache entry: say so and fetch again
+            print(e, file=sys.stderr)
+    where = object_path(digest)
+    for attempt in range(1, attempts + 1):
+        try:
+            blob = _get(where)
+            break
+        except OSError as e:  # urllib HTTPError/URLError, timeouts
+            gone = isinstance(e, urllib.error.HTTPError) and e.code in (400, 404)
+            if gone or attempt == attempts:
+                raise RuntimeError(
+                    f"repo_archive: cannot read object {where}: {e}"
+                ) from e
+            time.sleep(attempt * 2)
+    body = _verified(blob, digest, where)
+    cached.parent.mkdir(parents=True, exist_ok=True)
+    tmp = cached.with_name(f"{cached.name}.{os.getpid()}.part")
+    tmp.write_bytes(blob)
+    tmp.replace(cached)
+    return body
+
+
+def put_object(body: bytes) -> str:
+    """Upload bytes as a compressed content-addressed object (round-trip checked); returns their sha256."""
+    digest = hashlib.sha256(body).hexdigest()
+    where = object_path(digest)
+    _put(where, gzip.compress(body, 6, mtime=0))
+    _verified(_get(where), digest, where)
+    return digest
 
 
 def resolve(

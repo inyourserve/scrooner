@@ -1,0 +1,28 @@
+name: Hydrate hand-off files
+description: >-
+  Make the resolver / open-shown directories equal the manifest (data-team/strategy/handoff, common/handoff.py).
+  Run it right after checkout in every job that reads them. With an empty manifest it reads nothing and needs no secret.
+inputs:
+  sets:
+    description: Set names, space separated
+    default: resolver open-shown
+  supabase-url:
+    required: true
+  supabase-key:
+    required: true
+runs:
+  using: composite
+  steps:
+    # the objects are content-addressed, so a restored cache is always valid and only changed files are downloaded
+    - if: hashFiles('data-team/strategy/handoff/**') != ''
+      uses: actions/cache@v4
+      with:
+        path: .runs/repo-archive/cas
+        key: handoff-cas-${{ hashFiles('data-team/strategy/handoff/**') }}
+        restore-keys: handoff-cas-
+    - shell: bash
+      env:
+        SUPABASE_URL: ${{ inputs.supabase-url }}
+        SUPABASE_SERVICE_ROLE_KEY: ${{ inputs.supabase-key }}
+        SETS: ${{ inputs.sets }}
+      run: python3 pipeline/src/scrooner_pipeline/common/handoff.py hydrate $SETS

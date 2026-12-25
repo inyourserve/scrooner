@@ -16,6 +16,9 @@ and 'mapped', or maps the element to two data points) is NOT changed and is list
 """
 import collections, csv, glob, os, re, sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'pipeline', 'src'))
+from scrooner_pipeline.common import handoff  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
 MAP = os.path.join(ROOT, 'data-team', '47-fsn-store', 'company_tag_map', 'ranks_1_50.csv')
@@ -25,7 +28,7 @@ csv.field_size_limit(10 ** 8)
 
 
 def newest_resolver():
-    split = sorted(glob.glob(os.path.join(ROOT, 'data-team', 'tags', 'line_map', 'resolver', '*.csv')))
+    split = [str(p) for p in handoff.files(os.path.join(ROOT, 'data-team', 'tags', 'line_map', 'resolver'))]
     return split or sorted(glob.glob(os.path.join(ROOT, 'data-team', 'tags', 'line_map', 'resolver-all110-*.csv')))[-1:]
 
 

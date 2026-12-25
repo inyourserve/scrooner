@@ -123,6 +123,10 @@ jobs:
         shard: ${{ fromJSON(format('[{0}]', inputs.shards)) }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -185,6 +189,10 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -252,6 +260,10 @@ jobs:
         shard: ${{ fromJSON(format('[{0}]', inputs.shards)) }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -310,6 +322,10 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -336,6 +352,10 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true

@@ -31,6 +31,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from scrooner_pipeline.common import handoff
 from scrooner_pipeline.common.rule_flags import rule_enabled
 from scrooner_pipeline.mapper.shown_source import SHOWN_CELL_PATH_RULE
 
@@ -496,7 +497,7 @@ class FlowRunner:
                 "cohort_unsupported",
                 3,
             )
-        if not (
+        if not handoff.ensure(
             self.root / f"data-team/tags/line_map/resolver/{m.ticker}.csv"
         ).is_file():
             if m.cik not in annual_ciks(self.conn, [m.cik]):
@@ -648,6 +649,7 @@ class FlowRunner:
                 {"reason": f"flow line {d4['held']}: a held company files no request"},
             )
         res = self.root / "data-team/tags/line_map/resolver"
+        handoff.ensure(res / f"{m.ticker}.csv")  # the gate reads this file itself
         code, tail = self.run_cmd(
             [
                 "python3",

@@ -6,9 +6,9 @@ against `raw`, writes `core.fact` plus (as-encountered) `core.concept`.
 Scope, decided by checking the golden-8's real data before writing this
 (see doc/learnings/normalizer-day-04-facts.md):
 
-- Only companies NOT in FACT_EXTRACTION_EXCLUDED_CIKS -- TSM (20-F) and ENB
-  (40-F) run through Stages 2a/2b/2c for identity/period/unit structure but
-  doc 09's Day-7 scope note explicitly excludes them from fact extraction,
+- Only companies NOT in FACT_EXTRACTION_EXCLUDED_CIKS (rows of
+  common/company_rules.csv) -- an excluded company runs through Stages 2a/2b/2c for identity/period/unit structure but
+  doc 09's Day-7 scope note explicitly excludes it from fact extraction,
   per doc 02's still-open 20-F/40-F decision.
 - Only facts whose `accn` resolves to a filing already in core.filing (i.e.
   FORM_ALLOWLIST from identity.py: 10-K/10-Q + amendments, 20-F/40-F).
@@ -41,6 +41,7 @@ from scrooner_pipeline.collector.storage import (
     SupabaseStorageClient,
     strip_bucket_prefix,
 )
+from scrooner_pipeline.common import company_rules
 from scrooner_pipeline.common.errors import log_error, safe_rollback
 from scrooner_pipeline.common.history_floor import HISTORY_FLOOR
 from scrooner_pipeline.common.rule_flags import (
@@ -53,9 +54,10 @@ from scrooner_pipeline.normalizer.units import canonicalize_unit
 
 logger = structlog.get_logger()
 
-# doc 09's Day-7 scope note: TSM (20-F, ifrs-full) and ENB (40-F) stay
-# identity/period/unit-only until doc 02's 20-F/40-F decision closes.
-FACT_EXTRACTION_EXCLUDED_CIKS = {"0001046179", "0000895728"}  # TSM, ENB
+# Companies held out of fact extraction (doc 09 Day-7 scope note): rows of common/company_rules.csv.
+FACT_EXTRACTION_EXCLUDED_CIKS = frozenset(
+    company_rules.rows("facts.extraction_excluded")
+)
 
 # Founder decision 2026-10-25 (revised: floor moved 2015 -> 2014-01-01 to keep prior-year inputs): no fact whose period ends before
 # 2014-01-01 is stored. The pre-2015 purge deletes them; without this floor every
