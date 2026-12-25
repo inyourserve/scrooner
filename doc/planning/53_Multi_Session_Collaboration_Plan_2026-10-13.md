@@ -41,7 +41,7 @@ Weakest sector in the top 1,000: Financials (71.4%), then Real Estate (77.3%). B
 
 ### Migration claims
 
-**Next free number: 0152.** 0102-0110 and 0112 are permanently skipped (decision of scrooner-0f, 2026-11-01): they are listed with a reason in `pipeline/db/migrations/SKIPPED.txt`, `scripts/check_migrations.py` accepts exactly those gaps, and any other gap still fails CI. Claims on those numbers are released: anyone writing that work takes the next free number above 0113. 0111 (applied in production) and 0113 (NOT applied) are now files on main. Claim a number here BEFORE writing the file.
+**Next free number: 0155** (0152 and 0153 are claimed by pending files on their branches). 0102-0110 and 0112 are permanently skipped (decision of scrooner-0f, 2026-11-01): they are listed with a reason in `pipeline/db/migrations/SKIPPED.txt`, `scripts/check_migrations.py` accepts exactly those gaps, and any other gap still fails CI. Claims on those numbers are released: anyone writing that work takes the next free number above 0113. 0111 (applied in production) and 0113 (NOT applied) are now files on main. Claim a number here BEFORE writing the file.
 
 | Number | Owner | Purpose | State |
 |---|---|---|---|
@@ -105,6 +105,7 @@ Weakest sector in the top 1,000: Financials (71.4%), then Real Estate (77.3%). B
 | 0149 | Data Engineer (reporting currency, founder decision 2026-12-25) | `raw.fx_rate_h10`: Federal Reserve H.10 daily rates, append-only raw (date, currency, rate, quote basis, series id, source url, fetched_at, sha256); file `pipeline/db/pending/0149_raw_fx_rate_h10.sql` (branch work/reporting-currency); rollback in its header | written, NOT applied |
 | 0150 | Data Engineer (reporting currency, founder decision 2026-12-25) | `analytics.cell_display_state.reporting_currency` column and the badge CHECK widened with kind `converted`; file `pipeline/db/pending/0150_cell_display_reporting_currency.sql` (branch work/reporting-currency); depends on 0140; rollback in its header | written, NOT applied |
 | 0151 | Data Engineer (Reviewer Desk feedback loop, founder "yes build it" 2026-12-25) | new schema `review`: append-only `review.change` (desk writes) and `review.change_status` (pipeline writes), view `review.change_current`, role `review_desk_writer` (NOLOGIN, limit 3; insert/select on change, select on status and current, nothing else); file `pipeline/db/pending/0151_review_desk_feedback_loop.sql`; rollback in its header | written, NOT applied (a new schema and role on the live database need the founder's typed words) |
+| 0154 | Data Engineer (history sources: one owner per source CIK period, ruling 2026-12-25) | `core.company_history_source_no_overlap` also refuses predecessor windows of one source CIK overlapping across companies; refuses to apply while one is stored; file `pipeline/db/pending/0154_history_source_one_owner.sql` (branch fix/dow-history-owner); run after `history_reassign --apply` | written, NOT applied |
 
 ### Applying a migration (ledger rule, 0131)
 
