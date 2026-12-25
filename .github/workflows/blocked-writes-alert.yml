@@ -1,0 +1,46 @@
+name: Blocked canonical_fact writes alert
+
+# The owner guard and the protected-cell guard drop a write without any error. This job fails when either skip table
+# gained a row in the last 24 hours and names them (writer, concept, operation, rows, companies). One read-only query per
+# table on one connection; it writes nothing, so it is not in the heavy-db-jobs group.
+on:
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: "Window in hours"
+        default: "24"
+  schedule:
+    - cron: "47 6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blocked-writes-alert
+  cancel-in-progress: false
+
+jobs:
+  alert:
+    name: Skipped writes in the last day
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: pipeline/uv.lock
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install locked dependencies
+        run: uv sync --project pipeline --locked
+      - name: Read the skip tables (read-only)
+        env:
+          HOURS: ${{ inputs.hours || '24' }}
+        run: uv run --project pipeline python -m scrooner_pipeline.common.blocked_writes --hours "$HOURS"

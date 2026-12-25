@@ -48,6 +48,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from scrooner_pipeline.common.blocked_writes import fail_on_blocked_writes
 from scrooner_pipeline.common import cell_store as cs
 from scrooner_pipeline.common.cell_contract import CellKey
 from scrooner_pipeline.common.rule_flags import rule_enabled, rule_mode
@@ -461,6 +462,7 @@ def _git_commit() -> str | None:
         return None
 
 
+@fail_on_blocked_writes
 def main(argv: list[str] | None = None, environ=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)

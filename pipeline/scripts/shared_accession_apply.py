@@ -45,11 +45,12 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
-import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shared_accession_dryrun import phase_a, phase_b, phase_c  # noqa: E402
 
+from scrooner_pipeline.common.blocked_writes import fail_on_blocked_writes  # noqa: E402
+from scrooner_pipeline.db.connection import connect  # noqa: E402
 from scrooner_pipeline.common.rule_flags import rule_enabled  # noqa: E402
 from scrooner_pipeline.normalizer import shared_accession as sa  # noqa: E402
 
@@ -489,6 +490,7 @@ def rollback(conn, backup_dir: Path) -> dict:
 # ---- main --------------------------------------------------------------------
 
 
+@fail_on_blocked_writes
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument(
@@ -507,7 +509,7 @@ def main() -> int:
     ap.add_argument("--statement-timeout", default="10min")
     args = ap.parse_args()
 
-    conn = psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=30)
+    conn = connect(os.environ["DATABASE_URL"], connect_timeout=30)
     conn.execute(f"set statement_timeout = '{args.statement_timeout}'")
     conn.execute("set timezone = 'UTC'")  # digests compare timestamps as UTC strings
     conn.commit()
