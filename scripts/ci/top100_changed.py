@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Map a git range to the top-100 companies whose resolver rows changed, or to newly added request files.
 
-  top100_changed.py companies BASE HEAD [--summary CSV] [--max N]   -> prints comma-separated company_ids
+  top100_changed.py companies BASE HEAD [--summary CSV] [--warn-above N]   -> prints comma-separated company_ids
   top100_changed.py requests  BASE HEAD                              -> prints space-separated request paths
 
 companies: a company is changed when, in data-team/tags/line_map/resolver-all110-*.csv, any row (keyed by
@@ -9,8 +9,8 @@ cik,ticker,data_point,period_end,grain) was added, removed or has a different va
 resolver_version (a pure version bump with identical rows reruns nothing); or when a per-ticker rules file
 data-team/tags/line_map/<TICKER>.csv changed. Tickers map to company_id through the summary CSV (ticker, company_id).
 A ticker not in the summary is reported on stderr and skipped (never guessed). Shared rules (line_map/rules/*) carry
-no company key and are NOT fanned out. More than --max (default 256, the flow's limit) companies is an error (exit 3),
-never a silent truncation. Empty BASE or an all-zero SHA means no diff is possible: exit 2.
+no company key and are NOT fanned out. Every changed company is printed, however many: more than --warn-above (the served
+population) only warns on stderr, because it points at a wrong diff base. Empty BASE or an all-zero SHA means no diff is possible: exit 2.
 Reads git, and Supabase Storage for a company whose resolver file is held there; no database."""
 
 import argparse
@@ -97,7 +97,13 @@ def changed_tickers(base, head):
     return tickers
 
 
-def companies(base, head, summary, cap):
+# No hard cap. The old --max 256 was the retired flow's matrix limit; nothing fans the ids out into a matrix now, and since
+# 4744abe95 a mapper, fsn_store or proof-rules push queues every served company from stage 3 anyway. As an exit it failed
+# every orchestrator plan once 277 companies had changed since the last successful run (run 51801945964, 2026-12-25).
+SERVED_POPULATION = 5000
+
+
+def companies(base, head, summary, warn_above=SERVED_POPULATION):
     ids = {}
     with open(summary, newline="") as fh:
         for r in csv.DictReader(fh):
@@ -109,9 +115,11 @@ def companies(base, head, summary, cap):
         else:
             print(f"skipped ticker not in summary: {t}", file=sys.stderr)
     out = list(dict.fromkeys(out))
-    if len(out) > cap:
-        print(f"{len(out)} companies exceeds the cap {cap}", file=sys.stderr)
-        sys.exit(3)
+    if len(out) > warn_above:
+        print(
+            f"WARNING {len(out)} changed companies exceeds the served population {warn_above}; check the diff base",
+            file=sys.stderr,
+        )
     return out
 
 
@@ -123,13 +131,13 @@ def main():
     ap.add_argument(
         "--summary", default="data-team/strategy/top100-coverage-summary.csv"
     )
-    ap.add_argument("--max", type=int, default=256)
+    ap.add_argument("--warn-above", type=int, default=SERVED_POPULATION)
     a = ap.parse_args()
     if not valid(a.base) or not valid(a.head):
         print("no usable base/head sha", file=sys.stderr)
         return 2
     if a.mode == "companies":
-        print(",".join(companies(a.base, a.head, a.summary, a.max)))
+        print(",".join(companies(a.base, a.head, a.summary, a.warn_above)))
     else:
         print(
             " ".join(p for p in changed_paths(a.base, a.head, "A") if REQUEST.match(p))

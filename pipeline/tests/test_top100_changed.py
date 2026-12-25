@@ -71,11 +71,22 @@ def test_ticker_rules_file_and_unknown_ticker(repo):
     assert r.stdout.strip() == "22" and "ZZZ" in r.stderr
 
 
-def test_cap_is_an_error_not_a_truncation(repo):
+def test_more_than_256_companies_are_all_printed_never_an_error(repo):
+    """Run 51801945964: 277 changed companies exited 3 ("exceeds the cap 256") and failed every full orchestrator plan."""
+    tickers = [f"T{i:03d}" for i in range(277)]
+    (repo / "s.csv").write_text("ticker,company_id\n" + "".join(f"{t},{i}\n" for i, t in enumerate(tickers)))
+    a = commit(repo, {"x": "1"})
+    b = commit(repo, {f"data-team/tags/line_map/{t}.csv": "t\n" for t in tickers})
+    r = run(repo, "companies", a, b, "--summary", "s.csv")
+    assert r.returncode == 0, r.stderr
+    assert len(r.stdout.strip().split(",")) == 277 and "WARNING" not in r.stderr
+
+
+def test_a_runaway_diff_warns_but_still_prints_every_company(repo):
     a = commit(repo, {"x": "1"})
     b = commit(repo, {RES: base_rows()})
-    r = run(repo, "companies", a, b, "--summary", "s.csv", "--max", "2")
-    assert r.returncode == 3 and r.stdout.strip() == ""
+    r = run(repo, "companies", a, b, "--summary", "s.csv", "--warn-above", "2")
+    assert r.returncode == 0 and r.stdout.strip() == "11,22,33" and "WARNING 3 changed companies" in r.stderr
 
 
 def test_zero_sha_is_refused(repo):

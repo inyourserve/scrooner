@@ -906,6 +906,9 @@ def test_rule_changes_emits_only_changed_companies(lake, tmp_path):
     # a throwaway git repo with the real script: AAA's resolver rows change in the second commit, BBB's do not
     r = tmp_path / "r"
     (r / "scripts/ci").mkdir(parents=True)
+    (r / "pipeline").symlink_to(
+        Path(__file__).parents[2]
+    )  # the script imports common.handoff from here
     (r / "scripts/ci/top100_changed.py").write_text(
         (root / "scripts/ci/top100_changed.py").read_text()
     )
@@ -937,6 +940,45 @@ def test_rule_changes_emits_only_changed_companies(lake, tmp_path):
     out = producers.rule_changes(lake, ms, base, g("rev-parse", "HEAD"), r)
     assert out["company_events"] == 1
     assert lake.execute("select cik from ops.pipeline_event").fetchall() == [("111",)]
+
+
+def test_rule_changes_plans_a_diff_of_277_companies(lake, tmp_path):
+    """Run 51801945964: the script exited 3 above 256 companies, so the plan failed until a run succeeded (none could)."""
+    r = tmp_path / "r"
+    (r / "scripts/ci").mkdir(parents=True)
+    (r / "pipeline").symlink_to(
+        Path(__file__).parents[2]
+    )  # the script imports common.handoff from here
+    (r / "scripts/ci/top100_changed.py").write_text(
+        (Path(__file__).parents[3] / "scripts/ci/top100_changed.py").read_text()
+    )
+    tickers = [f"T{i:03d}" for i in range(1, 278)]
+    (r / "data-team/strategy").mkdir(parents=True)
+    (r / "data-team/strategy/top100-coverage-summary.csv").write_text(
+        "ticker,company_id\n" + "".join(f"{t},{i}\n" for i, t in enumerate(tickers, 1))
+    )
+    (r / "data-team/tags/line_map").mkdir(parents=True)
+    (r / "x").write_text("1")
+
+    def g(*a):
+        return subprocess.run(
+            ["git", *a], cwd=r, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    g("init", "-q")
+    g("config", "user.email", "t@t")
+    g("config", "user.name", "t")
+    g("add", "-A")
+    g("commit", "-qm", "a")
+    base = g("rev-parse", "HEAD")
+    for t in tickers:
+        (r / f"data-team/tags/line_map/{t}.csv").write_text("t\n")
+    g("add", "-A")
+    g("commit", "-qm", "b")
+    ms = [cohort.Member(i, t, i, str(1000 + i)) for i, t in enumerate(tickers, 1)]
+    out = producers.rule_changes(lake, ms, base, g("rev-parse", "HEAD"), r)
+    assert out["company_events"] == 277 and out["outside_cohort"] == 0
+    assert lake.execute("select count(*) from ops.pipeline_event").fetchone()[0] == 277
 
 
 # ---- publish script ----------------------------------------------------------------------------------------------
@@ -1002,7 +1044,9 @@ def test_publish_commits_only_named_files_and_retries_the_push(tmp_path, monkeyp
         return real_git(repo_, *a, check=check)
 
     pub_mod.git = racing_git
-    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "step_output"))  # the dispatch of the judge reads it
+    monkeypatch.setenv(
+        "GITHUB_OUTPUT", str(tmp_path / "step_output")
+    )  # the dispatch of the judge reads it
     out = pub_mod.publish(
         repo, tmp_path / "parts", "run-url", retries=3, sleep=lambda s: None
     )
@@ -2913,6 +2957,8 @@ def test_stale_resolve_replans_served_companies_missing_a_template_point_their_r
         "events": 1,
         "missing_points": 2,
         "by_rank": {"1-100": 2},
+        "checked": 3,
+        "candidates": 3,
     }
     sha = versions.resolver_rows_sha("BBB", tmp_path)
     assert (
@@ -3044,6 +3090,99 @@ def test_stale_resolve_replans_a_company_whose_stored_value_is_older_than_its_re
 def test_stale_resolve_is_a_no_op_without_the_analytics_tables(lake, tmp_path):
     ms = [cohort.Member(1, "AAA", 1, "111")]
     assert producers.stale_resolves(lake, ms, tmp_path)["events"] == 0
+
+
+def _three_stale_companies(lake, tmp_path):
+    lake.execute(
+        "create schema if not exists analytics; "
+        "create table analytics.company_data_point_template (company_id bigint, data_point text, in_template boolean, template_version text); "
+        "create table analytics.canonical_concept (id bigint primary key, name text); "
+        "create table analytics.canonical_fact (id bigserial primary key, company_id bigint, canonical_concept_id bigint, period_id bigint)"
+    )
+    ms = []
+    for cid, tk in enumerate(("AAA", "BBB", "CCC"), 1):
+        cik = str(cid) * 3
+        lake.execute(
+            "insert into analytics.company_data_point_template values (%s,'revenue',true,'catalog-x')",
+            (cid,),
+        )
+        lake.execute(
+            "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at) "
+            "values (%s,3,'{}','{}',md5(%s) || md5(%s),'done',now())",
+            (cik, cik, cik),
+        )
+        lake.execute(
+            "insert into ops.company_served_version (cik, versions, versions_hash, work_item_id) "
+            "select cik, '{}', versions_hash, id from ops.work_item where cik = %s",
+            (cik,),
+        )
+        _resolver_file(tmp_path, tk, [("revenue", "2020-12-31", "mapped", "10")])
+        ms.append(cohort.Member(cid, tk, cid, cik))
+    return ms
+
+
+def _stale_ciks(lake):
+    return [
+        r[0]
+        for r in lake.execute(
+            "select cik from ops.pipeline_event where source = 'stale_resolve' order by id"
+        )
+    ]
+
+
+def test_stale_resolve_stops_at_its_budget_and_rotates_its_start(lake, tmp_path):
+    ms = _three_stale_companies(lake, tmp_path)
+    out = producers.stale_resolves(lake, ms, tmp_path, chunk=1, budget_s=0, offset=0)
+    assert (out["checked"], out["candidates"], out["events"]) == (1, 3, 1)
+    producers.stale_resolves(lake, ms, tmp_path, chunk=1, budget_s=0, offset=2)
+    assert _stale_ciks(lake) == ["111", "333"]
+
+
+def test_stale_resolve_keeps_emitted_events_when_a_chunk_is_cancelled(
+    lake, tmp_path, monkeypatch, capsys
+):
+    """Run 51801945964: the events were emitted only after every read, so one cancelled chunk dropped all of them.
+    A chunk is retried once; the second cancel is an error in the plan JSON and a GitHub annotation."""
+    ms = _three_stale_companies(lake, tmp_path)
+    real, calls = producers._stale_inputs, []
+
+    def flaky(conn, ids, drift, timeout_ms):
+        calls.append(ids[0])
+        if ids == [2]:
+            raise psycopg.errors.QueryCanceled("statement timeout")
+        return real(conn, ids, drift, timeout_ms)
+
+    monkeypatch.setattr(producers, "_stale_inputs", flaky)
+    out = producers.stale_resolves(lake, ms, tmp_path, chunk=1, offset=0)
+    assert calls == [1, 2, 2]
+    assert out["events"] == 1 and out["checked"] == 1
+    assert out["error"].startswith("QueryCanceled")
+    assert _stale_ciks(lake) == ["111"]
+    assert "::error title=stale_resolve incomplete::" in capsys.readouterr().err
+
+
+def test_a_cancelled_producer_is_retried_once_then_annotated(capsys):
+    from scrooner_pipeline.orchestrator.__main__ import guarded_producer
+
+    class _Conn:
+        def rollback(self):
+            pass
+
+    calls = []
+
+    def once():
+        calls.append(1)
+        if len(calls) == 1:
+            raise psycopg.errors.QueryCanceled("statement timeout")
+        return 3
+
+    assert guarded_producer("new_filings", once, _Conn()) == 3
+
+    def always():
+        raise psycopg.errors.QueryCanceled("statement timeout")
+
+    assert "error" in guarded_producer("new_filings", always, _Conn())
+    assert "::error title=producer new_filings failed::" in capsys.readouterr().err
 
 
 def test_stage_subprocess_timeout_is_capped_by_the_run_wall_clock(monkeypatch):
@@ -3254,9 +3393,7 @@ def test_sweep_closes_queue_rows_of_dead_letters_resolved_elsewhere(conn):
     assert conn.execute(open_rows).fetchone()[0] == 0
 
 
-def test_sweep_promotes_a_reprove_queued_while_it_was_planning(
-    conn, monkeypatch
-):
+def test_sweep_promotes_a_reprove_queued_while_it_was_planning(conn, monkeypatch):
     """A re-prove queued between the sweep reading the blocked companies and planning one of them (it once raised
     AttributeError). The sweep's full-flow event now upgrades that queued item: one pass serves both."""
     real = planner.emit_event
