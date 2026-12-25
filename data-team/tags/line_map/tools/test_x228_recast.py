@@ -1,0 +1,126 @@
+"""X228-X230: X87 picks the filing (latest 10-K column), X140 asks whether its line is the same concept as OUR definition.
+Values and accessions are the real filings' (FILING-CHECKED, sec.gov R pages, 2026-12-26):
+  GILD FY2019 R&D: FY2020 10-K 0000882095-21-000008 R4 prints R&D 4,055 and acquired IPR&D 5,051 on its own line (own print 9,106)
+  MRK FY2019 cfo: FY2021 10-K 0000310158-22-000003 R9 prints continuing 8,884 and discontinued 4,556, no total (own total 13,440)
+  PFE FY2020 revenue R3 of 0000078003-23-000024; FY2016-17 DPS declared (R155 of 0000078003-19-000015) 1.22 / 1.30
+  PFE FY2015 total assets R4 of 0000078003-17-000014 167,381; FY2017 cfi 4,740; MRK FY2020 taxes R99 of 0001628280-23-005061 2,740
+  LRCX FY2017 cfi R6 of 0000707549-19-000124 (2,052,829K); JNJ FY2015 cf_ap_change 287; MA FY2016 sbc 149"""
+import os, sys
+from decimal import Decimal as D
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import resolve_all
+from scrooner_pipeline.mapper import cell_rules
+from scrooner_pipeline.metrics import registry
+
+
+def _rows(dp, own_tag, own, later_tag, later_own, own_year=2019, later_year=2021, loc='R4.htm:11'):
+    mk = lambda y, acc, tag, v: dict(cik='1', ticker='X', data_point=dp, period_end=f'{y}-12-31', accession=acc, status='mapped', value=v,
+                                     tags=tag, nodes=f'{tag}={v} [{loc}]', column='own', flags='', why='')
+    return [mk(own_year, 'OWN', own_tag, own), mk(later_year, 'LATER', later_tag, later_own)]
+
+
+def _face(stmt, *tags):
+    return [dict(a='LATER', lines='~'.join(f'{stmt}|4|{i}|{t}|0|0|role|label|1' for i, t in enumerate(tags)))]
+
+
+def _run(rows, facts, face, year, qtrs=4):
+    comp = {'LATER': '~'.join(f'{t}|{qtrs}|{v}|{year}-12-31' for t, v in facts)}
+    return resolve_all.apply_latest_print(rows, comp, face)[0]
+
+
+RD, RDX = 'ResearchAndDevelopmentExpense', 'ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost'
+CFO, CONT, DISC = cell_rules.SECTION_TOTALS['cfo']
+
+
+def test_gild_rd_takes_the_latest_line_that_matches_our_definition():
+    rows = _rows('research_and_development', RD, '9106000000', RDX, '5039000000', later_year=2020)
+    r = _run(rows, [(RDX, 4055000000)], _face('IS', RDX), 2019)
+    assert r['value'] == D(4055000000) and r['accession'] == 'LATER' and r['status'] == 'mapped' and r['tags'] == RDX
+
+
+def test_gild_rd_keeps_the_own_print_while_the_own_element_is_still_reported():
+    rows = _rows('research_and_development', RD, '9106000000', RDX, '5039000000', later_year=2020)
+    r = _run(rows, [(RDX, 4055000000), (RD, 9106000000)], _face('IS', RDX, RD), 2019)
+    assert r['value'] == '9106000000'
+
+
+def test_an_element_change_outside_our_definition_keeps_the_own_print():
+    rows = _rows('net_income', 'NetIncomeLoss', '1692000000', 'ProfitLoss', '1', later_year=2020)
+    assert _run(rows, [('ProfitLoss', 1784000000)], _face('IS', 'ProfitLoss'), 2019)['value'] == '1692000000'
+
+
+def test_mrk_cfo_is_continuing_plus_discontinued_from_the_latest_column_even_when_it_ties():
+    rows = _rows('cfo', CFO, '13440000000', CONT, '13122000000', loc='R8.htm:20')
+    r = _run(rows, [(CONT, 8884000000), (DISC, 4556000000)], _face('CF', CONT, DISC), 2019)
+    assert r['value'] == D(13440000000) and r['status'] == 'component_sum' and r['accession'] == 'LATER'
+    assert cell_rules.SECTION_SUM_BADGE in r['flags'].split(';')
+    badge = registry.badge_for('cfo', 'general', {'decision': r['status'], 'flags': r['flags'], 'nodes': r['nodes']})
+    assert badge == cell_rules.SECTION_SUM_BADGE
+
+
+@pytest.mark.parametrize('facts', [[(CONT, 8884000000)], [(DISC, 4556000000)]])
+def test_cfo_keeps_the_original_total_when_the_latest_column_lacks_a_part(facts):
+    rows = _rows('cfo', CFO, '13440000000', CONT, '13122000000', loc='R8.htm:20')
+    r = _run(rows, facts, _face('CF', CONT, DISC), 2019)
+    assert r['value'] == '13440000000' and r['accession'] == 'OWN'
+
+
+def test_lrcx_continuing_tagged_total_follows_the_later_total_element():
+    T, C, _ = cell_rules.SECTION_TOTALS['cash_flow_investing']
+    rows = _rows('cash_flow_investing', C, '-2058613000', T, '1', own_year=2017, later_year=2019)
+    r = _run(rows, [(T, -2052829000)], _face('CF', T), 2017)
+    assert r['value'] == D(-2052829000) and r['status'] == 'mapped'
+
+
+def test_pfe_revenue_follows_the_total_revenues_re_tag():
+    old = 'RevenueFromContractWithCustomerExcludingAssessedTax'
+    rows = _rows('revenue', old, '41908000000', 'Revenues', '58496000000', own_year=2020, later_year=2022)
+    assert _run(rows, [('Revenues', 41651000000)], _face('IS', 'Revenues'), 2020)['value'] == D(41651000000)
+
+
+@pytest.mark.parametrize('year,own,declared', [(2016, '1.2000', '1.2200'), (2017, '1.2800', '1.3000')])
+def test_pfe_dividends_per_share_is_declared_not_cash_paid(year, own, declared):
+    paid, dec = 'CommonStockDividendsPerShareCashPaid', 'CommonStockDividendsPerShareDeclared'
+    rows = _rows('dividends_per_share', paid, own, dec, '1.4600', own_year=year, later_year=year + 2, loc='NOTE')
+    r = _run(rows, [(dec, declared)], [], year)
+    assert r['value'] == D(declared) and r['tags'] == dec
+
+
+def test_ma_sbc_takes_the_cash_flow_add_back_over_the_note_expense():
+    note, face = 'AllocatedShareBasedCompensationExpense', 'ShareBasedCompensation'
+    rows = _rows('sbc', note, '148000000', face, '1', own_year=2016, later_year=2018, loc='NOTE')
+    rows[1]['nodes'] = f'{face}=1 [R8.htm:6]'
+    r = _run(rows, [(face, 149000000), (note, 148000000)], _face('CF', face), 2016)
+    assert r['value'] == D(149000000) and r['tags'] == face
+
+
+def test_x229_a_narratives_rounded_copy_does_not_block_the_precise_figure():
+    assert cell_rules.finest_print([D(167381000000), D(167000000000)]) == D(167381000000)
+    assert cell_rules.finest_print([D(2700000000), D(2740000000)]) == D(2740000000)
+    assert cell_rules.finest_print([D(2740000000), D(3100000000)]) is None
+    rows = _rows('total_assets', 'Assets', '167460000000', 'Assets', '171615000000', own_year=2015, later_year=2016, loc='R4.htm:15')
+    r = _run(rows, [('Assets', 167381000000), ('Assets', 167000000000)], _face('BS', 'Assets'), 2015, qtrs=0)
+    assert r['value'] == D(167381000000)
+
+
+def test_x230_a_face_figure_at_the_statements_scale_is_a_restatement_not_a_rounded_copy():
+    T = 'NetCashProvidedByUsedInInvestingActivities'
+    other = 'NetCashProvidedByUsedInFinancingActivities'
+    mk = lambda: _rows('cash_flow_investing', T, '-4741000000', T, '1', own_year=2017, later_year=2018, loc='R9.htm:31')
+    r = _run(mk(), [(T, -4740000000), (other, -6572000000)], _face('CF', T, other), 2017)
+    assert r['value'] == D(-4740000000)
+    # the later statement prints in tens of millions or coarser: -4,740 is then its rounding of 4,741
+    r = _run(mk(), [(T, -4740000000), (other, -6570000000)], _face('CF', T, other), 2017)
+    assert r['value'] == '-4741000000'
+
+
+def test_jnj_a_working_capital_line_served_badged_follows_the_latest_print():
+    T = 'IncreaseDecreaseInAccountsPayableAndAccruedLiabilities'
+    rows = _rows('cf_ap_change', T, '-3000000', T, '2725000000', own_year=2015, later_year=2017, loc='R8.htm:15')
+    comp = {'LATER': f'{T}|4|287000000|2015-12-31'}
+    other = [dict(rows[0], data_point='cfo'), dict(rows[1], data_point='cfo')]
+    out = resolve_all.apply_badged_latest_print(rows + other, comp, _face('CF', T), {id(rows[0])})
+    assert out[0]['value'] == D(287000000) and out[2]['value'] == '-3000000'   # only the rows served badged
