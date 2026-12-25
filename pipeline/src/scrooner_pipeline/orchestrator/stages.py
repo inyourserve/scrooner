@@ -52,6 +52,23 @@ TRANSIENT = re.compile(
     r"OperationalError|PoolTimeout",
     re.I,
 )
+NETWORK = re.compile(
+    r"ConnectError|NetworkError|RemoteProtocolError|ReadError|TimeoutException", re.I
+)
+
+
+def _accessions(versions) -> set[str]:
+    """Every accession the item's merged events name (versions: {cause: [event versions, ...]})."""
+    out: set[str] = set()
+    if isinstance(versions, dict):
+        for k, v in versions.items():
+            out |= set(v) if k == "accessions" else _accessions(v)
+    elif isinstance(versions, list):
+        for v in versions:
+            out |= _accessions(v)
+    return out
+
+
 FLOW_STAGE = {11: 3, 12: 3, 21: 3, 22: 3, 31: 4, 41: 4}
 # a flow exit whose permanent error class is named (not exit_<n>): the exception queue groups by it
 FLOW_ERROR_CLASS = {22: "tagmap_plan_error"}
@@ -316,7 +333,7 @@ class FlowRunner:
         built = d / "companies" / "ciks.txt"
         ciks = built.read_text().strip() if built.exists() else ""
         if not ciks:
-            return StageResult("done", {"built": 0})
+            return self._ingest_result(item, d / "nightly.json", 0)
         code, tail = self.run_cmd(
             [
                 *self.fsn,
@@ -335,7 +352,104 @@ class FlowRunner:
         )
         if code != 0:
             raise classify(code, tail, 1)
-        return StageResult("done", {"built": len(ciks.split(","))})
+        return self._ingest_result(item, d / "nightly.json", len(ciks.split(",")))
+
+    def _ingest_result(self, item: Item, report: Path, built: int) -> StageResult:
+        """Stage 1 is done only when the accessions it was asked for are in fsn.filing (2026-12-25: exit code alone
+        recorded done on 1,486 rows that built nothing). A miss a retry can fix (deferred, network, built but not
+        loaded) is Transient; a miss a retry cannot fix (the filing will not convert, or the nightly never selects
+        it) gets an ops.exception_queue row and the stage is recorded skipped, so the company's loaded filings still
+        go through the later stages."""
+        if not report.is_file():
+            raise Permanent(
+                f"the nightly exited 0 without its report {report.name}",
+                "no_ingest_report",
+                1,
+            )
+        data = json.loads(report.read_text())
+        selected = {f["accession"] for f in data.get("filings", [])}
+        expected = sorted(selected | _accessions(item.versions))
+        have = {
+            r[0]
+            for r in self.conn.execute(
+                "select accession from fsn.filing where accession = any(%s)",
+                (expected,),
+            ).fetchall()
+        }
+        missing = [a for a in expected if a not in have]
+        unselected = [a for a in missing if a not in selected]
+        if unselected:
+            out_of_window = self._excluded_accessions(item.cik, unselected)
+            missing = [a for a in missing if a not in out_of_window]
+        if not missing:
+            return StageResult("done", {"built": built, "checked": len(expected)})
+        errors = {f["accession"]: f["error"] for f in data.get("failed", [])}
+        deferred = {f["accession"] for f in data.get("deferred", [])}
+        retry: dict[str, str] = {}
+        dead: dict[str, str] = {}
+        for a in missing:
+            if a in deferred:
+                retry[a] = "deferred by the fetch budget"
+            elif a in errors:
+                fixable = TRANSIENT.search(errors[a]) or NETWORK.search(errors[a])
+                (retry if fixable else dead)[a] = f"build failed: {errors[a]}"
+            elif a in selected:
+                retry[a] = "built but not in fsn.filing after the load"
+            else:
+                dead[a] = (
+                    "not selected by the nightly (no periodic core.filing row of this company since 2014)"
+                )
+        if retry:
+            raise Transient(
+                f"ingest_miss: {len(retry)} of {len(expected)} accessions not in fsn.filing: "
+                + "; ".join(f"{a} ({why[:200]})" for a, why in sorted(retry.items())),
+                "transient",
+                1,
+            )
+        self._queue_ingest_miss(item, dead)
+        return StageResult(
+            "skipped",
+            {"reason": "ingest_miss", "built": built, "missing": dead},
+        )
+
+    def _excluded_accessions(self, cik: str, accessions: list[str]) -> set[str]:
+        """Filings inside one of the company's 'exclude' history windows: another entity's, never loaded."""
+        if (
+            self.conn.execute(
+                "select to_regclass('core.company_history_source')"
+            ).fetchone()[0]
+            is None
+        ):
+            return set()
+        rows = self.conn.execute(
+            """select f.accession_number from core.filing f
+               join core.company c on c.id = f.company_id
+               join core.company_history_source h on h.company_id = c.id and h.relation = 'exclude'
+                    and f.period_of_report between h.valid_from and h.valid_to
+               where c.cik = %s and f.accession_number = any(%s)""",
+            (cik.zfill(10), accessions),
+        ).fetchall()
+        return {r[0] for r in rows}
+
+    def _queue_ingest_miss(self, item: Item, missing: dict[str, str]) -> None:
+        from scrooner_pipeline.certification import exception_queue as eq
+
+        eq.load(
+            self.conn,
+            [
+                eq.Row(
+                    idempotency_key=f"DEAD_LETTER|{item.cik}|ingest_miss|{accession}",
+                    kind="DEAD_LETTER",
+                    cell_key=f"cik:{item.cik}",
+                    root_cause_family="ingest:not_in_fsn_store",
+                    owner_lane="data_engineer",
+                    cik=item.cik,
+                    detail=f"{accession}: {why[:500]}",
+                )
+                for accession, why in sorted(missing.items())
+            ],
+            True,
+        )
 
     def stage2(self, item: Item) -> StageResult:
         return StageResult(
