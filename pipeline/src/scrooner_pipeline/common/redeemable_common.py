@@ -56,6 +56,46 @@ _NOT_COMMON_MEMBER = re.compile(
     re.IGNORECASE,
 )
 
+# a class member that says the shares ARE the redeemable ones ("...SubjectToPossibleRedemption", "Redeemable...")
+_REDEEMABLE_MEMBER = re.compile(r"subjectto\w*redemption|redeemable", re.IGNORECASE)
+_NOT_REDEEMABLE_MEMBER = re.compile(r"notsubject|nonredeem", re.IGNORECASE)
+
+
+class Signal(str):
+    """The signal text, plus the redeemable share count when the filing tags one (None: only the amount is tagged)."""
+
+    shares: Decimal | None = None
+
+    def __new__(cls, text: str, shares: Decimal | None = None) -> Signal:
+        s = super().__new__(cls, text)
+        s.shares = shares
+        return s
+
+
+def sum_includes_redeemable(
+    signal: str, shown: Decimal, parts: Iterable[tuple[str, Decimal]]
+) -> bool:
+    """True when the shown share count is a sum of the filing's printed parts and one part is the redeemable class itself
+    (ADAC: 28,750,000 = CommonClassB 5,750,000 + ...SubjectToPossibleRedemption 23,000,000). `parts`: (element[member],
+    value). The redeemable part must equal the tagged redeemable count when there is one. Anything else is False and the
+    hold stands (CSTAF: 7,750,000 of Class A + Class B, the 2,367,684 public shares left out). Pure."""
+    parts = list(parts)
+    if not parts or sum((v for _, v in parts), Decimal(0)) != shown:
+        return False
+    count = getattr(signal, "shares", None)
+    for name, value in parts:
+        member = name.partition("[")[2]
+        if (
+            member
+            and _REDEEMABLE_MEMBER.search(member)
+            and not _NOT_REDEEMABLE_MEMBER.search(member)
+            and value > 0
+            and (count is None or value == count)
+        ):
+            return True
+    return False
+
+
 # (ddate, tag, segments, value): segments is fsn.dim.segments ('' undimensioned), e.g. 'ClassOfStock=CommonClassA;'
 Fact = tuple[date, str, str, Decimal]
 
@@ -97,11 +137,19 @@ def signal_at(facts: Iterable[Fact], sic: str | None, d: date) -> str | None:
     if not blank_check:
         return None
     if shares_common > 0:
-        return f"{SHARES_TAG} {shares_common:,} (common class member) at {d}"
+        return Signal(
+            f"{SHARES_TAG} {shares_common:,} (common class member) at {d}",
+            shares_common,
+        )
     if shares_undim > shares_pref:
-        return f"{SHARES_TAG} {shares_undim - shares_pref:,} undimensioned, not explained by preferred, at {d}"
+        return Signal(
+            f"{SHARES_TAG} {shares_undim - shares_pref:,} undimensioned, not explained by preferred, at {d}",
+            shares_undim - shares_pref,
+        )
     if amount > 0:
-        return f"SIC 6770 and temporary equity carrying amount {amount:,} at {d}"
+        return Signal(
+            f"SIC 6770 and temporary equity carrying amount {amount:,} at {d}"
+        )
     return None
 
 
