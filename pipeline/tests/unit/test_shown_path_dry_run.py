@@ -382,3 +382,42 @@ def test_run_stages_logs_timings_and_keeps_partial_rows(monkeypatch):
         "off:calculate",
         "off:growth",
     }
+
+
+@pytest.mark.unit
+def test_classify_candidate_uses_the_base_data_point_name_and_the_window():
+    """M3 blockers 2026-12-25: ~1,600 lost rows read 'revenue_sanity_resolved:no_display_state_row' because the classifier
+    looked the display state up as 'revenue_sanity' (it is keyed 'revenue'); the cells were in fact OPEN. A period before
+    2015 is outside the display window, not a missing row. A served input is not a reason."""
+    fy_end = date(2023, 12, 31)
+    cand = (7, "revenue_sanity_resolved", date(2023, 1, 1), fy_end, "duration")
+    display = {(7, "revenue", "FY", fy_end): ("OPEN", None)}
+    assert dr.classify_candidate(cand, set(), display, {}, {7}) == "not_shown:OPEN"
+    assert (
+        dr.classify_candidate(
+            (7, "gross_profit_resolved", date(2023, 1, 1), fy_end, "duration"),
+            set(),
+            {(7, "gross_profit", "FY", fy_end): ("SHOWN_VALUE", None)},
+            {(7, "gross_profit", "FY", fy_end): "DISAGREE"},
+            {7},
+        )
+        == "not_proven:DISAGREE"
+    )
+    old = (7, "net_income_resolved", date(2014, 1, 1), date(2014, 12, 31), "duration")
+    assert (
+        dr.classify_candidate(old, set(), {}, {}, {7}) == "before_2015_display_window"
+    )
+    assert (
+        dr.classify_candidate(cand, {(7, cand[1], cand[2], cand[3])}, display, {}, {7})
+        == "served"
+    )
+
+
+@pytest.mark.unit
+def test_base_name_is_the_python_twin_of_base_name_sql():
+    from scrooner_pipeline.common.cell_contract import base_name
+
+    assert base_name("revenue_sanity_resolved") == "revenue"
+    assert base_name("operating_income_resolved") == "operating_income"
+    assert base_name("revenue") == "revenue"
+    assert base_name("total_debt_resolved") == "total_debt"

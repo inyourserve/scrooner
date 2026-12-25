@@ -768,3 +768,37 @@ def test_sync_queues_live_open_cells_without_the_coverage_file(db, tmp_path):
         "infile": ("OPEN", "REASON:structural_not_presented"),
         "dis": ("DISAGREE", "identity_break"),
     }
+
+
+def test_live_queue_skips_quarter_cells_but_keeps_year_cells(db, tmp_path):
+    """2026-12-25 M3 blockers: 271 OPEN quarter_instant_never_derived total_debt cells (grain I at a quarter end) and every OPEN
+    grain Q cell landed in the queue of certified companies. A quarter cell never gets a queue row (OPEN or DISAGREE); an OPEN
+    FY cell and an OPEN year-end instant (an I row whose period end is also an FY row's) are unchanged. Fails without
+    NOT_QUARTER_CELL_SQL."""
+    _proof_stubs(db)
+    rows = [
+        ("rev", "2020-12-31", "FY"),  # year cell: queued
+        ("debt", "2020-12-31", "I"),  # year-end instant (an FY row ends there): queued
+        ("debt", "2020-09-30", "I"),  # quarter-end instant: skipped
+        ("rev", "2020-09-30", "Q"),  # quarter cell: skipped
+        ("rev2", "2020-09-30", "Q"),  # quarter DISAGREE: skipped
+    ]
+    for dp, pe, g in rows:
+        db.execute(
+            "insert into analytics.cell_display_state values (7, %s, %s, %s, 'OPEN')",
+            (dp, pe, g),
+        )
+    db.execute(
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, reason_code)"
+        " values (7, 'rev2', 'Q', '2020-09-30', 'DISAGREE', 'identity_break'),"
+        " (7, 'debt', 'I', '2020-09-30', 'OPEN', 'quarter_instant_never_derived')"
+    )
+    db.commit()
+    eq.sync(db, _tree(tmp_path, []))
+    got = {
+        (r[0], r[1])
+        for r in db.execute(
+            "select data_point, cell_key from ops.exception_queue where closed_at is null"
+        ).fetchall()
+    }
+    assert got == {("rev", "rev|FY|2020-12-31"), ("debt", "debt|I|2020-12-31")}
