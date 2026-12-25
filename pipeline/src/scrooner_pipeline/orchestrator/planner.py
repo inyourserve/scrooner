@@ -387,23 +387,28 @@ def _plan_one(
         outcome = "blocked_on_ingest" if blocked else "queued"
     else:
         wid, old_stage, causes, old_versions, old_status = queued
+        promote = False
         if has_flag(old_versions, "proof_only") != has_flag(ev_versions, "proof_only"):
-            # a re-prove (stage 4 only) and a full flow never share an item: the flow would be skipped or the re-prove
-            # would write served values. The event stays unplanned for the next run, after the queued item is done.
-            if not (
-                cause == "rule_version"
-                and "canary" in ev_versions
-                and has_flag(old_versions, "proof_only")
-                and not has_flag(ev_versions, "proof_only")
-            ):
+            # a queued full flow never takes a re-prove: it stays unplanned for the next run, after the item is done.
+            if not has_flag(old_versions, "proof_only"):
                 return "deferred"
-            # A canary event meeting a queued re-prove: the canary gate needs a FULL flow result for this company, and the
-            # re-prove can only run after the gate (deadlock: 2026-11-30 .. 12-05 every canary run had no evidence for the
-            # 6 canaries holding a stale proof_only item). A full flow from stage 3 includes stage 4, so it satisfies the
-            # re-prove: promote the item (drop the proof_only flag, keep the re-prove entries as history).
+            # A full-flow event meeting a queued, unclaimed re-prove: a full flow from stage 3 includes stage 4, so one
+            # pass satisfies both. Deferring it cost each company a second pass (341 of 423 events, 2026-12-25), and the
+            # re-prove does not refresh fsn.filing_check; a canary event deadlocked behind it (2026-11-30 .. 12-05).
+            # Promote the item (drop the proof_only flag, keep the re-prove entries as history). The row is locked by the
+            # select above and a claim skips locked rows, so a worker gets either the re-prove or the promoted item.
+            promote = True
             old_versions = _strip_flag(old_versions, "proof_only")
         merged = _merge_versions(old_versions, cause, ev_versions)
         new_stage = min(old_stage, from_stage, key=stage_index)
+        if promote:
+            # never start a flow at stage 4 or later: stage 4 reads the result line stage 3 writes. Checkpoints of an
+            # earlier re-prove attempt must not make the flow skip its own stage 4.
+            new_stage = min(new_stage, 3, key=stage_index)
+            conn.execute(
+                "delete from ops.work_item_stage where work_item_id = %s and stage >= 3",
+                (wid,),
+            )
         if merged != queued[3] or new_stage != old_stage:
             conn.execute(
                 """update ops.work_item set versions = %s::jsonb, versions_hash = %s, from_stage = %s,

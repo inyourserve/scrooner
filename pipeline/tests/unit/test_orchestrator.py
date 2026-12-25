@@ -139,7 +139,9 @@ def test_rule_event_targets_only_affected_companies_and_never_fans_out(conn):
     )
 
 
-def test_a_plan_with_no_usage_index_leaves_an_all_company_rule_event_for_the_full_plan(conn):
+def test_a_plan_with_no_usage_index_leaves_an_all_company_rule_event_for_the_full_plan(
+    conn,
+):
     """The tickers and reprove plans call plan_events(conn, None, cohort=...). They must not consume a '*' rule event
     (2026-12-04..25: 9 of 9 proof-rule bumps were marked 'unscoped' by such plans and reached no company).
     Mutation: drop `and (cik <> '*' or %s)` and the event is planned as unscoped here."""
@@ -2196,11 +2198,11 @@ def test_a_concurrent_planner_that_wins_the_insert_race_makes_the_loser_merge(co
     assert labels == {"winner", "a"}
 
 
-def test_a_canary_event_promotes_a_queued_reprove_to_a_full_flow_other_full_events_still_defer(
+def test_any_full_flow_event_promotes_a_queued_reprove(
     lake,
 ):
     """2026-11-30..12-05: six canaries held a pending proof_only item, the canary event was deferred, the canary run had no
-    evidence for them and the gate blocked every run. A canary event now promotes the item (a full flow includes stage 4)."""
+    evidence for them and the gate blocked every run. Any full-flow event now promotes the item (a full flow includes stage 4)."""
     queue(lake, "1", from_stage=4)
     lake.execute(
         "update ops.work_item set versions = %s::jsonb where cik = '1'",
@@ -2214,15 +2216,12 @@ def test_a_canary_event_promotes_a_queued_reprove_to_a_full_flow_other_full_even
         cause="rule_version",
         versions={"rule": "resolver:AAA", "from_stage": 3},
         source="t",
-    )  # an ordinary full-flow event still defers
+    )  # an ordinary full-flow event
     rep = planner.plan_events(lake)
-    assert (
-        rep.events == 1
-        and lake.execute(
-            "select count(*) from ops.pipeline_event where planned_at is null"
-        ).fetchone()[0]
-        == 1
-    )
+    assert rep.events == 1 and rep.merged == 1
+    assert lake.execute(
+        "select from_stage, versions::text like '%%proof_only%%' from ops.work_item where cik = '1'"
+    ).fetchall() == [(3, False)]
     store.emit_event(
         lake,
         cik="1",
@@ -2936,3 +2935,55 @@ def test_a_producer_failing_with_any_exception_does_not_stop_the_plan(capsys):
     assert conn.rolled_back == 1
     assert "WARNING producer stale_resolve failed" in capsys.readouterr().err
     assert guarded_producer("ok", lambda: 7, conn) == 7
+
+
+def _queue_reprove(conn, cik):
+    store.emit_event(
+        conn,
+        cik=cik,
+        cause="rule_version",
+        versions={"rule": "proof:x", "proof_only": True, "from_stage": 4},
+        source="t",
+    )
+    planner.plan_events(conn)
+
+
+def test_full_flow_event_upgrades_a_queued_reprove_item(lake):
+    _queue_reprove(lake, "111")
+    wid = lake.execute("select id from ops.work_item").fetchone()[0]
+    lake.execute(
+        "insert into ops.work_item_stage (work_item_id, stage, stage_name, status, attempt, detail) "
+        "values (%s, 4, 'prove', 'done', 0, '{}')",
+        (wid,),
+    )
+    lake.execute("update ops.work_item set status = 'retry_wait'")
+    ev(lake, "111", "rule_version", stale_resolve={"template": "t1"}, from_stage=5)
+    rep = planner.plan_events(lake)
+    assert rep.merged == 1
+    row = lake.execute(
+        "select id, from_stage, versions, status from ops.work_item"
+    ).fetchall()
+    assert len(row) == 1 and row[0][0] == wid and row[0][1] == 3
+    assert not worker.has_flag(row[0][2], "proof_only")
+    assert len(row[0][2]["rule_version"]) == 2  # both events, one pass
+    # the flow must run its own stage 4, not skip it for the earlier re-prove checkpoint
+    assert not lake.execute("select 1 from ops.work_item_stage").fetchall()
+
+
+def test_full_flow_event_leaves_a_running_reprove_alone(lake):
+    _queue_reprove(lake, "111")
+    lake.execute(
+        "update ops.work_item set status = 'running', locked_by = 'w', lease_expires_at = now() + interval '1 hour'"
+    )
+    before = lake.execute("select from_stage, versions from ops.work_item").fetchone()
+    ev(lake, "111", "rule_version", stale_resolve={"template": "t1"})
+    planner.plan_events(lake)
+    assert (
+        lake.execute(
+            "select from_stage, versions from ops.work_item where status = 'running'"
+        ).fetchone()
+        == before
+    )
+    assert lake.execute(
+        "select from_stage from ops.work_item where status = 'pending'"
+    ).fetchall() == [(3,)]
