@@ -38,9 +38,12 @@ def _run(monkeypatch, on, shown):
 
 
 @pytest.mark.unit
-def test_flag_is_registered_and_default_off():
+def test_flag_is_registered_and_default_on(real_rule_defaults):
     assert RULE in rule_flags.RULES
-    assert rule_flags.rule_mode(RULE, {}) == rule_flags.OFF
+    assert rule_flags.rule_mode(RULE, {}) == rule_flags.ON
+    assert rule_flags.rule_mode(RULE, {rule_flags.ENV_ENABLED: f"off:{RULE}"}) == (
+        rule_flags.OFF
+    )
 
 
 @pytest.mark.unit

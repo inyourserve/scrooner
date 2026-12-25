@@ -57,7 +57,7 @@ on:
         description: "Rebuild the SEC tag library, lineage and gap leads at the end (yes/no); only the last of split dispatches needs it"
         default: "yes"
       rules:
-        description: "Value-changing rules for THIS dispatch only, e.g. 'on:source.periodic_form_only@1 dry_run:ttm.age_guard@1' (empty = every rule off). Validated against common/rule_flags.RULES; list them with `python -m scrooner_pipeline.common.rule_flags --list`"
+        description: "Value-changing rules for THIS dispatch only, e.g. 'on:source.periodic_form_only@1 dry_run:ttm.age_guard@1 off:serve.shown_cell_path@1' (empty = every rule off except the default-on serve.shown_cell_path@1; off:<id> is the rollback opt-out). Validated against common/rule_flags.RULES; list them with `python -m scrooner_pipeline.common.rule_flags --list`"
         default: ""
 
 permissions:

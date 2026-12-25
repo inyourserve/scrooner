@@ -15,6 +15,9 @@ pipeline-recompute.yml; never a repository variable, which would reach the
 nightly and split the population on the first live run):
   SCROONER_RULES_ENABLED   comma/space separated rule IDs in mode on
   SCROONER_RULES_DRYRUN    comma/space separated rule IDs in mode dry_run
+A rule registered default_on (below) is ON when no env names it; the explicit
+opt-out is the token `off:<rule id>` in SCROONER_RULES_ENABLED (dispatch text
+`off:<rule id>`), kept for rollback. Every other rule stays default OFF.
 A rule in both lists is an error (an ambiguous flag stops the run). A
 malformed ID is an error. An ID that is well formed but not in RULES is an
 error too: that is a typo, and a typo that silently meant "off" would hide a
@@ -40,6 +43,7 @@ ENV_DRYRUN = "SCROONER_RULES_DRYRUN"
 ENV_VAR = ENV_ENABLED  # kept: earlier lane-1 code and tests import this name
 
 OFF = "off"
+OPT_OUT_PREFIX = "off:"
 DRY_RUN = "dry_run"
 ON = "on"
 
@@ -56,10 +60,18 @@ class Rule:
     lane: str  # who builds it
     dry_run: bool  # does the rule have a real dry-run path (else dry_run == off)
     what: str
+    default_on: bool = False  # ON unless `off:<id>` is in SCROONER_RULES_ENABLED
 
 
-def _r(rule_id: str, rf: str, lane: str, what: str, dry_run: bool = False) -> Rule:
-    return Rule(rule_id, rf, lane, dry_run, what)
+def _r(
+    rule_id: str,
+    rf: str,
+    lane: str,
+    what: str,
+    dry_run: bool = False,
+    default_on: bool = False,
+) -> Rule:
+    return Rule(rule_id, rf, lane, dry_run, what, default_on)
 
 
 RULES: dict[str, Rule] = {
@@ -69,7 +81,8 @@ RULES: dict[str, Rule] = {
             "serve.shown_cell_path@1",
             "-",
             "serve",
-            "metric calculators read only SHOWN and PROVEN cells (analytics.shown_cell, draft 0135); an unproven input gives a reasoned null (one-display-path plan step 5; needs 0130/0133/0135 applied)",
+            "metric calculators read only SHOWN and PROVEN cells (analytics.shown_cell, draft 0135); an unproven input gives a reasoned null (one-display-path plan step 5; needs 0130/0133/0135 applied). Default ON for every process (M3, durable); rollback = off:serve.shown_cell_path@1",
+            default_on=True,
         ),
         # ---- lane 1: authority, identity, state
         _r(
@@ -532,29 +545,51 @@ def parse_rule_ids(raw: str | None) -> frozenset[str]:
     return frozenset(ids)
 
 
-def _lists(environ: Mapping[str, str] | None) -> tuple[frozenset[str], frozenset[str]]:
+def _split_opt_out(raw: str | None) -> tuple[str, frozenset[str]]:
+    """Split `off:<id>` opt-out tokens from a SCROONER_RULES_ENABLED value."""
+    keep: list[str] = []
+    off: list[str] = []
+    for token in re.split(r"[,\s]+", (raw or "").strip()):
+        if token.startswith(OPT_OUT_PREFIX):
+            off.append(token[len(OPT_OUT_PREFIX) :])
+        elif token:
+            keep.append(token)
+    return ",".join(keep), parse_rule_ids(",".join(off))
+
+
+def _lists(
+    environ: Mapping[str, str] | None,
+) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    """(on, dry_run, opted_out). Default-on rules are NOT included in `on` here."""
     env = os.environ if environ is None else environ
-    on, dry = parse_rule_ids(env.get(ENV_ENABLED)), parse_rule_ids(env.get(ENV_DRYRUN))
+    on_raw, off = _split_opt_out(env.get(ENV_ENABLED))
+    on, dry = parse_rule_ids(on_raw), parse_rule_ids(env.get(ENV_DRYRUN))
     both = on & dry
     if both:
         raise ValueError(
             f"rule(s) {sorted(both)} are in both {ENV_ENABLED} and {ENV_DRYRUN}"
         )
-    return on, dry
+    clash = off & (on | dry)
+    if clash:
+        raise ValueError(f"rule(s) {sorted(clash)} are both opted out and on/dry_run")
+    return on, dry, off
 
 
 def enabled_rules(environ: Mapping[str, str] | None = None) -> frozenset[str]:
-    return _lists(environ)[0]
+    on, _dry, off = _lists(environ)
+    return on | frozenset(r for r, x in RULES.items() if x.default_on and r not in off)
 
 
 def rule_mode(rule_id: str, environ: Mapping[str, str] | None = None) -> str:
     if rule_id not in RULES:
         raise ValueError(f"unregistered rule {rule_id!r}")
-    on, dry = _lists(environ)
+    on, dry, off = _lists(environ)
     if rule_id in on:
         return ON
     if rule_id in dry:
         return DRY_RUN if RULES[rule_id].dry_run else OFF
+    if RULES[rule_id].default_on and rule_id not in off:
+        return ON
     return OFF
 
 
@@ -586,25 +621,41 @@ def per_share_pair_enabled(environ: Mapping[str, str] | None = None) -> bool:
     return split_on
 
 
-def parse_dispatch(text: str | None) -> tuple[frozenset[str], frozenset[str]]:
-    """ "on:a@1,b@1 dry_run:c@1" -> (on, dry_run). Empty -> both empty."""
+def parse_dispatch_full(
+    text: str | None,
+) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    """ "on:a@1,b@1 dry_run:c@1 off:d@1" -> (on, dry_run, off). Empty -> all empty."""
     on: set[str] = set()
     dry: set[str] = set()
+    off: set[str] = set()
     for part in (text or "").split():
         mode, sep, ids = part.partition(":")
-        if not sep or mode not in (ON, DRY_RUN):
-            raise ValueError(f"bad rules input {part!r}; use 'on:id,id dry_run:id'")
-        (on if mode == ON else dry).update(parse_rule_ids(ids))
+        if not sep or mode not in (ON, DRY_RUN, OFF):
+            raise ValueError(
+                f"bad rules input {part!r}; use 'on:id,id dry_run:id off:id'"
+            )
+        {ON: on, DRY_RUN: dry, OFF: off}[mode].update(parse_rule_ids(ids))
     if on & dry:
         raise ValueError(f"rule(s) {sorted(on & dry)} are both on and dry_run")
-    return frozenset(on), frozenset(dry)
+    if off & (on | dry):
+        raise ValueError(
+            f"rule(s) {sorted(off & (on | dry))} are both off and on/dry_run"
+        )
+    return frozenset(on), frozenset(dry), frozenset(off)
+
+
+def parse_dispatch(text: str | None) -> tuple[frozenset[str], frozenset[str]]:
+    """(on, dry_run) of the dispatch text; opt-outs are in parse_dispatch_full."""
+    on, dry, _off = parse_dispatch_full(text)
+    return on, dry
 
 
 def env_lines(text: str | None) -> list[str]:
-    on, dry = parse_dispatch(text)
+    on, dry, off = parse_dispatch_full(text)
     lines = []
-    if on:
-        lines.append(f"{ENV_ENABLED}={','.join(sorted(on))}")
+    enabled = sorted(on) + [OPT_OUT_PREFIX + r for r in sorted(off)]
+    if enabled:
+        lines.append(f"{ENV_ENABLED}={','.join(enabled)}")
     if dry:
         lines.append(f"{ENV_DRYRUN}={','.join(sorted(dry))}")
     return lines

@@ -237,7 +237,9 @@ def archived_repo_file(monkeypatch):
         path = repo_archive.resolve(repo_path, **kw)
         if path is None:
             if configured:
-                pytest.fail(f"{repo_path}: Storage is configured but resolve returned nothing")
+                pytest.fail(
+                    f"{repo_path}: Storage is configured but resolve returned nothing"
+                )
             pytest.skip(
                 f"{repo_path} is archived in Supabase Storage and Storage is not configured for tests "
                 f"(set {' and '.join(STORAGE_TEST_ENV)} to run this test)"
@@ -245,3 +247,28 @@ def archived_repo_file(monkeypatch):
         return path
 
     return require
+
+
+@pytest.fixture
+def real_rule_defaults():
+    """Request this to see the registered default-on rules (see _legacy_rule_defaults)."""
+
+
+@pytest.fixture(autouse=True)
+def _legacy_rule_defaults(request, monkeypatch):
+    """serve.shown_cell_path@1 is default ON in production (M3). The existing unit
+    tests were written against the legacy canonical_fact path, so they run with
+    that rule registered default-off unless they request ``real_rule_defaults``
+    or set the rule explicitly in the environment."""
+    if "real_rule_defaults" in request.fixturenames:
+        return
+    import dataclasses
+
+    from scrooner_pipeline.common import rule_flags
+
+    rid = "serve.shown_cell_path@1"
+    monkeypatch.setitem(
+        rule_flags.RULES,
+        rid,
+        dataclasses.replace(rule_flags.RULES[rid], default_on=False),
+    )

@@ -153,7 +153,7 @@ def test_capture_conn_records_metric_value_writes_and_passes_reads():
 
 
 @pytest.mark.unit
-def test_set_flag_toggles_only_its_rule(monkeypatch):
+def test_set_flag_toggles_only_its_rule(monkeypatch, real_rule_defaults):
     monkeypatch.setenv(rule_flags.ENV_ENABLED, "ttm.age_guard@1")
     dr.set_flag(True)
     assert rule_flags.rule_enabled(RULE) and rule_flags.rule_enabled("ttm.age_guard@1")
@@ -163,8 +163,11 @@ def test_set_flag_toggles_only_its_rule(monkeypatch):
     )
     monkeypatch.delenv(rule_flags.ENV_ENABLED)
     dr.set_flag(True)
-    dr.set_flag(False)
-    assert rule_flags.ENV_ENABLED not in os.environ
+    assert rule_flags.rule_enabled(RULE)
+    dr.set_flag(False)  # RULE is default ON: the baseline opts out explicitly
+    assert not rule_flags.rule_enabled(RULE)
+    dr.set_flag(True)
+    assert rule_flags.rule_enabled(RULE)
 
 
 @pytest.mark.unit

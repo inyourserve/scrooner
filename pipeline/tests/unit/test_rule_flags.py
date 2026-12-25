@@ -12,8 +12,10 @@ ROOT = Path(__file__).resolve().parents[3]
 
 # ------------------------------------------------------------------ the module
 @pytest.mark.unit
-def test_default_is_off_for_every_registered_rule():
-    for rule_id in rf.RULES:
+def test_default_is_off_for_every_registered_rule(real_rule_defaults):
+    for rule_id, rule in rf.RULES.items():
+        if rule.default_on:
+            continue
         assert rf.rule_mode(rule_id, {}) == rf.OFF
         assert not rf.rule_enabled(rule_id, {}) and not rf.rule_dry_run(rule_id, {})
 
@@ -192,3 +194,33 @@ def test_income_statement_and_balance_sheet_slot_rules_are_registered_and_off_by
         rf.rule_mode("slot.is_revenue@1", {rf.ENV_DRYRUN: "slot.is_revenue@1"})
         == rf.OFF
     )
+
+
+SHOWN = "serve.shown_cell_path@1"
+
+
+@pytest.mark.unit
+def test_shown_cell_path_is_on_with_no_env_and_off_with_the_opt_out(real_rule_defaults):
+    assert [r for r, x in rf.RULES.items() if x.default_on] == [SHOWN]
+    assert rf.rule_enabled(SHOWN, {}) and SHOWN in rf.enabled_rules({})
+    assert not rf.rule_enabled(SHOWN, {rf.ENV_ENABLED: f"off:{SHOWN}"})
+    assert SHOWN not in rf.enabled_rules({rf.ENV_ENABLED: f"off:{SHOWN}"})
+    # other rules stay off; naming another rule leaves the default alone
+    assert not rf.rule_enabled("ttm.age_guard@1", {})
+    other = {rf.ENV_ENABLED: "ttm.age_guard@1"}
+    assert rf.rule_enabled(SHOWN, other) and rf.rule_enabled("ttm.age_guard@1", other)
+    # opt-out beside another rule, and a contradictory flag is an error
+    both = {rf.ENV_ENABLED: f"ttm.age_guard@1,off:{SHOWN}"}
+    assert not rf.rule_enabled(SHOWN, both) and rf.rule_enabled("ttm.age_guard@1", both)
+    with pytest.raises(ValueError):
+        rf.rule_enabled(SHOWN, {rf.ENV_ENABLED: f"{SHOWN},off:{SHOWN}"})
+
+
+@pytest.mark.unit
+def test_dispatch_opt_out_reaches_the_env_and_a_typo_fails(real_rule_defaults):
+    assert rf.env_lines(f"off:{SHOWN}") == [f"{rf.ENV_ENABLED}=off:{SHOWN}"]
+    assert rf.parse_dispatch(f"off:{SHOWN}") == (frozenset(), frozenset())
+    with pytest.raises(ValueError):
+        rf.env_lines("off:serve.nope@1")
+    with pytest.raises(ValueError):
+        rf.env_lines(f"on:{SHOWN} off:{SHOWN}")

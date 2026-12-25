@@ -328,10 +328,10 @@ def set_flag(on: bool) -> None:
         for x in (os.environ.get(common_flags.ENV_ENABLED, ""))
         .replace(",", " ")
         .split()
-        if x != RULE
+        if x not in (RULE, f"off:{RULE}")
     ]
-    if on:
-        ids.append(RULE)
+    # RULE is default ON; the legacy baseline must opt out explicitly.
+    ids.append(RULE if on else f"off:{RULE}")
     if ids:
         os.environ[common_flags.ENV_ENABLED] = ",".join(ids)
     else:
