@@ -110,3 +110,22 @@ def test_x205_a_combined_expense_line_is_served_negative(monkeypatch):
     monkeypatch.setattr(resolve_all, '_combined_line_label', lambda r: 'Interest and other non-operating expenses')
     r = resolve_all.apply_combined_band_and_dividends([row], [f])[0]
     assert r['status'] == 'mapped' and r['value'] == D(-33400000) and r['nodes'].startswith('-InterestExpense=33400000'), r
+
+
+# ---- X206 MAN FY2023 as re-presented by the FY2025 10-K (0001193125-26-064113): expense line, weight -1, negative interest expense
+def test_x206_split_of_an_expense_line_takes_its_pretax_weight_and_interest_magnitude():
+    import resolve_all
+    a = '0001193125-26-064113'
+    pt = 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest'
+    calc = '~'.join([f'10|{pt}|OperatingIncomeLoss|1', f'10|{pt}|InterestAndOtherNonOperatingExpenses|-1',
+                     '11|InterestAndOtherNonOperatingExpenses|InterestExpense|1', '11|InterestAndOtherNonOperatingExpenses|InterestIncome|-1'])
+    f = filing('IS', [(7, 'OperatingIncomeLoss', False, False, 'Operating profit', 255800000),
+                      (8, 'InterestAndOtherNonOperatingExpenses', True, False, 'Interest and other expenses, net', 49900000),
+                      (9, pt, False, False, 'Earnings before income taxes', 205900000)], calc=calc, a=a)
+    row = dict(accession=a, column='own', data_point='other_income_expense_net', status='combined', value='', flags='',
+               nodes='InterestAndOtherNonOperatingExpenses=49900000 [R2.htm:8]', why='', cik='1', period_end='2023-12-31', ticker='MAN')
+    notes = {a: 'InterestExpense|4|-79700000~InterestIncome|4|34200000'}
+    r = resolve_all.apply_other_income_split([row], [f], notes)[0]
+    assert r['value'] == D(-4400000), r
+    parts = sum((D(-1) if n.startswith('-') else D(1)) * D(n.split('=')[1].split()[0]) for n in r['nodes'].split('; '))
+    assert parts == D(-4400000)

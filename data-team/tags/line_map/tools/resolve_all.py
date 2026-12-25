@@ -1022,10 +1022,18 @@ def apply_other_income_split(rows, filings, notefacts):
             r['flags'] = ';'.join(x for x in (r.get('flags', ''), 'interest_inside_unsplit') if x)
             continue
         if not ints or all(v == 0 for _, _, v in ints) or (src and len(ints) < len(named)): continue
-        val = sg * (lv - sum((w * v for _, w, v in ints), D(0)))
+        # X206 (population audit 2026-12-21, MAN FY2023 'Interest and other expenses, net' 49,900, weight -1 to pretax, served as
+        # +163,800 for a true -4,400): the line's sign is its calc weight toward pretax, never the sign of the served or missing
+        # value; an interest-expense part is a magnitude, whatever sign the filer tagged it with (MAN tags InterestExpense -79,700)
+        b = resolve_is.band(L, arcs)
+        if b:
+            w_pt = resolve_is.weights(arcs, b[1]['tag'], {l['tag']: l for l in face(L, 'IS') if l['val'] is not None}).get(tag)
+            if w_pt in (1, -1): sg = w_pt
+        fs = {c: (-1 if v < 0 and resolve_is.IE_TAG.match(c) else 1) for c, _, v in ints}   # fact sign to magnitude
+        val = sg * (lv - sum((w * fs[c] * v for c, w, v in ints), D(0)))
         r.update(status='component_sum', value=val, tags='+'.join([tag] + [c for c, _, _ in ints]),
                  nodes='; '.join([f"{'-' if sg < 0 else ''}{tag}={lv} [{re.sub(r'^R(\d+):', r'R\1.htm:', m.group(3))}]"] +
-                                 [f"{'-' if -sg * w < 0 else ''}{c}={v} [NOTE]" for c, w, v in ints]),
+                                 [f"{'-' if -sg * w * fs[c] < 0 else ''}{c}={v} [NOTE]" for c, w, v in ints]),
                  why=(r.get('why') or '') + f"; the line holds interest (its calc breakdown{' in ' + src if src else ' in the filing'} names " + ', '.join(c for c, _, _ in ints) + "): other income is the line less the interest parts, served on their own data points (ruling 2026-11-16)")
         r['flags'] = ';'.join(x for x in (r.get('flags', ''), 'interest_split', 'company_calc' if src else '') if x)
         # the interest parts serve their own data points where those are still a reason (ruling: both from the same filing)
