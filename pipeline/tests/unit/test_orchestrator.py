@@ -3271,11 +3271,22 @@ def test_stale_proof_step_reads_only_companies_written_since_its_watermark(
         m.setattr(producers, "stale_proof_cells", lambda *a, **k: pytest.fail("read proofs"))
         assert step(budget_s=0, write=False) == (0, 3, 0)
         assert step(write=False, cap=0) == (0, 3, 0)
+    with monkeypatch.context() as m:  # a dry run that reads and finishes companies saves no watermark
+        m.setattr(producers, "stale_proof_cells", lambda *a, **k: {})
+        assert step(write=False, chunk=1) == (3, 0, 0)
     assert producers.read_watermark(lake, "1-7") is None
     assert step(cap=1, chunk=2) == (1, 2, 1)  # oldest change first
     assert _stale_planned(lake) == ["111"]
     assert step(chunk=1) == (3, 0, 1)  # AAA again (overlap, no new event), BBB, EEE (clean)
     assert _stale_planned(lake) == ["111", "222"]
+    assert step() == (0, 0, 0)
+    # a dry-run work item's finished stage is no change: no company is read for it
+    lake.execute(
+        "with w as (insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, dry_run) "
+        "values ('444',3,'{}','{}',md5('dry') || md5('dry'),'done',true) returning id) "
+        "insert into ops.work_item_stage (work_item_id, stage, stage_name, status, attempt, finished_at) "
+        "select id, 4, 'prove', 'done', 1, now() from w"
+    )
     assert step() == (0, 0, 0)
     finished("444", 0)
     assert step() == (1, 0, 1)
