@@ -21,10 +21,13 @@ import csv
 import datetime as dt
 import gzip
 import hashlib
+import http.client
 import os
 import sys
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -61,15 +64,47 @@ def _creds() -> tuple[str, str] | None:
     return (url.rstrip("/") + "/storage/v1/object/", key) if url and key else None
 
 
+_local = threading.local()  # one kept-alive connection per thread
+
+
+def _connection(scheme: str, netloc: str) -> http.client.HTTPConnection:
+    have = getattr(_local, "conn", None)
+    if have is None or have[0] != (scheme, netloc):
+        cls = (
+            http.client.HTTPSConnection
+            if scheme == "https"
+            else http.client.HTTPConnection
+        )
+        have = _local.conn = ((scheme, netloc), cls(netloc, timeout=300))
+    return have[1]
+
+
 def _get(storage_path: str) -> bytes:
+    """One object's bytes. The connection is kept alive: a hydrate reads thousands of small objects, and a new TLS
+    handshake per object took 14 minutes on a runner (2026-12-25). Errors are urllib's, as before."""
     c = _creds()
     if not c:
         raise RuntimeError("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set")
-    req = urllib.request.Request(
-        c[0] + storage_path, headers={"Authorization": f"Bearer {c[1]}", "apikey": c[1]}
-    )
-    with urllib.request.urlopen(req, timeout=300) as r:
-        return r.read()
+    url = c[0] + urllib.parse.quote(storage_path)
+    u = urllib.parse.urlsplit(url)
+    for fresh in (False, True):
+        conn = _connection(u.scheme, u.netloc)
+        try:
+            conn.request(
+                "GET",
+                u.path,
+                headers={"Authorization": f"Bearer {c[1]}", "apikey": c[1]},
+            )
+            r = conn.getresponse()
+            body = r.read()
+            break
+        except (http.client.HTTPException, OSError) as e:
+            conn.close()  # the server may have dropped an idle connection: one retry on a new one
+            if fresh:
+                raise urllib.error.URLError(e) from e
+    if r.status != 200:
+        raise urllib.error.HTTPError(url, r.status, r.reason, r.headers, None)
+    return body
 
 
 def _put(storage_path: str, body: bytes) -> None:
@@ -142,12 +177,22 @@ def get_object(digest: str, root: Path = ROOT, attempts: int = 3) -> bytes:
     return body
 
 
-def put_object(body: bytes) -> str:
-    """Upload bytes as a compressed content-addressed object (round-trip checked); returns their sha256."""
+def put_object(body: bytes, attempts: int = 3) -> str:
+    """Upload bytes as a compressed content-addressed object (round-trip checked); returns their sha256.
+    A transient Storage error (503s were seen in the 2026-12-25 backfill) is retried."""
     digest = hashlib.sha256(body).hexdigest()
     where = object_path(digest)
-    _put(where, gzip.compress(body, 6, mtime=0))
-    _verified(_get(where), digest, where)
+    blob = gzip.compress(body, 6, mtime=0)
+    for attempt in range(1, attempts + 1):
+        try:
+            _put(where, blob)
+            back = _get(where)
+            break
+        except OSError:  # urllib HTTPError/URLError, timeouts
+            if attempt == attempts:
+                raise
+            time.sleep(attempt * 2)
+    _verified(back, digest, where)
     return digest
 
 

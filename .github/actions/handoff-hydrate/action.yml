@@ -13,9 +13,12 @@ inputs:
 runs:
   using: composite
   steps:
-    # the objects are content-addressed, so a restored cache is always valid and only changed files are downloaded
-    - if: hashFiles('data-team/strategy/handoff/**') != ''
-      uses: actions/cache@v4
+    # The objects are content-addressed, so a restored cache is always valid and only changed files are downloaded.
+    # The cache is saved right after the hydrate, not at the end of the job: a job that fails or times out later still
+    # leaves it for the next one (a cold hydrate of both sets took 14 minutes on a runner, 2026-12-25).
+    - id: cas
+      if: hashFiles('data-team/strategy/handoff/**') != ''
+      uses: actions/cache/restore@v4
       with:
         path: .runs/repo-archive/cas
         key: handoff-cas-${{ hashFiles('data-team/strategy/handoff/**') }}
@@ -26,3 +29,8 @@ runs:
         SUPABASE_SERVICE_ROLE_KEY: ${{ inputs.supabase-key }}
         SETS: ${{ inputs.sets }}
       run: python3 pipeline/src/scrooner_pipeline/common/handoff.py hydrate $SETS
+    - if: hashFiles('data-team/strategy/handoff/**') != '' && steps.cas.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: .runs/repo-archive/cas
+        key: ${{ steps.cas.outputs.cache-primary-key }}

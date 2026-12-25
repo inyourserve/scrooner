@@ -57,7 +57,8 @@ SETS = {
 }
 POINTERS = "data-team/strategy/handoff"
 RULE = "handoff.storage@1"
-WORKERS = 8
+WORKERS = 8  # uploads
+FETCH_WORKERS = 32  # downloads, each on a kept-alive connection
 _logged: set[tuple[str, int]] = set()
 
 
@@ -107,7 +108,7 @@ def _fetch(root: Path, items: list[tuple[Path, dict]]) -> None:
         tmp.replace(target)
 
     errors = []
-    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+    with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
         for item, job in [(i, pool.submit(one, i)) for i in items]:
             try:
                 job.result()
