@@ -124,6 +124,52 @@ def test_restore_puts_exact_rows_back_only_for_that_company_and_is_idempotent(is
         assert _state(conn, co) == before  # idempotent
 
 
+@pytest.mark.integration
+def test_restore_keeps_the_new_source_of_an_unchanged_value_only(isolated_database_url, tmp_path):
+    """BMY accounts_receivable: the image says text_stated, the rewrite reads the note fact and gets the same number; a
+    certified hold must not bring back a source the resolver dropped. A changed value is restored exactly, and a plain
+    rollback (flag off) stays exact. Mutations: drop the value equality (the changed row keeps the new family); drop the
+    stated-family filter (the second assert block fails); ignore the flag (the first fails)."""
+    with psycopg.connect(isolated_database_url) as conn:
+        x, co, _co2, per, _run = _seed_state(conn)
+
+        def set_row(family, value):
+            conn.execute("set local scrooner.writer = 'company_tag_map'")
+            conn.execute("set local scrooner.slot_writer = 'on'")
+            conn.execute(
+                "update analytics.canonical_fact set family = %s, value = %s where company_id = %s and canonical_concept_id = %s",
+                (family, value, co, x["rev"]),
+            )
+            conn.commit()
+
+        def family_value():
+            return conn.execute(
+                "select family, value from analytics.canonical_fact where company_id = %s", (co,)
+            ).fetchone()
+
+        def restore(keep):
+            return cg.restore_before_image(conn, co, tmp_path / "bi", apply=True, keep_source_kind=keep)
+
+        set_row("company_tag_map:text_stated", 110)
+        plan.write_before_image(conn, [co], tmp_path / "bi")
+        set_row("company_tag_map", 110)
+        restore(False)
+        assert family_value() == ("company_tag_map:text_stated", Decimal("110"))
+        set_row("company_tag_map", 110)
+        assert restore(True)["counts"]["canonical_fact.source_kept"] == 1
+        assert family_value() == ("company_tag_map", Decimal("110"))
+        set_row("company_tag_map:text_stated", 110)
+        plan.write_before_image(conn, [co], tmp_path / "bi")
+        set_row("company_tag_map", 111)
+        restore(True)
+        assert family_value() == ("company_tag_map:text_stated", Decimal("110"))
+        set_row("company_tag_map", 110)
+        plan.write_before_image(conn, [co], tmp_path / "bi")
+        set_row("company_tag_map:fsn_xbrl", 110)
+        restore(True)
+        assert family_value() == ("company_tag_map", Decimal("110"))
+
+
 def test_is_certified_only_when_the_latest_registry_verdict_is_pass(tmp_path):
     reg = tmp_path / "registry.csv"
     reg.write_text(

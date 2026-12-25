@@ -487,13 +487,67 @@ def resolver_served_points(ticker: str, root: Path = ROOT) -> set[str]:
 END_TOLERANCE_DAYS = 7  # a resolver period_end vs canonical period end_date: the FSN month-end rounding of a 52/53-week year
 # lateral + offset 0 force one index range scan per company and one pkey probe per period: with `f.company_id = any(500 ids)`
 # the planner read the whole (family, company_id) index and hash-joined all FY periods, once per chunk (2026-12-25)
-VALUE_DRIFT_SQL = """select x.id, c.name, p.end_date, f.value
+VALUE_DRIFT_SQL = """select x.id, c.name, p.end_date, f.value, f.family
    from unnest(%s::bigint[]) as x(id)
-   cross join lateral (select canonical_concept_id, period_id, value from analytics.canonical_fact
+   cross join lateral (select canonical_concept_id, period_id, value, family from analytics.canonical_fact
                        where company_id = x.id offset 0) f
    join analytics.canonical_concept c on c.id = f.canonical_concept_id and c.name = any(%s)
    cross join lateral (select end_date from core.period
                        where id = f.period_id and fiscal_period = 'FY' and end_date >= %s offset 0) p"""
+
+
+# canonical_fact families whose proof reads the CURRENT resolver row's own evidence (quote and locator), by resolver flag
+# (mapper/structural_loader.STATED_FLAGS; not imported for the same settings reason as CONCEPT_ALIASES, a parity test pins it)
+STATED_KINDS = ("stated_zero", "text_stated")
+
+
+def _stated_kind(decision: str, flags: str) -> str:
+    fl = {f.strip() for f in flags.replace(",", ";").split(";")}
+    return next((k for k in STATED_KINDS if decision == "mapped" and k in fl), "")
+
+
+def resolver_source_kinds(
+    ticker: str, root: Path = ROOT
+) -> list[tuple[str, date, str]]:
+    """(data_point, period_end, stated kind or "") of every value row of the current resolver file, FY and instant rows
+    inside the data window."""
+    import csv
+
+    p = handoff.ensure(root / f"data-team/tags/line_map/resolver/{ticker}.csv")
+    if not p.is_file():
+        return []
+    with p.open(newline="", encoding="utf-8") as fh:
+        return [
+            (
+                r["data_point"],
+                date.fromisoformat(r["period_end"]),
+                _stated_kind(r.get("decision") or "", r.get("flags") or ""),
+            )
+            for r in csv.DictReader(fh)
+            if (r.get("grain") or "FY") in ("FY", "A", "I")
+            and (r.get("period_end") or "") >= DATA_WINDOW_START
+            and r.get("decision") in SERVING_DECISIONS
+            and (r.get("value") or "").strip()
+        ]
+
+
+def kind_drift(served: dict[str, list[tuple]], rows, template: set[str]) -> list[str]:
+    """Cells stored under a stated source kind (family company_tag_map:text_stated / :stated_zero) that the current
+    resolver file now sources another way, "dp@end": the number can be unchanged (BMY accounts_receivable 2015-2025:
+    text_stated -> note fact), so value_drift never sees it, while the proof looks for a stated row that is gone.
+    `served`: data_point -> [(period end, value, family)]."""
+    out = set()
+    for dp, end, kind in rows:
+        if dp not in template:
+            continue
+        stored = {
+            f.partition(":")[2]
+            for e, _v, f in served.get(dp, ())
+            if abs((e - end).days) <= END_TOLERANCE_DAYS and f
+        }
+        if any(k in STATED_KINDS and k != kind for k in stored):
+            out.add(f"{dp}@{end}")
+    return sorted(out)
 
 
 def resolver_fy_rows(
@@ -533,7 +587,7 @@ def value_drift(
             continue
         stored = [
             v
-            for e, v in served.get(dp, ())
+            for e, v, *_ in served.get(dp, ())
             if abs((e - end).days) <= END_TOLERANCE_DAYS
         ]
         if not stored:
@@ -558,7 +612,7 @@ def stale_resolves(
 ) -> dict[str, Any]:
     """One stage-3 rule_version event per SERVED cohort company whose canonical_fact lacks a data point that is both in its
     current template (analytics.company_data_point_template, in_template) and served by its current resolver file, or holds
-    an older value (value_drift). Members with a queued or running item or an open dead letter are left alone (that item or
+    an older value (value_drift) or a stated source kind the file no longer has (kind_drift). Members with a queued or running item or an open dead letter are left alone (that item or
     its owner comes first). The event is keyed on (template version, resolver rows sha, the missing data points), so a
     re-resolve that cannot close a gap with the same inputs is never planned again; a new resolver file, template or gap
     re-opens it. At most `cap` NEW events per call, about `budget_s` seconds of checking: chunks of the never-checked, then
@@ -656,15 +710,17 @@ def stale_resolves(
             missing = sorted(
                 d for d in want if not any(c in names for c in concept_candidates(d))
             )
-            changed = (
-                value_drift(
-                    stored.get(m.company_id, {}),
-                    resolver_fy_rows(m.ticker, root),
-                    set(dps),
+            changed: list[str] = []
+            if drift:
+                mine = stored.get(m.company_id, {})
+                changed = sorted(
+                    set(value_drift(mine, resolver_fy_rows(m.ticker, root), set(dps)))
+                    | set(
+                        kind_drift(
+                            mine, resolver_source_kinds(m.ticker, root), set(dps)
+                        )
+                    )
                 )
-                if drift
-                else []
-            )
             if not missing and not changed:
                 done.append(m.cik)
                 continue
@@ -727,7 +783,7 @@ def _has_values(conn) -> bool:
 
 def _stale_inputs(conn, ids, drift: bool, timeout_ms: int):
     """For one chunk: template per company, concept names it holds in canonical_fact, and (drift) its stored FY values as
-    company_id -> data_point -> [(period end, value)]."""
+    company_id -> data_point -> [(period end, value, family)]."""
     tmpl: dict[int, tuple[str, list[str]]] = {}
     have: dict[int, set[str]] = {}
     for cid, tv, dps in _read_capped(conn, TEMPLATE_SQL, (ids,), timeout_ms):
@@ -739,7 +795,7 @@ def _stale_inputs(conn, ids, drift: bool, timeout_ms: int):
         owner = {
             c: d for _, ds in tmpl.values() for d in ds for c in concept_candidates(d)
         }
-        for cid, name, end, value in _read_capped(
+        for cid, name, end, value, family in _read_capped(
             conn,
             VALUE_DRIFT_SQL,
             (ids, sorted(owner), DATA_WINDOW_START),
@@ -747,7 +803,7 @@ def _stale_inputs(conn, ids, drift: bool, timeout_ms: int):
         ):
             if value is not None:
                 stored.setdefault(cid, {}).setdefault(owner[name], []).append(
-                    (end, value)
+                    (end, value, family)
                 )
     return tmpl, have, stored
 

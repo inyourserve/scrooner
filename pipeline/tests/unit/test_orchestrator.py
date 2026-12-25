@@ -3080,7 +3080,7 @@ def test_stale_resolve_replans_a_company_whose_stored_value_is_older_than_its_re
         "create schema if not exists analytics; "
         "create table analytics.company_data_point_template (company_id bigint, data_point text, in_template boolean, template_version text); "
         "create table analytics.canonical_concept (id bigint primary key, name text); "
-        "create table analytics.canonical_fact (id bigserial primary key, company_id bigint, canonical_concept_id bigint, period_id bigint, value numeric); "
+        "create table analytics.canonical_fact (id bigserial primary key, company_id bigint, canonical_concept_id bigint, period_id bigint, value numeric, family text); "
         "create table if not exists core.period (id bigint primary key, fiscal_period text, fiscal_year int, end_date date)"
     )
     lake.execute(
@@ -3155,6 +3155,68 @@ def test_stale_resolve_replans_a_company_whose_stored_value_is_older_than_its_re
     assert (
         producers.stale_resolves(lake, ms, tmp_path, cap=5)["events"] == 0
     )  # same inputs: never again
+
+
+def test_stale_resolve_replans_a_cell_whose_stated_source_kind_the_resolver_dropped(
+    lake, tmp_path
+):
+    """BMY accounts_receivable 2015-2025: the resolver turned text_stated rows into note facts with the SAME number, so
+    neither the missing-point nor the value check saw it and the stored family kept asking the proof for a quote that no
+    longer exists. Mutations: drop kind_drift from stale_resolves (no event); compare the value only (no event); read
+    grain FY only (an instant row, no event); flag a stated family whose row still has that kind (BBB is planned)."""
+    lake.execute(
+        "create schema if not exists analytics; "
+        "create table analytics.company_data_point_template (company_id bigint, data_point text, in_template boolean, template_version text); "
+        "create table analytics.canonical_concept (id bigint primary key, name text); "
+        "create table analytics.canonical_fact (id bigserial primary key, company_id bigint, canonical_concept_id bigint, period_id bigint, value numeric, family text); "
+        "create table if not exists core.period (id bigint primary key, fiscal_period text, fiscal_year int, end_date date); "
+        "insert into analytics.canonical_concept values (1,'accounts_receivable'); "
+        "insert into core.period values (1,'FY',2015,'2015-12-31')"
+    )
+    ms = []
+    head = "cik,ticker,data_point,period_end,grain,decision,value,flags\n"
+    d = tmp_path / "data-team/tags/line_map/resolver"
+    d.mkdir(parents=True)
+    for cid, tk, flags in ((1, "AAA", "note_split;filing_read"), (2, "BBB", "text_stated")):
+        cik = str(cid) * 3
+        (d / f"{tk}.csv").write_text(
+            head + f"{cid},{tk},accounts_receivable,2015-12-31,I,mapped,2948000000,{flags}\n"
+        )
+        lake.execute(
+            "insert into analytics.company_data_point_template values (%s,'accounts_receivable',true,'catalog-x')",
+            (cid,),
+        )
+        lake.execute(
+            "insert into analytics.canonical_fact (company_id, canonical_concept_id, period_id, value, family) "
+            "values (%s,1,1,2948000000,'company_tag_map:text_stated')",
+            (cid,),
+        )
+        lake.execute(
+            "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at) "
+            "values (%s,3,'{}','{}',md5(%s) || md5(%s),'done',now())",
+            (cik, cik, cik),
+        )
+        lake.execute(
+            "insert into ops.company_served_version (cik, versions, versions_hash, work_item_id) "
+            "select cik, '{}', versions_hash, id from ops.work_item where cik = %s",
+            (cik,),
+        )
+        ms.append(cohort.Member(cid, tk, cid, cik))
+    assert producers.stale_resolves(lake, ms, tmp_path, cap=5)["events"] == 1
+    assert lake.execute(
+        "select cik, versions->'stale_resolve'->'changed' from ops.pipeline_event where source='stale_resolve'"
+    ).fetchall() == [("111", ["accounts_receivable@2015-12-31"])]
+
+
+def test_stated_kinds_match_the_loaders():
+    from scrooner_pipeline.mapper import certified_guard, structural_loader
+    from scrooner_pipeline.proof import shown
+
+    assert set(producers.STATED_KINDS) == set(structural_loader.STATED_FLAGS)
+    assert set(certified_guard.STATED_FAMILIES) == {
+        shown.STATED_ZERO_FAMILY,
+        shown.TEXT_STATED_FAMILY,
+    }
 
 
 def test_stale_resolve_is_a_no_op_without_the_analytics_tables(lake, tmp_path):
