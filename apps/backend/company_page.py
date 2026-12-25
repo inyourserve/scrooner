@@ -261,7 +261,7 @@ select
         on concept.id = fact.canonical_concept_id
       join core.period period on period.id = fact.period_id
       where fact.company_id = company.id
-        and concept.name = 'stockholders_equity'
+        and concept.name = 'stockholders_equity_resolved'
         and period.end_date >= '{_HISTORY_FLOOR}' and period.end_date <= current_date + interval '30 days'
       order by period.end_date desc
       limit 1
@@ -404,7 +404,7 @@ select
       on concept.id = fact.canonical_concept_id
     join core.period period on period.id = fact.period_id
     where fact.company_id = company.id
-      and concept.name = 'stockholders_equity'
+      and concept.name = 'stockholders_equity_resolved'
       and period.end_date >= '{_HISTORY_FLOOR}' and period.end_date <= current_date + interval '30 days'
     order by period.end_date desc
     limit 1

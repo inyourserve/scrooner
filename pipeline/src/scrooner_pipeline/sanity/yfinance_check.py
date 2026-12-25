@@ -98,6 +98,7 @@ import yfinance as yf
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_fixed
 from yfinance.exceptions import YFRateLimitError
 
+from scrooner_pipeline.common.served_names import served_name
 from scrooner_pipeline.common.config import settings
 from scrooner_pipeline.common.rate_limiter import CrossProcessRateLimiter
 from scrooner_pipeline.company_master.security_type import resolve_primary_tickers
@@ -370,10 +371,10 @@ def _load_our_values(
             from analytics.canonical_fact cf
             join analytics.canonical_concept cc on cc.id = cf.canonical_concept_id
             join core.period p on p.id = cf.period_id
-            where cf.company_id = any(%s) and cc.name = 'shares_outstanding'
+            where cf.company_id = any(%s) and cc.name = %s
             order by cf.company_id, p.end_date desc
             """,
-            (company_ids,),
+            (company_ids, served_name("shares_outstanding")),
         )
         seen_shares: set[int] = set()
         for company_id, value in cur.fetchall():

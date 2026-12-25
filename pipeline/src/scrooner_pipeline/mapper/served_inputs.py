@@ -25,7 +25,7 @@ DATA_WINDOW_START = date(2015, 1, 1)
 # A new row set below this share of the stored one is read as missing inputs, not as a real change.
 REPLACE_MIN_SHARE = Decimal("0.8")
 # Blank reasons that say an input was not found.
-MISSING_INPUT_REASONS = ("incomplete:", "missing:")
+MISSING_INPUT_REASONS = ("incomplete:", "missing:", "no_dividend_history")
 
 
 def load_served_concept_ids(conn: Any, data_points: Iterable[str]) -> dict[str, int]:

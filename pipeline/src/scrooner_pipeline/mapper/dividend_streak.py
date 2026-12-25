@@ -29,7 +29,9 @@ from datetime import date
 import psycopg
 import structlog
 
+from scrooner_pipeline.common.served_names import served_name
 from scrooner_pipeline.common.errors import log_error, safe_rollback
+from scrooner_pipeline.mapper.served_inputs import metrics_to_keep
 
 logger = structlog.get_logger()
 
@@ -37,7 +39,8 @@ logger = structlog.get_logger()
 def _load_concept_id(conn: psycopg.Connection) -> int | None:
     with conn.cursor() as cur:
         cur.execute(
-            "select id from analytics.canonical_concept where name = 'dividends_per_share'"
+            "select id from analytics.canonical_concept where name = %s",
+            (served_name("dividends_per_share"),),
         )
         row = cur.fetchone()
         return row[0] if row else None
@@ -120,6 +123,8 @@ def calculate_streak_for_company(
             }
         )
 
+    if metrics_to_keep(conn, company_id, [metric_id], rows, "period_label = 'FY'"):
+        return {"computed": 0, "null": 0}
     with conn.cursor() as cur:
         cur.execute(
             "delete from analytics.metric_value where company_id = %s and metric_definition_id = %s and period_label = 'FY'",

@@ -65,6 +65,7 @@ from decimal import Decimal
 import psycopg
 import structlog
 
+from scrooner_pipeline.common.served_names import served_name
 from scrooner_pipeline.mapper.price_metrics import (
     _latest_instant_fact,
     _load_shares_outstanding_fallback,
@@ -474,7 +475,9 @@ def update_insider_summary(conn: psycopg.Connection, ciks: set[str] | None) -> d
             )
         company_id_by_cik = dict(cur.fetchall())
 
-    shares_outstanding_concept_id = _load_concept_id(conn, "shares_outstanding")
+    shares_outstanding_concept_id = _load_concept_id(
+        conn, served_name("shares_outstanding")
+    )
 
     totals = {"considered": 0, "ok": 0, "errored": 0, "computed_pct": 0, "null_pct": 0}
     for cik in sorted(company_id_by_cik):
