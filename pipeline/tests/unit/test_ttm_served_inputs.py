@@ -6,7 +6,14 @@ growth and ttm_returns read the base name, computed zero rows for AAPL and NVDA,
 
 import pytest
 
-from scrooner_pipeline.mapper import ttm
+from scrooner_pipeline.common import rule_flags
+from scrooner_pipeline.mapper import shown_source, ttm
+
+
+@pytest.fixture(autouse=True)
+def _flag_off(monkeypatch):
+    monkeypatch.delenv(rule_flags.ENV_ENABLED, raising=False)
+    monkeypatch.delenv(rule_flags.ENV_DRYRUN, raising=False)
 
 
 class _Conn:
@@ -29,12 +36,13 @@ class _Conn:
 
             def execute(self, sql, params=None):
                 self.sql = sql
+                self.params = params[0] if params and "canonical_concept" in sql else params
                 if sql.startswith("delete"):
                     conn.deleted.append(params)
 
             def fetchall(self):
                 if "canonical_concept" in self.sql:
-                    return list(conn.concepts.items())
+                    return [(n, i) for n, i in conn.concepts.items() if n in self.params]
                 return list(conn.stored.items())
 
             def executemany(self, _sql, rows):
@@ -51,26 +59,20 @@ def _rows(metric_id, n):
 
 
 @pytest.mark.unit
-def test_inputs_resolve_to_the_served_concept_names():
-    names = [
-        "revenue",
-        "revenue_resolved",
-        "revenue_sanity_resolved",
-        "net_income",
-        "net_income_resolved",
-        "total_debt_resolved",
-        "goodwill",
-    ]
+def test_inputs_are_asked_by_base_name_and_resolved_in_shown_source():
+    names = ["revenue", "revenue_sanity_resolved", "net_income", "net_income_resolved"]
     conn = _Conn(concepts={n: i for i, n in enumerate(names, 1)})
-    got = ttm._load_served_concept_ids(
-        conn, {"revenue", "net_income", "total_debt_resolved", "goodwill"}
-    )
-    assert got == {
-        "revenue": 3,  # revenue_sanity_resolved, what the page serves
-        "net_income": 5,
-        "total_debt_resolved": 6,
-        "goodwill": 7,  # no resolved twin: its own name
-    }
+    got = ttm._load_concept_ids(conn, {"revenue", "net_income"})
+    assert got == {"revenue": 1, "net_income": 3}
+
+
+@pytest.mark.unit
+def test_shown_path_never_keeps_rows_that_rest_on_unproven_inputs(monkeypatch):
+    monkeypatch.setenv(rule_flags.ENV_ENABLED, shown_source.SHOWN_CELL_PATH_RULE)
+    conn = _Conn(stored={1: 100})
+    out = ttm._replace_metric_rows(conn, 7, [1], [])
+    assert out["kept"] == []
+    assert conn.deleted == [(7, [1])]
 
 
 @pytest.mark.unit

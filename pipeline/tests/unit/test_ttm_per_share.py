@@ -156,7 +156,7 @@ def _run_growth(monkeypatch, by_concept, q4_periods):
         name: i
         for i, name in enumerate(sorted({c for c, _ in ttm.GROWTH_METRICS.values()}), 1)
     }
-    monkeypatch.setattr(ttm, "_load_served_concept_ids", lambda _c, _n: concept_ids)
+    monkeypatch.setattr(ttm, "_load_concept_ids", lambda _c, _n: concept_ids)
     names = {v: k for k, v in concept_ids.items()}
     monkeypatch.setattr(
         ttm,
