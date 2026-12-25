@@ -11,6 +11,7 @@ Expected (value; FILING-CHECKED rows in .runs/2026-12-25-x163-filing-verify.md):
   ZWS opex FY2017 423.2M (the later filing's own parts; the old 420.6M took a part from R8; DATA-INFERRED)
   PNR opex FY2015 982.7M and NRG D&A FY2016 756M UNCHANGED (latest restated figures); GEN amortization FY2016 86M (own CF R8:6; no later
   10-K prints a CF line, the IS 57M is another line); AWI opex FY2016 111.1M (the FY2018 10-K prints SG&A 184.2 - JV equity earnings 73.1 = GP 307.0 - OI 195.9; its own cell is combined, the parts that tie are taken).
+  CTAS other income FY2015 21.739M (FY2017 10-K R2: the Shredding gain moved to discontinued ops; the one printed gain line ties to pretax 640.556M - OI 683.639M - interest net -64.822M; own print 26.691M, the old re-read 17.888M)
 Controls: ALV FY2016 797M, NRG opex FY2022 2,082M, GEN net income FY2023 1,334M.
 Mutation-checked: with resolve_all.py as of 3bc480cb6 (no X163) the changed cells fail."""
 import json, os, sys
@@ -22,7 +23,7 @@ FX = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'x1
 EXPECT = {'ALV_operating_expenses_2017-12-31': 820100000, 'NRG_operating_expenses_2023-12-31': 1956000000,
           'ZWS_operating_expenses_2017-03-31': 423200000, 'GEN_amortization_of_intangibles_2016-03-31': 86000000,
           'AWI_operating_expenses_2016-12-31': 111100000,
-          'PNR_operating_expenses_2015-12-31': 982700000, 'NRG_depreciation_and_amortization_2016-12-31': 756000000,
+          'PNR_operating_expenses_2015-12-31': 982700000, 'CTAS_other_income_expense_net_2015-05-31': 21739000, 'NRG_depreciation_and_amortization_2016-12-31': 756000000,
           'ALV_operating_expenses_2016-12-31': 797000000, 'NRG_operating_expenses_2022-12-31': 2082000000,
           'GEN_net_income_2023-03-31': 1334000000}
 

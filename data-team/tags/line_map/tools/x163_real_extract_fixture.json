@@ -628,5 +628,62 @@
 "compfacts": {
 "0000849399-25-000033": "NetIncomeLoss|4|1334000000.0000|2023-03-31~NetIncomeLoss|4|1334000000.0000|2023-03-31~NetIncomeLoss|4|1334000000.0000|2023-03-31~NetIncomeLoss|4|1334000000.0000|2023-03-31~NetIncomeLoss|4|1334000000.0000|2023-03-31~NetIncomeLoss|4|607000000.0000|2024-03-31~NetIncomeLoss|4|607000000.0000|2024-03-31~NetIncomeLoss|4|607000000.0000|2024-03-31~NetIncomeLoss|4|607000000.0000|2024-03-31~NetIncomeLoss|4|607000000.0000|2024-03-31~CostOfRevenue|4|589000000.0000|2023-03-31~GrossProfit|4|2728000000.0000|2023-03-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic|4|337000000.0000|2023-03-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|4|783000000.0000|2023-03-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign|4|446000000.0000|2023-03-31~RevenueFromContractWithCustomerExcludingAssessedTax|4|3317000000.0000|2023-03-31~OperatingIncomeLoss|4|1206000000.0000|2023-03-31"
 }
+},
+"CTAS_other_income_expense_net_2015-05-31": {
+"ticker": "CTAS",
+"dp": "other_income_expense_net",
+"period": "2015-05-31",
+"b": "0000723254-17-000020",
+"own_value": "26691000",
+"before_value": "17888000",
+"rows": [
+{
+"cik": "0000723254",
+"ticker": "CTAS",
+"data_point": "other_income_expense_net",
+"period_end": "2015-05-31",
+"accession": "0000723254-15-000017",
+"decision": "component_sum",
+"value": "26691000",
+"nodes": "DeconsolidationGainOrLossAmount=4952000.0000 [R2.htm:12]; EquityMethodInvestmentRealizedGainLossOnDisposal=21739000.0000 [R2.htm:13] | why: IS lines between OperatingIncomeLoss (R2:11) and pretax (R2:16): the line(s) that are not interest expense or interest income",
+"column": "own",
+"flags": "roles;band",
+"status": "component_sum",
+"tags": ""
+},
+{
+"cik": "0000723254",
+"ticker": "CTAS",
+"data_point": "other_income_expense_net",
+"period_end": "2017-05-31",
+"accession": "0000723254-17-000020",
+"decision": "mapped",
+"value": "0",
+"nodes": "EquityMethodInvestmentRealizedGainLossOnDisposal=0.0000 [R2.htm:11] | why: IS lines between OperatingIncomeLoss (R2:10) and pretax (R2:14): the line(s) that are not interest expense or interest income",
+"column": "own",
+"flags": "roles;band",
+"status": "mapped",
+"tags": ""
+}
+],
+"filings": [
+{
+"a": "0000723254-15-000017",
+"p": "2015-05-31",
+"fd": "2015-07-30",
+"cik": "0000723254",
+"lines": "CF|8|13|DeconsolidationGainOrLossAmount|0|1|negatedTerseLabel|Gain on deconsolidation of Shredding|4952000.0000~CF|8|14|EquityMethodInvestmentRealizedGainLossOnDisposal|0|1|negatedTerseLabel|Gain on sale of stock of an equity method investment|21739000.0000~IS|2|11|OperatingIncomeLoss|0|0|totalLabel|Operating income|696407000.0000~IS|2|12|DeconsolidationGainOrLossAmount|0|0|terseLabel|Gain on deconsolidation of Shredding|4952000.0000~IS|2|13|EquityMethodInvestmentRealizedGainLossOnDisposal|0|0|terseLabel|Gain on sale of stock of an equity method investment|21739000.0000~IS|2|14|InvestmentIncomeInterest|0|1|negatedTerseLabel|Interest income|339000.0000~IS|2|15|InterestExpense|0|0|terseLabel|Interest expense|65161000.0000"
+},
+{
+"a": "0000723254-17-000020",
+"p": "2017-05-31",
+"fd": "2017-07-31",
+"cik": "0000723254",
+"lines": "CF|9|13|DeconsolidationGainOrLossAmount|0|1|negatedTerseLabel|(Gain) loss on Shred-it|25457000.0000~CF|9|14|EquityMethodInvestmentRealizedGainLossOnDisposal|0|1|negatedTerseLabel|Gain on sale of stock of an equity method investment|0.0000~IS|2|10|OperatingIncomeLoss|0|0|totalLabel|Operating income|773691000.0000~IS|2|11|EquityMethodInvestmentRealizedGainLossOnDisposal|0|0|terseLabel|Gain on sale of stock of an equity method investment|0.0000~IS|2|12|InvestmentIncomeInterest|0|1|negatedTerseLabel|Interest income|237000.0000~IS|2|13|InterestExpense|0|0|terseLabel|Interest expense|86524000.0000"
+}
+],
+"compfacts": {
+"0000723254-17-000020": "IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic|4|622502000.0000|2015-05-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|4|640556000.0000|2015-05-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign|4|18054000.0000|2015-05-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|4|640556000.0000|2015-05-31~InterestExpense|4|65161000.0000|2015-05-31~InterestIncomeExpenseNet|4|-64822000.0000|2015-05-31~InvestmentIncomeInterest|4|339000.0000|2015-05-31~DeconsolidationGainOrLossAmount|4|-3851000.0000|2015-05-31~OperatingIncomeLoss|4|683639000.0000|2015-05-31~EquityMethodInvestmentRealizedGainLossOnDisposal|4|21739000.0000|2015-05-31"
+}
 }
 }

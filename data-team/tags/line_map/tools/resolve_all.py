@@ -264,7 +264,7 @@ def _total_tie(dp, facts, parts):
     if dp == 'other_income_expense_net':
         oi = one('OperatingIncomeLoss')
         pt = [t for t in facts if t.startswith('IncomeLossFromContinuingOperationsBeforeIncomeTaxes') and not t.endswith(('Domestic', 'Foreign')) and len(facts[t]) == 1]
-        if oi is None or len(pt) != 1: return False
+        if oi is None or not pt or len({next(iter(facts[t])) for t in pt}) != 1: return False   # the filer's pretax tags (2 names for one line) agree
         net = one('InterestIncomeExpenseNet')
         if net is None:
             ie = [one(t) for t in ('InterestExpense', 'InterestExpenseNonoperating', 'InterestAndDebtExpense') if one(t) is not None]
@@ -356,7 +356,7 @@ def apply_latest_print(rows, compfacts, filings=()):
                       and all(t.split('[')[0] in face_tags.get(b['accession'], ()) for _, t, _, l in mine if l.startswith('R')))
             c1full = c1lite and bparts is not None and {t for _, t, _, _ in bparts} <= {t for _, t, _, _ in mine}
             tied = None
-            if c1lite and not mix_ok and dp == 'operating_expenses' and r['status'] == 'component_sum':
+            if c1lite and not mix_ok and dp in ('operating_expenses', 'other_income_expense_net') and r['status'] == 'component_sum':
                 gp_, oi_ = facts.get('GrossProfit', ()), facts.get('OperatingIncomeLoss', ())
                 kept = [x for x in mine if x[3].startswith('R') and _part_stmt(rep_stmt, r['accession'], x[3], dp) in face_stmts.get(b['accession'], {}).get(x[1].split('[')[0], ())]
                 if kept and len(kept) < len(mine) and _total_tie(dp, facts, kept):
