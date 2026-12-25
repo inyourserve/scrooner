@@ -76,7 +76,7 @@ from scrooner_pipeline.mapper.served_inputs import (
 from scrooner_pipeline.mapper import bs_anchor, rule_flags
 from scrooner_pipeline.mapper.rule_flags import DECISIONS, GuardDecision
 from scrooner_pipeline.common.rule_flags import rule_enabled
-from scrooner_pipeline.mapper import quick_ratio_evidence, shown_inputs
+from scrooner_pipeline.mapper import quick_ratio_evidence, shown_inputs, shown_source
 from scrooner_pipeline.mapper.calculate_shapes import (
     CONCEPT_MATERIALITY_FLOORS,
     compute as _compute,
@@ -288,12 +288,12 @@ def _load_canonical_facts(conn: psycopg.Connection, company_id: int) -> dict:
     periods: period_id -> (start, end, fiscal_period)."""
     with conn.cursor() as cur:
         cur.execute(
-            """
+            f"""
             select cf.canonical_concept_id, cf.period_id, cf.value, cf.source_fact_ids,
                    p.start_date, p.end_date, p.fiscal_period, p.period_type
-            from analytics.canonical_fact cf
+            from {shown_source.fact_relation()} cf
             join core.period p on p.id = cf.period_id
-            where cf.company_id = %s
+            where cf.company_id = %s{shown_source.value_filter()}
             """,
             (company_id,),
         )

@@ -184,15 +184,12 @@ def loaded(isolated_database_url):
 
 def test_only_shown_proven_cells_are_value_inputs(loaded):
     got, k, dur, _inst = loaded
-    assert set(got["by_period_id"]) == {
-        k["revenue"],
-        k["gross_profit"],
-        k["cash_and_equivalents"],
-    }
+    # a row comes back under every concept id of its data point (base and `*_resolved`: shown_source name resolution)
+    served = {cell.concept.removesuffix("_resolved") for cell in got["cells"].values() if cell.status == "PROVEN"}
+    assert served == {"revenue", "gross_profit", "cash_and_equivalents"}
+    assert {k["revenue"], k["gross_profit"], k["cash_and_equivalents"]} <= set(got["by_period_id"])
     assert got["by_period_id"][k["revenue"]][dur] == (Decimal(1000), [11])
-    assert got["by_end_date"] == {
-        k["cash_and_equivalents"]: {FY[1]: (Decimal(50), [11])}
-    }
+    assert got["by_end_date"][k["cash_and_equivalents"]] == {FY[1]: (Decimal(50), [11])}
     for absent in (
         "net_income",
         "accounts_payable",
