@@ -147,3 +147,15 @@ def test_x207_excluded_amortization_is_added_when_the_total_fact_proves_it():
 
 def test_x207_nothing_is_added_without_the_total_fact():
     assert _hos(None)['value'] == D(134538000)
+
+
+# ---- X208 SUPN FY2016 10-K (0001047469-17-001684) R2: convertible notes beside a royalty-sale liability
+def test_x208_debt_beside_a_royalty_sale_liability_is_held():
+    import total_debt
+    f = filing('BS', [(1, 'Assets', False, False, 'Total assets', 309568000),
+                      (21, 'NonRecourseDebtSaleOfFutureRoyaltiesCurrent', True, False, 'Non-recourse liability related to sale of future royalties, current portion', 3101000),
+                      (25, 'ConvertibleLongTermNotesPayable', False, False, 'Convertible notes, net', 4165000),
+                      (26, 'NonRecourseDebtSaleOfFutureRoyaltiesNoncurrent', True, False, 'Non-recourse liability related to sale of future royalties, long term', 27289000),
+                      (36, 'LiabilitiesAndStockholdersEquity', False, False, 'Total liabilities and stockholders equity', 309568000)], p='2016-12-31')
+    own = next(r for r in total_debt.run([f], [], {}) if r['column'] == 'own')
+    assert own['status'] == 'combined' and own['value'] == '', own
