@@ -72,7 +72,7 @@ def test_hide_class_values_match_the_classes_apply_display_assigns():
     listed = _effective_hide_classes()
     assert listed == set(cds.HIDE_CLASSES)
     # HIDE_ELIGIBLE's values are a subset; verified_absent is assigned directly by apply_display
-    assert set(t100.HIDE_ELIGIBLE.values()) | {t100.HC_VERIFIED_ABSENT} == listed
+    assert set(t100.HIDE_ELIGIBLE.values()) | {t100.HC_VERIFIED_ABSENT, t100.HC_NON_USD} == listed
 
 
 def test_state_rows_grain_hide_class_and_out():

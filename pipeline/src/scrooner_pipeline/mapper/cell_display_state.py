@@ -54,6 +54,7 @@ HIDE_CLASSES = frozenset(
         t100.HC_PRE_FILING,
         t100.HC_VERIFIED_ABSENT,
         t100.HC_AFTER_TAX,
+        t100.HC_NON_USD,
     }
 )
 
