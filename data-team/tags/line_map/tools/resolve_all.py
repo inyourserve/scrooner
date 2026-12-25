@@ -379,7 +379,9 @@ def apply_latest_print(rows, compfacts, filings=()):
                     tied = kept
             # ...and the later filing resolves its own year with no element the own cell lacks (PFE FY2021: the own RevenueFromContract
             # 81,288 total became a part under a new Revenues total in the FY2023 10-K; same element, another line)
-            if c1full and mix_ok:
+            # X173: an own equity cell read through a StockholdersEquity node that is total equity (equity_total_tag_misuse) never re-reads its
+            # parts from a later column: the later filing may tag the same element as the parent line (XPO FY2015: 2,717.1 is already parent)
+            if c1full and mix_ok and 'equity_total_tag_misuse' not in (r.get('flags') or ''):
                 parts, sgn = mine, 1
             elif tied is not None:
                 parts, sgn, how = tied, 1, 'the parts it prints on the same statement, tied to its own gross profit - operating income'
