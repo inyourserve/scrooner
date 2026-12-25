@@ -637,7 +637,7 @@ def _note_candidate(row, facts, onf, m):
     got = _replay(row, facts)
     if got is None or any('[' in t or t in onf for _, t, _, _ in got[1]): return None
     return dict(status='mapped' if len(got[1]) == 1 else 'component_sum', value=got[0], parts=[(w, t, v, 'NOTE') for w, t, v, _ in got[1]],
-                tags='+'.join(t for _, t, _, _ in got[1]), note=True, taken=True)
+                tags='+'.join(t for _, t, _, _ in got[1]), note=True)
 
 
 def _note_ties(v, taken):
@@ -686,7 +686,8 @@ def apply_bridge_vintage(rows, filings, compfacts):
     insurer, single-step face) is proven by the column's pretax calc tree instead. X216: opex the column does not give under the own
     year's elements is built from the column's printed lines. X217: a year whose cell was filled from a later 10-K takes the whole
     bridge from that filing. X219: an interest or other-income figure that column filing gives only in a note (undimensioned, same
-    period) joins the bridge when the whole identity then ties, badged derived:note <element>. TKR FY2016: OI 244.4 had been served beside the own filing's other
+    period) joins the bridge when the whole identity then ties, badged derived:note <element>; any note figure the pass would move
+    (the band rule's own too) is under that tie, and a year that fails it keeps its values, flagged note_tie_failed. TKR FY2016: OI 244.4 had been served beside the own filing's other
     income 58.7; the FY2018 10-K column gives -11.2, opex 461.9, pretax 201.6."""
     import resolve_is
     F = {f['a']: f for f in filings}
@@ -865,8 +866,11 @@ def apply_bridge_vintage(rows, filings, compfacts):
             after = dict(before)
             after.update({dp: c['value'] for dp, (c, _) in move.items()})
             if _bridge_worse(before, after): break
-            taken = [dp for dp, (c, _) in move.items() if c.get('taken')]
-            if taken and not _note_ties(after, taken): break   # X219
+            taken = [dp for dp, (c, _) in move.items() if c.get('note')]
+            if taken and not _note_ties(after, taken):   # X219: every note figure, the band rule's own too; the year keeps its values
+                for dp in taken:
+                    served[dp]['flags'] = ';'.join(x for x in (served[dp].get('flags', ''), 'note_tie_failed') if x)
+                break
             for dp, (c, changed) in move.items():
                 r = served[dp]; old = r['value']
                 r.update(status=c['status'], value=c['value'], tags=c['tags'], accession=b['a'], column='comparative',

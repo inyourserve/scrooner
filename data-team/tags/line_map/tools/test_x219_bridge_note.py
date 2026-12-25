@@ -108,3 +108,14 @@ def test_the_identity_is_judged_even_where_it_was_already_broken():
     taken = ["interest_expense", "interest_income"]
     assert RA._note_ties(v, taken)
     assert not RA._note_ties(dict(v, interest_expense=D("240800000")), taken)
+
+
+def test_a_band_rule_note_figure_that_does_not_tie_no_longer_moves():
+    """IRM FY2018: .113 moved the year with the note's 6.553M interest income, which the net interest line already holds."""
+    rows, filings, comp = _load("irm")
+    y = "2018-12-31"
+    before = {k: (r["value"], r["accession"]) for k, r in _cells(rows, y).items()}
+    RA.apply_bridge_vintage(rows, filings, comp)
+    cells = _cells(rows, y)
+    assert {k: (r["value"], r["accession"]) for k, r in cells.items()} == before
+    assert "note_tie_failed" in cells["interest_income"]["flags"].split(";")
