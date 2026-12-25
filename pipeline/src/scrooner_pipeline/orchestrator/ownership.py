@@ -6,19 +6,31 @@ the company's own cik outside 'exclude' windows, plus its 'predecessor' cik insi
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from pathlib import Path
 
 FILINGS_SQL = """select cik, accession, to_char(period, 'YYYY-MM-DD') from fsn.filing
 where form in ('10-K', '20-F', '40-F') and period >= '2014-06-01'"""
 HISTORY_SQL = """select co.cik, h.source_cik, h.relation, h.valid_from::text, h.valid_to::text
 from core.company_history_source h join core.company co on co.id = h.company_id"""
+# When each company's store rows were last (re)loaded. fsn.filing has no load column, so the loader's own run record is
+# the clock; it counts every filing of that load (conservative). A run that wrote no line and no value changed nothing; an
+# unfinished run of the last day may still be writing.
+LOADS_SQL = """select c, max(coalesce(r.finished_at,
+    case when r.started_at > now() - interval '1 day' then now() else r.started_at end))
+from analytics.rule_run r cross join lateral unnest(r.ciks) c
+where r.rule_id = 'fsn.store_load@1' and r.mode = 'apply'
+  and not (r.finished_at is not null and r.stats->>'value' = '0' and r.stats->>'line' = '0')
+group by c"""
 # the accession column of a resolver row (a whole field; accessions quoted inside notes are not between two commas)
 ACCESSION_RE = re.compile(rb",(\d{10}-\d{2}-\d{6}),")
 
 
 class Ownership:
-    def __init__(self, filings, history):
-        """filings: (cik, accession, period); history: (company cik, source cik, relation, from, to)."""
+    def __init__(self, filings, history, loads=()):
+        """filings: (cik, accession, period); history: (company cik, source cik, relation, from, to);
+        loads: (cik, time of its latest load)."""
+        self.loaded: dict[str, datetime] = dict(loads)
         self.by_cik: dict[str, dict[str, str]] = {}
         self.owner: dict[str, str] = {}
         for cik, acc, period in filings:
@@ -48,32 +60,53 @@ class Ownership:
         mine = self.members(cik)
         return {a for a in cited if a in self.owner and a not in mine}
 
-    def stale_extract(self, cik: str, extract: dict[str, str]) -> str | None:
-        """Why an extract's filings of this company (accession -> period) may not be used today, or None. The extract
-        drops duplicates of a period on purpose, so only a member outside its period range counts as missing."""
+    def stale_extract(
+        self, cik: str, extract: dict[str, str], made_at: datetime | None
+    ) -> str | None:
+        """Why an extract (accession -> period of this company, read at made_at) may not be used today, or None. It must
+        be younger than the latest load of the company and of every cik it takes filings from, hold no filing that left,
+        and hold every member filing, except a second filing of a period it already holds (the extract drops those)."""
+        if made_at is None:
+            return "has no known creation time"
+        sources = [cik] + [
+            s for s, r, _, _ in self.history.get(cik, []) if r == "predecessor"
+        ]
+        if any(c in self.loaded and self.loaded[c] >= made_at for c in sources):
+            return "is older than the latest load of the company"
         if self.not_theirs(cik, extract):
             return "holds a filing that is no longer the company's"
-        periods = set(extract.values())
-        if not periods:
+        if not extract:
             return "holds no filing of the company"
+        periods = set(extract.values())
         if any(
-            p > max(periods) or p < min(periods) for p in self.members(cik).values()
+            a not in extract and p not in periods for a, p in self.members(cik).items()
         ):
             return "misses a filing of the company"
         return None
 
 
 def load(conn) -> Ownership:
-    """The store as it is now; empty on a database without it (nothing has moved there)."""
+    """The store as it is now; empty on a database without it (nothing has moved there). The caller's statement_timeout
+    is restored (the planner keeps using its connection)."""
+    tables = ("fsn.filing", "core.company", "core.company_history_source")
     if any(
         conn.execute("select to_regclass(%s)", (t,)).fetchone()[0] is None
-        for t in ("fsn.filing", "core.company", "core.company_history_source")
+        for t in tables
     ):
         return Ownership([], [])
-    conn.execute("set statement_timeout = '60s'")
-    return Ownership(
-        conn.execute(FILINGS_SQL).fetchall(), conn.execute(HISTORY_SQL).fetchall()
-    )
+    runs = conn.execute("select to_regclass('analytics.rule_run')").fetchone()[0]
+    prev = conn.execute("select current_setting('statement_timeout')").fetchone()[0]
+    conn.execute("select set_config('statement_timeout', %s, false)", ("60s",))
+    try:
+        return Ownership(
+            conn.execute(FILINGS_SQL).fetchall(),
+            conn.execute(HISTORY_SQL).fetchall(),
+            conn.execute(LOADS_SQL).fetchall() if runs else [],
+        )
+    finally:
+        # after a failed query the transaction is aborted and the setting goes with its rollback
+        if getattr(getattr(conn, "info", None), "transaction_status", 0) != 3:
+            conn.execute("select set_config('statement_timeout', %s, false)", (prev,))
 
 
 def cited(path: Path) -> set[str]:

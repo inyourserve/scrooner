@@ -3,8 +3,8 @@
 A rules release changes no filing fact, so no new database extract is needed: one job per stored extract runs
 data_refresh.py prepare + resolve, and one job at the end gates everything and commits once.
 
-  plan  --artifacts DIR     DIR/<extract run id>/{manifest.json,filings.json}; reads DATABASE_URL (read-only) for who owns
-                            which filing today -> {version, matrix:[{extract, tickers}], left:{ticker: why}}
+  plan  --artifacts DIR     DIR/<extract run id>/{manifest.json,filings.json,made_at}; reads DATABASE_URL (read-only) for
+                            who owns which filing today and when it was loaded -> {version, matrix:[{extract, tickers}], left:{ticker: why}}
   part  --work W --out DIR  one matrix job's result: ran.json + the changed files
   apply --work W --parts DIR --base SHA --version V --run-id N   overlay the parts on the current checkout; a company with a
                             new oracle BAD cell is put back and recorded, the rest goes on to the tests and the gate
@@ -40,7 +40,13 @@ def load_extracts(artifacts: Path) -> dict[int, dict[str, dict[str, str]]]:
     return out
 
 
-def plan(own, extracts, todo, files) -> tuple[dict[int, list[str]], dict[str, str]]:
+def made_times(artifacts: Path) -> dict:
+    """extract run id -> when the run was created (the workflow writes it beside the artifact's files)."""
+    return {int(d.name): dr.made_at((d / 'made_at').read_text())
+            for d in Path(artifacts).iterdir() if (d / 'made_at').is_file()}
+
+
+def plan(own, extracts, made, todo, files) -> tuple[dict[int, list[str]], dict[str, str]]:
     """files: ticker -> (cik, cited accessions). Each company of `todo` gets the newest extract that (a) still matches who
     owns which filing, (b) holds every filing its file cites that is still its own, and (c) has no filing the resolver has
     never seen (that needs sec.gov evidence: the normal refresh does it). The others are left, with the reason."""
@@ -54,7 +60,7 @@ def plan(own, extracts, todo, files) -> tuple[dict[int, list[str]], dict[str, st
         for run in sorted(extracts, reverse=True):
             got = extracts[run].get(cik)
             if not got: continue
-            why = own.stale_extract(cik, got) or (
+            why = own.stale_extract(cik, got, made.get(run)) or (
                 'the extract lacks a filing the file cites' if keep - set(got) else
                 'the extract holds a filing new to the resolver' if set(got) - known else None)
             if why is None:
@@ -82,7 +88,7 @@ def cmd_plan(a):
     moved = ownership.moved(own, {t: (c, rdir / f'{t}.csv') for t, (c, _) in files.items()})
     todo = behind_rules(files, repo) | set(moved)
     if a.tickers: todo &= {t.strip() for t in a.tickers.split(',')}
-    jobs, left = plan(own, load_extracts(Path(a.artifacts)), todo, files)
+    jobs, left = plan(own, load_extracts(Path(a.artifacts)), made_times(Path(a.artifacts)), todo, files)
     matrix = [{'extract': str(run), 'tickers': ','.join(ts[i:i + JOB_SIZE])}
               for run, ts in sorted(jobs.items(), reverse=True) for i in range(0, len(ts), JOB_SIZE)]
     version = dr.next_version((repo / 'data-team/tags/line_map/CHANGELOG.md').read_text())

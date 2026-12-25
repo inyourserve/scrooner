@@ -1,7 +1,9 @@
 """A filing-ownership change (history_reassign; Dow's 10-Ks leaving DD) marks resolver files behind, and an extract made
 before it, or before a new annual filing, is never used again."""
 
+import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 from scrooner_pipeline.orchestrator import ownership, producers
@@ -62,27 +64,137 @@ def test_moved_company_is_behind_at_the_current_rules(tmp_path, monkeypatch):
     assert [m.ticker for m in got] == ["DD"]
 
 
-def test_an_extract_older_than_an_ownership_change_or_a_filing_is_refused():
-    assert own().stale_extract(DD, EXTRACT) is None
-    assert "no longer" in own().stale_extract(DD, BEFORE_MOVE)
-    assert "misses" in own().stale_extract(DD, {A_DD: "2017-12-31"})
+MADE = datetime(2026, 12, 6, tzinfo=UTC)
+EARLIER, LATER = datetime(2026, 12, 1, tzinfo=UTC), datetime(2026, 12, 9, tzinfo=UTC)
+
+
+def stale(extract, made=MADE, loads=(), history=HISTORY, filings=FILINGS):
+    return ownership.Ownership(filings, history, loads).stale_extract(DD, extract, made)
+
+
+def test_an_extract_must_be_younger_than_the_companys_latest_load():
+    assert stale(EXTRACT, loads=[(DD, EARLIER)]) is None
+    assert "older than" in stale(
+        EXTRACT, loads=[(DD, LATER)]
+    )  # same accessions, reloaded
+    assert "creation time" in stale(EXTRACT, made=None)
+    # a load of a predecessor the company takes filings from counts too
+    pred = [(DD, OLD_DOW, "predecessor", "2014-01-01", "2016-12-31")]
+    assert "older than" in stale(BEFORE_MOVE, loads=[(OLD_DOW, LATER)], history=pred)
+
+
+def test_an_extract_must_hold_every_filing_of_the_company_and_no_other():
+    assert stale(EXTRACT) is None
+    assert "no longer" in stale(BEFORE_MOVE)
+    assert "no filing" in stale({}, filings=[])
+    assert "misses" in stale({A_DD: "2017-12-31"})
+    # a year missing in the MIDDLE of the range
+    three = [*FILINGS, (DD, "0001666700-20-000006", "2019-12-31")]
+    gap = {A_DD: "2017-12-31", "0001666700-20-000006": "2019-12-31"}
+    assert "misses" in stale(gap, filings=three)
+    # a second filing of a period the extract holds is one it drops on purpose
+    twice = [*FILINGS, (DD, "0001666700-18-000010", "2017-12-31")]
+    assert stale(EXTRACT, filings=twice) is None
+    # an excluded window: that filing is not the company's, so it is not missed
+    excluded = [(DD, "", "exclude", "2018-01-01", "2018-12-31")]
+    assert stale({A_DD: "2017-12-31"}, history=excluded) is None
     rows = [{"cik": DD, "a": a, "p": p} for a, p in BEFORE_MOVE.items()]
-    assert list(dr.stale_extract_companies(own(), rows, ["1666700"])) == [DD]
+    assert list(dr.stale_extract_companies(own(), rows, ["1666700"], MADE)) == [DD]
+
+
+class Conn:
+    def __init__(self):
+        self.timeout = "2min"
+
+    def execute(self, sql, params=None):
+        self.sql = sql
+        if "set_config" in sql:
+            self.timeout = params[0]
+        return self
+
+    def fetchone(self):
+        return (self.timeout if "current_setting" in self.sql else "exists",)
+
+    def fetchall(self):
+        return []
+
+
+def test_load_restores_the_callers_statement_timeout():
+    conn = Conn()
+    ownership.load(conn)
+    assert conn.timeout == "2min"
 
 
 def test_rediff_plan_takes_the_newest_extract_that_still_matches():
     files = {"DD": (DD, {A_DOW, A_DD, A_DD19})}
-    extracts = {1: {DD: EXTRACT}, 2: {DD: BEFORE_MOVE}}
-    assert rediff.plan(own(), extracts, {"DD"}, files) == ({1: ["DD"]}, {})
+    extracts, made = {1: {DD: EXTRACT}, 2: {DD: BEFORE_MOVE}}, {1: MADE, 2: MADE}
+    assert rediff.plan(own(), extracts, made, {"DD"}, files) == ({1: ["DD"]}, {})
+    one = {1: {DD: EXTRACT}}
     # an extract without a filing the file cites, or with one the resolver never saw, is left to the normal drain
-    assert rediff.plan(own(), {1: {DD: EXTRACT}}, {"DD"}, {"DD": (DD, {A_DD})})[0] == {}
+    assert rediff.plan(own(), one, made, {"DD"}, {"DD": (DD, {A_DD})})[0] == {}
     jobs, left = rediff.plan(
         ownership.Ownership(FILINGS, []),
-        {1: {DD: EXTRACT}},
+        one,
+        made,
         {"DD"},
         {"DD": (DD, {A_DD, A_DD19, "0001666700-20-000006"})},
     )
     assert jobs == {} and "lacks" in left["DD"]
+
+
+def test_a_rediff_commit_starts_no_fan_out(tmp_path):
+    def git(*a):
+        subprocess.run(
+            ["git", "-c", "user.email=a@b", "-c", "user.name=a", *a],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+
+    rules = tmp_path / "data-team/tags/line_map"
+    rules.mkdir(parents=True)
+
+    def commit(ticker, subject):
+        (rules / f"{ticker}.csv").write_text(subject)
+        git("add", "-A")
+        git("commit", "-qm", subject)
+
+    git("init", "-q")
+    commit("BASE", "base")
+    commit(
+        "AAA", "Resolver data refresh .1.d1 (resolver-rediff run 7, stored extracts)"
+    )
+    commit("BBB", "a rules change")
+    script = REPO / "scripts/ci/top100_changed.py"
+    summary = tmp_path / "s.csv"
+    summary.write_text("ticker,company_id\nAAA,1\nBBB,2\n")
+    out = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "companies",
+            "HEAD~2",
+            "HEAD",
+            "--summary",
+            str(summary),
+        ],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert out.stdout.strip() == "2"
+
+
+def test_the_workflows_stay_within_four_and_beside_no_refresh():
+    wf = REPO / ".github/workflows"
+    rediff_wf = (wf / "resolver-rediff.yml").read_text()
+    assert "max-parallel: 4\n" in rediff_wf and "group: heavy-db-jobs\n" in rediff_wf
+    assert "workflow run top100-auto-trigger" not in rediff_wf
+    assert "resolver-rediff run $GITHUB_RUN_ID" in rediff_wf
+    refresh = (wf / "resolver-data-refresh.yml").read_text()
+    assert "N < 12" not in refresh and refresh.count("N < 4 ? N : 4") == 2
+    assert refresh.count('--made-at "$(made_at ') == 2
 
 
 def test_apply_puts_back_only_the_company_with_a_new_bad_cell(tmp_path, monkeypatch):

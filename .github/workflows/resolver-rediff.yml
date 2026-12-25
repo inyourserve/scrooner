@@ -5,7 +5,12 @@ name: Resolver re-diff (every file to the current rules from stored extracts)
 # owns which filing; one job per extract re-resolves it (no database, no sec.gov); one job gates the whole set and makes ONE
 # commit. A company with a new oracle BAD cell is put back and recorded in refusals. Companies no stored extract can serve
 # are listed in the summary and left to the normal drain (resolver-data-refresh). Logic: line_map/tools/rediff.py.
-# Database: the plan job only, one read-only connection.
+# Database: the plan job only, one read-only connection. At most 4 jobs at once.
+# Never beside the nightly refresh: the concurrency group is heavy-db-jobs, so each waits for the other. GitHub keeps ONE
+# pending run per group: check `gh run list` before dispatching, do not queue beside a pending heavy run.
+# It starts NO orchestrator: top100_changed.py ignores this workflow's commits ("resolver-rediff run"), so no canary, drain
+# or extract follows. Afterwards dispatch ONE pass deliberately, when the database is idle:
+#   gh workflow run pipeline-orchestrator.yml --ref main -f ranks=1-5000 -f shards=4
 on:
   workflow_dispatch:
     inputs:
@@ -18,7 +23,7 @@ permissions:
   actions: write
 
 concurrency:
-  group: resolver-data-refresh
+  group: heavy-db-jobs
   cancel-in-progress: false
 
 env:
@@ -51,6 +56,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -q ./pipeline
+      - name: Wait for a running resolver refresh or extract
+        run: scripts/ci/heavy_job_guard.sh wait-for-idle 30 pipeline-refresh.yml resolver-data-refresh.yml pipeline-standard-extract.yml
       - name: Stored extract artifacts (manifest and filing list only)
         run: |
           set -eu
@@ -61,6 +68,7 @@ jobs:
             gh api "repos/$REPO/actions/artifacts/$id/zip" > /tmp/zip/a.zip
             mkdir -p "/tmp/art/$run"
             unzip -o -q /tmp/zip/a.zip manifest.json filings.json -d "/tmp/art/$run"
+            gh api "repos/$REPO/actions/runs/$run" --jq .created_at > "/tmp/art/$run/made_at"
           done < /tmp/art.txt
           wc -l < /tmp/art.txt
       - name: Plan (one read-only connection)
@@ -83,7 +91,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: 4
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
@@ -175,8 +183,7 @@ jobs:
             sleep $((RANDOM % 20 + 3))
           done
           echo "::error::push failed"; exit 1
-      - name: Start the downstream workflows (a GITHUB_TOKEN push starts none)
+      - name: Rebuild the tag library (no database). No auto-trigger, so no orchestrator cascade
         if: steps.r.outputs.pushed == 'true'
         run: |
-          gh workflow run top100-auto-trigger.yml --repo "$REPO" --ref main
           gh workflow run tag-library-auto-rebuild.yml --repo "$REPO" --ref main
