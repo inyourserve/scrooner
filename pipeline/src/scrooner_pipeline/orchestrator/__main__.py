@@ -294,6 +294,7 @@ def cmd_plan(a, conn) -> int:
         "queued": sw.queued,
         "merged": sw.merged,
         "already_done": sw.already_done,
+        "requeued": sw.requeued,
     }
     out["pending_items"] = conn.execute(
         "select count(*) from ops.work_item where status in ('pending','retry_wait') and dry_run = %s",

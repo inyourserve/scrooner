@@ -22,13 +22,16 @@ from typing import Any, Protocol
 
 import psycopg
 
-from .worker import has_flag
+from .worker import _merge_versions as _merge_items, has_flag
 from .store import (
     ANNUAL_EXISTS,
     ANNUAL_FORMS,
     ANNUAL_SINCE,
     NO_ANNUAL,
     DEFAULT_FROM_STAGE,
+    INFRA_ERROR_CLASSES,
+    MAX_REQUEUES,
+    REQUEUE_AFTER_S,
     annual_ciks,
     STAGE_ORDER,
     emit_event,
@@ -145,6 +148,7 @@ class PlanReport:
     unscoped: int = 0
     no_companies: int = 0
     blocked_on_ingest: int = 0
+    requeued: int = 0
     outcomes: dict[int, str] = field(default_factory=dict)
 
 
@@ -431,6 +435,63 @@ def _plan_one(
     return outcome
 
 
+def requeue_transient_dead(
+    conn: psycopg.Connection, ciks: Collection[str], *, dry_run: bool = False
+) -> int:
+    """An infrastructure dead letter (INFRA_ERROR_CLASSES: nothing wrong with the company) gets a new work item, at most
+    MAX_REQUEUES times since the company's last clean run; after that it stays open for its owner. A company that also has a
+    data or bug dead letter, or already has a queued or running item, is left alone. All its open infrastructure dead items
+    fold into the one new item (a full flow includes any re-prove's stage 4). Returns the items queued."""
+    rows = conn.execute(
+        """select d.id, d.cik, w.from_stage, w.causes, w.versions from ops.work_dead_letter d
+           join ops.work_item w on w.id = d.work_item_id
+           where d.resolved_at is null and d.error_class = any(%(infra)s) and w.dry_run = %(dry)s and d.cik = any(%(ciks)s)
+             and d.created_at <= now() - make_interval(secs => %(age)s)
+             and not exists (select 1 from ops.work_dead_letter o where o.cik = d.cik and o.resolved_at is null
+                             and not (o.error_class = any(%(infra)s)))
+             and not exists (select 1 from ops.work_item q where q.cik = d.cik and q.dry_run = %(dry)s
+                             and q.status in ('pending','retry_wait','running','blocked_on_ingest','blocked_on_resolver'))
+             and (select count(distinct r.resolved_at) from ops.work_dead_letter r
+                  where r.cik = d.cik and r.resolution = 'requeued_transient' and r.resolved_at > coalesce(
+                      (select max(f.finished_at) from ops.work_item f
+                       where f.cik = d.cik and f.status = 'done' and not f.dry_run), '-infinity')) < %(max)s
+           order by d.cik, d.id""",
+        {
+            "infra": list(INFRA_ERROR_CLASSES),
+            "dry": dry_run,
+            "ciks": sorted(ciks),
+            "age": REQUEUE_AFTER_S,
+            "max": MAX_REQUEUES,
+        },
+    ).fetchall()
+    dead: dict[str, list[tuple]] = {}
+    for row in rows:
+        dead.setdefault(row[1], []).append(row)
+    for cik, items in dead.items():
+        use = [r for r in items if not has_flag(r[4], "proof_only")] or items
+        versions: dict[str, Any] = {}
+        for r in use:
+            versions = _merge_items(versions, r[4])
+        with conn.transaction():
+            conn.execute(
+                """insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, dry_run)
+                   values (%s, %s, %s, %s::jsonb, %s, %s)""",
+                (
+                    cik,
+                    min((r[2] for r in use), key=stage_index),
+                    sorted({c for r in use for c in r[3]}),
+                    json.dumps(versions, sort_keys=True),
+                    versions_hash(versions),
+                    dry_run,
+                ),
+            )
+            conn.execute(
+                "update ops.work_dead_letter set resolved_at = now(), resolution = 'requeued_transient' where id = any(%s)",
+                ([r[0] for r in items],),
+            )
+    return len(dead)
+
+
 def sweep(
     conn: psycopg.Connection,
     current_versions: dict[str, dict[str, Any]],
@@ -442,10 +503,11 @@ def sweep(
     `current_versions` is cik -> versions (orchestrator/versions.py), covering exactly the cohort being served. A company
     with a queued or running item is left alone (that item will serve it); a company with an unresolved dead letter is
     left to its owner (an auto re-plan would just dead-letter it again); resolving the dead letter re-opens it to the
-    sweep. Each planned company gets a `rule_version` event {"catch_up": versions} (idempotent per versions), so the
+    sweep. Infrastructure dead letters are first re-queued here, a bounded number of times (requeue_transient_dead). Each planned company gets a `rule_version` event {"catch_up": versions} (idempotent per versions), so the
     audit trail and the dedupe are the same as for any other event. Running it twice plans nothing the second time.
     """
     report = PlanReport()
+    report.requeued = requeue_transient_dead(conn, current_versions, dry_run=dry_run)
     served = dict(
         conn.execute(
             "select cik, versions_hash from ops.company_served_version"
