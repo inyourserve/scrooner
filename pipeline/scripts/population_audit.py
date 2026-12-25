@@ -10,6 +10,17 @@ error rate and 95% upper bounds per stratum and pooled. Method: certification/po
 re-scores a cells file after its read_verdict column is filled (no database). Both forms exit 1 when the pooled 95%
 upper bound (every unread cell a possible error) is above the bar (population_audit.BAR_UPPER_95).
 
+  python pipeline/scripts/population_audit.py --recheck data-team/strategy/audit/population-audit-2026-12-21-cells.csv \
+      [--out-dir OUT --date D]
+
+reports, read-only, for every cell that audit counts as wrong whether the page still serves the wrong value
+(STILL_SERVED), serves another (CHANGED) or none (NOT_SHOWN); exit 1 while any is STILL_SERVED.
+
+  python pipeline/scripts/population_audit.py --redraw --n 2400 --out-dir OUT --date D
+
+a re-draw with a seed no earlier report (in data-team/strategy/audit or OUT) records: a new random one, or --seed
+when unused. The seed is written in the report.
+
 Writes OUT/population-audit-<date>.md (seed, method, per-stratum table, every mismatch) and
 OUT/population-audit-<date>-cells.csv (every drawn cell with its outcome). Read-only on the database (SELECT only,
 read-only sessions, statement_timeout per read); no SEC requests.
@@ -38,6 +49,8 @@ from scrooner_pipeline.orchestrator import cohort
 FRAME_TIMEOUT_MS = 180000
 READ_TIMEOUT_MS = 60000
 WALL_CLOCK_S = 3600
+RECHECK_TIMEOUT_MS = 25000
+AUDIT_DIR = Path(__file__).resolve().parents[2] / "data-team/strategy/audit"
 
 
 def _connect() -> psycopg.Connection:
@@ -85,6 +98,45 @@ def rescore(cells_csv: Path) -> int:
     return int(pooled.over_bar)
 
 
+def recheck(cells_csv: Path, out_dir: Path | None, date: str | None) -> int:
+    with open(cells_csv, newline="") as fh:
+        wrong = pa.wrong_cells(csv.DictReader(fh))
+    if not wrong:
+        print(f"{cells_csv}: no wrong cell")
+        return 0
+    keys = [pa.cell_key(r) for r in wrong]
+    with _connect() as conn:
+        conn.execute(f"set statement_timeout = {RECHECK_TIMEOUT_MS}")
+        served = {
+            (int(cid), dp, str(pe)[:10], g): Decimal(v)
+            for cid, dp, pe, g, v in conn.execute(
+                pa.SERVED_SQL,
+                {
+                    "cid": [k[0] for k in keys],
+                    "dp": [k[1] for k in keys],
+                    "pe": [k[2] for k in keys],
+                    "g": [k[3] for k in keys],
+                },
+            ).fetchall()
+            if v is not None
+        }
+    rows = pa.recheck_status(wrong, served)
+    for r in rows:
+        print(
+            f"{r['status']:12} {r['ticker']:6} {r['data_point']} {r['period_end']} {r['grain']} "
+            f"wrong {r['wrong_value']} served now {r['served_now'] or '-'}"
+        )
+    n = {s: sum(1 for r in rows if r["status"] == s) for s in pa.RECHECK_STATUSES}
+    print(f"wrong cells {len(rows)}: " + ", ".join(f"{s} {v}" for s, v in n.items()))
+    if out_dir is not None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        with open(out_dir / f"population-recheck-{date}.csv", "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+    return int(bool(n[pa.STILL_SERVED]))
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--n", type=int, default=2400)
@@ -95,6 +147,16 @@ def main(argv: list[str] | None = None) -> int:
         "--from-cells",
         type=Path,
         help="re-score a cells CSV with its read_verdict column; no draw, no database",
+    )
+    ap.add_argument(
+        "--recheck",
+        type=Path,
+        help="an audit cells CSV: is each cell it counts as wrong still served? (read-only)",
+    )
+    ap.add_argument(
+        "--redraw",
+        action="store_true",
+        help="draw with a seed no earlier report records (a new random one unless an unused --seed is given)",
     )
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument(
@@ -116,6 +178,23 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.from_cells:
         return rescore(a.from_cells)
+    if a.recheck:
+        if a.out_dir and not a.date:
+            ap.error("--out-dir needs --date")
+        return recheck(a.recheck, a.out_dir, a.date)
+    redrawn: list[str] = []
+    if a.redraw:
+        if not (a.out_dir and a.date):
+            ap.error("give --out-dir and --date")
+        previous = pa.previous_seeds([AUDIT_DIR, a.out_dir])
+        try:
+            a.seed = pa.redraw_seed(a.seed, previous, a.date)
+        except ValueError as e:
+            ap.error(str(e))
+        redrawn = [
+            f"- Re-draw: this seed differs from every earlier draw's ({', '.join(sorted(previous))})."
+        ]
+        print(f"re-draw seed {a.seed}", flush=True)
     if not (a.seed and a.out_dir and a.date):
         ap.error("give --seed, --out-dir and --date (or --from-cells)")
     if not 1 <= a.workers <= 6:
@@ -298,6 +377,7 @@ def main(argv: list[str] | None = None) -> int:
         "## Draw",
         "",
         f"- Seed: `{a.seed}`; requested n = {a.n}; drawn {len(drawn)}; checked {len(results)}.",
+        *redrawn,
         (
             f"- Frame: analytics.cell_display_state, display = SHOWN_VALUE with a recorded value: {pooled.population:,} cells, "
             f"{frame_cos:,} companies; frame sha256 `{sha}` (sorted `company_id|data_point|period_end|grain|stratum` lines)."
