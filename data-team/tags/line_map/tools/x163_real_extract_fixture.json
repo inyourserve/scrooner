@@ -185,7 +185,7 @@
 }
 ],
 "compfacts": {
-"0001564590-19-003978": "SellingGeneralAndAdministrativeExpense|4|138600000.0000|2017-12-31~SellingGeneralAndAdministrativeExpense|4|184200000.0000|2016-12-31~RestructuringCharges|4|34500000.0000|2016-12-31~IncomeLossFromEquityMethodInvestments|4|67000000.0000|2017-12-31~IncomeLossFromEquityMethodInvestments|4|73100000.0000|2016-12-31"
+"0001564590-19-003978": "SellingGeneralAndAdministrativeExpense|4|138600000.0000|2017-12-31~SellingGeneralAndAdministrativeExpense|4|184200000.0000|2016-12-31~RestructuringCharges|4|34500000.0000|2016-12-31~IncomeLossFromEquityMethodInvestments|4|67000000.0000|2017-12-31~IncomeLossFromEquityMethodInvestments|4|73100000.0000|2016-12-31~GrossProfit|4|307000000.0000|2016-12-31~OperatingIncomeLoss|4|195900000.0000|2016-12-31"
 }
 },
 "PNR_operating_expenses_2015-12-31": {

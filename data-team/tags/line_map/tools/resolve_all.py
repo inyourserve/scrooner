@@ -316,6 +316,17 @@ def apply_latest_print(rows, compfacts, filings=()):
                     return all((face_stmts.get(r['accession'], {}).get(t.split('[')[0]) or {_home_stmt(dp)}) & face_stmts.get(b['accession'], {}).get(t.split('[')[0], {_home_stmt(dp)}) for t, _ in R_)
                 return all(_part_stmt(rep_stmt, r['accession'], l, dp) in face_stmts.get(b['accession'], {}).get(t.split('[')[0], {_part_stmt(rep_stmt, r['accession'], l, dp)}) for t, l in R_)
             mix_ok = _mix_ok()
+            # X163 (decision 12, AWI FY2016): the later 10-K prints the band's parts but its own cell is 'combined' (no parts to take over). The own
+            # parts that sit on the same statement of the later 10-K are its parts when they tie to ITS printed identity: sum = GrossProfit -
+            # OperatingIncomeLoss of the same column (SG&A 184.2 - JV equity earnings 73.1 = 307.0 - 195.9 = 111.1; the own restructuring line is
+            # not printed there). A tie is the proof that nothing printed is missing and nothing is added from another statement.
+            tied = None
+            if not mix_ok and dp == 'operating_expenses' and r['status'] == 'component_sum':
+                gp_, oi_ = facts.get('GrossProfit', ()), facts.get('OperatingIncomeLoss', ())
+                kept = [x for x in mine if x[3].startswith('R') and _part_stmt(rep_stmt, r['accession'], x[3], dp) in face_stmts.get(b['accession'], {}).get(x[1].split('[')[0], ())]
+                if (kept and len(kept) < len(mine) and len(gp_) == 1 and len(oi_) == 1 and all(len(facts.get(t, ())) == 1 for _, t, _, _ in kept)
+                        and sum((w * next(iter(facts[t])) for w, t, _, _ in kept), D(0)) == next(iter(gp_)) - next(iter(oi_))):
+                    tied = kept
             # ...and the later filing resolves its own year with no element the own cell lacks (PFE FY2021: the own RevenueFromContract
             # 81,288 total became a part under a new Revenues total in the FY2023 10-K; same element, another line)
             if sum(w * v for w, _, v, _ in mine) == D(r['value']) and all(len(facts.get(t, ())) == 1 for _, t, _, _ in mine) \
@@ -323,6 +334,8 @@ def apply_latest_print(rows, compfacts, filings=()):
                     and bparts is not None and {t for _, t, _, _ in bparts} <= {t for _, t, _, _ in mine} \
                     and mix_ok:
                 parts, sgn = mine, 1
+            elif tied is not None:
+                parts, sgn, how = tied, 1, 'the parts it prints on the same statement, tied to its own gross profit - operating income'
             else:
                 # 2. an element the later filing no longer uses (SalesRevenueNet -> Revenues, FTNT FY2018): the cell follows the later
                 # filing's line role (Group A 3) when both are face lines, or a C1 derivation takes the later filing's parts (MPC FY2018)
@@ -359,7 +372,7 @@ def apply_latest_print(rows, compfacts, filings=()):
             # X115 (.88, DIS interest_expense FY2021-22): the later column takes the concept's sign too (rules/polarity.csv): a single
             # mapped element the later filing stores negated (InterestExpense -1,546 in the FY2023 10-K) is normalised; the node keeps the raw fact
             pol = POLARITY.get(dp)
-            flip = bool(pol and pol['normalise'] == 'Y' and pol['sign'] == '+' and (r['status'] if parts is mine else b['status']) == 'mapped' and new < 0)
+            flip = bool(pol and pol['normalise'] == 'Y' and pol['sign'] == '+' and (r['status'] if (parts is mine or parts is tied) else b['status']) == 'mapped' and new < 0)
             if flip: new = -new
             if new == old: continue
             if line_renamed and (old == 0 or not D('0.5') <= new / old <= 2): continue   # another line's role, not a rename (PLD FY2017 development spend 1,606 vs capex 111)
@@ -374,10 +387,10 @@ def apply_latest_print(rows, compfacts, filings=()):
             u_new, u_old = _unit(new), _unit(old)
             if u_new > u_old and abs(new - old) <= u_new / 2 * len(parts) and not total_of_parts: continue   # a total of other lines is not a rounded copy (AVGO FY2016 2,640 vs 763 + 1,873)   # a rounded later copy (each rounded part) never replaces a precise figure
             fl = face_loc.get(b['accession'], {})
-            _src = r['accession'] if parts is mine else b['accession']
+            _src = r['accession'] if (parts is mine or parts is tied) else b['accession']
             # the later filing's own line, cited on the statement the part sits on (X163), not on its first face line of any statement
             loc = lambda t, l: f"{face_line.get((b['accession'], t.split('[')[0], _part_stmt(rep_stmt, _src, l, dp)), fl.get(t.split('[')[0]))}@{b['accession']}" if t.split('[')[0] in fl and l.startswith('R') else f"NOTE@{b['accession']}"
-            r.update(status=r['status'] if parts is mine else b['status'], value=new, tags=r.get('tags', '') if parts is mine else b.get('tags', ''), accession=b['accession'], column='comparative',
+            r.update(status=r['status'] if (parts is mine or parts is tied) else b['status'], value=new, tags=r.get('tags', '') if (parts is mine or parts is tied) else b.get('tags', ''), accession=b['accession'], column='comparative',
                      nodes='; '.join(f"{'-' if w < 0 else ''}{t}={next(iter(facts[t]))} [{loc(t, l)}]" for w, t, _, l in parts),
                      why=f"latest print: the FY+{k} 10-K {b['accession']} re-presents the year as {new} (own filing {old}), recomputed from {how}; one vintage per year (rulings 2026-11-17)")
             r['flags'] = ';'.join(x for x in (r.get('flags', ''), 'latest_print', 'split_adjusted' if split else '', 'polarity_flip' if flip else '') if x)
