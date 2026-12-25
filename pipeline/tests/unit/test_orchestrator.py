@@ -21,8 +21,8 @@ from scrooner_pipeline.orchestrator import (
 from scrooner_pipeline.orchestrator.worker import has_flag
 
 DB = Path(__file__).parents[2] / "db"
-SQL135 = (DB / "pending/0135_exception_queue.sql").read_text()
-SQL136 = (DB / "pending/0136_pipeline_event_work_items.sql").read_text()
+SQL135 = (DB / "migrations/0135_exception_queue.sql").read_text()
+SQL136 = (DB / "migrations/0136_pipeline_event_work_items.sql").read_text()
 
 
 @pytest.fixture

@@ -13,6 +13,8 @@ import pytest
 from scrooner_pipeline.mapper import cell_display_state as cds
 from scrooner_pipeline.metrics import registry as reg
 
+from tests.unit.display_schema import before_display_migrations
+
 DB = Path(__file__).parents[2] / "db"
 
 
@@ -53,6 +55,7 @@ def test_every_migration_with_the_badge_check_matches_badge_kinds():
 @pytest.fixture
 def db(isolated_database_url):
     with psycopg.connect(isolated_database_url) as c:
+        before_display_migrations(c)
         c.execute(_file("0130"))
         c.execute(_file("0133"))
         c.execute(cds.proposed_0135_sql())

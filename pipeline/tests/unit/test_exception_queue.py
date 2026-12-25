@@ -684,6 +684,7 @@ def test_sync_queues_restated_certified_cells_the_corrected_rule_still_fails(
     from scrooner_pipeline.certification import display_cert as dc
 
     _proof_stubs(db)
+    db.execute("drop table if exists analytics.display_cell_certificate cascade")  # real 0132 table -> narrow stub
     db.execute(
         "create table analytics.display_cell_certificate (company_id bigint, data_point text, period_end date, grain text, "
         "fiscal_year int, display text, accession text, shown_value numeric, restate_keys jsonb, invalidated_reason text, "

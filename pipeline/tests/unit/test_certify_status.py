@@ -16,9 +16,9 @@ A, B, C = "a" * 64, "b" * 64, "c" * 64
 def conn(isolated_database_url):
     with psycopg.connect(isolated_database_url, autocommit=True) as c:
         c.execute("drop schema if exists ops cascade")
-        c.execute((DB / "pending/0135_exception_queue.sql").read_text())
-        c.execute((DB / "pending/0136_pipeline_event_work_items.sql").read_text())
-        c.execute((DB / "pending/0138_certify_request_status.sql").read_text())
+        c.execute((DB / "migrations/0135_exception_queue.sql").read_text())
+        c.execute((DB / "migrations/0136_pipeline_event_work_items.sql").read_text())
+        c.execute((DB / "migrations/0138_certify_request_status.sql").read_text())
         c.execute("insert into ops.pipeline_event (cik, cause, versions, versions_hash, source) values ('1','new_filing','{}','" + "0" * 64 + "','t')")
         c.execute("insert into ops.work_item (cik, from_stage, causes, versions, versions_hash) values ('1', 1, '{new_filing}', '{}', '" + "0" * 64 + "')")
         yield c

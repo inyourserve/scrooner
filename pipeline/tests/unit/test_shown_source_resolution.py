@@ -9,6 +9,7 @@ import pytest
 
 from scrooner_pipeline.common import rule_flags
 from scrooner_pipeline.mapper import price_metrics, shown_source
+from tests.unit.display_schema import replace_shown_cell_view
 
 D = Decimal
 PRICE_METRICS = (
@@ -173,6 +174,7 @@ def test_resolved_is_preferred_and_base_fills_only_a_base_request(company):
 
 @pytest.mark.integration
 def test_flag_on_resolves_names_over_shown_cells_only(company, monkeypatch):
+    replace_shown_cell_view(company.c)
     company.c.execute(
         "create table if not exists analytics.shown_cell (company_id bigint, data_point text, period_end date, "
         "grain text, cell_state text, canonical_concept_id bigint, concept_name text, period_id bigint, "

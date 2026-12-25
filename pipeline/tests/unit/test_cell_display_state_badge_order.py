@@ -10,6 +10,7 @@ import pytest
 from scrooner_pipeline.mapper import cell_display_state as cds
 from scrooner_pipeline.mapper import top100_coverage as t100
 
+from tests.unit.display_schema import before_display_migrations
 from tests.unit.test_shown_inputs import FY, _file, _proof, _setup, _state
 
 
@@ -105,6 +106,7 @@ def test_writer_never_writes_a_shown_row_without_a_badge_under_0142(db0140):
 
 def test_writer_before_0140_writes_the_old_columns_only(isolated_database_url):
     with psycopg.connect(isolated_database_url) as c:
+        before_display_migrations(c)
         c.execute(_file("0130"))
         c.execute(_file("0133"))
         cid = c.execute(

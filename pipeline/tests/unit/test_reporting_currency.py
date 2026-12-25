@@ -126,7 +126,7 @@ def test_one_definition_of_the_name():
 
 
 def test_migration_0148_check_matches_hide_classes():
-    sql = (DB / "pending" / "0148_cell_display_state_non_usd_class.sql").read_text()
+    sql = (DB / "migrations" / "0148_cell_display_state_non_usd_class.sql").read_text()
     m = re.search(
         r"add constraint cell_display_state_hide_class_check\s+check \(hide_class in \(([^)]*)\)",
         sql,
