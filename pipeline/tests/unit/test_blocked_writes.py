@@ -140,6 +140,7 @@ ENTRY_POINTS = {
     "sanity/tag_investigator.py": [
         "jobs/sanity.py:investigate_cmd",
         "jobs/sanity.py:sweep_internal_tag_preferences_cmd",
+        "jobs/incidents.py:verify_cmd",
     ],
 }
 # writers that reach canonical_fact through a variable table name or canonical_archive only
@@ -353,6 +354,46 @@ def test_resolve_parser_results_skips_owned_companies_and_writes_the_rest(db):
         ids["revenue_sanity_resolved"],
     )
     assert rows == sorted([(db["co"], 1), (free, 5)])
+    assert _query(db, "select count(*) from analytics.owned_write_skipped") == [(0,)]
+
+
+@pytest.mark.integration
+def test_incidents_verify_refuses_an_owned_company_before_any_write(db, monkeypatch):
+    from scrooner_pipeline.jobs import incidents
+
+    calls = []
+    monkeypatch.delenv("HYBRID_NEW_PATH", raising=False)
+    monkeypatch.setattr(incidents, "verify_company", lambda *a, **k: calls.append(a))
+    result = CliRunner().invoke(
+        incidents.app, ["verify", str(db["co"]), "--no-yfinance"]
+    )
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert "refused, nothing written" in result.output and calls == []
+
+
+@pytest.mark.integration
+def test_the_tag_preference_merge_leaves_owned_companies_out(db, monkeypatch):
+    """The merge `verify` and `investigate` run is population-wide, so it must skip owned companies itself."""
+    from scrooner_pipeline.sanity import tag_investigator as ti
+
+    monkeypatch.delenv("HYBRID_NEW_PATH", raising=False)
+    with psycopg.connect(db["url"]) as conn:
+        name = conn.execute(
+            "select name from analytics.canonical_concept where id = %s", (db["rev"],)
+        ).fetchone()[0]
+        conn.execute(
+            "insert into analytics.canonical_concept (name, statement, combination_mode) values ('merge_target', 'income_statement', 'first_match')"
+        )
+        free = conn.execute(
+            "insert into core.company (cik, company_name) values ('0000009999', 'FREE') returning id"
+        ).fetchone()[0]
+        conn.execute(
+            "insert into analytics.canonical_fact (company_id, canonical_concept_id, period_id, value, source_fact_ids) values (%s,%s,%s,5,'{}')",
+            (free, db["rev"], db["period"]),
+        )
+        conn.commit()
+    with bw.guard(), dbc.get_connection() as conn:
+        assert ti.resolve_company_tag_preferences(conn, name, "merge_target") == 1
     assert _query(db, "select count(*) from analytics.owned_write_skipped") == [(0,)]
 
 

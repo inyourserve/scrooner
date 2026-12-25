@@ -28,6 +28,17 @@ def owned_company_ids(cur: Any, company_ids: Iterable[int]) -> list[int]:
     return [r[0] for r in cur.fetchall()]
 
 
+def all_owned_company_ids(cur: Any) -> list[int]:
+    """Every company that has an owner, for a population-wide writer to leave out."""
+    cur.execute(_HAS_TABLE_SQL)
+    if not cur.fetchone()[0]:
+        return []
+    cur.execute(
+        "select company_id from analytics.company_value_owner order by company_id"
+    )
+    return [r[0] for r in cur.fetchall()]
+
+
 def run_company_ids(
     cur: Any, run_id: str, *, blank_reasons: bool = False, demoted_facts: bool = False
 ) -> list[int]:
