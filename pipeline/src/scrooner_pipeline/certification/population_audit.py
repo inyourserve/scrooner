@@ -29,10 +29,12 @@ import hashlib
 import math
 import random
 import re
+import secrets
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import draw_check as dck
@@ -406,3 +408,100 @@ def group_causes(items: Iterable[tuple[str, str]]) -> list[tuple[str, int]]:
     for cause, _ in items:
         n[cause] += 1
     return sorted(n.items(), key=lambda kv: (-kv[1], kv[0]))
+
+
+# ---------------------------------------------------------------- recheck of an audit's wrong cells, and re-draws
+STILL_SERVED = "STILL_SERVED"  # the page serves the value the audit read as wrong
+CHANGED = "CHANGED"  # the page serves another value (not thereby proven right)
+NOT_SHOWN = "NOT_SHOWN"  # the page serves no number for the cell
+RECHECK_STATUSES = (STILL_SERVED, CHANGED, NOT_SHOWN)
+
+# what the company page serves (common/display_gate.page_cells_ctes): a number only from analytics.shown_cell, and only
+# for a cell whose display state is SHOWN_VALUE
+SERVED_SQL = """
+with k(cid, dp, pe, g) as (
+  select * from unnest(%(cid)s::bigint[], %(dp)s::text[], %(pe)s::date[], %(g)s::text[]))
+select k.cid, k.dp, k.pe::text, k.g, s.value::text
+from k
+join analytics.cell_display_state d
+  on d.company_id = k.cid and d.data_point = k.dp and d.period_end = k.pe and d.grain = k.g and d.display = 'SHOWN_VALUE'
+join analytics.shown_cell s
+  on s.company_id = d.company_id and s.data_point = d.data_point and s.period_end = d.period_end and s.grain = d.grain
+where d.company_id = any(%(cid)s::bigint[])
+"""
+_SEED_LINE = re.compile(r"^- Seed: `([^`]+)`", re.MULTILINE)
+
+
+def wrong_cells(rows: Iterable[Mapping[str, str]]) -> list[Mapping[str, str]]:
+    """The cells of an audit cells CSV that count as wrong (a filing read replaces the machine outcome)."""
+    return [
+        r
+        for r in rows
+        if effective_outcome(r["outcome"], r.get("read_verdict") or "")
+        == dck.AUTO_MISMATCH
+    ]
+
+
+def cell_key(r: Mapping[str, str]) -> tuple[int, str, str, str]:
+    return (int(r["company_id"]), r["data_point"], r["period_end"][:10], r["grain"])
+
+
+def recheck_status(
+    wrong: Sequence[Mapping[str, str]],
+    served: Mapping[tuple[int, str, str, str], Decimal],
+) -> list[dict[str, str]]:
+    """Per wrong cell of an audit: is the value it read as wrong still served?"""
+    out = []
+    for r in wrong:
+        now = served.get(cell_key(r))
+        status = (
+            NOT_SHOWN
+            if now is None
+            else STILL_SERVED
+            if now == Decimal(r["shown_value"])
+            else CHANGED
+        )
+        filed = r.get("filing_value") or ""
+        out.append(
+            {
+                "status": status,
+                "ticker": r.get("ticker", ""),
+                "company_id": r["company_id"],
+                "data_point": r["data_point"],
+                "period_end": r["period_end"],
+                "grain": r["grain"],
+                "wrong_value": r["shown_value"],
+                "served_now": "" if now is None else str(now),
+                "audit_filing_value": filed,
+                "served_equals_audit_filing_value": "yes"
+                if now is not None and filed and abs(now) == abs(Decimal(filed))
+                else "",
+            }
+        )
+    return out
+
+
+def previous_seeds(dirs: Iterable[Path]) -> set[str]:
+    """Every seed an earlier population-audit report records in these directories."""
+    return {
+        s
+        for d in dirs
+        for f in sorted(Path(d).glob("population-audit-*.md"))
+        for s in _SEED_LINE.findall(f.read_text())
+    }
+
+
+def redraw_seed(seed: str | None, previous: set[str], date: str) -> str:
+    """The seed of a re-draw: a new random one, or the given one when no earlier draw used it. Refuses when no earlier
+    draw is found (the check would prove nothing)."""
+    if not previous:
+        raise ValueError(
+            "no earlier population-audit report with a seed found: cannot tell a fresh seed from a reused one"
+        )
+    if seed is None:
+        seed = f"population-audit-redraw-{date}-{secrets.token_hex(8)}"
+    if seed in previous:
+        raise ValueError(
+            f"seed {seed!r} was used by an earlier draw: a re-draw needs a new one"
+        )
+    return seed
