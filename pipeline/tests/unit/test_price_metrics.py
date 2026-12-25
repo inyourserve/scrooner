@@ -62,7 +62,6 @@ def install_price_inputs(monkeypatch, price):
         14: quarterly("2", 140),
         17: quarterly("30", 170),
     }
-    monkeypatch.setattr(price_metrics, "_usd_context", lambda _conn, _company: None)  # a USD reporter
     monkeypatch.setattr(price_metrics, "_load_latest_price", lambda _conn, _company: (price, date.today()))
     monkeypatch.setattr(price_metrics, "_load_latest_diluted_weighted_shares", lambda _conn, _company: None)
     monkeypatch.setattr(price_metrics, "_load_shares_outstanding_fallback", lambda _conn, _company: None)
