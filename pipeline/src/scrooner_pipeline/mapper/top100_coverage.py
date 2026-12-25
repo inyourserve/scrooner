@@ -2971,9 +2971,12 @@ def collapse_to_hidden_row(cells: list[dict[str, Any]]) -> None:
 
 
 def attach_non_usd(rows: list[dict[str, Any]], currencies: Mapping[int, str]) -> None:
-    """Set `_non_usd` (the ISO currency) on every row of a company that reports in a non-USD currency. Pure, in place."""
+    """Set `_non_usd` (the ISO currency) on every row of a company that reports in a non-USD currency, and `_native_currency` on
+    every row (the filing's own currency, USD for a reporter not in `currencies`; carried to cell_display_state.reporting_currency,
+    migration 0150). Pure, in place."""
     for r in rows:
         cur = currencies.get(r["company_id"])
+        r["_native_currency"] = cur or "USD"
         if cur:
             r["_non_usd"] = cur
 
@@ -3018,10 +3021,13 @@ def apply_display(rows: list[dict[str, Any]]) -> None:
         )
         no_period = before or reason_hc == HC_PRE_FILING
         hc: str | None = None
-        if r.get("_non_usd") and rcur.is_monetary(
-            unit_class(r.get("data_point") or "")
+        if (
+            r.get("_non_usd")
+            and not rcur.USD_LAYER_SERVES
+            and rcur.is_monetary(unit_class(r.get("data_point") or ""))
         ):
-            # V1 serves USD only: a monetary cell of a non-USD reporter is never shown, even when a value exists
+            # until the USD layer serves (rcur.USD_LAYER_SERVES), a monetary cell of a non-USD reporter is never shown, even
+            # when a value exists
             r["display"], hc = HIDDEN_ROW, HC_NON_USD
             r["reason_code"] = rcur.NON_USD_REASON
             r["reason"] = f"{rcur.NON_USD_LABEL}: {r['_non_usd']}"
