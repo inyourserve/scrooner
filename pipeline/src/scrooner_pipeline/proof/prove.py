@@ -38,7 +38,7 @@ from scrooner_pipeline.common.polarity import apply_polarity
 from scrooner_pipeline.common.tag_aliases import with_aliases
 from scrooner_pipeline.proof.dims import find_value_dim, split_part
 from scrooner_pipeline.proof.fsn import FilingStructure, NumValue, PreLine, fsn_ddate
-from scrooner_pipeline.proof.rules import RULES_KEY, rules_used
+from scrooner_pipeline.proof.rules import RULES_KEY, TEXT_NOT_STORED, rules_used
 
 # the tags mapper/concept_fallback.compute_total_debt sums into total_debt_resolved (DebtInstrumentCarryingAmount is
 # only its cross-check, never a part): the registry's debt composition, rule debt_composition. Kept here so the proof
@@ -1325,9 +1325,42 @@ def text_stated_problem(shown: Shown) -> str | None:
     return None
 
 
+# Audit row 27: the quote, locator and value of a stated claim come from the claim itself. Proving it needs the quote
+# found in the stored text of that accession, and Scrooner stores no filing text (raw.sec_filing_documents has no stored
+# document; the fsn store holds statement lines and values only). So a complete claim is UNCHECKED, never PROVEN.
+
+
+def _unchecked_stated(
+    p: Proof,
+    check: str,
+    value: Decimal,
+    accession: str,
+    locator: str,
+    quote: str,
+    qperiod: str,
+) -> Proof:
+    # an UNCHECKED row carries no reason_code (0114 check): the reason is in checks and reason_text
+    p.verdict, p.reason_code = UNCHECKED, None
+    p.position_value, p.position_accession = value, accession
+    p.checks[check] = {
+        "status": "unchecked",
+        "why": TEXT_NOT_STORED,
+        "accession": accession,
+        "locator": locator,
+        "quote": quote,
+        "quote_period": qperiod,
+        "value": str(value),
+    }
+    p.reason_text = (
+        f"{TEXT_NOT_STORED}: the claim quotes filing {accession} ({locator}) for {qperiod}, but its text is not stored, "
+        f"so the quote is not verified: {quote}"
+    )
+    return p
+
+
 def prove_text_stated(shown: Shown, p: Proof) -> Proof:
-    """Rule `text_stated` (proof/rules.py): PROVEN when the filing's own quoted statement of the value is present for the
-    cell's period and equals it; DISAGREE (text_stated_evidence_incomplete) otherwise."""
+    """Rule `text_stated` (proof/rules.py): DISAGREE (text_stated_evidence_incomplete) when the claim's evidence is
+    incomplete or contradicts the cell; else UNCHECKED filing_text_not_stored (the quote cannot be located)."""
     why = text_stated_problem(shown)
     if why or shown.text_stated_evidence is None:
         p.verdict, p.reason_code = DISAGREE, "text_stated_evidence_incomplete"
@@ -1335,24 +1368,14 @@ def prove_text_stated(shown: Shown, p: Proof) -> Proof:
         p.checks["text_stated"] = {"status": "fail", "why": why}
         return p
     quote, locator, accession, qperiod, value = shown.text_stated_evidence
-    p.verdict, p.reason_code = PROVEN, None
-    p.position_value = value
-    p.position_accession = accession
-    p.checks["text_stated"] = {
-        "status": "pass",
-        "accession": accession,
-        "locator": locator,
-        "quote": quote,
-        "quote_period": qperiod,
-        "value": str(value),
-    }
-    p.reason_text = f"the filing states {value} for {qperiod}: {quote}"
-    return p
+    return _unchecked_stated(
+        p, "text_stated", value, accession, locator, quote, qperiod
+    )
 
 
 def prove_stated_zero(shown: Shown, p: Proof) -> Proof:
-    """Rule `stated_zero` (proof/rules.py): PROVEN when the filing's own quoted statement of the zero is present for the
-    cell's period; DISAGREE (stated_zero_evidence_incomplete) otherwise."""
+    """Rule `stated_zero` (proof/rules.py): DISAGREE (stated_zero_evidence_incomplete) when the claim's evidence is
+    incomplete or the value is not 0; else UNCHECKED filing_text_not_stored (the quote cannot be located)."""
     why = stated_zero_problem(shown)
     if why or shown.stated_zero_evidence is None:
         p.verdict, p.reason_code = DISAGREE, "stated_zero_evidence_incomplete"
@@ -1360,18 +1383,9 @@ def prove_stated_zero(shown: Shown, p: Proof) -> Proof:
         p.checks["stated_zero"] = {"status": "fail", "why": why}
         return p
     quote, locator, accession, qperiod = shown.stated_zero_evidence
-    p.verdict, p.reason_code = PROVEN, None
-    p.position_value = Decimal(0)
-    p.position_accession = accession
-    p.checks["stated_zero"] = {
-        "status": "pass",
-        "accession": accession,
-        "locator": locator,
-        "quote": quote,
-        "quote_period": qperiod,
-    }
-    p.reason_text = f"the filing states the zero for {qperiod}: {quote}"
-    return p
+    return _unchecked_stated(
+        p, "stated_zero", Decimal(0), accession, locator, quote, qperiod
+    )
 
 
 def printed_zero_proven(shown: Shown) -> bool:

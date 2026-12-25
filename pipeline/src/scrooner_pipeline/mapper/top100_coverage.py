@@ -78,7 +78,7 @@ from scrooner_pipeline.mapper import gap_reasons as gr
 from scrooner_pipeline.mapper import structural_loader as sl
 from scrooner_pipeline.mapper.note_report_lookup import load_lookup
 from scrooner_pipeline.proof.prove import DETECTOR_VERSION, unit_class
-from scrooner_pipeline.proof.rules import row_is_current, stale_rules
+from scrooner_pipeline.proof.rules import TEXT_NOT_STORED, row_is_current, stale_rules
 
 CLASSES = ("PROVEN", "REASON", "DERIVED", "HELD", "DISAGREE", "UNCHECKED", "BLANK")
 REASON_STATES = {
@@ -1039,6 +1039,17 @@ def pick_fy_period(
     return max(periods, key=lambda se: (se[1], -se[0].toordinal()))
 
 
+def _with_stated_why(proof: tuple) -> tuple:
+    """(verdict, reason_code, ..., checks): an UNCHECKED row has no reason_code (0114 check), so a stated claim's reason
+    is read back from its check, and the cell says why it is open instead of `proof_unchecked`. Pure."""
+    checks = proof[-1] or {}
+    if proof[0] == "UNCHECKED" and not proof[1]:
+        for key in ("stated_zero", "text_stated"):
+            if (checks.get(key) or {}).get("why") == TEXT_NOT_STORED:
+                return (proof[0], TEXT_NOT_STORED, *proof[2:])
+    return proof
+
+
 def load_current_proofs(
     conn: Any,
     ids: list[int],
@@ -1075,7 +1086,7 @@ def load_current_proofs(
         ).fetchall():
             # ONE-PATH step 1: current = at the floor AND every rule the row used is at its current version
             if row_is_current(DETECTOR_VERSION, row[13], DETECTOR_VERSION):
-                proofs[(row[0], row[1], row[2], row[3])] = row[4:]
+                proofs[(row[0], row[1], row[2], row[3])] = _with_stated_why(row[4:])
             elif stale is not None:
                 stale[(row[0], row[1], row[2], row[3])] = stale_rules(row[13])
     return proofs

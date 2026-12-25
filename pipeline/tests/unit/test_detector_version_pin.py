@@ -102,7 +102,9 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # resolver files (structural_direct.claims_for) instead of parsing the whole directory. Same claims, no verdict changes
 # (test_resolver_per_company_read.py).
 # 2026-12-25 (merge of the two re-pins above: reporting currency + audit row 18): the combined tree of both; same floor.
-PINNED_HASH = "e36fcbb4722672f00de0233b8a2fd04f42da0c45e33843ab29985193aeaa0e1c"
+# 2026-12-25 (audit row 27): re-pinned at the same floor; prove.py imports TEXT_NOT_STORED. The verdicts that change are
+# rules stated_zero and text_stated (v2), which own the changed code and select exactly their own cells.
+PINNED_HASH = "f03f1429b4f716435e72f9b838d41414260eb8bfd3ce247a2d9bb1780736f13d"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "perimeter": (
@@ -174,12 +176,12 @@ RULE_PINS = {
         "a0680a9dd345c1e43f261f5a685ac97466d047564527d875e30ff4e55918d364",
     ),
     "stated_zero": (
-        1,
-        "c69cb33c7d31bdd099334c657ac49296a6c3a9150c0e69466be406db9fdc6b5f",
+        2,
+        "5dc5bf96d902ea01c6c04d749e32e143108baa75e1e80012cb5d758b9681eb80",
     ),
     "text_stated": (
-        1,
-        "4c0d6c12693cd5225b11b41d775bc64af17234db1efd2e27390d14320abd2059",
+        2,
+        "9baefb34e5e3fd4bca1204e7a2bbafe0f043ce2a506d40c931cb8ed60d091d6d",
     ),
     "cf_period_column": (
         1,
@@ -228,8 +230,8 @@ RULE_VERSIONS = {
     "printed_zero_note": 1,
     "element_family": 1,
     "split_parts": 2,
-    "stated_zero": 1,
-    "text_stated": 1,
+    "stated_zero": 2,
+    "text_stated": 2,
     "debt_composition": 1,
     "identity_costs_and_expenses": 1,
     "perimeter_family_total": 3,
