@@ -846,7 +846,7 @@ def _load_publish():
     return m
 
 
-def test_publish_commits_only_named_files_and_retries_the_push(tmp_path):
+def test_publish_commits_only_named_files_and_retries_the_push(tmp_path, monkeypatch):
     pub_mod = _load_publish()
     g = lambda cwd, *a: subprocess.run(
         ["git", *a], cwd=cwd, check=True, capture_output=True, text=True
@@ -896,10 +896,12 @@ def test_publish_commits_only_named_files_and_retries_the_push(tmp_path):
         return real_git(repo_, *a, check=check)
 
     pub_mod.git = racing_git
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "step_output"))  # the dispatch of the judge reads it
     out = pub_mod.publish(
         repo, tmp_path / "parts", "run-url", retries=3, sleep=lambda s: None
     )
     assert out == "pushed" and calls["n"] == 1
+    assert (tmp_path / "step_output").read_text() == "requests=1\n"
     files = g(other, "pull", "-q", "origin", "main") or g(
         other, "ls-tree", "-r", "--name-only", "HEAD"
     ).split("\n")
