@@ -106,7 +106,7 @@ jobs:
       - run: uv sync --project pipeline --locked
       - id: p
         run: |
-          set -eu
+          set -euo pipefail
           export PYTHONPATH=pipeline/src
           BEFORE=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator proof-counts --ranks "$RANKS" ${TICKERS:+--tickers "$TICKERS"} | tail -1)
           OUT=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator reprove --ranks "$RANKS" --label "$LABEL" --shards "$SHARDS" ${TICKERS:+--tickers "$TICKERS"} $ONLY_STALE $FULL $DRY | tail -1)

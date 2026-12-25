@@ -139,6 +139,25 @@ def test_rule_event_targets_only_affected_companies_and_never_fans_out(conn):
     )
 
 
+def test_a_plan_with_no_usage_index_leaves_an_all_company_rule_event_for_the_full_plan(conn):
+    """The tickers and reprove plans call plan_events(conn, None, cohort=...). They must not consume a '*' rule event
+    (2026-12-04..25: 9 of 9 proof-rule bumps were marked 'unscoped' by such plans and reached no company).
+    Mutation: drop `and (cik <> '*' or %s)` and the event is planned as unscoped here."""
+    ev(conn, "*", "rule_version", rule="R1")
+    ev(conn, "10", "new_filing", accession="a1")
+    rep = planner.plan_events(conn, None, cohort={"10"})
+    assert rep.unscoped == 0 and rep.events == 1
+    assert conn.execute(
+        "select planned_at is null, plan_outcome from ops.pipeline_event where cik = '*'"
+    ).fetchone() == (True, None)
+    # the full plan, which has the usage index, then scopes it
+    rep = planner.plan_events(conn, Usage({"R1": ["10"]}))
+    assert rep.unscoped == 0
+    assert conn.execute(
+        "select planned_at is not null from ops.pipeline_event where cik = '*'"
+    ).fetchone()[0]
+
+
 def test_rule_event_for_a_company_not_ingested_is_blocked_on_ingest(conn):
     ev(
         conn, "99", "rule_version", rule="a"
@@ -2895,3 +2914,25 @@ def test_stage_timeout_kills_the_grandchild_too(tmp_path):
     if alive:
         os.kill(pid, 9)
     assert not alive
+
+
+def test_a_producer_failing_with_any_exception_does_not_stop_the_plan(capsys):
+    """2026-12-21..25: stale_resolves raised a pydantic ValidationError (not a psycopg.Error) and every full plan died.
+    Mutation: guard only psycopg.Error and the ValueError below escapes."""
+    from scrooner_pipeline.orchestrator.__main__ import guarded_producer
+
+    class _Conn:
+        rolled_back = 0
+
+        def rollback(self):
+            self.rolled_back += 1
+
+    def boom():
+        raise ValueError("settings: database_url Field required")
+
+    conn = _Conn()
+    out = guarded_producer("stale_resolve", boom, conn)
+    assert out == {"error": "ValueError: settings: database_url Field required"}
+    assert conn.rolled_back == 1
+    assert "WARNING producer stale_resolve failed" in capsys.readouterr().err
+    assert guarded_producer("ok", lambda: 7, conn) == 7
