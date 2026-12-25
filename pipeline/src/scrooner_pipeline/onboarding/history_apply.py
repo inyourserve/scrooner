@@ -34,6 +34,21 @@ NEED = {
 }
 
 
+def cross_company_overlaps(rows: list[dict]) -> list[str]:
+    """One source CIK period belongs to one company (0154). Pure."""
+    preds = sorted(
+        (r["source_cik"], r["valid_from"], r["valid_to"], r["company_id"])
+        for r in rows
+        if r["relation"] == "predecessor"
+    )
+    return [
+        f"source {a[0]}: companies {a[3]} and {b[3]} overlap from {b[1]}"
+        for i, a in enumerate(preds)
+        for b in preds[i + 1 :]
+        if a[0] == b[0] and a[3] != b[3] and b[1] <= a[2]
+    ]
+
+
 def validate(rows: list[dict]) -> list[str]:
     """Problems with the reviewed rows (empty = valid). Pure."""
     if not rows:
@@ -79,7 +94,7 @@ def validate(rows: list[dict]) -> list[str]:
                 problems.append(
                     f"company {cid}: predecessor windows overlap ({a[2]} vs {b[2]})"
                 )
-    return problems
+    return problems + cross_company_overlaps(rows)
 
 
 def main(argv: list[str] | None = None) -> int:
