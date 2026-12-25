@@ -8,6 +8,8 @@ Builds queue rows from today's separate sources (files in the repo; nothing is r
   SAMPLE_FAIL  approvals/registry.csv, the latest row per ticker when its verdict is FAIL (owner verifier);
                also approvals/reads/*.csv rows with verdict MISMATCH
   NEEDS_READ   approvals/reads/*.csv rows with verdict NEEDS_READ or REVIEW (owner approver, per the 2026-11-28 review)
+  CENSUS_FAIL  (cert withdrawal) approvals/regressions/<TICKER>-<date>.md, the weekly certified re-check: the latest file
+               per ticker while the registry still says PASS on the sha the file names (owner approver)
   DRILL_MISS   data-team/tags/rules/inbox/drill-auto.csv rows whose STATUS.csv status is open (owner tag_expert);
                cells_affected from the note's cells=N
   DEAD_LETTER  data-team/tags/line_map/refresh-failures/*.md (a refused resolver refresh; owner data_engineer);
@@ -43,6 +45,7 @@ from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from scrooner_pipeline.certification import registry_check
 from scrooner_pipeline.common.cell_contract import base_name_sql
 from scrooner_pipeline.orchestrator import refusals
 
@@ -66,6 +69,12 @@ COVERAGE = "data-team/strategy/top100-coverage.csv"
 OPEN_SHOWN = "data-team/strategy/open-shown"
 REGISTRY = "data-team/strategy/approvals/registry.csv"
 READS = "data-team/strategy/approvals/reads"
+REGRESSIONS = "data-team/strategy/approvals/regressions"
+RECHECK_JUDGE = "certified_recheck_v1"
+_REGRESSION_FILE = re.compile(r"([A-Z][A-Z.\-]*)-(\d{4}-\d{2}-\d{2})\.md")
+_CERTIFIED_SHA = re.compile(
+    r"^- certified coverage sha256: `([0-9a-f]{64})`", re.MULTILINE
+)
 DRILL = "data-team/tags/rules/inbox/drill-auto.csv"
 STATUS = "data-team/tags/rules/inbox/STATUS.csv"
 FAILURES = "data-team/tags/line_map/refresh-failures"
@@ -191,6 +200,51 @@ def registry_rows(root: Path = ROOT) -> list[Row]:
                 source_path=REGISTRY,
                 evidence_locator=f"{REGISTRY}: {t} {r['date']} seed {r['seed']}",
                 judge_version=UNRECORDED_JUDGE,
+            )
+        )
+    return out
+
+
+def regression_rows(root: Path = ROOT) -> list[Row]:
+    """One CERT_WITHDRAWAL row per ticker whose weekly re-check regression still stands: the registry's latest row is a
+    PASS on the certified sha the file names, dated no later than the file. A new verdict or a new certificate ends it."""
+    latest_file: dict[str, tuple[str, Path]] = {}
+    for f in sorted((root / REGRESSIONS).glob("*.md")):
+        m = _REGRESSION_FILE.fullmatch(f.name)
+        if m:
+            latest_file[m[1]] = (m[2], f)  # sorted by name: the later date wins
+    if not latest_file:
+        return []
+    registry = registry_check.latest_registry(
+        registry_check.read_registry(root / REGISTRY)
+    )
+    out = []
+    for t, (day, f) in sorted(latest_file.items()):
+        hit = _CERTIFIED_SHA.search(f.read_text(encoding="utf-8"))
+        if hit is None:
+            raise ValueError(f"{f}: no certified coverage sha256 line")
+        reg = registry.get(t)
+        if (
+            reg is None
+            or reg["verdict"].strip().upper() != "PASS"
+            or reg["coverage_sha256"].strip() != hit[1]
+            or day < reg["date"]
+        ):
+            continue
+        rel = f"{REGRESSIONS}/{f.name}"
+        out.append(
+            Row(
+                idempotency_key=f"CERT_WITHDRAWAL|{t}|RECHECK_REGRESSION|{hit[1]}",
+                kind="CENSUS_FAIL",
+                cell_key=f"{t}|RECHECK_REGRESSION",
+                root_cause_family="cert_withdrawal:RECHECK_REGRESSION",
+                owner_lane="approver",
+                ticker=t,
+                detail=f"weekly certified re-check {day}: the certified company no longer passes",
+                source_sha=hit[1],
+                source_path=rel,
+                evidence_locator=rel,
+                judge_version=RECHECK_JUDGE,
             )
         )
     return out
@@ -654,6 +708,7 @@ def build(
     rows = (
         coverage_rows(root)
         + registry_rows(root)
+        + regression_rows(root)
         + read_rows(root)
         + drill_rows(root)
         + failure_rows(root)

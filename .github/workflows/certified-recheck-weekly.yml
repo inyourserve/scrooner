@@ -5,7 +5,9 @@ name: Certified re-check (weekly, read-only on the DB)
 # companies only. Read-only: the export session is default_transaction_read_only=on, and the checks are indexed
 # SELECTs on fsn.* under a 15 s statement_timeout on one connection. No SEC downloads, no verdicts.
 # A company that no longer passes gets data-team/strategy/approvals/regressions/<TICKER>-<date>.md committed to main
-# (that file is the only write), and the job FAILS (workflow-health-check.yml then flags it too). An error that stops a
+# (the only write of the check itself), its certificate is withdrawn and a CERT_WITHDRAWAL queue row opened by the
+# withdraw step (dry run that only lists them unless the repo variable CERT_WITHDRAWAL_APPLY is 'true': a production
+# write), and the job FAILS (workflow-health-check.yml then flags it too). An error that stops a
 # re-check also fails the job. Nothing passes silently: zero certified companies is printed as such.
 on:
   schedule:
@@ -14,6 +16,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: certified-recheck-weekly
@@ -26,6 +29,7 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
+      actions: read
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       # The shared Settings model refuses to load without these, although this job only reads.
@@ -76,7 +80,8 @@ jobs:
           rc=0
           # pipefail: the pipeline's status is the script's, not tee's
           timeout 1200 pipeline/.venv/bin/python pipeline/scripts/recheck_certified.py \
-            --coverage "$RUNNER_TEMP/cov/top100-coverage.csv" --live | tee "$RUNNER_TEMP/recheck.txt" || rc=$?
+            --coverage "$RUNNER_TEMP/cov/top100-coverage.csv" --live \
+            --results-out "$RUNNER_TEMP/regressed.json" | tee "$RUNNER_TEMP/recheck.txt" || rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           { echo "## Certified re-check"; echo; sed 's/^::error:://' "$RUNNER_TEMP/recheck.txt"; } >> "$GITHUB_STEP_SUMMARY"
           for f in data-team/strategy/approvals/regressions/*.md; do [ -f "$f" ] && { echo "===== $f"; cat "$f"; }; done
@@ -100,6 +105,20 @@ jobs:
             sleep $((RANDOM % 20 + 3))
           done
           echo "::error::push failed after retries"; exit 1
+      - name: Withdraw the certificates of regressed companies (dry run unless CERT_WITHDRAWAL_APPLY=true)
+        if: always() && steps.recheck.outputs.rc != '' && steps.recheck.outputs.rc != '0'
+        env:
+          APPLY: ${{ vars.CERT_WITHDRAWAL_APPLY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ "$APPLY" = "true" ]; then
+            scripts/ci/heavy_job_guard.sh require-green
+            flags=(--apply)
+          fi
+          timeout 600 pipeline/.venv/bin/python pipeline/scripts/recheck_certified.py \
+            --withdraw-from "$RUNNER_TEMP/regressed.json" "${flags[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Fail loudly on a regression or an error
         if: steps.ids.outputs.ids != ''
         env:

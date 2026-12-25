@@ -9,6 +9,8 @@ Mismatch kinds:
   NOT_PASS         valid DB certificate, but the latest registry row is not PASS (FAIL / withdrawn)
   NO_REGISTRY      valid DB certificate, no registry row at all
   NOT_LOADED       latest registry row is PASS, but no valid DB certificate
+  WITHDRAWN        NOT_LOADED because the weekly re-check withdrew that certificate (recheck.withdraw_certificates).
+                   Reported, never a failure and never reloaded: the approver records the next verdict
   STALE_CELLS      a valid certificate cell whose analytics.display_cell_certificate_status is stale_display or stale_accession,
                    or whose live served value differs from its certified shown_value (stale_value; the view has no value branch)
                    (the live cell_display_state no longer shows what was certified; e.g. LRCX share counts OPEN after a split recast)
@@ -34,6 +36,15 @@ where d.invalidated_at is null
 group by 1
 """
 
+
+# invalidated_reason of a certificate the weekly re-check withdrew (recheck.withdraw_certificates)
+WITHDRAWN_REASON = "recheck_regression"
+WITHDRAWN_SQL = """
+select distinct upper(c.primary_ticker), d.sample_hash
+from analytics.display_cell_certificate d
+join core.company c on c.id = d.company_id
+where d.invalidated_reason = %s
+"""
 
 # Statuses of analytics.display_cell_certificate_status that mean "certified cell no longer matches the live display".
 # stale_restated and superseded are stamped by invalidate_display_cell_certificates; these two are not (until migration 0140).
@@ -117,7 +128,9 @@ def latest_registry(rows: list[dict]) -> dict[str, dict]:
 
 
 def compare(
-    db: dict[str, list[str]], registry_rows: list[dict]
+    db: dict[str, list[str]],
+    registry_rows: list[dict],
+    withdrawn: frozenset[tuple[str, str]] | set[tuple[str, str]] = frozenset(),
 ) -> list[tuple[str, str, str]]:
     """db: ticker -> valid sample_hashes. Returns sorted (ticker, kind, detail); empty means clean."""
     latest = latest_registry(registry_rows)
@@ -137,8 +150,13 @@ def compare(
                     )
                 )
         elif not hashes:
+            gone = (t, reg["coverage_sha256"]) in withdrawn
             out.append(
-                (t, "NOT_LOADED", f"PASS {reg['date']} {reg['coverage_sha256'][:12]}")
+                (
+                    t,
+                    "WITHDRAWN" if gone else "NOT_LOADED",
+                    f"PASS {reg['date']} {reg['coverage_sha256'][:12]}",
+                )
             )
         elif len(hashes) > 1:
             out.append(
@@ -175,6 +193,17 @@ def read_db(conn, rollback: bool = True) -> dict[str, list[str]]:
     return res
 
 
+def read_withdrawn(conn, rollback: bool = True) -> set[tuple[str, str]]:
+    """(ticker, sample_hash) of every certificate the weekly re-check withdrew."""
+    with conn.cursor() as cur:
+        cur.execute("set local statement_timeout = 60000")
+        cur.execute(WITHDRAWN_SQL, (WITHDRAWN_REASON,))
+        res = {(t, h) for t, h in cur.fetchall()}
+    if rollback:
+        conn.rollback()
+    return res
+
+
 def check(
     conn,
     registry: Path = REGISTRY,
@@ -182,7 +211,11 @@ def check(
     rollback: bool = True,
     with_stale: bool = True,
 ) -> list[tuple[str, str, str]]:
-    mm = compare(read_db(conn, rollback), read_registry(registry))
+    mm = compare(
+        read_db(conn, rollback),
+        read_registry(registry),
+        read_withdrawn(conn, rollback),
+    )
     if with_stale:
         mm += stale_mismatches(read_stale(conn, rollback))
     return [m for m in mm if tickers is None or m[0] in tickers]
@@ -269,7 +302,8 @@ def main(argv: list[str] | None = None) -> int:
     for t, k, d in mm:
         print(f"MISMATCH {t} {k}: {d}")
     print(f"registry_check: {len(mm)} mismatch(es)")
-    return 0 if (not mm or args.report_only) else 1
+    failing = [m for m in mm if m[1] != "WITHDRAWN"]
+    return 0 if (not failing or args.report_only) else 1
 
 
 if __name__ == "__main__":

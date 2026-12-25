@@ -882,3 +882,42 @@ def test_a_company_the_resolver_drain_gave_up_on_is_queued_and_closed_when_retri
     log.write_text("| .7 | x |\n| .8 | y |\n")  # the next rules release retries it
     assert eq.sync(db, tmp_path)["closed"]["DEAD_LETTER"] == 1
     assert db.execute(open_rows).fetchall() == []
+
+
+def test_a_standing_recheck_regression_is_a_cert_withdrawal_row(tmp_path) -> None:
+    a = tmp_path / "data-team/strategy/approvals"
+    (a / "regressions").mkdir(parents=True)
+    old, new = "a" * 64, "b" * 64
+    (a / "registry.csv").write_text(
+        "ticker,date,verdict,coverage_sha256,seed,n,errors,upper_bound_95,approver\n"
+        f"BMY,2026-11-29,PASS,{old},s,32,0,0.09,r\n"
+        f"RECERT,2026-12-22,PASS,{new},s,32,0,0.09,r\n"  # re-certified after its regression: gone
+        f"FAILED,2026-12-22,FAIL,{old},s,32,1,0.14,r\n"  # the approver already ruled: gone
+    )
+    for t, day in (
+        ("BMY", "2026-12-14"),
+        ("BMY", "2026-12-21"),
+        ("RECERT", "2026-12-21"),
+        ("FAILED", "2026-12-21"),
+    ):
+        (a / "regressions" / f"{t}-{day}.md").write_text(
+            f"- certified coverage sha256: `{old}`\n"
+        )
+    rows = eq.regression_rows(tmp_path)
+    assert [(r.ticker, r.kind, r.source_path) for r in rows] == [
+        (
+            "BMY",
+            "CENSUS_FAIL",
+            "data-team/strategy/approvals/regressions/BMY-2026-12-21.md",
+        )
+    ]
+    assert rows[0].idempotency_key == f"CERT_WITHDRAWAL|BMY|RECHECK_REGRESSION|{old}"
+    # the loader reads them: without this nothing consumed approvals/regressions/ (audit row 24)
+    for rel, text in (
+        (eq.COVERAGE, COV_HEAD),
+        (eq.STATUS, "rule_id,status\n"),
+        (eq.DRILL, "rule_id,kind,note\n"),
+    ):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    assert rows[0] in eq.build(tmp_path)

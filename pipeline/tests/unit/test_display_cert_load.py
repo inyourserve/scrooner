@@ -13,7 +13,9 @@ from pathlib import Path
 
 import psycopg
 import pytest
+from scrooner_pipeline.certification import certificate_autoload, registry_check
 from scrooner_pipeline.certification import display_cert_load as dl
+from scrooner_pipeline.certification import recheck as rc
 
 ROOT = Path(__file__).resolve().parents[3]
 DB = ROOT / "pipeline" / "db"
@@ -905,3 +907,55 @@ def test_migration_0146_invalidates_a_changed_value_with_the_same_accession(db, 
         "select invalidated_reason, count(*) from analytics.display_cell_certificate where invalidated_at is not null group by 1"
     ).fetchall() == [("value", 3)]
     assert db.execute("select analytics.invalidate_display_cell_certificates(%s)", (cert.company_id,)).fetchone()[0] == 0  # idempotent
+
+
+def _regression_root(tmp_path, ticker, sha, day="2026-12-21"):
+    """A repo root with a PASS registry row for `sha` and a later re-check regression entry for it."""
+    a = tmp_path / "data-team/strategy/approvals"
+    (a / "regressions").mkdir(parents=True)
+    (a / "registry.csv").write_text(
+        "ticker,date,verdict,coverage_sha256\n" + f"{ticker},2026-11-22,PASS,{sha}\n"
+    )
+    (a / "regressions" / f"{ticker}-{day}.md").write_text(
+        f"# Certified regression: {ticker}, {day}\n\n- certified coverage sha256: `{sha}`\n"
+    )
+    return tmp_path
+
+
+def test_a_regression_withdraws_the_certificate_and_queues_it_and_it_is_not_reloaded(db, tmp_path):
+    cert = dl.parse(GILD, ROOT)
+    _seed(db, cert)
+    db.execute("alter table core.company add column primary_ticker text")
+    db.execute("update core.company set primary_ticker = 'GILD'")
+    db.execute("create schema if not exists ops")
+    db.execute(_sql("0135"))
+    db.commit()
+    dl.load(db, cert, apply=True)
+    root = _regression_root(tmp_path, "GILD", cert.sample_hash)
+
+    assert rc.withdraw_certificates(db, ["GILD"], False, root) == {"GILD": 506}  # dry run writes nothing
+    assert _statuses(db) == {"valid": 506}
+    assert db.execute("select count(*) from ops.exception_queue").fetchone()[0] == 0
+    db.rollback()
+
+    assert rc.withdraw_certificates(db, ["GILD"], True, root) == {"GILD": 506}
+    assert _statuses(db) == {"invalidated": 506}
+    assert db.execute("select state from analytics.company_certification_derived").fetchone()[0] == "stale"
+    q = db.execute("select idempotency_key, kind, owner_lane, ticker, closed_at from ops.exception_queue").fetchall()
+    assert q == [(f"CERT_WITHDRAWAL|GILD|RECHECK_REGRESSION|{cert.sample_hash}", "CENSUS_FAIL", "approver", "GILD", None)]
+    db.rollback()
+    assert rc.withdraw_certificates(db, ["GILD"], True, root) == {"GILD": 0}  # idempotent
+
+    # the registry still says PASS: neither the autoload nor a hand load brings the certificate back
+    reg = registry_check.read_registry(root / "data-team/strategy/approvals/registry.csv")
+    withdrawn = registry_check.read_withdrawn(db)
+    assert certificate_autoload.select(reg, registry_check.read_db(db), [], withdrawn=withdrawn) == []
+    mm = registry_check.check(db, root / "data-team/strategy/approvals/registry.csv", with_stale=False)
+    assert [(t, k) for t, k, _d in mm] == [("GILD", "WITHDRAWN")]
+    with pytest.raises(RuntimeError, match="rolled back"):
+        dl.load(db, cert, True, dl.make_verify(cert, root / "data-team/strategy/approvals/registry.csv"))
+
+
+def test_withdrawal_needs_a_standing_regression(tmp_path):
+    with pytest.raises(ValueError, match="no standing regression"):
+        rc.withdraw_certificates(None, ["GILD"], True, tmp_path)
