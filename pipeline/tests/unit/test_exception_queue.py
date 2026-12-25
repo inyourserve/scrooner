@@ -4,8 +4,10 @@ Pure tests build the sources in a tmp tree; DB tests apply the migration as writ
 (CI: postgres:16) and drive the loader/close/report functions and the CLI the way a human runs them."""
 
 import csv
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import psycopg
@@ -36,7 +38,11 @@ def _tree(
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text)
 
-    w(eq.COVERAGE, COV_HEAD + "".join(cov_rows))
+    # an open-shown file holds only the company's OPEN cells
+    w(
+        f"{eq.OPEN_SHOWN}/AAA.csv",
+        COV_HEAD + "".join(x for x in cov_rows if ",OPEN," in x),
+    )
     w(
         eq.REGISTRY,
         registry
@@ -456,31 +462,17 @@ def test_sync_closes_what_the_sources_no_longer_list_and_fails_closed(db, tmp_pa
     )
 
 
-def test_open_cells_come_from_the_per_company_open_shown_files_not_the_stale_export(
+def test_open_cells_come_from_the_per_company_open_shown_files_never_a_full_export(
     tmp_path,
 ):
-    """2026-11-30: every OPEN row was loaded from top100-coverage.csv, whose last commit on main is 2026-11-16 (the hourly
-    job no longer commits it); 103 of 117 no_value_no_reason cells had been resolved since. When
-    data-team/strategy/open-shown/*.csv exists it is the only OPEN/DISAGREE source: a cell only the old export lists is
-    not queued, and a company with no file has no open cell."""
+    """2026-11-30: every OPEN row was loaded from top100-coverage.csv, two weeks old. The file is deleted (2026-12-25): the
+    open-shown files enrich, the live state is the source, and a leftover export on disk is never read."""
     head = "work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts\n"
-    root = _tree(
-        tmp_path,
-        [
-            _cov("OPEN", "BLANK", "no_value_no_reason", dp="stale_dp", cid="7"),
-            _cov(
-                "OPEN",
-                "UNCHECKED",
-                "no_proof_row",
-                dp="gone_company",
-                cid="8",
-                ticker="BBB",
-            ),
-        ],
+    root = _tree(tmp_path, [])
+    (root / "data-team/strategy/top100-coverage.csv").write_text(
+        COV_HEAD + _cov("OPEN", "BLANK", "no_value_no_reason", dp="stale_dp")
     )
-    d = root / eq.OPEN_SHOWN
-    d.mkdir(parents=True)
-    (d / "AAA.csv").write_text(
+    (root / eq.OPEN_SHOWN / "AAA.csv").write_text(
         head
         + "proof,1,AAA,7,revenue,2020,2020-12-31,UNCHECKED,proof_is_for_another_value,,1500,0001-20-1,R4.htm,\n"
         + "verifier,1,AAA,7,capex,2020,2020-12-31,DISAGREE,identity_break,,20,0001-20-1,R8.htm,\n"
@@ -490,13 +482,9 @@ def test_open_cells_come_from_the_per_company_open_shown_files_not_the_stale_exp
         ("OPEN", "UNCHECKED:proof_is_for_another_value", "revenue"),
         ("DISAGREE", "identity_break", "capex"),
     }
-    # no open-shown files: the legacy export is the source again
-    for f in d.glob("*.csv"):
+    for f in (root / eq.OPEN_SHOWN).glob("*.csv"):
         f.unlink()
-    assert {r.data_point for r in eq.coverage_rows(root)} == {
-        "stale_dp",
-        "gone_company",
-    }
+    assert eq.coverage_rows(root) == []
 
 
 def _proof_stubs(c):
@@ -569,6 +557,17 @@ def test_sync_queues_every_template_cell_whose_latest_proof_is_disagree(db, tmp_
     db.execute(
         "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, reason_code)"
         " values (7, 'fixed', 'FY', '2020-12-31', 'PROVEN', null), (7, 'nontemplate', 'FY', '2020-12-31', 'DISAGREE', 'x')"
+    )
+    db.execute(
+        "insert into analytics.cell_display_state values (7, 'revenue', '2020-12-31', 'FY', 'SHOWN_VALUE')"
+    )
+    db.execute(
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, reason_code, proved_at)"
+        " values (7, 'revenue', 'FY', '2020-12-31', 'DISAGREE', 'x', now() - interval '2 day')"
+    )
+    db.execute(
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, reason_code)"
+        " values (7, 'revenue_sanity_resolved', 'FY', '2020-12-31', 'PROVEN', null)"
     )
     db.commit()
     # the coverage file lists 'open' as OPEN/UNCHECKED (kind OPEN, already owned) and 'shown' as PROVEN (no row)
@@ -684,7 +683,9 @@ def test_sync_queues_restated_certified_cells_the_corrected_rule_still_fails(
     from scrooner_pipeline.certification import display_cert as dc
 
     _proof_stubs(db)
-    db.execute("drop table if exists analytics.display_cell_certificate cascade")  # real 0132 table -> narrow stub
+    db.execute(
+        "drop table if exists analytics.display_cell_certificate cascade"
+    )  # real 0132 table -> narrow stub
     db.execute(
         "create table analytics.display_cell_certificate (company_id bigint, data_point text, period_end date, grain text, "
         "fiscal_year int, display text, accession text, shown_value numeric, restate_keys jsonb, invalidated_reason text, "
@@ -778,7 +779,10 @@ def test_sync_closes_open_rows_whose_cell_is_live_not_open(db, tmp_path):
 
 def test_drop_stale_open_is_pure_and_keeps_unknown():
     kw = dict(
-        company_id=7, data_point="x", period_end="2020-12-31", source_path=eq.COVERAGE
+        company_id=7,
+        data_point="x",
+        period_end="2020-12-31",
+        source_path=eq.OPEN_SHOWN + "/AAA.csv",
     )
     a = eq.Row("k1", "OPEN", "c", "f", "resolver", **kw)
     b = eq.Row("k2", "DISAGREE", "c", "f", "proof", **kw)
@@ -915,10 +919,320 @@ def test_a_standing_recheck_regression_is_a_cert_withdrawal_row(tmp_path) -> Non
     assert rows[0].idempotency_key == f"CERT_WITHDRAWAL|BMY|RECHECK_REGRESSION|{old}"
     # the loader reads them: without this nothing consumed approvals/regressions/ (audit row 24)
     for rel, text in (
-        (eq.COVERAGE, COV_HEAD),
         (eq.STATUS, "rule_id,status\n"),
         (eq.DRILL, "rule_id,kind,note\n"),
     ):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text(text)
     assert rows[0] in eq.build(tmp_path)
+
+
+def _many_companies(c, n):
+    """n companies, each with one live OPEN cell and one live DISAGREE cell."""
+    _proof_stubs(c)
+    c.execute(
+        "insert into core.company select g, g::text, 'T' || g from generate_series(100, %s) g",
+        (99 + n,),
+    )
+    c.execute(
+        "insert into analytics.cell_display_state select g, dp, '2020-12-31', 'FY', d from generate_series(100, %s) g,"
+        " (values ('a', 'OPEN'), ('b', 'SHOWN_VALUE')) v(dp, d)",
+        (99 + n,),
+    )
+    c.execute(
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, reason_code)"
+        " select g, 'b', 'FY', '2020-12-31', 'DISAGREE', 'r' from generate_series(100, %s) g",
+        (99 + n,),
+    )
+    c.commit()
+
+
+def test_sync_reads_the_live_tables_in_company_batches_inside_the_budget(
+    db, tmp_path, monkeypatch
+):
+    """2026-12-25: one statement over every company's proofs passed the statement timeout on every run from 2026-12-21. Every
+    read of the display state or the proofs is scoped to at most COMPANY_BATCH companies under its own statement_timeout, and
+    the whole sync finishes inside SYNC_BUDGET_S. Fails if a live read goes back to the whole population."""
+    _many_companies(db, 60)
+    seen: list[tuple[str, int]] = []
+
+    class Spy(psycopg.Cursor):
+        def execute(self, query, params=None, **kw):
+            q = str(query)
+            if "statement_timeout" in q:
+                seen.append(("timeout", 0))
+            elif (
+                "analytics.cell_proof" in q or "analytics.cell_display_state" in q
+            ) and "to_regclass" not in q:
+                ids = (
+                    params["ids"]
+                    if isinstance(params, dict)
+                    else (params[0] if params else None)
+                )
+                seen.append(("read", len(set(ids)) if ids else 10**9))
+            return super().execute(query, params, **kw)
+
+    db.cursor_factory = Spy
+    monkeypatch.setattr(eq, "COMPANY_BATCH", 25)
+    listed = _cov("OPEN", "REASON", "structural_not_presented", dp="b", cid="100")
+    started = time.monotonic()
+    out = eq.sync(db, _tree(tmp_path, [listed]))
+    assert time.monotonic() - started < eq.SYNC_BUDGET_S
+    assert out["loaded"]["rows"] == 120  # 60 OPEN + 60 DISAGREE
+    reads = [n for kind, n in seen if kind == "read"]
+    assert len(reads) >= 7 and max(reads) <= 25, reads
+    assert seen[0][0] == "timeout"
+
+
+def test_sync_over_its_wall_clock_budget_writes_nothing(db, tmp_path):
+    _many_companies(db, 3)
+    with pytest.raises(eq.SyncBudgetExceeded):
+        eq.sync(db, _tree(tmp_path, []), budget_s=0)
+    db.rollback()
+    assert _count(db) == 0
+
+
+def test_sync_budget_is_below_every_job_that_runs_the_sync():
+    """The queue sync runs in exception-queue-sync.yml and in the orchestrator's plan and report jobs; its own wall clock
+    must end it before any of them is killed (with 3 minutes left for checkout and the environment)."""
+    wf = ROOT / ".github" / "workflows"
+
+    def minutes(file, job):
+        block = (wf / file).read_text().split(f"\n  {job}:\n", 1)[1]
+        return int(re.search(r"timeout-minutes: (\d+)", block).group(1))
+
+    jobs = [
+        ("exception-queue-sync.yml", "sync"),
+        ("pipeline-orchestrator.yml", "plan"),
+        ("pipeline-orchestrator.yml", "report"),
+    ]
+    assert eq.SYNC_BUDGET_S + 180 <= min(minutes(*j) for j in jobs) * 60
+
+
+def _incremental(c):
+    """The stubs plus what the incremental sync needs: the display state's updated_at and ops.pipeline_event (0136)."""
+    _proof_stubs(c)
+    c.execute(
+        "alter table analytics.cell_display_state add column updated_at timestamptz not null default now()"
+    )
+    c.execute(next(iter((ROOT / "pipeline" / "db").glob("*/0136_*.sql"))).read_text())
+    c.commit()
+
+
+def _company(c, cid, age="0 minutes", dps=("a",)):
+    """A company whose display rows were written `age` ago, each cell OPEN."""
+    c.execute(
+        "insert into core.company values (%s, %s, %s) on conflict do nothing",
+        (cid, str(cid), f"T{cid}"),
+    )
+    for dp in dps:
+        c.execute(
+            "insert into analytics.cell_display_state values (%s, %s, '2020-12-31', 'FY', 'OPEN', now() - %s::interval)",
+            (cid, dp, age),
+        )
+    c.commit()
+
+
+def _show(c, cid, age="0 minutes"):
+    """A rewrite of the company's display state: every cell now shown."""
+    c.execute(
+        "update analytics.cell_display_state set display = 'SHOWN_VALUE', updated_at = now() - %s::interval"
+        " where company_id = %s",
+        (age, cid),
+    )
+    c.commit()
+
+
+def _queued(c):
+    return {
+        r[0]
+        for r in c.execute(
+            "select company_id from ops.exception_queue where closed_at is null and kind = 'OPEN'"
+        ).fetchall()
+    }
+
+
+def _marks(c):
+    return c.execute(
+        "select (versions->>'exception_queue_watermark')::timestamptz, planned_at, plan_outcome from ops.pipeline_event"
+        " where source = 'exception_queue.watermark' order by id"
+    ).fetchall()
+
+
+def test_incremental_sync_reads_and_closes_only_the_changed_companies(db, tmp_path):
+    """2026-12-25: a full pass took about 47 minutes on a loaded database. A run reads the companies whose display state was
+    rewritten since the watermark; it never touches another company's rows. No watermark: the last 24 hours."""
+    _incremental(db)
+    _company(db, 101)
+    _company(db, 102)
+    _company(db, 103, age="3 days")
+    root = _tree(tmp_path, [])
+    out = eq.sync(db, root)
+    assert (out["scope"]["no_watermark"], out["scope"]["synced"]) == (True, 2)
+    assert _queued(db) == {101, 102}  # 103 is older than the first lookback
+    ((mark, planned, outcome),) = _marks(db)
+    assert planned is not None and outcome == "no_companies"  # never a planner event
+    now = db.execute("select now()").fetchone()[0]
+    assert now - mark >= eq.WATERMARK_OVERLAP
+    # both are resolved, but only 101 was rewritten after the watermark: 102's row stays; 101 closes although the run found
+    # no OPEN cell at all
+    db.execute(
+        "update analytics.cell_display_state set updated_at = now() - interval '1 hour' where company_id = 102"
+    )
+    db.execute(
+        "update analytics.cell_display_state set display = 'SHOWN_VALUE' where company_id = 102"
+    )
+    _show(db, 101)
+    out = eq.sync(db, root)
+    assert (out["scope"]["mode"], out["scope"]["synced"]) == ("incremental", 1)
+    assert out["closed"]["OPEN"] == 1 and _queued(db) == {102}
+    # a full run reads everything and also moves the watermark
+    out = eq.sync(db, root, full=True)
+    assert out["scope"] == {"mode": "full"} and _queued(db) == {103}
+    assert len(_marks(db)) == 3
+
+
+def test_incremental_sync_rereads_a_write_that_committed_behind_the_watermark(
+    db, tmp_path
+):
+    """A writer's updated_at is its transaction start: a row committing after the sync read, stamped before the sync's start,
+    must be seen by the next run."""
+    _incremental(db)
+    _company(db, 101)
+    root = _tree(tmp_path, [])
+    eq.sync(db, root)
+    _company(db, 102, age="10 minutes")
+    eq.sync(db, root)
+    assert _queued(db) == {101, 102}
+
+
+def test_incremental_cap_takes_the_oldest_changes_and_loses_none(
+    db, tmp_path, monkeypatch
+):
+    _incremental(db)
+    _company(db, 101, age="5 hours")
+    _company(db, 102, age="4 hours")
+    _company(db, 103, age="3 hours")
+    monkeypatch.setattr(eq, "MAX_CHANGED", 1)
+    root = _tree(tmp_path, [])
+    seen = []
+    for _ in range(3):
+        out = eq.sync(db, root)
+        assert out["scope"]["synced"] == 1
+        seen.append(_queued(db))
+    assert seen == [{101}, {101, 102}, {101, 102, 103}]
+
+
+def test_incremental_watermark_does_not_move_when_the_sync_fails(
+    db, tmp_path, monkeypatch
+):
+    _incremental(db)
+    _company(db, 101)
+    root = _tree(tmp_path, [])
+
+    def boom(*a, **k):
+        raise RuntimeError("close failed")
+
+    monkeypatch.setattr(eq, "sync_closed", boom)
+    with pytest.raises(RuntimeError):
+        eq.sync(db, root)
+    db.rollback()
+    assert _marks(db) == []
+
+
+def test_cli_sync_is_incremental_and_full_is_by_flag(
+    db, isolated_database_url, tmp_path, capsys
+):
+    _incremental(db)
+    _company(db, 101)
+    _company(db, 103, age="3 days")
+    args = ["load", "--apply", "--sync-closed", "--db-url", isolated_database_url]
+    args += ["--root", str(_tree(tmp_path, []))]
+    assert eq.main(args) == 0
+    assert "'mode': 'incremental'" in capsys.readouterr().out
+    db.rollback()
+    assert _queued(db) == {101}
+    assert eq.main(args + ["--full"]) == 0
+    assert "'mode': 'full'" in capsys.readouterr().out
+    db.rollback()
+    assert _queued(db) == {101, 103}
+
+
+class _FakeProof:
+    def __init__(self, company_id, dp, verdict):
+        self.fields = {
+            "company_id": company_id,
+            "data_point_name": dp,
+            "verdict": verdict,
+            "checks": {},
+        }
+
+    def row(self):
+        return dict(self.fields)
+
+
+def test_a_new_or_removed_proof_alone_syncs_its_company(db, tmp_path, monkeypatch):
+    """A proof can change a queue row's class, family and value without any rewrite of the display state: the proof writer
+    records the company, and the next incremental run reads it."""
+    from scrooner_pipeline.proof import runner
+
+    _incremental(db)
+    _company(db, 101, age="3 days")
+    _company(db, 102, age="3 days")
+    root = _tree(tmp_path, [])
+    assert eq.sync(db, root)["scope"]["synced"] == 0
+    monkeypatch.setattr(
+        runner,
+        "_UPSERT",
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict) "
+        "values (%(company_id)s, %(data_point_name)s, 'FY', '2020-12-31', %(verdict)s)",
+    )
+    runner.write_proofs(db, [_FakeProof(101, "a", "DISAGREE")])
+    db.commit()
+    out = eq.sync(db, root)
+    assert out["scope"]["synced"] == 1
+    kinds = "select kind, company_id from ops.exception_queue where closed_at is null"
+    assert ("DISAGREE", 101) in db.execute(kinds).fetchall()
+    assert 102 not in _queued(db)
+    ((planned, outcome, same),) = db.execute(
+        "select e.planned_at, e.plan_outcome, e.occurred_at = p.proved_at from ops.pipeline_event e, analytics.cell_proof p"
+        " where e.source = 'proof.write'"
+    ).fetchall()
+    assert planned is not None and outcome == "no_companies"  # never a planner event
+    assert same  # one transaction: the event carries the proof's own timestamp
+    # a purge that removes a proof is a change too
+    db.execute(
+        "alter table analytics.cell_proof add column period_start date, add column basis text, add column rule_id text"
+    )
+    db.execute(
+        "update analytics.cell_proof set verdict = 'PROVEN', period_start = '2020-01-01', basis = 'latest', rule_id = %s",
+        (runner.RULE_ID,),
+    )
+    db.execute("delete from ops.pipeline_event where source = 'proof.write'")
+    db.commit()
+    assert runner.purge_unserved(db, 101, []) == 1
+    db.commit()
+    assert eq.sync(db, root)["scope"]["synced"] == 1
+
+
+def test_incremental_change_read_covers_every_page_of_the_display_state(
+    db, monkeypatch
+):
+    """The change read is split into page ranges so no statement scans the whole table: every range, the last one too."""
+    _incremental(db)
+    db.execute(
+        "insert into analytics.cell_display_state select g, 'a', '2020-12-31', 'FY', 'OPEN', now() "
+        "from generate_series(1, 2000) g"
+    )
+    db.commit()
+    pages = db.execute(
+        "select pg_relation_size('analytics.cell_display_state') / current_setting('block_size')::int"
+    ).fetchone()[0]
+    assert pages > 3
+    start = db.execute("select now()").fetchone()[0]
+    for step in (1, 3, pages, pages + 5):
+        monkeypatch.setattr(eq, "CHANGED_PAGES", step)
+        ids, _, changed = eq.changed_companies(
+            db, start - eq.FIRST_LOOKBACK, start, limit=10_000
+        )
+        assert (changed, sorted(ids)) == (2000, list(range(1, 2001))), step
