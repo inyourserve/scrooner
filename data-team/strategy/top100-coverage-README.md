@@ -1,9 +1,16 @@
 # Top-100 coverage report (work queue)
 
-Files: `top100-coverage.csv` (one row per cell), `top100-coverage-summary.csv` (one row per company: cells, count per class,
-`pct_proven_plus_reason`, `note`, `as_of`). Rebuild (read-only): `PYTHONPATH=pipeline/src python3 pipeline/scripts/top100_coverage.py`
-from the repo root; logic in `pipeline/src/scrooner_pipeline/mapper/top100_coverage.py`, test `pipeline/tests/test_top100_coverage.py`.
-As-of timestamp is in every summary row (first run 2026-11-13T04:57Z, while 18 companies were being rewritten; rerun later).
+The one source of the per-cell state is the live table `analytics.cell_display_state` (with the latest `analytics.cell_proof`
+verdict). The committed per-cell `top100-coverage.csv` was deleted on 2026-12-25 (last rebuilt into git 2026-11-16).
+
+- Committed: `top100-coverage-summary.csv` (one row per company: cells, count per class, `pct_proven_plus_reason`, `note`,
+  `as_of`).
+- Readers of cell rows: `pipeline/src/scrooner_pipeline/certification/live_export.py` (`live_rows`, same column names) feeds
+  `pattern_detectors.py`, `error_injection.py` and `redcells.py`; `certification/exception_queue.py` reads the two tables.
+  `locator_source` and `docmap_status` are not stored and are empty there.
+- Per-cell file: `PYTHONPATH=pipeline/src python3 pipeline/scripts/top100_coverage.py <out_dir>` (read-only) writes one to a
+  scratch or artifact directory (git-ignored in `data-team/strategy/`); logic in
+  `pipeline/src/scrooner_pipeline/mapper/top100_coverage.py`, test `pipeline/tests/test_top100_coverage.py`.
 
 ## 1. Where the values and proofs come from (live DB, read-only)
 - Companies: ranks 1-100 of `doc/data-moat/team/top1000/shards.csv` by default; `--ranks N-M`, `--company-ids` (any rank) or `--company-ids-csv` widen it (Stage 4 Prove, M6). A company with no docmap (AKTX, TBLA, SPCX, RPAY in the top 100; every rank 101+) takes the registry template (`metrics/registry/data_points.csv`, sector applied) and its unexplained cells are BLANK `no_docmap` (OPEN); the summary note says `TEMPLATE_FROM_REGISTRY`.
@@ -24,5 +31,5 @@ As-of timestamp is in every summary row (first run 2026-11-13T04:57Z, while 18 c
 ## 3. Cell counts per company
 In `top100-coverage-summary.csv`.
 
-## 4. Evidence fields per cell (CSV columns)
+## 4. Evidence fields per cell (columns of the generated per-cell file)
 `accession` and `r_page` always come from ONE filing (`locator_source` says how): a proven cell uses `cell_proof.shown_accession` and that filing's fsn report for the cell's line or tag (`proof_line` / `proof_tag` / `proof_stmt`; a note-only fact with no stored report keeps the accession and a blank page, `note_fact_report_not_stored`); a REASON cell uses the covering company_tag_map row's `evidence_adsh` and `evidence_report` (`evidence_report` / `evidence_stmt`); a cell with neither uses the year's own 10-K (`own_year`). `reason_code`/`reason` are empty on PROVEN cells; a combined reason quotes the printed label of its evidence. Class DERIVED: a served `company_tag_map:derived_not_printed` value whose inputs (`evidence` column, `dp=value@accession`) are all PROVEN against the same filing; otherwise UNCHECKED `derived_inputs_unproven`; DERIVED counts in `pct_proven_plus_reason`. `tag` = `cell_proof.shown_tag`; `value_source` = `cell_proof.position_source` (slot_record / fsn_pre_calc / face_total), else `canonical_fact` when only a served value exists; `proof_verdict` and `verdict` = latest `cell_proof.verdict` (same value); `reason_code` / `reason` = proof or blank-reason code and text (or tag-map reason); `docmap_status` = the docmap decision for the data point. Evidence columns are empty where no proof row exists.

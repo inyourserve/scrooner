@@ -4,8 +4,10 @@ Pure tests build the sources in a tmp tree; DB tests apply the migration as writ
 (CI: postgres:16) and drive the loader/close/report functions and the CLI the way a human runs them."""
 
 import csv
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import psycopg
@@ -36,7 +38,11 @@ def _tree(
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text)
 
-    w(eq.COVERAGE, COV_HEAD + "".join(cov_rows))
+    # an open-shown file holds only the company's OPEN cells
+    w(
+        f"{eq.OPEN_SHOWN}/AAA.csv",
+        COV_HEAD + "".join(x for x in cov_rows if ",OPEN," in x),
+    )
     w(
         eq.REGISTRY,
         registry
@@ -456,31 +462,17 @@ def test_sync_closes_what_the_sources_no_longer_list_and_fails_closed(db, tmp_pa
     )
 
 
-def test_open_cells_come_from_the_per_company_open_shown_files_not_the_stale_export(
+def test_open_cells_come_from_the_per_company_open_shown_files_never_a_full_export(
     tmp_path,
 ):
-    """2026-11-30: every OPEN row was loaded from top100-coverage.csv, whose last commit on main is 2026-11-16 (the hourly
-    job no longer commits it); 103 of 117 no_value_no_reason cells had been resolved since. When
-    data-team/strategy/open-shown/*.csv exists it is the only OPEN/DISAGREE source: a cell only the old export lists is
-    not queued, and a company with no file has no open cell."""
+    """2026-11-30: every OPEN row was loaded from top100-coverage.csv, two weeks old. The file is deleted (2026-12-25): the
+    open-shown files enrich, the live state is the source, and a leftover export on disk is never read."""
     head = "work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts\n"
-    root = _tree(
-        tmp_path,
-        [
-            _cov("OPEN", "BLANK", "no_value_no_reason", dp="stale_dp", cid="7"),
-            _cov(
-                "OPEN",
-                "UNCHECKED",
-                "no_proof_row",
-                dp="gone_company",
-                cid="8",
-                ticker="BBB",
-            ),
-        ],
+    root = _tree(tmp_path, [])
+    (root / "data-team/strategy/top100-coverage.csv").write_text(
+        COV_HEAD + _cov("OPEN", "BLANK", "no_value_no_reason", dp="stale_dp")
     )
-    d = root / eq.OPEN_SHOWN
-    d.mkdir(parents=True)
-    (d / "AAA.csv").write_text(
+    (root / eq.OPEN_SHOWN / "AAA.csv").write_text(
         head
         + "proof,1,AAA,7,revenue,2020,2020-12-31,UNCHECKED,proof_is_for_another_value,,1500,0001-20-1,R4.htm,\n"
         + "verifier,1,AAA,7,capex,2020,2020-12-31,DISAGREE,identity_break,,20,0001-20-1,R8.htm,\n"
@@ -490,13 +482,9 @@ def test_open_cells_come_from_the_per_company_open_shown_files_not_the_stale_exp
         ("OPEN", "UNCHECKED:proof_is_for_another_value", "revenue"),
         ("DISAGREE", "identity_break", "capex"),
     }
-    # no open-shown files: the legacy export is the source again
-    for f in d.glob("*.csv"):
+    for f in (root / eq.OPEN_SHOWN).glob("*.csv"):
         f.unlink()
-    assert {r.data_point for r in eq.coverage_rows(root)} == {
-        "stale_dp",
-        "gone_company",
-    }
+    assert eq.coverage_rows(root) == []
 
 
 def _proof_stubs(c):
@@ -569,6 +557,17 @@ def test_sync_queues_every_template_cell_whose_latest_proof_is_disagree(db, tmp_
     db.execute(
         "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, reason_code)"
         " values (7, 'fixed', 'FY', '2020-12-31', 'PROVEN', null), (7, 'nontemplate', 'FY', '2020-12-31', 'DISAGREE', 'x')"
+    )
+    db.execute(
+        "insert into analytics.cell_display_state values (7, 'revenue', '2020-12-31', 'FY', 'SHOWN_VALUE')"
+    )
+    db.execute(
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, reason_code, proved_at)"
+        " values (7, 'revenue', 'FY', '2020-12-31', 'DISAGREE', 'x', now() - interval '2 day')"
+    )
+    db.execute(
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, reason_code)"
+        " values (7, 'revenue_sanity_resolved', 'FY', '2020-12-31', 'PROVEN', null)"
     )
     db.commit()
     # the coverage file lists 'open' as OPEN/UNCHECKED (kind OPEN, already owned) and 'shown' as PROVEN (no row)
@@ -777,7 +776,10 @@ def test_sync_closes_open_rows_whose_cell_is_live_not_open(db, tmp_path):
 
 def test_drop_stale_open_is_pure_and_keeps_unknown():
     kw = dict(
-        company_id=7, data_point="x", period_end="2020-12-31", source_path=eq.COVERAGE
+        company_id=7,
+        data_point="x",
+        period_end="2020-12-31",
+        source_path=eq.OPEN_SHOWN + "/AAA.csv",
     )
     a = eq.Row("k1", "OPEN", "c", "f", "resolver", **kw)
     b = eq.Row("k2", "DISAGREE", "c", "f", "proof", **kw)
@@ -856,3 +858,85 @@ def test_live_queue_skips_quarter_cells_but_keeps_year_cells(db, tmp_path):
         ).fetchall()
     }
     assert got == {("rev", "rev|FY|2020-12-31"), ("debt", "debt|I|2020-12-31")}
+
+
+def _many_companies(c, n):
+    """n companies, each with one live OPEN cell and one live DISAGREE cell."""
+    _proof_stubs(c)
+    c.execute(
+        "insert into core.company select g, g::text, 'T' || g from generate_series(100, %s) g",
+        (99 + n,),
+    )
+    c.execute(
+        "insert into analytics.cell_display_state select g, dp, '2020-12-31', 'FY', d from generate_series(100, %s) g,"
+        " (values ('a', 'OPEN'), ('b', 'SHOWN_VALUE')) v(dp, d)",
+        (99 + n,),
+    )
+    c.execute(
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, reason_code)"
+        " select g, 'b', 'FY', '2020-12-31', 'DISAGREE', 'r' from generate_series(100, %s) g",
+        (99 + n,),
+    )
+    c.commit()
+
+
+def test_sync_reads_the_live_tables_in_company_batches_inside_the_budget(
+    db, tmp_path, monkeypatch
+):
+    """2026-12-25: one statement over every company's proofs passed the statement timeout on every run from 2026-12-21. Every
+    read of the display state or the proofs is scoped to at most COMPANY_BATCH companies under its own statement_timeout, and
+    the whole sync finishes inside SYNC_BUDGET_S. Fails if a live read goes back to the whole population."""
+    _many_companies(db, 60)
+    seen: list[tuple[str, int]] = []
+
+    class Spy(psycopg.Cursor):
+        def execute(self, query, params=None, **kw):
+            q = str(query)
+            if "statement_timeout" in q:
+                seen.append(("timeout", 0))
+            elif (
+                "analytics.cell_proof" in q or "analytics.cell_display_state" in q
+            ) and "to_regclass" not in q:
+                ids = (
+                    params["ids"]
+                    if isinstance(params, dict)
+                    else (params[0] if params else None)
+                )
+                seen.append(("read", len(set(ids)) if ids else 10**9))
+            return super().execute(query, params, **kw)
+
+    db.cursor_factory = Spy
+    monkeypatch.setattr(eq, "COMPANY_BATCH", 25)
+    listed = _cov("OPEN", "REASON", "structural_not_presented", dp="b", cid="100")
+    started = time.monotonic()
+    out = eq.sync(db, _tree(tmp_path, [listed]))
+    assert time.monotonic() - started < eq.SYNC_BUDGET_S
+    assert out["loaded"]["rows"] == 120  # 60 OPEN + 60 DISAGREE
+    reads = [n for kind, n in seen if kind == "read"]
+    assert len(reads) >= 7 and max(reads) <= 25, reads
+    assert seen[0][0] == "timeout"
+
+
+def test_sync_over_its_wall_clock_budget_writes_nothing(db, tmp_path):
+    _many_companies(db, 3)
+    with pytest.raises(eq.SyncBudgetExceeded):
+        eq.sync(db, _tree(tmp_path, []), budget_s=0)
+    db.rollback()
+    assert _count(db) == 0
+
+
+def test_sync_budget_is_below_every_job_that_runs_the_sync():
+    """The queue sync runs in exception-queue-sync.yml and in the orchestrator's plan and report jobs; its own wall clock
+    must end it before any of them is killed (with 3 minutes left for checkout and the environment)."""
+    wf = ROOT / ".github" / "workflows"
+
+    def minutes(file, job):
+        block = (wf / file).read_text().split(f"\n  {job}:\n", 1)[1]
+        return int(re.search(r"timeout-minutes: (\d+)", block).group(1))
+
+    jobs = [
+        ("exception-queue-sync.yml", "sync"),
+        ("pipeline-orchestrator.yml", "plan"),
+        ("pipeline-orchestrator.yml", "report"),
+    ]
+    assert eq.SYNC_BUDGET_S + 180 <= min(minutes(*j) for j in jobs) * 60

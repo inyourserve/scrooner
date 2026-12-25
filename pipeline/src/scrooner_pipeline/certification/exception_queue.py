@@ -1,10 +1,10 @@
 """The single exceptions queue (PIPELINE.md section 4, step M5): loader, close and report for ops.exception_queue (0135).
 
-Builds queue rows from today's separate sources (files in the repo; nothing is read from the live DB):
+Builds queue rows from today's separate sources (the live proof and display state, plus files in the repo):
 
-  OPEN         data-team/strategy/top100-coverage.csv, display = OPEN and class <> DISAGREE (no proof, no evidenced hide);
-               family "<class>:<reason_code>", owner resolver, one row per cell
-  DISAGREE     the same file, class = DISAGREE; family = reason_code, owner proof
+  OPEN         live analytics.cell_display_state, display = OPEN (family "LIVE:<proof verdict>:<reason_code>", owner
+               resolver, one row per cell); data-team/strategy/open-shown/*.csv only enriches the family where it lists the cell
+  DISAGREE     live analytics.cell_proof: a template cell whose latest proof is DISAGREE; family = reason_code, owner proof
   SAMPLE_FAIL  approvals/registry.csv, the latest row per ticker when its verdict is FAIL (owner verifier);
                also approvals/reads/*.csv rows with verdict MISMATCH
   NEEDS_READ   approvals/reads/*.csv rows with verdict NEEDS_READ or REVIEW (owner approver, per the 2026-11-28 review)
@@ -14,7 +14,7 @@ Builds queue rows from today's separate sources (files in the repo; nothing is r
   CENSUS_FAIL  no persisted source exists yet (stage 5 prints census results only inside the certificate); rows arrive through
                --extra-csv (the Row column names) until stage 5 writes them directly. Orchestrator dead letters the same way.
 
-The key of an OPEN/DISAGREE item is the cell (no sha: the coverage file is rebuilt hourly). The key of a stage 5 item is
+The key of an OPEN/DISAGREE item is the cell (no sha: the display state is rebuilt on every run). The key of a stage 5 item is
 ticker + coverage_sha256 + judge version (a new sha is a new item; the old one closes when the check passes on it).
 
 Usage (from the repo root, PYTHONPATH=pipeline/src):
@@ -58,9 +58,7 @@ LANES = ("resolver", "proof", "verifier", "tag_expert", "approver", "data_engine
 CHUNK = 1000
 STATEMENT_TIMEOUT_MS = 120_000
 UNRECORDED_JUDGE = "unrecorded"  # registry.csv has no judge-version column yet
-COVERAGE = "data-team/strategy/top100-coverage.csv"
-# per-company OPEN cells, rewritten by every flow/orchestrator run (the per-cell COVERAGE file is no longer committed: its
-# last commit on main is 2026-11-16, so 100% of the OPEN rows loaded from it on 2026-11-29 were two weeks old)
+# per-company OPEN cells, rewritten by every flow/orchestrator run; they only enrich the live rows' family
 OPEN_SHOWN = "data-team/strategy/open-shown"
 REGISTRY = "data-team/strategy/approvals/registry.csv"
 READS = "data-team/strategy/approvals/reads"
@@ -139,26 +137,13 @@ def _open_cell_row(r: dict, sha: str, path: str) -> Row:
 
 
 def coverage_rows(root: Path = ROOT) -> list[Row]:
-    """OPEN and DISAGREE cells. Source: the per-company open-shown files when that directory has any (the flow and the
-    orchestrator rewrite one per company; a company without a file has no open cell), else the legacy per-cell export."""
-    files = (
-        sorted((root / OPEN_SHOWN).glob("*.csv"))
-        if (root / OPEN_SHOWN).is_dir()
-        else []
-    )
+    """OPEN and DISAGREE cells of the per-company open-shown files (the flow and the orchestrator rewrite one per company; a
+    company without a file has no open cell)."""
     out: list[Row] = []
-    if files:
-        for f in files:
-            sha, rel = _sha(f), f"{OPEN_SHOWN}/{f.name}"
-            with f.open(newline="", encoding="utf-8") as fh:
-                out.extend(_open_cell_row(r, sha, rel) for r in csv.DictReader(fh))
-        return out
-    path = root / COVERAGE
-    sha = _sha(path)
-    with path.open(newline="", encoding="utf-8") as fh:
-        for r in csv.DictReader(fh):
-            if r["display"] == "OPEN":
-                out.append(_open_cell_row(r, sha, COVERAGE))
+    for f in sorted((root / OPEN_SHOWN).glob("*.csv")):
+        sha, rel = _sha(f), f"{OPEN_SHOWN}/{f.name}"
+        with f.open(newline="", encoding="utf-8") as fh:
+            out.extend(_open_cell_row(r, sha, rel) for r in csv.DictReader(fh))
     return out
 
 
@@ -333,6 +318,9 @@ COMPANY_BATCH = 25
 # wall-clock cap of ONE such read over all companies: the sync also runs inside the orchestrator's plan job (90 min), so a
 # loaded database must fail the sync loudly rather than hold the plan until the job is killed
 READ_BUDGET_S = 1200
+# wall-clock cap of one whole sync (file reads, live reads, upsert): below the 45 minutes of the jobs that run it. The queue
+# commits once at the end, so an overrun writes nothing.
+SYNC_BUDGET_S = 2400
 _PROOF_DP_SQL = base_name_sql("p.data_point_name")
 LIVE_DISAGREE_SQL = f"""
 with disagreed as materialized (
@@ -364,18 +352,41 @@ order by t.company_id, t.dp, t.period_end
 """
 
 
-def _per_company_batch(cur, sql: str) -> list[tuple]:
-    """Run `sql` (one `%s` = a bigint[] of company ids) over every core.company in id order, COMPANY_BATCH at a time."""
-    cur.execute("select id from core.company order by id")
-    ids = [r[0] for r in cur.fetchall()]
+class SyncBudgetExceeded(TimeoutError):
+    pass
+
+
+def check_budget(deadline: float | None) -> None:
+    if deadline is not None and time.monotonic() >= deadline:
+        raise SyncBudgetExceeded(
+            f"exception queue sync passed its {SYNC_BUDGET_S}s wall-clock budget: nothing was synced"
+        )
+
+
+def _per_company_batch(
+    cur,
+    sql: str,
+    company_ids: Sequence[int] | None = None,
+    deadline: float | None = None,
+    params=lambda batch: (batch,),
+    size: int | None = None,
+) -> list[tuple]:
+    """Run `sql` (one `%s` = a bigint[] of company ids, or what `params` builds from a batch) over every core.company in id
+    order (or `company_ids`), COMPANY_BATCH at a time."""
+    if company_ids is None:
+        cur.execute("select id from core.company order by id")
+        company_ids = [r[0] for r in cur.fetchall()]
+    ids = sorted(company_ids)
+    step = size or COMPANY_BATCH
     got: list[tuple] = []
     t0 = time.monotonic()
-    for i in range(0, len(ids), COMPANY_BATCH):
+    for i in range(0, len(ids), step):
         if time.monotonic() - t0 > READ_BUDGET_S:
             raise TimeoutError(
                 f"queue read exceeded {READ_BUDGET_S}s after {i} of {len(ids)} companies: nothing was synced"
             )
-        cur.execute(sql, (ids[i : i + COMPANY_BATCH],))
+        check_budget(deadline)
+        cur.execute(sql, params(ids[i : i + step]))
         got += cur.fetchall()
     return got
 
@@ -383,11 +394,13 @@ def _per_company_batch(cur, sql: str) -> list[tuple]:
 LIVE_SOURCE = "analytics.cell_proof (latest per cell) x analytics.cell_display_state"
 
 
-def live_disagree_rows(conn) -> list[Row] | None:
+def live_disagree_rows(
+    conn, company_ids: Sequence[int] | None = None, deadline: float | None = None
+) -> list[Row] | None:
     """Template cells (a cell_display_state row exists, whatever its display state: SHOWN_VALUE, OPEN, HIDDEN_ROW,
-    HIDDEN_YEAR) whose LATEST cell_proof verdict is DISAGREE, read from the live database. top100-coverage.csv is rebuilt on a
-    schedule and lists only display = OPEN cells, so a cell proved DISAGREE after the last rebuild (or hidden) never reached the
-    queue (M1 gate re-review 2026-11-29: 24 such cells). None when the proof tables do not exist (a queue-only database)."""
+    HIDDEN_YEAR) whose LATEST cell_proof verdict is DISAGREE, read from the live database. A file lists only display = OPEN
+    cells, so a cell proved DISAGREE after it was written (or hidden) never reached the queue (M1 gate re-review 2026-11-29: 24
+    such cells). None when the proof tables do not exist (a queue-only database)."""
     with conn.cursor() as cur:
         cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
         cur.execute(
@@ -396,7 +409,7 @@ def live_disagree_rows(conn) -> list[Row] | None:
         if not cur.fetchone()[0]:
             return None
         got = _per_company_batch(
-            cur, LIVE_DISAGREE_SQL
+            cur, LIVE_DISAGREE_SQL, company_ids, deadline
         )  # no rollback: the caller's open transaction is not ours to end
     out = []
     for cid, tick, cik, dp, grain, pend, display, code, val, acc in got:
@@ -509,14 +522,36 @@ def live_restated_rows(conn, root: Path = ROOT, source=None) -> list[Row] | None
 LIVE_NOT_OPEN_SQL = """
 select company_id, data_point, period_end::text
 from analytics.cell_display_state
+where company_id = any(%s::bigint[])
 group by 1, 2, 3
 having not bool_or(display = 'OPEN')
 """
 
 
-def live_not_open_cells(conn) -> set[tuple[int, str, str]] | None:
+# materialized: the batch's rows are read once through the company index and hash-joined to the keys (one index probe per key
+# was still on its first batches after 12 minutes live, 2026-12-25)
+LIVE_NOT_OPEN_KEYS_SQL = """
+with d as materialized (
+    select company_id, data_point, period_end, display from analytics.cell_display_state
+    where company_id = any(%(ids)s::bigint[])
+)
+select company_id, data_point, period_end::text
+from d
+join unnest(%(cid)s::bigint[], %(dp)s::text[], %(pe)s::date[]) k(company_id, data_point, period_end)
+  using (company_id, data_point, period_end)
+group by 1, 2, 3
+having not bool_or(display = 'OPEN')
+"""
+
+
+def live_not_open_cells(
+    conn,
+    company_ids: Sequence[int] | None = None,
+    deadline: float | None = None,
+    listed: set[tuple[int, str, str]] | None = None,
+) -> set[tuple[int, str, str]] | None:
     """Cells whose LIVE display state (analytics.cell_display_state, every grain of the period) is no longer OPEN: shown,
-    hidden row or hidden year. top100-coverage.csv is no longer rebuilt into git (summary only), so its OPEN rows go stale: a
+    hidden row or hidden year. A file's OPEN rows go stale: a
     cell that is now SHOWN_VALUE or hidden with evidence kept an open queue row and the gate counted it (2026-11-30: 243 of 490
     structural_not_presented rows were SHOWN_VALUE live). None when the state table does not exist (a queue-only database)."""
     with conn.cursor() as cur:
@@ -524,8 +559,32 @@ def live_not_open_cells(conn) -> set[tuple[int, str, str]] | None:
         cur.execute("select to_regclass('analytics.cell_display_state') is not null")
         if not cur.fetchone()[0]:
             return None
-        cur.execute(LIVE_NOT_OPEN_SQL)
-        return {(int(c), dp, pe) for c, dp, pe in cur.fetchall()}
+        if listed is None:
+            got = _per_company_batch(cur, LIVE_NOT_OPEN_SQL, company_ids, deadline)
+        else:
+            # only the cells the files list are asked about: the whole not-open state (2M+ rows) is never sent to the client
+            by_company: dict[int, list[tuple[str, str]]] = defaultdict(list)
+            for cid, dp, pe in listed:
+                by_company[cid].append((dp, pe))
+
+            def keys(batch: list[int]) -> dict:
+                k = [(c, dp, pe) for c in batch for dp, pe in by_company[c]]
+                return {
+                    "ids": batch,
+                    "cid": [x[0] for x in k],
+                    "dp": [x[1] for x in k],
+                    "pe": [x[2] for x in k],
+                }
+
+            wanted = set(by_company) if company_ids is None else set(company_ids)
+            got = _per_company_batch(
+                cur,
+                LIVE_NOT_OPEN_KEYS_SQL,
+                sorted(wanted & set(by_company)),
+                deadline,
+                keys,
+            )
+    return {(int(c), dp, pe) for c, dp, pe in got}
 
 
 def drop_stale_open(
@@ -539,7 +598,7 @@ def drop_stale_open(
         for r in rows
         if not (
             r.kind == "OPEN"
-            and (r.source_path or "").startswith((COVERAGE, OPEN_SHOWN))
+            and (r.source_path or "").startswith(OPEN_SHOWN)
             and (r.company_id, r.data_point, r.period_end) in not_open
         )
     ]
@@ -561,10 +620,12 @@ order by ds.company_id, ds.data_point, ds.period_end
 """
 
 
-def live_open_rows(conn) -> list[Row] | None:
+def live_open_rows(
+    conn, company_ids: Sequence[int] | None = None, deadline: float | None = None
+) -> list[Row] | None:
     """The queue's primary OPEN source: every template cell the LIVE display state says is OPEN (analytics.cell_display_state),
-    with the family from its latest cell_proof verdict and reason. top100-coverage.csv is no longer rebuilt into git, so it can
-    only enrich (build keeps the file's richer resolver family where the file lists the same cell). A cell whose latest proof is
+    with the family from its latest cell_proof verdict and reason. The open-shown files only enrich (build keeps the file's
+    richer resolver family where the file lists the same cell). A cell whose latest proof is
     DISAGREE is the DISAGREE kind's (live_disagree_rows), never queued twice. None without the state/proof tables."""
     with conn.cursor() as cur:
         cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
@@ -574,7 +635,7 @@ def live_open_rows(conn) -> list[Row] | None:
         )
         if not cur.fetchone()[0]:
             return None
-        got = _per_company_batch(cur, LIVE_OPEN_SQL)
+        got = _per_company_batch(cur, LIVE_OPEN_SQL, company_ids, deadline)
     out = []
     for cid, tick, cik, dp, grain, pend, verdict, code, acc in got:
         if verdict == "DISAGREE":
@@ -601,7 +662,12 @@ def live_open_rows(conn) -> list[Row] | None:
 
 
 def build(
-    root: Path = ROOT, extra: Sequence[Path] = (), conn=None, restate_source=None
+    root: Path = ROOT,
+    extra: Sequence[Path] = (),
+    conn=None,
+    restate_source=None,
+    company_ids: Sequence[int] | None = None,
+    deadline: float | None = None,
 ) -> list[Row]:
     rows = (
         coverage_rows(root)
@@ -611,13 +677,20 @@ def build(
         + failure_rows(root)
     )
     if conn is not None:
-        rows = drop_stale_open(rows, live_not_open_cells(conn))
+        listed = {
+            (r.company_id, r.data_point, r.period_end)
+            for r in rows
+            if r.kind == "OPEN" and r.company_id and r.data_point and r.period_end
+        }
+        rows = drop_stale_open(
+            rows, live_not_open_cells(conn, company_ids, deadline, listed)
+        )
         have = {
             (r.company_id, r.data_point, r.period_end) for r in rows if r.kind == "OPEN"
         }
         rows += [
             r
-            for r in live_open_rows(conn) or []
+            for r in live_open_rows(conn, company_ids, deadline) or []
             if (r.company_id, r.data_point, r.period_end) not in have
         ]  # the file's richer family wins where it lists the same cell
         have = {
@@ -627,7 +700,7 @@ def build(
         }
         rows += [
             r
-            for r in live_disagree_rows(conn) or []
+            for r in live_disagree_rows(conn, company_ids, deadline) or []
             if (r.company_id, r.data_point, r.period_end) not in have
         ]  # the file's row wins when it lists the cell
         have = {
@@ -699,7 +772,9 @@ def _params(r: Row) -> dict:
     return {k: getattr(r, k) for k in COLUMNS}
 
 
-def load(conn, rows: list[Row], apply: bool) -> dict[str, int]:
+def load(
+    conn, rows: list[Row], apply: bool, deadline: float | None = None
+) -> dict[str, int]:
     """Upsert rows in chunks inside one transaction. Dry run: count new vs existing, roll back, write nothing."""
     keys = [r.idempotency_key for r in rows]
     with conn.cursor() as cur:
@@ -711,6 +786,7 @@ def load(conn, rows: list[Row], apply: bool) -> dict[str, int]:
         existing = cur.fetchone()[0]
         if apply:
             for i in range(0, len(rows), CHUNK):
+                check_budget(deadline)
                 cur.executemany(UPSERT, [_params(r) for r in rows[i : i + CHUNK]])
     if apply:
         conn.commit()
@@ -759,11 +835,16 @@ def sync_closed(conn, rows: list[Row]) -> dict[str, int]:
 
 
 def sync(
-    conn, root: Path = ROOT, extra: Sequence[Path] = (), restate_source=None
+    conn,
+    root: Path = ROOT,
+    extra: Sequence[Path] = (),
+    restate_source=None,
+    budget_s: float = SYNC_BUDGET_S,
 ) -> dict:
     """The event-driven refresh: load the sources (upsert; a reappearing cell reopens) then close what they no longer list."""
-    rows = build(root, extra, conn, restate_source)
-    loaded = load(conn, rows, apply=True)
+    deadline = time.monotonic() + budget_s
+    rows = build(root, extra, conn, restate_source, deadline=deadline)
+    loaded = load(conn, rows, apply=True, deadline=deadline)
     return {"loaded": loaded, "closed": sync_closed(conn, rows)}
 
 
@@ -862,11 +943,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if a.cmd == "load":
         live = None
+        deadline = time.monotonic() + SYNC_BUDGET_S
         if a.apply and a.db_url:
             import psycopg
 
             live = psycopg.connect(a.db_url)
-        rows = build(a.root, a.extra_csv, live)
+        rows = build(a.root, a.extra_csv, live, deadline=deadline)
         print(format_counts(rows))
         if a.dry_run and not a.db_url:
             print("dry run: files only (no --db-url / DATABASE_URL), nothing written")
@@ -879,7 +961,7 @@ def main(argv: list[str] | None = None) -> int:
         if live is not None:
             live.close()
         with psycopg.connect(a.db_url) as conn:
-            print(load(conn, rows, apply=a.apply))
+            print(load(conn, rows, apply=a.apply, deadline=deadline))
             if a.apply and a.sync_closed:
                 print("sync-closed:", sync_closed(conn, rows))
         return 0
