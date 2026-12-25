@@ -1594,6 +1594,32 @@ class SqlFactSource:
         """The automated draw checker's own read of the cited filings (draw_check.FILING_FACT_SQL)."""
         return dck.sql_filing_facts(self._qc, accessions, period_ends)
 
+    def ytd_reads(self, accessions):
+        """(YTD facts, lines, {cited accession: earlier 10-Q accessions}) for draw_check.period_subtraction."""
+        acc = sorted(set(accessions))
+        priors: dict[str, set[str]] = {}
+        for c, p in self._q(dck.PRIOR_FILING_SQL, {"acc": acc}):
+            priors.setdefault(c, set()).add(p)
+        both = sorted(set(acc).union(*priors.values()))
+        facts = [
+            dck.FilingFact(
+                a,
+                t,
+                str(d)[:10],
+                int(q),
+                s or "",
+                Decimal(str(v)),
+                32767 if m is None else int(m),
+                u or "",
+            )  # fmt: skip
+            for a, t, d, q, s, v, m, u in self._q(dck.YTD_FACT_SQL, {"acc": both})
+        ]
+        lines = [
+            dck.FilingLine(a, t, int(r), s, p, int(ln), bool(n))
+            for a, t, r, s, p, ln, n in self._q(dck.FILING_LINE_SQL, {"acc": both})
+        ]
+        return facts, lines, priors
+
     def filing_calc(self, accessions):
         """The cited filings' calculation arcs (draw_check.FILING_CALC_SQL)."""
         return dck.sql_filing_calc(self._qc, accessions)
@@ -2654,7 +2680,47 @@ def auto_check(sample: list[Cell], source) -> list[dck.AutoCheck] | None:
         raise SourceBroken(
             "draw checker read no facts for the drawn filings: source broken"
         )
-    return dck.check_draw(sample, *got, dck.read_calc(source, dck.needs(sample)[0]))
+    checks = dck.check_draw(sample, *got, dck.read_calc(source, dck.needs(sample)[0]))
+    return period_reads(sample, checks, source)
+
+
+def period_reads(
+    sample: list[Cell], checks: list[dck.AutoCheck], source
+) -> list[dck.AutoCheck]:
+    """Quarters derived by subtraction get one more read (the earlier 10-Qs' YTD figures, every face line). A match
+    needs the subtraction exact on the faces with no sibling line left out (draw_check.period_subtraction): agreeing
+    with the proof's stated inputs alone is not enough (AR capex, CIEN D&A), so such a match without that
+    confirmation is NEEDS_READ, and so is every one when the source cannot read the earlier filings."""
+    read = getattr(source, "ytd_reads", None)
+    todo = [
+        i
+        for i, (c, a) in enumerate(zip(sample, checks, strict=True))
+        if (
+            (a.outcome == dck.NEEDS_READ and c.badge in dck.PERIOD_BADGES)
+            or (a.outcome == dck.AUTO_MATCH and c.derived_quarter)
+        )
+        and c.accession
+        and dck.family_tags(c.data_point)
+    ]
+    out = list(checks)
+    found: dict[int, dck.AutoCheck] = {}
+    if read is not None and todo:
+        facts, lines, priors = read({sample[i].accession for i in todo})
+        fl = dck.Filing(facts, lines)
+        for i in todo:
+            r = dck.period_subtraction(
+                sample[i], fl, priors.get(sample[i].accession, set())
+            )
+            if r is not None:
+                found[i] = r
+    for i, (c, a) in enumerate(zip(sample, checks, strict=True)):
+        if i in found:
+            out[i] = found[i]
+        elif a.outcome == dck.AUTO_MATCH and c.derived_quarter:
+            out[i] = dck.to_read(
+                a, "the subtraction is not confirmed on the filing faces"
+            )
+    return out
 
 
 class SourceBroken(RuntimeError):
@@ -2694,14 +2760,16 @@ def identity_web_check(
     by_acc: dict[str, list[Cell]] = defaultdict(list)
     for c in members:
         by_acc[c.accession].append(c)
-    census: dict[tuple[str, str], dck.AutoCheck] = {}
+    checked: list[Cell] = []
+    checks: list[dck.AutoCheck] = []
     for acc, cs in by_acc.items():
         accs = {acc} | {p.accession for c in cs for p in c.parts}
         fl_f = [f for f in facts if f.accession in accs]
         fl_l = [ln for ln in lines if ln.accession in accs]
         fl_c = [a for a in calc if a.accession in accs]
-        for a in dck.check_draw(cs, fl_f, fl_l, fl_c):
-            census[a.key] = a
+        checked += cs
+        checks += dck.check_draw(cs, fl_f, fl_l, fl_c)
+    census = {a.key: a for a in period_reads(checked, checks, source)}
     auto = {k: a.outcome for k, a in census.items()}
     proof = {c.key: c.proof for c in members}
     return idw.identity_web(members, wf, auto, proof), census
