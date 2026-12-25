@@ -472,6 +472,10 @@ def result_moved(
         out.append("verdict_changed")
     if reason_code != p.reason_code:
         out.append("reason_code_changed")
+    # the independent reading is an observation of the same value: a proof run without the flag does not rewrite a row
+    # just to drop it (the orchestrator's dry run and an unflagged run would otherwise take turns on every row)
+    if independent.RULE_KEY not in p.checks:
+        checks = {k: v for k, v in checks.items() if k != independent.RULE_KEY}
     if _result_checks(checks) != _result_checks(p.checks):
         out.append("checks_changed")
     return out

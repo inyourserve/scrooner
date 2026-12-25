@@ -219,7 +219,13 @@ def guarded_producer(name: str, run, conn):
     guarded, not only the database's: a settings ValidationError raised by an import inside stale_resolves killed every full
     plan from 2026-12-21 to 2026-12-25 (runs 51658107377, 51745958010), so no sweep, new filing or rule event was planned."""
     try:
-        return run()
+        try:
+            return run()
+        except psycopg.errors.QueryCanceled as e:
+            # a busy DB: one retry (producers are idempotent) before its events wait for the next run
+            conn.rollback()
+            print(f"WARNING producer {name} cancelled, retrying: {e}", file=sys.stderr)
+            return run()
     except Exception as e:  # noqa: BLE001 -- one producer's failure must not stop the others or the planning
         try:
             conn.rollback()
@@ -227,6 +233,11 @@ def guarded_producer(name: str, run, conn):
             pass
         print(
             f"WARNING producer {name} failed: {type(e).__name__}: {e}", file=sys.stderr
+        )
+        # a GitHub annotation, so a green plan job still shows that this producer's events are missing from the run
+        print(
+            f"::error title=producer {name} failed::{type(e).__name__}; its events are not in this plan",
+            file=sys.stderr,
         )
         return {"error": f"{type(e).__name__}: {e}"[:300]}
 

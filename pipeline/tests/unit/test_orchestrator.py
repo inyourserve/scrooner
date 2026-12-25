@@ -907,6 +907,9 @@ def test_rule_changes_emits_only_changed_companies(lake, tmp_path):
     # a throwaway git repo with the real script: AAA's resolver rows change in the second commit, BBB's do not
     r = tmp_path / "r"
     (r / "scripts/ci").mkdir(parents=True)
+    (r / "pipeline").symlink_to(
+        Path(__file__).parents[2]
+    )  # the script imports common.handoff from here
     (r / "scripts/ci/top100_changed.py").write_text(
         (root / "scripts/ci/top100_changed.py").read_text()
     )
@@ -946,6 +949,9 @@ def test_rule_changes_takes_more_companies_than_the_flow_matrix_cap(lake, tmp_pa
     root = Path(__file__).parents[3]
     r = tmp_path / "r"
     (r / "scripts/ci").mkdir(parents=True)
+    (r / "pipeline").symlink_to(
+        root / "pipeline"
+    )  # the script imports common.handoff from here
     (r / "scripts/ci/top100_changed.py").write_text(
         (root / "scripts/ci/top100_changed.py").read_text()
     )
@@ -3022,6 +3028,8 @@ def test_stale_resolve_replans_served_companies_missing_a_template_point_their_r
         "events": 1,
         "missing_points": 2,
         "by_rank": {"1-100": 2},
+        "checked": 3,
+        "candidates": 3,
     }
     sha = versions.resolver_rows_sha("BBB", tmp_path)
     assert (
@@ -3155,190 +3163,137 @@ def test_stale_resolve_is_a_no_op_without_the_analytics_tables(lake, tmp_path):
     assert producers.stale_resolves(lake, ms, tmp_path)["events"] == 0
 
 
-def _stale_proof_lake(lake, tmp_path):
-    """Companies 1-7, all served: 1 old detector, 2 value drift, 3 judged before the checks refresh, 4 cited check passes
-    now, 5 still failing (not stale), 6 stale but queued, 7 current. Returns the cohort members."""
-    det = "cell_proof_vNEW"
-    prove = tmp_path / versions.PROVE
-    prove.parent.mkdir(parents=True)
-    prove.write_text(f'DETECTOR_VERSION = "{det}"\n')
+def _three_stale_companies(lake, tmp_path):
     lake.execute(
-        "drop schema if exists analytics cascade; create schema analytics; "
+        "create schema if not exists analytics; "
+        "create table analytics.company_data_point_template (company_id bigint, data_point text, in_template boolean, template_version text); "
         "create table analytics.canonical_concept (id bigint primary key, name text); "
-        "create table analytics.canonical_fact (company_id bigint, canonical_concept_id bigint, period_id bigint, value numeric); "
-        "create table analytics.cell_proof (id bigserial primary key, company_id bigint, data_point_name text, period_grain text, period_start date, "
-        "period_end date, basis text default 'latest', rule_id text default 'proof.cell_proof@1', shown_value numeric, "
-        "verdict text, reason_code text, checks jsonb default '{}', detector_version text, proved_at timestamptz); "
-        "create table core.period (id bigint primary key, company_id bigint, period_type text, start_date date, end_date date); "
-        "alter table fsn.filing add column if not exists company_id bigint; "
-        "create table fsn.filing_check (filing_id bigint, check_id text, ddate date, ok boolean)"
-    )
-    lake.execute("insert into analytics.canonical_concept values (1,'diluted_eps_resolved')")
-    lake.execute("insert into fsn.filing (id, cik, accession) values (50,'444','acc-d'),(51,'555','acc-e')")
-    lake.execute(
-        "insert into fsn.filing_check values (50,'calc:x','2019-12-31',true),(51,'calc:x','2019-12-31',false)"
+        "create table analytics.canonical_fact (id bigserial primary key, company_id bigint, canonical_concept_id bigint, period_id bigint)"
     )
     ms = []
-    for cid, tk in enumerate(("AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "GGG"), 1):
+    for cid, tk in enumerate(("AAA", "BBB", "CCC"), 1):
         cik = str(cid) * 3
-        ms.append(cohort.Member(cid, tk, cid, cik))
         lake.execute(
-            "insert into core.period values (%s,%s,'duration','2019-01-01','2019-12-31')", (cid, cid)
+            "insert into analytics.company_data_point_template values (%s,'revenue',true,'catalog-x')",
+            (cid,),
         )
-        lake.execute("insert into analytics.canonical_fact values (%s,1,%s,-15.44)", (cid, cid))
         lake.execute(
             "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at) "
-            "values (%s,3,'{}','{}',md5(%s) || md5(%s),'done',now())", (cik, cik, cik),
+            "values (%s,3,'{}','{}',md5(%s) || md5(%s),'done',now())",
+            (cik, cik, cik),
         )
         lake.execute(
             "insert into ops.company_served_version (cik, versions, versions_hash, work_item_id) "
-            "select cik, '{}', versions_hash, id from ops.work_item where cik = %s", (cik,),
+            "select cik, '{}', versions_hash, id from ops.work_item where cik = %s",
+            (cik,),
         )
-    fresh, old = "2026-12-24", "2026-12-04"
-
-    def proof(cid, value="-15.44", dv=det, verdict="PROVEN", reason=None, at=fresh, acc="none"):
-        lake.execute(
-            "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_start, period_end, "
-            "shown_value, verdict, reason_code, checks, detector_version, proved_at) "
-            "values (%s,'diluted_eps_resolved','FY','2019-01-01','2019-12-31',%s,%s,%s,%s::jsonb,%s,%s)",
-            (cid, value, verdict, reason, json.dumps({"identity": {"accession": acc, "check_id": "calc:x"}}), dv, at),
-        )
-
-    fails = {"verdict": "DISAGREE", "reason": "filer_arithmetic_fails"}
-    proof(1, dv="cell_proof_vOLD")
-    proof(2, value="-3.088")
-    proof(3, at=old, acc="acc-e", **fails)  # judged before the flow refreshed the checks
-    proof(4, acc="acc-d", **fails)  # the cited check passes now
-    proof(5, acc="acc-e", **fails)  # still failing, fresh: not stale
-    proof(6, value="-1")  # stale, but queued already
-    proof(7)  # current: not stale
-    queue(lake, "666")
-
+        _resolver_file(tmp_path, tk, [("revenue", "2020-12-31", "mapped", "10")])
+        ms.append(cohort.Member(cid, tk, cid, cik))
     return ms
 
 
-def _stale_planned(conn):
+def _stale_ciks(lake):
     return [
         r[0]
-        for r in conn.execute(
-            "select cik from ops.pipeline_event where source = 'stale_proof' order by id"
+        for r in lake.execute(
+            "select cik from ops.pipeline_event where source = 'stale_resolve' order by id"
         )
     ]
 
 
-def test_stale_proof_full_seed_replans_companies_whose_proof_row_is_stale_though_the_value_is_right(
-    lake, tmp_path
-):
-    """2026-12-25: DASH FY2019 diluted EPS kept a proof of -3.088 while -15.44 was served; stale_resolve compares values and
-    never re-planned it. Mutations: drop the detector condition -> AAA is not planned; drop value_drift -> BBB is not; drop
-    the refresh cut -> CCC is not; drop the cited-check probe -> DDD is not; flag every filer_arithmetic_fails row ->
-    EEE is planned; drop the busy filter -> FFF is planned; drop cells_sha -> BBB's second drift is never re-planned;
-    drop the watermark write -> the seed leaves none."""
-    ms = _stale_proof_lake(lake, tmp_path)
-    out = producers.stale_proofs_full(lake, ms, tmp_path, scope="1-7")
-    assert out == {
-        "stale": 4, "events": 4, "cells": 4, "old_detector": 1, "value_drift": 1, "old_check": 2,
-        "scanned": 6, "unscanned": 0,
-    }  # fmt: skip
-    assert _stale_planned(lake) == ["111", "222", "333", "444"]
-    assert producers.read_watermark(lake, "1-7")["detector"] == "cell_proof_vNEW"
-    assert producers.stale_proofs_full(lake, ms, tmp_path, scope="1-7")["events"] == 0
-    assert lake.execute(
-        "select distinct (versions->>'from_stage')::int from ops.pipeline_event where source = 'stale_proof'"
-    ).fetchall() == [(3,)]
-    lake.execute("update analytics.cell_proof set shown_value = -4 where company_id = 2")
-    assert producers.stale_proofs_full(lake, ms, tmp_path, scope="1-7")["events"] == 1
-    # the state row is never planned as an event
-    planner.plan_events(lake, None, cohort={m.cik for m in ms})
-    assert lake.execute(
-        "select count(*) from ops.pipeline_event where source = %s", (producers.STATE_SOURCE,)
-    ).fetchone()[0] == 1
-
-
-def test_stale_proof_step_reads_only_companies_written_since_its_watermark(
-    lake, tmp_path, monkeypatch
-):
-    """The plan step must not read every proof (999 s for 1,000 companies). Mutations: ignore the watermark -> the third run
-    scans again; drop the rule_run source -> BBB is never read; drop the first-run lookback -> CCC (finished 48 h ago) is
-    read; move the watermark to `now` when the cap stops the run -> the second run plans nothing; write it on a dry run ->
-    a watermark exists after write=False; drop the budget or cap stop -> more companies are scanned; one watermark for all
-    rank sets -> the other scope scans nothing."""
-    ms = _stale_proof_lake(lake, tmp_path)
-    lake.execute(
-        "create table analytics.rule_run (ciks text[], mode text, finished_at timestamptz)"
-    )
-
-    def finished(cik, hours):
-        lake.execute(
-            "insert into ops.work_item_stage (work_item_id, stage, stage_name, status, attempt, finished_at) "
-            "select id, 4, 'prove', 'done', 1, now() - make_interval(hours => %s) from ops.work_item "
-            "where cik = %s and status = 'done' "
-            "on conflict (work_item_id, stage) do update set finished_at = excluded.finished_at",
-            (hours, cik),
+def _checked(lake):
+    return {
+        r[0]
+        for r in lake.execute(
+            "select cik from ops.pipeline_event where source = 'stale_resolve.checked'"
         )
+    }
 
-    finished("111", 10)
-    lake.execute("insert into analytics.rule_run values ('{222}','apply', now() - interval '8 hours')")
-    lake.execute("insert into analytics.rule_run values ('{444}','dry_run', now() - interval '1 hour')")
-    finished("333", 48)
-    finished("555", 4)
 
-    def step(scope="1-7", **kw):
-        out = producers.stale_proofs(lake, ms, tmp_path, scope=scope, **kw)
-        return out["scanned"], out["unscanned"], out["events"]
-
-    with monkeypatch.context() as m:  # no statement runs once the budget or the cap is spent
-        m.setattr(producers, "stale_proof_cells", lambda *a, **k: pytest.fail("read proofs"))
-        assert step(budget_s=0, write=False) == (0, 3, 0)
-        assert step(write=False, cap=0) == (0, 3, 0)
-    with monkeypatch.context() as m:  # a dry run that reads and finishes companies saves no watermark
-        m.setattr(producers, "stale_proof_cells", lambda *a, **k: {})
-        assert step(write=False, chunk=1) == (3, 0, 0)
-    assert producers.read_watermark(lake, "1-7") is None
-    assert step(cap=1, chunk=2) == (1, 2, 1)  # oldest change first
-    assert _stale_planned(lake) == ["111"]
-    assert step(chunk=1) == (3, 0, 1)  # AAA again (overlap, no new event), BBB, EEE (clean)
-    assert _stale_planned(lake) == ["111", "222"]
-    assert step() == (0, 0, 0)
-    # a dry-run work item's finished stage is no change: no company is read for it
-    lake.execute(
-        "with w as (insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, dry_run) "
-        "values ('444',3,'{}','{}',md5('dry') || md5('dry'),'done',true) returning id) "
-        "insert into ops.work_item_stage (work_item_id, stage, stage_name, status, attempt, finished_at) "
-        "select id, 4, 'prove', 'done', 1, now() from w"
+def test_stale_resolve_reaches_every_company_within_n_over_chunk_runs(lake, tmp_path):
+    """Release review 2026-12-26: an hourly start offset (hour * 397 mod N) reached 25 of 397 companies in 48 runs. Each run
+    here finishes one chunk only (budget_s=0). Mutations: order by rank alone, or do not stamp -> the same chunk repeats."""
+    ms = _three_stale_companies(lake, tmp_path)
+    runs = [
+        producers.stale_resolves(lake, ms, tmp_path, chunk=2, budget_s=0)
+        for _ in range(2)  # ceil(3 / 2)
+    ]
+    assert [r["checked"] for r in runs] == [2, 2]
+    assert _checked(lake) == {"111", "222", "333"}
+    assert _stale_ciks(lake) == ["111", "222", "333"]
+    # then the oldest-checked first: CCC (stamped with AAA in run 2) is newer than BBB, which run 1 stamped
+    before = dict(
+        lake.execute(
+            "select cik, occurred_at from ops.pipeline_event where source = 'stale_resolve.checked'"
+        ).fetchall()
     )
-    assert step() == (0, 0, 0)
-    finished("444", 0)
-    assert step() == (1, 0, 1)
-    assert _stale_planned(lake) == ["111", "222", "444"]
-    assert step(scope="1-100") == (4, 0, 0)  # its own watermark: first run of that rank set
-    assert lake.execute(
-        "select count(*) from ops.pipeline_event where source = %s", (producers.STATE_SOURCE,)
-    ).fetchone()[0] == 2
-
-
-def test_plan_stale_proofs_full_runs_the_seed_alone(monkeypatch, capsys):
-    """Mutation: drop the flag's branch -> the normal plan runs (and fails on the missing connection)."""
-    from scrooner_pipeline.orchestrator import __main__ as cli
-
-    seen = {}
-    monkeypatch.setattr(cli.cohort, "resolve", lambda conn, ranks: ["m"])
-    monkeypatch.setattr(
-        cli.producers,
-        "stale_proofs_full",
-        lambda conn, members, **kw: seen.update(kw, members=members) or {"events": 0},
+    producers.stale_resolves(lake, ms, tmp_path, chunk=1, budget_s=0)
+    after = dict(
+        lake.execute(
+            "select cik, occurred_at from ops.pipeline_event where source = 'stale_resolve.checked'"
+        ).fetchall()
     )
-    monkeypatch.setattr(cli, "sync_exception_queue", lambda conn: None)
-    ns = argparse.Namespace(ranks="1-1000", dry_run=True, tickers="", stale_proofs_full=True)
-    assert cli.cmd_plan(ns, None) == 0
-    assert seen == {"scope": "1-1000", "write": False, "members": ["m"]}
-    assert "stale_proofs_full" in capsys.readouterr().out
+    assert [c for c in after if after[c] != before[c]] == ["222"]
+    assert len(after) == 3  # one row per company, updated in place
+    planner.plan_events(lake, None, cohort={"111", "222", "333"})
+    assert {r[0] for r in items(lake, "status <> 'done'")} == {"111", "222", "333"}
 
 
-def test_stale_proof_is_a_no_op_without_the_analytics_tables(lake, tmp_path):
-    lake.execute("drop schema if exists analytics cascade")
-    ms = [cohort.Member(1, "AAA", 1, "111")]
-    assert producers.stale_proofs(lake, ms, tmp_path)["events"] == 0
+def test_stale_resolve_does_not_stamp_a_company_the_cap_left_out(lake, tmp_path):
+    ms = _three_stale_companies(lake, tmp_path)
+    assert producers.stale_resolves(lake, ms, tmp_path, cap=1)["events"] == 1
+    assert _checked(lake) == {"111"}
+    assert producers.stale_resolves(lake, ms, tmp_path, cap=5)["events"] == 2
+
+
+def test_stale_resolve_keeps_emitted_events_when_a_chunk_is_cancelled(
+    lake, tmp_path, monkeypatch, capsys
+):
+    """Run 51801945964: the events were emitted only after every read, so one cancelled chunk dropped all of them.
+    A company is retried once; the second cancel is an error in the plan JSON and a GitHub annotation, and it goes to the
+    back of the queue so the next run reaches the others."""
+    ms = _three_stale_companies(lake, tmp_path)
+    real, calls = producers._stale_inputs, []
+
+    def flaky(conn, ids, drift, timeout_ms):
+        calls.append(ids[0])
+        if ids == [2]:
+            raise psycopg.errors.QueryCanceled("statement timeout")
+        return real(conn, ids, drift, timeout_ms)
+
+    monkeypatch.setattr(producers, "_stale_inputs", flaky)
+    out = producers.stale_resolves(lake, ms, tmp_path, chunk=1)
+    assert calls == [1, 2, 2]
+    assert out["events"] == 1 and out["checked"] == 1
+    assert out["error"].startswith("QueryCanceled")
+    assert _stale_ciks(lake) == ["111"]
+    assert "::error title=stale_resolve incomplete::" in capsys.readouterr().err
+    producers.stale_resolves(lake, ms, tmp_path, chunk=1, budget_s=0)
+    assert _stale_ciks(lake) == ["111", "333"]  # not stuck behind BBB
+
+
+def test_a_cancelled_producer_is_retried_once_then_annotated(capsys):
+    from scrooner_pipeline.orchestrator.__main__ import guarded_producer
+
+    class _Conn:
+        def rollback(self):
+            pass
+
+    calls = []
+
+    def once():
+        calls.append(1)
+        if len(calls) == 1:
+            raise psycopg.errors.QueryCanceled("statement timeout")
+        return 3
+
+    assert guarded_producer("new_filings", once, _Conn()) == 3
+
+    def always():
+        raise psycopg.errors.QueryCanceled("statement timeout")
+
+    assert "error" in guarded_producer("new_filings", always, _Conn())
+    assert "::error title=producer new_filings failed::" in capsys.readouterr().err
 
 
 def test_stage_subprocess_timeout_is_capped_by_the_run_wall_clock(monkeypatch):
@@ -3737,3 +3692,189 @@ def test_connect_retries_a_connection_error_a_bounded_number_of_times(
         with pytest.raises(psycopg.OperationalError):
             cli.connect()
         assert waits == [5, 10, 20, 40]
+
+
+def _stale_proof_lake(lake, tmp_path):
+    """Companies 1-7, all served: 1 old detector, 2 value drift, 3 judged before the checks refresh, 4 cited check passes
+    now, 5 still failing (not stale), 6 stale but queued, 7 current. Returns the cohort members."""
+    det = "cell_proof_vNEW"
+    prove = tmp_path / versions.PROVE
+    prove.parent.mkdir(parents=True)
+    prove.write_text(f'DETECTOR_VERSION = "{det}"\n')
+    lake.execute(
+        "drop schema if exists analytics cascade; create schema analytics; "
+        "create table analytics.canonical_concept (id bigint primary key, name text); "
+        "create table analytics.canonical_fact (company_id bigint, canonical_concept_id bigint, period_id bigint, value numeric); "
+        "create table analytics.cell_proof (id bigserial primary key, company_id bigint, data_point_name text, period_grain text, period_start date, "
+        "period_end date, basis text default 'latest', rule_id text default 'proof.cell_proof@1', shown_value numeric, "
+        "verdict text, reason_code text, checks jsonb default '{}', detector_version text, proved_at timestamptz); "
+        "create table core.period (id bigint primary key, company_id bigint, period_type text, start_date date, end_date date); "
+        "alter table fsn.filing add column if not exists company_id bigint; "
+        "create table fsn.filing_check (filing_id bigint, check_id text, ddate date, ok boolean)"
+    )
+    lake.execute("insert into analytics.canonical_concept values (1,'diluted_eps_resolved')")
+    lake.execute("insert into fsn.filing (id, cik, accession) values (50,'444','acc-d'),(51,'555','acc-e')")
+    lake.execute(
+        "insert into fsn.filing_check values (50,'calc:x','2019-12-31',true),(51,'calc:x','2019-12-31',false)"
+    )
+    ms = []
+    for cid, tk in enumerate(("AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "GGG"), 1):
+        cik = str(cid) * 3
+        ms.append(cohort.Member(cid, tk, cid, cik))
+        lake.execute(
+            "insert into core.period values (%s,%s,'duration','2019-01-01','2019-12-31')", (cid, cid)
+        )
+        lake.execute("insert into analytics.canonical_fact values (%s,1,%s,-15.44)", (cid, cid))
+        lake.execute(
+            "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at) "
+            "values (%s,3,'{}','{}',md5(%s) || md5(%s),'done',now())", (cik, cik, cik),
+        )
+        lake.execute(
+            "insert into ops.company_served_version (cik, versions, versions_hash, work_item_id) "
+            "select cik, '{}', versions_hash, id from ops.work_item where cik = %s", (cik,),
+        )
+    fresh, old = "2026-12-24", "2026-12-04"
+
+    def proof(cid, value="-15.44", dv=det, verdict="PROVEN", reason=None, at=fresh, acc="none"):
+        lake.execute(
+            "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_start, period_end, "
+            "shown_value, verdict, reason_code, checks, detector_version, proved_at) "
+            "values (%s,'diluted_eps_resolved','FY','2019-01-01','2019-12-31',%s,%s,%s,%s::jsonb,%s,%s)",
+            (cid, value, verdict, reason, json.dumps({"identity": {"accession": acc, "check_id": "calc:x"}}), dv, at),
+        )
+
+    fails = {"verdict": "DISAGREE", "reason": "filer_arithmetic_fails"}
+    proof(1, dv="cell_proof_vOLD")
+    proof(2, value="-3.088")
+    proof(3, at=old, acc="acc-e", **fails)  # judged before the flow refreshed the checks
+    proof(4, acc="acc-d", **fails)  # the cited check passes now
+    proof(5, acc="acc-e", **fails)  # still failing, fresh: not stale
+    proof(6, value="-1")  # stale, but queued already
+    proof(7)  # current: not stale
+    queue(lake, "666")
+
+    return ms
+
+
+def _stale_planned(conn):
+    return [
+        r[0]
+        for r in conn.execute(
+            "select cik from ops.pipeline_event where source = 'stale_proof' order by id"
+        )
+    ]
+
+
+def test_stale_proof_full_seed_replans_companies_whose_proof_row_is_stale_though_the_value_is_right(
+    lake, tmp_path
+):
+    """2026-12-25: DASH FY2019 diluted EPS kept a proof of -3.088 while -15.44 was served; stale_resolve compares values and
+    never re-planned it. Mutations: drop the detector condition -> AAA is not planned; drop value_drift -> BBB is not; drop
+    the refresh cut -> CCC is not; drop the cited-check probe -> DDD is not; flag every filer_arithmetic_fails row ->
+    EEE is planned; drop the busy filter -> FFF is planned; drop cells_sha -> BBB's second drift is never re-planned;
+    drop the watermark write -> the seed leaves none."""
+    ms = _stale_proof_lake(lake, tmp_path)
+    out = producers.stale_proofs_full(lake, ms, tmp_path, scope="1-7")
+    assert out == {
+        "stale": 4, "events": 4, "cells": 4, "old_detector": 1, "value_drift": 1, "old_check": 2,
+        "scanned": 6, "unscanned": 0,
+    }  # fmt: skip
+    assert _stale_planned(lake) == ["111", "222", "333", "444"]
+    assert producers.read_watermark(lake, "1-7")["detector"] == "cell_proof_vNEW"
+    assert producers.stale_proofs_full(lake, ms, tmp_path, scope="1-7")["events"] == 0
+    assert lake.execute(
+        "select distinct (versions->>'from_stage')::int from ops.pipeline_event where source = 'stale_proof'"
+    ).fetchall() == [(3,)]
+    lake.execute("update analytics.cell_proof set shown_value = -4 where company_id = 2")
+    assert producers.stale_proofs_full(lake, ms, tmp_path, scope="1-7")["events"] == 1
+    # the state row is never planned as an event
+    planner.plan_events(lake, None, cohort={m.cik for m in ms})
+    assert lake.execute(
+        "select count(*) from ops.pipeline_event where source = %s", (producers.STATE_SOURCE,)
+    ).fetchone()[0] == 1
+
+
+def test_stale_proof_step_reads_only_companies_written_since_its_watermark(
+    lake, tmp_path, monkeypatch
+):
+    """The plan step must not read every proof (999 s for 1,000 companies). Mutations: ignore the watermark -> the third run
+    scans again; drop the rule_run source -> BBB is never read; drop the first-run lookback -> CCC (finished 48 h ago) is
+    read; move the watermark to `now` when the cap stops the run -> the second run plans nothing; write it on a dry run ->
+    a watermark exists after write=False; drop the budget or cap stop -> more companies are scanned; one watermark for all
+    rank sets -> the other scope scans nothing."""
+    ms = _stale_proof_lake(lake, tmp_path)
+    lake.execute(
+        "create table analytics.rule_run (ciks text[], mode text, finished_at timestamptz)"
+    )
+
+    def finished(cik, hours):
+        lake.execute(
+            "insert into ops.work_item_stage (work_item_id, stage, stage_name, status, attempt, finished_at) "
+            "select id, 4, 'prove', 'done', 1, now() - make_interval(hours => %s) from ops.work_item "
+            "where cik = %s and status = 'done' "
+            "on conflict (work_item_id, stage) do update set finished_at = excluded.finished_at",
+            (hours, cik),
+        )
+
+    finished("111", 10)
+    lake.execute("insert into analytics.rule_run values ('{222}','apply', now() - interval '8 hours')")
+    lake.execute("insert into analytics.rule_run values ('{444}','dry_run', now() - interval '1 hour')")
+    finished("333", 48)
+    finished("555", 4)
+
+    def step(scope="1-7", **kw):
+        out = producers.stale_proofs(lake, ms, tmp_path, scope=scope, **kw)
+        return out["scanned"], out["unscanned"], out["events"]
+
+    with monkeypatch.context() as m:  # no statement runs once the budget or the cap is spent
+        m.setattr(producers, "stale_proof_cells", lambda *a, **k: pytest.fail("read proofs"))
+        assert step(budget_s=0, write=False) == (0, 3, 0)
+        assert step(write=False, cap=0) == (0, 3, 0)
+    with monkeypatch.context() as m:  # a dry run that reads and finishes companies saves no watermark
+        m.setattr(producers, "stale_proof_cells", lambda *a, **k: {})
+        assert step(write=False, chunk=1) == (3, 0, 0)
+    assert producers.read_watermark(lake, "1-7") is None
+    assert step(cap=1, chunk=2) == (1, 2, 1)  # oldest change first
+    assert _stale_planned(lake) == ["111"]
+    assert step(chunk=1) == (3, 0, 1)  # AAA again (overlap, no new event), BBB, EEE (clean)
+    assert _stale_planned(lake) == ["111", "222"]
+    assert step() == (0, 0, 0)
+    # a dry-run work item's finished stage is no change: no company is read for it
+    lake.execute(
+        "with w as (insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, dry_run) "
+        "values ('444',3,'{}','{}',md5('dry') || md5('dry'),'done',true) returning id) "
+        "insert into ops.work_item_stage (work_item_id, stage, stage_name, status, attempt, finished_at) "
+        "select id, 4, 'prove', 'done', 1, now() from w"
+    )
+    assert step() == (0, 0, 0)
+    finished("444", 0)
+    assert step() == (1, 0, 1)
+    assert _stale_planned(lake) == ["111", "222", "444"]
+    assert step(scope="1-100") == (4, 0, 0)  # its own watermark: first run of that rank set
+    assert lake.execute(
+        "select count(*) from ops.pipeline_event where source = %s", (producers.STATE_SOURCE,)
+    ).fetchone()[0] == 2
+
+
+def test_plan_stale_proofs_full_runs_the_seed_alone(monkeypatch, capsys):
+    """Mutation: drop the flag's branch -> the normal plan runs (and fails on the missing connection)."""
+    from scrooner_pipeline.orchestrator import __main__ as cli
+
+    seen = {}
+    monkeypatch.setattr(cli.cohort, "resolve", lambda conn, ranks: ["m"])
+    monkeypatch.setattr(
+        cli.producers,
+        "stale_proofs_full",
+        lambda conn, members, **kw: seen.update(kw, members=members) or {"events": 0},
+    )
+    monkeypatch.setattr(cli, "sync_exception_queue", lambda conn: None)
+    ns = argparse.Namespace(ranks="1-1000", dry_run=True, tickers="", stale_proofs_full=True)
+    assert cli.cmd_plan(ns, None) == 0
+    assert seen == {"scope": "1-1000", "write": False, "members": ["m"]}
+    assert "stale_proofs_full" in capsys.readouterr().out
+
+
+def test_stale_proof_is_a_no_op_without_the_analytics_tables(lake, tmp_path):
+    lake.execute("drop schema if exists analytics cascade")
+    ms = [cohort.Member(1, "AAA", 1, "111")]
+    assert producers.stale_proofs(lake, ms, tmp_path)["events"] == 0

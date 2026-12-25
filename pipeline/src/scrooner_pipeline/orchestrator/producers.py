@@ -202,6 +202,9 @@ def first_loads(
     return new
 
 
+SERVED_POPULATION = 5000
+
+
 def rule_changes(
     conn: psycopg.Connection, members, base: str, head: str, root: Path = ROOT
 ) -> dict[str, int]:
@@ -229,6 +232,13 @@ def rule_changes(
             f"top100_changed.py exit {out.returncode}: {out.stderr.strip()[:300]}"
         )
     ids = {int(x) for x in out.stdout.strip().split(",") if x}
+    if (
+        len(ids) > SERVED_POPULATION
+    ):  # a warning only: it points at a wrong diff base, and the events are still planned
+        print(
+            f"WARNING rule_changes: {len(ids)} changed companies exceeds the served population {SERVED_POPULATION}",
+            file=sys.stderr,
+        )
     by_id = {m.company_id: m for m in members}
     per_company = 0
     with conn.transaction():
@@ -406,8 +416,23 @@ def display_contract_lag(
 # template, a silently failed tagmap-plan (a46353d6a: PCAR "done" 2026-12-09 with no canonical_fact row) or an older loader
 # was never re-resolved. This producer re-plans stage 3 for them, highest rank first, `cap` new events per plan run.
 STALE_RESOLVE_CAP = 150
-STALE_RESOLVE_CHUNK = 500
-STALE_RESOLVE_TIMEOUT_MS = 300_000
+# Time-budgeted, not a full pass: on a busy DB one company's cold heap reads cost ~2 s (2026-12-25), so 500-company chunks
+# under a 300 s cap ran the producer for ~40 minutes and then dropped every event (run 51801945964). Now small chunks are
+# checked and their events emitted chunk by chunk until the budget is spent. Each checked company is stamped, and a run takes
+# the never-checked and then the oldest-checked first, so N candidates are all reached within ceil(N / chunk) runs even when
+# a run finishes only one chunk ("checked" of "candidates" in the plan JSON).
+STALE_RESOLVE_CHUNK = 25
+STALE_RESOLVE_TIMEOUT_MS = 90_000
+STALE_RESOLVE_BUDGET_S = 240.0
+# The stamp is one ops.pipeline_event row per company (occurred_at = last checked), stored already planned so the planner
+# never takes it: the same pattern as proof/marker.py, and no new table.
+STALE_CHECKED_SOURCE = "stale_resolve.checked"
+STALE_CHECKED_SQL = f"""insert into ops.pipeline_event
+     (cik, cause, versions, versions_hash, source, planned_at, plan_outcome)
+   select c, 'rule_version', v, encode(sha256(convert_to(v::text, 'UTF8')), 'hex'), '{STALE_CHECKED_SOURCE}', now(),
+          'no_companies'
+   from unnest(%s::text[]) as c, (select '{{"stale_checked": true}}'::jsonb as v) x
+   on conflict (cik, cause, versions_hash) do update set occurred_at = now()"""
 SERVING_DECISIONS = frozenset({"mapped", "component_sum", "derived_not_printed"})
 DATA_WINDOW_START = "2015-01-01"  # invariant I11: the loader writes nothing earlier, so an earlier-only value is not a gap
 TEMPLATE_SQL = """select company_id, max(template_version), array_agg(distinct data_point) from analytics.company_data_point_template
@@ -462,10 +487,15 @@ def resolver_served_points(ticker: str, root: Path = ROOT) -> set[str]:
 
 
 END_TOLERANCE_DAYS = 7  # a resolver period_end vs canonical period end_date: the FSN month-end rounding of a 52/53-week year
-VALUE_DRIFT_SQL = """select f.company_id, c.name, p.end_date, f.value
-   from analytics.canonical_fact f join core.period p on p.id = f.period_id
-   join analytics.canonical_concept c on c.id = f.canonical_concept_id
-   where f.company_id = any(%s) and c.name = any(%s) and p.fiscal_period = 'FY' and p.end_date >= %s"""
+# lateral + offset 0 force one index range scan per company and one pkey probe per period: with `f.company_id = any(500 ids)`
+# the planner read the whole (family, company_id) index and hash-joined all FY periods, once per chunk (2026-12-25)
+VALUE_DRIFT_SQL = """select x.id, c.name, p.end_date, f.value
+   from unnest(%s::bigint[]) as x(id)
+   cross join lateral (select canonical_concept_id, period_id, value from analytics.canonical_fact
+                       where company_id = x.id offset 0) f
+   join analytics.canonical_concept c on c.id = f.canonical_concept_id and c.name = any(%s)
+   cross join lateral (select end_date from core.period
+                       where id = f.period_id and fiscal_period = 'FY' and end_date >= %s offset 0) p"""
 
 
 def resolver_fy_rows(
@@ -526,13 +556,18 @@ def stale_resolves(
     cap: int = STALE_RESOLVE_CAP,
     chunk: int = STALE_RESOLVE_CHUNK,
     timeout_ms: int = STALE_RESOLVE_TIMEOUT_MS,
+    budget_s: float = STALE_RESOLVE_BUDGET_S,
 ) -> dict[str, Any]:
     """One stage-3 rule_version event per SERVED cohort company whose canonical_fact lacks a data point that is both in its
-    current template (analytics.company_data_point_template, in_template) and served by its current resolver file. Members
-    with a queued or running item or an open dead letter are left alone (that item or its owner comes first). The event is
-    keyed on (template version, resolver rows sha, the missing data points), so a re-resolve that cannot close a gap with
-    the same inputs is never planned again; a new resolver file, template or gap re-opens it. Rank order, at most `cap` NEW
-    events per call. Returns {"stale", "events", "missing_points", "by_rank"} (stale counts every lagging member)."""
+    current template (analytics.company_data_point_template, in_template) and served by its current resolver file, or holds
+    an older value (value_drift). Members with a queued or running item or an open dead letter are left alone (that item or
+    its owner comes first). The event is keyed on (template version, resolver rows sha, the missing data points), so a
+    re-resolve that cannot close a gap with the same inputs is never planned again; a new resolver file, template or gap
+    re-opens it. At most `cap` NEW events per call, about `budget_s` seconds of checking: chunks of the never-checked, then
+    oldest-checked companies (rank order among equals), events emitted and companies stamped per chunk. A cancelled chunk is
+    retried smaller; a single company cancelled twice stops the sweep with "error", and it goes to the back of the queue so
+    it cannot block the others. A lagging company left out by `cap` is not stamped. Returns {"stale", "events",
+    "missing_points", "by_rank", "checked", "candidates"}; stale counts the lagging members among the checked."""
     from .versions import resolver_rows_sha
 
     out: dict[str, Any] = {"stale": 0, "events": 0, "missing_points": 0, "by_rank": {}}
@@ -545,6 +580,7 @@ def stale_resolves(
         )
     ):
         return out  # a bare database: nothing served to compare
+    deadline = time.monotonic() + budget_s
     served = {r[0] for r in conn.execute("select cik from ops.company_served_version")}
     busy = {
         r[0]
@@ -567,89 +603,155 @@ def stale_resolves(
         ),
         key=lambda m: m.rank,
     )
-    ids = [m.company_id for m in cands]
-    tmpl: dict[int, tuple[str, list[str]]] = {}
-    have: dict[int, set[str]] = {}
-    for i in range(0, len(ids), chunk):
-        part = ids[i : i + chunk]
-        for cid, tv, dps in _read_capped(conn, TEMPLATE_SQL, (part,), timeout_ms):
-            tmpl[cid] = (tv, dps)
-        for cid, name in _read_capped(conn, CONCEPTS_SQL, (part,), timeout_ms):
-            have.setdefault(cid, set()).add(name)
-    stored = _stored_values(conn, ids, tmpl, chunk, timeout_ms)
-    stale, new, points, changed_cells = [], 0, 0, 0
+    last = dict(
+        conn.execute(
+            "select cik, occurred_at from ops.pipeline_event where source = %s",
+            (STALE_CHECKED_SOURCE,),
+        ).fetchall()
+    )
+    cands.sort(
+        key=lambda m: (m.cik in last, last[m.cik].timestamp() if m.cik in last else 0.0)
+    )
+    drift = _has_values(conn)
+    stale, new, points, changed_cells, checked = 0, 0, 0, 0, 0
     by_rank: dict[str, int] = {}
-    for m in cands:
-        if m.company_id not in tmpl:
-            continue  # no template: seed_templates' job, not a re-resolve
-        tv, dps = tmpl[m.company_id]
-        names = have.get(m.company_id, set())
-        want = set(dps) & resolver_served_points(m.ticker, root)
-        missing = sorted(
-            d for d in want if not any(c in names for c in concept_candidates(d))
-        )
-        changed = (
-            value_drift(
-                stored.get(m.company_id, {}), resolver_fy_rows(m.ticker, root), set(dps)
+    pos, size, attempt = 0, chunk, 1
+    while pos < len(cands):
+        if checked and time.monotonic() >= deadline:
+            break
+        part = cands[pos : pos + size]
+        try:
+            tmpl, have, stored = _stale_inputs(
+                conn, [m.company_id for m in part], drift, timeout_ms
             )
-            if stored is not None
-            else []
-        )
-        if not missing and not changed:
-            continue
-        changed_cells += len(changed)
-        stale.append(m)
-        points += len(missing)
-        band = rank_band(m.rank)
-        by_rank[band] = by_rank.get(band, 0) + 1
-        if new >= cap:
-            continue
-        with conn.transaction():
-            new += emit_event(
-                conn,
-                cik=m.cik,
-                cause="rule_version",
-                versions={
-                    "stale_resolve": {
-                        "template": tv,
-                        "resolver_rows": resolver_rows_sha(m.ticker, root),
-                        "missing": missing,
-                        **({"changed": changed} if changed else {}),
+        except psycopg.errors.QueryCanceled as e:
+            print(
+                f"WARNING stale_resolve chunk of {len(part)} cancelled: {e}",
+                file=sys.stderr,
+            )
+            if len(part) > 1:
+                size = max(1, len(part) // 5)
+                continue
+            if attempt == 1:
+                attempt = 2
+                continue
+            _stamp_checked(
+                conn, [part[0].cik]
+            )  # to the back: never the head of every run
+            out["error"] = f"QueryCanceled: {e}"[:300]
+            print(
+                f"::error title=stale_resolve incomplete::{part[0].ticker} cancelled twice after {checked} of "
+                f"{len(cands)} companies",
+                file=sys.stderr,
+            )
+            break
+        pos, attempt = pos + len(part), 1
+        done: list[str] = []
+        for m in part:
+            checked += 1
+            if m.company_id not in tmpl:
+                done.append(m.cik)
+                continue  # no template: seed_templates' job, not a re-resolve
+            tv, dps = tmpl[m.company_id]
+            names = have.get(m.company_id, set())
+            want = set(dps) & resolver_served_points(m.ticker, root)
+            missing = sorted(
+                d for d in want if not any(c in names for c in concept_candidates(d))
+            )
+            changed = (
+                value_drift(
+                    stored.get(m.company_id, {}),
+                    resolver_fy_rows(m.ticker, root),
+                    set(dps),
+                )
+                if drift
+                else []
+            )
+            if not missing and not changed:
+                done.append(m.cik)
+                continue
+            changed_cells += len(changed)
+            stale += 1
+            points += len(missing)
+            band = rank_band(m.rank)
+            by_rank[band] = by_rank.get(band, 0) + 1
+            if new >= cap:
+                continue  # not stamped: it stays at the front for the next run
+            done.append(m.cik)
+            with conn.transaction():
+                new += emit_event(
+                    conn,
+                    cik=m.cik,
+                    cause="rule_version",
+                    versions={
+                        "stale_resolve": {
+                            "template": tv,
+                            "resolver_rows": resolver_rows_sha(m.ticker, root),
+                            "missing": missing,
+                            **({"changed": changed} if changed else {}),
+                        },
+                        "from_stage": 3,
                     },
-                    "from_stage": 3,
-                },
-                source="stale_resolve",
-            )
-    out.update(stale=len(stale), events=new, missing_points=points, by_rank=by_rank)
+                    source="stale_resolve",
+                )
+        _stamp_checked(conn, done)
+        if new >= cap:
+            break
+    out.update(
+        stale=stale,
+        events=new,
+        missing_points=points,
+        by_rank=by_rank,
+        checked=checked,
+        candidates=len(cands),
+    )
     if changed_cells:
         out["changed_cells"] = changed_cells
     return out
 
 
-def _stored_values(conn, ids, tmpl, chunk, timeout_ms):
-    """company_id -> data_point -> [(period end, stored value)] for FY rows of canonical_fact, or None when the database has
-    no value column / core.period (a bare test database): value drift is then not checked."""
-    if (
-        conn.execute("select to_regclass('core.period')").fetchone()[0] is None
-        or not conn.execute(
+def _stamp_checked(conn, ciks: list[str]) -> None:
+    if ciks:
+        with conn.transaction():
+            conn.execute(STALE_CHECKED_SQL, (ciks,))
+
+
+def _has_values(conn) -> bool:
+    """False when the database has no value column / core.period (a bare test database): value drift is then not checked."""
+    return bool(
+        conn.execute("select to_regclass('core.period')").fetchone()[0] is not None
+        and conn.execute(
             "select 1 from information_schema.columns where table_schema='analytics' and table_name='canonical_fact' "
             "and column_name='value'"
         ).fetchone()
-    ):
-        return None
-    dps = sorted({d for _, (_, ds) in tmpl.items() for d in ds})
-    owner = {c: d for d in dps for c in concept_candidates(d)}
-    out: dict[int, dict[str, list]] = {}
-    for i in range(0, len(ids), chunk):
+    )
+
+
+def _stale_inputs(conn, ids, drift: bool, timeout_ms: int):
+    """For one chunk: template per company, concept names it holds in canonical_fact, and (drift) its stored FY values as
+    company_id -> data_point -> [(period end, value)]."""
+    tmpl: dict[int, tuple[str, list[str]]] = {}
+    have: dict[int, set[str]] = {}
+    for cid, tv, dps in _read_capped(conn, TEMPLATE_SQL, (ids,), timeout_ms):
+        tmpl[cid] = (tv, dps)
+    for cid, name in _read_capped(conn, CONCEPTS_SQL, (ids,), timeout_ms):
+        have.setdefault(cid, set()).add(name)
+    stored: dict[int, dict[str, list]] = {}
+    if drift and tmpl:
+        owner = {
+            c: d for _, ds in tmpl.values() for d in ds for c in concept_candidates(d)
+        }
         for cid, name, end, value in _read_capped(
             conn,
             VALUE_DRIFT_SQL,
-            (ids[i : i + chunk], sorted(owner), DATA_WINDOW_START),
+            (ids, sorted(owner), DATA_WINDOW_START),
             timeout_ms,
         ):
             if value is not None:
-                out.setdefault(cid, {}).setdefault(owner[name], []).append((end, value))
-    return out
+                stored.setdefault(cid, {}).setdefault(owner[name], []).append(
+                    (end, value)
+                )
+    return tmpl, have, stored
 
 
 # Stale proof rows (2026-12-25). stale_resolves compares VALUES (canonical_fact vs the resolver file), so a cell whose served

@@ -9,6 +9,8 @@ resolver's line, tag or parts:
                  stated receivable / interest expense fact)
   section_sum    every face line whose PRINTED LABEL belongs to the data point (D&A, capex, stock compensation, debt)
   role           the printed label / calculation parent of the line that carries the value contradicts the data point
+  label_line     the face line(s) whose PRINTED LABEL names the data point, or their sum
+  cross_period   that label reading in the next year's filing's prior-year column, when this filing offers none
 
 Outcome `agree` (the filing confirms the value by another route), `conflict` (another route contradicts it) or
 `no_independent_check` (nothing in this filing can test it: said so, never a silent pass). A conflict is not a second
@@ -22,6 +24,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from itertools import combinations
 from typing import Any
 
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
@@ -190,6 +193,77 @@ _SECTION: dict[str, tuple[str, re.Pattern[str], re.Pattern[str]]] = {
             r"(operating lease|receivable|securities available|held.to|net of loans|interest payable|accrued interest"
             r"|issuance cost|allowance|total (debt|borrowing)|investment|held for (sale|investment))"
         ),
+    ),
+}
+# data point -> (statement, label that names it, label that keeps a line out): a face line picked by what the filer PRINTED.
+# The value agrees when it is one of those lines or a sum of them; lines that exist and give another value conflict.
+_LABELLED: dict[str, tuple[str, re.Pattern[str], re.Pattern[str] | None]] = {
+    "inventory": ("BS", _rx(r"inventor"), _rx(r"(increase|decrease)")),
+    "ppe_net": (
+        "BS",
+        _rx(r"(property|properties|plant|equipment|premises|fixed assets)"),
+        _rx(
+            r"(gross|accumulated|^less|lease|held for sale|intangible|payable|\bat cost$)"
+        ),
+    ),
+    "goodwill": ("BS", _rx(r"goodwill"), _rx(r"(accumulated|gross)")),
+    "accounts_payable": (
+        "BS",
+        _rx(r"(accounts|trade).{0,30}payable|payable.{0,10}(trade|accounts)"),
+        _rx(r"related"),
+    ),
+    "current_assets": ("BS", _rx(r"total.{0,10}current assets"), None),
+    "current_liabilities": ("BS", _rx(r"total.{0,10}current liabilities"), None),
+    "sga_expense": (
+        "IS",
+        _rx(r"(selling|general|administrative|marketing|\bsg ?& ?a\b)"),
+        _rx(r"(depreciation|total (operating|cost))"),
+    ),
+    "research_and_development": (
+        "IS",
+        _rx(r"research|(product|technology) development"),
+        _rx(r"in.process"),
+    ),
+    "interest_income": (
+        "IS",
+        _rx(r"interest.{0,30}income|income.{0,20}interest"),
+        _rx(r"(expense|\bnet\b|after)"),
+    ),
+    "cf_ap_change": (
+        "CF",
+        _rx(r"payable"),
+        _rx(r"(income tax|taxes payable|interest|notes|loan|related part|dividend)"),
+    ),
+    "cf_inventory_change": ("CF", _rx(r"inventor"), None),
+    "share_buybacks": (
+        "CF",
+        _rx(
+            r"(repurchase|buy.?back|purchase|acquisition|reacquisition).{0,40}(common|stock|share|unit)"
+            r"|treasury (stock|share)"
+        ),
+        _rx(r"(proceeds|tax|withh|under agreement|securities sold|issuance)"),
+    ),
+    "dividends_paid": (
+        "CF",
+        _rx(r"(dividend|distribution)"),
+        _rx(
+            r"(received|proceeds|non-?controlling|minority|reinvest|equity (method|investee)|unconsolidated|from )"
+        ),
+    ),
+    "cash_paid_for_interest": (
+        "CF",
+        _rx(r"interest"),
+        _rx(r"(received|income|accrued|payable|amortization|accretion)"),
+    ),
+    "cash_paid_for_income_taxes": (
+        "CF",
+        _rx(r"(paid|payments?|cash).{0,40}tax|tax.{0,40}paid"),
+        _rx(r"(withh|received|deferred|shares|benefit)"),
+    ),
+    "amortization_of_intangibles": (
+        "CF",
+        _rx(r"amortization.{0,40}intangible|intangible.{0,30}amortization"),
+        None,
     ),
 }
 _RECEIVABLE = _rx(r"receivable")
@@ -589,14 +663,70 @@ def _per_share(
     return None  # preferred dividends and two-class EPS break the product without the value being wrong
 
 
+def _matches(found: list[Line], v: Decimal, half: Decimal) -> list[Line] | None:
+    """The lines whose value, alone or summed (signed or as magnitudes, among the first 6), is v."""
+    for x in found:
+        if _close(abs(v), abs(x.value), half, x.unit):
+            return [x]
+    pool = found[:6]
+    for n in range(2, len(pool) + 1):
+        for some in combinations(pool, n):
+            units = [half, *(x.unit for x in some)]
+            for total in (
+                sum((x.value for x in some), Decimal(0)),
+                sum((abs(x.value) for x in some), Decimal(0)),
+            ):
+                if _close(abs(v), abs(total), *units):
+                    return list(some)
+    return None
+
+
+def _labelled(col: Column, dp: str, v: Decimal, half: Decimal) -> dict[str, Any] | None:
+    stmt, keep, drop = _LABELLED[dp]
+    if stmt == "BS":
+        col = Column(col.st, col.ddate, 0)
+    lines = col.lines(stmt)
+    if dp.startswith("cash_paid_for_"):
+        # the supplemental block under the statement, never the interest or tax lines inside its sections
+        totals = _find(lines, _CF_SECTION["cash_flow_financing"])
+        lines = [x for x in lines if totals and x.line > totals[-1].line]
+    found = _find(lines, keep, drop)
+    if not found:
+        return None
+    if some := _matches(found, v, half):
+        names = " + ".join(f"'{x.label}' {x.value}" for x in some)
+        return _agree("label_line", f"the line(s) the filing labels as {dp}: {names}")
+    if dp == "ppe_net":
+        gross = _find(
+            lines,
+            _rx(r"(property|plant|equipment|premises|fixed assets)"),
+            _rx(r"(accumulated|net|lease)"),
+        )
+        less = _find(lines, _rx(r"accumulated (depreciation|amortization)|^less"))
+        for g in gross:
+            for a in less:
+                if _close(abs(v), abs(g.value) - abs(a.value), half, g.unit, a.unit):
+                    return _agree(
+                        "label_line",
+                        f"'{g.label}' {g.value} less '{a.label}' {a.value}",
+                    )
+    names = "; ".join(f"'{x.label}' {x.value}" for x in found[:4])
+    return _conflict(
+        "label_line",
+        f"no line the filing labels as {dp}, and no sum of them, is {v}: {names}",
+    )
+
+
 def check(
     st: FilingStructure | None,
     data_point: str,
     value: Decimal | None,
     period_end: date,
     grain: str,
+    later: FilingStructure | None = None,
 ) -> dict[str, Any]:
-    """The independent reading of one cell. `data_point` with or without the _resolved suffix."""
+    """The independent reading of one cell. `data_point` with or without the _resolved suffix. `later` is the next year's
+    filing of the same company, whose prior-year column is read by label when this filing offers no reading."""
     dp = data_point.removesuffix("_resolved").removesuffix("_sanity")
     qtrs = GRAIN_QTRS.get(grain)
     if st is None or value is None or qtrs is None:
@@ -646,11 +776,38 @@ def check(
         "weighted_diluted_shares",
     ):
         out = _per_share(col, dp, v, half)
+    elif dp in _LABELLED:
+        out = _labelled(col, dp, v, half)
+    if out is None and later is not None and dp in _LABELLED:
+        if (got := _labelled(Column(later, ddate, qtrs), dp, v, half)) is not None:
+            out = _res(
+                got["status"],
+                "cross_period",
+                f"prior-year column of {later.adsh}: {got['why']}",
+            )
     return out or _res(
         NO_CHECK,
         "none",
         f"the filing offers no independent route to {dp} for this column",
     )
+
+
+def later_filing(
+    st: FilingStructure, structures: dict[str, FilingStructure], grain: str
+) -> FilingStructure | None:
+    """Among the filings already loaded, the same company's filing of the same kind about a year after `st`."""
+    if st.period is None:
+        return None
+    form = "10-Q" if grain == "Q" else "10-K"
+    found = [
+        s
+        for s in structures.values()
+        if s.cik == st.cik
+        and s.form == form
+        and s.period
+        and 300 <= (s.period - st.period).days <= 430
+    ]
+    return min(found, key=lambda s: (s.filed or date.max, s.adsh), default=None)
 
 
 def apply_independent(
@@ -676,12 +833,10 @@ def apply_independent(
         elif not s.value:
             got = _res(NO_CHECK, "none", "a zero is not testable by arithmetic")
         else:
+            st = structures.get(s.accession)
+            later = later_filing(st, structures, s.period_grain) if st else None
             got = check(
-                structures.get(s.accession),
-                s.data_point_name,
-                s.value,
-                s.period_end,
-                s.period_grain,
+                st, s.data_point_name, s.value, s.period_end, s.period_grain, later
             )
         conflict = got["status"] == CONFLICT
         got["mode"] = mode
