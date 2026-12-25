@@ -77,6 +77,8 @@ CAPEX_INV_RE = re.compile(r'(?i)\b(purchases?|acquisitions?|additions?) (of|to) 
 # X192 (BXP FY2015 'Tenant improvements' 144.6M): REIT tenant improvements are capex (doc 02 register 2026-11-04 item 3); leasing commissions never
 CAPEX_TI = re.compile(r'(?i)\btenant improvements\b|leasing costs capitalized as improvements')
 CAPEX_TI_NOT = re.compile(r'(?i)commission|\bleas(e|ing) costs\b(?! capitalized as improvements)')   # tested on label AND element name
+# CIK 765880 (ruling Dhairya 2026-12-25): leasing costs printed in one line with capital expenditures: combined, held like the insurer line
+CAPEX_LEASE_MIX = re.compile(r'(?i)\bleasing (costs|commissions)\b.*\bcapital expenditures\b|\bcapital expenditures\b.*\bleasing (costs|commissions)\b')
 BUY_LABEL = re.compile(r'(?i)(repurchase|purchases?|acquisition|retirement|buyback).*(common|treasury|capital stock|shares|own stock|stock)|treasury (stock|shares)')
 BUY_NOT = re.compile(r'(?i)withh|excise|tax|employee|option|exercise|subsidiar|noncontrolling|preferred|swap|accelerated|forward|proceeds|issuance|settlement')
 DIV_LABEL = re.compile(r'(?i)dividends?|distributions?')
@@ -236,6 +238,7 @@ def resolve_cf(f, notes):
     mem = [l for l in mem if not (CAPEX_FOR_ACQ.search(l['lb'] or '') or (CAPEX_RE_TAG.search(l['tag']) and CAPEX_RE_ACQ.search(l['lb'] or '') and not CAPEX_RE_KEEP.search(l['lb'] or '')))]   # X189
     mixed = [l for l in inv if CAPEX_INV_RE.search(l['lb'] or '')]
     ti_mixed = [l for l in inv if CAPEX_TI.search(l['lb'] or '') and (CAPEX_TI_NOT.search(l['lb']) or CAPEX_TI_NOT.search(l['tag']))]
+    lease_mix = [l for l in inv if CAPEX_LEASE_MIX.search(l['lb'] or '')]
     tagset = {l['tag'] for l in mem}
     if 'PaymentsToAcquirePropertyPlantAndEquipment' in tagset:   # a productive-assets line beside a PP&E line is something else (MCD restaurant purchases)
         mem = [l for l in mem if l['tag'] != 'PaymentsToAcquireProductiveAssets']
@@ -245,6 +248,8 @@ def resolve_cf(f, notes):
     cmb = [l for l in mem if re.search(r'(?i)\band (other )?investments\b', l['lb'] or '')]
     if mixed:
         put('capex', 'combined', '+'.join(l['tag'] for l in mixed), None, fmt(mixed), f"CF investing prints '{mixed[0]['lb']}': investment real estate and equipment in one line; ruling pending (combined_investment_re)", flags='combined_investment_re')
+    elif lease_mix:
+        put('capex', 'combined', '+'.join(l['tag'] for l in lease_mix), None, fmt(lease_mix), f"CF investing prints '{lease_mix[0]['lb']}': leasing costs (not capex) and capital expenditures in one line: combined", flags='combined_leasing_costs')
     elif ti_mixed and not mem:
         put('capex', 'combined', '+'.join(l['tag'] for l in ti_mixed), None, fmt(ti_mixed), f"CF investing prints '{ti_mixed[0]['lb']}': tenant improvements and leasing commissions / lease costs in one line (commissions are not capex): combined", flags='combined_leasing_costs')
     elif cmb and len(cmb) == len(mem):   # NEE: a combined segment line beside other capex lines stays in the sum (Dhairya ruling: NEE capex = sum of the segment lines); PSX 'Capital expenditures and investments': capex printed together with investments in affiliates (founder ruling 2026-11-01 item 3: a combined line is never one concept)

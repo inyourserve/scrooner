@@ -243,6 +243,13 @@ def test_x192_a_line_mixing_improvements_and_lease_costs_alone_is_held():
     assert r['status'] == 'combined'
 
 
+def test_x192_leasing_costs_printed_with_capital_expenditures_are_held():
+    # CIK 765880: the mixed line beside other capex lines holds the whole cell
+    r = _capex(('PaymentsForCapitalImprovements', 100, True, False, 'Development of real estate'),
+               ('PaymentsForLeasingCostsCommissionsAndTenantImprovements', 50, True, False, 'Leasing costs, tenant improvements, and recurring capital expenditures'))
+    assert r['status'] == 'combined' and r['value'] is None and r['flags'] == 'combined_leasing_costs'
+
+
 def test_previously_leased_assets_purchase_is_capex():
     # Dow Inc 10-K FY2021 (0001751788-22-000011) lines 28-30
     r = _capex(('PaymentsToAcquireMachineryAndEquipment', 1501000000, True, False, 'Capital expenditures'),
