@@ -262,8 +262,11 @@ def resolve_cf(f, notes):
         put('capex', 'combined', '+'.join(l['tag'] for l in mixed), None, fmt(mixed), f"CF investing prints '{mixed[0]['lb']}': investment real estate and equipment in one line; ruling pending (combined_investment_re)", flags='combined_investment_re')
     elif lease_mix:
         put('capex', 'combined', '+'.join(l['tag'] for l in lease_mix), None, fmt(lease_mix), f"CF investing prints '{lease_mix[0]['lb']}': leasing costs (not capex) and capital expenditures in one line: combined", flags='combined_leasing_costs')
-    elif ti_mixed and not mem:
-        put('capex', 'combined', '+'.join(l['tag'] for l in ti_mixed), None, fmt(ti_mixed), f"CF investing prints '{ti_mixed[0]['lb']}': tenant improvements and leasing commissions / lease costs in one line (commissions are not capex): combined", flags='combined_leasing_costs')
+    elif ti_mixed:
+        # X201 (population audit 2026-12-21, HIW FY2025 R9 line 34 'Investments in tenant improvements and deferred leasing costs'
+        # 154,960 beside development 3,944 and building improvements 45,790): tenant improvements are capex and the line cannot be
+        # split, so the other lines alone are an incomplete sum, never the total (supersedes X192's exclusion beside other lines)
+        put('capex', 'combined', '+'.join(l['tag'] for l in ti_mixed), None, fmt(ti_mixed), f"CF investing prints '{ti_mixed[0]['lb']}': tenant improvements and leasing commissions / lease costs in one line (commissions are not capex): combined; the other capital lines alone would be an incomplete total", flags='combined_leasing_costs')
     elif cmb and len(cmb) == len(mem):   # NEE: a combined segment line beside other capex lines stays in the sum (Dhairya ruling: NEE capex = sum of the segment lines); PSX 'Capital expenditures and investments': capex printed together with investments in affiliates (founder ruling 2026-11-01 item 3: a combined line is never one concept)
         put('capex', 'combined', '+'.join(l['tag'] for l in cmb), None, fmt(cmb), "CF investing section: the capital-purchase line also holds investments ('" + cmb[0]['lb'] + "'): combined")
     elif mem and (gap := [l for l in cf if sections(cf).get(l['ln']) == 'I' and l['val'] is None and l['tag'] in CORE_PPE and not HARD_NOT.search(l['lb'] or '') and has_member_facts(f, l['tag'])]):   # a dash line has no facts (GLW 2020)

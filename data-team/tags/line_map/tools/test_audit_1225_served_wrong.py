@@ -10,7 +10,7 @@ import resolve_cf
 
 def filing(st, rows, calc='', a='0000000001-25-000001', p='2025-12-31'):
     """rows: (line, tag, custom, negating, label, value); all on one report."""
-    lines = '~'.join(f"{st}|7|{n}|{t}|{int(c)}|{int(neg)}||{lb}|{'' if v is None else v}" for n, t, c, neg, lb, v in rows)
+    lines = '~'.join(f"{st}|7|{n}|{t}|{int(c)}|{int(neg)}||{lb}|{'' if v is None else v}" for n, t, c, neg, lb, v in sorted(rows))
     return dict(cik='1', a=a, p=p, fd='2026-02-01', lines=lines, calc=calc)
 
 
@@ -33,3 +33,13 @@ def test_x200_sbc_line_naming_another_item_is_not_summed():
                       (5, 'x_SbcAndDepreciation', True, False, 'Stock based compensation and depreciation', 99)] + CF_TOTALS)
     r = resolve_cf.resolve_cf(f, {})['sbc']
     assert r['status'] == 'mapped' and r['value'] == D(10)
+
+
+# ---- X201 HIW FY2025 10-K (0000921082-26-000005) R9 lines 32-35
+def test_x201_capex_is_held_when_a_mixed_tenant_improvement_line_sits_beside_other_lines():
+    f = filing('CF', [(32, 'PaymentsToAcquireRealEstate', False, False, 'Investments in acquired real estate and related intangible assets, net of cash acquired', 441522000),
+                      (33, 'PaymentsToDevelopRealEstateAssets', False, False, 'Investments in development in-process', 3944000),
+                      (34, 'PaymentsForLeasingCostsCommissionsAndTenantImprovements', False, False, 'Investments in tenant improvements and deferred leasing costs', 154960000),
+                      (35, 'PaymentsForBuildingImprovements', True, False, 'Investments in building improvements', 45790000)] + CF_TOTALS)
+    r = resolve_cf.resolve_cf(f, {})['capex']
+    assert r['status'] == 'combined' and r['value'] is None and 'combined_leasing_costs' in r['flags']
