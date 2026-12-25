@@ -1456,6 +1456,34 @@ class SqlFactSource:
         """The automated draw checker's own read of the cited filings (draw_check.FILING_FACT_SQL)."""
         return dck.sql_filing_facts(self._qc, accessions, period_ends)
 
+    def ytd_reads(self, accessions, tags):
+        """(YTD facts, lines, {cited accession: earlier 10-Q accessions}) for draw_check.period_subtraction."""
+        acc = sorted(set(accessions))
+        priors: dict[str, set[str]] = {}
+        for c, p in self._q(dck.PRIOR_FILING_SQL, {"acc": acc}):
+            priors.setdefault(c, set()).add(p)
+        both = sorted(set(acc).union(*priors.values()))
+        facts = [
+            dck.FilingFact(
+                a,
+                t,
+                str(d)[:10],
+                int(q),
+                s or "",
+                Decimal(str(v)),
+                32767 if m is None else int(m),
+                u or "",
+            )  # fmt: skip
+            for a, t, d, q, s, v, m, u in self._q(
+                dck.YTD_FACT_SQL, {"acc": both, "tags": sorted(set(tags))}
+            )
+        ]
+        lines = [
+            dck.FilingLine(a, t, int(r), s, p, int(ln), bool(n))
+            for a, t, r, s, p, ln, n in self._q(dck.FILING_LINE_SQL, {"acc": both})
+        ]
+        return facts, lines, priors
+
     def filing_calc(self, accessions):
         """The cited filings' calculation arcs (draw_check.FILING_CALC_SQL)."""
         return dck.sql_filing_calc(self._qc, accessions)
@@ -2484,7 +2512,39 @@ def auto_check(sample: list[Cell], source) -> list[dck.AutoCheck] | None:
         raise SourceBroken(
             "draw checker read no facts for the drawn filings: source broken"
         )
-    return dck.check_draw(sample, *got, dck.read_calc(source, dck.needs(sample)[0]))
+    checks = dck.check_draw(sample, *got, dck.read_calc(source, dck.needs(sample)[0]))
+    return _period_reads(sample, checks, source)
+
+
+def _period_reads(
+    sample: list[Cell], checks: list[dck.AutoCheck], source
+) -> list[dck.AutoCheck]:
+    """NEEDS_READ quarters derived by subtraction get one more read (the earlier 10-Qs' YTD figures) and become a
+    match only when the subtraction is exact (draw_check.period_subtraction)."""
+    read = getattr(source, "ytd_reads", None)
+    todo = [
+        i
+        for i, (c, a) in enumerate(zip(sample, checks, strict=True))
+        if a.outcome == dck.NEEDS_READ
+        and c.badge in dck.PERIOD_BADGES
+        and c.accession
+        and dck.family_tags(c.data_point)
+    ]
+    if read is None or not todo:
+        return checks
+    facts, lines, priors = read(
+        {sample[i].accession for i in todo},
+        {t for i in todo for t in dck.family_tags(sample[i].data_point)},
+    )
+    fl = dck.Filing(facts, lines)
+    out = list(checks)
+    for i in todo:
+        r = dck.period_subtraction(
+            sample[i], fl, priors.get(sample[i].accession, set())
+        )
+        if r is not None:
+            out[i] = r
+    return out
 
 
 class SourceBroken(RuntimeError):

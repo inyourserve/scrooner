@@ -24,14 +24,18 @@ Read-only: SELECTs only, own statement_timeout per read.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
+import os
 import random
 import re
+import threading
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 
 from scrooner_pipeline.certification import derived_complete as dcomp
 from scrooner_pipeline.certification import display_cert as dc
@@ -49,15 +53,31 @@ BANDS: tuple[tuple[int, int, str], ...] = (
 )
 UNRANKED = "unranked"
 
+# The frame and its gap (SHOWN_VALUE rows with no recorded value) come from ONE sequential pass. A separate gap count
+# was a second read of the whole table (~690 MB) and timed out at 600 s under load 2026-12-25; no index covers it.
+# A gap row carries only its company (null data_point), to keep the transfer small.
 FRAME_SQL = """
-select company_id, data_point, period_end::text, grain, coalesce(badge, '')
+select company_id, case when value is not null then data_point end, case when value is not null then period_end::text end,
+       case when value is not null then grain end, case when value is not null then coalesce(badge, '') end
 from analytics.cell_display_state
-where display = 'SHOWN_VALUE' and value is not null
+where display = 'SHOWN_VALUE'
 """
-FRAME_GAP_SQL = """
-select count(*), count(distinct company_id) from analytics.cell_display_state
-where display = 'SHOWN_VALUE' and value is null
-"""
+
+
+def split_frame(rows: Iterable[Sequence]) -> tuple[list[Sequence], int, int]:
+    """FRAME_SQL rows -> (rows with a value, gap cells, companies holding a gap)."""
+    kept: list[Sequence] = []
+    gap = 0
+    gap_companies: set[int] = set()
+    for r in rows:
+        if r[1] is None:
+            gap += 1
+            gap_companies.add(int(r[0]))
+        else:
+            kept.append(r)
+    return kept, gap, len(gap_companies)
+
+
 # the drawn cells' served value, cited filing and the claim of the canonical_fact row they show
 DETAIL_SQL = """
 with k(cid, dp, pe, g) as (
@@ -204,6 +224,46 @@ def uncovered_pairs(
     """Company x statement pairs with a shown cell in the frame and no drawn cell (empty for a covering draw)."""
     have = {(k.company_id, k.statement) for k in drawn}
     return sorted({(k.company_id, k.statement) for k in frame} - have)
+
+
+# ---------------------------------------------------------------- checkpoint
+class Checkpoint:
+    """Per-company results of one shard, appended as each company finishes (JSON lines: a header naming the draw,
+    then one line per company), so a wall-cap hit or a crash keeps the finished work and a rerun resumes. A file of
+    another draw (seed, n, frame, checker, shard) is refused; a line cut off by a kill is dropped."""
+
+    def __init__(self, path: Path, meta: Mapping[str, object]):
+        self.path = path
+        self.done: dict[int, list[dict]] = {}
+        self._lock = threading.Lock()
+        head = json.dumps({"meta": dict(meta)}, sort_keys=True)
+        lines = path.read_text().split("\n") if path.exists() else []
+        # the last element is "" after a complete line, else the cut-off tail: never read it
+        lines = lines[:-1]
+        if lines:
+            if lines[0] != head:
+                raise ValueError(
+                    f"{path} is a checkpoint of another draw; delete it to start over.\n  file: {lines[0]}\n  run:  {head}"
+                )
+            for ln in lines[1:]:
+                rec = json.loads(ln)
+                self.done[int(rec["company_id"])] = rec["rows"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text("".join(f"{ln}\n" for ln in lines or [head]))
+        tmp.replace(path)
+
+    def add(self, company_id: int, rows: list[dict]) -> None:
+        line = json.dumps({"company_id": company_id, "rows": rows})
+        with self._lock:
+            with open(self.path, "a") as fh:
+                fh.write(line + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            self.done[company_id] = rows
+
+    def remove(self) -> None:
+        self.path.unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------- bounds

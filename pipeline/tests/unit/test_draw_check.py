@@ -7,6 +7,7 @@ import csv
 import dataclasses
 import importlib.util
 import json
+from dataclasses import replace
 from decimal import Decimal as D
 from pathlib import Path
 
@@ -123,6 +124,19 @@ def test_text_stated_cell_needs_a_read():
     assert (a.outcome, a.method) == (dck.NEEDS_READ, "text")
 
 
+def _eps_context(ni, shares, side="Basic", acc=ACC):
+    """The facts a share or per-share match is cross-checked against: weighted shares x EPS = net income."""
+    w = {
+        "Basic": "WeightedAverageNumberOfSharesOutstandingBasic",
+        "Diluted": "WeightedAverageNumberOfDilutedSharesOutstanding",
+    }[side]
+    return [
+        ff("NetIncomeLoss", ni, acc=acc, dcml=0),
+        ff(w, shares, acc=acc, dcml=0),
+        ff("CommonStockSharesOutstanding", shares, qtrs=0, acc=acc, dcml=0),
+    ]
+
+
 def test_per_share_plausibility():
     a = chk(
         cell(dp="dividends_per_share", value="2770000", tag="X"),
@@ -132,7 +146,7 @@ def test_per_share_plausibility():
     assert (
         chk(
             cell(dp="basic_eps", value="2.5", tag="X"),
-            [ff("EarningsPerShareBasic", "2.5")],
+            [ff("EarningsPerShareBasic", "2.5"), *_eps_context("250", "100")],
         ).outcome
         == dck.AUTO_MATCH
     )
@@ -1419,7 +1433,10 @@ def test_label_gated_family_members():
 
 def test_gated_tiers_continuing_eps_and_total_equity():
     # ADI FY2017 "Basic earnings per common share" 2.32 tagged as continuing operations, no discontinued line
-    e = [ff("IncomeLossFromContinuingOperationsPerBasicShare", "2.32", dcml=2)]
+    e = [
+        ff("IncomeLossFromContinuingOperationsPerBasicShare", "2.32", dcml=2),
+        *_eps_context("232", "100"),
+    ]
     c = cell(
         dp="basic_eps",
         value="2.32",
@@ -1689,7 +1706,10 @@ def test_printed_sign_follows_the_label_and_per_share_is_unscaled(tmp_path):
     )
     assert s.outcome == dck.AGREE3, s  # printed (40) is the magnitude 40 million
     # FSN tags EPS in 'USD': the per-share line is still read unscaled
-    eps = [dck.FilingFact(ACC, "EarningsPerShareBasic", PE, 4, "", D("1.25"), 2, "USD")]
+    eps = [
+        dck.FilingFact(ACC, "EarningsPerShareBasic", PE, 4, "", D("1.25"), 2, "USD"),
+        *_eps_context("125", "100"),
+    ]
     assert (
         three(
             cell(dp="basic_eps", value="1.25", tag="EarningsPerShareBasic"), eps, st
@@ -2119,7 +2139,7 @@ def test_a_calc_total_with_a_child_outside_the_family_and_allowlist_is_not_cash(
 
 
 def test_checker_version_is_bumped_for_the_approver_review():
-    assert dck.CHECKER_VERSION == "draw_check@8"
+    assert dck.CHECKER_VERSION == "draw_check@9"
 
 
 def test_a_compound_r_page_locator_names_the_cited_page_for_a_claim():
@@ -2152,6 +2172,24 @@ def test_gross_profit_identity_takes_the_cost_of_revenue_da_element_the_filer_pr
     ]
     g = lambda v, fs=facts: (
         chk(cell(dp="gross_profit", value=v, tag="", badge=b), fs).outcome
+    )
+    assert g("576813") == dck.NEEDS_READ  # no face: the cost block cannot be read
+    face = [
+        isl("RevenueFromContractWithCustomerExcludingAssessedTax", "Revenue", 1),
+        isl(
+            "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization",
+            "Cost of services (excluding depreciation)",
+            2,
+        ),
+        isl(
+            "CostOfGoodsAndServicesSoldDepreciationAndAmortization",
+            "Depreciation and amortization",
+            3,
+        ),
+        isl("OperatingIncomeLoss", "Operating income", 4),
+    ]
+    g = lambda v, fs=facts: (
+        chk(cell(dp="gross_profit", value=v, tag="", badge=b), fs, face).outcome
     )
     assert g("576813") == dck.AUTO_MATCH
     assert (
@@ -2302,4 +2340,357 @@ def test_oos_cstaf_share_count_with_temporary_equity_shares_needs_a_read():
         parts=ps,
     )
     assert chk(c, facts).outcome == dck.NEEDS_READ
-    assert chk(c, facts[:2]).outcome == dck.AUTO_MATCH
+    weighted = ff("WeightedAverageNumberOfSharesOutstandingBasic", "7750000", dcml=0)
+    assert chk(c, [*facts[:2], weighted]).outcome == dck.AUTO_MATCH
+
+
+# ---------------------------------------------------------------- draw_check@9: out-of-sample seeds d, e, f
+def _face(rows, stmt="IS", q=4):
+    """(tag, label, value | {dims: value} | None) printed in order -> (facts, lines)."""
+    facts, lines = [], []
+    for i, (tag, label, v) in enumerate(rows, 1):
+        lines.append(replace(isl(tag, label, i), stmt=stmt))
+        for dims, x in (v if isinstance(v, dict) else {"": v}).items():
+            if x is not None:
+                facts.append(ff(tag, x, qtrs=q, dims=dims, dcml=-3))
+    return facts, lines
+
+
+def _gp(value, facts, lines):
+    c = cell(
+        dp="gross_profit", value=value, tag="", badge="derived:revenue-cost_of_revenue"
+    )
+    return chk(c, facts, lines)
+
+
+def _arlp():
+    """ARLP 10-K 0001558370-19-000892 R4, FY2016 (thousands)."""
+    return [
+        (
+            "Revenues",
+            "Revenues",
+            {"": "1931453", "ProductOrService=ShippingAndHandling;": "30111"},
+        ),
+        (
+            "CostOfGoodsSoldExcludingDepreciationDepletionAndAmortization",
+            "Operating expenses (excluding depreciation, depletion and amortization)",
+            "1122678",
+        ),
+        (
+            "CostOfGoodsAndServicesSold",
+            "Transportation expenses",
+            {"ProductOrService=ShippingAndHandling;": "30111"},
+        ),
+        ("OutsideCoalPurchases", "Outside coal purchases", "1514"),
+        ("GeneralAndAdministrativeExpense", "General and administrative", "72529"),
+        (
+            "DepreciationDepletionAndAmortization",
+            "Depreciation, depletion and amortization",
+            "336509",
+        ),
+        ("CostsAndExpenses", "Total operating expenses", "1563341"),
+        ("OperatingIncomeLoss", "INCOME FROM OPERATIONS", "368112"),
+    ]
+
+
+def test_gross_profit_needs_every_line_of_the_cost_block() -> None:
+    r = _gp("808775", *_face(_arlp()))
+    assert r.outcome == dck.NEEDS_READ and "Transportation expenses" in r.detail
+    # without the dimension-only line the next unaccounted line is named
+    rows = [x for x in _arlp() if x[1] != "Transportation expenses"]
+    assert "Outside coal purchases" in _gp("808775", *_face(rows)).detail
+    # CTSH-shaped: the lines left are operating expenses by their labels
+    clean = [x for x in rows if x[0] != "OutsideCoalPurchases"]
+    assert _gp("808775", *_face(clean)).outcome == dck.AUTO_MATCH
+
+
+def test_revenue_less_every_printed_cost_line_or_the_total_cost_line() -> None:
+    # ARQ 10-K 0001515156-17-000017 R4: three cost lines, no total
+    arq = [
+        ("Revenues", "Total revenues", "50622"),
+        ("SalesRevenueServicesNet", "Chemicals", "3025"),
+        ("CostOfCoalProductsAndServices", "Equipment sales cost of revenue", "37741"),
+        ("CostOfServices", "Chemicals cost of revenue", "1700"),
+        ("ContractRevenueCost", "Consulting services cost of revenue", "376"),
+        ("LaborAndRelatedExpense", "Payroll and benefits", "12390"),
+        ("OperatingIncomeLoss", "Operating loss", "-16098"),
+    ]
+    assert _gp("11181", *_face(arq)).outcome == dck.NEEDS_READ  # served: leaves 376 out
+    r = _gp("10805", *_face(arq))
+    assert r.outcome == dck.NEEDS_READ  # every cost line, but the block is not closed
+    # AKBA 10-K 0001564590-19-009340 R4: a total cost line closes the block
+    akba = [
+        ("RevenueFromContractWithCustomerExcludingAssessedTax", "Total revenues", "207742"),
+        ("CostOfGoodsAndServicesSold", "Product", "6251"),
+        ("AmortizationOfIntangibleAssetsProduct", "Amortization of intangibles", "1517"),
+        ("CostOfRevenue", "Total cost of goods sold", "7768"),
+        ("LicenseExpense", "License expense", "67"),
+        ("OperatingIncomeLoss", "Operating loss", "-178161"),
+    ]  # fmt: skip
+    assert _gp("199974", *_face(akba)).outcome == dck.AUTO_MATCH
+    assert _gp("199973", *_face(akba)).outcome != dck.AUTO_MATCH
+
+
+def _nuvr(interest_label="Interest/Dividend Income"):
+    """NUVR 10-K 0001513162-21-000039 R2, FY2019 column."""
+    pretax = "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"
+    return _face(
+        [
+            ("OperatingIncomeLoss", "OPERATING INCOME", "14073938"),
+            ("InterestDuringConstruction", "Interest During Construction", "173591"),
+            ("OtherDividendIncome", "CoBank Patronage Dividends", "403786"),
+            ("InvestmentIncomeInterestAndDividend", interest_label, "174396"),
+            ("InterestExpense", "Interest Expense", "3404971"),
+            ("GainLossOnInvestments", "Gain (Loss) on Investments", "-104044"),
+            ("OtherInvestmentIncome", "Other Investment Income", "322750"),
+            ("NonoperatingIncomeExpense", "Total Other Income (Expense)", "-2434492"),
+            (pretax, "INCOME BEFORE INCOME TAXES", "11639446"),
+        ]
+    )  # fmt: skip
+
+
+def _other(value, parts, face):
+    c = cell(
+        dp="other_income_expense_net",
+        value=value,
+        tag="",
+        badge="derived:sum(printed nonoperating lines)",
+        parts=[part(t, v) for t, v in parts],
+    )
+    return chk(c, *face)
+
+
+NUVR_PARTS = [
+    ("GainLossOnInvestments", "-104044"),
+    ("OtherDividendIncome", "403786"),
+    ("OtherInvestmentIncome", "322750"),
+]
+
+
+def test_interest_during_construction_is_interest() -> None:
+    bad = [*NUVR_PARTS, ("InterestDuringConstruction", "173591")]
+    r = _other("796083", bad, _nuvr())
+    assert (r.outcome, r.filing_value) == (dck.AUTO_MISMATCH, D("622492"))
+    assert _other("622492", NUVR_PARTS, _nuvr()).outcome == dck.AUTO_MATCH
+    # an interest label no pattern knows is read, never matched
+    r = _other("622492", NUVR_PARTS, _nuvr("Interest on tax refunds"))
+    assert r.outcome == dck.NEEDS_READ and "Interest on tax refunds" in r.detail
+    # also above operating income, outside the nonoperating band
+    facts, lines = _nuvr()
+    lines.append(isl("RefundInterest", "Interest on tax refunds", 0))
+    facts.append(ff("RefundInterest", "5"))
+    r = _other("622492", NUVR_PARTS, (facts, lines))
+    assert r.outcome == dck.NEEDS_READ and "unrecognised interest" in r.detail
+
+
+def test_a_nonoperating_line_left_out_of_the_parts_needs_a_read() -> None:
+    r = _other("726536", [NUVR_PARTS[1], NUVR_PARTS[2]], _nuvr())
+    assert r.outcome == dck.NEEDS_READ and "Gain (Loss) on Investments" in r.detail
+
+
+def _rprx(value, classes, exchange_line=True):
+    """RPRX 10-K 0001802768-23-000007 R4: Class A, Class B (exchangeable) and Class R redeemable shares."""
+    values = {"CommonClassA": "443166000", "CommonClassB": "164058000", "ClassRRedeemableStock": "50000"}  # fmt: skip
+    facts = [
+        ff("CommonStockSharesOutstanding", values[c], qtrs=0, dims=f"ClassOfStock={c};", dcml=-3)
+        for c in values
+    ] + [
+        ff("MinorityInterest", "3897223000", qtrs=0),
+        ff("WeightedAverageNumberOfSharesOutstandingBasic", "437963000", dcml=-3),
+    ]  # fmt: skip
+    lines = [
+        ln("CommonClassBMember", "Class B Ordinary Shares"),
+        ln("ClassRRedeemableStockMember", "Class R Redeemable Shares"),
+    ]
+    if exchange_line:
+        lines.append(
+            ln(
+                "StockholdersEquitySharesEffectOfExchangeAndReallocation",
+                "Effect of exchange by continuing investors of Class B ordinary shares for Class A ordinary shares",
+                stmt="EQ",
+            )
+        )
+    parts = [part("CommonStockSharesOutstanding", values[c], dims=f"ClassOfStock={c};") for c in classes]  # fmt: skip
+    c = cell(
+        dp="shares_outstanding",
+        value=value,
+        tag="CommonStockSharesOutstanding",
+        badge="derived:sum(class shares outstanding)",
+        parts=parts,
+    )
+    return chk(c, facts, lines)
+
+
+def test_shares_outstanding_counts_common_classes_as_exchanged() -> None:
+    r = _rprx("607274000", ["CommonClassA", "CommonClassB", "ClassRRedeemableStock"])
+    assert (r.outcome, r.filing_value) == (dck.AUTO_MISMATCH, D("607224000"))
+    assert (
+        _rprx("607224000", ["CommonClassA", "CommonClassB"]).outcome == dck.AUTO_MATCH
+    )
+    r = _rprx("607224000", ["CommonClassA", "CommonClassB"], exchange_line=False)
+    assert r.outcome == dck.NEEDS_READ and "pairs 1:1" in r.detail
+
+
+def _pbhc(scale):
+    """PBHC 10-K 0000950170-25-047820 R4, FY2024: weighted shares tagged without the thousands scale."""
+    voting, series_a = str(4714 * scale), str(1380 * scale)
+    dims = ("ClassOfStock=VotingCommonStock;", "ClassOfStock=SeriesANonVotingCommonStock;")  # fmt: skip
+    w = "WeightedAverageNumberOfSharesOutstandingBasic"
+    facts = [ff(w, v, dims=d, dcml=0) for v, d in zip((voting, series_a), dims)] + [
+        ff("EarningsPerShareBasic", "0.54", dims=d, dcml=2) for d in dims
+    ] + [
+        ff("NetIncomeLoss", "3300000"),
+        ff("CommonStockSharesOutstanding", "4719288", qtrs=0, dcml=0),
+        ff("CommonStockSharesOutstanding", "1380283", qtrs=0, dims="ClassOfStock=NonvotingCommonStock;", dcml=0),
+    ]  # fmt: skip
+    c = cell(
+        dp="weighted_basic_shares",
+        value=str(6094 * scale),
+        tag=w,
+        badge="derived:sum(class weighted basic shares)",
+        parts=[part(w, voting, dims=dims[0]), part(w, series_a, dims=dims[1])],
+    )
+    return chk(c, facts)
+
+
+def test_a_share_count_is_cross_checked_against_eps_and_net_income() -> None:
+    r = _pbhc(1)
+    assert r.outcome == dck.NEEDS_READ and "net income" in r.detail
+    assert _pbhc(1000).outcome == dck.AUTO_MATCH
+
+
+def test_eps_and_shares_that_agree_but_differ_in_scale_from_outstanding() -> None:
+    # EPS and net income agree with the weighted count, the balance sheet count is 1000x larger
+    facts = [
+        ff("WeightedAverageNumberOfSharesOutstandingBasic", "100", dcml=0),
+        ff("EarningsPerShareBasic", "2.00", dcml=2),
+        ff("NetIncomeLoss", "200", dcml=0),
+        ff("CommonStockSharesOutstanding", "100000", qtrs=0, dcml=0),
+    ]
+    c = cell(dp="weighted_basic_shares", value="100", tag="X")
+    r = chk(c, facts)
+    assert r.outcome == dck.NEEDS_READ and "differ in scale" in r.detail
+
+
+def _cdw(small="66600000", shown="66300000", line_on_prior=True):
+    """CDW D&A: 10-Q 0001402057-18-000177 6m 132.9M less 10-Q 0001402057-18-000121 Q1 66.6M."""
+    cur, prior = "0001402057-18-000177", "0001402057-18-000121"
+    tag = "DepreciationAmortizationAndAccretionNet"
+    facts = [
+        ff(tag, "132900000", ddate="2018-06-30", qtrs=2, acc=cur),
+        ff(tag, small, ddate="2018-03-31", qtrs=1, acc=prior),
+    ]
+    lines = [ln(tag, "Depreciation and amortization", acc=cur, stmt="CF")]
+    if line_on_prior:
+        lines.append(ln(tag, "Depreciation and amortization", acc=prior, stmt="CF"))
+    c = cell(
+        dp="depreciation_and_amortization",
+        value=shown,
+        tag="",
+        badge="derived:6m-q1",
+        acc=cur,
+        pe="2018-06-30",
+    )
+    return c, facts, lines, prior
+
+
+def test_a_quarter_by_subtraction_is_recomputed_exactly() -> None:
+    def run(**kw):
+        c, facts, lines, prior = _cdw(**kw)
+        return dck.period_subtraction(c, dck.Filing(facts, lines), {prior})
+
+    assert run().outcome == dck.AUTO_MATCH
+    assert run(shown="66300001") is None  # tolerance zero
+    assert run(line_on_prior=False) is None  # an input not printed on its face
+    c, facts, lines, _prior = _cdw()
+    assert dck.period_subtraction(c, dck.Filing(facts, lines), set()) is None
+
+
+def test_subtraction_reads_upgrade_only_a_needs_read_cell() -> None:
+    c, facts, lines, prior = _cdw()
+
+    class Source:
+        def filing_facts(self, accessions, period_ends):
+            return [f for f in facts if f.accession != prior], lines
+
+        def filing_calc(self, accessions):
+            return []
+
+        def ytd_reads(self, accessions, tags):
+            return facts, lines, {c.accession: {prior}}
+
+    got = dc.auto_check([c], Source())
+    assert got is not None and got[0].outcome == dck.AUTO_MATCH
+    wrong = _cdw(shown="66200000")[0]
+    got = dc.auto_check([wrong], Source())
+    assert got is not None and got[0].outcome == dck.NEEDS_READ
+
+
+def _mck_2026():
+    """MCK 10-K 0000927653-26-000069 R5 (read from fsn.line / fsn.value 2026-12-25): liability lines, then
+    'Redeemable noncontrolling interests' 943M above the deficit section; no total-liabilities line."""
+    face = [
+        ("Assets", "Total assets", "82323"),
+        ("LiabilitiesAndStockholdersEquityAbstract", "LIABILITIES AND DEFICIT", None),
+        ("LiabilitiesCurrentAbstract", "Current liabilities", None),
+        ("LiabilitiesCurrent", "Total current liabilities", "67017"),
+        ("LongTermDebtAndCapitalLeaseObligations", "Long-term debt", "5259"),
+        ("DeferredIncomeTaxLiabilitiesNet", "Long-term deferred tax liabilities", "1330"),
+        ("OperatingLeaseLiabilityNoncurrent", "Long-term operating lease liabilities", "1801"),
+        ("LitigationReserveNoncurrent", "Long-term litigation liabilities", "5091"),
+        ("OtherLiabilitiesNoncurrent", "Other non-current liabilities", "2659"),
+        ("CommitmentsAndContingencies", "Commitments and contingent liabilities (Note 17)", None),
+        (
+            "RedeemableNoncontrollingInterestEquityCommonCarryingAmount",
+            "Redeemable noncontrolling interests",
+            "943",
+        ),
+        ("StockholdersEquityAbstract", "McKesson Corporation stockholders deficit", None),
+        ("CommonStockValue", "Common stock", "3"),
+        ("StockholdersEquity", "Total McKesson Corporation stockholders deficit", "-2172"),
+        ("MinorityInterest", "Noncontrolling interests", "395"),
+        (
+            "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+            "Total deficit",
+            "-1777",
+        ),
+        (
+            "LiabilitiesAndStockholdersEquity",
+            "Total liabilities, redeemable noncontrolling interests, and deficit",
+            "82323",
+        ),
+    ]  # fmt: skip
+    return _face(face, stmt="BS", q=0)
+
+
+def _liab(value, facts, lines):
+    b = "derived:liabilities_and_equity-total_equity-temporary_equity"
+    return chk(cell(dp="total_liabilities", value=value, tag="", badge=b), facts, lines)
+
+
+def test_temporary_equity_is_read_from_the_face_mck() -> None:
+    facts, lines = _mck_2026()
+    assert _liab("84100", facts, lines).outcome == dck.AUTO_MISMATCH  # what was served
+    r = _liab("83157", facts, lines)
+    assert (r.outcome, r.filing_value) == (dck.AUTO_MATCH, D("83157"))
+    # with no face to read, the carrying-amount family still finds it
+    assert _liab("83157", facts, []).outcome == dck.AUTO_MATCH
+    assert _liab("84100", facts, []).outcome == dck.AUTO_MISMATCH
+
+
+def test_a_custom_mezzanine_line_is_read_by_its_label_or_needs_a_read() -> None:
+    facts, lines = _mck_2026()
+    old = "RedeemableNoncontrollingInterestEquityCommonCarryingAmount"
+    facts = [replace(f, tag="XyzInterest") if f.tag == old else f for f in facts]
+
+    def relabel(label):
+        return [
+            replace(x, tag="XyzInterest", plabel=label) if x.tag == old else x
+            for x in lines
+        ]
+
+    assert (
+        _liab("83157", facts, relabel("Redeemable interests")).outcome == dck.AUTO_MATCH
+    )
+    r = _liab("84100", facts, relabel("Investor interests"))
+    assert r.outcome == dck.NEEDS_READ and "Investor interests" in r.detail

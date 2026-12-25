@@ -219,7 +219,9 @@ def test_role_without_a_rule_keeps_the_presence_and_sum_check() -> None:
         [("SellingAndMarketingExpense", 150), ("GeneralAndAdministrativeExpense", 100)],
         250,
     )
-    assert dck.check_cell(c, f).outcome == dck.AUTO_MATCH  # unchanged legacy behaviour
+    # draw_check@9: no printed operating and pretax income, so the nonoperating band cannot be read
+    r = dck.check_cell(c, f)
+    assert r.outcome == dck.NEEDS_READ and "band cannot be read" in r.detail
 
 
 def test_fact_parts_need_the_cited_accession_period_and_a_pure_sum() -> None:

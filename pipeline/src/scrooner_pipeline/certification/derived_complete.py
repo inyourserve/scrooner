@@ -150,7 +150,8 @@ def _report_lines(
 
 
 def _fact(fl: dck.Filing, acc: str, tag: str, pe: str, q: int):
-    return fl.fact(acc, tag, pe, q)
+    """What the printed line holds (a member's fact counts: the line is on the face either way)."""
+    return dck.line_value(fl, acc, tag, pe, q)
 
 
 def _span(
@@ -325,7 +326,7 @@ def _check_debt(c, fl, parts) -> Verdict:
     for ln in span:
         if ln.tag in pidx:
             continue
-        f = fl.fact(acc, ln.tag, pe, 0)
+        f = _fact(fl, acc, ln.tag, pe, 0)
         if f is None or f.value == 0:
             continue
         if _NONDEBT.match(ln.tag):
@@ -441,7 +442,7 @@ def _check_capex(c, fl, parts) -> Verdict:
     for ln in span:
         if ln.tag in ptags:
             continue
-        f = fl.fact(acc, ln.tag, pe, 4)
+        f = _fact(fl, acc, ln.tag, pe, 4)
         if f is None or f.value == 0:
             continue
         lab = _norm(ln.plabel)
@@ -483,7 +484,7 @@ def _check_da(c, fl, parts) -> Verdict:
     for ln in span:
         if ln.tag in ptags:
             continue
-        f = fl.fact(acc, ln.tag, pe, 4)
+        f = _fact(fl, acc, ln.tag, pe, 4)
         if f is None or f.value == 0:
             continue
         lab = _norm(ln.plabel) + " " + ln.tag.lower()
@@ -515,7 +516,7 @@ def _check_bank_revenue(c, fl, parts) -> Verdict:
             INCOMPLETE, "the two totals are not printed on one income statement"
         )
     for ln in lines:
-        if ln.tag in _REVENUE_TAGS and fl.fact(acc, ln.tag, pe, 4) is not None:
+        if ln.tag in _REVENUE_TAGS and _fact(fl, acc, ln.tag, pe, 4) is not None:
             return Verdict(
                 INCOMPLETE, f"the statement also prints a revenue line {ln.tag}"
             )
