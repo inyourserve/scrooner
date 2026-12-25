@@ -232,14 +232,18 @@ def apply_bank_cash(rows, notefacts, compfacts, filings):
     return rows
 
 
-def _same_face_stmt(face_stmts, own_acc, later_acc, tag):
-    """X163 (D21): a face part of an own cell may be re-read from a later filing's column only when the later filing prints the element on
-    a face statement the own filing printed it on. An impairment line on the own income statement that the later 10-K prints only on the
-    cash-flow statement is another line (ALV GoodwillImpairmentLoss R6, PNR/AWI/NRG/ZWS likewise): summing its cash-flow figure into the
-    income-statement band judges parts of two statements as one sum. Unknown statements (no face lines held) never block."""
-    own = face_stmts.get(own_acc, {}).get(tag.split('[')[0])
-    later = face_stmts.get(later_acc, {}).get(tag.split('[')[0])
-    return not own or not later or bool(own & later)
+def _home_stmt(dp):
+    """The statement a data point's own cell lives on (the fallback when a part's own report page maps to no known statement)."""
+    return 'BS' if dp in INSTANT_DPS else 'CF' if dp in CF_FAMILY else 'IS'
+
+
+def _part_stmt(rep_stmt, acc, loc, dp):
+    """X163 (D21): the face statement a node's locator (R<report>.htm:<line>) sits on in filing `acc`, from the extract's own face lines
+    (report number -> statement). Unknown report (no face lines held, or the page is no face statement): the data point's home
+    statement, so a part is never re-read from a statement the cell does not live on. Returns None for a NOTE or empty locator."""
+    m = re.match(r'R(\d+)', loc or '')
+    if not m: return None
+    return rep_stmt.get(acc, {}).get(m.group(1)) or _home_stmt(dp)
 
 
 def apply_latest_print(rows, compfacts, filings=()):
@@ -257,12 +261,13 @@ def apply_latest_print(rows, compfacts, filings=()):
             q = x.split('|')
             if len(q) >= 9 and q[0] in ('IS', 'BS', 'CF', 'EQ', 'SE') and q[3] not in d: d[q[3]] = f"R{q[1]}.htm:{q[2]}"
     face_tags = face_loc
-    face_stmts = {}   # X163: accession -> element -> the face statements (IS/BS/CF/EQ/SE) that print it
+    face_stmts, rep_stmt, face_line = {}, {}, {}   # X163: accession -> element -> face statements; accession -> report -> statement; (acc, element, stmt) -> first line
     for f in filings:
-        d = face_stmts.setdefault(f['a'], {})
+        d = face_stmts.setdefault(f['a'], {}); rs = rep_stmt.setdefault(f['a'], {})
         for x in (f.get('lines') or '').split('~'):
             q = x.split('|')
-            if len(q) >= 9 and q[0] in ('IS', 'BS', 'CF', 'EQ', 'SE'): d.setdefault(q[3], set()).add(q[0])
+            if len(q) >= 9 and q[0] in ('IS', 'BS', 'CF', 'EQ', 'SE'):
+                d.setdefault(q[3], set()).add(q[0]); rs.setdefault(q[1], q[0]); face_line.setdefault((f['a'], q[3], q[0]), f"R{q[1]}.htm:{q[2]}")
     by, cand = collections.defaultdict(list), collections.defaultdict(list)
     for r in rows:
         cand[(r['cik'], r['data_point'])].append(r)   # own cells and cells already filled from a comparative column
@@ -303,13 +308,17 @@ def apply_latest_print(rows, compfacts, filings=()):
             if sum(w * v for w, _, v, _ in mine) == D(r['value']) and all(len(facts.get(t, ())) == 1 for _, t, _, _ in mine) \
                     and all(t.split('[')[0] in face_tags.get(b['accession'], ()) for _, t, _, l in mine if l.startswith('R')) \
                     and bparts is not None and {t for _, t, _, _ in bparts} <= {t for _, t, _, _ in mine} \
-                    and all(_same_face_stmt(face_stmts, r['accession'], b['accession'], t) for _, t, _, l in mine if l.startswith('R')):
+                    and all(_part_stmt(rep_stmt, r['accession'], l, dp) in face_stmts.get(b['accession'], {}).get(t.split('[')[0], {_part_stmt(rep_stmt, r['accession'], l, dp)}) for _, t, _, l in mine if l.startswith('R')):
                 parts, sgn = mine, 1
             else:
                 # 2. an element the later filing no longer uses (SalesRevenueNet -> Revenues, FTNT FY2018): the cell follows the later
                 # filing's line role (Group A 3) when both are face lines, or a C1 derivation takes the later filing's parts (MPC FY2018)
                 parts = bparts
                 if not parts or sum(w * v for w, _, v, _ in parts) != D(b['value']): continue   # not exactly its nodes' weighted sum
+                # X163: the later filing's own parts must sit on the statement the own cell's same element sat on (else the data point's home
+                # statement): an IS band never takes a CF-statement line (ALV GoodwillImpairmentLoss R6, PNR AssetImpairmentCharges R6)
+                own_st = {t.split('[')[0]: _part_stmt(rep_stmt, r['accession'], l, dp) for _, t, _, l in mine if l.startswith('R')}
+                if any(_part_stmt(rep_stmt, b['accession'], l, dp) != own_st.get(t.split('[')[0], _home_stmt(dp)) for _, t, _, l in parts if l.startswith('R')): continue
                 gone = [t for _, t, _, _ in mine if t not in facts]   # own elements the later filing no longer reports for the year
                 ot, lt = {t for _, t, _, _ in mine}, {t for _, t, _, _ in parts}
                 face = all(l.startswith('R') for _, _, _, l in mine) and all(l.startswith('R') for _, _, _, l in parts)
@@ -351,7 +360,9 @@ def apply_latest_print(rows, compfacts, filings=()):
             u_new, u_old = _unit(new), _unit(old)
             if u_new > u_old and abs(new - old) <= u_new / 2 * len(parts) and not total_of_parts: continue   # a total of other lines is not a rounded copy (AVGO FY2016 2,640 vs 763 + 1,873)   # a rounded later copy (each rounded part) never replaces a precise figure
             fl = face_loc.get(b['accession'], {})
-            loc = lambda t, l: f"{fl[t.split('[')[0]]}@{b['accession']}" if t.split('[')[0] in fl and l.startswith('R') else f"NOTE@{b['accession']}"   # the later filing's own line
+            _src = r['accession'] if parts is mine else b['accession']
+            # the later filing's own line, cited on the statement the part sits on (X163), not on its first face line of any statement
+            loc = lambda t, l: f"{face_line.get((b['accession'], t.split('[')[0], _part_stmt(rep_stmt, _src, l, dp)), fl.get(t.split('[')[0]))}@{b['accession']}" if t.split('[')[0] in fl and l.startswith('R') else f"NOTE@{b['accession']}"
             r.update(status=r['status'] if parts is mine else b['status'], value=new, tags=r.get('tags', '') if parts is mine else b.get('tags', ''), accession=b['accession'], column='comparative',
                      nodes='; '.join(f"{'-' if w < 0 else ''}{t}={next(iter(facts[t]))} [{loc(t, l)}]" for w, t, _, l in parts),
                      why=f"latest print: the FY+{k} 10-K {b['accession']} re-presents the year as {new} (own filing {old}), recomputed from {how}; one vintage per year (rulings 2026-11-17)")
