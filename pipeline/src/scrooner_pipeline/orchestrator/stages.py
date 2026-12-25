@@ -25,6 +25,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -66,6 +67,17 @@ def classify(code: int, tail: str, stage: int) -> Exception:
     return Permanent(msg, FLOW_ERROR_CLASS.get(code, f"exit_{code}"), stage)
 
 
+# monotonic deadline of the whole worker run (set by `work`): a stage subprocess must not outlive the run's wall clock
+# (2026-12-25: a 6 h subprocess timeout ran past the 300 min wall clock and the 345 min job cap, silently)
+WALL_DEADLINE: float | None = None
+
+
+def _cap_timeout(timeout: int) -> int:
+    if WALL_DEADLINE is None:
+        return timeout
+    return max(60, min(timeout, int(WALL_DEADLINE - time.monotonic())))
+
+
 def sh(
     cmd: list[str],
     *,
@@ -83,7 +95,7 @@ def sh(
                 env={**os.environ, **(env or {})},
                 stdout=fh,
                 stderr=subprocess.STDOUT,
-                timeout=timeout,
+                timeout=_cap_timeout(timeout),
             )
         code = p.returncode
     except subprocess.TimeoutExpired:

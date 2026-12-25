@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import psycopg
@@ -340,6 +341,8 @@ def cmd_work(a, conn, ingest: bool = False) -> int:
     def served(cik: str):
         return versions.current(conn, [by_cik[cik]])[cik]
 
+    t_end = time.monotonic() + a.wall_clock  # one wall clock for the item loop AND the proof loop (was 2x)
+    stages.WALL_DEADLINE = t_end
     tally = worker.work_loop(
         conn,
         runner,
@@ -374,7 +377,7 @@ def cmd_work(a, conn, ingest: bool = False) -> int:
             shards=min(12, a.shards),
             dry_run=a.dry_run,
             served_versions=None,
-            wall_clock_s=a.wall_clock,
+            wall_clock_s=max(0, int(t_end - time.monotonic())),
         )
     print(
         json.dumps(

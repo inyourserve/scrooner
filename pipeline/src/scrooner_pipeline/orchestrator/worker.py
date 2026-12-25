@@ -605,7 +605,7 @@ def work_loop(
     max_items: int | None = None,
     backoff_base: int = BACKOFF_BASE_SECONDS,
     idle_wait_s: int = 30,
-    log: Callable[[str], None] = print,
+    log: Callable[[str], None] = lambda m: print(m, flush=True),
 ) -> dict[str, int]:
     """Take items until none is due (or the wall clock / item cap ends the loop). Items waiting in retry_wait are
     waited for while the clock allows, so a transient failure is retried within the same run."""
@@ -674,6 +674,7 @@ def work_loop(
             time.sleep(max(float(nxt), 0) + 1 if nxt > 0 else idle_wait_s)
             continue
         n += 1
+        log(f"work item {item.id} cik {item.cik}: started")  # a stage can run for an hour; show it is alive
         out = run_item(
             conn,
             item,

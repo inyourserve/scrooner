@@ -2834,3 +2834,15 @@ def test_stale_resolve_replans_a_company_whose_stored_value_is_older_than_its_re
 def test_stale_resolve_is_a_no_op_without_the_analytics_tables(lake, tmp_path):
     ms = [cohort.Member(1, "AAA", 1, "111")]
     assert producers.stale_resolves(lake, ms, tmp_path)["events"] == 0
+
+
+def test_stage_subprocess_timeout_is_capped_by_the_run_wall_clock(monkeypatch):
+    """2026-12-25: a stage subprocess had a 6 h timeout, so one item ran past the 300 min wall clock and the job cap."""
+    import time
+
+    from scrooner_pipeline.orchestrator import stages
+
+    monkeypatch.setattr(stages, "WALL_DEADLINE", time.monotonic() + 600)
+    assert stages._cap_timeout(6 * 3600) <= 600
+    monkeypatch.setattr(stages, "WALL_DEADLINE", None)
+    assert stages._cap_timeout(6 * 3600) == 6 * 3600
