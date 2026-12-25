@@ -143,6 +143,10 @@ jobs:
       canary: ${{ steps.p.outputs.canary }}
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      # classify_expectations reads the stored SEC submissions payloads (Storage, no SEC request); settings needs all three
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       HEAD_SHA: ${{ github.sha }}
@@ -172,6 +176,17 @@ jobs:
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then BASE="${BEFORE_SHA:-}"; fi
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then BASE=""; fi
           HEAD=$(git rev-parse HEAD)
+          # rule events diff from the head the last FULL plan planned (its orchestrator-rules-base artifact), never from a
+          # tickers, dry or partial-rank run: those plan no other company's rule changes, so moving the base past them lost
+          # the changes. Before the first artifact: the last successful push or scheduled run (always full).
+          PREV=$(gh api "repos/$REPO/actions/artifacts?name=orchestrator-rules-base&per_page=100" --jq '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | last | .workflow_run.id // ""')
+          if [ -n "$PREV" ]; then
+            gh run download "$PREV" --repo "$REPO" -n orchestrator-rules-base -D "$RUNNER_TEMP/rules-base-prev"
+            RULE_BASE=$(cat "$RUNNER_TEMP/rules-base-prev/rules-base.txt")
+          else
+            RULE_BASE=$(for e in push schedule; do gh run list --repo "$REPO" --workflow pipeline-orchestrator.yml --status success --event "$e" --limit 1 --json headSha,createdAt --jq '.[] | .createdAt + " " + .headSha'; done | sort | tail -1 | cut -d' ' -f2)
+          fi
+          if [ -z "$RULE_BASE" ] || ! git cat-file -e "$RULE_BASE^{commit}" 2>/dev/null; then RULE_BASE="$BASE"; fi
           # canary gate (SYSTEMS.md #20, ported from top100-auto-trigger): snapshot the 10 canaries' state on main BEFORE any work
           # runs; the gate job compares it with their run. Needs a git range to know which CHANGELOG rows expect a regression.
           CAN=false
@@ -182,7 +197,7 @@ jobs:
             CAN=true
           fi
           echo "canary=$CAN" >> "$GITHUB_OUTPUT"
-          OUT=$(PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.orchestrator plan --ranks "$RANKS" --shards "$SHARDS_IN" --resolver-batch "$RESOLVER_BATCH" ${BASE:+--base $BASE --head $HEAD} ${TICKERS:+--tickers "$TICKERS" --label "$LABEL"} $([ "$CAN" = true ] && echo "--canary-label $HEAD") $DRY | tail -1)
+          OUT=$(PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.orchestrator plan --ranks "$RANKS" --shards "$SHARDS_IN" --resolver-batch "$RESOLVER_BATCH" ${RULE_BASE:+--base $RULE_BASE --head $HEAD} ${TICKERS:+--tickers "$TICKERS" --label "$LABEL"} $([ "$CAN" = true ] && echo "--canary-label $HEAD") $DRY | tail -1)
           echo "$OUT"
           echo "pending=$(echo "$OUT" | jq -r .pending_items)" >> "$GITHUB_OUTPUT"
           echo "shards=$(echo "$OUT" | jq -r '.matrix.shard | length')" >> "$GITHUB_OUTPUT"
@@ -190,6 +205,16 @@ jobs:
           echo "resolver_batch=$(echo "$OUT" | jq -r .resolver_batch)" >> "$GITHUB_OUTPUT"
           echo "resolver_queue=$(echo "$OUT" | jq -r '.resolver_queue // ""')" >> "$GITHUB_OUTPUT"
           { echo '### Orchestrator plan'; echo '```json'; echo "$OUT" | jq .; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # only a full plan that succeeded moves the rule-change base
+          if [ -z "$TICKERS" ] && [ -z "$DRY" ] && [ "$RANKS" = "1-5000" ]; then
+            echo "$HEAD" > rules-base.txt
+            echo "full_plan=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: steps.p.outputs.full_plan == 'true'
+        with:
+          name: orchestrator-rules-base
+          path: rules-base.txt
       - uses: actions/upload-artifact@v4
         if: steps.p.outputs.canary == 'true'
         with:
@@ -274,6 +299,10 @@ jobs:
       matrix:
         shard: [0, 1, 2, 3, 4]
     env:
+      # the proof's independent reading in DRY RUN only (records cell_proof.checks.independent_reading, changes no
+      # verdict or served value): repo variable PROOF_INDEPENDENT_READING=dry_run, off unless set. No variable can turn a
+      # rule on here: the expression names one rule in one mode
+      SCROONER_RULES_DRYRUN: ${{ vars.PROOF_INDEPENDENT_READING == 'dry_run' && 'proof.independent_reading@1' || '' }}
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -449,6 +478,10 @@ jobs:
       max-parallel: 20
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
+      # the proof's independent reading in DRY RUN only (records cell_proof.checks.independent_reading, changes no
+      # verdict or served value): repo variable PROOF_INDEPENDENT_READING=dry_run, off unless set. No variable can turn a
+      # rule on here: the expression names one rule in one mode
+      SCROONER_RULES_DRYRUN: ${{ vars.PROOF_INDEPENDENT_READING == 'dry_run' && 'proof.independent_reading@1' || '' }}
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

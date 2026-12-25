@@ -833,7 +833,7 @@ def test_new_filing_producer_only_missing_periodic_filings(lake):
     )  # AAA's 10-Q only: 8-K is not periodic, BBB's 2010 10-K is before 2014
     assert producers.new_filings(lake, ms) == 0  # idempotent
     v = lake.execute("select cik, versions from ops.pipeline_event").fetchall()
-    assert v == [("111", {"accessions": ["a-2"], "from_stage": 1})]
+    assert v == [("111", {"accessions": ["a-2"], "from_stage": 1, "ingest": 2})]
 
 
 def test_rank_change_producer_skips_served_companies_and_versions_current(lake):
@@ -906,6 +906,9 @@ def test_rule_changes_emits_only_changed_companies(lake, tmp_path):
     # a throwaway git repo with the real script: AAA's resolver rows change in the second commit, BBB's do not
     r = tmp_path / "r"
     (r / "scripts/ci").mkdir(parents=True)
+    (r / "pipeline").symlink_to(
+        Path(__file__).parents[2]
+    )  # the script imports common.handoff from here
     (r / "scripts/ci/top100_changed.py").write_text(
         (root / "scripts/ci/top100_changed.py").read_text()
     )
@@ -945,6 +948,9 @@ def test_rule_changes_takes_more_companies_than_the_flow_matrix_cap(lake, tmp_pa
     root = Path(__file__).parents[3]
     r = tmp_path / "r"
     (r / "scripts/ci").mkdir(parents=True)
+    (r / "pipeline").symlink_to(
+        root / "pipeline"
+    )  # the script imports common.handoff from here
     (r / "scripts/ci/top100_changed.py").write_text(
         (root / "scripts/ci/top100_changed.py").read_text()
     )
@@ -2733,6 +2739,9 @@ def test_a_timed_out_producer_never_keeps_resolved_items_blocked(
         )
 
     monkeypatch.setattr(producers, "new_filings", timed_out)
+    monkeypatch.setattr(
+        producers, "classify_expectations", lambda *a, **k: {"held": set()}
+    )
     monkeypatch.setattr(producers, "resolver_ready", lambda members: {"111"})
     monkeypatch.setattr(producers, "seed_templates", lambda *a, **k: {})
     monkeypatch.setattr(producers, "proof_rule_versions", lambda conn: (0, {}, set()))
@@ -2765,6 +2774,18 @@ def test_a_timed_out_producer_never_keeps_resolved_items_blocked(
     assert out["unblocked_resolver"] == 1
     assert "QueryCanceled" in out["new_filing_events"]["error"]
     assert lake.execute("select status from ops.work_item").fetchone() == ("pending",)
+
+    # the classification itself failing: no ingest event is emitted for filings nothing has classified
+    monkeypatch.setattr(producers, "classify_expectations", timed_out_expectations)
+    monkeypatch.setattr(producers, "new_filings", lambda *a: pytest.fail("asked"))
+    monkeypatch.setattr(producers, "first_loads", lambda *a: pytest.fail("asked"))
+    assert cli.cmd_plan(a, lake) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert "QueryCanceled" in out["expectations"]["error"]
+
+
+def timed_out_expectations(*a, **k):
+    raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")
 
 
 # ---- only-10-Q companies, excluded companies, first loads (work-queue triage 2026-12-21) ------------------------------
@@ -2897,7 +2918,12 @@ def test_first_loads_emit_capped_stage1_events_for_companies_never_loaded(lake):
     lake.execute("update ops.work_item set status='blocked_on_ingest' where cik='555'")
     assert producers.first_loads(lake, ms, cap=1) == 1
     v = lake.execute("select cik, versions from ops.pipeline_event").fetchall()
-    assert v == [("555", {"accessions": ["e-1"], "from_stage": 1, "first_load": True})]
+    assert v == [
+        (
+            "555",
+            {"accessions": ["e-1"], "from_stage": 1, "first_load": True, "ingest": 2},
+        )
+    ]
     planner.plan_events(lake)
     # the worker ingests it at stage 1
     assert items(lake, "cik='555'")[0][1:3] == (1, "pending")
@@ -3001,6 +3027,8 @@ def test_stale_resolve_replans_served_companies_missing_a_template_point_their_r
         "events": 1,
         "missing_points": 2,
         "by_rank": {"1-100": 2},
+        "checked": 3,
+        "candidates": 3,
     }
     sha = versions.resolver_rows_sha("BBB", tmp_path)
     assert (
@@ -3132,6 +3160,139 @@ def test_stale_resolve_replans_a_company_whose_stored_value_is_older_than_its_re
 def test_stale_resolve_is_a_no_op_without_the_analytics_tables(lake, tmp_path):
     ms = [cohort.Member(1, "AAA", 1, "111")]
     assert producers.stale_resolves(lake, ms, tmp_path)["events"] == 0
+
+
+def _three_stale_companies(lake, tmp_path):
+    lake.execute(
+        "create schema if not exists analytics; "
+        "create table analytics.company_data_point_template (company_id bigint, data_point text, in_template boolean, template_version text); "
+        "create table analytics.canonical_concept (id bigint primary key, name text); "
+        "create table analytics.canonical_fact (id bigserial primary key, company_id bigint, canonical_concept_id bigint, period_id bigint)"
+    )
+    ms = []
+    for cid, tk in enumerate(("AAA", "BBB", "CCC"), 1):
+        cik = str(cid) * 3
+        lake.execute(
+            "insert into analytics.company_data_point_template values (%s,'revenue',true,'catalog-x')",
+            (cid,),
+        )
+        lake.execute(
+            "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at) "
+            "values (%s,3,'{}','{}',md5(%s) || md5(%s),'done',now())",
+            (cik, cik, cik),
+        )
+        lake.execute(
+            "insert into ops.company_served_version (cik, versions, versions_hash, work_item_id) "
+            "select cik, '{}', versions_hash, id from ops.work_item where cik = %s",
+            (cik,),
+        )
+        _resolver_file(tmp_path, tk, [("revenue", "2020-12-31", "mapped", "10")])
+        ms.append(cohort.Member(cid, tk, cid, cik))
+    return ms
+
+
+def _stale_ciks(lake):
+    return [
+        r[0]
+        for r in lake.execute(
+            "select cik from ops.pipeline_event where source = 'stale_resolve' order by id"
+        )
+    ]
+
+
+def _checked(lake):
+    return {
+        r[0]
+        for r in lake.execute(
+            "select cik from ops.pipeline_event where source = 'stale_resolve.checked'"
+        )
+    }
+
+
+def test_stale_resolve_reaches_every_company_within_n_over_chunk_runs(lake, tmp_path):
+    """Release review 2026-12-26: an hourly start offset (hour * 397 mod N) reached 25 of 397 companies in 48 runs. Each run
+    here finishes one chunk only (budget_s=0). Mutations: order by rank alone, or do not stamp -> the same chunk repeats."""
+    ms = _three_stale_companies(lake, tmp_path)
+    runs = [
+        producers.stale_resolves(lake, ms, tmp_path, chunk=2, budget_s=0)
+        for _ in range(2)  # ceil(3 / 2)
+    ]
+    assert [r["checked"] for r in runs] == [2, 2]
+    assert _checked(lake) == {"111", "222", "333"}
+    assert _stale_ciks(lake) == ["111", "222", "333"]
+    # then the oldest-checked first: CCC (stamped with AAA in run 2) is newer than BBB, which run 1 stamped
+    before = dict(
+        lake.execute(
+            "select cik, occurred_at from ops.pipeline_event where source = 'stale_resolve.checked'"
+        ).fetchall()
+    )
+    producers.stale_resolves(lake, ms, tmp_path, chunk=1, budget_s=0)
+    after = dict(
+        lake.execute(
+            "select cik, occurred_at from ops.pipeline_event where source = 'stale_resolve.checked'"
+        ).fetchall()
+    )
+    assert [c for c in after if after[c] != before[c]] == ["222"]
+    assert len(after) == 3  # one row per company, updated in place
+    planner.plan_events(lake, None, cohort={"111", "222", "333"})
+    assert {r[0] for r in items(lake, "status <> 'done'")} == {"111", "222", "333"}
+
+
+def test_stale_resolve_does_not_stamp_a_company_the_cap_left_out(lake, tmp_path):
+    ms = _three_stale_companies(lake, tmp_path)
+    assert producers.stale_resolves(lake, ms, tmp_path, cap=1)["events"] == 1
+    assert _checked(lake) == {"111"}
+    assert producers.stale_resolves(lake, ms, tmp_path, cap=5)["events"] == 2
+
+
+def test_stale_resolve_keeps_emitted_events_when_a_chunk_is_cancelled(
+    lake, tmp_path, monkeypatch, capsys
+):
+    """Run 51801945964: the events were emitted only after every read, so one cancelled chunk dropped all of them.
+    A company is retried once; the second cancel is an error in the plan JSON and a GitHub annotation, and it goes to the
+    back of the queue so the next run reaches the others."""
+    ms = _three_stale_companies(lake, tmp_path)
+    real, calls = producers._stale_inputs, []
+
+    def flaky(conn, ids, drift, timeout_ms):
+        calls.append(ids[0])
+        if ids == [2]:
+            raise psycopg.errors.QueryCanceled("statement timeout")
+        return real(conn, ids, drift, timeout_ms)
+
+    monkeypatch.setattr(producers, "_stale_inputs", flaky)
+    out = producers.stale_resolves(lake, ms, tmp_path, chunk=1)
+    assert calls == [1, 2, 2]
+    assert out["events"] == 1 and out["checked"] == 1
+    assert out["error"].startswith("QueryCanceled")
+    assert _stale_ciks(lake) == ["111"]
+    assert "::error title=stale_resolve incomplete::" in capsys.readouterr().err
+    producers.stale_resolves(lake, ms, tmp_path, chunk=1, budget_s=0)
+    assert _stale_ciks(lake) == ["111", "333"]  # not stuck behind BBB
+
+
+def test_a_cancelled_producer_is_retried_once_then_annotated(capsys):
+    from scrooner_pipeline.orchestrator.__main__ import guarded_producer
+
+    class _Conn:
+        def rollback(self):
+            pass
+
+    calls = []
+
+    def once():
+        calls.append(1)
+        if len(calls) == 1:
+            raise psycopg.errors.QueryCanceled("statement timeout")
+        return 3
+
+    assert guarded_producer("new_filings", once, _Conn()) == 3
+
+    def always():
+        raise psycopg.errors.QueryCanceled("statement timeout")
+
+    assert "error" in guarded_producer("new_filings", always, _Conn())
+    assert "::error title=producer new_filings failed::" in capsys.readouterr().err
 
 
 def test_stage_subprocess_timeout_is_capped_by_the_run_wall_clock(monkeypatch):
@@ -3396,6 +3557,81 @@ def test_sweep_folds_a_dead_letter_into_an_item_queued_before_it(
     assert not has_flag(item.versions, "proof_only")
     assert item.versions["rule_version"] == [{"manual": "x"}]
     assert conn.execute("select count(*) from ops.work_item").fetchone()[0] == 2
+
+
+def _apply_0155(conn):
+    name = "0155_work_item_refused_superseded_status.sql"
+    path = next(p for p in (DB / "pending" / name, DB / "migrations" / name) if p.is_file())
+    conn.execute(path.read_text())
+
+
+def _queued(conn, cik, status="pending", error_class=None):
+    return conn.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, error_class) "
+        "values (%s, 3, '{rule_version}', '{}', md5(%s) || md5(%s), %s, %s) returning id",
+        (cik, cik + status, cik, status, error_class),
+    ).fetchone()[0]
+
+
+def _status(conn, wid):
+    return conn.execute(
+        "select status from ops.work_item where id = %s", (wid,)
+    ).fetchone()[0]
+
+
+@pytest.mark.parametrize("applied", [False, True])
+def test_refusals_and_folded_items_get_their_own_status_once_0155_is_applied(
+    conn, applied
+):
+    """2026-12-25: 70 of 263 'dead' rows were refusals and folded items. Before the migration the code still writes dead."""
+    if applied:
+        _apply_0155(conn)
+    refused, folded = ("refused", "superseded") if applied else ("dead", "dead")
+    # a permanent refusal in a worker
+    wid = _queued(conn, "1")
+    item = worker.claim(conn, who="w")
+    out = worker.fail(conn, item, worker.Permanent("no ticker", "cohort_no_ticker"), 3)
+    assert out == refused and _status(conn, wid) == refused
+    assert (
+        conn.execute("select count(*) from ops.work_dead_letter").fetchone()[0] == 1
+    )  # the dead letter is kept as before
+    # an excluded company retired by the planner
+    wid = _queued(conn, "2")
+    planner.retire_excluded(conn, {"2": "excluded: trust"})
+    assert _status(conn, wid) == refused
+    # an item folded into the queued one
+    running = _queued(conn, "3")
+    item = worker.claim(conn, who="w")
+    assert item.id == running
+    _queued(conn, "3", "blocked_on_ingest")
+    assert (
+        worker.fail(conn, item, worker.Transient("pooler"), 3, backoff_base=0)
+        == "superseded"
+    )
+    assert _status(conn, running) == folded
+    # an ordinary permanent error stays dead
+    wid = _queued(conn, "10")
+    item = worker.claim(conn, who="w", ciks=["10"])
+    assert worker.fail(conn, item, worker.Permanent("bug", "worker_bug"), 3) == "dead"
+
+
+def test_0155_moves_the_existing_rows(conn):
+    ids = [
+        _queued(conn, cik, "dead", cls)
+        for cik, cls in (
+            ("1", "cohort_excluded"),
+            ("2", "cohort_no_ticker"),
+            ("3", "superseded"),
+            ("10", "transient"),
+        )
+    ]
+    _apply_0155(conn)
+    assert [_status(conn, i) for i in ids] == [
+        "refused",
+        "refused",
+        "superseded",
+        "dead",
+    ]
 
 
 @pytest.mark.parametrize("write", ["checkpoint", "finish", "fail"])

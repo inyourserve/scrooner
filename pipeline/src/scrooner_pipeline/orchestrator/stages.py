@@ -33,6 +33,7 @@ from pathlib import Path
 
 from scrooner_pipeline.common import handoff
 from scrooner_pipeline.common.rule_flags import rule_enabled
+from scrooner_pipeline.fsn_store import expectation
 from scrooner_pipeline.mapper.shown_source import SHOWN_CELL_PATH_RULE
 
 from . import cohort
@@ -433,7 +434,9 @@ class FlowRunner:
             )
         data = json.loads(report.read_text())
         selected = {f["accession"] for f in data.get("filings", [])}
-        expected = sorted(selected | _accessions(item.versions))
+        asked = selected | _accessions(item.versions)
+        # filings with no XBRL are recorded with their evidence (fsn_store/expectation.py): nothing to wait for
+        expected = sorted(asked - expectation.recorded(self.conn, sorted(asked)))
         have = {
             r[0]
             for r in self.conn.execute(

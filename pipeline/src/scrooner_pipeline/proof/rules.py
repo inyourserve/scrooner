@@ -140,7 +140,7 @@ RULES: dict[str, Rule] = {
         # the flag proof.independent_reading@1, so its key exists only on rows proved with the flag
         Rule(
             "independent_reading",
-            1,
+            2,
             legacy_version=0,
             check_keys=("independent_reading",),
             applies=_never,

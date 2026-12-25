@@ -30,6 +30,7 @@ from typing import Any, Callable
 import structlog
 
 from scrooner_pipeline.common.company_filings import core_filings_cte
+from scrooner_pipeline.fsn_store import expectation
 from scrooner_pipeline.fsn_store.company_dir import PERIODIC_FORMS, TABLES
 from scrooner_pipeline.fsn_store.xbrl_fsn import (
     COLUMNS,
@@ -105,6 +106,11 @@ def candidates(conn: Any, ciks: list[str], since: date) -> list[Candidate]:
     conn.execute(f"set statement_timeout = '{STATEMENT_TIMEOUT}'")
     # First the few filings not in the store yet, then the shared membership rule for those alone. Running the
     # rule over every filing of 5,000 companies and filtering afterwards timed out every night.
+    no_xbrl = (
+        f" and {expectation.not_classified('fl.accession_number')}"
+        if expectation.has_table(conn, "ops.exception_queue")
+        else ""
+    )
     pending = conn.execute(
         """
         select fl.id, fl.company_id from core.filing fl
@@ -112,7 +118,8 @@ def candidates(conn: Any, ciks: list[str], since: date) -> list[Candidate]:
           and fl.filing_date >= %s
           and fl.period_of_report >= %s
           and not exists (select 1 from fsn.filing s where s.accession = fl.accession_number)
-        """,
+        """
+        + no_xbrl,
         (sorted(PERIODIC_FORMS), since, PERIOD_FLOOR),
     ).fetchall()
     if not pending:
