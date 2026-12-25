@@ -284,7 +284,9 @@ def apply_latest_print(rows, compfacts, filings=()):
             bparts = parse(b) if b['status'] in served and b.get('value') not in (None, '') else None
             # ...and the later filing resolves its own year with no element the own cell lacks (PFE FY2021: the own RevenueFromContract
             # 81,288 total became a part under a new Revenues total in the FY2023 10-K; same element, another line)
-            if sum(w * v for w, _, v, _ in mine) == D(r['value']) and all(len(facts.get(t, ())) == 1 for _, t, _, _ in mine) \
+            # X173: an own equity cell read through a StockholdersEquity node that is total equity (equity_total_tag_misuse) never re-reads its
+            # parts from a later column: the later filing may tag the same element as the parent line (XPO FY2015: 2,717.1 is already parent)
+            if 'equity_total_tag_misuse' not in (r.get('flags') or '') and sum(w * v for w, _, v, _ in mine) == D(r['value']) and all(len(facts.get(t, ())) == 1 for _, t, _, _ in mine) \
                     and all(t.split('[')[0] in face_tags.get(b['accession'], ()) for _, t, _, l in mine if l.startswith('R')) \
                     and bparts is not None and {t for _, t, _, _ in bparts} <= {t for _, t, _, _ in mine}:
                 parts, sgn = mine, 1

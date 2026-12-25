@@ -225,6 +225,10 @@ def resolve_cf(f, notes):
     pick = com or tot or ([] if ncom else (cus if len(cus) == 1 else []))
     if pick:   # declared but not paid (a non-cash disclosure) and a distribution to an affiliate are never the common cash dividend
         pick = [l for l in pick if not DIV_NONCASH.search(l['lb'] or '') and not re.search(r'(?i)\bto (an )?affiliates?\b', l['lb'] or '')]
+    # X175: a line whose own label names preferred (and not common) is never part of the common dividend, also when a common line is
+    # printed beside it (APO 'Dividends to Preferred Stockholders' under PaymentsOfCapitalDistribution next to 'Dividends paid')
+    if len(pick) > 1 and any(re.search(r'(?i)preferred', l['lb'] or '') and not re.search(r'(?i)common', l['lb'] or '') for l in pick):
+        pick = [l for l in pick if not (re.search(r'(?i)preferred', l['lb'] or '') and not re.search(r'(?i)common', l['lb'] or ''))] or pick
     if pick and all(re.search(r'(?i)preferred', l['lb'] or '') and not re.search(r'(?i)common', l['lb'] or '') for l in pick):
         put('dividends_paid', 'not_presented', '', None, fmt(pick), f"the financing dividend line '{pick[0]['lb']}' is preferred dividends; no common dividend line", flags='dividends_preferred_only'); pick = None
     elif pick and any(DIV_UNITS.search(l['lb'] or '') for l in pick):
