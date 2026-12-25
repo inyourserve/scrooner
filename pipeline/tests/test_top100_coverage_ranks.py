@@ -87,7 +87,19 @@ class _Conn:
         return _Cur()
 
 
-def test_rank_500_company_without_docmap_gets_open_cells(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("resolver", "code"),
+    [(None, t100.NO_DOCMAP), (t100.gr.Company((), ()), t100.gr.COMPANY_NOT_RESOLVED)],
+)
+def test_rank_500_company_without_docmap_gets_open_cells(
+    tmp_path, monkeypatch, resolver, code
+):
+    # audit row 13: the cell names its cause when the resolver output can say it; no_docmap is only the residual
+    monkeypatch.setattr(
+        t100.gr,
+        "load_companies",
+        lambda conn, ids, path: {} if resolver is None else dict.fromkeys(ids, resolver),
+    )
     s = _shards(tmp_path)
     (co,) = t100.universe(s, ranks=(500, 500))
     reads = tmp_path / "reads"  # no docmap for T500
@@ -110,7 +122,7 @@ def test_rank_500_company_without_docmap_gets_open_cells(tmp_path, monkeypatch):
     assert rows, "a rank-500 company with no docmap must still get cells"
     assert {r["company_id"] for r in rows} == {co.company_id}
     assert {r["docmap_status"] for r in rows} == {t100.NO_DOCMAP}
-    assert {(r["class"], r["reason_code"]) for r in rows} == {("BLANK", t100.NO_DOCMAP)}
+    assert {(r["class"], r["reason_code"]) for r in rows} == {("BLANK", code)}
     assert {r["display"] for r in rows} <= {"OPEN", t100.HIDDEN_ROW, t100.HIDDEN_YEAR}
     assert "revenue" in {r["data_point"] for r in rows}
     assert "TEMPLATE_FROM_REGISTRY" in notes[co.company_id]

@@ -1,0 +1,73 @@
+"""Population audit 2026-12-21, cells still served wrong on 2026-12-25 under the current rules (X200 on). Each fixture is the
+real filing's lines (FSN extract format 'stmt|report|line|tag|custom|negating|prole|label|value').
+Run: python3 -m pytest data-team/tags/line_map/tools/test_audit_1225_served_wrong.py"""
+import os, sys
+from decimal import Decimal as D
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'pipeline', 'src'))
+import resolve_cf
+
+
+def filing(st, rows, calc='', a='0000000001-25-000001', p='2025-12-31'):
+    """rows: (line, tag, custom, negating, label, value); all on one report."""
+    lines = '~'.join(f"{st}|7|{n}|{t}|{int(c)}|{int(neg)}||{lb}|{'' if v is None else v}" for n, t, c, neg, lb, v in sorted(rows))
+    return dict(cik='1', a=a, p=p, fd='2026-02-01', lines=lines, calc=calc)
+
+
+CF_TOTALS = [(27, 'NetCashProvidedByUsedInOperatingActivities', False, False, 'Net cash used in operating activities', -100),
+             (40, 'NetCashProvidedByUsedInInvestingActivities', False, False, 'Net cash used in investing activities', -100),
+             (50, 'NetCashProvidedByUsedInFinancingActivities', False, False, 'Net cash provided by financing activities', 100)]
+
+
+# ---- X200 GTBP FY2022 10-K (0001493152-23-009812) R7 lines 4-6
+def test_x200_sbc_lines_naming_recipients_are_summed():
+    f = filing('CF', [(4, 'StockBasedCompensationConsultantsAndResearchAndDevelopment', True, False, 'Stock based compensation  consultants and research and development', 2522000),
+                      (5, 'StockBasedCompensationOfficersEmployeesAndBoardOfDirectors', True, False, 'Stock based compensation - officers, employees and board of directors', 2092000),
+                      (6, 'StockBasedCompensationVestedStockOptions', True, False, 'Stock based compensation - vested stock options', 3032000)] + CF_TOTALS)
+    r = resolve_cf.resolve_cf(f, {})['sbc']
+    assert r['status'] == 'component_sum' and r['value'] == D(7646000)
+
+
+def test_x200_sbc_line_naming_another_item_is_not_summed():
+    f = filing('CF', [(4, 'ShareBasedCompensation', False, False, 'Stock-based compensation', 10),
+                      (5, 'x_SbcAndDepreciation', True, False, 'Stock based compensation and depreciation', 99)] + CF_TOTALS)
+    r = resolve_cf.resolve_cf(f, {})['sbc']
+    assert r['status'] == 'mapped' and r['value'] == D(10)
+
+
+# ---- X201 HIW FY2025 10-K (0000921082-26-000005) R9 lines 32-35
+def test_x201_capex_is_held_when_a_mixed_tenant_improvement_line_sits_beside_other_lines():
+    f = filing('CF', [(32, 'PaymentsToAcquireRealEstate', False, False, 'Investments in acquired real estate and related intangible assets, net of cash acquired', 441522000),
+                      (33, 'PaymentsToDevelopRealEstateAssets', False, False, 'Investments in development in-process', 3944000),
+                      (34, 'PaymentsForLeasingCostsCommissionsAndTenantImprovements', False, False, 'Investments in tenant improvements and deferred leasing costs', 154960000),
+                      (35, 'PaymentsForBuildingImprovements', True, False, 'Investments in building improvements', 45790000)] + CF_TOTALS)
+    r = resolve_cf.resolve_cf(f, {})['capex']
+    assert r['status'] == 'combined' and r['value'] is None and 'combined_leasing_costs' in r['flags']
+
+
+# ---- X202 PFLT: the FY2023 10-K (0000950170-23-068908) R2 lines 16-18 filled FY2022 accounts receivable with its distribution line
+def test_x202_distribution_receivable_is_never_accounts_receivable():
+    import resolve_bs
+    f = filing('BS', [(16, 'InterestReceivable', False, False, 'Interest receivable', 10423000),
+                      (17, 'ReceivableInvestmentSale', False, False, 'Receivable for investments sold', 0),
+                      (18, 'DistributionsReceivable', True, False, 'Distribution receivable', 565000),
+                      (30, 'Assets', False, False, 'Total assets', 1000000000)])
+    assert resolve_bs.resolve_family(f, {})['accounts_receivable']['status'] == 'not_presented'
+    from scrooner_pipeline.mapper.cell_rules import non_trade_receivable
+    assert not non_trade_receivable('Accounts, notes and dividends receivable, net')
+
+
+# ---- X203 SSRM FY2020 10-K (0001193125-21-099112) R3 lines 11-17
+def test_x203_every_non_interest_line_beside_the_labelled_other_line_counts():
+    import resolve_is
+    rows = [(11, 'ProfitLossFromOperatingActivities', False, False, 'Operating income (loss)', 202713000),
+            (12, 'FinanceIncome', False, False, 'Interest and other finance income', 6545000),
+            (13, 'FinanceCosts', False, True, 'Interest expense and other finance costs', 26787000),
+            (14, 'LossOnRedemptionOfConvertibleDebt', True, True, 'Loss on redemption of convertible debt', 0),
+            (15, 'NonoperatingIncomeExpenses', True, False, 'Other income (expense)', 2605000),
+            (16, 'GainsLossesOnExchangeDifferencesOnTranslationRecognisedInProfitOrLoss', False, False, 'Foreign exchange loss', -3755000),
+            (17, 'ProfitLossBeforeTax', False, False, 'Income before income taxes', 181321000)]
+    calc = '~'.join(f"1|ProfitLossBeforeTax|{t}|{w}" for t, w in (('ProfitLossFromOperatingActivities', 1), ('FinanceIncome', 1), ('FinanceCosts', -1),
+                    ('NonoperatingIncomeExpenses', 1), ('GainsLossesOnExchangeDifferencesOnTranslationRecognisedInProfitOrLoss', 1)))
+    r = resolve_is.resolve(filing('IS', rows, calc), {})['other_income_expense_net']
+    assert r['status'] == 'component_sum' and r['value'] == D(-1150000), r

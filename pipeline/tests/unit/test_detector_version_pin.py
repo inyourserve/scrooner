@@ -105,7 +105,9 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # 2026-12-25 (merge): also common/authority.py FaceIndex.statement_filing answers from a column index instead of walking
 # every print (speed only). Same filing: tests/unit/test_statement_filing_index.py compares it with the walk, and one
 # company's 1,707 proof rows (CIK 0000882184) came out identical before and after.
-PINNED_HASH = "67ca9858d21d63232ef7f60d7ca100b371a706044a2c5a6b7bbc6052db192b6b"
+# 2026-12-25 (audit row 27): re-pinned at the same floor; prove.py imports TEXT_NOT_STORED. The verdicts that change are
+# rules stated_zero and text_stated (v2), which own the changed code and select exactly their own cells.
+PINNED_HASH = "b3a2dcebf932c3a1e5f134725ebe0593bf68019d3be1e3de5b50dbff3a4e4a2e"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "perimeter": (
@@ -177,12 +179,12 @@ RULE_PINS = {
         "a0680a9dd345c1e43f261f5a685ac97466d047564527d875e30ff4e55918d364",
     ),
     "stated_zero": (
-        1,
-        "c69cb33c7d31bdd099334c657ac49296a6c3a9150c0e69466be406db9fdc6b5f",
+        2,
+        "5dc5bf96d902ea01c6c04d749e32e143108baa75e1e80012cb5d758b9681eb80",
     ),
     "text_stated": (
-        1,
-        "4c0d6c12693cd5225b11b41d775bc64af17234db1efd2e27390d14320abd2059",
+        2,
+        "9baefb34e5e3fd4bca1204e7a2bbafe0f043ce2a506d40c931cb8ed60d091d6d",
     ),
     "cf_period_column": (
         1,
@@ -231,8 +233,8 @@ RULE_VERSIONS = {
     "printed_zero_note": 1,
     "element_family": 1,
     "split_parts": 2,
-    "stated_zero": 1,
-    "text_stated": 1,
+    "stated_zero": 2,
+    "text_stated": 2,
     "debt_composition": 1,
     "identity_costs_and_expenses": 1,
     "perimeter_family_total": 3,

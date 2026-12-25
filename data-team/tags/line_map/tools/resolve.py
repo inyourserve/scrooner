@@ -163,20 +163,24 @@ def resolve(f):
         EQC = re.compile(r'^(CommonStock|AdditionalPaidInCapital|RetainedEarnings|AccumulatedOtherComprehensive|TreasuryStock|PreferredStockValue|StockholdersEquity|MinorityInterest|PartnersCapital|MembersEquity|LimitedLiabilityCompany)')
         def is_eq(c): return bool(EQC.match(c)) or (eqhdr is not None and c in by and by[c]['ln'] > eqhdr)
         def subtotal(c): return c in arcs and len(children(arcs, c, onbs) or []) >= 2
+        def before_tsy(c, tsy_sibling): return 'BeforeTreasury' in c or (tsy_sibling and not any(x.startswith('TreasuryStock') for x, _ in (children(arcs, c, onbs) or [])))
         # parent equity = the equity subtotal node (has its own calc children), never a component line
         eqp = None
         eq_combined = False
         if 'StockholdersEquity' in by: eqp = 'StockholdersEquity'
         elif eq_incl in by:
             sub = children(arcs, eq_incl, onbs) or []
-            def eqtotal(c): return c in by and subtotal(c) and not re.match(r'^(AccumulatedOther|RetainedEarnings|CommonStock|AdditionalPaid|Treasury|Preferred)', c) and 'Noncontrolling' not in c and c != 'MinorityInterest'
+            # X173 (MRSH FY2014): a subtotal that sits before treasury stock (its element says so, or treasury stock is its sibling under the
+            # total) is not parent equity: parent equity is then total equity - NCI, or the printed parent line
+            _pre_tsy = any(c.startswith('TreasuryStock') for c, w in sub)
+            def eqtotal(c): return c in by and subtotal(c) and not re.match(r'^(AccumulatedOther|RetainedEarnings|CommonStock|AdditionalPaid|Treasury|Preferred)', c) and 'Noncontrolling' not in c and c != 'MinorityInterest' and not before_tsy(c, _pre_tsy)
             eqp = next((c for c, w in sub if eqtotal(c)), None)
             if eqp is None:
                 nci = [c for c in by if re.search(r'Noncontrolling|MinorityInterest', c) and c != eq_incl and by[c]['val']]
                 if nci: eq_combined = True   # parent equity not printed apart from NCI
                 else: eqp = eq_incl          # no NCI on the face: the printed equity total is the parent equity
         if eqp is None and not eq_combined:
-            eqc = [c for c, w in chf if is_eq(c) and subtotal(c) and c != eq_incl]
+            eqc = [c for c, w in chf if is_eq(c) and subtotal(c) and c != eq_incl and not before_tsy(c, any(x.startswith('TreasuryStock') for x, _ in chf))]
             eqp = eqc[0] if eqc else None
         if eq_combined:
             ncis = [c for c in by if re.search(r'Noncontrolling|MinorityInterest', c) and c != eq_incl and by[c]['val'] and 'Redeemable' not in c and 'Temporary' not in c and by[c]['ln'] < by[eq_incl]['ln']]
@@ -186,6 +190,26 @@ def resolve(f):
                     f"parent equity not printed: {eq_incl} {by[eq_incl]['val']} - {'+'.join(ncis)} (same filing; Dhairya ruling 2026-11-13: parent equity excludes NCI)", 'DERIVED;equity_parent_derived')
             else:
                 put('stockholders_equity', 'combined', [], None, f"parent equity not printed: only {eq_incl} (includes NCI) on the face")
+        # X173: the filer tags its TOTAL equity line StockholdersEquity and hangs the NCI under it in the calc tree (STLD 'Total equity' =
+        # 'Total Steel Dynamics equity' + NCI; AR, WCC, RDNT, FRHC). A node with a valued NCI calc child is a total including NCI: parent equity
+        # is the printed sibling that ties to node - NCI, else node - NCI (derived, same filing). Never when a printed total above it ties to
+        # node + NCI (then the node is the parent line and the calc arc is the filer's error, WPC/XPO).
+        if eqp and eqp in by and eqp != eq_incl:
+            _kids = [(c, w) for c, w in (children(arcs, eqp, onbs) or []) if c in by and by[c]['val'] is not None]
+            _nci = [c for c, w in _kids if w > 0 and re.search(r'Noncontrolling|MinorityInterest', c) and not c.startswith('StockholdersEquityIncluding') and by[c]['val']
+                    and not re.search(r'Redeemable|Temporary', c)]
+            if _nci:
+                _tot, _ns = by[eqp]['val'], sum(by[c]['val'] for c in _nci)
+                _above = any(l['val'] is not None and l['tag'] != eqp and l['tag'].startswith('StockholdersEquityIncluding') and abs(l['val'] - (_tot + _ns)) <= tol(l['val'], _tot + _ns) for l in bs)
+                if not _above:
+                    _par = [c for c, w in _kids if c not in _nci and w > 0 and abs(by[c]['val'] - (_tot - _ns)) <= tol(by[c]['val'], _tot - _ns)]
+                    if _par:
+                        e = by[_par[0]]; put('stockholders_equity', 'mapped', [dict(node(e, 'parent equity'), st='BS')], e['val'],
+                            f"BS R{e['rep']} line {e['ln']}: the filer's {eqp} line is total equity (it carries NCI {'+'.join(_nci)} as a calc child); parent equity is the sibling that ties to it - NCI (X173)", 'equity_total_tag_misuse')
+                    else:
+                        put('stockholders_equity', 'derived', [dict(node(by[eqp], ''), st='BS')] + [dict(node(by[c], ''), st='BS', neg=True) for c in _nci], _tot - _ns,
+                            f"parent equity not printed: {eqp} {_tot} carries NCI {'+'.join(_nci)} as a calc child, so it is total equity: {_tot} - {_ns} (same filing; X173, ruling 2026-11-13)", 'DERIVED;equity_parent_derived;equity_total_tag_misuse')
+                    eqp = None
         if eqp:
             e = by[eqp]; put('stockholders_equity', 'mapped', [dict(node(e, 'parent equity'), st='BS')], e['val'], f"BS R{e['rep']} line {e['ln']}: parent-equity node{' under ' + eq_incl if eq_incl in by else ' under ' + lse['tag']}")
         if liab:
@@ -406,6 +430,16 @@ def resolve(f):
         k = kids(after['tag'])
         tx = [iby[c] for c, w in k if w < 0 and 'IncomeTax' in c]
         pt = [iby[c] for c, w in k if w > 0 and 'BeforeIncomeTax' in c] or [iby[c] for c, w in k if w > 0]
+        # X174: with no 'BeforeIncomeTax' child, the lone +1 child of the net-income node is the pretax line only when its own element or
+        # label says so (PYPL prints 'Income before income taxes' under IncomeLossAttributableToParent). A +1 child that names neither is another
+        # line (OXY FY2015: the 317M income from discontinued operations): the pretax line is then the face line whose element or label names
+        # 'before ... tax' (never discontinued / equity-method / foreign / comprehensive), else the child stays as before.
+        _PT_TAG, _PT_LB = r'BeforeIncomeTax|BeforeTax|PretaxIncome|BeforeProvision', r'(?i)before (provision for |benefit from )?(income )?tax|pre-?tax'
+        _is_pt = lambda l: bool(re.search(_PT_TAG, l['tag']) or re.search(_PT_LB, l['lb'] or ''))
+        if len(pt) == 1 and not _is_pt(pt[0]):
+            _alt = [l for l in sorted(iby.values(), key=lambda l: l['ln']) if l['val'] is not None and _is_pt(l)
+                    and not re.search(r'(?i)discontinued|equity.method|foreign|comprehensive', l['tag'] + (l['lb'] or ''))]
+            if len(_alt) >= 1: pt = _alt[-1:]
         if tx: put('income_tax_expense', 'mapped', [dict(node(tx[0], ''), st='IS')], tx[0]['val'], f"IS: -1 child of {after['tag']}")
         if len(pt) == 1: put('income_before_tax', 'mapped', [dict(node(pt[0], ''), st='IS')], pt[0]['val'], f"IS: +1 child of {after['tag']}")
     # ---------------- cash flow

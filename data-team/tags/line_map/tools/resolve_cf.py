@@ -92,6 +92,18 @@ BUY_NET = re.compile(r'(?i)(sales?|dispositions?|issuances?)\s*\(purchases?\)|pu
 SBC_NOT = re.compile(r'(?i)\btax|withh|proceeds|payments? (for|of)|excess|liabilit|cash[- ]settled|capitali[sz]ed|accrued|per share|unrecogni')
 SBC_FACE_TAGS = {'ShareBasedPaymentArrangementExpenseNetOfCashAcquisitionSBC'}   # ESTC FY2022 face line 'Stock-based compensation expense, net of amounts capitalized' (the capitalized part is already out of the printed amount)
 SBC_LABEL = re.compile(r'(?i)(stock|share|equity)[- ]based (compensation|payment)|stock compensation')
+# X200 (population audit 2026-12-21, GTBP FY2022 0001493152-23-009812 R7:4-6): 'Stock based compensation - consultants and research and
+# development' and '... - officers, employees and board of directors' have 'And' in their element names but name only WHO or WHICH
+# FUNCTION the expense belongs to. Such a line is part of the add-back; a line naming another item ('... and depreciation') is not.
+SBC_RECIPIENT_WORDS = frozenset(('consultants consultant research development officers officer employees employee non nonemployees '
+                                 'directors director board of the and to for issued vested stock options option restricted units awards '
+                                 'services service general administrative expense management advisors').split())
+
+
+def sbc_recipient_tail(label):
+    """True when the label starts with the share-based compensation phrase and every later word only names recipients or functions."""
+    m = SBC_LABEL.match((label or '').strip())
+    return bool(m) and all(w in SBC_RECIPIENT_WORDS for w in re.findall(r'[a-z]+', label.strip()[m.end():].lower()))
 WC = {
     'cf_ar_change': dict(fam=['IncreaseDecreaseInAccountsReceivable', 'IncreaseDecreaseInReceivables', 'IncreaseDecreaseInAccountsAndOtherReceivables', 'IncreaseDecreaseInAccountsAndNotesReceivable'],
                          comb=['IncreaseDecreaseInAccountsReceivableAndOtherOperatingAssets', 'IncreaseDecreaseInReceivablesAndOtherAssets'], label=r'(?i)^(trade |accounts |net )?(accounts )?receivables?[ ,]*(net)?$|^(increase|decrease|change).*receivable'),
@@ -250,8 +262,11 @@ def resolve_cf(f, notes):
         put('capex', 'combined', '+'.join(l['tag'] for l in mixed), None, fmt(mixed), f"CF investing prints '{mixed[0]['lb']}': investment real estate and equipment in one line; ruling pending (combined_investment_re)", flags='combined_investment_re')
     elif lease_mix:
         put('capex', 'combined', '+'.join(l['tag'] for l in lease_mix), None, fmt(lease_mix), f"CF investing prints '{lease_mix[0]['lb']}': leasing costs (not capex) and capital expenditures in one line: combined", flags='combined_leasing_costs')
-    elif ti_mixed and not mem:
-        put('capex', 'combined', '+'.join(l['tag'] for l in ti_mixed), None, fmt(ti_mixed), f"CF investing prints '{ti_mixed[0]['lb']}': tenant improvements and leasing commissions / lease costs in one line (commissions are not capex): combined", flags='combined_leasing_costs')
+    elif ti_mixed:
+        # X201 (population audit 2026-12-21, HIW FY2025 R9 line 34 'Investments in tenant improvements and deferred leasing costs'
+        # 154,960 beside development 3,944 and building improvements 45,790): tenant improvements are capex and the line cannot be
+        # split, so the other lines alone are an incomplete sum, never the total (supersedes X192's exclusion beside other lines)
+        put('capex', 'combined', '+'.join(l['tag'] for l in ti_mixed), None, fmt(ti_mixed), f"CF investing prints '{ti_mixed[0]['lb']}': tenant improvements and leasing commissions / lease costs in one line (commissions are not capex): combined; the other capital lines alone would be an incomplete total", flags='combined_leasing_costs')
     elif cmb and len(cmb) == len(mem):   # NEE: a combined segment line beside other capex lines stays in the sum (Dhairya ruling: NEE capex = sum of the segment lines); PSX 'Capital expenditures and investments': capex printed together with investments in affiliates (founder ruling 2026-11-01 item 3: a combined line is never one concept)
         put('capex', 'combined', '+'.join(l['tag'] for l in cmb), None, fmt(cmb), "CF investing section: the capital-purchase line also holds investments ('" + cmb[0]['lb'] + "'): combined")
     elif mem and (gap := [l for l in cf if sections(cf).get(l['ln']) == 'I' and l['val'] is None and l['tag'] in CORE_PPE and not HARD_NOT.search(l['lb'] or '') and has_member_facts(f, l['tag'])]):   # a dash line has no facts (GLW 2020)
@@ -323,6 +338,10 @@ def resolve_cf(f, notes):
     pick = com or tot or ([] if ncom else (cus if len(cus) == 1 else []))
     if pick:   # declared but not paid (a non-cash disclosure) and a distribution to an affiliate are never the common cash dividend
         pick = [l for l in pick if not DIV_NONCASH.search(l['lb'] or '') and not re.search(r'(?i)\bto (an )?affiliates?\b', l['lb'] or '')]
+    # X175: a line whose own label names preferred (and not common) is never part of the common dividend, also when a common line is
+    # printed beside it (APO 'Dividends to Preferred Stockholders' under PaymentsOfCapitalDistribution next to 'Dividends paid')
+    if len(pick) > 1 and any(re.search(r'(?i)preferred', l['lb'] or '') and not re.search(r'(?i)common', l['lb'] or '') for l in pick):
+        pick = [l for l in pick if not (re.search(r'(?i)preferred', l['lb'] or '') and not re.search(r'(?i)common', l['lb'] or ''))] or pick
     if pick and all(re.search(r'(?i)preferred', l['lb'] or '') and not re.search(r'(?i)common', l['lb'] or '') for l in pick):
         put('dividends_paid', 'not_presented', '', None, fmt(pick), f"the financing dividend line '{pick[0]['lb']}' is preferred dividends; no common dividend line", flags='dividends_preferred_only'); pick = None
     elif pick and any(DIV_UNITS.search(l['lb'] or '') for l in pick):
@@ -357,7 +376,8 @@ def resolve_cf(f, notes):
     # label names stock/share-based compensation is part of the add-back; they are summed (component_sum, flag sbc_multi_line). A line that
     # is the calc parent of another member is the total and is never summed with its parts; tax-benefit, withholding and proceeds lines are
     # not the expense.
-    sbx = [l for l in op if l['custom'] and SBC_LABEL.search(l['lb'] or '') and not SBC_NOT.search(l['lb'] or '') and not re.search(r'And', re.sub(r'ShareBased|StockBased', '', l['tag']))]
+    sbx = [l for l in op if l['custom'] and SBC_LABEL.search(l['lb'] or '') and not SBC_NOT.search(l['lb'] or '')
+           and (not re.search(r'And', re.sub(r'ShareBased|StockBased', '', l['tag'])) or sbc_recipient_tail(l['lb']))]
     # ESTC FY2022: a face SBC line in the operating section always wins over note facts (SBC_FACE_TAGS, label 'net of amounts capitalized' is the printed expense)
     sbx += [l for l in op if l['tag'] in SBC_FACE_TAGS and l not in sbx]
     if not sb:

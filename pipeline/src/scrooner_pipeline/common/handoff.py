@@ -19,23 +19,36 @@ Storage (hydrate replaces a differing git file). A missing or damaged object rai
 files/exists/ensure never overwrite a file that is present (it may be a writer's unpublished output); they warn when its
 size differs from the pointer.
 
-Stdlib only. CLI: python3 pipeline/src/scrooner_pipeline/common/handoff.py hydrate [set...]
+Writers (rule handoff.storage@1, default off; common/rule_flags.py): publish() uploads every object first and only then
+writes the pointers, so a failed upload leaves the manifest unchanged; write() is the one call that adds or removes a
+company's file in either mode. With the rule off and pointers present a writer is refused: git files it committed would
+be ignored by every reader.
+
+Stdlib only. CLI (python3 pipeline/src/scrooner_pipeline/common/handoff.py ...):
+  hydrate [set...]
+  mode SET                        "storage" or "git"
+  publish SET (--dirty | --all)   upload and point; prints the pointer files to commit
+  write SET NAME (--from FILE | --delete)   prints the paths to `git add` (none: nothing changed)
+  exists SET NAME                 exit 0 when the file is part of the set
 """
 
 from __future__ import annotations
 
+import csv
 import fnmatch
+import io
 import json
+import os
 import subprocess
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 if __package__ in (None, ""):  # run as a script
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from scrooner_pipeline.common import repo_archive
+from scrooner_pipeline.common import repo_archive, rule_flags
 
 ROOT = repo_archive.ROOT
 SETS = {
@@ -43,6 +56,7 @@ SETS = {
     "open-shown": "data-team/strategy/open-shown",
 }
 POINTERS = "data-team/strategy/handoff"
+RULE = "handoff.storage@1"
 WORKERS = 8
 _logged: set[tuple[str, int]] = set()
 
@@ -226,12 +240,154 @@ def read_at(root: Path, rev: str, set_name: str, name: str) -> str | None:
     return None if body is None else body.decode("utf-8")
 
 
-def main(argv: list[str]) -> int:
-    if not argv or argv[0] != "hydrate" or any(s not in SETS for s in argv[1:]):
+def dirty(root: Path, set_name: str) -> list[str]:
+    """Names of the files on disk that the manifest does not describe: a pointed file with other bytes, or an unpointed
+    file git does not hold as it is (modified, new, or ignored once the directory has left git)."""
+    directory = Path(root) / SETS[set_name]
+    if not directory.is_dir():
+        return []
+    status = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=all", "--ignored", "--"]
+        + [SETS[set_name]],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    changed = {Path(line[3:].strip('"')).name for line in status.splitlines()}
+    held = pointers(root, set_name)
+    out = []
+    for p in sorted(directory.glob("*.csv")):
+        ptr = held.get(p.name)
+        if ptr is None:
+            if p.name in changed:
+                out.append(p.name)
+        elif ptr.get("deleted") or repo_archive.sha256(p) != ptr["sha256"]:
+            out.append(p.name)
+    return out
+
+
+def _write_pointer(root: Path, set_name: str, name: str, ptr: dict) -> str:
+    f = pointer_path(root, set_name, name)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_name(f.name + ".part")
+    tmp.write_text(json.dumps(ptr, sort_keys=True) + "\n")
+    tmp.replace(f)
+    return f.relative_to(root).as_posix()
+
+
+def _rules_version(body: bytes) -> str | None:
+    first = next(csv.DictReader(io.StringIO(body.decode("utf-8"))), None)
+    return (first or {}).get("resolver_version") or None
+
+
+def publish(root: Path, set_name: str, names: Iterable[str]) -> list[str]:
+    """Upload these files of the set and point the manifest at them; returns the pointer files that changed."""
+    root = Path(root)
+    wanted = []
+    for name in sorted(set(names)):
+        body = (root / SETS[set_name] / name).read_bytes()
+        ptr = {
+            "sha256": repo_archive.hashlib.sha256(body).hexdigest(),
+            "bytes": len(body),
+        }
+        if version := _rules_version(body):
+            ptr["rules_version"] = version
+        if pointer(root, set_name, name) != ptr:
+            wanted.append((name, ptr, body))
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        list(pool.map(lambda w: repo_archive.put_object(w[2]), wanted))
+    return [_write_pointer(root, set_name, name, ptr) for name, ptr, _ in wanted]
+
+
+def writer_mode(
+    root: Path, set_name: str, environ: Mapping[str, str] | None = None
+) -> str:
+    """ "storage" when the rule is on, else "git". Raises when the rule is off but the manifest already holds files."""
+    if rule_flags.rule_enabled(RULE, os.environ if environ is None else environ):
+        return "storage"
+    if pointers(root, set_name):
+        raise RuntimeError(
+            f"handoff: {set_name} has manifest entries but {RULE} is off for this writer: files it commits to git would "
+            "be ignored by every reader. Switch the rule on for this workflow."
+        )
+    return "git"
+
+
+def write(
+    root: Path,
+    set_name: str,
+    name: str,
+    source: Path | None,
+    environ: Mapping[str, str] | None = None,
+) -> list[str]:
+    """Add or replace (source) or remove (None) one file of a set; returns the repo paths to `git add`."""
+    root = Path(root)
+    rel = f"{SETS[set_name]}/{name}"
+    target = root / rel
+    mode = writer_mode(root, set_name, environ)
+    if source is not None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(Path(source).read_bytes())
+        return [rel] if mode == "git" else publish(root, set_name, [name])
+    if mode == "git":
+        if not target.is_file():
+            return []
+        target.unlink()
+        return [rel]
+    paths = []
+    if pointer(root, set_name, name) != {"deleted": True}:
+        paths.append(_write_pointer(root, set_name, name, {"deleted": True}))
+    target.unlink(missing_ok=True)
+    tracked = subprocess.run(
+        ["git", "ls-files", "--", rel],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return paths + ([rel] if tracked else [])
+
+
+def main(argv: list[str], root: Path = ROOT) -> int:
+    cmd, args = (argv[0], argv[1:]) if argv else ("", [])
+    if cmd == "hydrate" and all(s in SETS for s in args):
+        for set_name, c in hydrate(root, args or None).items():
+            print(f"handoff: {set_name}: " + " ".join(f"{k}={v}" for k, v in c.items()))
+    elif cmd == "mode" and len(args) == 1 and args[0] in SETS:
+        print(writer_mode(root, args[0]))
+    elif (
+        cmd == "publish"
+        and len(args) == 2
+        and args[0] in SETS
+        and args[1] in ("--dirty", "--all")
+    ):
+        directory = root / SETS[args[0]]
+        names = (
+            dirty(root, args[0])
+            if args[1] == "--dirty"
+            else [p.name for p in directory.glob("*.csv")]
+        )
+        print("\n".join(publish(root, args[0], names)))
+    elif (
+        cmd == "write"
+        and len(args) in (3, 4)
+        and args[0] in SETS
+        and args[2:]
+        and (
+            args[2] == "--delete"
+            and len(args) == 3
+            or args[2] == "--from"
+            and len(args) == 4
+        )
+    ):
+        source = Path(args[3]) if args[2] == "--from" else None
+        print("\n".join(write(root, args[0], args[1], source)))
+    elif cmd == "exists" and len(args) == 2 and args[0] in SETS:
+        return 0 if exists(root / SETS[args[0]] / args[1]) else 1
+    else:
         print(__doc__)
         return 2
-    for set_name, c in hydrate(ROOT, argv[1:] or None).items():
-        print(f"handoff: {set_name}: " + " ".join(f"{k}={v}" for k, v in c.items()))
     return 0
 
 

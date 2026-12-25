@@ -228,7 +228,8 @@ def test_x192_tenant_improvements_are_capex_and_leasing_commissions_are_not():
     # the label form on a filer element beside the standard line; a commissions line stays out
     ppe = ('PaymentsForCapitalImprovements', 100, True, False, 'Capital improvements')
     assert _capex(ppe, ('x_Ti', 7, True, True, 'Leasing costs capitalized as improvements'))['value'] == D(107)
-    assert _capex(ppe, ('x_Lc', 7, True, True, 'Leasing commissions and tenant improvements'))['value'] == D(100)
+    # X201: beside other lines the mixed line still holds the cell (the others alone are an incomplete total)
+    assert _capex(ppe, ('x_Lc', 7, True, True, 'Leasing commissions and tenant improvements'))['status'] == 'combined'
     assert _capex(ppe, ('PaymentsForLeaseCommissions', 7, True, False, 'Leasing commissions'))['value'] == D(100)
     # the element alone is enough, whatever the label says
     assert _capex(ppe, ('PaymentsForTenantImprovements', 7, True, False, 'Tenant allowances'))['value'] == D(107)
