@@ -56,6 +56,7 @@ from decimal import Decimal
 import psycopg
 import structlog
 
+from scrooner_pipeline.mapper import shown_source
 from scrooner_pipeline.common.errors import log_error, safe_rollback
 
 logger = structlog.get_logger()
@@ -94,11 +95,11 @@ def _load_fy_facts(
     id_to_name = {v: k for k, v in concept_ids.items()}
     with conn.cursor() as cur:
         cur.execute(
-            """
+            f"""
             select cf.canonical_concept_id, p.fiscal_year, cf.value
-            from analytics.canonical_fact cf
+            from {shown_source.fact_relation()} cf
             join core.period p on p.id = cf.period_id
-            where cf.company_id = %s and cf.canonical_concept_id = any(%s) and p.fiscal_period = 'FY'
+            where cf.company_id = %s{shown_source.value_filter()} and cf.canonical_concept_id = any(%s) and p.fiscal_period = 'FY'
             """,
             (company_id, list(concept_ids.values())),
         )
@@ -222,11 +223,11 @@ def calculate_piotroski_for_company(
         # the same FY period row per doc 09's period-normalization design).
         with conn.cursor() as cur:
             cur.execute(
-                """
+                f"""
                 select p.start_date, p.end_date
-                from analytics.canonical_fact cf
+                from {shown_source.fact_relation()} cf
                 join core.period p on p.id = cf.period_id
-                where cf.company_id = %s and cf.canonical_concept_id = %s and p.fiscal_period = 'FY' and p.fiscal_year = %s
+                where cf.company_id = %s{shown_source.value_filter()} and cf.canonical_concept_id = %s and p.fiscal_period = 'FY' and p.fiscal_year = %s
                 limit 1
                 """,
                 (company_id, concept_ids["net_income"], fy),

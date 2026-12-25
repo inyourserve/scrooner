@@ -77,6 +77,7 @@ from scrooner_pipeline.mapper import bs_anchor, rule_flags
 from scrooner_pipeline.mapper.rule_flags import DECISIONS, GuardDecision
 from scrooner_pipeline.common.rule_flags import rule_enabled
 from scrooner_pipeline.mapper import quick_ratio_evidence, shown_inputs, shown_source
+from scrooner_pipeline.mapper.sector_templates import data_point_applies, sic_group
 from scrooner_pipeline.mapper.calculate_shapes import (
     CONCEPT_MATERIALITY_FLOORS,
     compute as _compute,
@@ -329,6 +330,34 @@ def _load_facts(conn: psycopg.Connection, company_id: int) -> dict:
     return _load_canonical_facts(conn, company_id)
 
 
+def _sector_group(conn: psycopg.Connection, company_id: int) -> str:
+    with conn.cursor() as cur:
+        cur.execute(
+            "select cik, sic_code from core.company where id = %s", (company_id,)
+        )
+        row = cur.fetchone()
+    cik, sic = row if row else ("", None)
+    return sic_group(cik, int(sic) if sic and sic.strip().isdigit() else None)
+
+
+def _shown_zero_block(
+    facts: dict, missing: dict[int, str], group: str, period_id: int, end
+) -> str | None:
+    """Why a zero_when_absent input missing from the shown cells may NOT be read as zero, or None when it may."""
+    for concept_id, name in sorted(missing.items(), key=lambda kv: kv[1]):
+        if not data_point_applies(name, group):
+            return f"not_applicable:{name}:{group}"
+        evidenced = any(
+            cid == concept_id
+            and cell.status == "NOT_PRESENTED"
+            and (pid == period_id or facts["periods"][pid][1] == end)
+            for (cid, pid), cell in facts.get("cells", {}).items()
+        )
+        if not evidenced:
+            return f"input_not_served:{name}"
+    return None
+
+
 def _record_w10_dry_run(
     company_id: int,
     metric_name: str,
@@ -371,6 +400,8 @@ def calculate_for_company(
         facts["by_end_date"],
         facts["periods"],
     )
+
+    group: str | None = None
 
     stats = {"computed": 0, "null": 0}
     rows: list[dict] = []
@@ -493,6 +524,21 @@ def calculate_for_company(
                             sorted(concept_id_to_name[c] for c in missing)
                         )
                     break
+                if missing and shown_path:
+                    # an unproven input is not a zero: only a line the filing does not present, in a sector
+                    # whose template has the line, counts as zero
+                    group = group or _sector_group(conn, company_id)
+                    evidence_reason = _shown_zero_block(
+                        facts,
+                        {c: concept_id_to_name[c] for c in missing},
+                        group,
+                        period_id,
+                        end,
+                    )
+                    if evidence_reason is not None:
+                        incomplete_role = role
+                        values_by_role.pop(role, None)
+                        break
                 if missing and inventory_rule_on:
                     # a missing inventory is a zero only where the filing says the line is not presented
                     if inventory_ctx is None:
