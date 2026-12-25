@@ -948,7 +948,9 @@ def test_rule_changes_takes_more_companies_than_the_flow_matrix_cap(lake, tmp_pa
     root = Path(__file__).parents[3]
     r = tmp_path / "r"
     (r / "scripts/ci").mkdir(parents=True)
-    (r / "pipeline").symlink_to(root / "pipeline")  # the script imports common.handoff from here
+    (r / "pipeline").symlink_to(
+        root / "pipeline"
+    )  # the script imports common.handoff from here
     (r / "scripts/ci/top100_changed.py").write_text(
         (root / "scripts/ci/top100_changed.py").read_text()
     )
