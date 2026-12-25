@@ -1768,7 +1768,7 @@ def load_direct_derived(
     path = sd.resolver_path()
     if not pend or path is None:
         return out
-    by_cik = sd._claims_by_cik(str(path))
+    by_cik = sd._claims_by_cik(str(path), rf.company_scope())
     ciks = dict(
         conn.execute(
             "select id, cik from core.company where id = any(%s)",
@@ -2303,14 +2303,20 @@ def locator_part(locator: str, accession: str, value: Decimal) -> str:
 # (a period-level test would make every year inside the filing window unhideable). Not matched: a line printed under a
 # custom tag or only by label, which the family list cannot see.
 _FAMILY_TAGS = sorted({t for tags in HIDE_FAMILY.values() for t in tags})
+# materialized steps fix the join order: facts of the filings, then the tag family, then "rendered". As one join the
+# planner tested fsn.line (a BitmapAnd of two indexes) for EVERY value row before the tag filter: 320 s for one company's
+# 52 filings against 12 s this way, the longest statement of the per-company export (2026-12-25).
 _PRESENCE_SQL = """
-select v.filing_id, t.tag, v.ddate, v.qtrs
-from fsn.value v
-join fsn.tag t on t.id = v.tag_id
+with tg as materialized (select id, tag from fsn.tag where tag = any(%(tags)s)),
+ln as materialized (select distinct filing_id, tag_id from fsn.line where filing_id = any(%(ids)s)),
+v as materialized (
+  select x.filing_id, x.tag_id, x.ddate, x.qtrs, x.dim_id from unnest(%(ids)s::bigint[]) as f(id)
+  cross join lateral (select filing_id, tag_id, ddate, qtrs, dim_id from fsn.value
+    where filing_id = f.id and coalesce(coreg, '') = '' and value is not null and qtrs in (0, 4) offset 0) x)
+select v.filing_id, tg.tag, v.ddate, v.qtrs from v
+join tg on tg.id = v.tag_id
+join ln on ln.filing_id = v.filing_id and ln.tag_id = v.tag_id
 join fsn.dim d on d.id = v.dim_id and d.segments = ''
-where v.filing_id = any(%s) and coalesce(v.coreg, '') = '' and v.value is not null
-  and v.qtrs in (0, 4) and t.tag = any(%s)
-  and exists (select 1 from fsn.line l where l.filing_id = v.filing_id and l.tag_id = v.tag_id)
 """
 
 
@@ -2330,7 +2336,7 @@ def load_presence(
         if not owner:
             continue
         for fid, tag, dd, q in conn.execute(
-            _PRESENCE_SQL, (list(owner), tags)
+            _PRESENCE_SQL, {"ids": list(owner), "tags": tags}
         ).fetchall():
             out[owner[fid]].append((dd, tag, int(q)))
     return out

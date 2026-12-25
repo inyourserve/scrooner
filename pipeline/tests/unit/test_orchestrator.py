@@ -373,7 +373,12 @@ def test_infrastructure_dead_letter_does_not_block_a_newer_item(conn):
     """JPM 2026-12-19/20: a 2026-12-08 transient dead letter kept every later item (the canary event's) pending forever,
     so the canary gate saw no flow result. A transient or lease_expired dead letter yields to an item planned after it;
     a data (permanent) dead letter, and an item planned before the dead letter, still wait for the owner."""
-    cases = (("1", "transient", 0), ("2", "lease_expired", 0), ("3", "exit_31", 0), ("10", "transient", 2))
+    cases = (
+        ("1", "transient", 0),
+        ("2", "lease_expired", 0),
+        ("3", "exit_31", 0),
+        ("10", "transient", 2),
+    )
     for cik, cls, item_age_days in cases:
         conn.execute(
             "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at, created_at) "
@@ -395,7 +400,10 @@ def test_infrastructure_dead_letter_does_not_block_a_newer_item(conn):
     while (it := worker.claim(conn, who="w")) is not None:
         got.append(it.cik)
         conn.execute("update ops.work_item set status='done' where id=%s", (it.id,))
-    assert sorted(got) == ["1", "2"]  # exit_31 (a data failure) and the older item still wait for the owner
+    assert sorted(got) == [
+        "1",
+        "2",
+    ]  # exit_31 (a data failure) and the older item still wait for the owner
 
 
 def test_clean_rerun_auto_resolves_the_dead_letter(conn):
@@ -795,6 +803,24 @@ def test_display_contract_lag_reproves_only_companies_with_unbadged_shown_rows(l
     assert [(r[0], r[1], r[2]) for r in items(lake)] == [("111", 4, "pending")]
     versions_of_item = lake.execute("select versions from ops.work_item").fetchone()[0]
     assert worker.is_proof_only(versions_of_item)
+
+
+def test_display_contract_lag_covers_every_chunk(lake):
+    lake.execute(
+        "create schema analytics; create table analytics.cell_display_state (company_id bigint, data_point text, "
+        "display text, badge text)"
+    )
+    lake.execute(
+        "insert into analytics.cell_display_state values (1,'revenue','SHOWN_VALUE',null), (1,'sbc','SHOWN_VALUE',null), "
+        "(2,'revenue','SHOWN_VALUE','x'), (3,'revenue','SHOWN_VALUE',null)"
+    )
+    ms = [
+        cohort.Member(i, t, i, str(i) * 3)
+        for i, t in ((1, "AAA"), (2, "BBB"), (3, "CCC"))
+    ]
+    assert (
+        producers.display_contract_lag(lake, ms, chunk=1) == 2
+    )  # AAA and CCC, once each
 
 
 def test_rule_changes_emits_only_changed_companies(lake, tmp_path):
@@ -2731,7 +2757,9 @@ def test_stale_resolve_replans_served_companies_missing_a_template_point_their_r
         ("eps", "2020-12-31", "mapped", "1"),  # not in the template: never a gap
     ]
     _resolver_file(tmp_path, "AAA", served)
-    _resolver_file(tmp_path, "BBB", served + [("goodwill", "2014-12-31", "mapped", "3")])
+    _resolver_file(
+        tmp_path, "BBB", served + [("goodwill", "2014-12-31", "mapped", "3")]
+    )
     for t in ("CCC", "DDD", "EEE"):
         _resolver_file(tmp_path, t, served[:1])
     for cik in ("111", "222", "333", "444"):
@@ -2764,25 +2792,35 @@ def test_stale_resolve_replans_served_companies_missing_a_template_point_their_r
         ).fetchall()
 
     out = producers.stale_resolves(lake, ms, tmp_path, cap=1)
-    assert out == {"stale": 2, "events": 1, "missing_points": 2, "by_rank": {"1-100": 2}}
+    assert out == {
+        "stale": 2,
+        "events": 1,
+        "missing_points": 2,
+        "by_rank": {"1-100": 2},
+    }
     sha = versions.resolver_rows_sha("BBB", tmp_path)
-    assert events() == [
-        (
-            "222",
-            {
-                "stale_resolve": {
-                    "template": "catalog-x",
-                    "resolver_rows": sha,
-                    "missing": ["total_assets"],
+    assert (
+        events()
+        == [
+            (
+                "222",
+                {
+                    "stale_resolve": {
+                        "template": "catalog-x",
+                        "resolver_rows": sha,
+                        "missing": ["total_assets"],
+                    },
+                    "from_stage": 3,
                 },
-                "from_stage": 3,
-            },
-        )
-    ]  # rank order: BBB (rank 2) before CCC (rank 3); the cap holds CCC for the next run
+            )
+        ]
+    )  # rank order: BBB (rank 2) before CCC (rank 3); the cap holds CCC for the next run
     assert producers.stale_resolves(lake, ms, tmp_path, cap=1)["events"] == 1
     assert [c for c, v in events()] == ["222", "333"]
     assert events()[1][1]["stale_resolve"]["missing"] == ["revenue"]
-    assert producers.stale_resolves(lake, ms, tmp_path, cap=1)["events"] == 0  # same inputs: never again
+    assert (
+        producers.stale_resolves(lake, ms, tmp_path, cap=1)["events"] == 0
+    )  # same inputs: never again
     planner.plan_events(lake, None, cohort={"111", "222", "333", "444", "555"})
     assert sorted((r[0], r[1], r[2]) for r in items(lake, "status <> 'done'")) == [
         ("222", 3, "pending"),
@@ -2790,7 +2828,9 @@ def test_stale_resolve_replans_served_companies_missing_a_template_point_their_r
     ]
     # a new resolver file for BBB re-opens it once its queued item has run
     lake.execute("update ops.work_item set status = 'done' where status = 'pending'")
-    _resolver_file(tmp_path, "BBB", served + [("revenue", "2021-12-31", "mapped", "11")])
+    _resolver_file(
+        tmp_path, "BBB", served + [("revenue", "2021-12-31", "mapped", "11")]
+    )
     assert producers.stale_resolves(lake, ms, tmp_path, cap=5)["events"] == 1
     assert events()[-1][0] == "222"
 
@@ -2811,7 +2851,9 @@ def test_stale_resolve_replans_a_company_whose_stored_value_is_older_than_its_re
         "create table analytics.canonical_fact (id bigserial primary key, company_id bigint, canonical_concept_id bigint, period_id bigint, value numeric); "
         "create table if not exists core.period (id bigint primary key, fiscal_period text, fiscal_year int, end_date date)"
     )
-    lake.execute("insert into analytics.canonical_concept values (1,'weighted_basic_shares'),(2,'cost_of_revenue')")
+    lake.execute(
+        "insert into analytics.canonical_concept values (1,'weighted_basic_shares'),(2,'cost_of_revenue')"
+    )
     lake.execute(
         "insert into core.period values (1,'FY',2019,'2019-06-30'),(2,'FY',2019,'2019-06-29')"
     )
@@ -2825,19 +2867,47 @@ def test_stale_resolve_replans_a_company_whose_stored_value_is_older_than_its_re
         "insert into analytics.canonical_fact (company_id, canonical_concept_id, period_id, value) values "
         "(1,1,1,152478000),(1,2,1,5),(2,1,1,7),(2,2,1,681150000),(3,1,2,10),(3,2,2,5)"
     )
-    _resolver_file(tmp_path, "AAA", [("weighted_basic_shares", "2019-06-30", "derived_not_printed", "1524780000"), ("cost_of_revenue", "2019-06-30", "mapped", "5")])
-    _resolver_file(tmp_path, "BBB", [("weighted_basic_shares", "2019-06-30", "mapped", "7"), ("cost_of_revenue", "2019-06-30", "combined", "")])
-    _resolver_file(tmp_path, "CCC", [("weighted_basic_shares", "2019-06-30", "mapped", "11"), ("cost_of_revenue", "2019-06-30", "mapped", "5")])  # stored under the 52/53-week end 2019-06-29
+    _resolver_file(
+        tmp_path,
+        "AAA",
+        [
+            (
+                "weighted_basic_shares",
+                "2019-06-30",
+                "derived_not_printed",
+                "1524780000",
+            ),
+            ("cost_of_revenue", "2019-06-30", "mapped", "5"),
+        ],
+    )
+    _resolver_file(
+        tmp_path,
+        "BBB",
+        [
+            ("weighted_basic_shares", "2019-06-30", "mapped", "7"),
+            ("cost_of_revenue", "2019-06-30", "combined", ""),
+        ],
+    )
+    _resolver_file(
+        tmp_path,
+        "CCC",
+        [
+            ("weighted_basic_shares", "2019-06-30", "mapped", "11"),
+            ("cost_of_revenue", "2019-06-30", "mapped", "5"),
+        ],
+    )  # stored under the 52/53-week end 2019-06-29
     ms = []
     for rk, (cid, tk) in enumerate([(1, "AAA"), (2, "BBB"), (3, "CCC")], 1):
         cik = str(cid) * 3
         lake.execute(
             "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at) "
-            "values (%s,3,'{}','{}',md5(%s) || md5(%s),'done',now())", (cik, cik, cik),
+            "values (%s,3,'{}','{}',md5(%s) || md5(%s),'done',now())",
+            (cik, cik, cik),
         )
         lake.execute(
             "insert into ops.company_served_version (cik, versions, versions_hash, work_item_id) "
-            "select cik, '{}', versions_hash, id from ops.work_item where cik = %s", (cik,),
+            "select cik, '{}', versions_hash, id from ops.work_item where cik = %s",
+            (cik,),
         )
         ms.append(cohort.Member(rk, tk, cid, cik))
     out = producers.stale_resolves(lake, ms, tmp_path, cap=5)
@@ -2845,8 +2915,14 @@ def test_stale_resolve_replans_a_company_whose_stored_value_is_older_than_its_re
     ev = lake.execute(
         "select cik, versions->'stale_resolve'->'changed' from ops.pipeline_event where source='stale_resolve' order by id"
     ).fetchall()
-    assert ev == [("111", ["weighted_basic_shares@2019-06-30"]), ("222", ["cost_of_revenue@2019-06-30"]), ("333", ["weighted_basic_shares@2019-06-30"])]
-    assert producers.stale_resolves(lake, ms, tmp_path, cap=5)["events"] == 0  # same inputs: never again
+    assert ev == [
+        ("111", ["weighted_basic_shares@2019-06-30"]),
+        ("222", ["cost_of_revenue@2019-06-30"]),
+        ("333", ["weighted_basic_shares@2019-06-30"]),
+    ]
+    assert (
+        producers.stale_resolves(lake, ms, tmp_path, cap=5)["events"] == 0
+    )  # same inputs: never again
 
 
 def test_stale_resolve_is_a_no_op_without_the_analytics_tables(lake, tmp_path):

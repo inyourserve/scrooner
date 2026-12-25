@@ -9,14 +9,20 @@ Rule: the per-company directory is the source whenever it holds a CSV; the singl
 is absent or empty (older checkouts, tests that write one file). When BOTH exist the directory wins and
 `conflict()` names the stale single file, so a test keeps main from carrying two sources. `split_all110()` turns a
 single file into the directory (the Tag Expert runs tools/split_resolver.py after resolve_all.py).
+
+Company scope (SCOPE_ENV): a per-company job exports SCROONER_RESOLVER_SCOPE with its CIKs and tickers, and every
+reader of rows then opens only those files. Without it each pass parsed the whole directory (4,797 files, 1 GB) for one
+company, several passes per job. Unset = every company. Never set it for a cross-company job.
 """
 
 from __future__ import annotations
 
 import csv
+import os
 import re
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 
 LINE_MAP_DIR = Path(__file__).resolve().parents[4] / "data-team" / "tags" / "line_map"
@@ -24,7 +30,39 @@ SPLIT_DIRNAME = "resolver"
 ALL110_RE = re.compile(r"^resolver-all110-(\d{4}-\d{2}-\d{2})\.csv$")
 TICKER_FILE_RE = re.compile(r"^([A-Z0-9][A-Z0-9.\-]{0,11})\.csv$")
 
+SCOPE_ENV = "SCROONER_RESOLVER_SCOPE"  # comma separated CIKs and/or tickers
+
 csv.field_size_limit(10**8)
+
+
+def company_scope() -> str:
+    return os.environ.get(SCOPE_ENV, "").strip()
+
+
+@lru_cache(maxsize=None)
+def _first_cik(path: str, mtime_ns: int) -> str:
+    with open(path, newline="") as fh:
+        for r in csv.DictReader(fh):
+            return (r.get("cik") or "").strip().zfill(10)
+    return ""
+
+
+def scoped(files: list[Path]) -> list[Path]:
+    """The files of the scoped companies: named by a scoped ticker, or whose first row carries a scoped CIK (a file can
+    be named by another listing than the primary ticker). A file without a CIK is kept (nothing says whose it is not)."""
+    tokens = {t.strip() for t in company_scope().split(",") if t.strip()}
+    if not tokens:
+        return files
+    ciks = {t.zfill(10) for t in tokens if t.isdigit()}
+    none = "".zfill(10)
+    out = []
+    for p in files:
+        if p.stem not in tokens:
+            cik = _first_cik(str(p), p.stat().st_mtime_ns)
+            if cik not in ciks and cik != none:
+                continue
+        out.append(p)
+    return out
 
 
 def split_dir(line_map_dir: Path = LINE_MAP_DIR) -> Path:
@@ -68,7 +106,7 @@ def resolver_files(
     """The files a reader should open: the per-company files (optionally only `tickers`), else [newest single file]."""
     files = split_files(line_map_dir, tickers)
     if files or split_files(line_map_dir):
-        return files
+        return scoped(files)
     single = all110_files(line_map_dir)
     return single[-1:] if single else []
 

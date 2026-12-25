@@ -42,6 +42,7 @@ from typing import Any
 
 import psycopg
 
+from scrooner_pipeline.mapper import resolver_files as rf
 from scrooner_pipeline.mapper.dqc_checks import tolerance
 from scrooner_pipeline.proof.identities import (
     EQUITY_INCL_NCI_TAG,
@@ -307,9 +308,10 @@ def gp_claim(row: dict[str, str]) -> GpClaim | None:
 
 
 @lru_cache(maxsize=2)
-def _gp_claims(path: str) -> dict[str, tuple[GpClaim, ...]]:
+def _gp_claims(path: str, scope: str = "") -> dict[str, tuple[GpClaim, ...]]:
+    """`scope` is only the cache key of rf.company_scope(), which limits the files read."""
     p = Path(path)
-    files = sorted(p.glob("*.csv")) if p.is_dir() else [p]
+    files = rf.scoped(sorted(p.glob("*.csv"))) if p.is_dir() else [p]
     out: dict[str, list[GpClaim]] = defaultdict(list)
     for f in files:
         with f.open(newline="") as fh:
@@ -368,7 +370,7 @@ def load_gp_hosts(
     ).fetchone()
     if row is None:
         return {}
-    claims = _gp_claims(str(path)).get(str(row[0]).zfill(10), ())
+    claims = _gp_claims(str(path), rf.company_scope()).get(str(row[0]).zfill(10), ())
     if not claims:
         return {}
     ends = {e for _s, e, _p in periods.values()} | {c.period_end for c in claims}

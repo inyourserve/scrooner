@@ -57,6 +57,7 @@ from scrooner_pipeline.common import filer_xbrl_errors as fxe
 from scrooner_pipeline.common import fsn_dropped_facts as fsn_dropped
 from scrooner_pipeline.common import member_facts
 from scrooner_pipeline.common.company_filings import core_filings_cte
+from scrooner_pipeline.mapper import resolver_files as rf
 from scrooner_pipeline.mapper import comparative_guard as cg
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.mapper import reason_guard as rg
@@ -566,7 +567,7 @@ def role_stmts(path: Path) -> dict[str, str]:
 
 def read_claims(path: Path) -> tuple[list[Claim], list[dict], dict[str, int]]:
     """Every recognised file under `path` -> claims, rejects, counters. Pure (no DB)."""
-    files = [path] if path.is_file() else sorted(path.glob("*.csv"))
+    files = [path] if path.is_file() else rf.scoped(sorted(path.glob("*.csv")))
     roles = role_stmts(path)
     claims: list[Claim] = []
     rejects: list[dict] = []
