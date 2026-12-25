@@ -3020,7 +3020,7 @@ def bound(run: Run) -> dict:
     }
 
 
-def render(run: Run, today: str, approver: str = "Ritwik (cloud), approver") -> str:
+def render(run: Run, today: str, approver: str) -> str:
     n, k = len(run.shown), run.errors
     ub = clopper_pearson_upper(k, n)
     b = bound(run)

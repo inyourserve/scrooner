@@ -462,7 +462,7 @@ def test_certify_pass_fail_and_wrong_cik(tmp_path):
         dc.certify("T", "1", cov, Src([fact("Revenues", "100")], years={})).verdict
         == "FAIL"
     )
-    assert "PASS" in dc.render(ok, "2026-11-16")
+    assert "PASS" in dc.render(ok, "2026-11-16", "a")
 
 
 def test_bundle_source_round_trip(tmp_path):

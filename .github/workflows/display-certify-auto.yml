@@ -73,8 +73,10 @@ jobs:
         if: steps.r.outputs.req != ''
         env:
           REQ: ${{ steps.r.outputs.req }}
+          APPROVER: ${{ vars.CERT_APPROVER }}
         run: |
           set -eu
+          [ -n "$APPROVER" ] || { echo "::error::repo variable CERT_APPROVER is not set: nobody is named to judge $REQ"; exit 1; }
           for i in $(seq 1 25); do
             N=0
             for s in queued in_progress waiting pending; do
@@ -85,5 +87,5 @@ jobs:
             sleep 60
           done
           [ "$N" -eq 0 ] || { echo "::error::display-certify still active; the next trigger covers this range"; exit 1; }
-          gh workflow run display-certify.yml --repo "$REPO" --ref main -f requests="$REQ"
+          gh workflow run display-certify.yml --repo "$REPO" --ref main -f requests="$REQ" -f approver="$APPROVER"
           echo "dispatched display-certify for $REQ"

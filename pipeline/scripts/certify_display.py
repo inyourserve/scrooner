@@ -3,11 +3,11 @@
 No SEC downloads: every check reads SEC's Financial Statement and Notes data already held in fsn.*.
 
   # live (CI, or anywhere DATABASE_URL is set)
-  python pipeline/scripts/certify_display.py --ticker BA --cik 12927 --coverage BA.csv --live --out-dir OUT
+  python pipeline/scripts/certify_display.py --ticker BA --cik 12927 --coverage BA.csv --live --approver NAME --out-dir OUT
 
   # where only a SQL console reaches the database: emit the one read-only query, run it, save the JSON
   python pipeline/scripts/certify_display.py --ticker BA --cik 12927 --coverage BA.csv --emit-sql > ba.sql
-  python pipeline/scripts/certify_display.py --ticker BA --cik 12927 --coverage BA.csv --bundle ba.json --out-dir OUT
+  python pipeline/scripts/certify_display.py --ticker BA --cik 12927 --coverage BA.csv --bundle ba.json --approver NAME --out-dir OUT
 
 Writes OUT/<TICKER>-display-cert-<date>.md (verdict), OUT/<TICKER>-display-cert-<date>-evidence.csv,
 OUT/<TICKER>-display-cert-<date>.json (certificate), appends the verdict to registry-history.csv and
@@ -34,10 +34,10 @@ filing's own XBRL facts (AUTO_MATCH / AUTO_MISMATCH / NEEDS_READ). Only NEEDS_RE
 person or agent read:
 
   # the reads of those cells (CSV: data_point, fiscal_year, verdict MATCH|MISMATCH, reader, evidence)
-  python pipeline/scripts/certify_display.py --request R.md --live --reads READS.csv --out-dir OUT
+  python pipeline/scripts/certify_display.py --request R.md --live --approver NAME --reads READS.csv --out-dir OUT
   # the verifier samples the checker: a seeded 5% of AUTO_MATCH cells for an agent read, then its agreement
-  python pipeline/scripts/certify_display.py --request R.md --live --audit-out AUDIT.csv --out-dir OUT
-  python pipeline/scripts/certify_display.py --request R.md --live --audit-reads AUDIT.csv --out-dir OUT
+  python pipeline/scripts/certify_display.py --request R.md --live --approver NAME --audit-out AUDIT.csv --out-dir OUT
+  python pipeline/scripts/certify_display.py --request R.md --live --approver NAME --audit-reads AUDIT.csv --out-dir OUT
   # read-only run over every company of a top100-coverage.csv: outcomes, mismatches, needs-read, runtime per company
   python pipeline/scripts/certify_display.py --draw-check-all data-team/strategy/top100-coverage.csv --out-dir OUT
 
@@ -108,7 +108,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out-dir", type=Path, default=Path("."))
     ap.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY)
     ap.add_argument("--no-registry", action="store_true")
-    ap.add_argument("--approver", default="Ritwik (cloud)")
+    ap.add_argument(
+        "--approver",
+        help="who judges this run, named on the certificate and the registry row; required to certify, no default "
+        "(the approver is never the preparer)",
+    )
     ap.add_argument(
         "--mechanical",
         action="store_true",
@@ -184,6 +188,8 @@ def main(argv: list[str] | None = None) -> int:
         return self_check(a.self_check_dir, a.company_id, a.cik)
     if not (a.live or a.bundle or a.emit_sql):
         ap.error("one of --live, --bundle, --emit-sql is required")
+    if not a.emit_sql and not (a.approver or "").strip():
+        ap.error("--approver is required: name who judges this run")
     company_id = None
     req = None
     if a.request:
@@ -257,7 +263,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"mechanical {run.verdict} {t}; wrote {md}")
         return {"PASS": 0, "FAIL": 1}.get(run.verdict, 2)
     md = a.out_dir / f"{t}-display-cert-{a.date}.md"
-    md.write_text(dc.render(run, a.date))
+    md.write_text(dc.render(run, a.date, f"{a.approver}, approver"))
     # machine-readable certificate for the registry loader (schema display-certificate/1)
     (a.out_dir / f"{t}-display-cert-{a.date}.json").write_text(
         json.dumps(dc.certificate(run, req, a.date, a.approver), indent=1) + "\n"

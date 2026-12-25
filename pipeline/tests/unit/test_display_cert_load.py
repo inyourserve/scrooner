@@ -959,3 +959,20 @@ def test_a_regression_withdraws_the_certificate_and_queues_it_and_it_is_not_relo
 def test_withdrawal_needs_a_standing_regression(tmp_path):
     with pytest.raises(ValueError, match="no standing regression"):
         rc.withdraw_certificates(None, ["GILD"], True, tmp_path)
+
+
+@pytest.mark.parametrize(("preparer", "refused"), [("Ritwik (agent)", True), (" ritwik ", True), ("cohort-cert preparer (agent)", False)])
+def test_refuses_an_approver_who_is_the_preparer_of_the_request(tmp_path, preparer, refused):
+    def request(d, cov):
+        reqs = tmp_path / "data-team/strategy/approvals/requests"
+        reqs.mkdir(parents=True)
+        (reqs / "GILD-request-2026-11-16.md").write_text(
+            f"- sha256: `{d['coverage_sha256']}`\n- preparer: `{preparer}`\n"
+        )
+
+    p, root = _tamper(tmp_path, request)  # the certificate's approver is "Ritwik (cloud), approver" or "Ritwik (cloud)"
+    if refused:
+        with pytest.raises(ValueError, match="is the preparer"):
+            dl.parse(p, root)
+    else:
+        assert dl.parse(p, root).ticker == "GILD"
