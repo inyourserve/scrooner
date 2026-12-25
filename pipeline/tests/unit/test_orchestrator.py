@@ -2777,6 +2777,60 @@ def test_stale_resolve_replans_served_companies_missing_a_template_point_their_r
     assert events()[-1][0] == "222"
 
 
+def test_stale_resolve_replans_a_company_whose_stored_value_is_older_than_its_resolver_row(
+    lake, tmp_path
+):
+    """2026-12-25: LRCX weighted_basic_shares kept the as-printed count while the resolver re-based it x10, and GM
+    depreciation_amortization / CTAS cost_of_revenue kept a value after the resolver turned the row `combined` (no value).
+    The missing-point check saw nothing (the point IS stored). Mutations: drop the changed-value branch -> AAA has no event;
+    drop the combined branch -> BBB has no event; compare without the period-end tolerance -> CCC (stored under 2019-06-29, resolver 2019-06-30) is not seen; drop the `changed` list from the event key -> a second change of AAA's
+    resolver file is never re-planned."""
+    lake.execute("insert into core.company values (3,'333','CCC')")
+    lake.execute(
+        "create schema if not exists analytics; "
+        "create table analytics.company_data_point_template (company_id bigint, data_point text, in_template boolean, template_version text); "
+        "create table analytics.canonical_concept (id bigint primary key, name text); "
+        "create table analytics.canonical_fact (id bigserial primary key, company_id bigint, canonical_concept_id bigint, period_id bigint, value numeric); "
+        "create table if not exists core.period (id bigint primary key, fiscal_period text, fiscal_year int, end_date date)"
+    )
+    lake.execute("insert into analytics.canonical_concept values (1,'weighted_basic_shares'),(2,'cost_of_revenue')")
+    lake.execute(
+        "insert into core.period values (1,'FY',2019,'2019-06-30'),(2,'FY',2019,'2019-06-29')"
+    )
+    for cid in (1, 2, 3):
+        lake.execute(
+            "insert into analytics.company_data_point_template select %s, dp, true, 'catalog-x' "
+            "from unnest(array['weighted_basic_shares','cost_of_revenue']) dp",
+            (cid,),
+        )
+    lake.execute(
+        "insert into analytics.canonical_fact (company_id, canonical_concept_id, period_id, value) values "
+        "(1,1,1,152478000),(1,2,1,5),(2,1,1,7),(2,2,1,681150000),(3,1,2,10),(3,2,2,5)"
+    )
+    _resolver_file(tmp_path, "AAA", [("weighted_basic_shares", "2019-06-30", "derived_not_printed", "1524780000"), ("cost_of_revenue", "2019-06-30", "mapped", "5")])
+    _resolver_file(tmp_path, "BBB", [("weighted_basic_shares", "2019-06-30", "mapped", "7"), ("cost_of_revenue", "2019-06-30", "combined", "")])
+    _resolver_file(tmp_path, "CCC", [("weighted_basic_shares", "2019-06-30", "mapped", "11"), ("cost_of_revenue", "2019-06-30", "mapped", "5")])  # stored under the 52/53-week end 2019-06-29
+    ms = []
+    for rk, (cid, tk) in enumerate([(1, "AAA"), (2, "BBB"), (3, "CCC")], 1):
+        cik = str(cid) * 3
+        lake.execute(
+            "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at) "
+            "values (%s,3,'{}','{}',md5(%s) || md5(%s),'done',now())", (cik, cik, cik),
+        )
+        lake.execute(
+            "insert into ops.company_served_version (cik, versions, versions_hash, work_item_id) "
+            "select cik, '{}', versions_hash, id from ops.work_item where cik = %s", (cik,),
+        )
+        ms.append(cohort.Member(rk, tk, cid, cik))
+    out = producers.stale_resolves(lake, ms, tmp_path, cap=5)
+    assert out["events"] == 3 and out["changed_cells"] == 3
+    ev = lake.execute(
+        "select cik, versions->'stale_resolve'->'changed' from ops.pipeline_event where source='stale_resolve' order by id"
+    ).fetchall()
+    assert ev == [("111", ["weighted_basic_shares@2019-06-30"]), ("222", ["cost_of_revenue@2019-06-30"]), ("333", ["weighted_basic_shares@2019-06-30"])]
+    assert producers.stale_resolves(lake, ms, tmp_path, cap=5)["events"] == 0  # same inputs: never again
+
+
 def test_stale_resolve_is_a_no_op_without_the_analytics_tables(lake, tmp_path):
     ms = [cohort.Member(1, "AAA", 1, "111")]
     assert producers.stale_resolves(lake, ms, tmp_path)["events"] == 0
