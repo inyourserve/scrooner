@@ -489,6 +489,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
+      actions: write  # to dispatch the judge
     steps:
       - uses: actions/checkout@v4
         with:
@@ -498,10 +499,20 @@ jobs:
           pattern: orch-shard-*
           path: parts
       - name: Commit the named files (push retry loop inside)
+        id: pub
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           python3 -I scripts/ci/orchestrator_publish.py parts --repo . --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      # the push above is made with GITHUB_TOKEN, which starts no `push` workflow: dispatch the judge's trigger explicitly
+      # (it keeps the AUTO_LOOP kill switch); base = the sha this run started from, so exactly the new requests are judged
+      - name: Dispatch the judge for the new certification requests
+        if: steps.pub.outputs.requests != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ needs.wait-for-fsn-write.outputs.sha }}
+        run: |
+          gh workflow run display-certify-auto.yml --repo "$GITHUB_REPOSITORY" --ref main -f base="$BASE"
 
   report:
     name: Exceptions queue refresh and run report

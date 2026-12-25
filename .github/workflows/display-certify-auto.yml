@@ -1,15 +1,21 @@
 name: Display certify auto trigger (new request -> display-certify)
 
 # Kill switch: does nothing unless the repo variable AUTO_LOOP is exactly "true" (default off).
-# Two ways a request file (data-team/strategy/approvals/requests/<T>-request-<date>.md) appears:
+# Three ways a request file (data-team/strategy/approvals/requests/<T>-request-<date>.md) appears:
 #  1. a person pushes it: `push` path trigger below.
 #  2. top100-flow's publish job commits it with GITHUB_TOKEN. Pushes made with GITHUB_TOKEN do NOT start push workflows
 #     (GitHub rule), so the second trigger is `workflow_run` on top100-flow completion.
-# Either way this runs scripts/ci/top100_changed.py requests (files ADDED between the last successful run's head and
+#  3. the orchestrator's publish job commits it with GITHUB_TOKEN and then dispatches this workflow with `base`.
+# Each way runs scripts/ci/top100_changed.py requests (files ADDED between the last successful run's head and
 # now), then dispatches display-certify.yml (unchanged judge workflow, unchanged certify_display.py) with exactly those
 # files. Own queue group, never cancelled; waits for an active display-certify run first so a pending one is not replaced.
 # Holds no secret except GITHUB_TOKEN; writes nothing.
 on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Judge the request files added after this sha"
+        required: true
   push:
     branches: [main]
     paths:
@@ -29,7 +35,7 @@ concurrency:
 
 jobs:
   trigger:
-    if: vars.AUTO_LOOP == 'true' && (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main')
+    if: vars.AUTO_LOOP == 'true' && (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -39,6 +45,7 @@ jobs:
       PUSH_SHA: ${{ github.sha }}
       BEFORE_SHA: ${{ github.event.before }}
       FLOW_CREATED: ${{ github.event.workflow_run.created_at }}
+      INPUT_BASE: ${{ inputs.base }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,9 +56,14 @@ jobs:
         run: |
           set -eu
           if [ "$EVENT" = push ]; then HEAD="$PUSH_SHA"; else HEAD=$(git rev-parse origin/main); fi
-          BASE=$(gh run list --repo "$REPO" --workflow display-certify-auto.yml --status success --limit 1 --json headSha --jq '.[0].headSha // ""')
-          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            if [ "$EVENT" = push ]; then BASE="$BEFORE_SHA"; else BASE=$(git rev-list -1 --before="$FLOW_CREATED" origin/main); fi
+          if [ "$EVENT" = workflow_dispatch ]; then
+            BASE="$INPUT_BASE"
+            git cat-file -e "$BASE^{commit}" || { echo "::error::base $BASE is not a commit"; exit 1; }
+          else
+            BASE=$(gh run list --repo "$REPO" --workflow display-certify-auto.yml --status success --limit 1 --json headSha --jq '.[0].headSha // ""')
+            if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+              if [ "$EVENT" = push ]; then BASE="$BEFORE_SHA"; else BASE=$(git rev-list -1 --before="$FLOW_CREATED" origin/main); fi
+            fi
           fi
           echo "diff $BASE..$HEAD"
           REQ=$(python3 -I scripts/ci/top100_changed.py requests "$BASE" "$HEAD")
