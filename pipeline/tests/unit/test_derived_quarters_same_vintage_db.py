@@ -3,7 +3,9 @@
 Mutation checks: drop the co-registrant exclusion -> the co-registrant copy is read; drop `not f.is_derived` -> the
 derived row becomes a copy; drop `f.is_authoritative` from the read -> the non-authoritative original FY and 9M are
 read; drop the served input's authority check -> the served non-authoritative FY becomes a copy (ruling 2026-12-26 (a):
-a non-authoritative core.fact is never read).
+a non-authoritative core.fact is never read). Option (2): drop `v.dim_id = 0` from cell_rules.AUTHORITY_FSN_SQL -> the
+segment print makes the 10-K's own print ambiguous; drop the own-period filter -> the 10-K/A's print becomes an own
+print.
 """
 
 from __future__ import annotations
@@ -80,7 +82,7 @@ def test_load_ytd_copies_reads_every_periodic_print_of_the_inputs(isolated_datab
         assert [(c.accession, c.value) for c in copies[(cfo, per["m9"])]] == [("0001564590-17-020294", Decimal(33140000))]
         assert m9_orig and all(m9_orig not in c.fact_ids for c in copies[(cfo, per["m9"])])
         pick = pick_pair(copies[(cfo, per["fy"])], copies[(cfo, per["m9"])], date(2016, 12, 31), date(2016, 9, 30), copies.filings, Decimal(80289000), Decimal(33140000))
-        assert pick.pair is None and pick.reason == "recast_basis_unavailable"
+        assert pick.pair is None and pick.reason == "no_authoritative_input"  # no authoritative 80,289 anywhere
 
         # the restated FY served: the FY2017 cycle's pair (10-K/A comparative, Q3 2017 10-Q comparative)
         cells[0] = {"canonical_concept_id": cfo, "period_id": per["fy"], "value": Decimal(89747000), "source_fact_ids": [fy_restated], "source_value_ids": []}
@@ -131,3 +133,86 @@ def test_a_custom_line_reads_every_filings_fsn_print(isolated_database_url):
         p = pick_pair(copies[(cid, per["fy"])], copies[(cid, per["m9"])], date(2016, 12, 31), date(2016, 9, 30))
         assert (p.big.value_ids, p.small.value_ids, p.basis) == ((fy_orig,), (m9_orig,), "original_pair")
         assert p.big.value - p.small.value == Decimal(-10)
+
+
+@pytest.mark.integration
+def test_the_original_filings_own_print_is_read_for_the_original_pair(isolated_database_url):
+    """Option (2): the MKTX FY2016 10-K's and Q3 2016 10-Q's core.fact rows are not authoritative and are never read;
+    their own XBRL prints (fsn.value: same accession, same end and duration, undimensioned, USD) are read through the
+    authority gate's route and pair as the original basis: 80,289K - 23,974K = 56,315K. A dimensioned print, a print
+    in another filing (the 10-K/A) and a print in another unit are refused."""
+    with psycopg.connect(isolated_database_url) as conn:
+        cfo = _one(conn, "insert into analytics.canonical_concept (name, statement, combination_mode) values ('tq_cfo','cash_flow','first_match') returning id")
+        raw = _one(conn, "insert into raw.sec_companyfacts (cik, source_url, sha256, storage_path, http_status) values ('0001278021','u','s','p',200) returning id")
+        unit = _one(conn, "insert into core.unit (unit_name) values ('usd') returning id")  # as stored: lower case
+        tot_t = "NetCashProvidedByUsedInOperatingActivities"
+        cont_t = "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"
+        tot = _one(conn, "insert into core.concept (taxonomy, tag) values ('us-gaap',%s) returning id", tot_t)
+        cont = _one(conn, "insert into core.concept (taxonomy, tag) values ('us-gaap',%s) returning id", cont_t)
+        co = _one(conn, "insert into core.company (cik, company_name) values ('0001278021','MKTX') returning id")
+        per = {
+            k: _one(conn, "insert into core.period (company_id, start_date, end_date, period_type) values (%s,'2016-01-01',%s,'duration') returning id", co, end)
+            for k, end in (("m9", "2016-09-30"), ("fy", "2016-12-31"))
+        }
+        accs = (
+            ("m9_16", "0001564590-16-026433", "10-Q", "2016-10-28", "2016-09-30"),
+            ("k_16", "0001564590-17-001915", "10-K", "2017-02-21", "2016-12-31"),
+            ("m9_17", "0001564590-17-020294", "10-Q", "2017-10-27", "2017-09-30"),
+            ("ka_17", "0001564590-18-002919", "10-K/A", "2018-02-23", "2017-12-31"),
+        )
+        fil = {
+            k: _one(conn, "insert into core.filing (company_id, accession_number, form, filing_date, period_of_report) values (%s,%s,%s,%s,%s) returning id", co, acc, form, filed, por)
+            for k, acc, form, filed, por in accs
+        }
+        ffil = {
+            k: _one(conn, "insert into fsn.filing (accession, company_id, cik, form, period, filed, fsn_set) values (%s,%s,'0001278021',%s,%s,%s,'t') returning id", acc, co, form, por, filed)
+            for k, acc, form, filed, por in accs
+        }
+        ftag = {t: _one(conn, "insert into fsn.tag (tag, version, custom) values (%s,'us-gaap/2016',false) returning id", t) for t in (tot_t, cont_t)}
+        seg = _one(conn, "insert into fsn.dim (dimh, segments, segt) values ('0xq4o2', 'Segment=A;', false) returning id")
+
+        def fact(concept, p, f, v, auth=True):
+            return _one(conn, "insert into core.fact (company_id, concept_id, unit_id, period_id, filing_id, value, is_authoritative, is_derived, raw_object_id) values (%s,%s,%s,%s,%s,%s,%s,false,%s) returning id",
+                        co, concept, unit, per[p], fil[f], Decimal(v), auth, raw)
+
+        def val(f, tag, ddate, qtrs, v, dim=0, uom="USD"):
+            return _one(conn, "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) values (%s,%s,%s,%s,%s,%s,%s,%s) returning id", ffil[f], co, ftag[tag], ddate, qtrs, uom, dim, Decimal(v))
+
+        m9_orig = fact(tot, "m9", "m9_16", 23974000, auth=False)
+        m9_restated = fact(cont, "m9", "m9_17", 33140000)
+        fy_orig = fact(cont, "fy", "k_16", 80289000, auth=False)
+        fy_restated = fact(cont, "fy", "ka_17", 89747000)
+        m9_own = val("m9_16", tot_t, "2016-09-30", 3, 23974000)
+        fy_own = val("k_16", cont_t, "2016-12-31", 4, 80289000)
+        val("k_16", cont_t, "2016-12-31", 4, 999, dim=seg)  # a segment member's print: never read
+        val("k_16", cont_t, "2016-12-31", 4, 80289, uom="shares")  # another unit: never a copy
+        val("ka_17", cont_t, "2016-12-31", 4, 80289000)  # another filing's print of the original: never an own print
+        conn.commit()
+
+        rows = [
+            MapRow("us-gaap", tot_t, "CF", "concept", cfo, None, 1, date(2015, 1, 1), date(2015, 12, 31)),
+            MapRow("us-gaap", cont_t, "CF", "concept", cfo, None, 1, date(2016, 1, 1), date(2017, 12, 31)),
+        ]
+        periods = {per["m9"]: (date(2016, 1, 1), date(2016, 9, 30), "duration"), per["fy"]: (date(2016, 1, 1), date(2016, 12, 31), "duration")}
+        for served_fy in ((80289000, fy_orig), (89747000, fy_restated)):
+            cells = [
+                {"canonical_concept_id": cfo, "period_id": per["fy"], "value": Decimal(served_fy[0]), "source_fact_ids": [served_fy[1]], "source_value_ids": []},
+                {"canonical_concept_id": cfo, "period_id": per["m9"], "value": Decimal(33140000), "source_fact_ids": [m9_restated], "source_value_ids": []},
+            ]
+            copies = load_ytd_copies(conn, co, rows, cells, {cfo: ("tq_cfo", "cash_flow")}, periods)
+            fy = sorted((c.accession, c.value, c.own_print, c.fact_ids, c.value_ids) for c in copies[(cfo, per["fy"])])
+            assert fy == [
+                ("0001564590-17-001915", Decimal(80289000), True, (), (fy_own,)),
+                ("0001564590-18-002919", Decimal(89747000), False, (fy_restated,), ()),
+            ]
+            m9 = sorted((c.accession, c.value, c.own_print, c.fact_ids, c.value_ids) for c in copies[(cfo, per["m9"])])
+            assert m9 == [
+                ("0001564590-16-026433", Decimal(23974000), True, (), (m9_own,)),
+                ("0001564590-17-020294", Decimal(33140000), False, (m9_restated,), ()),
+            ]
+            ids = {i for cs in copies.values() for c in cs for i in c.fact_ids}
+            assert fy_orig not in ids and m9_orig not in ids  # the non-authoritative rows are never read
+            pick = pick_pair(copies[(cfo, per["fy"])], copies[(cfo, per["m9"])], date(2016, 12, 31), date(2016, 9, 30), copies.filings)
+            assert (pick.basis, pick.big.value_ids, pick.small.value_ids) == ("original_pair", (fy_own,), (m9_own,))
+            assert pick.big.value - pick.small.value == Decimal(56315000)
+            assert (pick.restated_in, pick.restated_input) == ("0001564590-18-002919", "minuend")

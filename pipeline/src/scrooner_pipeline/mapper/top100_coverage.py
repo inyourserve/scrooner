@@ -3770,6 +3770,20 @@ Q_INSTANT_DERIVED = "quarter_instant_never_derived"
 DERIVED_QUARTER_FAMILY = "company_tag_map:derived_quarter"
 # year-to-date length in quarters -> its name in a derived badge (Q4 = derived:fy-9m)
 Q_SPAN_NAME = {1: "q1", 2: "6m", 3: "9m", 4: "fy"}
+# option (2) (Dhairya 2026-12-26, rule derived_quarter.same_vintage@3): a quarter derived from its ORIGINAL pair whose input
+# a later filing restates is badged derived:<ytd>-<prior>:original_basis; the evidence names the restating filing
+ORIGINAL_BASIS_SUFFIX = ":original_basis"
+# a year-to-date print a later filing restates: (ticker-less) authoritative core.fact prints of the inputs' elements
+RESTATED_PRINTS_SQL = """
+select f.company_id, c.tag, p.start_date, p.end_date, f.value, fl.accession_number, fl.filing_date
+from core.fact f
+join core.concept c on c.id = f.concept_id
+join core.period p on p.id = f.period_id
+join core.filing fl on fl.id = f.filing_id
+where f.company_id = any(%(ids)s) and c.tag = any(%(tags)s) and p.end_date = any(%(ends)s)
+  and f.is_authoritative and not f.is_derived and p.period_type = 'duration'
+  and fl.form = any(%(forms)s)
+"""
 # FY badges a printed quarter of the same line inherits (a derived or restated FY step is the year's own, never the quarter's)
 Q_INHERITED_BADGE_PREFIXES = ("as_printed", "combined:")
 # annual row classes a quarter row inherits (pre_filing is a period fact, judged per quarter by quarter_presence)
@@ -3909,7 +3923,10 @@ def derived_quarter_parts(r: dict[str, Any]) -> tuple[str, str, str]:
         return "", "", Q_PARTS_MISMATCH
     tag = min(_tagset(r.get("tag")), default=r["data_point"])
     parts = f"{tag}[{yq}q]={_num(ytd)}@{ya}; -{tag}[{pq}q]={_num(prior)}@{pa}"
-    return f"derived:{Q_SPAN_NAME[yq]}-{Q_SPAN_NAME[pq]}", parts, ""
+    badge = f"derived:{Q_SPAN_NAME[yq]}-{Q_SPAN_NAME[pq]}"
+    if r.get("_restated_in"):
+        badge += ORIGINAL_BASIS_SUFFIX
+    return badge, parts, ""
 
 
 def is_derived_quarter(r: dict[str, Any]) -> bool:
@@ -3922,6 +3939,106 @@ def is_derived_quarter(r: dict[str, Any]) -> bool:
         or (isinstance(checks, dict) and "derivation" in checks)
         or r.get("_family") == DERIVED_QUARTER_FAMILY
     )
+
+
+def restated_input(
+    r: dict[str, Any],
+    prints: Mapping[
+        tuple[int, str, date], list[tuple[date, Decimal, str, date | None]]
+    ],
+    filed: Mapping[str, date | None],
+) -> tuple[str, str] | None:
+    """(input name, accession) of the earliest later filing whose authoritative print of an input of this derived quarter
+    differs from the print the proof subtracted (the quarter is on the ORIGINAL basis), else None. The minuend first
+    ("FY" for a Q4), then the subtrahend. prints: (company, element, period end) -> [(start, value, accession, filed)] of
+    RESTATED_PRINTS_SQL; filed: accession -> filing date. Pure."""
+    checks = r.get("_checks") or {}
+    cs = checks.get("components_sum") if isinstance(checks, dict) else None
+    pl = checks.get("period_length") if isinstance(checks, dict) else None
+    inp = cs.get("inputs") if isinstance(cs, dict) else None
+    tags = _tagset(r.get("tag"))
+    if not isinstance(inp, dict) or not isinstance(pl, dict) or len(tags) != 1:
+        return None
+    (tag,) = tags
+    q_start, q_end = (
+        date.fromisoformat(r["period_start"]),
+        date.fromisoformat(r["period_end"]),
+    )
+    for which, end, key, acc_key, qk in (
+        ("ytd", q_end, "ytd", "ytd_accession", "ytd_qtrs"),
+        (
+            "prior",
+            q_start - timedelta(days=1),
+            "prior",
+            "prior_accession",
+            "prior_qtrs",
+        ),
+    ):
+        try:
+            value, qtrs = Decimal(str(inp[key])), int(pl[qk])
+        except (KeyError, ArithmeticError, ValueError, TypeError):
+            return None
+        acc = str(inp.get(acc_key) or "")
+        after = filed.get(acc)
+        if after is None:
+            return None
+        later = [
+            (f, a)
+            for start, v, a, f in prints.get((r["company_id"], tag, end), ())
+            if f is not None
+            and f > after
+            and v != value
+            and max(1, round(((end - start).days + 1) / 91.31)) == qtrs
+        ]
+        if later:
+            return Q_SPAN_NAME[qtrs].upper(), min(later)[1]
+    return None
+
+
+def attach_restated_inputs(conn: Any, rows: list[dict[str, Any]]) -> int:
+    """Set r['_restated_in'] on every derived quarter row whose original-pair input a later filing restates (one batch
+    read of authoritative core.fact prints, RESTATED_PRINTS_SQL, and of the inputs' filing dates). Returns the count."""
+    want = [
+        r for r in rows if is_derived_quarter(r) and len(_tagset(r.get("tag"))) == 1
+    ]
+    if not want:
+        return 0
+    ids = sorted({r["company_id"] for r in want})
+    tags = sorted({t for r in want for t in _tagset(r.get("tag"))})
+    ends: set[date] = set()
+    accs: set[str] = set()
+    for r in want:
+        ends.add(date.fromisoformat(r["period_end"]))
+        ends.add(date.fromisoformat(r["period_start"]) - timedelta(days=1))
+        inp = ((r.get("_checks") or {}).get("components_sum") or {}).get("inputs") or {}
+        accs.update(str(inp.get(k) or "") for k in ("ytd_accession", "prior_accession"))
+    prints: dict[
+        tuple[int, str, date], list[tuple[date, Decimal, str, date | None]]
+    ] = defaultdict(list)
+    for cid, tag, start, end, value, acc, fdate in conn.execute(
+        RESTATED_PRINTS_SQL,
+        {
+            "ids": ids,
+            "tags": tags,
+            "ends": sorted(ends),
+            "forms": list(QUARTERLY_FORMS + TEN_K_FORMS),
+        },
+    ).fetchall():
+        prints[(cid, tag, end)].append((start, Decimal(value), acc, fdate))
+    filed: dict[str, date | None] = {
+        a: d
+        for a, d in conn.execute(
+            "select accession_number, filing_date from core.filing where accession_number = any(%s)",
+            (sorted(a for a in accs if a),),
+        ).fetchall()
+    }
+    n = 0
+    for r in want:
+        got = restated_input(r, prints, filed)
+        if got:
+            r["_restated_in"] = got
+            n += 1
+    return n
 
 
 def quarter_badge(
@@ -3945,6 +4062,9 @@ def quarter_badge(
             return None, problem
         r["parts"] = parts
         r["_shown_evidence"] = f"parts: {parts}"
+        if r.get("_restated_in"):
+            what, acc = r["_restated_in"]
+            r["_shown_evidence"] += f"; original basis: {what} restated in {acc}"
         return badge, ""
     end = date.fromisoformat(r["period_end"])
     tags = _tagset(r.get("tag"))
@@ -4338,6 +4458,7 @@ def build_quarter_rows(
     attach_redeemable_common(
         rows, rcom.load_signals(conn, {r["company_id"] for r in rows})
     )
+    attach_restated_inputs(conn, rows)
     apply_quarter_display(rows, fy_rows)
     return rows
 

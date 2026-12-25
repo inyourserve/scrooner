@@ -431,7 +431,7 @@ join core.period p on p.id = f.period_id
 """
 
 AUTHORITY_FSN_SQL = """
-select f.accession, t.tag, v.ddate, v.qtrs, v.value, v.dcml, v.id
+select f.accession, t.tag, v.ddate, v.qtrs, v.value, v.dcml, v.id, v.uom
 from fsn.filing f
 join fsn.value v on v.filing_id = f.id and v.dim_id = 0 and coalesce(v.coreg, '') = '' and v.value is not null
 join fsn.tag t on t.id = v.tag_id
@@ -479,7 +479,7 @@ def authority_inputs(conn, cells: list[dict]):
             },
         )
         by: dict[tuple, list] = {}
-        for acc, tag, dd, q, v, d, vid in cur.fetchall():
+        for acc, tag, dd, q, v, d, vid, _uom in cur.fetchall():
             by.setdefault((acc, tag, q), []).append((dd, Decimal(v), d, vid))
     for x in allc:
         k = (x.accession, x.tag, x.end, x.qtrs)

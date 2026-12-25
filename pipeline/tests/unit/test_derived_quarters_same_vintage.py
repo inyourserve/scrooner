@@ -1,17 +1,18 @@
-"""Derived quarters take both served inputs from ONE basis (rule derived_quarter.same_vintage@2).
+"""Derived quarters take both inputs from ONE basis (rule derived_quarter.same_vintage@3, option (2), 2026-12-26).
 
 Fixture: MarketAxess (MKTX, CIK 0001278021) fiscal 2016 cash flow, core.fact rows as stored (read 2026-12-25). The
 FY2016 10-K (0001564590-17-001915) prints CFO 80,289K and CFF -55,836K under the ...ContinuingOperations elements; the
-FY2017 10-K (0001564590-18-002713) restates FY2016 to 89,747K / -65,294K; the 2016 10-Qs print the total elements
-(9M CFO 23,974K, CFF -37,379K in 0001564590-16-026433) and the Q3 2017 10-Q (0001564590-17-020294) restates the 9M
-2016 column to 33,140K / -46,545K. The mapper served Q4 2016 CFO 47,149K = 80,289 - 33,140 and CFF -9,291K =
--55,836 - (-46,545): an original FY minus a restated 9M. The original FY rows are NOT authoritative (core.fact, read
-2026-12-26), so they are never read (ruling 2026-12-26 (a)): with the original FY served the quarter is held; with the
-restated FY served it is the FY2017 cycle's pair 89,747 - 33,140 = 56,607K.
+FY2017 10-K (0001564590-18-002713) and its 10-K/A (0001564590-18-002919) restate FY2016 to 89,747K / -65,294K; the
+2016 10-Qs print the total elements (9M CFO 23,974K, CFF -37,379K in 0001564590-16-026433) and the Q3 2017 10-Q
+(0001564590-17-020294) restates the 9M 2016 column to 33,140K / -46,545K. The mapper served Q4 2016 CFO 47,149K =
+80,289 - 33,140: an original FY minus a restated 9M. The original FY core.fact rows are NOT authoritative and are never
+read (ruling (a)); option (2) serves the ORIGINAL pair from the FY2016 10-K's own XBRL print, 80,289 - 23,974 =
+56,315K, badged original basis (FY restated in the 10-K/A).
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -141,10 +142,51 @@ SERVED_CFO_RESTATED = (48950446, 48950448, 48950450, 48950471)
 SERVED_CFF_RESTATED = (48949291, 48949292, 48949294, 48949315)
 
 
-def _run(cells, rows=None, stats=None):
+LINE_TAGS = {CFO: frozenset({CFO_T, CFO_CONT}), CFF: frozenset({CFF_T, CFF_CONT})}
+K16 = dq.Filing(F["k_16"][0], "10-K", F["k_16"][2], F["k_16"][3])
+# the FY2016 10-K's own XBRL prints (fsn.value, undimensioned, USD), FILING-CHECKED: R7 of 0001564590-17-001915
+# prints CFO 80,289K and CFF (55,836)K; the core.fact rows of these numbers (48950453, 48949296) are not authoritative
+OWN_K16 = [
+    (F["k_16"][0], CFO_CONT, D(2016, 12, 31), 4, Decimal(80289000), -3, 9001, "USD"),
+    (F["k_16"][0], CFF_CONT, D(2016, 12, 31), 4, Decimal(-55836000), -3, 9002, "USD"),
+]
+
+
+def _wanted(cid, tag):
+    return {
+        (cid, P_FY): {
+            "filings": {K16.accession: K16},
+            "tags": {tag: 1},
+            "qtrs": 4,
+            "ends": {D(2016, 12, 31)},
+            "units": {"USD"},
+        }
+    }
+
+
+def _copies(cells, rows=None, own=()):
+    """The YtdCopies load_ytd_copies builds: authoritative core.fact copies, the own-period filing's own prints (own),
+    the concept's map elements and each served input's element."""
+    copies = dq.YtdCopies(copies_from_rows(_db_rows() if rows is None else rows, TAG_ROWS))
+    for key, cs in own:
+        copies.setdefault(key, []).extend(cs)
+    copies.line_tags = LINE_TAGS
+    copies.served_tags = {
+        (c["canonical_concept_id"], c["period_id"]): FACT_BY_ID[c["source_fact_ids"][0]][0]
+        for c in cells
+        if c.get("source_fact_ids") and c["source_fact_ids"][0] in FACT_BY_ID
+    }
+    return copies
+
+
+def _own(cid):
+    tag = CFO_CONT if cid == CFO else CFF_CONT
+    return list(dq.own_print_copies(OWN_K16, _wanted(cid, tag)).items())
+
+
+def _run(cells, rows=None, stats=None, own=()):
     stats = stats or {"held": [], "blanks": []}
-    copies = copies_from_rows(_db_rows() if rows is None else rows, TAG_ROWS)
-    add_derived_quarters(cells, stats, INFO, PERIODS, copies)
+    add_derived_quarters(cells, stats, INFO, PERIODS, _copies(cells, rows, own))
     return {
         c["period_id"]: c for c in cells if c.get("_derived_quarter")
     }, stats
@@ -159,39 +201,61 @@ def _held(stats):
     return {(h["period_id"], h["reason"]) for h in stats["held"]}
 
 
-def test_mktx_q4_2016_original_fy_is_not_authoritative_so_the_quarter_is_held():
-    """Served today: the FY2016 10-K's 80,289K (non-authoritative) and the restated 9M. Neither 47,149K (mixed) nor
-    56,315K (the original pair, which needs the non-authoritative FY) is ever served: the quarter is held."""
-    cells = _served(CFO, SERVED_CFO)
-    got, stats = _run(cells)
-    assert P_Q4 not in got
-    assert (P_Q4, "recast_basis_unavailable") in _held(stats)
-    blank = [b for b in stats["blanks"] if b["period_id"] == P_Q4]
-    assert len(blank) == 1 and blank[0]["reason_code"] == "recast_basis_unavailable"
-    assert "minuend has no authoritative print" in blank[0]["reason"]
-    assert blank[0]["owner"] == "period_engineer" and blank[0]["grain"] == "Q"
-    # the interim quarters pair the served (restated) YTD columns on the FY2017 cycle's basis
-    assert got[P_Q2]["value"] == Decimal(32647000) and got[P_Q3]["value"] == Decimal(53236000)
-    assert {got[p]["_vintage_basis"] for p in (P_Q2, P_Q3)} == {"next_year_comparative_pair"}
+def test_mktx_q4_2016_cfo_is_served_on_the_original_basis_with_the_badge():
+    """Option (2): the original pair, FY2016 10-K 80,289K (its own XBRL print, never the non-authoritative core.fact
+    48950453) minus the Q3 2016 10-Q's 9M 23,974K = 56,315K, badged original basis: FY restated in the FY2017 10-K/A
+    (the earliest authoritative print of the restated 89,747K). FILING-CHECKED: 80,289 (R7, 0001564590-17-001915),
+    23,974 (0001564590-16-026433)."""
+    for served in (SERVED_CFO, SERVED_CFO_RESTATED):
+        cells = _served(CFO, served)
+        got, stats = _run(cells, own=_own(CFO))
+        q4 = got[P_Q4]
+        assert q4["value"] == Decimal(56315000)
+        assert q4["_vintage_basis"] == "original_pair"
+        assert q4["_original_basis"] == ("FY", F["ka_17"][0])
+        assert q4["source_fact_ids"] == [48950058] and q4["source_value_ids"] == [9001]
+        assert 48950453 not in q4["source_fact_ids"]
+        assert q4["_vintage_accessions"] == (F["k_16"][0], F["m9_16"][0])
+        assert f"original_basis: FY restated in {F['ka_17'][0]}" in q4["serve_note"]
+        assert stats["derived_quarters_original_basis"][-1] == {
+            "canonical_concept_id": CFO, "period_id": P_Q4, "restated": "FY", "restated_in": F["ka_17"][0]
+        }
+        assert all(v != Decimal(47149000) for v in (c["value"] for c in got.values()))
 
 
-def test_mktx_q4_2016_with_the_restated_fy_served_is_the_restated_pair_and_the_year_adds_up():
+def test_mktx_q4_2016_financing_original_basis():
+    got, _ = _run(_served(CFF, SERVED_CFF), own=_own(CFF))
+    assert got[P_Q4]["value"] == Decimal(-18457000)  # -55,836 - (-37,379)
+    assert got[P_Q4]["_original_basis"] == ("FY", F["ka_17"][0])
+
+
+def test_mktx_interim_quarters_are_the_original_pairs_badged_with_the_restating_10q():
+    """Q2 = 6M (-28,669K) - Q1 (-57,383K) and Q3 = 9M 23,974K - 6M, each from its own 2016 10-Q; the 2017 10-Qs
+    restate the 6M and 9M columns. The 10-Qs print the total element and the served inputs the continuing element:
+    both are the concept's map rows, so this is not a line mismatch."""
+    got, stats = _run(_served(CFO, SERVED_CFO_RESTATED), own=_own(CFO))
+    assert got[P_Q2]["value"] == Decimal(28714000)
+    assert got[P_Q2]["_original_basis"] == ("6M", F["h1_17"][0])
+    assert got[P_Q3]["value"] == Decimal(52643000)
+    assert got[P_Q3]["_original_basis"] == ("9M", F["m9_17"][0])
+    assert "derived_quarters_refused" in stats and not stats["derived_quarters_refused"]
+
+
+def test_mktx_q4_without_the_own_print_is_the_next_year_pair_when_the_restated_fy_is_served():
     cells = _served(CFO, SERVED_CFO_RESTATED)
     got, _ = _run(cells)
     q4 = got[P_Q4]
     assert q4["value"] == Decimal(56607000)  # 89,747 - 33,140
-    assert q4["_vintage_basis"] == "next_year_comparative_pair"
+    assert q4["_vintage_basis"] == "next_year_comparative_pair" and not q4.get("_original_basis")
     assert q4["source_fact_ids"] == [48950450, 48950471]
     assert q4["_vintage_accessions"] == (F["ka_17"][0], F["m9_17"][0])
     assert F["ka_17"][0] in q4["serve_note"] and F["m9_17"][0] in q4["serve_note"]
-    assert _quarters_sum_to_fy(cells, CFO, P_FY, (P_Q1, P_Q2, P_Q3, P_Q4))
 
 
 def test_mktx_financing_restated_pair():
     cells = _served(CFF, SERVED_CFF_RESTATED)
     got, _ = _run(cells)
     assert got[P_Q4]["value"] == Decimal(-18749000)  # -65,294 - (-46,545)
-    assert _quarters_sum_to_fy(cells, CFF, P_FY, (P_Q1, P_Q2, P_Q3, P_Q4))
 
 
 def test_the_10q_print_under_the_lagging_element_is_a_copy():
@@ -224,25 +288,129 @@ def test_latest_filing_printing_both_served_values_wins():
     assert got[P_Q4]["source_fact_ids"] == [1, 2]  # k_18 (2019) is later than k_17 (2018)
 
 
-def test_a_print_of_another_value_never_pairs_with_the_served_input():
-    """Invariant guard: the pair is on the SERVED basis. FY 100 own 10-K and 9M 70 own 10-Q are authoritative, but the
-    served 9M is the restated 72 (next year's 10-Q, another element): pairing 100 - 70 would make the four quarters
-    add to 102. The served FY 100 has no print on the 9M's basis: held."""
+def test_inputs_printed_on_no_common_basis_are_held_recast_basis_unavailable():
+    """The FY only in its own 10-K, the 9M only as the next year's comparative (3814 shape): no rule pairs them."""
     fy_end, m9_end = PERIODS[P_FY][1], PERIODS[P_M9][1]
     fy = Copy("k16", D(2017, 2, 1), "10-K", fy_end, Decimal(100), (1,))
-    m9 = Copy("q16", D(2016, 11, 1), "10-Q", m9_end, Decimal(70), (2,))
     m9r = Copy("q17", D(2017, 11, 1), "10-Q", D(2017, 9, 30), Decimal(72), (3,))
-    pick = pick_pair([fy], [m9, m9r], fy_end, m9_end, (), Decimal(100), Decimal(72))
+    pick = pick_pair([fy], [m9r], fy_end, m9_end)
     assert pick.pair is None and pick.reason == "recast_basis_unavailable"
-    assert "subtrahend" in pick.detail and pick.recast_in is None
+    assert "own period's 10-K k16" in pick.detail and "next year's 10-Q q17" in pick.detail
+    # a caller pinning the served values: only prints of exactly those values count
+    m9 = Copy("q16", D(2016, 11, 1), "10-Q", m9_end, Decimal(70), (2,))
+    assert pick_pair([fy], [m9, m9r], fy_end, m9_end, (), Decimal(100), Decimal(72)).reason == "recast_basis_unavailable"
     assert pick_pair([fy], [m9, m9r], fy_end, m9_end, (), Decimal(100), Decimal(70)).basis == "original_pair"
 
 
-def test_input_without_known_copies_is_held():
+def test_an_input_without_an_authoritative_print_is_held_no_authoritative_input():
     stats = {"held": [], "blanks": []}
     cells = _served(CFO, SERVED_CFO_RESTATED)
     assert add_derived_quarters(cells, stats, INFO, PERIODS, {}) == 0
-    assert _held(stats) == {(p, "recast_basis_unavailable") for p in (P_Q2, P_Q3, P_Q4)}
+    assert _held(stats) == {(p, "no_authoritative_input") for p in (P_Q2, P_Q3, P_Q4)}
+    blank = [b for b in stats["blanks"] if b["period_id"] == P_Q4]
+    assert len(blank) == 1 and blank[0]["reason_code"] == "no_authoritative_input"
+    assert "minuend has no authoritative print" in blank[0]["reason"]
+    assert blank[0]["owner"] == "period_engineer" and blank[0]["grain"] == "Q"
+    # MKTX FY2016 with neither the own print nor a restated FY copy (only the non-authoritative 10-K row exists)
+    rows = _db_rows([f for f in FACTS if f[4] not in ("ka_17", "ka_18", "k_18")])
+    got, stats = _run(_served(CFO, SERVED_CFO), rows)
+    assert P_Q4 not in got and (P_Q4, "no_authoritative_input") in _held(stats)
+    assert stats["derived_quarters_refused"]["no_authoritative_input"] == 1
+
+
+def test_an_own_print_is_never_a_member_of_rule_1_or_rule_3():
+    """An own print (the original filing's fsn.value) pairs only in rule 2: two own prints sharing an accession are
+    not 'one filing printing both', and an own print is never a next-year comparative."""
+    fy_end, m9_end = D(2016, 12, 31), D(2016, 9, 30)
+    k = Copy("k16", D(2017, 2, 1), "10-K", fy_end, Decimal(100), (), (1,), own_print=True)
+    q_in_k = Copy("k16", D(2017, 2, 1), "10-K", fy_end, Decimal(75), (), (2,), own_print=True)
+    q = Copy("q16", D(2016, 11, 1), "10-Q", m9_end, Decimal(70), (3,))
+    p = pick_pair([k], [q, q_in_k], fy_end, m9_end)
+    assert (p.basis, p.small.accession) == ("original_pair", "q16")
+    k1 = Copy("k17", D(2018, 2, 1), "10-K", D(2017, 12, 31), Decimal(100), (), (4,), own_print=True)
+    q1 = Copy("q17", D(2017, 11, 1), "10-Q", D(2017, 9, 30), Decimal(70), (5,))
+    p = pick_pair([k1], [q1], fy_end, m9_end)
+    assert p.pair is None and p.reason == "recast_basis_unavailable"
+    # an own print is never a restatement witness either
+    other = Copy("k18", D(2019, 2, 1), "10-K", D(2018, 12, 31), Decimal(101), (), (6,), own_print=True)
+    p = pick_pair([k, other], [q], fy_end, m9_end)
+    assert p.basis == "original_pair" and p.restated_in is None
+
+
+def test_an_own_print_in_the_same_filing_as_a_full_copy_yields_to_it():
+    full = Copy("k16", D(2017, 2, 1), "10-K", D(2016, 12, 31), Decimal(100), (1,))
+    own = Copy("k16", D(2017, 2, 1), "10-K", D(2016, 12, 31), Decimal(100), (), (2,), own_print=True)
+    assert dq.merge_served_copies({(CFO, P_FY): [own, full]}, {}) == {(CFO, P_FY): [full]}
+    other = replace(own, value=Decimal(99))
+    assert dq.merge_served_copies({(CFO, P_FY): [other, full]}, {}) == {(CFO, P_FY): []}
+
+
+def test_own_print_copies_refuse_another_filing_period_duration_unit_tag_and_two_values():
+    w = _wanted(CFO, CFO_CONT)
+    base = (K16.accession, CFO_CONT, D(2016, 12, 31), 4, Decimal(80289000), -3, 1, "USD")
+    ok = dq.own_print_copies([base], w)[(CFO, P_FY)]
+    assert [(c.accession, c.value, c.value_ids, c.own_print, c.tag, c.fact_ids) for c in ok] == [
+        (K16.accession, Decimal(80289000), (1,), True, CFO_CONT, ())
+    ]
+    assert (ok[0].filed, ok[0].form, ok[0].por) == (K16.filed, "10-K", K16.por)
+    for bad in (
+        (F["ka_17"][0], *base[1:]),  # another accession (the restating 10-K/A): never
+        (base[0], base[1], D(2017, 12, 31), *base[3:]),  # another period end
+        (*base[:3], 3, *base[4:]),  # another duration
+        (*base[:7], "shares"),  # another unit
+        (base[0], "SomethingElse", *base[2:]),  # an element neither mapped nor served
+    ):
+        assert dq.own_print_copies([bad], w) == {}, bad
+    # core.unit stores 'usd' (PGR, MKTX: core.fact read 2026-12-26), fsn.value.uom 'USD': the same unit
+    lower = {k: v | {"units": {"usd"}} for k, v in w.items()}
+    assert dq.own_print_copies([base], lower)[(CFO, P_FY)][0].value == Decimal(80289000)
+    two = (*base[:4], Decimal(80000000), -3, 2, "USD")
+    assert dq.own_print_copies([base, two], w) == {}  # the filing prints two values: no copy
+    neg = dq.own_print_copies([base], {k: v | {"tags": {CFO_CONT: -1}} for k, v in w.items()})
+    assert neg[(CFO, P_FY)][0].value == Decimal(-80289000)
+
+
+def test_the_chosen_print_of_another_line_is_held_fy_ytd_line_mismatch():
+    """Jefferies (1096) D&A shape: the FY is served from a custom total line (136,475K); the only FY copy the selector
+    can pair is the 10-K's OtherDepreciationAndAmortization component (10,234K): another line, so the quarter would
+    be negative and is held, never served."""
+    fy_end, m9_end = D(2016, 11, 30), D(2016, 8, 31)
+    periods = {
+        P_M9: (D(2015, 12, 1), m9_end, "duration"),
+        P_FY: (D(2015, 12, 1), fy_end, "duration"),
+        P_Q4: (D(2016, 9, 1), fy_end, "duration"),
+    }
+    copies = dq.YtdCopies(
+        {
+            (CFO, P_FY): [Copy("k", D(2017, 1, 27), "10-K", fy_end, Decimal(10234), (1,), tag="OtherDepreciationAndAmortization")],
+            (CFO, P_M9): [Copy("q", D(2016, 10, 7), "10-Q", m9_end, Decimal(7942), (2,), tag="OtherDepreciationAndAmortization")],
+        }
+    )
+    copies.line_tags = {CFO: frozenset({"OtherDepreciationAndAmortization"})}
+    copies.served_tags = {(CFO, P_FY): "DepreciationAndAmortizationTotal", (CFO, P_M9): "OtherDepreciationAndAmortization"}
+    cells = [
+        {"canonical_concept_id": CFO, "period_id": P_FY, "value": Decimal(136475), "source_fact_ids": [], "source_value_ids": [9023895]},
+        {"canonical_concept_id": CFO, "period_id": P_M9, "value": Decimal(7942), "source_fact_ids": [2], "source_value_ids": []},
+    ]
+    stats = {"held": [], "blanks": []}
+    assert add_derived_quarters(cells, stats, INFO, periods, copies) == 0
+    assert _held(stats) == {(P_Q4, "fy_ytd_line_mismatch")}
+    assert "another line than the served 136475" in stats["blanks"][-1]["reason"]
+    # the same print under the served element is a restated value of the same line, not a mismatch
+    copies.served_tags[(CFO, P_FY)] = "OtherDepreciationAndAmortization"
+    cells2 = [dict(c) for c in cells]
+    assert add_derived_quarters(cells2, {"held": [], "blanks": []}, INFO, periods, copies) == 1
+
+
+def test_line_mismatch_is_pure():
+    c = Copy("k", None, "10-K", None, Decimal(5), tag="A")
+    lt = frozenset({"A", "B"})
+    assert not dq.line_mismatch(c, Decimal(5), "Z", frozenset())  # the same value: the same number
+    assert not dq.line_mismatch(c, Decimal(6), "A", frozenset())  # the same element restated
+    assert not dq.line_mismatch(c, Decimal(6), "B", lt)  # two map elements of the concept (MKTX switch)
+    assert dq.line_mismatch(c, Decimal(6), "Z", lt)  # the served line is not a map element
+    assert dq.line_mismatch(c, Decimal(6), None, frozenset({"B"}))  # the print's element is not a map element
+    assert not dq.line_mismatch(replace(c, tag=None), Decimal(6), "Z", lt)  # a served copy has no single element
 
 
 def test_own_period_amendment_beats_the_original_filing():
@@ -448,12 +616,19 @@ def _afp(f):
     return f[0], f[2], f[1], f[3]
 
 
-def _pgr(facts, served_fy_fact):
+# the FY2018 10-K's own XBRL print of the original 846.7M (fsn.value; FILING-CHECKED R7 of 0000080661-19-000008)
+PGR_OWN = Copy(PGR_F["k_18"][0], D(2019, 2, 27), "10-K", D(2018, 12, 31), Decimal(846700000), (), (7400145,), own_print=True, tag=PGR_T)
+
+
+def _pgr(facts, served_fy_fact, own=()):
     rows = [
         (US, PGR_T, pid, Decimal(v), fid, *_afp(PGR_F[fk]), PGR_PERIODS[pid][1], auth)
         for pid, v, fid, fk, auth in facts
     ]
-    copies = copies_from_rows(rows, {(US, PGR_T): [(CFF, 1, *_era(2015, 2025))]})
+    copies = dq.YtdCopies(copies_from_rows(rows, {(US, PGR_T): [(CFF, 1, *_era(2015, 2025))]}))
+    for c in own:
+        copies.setdefault((CFF, P_FY), []).append(c)
+    copies.line_tags = {CFF: frozenset({PGR_T})}
     by_id = {f[2]: f for f in facts}
     cells = [
         {"canonical_concept_id": CFF, "period_id": by_id[fid][0], "value": Decimal(by_id[fid][1]),
@@ -465,40 +640,40 @@ def _pgr(facts, served_fy_fact):
     return cells, {c["period_id"]: c for c in cells if c.get("_derived_quarter")}, stats
 
 
-def test_pgr_q4_2018_the_non_authoritative_846_7_is_never_read():
-    """(a) The original FY2018 846.7M is not authoritative: step 2 never reads it, step 3 has no authoritative pair,
-    so Q4 2018 is held. Neither 544.2M (846.7 - 302.5, the original pair through a non-authoritative row) nor 247.3M
-    (549.8 - 302.5, the mixed pair served before) is ever served, whichever FY the mapper served."""
+def test_pgr_q4_2018_is_the_original_pair_badged_fy_restated():
+    """Option (2): 846.7M (the FY2018 10-K's own print; its core.fact row is not authoritative and is never read) minus
+    9M 302.5M = 544.2M, badged FY restated in the FY2020 10-K (the earliest AUTHORITATIVE print of the recast 549.8M;
+    the FY2019 10-K's 549.8M row is not authoritative). Never 247.3M (549.8 - 302.5, the mixed pair)."""
+    for served_fy in (7300149, 7300145):
+        cells, got, _ = _pgr(PGR_FACTS, served_fy, own=[PGR_OWN])
+        q4 = got[P_Q4]
+        assert q4["value"] == Decimal(544200000)
+        assert q4["_original_basis"] == ("FY", PGR_F["k_20"][0])
+        assert 7300145 not in q4["source_fact_ids"] and q4["source_value_ids"] == [7400145]
+        quarters = sum(c["value"] for c in cells if c["period_id"] in (P_Q1, P_Q2, P_Q3, P_Q4))
+        assert quarters == PGR_OWN.value  # on the original basis the four quarters add up to the original FY
+
+
+def test_pgr_q4_2018_without_the_own_print_is_held():
+    """Without the original filing's own print there is no authoritative original FY and no filing prints the 9M on
+    the recast basis: held recast_basis_unavailable, never 544.2M through the non-authoritative row nor 247.3M."""
     for served_fy in (7300149, 7300145):
         _cells, got, stats = _pgr(PGR_FACTS, served_fy)
         assert P_Q4 not in got
         assert (P_Q4, "recast_basis_unavailable") in _held(stats)
         assert all(c["value"] not in (Decimal(544200000), Decimal(247300000)) for c in got.values())
-
-
-def test_pgr_recast_fy_badges_the_older_basis_quarters_with_the_recasting_accession():
-    """(b) The served FY2018 549.8M is the recast (authoritative print in the FY2020 10-K only); no filing prints the
-    9M 2018 on it: Q4 held recast_basis_unavailable, and Q1, the YTD inputs and the derived Q2/Q3 (as originally
-    filed) carry a basis badge naming the recasting accession."""
-    cells, got, stats = _pgr(PGR_FACTS, 7300149)
-    assert got[P_Q2]["value"] == Decimal(500000) and got[P_Q3]["value"] == Decimal(-52800000)
-    badged = {c["period_id"]: c["_basis_badge"] for c in cells if c.get("_basis_badge")}
-    assert set(badged) == {P_Q1, P_H1, P_M9, P_Q2, P_Q3}
-    assert all(PGR_F["k_20"][0] in t and "as originally filed" in t for t in badged.values())
-    assert PGR_F["h1_18"][0] in badged[P_Q3] and PGR_F["m9_18"][0] in badged[P_Q3]
-    assert len(stats["derived_quarters_basis_badges"]) == 5
-    assert stats["derived_quarters_refused_recast_basis"] == 1
+        assert got[P_Q2]["value"] == Decimal(500000) and got[P_Q3]["value"] == Decimal(-52800000)
 
 
 def test_pgr_2018_on_its_original_basis_the_four_quarters_add_up_to_the_fy():
-    """Invariant (b): before the FY2019 10-K recast (846.7M then authoritative) every quarter and the FY are on the
-    original basis: Q4 = 846.7 - 302.5 = 544.2M and Q1 + Q2 + Q3 + Q4 = FY."""
+    """Invariant: before the FY2019 10-K recast (846.7M then authoritative) every quarter and the FY are on the
+    original basis: Q4 = 846.7 - 302.5 = 544.2M, Q1 + Q2 + Q3 + Q4 = FY, and no badge."""
     facts = [f for f in PGR_FACTS if f[3] in ("q1_18", "h1_18", "m9_18")] + [(P_FY, 846700000, 7300145, "k_18", True)]
     cells, got, _ = _pgr(facts, 7300145)
     assert got[P_Q4]["value"] == Decimal(544200000)
     assert got[P_Q4]["_vintage_basis"] == "original_pair"
     assert _quarters_sum_to_fy(cells, CFF, P_FY, (P_Q1, P_Q2, P_Q3, P_Q4))
-    assert not any(c.get("_basis_badge") for c in cells)
+    assert not any(c.get("_original_basis") for c in cells)
 
 
 OS = D(2023, 1, 1)
@@ -521,9 +696,10 @@ OXY_F = {  # Occidental (CIK 797468); 9M and FY FILING-CHECKED on sec.gov 2026-1
 OXY_T = "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"
 PRETAX = 9
 OXY_INFO = {**INFO, PRETAX: ("income_before_tax_resolved", "income_statement")}
+OXY_OWN = Copy(OXY_F["k_23"][0], D(2024, 2, 14), "10-K", D(2023, 12, 31), Decimal(6429000000), (), (7500642,), own_print=True, tag=OXY_T)
 
 
-def _oxy(fy_fact):
+def _oxy(fy_fact, own=()):
     """The served pretax cells of 2023: the YTD columns, the printed Q2/Q3 3-month columns, and the FY."""
     facts = [
         (P_Q1, 1734000000, 26531606, "q1_23", True),
@@ -535,7 +711,11 @@ def _oxy(fy_fact):
         (US, OXY_T, pid, Decimal(v), fid, *_afp(OXY_F[fk]), OXY_PERIODS[pid][1], auth)
         for pid, v, fid, fk, auth in facts
     ]
-    copies = copies_from_rows(rows, {(US, OXY_T): [(PRETAX, 1, *_era(2015, 2025))]})
+    copies = dq.YtdCopies(copies_from_rows(rows, {(US, OXY_T): [(PRETAX, 1, *_era(2015, 2025))]}))
+    for c in own:
+        copies.setdefault((PRETAX, P_FY), []).append(c)
+    copies.line_tags = {PRETAX: frozenset({OXY_T})}
+    copies.served_tags = {(PRETAX, pid): OXY_T for pid, *_r in facts}
     cells = [
         {"canonical_concept_id": PRETAX, "period_id": pid, "value": Decimal(v), "value_source": "sec_api",
          "source_fact_ids": [fid], "source_value_ids": []}
@@ -552,18 +732,24 @@ def _oxy(fy_fact):
 
 
 def test_oxy_q4_2023_on_the_original_basis_adds_up_to_the_fy():
-    """Invariant (b): FY2023 6,429M (10-K 0000797468-24-000034, authoritative until the FY2025 recast) minus 9M 4,870M
+    """Invariant: FY2023 6,429M (10-K 0000797468-24-000034, authoritative until the FY2025 recast) minus 9M 4,870M
     (10-Q 0000797468-23-000092) = 1,559M, and 1,734 + 1,327 + 1,809 + 1,559 = 6,429."""
     cells, got, _ = _oxy((P_FY, 6429000000, 26531642, "k_23", True))
     assert got[P_Q4]["value"] == Decimal(1559000000)
+    assert not got[P_Q4].get("_original_basis")
     assert _quarters_sum_to_fy(cells, PRETAX, P_FY, (P_Q1, P_Q2, P_Q3, P_Q4))
 
 
-def test_oxy_q4_2023_with_the_fy2025_recast_served_is_held_never_minus_208m():
-    """As stored: the served FY2023 is the FY2025 10-K's recast 4,662M; no filing prints the 9M 2023 on that basis.
-    Q4 is held recast_basis_unavailable (never 4,662 - 4,870 = -208M) and the older-basis cells are badged."""
-    cells, got, stats = _oxy((P_FY, 4662000000, 26531646, "k_25", True))
+def test_oxy_q4_2023_with_the_fy2025_recast_served_is_the_original_pair_badged():
+    """As stored: the served FY2023 is the FY2025 10-K's recast 4,662M. With the FY2023 10-K's own print of 6,429M the
+    quarter is the original pair 1,559M, badged FY restated in 0001628280-26-009059 (never 4,662 - 4,870 = -208M);
+    without it no common basis exists: held recast_basis_unavailable."""
+    recast = (P_FY, 4662000000, 26531646, "k_25", True)
+    cells, got, _ = _oxy(recast, own=[OXY_OWN])
+    assert got[P_Q4]["value"] == Decimal(1559000000)
+    assert got[P_Q4]["_original_basis"] == ("FY", OXY_F["k_25"][0])
+    assert sum(c["value"] for c in cells if c["period_id"] in (P_Q1, P_Q2, P_Q3, P_Q4)) == OXY_OWN.value
+    cells, got, stats = _oxy(recast)
     assert P_Q4 not in got
     assert (P_Q4, "recast_basis_unavailable") in _held(stats)
-    badged = {c["period_id"] for c in cells if OXY_F["k_25"][0] in (c.get("_basis_badge") or "")}
-    assert badged == {P_Q1, P_H1, P_M9, P_Q2, P_Q3}
+    assert all(c["value"] != Decimal(-208000000) for c in cells)

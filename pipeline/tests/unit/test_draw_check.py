@@ -2781,6 +2781,12 @@ def _ar(rows):
     return _quarter("capex", "2143", "derived:fy-9m", "2018-12-31", rows, "2018-09-30", 4, 3)  # fmt: skip
 
 
+def test_an_original_basis_badge_draws_the_same_subtraction() -> None:
+    alone = [AR_CF[0], AR_CF[1], *AR_CF[5:]]
+    r = _quarter("capex", "2143", "derived:fy-9m:original_basis", "2018-12-31", alone, "2018-09-30", 4, 3)  # fmt: skip
+    assert r.outcome == dck.AUTO_MATCH
+
+
 def test_capex_subtraction_with_other_capex_lines_on_the_face_needs_a_read() -> None:
     r = _ar(AR_CF)
     assert r.outcome == dck.NEEDS_READ and "Drilling and completion costs" in r.detail

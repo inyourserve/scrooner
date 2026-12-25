@@ -129,6 +129,21 @@ def test_a_derived_quarter_is_checked_against_its_stated_inputs():
     assert dc.check_badges([c]) == []
 
 
+def test_an_original_basis_quarter_badge_is_accepted_and_checked_on_its_inputs():
+    """Option (2) (Dhairya 2026-12-26): derived:<ytd>-<prior>:original_basis is a derived-quarter badge (check_badges)
+    and draws the same two inputs (draw_check.PERIOD_BADGES); any other suffix stays a FAIL."""
+    parts = dc.parse_quarter_parts(Q_PARTS)
+    for b in ("derived:fy-9m:original_basis", "derived:9m-6m:original_basis", "derived:6m-q1:original_basis"):
+        assert dc.check_badges([_cell(badge=b, parts=parts, r_page="")]) == []
+        assert dck.PERIOD_BADGES[b] == dck.PERIOD_BADGES[b.removesuffix(":original_basis")]
+    c = _cell(badge="derived:fy-9m:original_basis", parts=parts, r_page="")
+    assert dck.check_cell(c, _filing()).outcome == dck.AUTO_MATCH
+    for b in ("derived:fy-9m:restated", "derived:fy-9m:original", "derived:fy-6m:original_basis"):
+        out = dc.check_badges([_cell(badge=b, parts=parts, r_page="")])
+        assert [f.severity for f in out] == ["FAIL"] and "derived quarter badge" in out[0].detail
+        assert b not in dck.PERIOD_BADGES
+
+
 def test_the_draw_samples_every_grain_with_a_minimum():
     def cells(grain, n, dp="revenue"):
         return [

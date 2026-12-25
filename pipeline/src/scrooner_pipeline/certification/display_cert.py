@@ -3802,6 +3802,10 @@ BADGE_VALUE_KINDS = ("combined:", "derived:")
 
 
 QUARTER_DERIVED_BADGES = ("derived:fy-9m", "derived:9m-6m", "derived:6m-q1")
+# option (2) (Dhairya 2026-12-26): the original pair of a year a later filing restates, served on the original basis
+QUARTER_ORIGINAL_BASIS_BADGES = tuple(
+    f"{b}:original_basis" for b in QUARTER_DERIVED_BADGES
+)
 
 
 def has_value_badge(c: Cell) -> bool:
@@ -3864,8 +3868,11 @@ def check_badges(cells: list[Cell], defs: dict | None = None) -> list[Finding]:
         elif c.derived_quarter:
             # Q4 = FY - 9M (and Q3, Q2) by subtraction of two printed year-to-date lines, two filings by construction
             # (founder 2026-11-04); EPS and share counts stay never derived (the branch above)
-            if c.badge not in QUARTER_DERIVED_BADGES:
-                why = f"derived quarter badge {c.badge!r} is not one of {', '.join(QUARTER_DERIVED_BADGES)}"
+            if c.badge not in QUARTER_DERIVED_BADGES + QUARTER_ORIGINAL_BASIS_BADGES:
+                why = (
+                    f"derived quarter badge {c.badge!r} is not one of "
+                    f"{', '.join(QUARTER_DERIVED_BADGES + QUARTER_ORIGINAL_BASIS_BADGES)}"
+                )
         elif not badge_allowed(c.badge, d.badges):
             why = f"badge {c.badge!r} is not a {c.data_point}/{c.sector} fallback step ({' | '.join(d.badges)})"
         elif not c.badge.startswith("derived:") and _FORMULA_LOCATOR_RE.search(

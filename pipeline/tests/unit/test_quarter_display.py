@@ -4,6 +4,7 @@ Pure tests of top100_coverage's quarter rules (pick_quarters, quarter_presence, 
 apply_quarter_display) and of the writer's table rows for grain Q (cell_display_state.state_rows)."""
 
 from datetime import date
+from decimal import Decimal
 
 from scrooner_pipeline.mapper import cell_display_state as cds
 from scrooner_pipeline.mapper import top100_coverage as t100
@@ -159,6 +160,50 @@ def test_derived_q4_has_badge_and_parts_from_its_proof():
     badge, parts, problem = t100.derived_quarter_parts(r)
     assert (badge, problem) == ("derived:fy-9m", "")
     assert parts == f"NetIncomeLoss[4q]=93736@{K}; -NetIncomeLoss[3q]=79000@{Q3}"
+
+
+REST = "0000000001-25-000011"  # a later 10-K restating the FY2024 column
+
+
+def test_original_basis_quarter_has_the_suffixed_badge_and_names_the_restating_filing():
+    """Option (2) (Dhairya 2026-12-26): a quarter served on its original pair whose input a later filing restates is
+    badged derived:<ytd>-<prior>:original_basis and its evidence says '<input> restated in <accession>'."""
+    r = _q(_checks=_derived_checks(), _restated_in=("FY", REST))
+    assert t100.derived_quarter_parts(r)[0] == "derived:fy-9m:original_basis"
+    q4 = _q(_checks=_derived_checks(), _restated_in=("FY", REST))
+    plain = _q(_checks=_derived_checks())
+    t100.apply_quarter_display([q4, plain], [])
+    assert (q4["display"], q4["badge"]) == (t100.SHOWN_VALUE, "derived:fy-9m:original_basis")
+    assert q4["_shown_evidence"] == f"parts: {q4['parts']}; original basis: FY restated in {REST}"
+    assert plain["badge"] == "derived:fy-9m" and "restated" not in plain["_shown_evidence"]
+    rows = cds.state_rows([q4], [], "run", "v")
+    i = {c: k for k, c in enumerate(cds.COLUMNS + cds.BADGE_COLUMNS)}
+    assert rows[0][i["badge"]] == "derived:fy-9m:original_basis"
+    assert rows[0][i["evidence"]].endswith(f"FY restated in {REST}")
+    r6 = _q(end="2024-06-29", period_start="2024-03-31", value="3",
+            _checks=_derived_checks(ytd="5", prior="2", yq=3, pq=2), _restated_in=("9M", REST))
+    assert t100.derived_quarter_parts(r6)[0] == "derived:9m-6m:original_basis"
+
+
+def test_restated_input_finds_the_earliest_later_print_of_another_value():
+    r = _q(_checks=_derived_checks())  # FY 93,736 in K, 9M 79,000 in Q3
+    filed = {K: date(2024, 11, 1), Q3: date(2024, 8, 1)}
+    fy_end, m9_end, start = date(2024, 9, 28), date(2024, 6, 29), date(2023, 10, 1)
+    later = (start, Decimal("93000"), REST, date(2025, 11, 1))
+    latest = (start, Decimal("92000"), "0000000001-26-000011", date(2026, 11, 1))
+    key = (7, "NetIncomeLoss", fy_end)
+    assert t100.restated_input(r, {key: [latest, later]}, filed) == ("FY", REST)
+    # the same value, an earlier filing, another duration: not a restatement
+    same = (start, Decimal("93736"), REST, date(2025, 11, 1))
+    early = (start, Decimal("93000"), "0000000001-24-000001", date(2024, 10, 1))
+    q4_only = (date(2024, 6, 30), Decimal("93000"), REST, date(2025, 11, 1))
+    assert t100.restated_input(r, {key: [same, early, q4_only]}, filed) is None
+    # the subtrahend restated: 9M
+    m9 = (start, Decimal("78000"), "0000000001-25-000005", date(2025, 8, 1))
+    assert t100.restated_input(r, {(7, "NetIncomeLoss", m9_end): [m9]}, filed) == ("9M", "0000000001-25-000005")
+    # an input filing date unknown, or two elements: no claim
+    assert t100.restated_input(r, {key: [later]}, {}) is None
+    assert t100.restated_input(_q(tag="A,B", _checks=_derived_checks()), {key: [later]}, filed) is None
 
 
 def test_derived_quarter_parts_refuse_mismatch_and_missing_inputs():
