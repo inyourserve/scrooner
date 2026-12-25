@@ -56,7 +56,9 @@ class Ownership:
         periods = set(extract.values())
         if not periods:
             return "holds no filing of the company"
-        if any(p > max(periods) or p < min(periods) for p in self.members(cik).values()):
+        if any(
+            p > max(periods) or p < min(periods) for p in self.members(cik).values()
+        ):
             return "misses a filing of the company"
         return None
 

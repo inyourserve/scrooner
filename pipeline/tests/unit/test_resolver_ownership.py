@@ -103,6 +103,11 @@ def test_apply_puts_back_only_the_company_with_a_new_bad_cell(tmp_path, monkeypa
     ran, changed, _, after, refused = rediff.apply_parts(
         rdir, before, ["GOOD", "BAD"], new, []
     )
-    assert (ran, changed, list(refused), after["bad"]) == (["GOOD"], ["GOOD"], ["BAD"], 0)
+    assert (ran, changed, list(refused), after["bad"]) == (
+        ["GOOD"],
+        ["GOOD"],
+        ["BAD"],
+        0,
+    )
     assert (rdir / "BAD.csv").read_text() == "old"
     assert (rdir / "GOOD.csv").read_text() == "new"
