@@ -1,25 +1,30 @@
-"""X163 (D21, resolver .105): a latest-print (later 10-K comparative column) re-read never takes a part from another face statement
-than the own cell's part sits on, and a re-read cites the later filing's line on that statement.
+"""X163 (D21, resolver .105; doc 02 decision 12: restated history shows the latest restated value). Every part of a re-read total
+comes from ONE filing's column: a multi-part cell whose own part sits on a statement the later 10-K does not print the element on is
+not re-read from the own parts mixed with the later face; the later filing's own parts take over (or, with none, the own print stays).
+A single-part cell follows the latest print only when the later filing prints the element on a statement the own filing printed it on.
 Fixture x163_real_extract_fixture.json: REAL inputs cut from the standard extracts data/extract-2026-12-06-47631719505 (ALV, ZWS, AWI,
-PNR) and data/extract-2026-12-06-47617071832 (GEN, NRG): the own-cell rows as the resolver builds them before the latest-print pass,
-the face lines (statement|report|line|element|...) of the two filings and the later filing's company-facts column, trimmed to the
-elements of the cells. Cells (own value / the old latest print):
-  ALV opex FY2017 1,543.7M / 1,054.3M (GoodwillImpairmentLoss printed on the later 10-K's cash flow only, R6:7)
-  ZWS opex FY2017 484.3M / 420.6M, NRG opex FY2023 1,913M / 2,207M, NRG D&A FY2016 1,367M / 756M (the later income statement's
-  narrower D&A line is not the cash-flow line), GEN amortization FY2016 86M / 57M (own cash flow R8:6 'Amortization of intangibles' 86M;
-  the later 10-K prints amortization on its income statement only, a narrower line).
-Controls that still take the later print: ALV opex FY2016 797M, NRG opex FY2022 2,082M, GEN net income FY2023 1,334M (now cited on the
-income statement R5:17, was the first face line of any statement).
-Mutation-checked: with resolve_all.py as of the parent commit (no statement guard) the block cases fail."""
+PNR) and data/extract-2026-12-06-47617071832 (GEN, NRG): the own-cell rows as the resolver builds them before the latest-print pass, the
+face lines of the two filings and the later filing's company-facts column, trimmed to the elements of the cells.
+Expected (value; FILING-CHECKED rows in .runs/2026-12-25-x163-filing-verify.md):
+  ALV opex FY2017 820.1M (FY2018 10-K restated; the old 1,054.3M added the own CF goodwill impairment 234.2M to the restated parts)
+  NRG opex FY2023 1,956M (the old 2,207M added the own credit-loss line 251M to a FY2025 face that folds it into SG&A)
+  ZWS opex FY2017 423.2M (the later filing's own parts; the old 420.6M took a part from R8; DATA-INFERRED)
+  PNR opex FY2015 982.7M and NRG D&A FY2016 756M UNCHANGED (latest restated figures); GEN amortization FY2016 86M (own CF R8:6; no later
+  10-K prints a CF line, the IS 57M is another line); AWI opex FY2016 186.6M (the later 10-K's own cell is combined: own print stays).
+Controls: ALV FY2016 797M, NRG opex FY2022 2,082M, GEN net income FY2023 1,334M (cited on the income statement R5:17).
+Mutation-checked: with resolve_all.py as of 3bc480cb6 (no X163) the changed cells fail."""
 import json, os, sys
 from decimal import Decimal as D
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import resolve_all
 
 FX = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'x163_real_extract_fixture.json')))
-BLOCK = ['ALV_operating_expenses_2017-12-31', 'ZWS_operating_expenses_2017-03-31', 'GEN_amortization_of_intangibles_2016-03-31',
-         'NRG_depreciation_and_amortization_2016-12-31', 'NRG_operating_expenses_2023-12-31']
-KEEP = ['ALV_operating_expenses_2016-12-31', 'NRG_operating_expenses_2022-12-31', 'GEN_net_income_2023-03-31']
+EXPECT = {'ALV_operating_expenses_2017-12-31': 820100000, 'NRG_operating_expenses_2023-12-31': 1956000000,
+          'ZWS_operating_expenses_2017-03-31': 423200000, 'GEN_amortization_of_intangibles_2016-03-31': 86000000,
+          'AWI_operating_expenses_2016-12-31': 186600000,
+          'PNR_operating_expenses_2015-12-31': 982700000, 'NRG_depreciation_and_amortization_2016-12-31': 756000000,
+          'ALV_operating_expenses_2016-12-31': 797000000, 'NRG_operating_expenses_2022-12-31': 2082000000,
+          'GEN_net_income_2023-03-31': 1334000000}
 
 
 def _run(key):
@@ -29,16 +34,20 @@ def _run(key):
     return c, next(r for r in out if r['period_end'] == c['period'])
 
 
-def test_part_on_another_statement_of_the_later_filing_is_not_re_read():
-    for key in BLOCK:
+def test_every_part_of_a_re_read_total_comes_from_one_filing():
+    for key, want in EXPECT.items():
         c, r = _run(key)
-        assert D(str(r['value'])) == D(c['own_value']), key
-        assert r['column'] == 'own' and 'latest_print' not in (r.get('flags') or ''), key
+        assert D(str(r['value'])) == D(want), (key, r['value'])
 
 
-def test_same_statement_re_read_still_takes_the_later_print_and_cites_the_income_statement_line():
-    for key in KEEP:
-        c, r = _run(key)
-        assert D(str(r['value'])) == D(c['before_value']) and 'latest_print' in r['flags'], key
-    _, ni = _run('GEN_net_income_2023-03-31')
-    assert '[R5.htm:17@' in ni['nodes']   # the IS line of NetIncomeLoss; the first face line of any statement was the equity page R9:2
+def test_mixed_cells_are_resolved_from_the_later_filings_own_parts_or_keep_the_own_print():
+    assert 'GoodwillImpairmentLoss' not in _run('ALV_operating_expenses_2017-12-31')[1]['nodes']
+    assert 'ProvisionForDoubtfulAccounts' not in _run('NRG_operating_expenses_2023-12-31')[1]['nodes']
+    for key in ('GEN_amortization_of_intangibles_2016-03-31', 'AWI_operating_expenses_2016-12-31'):
+        assert _run(key)[1]['column'] == 'own' and 'latest_print' not in (_run(key)[1].get('flags') or ''), key
+    for key in ('PNR_operating_expenses_2015-12-31', 'NRG_depreciation_and_amortization_2016-12-31'):
+        assert 'latest_print' in _run(key)[1]['flags'], key
+
+
+def test_a_later_line_is_cited_on_the_statement_the_part_sits_on():
+    assert '[R5.htm:17@' in _run('GEN_net_income_2023-03-31')[1]['nodes']   # the IS line of NetIncomeLoss, not the equity page R9:2

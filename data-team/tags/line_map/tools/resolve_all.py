@@ -303,12 +303,25 @@ def apply_latest_print(rows, compfacts, filings=()):
             # 1. the same parts set (Group B): the own cell's elements and weights, read from the latest filing's column for the year
             # a face part must be a face line of the later filing too: the same element as a note fact is another line (NFLX FY2015 R&D)
             bparts = parse(b) if b['status'] in served and b.get('value') not in (None, '') else None
+            # X163 (D21, decision 12): every part of a re-read total comes from ONE filing's column and statement. A multi-part cell whose
+            # own part sits on a statement the later 10-K does not print that element on (ALV GoodwillImpairmentLoss: own IS, later CF only)
+            # would mix the later restated face with an own-filing part, so the own parts are not re-read; the later filing's own parts take
+            # over (case 3 below). A single-part cell is one line: it follows the latest print when the later filing prints the element on a
+            # statement the own filing printed it on (NRG D&A: IS and CF in both), never from a statement the own filing did not print it on
+            # (GEN amortization: own CF 86M, later IS 57M is another line). Unknown own statement: the data point's home statement.
+            def _mix_ok():
+                if mine is None: return True
+                R_ = [(t, l) for _, t, _, l in mine if l.startswith('R')]
+                if len(mine) == 1:
+                    return all((face_stmts.get(r['accession'], {}).get(t.split('[')[0]) or {_home_stmt(dp)}) & face_stmts.get(b['accession'], {}).get(t.split('[')[0], {_home_stmt(dp)}) for t, _ in R_)
+                return all(_part_stmt(rep_stmt, r['accession'], l, dp) in face_stmts.get(b['accession'], {}).get(t.split('[')[0], {_part_stmt(rep_stmt, r['accession'], l, dp)}) for t, l in R_)
+            mix_ok = _mix_ok()
             # ...and the later filing resolves its own year with no element the own cell lacks (PFE FY2021: the own RevenueFromContract
             # 81,288 total became a part under a new Revenues total in the FY2023 10-K; same element, another line)
             if sum(w * v for w, _, v, _ in mine) == D(r['value']) and all(len(facts.get(t, ())) == 1 for _, t, _, _ in mine) \
                     and all(t.split('[')[0] in face_tags.get(b['accession'], ()) for _, t, _, l in mine if l.startswith('R')) \
                     and bparts is not None and {t for _, t, _, _ in bparts} <= {t for _, t, _, _ in mine} \
-                    and all(_part_stmt(rep_stmt, r['accession'], l, dp) in face_stmts.get(b['accession'], {}).get(t.split('[')[0], {_part_stmt(rep_stmt, r['accession'], l, dp)}) for _, t, _, l in mine if l.startswith('R')):
+                    and mix_ok:
                 parts, sgn = mine, 1
             else:
                 # 2. an element the later filing no longer uses (SalesRevenueNet -> Revenues, FTNT FY2018): the cell follows the later
@@ -337,7 +350,8 @@ def apply_latest_print(rows, compfacts, filings=()):
                 # ProfitLoss for NetIncomeLoss), never a re-tag
                 line_renamed = (b['status'] == r['status'] == 'mapped' and face and len(ot) == len(lt) == 1 and set(gone) == ot
                                 and (dp == 'capex' or not (lt & US_GAAP_ELEMENTS)))
-                if not (renamed or c1 or one_renamed or total_of_parts or line_renamed): continue
+                restated_parts = (not mix_ok) and b['status'] == r['status'] == 'component_sum'   # case 3: the later filing's own parts (ALV FY2017 opex 820.1M)
+                if not (renamed or c1 or one_renamed or total_of_parts or line_renamed or restated_parts): continue
                 if any(len(facts.get(t, ())) != 1 for _, t, _, _ in parts): continue
                 sgn, how = 1, f"the way it resolves {dp}"
             new = sgn * sum(w * next(iter(facts[t])) for w, t, _, _ in parts)
