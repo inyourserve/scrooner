@@ -27,7 +27,7 @@ jobs:
   sync:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45  # the live reads run per company batch: a loaded database makes the run long, never one statement
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
     steps:
