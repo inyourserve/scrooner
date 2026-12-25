@@ -227,6 +227,23 @@ def test_cover_company_draw_reaches_every_company_and_statement_family() -> None
     assert {(k.company_id, k.statement) for k in pa.draw_frame(f, n, "seed")} != pairs
 
 
+def test_shards_partition_the_covering_draw_by_company() -> None:
+    f = _frame()
+    pairs = pa.coverage_pairs(f)
+    drawn = pa.draw_frame(f, pairs + 20, "s1", cover_company=True)
+    assert pa.uncovered_pairs(f, drawn) == []
+    parts = [pa.shard_draw(drawn, (i, 3)) for i in (1, 2, 3)]
+    assert sorted(k for p in parts for k in p) == sorted(
+        drawn
+    )  # a partition: nothing lost, nothing twice
+    for i, p in enumerate(parts, 1):
+        assert all(k.company_id % 3 == i - 1 for k in p)
+    assert pa.parse_shard(None) == (1, 1) and pa.parse_shard("2/4") == (2, 4)
+    for bad in ("0/4", "5/4", "1/5"):
+        with pytest.raises(ValueError):
+            pa.parse_shard(bad)
+
+
 def test_bound_is_finite_at_large_n() -> None:
     # comb(14002, i) as an integer overflowed float (audit row 25)
     up = pa.clopper_pearson_upper(240, 14002)
