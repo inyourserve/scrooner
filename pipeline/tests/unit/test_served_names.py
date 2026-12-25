@@ -30,21 +30,16 @@ SQL_BY_BASE_NAME = re.compile(
     % "|".join(sorted(BASE_ONLY_BY_SERVED_NAME))
 )
 
-# Modules that already named a base data point beside a canonical read on 2026-12-25 and were NOT individually triaged
-# (old-path writers, proof, corporate actions, dry runs). The list only shrinks: a new module must use served_name().
-_UNTRIAGED = """certification/loader.py corporate_actions/share_basis.py corporate_actions/stock_splits.py
-mapper/bs_anchor_dryrun.py mapper/company_tag_map.py mapper/company_tag_map_plan.py mapper/concept_fallback.py
-mapper/conflict_resolution.py mapper/interest_expense_era_release.py mapper/slot_is_not_presented.py
-mapper/tag_candidates.py mapper/top100_coverage.py mapper/ttm_guards_dryrun.py normalizer/cell_loader.py
-orchestrator/producers.py parsers/cost_of_revenue_parser.py parsers/main_parser.py parsers/revenue_parser.py
-statements/classify.py yfinance_financials/compare.py""".split()
-ALLOWED = (
-    set(_UNTRIAGED)
-    | {
-        "mapper/coverage_matrix.py",  # per-concept coverage report, lists base and resolved names together
-        "sanity/period_completeness.py",  # reads the *_resolved checked names; base names key tag mappings
-    }
-)
+# Modules that name a base data point beside a canonical read on purpose (triaged 2026-12-25). A new module must use
+# served_name() instead of being added here.
+_WRITERS = """mapper/company_tag_map.py mapper/company_tag_map_plan.py mapper/concept_fallback.py
+mapper/conflict_resolution.py corporate_actions/stock_splits.py corporate_actions/share_basis.py
+normalizer/cell_loader.py parsers/main_parser.py""".split()  # build the served rows from raw ones, or map names
+_READS_BOTH_OR_TAGS = """certification/loader.py mapper/top100_coverage.py orchestrator/producers.py
+statements/classify.py mapper/coverage_matrix.py sanity/period_completeness.py""".split()  # ask for served names too
+_MANUAL_ONE_SHOTS = """mapper/bs_anchor_dryrun.py mapper/ttm_guards_dryrun.py mapper/interest_expense_era_release.py
+mapper/slot_is_not_presented.py""".split()  # not imported or scheduled; fix before any rerun (base rows are gone)
+ALLOWED = set(_WRITERS + _READS_BOTH_OR_TAGS + _MANUAL_ONE_SHOTS)
 
 
 def _modules():
