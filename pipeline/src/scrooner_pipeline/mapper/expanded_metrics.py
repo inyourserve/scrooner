@@ -1015,7 +1015,7 @@ def calculate_expanded_metrics_for_company(
         ):
             rows.append(_row(m, None, "missing:market_cap"))
     else:
-        enterprise_value = market_cap
+        enterprise_value: Decimal | None = market_cap
         if total_debt_hit is not None:
             enterprise_value += total_debt_hit[0]
         if cash_hit is not None:
