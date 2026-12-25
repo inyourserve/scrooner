@@ -24,6 +24,8 @@ from typing import Any
 import psycopg
 import structlog
 
+from scrooner_pipeline.common.rule_flags import OFF, rule_mode
+from scrooner_pipeline.proof import independent
 from scrooner_pipeline.proof.absent_parts import apply_absent_parts
 from scrooner_pipeline.proof.derived_parts import apply_derived_parts
 from scrooner_pipeline.proof.fsn import (
@@ -700,10 +702,23 @@ def run(
                 apply_perimeter(  # total_debt perimeter (audit R07)
                     proofs, structures, resolver_flags=resolver_debt_flags(cik)
                 )
+                # the independent reading (flag proof.independent_reading@1, default off), before derived parts so a
+                # derived cell is composed from the parts' final verdicts, and again after for the cells it proves
+                reading_mode = rule_mode(independent.FLAG)
+                reading = Counter(
+                    independent.apply_independent(proofs, structures, reading_mode)
+                )
                 # derived FY/instant cells from their parts, after every part's verdict is final (rule derived_parts)
                 totals["derived_parts_proven"] = totals.get(
                     "derived_parts_proven", 0
                 ) + apply_derived_parts(proofs, structures)
+                reading.update(
+                    independent.apply_independent(proofs, structures, reading_mode)
+                )
+                if reading_mode != OFF:
+                    totals["independent_reading"] = dict(
+                        Counter(totals.get("independent_reading", {})) + reading
+                    )
                 if write and proofs:
                     refuse_older_code(conn, company_id)
                     if scoped:

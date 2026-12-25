@@ -88,6 +88,12 @@ def _text_stated(shown: Any) -> bool:
     return bool(getattr(shown, "text_stated", False))
 
 
+def _never(_shown: Any) -> bool:
+    # a flag-gated check: no stored row is ever selected by it, so registering it re-proves nothing (orchestrator
+    # ProofRuleUsage treats a rule without a selector as "every company with an open verdict")
+    return False
+
+
 def _always(_shown: Any) -> bool:
     return True
 
@@ -130,6 +136,15 @@ RULES: dict[str, Rule] = {
         Rule("claim", 1, check_keys=("claim",)),
         Rule("period_length", 1, check_keys=("period_length",)),
         Rule("statement_face", 1, check_keys=("statement_face",)),
+        # the filing re-read by a route that never uses the resolver's line (proof/independent.py); runs only under
+        # the flag proof.independent_reading@1, so its key exists only on rows proved with the flag
+        Rule(
+            "independent_reading",
+            1,
+            legacy_version=0,
+            check_keys=("independent_reading",),
+            applies=_never,
+        ),
         Rule(
             "identity_tie",
             1,
