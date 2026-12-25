@@ -40,7 +40,7 @@ def test_a_quarter_equal_to_the_other_input_is_computed_and_comes_from_the_year_
     got = derived_and_source(
         "Q", Decimal(86), date(2018, 6, 30), *_src(facts, periods), False
     )
-    assert got == (True, "q2")
+    assert got == (True, "q2", True)
 
 
 def test_a_stated_quarter_with_two_copies_stays_direct():
@@ -52,7 +52,7 @@ def test_a_stated_quarter_with_two_copies_stays_direct():
     got = derived_and_source(
         "Q", Decimal(86), date(2018, 6, 30), *_src(facts, periods), False
     )
-    assert got == (False, "q2-next")
+    assert got == (False, "q2-next", False)
 
 
 def test_a_fourth_quarter_comes_from_the_annual_filing_not_from_a_later_nine_months():
@@ -67,7 +67,7 @@ def test_a_fourth_quarter_comes_from_the_annual_filing_not_from_a_later_nine_mon
     got = derived_and_source(
         "Q", Decimal(47149), date(2016, 12, 31), *_src(facts, periods), False
     )
-    assert got == (True, "k16")
+    assert got == (True, "k16", True)
 
 
 def _filing(adsh, form, tag, values):

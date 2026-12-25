@@ -826,8 +826,9 @@ def derived_and_source(
     facts: dict[int, tuple],
     fact_period: dict[int, tuple[date | None, date]],
     from_loader: bool,
-) -> tuple[bool, str | None]:
-    """(is the cell computed or derived, the accession it came from). `srcs` are (tag, accession, filed, derived,
+) -> tuple[bool, str | None, bool]:
+    """(is the cell computed or derived, the accession it came from, did the computed-quarter clauses change either:
+    rule computed_quarter_source). `srcs` are (tag, accession, filed, derived,
     value) of every source; `core_ids` the core facts among them. Pure.
 
     A quarter is computed when its value equals none of its source facts (FY - 9M), or it has several source facts of
@@ -840,6 +841,7 @@ def derived_and_source(
     input may be a later restated comparative (MKTX Q4 2016)."""
     at_end = [f for f in core_ids if abs((fact_period[f][1] - end).days) <= 7]
     computed = grain == "Q" and bool(srcs) and all(v != shown_value for *_r, v in srcs)
+    before = computed or any(der for _t, _a, _d, der, _v in srcs)
     if grain == "Q" and not computed and len(core_ids) >= 2 and not from_loader:
         computed = not any(
             facts[f][4] == shown_value
@@ -851,11 +853,14 @@ def derived_and_source(
     carriers = [
         (acc, fdate) for _t, acc, fdate, _der, v in srcs if acc and v == shown_value
     ]
+    every = [(acc, fdate) for _t, acc, fdate, _der, _v in srcs if acc]
+    plain = carriers or every
     if computed and any(facts[f][1] for f in at_end):
         carriers = [(facts[f][1], facts[f][2]) for f in at_end if facts[f][1]]
-    pool = carriers or [(acc, fdate) for _t, acc, fdate, _der, _v in srcs if acc]
+    pool = carriers or every
     accession = max(pool, key=lambda af: af[1] or date.min)[0] if pool else None
-    return derived, accession
+    was = max(plain, key=lambda af: af[1] or date.min)[0] if plain else None
+    return derived, accession, derived != before or accession != was
 
 
 def load_shown(
@@ -951,7 +956,7 @@ def load_shown(
         srcs += [fsn_facts[v] for v in (src_vals or []) if v in fsn_facts]
         tags = tuple(sorted({t for t, _a, _d, _der, _v in srcs if t}))
         shown_value = Decimal(value)
-        derived, accession = derived_and_source(
+        derived, accession, source_moved = derived_and_source(
             grain, shown_value, end, srcs, [f for f in (src or []) if f in facts],
             facts, fact_period, bool(src_vals),
         )  # fmt: skip
@@ -1135,6 +1140,7 @@ def load_shown(
                 accession=accession,
                 source_fact_ids=tuple(sorted(f for f in (src or []))),
                 is_derived=derived,
+                computed_source=source_moved,
                 presentation_scale=scale,
                 copies_disagree=tuple(disagreeing) or None,
                 authoritative_disagrees=tuple(auth_differs) or None,

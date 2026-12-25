@@ -270,6 +270,16 @@ def _with_total_element(
     return replace(prior, num=num)
 
 
+def _other_prior(p: Proof, source: str, accession: str) -> Proof:
+    """Rule prior_quarter_vintage: record that the prior year-to-date came from another filing or element."""
+    p.checks["prior_vintage"] = {
+        "status": "n/a",
+        "source": source,
+        "accession": accession,
+    }
+    return p
+
+
 def prove_company(
     conn: psycopg.Connection,
     company_id: int,
@@ -349,13 +359,14 @@ def prove_company(
             if p.verdict == UNCHECKED and comp is not None:
                 again = prove_cell(s, structure, q, comp)
                 if again.verdict == PROVEN:
-                    p = again
+                    p = _other_prior(again, "comparative", comp.adsh)
             # no prior year-to-date of the same vintage: the ORIGINAL prior filing's total line, when the element alone
             # differs (MKTX 2016). Its verdict stands either way: a value mixing vintages does not subtract
             if p.verdict == UNCHECKED and s.is_derived and prior is not None:
                 total = _with_total_element(prior, s.tags)
                 if total is not None:
-                    p = prove_cell(s, structure, q, total)
+                    again = prove_cell(s, structure, q, total)
+                    p = _other_prior(again, "total_element", total.adsh)
             if structure is None and acc and q in cache.missing_quarters:
                 p.reason_text = f"FSN quarter {q} is not in the fsn-notes bucket yet"
             proofs.append(p)

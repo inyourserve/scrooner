@@ -426,6 +426,8 @@ class Shown:
     # era: the data point is split from a note, and the split parts must sum to that printed combined line
     # (founder decision 2026-11-16; proof/identities._check_splits)
     combined_splits: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    # rule computed_quarter_source changed this cell's derived flag or source filing
+    computed_source: bool = False
     # copies of the cell that are no authority for it (rule authority_copy_role, shown.py:authority_skips): (accession,
     # value, why) with why coarser_print (ruling 15: the finer figure wins), filer_scale (a per-share copy 10^3/10^6 too
     # large) or sub_line (the copy's tag is a calc child of another copy of the cell in that filing: PFE 'Product revenues')
@@ -1618,23 +1620,11 @@ def _prove_cell(
             if uom_matches(v.uom, cls, structure.currency)
         ]
         if alt:
-            # the face prints only year-to-date columns (a year-to-date 0 buyback line): the quarter is the difference
-            # of two printed year-to-date lines, the same rule as a quarter fact found only in a note
-            if shown.period_grain == "Q" and not never_derived(shown.data_point_name):
-                d = prove_derived(
-                    replace(shown, is_derived=True),
-                    structure,
-                    prior_structure,
-                    fsn_set,
-                    require_face=True,
-                )
-                if d.verdict == PROVEN:
-                    d.checks["statement_face"] = {
-                        "status": "derived",
-                        "why": f"{structure.adsh} prints {line.tag} only as year-to-date",
-                        "rule": "quarter_column_by_subtraction",
-                    }
-                    return d
+            d = prove_quarter_from_ytd(
+                shown, structure, prior_structure, fsn_set, line.tag
+            )
+            if d is not None:
+                return d
             p.verdict, p.reason_code = DISAGREE, "period_length_mismatch"
             p.checks["period_length"] = {
                 "status": "fail",
@@ -1786,6 +1776,37 @@ def _role_label_misfit(p: Any, shown: Shown, line: PreLine) -> bool:
         "(rules/roles.csv fallback_label_not): a filer mistag, not the concept"
     )
     return True
+
+
+def prove_quarter_from_ytd(
+    shown: Shown,
+    structure: FilingStructure,
+    prior_structure: FilingStructure | None,
+    fsn_set: str | None,
+    tag: str,
+) -> Proof | None:
+    """Rule quarter_from_ytd: the face prints only year-to-date columns for the line (AES, MKTX: a year-to-date 0
+    buyback line), so a served quarter is the difference of two printed year-to-date lines, the same rule as a quarter
+    fact found only in a note. None unless that subtraction PROVES the value."""
+    if shown.period_grain != "Q" or never_derived(shown.data_point_name):
+        return None
+    d = prove_derived(
+        replace(shown, is_derived=True),
+        structure,
+        prior_structure,
+        fsn_set,
+        require_face=True,
+    )
+    if d.verdict != PROVEN:
+        return None
+    why = f"{structure.adsh} prints {tag} only as year-to-date"
+    d.checks["statement_face"] = {
+        "status": "derived",
+        "why": why,
+        "rule": "quarter_column_by_subtraction",
+    }
+    d.checks["quarter_from_ytd"] = {"status": "pass", "why": why}
+    return d
 
 
 def prove_derived(

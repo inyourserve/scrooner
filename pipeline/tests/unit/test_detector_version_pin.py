@@ -107,9 +107,29 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # company's 1,707 proof rows (CIK 0000882184) came out identical before and after.
 # 2026-12-25 (audit row 27): re-pinned at the same floor; prove.py imports TEXT_NOT_STORED. The verdicts that change are
 # rules stated_zero and text_stated (v2), which own the changed code and select exactly their own cells.
-PINNED_HASH = "b3a2dcebf932c3a1e5f134725ebe0593bf68019d3be1e3de5b50dbff3a4e4a2e"
+# 2026-12-25 (AES / MKTX quarter cells): re-pinned at the same floor. The changed verdicts are owned by four new rules
+# (computed_quarter_source, quarter_from_ytd, equity_statement_column, prior_quarter_vintage; all legacy_version 0) and by
+# resolver_beats_combined v7 (load_shown reads source fact periods). Outside their owners only the call sites and the
+# Shown.computed_source field changed; no verdict a rule does not select.
+PINNED_HASH = "912dedf868298122033ea6c0ed5194aec6153b30bae7c664b0ae63479599c11e"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "prior_quarter_vintage": (
+        1,
+        "bb8656b07c09999cecaa21ea270235020da06cd3b93f295b76c99f1b9b0f6599",
+    ),
+    "equity_statement_column": (
+        1,
+        "29d3267b746729670b4d2eae1d2527b99eae8eb023547a8c25d8c266f24e4ab5",
+    ),
+    "quarter_from_ytd": (
+        1,
+        "9d41e2241036edf8ae346b68804a036a8f4116b1349cc31efefad032c5c368de",
+    ),
+    "computed_quarter_source": (
+        1,
+        "5353ccf7ebc629d4733cc03a3f4731764a9e2ae6a3196ef2af1f9b5e2e39a918",
+    ),
     "perimeter": (
         3,
         "7e177e3fa2d7ff34d44edbf1f530362d4e0107f36d659a57131c8b48acff9e3a",
@@ -155,8 +175,8 @@ RULE_PINS = {
         "749f4d585ca3f87988255c6e2fc9720f404403f8192015a983e7480ea6eef2f7",
     ),
     "resolver_beats_combined": (
-        6,
-        "9ec92926c5cb7ffb09835bcd2108f895c94f161cf023c951ebbb73ab5b743b11",
+        7,
+        "0b7b97499dad3fbbc5b4e8bbef277ac703b058b6a02c37ad3e7fff23b5846afd",
     ),
     "authority_tag_sum": (
         2,
@@ -208,6 +228,10 @@ RULE_PINS = {
 # So a bump is not done when this pin is re-set: it is done when the re-prove has run (the component_parts v1->v3 bumps
 # left ~460 PROVEN cells reported as missing proof, open shown 1,485 -> 1,648, values unchanged).
 RULE_VERSIONS = {
+    "prior_quarter_vintage": 1,
+    "equity_statement_column": 1,
+    "quarter_from_ytd": 1,
+    "computed_quarter_source": 1,
     "role_label_fit": 1,
     "claim": 1,
     "period_length": 1,
@@ -227,7 +251,7 @@ RULE_VERSIONS = {
     "perimeter": 3,
     "identities": 1,
     "component_sum_authority": 3,
-    "resolver_beats_combined": 6,
+    "resolver_beats_combined": 7,
     "authority_tag_sum": 2,
     "authority_copy_role": 3,
     "printed_zero_note": 1,
