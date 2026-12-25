@@ -65,5 +65,7 @@ ca as (select a.filing_id, a.grp, pt.tag p, ct.tag c, a.weight w from fsn.calc_a
  where exists (select 1 from ln where ln.filing_id=a.filing_id and ln.tag_id=a.parent_tag_id) )
 select fl.cik::text cik, fl.filer_cik::text fcik, fl.accession a, fl.period::text p, fl.filed::text fd,
  (select string_agg(concat_ws('|',stmt,report,line,tag,custom::int,negating::int,coalesce(prole,''),lb,coalesce(val::text,'')),'~' order by stmt,report,line) from lv where lv.filing_id=fl.id) lines,
- (select string_agg(concat_ws('|',grp,p,c,w),'~') from ca where ca.filing_id=fl.id) calc
+ (select string_agg(concat_ws('|',grp,p,c,w),'~') from ca where ca.filing_id=fl.id) calc,
+ (select string_agg(concat_ws('|',k.stmt,k.ddate,k.qtrs,k.ok::int),'~') from fsn.filing_check k where k.filing_id=fl.id
+   and k.check_id in ('bs_assets_eq_liabilities_equity','is_gross_profit','cf_parts_eq_change')) ties   -- X164 (common/column_tie.TOTALS_CHECK_IDS)
 from fl;
