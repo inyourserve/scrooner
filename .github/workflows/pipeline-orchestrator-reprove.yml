@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       ranks:
-        description: "Rank range of the rank source (doc/data-moat/team/top1000/shards.csv)"
+        description: "Rank range of the rank source (doc/data-moat/team/top1000/universe_5000.csv)"
         default: "101-1000"
       label:
         description: "Label of this re-prove (events are idempotent per label)"

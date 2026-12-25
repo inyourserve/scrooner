@@ -834,7 +834,7 @@ def test_new_filing_producer_only_missing_periodic_filings(lake):
     )  # AAA's 10-Q only: 8-K is not periodic, BBB's 2010 10-K is before 2014
     assert producers.new_filings(lake, ms) == 0  # idempotent
     v = lake.execute("select cik, versions from ops.pipeline_event").fetchall()
-    assert v == [("111", {"accessions": ["a-2"], "from_stage": 1})]
+    assert v == [("111", {"accessions": ["a-2"], "from_stage": 1, "ingest": 2})]
 
 
 def test_rank_change_producer_skips_served_companies_and_versions_current(lake):
@@ -2734,6 +2734,9 @@ def test_a_timed_out_producer_never_keeps_resolved_items_blocked(
         )
 
     monkeypatch.setattr(producers, "new_filings", timed_out)
+    monkeypatch.setattr(
+        producers, "classify_expectations", lambda *a, **k: {"held": set()}
+    )
     monkeypatch.setattr(producers, "resolver_ready", lambda members: {"111"})
     monkeypatch.setattr(producers, "seed_templates", lambda *a, **k: {})
     monkeypatch.setattr(producers, "proof_rule_versions", lambda conn: (0, {}, set()))
@@ -2766,6 +2769,18 @@ def test_a_timed_out_producer_never_keeps_resolved_items_blocked(
     assert out["unblocked_resolver"] == 1
     assert "QueryCanceled" in out["new_filing_events"]["error"]
     assert lake.execute("select status from ops.work_item").fetchone() == ("pending",)
+
+    # the classification itself failing: no ingest event is emitted for filings nothing has classified
+    monkeypatch.setattr(producers, "classify_expectations", timed_out_expectations)
+    monkeypatch.setattr(producers, "new_filings", lambda *a: pytest.fail("asked"))
+    monkeypatch.setattr(producers, "first_loads", lambda *a: pytest.fail("asked"))
+    assert cli.cmd_plan(a, lake) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert "QueryCanceled" in out["expectations"]["error"]
+
+
+def timed_out_expectations(*a, **k):
+    raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")
 
 
 # ---- only-10-Q companies, excluded companies, first loads (work-queue triage 2026-12-21) ------------------------------
@@ -2898,7 +2913,12 @@ def test_first_loads_emit_capped_stage1_events_for_companies_never_loaded(lake):
     lake.execute("update ops.work_item set status='blocked_on_ingest' where cik='555'")
     assert producers.first_loads(lake, ms, cap=1) == 1
     v = lake.execute("select cik, versions from ops.pipeline_event").fetchall()
-    assert v == [("555", {"accessions": ["e-1"], "from_stage": 1, "first_load": True})]
+    assert v == [
+        (
+            "555",
+            {"accessions": ["e-1"], "from_stage": 1, "first_load": True, "ingest": 2},
+        )
+    ]
     planner.plan_events(lake)
     # the worker ingests it at stage 1
     assert items(lake, "cik='555'")[0][1:3] == (1, "pending")
@@ -3583,6 +3603,81 @@ def test_sweep_folds_a_dead_letter_into_an_item_queued_before_it(
     assert not has_flag(item.versions, "proof_only")
     assert item.versions["rule_version"] == [{"manual": "x"}]
     assert conn.execute("select count(*) from ops.work_item").fetchone()[0] == 2
+
+
+def _apply_0155(conn):
+    name = "0155_work_item_refused_superseded_status.sql"
+    path = next(p for p in (DB / "pending" / name, DB / "migrations" / name) if p.is_file())
+    conn.execute(path.read_text())
+
+
+def _queued(conn, cik, status="pending", error_class=None):
+    return conn.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, error_class) "
+        "values (%s, 3, '{rule_version}', '{}', md5(%s) || md5(%s), %s, %s) returning id",
+        (cik, cik + status, cik, status, error_class),
+    ).fetchone()[0]
+
+
+def _status(conn, wid):
+    return conn.execute(
+        "select status from ops.work_item where id = %s", (wid,)
+    ).fetchone()[0]
+
+
+@pytest.mark.parametrize("applied", [False, True])
+def test_refusals_and_folded_items_get_their_own_status_once_0155_is_applied(
+    conn, applied
+):
+    """2026-12-25: 70 of 263 'dead' rows were refusals and folded items. Before the migration the code still writes dead."""
+    if applied:
+        _apply_0155(conn)
+    refused, folded = ("refused", "superseded") if applied else ("dead", "dead")
+    # a permanent refusal in a worker
+    wid = _queued(conn, "1")
+    item = worker.claim(conn, who="w")
+    out = worker.fail(conn, item, worker.Permanent("no ticker", "cohort_no_ticker"), 3)
+    assert out == refused and _status(conn, wid) == refused
+    assert (
+        conn.execute("select count(*) from ops.work_dead_letter").fetchone()[0] == 1
+    )  # the dead letter is kept as before
+    # an excluded company retired by the planner
+    wid = _queued(conn, "2")
+    planner.retire_excluded(conn, {"2": "excluded: trust"})
+    assert _status(conn, wid) == refused
+    # an item folded into the queued one
+    running = _queued(conn, "3")
+    item = worker.claim(conn, who="w")
+    assert item.id == running
+    _queued(conn, "3", "blocked_on_ingest")
+    assert (
+        worker.fail(conn, item, worker.Transient("pooler"), 3, backoff_base=0)
+        == "superseded"
+    )
+    assert _status(conn, running) == folded
+    # an ordinary permanent error stays dead
+    wid = _queued(conn, "10")
+    item = worker.claim(conn, who="w", ciks=["10"])
+    assert worker.fail(conn, item, worker.Permanent("bug", "worker_bug"), 3) == "dead"
+
+
+def test_0155_moves_the_existing_rows(conn):
+    ids = [
+        _queued(conn, cik, "dead", cls)
+        for cik, cls in (
+            ("1", "cohort_excluded"),
+            ("2", "cohort_no_ticker"),
+            ("3", "superseded"),
+            ("10", "transient"),
+        )
+    ]
+    _apply_0155(conn)
+    assert [_status(conn, i) for i in ids] == [
+        "refused",
+        "refused",
+        "superseded",
+        "dead",
+    ]
 
 
 @pytest.mark.parametrize("write", ["checkpoint", "finish", "fail"])

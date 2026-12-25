@@ -22,11 +22,11 @@ from scrooner_pipeline.certification.exception_queue import (
     _per_company_batch,
 )
 from scrooner_pipeline.mapper import top100_coverage as t100
+from scrooner_pipeline.orchestrator.cohort import rank_source_path
 from scrooner_pipeline.mapper.cell_display_state import OPEN_REASON_BY_CLASS
 from scrooner_pipeline.mapper.note_report_lookup import load_lookup
 
 BATCH = 5  # every cell probes its latest proof: 50 companies in one statement passed the statement timeout (2026-12-25)
-RANK_SOURCE = "doc/data-moat/team/top1000/shards.csv"
 SOURCE = "analytics.cell_display_state x latest analytics.cell_proof"
 _CLASS_BY_KIND = {kind: cls for cls, kind in OPEN_REASON_BY_CLASS.items()}
 
@@ -82,14 +82,14 @@ def _reason_code(display: str, hide_class: str, evidence: str) -> str:
 
 
 def top_company_ids(root: Path = ROOT, n: int = t100.DEFAULT_TOP) -> list[int]:
-    return [c.company_id for c in t100.load_top(root / RANK_SOURCE, n)]
+    return [c.company_id for c in t100.load_top(rank_source_path(root), n)]
 
 
 def live_rows(
     conn, company_ids: Sequence[int] | None = None, root: Path = ROOT
 ) -> list[dict[str, str]]:
     """Export-shaped rows of `company_ids` (default: ranks 1-100 of the rank source), in rank order."""
-    top = {c.company_id: c.rank for c in t100.load_top(root / RANK_SOURCE, 10**9)}
+    top = {c.company_id: c.rank for c in t100.load_top(rank_source_path(root), 10**9)}
     ids = list(company_ids) if company_ids is not None else top_company_ids(root)
     with conn.cursor() as cur:
         cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
