@@ -1,9 +1,11 @@
 """A per-company job opens only its own resolver files (SCROONER_RESOLVER_SCOPE): parsing all 4,797 files (1 GB) on every
 pass was the slowest part of every orchestrator item (2026-12-25)."""
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from scrooner_pipeline.mapper import derived_cells, docmap_loader
 from scrooner_pipeline.mapper import resolver_files as rf
 from scrooner_pipeline.mapper import structural_direct as sd
@@ -11,6 +13,7 @@ from scrooner_pipeline.mapper import structural_loader as sl
 from scrooner_pipeline.orchestrator import cohort, stages
 
 HEAD = "cik,ticker,data_point,period_end,grain,nodes,calc_check,accession,resolver_version\n"
+ROW_CIK = re.compile(rb"^(\d{1,10}),", re.MULTILINE)
 
 
 def files(root: Path) -> Path:
@@ -57,6 +60,42 @@ def test_a_company_without_a_file_reads_nothing_and_never_falls_back(
     monkeypatch.setenv(rf.SCOPE_ENV, "0000000009")
     assert tickers(tmp_path) == []
     assert rf.resolver_source(tmp_path) == d
+
+
+def test_a_scoped_file_that_cannot_be_read_errors(tmp_path, monkeypatch):
+    """Listed but unreadable: an error, never a silent skip (matched by CIK here, by ticker stem in the second case)."""
+    d = files(tmp_path)
+    listed = rf.split_files(tmp_path)
+    (d / "BBB.csv").unlink()
+    monkeypatch.setenv(rf.SCOPE_ENV, "0000000002")
+    with pytest.raises(FileNotFoundError):
+        rf.scoped(listed)
+    monkeypatch.setenv(rf.SCOPE_ENV, "BBB")
+    assert d / "BBB.csv" in rf.scoped(listed)  # kept by name, so the reader opens it
+    monkeypatch.setattr(sl, "role_stmts", lambda path: {})
+    monkeypatch.setattr(Path, "glob", lambda self, pattern: iter(listed))
+    with pytest.raises(FileNotFoundError):
+        sl.read_claims(d)
+
+
+def test_committed_resolver_files_each_belong_to_one_company():
+    """scoped() matches a file by its ticker name or its FIRST row's CIK. A file holding a second company's rows, or a
+    second file for one company starting with another CIK, would be dropped from that company's job without an error.
+    So on the committed directory: every row of a file carries one non-empty CIK, and no CIK has two files."""
+    owner: dict[str, str] = {}
+    bad: list[str] = []
+    for p in rf.split_files():
+        # a line scan, not a csv parse (1 GB): cik is the first column and every row starts with it
+        data = p.read_bytes()
+        assert data.startswith(b"cik,"), p.name
+        ciks = {c.decode().zfill(10) for c in set(ROW_CIK.findall(data))}
+        if len(ciks) != 1 or "0000000000" in ciks:
+            bad.append(f"{p.name}: {sorted(ciks)[:3]}")
+            continue
+        (cik,) = ciks
+        if owner.setdefault(cik, p.name) != p.name:
+            bad.append(f"{p.name}: CIK {cik} also in {owner[cik]}")
+    assert not bad, bad[:20]
 
 
 def test_loader_and_claim_readers_are_scoped(tmp_path, monkeypatch):

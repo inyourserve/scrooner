@@ -1,7 +1,9 @@
 """Orchestrator (PIPELINE.md M4): event log, planner, sweep, worker, stage runner. DB tests run on Postgres 16
 (SCROONER_TEST_DATABASE_URL; CI: postgres:16) over migrations 0135 and 0136 on a throwaway database copy."""
 
+import itertools
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -1555,9 +1557,31 @@ def _jobs_text(path: Path) -> dict[str, str]:
 def test_canary_gate_fails_closed_in_the_orchestrator_workflow():
     jobs = _jobs_text(ROOT_REPO / ".github/workflows/pipeline-orchestrator.yml")
     work, gate = jobs["work"], jobs["canary-gate"]
-    # the rest of the companies depend on the gate AND require its success; always() must not override it
+    # the rest of the companies depend on the gate AND, when the canary ran, require its success. The condition uses
+    # always() (a skipped gate on a non-canary run must not skip the work), so it is evaluated for every outcome here.
     assert "needs: [wait-for-fsn-write, plan, canary-gate]" in work
-    assert "needs.canary-gate.result == 'success'" in work
+    (cond,) = re.findall(r"^    if: (.+)$", work, re.M)
+    expr = cond.replace("&&", " and ").replace("||", " or ").replace("always()", "True")
+    names = {
+        "needs.plan.outputs.pending": "pending",
+        "needs.plan.result": "plan",
+        "needs.plan.outputs.canary": "canary",
+        "needs.canary-gate.result": "gate",
+    }
+    for ref, name in names.items():
+        expr = expr.replace(ref, name)
+    results = ("success", "failure", "cancelled", "skipped")
+    for pending, plan, canary, result in itertools.product(
+        ("0", "3"), results, ("true", "false"), results
+    ):
+        env = {"pending": pending, "plan": plan, "canary": canary, "gate": result}
+        runs = eval(expr, {"__builtins__": {}}, env)
+        want = (
+            pending != "0"
+            and plan == "success"
+            and (canary != "true" or result == "success")
+        )
+        assert runs == want, env
     # the gate itself fails when canary work did not succeed or the compare exits non-zero (a regression, an error, missing evidence)
     assert 'needs.canary-work.result }}" = success' in gate and "exit 1" in gate
     assert "top100_canary.py compare" in gate and '[ "$rc" -eq 0 ] && {' in gate
