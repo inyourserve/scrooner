@@ -420,12 +420,15 @@ def apply_latest_print(rows, compfacts, filings=()):
             # X211 (population audit 2026-12-21, MAN FY2023): an interest-expense note part is a magnitude in every column. The later
             # 10-K tags the year's InterestExpense -79.7 where the own filing tagged +79.7: the part keeps the sign it had in the
             # cell, not the later filer's tag sign (the replayed weights gave -163.8 for a true -4.4)
+            split_row = dp == 'other_income_expense_net' and 'interest_split' in (r.get('flags') or '').split(';')   # a data point's own sign rule is polarity
             def keep_sign(ps):
+                if not split_row: return ps
                 return [(-w if l == 'NOTE' and resolve_is.IE_TAG.match(t) and v * next(iter(facts[t])) < 0 else w, t, v, l) for w, t, v, l in ps]
+            is_mine, own_parts = parts is mine, parts is mine or parts is tied   # before keep_sign makes a new list
             parts = keep_sign(parts)
             new = sgn * sum(w * next(iter(facts[t])) for w, t, _, _ in parts)
             old = D(r['value'])
-            if dp == 'other_income_expense_net' and 'interest_split' in (r.get('flags') or '').split(';') and parts is not mine:
+            if dp == 'other_income_expense_net' and 'interest_split' in (r.get('flags') or '').split(';') and not is_mine:
                 # X169 (APH FY2017): the own cell is the face line less the interest parts its calc breakdown names (X146 / ruling 2026-11-16);
                 # a later filing's recompute from ITS line elements must take the same interest parts out, from its own column for the year,
                 # or the cell keeps the own print when that column has no single fact for them
@@ -437,7 +440,7 @@ def apply_latest_print(rows, compfacts, filings=()):
             # X115 (.88, DIS interest_expense FY2021-22): the later column takes the concept's sign too (rules/polarity.csv): a single
             # mapped element the later filing stores negated (InterestExpense -1,546 in the FY2023 10-K) is normalised; the node keeps the raw fact
             pol = POLARITY.get(dp)
-            flip = bool(pol and pol['normalise'] == 'Y' and pol['sign'] == '+' and (r['status'] if (parts is mine or parts is tied) else b['status']) == 'mapped' and new < 0)
+            flip = bool(pol and pol['normalise'] == 'Y' and pol['sign'] == '+' and (r['status'] if own_parts else b['status']) == 'mapped' and new < 0)
             if flip: new = -new
             if new == old: continue
             if line_renamed and (old == 0 or not D('0.5') <= new / old <= 2): continue   # another line's role, not a rename (PLD FY2017 development spend 1,606 vs capex 111)
@@ -453,7 +456,7 @@ def apply_latest_print(rows, compfacts, filings=()):
             if u_new > u_old and abs(new - old) <= u_new / 2 * len(parts) and not total_of_parts: continue   # a total of other lines is not a rounded copy (AVGO FY2016 2,640 vs 763 + 1,873)   # a rounded later copy (each rounded part) never replaces a precise figure
             fl = face_loc.get(b['accession'], {})
             loc = lambda t, l: f"{fl[t.split('[')[0]]}@{b['accession']}" if t.split('[')[0] in fl and l.startswith('R') else f"NOTE@{b['accession']}"   # the later filing's own line
-            r.update(status=r['status'] if (parts is mine or parts is tied) else b['status'], value=new, tags=r.get('tags', '') if (parts is mine or parts is tied) else b.get('tags', ''), accession=b['accession'], column='comparative',
+            r.update(status=r['status'] if own_parts else b['status'], value=new, tags=r.get('tags', '') if own_parts else b.get('tags', ''), accession=b['accession'], column='comparative',
                      nodes='; '.join(f"{'-' if w < 0 else ''}{t}={next(iter(facts[t]))} [{loc(t, l)}]" for w, t, _, l in parts),
                      why=f"latest print: the FY+{k} 10-K {b['accession']} re-presents the year as {new} (own filing {old}), recomputed from {how}; one vintage per year (rulings 2026-11-17)" + (f"; {why_}" if rejected else ''))
             r['flags'] = ';'.join(x for x in (r.get('flags', ''), 'latest_print', 'split_adjusted' if split else '', 'polarity_flip' if flip else '') if x)
