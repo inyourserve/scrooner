@@ -17,6 +17,7 @@ import csv
 import re
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 
 LINE_MAP_DIR = Path(__file__).resolve().parents[4] / "data-team" / "tags" / "line_map"
@@ -25,6 +26,41 @@ ALL110_RE = re.compile(r"^resolver-all110-(\d{4}-\d{2}-\d{2})\.csv$")
 TICKER_FILE_RE = re.compile(r"^([A-Z0-9][A-Z0-9.\-]{0,11})\.csv$")
 
 csv.field_size_limit(10**8)
+
+# the first column of a data row when that column is `cik` (leading zeros and quotes tolerated)
+_ROW_CIK_RE = re.compile(rb'\n"?0*([0-9]{1,10})"?,')
+
+
+@lru_cache(maxsize=4)
+def _cik_index(d: Path) -> tuple[dict[str, tuple[Path, ...]], tuple[Path, ...]]:
+    """(10-digit cik -> the CSVs of `d` holding a row of it, the CSVs that cannot be indexed). One pass per process
+    over the bytes, no CSV parsing (seconds; parsing every row of the ~1 GB directory takes minutes per process)."""
+    index: dict[str, list[Path]] = {}
+    unknown: list[Path] = []
+    for p in sorted(d.glob("*.csv")):
+        data = p.read_bytes()
+        if not data.lstrip(b'\xef\xbb\xbf"').startswith(b"cik"):
+            unknown.append(p)  # cik is not the first column: always read
+            continue
+        for c in set(_ROW_CIK_RE.findall(data)):
+            index.setdefault(c.decode().zfill(10), []).append(p)
+    return {k: tuple(v) for k, v in index.items()}, tuple(unknown)
+
+
+def files_for(
+    path: Path, ciks: Iterable[str], tickers: Iterable[str] = ()
+) -> list[Path] | None:
+    """The CSVs of a resolver directory that can hold a row of these companies: every file with a row of one of the
+    `ciks` (a superset is fine, readers filter rows), plus <TICKER>.csv of the `tickers` (rows resolved by ticker).
+    Sorted like the full read. None for a single file: read it whole."""
+    if not path.is_dir():
+        return None
+    index, unknown = _cik_index(path)
+    out = set(unknown)
+    for c in ciks:
+        out.update(index.get(str(c).zfill(10), ()))
+    out.update(p for t in tickers if (p := path / f"{t}.csv").is_file())
+    return sorted(out)
 
 
 def split_dir(line_map_dir: Path = LINE_MAP_DIR) -> Path:

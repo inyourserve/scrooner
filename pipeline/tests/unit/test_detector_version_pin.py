@@ -93,7 +93,10 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # sale-leaseback evidence (SaleLeasebackTransactionDescriptionAxis members) and perimeter.instance_missing skips any axis but
 # BalanceSheetLocation. No existing verdict changes: a lookup hits the new rows only for a part naming their segments (no
 # claim carried one before), and no transaction member ever read as an outside-debt location (names hold no 'Liabilit').
-PINNED_HASH = "2c26be5fef00c2657e594dcaa6bf9a6e2ce20449dc43d15a442d09baf6504091"
+# 2026-12-25 (throughput, audit row 18): re-pinned at the same floor; proof/runner.py and proof/shown.py read one company's
+# resolver files (structural_direct.claims_for) instead of parsing the whole directory. Same claims, no verdict changes
+# (test_resolver_per_company_read.py).
+PINNED_HASH = "018b81b3a2ecdc08391d334166d4cd2df21ee80a8ffe384b69c46259424affff"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "perimeter": (

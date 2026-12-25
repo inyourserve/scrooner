@@ -60,6 +60,7 @@ from scrooner_pipeline.common.company_filings import core_filings_cte
 from scrooner_pipeline.mapper import comparative_guard as cg
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.mapper import reason_guard as rg
+from scrooner_pipeline.mapper import resolver_files as rf
 from scrooner_pipeline.mapper import docmap_loader as dl
 from scrooner_pipeline.mapper.company_tag_map import STATEMENT_CODE
 from scrooner_pipeline.mapper.company_tag_map_seed import (
@@ -564,9 +565,13 @@ def role_stmts(path: Path) -> dict[str, str]:
     return {}
 
 
-def read_claims(path: Path) -> tuple[list[Claim], list[dict], dict[str, int]]:
-    """Every recognised file under `path` -> claims, rejects, counters. Pure (no DB)."""
-    files = [path] if path.is_file() else sorted(path.glob("*.csv"))
+def read_claims(
+    path: Path, files: list[Path] | None = None
+) -> tuple[list[Claim], list[dict], dict[str, int]]:
+    """Every recognised file under `path` -> claims, rejects, counters. Pure (no DB). `files` restricts a directory
+    read to those CSVs of it (resolver_files.files_for: the files of the companies asked for)."""
+    if files is None:
+        files = [path] if path.is_file() else sorted(path.glob("*.csv"))
     roles = role_stmts(path)
     claims: list[Claim] = []
     rejects: list[dict] = []
@@ -1703,7 +1708,23 @@ def load(
     since: date = SINCE,
     open_last: bool = False,
 ) -> dict:
-    claims, rejects, counts = read_claims(path)
+    by_ticker = dl.companies_by_ticker(conn)
+    with conn.cursor() as cur:
+        cur.execute("select cik, id from core.company where cik is not null")
+        by_cik = {c: i for c, i in cur.fetchall()}
+    files = None
+    if company_ids is not None:
+        # only these companies' files: the whole directory is ~1 GB and was parsed once per company run
+        files = rf.files_for(
+            path,
+            [c for c, i in by_cik.items() if i in company_ids],
+            [
+                t
+                for t, hits in by_ticker.items()
+                if any(i in company_ids for i, _ in hits)
+            ],
+        )
+    claims, rejects, counts = read_claims(path, files)
     stats: dict[str, Any] = {
         **counts,
         "claims": len(claims),
@@ -1723,10 +1744,6 @@ def load(
     concept_ids = {n: i for n, i, _ in cc}
     names_by_id = {i: n for n, i in concept_ids.items()}
     concept_statement = {n: s for n, _, s in cc}
-    by_ticker = dl.companies_by_ticker(conn)
-    with conn.cursor() as cur:
-        cur.execute("select cik, id from core.company where cik is not null")
-        by_cik = {c: i for c, i in cur.fetchall()}
     # resolve companies
     resolved: list[tuple[Claim, date, date | None, int, str]] = []
     for c, a, b in cells:

@@ -44,7 +44,7 @@ from functools import lru_cache
 from itertools import islice, product
 from pathlib import Path
 from typing import Any
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 from scrooner_pipeline.certification.display_cert import (
     HIDE_FAMILY,
@@ -1257,6 +1257,9 @@ def build_rows(
     templates = {c.company_id: company_template(reads_dir, c.ticker) for c in companies}
     live = list(companies)
     ids = [c.company_id for c in live]
+    # the resolver loaders below read these companies' files only: every result is keyed by ticker, and reading the
+    # whole directory (~1 GB) once per loader took minutes per company export
+    tickers = {c.ticker for c in live}
     annual = _annual_filings(conn, ids)
     periods = _fy_periods(conn, ids, today, annual)
     names = sorted(
@@ -1559,24 +1562,24 @@ def build_rows(
                         "_first_10k": min(in_window)[1] if in_window else "",
                     }
                 )
-    rows, _out = split_out_of_template(rows, load_not_in_template())
+    rows, _out = split_out_of_template(rows, load_not_in_template(tickers=tickers))
     OUT_CELLS.clear()
     OUT_CELLS.extend(_out)
     resolve_derived(
         rows, load_input_prints(conn, rows), load_direct_derived(conn, rows)
     )
-    attach_only_combined(rows, load_only_combined())
-    attach_absent_in_own(rows, load_absent_in_own())
+    attach_only_combined(rows, load_only_combined(tickers=tickers))
+    attach_absent_in_own(rows, load_absent_in_own(tickers=tickers))
     attach_non_usd(
         rows, rcur.reporting_currencies(conn, {r["company_id"] for r in rows})
     )
     attach_redeemable_common(
         rows, rcom.load_signals(conn, {r["company_id"] for r in rows})
     )
-    attach_filing_read_hides(rows, load_filing_read_hides())
+    attach_filing_read_hides(rows, load_filing_read_hides(tickers=tickers))
     attach_presence(rows, load_presence(conn, ids))
     ha.attach_period_presence(rows, periodic_columns, INSTANT_DPS)
-    vocab = ha.build_vocab(resolver_dir=RESOLVER_DIR)
+    vocab = ha.build_vocab(resolver_dir=RESOLVER_DIR, tickers=tickers)
     ha.attach_line_hits(
         rows,
         ha.hits_by_row(
@@ -1589,7 +1592,7 @@ def build_rows(
         periodic_columns,
         INSTANT_DPS,
     )
-    attach_stated_zero(rows, load_stated_zero())
+    attach_stated_zero(rows, load_stated_zero(tickers=tickers))
     apply_display(rows)
     record_derived_parts(rows, load_derived_part_facts(conn, rows))
     # hide audit rule 4 (approver FAIL a1637b23c, SCHW shares_outstanding FY2022-25): a line-tested hidden year whose
@@ -1607,7 +1610,7 @@ def build_rows(
             periodic_columns,
             INSTANT_DPS,
         )
-    attach_badges(rows, load_resolver_steps())
+    attach_badges(rows, load_resolver_steps(tickers=tickers))
     hold_inconsistent_totals(rows)
     note: dict[int, str] = {}
     for c in companies:
@@ -1973,6 +1976,7 @@ OC_EVIDENCE_RE = re.compile(r"reported only combined: ([^|,]*)")
 
 def load_not_in_template(
     resolver_dir: Path = RESOLVER_DIR,
+    tickers: Collection[str] | None = None,
 ) -> set[tuple[str, str]]:
     """(ticker, data_point) pairs the CURRENT resolver (resolver_files: the per-company directory, else the newest resolver-all110-*.csv) decides `not_in_template` in every
     one of its rows (resolver .57: the bank data points for the non-bank companies). The pair is outside the company's
@@ -1981,7 +1985,7 @@ def load_not_in_template(
     seen: dict[tuple[str, str], bool] = {}
     if not files:
         return set()
-    with rf.open_rows(resolver_dir) as rows:
+    with rf.open_rows(resolver_dir, tickers) as rows:
         for r in rows:
             key = (r["ticker"], r["data_point"])
             seen[key] = seen.get(key, True) and r.get("decision") == "not_in_template"
@@ -2001,6 +2005,7 @@ def split_out_of_template(
 
 def load_only_combined(
     resolver_dir: Path = RESOLVER_DIR,
+    tickers: Collection[str] | None = None,
 ) -> dict[tuple[str, str, str], tuple[str, str, str]]:
     """(ticker, data_point, period_end) -> (hide kind 'row'|'years', evidence text, accession) from the CURRENT resolver
     file on main (the newest resolver-all110-*.csv; the flags are read, never recomputed, and no resolver version is
@@ -2010,7 +2015,7 @@ def load_only_combined(
     out: dict[tuple[str, str, str], tuple[str, str, str]] = {}
     if not files:
         return out
-    with rf.open_rows(resolver_dir) as rows:
+    with rf.open_rows(resolver_dir, tickers) as rows:
         for r in rows:
             flags = (r.get("flags") or "").split(";")
             if "only_combined" not in flags or r.get("grain") != "FY":
@@ -2089,6 +2094,7 @@ VERIFIED_ABSENT_HIDE = frozenset(
 
 def load_absent_in_own(
     resolver_dir: Path = RESOLVER_DIR,
+    tickers: Collection[str] | None = None,
 ) -> dict[tuple[str, str], tuple[dict[str, str], list[date]]]:
     """Only VERIFIED_ABSENT_HIDE data points. (ticker, data_point) -> ({period_end: own accession} for cells the CURRENT resolver (resolver_files: the per-company directory, else the newest resolver-all110-*.csv)
     decides `not_presented` in the year's own 10-K, the resolver periods where the line IS printed). The resolver has no
@@ -2104,7 +2110,7 @@ def load_absent_in_own(
     # rows carrying the same accession (any data point)
     own_period: dict[tuple[str, str], date] = {}
     comparative: list[tuple[tuple[str, str], str, date]] = []
-    with rf.open_rows(resolver_dir) as rows:
+    with rf.open_rows(resolver_dir, tickers) as rows:
         for r in rows:
             key = (r["ticker"], r["data_point"])
             if r.get("column") == "own" and r.get("accession"):
@@ -2191,6 +2197,7 @@ StatedRec = tuple[str, str, str, str, Decimal]
 
 def load_stated_zero(
     resolver_dir: Path = RESOLVER_DIR,
+    tickers: Collection[str] | None = None,
 ) -> dict[tuple[str, str], dict[str, StatedRec]]:
     """Rulings 2026-11-16 (Dhairya): (ticker, data_point) -> {period_end: (accession, locator, quote, kind, value)} for
     every VALID stated_zero / text_stated row of the newest resolver-all110-*.csv (same validation as serving: quote,
@@ -2200,7 +2207,7 @@ def load_stated_zero(
     out: dict[tuple[str, str], dict[str, StatedRec]] = defaultdict(dict)
     if not files:
         return {}
-    with rf.open_rows(resolver_dir) as rows:
+    with rf.open_rows(resolver_dir, tickers) as rows:
         for r in rows:
             kind = sl.stated_kind(r.get("decision", ""), r.get("flags", ""))
             if not kind:
@@ -2460,6 +2467,7 @@ def not_separately_stated_problem(data_point: str, evidence: str) -> str:
 
 def load_filing_read_hides(
     resolver_dir: Path = RESOLVER_DIR,
+    tickers: Collection[str] | None = None,
 ) -> dict[tuple[str, str, str], ReaderHide]:
     """(ticker, data_point, period_end) -> ReaderHide for every resolver row flagged `filing_read_hide;<class>` (read,
     never recomputed). A class outside READER_HIDE_CLASSES is skipped (the cell stays what it was: open work). A derived
@@ -2467,7 +2475,7 @@ def load_filing_read_hides(
     out: dict[tuple[str, str, str], ReaderHide] = {}
     if not rf.resolver_files(resolver_dir):
         return out
-    with rf.open_rows(resolver_dir) as rows:
+    with rf.open_rows(resolver_dir, tickers) as rows:
         for r in rows:
             flags = (r.get("flags") or "").split(";")
             if FILING_READ_HIDE not in flags:
@@ -2546,13 +2554,14 @@ _BADGE_DECISIONS = {"mapped", "component_sum", "derived_not_printed", "combined"
 
 def load_resolver_steps(
     resolver_dir: Path = RESOLVER_DIR,
+    tickers: Collection[str] | None = None,
 ) -> dict[tuple[str, str], list[tuple[date, dict[str, str]]]]:
     """(ticker, data_point) -> [(resolver period_end, {decision, flags, nodes, locator})] for the rows whose decision names a
     fallback step (the CURRENT resolver output, read through resolver_files). Missing file: empty."""
     out: dict[tuple[str, str], list[tuple[date, dict[str, str]]]] = defaultdict(list)
     if not rf.resolver_files(resolver_dir):
         return out
-    with rf.open_rows(resolver_dir) as rows:
+    with rf.open_rows(resolver_dir, tickers) as rows:
         for r in rows:
             if r.get("decision") not in _BADGE_DECISIONS:
                 continue

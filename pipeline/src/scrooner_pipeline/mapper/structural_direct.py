@@ -78,9 +78,13 @@ def resolver_path() -> Path | None:
     )  # the per-company directory (read_claims takes a dir), else the single file
 
 
-@lru_cache(maxsize=4)
-def _claims_by_cik(path: str) -> dict[str, tuple[sl.Claim, ...]]:
-    claims, _rejects, _counts = sl.read_claims(Path(path))
+@lru_cache(maxsize=64)
+def _claims_by_cik(
+    path: str, cik: str | None = None
+) -> dict[str, tuple[sl.Claim, ...]]:
+    """cik -> served claims. With `cik`, only the directory's files holding that company are parsed."""
+    files = None if cik is None else rf.files_for(Path(path), [cik])
+    claims, _rejects, _counts = sl.read_claims(Path(path), files)
     out: dict[str, list[sl.Claim]] = defaultdict(list)
     for c in claims:
         if derived_claim(
@@ -94,6 +98,14 @@ def _claims_by_cik(path: str) -> dict[str, tuple[sl.Claim, ...]]:
         if c.decision in (*SERVED, DERIVED, QUARTERLY) and c.cik:
             out[c.cik].append(c)
     return {k: tuple(v) for k, v in out.items()}
+
+
+def claims_for(path: Path | str, cik: str) -> tuple[sl.Claim, ...]:
+    """One company's served claims (`cik`: 10 digits)."""
+    p = str(path)
+    # a single file is parsed once for every company; a directory per company
+    by_cik = _claims_by_cik(p, cik if Path(p).is_dir() else None)
+    return by_cik.get(cik, ())
 
 
 def derived_claim(c: sl.Claim) -> bool:
@@ -609,7 +621,7 @@ def refuted_map_reasons(
     path = path or resolver_path()
     own: dict[tuple[str, str], set[str]] = {}
     if enabled() and path is not None and cik:
-        own = sl.claim_tags(list(_claims_by_cik(str(path)).get(cik.zfill(10), ())))
+        own = sl.claim_tags(list(claims_for(path, cik.zfill(10))))
     todo = []  # (row, kind, cid, pid, end, instant, tags)
     for r, kind, cid in cand:
         name = rg.base_name(concept_info[cid][0])
@@ -984,7 +996,7 @@ def direct_cells(
     path = path or resolver_path()
     if not enabled() or path is None or not cik:
         return [], stats
-    mine = _claims_by_cik(str(path)).get(cik.zfill(10), ())
+    mine = claims_for(path, cik.zfill(10))
     if not mine:
         return [], stats
     ids = {n: i for i, (n, _s) in concept_info.items()}
