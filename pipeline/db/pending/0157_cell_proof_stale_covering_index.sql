@@ -1,4 +1,4 @@
--- 0156 (was 0153 until 2026-12-26): covering index behind the orchestrator's stale_proof producer (orchestrator/producers.py STALE_PROOF_SQL).
+-- 0157 (was 0153, then 0156, until 2026-12-26): covering index behind the orchestrator's stale_proof producer (orchestrator/producers.py STALE_PROOF_SQL).
 -- Written 2026-12-25. NOT applied: needs the founder's typed approval.
 --
 -- Why: the query is already index-driven (idx_cell_proof_company), but each company's ~1,400-2,100 proof rows sit on
