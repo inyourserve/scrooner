@@ -1,7 +1,7 @@
 # X164 select the tying filing: evidence (2026-12-25)
 
 Rule: a later filing's column that fails its own printed-totals check yields to the latest earlier column that passes it
-(flag `latest_column_fails_own_tie`). Not merged. Amends doc 02 decision 12: see the provenance note there; confirm with the founder before merging.
+(flag `latest_column_fails_own_tie`). Not merged. Amends doc 02 decision 12: founder typed approval in the Dhairya session (scrooner-79), 2026-12-25, quoted there.
 
 ## AMD FY2021 (cik 2488), before and after
 
