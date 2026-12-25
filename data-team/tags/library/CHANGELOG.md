@@ -4681,3 +4681,11 @@
 - ~ StockholdersEquity: served_cells
 - ~ WeightedAverageNumberOfDilutedSharesOutstanding: served_cells
 - ~ WeightedAverageNumberOfSharesOutstandingBasic: served_cells
+
+## 2026-12-25 (resolver-all110-.95): 6 element changes, 36393 rows, coverage 65.9%
+- ~ CommonStockSharesOutstanding: known_problems
+- ~ FinanceLeaseLiability: served_cells
+- ~ FinanceLeaseLiabilityCurrent: served_cells
+- ~ FinanceLeaseLiabilityNoncurrent: served_cells
+- ~ IncomeLossFromContinuingOperations: served_cells
+- ~ OperatingExpenses: served_cells, known_problems

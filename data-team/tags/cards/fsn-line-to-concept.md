@@ -283,8 +283,8 @@ Resolver resolver-all110-.95. 154 elements named in this card have library knowl
 - **Data point:** shares_outstanding; role shares_outstanding:primary#1
 - **Rules:** X67; X111; B23; B24; B29; resolver functions DERIVED_YIELDS_TO; comparative_fill; fill_printed_zero_and_comparative; shares
 - **Evidence:** 4413 companies, 43163 served, 2408 proven, 125 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P03 share_scale: 104 open hit(s) at 86 companies, e.g. ACHV shares_outstanding 2015-12-31 (resolver) (pattern_hits.csv); pattern P04 round_share_count: 44 open hit(s) at 19 companies, e.g. ATXG shares_outstanding 2017-03-31 (resolver) (pattern_hits.csv); pattern P05 comparative_only_year_hidden: 1 open hit(s) at 1 companies, e.g. WFC shares_outstanding 2023-12-31 (export) (pattern_hits.csv); pattern P08 derived_without_parts: 247 open hit(s) at 38 companies, e.g. AAON shares_outstanding 2014-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P08 (247); P03 (104); P04 (44); P05 (1)
+- **Known problems:** pattern P03 share_scale: 104 open hit(s) at 86 companies, e.g. ACHV shares_outstanding 2015-12-31 (resolver) (pattern_hits.csv); pattern P04 round_share_count: 44 open hit(s) at 19 companies, e.g. ATXG shares_outstanding 2017-03-31 (resolver) (pattern_hits.csv); pattern P05 comparative_only_year_hidden: 1 open hit(s) at 1 companies, e.g. WFC shares_outstanding 2023-12-31 (export) (pattern_hits.csv); pattern P08 derived_without_parts: 254 open hit(s) at 39 companies, e.g. AAON shares_outstanding 2014-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P08 (254); P03 (104); P04 (44); P05 (1)
 
 ### `LiabilitiesCurrent`
 - **Meaning:** Liabilities, Current (us-gaap, instant, credit). Total obligations incurred as part of normal operations that are expected to be paid during the following twelve months or within one business cycle, if longer.
@@ -550,9 +550,9 @@ Resolver resolver-all110-.95. 154 elements named in this card have library knowl
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+5 more)
 - **Data point:** operating_expenses; revenue; operating_income; cost_of_revenue; gross_profit; other_income_expense_net; polarity operating_expenses:positive; role operating_expenses:primary#1
 - **Rules:** I14; I09; I10; I11; I12; I13; family resolve_all.NARROW[operating_expenses]
-- **Evidence:** 2485 companies, 21721 served, 11930 proven, 33 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P07 line_double_count: 5482 open hit(s) at 676 companies, e.g. AAAU operating_expenses 2019-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P07 (5482)
+- **Evidence:** 2485 companies, 21720 served, 11930 proven, 33 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 5480 open hit(s) at 675 companies, e.g. AAAU operating_expenses 2019-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (5480)
 
 ### `PaymentsForRepurchaseOfCommonStock`
 - **Meaning:** Payments for Repurchase of Common Stock (us-gaap, duration, credit). The cash outflow to reacquire common stock during the period.

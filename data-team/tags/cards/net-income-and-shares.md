@@ -148,8 +148,8 @@ Resolver resolver-all110-.95. 22 elements named in this card have library knowle
 - **Data point:** shares_outstanding; role shares_outstanding:primary#1
 - **Rules:** X67; X111; B23; B24; B29; resolver functions DERIVED_YIELDS_TO; comparative_fill; fill_printed_zero_and_comparative; shares
 - **Evidence:** 4413 companies, 43163 served, 2408 proven, 125 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P03 share_scale: 104 open hit(s) at 86 companies, e.g. ACHV shares_outstanding 2015-12-31 (resolver) (pattern_hits.csv); pattern P04 round_share_count: 44 open hit(s) at 19 companies, e.g. ATXG shares_outstanding 2017-03-31 (resolver) (pattern_hits.csv); pattern P05 comparative_only_year_hidden: 1 open hit(s) at 1 companies, e.g. WFC shares_outstanding 2023-12-31 (export) (pattern_hits.csv); pattern P08 derived_without_parts: 247 open hit(s) at 38 companies, e.g. AAON shares_outstanding 2014-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P08 (247); P03 (104); P04 (44); P05 (1)
+- **Known problems:** pattern P03 share_scale: 104 open hit(s) at 86 companies, e.g. ACHV shares_outstanding 2015-12-31 (resolver) (pattern_hits.csv); pattern P04 round_share_count: 44 open hit(s) at 19 companies, e.g. ATXG shares_outstanding 2017-03-31 (resolver) (pattern_hits.csv); pattern P05 comparative_only_year_hidden: 1 open hit(s) at 1 companies, e.g. WFC shares_outstanding 2023-12-31 (export) (pattern_hits.csv); pattern P08 derived_without_parts: 254 open hit(s) at 39 companies, e.g. AAON shares_outstanding 2014-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P08 (254); P03 (104); P04 (44); P05 (1)
 
 ### `NetIncomeLoss`
 - **Meaning:** Net Income (Loss) Attributable to Parent (us-gaap, duration, credit). The portion of profit or loss for the period, net of income taxes, which is attributable to the parent.
@@ -311,7 +311,7 @@ Resolver resolver-all110-.95. 22 elements named in this card have library knowle
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+3 more)
 - **Data point:** other_income_expense_net; income_before_tax; gross_profit; revenue
 - **Rules:** none
-- **Evidence:** 47 companies, 89 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 47 companies, 88 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** pattern P07 line_double_count: 6 open hit(s) at 1 companies, e.g. TRXA other_income_expense_net 2014-06-30 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (6)
 - **Deprecation:** replaces NewAccountingPronouncementOrChangeInAccountingPrincipleEffectOfChangeOnIncomeFromContinuingOperations@2016
