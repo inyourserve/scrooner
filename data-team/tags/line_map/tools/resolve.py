@@ -116,6 +116,15 @@ REV_HINT = re.compile(r'Revenue|Sales')
 COR_HINT = re.compile(r'^CostOf|CostOfRevenue|CostOfGoods|CostOfServices|CostDirect')
 COS_LABEL = re.compile(r'(?i)^(total )?costs? of(?!.*(business combination|merger|acquisition|integration|restructur))|^food (and|&) paper')  # 'Cost of MetroPCS business combination' (TMUS) is not cost of sales
 def cos_nature(tag, lb): return bool(COR_HINT.search(tag) or COS_LABEL.search(lb or ''))
+# X165 (.107): a line whose label NAMES cost of services / revenue after a prefix ('Rent-cost of services' PNTG; the dash is blanked in the extract, so it
+# reads 'Rentcost of services') is a cost-of-sales line when it sits in the cost block under the costs parent (no gross-profit line printed).
+# Never an 'excluding' / 'net of' phrase, never a selling / general / administrative / depreciation / amortization line, never a total.
+COS_LABEL_INNER = re.compile(r'(?i)costs? of (services?|revenues?|sales|goods sold)\b')
+COS_INNER_NOT = re.compile(r'(?i)\b(excluding|exclusive|excludes|net of|less|before|other than)\b|^total\b|^(selling|general|depreciation|amortization)')
+COS_INNER_NOT_TAG = re.compile(r'SellingGeneralAndAdministrative|GeneralAndAdministrative|SellingAndMarketing|Depreciation|Amortization')
+def cos_nature_inner(tag, lb):
+    lb = lb or ''
+    return bool(COS_LABEL_INNER.search(lb) and not COS_INNER_NOT.search(lb) and not COS_INNER_NOT_TAG.search(tag))
 
 EXPENSE_TAG = re.compile(r'(Expense|Expenses|Costs?|CostsAndExpenses|Loss|Losses)$')
 EXPENSE_LB = re.compile(r'(?i)\b(expenses?|costs?)\b')
@@ -357,7 +366,7 @@ def resolve(f):
                 if gp is None and not cor_tags:
                     # BKNG test (Dhairya 2026-11-13): the cost-of-sales lines are every band line up to the last one that is cost of sales by nature
                     order = sorted(inner, key=lambda xw: iby[xw[0]]['ln'])
-                    idx = [i for i, (x, ww) in enumerate(order) if cos_nature(x, iby[x]['lb'])]
+                    idx = [i for i, (x, ww) in enumerate(order) if cos_nature(x, iby[x]['lb']) or cos_nature_inner(x, iby[x]['lb'])]   # X165
                     if idx and idx[0] == 0:   # cost-of-sales lines lead the band: the block up to the last one is cost of sales
                         cn = [x for x, ww in order[:idx[-1] + 1] if ww > 0]
                     else:                     # scattered (UNH): only the lines that are cost of sales by nature
