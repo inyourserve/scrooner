@@ -109,11 +109,6 @@ def test_the_plan_puts_behind_companies_in_the_resolver_batch(monkeypatch, capsy
         def fetchone(self):
             return (0,)
 
-    class Rep:
-        events = queued = merged = already_done = 0
-        unscoped = no_companies = blocked_on_ingest = 0
-        requeued = 0
-
     zero = lambda *a, **k: 0  # noqa: E731
     monkeypatch.setattr(cli.cohort, "resolve", lambda *a: members())
     monkeypatch.setattr(cli.cohort, "retired", dict)
@@ -133,8 +128,8 @@ def test_the_plan_puts_behind_companies_in_the_resolver_batch(monkeypatch, capsy
     monkeypatch.setattr(producers, "resolver_waiting", lambda *a: frozenset())
     for name in ("retire_excluded", "reblock_without_annual", "unblock_resolved"):
         monkeypatch.setattr(cli.planner, name, zero)
-    monkeypatch.setattr(cli.planner, "plan_events", lambda *a, **k: Rep())
-    monkeypatch.setattr(cli.planner, "sweep", lambda *a, **k: Rep())
+    monkeypatch.setattr(cli.planner, "plan_events", lambda *a, **k: cli.planner.PlanReport())
+    monkeypatch.setattr(cli.planner, "sweep", lambda *a, **k: cli.planner.PlanReport())
     monkeypatch.setattr(cli.versions, "current", lambda *a: {})
     a = type(
         "A",
