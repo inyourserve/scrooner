@@ -1,6 +1,11 @@
-import csv,collections,os,glob,subprocess,io,json
+import csv,collections,os,glob,subprocess,io,json,sys,pathlib
 from datetime import date
-cov=list(csv.DictReader(open('wt/data-team/strategy/top100-coverage.csv')))
+sys.path.insert(0,'wt/pipeline/src')
+import psycopg
+from scrooner_pipeline.certification import live_export
+with psycopg.connect(os.environ['DATABASE_URL']) as conn:  # read-only; run with the pipeline venv
+    conn.read_only=True
+    cov=live_export.live_rows(conn,root=pathlib.Path('wt').resolve())
 ranks={r[1]:(r[0],r[2]) for r in csv.reader(open('exam/ranks.csv'))}
 D=lambda s: date.fromisoformat(s)
 preds=collections.defaultdict(list)  # ticker -> [(period_end, acc, {dp:row})]

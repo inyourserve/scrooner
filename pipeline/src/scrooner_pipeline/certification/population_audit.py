@@ -26,20 +26,25 @@ Read-only: SELECTs only, own statement_timeout per read.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
+import os
 import random
 import re
 import secrets
+import threading
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
+from scrooner_pipeline.certification import derived_complete as dcomp
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import draw_check as dck
 
-AUDIT_VERSION = "population_audit@1"
+AUDIT_VERSION = "population_audit@2"  # @2: core.fact parts (completeness-checked), company stratum, shards
 BAR_UPPER_95 = (
     0.015  # cohort amendment 2026-11-29: pooled 95% upper error bound <= 1.5%
 )
@@ -51,15 +56,31 @@ BANDS: tuple[tuple[int, int, str], ...] = (
 )
 UNRANKED = "unranked"
 
+# The frame and its gap (SHOWN_VALUE rows with no recorded value) come from ONE sequential pass. A separate gap count
+# was a second read of the whole table (~690 MB) and timed out at 600 s under load 2026-12-25; no index covers it.
+# A gap row carries only its company (null data_point), to keep the transfer small.
 FRAME_SQL = """
-select company_id, data_point, period_end::text, grain, coalesce(badge, '')
+select company_id, case when value is not null then data_point end, case when value is not null then period_end::text end,
+       case when value is not null then grain end, case when value is not null then coalesce(badge, '') end
 from analytics.cell_display_state
-where display = 'SHOWN_VALUE' and value is not null
+where display = 'SHOWN_VALUE'
 """
-FRAME_GAP_SQL = """
-select count(*), count(distinct company_id) from analytics.cell_display_state
-where display = 'SHOWN_VALUE' and value is null
-"""
+
+
+def split_frame(rows: Iterable[Sequence]) -> tuple[list[Sequence], int, int]:
+    """FRAME_SQL rows -> (rows with a value, gap cells, companies holding a gap)."""
+    kept: list[Sequence] = []
+    gap = 0
+    gap_companies: set[int] = set()
+    for r in rows:
+        if r[1] is None:
+            gap += 1
+            gap_companies.add(int(r[0]))
+        else:
+            kept.append(r)
+    return kept, gap, len(gap_companies)
+
+
 # the drawn cells' served value, cited filing and the claim of the canonical_fact row they show
 DETAIL_SQL = """
 with k(cid, dp, pe, g) as (
@@ -72,7 +93,11 @@ select s.company_id, s.data_point, s.period_end::text, s.grain, s.value::text, c
                                  order by v.id), '[]'::json)
           from fsn.value v join fsn.tag t on t.id = v.tag_id join fsn.dim d on d.id = v.dim_id
           join fsn.filing fl on fl.id = v.filing_id where v.id = any(cf.source_value_ids)),
-       coalesce(s.evidence, '')
+       coalesce(s.evidence, ''),
+       (select coalesce(json_agg(json_build_array(ct.tag, '', f.value::text, fi.accession_number, p.end_date::text)
+                                 order by f.id), '[]'::json)
+          from core.fact f join core.concept ct on ct.id = f.concept_id join core.filing fi on fi.id = f.filing_id
+          join core.period p on p.id = f.period_id where f.id = any(cf.source_fact_ids))
 from k join analytics.cell_display_state s
   on s.company_id = k.cid and s.data_point = k.dp and s.period_end = k.pe and s.grain = k.g
 left join analytics.canonical_fact cf on cf.id = s.canonical_fact_id
@@ -180,6 +205,75 @@ def draw_frame(
     for s in sorted(by):
         out += rng.sample(sorted(by[s]), alloc.get(s, 0))
     return out
+
+
+def parse_shard(spec: str | None) -> tuple[int, int]:
+    """'i/n' (1-based) -> (i, n); None -> (1, 1)."""
+    if not spec:
+        return 1, 1
+    a, _, b = spec.partition("/")
+    i, n = int(a), int(b)
+    if not 1 <= i <= n or n > 4:
+        raise ValueError(f"--shard must be i/n with 1 <= i <= n <= 4, got {spec!r}")
+    return i, n
+
+
+def in_shard(company_id: int, shard: tuple[int, int]) -> bool:
+    """Shards partition the DRAW by company (company_id modulo n), so a company's cells are checked in one shard."""
+    i, n = shard
+    return company_id % n == i - 1
+
+
+def shard_draw(drawn: Sequence[FrameKey], shard: tuple[int, int]) -> list[FrameKey]:
+    return [k for k in drawn if in_shard(k.company_id, shard)]
+
+
+def uncovered_pairs(
+    frame: Iterable[FrameKey], drawn: Iterable[FrameKey]
+) -> list[tuple[int, str]]:
+    """Company x statement pairs with a shown cell in the frame and no drawn cell (empty for a covering draw)."""
+    have = {(k.company_id, k.statement) for k in drawn}
+    return sorted({(k.company_id, k.statement) for k in frame} - have)
+
+
+# ---------------------------------------------------------------- checkpoint
+class Checkpoint:
+    """Per-company results of one shard, appended as each company finishes (JSON lines: a header naming the draw,
+    then one line per company), so a wall-cap hit or a crash keeps the finished work and a rerun resumes. A file of
+    another draw (seed, n, frame, checker, shard) is refused; a line cut off by a kill is dropped."""
+
+    def __init__(self, path: Path, meta: Mapping[str, object]):
+        self.path = path
+        self.done: dict[int, list[dict]] = {}
+        self._lock = threading.Lock()
+        head = json.dumps({"meta": dict(meta)}, sort_keys=True)
+        lines = path.read_text().split("\n") if path.exists() else []
+        # the last element is "" after a complete line, else the cut-off tail: never read it
+        lines = lines[:-1]
+        if lines:
+            if lines[0] != head:
+                raise ValueError(
+                    f"{path} is a checkpoint of another draw; delete it to start over.\n  file: {lines[0]}\n  run:  {head}"
+                )
+            for ln in lines[1:]:
+                rec = json.loads(ln)
+                self.done[int(rec["company_id"])] = rec["rows"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text("".join(f"{ln}\n" for ln in lines or [head]))
+        tmp.replace(path)
+
+    def add(self, company_id: int, rows: list[dict]) -> None:
+        line = json.dumps({"company_id": company_id, "rows": rows})
+        with self._lock:
+            with open(self.path, "a") as fh:
+                fh.write(line + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            self.done[company_id] = rows
+
+    def remove(self) -> None:
+        self.path.unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------- bounds
@@ -341,23 +435,61 @@ def derived_parts(
     )
 
 
+def fact_parts(
+    facts: Sequence[Sequence],
+    shown: Decimal,
+    r_page: str,
+    accession: str,
+    period_end: str,
+) -> tuple[dc.Part, ...]:
+    """A derived cell's parts from its core.fact sources ([tag, '', value, accession, period end]), matched to the cited
+    filing by accession + period + tag: every fact sits in the cited accession, ends within 7 days of the cell's period,
+    and the plain sum is the shown value. () otherwise (the checker then reads the filing's identity or NEEDS_READ)."""
+    if len(facts) < 2 or not accession:
+        return ()
+    for f in facts:
+        if str(f[3]) != accession or f[2] is None or f[4] is None:
+            return ()
+        if (
+            abs(
+                (
+                    date.fromisoformat(str(f[4])[:10]) - date.fromisoformat(period_end)
+                ).days
+            )
+            > 7
+        ):
+            return ()
+    return derived_parts(facts, shown, r_page)
+
+
 def to_cell(row: Sequence) -> dc.Cell:
     """DETAIL_SQL row -> the certifier's Cell. fiscal_year is a label only: the period end's year, or the whole period
     end for a quarter cell (four quarters of one year are four cells). A derived quarter's parts are the inputs its
-    display state records (evidence "parts: ...")."""
+    display state records (evidence "parts: ..."). Any other derived cell's parts: its fsn.value sources when they sum to
+    the shown value, else (only for a role derived_complete judges, with a formula that subtracts nothing) its core.fact
+    sources matched to the cited filing."""
     _cid, dp, pe, g, value, acc, r_page, badge, fact_tags, value_src = row[:10]
     evidence = str(row[10] or "") if len(row) > 10 else ""
+    fact_src = list(row[11] or []) if len(row) > 11 else []
     shown = Decimal(str(value))
     pe = str(pe)[:10]
     srcs = list(value_src or [])
     tags = [t for t in (fact_tags or "").split(",") if t] + [str(s[0]) for s in srcs]
     rp = dc._rpage(r_page)
     grain = "Q" if g == "Q" else ""
-    parts = derived_parts(srcs, shown, rp) if badge.startswith("derived:") else ()
+    parts: tuple[dc.Part, ...] = ()
     if grain and badge.startswith("derived:"):
         parts = (
             dc.parse_quarter_parts(evidence) if evidence.startswith("parts:") else ()
         )
+    elif badge.startswith("derived:"):
+        parts = derived_parts(srcs, shown, rp)
+        if (
+            not parts
+            and dcomp.role_of(dp, badge) is not None
+            and not dcomp.formula_has_minus(badge)
+        ):
+            parts = fact_parts(fact_src, shown, rp, acc, pe)
     return dc.Cell(
         data_point=dp,
         fiscal_year=pe if grain else pe[:4],

@@ -117,7 +117,7 @@ jobs:
       contents: write
     env:
       # the writer switch of common/handoff.py (rule handoff.storage@1): the same value in every writer job
-      SCROONER_RULES_ENABLED: ""
+      SCROONER_RULES_ENABLED: "handoff.storage@1"
     steps:
       - uses: actions/checkout@v4
         with:

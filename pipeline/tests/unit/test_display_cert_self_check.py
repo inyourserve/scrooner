@@ -282,7 +282,7 @@ def test_flow_runs_the_self_check_before_the_flow_line():
 
 
 class _Printed(Src):
-    """A presenting filing that prints the interest-income line; records which tags the lines query asked for."""
+    """A presenting filing that prints the given line tags; records which tags the lines query asked for."""
 
     def __init__(self, printed: set[str]):
         super().__init__()
@@ -293,11 +293,11 @@ class _Printed(Src):
         return {ACC: {"Assets"} | (self.printed & set(tags))}
 
 
-def _va_dir(tmp_path, evidence):
+def _va_dir(tmp_path, evidence, data_point="interest_income"):
     cols = COLS + ["evidence"]
     rows = [
         dict(_row("7", "T", "revenue", dc.SHOWN, value="100", tag="Revenues", acc=ACC, r="R4.htm"), evidence=""),
-        dict(_row("7", "T", "interest_income", dc.HIDDEN_YEAR, hide_class="verified_absent"), evidence=evidence),
+        dict(_row("7", "T", data_point, dc.HIDDEN_YEAR, hide_class="verified_absent"), evidence=evidence),
     ]
     _write(tmp_path / "top100-coverage.csv", cols, rows)
     _write(tmp_path / "top100-coverage-summary.csv", SUMMARY, [dict(
@@ -310,23 +310,32 @@ def _va_dir(tmp_path, evidence):
 SEARCH = 'EDGAR full-text search forms=10-K,10-Q q="interest income" (FY2023): 0 hits'
 
 
-def test_self_check_keeps_a_search_evidenced_verified_absent_year_and_tests_its_line(tmp_path):
-    """Ruling 2026-11-22: the year stays hidden, and certify() still asks the filings for the row's line (mutation:
-    leave it out of the presented-lines allow set -> the printed case below would wrongly pass)."""
+def test_self_check_opens_a_year_resting_only_on_a_search_sentence(tmp_path):
+    """Founder 2026-12-25, doc 02: the search cannot be verified, so it hides nothing off the allowlist."""
     d = _va_dir(tmp_path, SEARCH)
+    assert _spec().self_check(d, "7", "1", source=_Printed(set())) == 0
+    cov = {r["data_point"]: r for r in _read(d / "top100-coverage.csv")}
+    assert cov["interest_income"]["display"] == dc.OPEN
+    assert "not on the VERIFIED_ABSENT_HIDE allowlist" in cov["interest_income"]["reason"]
+
+
+def test_self_check_keeps_an_allowlisted_absent_year_and_tests_its_line(tmp_path):
+    """The other side of the boundary: an allowlisted year stays hidden, and certify() still asks the filings for the
+    row's line (mutation: leave it out of the presented-lines allow set -> the printed case below wrongly passes)."""
+    d = _va_dir(tmp_path, "absent in own filing", "dividends_paid")
     src = _Printed(set())
     assert _spec().self_check(d, "7", "1", source=src) == 0
     cov = {r["data_point"]: r for r in _read(d / "top100-coverage.csv")}
-    assert cov["interest_income"]["display"] == dc.HIDDEN_YEAR
-    assert "InvestmentIncomeInterest" in src.asked
+    assert cov["dividends_paid"]["display"] == dc.HIDDEN_YEAR
+    assert "PaymentsOfDividendsCommonStock" in src.asked
 
 
-def test_self_check_opens_a_search_evidenced_year_whose_line_is_printed(tmp_path):
-    d = _va_dir(tmp_path, SEARCH)
-    assert _spec().self_check(d, "7", "1", source=_Printed({"InvestmentIncomeInterest"})) == 0
+def test_self_check_opens_an_allowlisted_absent_year_whose_line_is_printed(tmp_path):
+    d = _va_dir(tmp_path, "absent in own filing", "dividends_paid")
+    assert _spec().self_check(d, "7", "1", source=_Printed({"PaymentsOfDividendsCommonStock"})) == 0
     cov = {r["data_point"]: r for r in _read(d / "top100-coverage.csv")}
-    assert cov["interest_income"]["display"] == dc.OPEN
-    assert "prints the line" in cov["interest_income"]["reason"]
+    assert cov["dividends_paid"]["display"] == dc.OPEN
+    assert "prints the line" in cov["dividends_paid"]["reason"]
 
 
 def test_self_check_opens_an_unevidenced_verified_absent_year(tmp_path):
