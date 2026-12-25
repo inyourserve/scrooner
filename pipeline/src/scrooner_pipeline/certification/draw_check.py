@@ -62,7 +62,7 @@ import math
 import random
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace as _dc_replace
 from datetime import date
 from decimal import Decimal
 from functools import cache
@@ -74,7 +74,7 @@ from scrooner_pipeline.common.polarity import is_fixed_positive
 if TYPE_CHECKING:  # import cycle: display_cert imports this module
     from scrooner_pipeline.certification.display_cert import Cell
 
-CHECKER_VERSION = "draw_check@7"  # @7: a derived cell's parts must also be the full set of the filing's face lines of the role (derived_complete), else NEEDS_READ; @6: compound R-page locators parse; @5: calc children all admitted, claim needs a presented gated label; @4: calc totals, registry period type, claimed element (2026-11-29 reads); @3: three-source agreement; @2: fixes from the 2026-11-24 reads
+CHECKER_VERSION = "draw_check@8"  # @8: other_income identity uses only printed interest lines (a net line is a subtotal only if it equals the lines above), an interest fact not on the face is never subtracted, ambiguous interest sign/role -> NEEDS_READ; @7: a derived cell's parts must also be the full set of the filing's face lines of the role (derived_complete), else NEEDS_READ; @6: compound R-page locators parse; @5: calc children all admitted, claim needs a presented gated label; @4: calc totals, registry period type, claimed element (2026-11-29 reads); @3: three-source agreement; @2: fixes from the 2026-11-24 reads
 AUTO_MATCH = "AUTO_MATCH"
 AUTO_MISMATCH = "AUTO_MISMATCH"
 NEEDS_READ = "NEEDS_READ"
@@ -1121,7 +1121,8 @@ def _check_parts(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck:
                 NEEDS_READ,
                 "parts",
                 total,
-                "parts are present and sum to the shown value, completeness not proven: " + v.detail,
+                "parts are present and sum to the shown value, completeness not proven: "
+                + v.detail,
             )
         if v.state == dcomp.COMPLETE:
             ev.append("| complete: " + v.detail)
@@ -1272,6 +1273,51 @@ def filed_value(c: Cell) -> Decimal:
     return shown / r if r else shown
 
 
+def _derived_guard(c: Cell, fl: Filing, res: AutoCheck) -> AutoCheck:
+    """A derived AUTO_MATCH never stands when the filing shows something the derivation may have left out
+    (2026-12-25 out-of-sample reads): temporary-equity shares beside a share count (CSTAF), or another printed
+    cost-of-revenue line that is not counted in a gross profit (PNTG "Rent - cost of services")."""
+    if res.outcome != AUTO_MATCH:
+        return res
+    acc, pe = c.accession, c.period_end
+    dp = c.data_point
+    why = ""
+    if dp == "shares_outstanding" and any(
+        f.accession == acc
+        and f.tag.startswith("TemporaryEquityShares")
+        and f.value != 0
+        and _days(f.ddate, pe) <= 7
+        for f in fl.facts
+    ):
+        why = "temporary-equity shares exist beside the share count"
+    elif dp == "gross_profit":
+        counted = {p.tag for p in c.parts} | {_cited_tag(c)}
+        counted |= {f.tag for f in fl.tier(acc, "cost_of_revenue", pe)[1]}
+        for ln in fl.lines:
+            if (
+                ln.accession == acc
+                and ln.stmt == "IS"
+                and ln.tag not in counted
+                and re.search(r"\bcost of\b", _norm_label(ln.plabel))
+                and (f := fl.fact(acc, ln.tag, pe, 4)) is not None
+                and f.value != 0
+            ):
+                why = (
+                    f"another printed cost line {ln.plabel!r} {_fmt(f)} is not counted"
+                )
+                break
+    if not why:
+        return res
+    return AutoCheck(
+        res.data_point,
+        res.fiscal_year,
+        NEEDS_READ,
+        res.method,
+        res.filing_value,
+        f"{why} (draw_check@8): read the filing; was {res.method} match",
+    )
+
+
 def check_cell(c: Cell, fl: Filing) -> AutoCheck:
     """One drawn SHOWN cell against the cited filing's facts. See the module docstring for the outcomes."""
     dp, fy = c.key
@@ -1297,8 +1343,10 @@ def check_cell(c: Cell, fl: Filing) -> AutoCheck:
         )
     if len(c.parts) > 1 or badge.startswith("derived:"):
         if c.parts:
-            return _check_parts(c, fl, shown)
-        return _derived_no_parts(c, fl, shown)
+            res = _check_parts(c, fl, shown)
+        else:
+            res = _derived_no_parts(c, fl, shown)
+        return _derived_guard(c, fl, res) if badge.startswith("derived:") else res
     if not c.accession or not c.period_end:
         return AutoCheck(
             dp, fy, NEEDS_READ, "none", None, "no filing or period to check"
@@ -1472,7 +1520,8 @@ def _total_assets_tie(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck | None:
         if (
             ln.accession == acc
             and ln.stmt == "BS"
-            and _norm_label(ln.plabel) == "assets"  # "Total assets" with its prefix removed
+            and _norm_label(ln.plabel)
+            == "assets"  # "Total assets" with its prefix removed
             and (f := fl.fact(acc, ln.tag, pe, 0)) is not None
             and f.value == shown
             and fl.printed(acc, "LiabilitiesAndStockholdersEquity", "BS")
@@ -1648,6 +1697,20 @@ def _interest_effect(label: str, v: Decimal) -> Decimal | None:
     return v  # "interest income (expense), net": a credit-signed net element
 
 
+def _interest_ambiguous(label: str, tag: str, v: Decimal) -> bool:
+    """True when a printed interest line's sign or role cannot be told from its label, tag and value: a combined
+    "interest income (expense)" label, or a value whose sign contradicts the label (a negative InterestExpense
+    printed as "Interest income (expense)": EBF 2024). Only a credit-signed net element (InterestIncomeExpense*Net)
+    is trusted with a combined label or a negative value."""
+    lab = _norm_label(label)
+    if tag.startswith("InterestIncomeExpense") and "Net" in tag:
+        return False
+    exp, inc = "expense" in lab, "income" in lab
+    if exp and inc:
+        return True
+    return v < 0 and (exp or inc)
+
+
 _NET_INTEREST_LABEL = re.compile(
     r"^(net interest|total interest|interest( expense| income)?( income| expense)? net)"
 )
@@ -1672,6 +1735,10 @@ class Band:
     combined: tuple[
         FilingFact, ...
     ] = ()  # band lines that combine interest with other items
+    ambiguous: bool = (
+        False  # an interest line's sign or role cannot be told: never a match
+    )
+    unprinted_interest: bool = False  # an interest income fact the face does not print exists: it may sit inside a line; no mismatch
 
 
 def _band(fl: Filing, acc: str, pe: str) -> Band | None:
@@ -1711,12 +1778,36 @@ def _band(fl: Filing, acc: str, pe: str) -> Band | None:
         key=lambda ln: ln.line,
     )
     nets = [
-        ln
+        (i, ln)
         for i, ln in enumerate(band)
         if i > 0 and _NET_INTEREST_LABEL.search(_norm_label(ln.plabel))
     ]
     if nets:
-        band = [ln for ln in band if ln.line >= nets[0].line]
+        # a printed net line is a subtotal of the lines above it only when it equals them (WMT: detail lines above it
+        # that the interest pattern drops, or the above lines' effects sum to it); otherwise it is a separate line
+        # and every interest line counts (FSLR "Interest income" then "Interest expense, net")
+        i0, nl = nets[0]
+        nf = fl.fact(acc, nl.tag, pe, 4)
+        dropped = any(
+            ln.accession == acc
+            and ln.report == o.report
+            and o.line < ln.line < nl.line
+            and ln not in band
+            for ln in fl.lines
+        )
+        above = [fl.fact(acc, b.tag, pe, 4) for b in band[:i0]]
+        eff_above = [
+            None if f is None else _interest_effect(b.plabel, f.value)
+            for b, f in zip(band[:i0], above)
+        ]
+        eff_net = None if nf is None else _interest_effect(nl.plabel, nf.value)
+        sums = (
+            eff_net is not None
+            and all(e is not None for e in eff_above)
+            and sum((e for e in eff_above if e is not None), Decimal(0)) == eff_net
+        )
+        if dropped or sums:
+            band = [ln for ln in band if ln.line >= nl.line]
     val = pt.value - oi.value
     tol, coarse = (
         _half_unit(pt) + _half_unit(oi),
@@ -1729,9 +1820,33 @@ def _band(fl: Filing, acc: str, pe: str) -> Band | None:
         False,
     )
     combined: list[FilingFact] = []
+    ambiguous = False
+    # a discontinued-operations (or other non-other) line printed between operating income and pretax is no part of
+    # other income (CUEN 2017): the identity is refused
+    for ln in fl.lines:
+        if (
+            ln.accession == acc
+            and ln.report == o.report
+            and o.line < ln.line < p.line
+            and (
+                re.search(
+                    r"discontinued|extraordinary|income tax|net (income|loss)|noncontrolling|minority",
+                    _norm_label(ln.plabel),
+                )
+                or "Discontinued" in ln.tag
+            )
+        ):
+            ambiguous = True
+            complete = False
+            ev.append(f"non-other line in the band {ln.plabel!r}")
     for ln in band:
         lab = _norm_label(ln.plabel)
         f = fl.fact(acc, ln.tag, pe, 4)
+        if f is not None and _interest_ambiguous(ln.plabel, ln.tag, f.value):
+            complete = False
+            ambiguous = True
+            ev.append(f"ambiguous interest sign/role {ln.plabel!r} {_fmt(f)}")
+            continue
         eff = None if f is None else _interest_effect(ln.plabel, f.value)
         if f is None or eff is None:
             complete = False
@@ -1745,25 +1860,15 @@ def _band(fl: Filing, acc: str, pe: str) -> Band | None:
         tol += _half_unit(f)
         coarse |= f.dcml <= ROUNDED_MENTION_DCML
         ev.append(f"{'+' if eff < 0 else '-'} {ln.plabel!r} {_fmt(f)}")
-    out = Band(val, " ".join(ev), complete, tol, coarse, None, tuple(combined))
+    out = Band(
+        val, " ".join(ev), complete, tol, coarse, None, tuple(combined), ambiguous
+    )
     if not printed_income:
+        # an interest income fact the face does not print (a note fact: VZ InterestIncomeOther inside "Other, net")
+        # is never subtracted; it only keeps a non-matching value from being called wrong
         ii = _one(fl.tier(acc, "interest_income", pe)[1])
         if ii is not None and not fl.printed(acc, ii.tag, "IS"):
-            v2, t2 = val - abs(ii.value), tol + _half_unit(ii)
-            c2 = coarse or ii.dcml <= ROUNDED_MENTION_DCML
-            e2 = out.evidence + f" - interest income inside the band {_fmt(ii)}"
-            if net_line:
-                out = Band(
-                    val,
-                    out.evidence,
-                    complete,
-                    tol,
-                    coarse,
-                    (v2, t2, c2, e2),
-                    tuple(combined),
-                )
-            else:
-                out = Band(v2, e2, complete, t2, c2, None, tuple(combined))
+            out = _dc_replace(out, unprinted_interest=True)
     return out
 
 
@@ -1800,7 +1905,7 @@ def _other_income(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck:
         if bd.alt is not None:
             cands.append((bd.alt[0], bd.alt[1], bd.alt[2], "band: " + bd.alt[3]))
     comb = fl.fact(acc, "NonoperatingIncomeExpense", pe, 4)
-    if comb is not None:
+    if comb is not None and not (bd is not None and bd.ambiguous):
         for it in ("InterestIncomeOther", "InvestmentIncomeInterest"):
             if (i := fl.fact(acc, it, pe, 4)) is not None:
                 cands.append(
@@ -1811,7 +1916,7 @@ def _other_income(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck:
                         f"interest split: {_fmt(comb)} - {_fmt(i)}",
                     )
                 )
-    if bd is not None and not bd.complete:
+    if bd is not None and not bd.complete and not bd.ambiguous:
         # a printed band line combining interest with other items ("Investment and other income, net", V, QCOM):
         # the shown value is that printed line (the badge should say combined)
         for f in bd.combined:
@@ -1851,7 +1956,13 @@ def _other_income(c: Cell, fl: Filing, shown: Decimal) -> AutoCheck:
             v,
             f"{v} equals the shown {shown} within its inputs' rounding ({tol}): {why}",
         )
-    if bd is not None and bd.complete and not near and not any(x[2] for x in cands):
+    if (
+        bd is not None
+        and bd.complete
+        and not bd.unprinted_interest
+        and not near
+        and not any(x[2] for x in cands)
+    ):
         return AutoCheck(
             dp,
             fy,

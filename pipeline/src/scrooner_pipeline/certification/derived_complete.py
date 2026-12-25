@@ -74,9 +74,10 @@ _SGA_LIKE = re.compile(
 )
 _LEASE_LABEL = re.compile(r"\blease")
 _LEASE_TAG = re.compile(
-    r"^(FinanceLeaseLiability|CapitalLeaseObligations)(Current|Noncurrent)?$"
+    r"^(FinanceLeaseLiability|CapitalLeaseObligations|FinanceLeaseAndFinanceObligationsLiability)(Current|Noncurrent)?$"
 )
 _LEASE_TOTAL = {"FinanceLeaseLiability", "CapitalLeaseObligations"}
+_LEASE_TOTAL_TAGS = _LEASE_TOTAL | {"FinanceLeaseAndFinanceObligationsLiability"}
 _DEBT_TAG = re.compile(
     r"(Debt|NotesPayable|Notes$|NotesAndLoans|Borrowings|Borrowing|LineOfCredit|LinesOfCredit|LoansPayable|"
     r"Debentures|SeniorNotes|Convertible|FederalHomeLoanBank|Subordinated|SecuredDebt|Mortgage|CommercialPaper|"
@@ -291,6 +292,15 @@ def _check_debt(c, fl, parts) -> Verdict:
     if lines is None:
         return Verdict(INCOMPLETE, "a debt part is not a balance sheet face line")
     label = {ln.tag: ln.plabel for ln in lines}
+    # a lease part counts as debt only when the face prints it under a debt or lease label (VIAV 2017: a sale-leaseback
+    # "financing obligation" inside other non-current liabilities carries CapitalLeaseObligationsNoncurrent)
+    for p in lease:
+        lab = _norm(label.get(p.tag, ""))
+        if not lab or not re.search(r"lease|debt|borrowing|notes?\b|loan", lab):
+            return Verdict(
+                INCOMPLETE,
+                f"lease part {p.tag} is not a balance sheet face line under a debt or lease label ({label.get(p.tag)!r})",
+            )
     for p in debt:
         if _LEASE_LABEL.search(_norm(label.get(p.tag, ""))):
             return Verdict(
@@ -334,6 +344,8 @@ def _check_debt(c, fl, parts) -> Verdict:
             "CapitalLeaseObligations",
             "CapitalLeaseObligationsCurrent",
             "CapitalLeaseObligationsNoncurrent",
+            "FinanceLeaseAndFinanceObligationsLiabilityCurrent",
+            "FinanceLeaseAndFinanceObligationsLiabilityNoncurrent",
         )
         if (f := fl.fact(acc, t, pe, 0)) is not None
     }
@@ -349,12 +361,27 @@ def _check_debt(c, fl, parts) -> Verdict:
             "CapitalLeaseObligationsCurrent",
             "CapitalLeaseObligationsNoncurrent",
         ),
+        (
+            "FinanceLeaseAndFinanceObligationsLiability",
+            "FinanceLeaseAndFinanceObligationsLiabilityCurrent",
+            "FinanceLeaseAndFinanceObligationsLiabilityNoncurrent",
+        ),
     ):
         if total in lv:
             expected += lv[total]
         else:
             expected += lv.get(cur, Decimal(0)) + lv.get(non, Decimal(0))
     got = sum((p.value for p in lease), Decimal(0))
+    sides = {
+        t: {p.tag for p in lease if p.tag.endswith(t)}
+        for t in ("Current", "Noncurrent")
+    }
+    if lease and not any(p.tag == g for p in lease for g in _LEASE_TOTAL_TAGS):
+        if bool(sides["Current"]) != bool(sides["Noncurrent"]):
+            return Verdict(
+                INCOMPLETE,
+                "only one of the current and noncurrent finance lease lines is a part: the other may sit in another line",
+            )
     if got != expected:
         return Verdict(
             INCOMPLETE,

@@ -81,14 +81,28 @@ def test_debt_part_printed_as_lease_without_lease_tag_is_a_read() -> None:  # BK
 
 
 def test_debt_finance_lease_facts_must_be_in_parts() -> None:
+    cur, non = "FinanceLeaseLiabilityCurrent", "FinanceLeaseLiabilityNoncurrent"
     lines = (
         BS[:4]
-        + [("FinanceLeaseLiabilityNoncurrent", "Finance lease liability", 20)]
+        + [
+            (cur, "Finance lease liability, current", 10),
+            (non, "Finance lease liability", 20),
+        ]
         + BS[4:]
     )
-    assert _debt(lines).outcome == dck.NEEDS_READ  # a lease fact the parts omit
-    ok = _debt(lines, DEBT_PARTS + [("FinanceLeaseLiabilityNoncurrent", 20)], 370)
+    assert _debt(lines).outcome == dck.NEEDS_READ  # lease facts the parts omit
+    ok = _debt(lines, DEBT_PARTS + [(cur, 10), (non, 20)], 380)
     assert ok.outcome == dck.AUTO_MATCH
+    # only one side counted: the other may sit in another line (draw_check@8)
+    assert _debt(lines, DEBT_PARTS + [(non, 20)], 370).outcome == dck.NEEDS_READ
+
+
+def test_debt_lease_part_not_on_the_face_is_a_read() -> (
+    None
+):  # VIAV 2017: sale-leaseback financing obligation
+    non = "CapitalLeaseObligationsNoncurrent"
+    lines = BS[:4] + [(non, "Other non-current liabilities", 28)] + BS[4:]
+    assert _debt(lines, DEBT_PARTS + [(non, 28)], 378).outcome == dck.NEEDS_READ
 
 
 CF = [
@@ -253,14 +267,34 @@ def test_to_cell_takes_fact_parts_only_for_a_judged_role_without_a_minus() -> No
 
 def test_debt_finance_lease_fact_in_a_note_must_be_in_parts() -> None:
     f = _filing(BS, "BS")
-    note = dck.FilingFact(
-        ACC, "FinanceLeaseLiabilityNoncurrent", PE, 0, "", D(20), 32767, "USD"
-    )
-    f2 = dck.Filing([*f.facts, note], f.lines)
+    notes = [
+        dck.FilingFact(ACC, t, PE, 0, "", D(v), 32767, "USD")
+        for t, v in (
+            ("FinanceLeaseLiabilityCurrent", 10),
+            ("FinanceLeaseLiabilityNoncurrent", 20),
+        )
+    ]
+    f2 = dck.Filing([*f.facts, *notes], f.lines)
     c = _cell("total_debt", DEBT, DEBT_PARTS, 350)
     a = dck.check_cell(c, f2)
     assert a.outcome == dck.NEEDS_READ and "finance lease" in a.detail
-    ok = _cell(
-        "total_debt", DEBT, DEBT_PARTS + [("FinanceLeaseLiabilityNoncurrent", 20)], 370
+
+
+def test_debt_finance_lease_and_finance_obligations_tags_are_lease_parts() -> (
+    None
+):  # RES: 375 + 819 = 1,194
+    cur, non = (
+        "FinanceLeaseAndFinanceObligationsLiabilityCurrent",
+        "FinanceLeaseAndFinanceObligationsLiabilityNoncurrent",
     )
-    assert dck.check_cell(ok, f2).outcome == dck.AUTO_MATCH
+    lines = (
+        BS[:4]
+        + [
+            (cur, "Finance lease obligations, current", 20),
+            (non, "Finance lease obligations", 30),
+        ]
+        + BS[4:]
+    )
+    ok = _debt(lines, DEBT_PARTS + [(cur, 20), (non, 30)], 400)
+    assert ok.outcome == dck.AUTO_MATCH
+    assert _debt(lines, DEBT_PARTS + [(cur, 20)], 370).outcome == dck.NEEDS_READ

@@ -769,7 +769,10 @@ def test_derived_without_parts_matches_a_printed_line_or_its_own_identity_only()
             13,
         ),
     ]
-    assert chk(i, oi, band).outcome == dck.AUTO_MATCH
+    # draw_check@8: the unprinted interest income fact (1) is not subtracted: 100 - 90 + 5 = 15, never 14
+    assert chk(i, oi, band).outcome != dck.AUTO_MATCH
+    i15 = cell(dp="other_income_expense_net", value="15", tag="", badge=i.badge)
+    assert chk(i15, oi, band).outcome == dck.AUTO_MATCH
 
 
 def test_parent_net_income_is_profit_loss_less_the_printed_nci_share_not_available_to_common():
@@ -1179,7 +1182,7 @@ def test_other_income_is_the_printed_band_without_its_interest_lines():
     assert r.outcome == dck.AUTO_MISMATCH and "band" in r.detail
 
 
-def test_unprinted_interest_income_inside_other_income_is_taken_out():
+def test_unprinted_interest_income_inside_other_income_is_not_taken_out():
     # PANW FY2019 (0001327567-21-000029 R4): OI -54.1, interest expense 83.9, "Other income, net" 63.4, pretax
     # -74.6; the note's interest income 69.8 sits inside other income -> 63.4 is not the data point
     facts = [
@@ -1202,12 +1205,14 @@ def test_unprinted_interest_income_inside_other_income_is_taken_out():
         facts,
         lines,
     )
-    assert r.outcome == dck.AUTO_MISMATCH
+    # an interest income fact the face does not print is never subtracted (VZ 2020, 2026-12-25 reads): 63.4 is the
+    # printed band; the "-6.4" reading is no longer a match, only a read
+    assert r.outcome == dck.AUTO_MATCH
     assert (
         chk(
             cell(dp="other_income_expense_net", value="-6400000", tag="X"), facts, lines
         ).outcome
-        == dck.AUTO_MATCH
+        == dck.NEEDS_READ
     )
     # PM FY2023: "Interest expense, net" -1,061 already holds interest income (note 465): either reading may hold
     pm = [
@@ -2114,7 +2119,7 @@ def test_a_calc_total_with_a_child_outside_the_family_and_allowlist_is_not_cash(
 
 
 def test_checker_version_is_bumped_for_the_approver_review():
-    assert dck.CHECKER_VERSION == "draw_check@7"
+    assert dck.CHECKER_VERSION == "draw_check@8"
 
 
 def test_a_compound_r_page_locator_names_the_cited_page_for_a_claim():
@@ -2167,9 +2172,14 @@ def _napd(total, fixed, shown, le=None, label="Total Assets"):
     lines = [
         ln("Assets", "Total Fixed Assets"),
         ln("AssetsNoncurrent", label),
-        ln("LiabilitiesAndStockholdersEquity", "Total Liabilities and Stockholders Equity"),
+        ln(
+            "LiabilitiesAndStockholdersEquity",
+            "Total Liabilities and Stockholders Equity",
+        ),
     ]
-    return chk(cell(dp="total_assets", value=shown, tag="AssetsNoncurrent"), facts, lines)
+    return chk(
+        cell(dp="total_assets", value=shown, tag="AssetsNoncurrent"), facts, lines
+    )
 
 
 def test_total_assets_equal_to_the_printed_total_that_ties_to_total_l_and_se_is_not_a_mismatch():
@@ -2180,4 +2190,116 @@ def test_total_assets_equal_to_the_printed_total_that_ties_to_total_l_and_se_is_
     # tagged-differently line not labelled as the total all stay mismatches
     assert _napd("29493", "21286", "21000").outcome == dck.AUTO_MISMATCH
     assert _napd("29493", "21286", "29493", le="29000").outcome == dck.AUTO_MISMATCH
-    assert _napd("29493", "21286", "29493", label="Total Fixed Assets").outcome == dck.AUTO_MISMATCH
+    assert (
+        _napd("29493", "21286", "29493", label="Total Fixed Assets").outcome
+        == dck.AUTO_MISMATCH
+    )
+
+
+# ---- 2026-12-25 out-of-sample reads: three real other_income_expense_net cells
+def test_oos_fslr_interest_income_line_above_a_net_interest_line_is_not_dropped():
+    # FSLR FY2017 (0001274494-18-000011 R4): Interest income 35,704 (InvestmentIncomeInterest), "Interest expense, net"
+    # (25,765), FX -9,640, other 23,965 -> other income 14,325, never 50,029 (the net line is a separate line)
+    facts = [
+        ff(PRE, "202115000", dcml=-3),
+        ff("OperatingIncomeLoss", "177851000", dcml=-3),
+        ff("InvestmentIncomeInterest", "35704000", dcml=-3),
+        ff("InterestExpense", "25765000", dcml=-3),
+    ]
+    lines = _band_lines(
+        isl("InvestmentIncomeInterest", "Interest income", 11),
+        isl("InterestExpense", "Interest expense, net", 12),
+    )
+    c = cell(dp="other_income_expense_net", value="50029000", tag=PRE)
+    assert chk(c, facts, lines).outcome != dck.AUTO_MATCH
+    c2 = cell(dp="other_income_expense_net", value="14325000", tag=PRE)
+    assert chk(c2, facts, lines).outcome == dck.AUTO_MATCH
+
+
+def test_oos_ebf_combined_interest_label_with_a_negative_expense_tag_needs_a_read():
+    # EBF FY2024 (0000950170-24-057691 R4): "Interest income (expense)" tagged InterestExpense = -3,973; the sign is
+    # ambiguous: never AUTO_MATCH at 6,637
+    facts = [
+        ff(PRE, "59123000", dcml=-3),
+        ff("OperatingIncomeLoss", "56459000", dcml=-3),
+        ff("InterestExpense", "-3973000", dcml=-3),
+    ]
+    lines = _band_lines(isl("InterestExpense", "Interest income (expense)", 11))
+    c = cell(dp="other_income_expense_net", value="6637000", tag=PRE)
+    assert chk(c, facts, lines).outcome == dck.NEEDS_READ
+
+
+def test_oos_vz_an_interest_income_fact_not_on_the_face_is_not_subtracted():
+    # VZ FY2020 (0000732712-21-000012 R2): equity income -45 + "Other, net" -539 = -584; InterestIncomeOther 65 is
+    # inside "Other, net" and not printed
+    facts = [
+        ff(PRE, "23967000000"),
+        ff("OperatingIncomeLoss", "28798000000"),
+        ff("InterestExpense", "4247000000"),
+        ff("InterestIncomeOther", "65000000"),
+    ]
+    lines = _band_lines(isl("InterestExpense", "Interest expense", 11))
+    c = cell(dp="other_income_expense_net", value="-584000000", tag=PRE)
+    assert chk(c, facts, lines).outcome == dck.AUTO_MATCH
+
+
+def test_oos_cuen_a_discontinued_operations_line_in_the_band_refuses_the_identity():
+    # CUEN FY2017 (0001213900-19-006353 R4): "Loss from discontinued operations" -328 printed between OI and pretax
+    facts = [
+        ff(PRE, "-1000", dcml=-3),
+        ff("OperatingIncomeLoss", "-1476", dcml=-3),
+        ff("IncomeLossFromDiscontinuedOperationsNetOfTax", "-328", dcml=-3),
+    ]
+    lines = _band_lines(
+        isl(
+            "IncomeLossFromDiscontinuedOperationsNetOfTax",
+            "Loss from discontinued operations",
+            11,
+        )
+    )
+    c = cell(dp="other_income_expense_net", value="804", tag=PRE)
+    assert chk(c, facts, lines).outcome == dck.NEEDS_READ
+
+
+def test_oos_pntg_another_printed_cost_line_blocks_a_gross_profit_match():
+    # PNTG FY2018 (0001766400-20-000034 R4): revenue - "Cost of services" leaves out "Rent - cost of services"
+    facts = [
+        ff("Revenues", "1000"),
+        ff("CostOfServices", "600"),
+        ff("OperatingLeasesRentExpenseNet", "31"),
+    ]
+    lines = [
+        isl("Revenues", "Revenues", 1),
+        isl("CostOfServices", "Cost of services", 2),
+        isl("OperatingLeasesRentExpenseNet", "Rent - cost of services", 3),
+    ]
+    c = cell(
+        dp="gross_profit",
+        value="400",
+        tag="",
+        badge="derived:revenue-cost_of_revenue",
+        parts=[part("Revenues", "1000"), part("CostOfServices", "600", -1)],
+    )
+    assert chk(c, facts, lines).outcome == dck.NEEDS_READ
+
+
+def test_oos_cstaf_share_count_with_temporary_equity_shares_needs_a_read():
+    # CSTAF 2024-12-31 (0001213900-25-027555): 2,367,684 Class A shares in temporary equity are left out
+    facts = [
+        ff("CommonStockSharesIssued", "7750000", qtrs=0, dcml=0),
+        ff("TreasuryStockShares", "0", qtrs=0, dcml=0),
+        ff("TemporaryEquitySharesOutstanding", "2367684", qtrs=0, dcml=0),
+    ]
+    ps = [
+        part("CommonStockSharesIssued", "7750000"),
+        part("TreasuryStockShares", "0", -1),
+    ]
+    c = cell(
+        dp="shares_outstanding",
+        value="7750000",
+        tag="",
+        badge="derived:shares_issued-treasury_shares",
+        parts=ps,
+    )
+    assert chk(c, facts).outcome == dck.NEEDS_READ
+    assert chk(c, facts[:2]).outcome == dck.AUTO_MATCH
