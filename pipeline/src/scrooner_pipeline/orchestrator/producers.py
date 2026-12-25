@@ -198,7 +198,9 @@ def rule_changes(
             f"top100_changed.py exit {out.returncode}: {out.stderr.strip()[:300]}"
         )
     ids = {int(x) for x in out.stdout.strip().split(",") if x}
-    if len(ids) > SERVED_POPULATION:  # a warning only: it points at a wrong diff base, and the events are still planned
+    if (
+        len(ids) > SERVED_POPULATION
+    ):  # a warning only: it points at a wrong diff base, and the events are still planned
         print(
             f"WARNING rule_changes: {len(ids)} changed companies exceeds the served population {SERVED_POPULATION}",
             file=sys.stderr,
