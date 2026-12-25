@@ -107,6 +107,10 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci/heavy_job_guard.sh wait-for-write 330
+      - name: CI is green for this code (before any production write)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/heavy_job_guard.sh require-green
 
   resolve:
     needs: wait-for-fsn-write

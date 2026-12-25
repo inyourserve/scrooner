@@ -155,6 +155,7 @@ import psycopg
 from scrooner_pipeline.common.config import settings
 conn = psycopg.connect(settings.database_url)
 cur = conn.cursor()
+cur.execute("set statement_timeout = '300s'")
 cur.execute(
     """
     select distinct d.cik
@@ -208,11 +209,28 @@ cur.execute(
       order by lf.filing_date desc
       limit %s
     ) backlog
+    union
+    -- Indexed but never normalized (2026-12-25): a 10-K/10-Q in raw that has no core.filing row at all, with
+    -- no date window, so a normalizer outage of any length loses nothing (215 of 223 filings indexed
+    -- 2026-11-10 never reached core.filing behind the 4-day window). Bounded per run; the daily hash order
+    -- keeps companies whose filing can never be normalized from holding the same places every night.
+    select cik from (
+      select d.cik
+      from raw.sec_filing_documents d
+      join core.company c on c.cik = d.cik
+      where c.status = 'active'
+        and d.form in ('10-K', '10-K/A', '10-Q', '10-Q/A')
+        and not exists (select 1 from core.filing f where f.accession_number = d.accession_number)
+      group by d.cik
+      order by md5(d.cik || current_date::text)
+      limit %s
+    ) unnormalized
     """,
     (
         int(os.environ["LOOKBACK_DAYS"]),
         int(os.environ.get("FACTS_RETRY_HOURS", "48")),
         int(os.environ.get("BACKLOG_LIMIT", "150")),
+        int(os.environ.get("UNNORMALIZED_LIMIT", "100")),
     ),
 )
 print(','.join(r[0] for r in cur.fetchall()))
@@ -238,7 +256,7 @@ if [ -z "$CIKS" ]; then
 fi
 
 N=$(echo "$CIKS" | tr ',' '\n' | wc -l | tr -d ' ')
-echo "reprocess_recent_filers: ${N} companies (a 10-K/10-Q filed in the last ${FILER_LOOKBACK_DAYS} days whose facts are missing or arrived in the last ${FACTS_RETRY_HOURS:-48}h, or latest 10-K/10-Q not yet normalized)"
+echo "reprocess_recent_filers: ${N} companies (a 10-K/10-Q filed in the last ${FILER_LOOKBACK_DAYS} days whose facts are missing or arrived in the last ${FACTS_RETRY_HOURS:-48}h, latest 10-K/10-Q without facts, or an indexed 10-K/10-Q absent from core.filing)"
 
 SHARDS="${REPROCESS_SHARDS:-4}"
 echo "reprocess_recent_filers: running each stage across up to ${SHARDS} parallel shards"

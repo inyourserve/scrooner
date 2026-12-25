@@ -42,8 +42,9 @@ with psycopg.connect(os.environ.get('SCROONER_DATABASE_URL') or os.environ['DATA
     c.execute(\"set statement_timeout='5min'\")
     print(c.execute(sys.argv[1]).fetchone()[0])" "$1"; }
 while [ "$(q 'select count(*) from pg_stat_activity')" -gt 80 ]; do sleep 60; done
-CIKS=$(q "select string_agg(cik, ',') from core.company where id in ($IDS)")
-TK=$(q "select string_agg(primary_ticker, '|') from core.company where id in ($IDS)")
+CIKS=$(q "select string_agg(cik, ',') from core.company where id in ($IDS)") || { echo "company lookup failed"; exit 14; }
+TK=$(q "select string_agg(primary_ticker, '|') from core.company where id in ($IDS)") || { echo "company lookup failed"; exit 14; }
+[ -n "$CIKS" ] && [ "$CIKS" != None ] || { echo "no core.company row for ids $IDS"; exit 14; }
 # companies with no 10-K of their own before the template window: data-driven (was a hard-coded CIK list, 2026-11-16);
 # the rule and its cutoff are in pipeline/src/scrooner_pipeline/onboarding/no_filing.py. A failed check stops the run.
 NOFILE=$($PY -m scrooner_pipeline.onboarding.no_filing --company-ids "$IDS" --explain 2> $O/no_filing_why.txt) || { tail -3 $O/no_filing_why.txt; exit 13; }
@@ -57,7 +58,7 @@ echo "docmaps $(ls $R/*.csv 2>/dev/null | wc -l) fix files $(ls $R/fixes | wc -l
 PG="-c statement_timeout=900000"
 PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map docmap-load $R --conflicts-out $O/conflicts.csv --rejects-out $O/rejects.csv --extend-eras --era-log $O/era_log.csv --predictor-eras data-team/tags/exam/eras --no-filing-ciks "$NOFILE" --apply > $O/1.txt 2>&1 || { tail -3 $O/1.txt; exit 11; }
 head -1 $O/1.txt | cut -c1-220
-RES=$(PYTHONPATH=pipeline/src $PY -c "from scrooner_pipeline.mapper import resolver_files as rf; print(rf.resolver_source() or '')")  # per-company dir, else the single file
+RES=$(PYTHONPATH=pipeline/src $PY -c "from scrooner_pipeline.mapper import resolver_files as rf; print(rf.resolver_source() or '')") || { echo "resolver source lookup failed"; exit 15; }  # per-company dir, else the single file
 if [ -n "$RES" ]; then
   PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map structural-load $RES --company-ids $IDS --conflicts-out $O/s_conflicts.csv --exceptions-out $O/s_exceptions.csv --rejects-out $O/s_rejects.csv --apply > $O/1s.txt 2>&1 || { tail -3 $O/1s.txt; exit 12; }
   grep -iE "structural-load|written|exceptions" $O/1s.txt | head -2 | cut -c1-220
@@ -84,7 +85,8 @@ proof() { for c in ${(s:,:)CIKS}; do PGOPTIONS=$PG $PY -c "import sys; from scro
 # current checker over the company's filings and replace only the filings whose verdicts changed (idempotent), so a
 # checker improvement reaches the proof (cf_parts_eq_change through the filer's calc tree: ~2,000 top-1,000 cells OPEN on
 # old-checker fails, 2026-12-21). A failure here is non-fatal: the proof then reads the stored rows as before.
-PGOPTIONS=$PG $PY -m scrooner_pipeline.fsn_store.checks --company-ids $IDS --apply > $O/checks_refresh.txt 2>&1 || tail -2 $O/checks_refresh.txt
+# tolerated: non-fatal by design (see above); the failure is printed
+PGOPTIONS=$PG $PY -m scrooner_pipeline.fsn_store.checks --company-ids $IDS --apply > $O/checks_refresh.txt 2>&1 || { echo "filing-check refresh FAILED (non-fatal)"; tail -2 $O/checks_refresh.txt; }
 grep "filing-check refresh" $O/checks_refresh.txt | cut -c1-220
 plan a; proof a
 PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map era-guard --company-ids $IDS --apply > $O/guard.txt 2>&1 || { tail -3 $O/guard.txt; exit 41; }
@@ -94,7 +96,7 @@ plan b; proof b
 # transaction per exported company. The held re-export below writes it again so the table matches the final state.
 # --company-ids: this job exports ONLY its own company (scale plan 2026-11-17 section 6 item 1; the full export was ~5 of
 # the 8 chain minutes and O(N^2) over a run). The publish job merges the rows into the committed files on main.
-mkdir -p $O/coverage; PYTHONPATH=pipeline/src $PY pipeline/scripts/top100_coverage.py $O/coverage --write-display-state --company-ids $IDS ${RANK_SRC[@]} > $O/coverage.txt 2>&1
+mkdir -p $O/coverage; PYTHONPATH=pipeline/src $PY pipeline/scripts/top100_coverage.py $O/coverage --write-display-state --company-ids $IDS ${RANK_SRC[@]} > $O/coverage.txt 2>&1 || { tail -3 $O/coverage.txt; exit 51; }
 # Certified-company regression guard: a certified company (approvals/<TICKER>-certificate-*.md on main) must keep every
 # certified cell (PROVEN/REASON/DERIVED, same shown_value). On a regression its rows are restored from the first
 # rewrite's before-image (bi_a), the proof is re-run so verdicts match, and the flow line says HELD_CERTIFIED.
@@ -103,7 +105,8 @@ mkdir -p $O/coverage; PYTHONPATH=pipeline/src $PY pipeline/scripts/top100_covera
 # The guard is skipped, the new state stays, the gate runs, and the flow line carries RECERT_TOKEN=<path> for the request.
 typeset -A HELD
 for c in ${(s:,:)IDS}; do
-  tk=$(q "select primary_ticker from core.company where id = $c"); ck=$(q "select cik from core.company where id = $c")
+  # a failed lookup is GUARD_ERROR (fail closed): an empty ticker matched no certificate and skipped the guard
+  tk=$(q "select primary_ticker from core.company where id = $c") && ck=$(q "select cik from core.company where id = $c") || { HELD[$c]=GUARD_ERROR; continue; }
   # (N) on an array glob: no certificate -> empty array -> skip (a bare `ls` of an empty glob lists the cwd instead)
   certs=(data-team/strategy/approvals/${tk}-certificate-*.md(N)); cert=${certs[-1]:-}
   [ -n "$cert" ] || continue
@@ -122,7 +125,7 @@ for c in ${(s:,:)IDS}; do
     PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map restore-before-image --company-id $c --dir $O/bi_a --apply > $O/restore_$c.txt 2>&1 || { tail -3 $O/restore_$c.txt; HELD[$c]=RESTORE_FAILED; continue; }
     cut -c1-220 $O/restore_$c.txt
     PGOPTIONS=$PG $PY -c "import sys; from scrooner_pipeline.jobs.proof import app; sys.argv=['p','run','--ciks','$ck','--report','$O/proof_held_$ck.jsonl','--write']; app()" > $O/proof_held_$ck.log 2>&1 || { tail -2 $O/proof_held_$ck.log; HELD[$c]=REPROOF_FAILED; continue; }
-    mkdir -p $O/coverage_held; PYTHONPATH=pipeline/src $PY pipeline/scripts/top100_coverage.py $O/coverage_held --write-display-state --company-ids $IDS ${RANK_SRC[@]} > $O/coverage_held.txt 2>&1
+    mkdir -p $O/coverage_held; PYTHONPATH=pipeline/src $PY pipeline/scripts/top100_coverage.py $O/coverage_held --write-display-state --company-ids $IDS ${RANK_SRC[@]} > $O/coverage_held.txt 2>&1 || { tail -3 $O/coverage_held.txt; exit 52; }
     HELD[$c]=HELD_CERTIFIED
   elif [ $g -ne 0 ]; then HELD[$c]=GUARD_ERROR; fi
 done
@@ -133,8 +136,11 @@ CV=$O/coverage; [ -f $O/coverage_held/top100-coverage-summary.csv ] && CV=$O/cov
 # in $CV (export, open-shown file, summary), so gate_ready below means "would pass the verifier's mechanical checks".
 # Checks that cannot run mark the company not gate-ready (exit 3); the chain itself never stops here.
 for c in ${(s:,:)IDS}; do
-  ck=$(q "select cik from core.company where id = $c")
-  PYTHONPATH=pipeline/src $PY pipeline/scripts/certify_display.py --self-check-dir $CV --company-id $c --cik $ck > $O/selfcheck_$c.txt 2>&1 || tail -2 $O/selfcheck_$c.txt
+  ck=$(q "select cik from core.company where id = $c") || { echo "company lookup failed"; exit 14; }
+  PYTHONPATH=pipeline/src $PY pipeline/scripts/certify_display.py --self-check-dir $CV --company-id $c --cik $ck > $O/selfcheck_$c.txt 2>&1; sc=$?
+  # 3 = the checks could not run and the company is already marked not gate-ready; any other failure left the export
+  # as it was (gate_ready would pass unchecked)
+  [ $sc -eq 0 ] || { tail -2 $O/selfcheck_$c.txt; [ $sc -eq 3 ] || exit 53; }
   grep "verifier self-check" $O/selfcheck_$c.txt | cut -c1-220
 done
 for c in ${(s:,:)IDS}; do
@@ -142,7 +148,7 @@ for c in ${(s:,:)IDS}; do
 import csv
 for r in csv.DictReader(open('$CV/top100-coverage-summary.csv')):
     if r['company_id']=='$c':
-        print(r['ticker'], 'shown %s/%s %s open=%s' % (r['shown_values'], r['shown_cells'], r['pct_shown_values'] or '-', r['open_shown']), ('GATE_READY' if r['gate_ready']=='yes' else 'NOT_GATE_READY') + (' VERIFIER_CERTIFIED' if r['verifier_certified']=='yes' else ''))" 2>&1)
+        print(r['ticker'], 'shown %s/%s %s open=%s' % (r['shown_values'], r['shown_cells'], r['pct_shown_values'] or '-', r['open_shown']), ('GATE_READY' if r['gate_ready']=='yes' else 'NOT_GATE_READY') + (' VERIFIER_CERTIFIED' if r['verifier_certified']=='yes' else ''))") || { echo "result line failed for company $c"; exit 54; }
   echo "$(date -u +%H:%MZ)\t$c\t$line${HELD[$c]:+ ${HELD[$c]}}${PLAN_ERR[$c]:+ ${PLAN_ERR[$c]}}" | tee -a $S/flow_results.tsv
 done
 [ -z "$CI_MODE" ] && { cd $REPO && git worktree remove --force $W 2>/dev/null; git worktree prune; }

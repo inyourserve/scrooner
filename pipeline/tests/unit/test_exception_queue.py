@@ -603,6 +603,60 @@ def test_sync_queues_every_template_cell_whose_latest_proof_is_disagree(db, tmp_
     assert _count(db, "kind = 'DISAGREE' and closed_at is null") == 3
 
 
+class _RecordingCursor(psycopg.Cursor):
+    seen: list = []
+
+    def execute(self, query, params=None, **kw):
+        self.seen.append((str(query), params))
+        return super().execute(query, params, **kw)
+
+
+def test_live_proof_reads_run_per_company_batch_and_keep_the_latest_per_cell_result(
+    db, monkeypatch
+):
+    """2026-12-25: one DISTINCT ON over ~6M cell_proof rows was cancelled by the pooler at 2 minutes, so the queue never
+    synced. Every statement that reads cell_proof must be restricted to a bounded batch of companies, with the same result
+    as the latest row per (company, BASE data point, grain, period end). Fails without the per-company batches."""
+    _proof_stubs(db)
+    db.execute(
+        "insert into core.company values (8, '0000000008', 'BBB'), (9, '0000000009', 'CCC')"
+    )
+    proof = (
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, proved_at)"
+        " values (%s, %s, 'FY', '2020-12-31', %s, now() - make_interval(days => %s))"
+    )
+    for cid in (7, 8, 9):
+        for dp in ("revenue", "capex"):
+            db.execute(
+                "insert into analytics.cell_display_state values (%s, %s, '2020-12-31', 'FY', 'SHOWN_VALUE')",
+                (cid, dp),
+            )
+    # 7: the latest row of the cell is under another name of the same base data point (PROVEN): not queued
+    db.execute(proof, (7, "revenue", "DISAGREE", 2))
+    db.execute(proof, (7, "revenue_sanity_resolved", "PROVEN", 1))
+    db.execute(proof, (7, "capex_resolved", "DISAGREE", 1))
+    # 8: an old PROVEN, the latest DISAGREE comes from the revenue sanity row
+    db.execute(proof, (8, "revenue_resolved", "PROVEN", 2))
+    db.execute(proof, (8, "revenue_sanity_resolved", "DISAGREE", 1))
+    db.execute(proof, (9, "capex", "DISAGREE", 1))
+    db.commit()
+    monkeypatch.setattr(eq, "COMPANY_BATCH", 2)
+    _RecordingCursor.seen = []
+    db.cursor_factory = _RecordingCursor
+    got = [(r.company_id, r.data_point) for r in eq.live_disagree_rows(db)]
+    assert got == [(7, "capex"), (8, "revenue"), (9, "capex")]
+    reads = [p for q, p in _RecordingCursor.seen if "from analytics.cell_proof" in q]
+    assert [p[0] for p in reads] == [[7, 8], [9]]
+    _RecordingCursor.seen = []
+    eq.live_open_rows(db)
+    reads = [p for q, p in _RecordingCursor.seen if "from analytics.cell_proof" in q]
+    assert [p[0] for p in reads] == [[7, 8], [9]]
+    # past the wall-clock cap the read fails loudly and syncs nothing
+    monkeypatch.setattr(eq, "READ_BUDGET_S", -1)
+    with pytest.raises(TimeoutError):
+        eq.live_disagree_rows(db)
+
+
 def test_sql_base_name_matches_model_base_name(db):
     from scrooner_pipeline.certification.model import base_name
 
