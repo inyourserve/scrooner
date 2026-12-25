@@ -447,14 +447,16 @@ FIRST_LOOKBACK = timedelta(hours=24)  # no watermark yet (before the first run)
 WATERMARK_SOURCE = "exception_queue.watermark"
 WATERMARK_KEY = "exception_queue_watermark"
 # a company changed when its display rows were rewritten, or when the proof writer recorded a new or removed proof (a proof
-# alone can change a row's class, family and value)
-CHANGED_SQL = f"""
-select company_id, max(at) from (
-    select company_id, updated_at as at from analytics.cell_display_state where updated_at > %(since)s
-    union all
-    select (versions->>'{PROOF_EVENT_KEY}')::bigint, occurred_at from ops.pipeline_event
-    where source = '{PROOF_EVENT_SOURCE}' and occurred_at > %(since)s
-) x group by 1 order by 2, 1
+# alone can change a row's class, family and value). The display read has no updated_at index and one statement over the whole
+# table passed 115 s on a cold cache, so it reads CHANGED_PAGES heap pages at a time (TID range scans, sequential reads).
+CHANGED_PAGES = 10_000  # 80 MB
+CHANGED_SQL = """
+select company_id, max(updated_at) from analytics.cell_display_state
+where ctid >= %s::tid and ctid < %s::tid and updated_at > %s group by 1
+"""
+PROVED_SQL = f"""
+select (versions->>'{PROOF_EVENT_KEY}')::bigint, max(occurred_at) from ops.pipeline_event
+where source = '{PROOF_EVENT_SOURCE}' and occurred_at > %s group by 1
 """
 _PROOF_DP_SQL = base_name_sql("p.data_point_name")
 LIVE_DISAGREE_SQL = f"""
@@ -1040,14 +1042,34 @@ def read_watermark(conn) -> tuple[datetime, datetime | None] | None:
 
 
 def changed_companies(
-    conn, since: datetime, start: datetime, limit: int | None = None
+    conn,
+    since: datetime,
+    start: datetime,
+    limit: int | None = None,
+    deadline: float | None = None,
 ) -> tuple[list[int], datetime, int]:
     """(companies to sync, the watermark to store once they are synced, how many changed). Oldest change first, at most
     `limit` (companies sharing the last change time stay together, so none is skipped)."""
     with conn.cursor() as cur:
         cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
-        cur.execute(CHANGED_SQL, {"since": since})
-        got = cur.fetchall()
+        cur.execute(
+            "select pg_relation_size('analytics.cell_display_state'::regclass) / current_setting('block_size')::int"
+        )
+        pages = int(cur.fetchone()[0])
+        changed = []
+        for first in range(0, pages + 1, CHANGED_PAGES):
+            check_budget(deadline)
+            end = first + CHANGED_PAGES
+            # the last range is open: the table may grow while it is read
+            end = end if end <= pages else 4294967294
+            cur.execute(CHANGED_SQL, (f"({first},0)", f"({end},0)", since))
+            changed += cur.fetchall()
+        cur.execute(PROVED_SQL, (since,))
+        changed += cur.fetchall()
+    latest: dict[int, datetime] = {}
+    for company_id, at in changed:
+        latest[company_id] = max(at, latest.get(company_id, at))
+    got = sorted(latest.items(), key=lambda x: (x[1], x[0]))
     limit = limit or MAX_CHANGED
     mark = start - WATERMARK_OVERLAP
     if len(got) > limit:
@@ -1092,7 +1114,7 @@ def sync(
             mark = start - WATERMARK_OVERLAP
         else:
             ids, mark, changed = changed_companies(
-                conn, since or start - FIRST_LOOKBACK, start
+                conn, since or start - FIRST_LOOKBACK, start, deadline=deadline
             )
             scope = {
                 "mode": "incremental",

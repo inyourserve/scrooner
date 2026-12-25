@@ -1213,3 +1213,26 @@ def test_a_new_or_removed_proof_alone_syncs_its_company(db, tmp_path, monkeypatc
     assert runner.purge_unserved(db, 101, []) == 1
     db.commit()
     assert eq.sync(db, root)["scope"]["synced"] == 1
+
+
+def test_incremental_change_read_covers_every_page_of_the_display_state(
+    db, monkeypatch
+):
+    """The change read is split into page ranges so no statement scans the whole table: every range, the last one too."""
+    _incremental(db)
+    db.execute(
+        "insert into analytics.cell_display_state select g, 'a', '2020-12-31', 'FY', 'OPEN', now() "
+        "from generate_series(1, 2000) g"
+    )
+    db.commit()
+    pages = db.execute(
+        "select pg_relation_size('analytics.cell_display_state') / current_setting('block_size')::int"
+    ).fetchone()[0]
+    assert pages > 3
+    start = db.execute("select now()").fetchone()[0]
+    for step in (1, 3, pages, pages + 5):
+        monkeypatch.setattr(eq, "CHANGED_PAGES", step)
+        ids, _, changed = eq.changed_companies(
+            db, start - eq.FIRST_LOOKBACK, start, limit=10_000
+        )
+        assert (changed, sorted(ids)) == (2000, list(range(1, 2001))), step
