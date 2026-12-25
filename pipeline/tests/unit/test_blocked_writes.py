@@ -115,6 +115,8 @@ ENTRY_POINTS = {
         "mapper/slot_is_not_presented.py:main",
         "jobs/normalize.py:demote_coregistrant_facts_cmd",
     ],
+    # the certified hold's source-kind update, inside restore_before_image
+    "mapper/certified_guard.py": ["jobs/map.py:restore_before_image_cmd"],
     "mapper/company_tag_map.py": [
         "jobs/map.py:resolve_facts_cmd",
         "jobs/map.py:tagmap_plan_cmd",
@@ -145,7 +147,6 @@ ENTRY_POINTS = {
 }
 # writers that reach canonical_fact through a variable table name or canonical_archive only
 OTHER_ENTRY_POINTS = [
-    "jobs/map.py:restore_before_image_cmd",
     "mapper/per_share_release.py:main",
     "mapper/tax_rate_release.py:main",
     "../../scripts/split_release_apply.py:main",
