@@ -220,7 +220,7 @@ Resolver resolver-all110-.95. 43 elements named in this card have library knowle
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
 - **Data point:** total_debt
 - **Rules:** X57
-- **Evidence:** 717 companies, 2858 served, 22 proven, 3 certified cells; last verified 2026-11-15
+- **Evidence:** 717 companies, 2856 served, 22 proven, 3 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -259,7 +259,7 @@ Resolver resolver-all110-.95. 43 elements named in this card have library knowle
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
 - **Rules:** none
-- **Evidence:** 658 companies, 2685 served, 4 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 659 companies, 2686 served, 4 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -268,7 +268,7 @@ Resolver resolver-all110-.95. 43 elements named in this card have library knowle
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
 - **Data point:** total_debt
 - **Rules:** none
-- **Evidence:** 665 companies, 2585 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 666 companies, 2586 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 

@@ -316,6 +316,14 @@ def extra_rows(path: Path) -> list[Row]:
 # base_name does, then take the latest proof per (company, base data point, grain, period): a base row and a _resolved row of one
 # cell are one cell (Ritwik, 2026-11-30: 120 of 159 template DISAGREE cells were missing from the exact-name join).
 BASE_NAME_SQL = base_name_sql("data_point_name")
+# Quarter cells (display-state grain Q since 0144, and the balance-sheet instants at a quarter end, grain I) are not
+# certified work: they land OPEN while their proofs are still arriving (271 `quarter_instant_never_derived` total_debt cells at
+# BA, PFE, JNJ, MRK 2026-12-25). A queue row, and so a certificate or a re-check, never rests on a quarter cell; it is judged
+# when the quarter grain is shown and PROVEN. A quarter-end instant is a grain I row whose period end is no fiscal year end of
+# the company (the year-end balance sheet is also a grain FY row of the same period end). FY and year-end I rows are unchanged.
+NOT_QUARTER_CELL_SQL = """ds.grain <> 'Q' and not (ds.grain = 'I' and not exists (
+        select 1 from analytics.cell_display_state fy
+        where fy.company_id = ds.company_id and fy.grain = 'FY' and fy.period_end = ds.period_end))"""
 LIVE_DISAGREE_SQL = f"""
 with latest as (
     select distinct on (company_id, {BASE_NAME_SQL}, period_grain, period_end)
@@ -330,7 +338,7 @@ join analytics.cell_display_state ds
   on ds.company_id = l.company_id and ds.data_point = l.dp and ds.grain = l.period_grain
  and ds.period_end = l.period_end
 join core.company c on c.id = l.company_id
-where l.verdict = 'DISAGREE'
+where l.verdict = 'DISAGREE' and {NOT_QUARTER_CELL_SQL}
 order by l.company_id, l.dp, l.period_end
 """
 LIVE_SOURCE = "analytics.cell_proof (latest per cell) x analytics.cell_display_state"
@@ -499,7 +507,7 @@ def drop_stale_open(
     ]
 
 
-LIVE_OPEN_SQL = """
+LIVE_OPEN_SQL = f"""
 select ds.company_id, c.primary_ticker, c.cik, ds.data_point, ds.grain, ds.period_end::text,
        l.verdict, l.reason_code, l.shown_accession
 from analytics.cell_display_state ds
@@ -510,7 +518,7 @@ left join lateral (
       and p.period_grain = ds.grain and p.period_end = ds.period_end
     order by p.proved_at desc, p.id desc limit 1
 ) l on true
-where ds.display = 'OPEN'
+where ds.display = 'OPEN' and {NOT_QUARTER_CELL_SQL}
 order by ds.company_id, ds.data_point, ds.period_end
 """
 

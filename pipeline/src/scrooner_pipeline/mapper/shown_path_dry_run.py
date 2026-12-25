@@ -39,10 +39,12 @@ from decimal import Decimal
 from typing import Any
 
 from scrooner_pipeline.common import rule_flags as common_flags
+from scrooner_pipeline.common.cell_contract import base_name
 
 RULE = "serve.shown_cell_path@1"
 STATEMENT_TIMEOUT = "120s"
 MAX_EXAMPLES = 5
+MAX_REASON_EXAMPLES = 3
 YTD_MIN_DAYS = 100  # a duration longer than a quarter is a YTD span
 FY_MIN_DAYS = 340
 
@@ -139,6 +141,8 @@ class Cell:
     on_null_rows: int = 0
     examples: list[dict] = field(default_factory=list)
     lost_examples: list[dict] = field(default_factory=list)
+    reason_examples: dict[str, list[dict]] = field(default_factory=dict)
+    diff_reasons: Counter = field(default_factory=Counter)
     lost_reasons: Counter = field(default_factory=Counter)
 
 
@@ -192,6 +196,19 @@ def compare(
     return dict(table), lost_keys
 
 
+def diff_keys_of(off: dict[str, list[dict]], on: dict[str, list[dict]]) -> list[tuple]:
+    """Keys of rows with a value in both passes and different values."""
+    out = []
+    for stage in sorted(set(off) | set(on)):
+        o = {row_key(stage, r): r for r in off.get(stage, [])}
+        n = {row_key(stage, r): r for r in on.get(stage, [])}
+        for k in sorted(set(o) & set(n), key=repr):
+            vo, vn = _val(o[k]), _val(n[k])
+            if vo is not None and vn is not None and vo != vn:
+                out.append(k)
+    return out
+
+
 # --------------------------------------------------------------------------------------------------------------------
 # lost-row reasons
 # --------------------------------------------------------------------------------------------------------------------
@@ -222,29 +239,74 @@ def classify_input(
     return f"not_proven:{verdict or 'no_proof'}"
 
 
+DISPLAY_WINDOW_START = date(
+    2015, 1, 1
+)  # invariant I11: the display state holds no period ending before 2015-01-01
+
+
+def input_concept_names(conn: Any) -> frozenset[str]:
+    """The canonical concepts any switched calculator reads as an input: the metric_definition_input concepts plus the
+    TTM/growth concept constants. A core.fact id feeds several canonical concepts (operating_income and
+    operating_income_resolved share it), so a lost row's input is judged on these concepts only, never on a sibling
+    concept that happens to be shown (the 'no_input_missing' bucket of the first dry run was this confusion)."""
+    from scrooner_pipeline.mapper import ttm
+
+    names = {n for pair in ttm.MARGIN_CONCEPTS.values() for n in pair}
+    names |= set(ttm.ROIC_CONCEPTS) | set(ttm.ROE_CONCEPTS) | set(ttm.INSTANT_CONCEPTS)
+    names |= {concept for concept, _lag in ttm.GROWTH_METRICS.values()}
+    with conn.cursor() as cur:
+        cur.execute(
+            """select distinct cc.name from analytics.metric_definition_input mdi
+               join analytics.canonical_concept cc on cc.id = mdi.canonical_concept_id"""
+        )
+        names |= {r[0] for r in cur.fetchall()}
+    return frozenset(names)
+
+
+def classify_candidate(
+    cand: tuple,
+    served: set[tuple],
+    display: dict[tuple, tuple],
+    proof: dict[tuple, str],
+    store_q: set[int],
+) -> str:
+    """Why one canonical input cell (company, concept name, start, end, period_type) is not in the shown view; 'served'
+    when the shown view carries it (then a loss is path logic). One rule, in one place: the display state is keyed by the
+    BASE data point name (cell_contract.base_name), the shown view by the concept name."""
+    company_id, name, start, end, ptype = cand
+    if (company_id, name, start, end) in served:
+        return "served"
+    if end < DISPLAY_WINDOW_START:
+        return "before_2015_display_window"
+    g = span_grain(start, end, ptype)
+    base = base_name(name)
+    dr = display.get((company_id, base, g, end))
+    verdict = proof.get((company_id, base, g, end))
+    return classify_input(g, dr, verdict, company_id in store_q)
+
+
 def reasons_for_lost(
     conn: Any,
     lost: list[tuple],
     off: dict[str, list[dict]],
-    shown_fact_ids: dict[int, set[int]],
+    shown_fact_ids: dict[int, set[int]] | None = None,
 ) -> dict[tuple, str]:
-    """key -> reason string. One batched query per kind, never per row."""
+    """key -> reason string. One batched query per kind, never per row. `shown_fact_ids` is kept for callers and ignored:
+    a fact id is not a cell (it can feed a shown sibling concept)."""
     off_rows = {row_key(s, r): r for s, rows in off.items() for r in rows}
-    missing: dict[tuple, set[int]] = {}
+    companies = sorted({k[1] for k in lost})
     all_ids: set[int] = set()
-    companies: set[int] = set()
     for k in lost:
-        ids = set(off_rows[k].get("source_fact_ids") or []) - shown_fact_ids.get(
-            k[1], set()
-        )
-        missing[k] = ids
-        all_ids |= ids
-        companies.add(k[1])
-    info: dict[int, tuple] = {}  # core.fact id -> (company, concept, start, end, ptype)
+        all_ids |= set(off_rows[k].get("source_fact_ids") or [])
+    cands: dict[int, set[tuple]] = defaultdict(
+        set
+    )  # core.fact id -> input cells carrying it
+    served: set[tuple] = set()
     display: dict[tuple, tuple] = {}
     proof: dict[tuple, str] = {}
     store_q: set[int] = set()
-    if all_ids:
+    if all_ids and companies:
+        inputs = input_concept_names(conn)
         with conn.cursor() as cur:
             cur.execute(
                 """select cf.company_id, c.name, p.start_date, p.end_date, p.period_type, u.fid
@@ -253,15 +315,21 @@ def reasons_for_lost(
                    join core.period p on p.id = cf.period_id
                    cross join lateral unnest(cf.source_fact_ids) as u(fid)
                    where cf.company_id = any(%s) and cf.source_fact_ids && %s::bigint[]""",
-                (sorted(companies), sorted(all_ids)),
+                (companies, sorted(all_ids)),
             )
             for company_id, name, start, end, ptype, fid in cur.fetchall():
-                if fid in all_ids:
-                    info[fid] = (company_id, name, start, end, ptype)
+                if fid in all_ids and name in inputs:
+                    cands[fid].add((company_id, name, start, end, ptype))
+            cur.execute(
+                """select company_id, concept_name, start_date, period_end from analytics.shown_cell
+                   where company_id = any(%s) and cell_state = 'value'""",
+                (companies,),
+            )
+            served = {tuple(r) for r in cur.fetchall()}
             cur.execute(
                 """select company_id, data_point, grain, period_end, display, hide_class
                    from analytics.cell_display_state where company_id = any(%s)""",
-                (sorted(companies),),
+                (companies,),
             )
             for company_id, dp, grain, end, disp, hide in cur.fetchall():
                 display[(company_id, dp, grain, end)] = (disp, hide)
@@ -273,31 +341,32 @@ def reasons_for_lost(
                    from analytics.cell_proof
                    where basis = 'latest' and company_id = any(%s)
                    order by company_id, data_point_name, period_grain, period_end, proved_at desc, id desc""",
-                (sorted(companies),),
+                (companies,),
             )
             for company_id, dp, grain, end, verdict in cur.fetchall():
-                proof[(company_id, dp, grain, end)] = verdict
+                proof.setdefault((company_id, base_name(dp), grain, end), verdict)
     out: dict[tuple, str] = {}
-    for k, ids in missing.items():
-        if not ids:
-            out[k] = "no_input_missing_from_shown_view (path logic, not an input)"
-            continue
+    for k in lost:
+        ids = set(off_rows[k].get("source_fact_ids") or [])
         reasons: set[str] = set()
         for fid in ids:
-            if fid not in info:
+            cs = cands.get(fid)
+            if not cs:
                 reasons.add("input_absent")
                 continue
-            company_id, name, start, end, ptype = info[fid]
-            g = span_grain(start, end, ptype)
-            d_grain = "I" if g == "I" else g
-            dr = display.get((company_id, name, d_grain, end))
-            if dr is None and name.endswith("_resolved"):
-                dr = display.get((company_id, name[: -len("_resolved")], d_grain, end))
-            verdict = proof.get((company_id, name, d_grain, end))
-            reasons.add(
-                f"{name}:" + classify_input(g, dr, verdict, company_id in store_q)
-            )
-        out[k] = "; ".join(sorted(reasons))
+            res = {
+                c: classify_candidate(c, served, display, proof, store_q) for c in cs
+            }
+            if any(v == "served" for v in res.values()):
+                continue  # this input is in the shown view
+            for c, why in sorted(res.items(), key=lambda t: (t[0][1], str(t[0][3]))):
+                reasons.add(f"{c[1]}:{why}")
+                break
+        out[k] = (
+            "; ".join(sorted(reasons))
+            if reasons
+            else "no_input_missing_from_shown_view (path logic, not an input)"
+        )
     return out
 
 
@@ -473,20 +542,6 @@ def run_stages(
     return out
 
 
-def load_shown_fact_ids(conn: Any, company_ids: list[int]) -> dict[int, set[int]]:
-    out: dict[int, set[int]] = defaultdict(set)
-    with conn.cursor() as cur:
-        for cid in (
-            company_ids
-        ):  # one read per company (view is keyed by company_id); not per row
-            cur.execute(
-                "select unnest(source_fact_ids) from analytics.shown_cell where company_id = %s and cell_state = 'value'",
-                (cid,),
-            )
-            out[cid] = {r[0] for r in cur.fetchall()}
-    return out
-
-
 def render(table: dict[tuple[str, str, str], Cell]) -> str:
     lines = [
         "stage       metric                        grain  off    on   lost gained diffs"
@@ -516,6 +571,8 @@ def to_json(table: dict, reasons: Counter, errors: list[dict], meta: dict) -> di
                 "diff_examples": c.examples,
                 "lost_examples": c.lost_examples,
                 "lost_reasons": dict(c.lost_reasons.most_common()),
+                "reason_examples": c.reason_examples,
+                "diff_reasons": dict(c.diff_reasons.most_common()),
             }
             for (s, m, g), c in sorted(table.items())
         ],
@@ -539,6 +596,12 @@ def merge_reports(reports: list[dict]) -> dict:
             lr = Counter(m["lost_reasons"])
             lr.update(c["lost_reasons"])
             m["lost_reasons"] = dict(lr.most_common())
+            dr_ = Counter(m.get("diff_reasons") or {})
+            dr_.update(c.get("diff_reasons") or {})
+            m["diff_reasons"] = dict(dr_.most_common())
+            re_ = m.setdefault("reason_examples", {})
+            for why, exs in (c.get("reason_examples") or {}).items():
+                re_[why] = (re_.get(why, []) + exs)[:MAX_REASON_EXAMPLES]
     reasons: Counter = Counter()
     for c in cells.values():
         reasons.update(c["lost_reasons"])
@@ -679,13 +742,22 @@ def main(argv: list[str] | None = None) -> int:
         }
         off, on = drop_errored(off, bad), drop_errored(on, bad)
         table, lost = compare(off, on, metric_names)
-        shown = load_shown_fact_ids(real, [c for c, _k, _r in sample])
-        why = reasons_for_lost(real, lost, off, shown)
+        why = reasons_for_lost(real, lost, off)
+        # a VALUE DIFF is explained the same way: an off input the shown view does not serve (an unproven derived Q4 the
+        # on path replaces by the FY + YTD - prior YTD route), or none (then it is path logic and a bug)
+        for k, reason in reasons_for_lost(real, diff_keys_of(off, on), off).items():
+            stage, _co, mid, _s, _e, label = k
+            table[
+                (stage, metric_names.get(mid, f"metric_{mid}"), grain_of(label))
+            ].diff_reasons[reason] += 1
         reasons: Counter = Counter()
         for k, reason in why.items():
             stage, _co, mid, _s, _e, label = k
             c = table[(stage, metric_names.get(mid, f"metric_{mid}"), grain_of(label))]
             c.lost_reasons[reason] += 1
+            exs = c.reason_examples.setdefault(reason, [])
+            if len(exs) < MAX_REASON_EXAMPLES:
+                exs.append({"company_id": _co, "period_end": str(_e), "label": label})
             reasons[reason] += 1
         meta = {
             "companies": len(sample),

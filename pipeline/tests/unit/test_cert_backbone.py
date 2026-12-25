@@ -357,6 +357,75 @@ def test_recheck_opens_a_regression_entry_when_a_certified_company_fails(tmp_pat
     assert "Certified regression: T" in text and "FAIL" in text
 
 
+def _with_cols(path: Path, extra: dict[str, list[str]]) -> Path:
+    """The export plus extra columns (one value per data row)."""
+    rows = list(csv.reader(open(path)))
+    out = [rows[0] + list(extra)]
+    for i, r in enumerate(rows[1:]):
+        out.append(r + [extra[c][i] for c in extra])
+    with open(path, "w", newline="") as fh:
+        csv.writer(fh).writerows(out)
+    return path
+
+
+def test_recheck_ignores_an_open_quarter_cell_but_not_an_open_year_cell(tmp_path):
+    """2026-12-25 M3 blockers: 271 OPEN quarter_instant_never_derived total_debt cells appeared at certified companies. A Q-grain
+    (or quarter-end instant) cell that is not SHOWN neither fails the certificate nor opens a regression; an OPEN FY or
+    year-end I cell still does; a SHOWN quarter cell is still judged."""
+    reg = _registry(tmp_path)
+    kw = dict(
+        reg=reg,
+        ciks={"T": "1"},
+        source_for=lambda t: Src([fact("Revenues", "100")]),
+        regressions_dir=tmp_path / "reg",
+        today="2026-12-25",
+    )
+
+    def run(rows, grains, qi, name):
+        exp = _with_cols(
+            write(tmp_path / f"{name}.csv", rows),
+            {"grain": grains, "_quarter_instant": qi},
+        )
+        return rc.recheck(
+            kw["reg"],
+            exp,
+            kw["ciks"],
+            kw["source_for"],
+            tmp_path / f"w-{name}",
+            kw["regressions_dir"],
+            kw["today"],
+        )
+
+    ok = run(
+        [
+            row("revenue"),
+            row("total_debt", dc.OPEN),
+            row("total_debt", dc.OPEN),
+        ],
+        ["FY", "Q", "I"],
+        ["", "", "True"],
+        "q",
+    )
+    assert [(r.ticker, r.status) for r in ok] == [("T", "PASS")]
+    assert not (tmp_path / "reg").exists()
+    # an OPEN year cell (no grain flag) still regresses
+    bad = run([row("revenue"), row("total_debt", dc.OPEN)], ["FY", "FY"], ["", ""], "y")
+    assert [(r.ticker, r.status) for r in bad] == [("T", "REGRESSION")]
+    # a quarter cell that IS shown is read as before (its value has no filing fact here, so it regresses)
+    shown_q = [row("revenue"), row("revenue", value="999")]
+    assert (
+        len(
+            dc.read_coverage(
+                _with_cols(
+                    write(tmp_path / "sq.csv", shown_q),
+                    {"grain": ["FY", "Q"], "_quarter_instant": ["", ""]},
+                )
+            )
+        )
+        == 2
+    )
+
+
 def test_recheck_is_loud_on_a_missing_company_and_on_a_broken_source(tmp_path):
     reg = _registry(tmp_path)
     exp = write(tmp_path / "export.csv", [row("revenue", ticker="U", cid="8")])

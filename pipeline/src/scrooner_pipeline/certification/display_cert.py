@@ -358,6 +358,19 @@ def _rpage(s: str) -> str:
     return s if not s or s.startswith("R") else "R" + s
 
 
+def is_unproven_quarter_row(r: dict) -> bool:
+    """A quarter-grain coverage row (grain / _grain Q, or a quarter-end balance-sheet instant flagged _quarter_instant) that
+    is not a shown, proven value. Quarter cells land OPEN or hidden while their proofs arrive (271 OPEN
+    quarter_instant_never_derived total_debt cells at certified BA, PFE, JNJ, MRK, 2026-12-25); a certificate and the weekly
+    re-check judge the FY and year-end I cells only, plus any quarter cell that is SHOWN_VALUE (shown means proven). The
+    export has no such column today (quarter rows are never written to the CSVs), so this only guards the day they are."""
+    quarter = (r.get("grain") or r.get("_grain") or "").strip().upper() == "Q" or (
+        r.get("_quarter_instant") or ""
+    ).strip().lower() in ("true", "1", "yes")
+    display = (r.get("display") or r.get("display_class") or "").strip()
+    return quarter and display != SHOWN
+
+
 def read_coverage(path: Path) -> list[Cell]:
     with open(path, newline="") as fh:
         rows = list(csv.DictReader(fh))
@@ -370,6 +383,8 @@ def read_coverage(path: Path) -> list[Cell]:
         )
     cells = []
     for r in rows:
+        if is_unproven_quarter_row(r):
+            continue
         parts = r.get("parts", "") or ""
         cells.append(
             Cell(

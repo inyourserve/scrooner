@@ -166,7 +166,8 @@ def db(isolated_database_url):
             "create table analytics.company_certification (company_id bigint primary key);"
         )
         fsn = _sql("0118") if False else (DB / "migrations" / "0118_fsn_store.sql").read_text()
-        for name in ("filing", "tag", "dim", "value"):
+        # line and calc_arc: the restate judge reads the filings' face lines and calc slots (display_cert._line_counterparts)
+        for name in ("filing", "tag", "dim", "value", "line", "calc_arc"):
             c.execute(re.search(rf"create table if not exists fsn\.{name} \(.*?\n\);", fsn, re.S).group(0)
                       .replace("references core.company (id)", ""))
         c.execute("insert into fsn.dim (id, dimh, segments, segt) overriding system value values (0, '0x00000000', '', false)")

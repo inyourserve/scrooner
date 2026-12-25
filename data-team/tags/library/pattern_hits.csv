@@ -4533,8 +4533,6 @@ P07,CTXR,revenue,2024-09-30,OperatingExpenses,0001213900-24-113149,resolver,reso
 P07,CTXR,revenue,2025-09-30,OperatingExpenses,0001213900-25-125333,resolver,resolver,OperatingExpenses at R5.htm:6 also serves operating_expenses (mapped)
 P07,CUB,revenue,2025-12-31,GeneralAndAdministrativeExpense,0001213900-26-034194,resolver,resolver,GeneralAndAdministrativeExpense at R5.htm:7 also serves sga_expense (mapped)
 P07,CUB,sga_expense,2025-12-31,GeneralAndAdministrativeExpense,0001213900-26-034194,resolver,resolver,GeneralAndAdministrativeExpense at R5.htm:7 also serves revenue (mapped)
-P07,CUEN,operating_expenses,2025-12-31,OperatingExpenses,0001213900-26-046789,resolver,resolver,OperatingExpenses at R5.htm:16 also serves revenue (mapped)
-P07,CUEN,revenue,2025-12-31,OperatingExpenses,0001213900-26-046789,resolver,resolver,OperatingExpenses at R5.htm:16 also serves operating_expenses (mapped)
 P07,CURX,operating_expenses,2024-12-31,OperatingExpenses,0001493152-26-013677,resolver,resolver,OperatingExpenses at R4.htm:5 also serves revenue (mapped)
 P07,CURX,operating_expenses,2025-12-31,OperatingExpenses,0001493152-26-013677,resolver,resolver,OperatingExpenses at R4.htm:5 also serves revenue (mapped)
 P07,CURX,revenue,2024-12-31,OperatingExpenses,0001493152-26-013677,resolver,resolver,OperatingExpenses at R4.htm:5 also serves operating_expenses (mapped)
@@ -12786,6 +12784,13 @@ P08,CTO,weighted_diluted_shares,2017-12-31,WeightedAverageNumberOfDilutedSharesO
 P08,CTO,weighted_diluted_shares,2018-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001558370-19-001302,resolver,resolver,derived_not_printed with a node off the printed pages
 P08,CTO,weighted_diluted_shares,2019-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001558370-20-002154,resolver,resolver,derived_not_printed with a node off the printed pages
 P08,CTXR,weighted_diluted_shares,2022-09-30,WeightedAverageNumberOfDilutedSharesOutstanding,0001213900-22-082217,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CUEN,shares_outstanding,2014-09-30,CommonStockSharesOutstanding,0001213900-15-000111,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CUEN,shares_outstanding,2015-12-31,CommonStockSharesOutstanding,0001213900-17-007120,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CUEN,shares_outstanding,2016-12-31,CommonStockSharesOutstanding,0001213900-18-007172,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CUEN,shares_outstanding,2017-12-31,CommonStockSharesOutstanding,0001213900-19-006353,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CUEN,shares_outstanding,2018-12-31,CommonStockSharesOutstanding,0001213900-19-006353,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CUEN,shares_outstanding,2019-12-31,CommonStockSharesOutstanding,0001213900-21-017558,resolver,resolver,derived_not_printed with a node off the printed pages
+P08,CUEN,shares_outstanding,2020-12-31,CommonStockSharesOutstanding,0001213900-21-017558,resolver,resolver,derived_not_printed with a node off the printed pages
 P08,CVKD,weighted_diluted_shares,2022-12-31,WeightedAverageNumberOfDilutedSharesOutstanding,0001213900-23-024260,resolver,resolver,derived_not_printed with a node off the printed pages
 P08,CVX,gross_profit,2018-12-31,,0000093410-19-000008,export,export,derived - value 64324000000: no parts
 P08,CVX,gross_profit,2019-12-31,,0000093410-20-000010,export,export,derived - value 59752000000: no parts

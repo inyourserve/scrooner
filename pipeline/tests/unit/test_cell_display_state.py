@@ -624,3 +624,21 @@ def test_a_cell_whose_current_resolver_row_has_no_value_is_not_shown_with_an_old
     assert "decision combined carries no value" in old["reason"]
     assert ok["display"] == t100.SHOWN_VALUE and ok["badge"]
     assert stale_mapped["display"] == t100.OPEN
+
+
+def test_writer_invalidates_each_rewritten_company_certificate_cells(db):
+    # coordinator 2026-12-25 (MA other income: certified values changed under the same accession): after a company's display
+    # rewrite the writer calls analytics.invalidate_display_cell_certificates(company) (0141/0146 stamp the stale cells), so
+    # no certified badge sits on a changed value; one shared place, never by hand. A stub records the calls here.
+    cells = [_cell(1, "revenue", "2024-12-31", t100.SHOWN_VALUE), _cell(2, "revenue", "2024-12-31", t100.SHOWN_VALUE)]
+    # no function (before 0132): the writer still writes, and calls nothing
+    assert cds.write_display_state(db, cds.state_rows(cells, [], "r0", None)).cert_invalidated == 0
+    db.execute("create table analytics.zz_invalidate_calls (company_id bigint)")
+    db.execute(
+        "create function analytics.invalidate_display_cell_certificates(p_company_id bigint default null) returns bigint "
+        "language sql as $$ insert into analytics.zz_invalidate_calls values (p_company_id); select 2::bigint $$"
+    )
+    db.commit()
+    written = cds.write_display_state(db, cds.state_rows(cells, [], "r1", None))
+    assert written.cert_invalidated == 4
+    assert db.execute("select company_id from analytics.zz_invalidate_calls order by 1").fetchall() == [(1,), (2,)]
