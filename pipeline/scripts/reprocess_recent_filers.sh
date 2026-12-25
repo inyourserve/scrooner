@@ -282,6 +282,11 @@ STAGES=(
 # derived metrics still run for every company. Nothing to do here: the variable reaches each command through
 # the environment, and every stage below passes --ciks.
 SKIPPED=""
+# A metric stage reads what the normalize and resolve stages wrote. When one of those (or calculate, the base
+# of the other metrics) failed or hit its cap, the metric stages are skipped: the metrics keep yesterday's
+# consistent values instead of being recomputed over half-written inputs (2026-12-25, 17 nights of
+# resolve-facts failing while the metric stages still ran).
+UPSTREAM_FAILED=""
 for ((i = 0; i < ${#STAGES[@]}; i++)); do
   entry="${STAGES[$i]}"
   kind="${entry%%:*}"
@@ -315,8 +320,23 @@ for ((i = 0; i < ${#STAGES[@]}; i++)); do
     [ "$rc" -eq 0 ] || FAILED_STAGES="$FAILED_STAGES map:build-tag-library"
     continue
   fi
+  metric_stage=""
+  case "$entry" in
+    normalize:* | map:resolve-* | map:split-rebase) ;;
+    *) metric_stage=1 ;;
+  esac
+  if [ -n "$metric_stage" ] && [ -n "$UPSTREAM_FAILED" ]; then
+    echo "reprocess_recent_filers: skipped ${entry}, upstream failed:${UPSTREAM_FAILED}" >&2
+    echo "run_sharded: stage '${stage}' took 0s (skipped, upstream failed)"
+    continue
+  fi
   program="scrooner-$kind"
-  run_sharded "$program" "$stage" || FAILED_STAGES="$FAILED_STAGES $kind:$stage"
+  if ! run_sharded "$program" "$stage"; then
+    FAILED_STAGES="$FAILED_STAGES $kind:$stage"
+    if [ -z "$metric_stage" ] || [ "$entry" = "map:calculate" ]; then
+      UPSTREAM_FAILED="$UPSTREAM_FAILED $entry"
+    fi
+  fi
 done
 
 if [ -n "$FAILED_STAGES" ]; then
