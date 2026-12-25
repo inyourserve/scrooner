@@ -12,11 +12,18 @@ rank source (any CSV with rank, ticker, company_id columns), built in chunks of 
              guard_hidden / finding_open / filer_error (guard-held wrong value, scale error, open finding). Not a reason
              (nothing proves the line is absent), not BLANK (the work queue knows why it is empty); it is not counted in
              pct_proven_plus_reason
-  DISAGREE   latest cell_proof verdict is DISAGREE
+  DISAGREE   latest current cell_proof verdict is DISAGREE (class of every template cell, shown or not)
   UNCHECKED  a value is served but no PROVEN verdict covers it (no proof row, verdict UNCHECKED, or the proof was for
              another value)
   BLANK      nothing served and no evidenced reason (reason_code carries the stored defect code or the docmap status
              that is not loaded yet, for the work queue)
+
+HEADLINE "DISAGREE cell" (one definition; summary column `disagree_grid`, `is_grid_disagree`): a cell of the display grid
+that a user could be shown, whose latest current proof verdict is DISAGREE. The grid is the rows of this export: template
+data point x FY (flow: FY duration; instant: the FY-end I proof), FY2015 onward (FIRST_FY, period_end >= 2015-01-01),
+excluding display HIDDEN_ROW / HIDDEN_YEAR (evidenced hides) and OUT (not a template cell, never a row). So it counts class
+DISAGREE with display SHOWN_VALUE or OPEN. The `DISAGREE` class column is wider (it also counts a DISAGREE cell that is
+hidden) and is not a headline. Counts from older CSV snapshots, or from proofs not at the current rule version, are not it.
 
 Template: the per-company data-point list is the FILING-CHECKED docmap (data-team/companies/reads/<T>-docmap-*.csv, latest
 file); rows with status OUT are not cells. A company with no docmap (ranks 101+, Stage 4 Prove M6) takes the registry
@@ -3392,6 +3399,12 @@ def load_verifier_verdicts(path: Path = CERT_REGISTRY) -> dict[str, str]:
     return {tk: v[2] for tk, v in latest.items()}
 
 
+def is_grid_disagree(r: Mapping[str, Any]) -> bool:
+    """The headline DISAGREE cell (module docstring): class DISAGREE and a display a user could be shown
+    (not HIDDEN_ROW / HIDDEN_YEAR). Pure; the row must have `display` set (apply_display)."""
+    return r["class"] == "DISAGREE" and r["display"] in (SHOWN_VALUE, OPEN)
+
+
 def summarize(
     rows: list[dict[str, Any]],
     companies: list[Company],
@@ -3408,6 +3421,10 @@ def summarize(
     by: dict[int, dict[str, int]] = defaultdict(lambda: dict.fromkeys(CLASSES, 0))
     for r in rows:
         by[r["company_id"]][r["class"]] += 1
+    grid_dis: dict[int, int] = defaultdict(int)
+    for r in rows:
+        if is_grid_disagree(r):
+            grid_dis[r["company_id"]] += 1
     pl = pageless_counts(rows)
     disp: dict[int, dict[str, int]] = defaultdict(
         lambda: {
@@ -3444,6 +3461,7 @@ def summarize(
                 "company_id": c.company_id,
                 "cells": total,
                 **t,
+                "disagree_grid": grid_dis.get(c.company_id, 0),
                 **pl.get(c.company_id, dict.fromkeys(PAGELESS_COLS, 0)),
                 "shown_cells": shown,
                 "shown_values": dd[SHOWN_VALUE] if dd else 0,
@@ -4320,6 +4338,8 @@ def main(
         *SUMMARY_DISPLAY_COLS,
         "note",
         "as_of",
+        # LAST: the summary merge only accepts appended columns (scripts/ci/top100_coverage_merge.py APPENDABLE)
+        "disagree_grid",
     ]
     write_csv(out_dir / "top100-coverage-summary.csv", summary, scols)
     oq = open_rows(rows)
@@ -4343,6 +4363,9 @@ def main(
         f"proof_stale (verdict at an older rule version, not missing): {stale_summary(rows)}"
     )
     tot = {k: sum(r[k] for r in summary) for k in CLASSES}
+    print(
+        f"headline DISAGREE (grid definition): {sum(r['disagree_grid'] for r in summary)}"
+    )
     pc = sum(1 for r in rows if r.get("parts"))
     pb = sum(r.get("_parts_blank", 0) for r in rows)
     pg = {k: sum(r[k] for r in summary) for k in PAGELESS_COLS}

@@ -1,5 +1,11 @@
 # Top-100 coverage report (work queue)
 
+> **STALE FILE WARNING (2026-12-25).** `top100-coverage.csv` on main was last committed 2026-11-16 and is never refreshed (its 155 DISAGREE is not a current number). Do not quote it. It is kept only because a few tools still read it (exception-queue-sync trigger, `pattern_detectors.py`, `error_injection.py`, `redcells.py`); fresh per-cell exports are the run artifacts of `top100-coverage-hourly.yml` / `top100-flow.yml` (90 days) or a local `pipeline/scripts/top100_coverage.py` run.
+>
+> **What the hourly export refreshes on main:** only `top100-coverage-summary.csv` (per-company rows, each with its own `as_of`; merged atomically by `scripts/ci/top100_coverage_merge.py --summary-only`).
+>
+> **Headline DISAGREE = `disagree_grid` in the summary** (display grid: FY plus FY-end instant, 2015 onward, display not HIDDEN_ROW / HIDDEN_YEAR / OUT; see the `top100_coverage.py` docstring and `data-team/PIPELINE.md` section 4). The `DISAGREE` column there is the wider class count and is not a headline.
+
 Files: `top100-coverage.csv` (one row per cell), `top100-coverage-summary.csv` (one row per company: cells, count per class,
 `pct_proven_plus_reason`, `note`, `as_of`). Rebuild (read-only): `PYTHONPATH=pipeline/src python3 pipeline/scripts/top100_coverage.py`
 from the repo root; logic in `pipeline/src/scrooner_pipeline/mapper/top100_coverage.py`, test `pipeline/tests/test_top100_coverage.py`.

@@ -4689,3 +4689,62 @@
 - ~ FinanceLeaseLiabilityNoncurrent: served_cells
 - ~ IncomeLossFromContinuingOperations: served_cells
 - ~ OperatingExpenses: served_cells, known_problems
+
+## 2026-12-25 (resolver-all110-.95): 57 element changes, 36392 rows, coverage 65.9%
+- ~ AccountsPayableAndAccruedLiabilitiesCurrentAndNoncurrent: served_cells
+- ~ AccountsReceivableNet: served_cells
+- ~ AccountsReceivableNetCurrent: served_cells
+- ~ AmortizationOfIntangibleAssets: served_cells
+- ~ Assets: served_cells
+- ~ CashAndCashEquivalentsAtCarryingValue: served_cells
+- ~ CommonStockDividendsPerShareDeclared: served_cells
+- ~ CommonStockSharesIssued: known_problems
+- ~ CommonStockSharesOutstanding: served_cells, known_problems
+- ~ ComprehensiveIncomeNetOfTax: served_cells
+- ~ CostsAndExpensesRelatedParty: served_cells
+- ~ DebtCurrent: served_cells
+- ~ DepreciationDepletionAndAmortization: served_cells
+- ~ EarningsPerShareBasic: served_cells
+- ~ EarningsPerShareDiluted: served_cells
+- ~ EquitySecuritiesFvNiUnrealizedGainLoss: served_cells
+- ~ FinanceLeaseLiability: served_cells
+- ~ FiniteLivedIntangibleAssetsNet: served_cells
+- ~ GainsLossesOnExtinguishmentOfDebt: served_cells
+- ~ Goodwill: served_cells
+- ~ IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments: served_cells
+- ~ IncomeTaxExpenseBenefit: served_cells
+- ~ IncomeTaxesPaidNet: served_cells
+- ~ IncreaseDecreaseInAccountsPayableAndAccruedLiabilities: served_cells
+- ~ IncreaseDecreaseInInventories: served_cells
+- ~ IncreaseDecreaseInReceivables: served_cells
+- ~ InterestExpense: served_cells
+- ~ InterestExpenseOperating: served_cells
+- ~ InterestExpenseOther: served_cells
+- ~ InterestIncomeExpenseNonoperatingNet: served_cells, known_problems
+- ~ InterestPaidNet: served_cells
+- ~ InventoryNet: served_cells
+- ~ InvestmentIncomeNet: served_cells, known_problems
+- ~ Liabilities: served_cells
+- ~ LongTermDebtAndFinanceLeasesNoncurrent: served_cells
+- ~ MarketingAdministrationandResearchCosts: served_cells
+- ~ NetCashProvidedByUsedInFinancingActivities: served_cells
+- ~ NetCashProvidedByUsedInInvestingActivities: served_cells
+- ~ NetCashProvidedByUsedInOperatingActivities: served_cells
+- ~ NetIncomeLoss: served_cells
+- ~ OperatingExpenses: served_cells
+- ~ OperatingIncomeLoss: served_cells
+- ~ OtherNonoperatingIncomeExpense: served_cells
+- ~ PaymentsForRepurchaseOfCommonStock: served_cells
+- ~ PaymentsOfDividendsCommonStock: served_cells
+- ~ PaymentsToAcquireEquipmentOnLease: served_cells
+- ~ PaymentsToAcquirePropertyPlantAndEquipment: served_cells
+- ~ PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetExcludingLessorAssetUnderOperatingLeaseAfterAccumulatedDepreciationAndAmortization: served_cells
+- ~ ReceivablesNetCurrent: served_cells
+- ~ ResearchAndDevelopmentExpense: served_cells
+- ~ Revenues: served_cells
+- ~ SecuredDebt: served_cells
+- ~ SellingGeneralAndAdministrativeExpense: served_cells
+- ~ ShareBasedCompensation: served_cells
+- ~ StockholdersEquity: served_cells
+- ~ WeightedAverageNumberOfDilutedSharesOutstanding: served_cells
+- ~ WeightedAverageNumberOfSharesOutstandingBasic: served_cells

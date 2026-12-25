@@ -1,6 +1,7 @@
 """scripts/ci/heavy_job_guard.sh require-green against a stub `gh`, and every production writer calls it
 (audit 2026-12-25 row 19: no writer checked CI; one orchestrator run checked out main in 8 jobs)."""
 
+import json
 import os
 import re
 import stat
@@ -14,18 +15,23 @@ GUARD = ROOT / "scripts" / "ci" / "heavy_job_guard.sh"
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 STUB = r"""#!/usr/bin/env bash
+id=$3
 case "$1 $2" in
   "api repos/o/r/compare/main..."*) cat "$STATE/compare";;
   "api repos/o/r/commits?"*) cat "$STATE/history";;
   "run list") cat "$STATE/runs";;
-  "run view") cat "$STATE/job.$3";;
+  "run view")
+    # apply the script's own --jq filter to the job JSON, as gh does
+    while [ $# -gt 1 ] && [ "$1" != --jq ]; do shift; done
+    [ -f "$STATE/job.$id" ] && jq -r "$2" "$STATE/job.$id";;
   *) echo "unexpected: $*" >&2; exit 1;;
 esac
 """
 
 
 def green(tmp_path, history, runs=(), jobs=None, compare="behind"):
-    """runs: (sha, id, run conclusion), newest first; jobs: id -> Python job conclusion (absent file = API error)."""
+    """runs: (sha, id, run conclusion), newest first; jobs: id -> Python job conclusion, or (conclusion, step
+    conclusions); absent = API error."""
     state, bindir = tmp_path / "state", tmp_path / "bin"
     state.mkdir()
     bindir.mkdir()
@@ -34,7 +40,9 @@ def green(tmp_path, history, runs=(), jobs=None, compare="behind"):
     (state / "history").write_text("\n".join(history) + "\n")
     (state / "runs").write_text("".join(f"{s} {i} {c}\n" for s, i, c in runs))
     for i, c in (jobs or {}).items():
-        (state / f"job.{i}").write_text(c + "\n" if c else "")
+        conclusion, steps = c if isinstance(c, tuple) else (c, [])
+        job = {"name": "Python tests and correctness lint", "conclusion": conclusion, "steps": [{"conclusion": s} for s in steps]}
+        (state / f"job.{i}").write_text(json.dumps({"jobs": [job] if conclusion else []}))
     gh = bindir / "gh"
     gh.write_text(STUB)
     gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
@@ -75,6 +83,13 @@ def test_a_python_job_without_a_result_is_passed_over(tmp_path, nothing):
 def test_fails_closed(tmp_path, kwargs):
     r = green(tmp_path, **kwargs)
     assert r.returncode == 1 and "no production write" in r.stdout, r.stdout + r.stderr
+
+
+def test_a_python_job_cut_short_after_it_started_is_not_green(tmp_path):
+    """The job timeout reports `cancelled` (run 51767031354, 2026-12-25): an older green result must not cover it."""
+    r = green(tmp_path, ["b", "a"], [("b", 2, "cancelled"), ("a", 1, "success")],
+              {2: ("cancelled", ["success", "success", "cancelled"]), 1: "success"})
+    assert r.returncode == 1 and "cut_short" in r.stdout, r.stdout + r.stderr
 
 
 def test_the_guard_names_the_python_job_of_ci():

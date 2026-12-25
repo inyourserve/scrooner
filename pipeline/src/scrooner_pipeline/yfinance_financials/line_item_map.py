@@ -19,11 +19,7 @@ company. `notes` on the income-statement 'revenue'/'interest_expense'
 rows flags this explicitly rather than silently mapping and producing a
 flood of expected-but-misleading findings for every bank in the batch.
 
-CONCEPT_FOR_COMPARISON: where a *_resolved concept exists (the safe-
-widening layer from concept_fallback.py/tag_investigator.py), compare
-against THAT, not the raw concept -- it's what the company page actually
-displays, so a finding here reflects what a real user would see wrong,
-not an intermediate value nobody reads.
+Comparison is against the SERVED concept (common/served_names.served_name): what the company page displays.
 
 SIGN_FLIP_LINE_ITEMS: yfinance reports Capital Expenditure/Cash Dividends
 Paid/Repurchase Of Capital Stock as NEGATIVE (a cash outflow) -- verified
@@ -80,16 +76,6 @@ SIGN_FLIP_LINE_ITEMS: frozenset[tuple[str, str]] = frozenset(
 
 # Prefer the *_resolved concept where one exists (concept_fallback.py) --
 # what the company page actually shows, not an intermediate raw value.
-CONCEPT_FOR_COMPARISON: dict[str, str] = {
-    "revenue": "revenue_sanity_resolved",
-    "cost_of_revenue": "cost_of_revenue_resolved",
-    "gross_profit": "gross_profit_resolved",
-    "operating_expenses": "operating_expenses_resolved",
-    "operating_income": "operating_income_resolved",
-    "total_debt": "total_debt_resolved",
-    "depreciation_and_amortization": "depreciation_and_amortization_resolved",
-}
-
 # Real, sector-wide finding (checked live against JPM, not guessed): banks
 # report no Gross Profit/Cost Of Revenue/Operating Income/Operating
 # Expense at all, and their "Total Revenue" is a yfinance-computed
