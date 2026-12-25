@@ -2846,3 +2846,28 @@ def test_stage_subprocess_timeout_is_capped_by_the_run_wall_clock(monkeypatch):
     assert stages._cap_timeout(6 * 3600) <= 600
     monkeypatch.setattr(stages, "WALL_DEADLINE", None)
     assert stages._cap_timeout(6 * 3600) == 6 * 3600
+
+
+def test_stage_timeout_kills_the_grandchild_too(tmp_path):
+    """A timed-out stage must not leave a grandchild (uv -> scrooner-proof) alive holding a DB session."""
+    import os
+    import sys
+    import time
+
+    from scrooner_pipeline.orchestrator import stages
+
+    pidfile = tmp_path / "gc.pid"
+    code_gc = f"import os,time;open({str(pidfile)!r},'w').write(str(os.getpid()));time.sleep(120)"
+    code = f"import subprocess,sys,time;subprocess.Popen([sys.executable,'-c',{code_gc!r}]);time.sleep(120)"
+    rc, _ = stages.sh([sys.executable, "-c", code], log=tmp_path / "l.log", timeout=2)
+    assert rc == 124
+    pid = int(pidfile.read_text())
+    time.sleep(0.5)
+    try:
+        os.kill(pid, 0)
+        alive = True
+    except ProcessLookupError:
+        alive = False
+    if alive:
+        os.kill(pid, 9)
+    assert not alive
