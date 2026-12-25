@@ -216,3 +216,52 @@ def test_the_original_filings_own_print_is_read_for_the_original_pair(isolated_d
             assert (pick.basis, pick.big.value_ids, pick.small.value_ids) == ("original_pair", (fy_own,), (m9_own,))
             assert pick.big.value - pick.small.value == Decimal(56315000)
             assert (pick.restated_in, pick.restated_input) == ("0001564590-18-002919", "minuend")
+
+
+@pytest.mark.integration
+def test_an_input_with_no_authoritative_copy_pairs_through_its_own_print(isolated_database_url):
+    """Company 2003 shape (DATA-INFERRED, dev DB 2026-12-26): FY2024 ShareBasedCompensation 38,459K in its own 10-K and
+    38.5M (rounded) in the next 10-K, both core.fact rows non-authoritative (a rounding conflict). The FY's own 10-K
+    print (USD) pairs with the authoritative 9M; the rounded later copy is not authoritative, so it is no restatement
+    witness: no badge. Mutation: drop the USD fallback (own_print_units) -> no own print, the quarter has no pair."""
+    with psycopg.connect(isolated_database_url) as conn:
+        cid = _one(conn, "insert into analytics.canonical_concept (name, statement, combination_mode) values ('sbc','cash_flow','first_match') returning id")
+        raw = _one(conn, "insert into raw.sec_companyfacts (cik, source_url, sha256, storage_path, http_status) values ('0001477294','u','s','p',200) returning id")
+        unit = _one(conn, "insert into core.unit (unit_name) values ('usd') returning id")
+        tag = "ShareBasedCompensation"
+        concept = _one(conn, "insert into core.concept (taxonomy, tag) values ('us-gaap',%s) returning id", tag)
+        co = _one(conn, "insert into core.company (cik, company_name) values ('0001477294','X') returning id")
+        per = {
+            k: _one(conn, "insert into core.period (company_id, start_date, end_date, period_type) values (%s,'2024-01-01',%s,'duration') returning id", co, end)
+            for k, end in (("m9", "2024-09-30"), ("fy", "2024-12-31"))
+        }
+        accs = (
+            ("q3", "0001477294-24-000090", "10-Q", "2024-11-05", "2024-09-30"),
+            ("k24", "0001477294-25-000022", "10-K", "2025-02-27", "2024-12-31"),
+            ("k25", "0001477294-26-000007", "10-K", "2026-02-26", "2025-12-31"),
+        )
+        fil = {k: _one(conn, "insert into core.filing (company_id, accession_number, form, filing_date, period_of_report) values (%s,%s,%s,%s,%s) returning id", co, a, f, d, p) for k, a, f, d, p in accs}
+        ffil = {k: _one(conn, "insert into fsn.filing (accession, company_id, cik, form, period, filed, fsn_set) values (%s,%s,'0001477294',%s,%s,%s,'t') returning id", a, co, f, p, d) for k, a, f, d, p in accs}
+        ftag = _one(conn, "insert into fsn.tag (tag, version, custom) values (%s,'us-gaap/2024',false) returning id", tag)
+
+        def fact(p, f, v, auth):
+            return _one(conn, "insert into core.fact (company_id, concept_id, unit_id, period_id, filing_id, value, is_authoritative, is_derived, raw_object_id) values (%s,%s,%s,%s,%s,%s,%s,false,%s) returning id",
+                        co, concept, unit, per[p], fil[f], Decimal(v), auth, raw)
+
+        m9 = fact("m9", "q3", 27393000, True)
+        fy_own = fact("fy", "k24", 38459000, False)
+        fact("fy", "k25", 38500000, False)
+        own = _one(conn, "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) values (%s,%s,%s,'2024-12-31',4,'USD',0,38459000) returning id", ffil["k24"], co, ftag)
+        conn.commit()
+        rows = [MapRow("us-gaap", tag, "CF", "concept", cid, None, 1, date(2015, 1, 1), None)]
+        cells = [
+            {"canonical_concept_id": cid, "period_id": per["fy"], "value": Decimal(38459000), "source_fact_ids": [fy_own], "source_value_ids": []},
+            {"canonical_concept_id": cid, "period_id": per["m9"], "value": Decimal(27393000), "source_fact_ids": [m9], "source_value_ids": []},
+        ]
+        periods = {per["m9"]: (date(2024, 1, 1), date(2024, 9, 30), "duration"), per["fy"]: (date(2024, 1, 1), date(2024, 12, 31), "duration")}
+        copies = load_ytd_copies(conn, co, rows, cells, {cid: ("sbc", "cash_flow")}, periods)
+        assert [(c.accession, c.value, c.own_print, c.value_ids) for c in copies[(cid, per["fy"])]] == [
+            ("0001477294-25-000022", Decimal(38459000), True, (own,))
+        ]
+        pick = pick_pair(copies[(cid, per["fy"])], copies[(cid, per["m9"])], date(2024, 12, 31), date(2024, 9, 30), copies.filings)
+        assert (pick.basis, pick.big.value - pick.small.value, pick.restated_in) == ("original_pair", Decimal(11066000), None)

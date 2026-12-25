@@ -753,3 +753,13 @@ def test_oxy_q4_2023_with_the_fy2025_recast_served_is_the_original_pair_badged()
     assert P_Q4 not in got
     assert (P_Q4, "recast_basis_unavailable") in _held(stats)
     assert all(c["value"] != Decimal(-208000000) for c in cells)
+
+
+def test_own_print_units_fall_back_to_usd_only_for_a_money_input_with_no_authoritative_copy():
+    assert dq.own_print_units("sbc", {"usd"}) == {"usd"}
+    assert dq.own_print_units("sbc", set(), "USD") == {"USD"}
+    assert dq.own_print_units("sbc", set()) == {"USD"}  # every copy non-authoritative (rounding conflict)
+    assert dq.own_print_units("cfo_resolved", set()) == {"USD"}
+    assert dq.own_print_units("dividends_per_share_resolved", set()) == set()
+    assert dq.own_print_units("dividends_per_share", set()) == set()
+    assert dq.own_print_units("", set()) == set()  # a concept the caller does not know

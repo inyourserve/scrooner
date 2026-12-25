@@ -48,7 +48,12 @@ from typing import Any
 
 from scrooner_pipeline.common.fsn_dates import era_holds
 from scrooner_pipeline.common.periodic_forms import PERIODIC_FORMS_DOMESTIC
-from scrooner_pipeline.proof.prove import PER_SHARE, SHARE_COUNTS, never_derived
+from scrooner_pipeline.proof.prove import (
+    PER_SHARE,
+    SHARE_COUNTS,
+    never_derived,
+    unit_class,
+)
 
 LABEL = "derived_quarter"
 RULE_ID = "derived_quarter.same_vintage@3"
@@ -687,6 +692,26 @@ OWN_FORMS = {
 }
 
 
+def own_print_units(
+    name: str, auth_units: set[str], served_uom: str | None = None
+) -> set[str]:
+    """The units an own print of an input may carry. Pure. The units of the input's authoritative copies (and of a
+    served fsn line); when the input has no authoritative copy at all (every copy non-authoritative, e.g. a rounding
+    conflict: company 2003 FY2024 ShareBasedCompensation 38,459K in its 10-K, 38.5M in the next one), a money concept's
+    unit is USD (V1 serves USD only; a non-USD reporter's prints never match). The non-authoritative row's own unit is
+    never read. A per-share or share concept without an authoritative copy gets no unit (no own print)."""
+    units = set(auth_units)
+    if served_uom:
+        units.add(served_uom)
+    if (
+        not units
+        and name
+        and unit_class(name) == unit_class(_base(name) + "_resolved") == "money"
+    ):
+        units = {"USD"}
+    return units
+
+
 def own_print_copies(
     rows: list[tuple],
     wanted: dict[tuple[int, int], dict],
@@ -749,7 +774,7 @@ def load_ytd_copies(
         read from;
     (c) the served input itself when all its parts come from one filing and every core.fact it cites is authoritative;
     (d) for the original pair only: the input's OWN-PERIOD filing's own fsn.value print of a mapped or served element
-        (same accession, end and duration, undimensioned, no co-registrant, a unit of the input's authoritative copies),
+        (same accession, end and duration, undimensioned, no co-registrant, a unit of own_print_units),
         read through cell_rules.AUTHORITY_FSN_SQL, the authority gate's route for a print whose core.fact row is not
         authoritative.
     A core.fact row with is_authoritative = false is never read: every core.fact read here filters it (ruling 2026-12-26
@@ -941,14 +966,16 @@ def load_ytd_copies(
                 and f.por is not None
                 and abs((f.por - end).days) <= OWN_PERIOD_DAYS
             }
-            units = {
-                units_by_fact[i]
-                for cp in copies.get(key, [])
-                for i in cp.fact_ids
-                if i in units_by_fact
-            }
-            if key in served_uom:
-                units.add(served_uom[key])
+            units = own_print_units(
+                (concept_info.get(key[0]) or ("",))[0],
+                {
+                    units_by_fact[i]
+                    for cp in copies.get(key, [])
+                    for i in cp.fact_ids
+                    if i in units_by_fact
+                },
+                served_uom.get(key),
+            )
             if not own or not units:
                 continue
             signs: dict[str, int] = {}
