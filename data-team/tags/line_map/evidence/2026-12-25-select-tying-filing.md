@@ -1,6 +1,6 @@
 # X164 select the tying filing: evidence (2026-12-25)
 
-Rule: a later filing's column that fails its own printed-totals check yields to the latest earlier column that passes it
+Rule (narrowed): a later cash-flow column whose sign error alone breaks its own printed totals yields to the latest earlier column that passes it
 (flag `latest_column_fails_own_tie`). Not merged. Amends doc 02 decision 12: founder typed approval in the Dhairya session (scrooner-79), 2026-12-25, quoted there.
 
 ## AMD FY2021 (cik 2488), before and after
@@ -21,34 +21,28 @@ Evidence class: FILING-CHECKED on the FSN face rows (fsn.line / fsn.value / fsn.
 | cash_flow_financing FY2021 | +1,895, 0000002488-24-000012 | -1,895, same |
 
 The FY2021 Q4 display cells derived from the +686 / +1,895 FY values (investing 1,372, financing 3,063) recompute from the corrected FY at the next display run (not run here).
-"After" was also reproduced end to end for AMD only (read-only standard extract, then resolve_all.py): -686 and -1,895 with the flag. No resolver output was committed.
+"After" was reproduced end to end for AMD with the first (wider) version of the rule; for the narrowed rule it is covered by the test and the count below, not by a second end-to-end run. No resolver output was committed.
 
-## Population count (read-only, top 1,000 by universe_5000.csv rank)
+## Population count, narrowed rule (read-only, top 1,000 by universe_5000.csv rank)
 
-979 companies have resolver files; 593,554 cells; 26,608 cite a later "latest print" filing; 1,481 of those sit on a failing column.
+The 193 cells of the first version were judged again with `column_tie.sign_error_source`, reading `ties` through the SQL in `extract.sql`.
 
-- **193 cells in 53 companies** leave the failing filing (CF 179, CF/IS 12, BS 2). 82 go back to the cell's own filing, 111 to another later filing.
-- **Certified companies affected: 0** (31 companies, 3,884 live certificate cells; none of the 53).
-- Of 191 cells whose passing-column value could be rebuilt, 159 differ from the failing column's value; only 8 are pure sign flips like AMD.
+**4 cells in 3 companies switch. Certified companies affected: 0.** The other 189 stay on decision 12.
 
-Method and limits (DATA-INFERRED): the committed resolver rows were judged with `tying_source` against fsn.filing_check; the resolver was not re-run over the 1,000.
-193 is an upper bound on moves to a middle filing (where the recompute there is not possible the cell stays on its own filing).
-
-**Read before merging:** 151 of the differences are not sign flips. Some are likely real recasts whose latest column fails for another reason
-(a checker gap, discontinued operations); the rule would then show the pre-recast value. WAB and ET below have not been read in the filings.
-
-| Company | Cell | Period end | Failing column, USD m | Passing column, USD m |
+| Company | Cell | Period end | Latest column, USD m (accession) | Passing column, USD m (accession) |
 |---|---|---|---|---|
-| APH | other_income_expense_net | 2017-12-31 | 17.1 (0001558370-20-000728) | -3.1 (0001558370-18-000871) |
-| JCI | cash_flow_financing | 2016-09-30 | -946.0 (0000833444-18-000053) | -933.0 (0000833444-16-000216) |
-| SNPS | capex | 2024-10-31 | 139.5 (0000883241-25-000028) | 123.2 (0000883241-24-000024) |
-| ET | capex | 2015-12-31 | 9,073.0 (0001276187-18-000011) | 9,386.0 (0001276187-17-000023) |
-| AFL | cf_ar_change | 2020-12-31 | -58.0 (0000004977-23-000055) | -52.0 (0000004977-22-000058) |
-| PSA | cash_flow_investing | 2017-12-31 | -737.1 (0001393311-20-000008) | -739.9 (0001393311-18-000004) |
-| WAB | cash_flow_investing | 2016-12-31 | -233.0 (0001628280-19-002095) | -775.1 (0001628280-18-002245) |
-| CARR | capex | 2022-12-31 | 317.0 (0001783180-25-000008) | 353.0 (0001783180-23-000012) |
+| AMD | cash_flow_financing | 2021-12-31 | 1,895.0 (0000002488-24-000012) | -1,895.0 (0000002488-23-000047) |
+| AMD | cash_flow_investing | 2021-12-31 | 686.0 (0000002488-24-000012) | -686.0 (0000002488-23-000047) |
+| RVTY | cash_flow_financing | 2019-12-31 | -150.1 (0000031791-22-000003) | 150.1 (0000031791-21-000003) |
+| HL | cash_flow_investing | 2020-12-31 | 92.9 (0000950170-23-003174) | -92.9 (0001437749-22-004164) |
+
+Why it was narrowed: a Data Verifier sampled 20 of the first version's switches and found 18 wrong (real recasts behind gaps in cf_parts_eq_change:
+currency-effect tags, discontinued-operations lines); `.runs/2026-12-25-x164-verify.md`. The check gaps are being fixed on work/cf-check-fx-discops.
+Evidence class for the 4: FSN face rows; the rendered pages were not opened. RVTY cf_ar_change and cf_inventory_change FY2019 are also exact negatives in
+the later filing but are not terms of the check, so this rule leaves them (not judged).
 
 ## Where it lives
 
-`common/column_tie.py` (one definition), called by `resolve_all.apply_latest_print` (served values) and `display_cert.restate_decisions` (certificate census).
-`extract.sql` now returns `ties`; an older extract has none and the rule does nothing until the next standard extract. The proof already skips a failing copy (`proof/shown.authority_pool`).
+`common/column_tie.py` (one definition), called by `resolve_all.apply_latest_print`. `extract.sql` returns `ties`; an older extract has none and the rule
+does nothing until the next standard extract. The certificate census is unchanged: it compares a single line by magnitude, so a pure sign flip already
+agrees there. The proof already skips a failing copy (`proof/shown.authority_pool`).

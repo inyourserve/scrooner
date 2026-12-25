@@ -11,7 +11,7 @@ ROLES = list(csv.DictReader(open(os.environ.get('ROLES_CSV', os.path.join(os.pat
 INSTANT_DPS = {'total_assets', 'total_liabilities', 'stockholders_equity', 'current_assets', 'current_liabilities', 'total_debt', 'cash_and_equivalents',
                'accounts_receivable', 'accounts_payable', 'inventory', 'goodwill', 'intangible_assets', 'ppe_net', 'shares_outstanding', 'deposits', 'loans_net'}
 import resolve_bs, resolve_cf, resolve_is, standard_inputs, total_debt
-from scrooner_pipeline.common.column_tie import LATEST_FAILS_TIE, tying_source   # X164: ONE decision with the certificate census
+from scrooner_pipeline.common.column_tie import LATEST_FAILS_TIE, parse_ties, sign_error_source   # X164
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 FAMILY_DPS = set(resolve_bs.FAMILY) | {'current_assets', 'current_liabilities'} | set(resolve_cf.DPS)
 POLARITY = {r['data_point']: r for r in csv.DictReader(open(os.environ.get('POLARITY_CSV', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'polarity.csv'))))}
@@ -241,8 +241,9 @@ def apply_latest_print(rows, compfacts, filings=()):
     resolves the data point (its elements and weights) from its comparative column, when every part has one undimensioned value at the
     date. A later coarser copy that agrees within half its unit never replaces a precise value. Restated years (SPGI FY2017, VLO FY2016,
     TMO FY2016-17, FTNT FY2018, MSFT FY2016 opex, MPC FY2018 GP 9,039). Per-share figures, share counts and total_debt are not touched.
-    X164 (AMD FY2021 cash flow: the FY2023 10-K column prints investing +686 and does not add up): a later column that fails its own
-    printed-totals check yields to the latest earlier column that passes (common/column_tie.tying_source); flag latest_column_fails_own_tie."""
+    X164 (AMD FY2021 cash flow: the FY2023 10-K column prints investing +686 and financing +1,895 with flipped signs): a later column
+    whose sign error alone breaks its own printed totals yields to the latest earlier column that passes (common/column_tie); flag
+    latest_column_fails_own_tie."""
     served = ('mapped', 'component_sum', 'derived')
     face_loc = {}
     for f in filings:   # element -> its first face line in THAT filing (the locator cited for a later print)
@@ -251,10 +252,7 @@ def apply_latest_print(rows, compfacts, filings=()):
             q = x.split('|')
             if len(q) >= 9 and q[0] in ('IS', 'BS', 'CF', 'EQ', 'SE') and q[3] not in d: d[q[3]] = f"R{q[1]}.htm:{q[2]}"
     face_tags = face_loc
-    ties, report_stmt = {}, {}   # X164: filing -> [(stmt, column date, qtrs, ok)] of fsn.filing_check; filing -> R page -> statement
-    for f in filings:
-        ties[f['a']] = [(s_, date.fromisoformat(d_), int(q_), ok == '1') for s_, d_, q_, ok in (x.split('|') for x in (f.get('ties') or '').split('~') if x)]
-        report_stmt[f['a']] = {f"R{x.split('|')[1]}.htm": x.split('|')[0] for x in (f.get('lines') or '').split('~') if x.count('|') >= 2}
+    ties = {f['a']: parse_ties(f.get('ties')) for f in filings}   # X164: filing -> its cash-flow column checks
     by, cand = collections.defaultdict(list), collections.defaultdict(list)
     for r in rows:
         cand[(r['cik'], r['data_point'])].append(r)   # own cells and cells already filled from a comparative column
@@ -280,15 +278,12 @@ def apply_latest_print(rows, compfacts, filings=()):
                 b = next((x for x in lst if abs((date.fromisoformat(str(x['period_end'])) - pe).days - 365 * k) <= 45), None)
                 if b is not None and presents(b['accession'], str(r['period_end']), q): later.append((k, b))   # latest first
             if not later: continue
-            # X164: the statement of the cell is the R page(s) its own face nodes sit on
-            stmts = {report_stmt.get(r['accession'], {}).get(loc.split(':')[0]) for _, _, _, loc in parse(r)} - {None}
-            def tie_of(x):
-                got = [ok for s_, d_, q_, ok in ties.get(x['accession'], ()) if s_ in stmts and q_ == q and fsn_end_matches(d_, pe)]
-                return all(got) if got else None
-            chosen, rejected = tying_source([x for _, x in later] + [r], tie_of)
+            def check_of(x):
+                return next((c for d_, q_, c in ties.get(x['accession'], ()) if q_ == q and fsn_end_matches(date.fromisoformat(d_), pe)), None)
+            chosen, rejected = sign_error_source([x for _, x in later] + [r], check_of, {t for _, t, _, _ in parse(r)})
             if rejected:
                 why_ = (f"{LATEST_FAILS_TIE}: the column of {', '.join(x['accession'] for x in rejected)} for {r['period_end']} fails its own printed-totals "
-                        f"check ({'/'.join(sorted(stmts))}); the source is {chosen['accession']}, whose column passes (X164)")
+                        f"check by the sign error alone; the source is {chosen['accession']}, whose column passes (X164)")
                 later = [(k, x) for k, x in later if x is chosen]
                 r['flags'] = ';'.join(x for x in (r.get('flags', ''), LATEST_FAILS_TIE) if x)
                 r['why'] = f"{r.get('why') or ''}; {why_}"

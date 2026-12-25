@@ -48,11 +48,6 @@ from typing import Any, Protocol
 
 from scrooner_pipeline.certification import draw_check as dck
 from scrooner_pipeline.certification import tag_equivalence as teq
-from scrooner_pipeline.common.column_tie import (
-    LATEST_FAILS_TIE,
-    TOTALS_CHECK_IDS,
-    tying_source,
-)
 from scrooner_pipeline.common.reporting_currency import NON_USD_REASON
 
 SHOWN = "SHOWN_VALUE"
@@ -1009,7 +1004,6 @@ def restate_decisions(
                 for la, (_, got) in order
             ]
         )
-    groups, untied = _tying_groups(groups, source)
     renamed = _renamed_parts([p for g in groups for p in g], source)
     counterparts = _line_counterparts(groups, renamed, source)
     out = []
@@ -1032,61 +1026,9 @@ def restate_decisions(
             if d == "skip":
                 continue
             if d is not None:
-                if (acc, pe, q, dp) in untied:
-                    d = replace(
-                        d,
-                        detail=f"{d.detail}; {LATEST_FAILS_TIE}: {untied[(acc, pe, q, dp)]}",
-                    )
                 out.append(d)
             break
     return out
-
-
-def _tying_groups(groups: list[list[tuple]], source) -> tuple[list[list[tuple]], dict]:
-    """X164 (common/column_tie.tying_source) on each cell's later face-column filings: those whose column fails its own
-    printed-totals check are dropped when an earlier column (down to the cell's own filing) passes; when the own filing
-    is that column nothing later decides. A source without column_ties (an older bundle) drops nothing. Returns the
-    groups and {(accession, period_end, qtrs, data_point): the rejected filings}."""
-    if not hasattr(source, "column_ties"):
-        return groups, {}
-    keys = sorted(
-        {
-            (a, t, g[0][2], g[0][3])
-            for g in groups
-            for a in [g[0][4], *(p[7] for p in g)]
-            for t, _, _ in g[0][5]
-        }
-    )
-    got: dict[tuple, dict[str, bool]] = defaultdict(dict)
-    for acc, tag, ddate, qtrs, stmt, ok in source.column_ties(keys) if keys else ():
-        k = (acc, tag, str(ddate), int(qtrs))
-        got[k][stmt] = got[k].get(stmt, True) and bool(ok)
-    out, untied = [], {}
-    for g in groups:
-        dp, _fy, pe, q, base, ks = g[0][:6]
-
-        def tie_of(acc, _ks=ks, _pe=pe, _q=q):
-            # a line printed on two statements (net income) is judged on its own one: BS instant, else IS before CF
-            vals = []
-            for t, _, _ in _ks:
-                by = got.get((acc, t, _pe, _q), {})
-                st = next(
-                    (s for s in (("BS",) if _q == 0 else ("IS", "CF")) if s in by), None
-                )
-                if st:
-                    vals.append(by[st])
-            return all(vals) if vals else None
-
-        cands = [p[7] for p in g] + [base]
-        chosen, rejected = tying_source(cands, tie_of)
-        if rejected:
-            untied[(base, pe, q, dp)] = (
-                f"the column of {', '.join(rejected)} fails its own printed-totals check"
-            )
-            g = g[len(rejected) :]
-        if g:
-            out.append(g)
-    return out, untied
 
 
 def _has(got: dict[str, tuple], t: str) -> bool:
@@ -1404,19 +1346,6 @@ def _fact(row) -> Fact:
     )
 
 
-COLUMN_TIES_SQL = """
-with k as (
-    select distinct * from unnest(%(acc)s::text[], %(tag)s::text[], %(ddate)s::date[], %(qtrs)s::int[]) as u(acc, tag, ddate, qtrs)
-)
-select distinct k.acc, k.tag, k.ddate::text, k.qtrs, c.stmt, c.ok
-from k
-join fsn.filing f on f.accession = k.acc
-join fsn.filing_check c on c.filing_id = f.id and c.ddate = k.ddate and c.qtrs = k.qtrs and c.check_id = any(%(checks)s)
-join fsn.line l on l.filing_id = f.id and l.stmt = c.stmt
-join fsn.tag t on t.id = l.tag_id and t.tag = k.tag
-"""
-
-
 class SqlFactSource:
     """Live source: read-only SELECTs on fsn.*, each under an explicit statement_timeout."""
 
@@ -1513,20 +1442,6 @@ class SqlFactSource:
             },
         )
 
-    def column_ties(self, keys):
-        """keys: (accession, tag, date, qtrs) -> (accession, tag, date, qtrs, statement, ok) of fsn.filing_check."""
-        ks = sorted(set(keys))
-        return self._q(
-            COLUMN_TIES_SQL,
-            {
-                "acc": [k[0] for k in ks],
-                "tag": [k[1] for k in ks],
-                "ddate": [k[2] for k in ks],
-                "qtrs": [k[3] for k in ks],
-                "checks": list(TOTALS_CHECK_IDS.values()),
-            },
-        )
-
     def face_lines(self, accessions, tags):
         return self._q(
             FACE_LINES_SQL, {"acc": sorted(set(accessions)), "tags": sorted(set(tags))}
@@ -1582,10 +1497,6 @@ class BundleFactSource:
 
     def __init__(self, bundle: dict):
         self.b = bundle
-
-    def column_ties(self, keys):
-        ks = set(keys)
-        return [r for r in self.b.get("column_ties", []) if tuple(r[:4]) in ks]
 
     def facts(self, accessions, tags):
         acc, tg = set(accessions), set(tags)

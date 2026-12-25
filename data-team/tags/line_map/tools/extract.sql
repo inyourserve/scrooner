@@ -66,6 +66,15 @@ ca as (select a.filing_id, a.grp, pt.tag p, ct.tag c, a.weight w from fsn.calc_a
 select fl.cik::text cik, fl.filer_cik::text fcik, fl.accession a, fl.period::text p, fl.filed::text fd,
  (select string_agg(concat_ws('|',stmt,report,line,tag,custom::int,negating::int,coalesce(prole,''),lb,coalesce(val::text,'')),'~' order by stmt,report,line) from lv where lv.filing_id=fl.id) lines,
  (select string_agg(concat_ws('|',grp,p,c,w),'~') from ca where ca.filing_id=fl.id) calc,
- (select string_agg(concat_ws('|',k.stmt,k.ddate,k.qtrs,k.ok::int),'~') from fsn.filing_check k where k.filing_id=fl.id
-   and k.check_id in ('bs_assets_eq_liabilities_equity','is_gross_profit','cf_parts_eq_change')) ties   -- X164 (common/column_tie.TOTALS_CHECK_IDS)
+ -- X164 (common/column_tie.parse_ties): each cash-flow column's cf_parts_eq_change and its printed terms (calc children, plus the section totals)
+ (select string_agg(concat_ws('|',k.ddate,k.qtrs,k.ok::int,k.lhs,k.rhs,k.tol,coalesce((select string_agg(concat_ws(':',x.tag,x.w,v.value),';')
+     from (select distinct on (u.tag) u.tag, u.w from (
+             select c->>0 tag, (c->>1)::numeric w, 0 o from jsonb_array_elements(coalesce(k.detail->'children','[]'::jsonb)) c
+             union all select s.tag, 1, 1 from unnest(array['NetCashProvidedByUsedInOperatingActivities','NetCashProvidedByUsedInInvestingActivities',
+               'NetCashProvidedByUsedInFinancingActivities','NetCashProvidedByUsedInOperatingActivitiesContinuingOperations',
+               'NetCashProvidedByUsedInInvestingActivitiesContinuingOperations','NetCashProvidedByUsedInFinancingActivitiesContinuingOperations']) s(tag)) u
+           order by u.tag, u.o) x
+     join lateral (select v.value from fsn.value v where v.filing_id=k.filing_id and v.tag_id = any(array(select t.id from fsn.tag t where t.tag=x.tag))
+                   and v.ddate=k.ddate and v.qtrs=k.qtrs and v.dim_id=0 and coalesce(v.coreg,'')='' and v.value is not null order by v.iprx limit 1) v on true),'')),'~')
+   from fsn.filing_check k where k.filing_id=fl.id and k.check_id='cf_parts_eq_change') ties
 from fl;
