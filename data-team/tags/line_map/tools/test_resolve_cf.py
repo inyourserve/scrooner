@@ -38,8 +38,13 @@ def test_capex_sums_the_investing_section_and_ignores_vie_extension_and_other_se
                 ('PaymentsToAcquireOilAndGasPropertyAndEquipment', 9, True, False, 'Acquisition of undivided interest'), INV,
                 ('PaymentsToAcquirePropertyPlantAndEquipment', 99, True, False, 'Capital expenditures financing-like'), FIN])
     r = resolve_cf(f, {})['capex']
-    # the first PP&E line sits above the OPERATING total (operating section), the last above FINANCING: neither counts
-    assert r['value'] == D(5) and r['tags'] == 'PaymentsForCapitalImprovements'
+    # the first PP&E line sits above the OPERATING total (operating section), the last above FINANCING: neither counts; the VIE capex line is a
+    # face investing line naming capital expenditures, so it is summed (X185, ruling 2026-12-25)
+    assert r['value'] == D(7) and r['tags'] == 'PaymentsForCapitalImprovements+xx_VieCapex'
+    # inside the standard line by the calc tree: not added again (X187)
+    calc = '8|PaymentsForCapitalImprovements|xx_VieCapex|1'
+    f2 = dict(f, calc=calc)
+    assert resolve_cf(f2, {})['capex']['value'] == D(5)
 
 def test_buyback_excludes_excise_tax_and_dividend_excludes_nci():
     f = filing([OP, INV, ('PaymentsForRepurchaseOfCommonStock', 40, True, False, 'Purchases of common stock'),
@@ -84,6 +89,84 @@ def test_share_based_payments_line_that_is_not_the_expense_takes_the_note_fact()
     assert r['sbc']['value'] == D(111) and 'NOTE' in r['sbc']['nodes']
     rows2 = [('ShareBasedCompensation', 100, False, False, 'Share-based compensation'), OP, INV, FIN]
     assert resolve_cf(filing(rows2), {('AllocatedShareBasedCompensationExpense', 4): D(111)})['sbc']['value'] == D(100)
+
+
+# CLF 10-K 0000764065-19-000025 R6 lines 16-20 (FY2018 own column), with its calc arcs
+CLF_INV = [('PropertyPlantandEquipmentCashAdditions', -208600000, False, True, 'Purchase of property, plant and equipment'),
+           ('PaymentsToAcquirePropertyPlantAndEquipment', 87500000, True, False, 'Deposits for property, plant and equipment'),
+           ('PaymentsForProceedsFromOtherInvestingActivities', -23000000, True, False, 'Other investing activities'),
+           ('NetCashProvidedByUsedInInvestingActivities', -273100000, False, False, 'Net cash used by investing activities')]
+_I = 'NetCashProvidedByUsedInInvestingActivities'
+CLF_CALC = '~'.join(f'6|{_I}|{c}|{w}' for c, w in (('PaymentsForProceedsFromOtherInvestingActivities', -1), ('PaymentsToAcquirePropertyPlantAndEquipment', -1), ('PropertyPlantandEquipmentCashAdditions', 1)))
+
+
+def test_x185_clf_custom_purchase_line_joins_the_standard_deposit_line():
+    r = resolve_cf(filing([OP] + CLF_INV + [FIN], CLF_CALC), {})['capex']
+    assert r['status'] == 'component_sum' and r['value'] == D(296100000)
+    assert '-PropertyPlantandEquipmentCashAdditions=-208600000' in r['nodes']
+    assert 'OtherInvesting' not in r['tags']
+
+
+def test_x186_custom_sign_without_calc_follows_the_printed_sign():
+    r = resolve_cf(filing([OP] + CLF_INV + [FIN]), {})['capex']
+    assert r['value'] == D(296100000)
+
+
+def test_x185_negative_control_business_acquisition_stays_out():
+    rows = [OP, CLF_INV[1], ('PaymentsToAcquireBusinessesNetOfCashAcquired', 900, True, False, 'Acquisition of Stelco, net of cash acquired'),
+            ('x_Acq', -5, False, True, 'Acquisition of property and casualty insurance businesses'),
+            ('x_Intang', -6, False, True, 'Purchase of intangible assets'), ('x_Co', -11, False, True, 'Acquisition of companies, property and equipment'), ('x_Stock', -7, False, True, 'Purchase of capital stock of FHLB'),
+            ('PaymentsToAcquireBusinessesGross', 8, True, False, 'Acquisition of equipment company'), INV, FIN]
+    r = resolve_cf(filing(rows), {})['capex']
+    assert r['value'] == D(87500000) and r['status'] == 'mapped'
+
+
+def test_x185_releases_and_customer_advances_are_not_purchases():
+    rows = [OP, CLF_INV[1], ('IncreaseDecreaseInRestrictedCash', -9, False, False, 'Use of restricted cash for the acquisition of property, plant and equipment'),
+            ('x_Adv', -3, False, True, 'Customer advances related to capital expenditures'), ('x_Lease', 4, True, True, 'Leasehold and property acquisitions'),
+            ('x_Ins', 2, True, True, 'Proceeds from insurance for capital expenditures'), INV, FIN]
+    assert resolve_cf(filing(rows), {})['capex']['value'] == D(87500000)
+
+
+def test_x186_non_payments_standard_element_is_oriented():
+    rows = [OP, CLF_INV[1], ('PropertyPlantAndEquipmentAdditions', -40, False, False, 'Additions to property, plant and equipment'), INV, FIN]
+    assert resolve_cf(filing(rows), {})['capex']['value'] == D(87500040)
+
+
+# AR 10-K 0001558370-19-000629 R7 lines 30-37 (FY2018 own column)
+AR_INV = [('PaymentsToAcquiredProvedProperty', None, True, True, 'Additions to proved properties'),
+          ('PaymentsToAcquireOilAndGasProperty', 172387000, True, False, 'Additions to unproved properties'),
+          ('PaymentsToExploreAndDevelopOilAndGasProperties', 1488573000, True, False, 'Drilling and completion costs'),
+          ('PaymentsForWaterHandlingAndTreatmentSystems', 97699000, True, True, 'Additions to water handling and treatment systems'),
+          ('PaymentsToAcquireOilAndGasEquipment', 444413000, True, False, 'Additions to gathering systems and facilities'),
+          ('PaymentsToAcquireOtherPropertyPlantAndEquipment', 7514000, True, False, 'Additions to other property and equipment'),
+          ('PaymentsToAcquireEquityMethodInvestments', 136475000, True, False, 'Investments in unconsolidated affiliates'),
+          ('IncreaseDecreaseInOtherOperatingAssets', 3663000, True, False, 'Change in other assets')]
+
+
+def test_x188_ar_drilling_water_gathering_and_other_equipment_without_unproved_property():
+    r = resolve_cf(filing([OP] + AR_INV + [INV, FIN]), {})['capex']
+    assert r['status'] == 'component_sum' and r['value'] == D(1488573000 + 97699000 + 444413000 + 7514000)
+    assert 'OilAndGasProperty=172387000' not in r['nodes']
+
+
+def test_x188_development_element_counts_and_property_acquisition_does_not():
+    dev = ('PaymentsToExploreAndDevelopOilAndGasProperties', 50, True, False, 'Additions to oil and gas properties')
+    acq = ('PaymentsToAcquireOilAndGasEquipment', 9, True, False, 'Acquisitions of oil and gas properties')
+    r = resolve_cf(filing([OP, dev, acq, INV, FIN]), {})['capex']
+    assert r['status'] == 'mapped' and r['value'] == D(50)
+
+
+def test_x187_total_and_parts_are_counted_once():
+    total = ('x_CapexTotal', -30, False, True, 'Total capital expenditures')
+    parts = [('PaymentsToAcquirePropertyPlantAndEquipment', 20, True, False, 'Capital expenditures, plant'),
+             ('x_Fleet', -10, False, True, 'Purchases of equipment for lease')]
+    calc = f'6|{_I}|x_CapexTotal|1~6|x_CapexTotal|PaymentsToAcquirePropertyPlantAndEquipment|-1~6|x_CapexTotal|x_Fleet|1'
+    r = resolve_cf(filing([OP] + parts + [total, INV, FIN], calc), {})['capex']
+    assert r['value'] == D(30) and r['tags'] == 'x_CapexTotal'
+    # no calc tree: a printed total equal to the lines it would join is not added again
+    rows = [OP, ('PaymentsToAcquirePropertyPlantAndEquipment', 30, True, False, 'Purchases of property and equipment'), total, INV, FIN]
+    assert resolve_cf(filing(rows), {})['capex']['value'] == D(30)
 
 
 if __name__ == '__main__':
