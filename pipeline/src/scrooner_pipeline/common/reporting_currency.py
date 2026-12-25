@@ -1,0 +1,100 @@
+"""Reporting currency of a registrant, from the filing's own units (ruling 2026-12-25, doc 02 "Non-USD reporters").
+
+V1 is English and USD only (CLAUDE.md). A company whose financial statements are reported in another currency has its MONETARY
+cells (money and per-share data points) not served, with the display reason `non_usd_reporting` (hide class HC_NON_USD in
+mapper/top100_coverage.py, consumed by apply_display). No FX conversion and no own-currency display. Share counts are not
+monetary and follow the normal rules.
+
+Detection is the filing's own unit, never a hand list: in the company's latest annual report (10-K, 10-KT, 20-F, 40-F, not an
+amendment) the unit of the undimensioned anchor facts (Assets, LiabilitiesAndStockholdersEquity, Revenues and the like). The
+company is a non-USD reporter when those anchors carry a single ISO-4217 currency that is not USD and no USD anchor at all.
+A filing with USD anchors (or none, or two currencies) is not flagged: the normal proof decides. Pure part first; one set-based
+read-only query (`reporting_currencies`) for many companies.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+NON_USD_REASON = "non_usd_reporting"
+NON_USD_LABEL = "Reported in a non-USD currency (V1 serves USD only)"
+ANCHOR_TAGS = (
+    "Assets",
+    "LiabilitiesAndStockholdersEquity",
+    "Revenues",
+    "RevenueFromContractWithCustomerExcludingAssessedTax",
+    "NetIncomeLoss",
+    "StockholdersEquity",
+)
+ANNUAL_FORMS = ("10-K", "10-KT", "20-F", "40-F")
+_ISO = re.compile(r"^[A-Z]{3}$")
+_NOT_CURRENCY = frozenset({"SHARES", "PURE", "XBRLI"})
+
+
+def currency_of_uom(uom: str | None) -> str | None:
+    """The ISO-4217 code of a plain monetary unit ('CAD'), else None. A ratio unit ('USD/shares'), shares and pure are not."""
+    u = (uom or "").strip().upper()
+    if "/" in u or u in _NOT_CURRENCY or not _ISO.match(u):
+        return None
+    return u
+
+
+def reporting_currency(uoms: Iterable[str | None]) -> str | None:
+    """The one non-USD currency of a set of anchor-fact units, else None (USD present, no currency unit, or two currencies)."""
+    found = {c for c in (currency_of_uom(u) for u in uoms) if c}
+    if len(found) == 1 and "USD" not in found:
+        return next(iter(found))
+    return None
+
+
+def is_monetary(unit_class: str) -> bool:
+    """money and per_share data points are currency-denominated (EPS, DPS included); shares are not (proof.prove.unit_class)."""
+    return unit_class != "shares"
+
+
+LATEST_ANNUAL_ANCHOR_UOMS_SQL = """
+select c.cid, v.uom
+from unnest(%(ids)s::bigint[]) as c(cid)
+cross join lateral (
+    select f.id
+    from fsn.filing f
+    where f.company_id = c.cid and f.form = any(%(forms)s) and not f.amendment
+    order by f.period desc nulls last, f.accepted desc nulls last
+    limit 1
+) l
+join fsn.value v on v.filing_id = l.id and v.dim_id = 0 and v.value is not null
+join fsn.tag t on t.id = v.tag_id and t.tag = any(%(tags)s)
+group by c.cid, v.uom
+"""
+
+
+def reporting_currencies(
+    conn: Any, company_ids: Iterable[int], *, with_units: bool = False, chunk: int = 40
+) -> Mapping[int, Any]:
+    """company_id -> reporting currency, for the companies whose latest annual report is non-USD (with_units: company_id ->
+    the set of anchor units, every company that has any). Read-only, `chunk` companies per query (about 0.3 s per company on the shared pooler, so a
+    5,000-company list needs chunks under a 60 s statement timeout)."""
+    ids = sorted(set(company_ids))
+    by_co: dict[int, list[str]] = {}
+    with conn.cursor() as cur:
+        for i in range(0, len(ids), chunk):
+            cur.execute(
+                LATEST_ANNUAL_ANCHOR_UOMS_SQL,
+                {
+                    "ids": ids[i : i + chunk],
+                    "forms": list(ANNUAL_FORMS),
+                    "tags": list(ANCHOR_TAGS),
+                },
+            )
+            for cid, uom in cur.fetchall():
+                by_co.setdefault(cid, []).append(uom)
+    if with_units:
+        return {cid: set(u) for cid, u in by_co.items()}
+    out: dict[int, str] = {}
+    for cid, uoms in by_co.items():
+        code = reporting_currency(uoms)
+        if code:
+            out[cid] = code
+    return out

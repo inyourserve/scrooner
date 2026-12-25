@@ -48,6 +48,7 @@ from typing import Any, Protocol
 
 from scrooner_pipeline.certification import draw_check as dck
 from scrooner_pipeline.certification import tag_equivalence as teq
+from scrooner_pipeline.common.reporting_currency import NON_USD_REASON
 
 SHOWN = "SHOWN_VALUE"
 HIDDEN_ROW = "HIDDEN_ROW"
@@ -1977,8 +1978,19 @@ HC_VERIFIED_ABSENT = "verified_absent"
 # ruling 2026-11-21 (Dhairya): sbc disclosed only after tax is never served as sbc. Like only-combined, the pure
 # (pre-tax) line is not printed; a hidden year of this class passes the same printed-line test on the row's own line.
 HC_AFTER_TAX = "only_after_tax_disclosed"
+# ruling 2026-12-25 (Dhairya, V1 is USD only): the monetary cells of a company reporting in another currency are not served.
+# The ONE definition of the name is common/reporting_currency.NON_USD_REASON; the reporting currency is read from the filing's
+# units there, so this check cannot judge it (check_hidden_rows reports the class as INFO).
+HC_NON_USD = NON_USD_REASON
 HIDE_CLASSES = frozenset(
-    {HC_STRUCTURAL, ONLY_COMBINED, HC_PRE_FILING, HC_VERIFIED_ABSENT, HC_AFTER_TAX}
+    {
+        HC_STRUCTURAL,
+        ONLY_COMBINED,
+        HC_PRE_FILING,
+        HC_VERIFIED_ABSENT,
+        HC_AFTER_TAX,
+        HC_NON_USD,
+    }
 )
 # hide classes whose hidden year inside the filing window is judged by the printed-line test, not the allowlist
 LINE_NOT_PURE = frozenset({ONLY_COMBINED, HC_AFTER_TAX})
@@ -2135,6 +2147,17 @@ def check_hidden_rows(cells: list[Cell], company_facts: list[Fact]) -> list[Find
     hidden = sorted({c.data_point for c in cells if c.display == HIDDEN_ROW})
     for dp in hidden:
         rowc = [c for c in cells if c.data_point == dp and c.display == HIDDEN_ROW]
+        if rowc and all(c.hide_class == HC_NON_USD for c in rowc):
+            out.append(
+                Finding(
+                    "hidden_row",
+                    dp,
+                    "*",
+                    "INFO",
+                    f"{HC_NON_USD}: the company reports in another currency, V1 serves USD only (no fact test applies)",
+                )
+            )
+            continue
         inc = {included_in_shown(c, cells) for c in rowc}
         if rowc and "" not in inc:
             out.append(

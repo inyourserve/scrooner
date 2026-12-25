@@ -41,7 +41,7 @@ Weakest sector in the top 1,000: Financials (71.4%), then Real Estate (77.3%). B
 
 ### Migration claims
 
-**Next free number: 0148.** 0102-0110 and 0112 are permanently skipped (decision of scrooner-0f, 2026-11-01): they are listed with a reason in `pipeline/db/migrations/SKIPPED.txt`, `scripts/check_migrations.py` accepts exactly those gaps, and any other gap still fails CI. Claims on those numbers are released: anyone writing that work takes the next free number above 0113. 0111 (applied in production) and 0113 (NOT applied) are now files on main. Claim a number here BEFORE writing the file.
+**Next free number: 0149.** 0102-0110 and 0112 are permanently skipped (decision of scrooner-0f, 2026-11-01): they are listed with a reason in `pipeline/db/migrations/SKIPPED.txt`, `scripts/check_migrations.py` accepts exactly those gaps, and any other gap still fails CI. Claims on those numbers are released: anyone writing that work takes the next free number above 0113. 0111 (applied in production) and 0113 (NOT applied) are now files on main. Claim a number here BEFORE writing the file.
 
 | Number | Owner | Purpose | State |
 |---|---|---|---|
@@ -101,6 +101,7 @@ Weakest sector in the top 1,000: Financials (71.4%), then Real Estate (77.3%). B
 | 0145 | Data Engineer (DB outage guard, 2026-12-22..24 EAUTHQUERY) | `alter role postgres set idle_in_transaction_session_timeout = '10min'` and `idle_session_timeout = '120min'` (role-guarded DO block, new sessions only); file `pipeline/db/pending/0145_postgres_role_idle_timeouts.sql` (branch work/db-connection-guard); rollback in its header | DRAFT, NOT APPLIED (an ALTER ROLE on the live database needs the founder's typed words) |
 | 0146 | Population-audit agent (Stage 5 Certify, Ritwik condition 2026-12-24 on work/audit-other-income) | `analytics.invalidate_display_cell_certificates` also stamps a valid SHOWN_VALUE certificate cell whose live `cell_display_state.value` differs from its certified `shown_value` (same accession; reason `value`); file `pipeline/db/pending/0146_invalidate_stale_value.sql` (branch work/audit-other-income); registry_check reports it as `stale_value`; rollback in its header | APPLIED 2026-12-25 04:53Z (founder typed "apply 0146" in session scrooner-79; ledger row 146; function replaced in one checked transaction, not called; branch merged first as bfad0392d; MA re-certify after the next refresh of MA) |
 | 0147 | Data Engineer (M3 readiness) | `idx_institutional_ownership_company_filing_date` on `core.institutional_ownership (company_id, filing_date desc nulls last) include (source_zip)`, CONCURRENTLY (outside a transaction); file `pipeline/db/pending/0147_institutional_ownership_latest_window_index.sql` | written, NOT applied | Applied 2026-12-25 (ledger row 147, founder typed "approved").
+| 0148 | Data Engineer (non-USD reporters, ruling 2026-12-25) | adds hide class `non_usd_reporting` to the `cell_display_state_hide_class_check` CHECK; file `pipeline/db/pending/0148_cell_display_state_non_usd_class.sql` (branch work/non-usd-reporting); rollback in its header | written, NOT applied |
 
 ### Applying a migration (ledger rule, 0131)
 

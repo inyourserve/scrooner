@@ -37,6 +37,7 @@ from functools import lru_cache
 from itertools import islice, product
 from pathlib import Path
 from typing import Any
+from collections.abc import Mapping
 
 from scrooner_pipeline.certification.display_cert import (
     HIDE_FAMILY,
@@ -50,6 +51,7 @@ from scrooner_pipeline.certification.display_cert import (
     PERIODIC_FORMS as CERT_PERIODIC_FORMS,
 )
 from scrooner_pipeline.common import instance_facts
+from scrooner_pipeline.common import reporting_currency as rcur
 from scrooner_pipeline.common.per_share_guard import (
     FILER_SCALE_REASON,
     filer_scale_error,
@@ -65,7 +67,7 @@ from scrooner_pipeline.mapper import hide_audit as ha
 from scrooner_pipeline.mapper import resolver_files as rf
 from scrooner_pipeline.mapper import structural_loader as sl
 from scrooner_pipeline.mapper.note_report_lookup import load_lookup
-from scrooner_pipeline.proof.prove import DETECTOR_VERSION
+from scrooner_pipeline.proof.prove import DETECTOR_VERSION, unit_class
 from scrooner_pipeline.proof.rules import row_is_current, stale_rules
 
 CLASSES = ("PROVEN", "REASON", "DERIVED", "HELD", "DISAGREE", "UNCHECKED", "BLANK")
@@ -1543,6 +1545,9 @@ def build_rows(
     )
     attach_only_combined(rows, load_only_combined())
     attach_absent_in_own(rows, load_absent_in_own())
+    attach_non_usd(
+        rows, rcur.reporting_currencies(conn, {r["company_id"] for r in rows})
+    )
     attach_filing_read_hides(rows, load_filing_read_hides())
     attach_presence(rows, load_presence(conn, ids))
     ha.attach_period_presence(rows, periodic_columns, INSTANT_DPS)
@@ -2362,6 +2367,11 @@ HC_VERIFIED_ABSENT = "verified_absent"
 # ruling 2026-11-21 (Dhairya, resolver .86): share-based compensation the filing discloses ONLY after tax is never served
 # as sbc (VZ FY2017-25 RSU/PSU narrative, GE FY2015-17 note); the year is hidden with this class, evidenced by the read
 HC_AFTER_TAX = "only_after_tax_disclosed"
+# ruling 2026-12-25 (Dhairya, doc 02 "Non-USD reporters"): V1 is USD only, so the MONETARY cells (money and per-share data points)
+# of a company whose latest annual report is in another currency are hidden rows with this class. One definition:
+# common/reporting_currency.NON_USD_REASON; the detection reads the filing's own units. Not in HIDE_ELIGIBLE (no reason
+# code earns it): apply_display assigns it from the row's `_non_usd` currency, set by attach_non_usd.
+HC_NON_USD = rcur.NON_USD_REASON
 NOT_SEPARATELY_STATED = "interest_income_not_separately_stated"
 HIDE_ELIGIBLE: dict[str, str] = {
     **{code: HC_STRUCTURAL for code in NOT_PRESENTED_CODES},
@@ -2960,6 +2970,14 @@ def collapse_to_hidden_row(cells: list[dict[str, Any]]) -> None:
         c["hide_class"] = whole_row_hide_class(c.get("hide_class") or "")
 
 
+def attach_non_usd(rows: list[dict[str, Any]], currencies: Mapping[int, str]) -> None:
+    """Set `_non_usd` (the ISO currency) on every row of a company that reports in a non-USD currency. Pure, in place."""
+    for r in rows:
+        cur = currencies.get(r["company_id"])
+        if cur:
+            r["_non_usd"] = cur
+
+
 def apply_display(rows: list[dict[str, Any]]) -> None:
     """Set row['display'] and row['hide_class'] for every cell. Pure, in place. Precedence per cell: a proven or derived
     value is shown; a year that NO periodic report presents (row['_presented'] false) and that either ends before the
@@ -3000,7 +3018,14 @@ def apply_display(rows: list[dict[str, Any]]) -> None:
         )
         no_period = before or reason_hc == HC_PRE_FILING
         hc: str | None = None
-        if r["class"] in ("PROVEN", "DERIVED") or (
+        if r.get("_non_usd") and rcur.is_monetary(
+            unit_class(r.get("data_point") or "")
+        ):
+            # V1 serves USD only: a monetary cell of a non-USD reporter is never shown, even when a value exists
+            r["display"], hc = HIDDEN_ROW, HC_NON_USD
+            r["reason_code"] = rcur.NON_USD_REASON
+            r["reason"] = f"{rcur.NON_USD_LABEL}: {r['_non_usd']}"
+        elif r["class"] in ("PROVEN", "DERIVED") or (
             r.get("_stated_zero") and r["class"] != "DISAGREE"
         ):
             # a stated / text-stated value is shown on its quote, but never against its own proof: a DISAGREE verdict
@@ -3126,8 +3151,10 @@ def apply_display(rows: list[dict[str, Any]]) -> None:
             # Resolver .92 X130: a cell hidden as included_in:<first> IS printed, inside <first>'s shown cell of the same
             # year (WMT sga_expense in 'Operating, selling, general and administrative expenses'): it stays hidden.
             for c in cells:
-                if c["display"] == HIDDEN_ROW and not included_in_shown_row(
-                    c, shown_keys
+                if (
+                    c["display"] == HIDDEN_ROW
+                    and c.get("hide_class") != HC_NON_USD
+                    and not included_in_shown_row(c, shown_keys)
                 ):
                     c["display"] = OPEN
                     c["hide_class"] = ""
