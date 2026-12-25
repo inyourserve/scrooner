@@ -547,14 +547,60 @@ def _bridge_worse(before, after):
     return any(a is not None and b is not None and b[0] > max(a[0], b[1]) for a, b in zip(_bridge_gaps(before), _bridge_gaps(after)))
 
 
-def apply_interest_incurred_hold(rows):
-    """X213 (Dhairya 2026-12-25): InterestCostsIncurred is gross interest BEFORE capitalization and is never interest_expense (UAL, BKH,
-    FE, LUV, WMB). The cell is held with that reason; a reviewed filing read stays. The band rule still treats the line as interest."""
+CAP_TAG = re.compile(r'^(InterestCostsCapitalized\w*|CapitalizedInterest\w*|\w*BorrowedFundsUsedDuringConstruction\w*)$')
+CAP_LB = re.compile(r'(?i)capitali[sz]ed|borrowed funds used during construction|funds used during construction\W+borrowed')
+NET_INTEREST_LB = re.compile(r'(?i)^\s*(total |net )?interest (expense|charges?|costs?)\b.*\bnet\b|^\s*(total|net) interest\b(?!.*\b(income|capitali[sz]ed)\s*$)')
+
+
+def _incurred_line(f):
+    """(IS face lines, index of the InterestCostsIncurred line) of a filing, or (lines, None)."""
+    import resolve_is
+    L = resolve_is.face(resolve_is.parse(f)[0], 'IS')
+    return L, next((i for i, l in enumerate(L) if l['tag'] == GROSS_INCURRED and l['val'] is not None), None)
+
+
+def _gross_before_net(f):
+    """The face prints InterestCostsIncurred gross: a capitalized-interest deduction below it and then a net interest line."""
+    L, i = _incurred_line(f)
+    if i is None: return False
+    deducted = False
+    for l in L[i + 1:]:
+        if _is_pretax(l): break
+        if CAP_TAG.match(l['tag']): deducted = True
+        elif deducted and NET_INTEREST_LB.search(l['lb'] or ''): return True
+        elif CAP_LB.search(l['lb'] or ''): deducted = True
+    return False
+
+
+def _is_pretax(l):
+    import resolve_is
+    return bool(resolve_is.PRETAX.search(l['tag']) or resolve_is.PRETAX_LB.search(l['lb'] or ''))
+
+
+def incurred_refusal(row, accession, filings_by_accession):
+    """Why InterestCostsIncurred read from `accession` is not this year's interest expense (None: it is). `row` gives cik and period."""
+    f = filings_by_accession.get(accession)
+    if f is None: return None
+    if _gross_before_net(f): return 'gross interest before capitalization: the face deducts capitalized interest below it and prints a net interest line'
+    end = date.fromisoformat(str(row['period_end']))
+    own = [x for x in filings_by_accession.values() if x['cik'] == f['cik'] and abs((date.fromisoformat(str(x['p'])) - end).days) <= 45]
+    if own and all(x['a'] != accession and _incurred_line(x)[1] is None for x in own):
+        return f"read from another filing ({accession}); the year's own face prints its interest expense on another element"
+    return None
+
+
+def apply_interest_incurred_hold(rows, filings):
+    """X213 (Dhairya 2026-12-25, narrowed): the face label and position decide, not the element. InterestCostsIncurred is interest
+    expense when it is the income statement's interest line (LUV FY2023 259M beside its own capitalized-interest line, WMB, BKH 'net of
+    amounts capitalized'). Held only when the face shows it as gross with capitalized interest deducted before a net interest line, or
+    when it is another vintage's reading of a year whose own face prints another element (UAL FY2017). A reviewed filing read stays."""
+    F = {f['a']: f for f in filings}
     for r in rows:
         if r['data_point'] != 'interest_expense' or r['status'] not in BRIDGE_SERVED or 'filing_read' in (r.get('flags') or ''): continue
         if not any(t == GROSS_INCURRED for _, t, _, _, _ in LP_NODE.findall((r.get('nodes') or '').split(' | ')[0])): continue
-        r.update(status='not_presented', value=None,
-                 why=f"the filing's line is {GROSS_INCURRED} ({r.get('value')}): gross interest before capitalization, not interest expense")
+        why = incurred_refusal(r, r['accession'], F)
+        if why is None: continue
+        r.update(status='not_presented', value=None, why=f"the line is {GROSS_INCURRED} ({r.get('value')}), {why}")
         r['flags'] = ';'.join(x for x in (r.get('flags', ''), 'gross_interest_incurred') if x)
     return rows
 
@@ -662,7 +708,8 @@ def apply_bridge_vintage(rows, filings, compfacts):
             # all of the served bridge or nothing: a partly moved bridge is a new mix
             if any(r['accession'] != b['a'] and (dp not in cand or 'filing_read' in (r.get('flags') or '') or (r['accession'] in F and str(F[r['accession']]['p']) > str(b['p'])))
                    for dp, r in served.items()): break
-            if any(t.split('[')[0] == GROSS_INCURRED for _, t, _, _ in cand.get('interest_expense', {}).get('parts', ())): break   # X213
+            if 'interest_expense' in served and any(t.split('[')[0] == GROSS_INCURRED for _, t, _, _ in cand.get('interest_expense', {}).get('parts', ())) \
+                    and incurred_refusal(served['interest_expense'], b['a'], F): break   # X213
             move, stays = {}, False
             for dp, r in served.items():
                 c = cand.get(dp)
@@ -3196,7 +3243,10 @@ def apply_combined_badged_lines(rows, filings):
             r['why'] = (r.get('why') or '') + f" | X146: '{label}' names an expense only; it never serves {dp}"
             r['flags'] = ';'.join(x for x in ((r.get('flags') or ''), 'label_direction') if x)
             continue
-        badge = _combined_badge(dp, label)
+        blabel = label   # X214: a D&A badge names what the line holds when its label does not
+        if dp == 'depreciation_and_amortization' and 'da_incl_accretion' in (r.get('flags') or '').split(';') and not re.search(r'(?i)accret|impair', label):
+            blabel = label + (' (includes impairments)' if re.search('Impairment', tag) else ' (includes accretion)')
+        badge = _combined_badge(dp, blabel)
         if not badge.startswith('combined:'): continue
         extra = da_amort_addbacks(F[r['accession']], tag, rep, ln, label) if dp == 'depreciation_and_amortization' else []   # X153
         if extra:
@@ -3206,7 +3256,7 @@ def apply_combined_badged_lines(rows, filings):
                          + ', '.join(f"'{l['lb']}'" for l in extra) + " (X153, extends X143: one line of several printed lines of the role)")
             r['flags'] = ';'.join([x for x in (r.get('flags') or '').split(';')
                                    if x and x not in ('label_beyond', 'only_combined', 'only_combined_years', 'only_combined_row')]
-                                  + [_combined_badge(dp, ' plus '.join([label] + [(l['lb'] or '').strip() for l in extra]))])
+                                  + [_combined_badge(dp, ' plus '.join([blabel] + [(l['lb'] or '').strip() for l in extra]))])
             continue
         sibs = role_siblings(F[r['accession']], dp, tag, rep, ln)
         if sibs:   # .99: one of several printed lines of the role and no total: a part, never the data point
@@ -3810,8 +3860,8 @@ if __name__ == '__main__':
     rows = apply_read_stated_years(rows)   # X132 (P01): after the reads, before the sbc note step
     rows = apply_sbc_note_expense(rows)   # X127: after the reads (a read replacing an award sum names another row source)
     rows = apply_split_basis(rows, filings, SPLITS)   # X142: last, over the reads too (a read is on its source filing basis)
-    rows = apply_interest_incurred_hold(rows)   # X213 (.112)
-    rows = apply_bridge_vintage(rows, filings, compfacts)   # X198 (.112): after every pass that changes a bridge cell
+    rows = apply_interest_incurred_hold(rows, filings)   # X213 (.113)
+    rows = apply_bridge_vintage(rows, filings, compfacts)   # X198 (.113): after every pass that changes a bridge cell
     rows = flag_bridge_mixed_vintage(rows)   # X199
     for r in rows:
         if str(r.get('accession', '')).startswith('BEFORE:'): r['accession'] = ''   # a year no 10-K covers and no later column printed

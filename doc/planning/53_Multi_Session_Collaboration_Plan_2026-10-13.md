@@ -41,7 +41,7 @@ Weakest sector in the top 1,000: Financials (71.4%), then Real Estate (77.3%). B
 
 ### Migration claims
 
-**Next free number: 0153.** 0102-0110 and 0112 are permanently skipped (decision of scrooner-0f, 2026-11-01): they are listed with a reason in `pipeline/db/migrations/SKIPPED.txt`, `scripts/check_migrations.py` accepts exactly those gaps, and any other gap still fails CI. Claims on those numbers are released: anyone writing that work takes the next free number above 0113. 0111 (applied in production) and 0113 (NOT applied) are now files on main. Claim a number here BEFORE writing the file.
+**Next free number: 0155.** 0102-0110 and 0112 are permanently skipped (decision of scrooner-0f, 2026-11-01): they are listed with a reason in `pipeline/db/migrations/SKIPPED.txt`, `scripts/check_migrations.py` accepts exactly those gaps, and any other gap still fails CI. Claims on those numbers are released: anyone writing that work takes the next free number above 0113. 0111 (applied in production) and 0113 (NOT applied) are now files on main. Claim a number here BEFORE writing the file.
 
 | Number | Owner | Purpose | State |
 |---|---|---|---|
@@ -107,6 +107,7 @@ Weakest sector in the top 1,000: Financials (71.4%), then Real Estate (77.3%). B
 | 0151 | Data Engineer (Reviewer Desk feedback loop, founder "yes build it" 2026-12-25) | new schema `review`: append-only `review.change` (desk writes) and `review.change_status` (pipeline writes), view `review.change_current`, role `review_desk_writer` (NOLOGIN, limit 3; insert/select on change, select on status and current, nothing else); file `pipeline/db/pending/0151_review_desk_feedback_loop.sql`; rollback in its header | APPLIED in production (ledger row 151); stays in `pending/` until 0149 and 0150 are applied (contiguity); sha256 matched the live ledger 2026-12-25 12:15 UTC |
 | 0152 | Data Engineer (pipeline audit row 7, quarter cells in certification) | `analytics.display_cell_certificate` grain CHECK admits 'Q' and `display_cell_certificate_status` reads a quarter's own duration; file `pipeline/db/pending/0152_display_certificate_quarter_grain.sql`; depends on 0139; rollback in its header | written, NOT applied |
 | 0153 | Data Engineer (orchestrator throughput, 2026-12-25) | partial index `idx_cell_display_state_badge_lag` on `analytics.cell_display_state (company_id) where display='SHOWN_VALUE' and badge is null`, CONCURRENTLY (outside a transaction); file `pipeline/db/pending/0153_cell_display_state_badge_lag_index.sql` | written, NOT applied | Behind the display_contract producer's timeout; the chunked query works without it. |
+| 0154 | Data Engineer (history sources: one owner per source CIK period, ruling 2026-12-25) | `core.company_history_source_no_overlap` also refuses predecessor windows of one source CIK overlapping across companies; refuses to apply while one is stored; file `pipeline/db/pending/0154_history_source_one_owner.sql` (branch fix/dow-history-owner); run after `history_reassign --apply` | APPLIED 2026-12-25 13:56Z (founder typed "yes, approve Dow move and 0154"; ledger row 154; after history_reassign --apply moved 20 filings 4316 -> 5347, before-image .runs/dow-reassign-before) |
 
 ### Applying a migration (ledger rule, 0131)
 

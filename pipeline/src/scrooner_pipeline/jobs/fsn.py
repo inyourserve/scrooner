@@ -33,10 +33,11 @@ def _predecessors(spec: str) -> dict[str, str]:
     return out
 
 
-def _db_predecessors(conn) -> dict[str, str]:
-    """predecessor cik -> company cik from core.company_history_source (migration 0121), for load."""
+def _db_predecessors(conn) -> dict[str, list[tuple[str, str, str]]]:
+    """predecessor cik -> [(company cik, from, to)] from core.company_history_source (migration 0121),
+    for load: all the windows, so the filing's period picks the company."""
     alias, _ = _db_history(conn)
-    return {p: v[0][0] for p, v in alias.items()}
+    return alias
 
 
 def _db_history(conn) -> tuple[dict, dict]:

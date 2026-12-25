@@ -16,7 +16,6 @@ company_id,source_cik,relation,source_name,valid_from,valid_to,reason,evidence,k
 4114,0001832433,predecessor,Ferguson plc,2014-01-01,2024-04-30,history filed under predecessor CIK (class A),8-K12B 0001193125-24-190512,A,8
 4123,0001364742,predecessor,BlackRock (old),2014-01-01,2024-06-30,history filed under predecessor CIK (class A),8-K12B 0001193125-24-229601,A,42
 4294,0001561951,predecessor,"US Foods, Inc.",2014-01-01,2016-04-02,history filed under predecessor CIK (class A),structure (parent IPO 2016),A,9
-4316,0000029915,predecessor,Dow Chemical Co,2014-01-01,2017-06-30,history filed under predecessor CIK (class B),10-K 0001666700-18-000009,B,14
 4474,0002041610,exclude,"own CIK, wrong entity",2014-01-01,2025-06-30,wrong_entity_history: Skydance filings before the Aug 2025 merger (Paramount Global is the reported history),8-K12B 0001193125-25-175046,B,
 4474,0000813828,predecessor,Paramount Global,2014-01-01,2025-06-30,history filed under predecessor CIK (class B),8-K12B 0001193125-25-175046; 10-K 0002041610-26-000011,B,44
 4637,0000092416,predecessor,Southwest Gas Corp,2014-01-01,2016-09-30,history filed under predecessor CIK (class A),8-K12B 0001193125-17-000274,A,11

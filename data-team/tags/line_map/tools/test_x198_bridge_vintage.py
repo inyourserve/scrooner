@@ -1,5 +1,5 @@
 """X198 (resolver .112): the operating-income to pretax bridge of one year comes from one filing's column, every line or none; X199 flags a
-year that does not; X213 InterestCostsIncurred is never interest_expense. Fixtures are the rows the bridge pass receives (TKR, IREN, NXT, UAL;
+year that does not; X213 refuses a gross or other-vintage InterestCostsIncurred. Fixtures are the rows the bridge pass receives (TKR, IREN, NXT, UAL;
 popdiff 2026-12-25) with their face rows. TKR FY2016: the FY2018 10-K restates it (ASU 2017-07 moves 69.9M of non-service pension cost below
 operating income); the FY2018 opex row that gives the elements already cites the FY2020 10-K."""
 
@@ -53,7 +53,9 @@ def _gap(c):
 
 
 def _apply(rows, filings, comp):
-    return RA.apply_bridge_vintage(RA.apply_interest_incurred_hold(rows), filings, comp)
+    return RA.apply_bridge_vintage(
+        RA.apply_interest_incurred_hold(rows, filings), filings, comp
+    )
 
 
 def test_tkr_fy2016_bridge_is_the_latest_column():
@@ -101,23 +103,6 @@ def test_ual_interest_incurred_column_moves_nothing():
     after = _apply(rows, filings, comp)
     assert before and year(after) == before
     assert _year(after, "2017-12-31")["interest_expense"]["value"] == D(643000000)
-
-
-def test_interest_costs_incurred_is_never_interest_expense():
-    row = dict(
-        data_point="interest_expense",
-        status="mapped",
-        value=D(626000000),
-        flags="band",
-        nodes="InterestCostsIncurred=626000000.0000 [R2.htm:27] | why: w",
-    )
-    read = dict(row, flags="filing_read")
-    out = RA.apply_interest_incurred_hold([dict(row), read])
-    assert (out[0]["status"], out[0]["value"]) == (
-        "not_presented",
-        None,
-    ) and "gross_interest_incurred" in out[0]["flags"].split(";")
-    assert out[1]["value"] == D(626000000)
 
 
 def test_a_year_no_later_filing_restates_is_untouched():
