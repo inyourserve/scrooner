@@ -264,6 +264,15 @@ def cmd_plan(a, conn) -> int:
     ciks = {m.cik for m in members}
     miss = producers.resolver_missing(conn, members)
     out["resolver_missing"] = len(miss)
+    # then every company resolved under an older rules release (guarded: its failure must not drop the missing ones)
+    behind = guarded_producer(
+        "resolver_behind", lambda: producers.resolver_behind(conn, members), conn
+    )
+    if isinstance(behind, dict):
+        out["resolver_behind"] = behind
+    else:
+        out["resolver_behind"] = len(behind)
+        miss = miss + behind
     # ONE batch per dispatch, in rank order: resolver-data-refresh commits once per batch, never once per company, and drains
     # resolver_queue itself, one batch after another (the orchestrator no longer paces the backlog)
     out["resolver_batch"], out["resolver_queue"] = producers.resolver_dispatch(
