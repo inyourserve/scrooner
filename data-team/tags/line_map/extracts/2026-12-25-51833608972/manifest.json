@@ -1,0 +1,72 @@
+{
+ "run_id": "51833608972",
+ "code_sha": "dd5aebe7e45906ad1b1f0fde594080da689747f0",
+ "ciks": "1666700",
+ "n_ciks": 1,
+ "files": {
+  "bs.jsonl": {
+   "rows": 9,
+   "sha256": "9dc9dab91c89f8e10ef5cdae2ab7a8da22d3cc47754c0853ae9536df969af72f",
+   "bytes": 80626
+  },
+  "clines.json": {
+   "rows": 9,
+   "sha256": "5ab6e2102068da32deb6f4c1428c9bf5209e85b64cc6dfc8f90b0ab4ca617f2e",
+   "bytes": 3232
+  },
+  "compfacts.json": {
+   "rows": 9,
+   "sha256": "556085f4ed757097649e874619d8fc995db548e4cc1738058e7b3a42c797ce6f",
+   "bytes": 187001
+  },
+  "face.jsonl": {
+   "rows": 9,
+   "sha256": "8a9b24ddd068bf46c2dfc60fe9ce95ba62b0ae435e3f081972f44662d135f711",
+   "bytes": 152722
+  },
+  "filings.json": {
+   "rows": 9,
+   "sha256": "794a87700c1ca4e7af765e4fb4cfa7f2e7efd1132e097a5dea0072eefedd4dc3",
+   "bytes": 266588
+  },
+  "lentity.json": {
+   "rows": 0,
+   "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+   "bytes": 2
+  },
+  "lines.jsonl": {
+   "rows": 9,
+   "sha256": "02a8910e6dfa046f770c130b2760472ccc12db9321892c8dd4b993ea56372790",
+   "bytes": 264230
+  },
+  "memberfacts.json": {
+   "rows": 9,
+   "sha256": "2bb56b206dd8474273cf68bddfe717b8e2b0264d71eed1ab63b4a2572164b60a",
+   "bytes": 3487
+  },
+  "notefacts.json": {
+   "rows": 9,
+   "sha256": "1ab1ae9052605feaaa759e66d2983b22d98c7c8e6773be805b1944da890c1c90",
+   "bytes": 98321
+  },
+  "notes.jsonl": {
+   "rows": 9,
+   "sha256": "609ab3a96dae838d2739338d3e92d8e21d4ed7bd7c17fc670aaa6b98e2201e07",
+   "bytes": 139526
+  },
+  "zlines.json": {
+   "rows": 0,
+   "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+   "bytes": 2
+  }
+ },
+ "retries": [],
+ "shards": {
+  "0": {
+   "lines": 9,
+   "bs": 9,
+   "notes": 9,
+   "face": 9
+  }
+ }
+}
