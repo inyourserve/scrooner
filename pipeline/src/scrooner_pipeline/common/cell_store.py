@@ -8,10 +8,10 @@
 
 Rules this module enforces by construction:
 - No function here deletes from cell_evidence or company_identity_audit (the
-  triggers reject it too). delete_run_blank_reasons deletes ONLY the rows of
-  one run_id, never by company or data point: the delete-scope bug that
-  recurred five times in this project (pipeline/CLAUDE.md) cannot be written
-  through this API.
+  triggers reject it too). Blank reasons are deleted only by one run_id, by
+  run + company + rule, or (an apply run) by the exact cell keys it has just
+  rewritten: never a whole company or data point, the delete-scope bug that
+  recurred five times in this project (pipeline/CLAUDE.md).
 - Functions never commit: the caller owns the transaction, so a guard stage
   can write its reasons and its canonical_fact change atomically.
 - Inserts are chunked (5,000 rows) like every bulk write in the pipeline.
@@ -213,11 +213,32 @@ do update set
 """
 
 
+# Every sweep writes a new run. Readers take the newest row per cell key
+# (top100_coverage: distinct on ... order by created_at desc) or the rows of
+# their own run_id, so an older run's row of a key written here is never read
+# again: the table keeps one row per cell instead of one per cell per sweep
+# (audit 2026-12-25 row 29, about 10 GB per full pass).
+_DELETE_SUPERSEDED = """
+delete from analytics.cell_blank_reason o
+using unnest(%(company_id)s::bigint[], %(data_point_name)s::text[], %(period_grain)s::text[],
+             %(period_start)s::date[], %(period_end)s::date[], %(basis)s::text[])
+      as k(company_id, data_point_name, period_grain, period_start, period_end, basis)
+where o.company_id = any(%(companies)s::bigint[])
+  and o.company_id = k.company_id and o.data_point_name = k.data_point_name
+  and o.period_grain = k.period_grain and o.period_end = k.period_end
+  and o.period_start = k.period_start and o.basis = k.basis
+  and o.run_id <> %(current)s::uuid
+  and exists (select 1 from analytics.rule_run r where r.run_id = %(current)s::uuid and r.mode = 'apply')
+"""
+
+
 def write_blank_reasons(
     conn: psycopg.Connection, run_id: str, reasons: Iterable[BlankReason]
 ) -> int:
     """Insert (or, on a retried chunk of the same run, overwrite) reason rows
-    of ONE run. Never deletes. Returns rows written."""
+    of ONE run. An 'apply' run also removes older runs' rows of exactly the
+    cell keys it writes, in the caller's transaction; a dry run or rollback run
+    removes nothing. Returns rows written."""
     batch: list[dict[str, Any]] = []
     written = 0
     for r in reasons:
@@ -291,7 +312,32 @@ def _flush_reasons(conn: psycopg.Connection, batch: list[dict[str, Any]]) -> int
         ragged = [b for b in batch if b["source_fact_ids"]]
         if ragged:
             cur.executemany(_INSERT_REASON_ROW, ragged)
+        _delete_superseded(cur, batch)
     return len(batch)
+
+
+def _delete_superseded(cur: psycopg.Cursor, batch: list[dict[str, Any]]) -> None:
+    """One indexed delete per chunk (company_id, data_point_name, period_grain,
+    period_end). The session's statement_timeout bounds it; a session without
+    one gets 2 minutes for this transaction."""
+    cur.execute(
+        "select set_config('statement_timeout', '2min', true) "
+        "where current_setting('statement_timeout') = '0'"
+    )
+    params = {
+        c: [b[c] for b in batch]
+        for c in (
+            "company_id",
+            "data_point_name",
+            "period_grain",
+            "period_start",
+            "period_end",
+            "basis",
+        )
+    }
+    params["companies"] = sorted({b["company_id"] for b in batch})
+    params["current"] = batch[0]["run_id"]
+    cur.execute(_DELETE_SUPERSEDED, params)
 
 
 def replace_rule_reasons(
