@@ -88,12 +88,22 @@ def _text_stated(shown: Any) -> bool:
     return bool(getattr(shown, "text_stated", False))
 
 
+def _never(_shown: Any) -> bool:
+    # a flag-gated check: no stored row is ever selected by it, so registering it re-proves nothing (orchestrator
+    # ProofRuleUsage treats a rule without a selector as "every company with an open verdict")
+    return False
+
+
 def _always(_shown: Any) -> bool:
     return True
 
 
 def _authority_skips(shown: Any) -> bool:
     return bool(getattr(shown, "authority_skips", ()))
+
+
+def _computed_source(shown: Any) -> bool:
+    return bool(getattr(shown, "computed_source", False))
 
 
 def _tag_sum(shown: Any) -> bool:
@@ -126,6 +136,15 @@ RULES: dict[str, Rule] = {
         Rule("claim", 1, check_keys=("claim",)),
         Rule("period_length", 1, check_keys=("period_length",)),
         Rule("statement_face", 1, check_keys=("statement_face",)),
+        # the filing re-read by a route that never uses the resolver's line (proof/independent.py); runs only under
+        # the flag proof.independent_reading@1, so its key exists only on rows proved with the flag
+        Rule(
+            "independent_reading",
+            1,
+            legacy_version=0,
+            check_keys=("independent_reading",),
+            applies=_never,
+        ),
         Rule(
             "identity_tie",
             1,
@@ -193,6 +212,17 @@ RULES: dict[str, Rule] = {
             "a tag match alone never proves",
         ),
         Rule("quarantine_lifted", 1, check_keys=("quarantine_lifted",)),
+        Rule(
+            "filer_calc_omits_face_line",
+            1,
+            legacy_version=0,
+            check_keys=("filer_calc_omits_face_line",),
+            owners=(
+                "common/filer_calc_lift.py:face_gap_tie",
+                "proof/identities.py:apply_face_gaps",
+                "proof/identities.py:mark_face_gaps",
+            ),
+        ),
         # v2 (2026-12-22): one decision with the resolver (common/debt_perimeter): a note finance lease is inside a claimed
         # debt line only by the evidence note_lease_inside names (location list read back from the resolver row, calc
         # arc, LTD tie, equal claimed line, debt-and-lease total), else owed; a face current line inside a claimed figure
@@ -304,9 +334,49 @@ RULES: dict[str, Rule] = {
             "column prints the line under another tag the map names a component of the concept in some era (IBM Q3-2020 "
             "10-Q prints Dec-2019 long-term debt as LongTermDebtNoncurrent; its 8,797M ST borrowings was judged the total)",
         ),
+        # 2026-12-25 (AES / MKTX quarter cells, floor unchanged): four new rules own the new verdict paths
+        Rule(
+            "computed_quarter_source",
+            1,
+            legacy_version=0,
+            applies=_computed_source,
+            owners=("proof/shown.py:derived_and_source",),
+            note="v1: a quarter with several source facts of which none states it is computed, and a computed quarter "
+            "comes from the filing of its longer year-to-date (AES dividends Q2, MKTX Q4 2016)",
+        ),
+        Rule(
+            "quarter_from_ytd",
+            1,
+            legacy_version=0,
+            check_keys=("quarter_from_ytd",),
+            owners=("proof/prove.py:prove_quarter_from_ytd",),
+            note="v1: a face with only year-to-date columns gives the quarter by subtraction (buyback year-to-date 0)",
+        ),
+        Rule(
+            "equity_statement_column",
+            1,
+            legacy_version=0,
+            check_keys=("equity_statement_column",),
+            owners=("proof/prove.py:prove_on_equity_column",),
+            data_points=("stockholders_equity",),
+            note="v1: an opening parent-equity balance the statement of changes in equity prints is presented",
+        ),
+        Rule(
+            "prior_quarter_vintage",
+            1,
+            legacy_version=0,
+            check_keys=("prior_vintage",),
+            owners=(
+                "proof/runner.py:_other_prior",
+                "proof/runner.py:_with_total_element",
+                "proof/runner.py:_nearest_filing",
+            ),
+            note="v1: the prior year-to-date of a comparative quarter comes from the filing one year after the prior "
+            "quarter, else from the original prior filing's total cash-flow line (MKTX 2016)",
+        ),
         Rule(
             "resolver_beats_combined",
-            6,
+            7,
             legacy_version=0,
             applies=_has_splits,
             owners=(
@@ -321,7 +391,7 @@ RULES: dict[str, Rule] = {
             "(2026-11-23, resolver .90): load_shown calls the authority_tag_sum and authority_copy_role helpers; the cells "
             "whose verdict can change are selected by those two rules. v4 (2026-11-28): load_shown applies rule "
             "authority_tag_sum only when the source tags sum to the shown value (authority_tag_sum v2 selects the cells). v5 (2026-11-29): load_shown vetoes an absent-part zero when the "
-            "column prints the part's line under a renamed component tag (component_sum_authority v3 selects the cells). v6 (2026-12-05): load_shown passes the period's NCI parts to authority_skips (authority_copy_role v3 selects the cells)",
+            "column prints the part's line under a renamed component tag (component_sum_authority v3 selects the cells). v6 (2026-12-05): load_shown passes the period's NCI parts to authority_skips (authority_copy_role v3 selects the cells). v7 (2026-12-25): load_shown reads source fact periods and takes derived / accession from derived_and_source (computed_quarter_source v1 selects the cells)",
         ),
         # close-out 2026-11-23 (resolver .90): cells decided by a filing read but left open by the proof
         Rule(

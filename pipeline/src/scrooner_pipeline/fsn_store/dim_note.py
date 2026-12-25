@@ -199,6 +199,13 @@ def _plan(
                     "on conflict (filing_id, tag_id, ddate, qtrs, uom, dim_id, iprx, coreg) do nothing",
                     [(*k, *v) for k, v in todo[i : i + CHUNK]],
                 )
+            if (
+                todo
+            ):  # the checker reads member values: these filings' checks are stale now
+                cur.execute(
+                    "update fsn.filing_check set detail = detail - 'stamp' where filing_id = any(%s)",
+                    (sorted({k[0] for k, _v in todo}),),
+                )
     return added, present
 
 

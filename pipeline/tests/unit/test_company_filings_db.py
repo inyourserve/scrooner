@@ -338,3 +338,28 @@ def test_nightly_candidates_are_the_shared_rule_over_filings_not_in_the_store(wo
         (ids["S"], S, "S-24", S),
     ]
     assert increment.candidates(conn, [S, E], date(2025, 1, 1)) == []
+
+
+def _probe_loops(conn, company_id) -> int:
+    """How many times the shell probe over the company's filings (core.filing p) ran in the core CTE."""
+    plan = conn.execute(
+        "explain (analyze, format json) with "
+        + core_filings_cte("co.id = %s")
+        + " select * from company_core_filings",
+        (company_id,),
+    ).fetchone()[0]
+    loops, stack = 0, [plan[0]["Plan"]]
+    while stack:
+        node = stack.pop()
+        if node.get("Relation Name") == "filing" and node.get("Alias") == "p":
+            loops += node["Actual Loops"]
+        stack.extend(node.get("Plans", ()))
+    return loops
+
+
+def test_the_shell_probe_runs_only_for_periods_a_predecessor_window_covers(world):
+    """Unguarded it read every filing of the company once per filing: quadratic, 10 minutes for the top 100
+    (hourly coverage export, run 51824296202)."""
+    conn, ids = world
+    assert _probe_loops(conn, ids["N"]) == 0  # no predecessor: the company's filings are never re-scanned
+    assert _probe_loops(conn, ids["S"]) > 0

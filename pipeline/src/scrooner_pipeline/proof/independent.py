@@ -1,0 +1,697 @@
+"""Independent reading of a proven cell (rule proof.independent_reading@1, proof/rules.py `independent_reading`).
+
+The cell proof re-reads the line the resolver cited, so a wrong line is proven by agreeing with itself. This check is
+handed only the data point, the shown value and its column, and reads the SAME filing by a route that does not use the
+resolver's line, tag or parts:
+
+  identity       the statement's own arithmetic (balance sheet, cash-flow sections, pretax - tax, revenue - costs)
+  cross          a second statement or note of the filing (cash-flow start line, cash-flow ending cash, a separately
+                 stated receivable / interest expense fact)
+  section_sum    every face line whose PRINTED LABEL belongs to the data point (D&A, capex, stock compensation, debt)
+  role           the printed label / calculation parent of the line that carries the value contradicts the data point
+
+Outcome `agree` (the filing confirms the value by another route), `conflict` (another route contradicts it) or
+`no_independent_check` (nothing in this filing can test it: said so, never a silent pass). A conflict is not a second
+resolver: it never supplies a value. Pure: a FilingStructure in, a dict out.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Any
+
+from scrooner_pipeline.common.fsn_dates import fsn_end_matches
+from scrooner_pipeline.common.rule_flags import OFF, ON
+from scrooner_pipeline.proof.fsn import FilingStructure, fsn_ddate
+
+RULE_KEY = "independent_reading"
+FLAG = "proof.independent_reading@1"
+CONFLICT_REASON = "independent_reading_conflicts"
+
+AGREE, CONFLICT, NO_CHECK = "agree", "conflict", "no_independent_check"
+
+GRAIN_QTRS = {"I": 0, "Q": 1, "FY": 4}
+
+
+def _rx(pattern: str) -> re.Pattern[str]:
+    return re.compile(pattern, re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class Line:
+    line: int
+    report: int
+    tag: str
+    label: str
+    value: Decimal
+    unit: Decimal  # half of the printed rounding unit
+
+
+def _half_unit(value: Decimal, dcml: int | None) -> Decimal:
+    if dcml is not None:
+        return Decimal(1).scaleb(-dcml) / 2
+    text = str(abs(value).quantize(Decimal(1))) if value == int(value) else ""
+    zeros = len(text) - len(text.rstrip("0")) if text.strip("0") else 0
+    return Decimal(10) ** min(zeros, 9) / 2
+
+
+class Column:
+    """One column (date, duration) of one filing, as printed."""
+
+    def __init__(self, st: FilingStructure, ddate: date, qtrs: int):
+        self.st, self.ddate, self.qtrs = st, ddate, qtrs
+
+    def fact(self, tag: str, qtrs: int | None = None) -> tuple[Decimal, Decimal] | None:
+        for v in self.st.num.get(
+            (tag, self.ddate, self.qtrs if qtrs is None else qtrs), []
+        ):
+            u = v.uom.upper()
+            if u.startswith((self.st.currency, "SHARES")):
+                return v.value, _half_unit(v.value, v.dcml)
+        return None
+
+    def lines(self, stmt: str) -> list[Line]:
+        """The face lines of a statement that carry a value in this column, one per tag, in printed order."""
+        out, seen = [], set()
+        for p in self.st.lines_on(stmt):
+            got = self.fact(p.tag)
+            if got is None or p.tag in seen:
+                continue
+            seen.add(p.tag)
+            out.append(Line(p.line, p.report, p.tag, p.label, got[0], got[1]))
+        return out
+
+
+def _close(a: Decimal, b: Decimal, *units: Decimal) -> bool:
+    return abs(a - b) <= sum(units, Decimal(0))
+
+
+def _words(label: str) -> str:
+    """A printed label without its sign hints: 'Operating (loss) income' reads 'Operating loss income'."""
+    return " ".join(label.replace("(", " ").replace(")", " ").split())
+
+
+def _find(
+    lines: Iterable[Line], pattern: re.Pattern[str], drop: re.Pattern[str] | None = None
+) -> list[Line]:
+    return [
+        x
+        for x in lines
+        if pattern.search(_words(x.label))
+        and not (drop and drop.search(_words(x.label)))
+    ]
+
+
+def _res(status: str, method: str, why: str) -> dict[str, Any]:
+    return {"status": status, "method": method, "why": why}
+
+
+def _agree(method: str, why: str) -> dict[str, Any]:
+    return _res(AGREE, method, why)
+
+
+def _conflict(method: str, why: str) -> dict[str, Any]:
+    return _res(CONFLICT, method, why)
+
+
+# ---------------------------------------------------------------- label vocabulary (what the filer PRINTED)
+
+_PRETAX = _rx(r"(before|prior to).{0,40}tax")
+_TAX = _rx(r"(income tax|provision for.{0,20}tax|tax (expense|benefit|provision))")
+_OP_INCOME = _rx(
+    r"(operating (income|loss|profit|earnings)|(income|loss|profit|earnings).{0,20}(from|of) operations)"
+)
+_LSE = _rx(r"total.{0,40}liabilities.{0,60}(equity|capital|deficit)")
+_TOTAL_LIAB = _rx(r"^\W*total liabilities\W*$")
+_MEZZ = _rx(r"(redeemable|temporary equity|mezzanine|non-?controlling|minority)")
+_TOTAL_EQUITY = _rx(r"total.{0,60}(equity|capital|deficit)")
+_CF_SECTION = {
+    "cfo": _rx(r"net cash.{0,80}operating activities"),
+    "cash_flow_investing": _rx(r"net cash.{0,80}investing activities"),
+    "cash_flow_financing": _rx(r"net cash.{0,80}financing activities"),
+}
+_CASH_CHANGE = _rx(r"(net )?\(?(increase|decrease|change)\)?.{0,40}cash")
+_FX = _rx(
+    r"(exchange rate|foreign currency|currency translation).{0,60}cash|effect of.{0,30}exchange"
+)
+_TO_COMMON = _rx(
+    r"(available|allocable|applicable|attributable).{0,30}common (share|stock|unit)"
+)
+_PREFERRED = _rx(
+    r"preferred.{0,40}(dividend|distribution)|(dividend|distribution)s?.{0,40}preferred"
+)
+_NI_LINE = _rx(r"net\s*\(?(income|loss|earnings)")
+
+# data point -> (statement, label that puts a line in it, label that keeps it out)
+_SECTION: dict[str, tuple[str, re.Pattern[str], re.Pattern[str]]] = {
+    "depreciation_and_amortization": (
+        "CF",
+        _rx(r"(depreciation|amortization|depletion)"),
+        _rx(
+            r"(debt|financing|discount|premium|issuance|stock|share|lease|right.of.use|\brou\b|securit|investment"
+            r"|compensation|commission|contract (cost|acquisition)|deferred (rent|revenue|gain)|pension"
+            r"|accumulated|proceeds|payment|prepaid)"
+        ),
+    ),
+    "capex": (
+        "CF",
+        _rx(
+            r"((purchase|acquisition|addition|expenditure|investment|payment|development|construction)s?.{0,60}"
+            r"(property|plant|equipment|software|real estate|capital|fixed asset|development|improvement)"
+            r"|capital expenditure|capitali[sz](ed|ation).{0,30}(software|interest|development)|internal.use software)"
+        ),
+        _rx(
+            r"(proceeds|sale of|disposal|disposition|business|net of cash acquired|subsidiar|affiliate|joint venture"
+            r"|securities|investments? in (unconsolidated|equity)|loan|note|accrued|unpaid|non-?cash)"
+        ),
+    ),
+    "sbc": (
+        "CF",
+        _rx(
+            r"((stock|share|equity|unit).{0,3}(based)?.{0,40}(compensation|payment|award)"
+            r"|compensation.{0,40}(stock|share|equity|option)|vested stock|stock option|restricted stock)"
+        ),
+        _rx(
+            r"(tax|proceeds|repurchase|paid|cash (settlement|payment)|issuance of|withh[eo]ld|excess|deferred comp)"
+        ),
+    ),
+    "total_debt": (
+        "BS",
+        _rx(
+            r"(\bdebt\b|borrowing|notes? payable|loans? payable|\bloans?\b|lines? of credit|credit (facilit|line)|debenture|\bfhlb\b"
+            r"|senior notes|convertible.{0,20}notes|subordinated|advances from|finance lease|capital lease|commercial paper"
+            r"|term loan|securitized|repurchase agreement)"
+        ),
+        _rx(
+            r"(operating lease|receivable|securities available|held.to|net of loans|interest payable|accrued interest"
+            r"|issuance cost|allowance|total (debt|borrowing)|investment|held for (sale|investment))"
+        ),
+    ),
+}
+_RECEIVABLE = _rx(r"receivable")
+# "Accounts and other receivables" is the trade line with others in it, not a non-trade receivable
+_TRADE_MIXED = _rx(r"(accounts|trade) (and|&) other receivables")
+_NOT_TRADE = _rx(
+    r"(\bother|contract asset|\bnotes?\b|\bloans?\b|investment|interest|futures|securit|related part|income tax"
+    r"|consolidated funds|unbilled|distribution|dividend)"
+)
+
+
+# ---------------------------------------------------------------- the checks
+
+
+def _bs(col: Column, dp: str, v: Decimal, half: Decimal) -> dict[str, Any] | None:
+    lines = col.lines("BS")
+    lse = _find(lines, _LSE)
+    if not lse:
+        return None
+    total = lse[-1]
+    if dp == "total_assets":
+        ok = _close(v, total.value, half, total.unit)
+        why = f"printed '{total.label}' = {total.value}"
+        return (_agree if ok else _conflict)("identity", why)
+    mezz = [x for x in _find(lines, _MEZZ) if not _LSE.search(x.label)]
+    if dp == "total_liabilities":
+        others = [x for x in _find(lines, _TOTAL_EQUITY) if not _LSE.search(x.label)]
+    else:  # stockholders_equity
+        others = _find(lines, _TOTAL_LIAB)
+    if not others:
+        return None
+    units = [half, total.unit]
+    for o in others:
+        adds = {Decimal(0)}
+        for m in mezz:
+            if m.tag != o.tag:
+                adds |= {a + m.value for a in adds} if len(adds) < 64 else set()
+        for a in adds:
+            rest = total.value - o.value - v
+            if _close(rest, a, *units, o.unit, *(m.unit for m in mezz)) or _close(
+                rest, -a, *units, o.unit
+            ):
+                return _agree(
+                    "identity",
+                    f"'{total.label}' {total.value} - '{o.label}' {o.value} - {a} = {v}",
+                )
+    return _conflict(
+        "identity",
+        f"'{total.label}' {total.value} does not leave {v} after '{others[-1].label}' {others[-1].value}",
+    )
+
+
+def _cf_section(
+    col: Column, dp: str, v: Decimal, half: Decimal
+) -> dict[str, Any] | None:
+    lines = col.lines("CF")
+    change = [
+        x
+        for x in _find(lines, _CASH_CHANGE)
+        if not _rx(r"(operating|investing|financing) activities").search(x.label)
+    ]
+    others = []
+    for k, pattern in _CF_SECTION.items():
+        if k != dp:
+            found = _find(lines, pattern)
+            if not found:
+                return None
+            others.append(found[-1])
+    if not change:
+        return None
+    fx = _find(lines, _FX, _rx(r"(increase|decrease) in cash"))
+    base = v + sum((x.value for x in others), Decimal(0))
+    units = [half, *(x.unit for x in others)]
+    for c in change:
+        for add in {Decimal(0), *(x.value for x in fx)}:
+            if _close(base + add, c.value, c.unit, *units, *(x.unit for x in fx)):
+                return _agree(
+                    "identity",
+                    f"the three cash-flow sections sum to '{c.label}' {c.value}",
+                )
+    return _conflict(
+        "identity",
+        f"sections with {v} sum to {base}; the filing's change in cash is {change[-1].value}",
+    )
+
+
+def _net_income(col: Column, v: Decimal, half: Decimal) -> dict[str, Any] | None:
+    income = col.lines("IS")
+    common = [x for x in _find(income, _TO_COMMON) if _close(v, x.value, half, x.unit)]
+    preferred = [x for x in _find(income + col.lines("CF"), _PREFERRED) if x.value != 0]
+    if common and preferred:
+        return _conflict(
+            "role",
+            f"'{common[0].label}' is income to common holders, after '{preferred[0].label}' {preferred[0].value}",
+        )
+    lines = col.lines("CF")
+    if not lines or not _NI_LINE.search(lines[0].label):
+        return None
+    start = lines[0]
+    if _close(v, start.value, half, start.unit):
+        return _agree(
+            "cross", f"the cash flow starts from '{start.label}' {start.value}"
+        )
+    nci = _find(col.lines("IS"), _rx(r"non-?controlling|minority"))
+    for x in nci:
+        if any(
+            _close(v, start.value - s * x.value, half, start.unit, x.unit)
+            for s in (1, -1)
+        ):
+            return _agree(
+                "cross", f"cash-flow start {start.value} less '{x.label}' {x.value}"
+            )
+    if nci and start.tag == "ProfitLoss":
+        return None  # parent and total income cannot be told apart from these lines
+    return _conflict(
+        "cross", f"the cash flow starts from '{start.label}' {start.value}, not {v}"
+    )
+
+
+def _pairs(lines: list[Line], v: Decimal, half: Decimal) -> Iterable[tuple[Line, Line]]:
+    """(a, b) printed lines with a - |b| = v."""
+    for a in lines:
+        for b in lines:
+            if (
+                a.tag != b.tag
+                and b.value != 0
+                and _close(a.value - abs(b.value), v, half, a.unit, b.unit)
+            ):
+                yield a, b
+
+
+def _revenue(col: Column, v: Decimal, half: Decimal) -> dict[str, Any] | None:
+    lines = col.lines("IS")
+    for x in _find(lines, _OP_INCOME, _PRETAX) + _find(lines, _PRETAX):
+        if v > 0 and _close(x.value, -v, half, x.unit):
+            return _conflict(
+                "identity",
+                f"'{x.label}' is {x.value}: {v} is the expense total, not revenue",
+            )
+    for a, b in _pairs(lines, v, half):
+        if _rx(r"interest expense|total interest").search(b.label) and a.value > v:
+            return _conflict(
+                "identity",
+                f"{v} = '{a.label}' {a.value} less '{b.label}' {b.value}: a net interest figure",
+            )
+    costs = _find(lines, _rx(r"(total.{0,30}(cost|expense)|costs? (of|and))"))
+    results = (
+        _find(lines, _rx(r"gross (profit|margin)"))
+        + _find(lines, _OP_INCOME, _PRETAX)
+        + _find(lines, _PRETAX)
+    )
+    for c in costs:
+        for r in results:
+            if c.tag != r.tag and _close(
+                r.value + abs(c.value), v, half, r.unit, c.unit
+            ):
+                return _agree(
+                    "identity", f"'{r.label}' {r.value} + '{c.label}' {c.value} = {v}"
+                )
+    return None
+
+
+def _pl_identity(
+    col: Column, dp: str, v: Decimal, half: Decimal
+) -> dict[str, Any] | None:
+    lines = col.lines("IS")
+    pretax, tax = _find(lines, _PRETAX), _find(lines, _TAX, _PRETAX)
+    income = _find(
+        lines,
+        _rx(
+            r"(net|continuing).{0,30}(income|loss|earnings)|(income|loss|earnings).{0,30}continuing"
+        ),
+        _PRETAX,
+    )
+    if dp in ("income_before_tax", "income_tax_expense"):
+        left = (
+            [Line(0, 0, "", "shown", v, half)] if dp == "income_before_tax" else pretax
+        )
+        right = tax if dp == "income_before_tax" else [Line(0, 0, "", "shown", v, half)]
+        for p in left:
+            for t in right:
+                for n in income:
+                    for sign in (1, -1):
+                        if n.tag != t.tag and _close(
+                            p.value - sign * t.value, n.value, p.unit, t.unit, n.unit
+                        ):
+                            return _agree(
+                                "identity",
+                                f"pretax {p.value} and tax {t.value} give '{n.label}' {n.value}",
+                            )
+        return None
+    if dp == "operating_income":
+        for a, b in _pairs(lines, v, half):
+            if _rx(r"gross|revenue|sales").search(a.label) and _rx(
+                r"expense|cost"
+            ).search(b.label):
+                return _agree(
+                    "identity", f"'{a.label}' {a.value} - '{b.label}' {b.value} = {v}"
+                )
+        return None
+    for a, b in _pairs(lines, v, half):  # gross_profit
+        if _rx(r"revenue|sales").search(a.label) and _rx(r"cost").search(b.label):
+            return _agree(
+                "identity", f"'{a.label}' {a.value} - '{b.label}' {b.value} = {v}"
+            )
+    return None
+
+
+def _other_income(col: Column, v: Decimal, half: Decimal) -> dict[str, Any] | None:
+    lines = col.lines("IS")
+    carrying = [x for x in lines if _close(abs(x.value), abs(v), half, x.unit)]
+    for x in carrying:
+        if "Revenues" in col.st.calc_parents.get(x.tag, set()):
+            return _conflict(
+                "role", f"'{x.label}' is a part of total revenues, not non-operating"
+            )
+    op, pretax = _find(lines, _OP_INCOME, _PRETAX), _find(lines, _PRETAX)
+    if not op or not pretax:
+        return None
+    oi, pt = op[-1], pretax[0]
+    if oi.line >= pt.line:
+        return None
+    band = [
+        x
+        for x in lines
+        if x.report == pt.report
+        and oi.line < x.line < pt.line
+        and not _rx(r"total|^net (non|other)").search(x.label)
+    ]
+    interest = [
+        x
+        for x in band
+        if _rx(r"interest").search(x.label) and not _rx(r"other|sundry").search(x.label)
+    ]
+    full = pt.value - oi.value
+    units = [half, oi.unit, pt.unit]
+    if _close(v, full, *units) and not interest:
+        return _agree(
+            "identity", f"pretax {pt.value} - operating income {oi.value} = {full}"
+        )
+    cost = sum(
+        (
+            abs(x.value) if _rx(r"expense").search(x.label) else -x.value
+            for x in interest
+        ),
+        Decimal(0),
+    )
+    ex_interest = full + cost
+    if interest and _close(v, ex_interest, *units, *(x.unit for x in interest)):
+        return _agree(
+            "identity",
+            f"pretax - operating income {full}, interest lines removed ({cost}) = {ex_interest}",
+        )
+    return _conflict(
+        "identity",
+        f"pretax - operating income is {full} ({ex_interest} without the interest lines), not {v}",
+    )
+
+
+def _section_sum(
+    col: Column, dp: str, v: Decimal, half: Decimal
+) -> dict[str, Any] | None:
+    stmt, keep, drop = _SECTION[dp]
+    lines = col.lines(stmt)
+    if stmt == "CF":
+        # operating / investing section only: everything above the section's own total line
+        ops = _find(lines, _CF_SECTION["cfo"])
+        if ops:
+            cut = ops[-1].line
+            lines = [x for x in lines if (x.line > cut) == (dp == "capex")]
+        if dp == "capex":
+            inv = _find(lines, _CF_SECTION["cash_flow_investing"])
+            if inv:
+                lines = [x for x in lines if x.line < inv[-1].line]
+    else:
+        liab = _find(lines, _rx(r"total assets"))
+        if liab:
+            lines = [x for x in lines if x.line > liab[-1].line]
+    found = [x for x in _find(lines, keep, drop) if x.value != 0]
+    if not found:
+        return None
+    total = sum((abs(x.value) for x in found), Decimal(0))
+    names = "; ".join(f"'{x.label}' {x.value}" for x in found[:5])
+    if _close(abs(v), total, half, *(x.unit for x in found)):
+        return _agree(
+            "section_sum", f"the lines the filing labels as {dp} sum to it: {names}"
+        )
+    return _conflict(
+        "section_sum",
+        f"the lines the filing labels as {dp} sum to {total}, not {abs(v)}: {names}",
+    )
+
+
+def _non_trade(label: str) -> bool:
+    words = _words(label)
+    return not _RECEIVABLE.search(words) or bool(
+        _NOT_TRADE.search(words) and not _TRADE_MIXED.search(words)
+    )
+
+
+def _receivable(col: Column, v: Decimal, half: Decimal) -> dict[str, Any] | None:
+    for tag in ("AccountsReceivableNetCurrent", "AccountsReceivableNet"):
+        got = col.fact(tag)
+        if got is not None and not _close(abs(v), abs(got[0]), half, got[1]):
+            return _conflict(
+                "cross", f"the filing also states {tag} = {got[0]}, not {v}"
+            )
+    held = [x for x in col.lines("BS") if _close(abs(x.value), abs(v), half, x.unit)]
+    named = [x for x in held if _RECEIVABLE.search(x.label)]
+    if held and all(_non_trade(x.label) for x in held):
+        x = (named or held)[0]
+        return _conflict(
+            "role", f"the line printing {v} is '{x.label}', not a trade receivable"
+        )
+    return None
+
+
+def _ar_change(col: Column, v: Decimal, half: Decimal) -> dict[str, Any] | None:
+    held = [x for x in col.lines("CF") if _close(abs(x.value), abs(v), half, x.unit)]
+    if held and all(_non_trade(x.label) for x in held):
+        return _conflict(
+            "role",
+            f"the line printing {v} is '{held[0].label}', not the trade receivable change",
+        )
+    return None
+
+
+def _interest_expense(col: Column, v: Decimal, half: Decimal) -> dict[str, Any] | None:
+    stated = []
+    for tag in (
+        "InterestExpense",
+        "InterestExpenseNonoperating",
+        "InterestExpenseDebt",
+    ):
+        got = col.fact(tag)
+        if got is not None:
+            if _close(abs(v), abs(got[0]), half, got[1]):
+                break
+            stated.append((tag, got))
+    else:
+        if stated:
+            tag, got = stated[0]
+            return _conflict("cross", f"the filing states {tag} = {got[0]}, not {v}")
+    paid = col.fact("InterestPaidNet") or col.fact("InterestPaid")
+    if (
+        paid is not None
+        and paid[0]
+        and Decimal("0.8") <= abs(v) / abs(paid[0]) <= Decimal("1.25")
+    ):
+        return _agree("cross", f"interest paid {paid[0]} is within 25% of {v}")
+    return None
+
+
+def _cash(col: Column, v: Decimal, half: Decimal) -> dict[str, Any] | None:
+    # line by line, not one per tag: the beginning and ending balance lines share their tag
+    end = Column(col.st, col.ddate, 0)
+    for p in col.st.lines_on("CF"):
+        got = end.fact(p.tag)
+        if (
+            got is None
+            or not _rx(r"cash").search(p.label)
+            or _rx(r"beginning|increase|decrease").search(p.label)
+        ):
+            continue
+        if _close(v, got[0], half, got[1]):
+            return _agree("cross", f"the cash flow ends at '{p.label}' {got[0]}")
+    return None
+
+
+def _per_share(
+    col: Column, dp: str, v: Decimal, half: Decimal
+) -> dict[str, Any] | None:
+    kind = "Diluted" if "diluted" in dp else "Basic"
+    shares_tag = (
+        "WeightedAverageNumberOfDilutedSharesOutstanding"
+        if kind == "Diluted"
+        else "WeightedAverageNumberOfSharesOutstandingBasic"
+    )
+    income = col.fact("NetIncomeLoss")
+    other = (
+        col.fact(shares_tag)
+        if dp.endswith("_eps")
+        else col.fact(f"EarningsPerShare{kind}")
+    )
+    if income is None or other is None or v == 0 or other[0] == 0:
+        return None
+    per, shares = (v, other[0]) if dp.endswith("_eps") else (other[0], v)
+    if _close(
+        per * shares,
+        income[0],
+        Decimal("0.005") * abs(shares),
+        Decimal("0.03") * abs(income[0]),
+    ):
+        return _agree(
+            "identity", f"{kind.lower()} EPS x shares = net income {income[0]}"
+        )
+    return None  # preferred dividends and two-class EPS break the product without the value being wrong
+
+
+def check(
+    st: FilingStructure | None,
+    data_point: str,
+    value: Decimal | None,
+    period_end: date,
+    grain: str,
+) -> dict[str, Any]:
+    """The independent reading of one cell. `data_point` with or without the _resolved suffix."""
+    dp = data_point.removesuffix("_resolved").removesuffix("_sanity")
+    qtrs = GRAIN_QTRS.get(grain)
+    if st is None or value is None or qtrs is None:
+        return _res(
+            NO_CHECK, "none", "no filing structure, value or column for this cell"
+        )
+    ddate = fsn_ddate(period_end)
+    if not any(k[1] == ddate for k in st.num):
+        ddate = next((k[1] for k in st.num if fsn_end_matches(k[1], period_end)), ddate)
+    col = Column(st, ddate, qtrs)
+    v = value
+    half = _half_unit(v, None) if v == int(v) else Decimal("0.005")
+    # the shown value is stored at full precision; its own slack is at most one unit of what the filer printed
+    half = min(half, abs(v) / 2000) if v else half
+    out: dict[str, Any] | None = None
+    if dp in ("total_assets", "total_liabilities", "stockholders_equity"):
+        out = _bs(col, dp, v, half)
+    elif dp in _CF_SECTION:
+        out = _cf_section(col, dp, v, half)
+    elif dp == "net_income":
+        out = _net_income(col, v, half)
+    elif dp == "revenue":
+        out = _revenue(col, v, half)
+    elif dp in (
+        "gross_profit",
+        "operating_income",
+        "income_before_tax",
+        "income_tax_expense",
+    ):
+        out = _pl_identity(col, dp, v, half)
+    elif dp == "other_income_expense_net":
+        out = _other_income(col, v, half)
+    elif dp in _SECTION:
+        out = _section_sum(col, dp, v, half)
+    elif dp == "accounts_receivable":
+        out = _receivable(col, v, half)
+    elif dp == "cf_ar_change":
+        out = _ar_change(col, v, half)
+    elif dp == "interest_expense":
+        out = _interest_expense(col, v, half)
+    elif dp == "cash_and_equivalents":
+        out = _cash(col, v, half)
+    elif dp in (
+        "basic_eps",
+        "diluted_eps",
+        "weighted_basic_shares",
+        "weighted_diluted_shares",
+    ):
+        out = _per_share(col, dp, v, half)
+    return out or _res(
+        NO_CHECK,
+        "none",
+        f"the filing offers no independent route to {dp} for this column",
+    )
+
+
+def apply_independent(
+    proofs: Iterable[Any], structures: dict[str, FilingStructure], mode: str
+) -> dict[str, int]:
+    """Record the independent reading on every PROVEN proof that does not carry one. `mode` is the flag's (common/
+    rule_flags): off does nothing; dry_run records it, with what `on` would do, and changes no verdict; on turns a
+    conflict into DISAGREE. A cell nothing can test stays PROVEN and says no_independent_check. Returns the counts by
+    status."""
+    counts: dict[str, int] = {}
+    if mode == OFF:
+        return counts
+    for p in proofs:
+        if p.verdict != "PROVEN" or RULE_KEY in p.checks:
+            continue
+        s = p.shown
+        if s.is_derived:
+            got = _res(
+                NO_CHECK,
+                "none",
+                "a derived period is printed by no column of the filing",
+            )
+        elif not s.value:
+            got = _res(NO_CHECK, "none", "a zero is not testable by arithmetic")
+        else:
+            got = check(
+                structures.get(s.accession),
+                s.data_point_name,
+                s.value,
+                s.period_end,
+                s.period_grain,
+            )
+        conflict = got["status"] == CONFLICT
+        got["mode"] = mode
+        got["would_verdict"] = "DISAGREE" if conflict else p.verdict
+        p.checks[RULE_KEY] = got
+        if conflict and mode == ON:
+            p.verdict, p.reason_code, p.reason_text = (
+                "DISAGREE",
+                CONFLICT_REASON,
+                got["why"],
+            )
+        counts[got["status"]] = counts.get(got["status"], 0) + 1
+    return counts

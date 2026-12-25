@@ -367,7 +367,7 @@ Resolver resolver-all110-.95. 41 elements named in this card have library knowle
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+5 more)
 - **Data point:** operating_income; other_income_expense_net; income_before_tax; operating_expenses; revenue; gross_profit
 - **Rules:** C13; resolver functions resolve
-- **Evidence:** 3827 companies, 36945 served, 34797 proven, 151 certified cells; last verified 2026-11-15
+- **Evidence:** 3827 companies, 36936 served, 34797 proven, 151 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 252 open hit(s) at 34 companies, e.g. ADAM income_before_tax 2019-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (252)
 
@@ -376,7 +376,7 @@ Resolver resolver-all110-.95. 41 elements named in this card have library knowle
 - **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.; revenue: Total revenues (net sales) for the period as printed: the top line of the income statement, after returns and allowances (+2 more)
 - **Data point:** sbc; operating_expenses; revenue; polarity sbc:positive; role sbc:primary#1
 - **Rules:** X66; X156; K24; K25; resolver functions apply_sbc_award_members; member_facts; resolve_cf
-- **Evidence:** 3999 companies, 35623 served, 4504 proven, 166 certified cells; last verified 2026-11-15
+- **Evidence:** 3999 companies, 35621 served, 4504 proven, 166 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -385,7 +385,7 @@ Resolver resolver-all110-.95. 41 elements named in this card have library knowle
 - **Data point definition:** capex: Payments for property, plant and equipment incl. capitalized software, leased fleets, turnarounds, construction in progress and REIT tenant improvements;  excludes oil and gas property and acreage acquisitions (founder 2026-11-04). [not applicable: insurer,bdc]
 - **Data point:** capex; polarity capex:positive; role capex:primary#1
 - **Rules:** K03; K04; K05; K06; K07; K08; K09; K40; family resolve_cf.CAPEX; resolve_all.NARROW[capex]
-- **Evidence:** 3534 companies, 30372 served, 17784 proven, 149 certified cells; last verified 2026-11-15
+- **Evidence:** 3534 companies, 30373 served, 17784 proven, 149 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -394,7 +394,7 @@ Resolver resolver-all110-.95. 41 elements named in this card have library knowle
 - **Data point definition:** cash_paid_for_interest: Cash paid for interest, net of amounts capitalized (InterestPaidNet).
 - **Data point:** cash_paid_for_interest; polarity cash_paid_for_interest:positive; role cash_paid_for_interest:primary#1
 - **Rules:** K35
-- **Evidence:** 3771 companies, 27270 served, 1627 proven, 159 certified cells; last verified 2026-11-15
+- **Evidence:** 3771 companies, 27269 served, 1627 proven, 159 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -403,7 +403,7 @@ Resolver resolver-all110-.95. 41 elements named in this card have library knowle
 - **Data point definition:** cf_ap_change: Cash-flow change in accounts payable, raw XBRL sign.; cf_ar_change: Cash-flow change in accounts receivable, raw XBRL sign.
 - **Data point:** cf_ar_change; cf_ap_change; polarity cf_ar_change:raw; role cf_ar_change:primary#1
 - **Rules:** K30; family resolve_cf.WC[cf_ar_change]; resolve_all.NARROW[cf_ar_change]
-- **Evidence:** 2821 companies, 24427 served, 2643 proven, 134 certified cells; last verified 2026-11-15
+- **Evidence:** 2821 companies, 24428 served, 2643 proven, 134 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P06 own_10k_year_hidden: 1 open hit(s) at 1 companies, e.g. NEE cf_ar_change 2015-12-31 (export) (pattern_hits.csv); pattern P07 line_double_count: 6 open hit(s) at 1 companies, e.g. IPSI cf_ap_change 2019-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (6); P06 (1)
 
@@ -421,7 +421,7 @@ Resolver resolver-all110-.95. 41 elements named in this card have library knowle
 - **Data point definition:** cash_paid_for_income_taxes: Cash paid for income taxes, net of refunds, as printed.
 - **Data point:** cash_paid_for_income_taxes; polarity cash_paid_for_income_taxes:signed; role cash_paid_for_income_taxes:primary#1
 - **Rules:** K32; K34; K33
-- **Evidence:** 3489 companies, 21506 served, 1547 proven, 124 certified cells; last verified 2026-11-15
+- **Evidence:** 3490 companies, 21509 served, 1547 proven, 124 certified cells; last verified 2026-11-15
 - **Known problems:** filer XBRL error 0000040545-17-000010: GE FY2016 10-K R7.htm statement of cash flows: Cash recovered (paid) during the year for income taxes (7,469): 7,469 paid;  IncomeTaxesPaidNet is positive for ta; filer XBRL error 0000040545-16-000145: GE FY2016 10-K R7.htm (0000040545-17-000010) prints the FY2015 column: Cash recovered (paid) during the year for income taxes (2,486): 2,486 paid;  the FY2015 10 (+2 more)
 - **Pattern hits:** none
 
@@ -429,8 +429,8 @@ Resolver resolver-all110-.95. 41 elements named in this card have library knowle
 - **Meaning:** Depreciation, Depletion and Amortization (us-gaap, duration, debit). The aggregate expense recognized in the current period that allocates the cost of tangible assets, intangible assets, or depleting assets to periods that benefit from use of the assets.
 - **Data point definition:** amortization_of_intangibles: Amortization of acquired finite-lived intangible assets for the period (face line, cash-flow line or note).; cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc] (+6 more)
 - **Data point:** depreciation_and_amortization; operating_expenses; amortization_of_intangibles; cost_of_revenue; revenue; gross_profit; other_income_expense_net; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:primary-part#1; depreciation_and_amortization:primary#4
-- **Rules:** I43; I44; I45; I46; I47; I48; I49; I50; family resolve_all.NARROW[depreciation_and_amortization]
-- **Evidence:** 2529 companies, 21138 served, 10498 proven, 94 certified cells; last verified 2026-11-15
+- **Rules:** X172; I43; I44; I45; I46; I47; I48; I49; I50; family resolve_all.NARROW[depreciation_and_amortization]
+- **Evidence:** 2529 companies, 21139 served, 10498 proven, 94 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P06 own_10k_year_hidden: 12 open hit(s) at 1 companies, e.g. CSCO depreciation_and_amortization 2015-07-25 (export) (pattern_hits.csv); pattern P07 line_double_count: 58 open hit(s) at 15 companies, e.g. ADMT amortization_of_intangibles 2025-03-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (58); P06 (12)
 
@@ -439,7 +439,7 @@ Resolver resolver-all110-.95. 41 elements named in this card have library knowle
 - **Data point definition:** cf_inventory_change: Cash-flow change in inventories, raw XBRL sign.
 - **Data point:** cf_inventory_change; polarity cf_inventory_change:raw; role cf_inventory_change:primary#1
 - **Rules:** none; family resolve_cf.WC[cf_inventory_change]
-- **Evidence:** 2279 companies, 20953 served, 2794 proven, 172 certified cells; last verified 2026-11-15
+- **Evidence:** 2278 companies, 20950 served, 2794 proven, 172 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -448,7 +448,7 @@ Resolver resolver-all110-.95. 41 elements named in this card have library knowle
 - **Data point definition:** cf_ap_change: Cash-flow change in accounts payable, raw XBRL sign.
 - **Data point:** cf_ap_change; polarity cf_ap_change:raw; role cf_ap_change:primary#1
 - **Rules:** none; family resolve_cf.WC[cf_ap_change]; resolve_all.NARROW[cf_ap_change]
-- **Evidence:** 2286 companies, 18982 served, 2226 proven, 134 certified cells; last verified 2026-11-15
+- **Evidence:** 2286 companies, 18985 served, 2226 proven, 134 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -466,7 +466,7 @@ Resolver resolver-all110-.95. 41 elements named in this card have library knowle
 - **Data point definition:** dividends_paid: Cash dividends paid to common shareholders.
 - **Data point:** dividends_paid; polarity dividends_paid:positive; role dividends_paid:primary#1
 - **Rules:** K23; K17; K18; K19; K20; K21; K22; resolver functions apply_note_split; family resolve_all.NARROW[dividends_paid]
-- **Evidence:** 1120 companies, 10344 served, 18541 proven, 82 certified cells; last verified 2026-11-15
+- **Evidence:** 1120 companies, 10345 served, 18541 proven, 82 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -474,8 +474,8 @@ Resolver resolver-all110-.95. 41 elements named in this card have library knowle
 - **Meaning:** Depreciation (us-gaap, duration, debit). The amount of expense recognized in the current period that reflects the allocation of the cost of tangible assets over the assets' useful lives. Includes production and non-production related depreciation.
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers). (+1 more)
 - **Data point:** depreciation_and_amortization; operating_expenses; cost_of_revenue; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:primary-part#7; depreciation_and_amortization:primary-part#8; depreciation_and_amortization:primary#10
-- **Rules:** X86; I44; I49; I43; I45; I46; I47; I48; I50; resolver functions resolve_da; apply_label_beyond
-- **Evidence:** 1354 companies, 8903 served, 449 proven, 0 certified cells; last verified 2026-11-15
+- **Rules:** X86; X172; I44; I49; I43; I45; I46; I47; I48; I50; resolver functions resolve_da; apply_label_beyond
+- **Evidence:** 1354 companies, 8904 served, 449 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 1 companies, e.g. GOOG depreciation_and_amortization 2021-12-31 (export) (pattern_hits.csv); pattern P06 own_10k_year_hidden: 26 open hit(s) at 3 companies, e.g. ACN depreciation_and_amortization 2020-08-31 (export) (pattern_hits.csv); pattern P07 line_double_count: 8 open hit(s) at 2 companies, e.g. LNZA depreciation_and_amortization 2022-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P06 (26); P07 (8); P05 (2)
 
@@ -484,7 +484,7 @@ Resolver resolver-all110-.95. 41 elements named in this card have library knowle
 - **Data point definition:** dividends_paid: Cash dividends paid to common shareholders.
 - **Data point:** dividends_paid; polarity dividends_paid:positive; role dividends_paid:primary#2
 - **Rules:** X141; K17; K18; K19; K20; K21; K22; K23
-- **Evidence:** 1042 companies, 7301 served, 11139 proven, 96 certified cells; last verified 2026-11-15
+- **Evidence:** 1042 companies, 7300 served, 11139 proven, 96 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces DividendPaymentRestrictionsScheduleAmountsPaid@2013
@@ -503,7 +503,7 @@ Resolver resolver-all110-.95. 41 elements named in this card have library knowle
 - **Data point definition:** income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax).; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income. (+1 more)
 - **Data point:** other_income_expense_net; operating_expenses; income_before_tax
 - **Rules:** none
-- **Evidence:** 1276 companies, 4548 served, 8 proven, 3 certified cells; last verified 2026-11-15
+- **Evidence:** 1278 companies, 4556 served, 8 proven, 3 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces GainLossOnNonRecourseDebt@2022; GainsLossesOnRecourseDebt@2022
@@ -513,7 +513,7 @@ Resolver resolver-all110-.95. 41 elements named in this card have library knowle
 - **Data point definition:** capex: Payments for property, plant and equipment incl. capitalized software, leased fleets, turnarounds, construction in progress and REIT tenant improvements;  excludes oil and gas property and acreage acquisitions (founder 2026-11-04). [not applicable: insurer,bdc]
 - **Data point:** capex; polarity capex:positive; role capex:primary#2
 - **Rules:** K40; K03; K04; K05; K06; K07; K08; K09; family resolve_cf.CAPEX
-- **Evidence:** 574 companies, 3980 served, 3309 proven, 25 certified cells; last verified 2026-11-15
+- **Evidence:** 574 companies, 3979 served, 3309 proven, 25 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -522,7 +522,7 @@ Resolver resolver-all110-.95. 41 elements named in this card have library knowle
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+4 more)
 - **Data point:** operating_expenses; revenue; cost_of_revenue; gross_profit; operating_income
 - **Rules:** X117; I09; resolver functions apply_cost_and_opex
-- **Evidence:** 653 companies, 2778 served, 190 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 652 companies, 2771 served, 190 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces DevelopmentStageEnterpriseCumulativeExpense@2012
@@ -532,7 +532,7 @@ Resolver resolver-all110-.95. 41 elements named in this card have library knowle
 - **Data point definition:** amortization_of_intangibles: Amortization of acquired finite-lived intangible assets for the period (face line, cash-flow line or note).; depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers). (+2 more)
 - **Data point:** depreciation_and_amortization; operating_expenses; other_income_expense_net; amortization_of_intangibles; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:combined#1
 - **Rules:** I43; I44; I45; I46; I47; I48; I49; I50
-- **Evidence:** 294 companies, 2180 served, 943 proven, 20 certified cells; last verified 2026-11-15
+- **Evidence:** 293 companies, 2169 served, 943 proven, 20 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -577,7 +577,7 @@ Resolver resolver-all110-.95. 41 elements named in this card have library knowle
 - **Data point definition:** income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax).; net_income: Net income attributable to the parent (common and preferred holders) as printed. (+4 more)
 - **Data point:** net_income; revenue; other_income_expense_net; income_before_tax; operating_income
 - **Rules:** X77; X140; F03; F04; resolver functions run
-- **Evidence:** 223 companies, 822 served, 1314 proven, 11 certified cells; last verified 2026-11-15
+- **Evidence:** 223 companies, 827 served, 1314 proven, 11 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToEarningsNet@2013; CashFlowHedgeGainReclassifiedToEarnings@2013; CashFlowHedgeLossReclassifiedToEarnings@2013; CumulativeEffectOfChangeInAccountingPrincipleTabularPresentationByFinancialStatementLineItemAdjustmentAmount@2012 (+8 more)

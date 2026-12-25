@@ -939,6 +939,40 @@ def test_rule_changes_emits_only_changed_companies(lake, tmp_path):
     assert lake.execute("select cik from ops.pipeline_event").fetchall() == [("111",)]
 
 
+def test_rule_changes_takes_more_companies_than_the_flow_matrix_cap(lake, tmp_path):
+    """2026-12-25: 277 changed companies exceeded top100_changed.py's default cap of 256, the producer raised and every full
+    plan died before the sweep, so no dead letter was re-queued."""
+    root = Path(__file__).parents[3]
+    r = tmp_path / "r"
+    (r / "scripts/ci").mkdir(parents=True)
+    (r / "scripts/ci/top100_changed.py").write_text(
+        (root / "scripts/ci/top100_changed.py").read_text()
+    )
+    (r / "data-team/strategy").mkdir(parents=True)
+    ms = [cohort.Member(i, f"T{i}", i, str(i)) for i in range(1, 301)]
+    (r / "data-team/strategy/top100-coverage-summary.csv").write_text(
+        "rank,ticker,company_id\n" + "".join(f"{i},T{i},{i}\n" for i in range(1, 301))
+    )
+    rd = r / "data-team/tags/line_map"
+    rd.mkdir(parents=True)
+    g = lambda *a: subprocess.run(
+        ["git", *a], cwd=r, check=True, capture_output=True, text=True
+    ).stdout.strip()  # noqa: E731
+    g("init", "-q")
+    g("config", "user.email", "t@t")
+    g("config", "user.name", "t")
+    g("add", "-A")
+    g("commit", "-qm", "a")
+    base = g("rev-parse", "HEAD")
+    hdr = "cik,ticker,data_point,period_end,grain,value\n"
+    for i in range(1, 301):
+        (rd / f"T{i}.csv").write_text(hdr + f"{i},T{i},x,2024-12-31,FY,1\n")
+    g("add", "-A")
+    g("commit", "-qm", "b")
+    out = producers.rule_changes(lake, ms, base, g("rev-parse", "HEAD"), r)
+    assert out["company_events"] == 300
+
+
 # ---- publish script ----------------------------------------------------------------------------------------------
 def _load_publish():
     import importlib.util
@@ -1002,7 +1036,9 @@ def test_publish_commits_only_named_files_and_retries_the_push(tmp_path, monkeyp
         return real_git(repo_, *a, check=check)
 
     pub_mod.git = racing_git
-    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "step_output"))  # the dispatch of the judge reads it
+    monkeypatch.setenv(
+        "GITHUB_OUTPUT", str(tmp_path / "step_output")
+    )  # the dispatch of the judge reads it
     out = pub_mod.publish(
         repo, tmp_path / "parts", "run-url", retries=3, sleep=lambda s: None
     )
@@ -1239,6 +1275,16 @@ def test_reprove_plans_proof_only_items_with_at_most_four_shards(
     assert json.loads(capsys.readouterr().out)["events_new"] == 0  # idempotent
 
 
+CHECKS = "scrooner_pipeline.fsn_store.checks"
+
+
+def _refreshed(cmd) -> str:
+    """The summary line the filing-check refresh prints (stage 4 refuses to prove without it)."""
+    if CHECKS not in cmd:
+        return ""
+    return f"filing-check refresh {cmd[cmd.index('--company-ids') + 1]}: {{}}\n"
+
+
 def test_proof_only_items_run_stage_4_only_and_write_no_served_values(
     lake, monkeypatch, tmp_path, capsys
 ):
@@ -1248,7 +1294,7 @@ def test_proof_only_items_run_stage_4_only_and_write_no_served_values(
 
     def run_cmd(cmd, *, log, env=None, cwd=None, timeout=0):
         cmds.append(cmd)
-        return 0, 'cell-proof: {"cells": 3}\n'
+        return 0, _refreshed(cmd) + 'cell-proof: {"cells": 3}\n'
 
     members = {m.cik: m for m in ms}
     r = stages.FlowRunner(lake, members, tmp_path / "out", root=tmp_path, run=run_cmd)
@@ -1267,9 +1313,23 @@ def test_proof_only_items_run_stage_4_only_and_write_no_served_values(
     osh = [c for c in cmds if "scripts/ci/top100_open_shown.py" in c]
     assert len(cov) == 2 and all("--write-display-state" in c for c in cov)
     assert len(osh) == 2
+    # and starts with the company's filing-check refresh: the proof never reads stale fsn.filing_check rows
     assert [
-        ("p" if "scrooner-proof" in c else "c" if c in cov else "o") for c in cmds
-    ] == list("pcopco")
+        (
+            "r"
+            if CHECKS in c
+            else "p"
+            if "scrooner-proof" in c
+            else "c"
+            if c in cov
+            else "o"
+        )
+        for c in cmds
+    ] == list("rpcorpco")
+    for refresh, proof in zip(cmds[0::4], cmds[1::4]):
+        assert "--apply" in refresh and "--statement-timeout" in refresh
+        cid = int(refresh[refresh.index("--company-ids") + 1])
+        assert members[proof[proof.index("--ciks") + 1]].company_id == cid
     assert not any(
         "top100_flow.sh" in " ".join(c) or "scrooner-fsn" in " ".join(c) for c in cmds
     )
@@ -1284,6 +1344,36 @@ def test_proof_only_items_run_stage_4_only_and_write_no_served_values(
     assert lake.execute("select count(*) from ops.certify_request").fetchone()[0] == 0
 
 
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        (
+            1,
+            "psycopg.errors.QueryCanceled: canceling statement due to statement timeout",
+        ),
+        (1, "KeyError: 'DATABASE_URL'"),
+        (124, "command timed out (ReadTimeout)"),
+        (0, "nothing was refreshed\n"),
+    ],
+)
+def test_proof_only_never_proves_when_the_filing_check_refresh_fails(
+    lake, monkeypatch, tmp_path, outcome
+):
+    ms, a, cli = _reprove(lake, monkeypatch, n_members=1)
+    cli.cmd_reprove(a, lake)
+    cmds = []
+
+    def run_cmd(cmd, *, log, env=None, cwd=None, timeout=0):
+        cmds.append(cmd)
+        return outcome if CHECKS in cmd else (0, "cell-proof: {}\n")
+
+    r = stages.FlowRunner(
+        lake, {m.cik: m for m in ms}, tmp_path / "out", root=tmp_path, run=run_cmd
+    )
+    assert loop(lake, r, proof_only=True)["done"] == 0
+    assert cmds and all(CHECKS in c for c in cmds)  # no proof, no display refresh
+
+
 def test_proof_only_fails_when_the_display_refresh_fails(lake, monkeypatch, tmp_path):
     """A re-prove that wrote verdicts but could not refresh cell_display_state is not done: the counts would not move."""
     ms, a, cli = _reprove(lake, monkeypatch, n_members=1)
@@ -1292,7 +1382,7 @@ def test_proof_only_fails_when_the_display_refresh_fails(lake, monkeypatch, tmp_
     def run_cmd(cmd, *, log, env=None, cwd=None, timeout=0):
         if "pipeline/scripts/top100_coverage.py" in cmd:
             return 1, "ValueError: bad input"
-        return 0, "cell-proof: {}\n"
+        return 0, _refreshed(cmd) + "cell-proof: {}\n"
 
     r = stages.FlowRunner(
         lake, {m.cik: m for m in ms}, tmp_path / "out", root=tmp_path, run=run_cmd
@@ -1312,15 +1402,15 @@ def test_proof_failure_with_ssl_drop_is_transient_and_retried(
         return (
             (1, "psycopg.OperationalError: SSL SYSCALL error: EOF detected")
             if n["c"] == 1
-            else (0, "cell-proof: {}\n")
+            else (0, _refreshed(cmd) + "cell-proof: {}\n")
         )
 
     r = stages.FlowRunner(
         lake, {m.cik: m for m in ms}, tmp_path / "out", root=tmp_path, run=run_cmd
     )
     assert (
-        loop(lake, r, proof_only=True)["done"] == 1 and n["c"] == 4
-    )  # proof x2, coverage, open-shown
+        loop(lake, r, proof_only=True)["done"] == 1 and n["c"] == 5
+    )  # refresh x2 (one dropped), proof, coverage, open-shown
 
 
 def test_reconnecting_connection_survives_a_dropped_backend(
@@ -1444,16 +1534,14 @@ def test_only_stale_flag_reaches_the_proof_command(lake, monkeypatch, tmp_path, 
 
     def run_cmd(cmd, *, log, env=None, cwd=None, timeout=0):
         cmds.append(cmd)
-        return 0, "cell-proof: {}\n"
+        return 0, _refreshed(cmd) + "cell-proof: {}\n"
 
     r = stages.FlowRunner(
         lake, {m.cik: m for m in ms}, tmp_path / "out", root=tmp_path, run=run_cmd
     )
-    assert (
-        loop(lake, r, proof_only=True)["done"] == 1
-        and "--only-stale" in cmds[0]
-        and "--full" in cmds[0]
-    )
+    assert loop(lake, r, proof_only=True)["done"] == 1
+    proof = next(c for c in cmds if "scrooner-proof" in c)
+    assert "--only-stale" in proof and "--full" in proof
 
 
 def _cell_proof_table(lake):
@@ -1506,7 +1594,7 @@ def test_a_new_rule_reaches_cells_judged_before_it_existed(lake, monkeypatch, tm
 
     def run_cmd(cmd, *, log, env=None, cwd=None, timeout=0):
         cmds.append(cmd)
-        return 0, "cell-proof: {}\n"
+        return 0, _refreshed(cmd) + "cell-proof: {}\n"
 
     members = {
         "111": cohort.Member(1, "AAA", 1, "111"),
@@ -3254,9 +3342,7 @@ def test_sweep_closes_queue_rows_of_dead_letters_resolved_elsewhere(conn):
     assert conn.execute(open_rows).fetchone()[0] == 0
 
 
-def test_sweep_promotes_a_reprove_queued_while_it_was_planning(
-    conn, monkeypatch
-):
+def test_sweep_promotes_a_reprove_queued_while_it_was_planning(conn, monkeypatch):
     """A re-prove queued between the sweep reading the blocked companies and planning one of them (it once raised
     AttributeError). The sweep's full-flow event now upgrades that queued item: one pass serves both."""
     real = planner.emit_event
@@ -3287,6 +3373,29 @@ def test_db_transient_dead_letter_does_not_hold_a_newer_item(conn):
         "values ('1', 3, '{new_filing}', '{}', md5('n') || md5('n'))"
     )
     assert worker.claim(conn, who="w") is not None
+
+
+@pytest.mark.parametrize("queued_proof_only", [False, True])
+def test_sweep_folds_a_dead_letter_into_an_item_queued_before_it(
+    conn, queued_proof_only
+):
+    """An event that arrives while an item runs queues a second item. When the first then dies on infrastructure, the
+    second is older than the dead letter: never claimed (DEAD_LETTER_OPEN) and, having a queued item, never re-queued."""
+    _transient_dead(conn)
+    vs = {"new_filing": [{"proof_only": True} if queued_proof_only else {"a": 1}]}
+    conn.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, created_at) "
+        "values ('1', %s, '{new_filing}', %s::jsonb, md5('o') || md5('o'), now() - interval '8 hour')",
+        (4 if queued_proof_only else 3, json.dumps(vs)),
+    )
+    assert worker.claim(conn, who="w") is None  # stuck
+    assert planner.requeue_transient_dead(conn, {"1"}) == 1
+    item = worker.claim(conn, who="w")
+    assert item is not None and item.from_stage == 3
+    assert item.causes == ["new_filing", "rule_version"]
+    assert not has_flag(item.versions, "proof_only")
+    assert item.versions["rule_version"] == [{"manual": "x"}]
+    assert conn.execute("select count(*) from ops.work_item").fetchone()[0] == 2
 
 
 @pytest.mark.parametrize("write", ["checkpoint", "finish", "fail"])

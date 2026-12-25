@@ -1,7 +1,8 @@
 """Top-100 coverage report: the work queue for every session (read-only on the database).
 
 One row per (company, template data point, fiscal year FY2015..latest FY) for ranks 1-100 of
-doc/data-moat/team/top1000/shards.csv by default; `ranks` (main) or `company_ids` widens the set to any rank of the
+the rank source (orchestrator/cohort.rank_source_path) by default; `ranks` (main) or `company_ids` widens the set to any
+rank of the
 rank source (any CSV with rank, ticker, company_id columns), built in chunks of CHUNK companies. Each cell is exactly one class:
 
   PROVEN     served value and the latest analytics.cell_proof verdict (basis='latest') is PROVEN for that value
@@ -909,7 +910,7 @@ def load_top(
                         int(r["rank"]),
                         r["ticker"],
                         int(r["company_id"]),
-                        (r.get("excluded") or "").strip(),
+                        (r.get("excluded") or "").strip().removeprefix("excluded:"),
                     )
                 )
     return sorted(out, key=lambda c: c.rank)
@@ -1091,6 +1092,35 @@ def load_current_proofs(
             elif stale is not None:
                 stale[(row[0], row[1], row[2], row[3])] = stale_rules(row[13])
     return proofs
+
+
+# one statement per batch keeps every read bounded: the latest-basis blank rows of 100 companies are ~1.35M random heap
+# reads, which passed the 10 minute statement_timeout under load (runs 51682187348, 51771537990)
+BLANK_BATCH = 5
+# the accessions one derived-part fact read asks for (run 51637341063: one read over every accession passed 60s)
+FACT_BATCH = 50
+
+
+def load_latest_blanks(
+    conn: Any, ids: list[int], names: list[str]
+) -> dict[tuple[int, str, date, date], tuple]:
+    """(company, data point, start, end) -> (state, reason_code, reason_text, defect_class) of the cell's newest
+    latest-basis cell_blank_reason row. Read BLANK_BATCH companies at a time; a key holds its company, so batching
+    cannot change which row is newest."""
+    blanks: dict[tuple[int, str, date, date], tuple] = {}
+    for i in range(0, len(ids), BLANK_BATCH):
+        for row in conn.execute(
+            """select distinct on (company_id, data_point_name, period_start, period_end)
+                      company_id, data_point_name, period_start, period_end, state, reason_code, reason_text,
+                      defect_class
+               from analytics.cell_blank_reason
+               where company_id = any(%s) and data_point_name = any(%s) and basis = 'latest'
+                 and period_grain in ('FY', 'I') and period_end >= %s
+               order by company_id, data_point_name, period_start, period_end, created_at desc, id desc""",
+            (ids[i : i + BLANK_BATCH], names, date(FIRST_FY - 1, 1, 1)),
+        ).fetchall():
+            blanks[(row[0], row[1], row[2], row[3])] = row[4:]
+    return blanks
 
 
 def _statement_pages(
@@ -1305,18 +1335,7 @@ def build_rows(
         served_fact_id[(cid, name, s, e)] = fid
     stale: dict[tuple[int, str, date, date], list[str]] = {}
     proofs = load_current_proofs(conn, ids, names, stale)
-    blanks: dict[tuple[int, str, date, date], tuple] = {}
-    for row in conn.execute(
-        """select distinct on (company_id, data_point_name, period_start, period_end)
-                  company_id, data_point_name, period_start, period_end, state, reason_code, reason_text,
-                  defect_class
-           from analytics.cell_blank_reason
-           where company_id = any(%s) and data_point_name = any(%s) and basis = 'latest'
-             and period_grain in ('FY', 'I') and period_end >= %s
-           order by company_id, data_point_name, period_start, period_end, created_at desc, id desc""",
-        (ids, names, date(FIRST_FY - 1, 1, 1)),
-    ).fetchall():
-        blanks[(row[0], row[1], row[2], row[3])] = row[4:]
+    blanks = load_latest_blanks(conn, ids, names)
     tagmap = _load_tagmap(conn, ids)
 
     # the company's CURRENT sector template (latest effective_from <= today): data point -> in_template
@@ -2934,7 +2953,14 @@ def load_derived_part_facts(conn: Any, rows: list[dict[str, Any]]) -> list[Any]:
     accs, tags = derived_parts_needs(rows)
     if not accs:
         return []
-    return SqlFactSource(conn, timeout_ms=60000).facts(accs, tags)
+    source = SqlFactSource(conn, timeout_ms=60000)
+    ordered = sorted(accs)
+    # a fact belongs to one accession, so the batches' rows are exactly the one-read rows
+    return [
+        f
+        for i in range(0, len(ordered), FACT_BATCH)
+        for f in source.facts(ordered[i : i + FACT_BATCH], tags)
+    ]
 
 
 NO_REGISTRY_STEP = "no_registry_step"
@@ -4381,7 +4407,7 @@ def universe(
 
 
 def select_companies(
-    companies: list[Company], company_ids: list[int] | None
+    companies: list[Company], company_ids: list[int] | None, scope: str = "the rank set"
 ) -> list[Company]:
     """The companies to export: all of them, or only `company_ids` (every id must be in the list; rank order kept).
 
@@ -4395,7 +4421,7 @@ def select_companies(
     missing = sorted(wanted - known)
     if missing:
         raise SystemExit(
-            f"company ids not in the rank set ({len(companies)} companies): {missing}"
+            f"company ids not in {scope} ({len(companies)} companies): {missing}"
         )
     return [c for c in companies if c.company_id in wanted]
 
@@ -4415,7 +4441,10 @@ def main(
     stdout, never written to the committed CSVs."""
     from scrooner_pipeline.db.connection import get_connection
 
-    companies = select_companies(universe(shards, n, ranks, company_ids), company_ids)
+    scope = f"ranks {ranks[0]}-{ranks[1]} of {shards}" if ranks else str(shards)
+    companies = select_companies(
+        universe(shards, n, ranks, company_ids), company_ids, scope
+    )
     now = datetime.now(timezone.utc)
     with get_connection() as conn:
         conn.execute("set transaction read only")

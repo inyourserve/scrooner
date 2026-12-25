@@ -9,7 +9,8 @@ and scripts/ci/top100_coverage_merge.py merges them into the committed files. An
 --company-ids-csv reads the ids from a CSV's company_id column (a universe file).
 --ranks N-M exports ranks N..M of the rank source (default: ranks 1-100, the hourly behavior). With --company-ids the
 ids must fall inside the ranks.
---rank-source is any CSV with rank, ticker, company_id columns (default doc/data-moat/team/top1000/shards.csv).
+--rank-source is any CSV with rank, ticker, company_id columns (default orchestrator/cohort.rank_source_path: the one
+rank source, universe_5000.csv, or TOP100_RANK_SOURCE).
 --no-quarters skips the quarter cells (grain Q, build_quarter_rows); by default they are built, counted on stdout and handed
 to the display-state writer with the FY and I cells (written once pending 0144 admits grain Q).
 Logic and class definitions: scrooner_pipeline/mapper/top100_coverage.py."""
@@ -22,8 +23,10 @@ from scrooner_pipeline.mapper.top100_coverage import (
     main,
     parse_ranks,
 )
+from scrooner_pipeline.orchestrator.cohort import rank_source_path
 
-RANK_SOURCE = Path("doc/data-moat/team/top1000/shards.csv")
+# relative: the script runs from the repo root
+RANK_SOURCE = rank_source_path(Path())
 
 
 def parse_ids(raw: str) -> list[int]:

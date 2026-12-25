@@ -364,6 +364,8 @@ def test_scoped_write_rewrites_a_row_that_judged_another_value():
                     {"rules": rules_used(fresh.shown, fresh.checks)},
                     Decimal(60_537 * M),
                     A,
+                    fresh.verdict,
+                    fresh.reason_code,
                 ),
                 (
                     2,
@@ -375,6 +377,8 @@ def test_scoped_write_rewrites_a_row_that_judged_another_value():
                     {"rules": rules_used(same.shown, same.checks)},
                     Decimal(100 * M),
                     A,
+                    same.verdict,
+                    same.reason_code,
                 ),
             ]
 

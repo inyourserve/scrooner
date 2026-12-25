@@ -172,7 +172,19 @@ def rule_changes(
 ) -> dict[str, int]:
     """rule_version events for the companies whose resolver rows changed between two git shas (read-only git)."""
     out = subprocess.run(
-        [sys.executable, "-I", "scripts/ci/top100_changed.py", "companies", base, head],
+        [
+            sys.executable,
+            "-I",
+            "scripts/ci/top100_changed.py",
+            "companies",
+            base,
+            head,
+            # the script's default cap is the flow matrix's limit (256). The planner only queues items, and this producer
+            # raising killed the whole plan: 2026-12-25, 277 changed companies, every full plan from 14:46 on stopped
+            # before the sweep, so no dead letter was re-queued
+            "--max",
+            str(sys.maxsize),
+        ],
         cwd=root,
         capture_output=True,
         text=True,
