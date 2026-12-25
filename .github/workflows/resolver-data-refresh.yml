@@ -114,14 +114,16 @@ jobs:
           case "$EV" in push) MODE=push;; workflow_run) MODE=extract;; *) MODE=dispatch;; esac
           CHANGED=""
           if [ "$MODE" = push ] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-            CHANGED=$(git diff --name-only "$BEFORE_SHA" "$HEAD_SHA" -- data-team/strategy/open-shown-fixes | tr '\n' ',')
+            git diff --name-only "$BEFORE_SHA" "$HEAD_SHA" -- data-team/strategy/open-shown-fixes > "$RUNNER_TEMP/changed.txt"
+            CHANGED=$(tr '\n' ',' < "$RUNNER_TEMP/changed.txt")
           fi
           XCIKS=""
           if [ "$MODE" = extract ]; then
             gh run download "$IN_EXTRACT" --repo "$REPO" -n "standard-extract-$IN_EXTRACT" -D "$W/ext-$IN_EXTRACT"
             XCIKS=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['ciks'])" "$W/ext-$IN_EXTRACT/manifest.json")
           fi
-          python3 "$T" prepare --work "$W/plan" --mode "$MODE" --changed "$CHANGED" --extract-ciks "$XCIKS" --tickers "$IN_TICKERS" | tee "$W/plan.txt"
+          python3 "$T" prepare --work "$W/plan" --mode "$MODE" --changed "$CHANGED" --extract-ciks "$XCIKS" --tickers "$IN_TICKERS" > "$W/plan.txt"
+          cat "$W/plan.txt"
           git checkout -q -- data-team/tags/line_map
           SCOPE=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(','.join(d['tickers']))" "$W/plan/scope.json")
           SCIKS=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(','.join(c.lstrip('0') for c in d['ciks']))" "$W/plan/scope.json")
@@ -170,6 +172,7 @@ jobs:
             echo "dispatched $EXW run $XID for ${N} companies, ${SHARDS} shards; waiting (cap 150 min)" | tee -a "$GITHUB_STEP_SUMMARY"
             ST=""
             for i in $(seq 1 150); do
+              # tolerated: a failed poll reads unknown; the capped loop polls again and fails the step if it never completes
               ST=$(gh run view "$XID" --repo "$REPO" --json status,conclusion --jq '.status + "/" + .conclusion' || echo "unknown/")
               case "$ST" in completed/*) break;; esac
               sleep 60
@@ -183,6 +186,7 @@ jobs:
           echo "run=$RUN" >> "$GITHUB_OUTPUT"
           # prefetch: the next batch's extract runs (DB) while this run fetches SEC evidence; never fatal
           if [ "$MODE" = dispatch ] && [ -n "$IN_QUEUE" ] && ! busy; then
+            # tolerated: prefetch only: the next run dispatches its own extract when none covers it
             NX=$(python3 "$T" next-batch --queue "$IN_QUEUE" --size "$BATCH" | python3 -c "import json,sys; print(json.load(sys.stdin)['ciks'])" || true)
             if [ -n "$NX" ]; then
               N=$(echo "$NX" | tr ',' '\n' | wc -l); SHARDS=$(( N < 12 ? N : 12 ))

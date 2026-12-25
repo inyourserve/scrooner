@@ -6,13 +6,14 @@ Interface `run(rule_row, ticker) -> BacktestResult`; tests inject a fake. A comp
 from __future__ import annotations
 
 import csv
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from scrooner_pipeline.review.rules_inbox import ROOT, RULES_DIR, STORE_COLUMNS
@@ -27,6 +28,11 @@ class BacktestResult:
     regressions: int  # right -> wrong
     gains: int  # wrong -> right
     detail: str
+    # The rule must actually change the company's prediction: the proposed data point is predicted `mapped` from the
+    # proposed tag. A clean backtest of a rule that changes nothing proves nothing (AAPL test 2026-12-25: a label demote
+    # overrode the company override, and a wrong mapping changed no pick, so both "passed" with 0 regressions).
+    applied: bool = False
+    applied_detail: str = ""
 
 
 def parse_summary(stdout: str, exit_code: int) -> BacktestResult:
@@ -74,6 +80,8 @@ class SubprocessBacktester:
                     0,
                     0,
                     "no answer-key docmap exists for this company, so the backtest graded 0 rows",
+                    applied=False,
+                    applied_detail="there is no answer key for this company to test the rule against",
                 )
             rules = work / "rules"
             shutil.copytree(
@@ -103,4 +111,28 @@ class SubprocessBacktester:
                 return BacktestResult(
                     False, 0, 0, 0, f"the backtest did not finish in {self.timeout_s} s"
                 )
-            return parse_summary(r.stdout, r.returncode)
+            result = parse_summary(r.stdout, r.returncode)
+            applied, why = rule_applied(
+                work / "w" / "candidate" / f"{ticker}-prediction.csv", rule_row
+            )
+            return replace(result, applied=applied, applied_detail=why)
+
+
+def rule_applied(prediction_csv: Path, rule_row: dict) -> tuple[bool, str]:
+    """Did the candidate predict the rule's data point as `mapped` from the rule's tag? Returns (yes, plain reason)."""
+    dp = rule_row["data_point"]
+    tag = json.loads(rule_row["when"]).get("tag", "")
+    if not prediction_csv.is_file():
+        return False, "the backtest wrote no prediction for this company"
+    with open(prediction_csv, newline="") as fh:
+        rows = [r for r in csv.DictReader(fh) if r.get("data_point") == dp]
+    if not rows:
+        return False, f"the engine makes no prediction for {dp} at this company"
+    p = rows[0]
+    tags = {t.split(":")[-1] for t in (p.get("tags") or "").split(";") if t}
+    if p.get("status") == "mapped" and tag in tags:
+        return True, f"the engine now maps {dp} from {tag}"
+    return False, (
+        f"with the rule the engine still predicts {dp} as {p.get('status') or 'nothing'}"
+        f" from {p.get('tags') or 'no tag'} ({p.get('rule') or 'no rule named'})"
+    )
