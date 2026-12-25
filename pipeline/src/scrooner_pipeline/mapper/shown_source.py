@@ -3,8 +3,10 @@
 Flag `serve.shown_cell_path@1` off (default): `analytics.canonical_fact`, no extra filter: byte-identical SQL to before.
 Flag on: `analytics.shown_cell` (draft 0135) restricted to cell_state = 'value', i.e. cells the page shows whose latest
 proof is PROVEN; an unproven cell is absent so the metric gets a null with a reason, never a fallback. The view has the
-same column names the callers use (company_id, canonical_concept_id, period_id, value, source_fact_ids). It has FY and
-instant grain only, so quarter inputs are absent with the flag on (PIPELINE.md section 7 M3 hard gate)."""
+same column names the callers use (company_id, canonical_concept_id, period_id, value, source_fact_ids). The view is
+grain-generic (0140 joins cell_display_state.grain to the proof's period_grain, 0143 keeps that); since 0144 the display
+state holds grain Q, so a quarter input is present once its Q cell is SHOWN and PROVEN. Year-to-date spans (6M, 9M) are
+never display cells and stay absent: measure with mapper/shown_path_dry_run.py before the flag goes on (PIPELINE.md M3)."""
 
 from __future__ import annotations
 
