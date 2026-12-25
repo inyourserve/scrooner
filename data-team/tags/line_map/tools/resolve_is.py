@@ -42,8 +42,15 @@ def _cr():
     return cell_rules
 
 
+IDC_TAG = re.compile(r'^(InterestDuringConstruction|PublicUtilitiesAllowanceForFundsUsedDuringConstructionCapitalizedCostOfDebt|AllowanceForFundsUsedDuringConstructionCapitalizedInterest)$')
+IDC_LB = re.compile(r'(?i)^(less:? )?(interest (capitalized )?during construction|(allowance for )?(borrowed|debt) funds used during construction|allowance for (borrowed|debt) funds|AFUDC\W+(debt|borrowed))|^allowance for funds used during construction\W+(debt|borrowed)')
+
+
 def kind(l):
     t, lb = l['tag'], l['lb'] or ''
+    # X184 (Dhairya ruling 2026-12-25; NUVR FY2019 'Interest During Construction' 173,591): capitalized interest, interest
+    # during construction and the debt part of AFUDC are interest lines (they go with net interest), never other income
+    if IDC_TAG.match(t) or (IDC_LB.search(lb) and not re.search(r'(?i)equity|and other', lb)): return 'IEcap'
     if t.startswith('InterestCostsCapitalized') or re.search(r'(?i)^(less:? )?(capitalized interest|interest capitalized)', lb): return 'IEcap'  # SCCO: an offset to gross interest; neither other income nor gross IE
     # AZTA FY2019 (population audit 2026-12-21): InterestAndOtherIncome labelled plainly 'Interest income' is interest income, not a
     # mixed line; the element name alone never makes it mixed (it would pull the band down to the labelled other line, dropping
@@ -289,7 +296,9 @@ DEP_TAG = re.compile(r'^(Depreciation|DepreciationNonproduction|DepreciationDepl
 DEP_LB = re.compile(r'(?i)^depreciation( expense)?( and depletion)?$|^depreciation of')
 AMORT_TAG = re.compile(r'^(AmortizationOfIntangibleAssets|AmortizationOfAcquiredIntangibleAssets|AdjustmentForAmortization|CapitalizedComputerSoftwareAmortization1?|AmortizationOfDeferredCharges|Amortization)$')
 AMORT_LB = re.compile(r'(?i)^amortization( expense)?( of (acquisition-related |purchased |acquired |other |intangible |capitalized |developed )?(intangible|software|assets|technology|customer|contract))?')
-NOT_DA = re.compile(r'(?i)accretion|impairment|debt (discount|issuance)|deferred (financing|loan|compensation|income|tax|policy|acquisition)|right-of-use|above|below|premium|investments?\b|securities|bond|discount|contract cost|lease|financing cost|stock|share')
+# X187 (CIEN FY2024): 'lease' is a lease-cost line, 'leasehold improvements' is property: 'Depreciation of equipment, ...
+# and amortization of leasehold improvements' is a depreciation line, summed with 'Amortization of intangible assets'
+NOT_DA = re.compile(r'(?i)accretion|impairment|debt (discount|issuance)|deferred (financing|loan|compensation|income|tax|policy|acquisition)|right-of-use|above|below|premium|investments?\b|securities|bond|discount|contract cost|lease(?!hold)|financing cost|stock|share')
 INT_LB = re.compile(r'(?i)^(?!.*inventory)(amortization.*intangible|intangible.*amortization|amortization of (acquired|purchased|acquisition|customer|developed|other acquired)|acquired intangible)')
 ACC = re.compile(r'Accretion|Impairment')
 ACC_LB = re.compile(r'(?i)accretion|impairment')

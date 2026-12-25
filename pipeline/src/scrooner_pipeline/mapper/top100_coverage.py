@@ -2515,8 +2515,25 @@ def load_sectors(conn: Any, ids: list[int]) -> dict[int, str]:
     return out
 
 
+# X182: a resolver row carrying this flag holds the cell: the filing's own face contradicts the value
+REDEEMABLE_NCI_PART_TAGS = (
+    "RedeemableNoncontrollingInterestEquityCommonCarryingAmount",
+    "RedeemableNoncontrollingInterestEquityOtherCarryingAmount",
+)
+
+# resolver flag -> the reason code of the OPEN cell (X182, X186)
+HOLD_FLAGS = {
+    "face_identity_hold": "face_identity_failed",
+    "scale_suspect": "scale_suspect",
+}
+
 # resolver decisions that put a value (or a combined line) in a cell: the rows a badge is read from
 _BADGE_DECISIONS = {"mapped", "component_sum", "derived_not_printed", "combined"}
+
+
+def held_flag(row: dict[str, str]) -> str:
+    """The hold flag a resolver row carries (HOLD_FLAGS), else "". Pure."""
+    return next((f for f in (row.get("flags") or "").split(";") if f in HOLD_FLAGS), "")
 
 
 def load_resolver_steps(
@@ -2529,7 +2546,7 @@ def load_resolver_steps(
         return out
     with rf.open_rows(resolver_dir) as rows:
         for r in rows:
-            if r.get("decision") not in _BADGE_DECISIONS:
+            if r.get("decision") not in _BADGE_DECISIONS and not held_flag(r):
                 continue
             out[(r["ticker"], r["data_point"])].append(
                 (
@@ -2600,6 +2617,12 @@ def attach_badges(
             (v for d, v in cands if fsn_end_matches(d, end)), None
         )
         sector = r.get("_sector") or "general"
+        if hit is not None and held_flag(hit):
+            r["display"] = OPEN
+            r["hide_class"] = ""
+            r["reason_code"] = HOLD_FLAGS[held_flag(hit)]
+            r["reason"] = (hit.get("nodes") or "").split("why: ")[-1]
+            continue
         if hit is None:
             r["_badge_issue"] = "no_resolver_row"
         else:
@@ -2709,8 +2732,14 @@ def _identity_terms(
     eq = next((t for t in TOTAL_EQUITY_TAGS if t in have), None)
     if top is None or eq is None:
         return None
+    # X180: the common / other redeemable-NCI elements, only when their total element is absent (never counted twice)
+    extra = (
+        ()
+        if "RedeemableNoncontrollingInterestEquityCarryingAmount" in have
+        else REDEEMABLE_NCI_PART_TAGS
+    )
     return [(1, top, ""), (-1, eq, "")] + [
-        (-1, t, "") for t in TEMP_EQUITY_TAGS if t in have
+        (-1, t, "") for t in (*TEMP_EQUITY_TAGS, *extra) if t in have
     ]
 
 
@@ -2760,6 +2789,7 @@ def derived_parts_needs(rows: list[dict[str, Any]]) -> tuple[set[str], set[str]]
                 "Assets",
                 *TOTAL_EQUITY_TAGS,
                 *TEMP_EQUITY_TAGS,
+                *REDEEMABLE_NCI_PART_TAGS,
             }
     return accs, tags
 

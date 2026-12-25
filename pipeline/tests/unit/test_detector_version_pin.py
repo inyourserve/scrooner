@@ -177,8 +177,8 @@ RULE_PINS = {
         "ce3fc78c8168e0f76a0d48d45e3c3d398a96879fd32916ce905fe11d16ab8c7b",
     ),
     "derived_parts": (
-        1,
-        "80b7cce95c7d404db69a73ae9ca81eb8055a0abd49b361c8f45bdeef784d0dc4",
+        2,
+        "28d4deb3305575b8453b5b2f4d49cd3b1ceb8d8f5012f5e768b758f40c7b01b9",
     ),
 }
 
@@ -222,7 +222,7 @@ RULE_VERSIONS = {
     "perimeter_family_total": 3,
     "identity_face_operating_items": 1,
     "component_part_not_presented": 1,
-    "derived_parts": 1,
+    "derived_parts": 2,
 }
 
 

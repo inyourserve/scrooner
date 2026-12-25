@@ -127,6 +127,7 @@ def registry_badge(dp, formula):
 OPEX_BADGE_TC = registry_badge('operating_expenses', 'total_costs_and_expenses-cost_of_revenue')   # fallback 2 (X98, X117)
 OPEX_BADGE_SUM = registry_badge('operating_expenses', 'sum(')   # fallback 3: sum of the printed operating lines (X89, X90)
 OPEX_BADGE_GPOI = registry_badge('operating_expenses', 'gross_profit-operating_income')   # fallback 4
+COR_BADGE_BAND = registry_badge('cost_of_revenue', 'sum(')   # X185
 OTHER_IN_TOTAL_LB = re.compile(r'(?i)other \(?(income|expense)|interest|investment income|equity in|foreign (currency|exchange)')
 
 
@@ -566,6 +567,13 @@ def normalize_nodes(rows, filings):
         r['nodes'] = n
         if n and not all(NODE_GRAMMAR.match(q) for q in n.split('; ')): bad += 1
     return bad
+
+
+def _mezzanine_lines(bs):
+    """X180: the lines of the balance sheet's mezzanine band (cell_rules.mezzanine_band), or None when not bounded."""
+    got = resolve_is._cr().mezzanine_band([(l['tag'], l['lb'], l['val']) for l in bs])
+    if got is None: return None
+    return [next(l for l in bs if l['tag'] == t and l['val'] == v) for t, v in got]
 
 
 CI_PARENT_LB = re.compile(r'(?i)comprehensive (income|earnings|\(loss\) income|income \(loss\)|loss)\b.*\battributable to (?!.*\b(non-?controlling|minority|redeemable)\b)')
@@ -1759,6 +1767,129 @@ def _opex_from_costs_block(rows, r, f, tot, isf, cor):
 OPEX_LINE = re.compile(r'^(SellingGeneralAndAdministrativeExpense|ResearchAndDevelopmentExpense\w*|GeneralAndAdministrativeExpense|SellingAndMarketingExpense|MarketingAndAdvertisingExpense|AmortizationOfIntangibleAssets|GoodwillImpairmentLoss)$')
 NONOP_NEXT = re.compile(r'(?i)InterestExpense|InterestIncomeExpense|ExtinguishmentOfDebt|OtherNonoperating|InterestAndOtherIncome|OtherExpenseIncome|other (expense|income)|interest (expense|income)')   # ETN 'Interest expense - net' (InterestIncomeExpenseNet)
 COSTLIKE = re.compile(r'(?i)^(CostOf\w*|CostOfPurchased\w*|\w*Costs\b|RefiningAndMarketingCosts|MineralExtraction\w*|CostOfGoods\w*|InterestExpense\w*|InterestAndDebtExpense|InterestAndOtherFinancialCharges|OtherNonoperating\w*|CostOfServices\w*)\b|cost of (sales|revenues?|products|goods|services)|costs applicable to sales|purchased (crude|commodities)|interest expense|interest and debt|other \(income\)')
+# X185 (population audit 2026-12-25, ARLP FY2016): the cost-of-revenue BAND. With no printed gross profit, the cost lines
+# printed next to the served cost line belong to cost of revenue too: 'Operating expenses (excluding DD&A)' 1,122,678 +
+# 'Transportation expenses' 30,111 (only fact carries ProductOrService=ShippingAndHandling) + 'Outside coal purchases' 1,514.
+_COR_BAND_TAG = re.compile(r'^(CostOf\w+|CostsOf\w+|\w*Purchases|PurchasedCoal\w*|\w*TransportationCosts?|Freight\w*)$')
+_COR_BAND_LB = re.compile(r'(?i)^(cost of\b|costs of\b|transportation (expense|cost)s?\b|freight\b|shipping and handling|purchased\b|(outside )?\w+ purchases\b|purchases of\b)')
+_COR_EXCL = re.compile(r'(?i)[(,]?\s*(excluding|exclusive of)\b.*$')
+_COR_BAND_NOT = re.compile(r'(?i)general|administrat|selling|marketing|research|development|depreciation|amorti|interest|impairment|restructur|acquisition|in.?process|capital|financ|treasury|securit|investment|property')
+
+
+def _cor_band_line(l):
+    if l['tag'].endswith(('Abstract', 'Member', 'Axis', 'Domain', 'Table', 'LineItems')): return False
+    lb, tag = _COR_EXCL.sub('', l['lb'] or ''), re.sub(r'(Excluding|ExclusiveOf)\w+$', '', l['tag'])   # '(excluding DD&A)' is no D&A line
+    if _COR_BAND_NOT.search(lb) or _COR_BAND_NOT.search(tag): return False
+    return bool(_COR_BAND_TAG.match(l['tag']) or _COR_BAND_LB.match((l['lb'] or '').strip()))
+
+
+def _cor_member_fact(tag, accession, memberfacts):
+    """(value, segment) of a face line with no undimensioned value: its one own-period ProductOrService member fact."""
+    got = [(x[2], x[3].rstrip(';')) for x in (e.split('|') for e in (memberfacts.get(accession) or '').split('~'))
+           if len(x) == 4 and x[0] == tag and x[1] == '4' and re.fullmatch(r'ProductOrService=[^;=]+;', x[3])]
+    return (D(got[0][0]), got[0][1]) if len(got) == 1 else None
+
+
+def apply_cor_band(rows, filings, memberfacts=None):
+    F = {f['a']: f for f in filings}
+    mf = memberfacts or {}
+    for r in rows:
+        if r['data_point'] != 'cost_of_revenue' or (r.get('column') or 'own') != 'own' or r.get('status') != 'mapped' or r['accession'] not in F: continue
+        m = re.match(r'^(\w+)=(-?[\d.]+) \[R(\d+)\.htm:(\d+)\]$', (r.get('nodes') or '').split(' | ')[0])
+        if not m: continue
+        isf = face(parse(F[r['accession']])[0], 'IS')
+        if any(l['tag'] == 'GrossProfit' and l['val'] is not None for l in isf): continue   # X162 ties cost of revenue to the printed gross profit
+        i = next((k for k, l in enumerate(isf) if l['rep'] == int(m.group(3)) and l['ln'] == int(m.group(4)) and l['tag'] == m.group(1)), None)
+        if i is None: continue   # the served cost line anchors the band
+        lo = i
+        while lo > 0 and _cor_band_line(isf[lo - 1]): lo -= 1
+        hi = i
+        while hi + 1 < len(isf) and _cor_band_line(isf[hi + 1]): hi += 1
+        parts = []
+        for l in isf[lo:hi + 1]:
+            if l['val'] is not None: parts.append((l['tag'], l['val'], l))
+            else:
+                got = _cor_member_fact(l['tag'], r['accession'], mf)
+                if got: parts.append((f"{l['tag']}[{got[1]}]", got[0], l))
+        if len(parts) < 2: continue
+        r.update(status='component_sum', value=sum((v for _, v, _ in parts), D(0)), tags='+'.join(t for t, _, _ in parts),
+                 nodes='; '.join(f"{t}={v} [R{l['rep']}.htm:{l['ln']}]" for t, v, l in parts),
+                 why='X185: no gross profit is printed; cost of revenue is every cost line of the band around ' + f"'{isf[i]['lb']}'")
+        r['flags'] = ';'.join(y for y in (r.get('flags', ''), 'cor_band', COR_BADGE_BAND) if y)
+    return rows
+
+
+# X186 (population audit 2026-12-25, PBHC FY2024): a share count tagged at the printed scale ('thousands' left off: class facts
+# 4,714 + 1,380 at decimals 0 beside 6,099,571 shares outstanding and EPS 0.54 on NI 3,383K). Held, never rescaled here.
+SCALE_SUSPECT = 'scale_suspect'
+
+
+def _about_1000x(ref, v):
+    if not ref or not v: return False
+    q = abs(D(ref) / D(v))
+    return D(300) < q < D(3000) or D(1) / D(3000) < q < D(1) / D(300)
+
+
+def apply_share_scale_guard(rows, memberfacts=None):
+    """A weighted share count that is about 1,000x away from net income / basic EPS of the same period, or (when that pair
+    does not confirm it) from the period's shares outstanding, is held OPEN: flag scale_suspect. After X114 (which
+    rescales only a consolidated NI / EPS agreement)."""
+    mf = memberfacts or {}
+    vals = {(r.get('cik'), r['period_end'], r['data_point']): D(r['value']) for r in rows
+            if r['data_point'] in ('net_income', 'basic_eps', 'shares_outstanding') and r.get('status') in ('mapped', 'component_sum', 'derived') and r.get('value') not in (None, '')}
+    for r in rows:
+        if r['data_point'] not in WEIGHTED_CLASS or r.get('status') not in ('mapped', 'component_sum', 'derived') or r.get('value') in (None, ''): continue
+        k = (r.get('cik'), r['period_end'])
+        v, ni, eps, so = D(r['value']), vals.get(k + ('net_income',)), vals.get(k + ('basic_eps',)), vals.get(k + ('shares_outstanding',))
+        if not eps and (r.get('column') or 'own') == 'own':   # EPS printed by class only (PBHC 0.54 for both classes)
+            by = {D(x[2]) for x in (e.split('|') for e in (mf.get(r.get('accession')) or '').split('~'))
+                  if len(x) == 4 and x[0] == 'EarningsPerShareBasic' and x[1] == '4' and re.fullmatch(r'\w*ClassOfStock=[^;=]+;', x[3])}
+            eps = next(iter(by)) if len(by) == 1 else None
+        implied = abs(ni / eps) if ni and eps else None
+        if implied is not None and D(1) / 2 < implied / abs(v or 1) < 2: continue
+        if implied is not None and _about_1000x(implied, v): against = f'net income {ni} / basic EPS {eps} = {implied:.0f} shares'
+        elif _about_1000x(so, v): against = f'{so} shares outstanding'
+        else: continue
+        r['why'] = f'held: scale_suspect: the filed share count {standard_inputs._plain(v)} is about 1000x away from {against}; not rescaled'
+        r.update(status='no_role', value=None)
+        r['flags'] = ';'.join(y for y in (r.get('flags', ''), SCALE_SUSPECT) if y)
+    return rows
+
+
+FACE_HOLD = 'face_identity_hold'
+
+
+def _is_revenue_less_total(line, isf):
+    """The line is a printed total of revenue or gross profit less a printed cost total: a real operating result, whatever
+    its label (MOH FY2021 labels 1,020 'Total operating expenses': 27,771 - 26,751)."""
+    above = [l for l in isf if l['rep'] == line['rep'] and l['ln'] < line['ln'] and l['val'] is not None]
+    tops = [l for l in above if l['tag'] == 'GrossProfit' or re.match(r'^(Revenues|RevenueFromContractWithCustomer\w*|SalesRevenueNet)$', l['tag'])]
+    totals = [l for l in above if l['tag'] in ('CostsAndExpenses', 'OperatingExpenses', 'BenefitsLossesAndExpenses') or re.match(r'(?i)^total\b.*(expense|cost)', l['lb'] or '')]
+    return any(abs(a['val'] - b['val'] - line['val']) <= tol(a['val'], b['val'], line['val']) for a in tops for b in totals)
+
+
+def apply_mistagged_operating_line(rows, filings):
+    """X182 (population audit 2026-12-25, DQWS FY2021 R4): a face line labelled expenses and tagged OperatingIncomeLoss is
+    a filer mistag. Neither operating income (that line) nor operating expenses derived from it (GP - line) is served: both
+    stay open (no_role, flag face_identity_hold, the reason in why)."""
+    F = {f['a']: f for f in filings}
+    bad = {}
+    for r in rows:
+        if r['data_point'] not in ('operating_income', 'operating_expenses') or (r.get('column') or 'own') != 'own' or r['accession'] not in F: continue
+        if r['status'] not in ('mapped', 'component_sum', 'derived'): continue
+        if not re.search(r'(?:^|; )-?OperatingIncomeLoss=', r.get('nodes') or ''): continue
+        if r['accession'] not in bad:
+            isf = face(parse(F[r['accession']])[0], 'IS')
+            bad[r['accession']] = next((l for l in isf if l['tag'] == 'OperatingIncomeLoss' and l['val'] is not None and resolve_is._cr().expense_labelled(l['lb'])
+                                        and not _is_revenue_less_total(l, isf)), None)
+        l = bad[r['accession']]
+        if l is None: continue
+        r.update(status='no_role', value=None,
+                 why=f"held: the line '{l['lb']}' {l['val']} [R{l['rep']}.htm:{l['ln']}] is tagged OperatingIncomeLoss but names expenses; the face identity gross profit - operating expenses = operating income cannot be read from it")
+        r['flags'] = ';'.join(y for y in (r.get('flags', ''), FACE_HOLD) if y)
+    return rows
+
+
 def derive_gross_profit(rows):
     """Ruling C1 (Dhairya 2026-11-14): gross profit not printed, revenue and cost of revenue printed and resolved in the same
     filing -> DERIVED revenue - cost of revenue (derived_not_printed). Also when both come from the same later filing's column
@@ -3201,6 +3332,8 @@ def run(filings, notefacts, tick, td_rows):
                 lse = bb['LiabilitiesAndStockholdersEquity']
                 eq = [bb[t] for t in ('StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest',) if t in bb] or [bb[t] for t in ('StockholdersEquity', 'MinorityInterest') if t in bb]
                 mez = [l for t, l in bb.items() if re.match(r'^(TemporaryEquity|RedeemableNoncontrollingInterest)\w*(CarryingAmount|Value)\w*$', t)]
+                band = _mezzanine_lines(bs)   # X180: the face's own band between liabilities and equity decides
+                if band is not None: mez = band
                 if eq:
                     v = lse['val'] - sum(l['val'] for l in eq + mez)
                     tl.update(status='derived', tags='+'.join(l['tag'] for l in eq + mez), value=v, r_page=f"R{lse['rep']}.htm",
@@ -3287,6 +3420,7 @@ if __name__ == '__main__':
     rows = apply_complement_interest(rows, filings, memberfacts)
     rows = apply_other_income_split(rows, filings, notefacts)  # IS family (resolve_is.py) replaces its six data points where decisive
     rows = apply_ci_parent(rows, clines, notefacts, memberfacts)
+    rows = apply_cor_band(rows, filings, memberfacts)   # X185: before opex and gross profit are derived from cost of revenue
     rows = apply_cost_and_opex(rows, filings)
     rows = apply_expenses_by_nature(rows, filings)
     rows = apply_ap_related(rows, filings)
@@ -3392,6 +3526,7 @@ if __name__ == '__main__':
     rows = apply_net_ie_not_of_income(rows)
     rows = apply_scale_flags(rows)
     rows = apply_share_scale(rows)   # X114
+    rows = apply_share_scale_guard(rows, memberfacts)   # X186
     rows = apply_opex_costs_total_less_cor(rows, filings)
     rows = apply_opex_combined_total_less_cor(rows, filings)   # X117
     rows = apply_bank_cash(rows, notefacts, compfacts, filings)
@@ -3409,6 +3544,7 @@ if __name__ == '__main__':
     rows = apply_cash_less_restricted(rows, notefacts, filings)   # X135 (.93)
     rows = apply_cor_face_structure(rows, filings)   # X162 (.104): before X151, so the guard sees the corrected cost of revenue
     rows = apply_opex_structure_guard(rows, filings)   # X151 (.100): before X143 and the reads
+    rows = apply_mistagged_operating_line(rows, filings)   # X182: after every opex derivation, before the reads
     rows = apply_combined_badged_lines(rows, filings)   # X143 (.96): before the reads, so a read's old 'HIDE line_presented_combined' is reversed (filing_reads)
     import filing_reads   # reviewed full-10-K reads (rules/filing_read_cells.csv): last, the resolver's own agreeing XBRL node always stays (X109)
     _frl = []

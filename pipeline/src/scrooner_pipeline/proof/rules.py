@@ -401,7 +401,7 @@ RULES: dict[str, Rule] = {
         # quarters only)
         Rule(
             "derived_parts",
-            1,
+            2,
             legacy_version=0,
             check_keys=("derived_parts",),
             applies=_derived_parts_cell,
@@ -419,6 +419,8 @@ RULES: dict[str, Rule] = {
                 "proof/derived_parts.py:prove_derived_parts",
                 "proof/derived_parts.py:apply_derived_parts",
                 "mapper/derived_cells.py:_total_liabilities",
+                "mapper/derived_cells.py:face_mezz_from_rows",
+                "mapper/cell_rules.py:mezzanine_band",
                 "proof/shown.py:stated_family_concepts",
             ),
             data_points=(
@@ -432,7 +434,8 @@ RULES: dict[str, Rule] = {
             "the DERIVED_DIRECT pairs) is PROVEN when ONE filing proves every part (a PROVEN cell located in it, or an "
             "undimensioned face value of it at the column) and the signed sum equals the shown value exactly; else "
             "UNCHECKED derived_parts_unproven / derived_parts_differ. shown.stated_family_concepts loads the "
-            "derived-not-printed family (2,135 shares_outstanding cells had no proof row)",
+            "derived-not-printed family (2,135 shares_outstanding cells had no proof row). v2 (X180, population audit "
+            "2026-12-25, MCK): total liabilities subtracts every line the face prints between liabilities and equity",
         ),
         # stated zero (ruling 2026-11-16): a cell served from a zero the filing states, value_source stated_zero
         Rule(

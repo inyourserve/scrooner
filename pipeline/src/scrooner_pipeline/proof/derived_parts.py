@@ -201,7 +201,16 @@ def total_liabilities_parts(
     by_base = {
         (dp, pid): {"_accession": st.adsh, "value": p.value} for dp, p in cells.items()
     }
-    value, note = dcl._total_liabilities(pid, by_base, operands, lambda _b, _c: True)
+    face_rows = [
+        (st.adsh, x.report, x.line, x.tag, x.label, dd, nv.value if nv else None)
+        for x in st.pre
+        if x.stmt == "BS"
+        for nv in (st.value(x.tag, dd, 0, "USD"),)
+    ]
+    mezz = dcl.face_mezz_from_rows(face_rows, {pid: (e, e, "instant")}).get(pid)
+    value, note = dcl._total_liabilities(
+        pid, by_base, operands, lambda _b, _c: True, mezz
+    )
     if value is None:
         return (
             None,

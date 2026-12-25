@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from decimal import Decimal
+from itertools import combinations
 from typing import Any, Iterable
 
 from scrooner_pipeline.certification import display_cert as dc
@@ -553,7 +554,129 @@ def band_signs(
     if len(hits) == 1:
         i, sg = hits[0]
         return sg, f"sign of {lines[i].tag} from operating income + band = pretax"
+    if not hits:
+        # X181 (population audit 2026-12-25, OPEN FY2021): two or more uncalced lines can carry the filer's sign the other
+        # way (warrant adjustment filed -12 printed +12 beside interest expense filed +143 printed -143): -568 + 12 + 0 -
+        # 143 + 38 = -661. Taken only when exactly ONE sign choice over the uncalced lines foots
+        free = [i for i, ln in enumerate(lines) if ln.weight is None and ln.value]
+        found: list[tuple[tuple[int, ...], list[Decimal]]] = []
+        if 2 <= len(free) <= 12:
+            for n in range(2, len(free) + 1):
+                for flip in combinations(free, n):
+                    sg = [-s if i in flip else s for i, s in enumerate(signs)]
+                    if foots(sg):
+                        found.append((flip, sg))
+        if len(found) == 1:
+            flip, sg = found[0]
+            names = ", ".join(lines[i].tag for i in flip)
+            return sg, f"signs of {names} from operating income + band = pretax"
     return signs, ""
+
+
+# ---------------------------------------------------------------- a mistagged operating-income line (X182)
+def expense_labelled(label: str | None) -> bool:
+    """True when a line's own label names expenses or costs and no result (income, loss, profit): such a line tagged
+    OperatingIncomeLoss is a mistag, so GP - "operating income" is not operating expenses (DQWS FY2021 'OPERATING
+    EXPENSES' -1,464 served opex 500,588 above gross profit 499,124). Pure."""
+    lb = label or ""
+    return bool(re.search(r"(?i)\b(expenses?|costs?)\b", lb)) and not re.search(
+        r"(?i)\b(income|loss(es)?|profit|earnings|deficit|result|surplus|margin)\b", lb
+    )
+
+
+# ---------------------------------------------------------------- the mezzanine band of a balance sheet (X180)
+_MEZZ_NAME = re.compile(
+    r"(?i)temporary ?equity|redeemable|mezzanine|subject to (possible )?redemption"
+)
+_EQUITY_HEADER = re.compile(
+    r"(?i)\b(equity|deficit|deficiency|partners'? capital|members'? capital|shareholders'? investment)\b"
+)
+_EQUITY_FIRST = re.compile(
+    r"^(StockholdersEquity|PreferredStockValue\w*|CommonStockValue\w*|CommonStocksIncludingAdditionalPaidInCapital|"
+    r"AdditionalPaidInCapital\w*|RetainedEarningsAccumulatedDeficit|PartnersCapital|MembersEquity)$"
+)
+# a share count, par value or liquidation preference printed as its own balance-sheet line is a parenthetical, never an
+# amount of the band (AMGN CommonStockSharesAuthorized 3.3bn shares after the commitments caption)
+_NOT_AN_AMOUNT = re.compile(
+    r"Shares|PerShare|ParOrStated|LiquidationPreference|ParValue"
+)
+_LIABILITY_NAME = re.compile(
+    r"(?i)liabilit|payable|accrued|debt|borrowing|deferred|lease|deposit|obligation"
+)
+
+
+def mezzanine_band(
+    lines: list[tuple[str, str, Decimal | None]],
+) -> list[tuple[str, Decimal]] | None:
+    """X180 (population audit 2026-12-25, MCK 2026-03-31): every line printed between liabilities and stockholders'
+    equity is temporary equity, never a liability, whatever its element (RedeemableNoncontrollingInterestEquityCommon-
+    CarryingAmount, a custom element). `lines` are (tag, label, value) of ONE balance sheet in face order. Liabilities
+    end at the printed Liabilities total, else at the commitments-and-contingencies caption; equity starts at its header
+    or first component. Returns the band's (tag, value) lines without subtotals, or None when the boundaries are not
+    printed (the caller keeps its element list). After a caption anchor a line that names a liability proves the caption
+    sits inside the liabilities: None. Pure."""
+
+    def header(tag: str, label: str, value: Decimal | None) -> bool:
+        if _MEZZ_NAME.search(label or "") or _MEZZ_NAME.search(tag):
+            return False
+        if value is None:
+            return tag == "StockholdersEquityAbstract" or (
+                tag.endswith("Abstract")
+                and bool(_EQUITY_HEADER.search(label or ""))
+                and not re.search(r"(?i)liabilit", label or "")
+            )
+        return bool(_EQUITY_FIRST.match(tag)) or bool(
+            re.match(r"^(Common|Preferred)Stock", tag) and _NOT_AN_AMOUNT.search(tag)
+        )
+
+    total = next(
+        (i for i, x in enumerate(lines) if x[0] == "Liabilities" and x[2] is not None),
+        None,
+    )
+    start = total
+    if start is None:
+        start = next(
+            (i for i, x in enumerate(lines) if x[0] == "CommitmentsAndContingencies"),
+            None,
+        )
+    if start is None:
+        return None
+    end = next((i for i in range(start + 1, len(lines)) if header(*lines[i])), None)
+    if end is None:
+        return None
+    band = [
+        (t, lb, v)
+        for t, lb, v in lines[start + 1 : end]
+        if v is not None
+        and t != "CommitmentsAndContingencies"
+        and not _NOT_AN_AMOUNT.search(t)
+    ]
+    if total is None:
+        if any(
+            _LIABILITY_NAME.search(f"{t} {lb}") and not _MEZZ_NAME.search(f"{t} {lb}")
+            for t, lb, _v in band
+        ):
+            return None
+        # a redeemable line printed above the caption (mezzanine first, commitments after it)
+        band = [
+            (t, lb, v)
+            for t, lb, v in lines[:start]
+            if v is not None
+            and not _NOT_AN_AMOUNT.search(t)
+            and re.match(
+                r"^(TemporaryEquity|RedeemableNoncontrollingInterestEquity)", t
+            )
+        ] + band
+    out: list[tuple[str, Decimal]] = []
+    for t, lb, v in band:
+        if (
+            len(out) >= 2
+            and re.match(r"(?i)total\b", lb or "")
+            and sum(x for _t, x in out) == v
+        ):
+            continue  # the band's own total line
+        out.append((t, v))
+    return out
 
 
 def other_income_band(

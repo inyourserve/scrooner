@@ -196,6 +196,23 @@ NON_ECONOMIC = _non_economic()
 DERIVE_SHARES = os.environ.get('DERIVE_SHARES', '1') == '1'   # issued - treasury (X67): ON since the founder's approval (doc 02, 2026-11-17 item 5) and the loader's DERIVED_DIRECT path
 
 
+NOMINAL_MEMBER = re.compile(r'(?i)redeemable|deferred|nominal|subscriber')
+
+
+def nominal_classes(values):
+    """X183 (Dhairya ruling 2026-12-25; RPRX 2022-12-31 'Class R Redeemable Shares' 50,000 beside 607,224,000 Class A and B):
+    shares_outstanding counts the common classes that share in equity, as exchanged (economic or paired-exchangeable). A
+    class that is not common stock, is named redeemable / deferred / nominal and is under 0.1% of the other classes is a
+    nominal capital-maintenance class with no dividend or residual rights: left out. A redeemable COMMON class (SPAC
+    Class A subject to redemption) is economic. values: {ClassOfStock key: count}."""
+    out = set()
+    for k, v in values.items():
+        m = k.split('=', 1)[1]
+        rest = sum(x for o, x in values.items() if o != k)
+        if NOMINAL_MEMBER.search(m) and 'common' not in m.lower() and rest > 0 and v * 1000 < rest: out.add(m)
+    return out
+
+
 def drop_combined_members(cls):
     """X138 (V FY2026): the parenthetical prints 'Common Class B-1, B-2 And B-3' (member CommonClassB1B2AndB3, 63) beside the B-1, B-2 and B-3
     members (2 + 0 + 61): a member whose name joins other classes with 'And', and whose value equals the sum of the members it names,
@@ -234,7 +251,7 @@ def shares(f, notes, bsby):
     # a class that prints shares issued (and treasury) but no outstanding fact is not missing from the sum: issued - treasury of that class
     # (ACN: Class A issued 657,964,764 - treasury 36,108,842; Class X prints outstanding). Classes without economic rights are left out
     # (rules/non_economic_share_classes.csv, each with its filing quote; Dhairya wave 3A 2026-11-17)
-    noneco = NON_ECONOMIC.get(str(f.get('cik') or '').zfill(10), set())
+    noneco = NON_ECONOMIC.get(str(f.get('cik') or '').zfill(10), set()) | nominal_classes({k: v for k, (v, _) in cls.items()})
     per = collections.defaultdict(dict)
     for s in (f.get('cpv') or '').split('~'):
         x = s.split('|')

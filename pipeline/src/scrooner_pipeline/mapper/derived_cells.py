@@ -42,6 +42,8 @@ from typing import Any
 
 import psycopg
 
+from scrooner_pipeline.common.fsn_dates import nearest_month_ends
+from scrooner_pipeline.mapper.cell_rules import mezzanine_band
 from scrooner_pipeline.mapper.dqc_checks import tolerance
 from scrooner_pipeline.proof.identities import (
     EQUITY_INCL_NCI_TAG,
@@ -126,6 +128,57 @@ def load_operand_filings(
     return operand_filings_from_rows(rows)
 
 
+def face_mezz_from_rows(
+    rows: list[tuple[str, int, int, str, str, date, Decimal | None]],
+    periods: dict[int, tuple[date, date, str]],
+) -> dict[int, dict[str, list[tuple[str, Decimal]]]]:
+    """period_id -> {accession: [(tag, value)]} of the mezzanine band (cell_rules.mezzanine_band, X180) of each filing's
+    balance sheet at that period end. Rows: (accession, report, line, tag, label, value date, value), one per line and
+    value date; a line with no value has date None. The balance sheet is the report with the most lines. Pure."""
+    by_acc: dict[str, dict[int, dict[int, tuple[str, str, dict]]]] = defaultdict(
+        lambda: defaultdict(dict)
+    )
+    for acc, report, line, tag, label, ddate, value in rows:
+        entry = by_acc[acc][report].setdefault(line, (tag, label or "", {}))
+        if ddate is not None and value is not None:
+            entry[2][ddate] = Decimal(value)
+    out: dict[int, dict[str, list[tuple[str, Decimal]]]] = defaultdict(dict)
+    for acc, reports in by_acc.items():
+        lines = max(reports.values(), key=len)
+        ordered = [lines[n] for n in sorted(lines)]
+        dates = {d for _t, _lb, values in ordered for d in values}
+        for pid, (_start, end, _ptype) in periods.items():
+            near = {end} | nearest_month_ends(end)
+            column = next((d for d in sorted(dates) if d in near), None)
+            if column is None:
+                continue
+            band = mezzanine_band([(t, lb, v.get(column)) for t, lb, v in ordered])
+            if band:
+                out[pid][acc] = band
+    return dict(out)
+
+
+def load_face_mezz(
+    conn: psycopg.Connection,
+    company_id: int,
+    periods: dict[int, tuple[date, date, str]],
+) -> dict[int, dict[str, list[tuple[str, Decimal]]]]:
+    """face_mezz_from_rows over every balance sheet the company's filings print; one query."""
+    rows = conn.execute(
+        """
+        select f.accession, l.report, l.line, t.tag, l.plabel, v.ddate, v.value
+        from fsn.filing f
+        join fsn.line l on l.filing_id = f.id
+        join fsn.tag t on t.id = l.tag_id
+        left join fsn.value v on v.filing_id = l.filing_id and v.tag_id = l.tag_id and v.dim_id = 0
+             and coalesce(v.coreg, '') = '' and v.qtrs = 0
+        where f.company_id = %s and l.stmt = 'BS' and not l.inpth
+        """,
+        (company_id,),
+    ).fetchall()
+    return face_mezz_from_rows(rows, periods)
+
+
 def operand_filings_from_rows(
     rows: list[tuple[str, int, str, Decimal, bool]],
 ) -> dict[tuple[str, int], dict[str, Decimal]]:
@@ -166,6 +219,7 @@ def derive(
     operands: dict[tuple[str, int], Decimal],
     operand_filings: dict[tuple[str, int], dict[str, Decimal]] | None = None,
     gp_hosts: dict[int, GpHost] | None = None,
+    face_mezz: dict[int, dict[str, list[tuple[str, Decimal]]]] | None = None,
 ) -> list[dict]:
     """The derived cells (pure); `cells` and `stats` are not touched (add_derived_cells applies them). gp_hosts:
     period_id -> the one filing that prints revenue and cost of revenue (load_gp_hosts)."""
@@ -227,7 +281,11 @@ def derive(
                     note += f"; both printed in {host.accession} ({host.locator})"
         elif base == "total_liabilities" and b["grain"] == "I":
             value, note = _total_liabilities(
-                pid, by_base, operand_filings or {}, is_proven
+                pid,
+                by_base,
+                operand_filings or {},
+                is_proven,
+                (face_mezz or {}).get(pid),
             )
         if value is None:
             continue
@@ -388,8 +446,10 @@ def load_gp_hosts(
 
 
 def _total_liabilities(
-    pid, by_base, operand_filings, is_proven
+    pid, by_base, operand_filings, is_proven, face_mezz=None
 ) -> tuple[Decimal | None, str]:
+    """face_mezz (X180): {accession: [(tag, value)]}, the lines the filing prints between liabilities and equity at this
+    period; an accession that bounds its band replaces the element list."""
     ta = by_base.get(("total_assets", pid))
     se = by_base.get(("stockholders_equity", pid))
     if ta is None or se is None:
@@ -453,6 +513,8 @@ def _total_liabilities(
     mezz = [(t, operands[(t, pid)]) for t in TEMP_EQUITY_TAGS if (t, pid) in operands]
     if any(t == TEMP_EQUITY_TOTAL_TAG for t, _ in mezz):
         mezz = [(t, x) for t, x in mezz if t not in TEMP_EQUITY_PART_TAGS]
+    if face_mezz and face_mezz.get(acc):
+        mezz = face_mezz[acc]
     total_mezz = sum((x for _t, x in mezz), Decimal(0))
     parts += [f"{t} {x}" for t, x in mezz]
     value = lse - equity - total_mezz
@@ -486,6 +548,7 @@ def add_derived_cells(
         {},
         load_operand_filings(conn, company_id),
         load_gp_hosts(conn, company_id, periods),
+        load_face_mezz(conn, company_id, periods),
     )
     if not new:
         return 0
