@@ -42,7 +42,9 @@ from scrooner_pipeline.fsn_store.xbrl_fsn import (
 logger = structlog.get_logger()
 PERIOD_FLOOR = "2014-01-01"
 EDGAR_SET_PREFIX = "edgar:"  # = fsn_store.load.EDGAR_SET_PREFIX
-STATEMENT_TIMEOUT = "15s"
+# 15 s failed the nightly on 2026-12-24 (QueryCanceled in `candidates`, database under load); the step has a
+# 25 minute build budget, so these reads get minutes, not seconds
+STATEMENT_TIMEOUT = "300s"
 
 
 @dataclass
@@ -101,21 +103,42 @@ def since_last_set(conn: Any) -> date | None:
 def candidates(conn: Any, ciks: list[str], since: date) -> list[Candidate]:
     """New periodic filings of the given companies not yet in the store (read-only)."""
     conn.execute(f"set statement_timeout = '{STATEMENT_TIMEOUT}'")
+    # First the few filings not in the store yet, then the shared membership rule for those alone. Running the
+    # rule over every filing of 5,000 companies and filtering afterwards timed out every night.
+    pending = conn.execute(
+        """
+        select fl.id, fl.company_id from core.filing fl
+        where fl.form = any(%s)
+          and fl.filing_date >= %s
+          and fl.period_of_report >= %s
+          and not exists (select 1 from fsn.filing s where s.accession = fl.accession_number)
+        """,
+        (sorted(PERIODIC_FORMS), since, PERIOD_FLOOR),
+    ).fetchall()
+    if not pending:
+        conn.rollback()
+        return []
+    filing_ids = [r[0] for r in pending]
+    owners = sorted({r[1] for r in pending})
     # which filings belong to the company: the shared rule (common/company_filings.py), predecessor CIKs inside
-    # their windows included, the company's exclude windows out
+    # their windows included, the company's exclude windows out. A pending filing's owner is the company itself or
+    # its predecessor's company row, so the successors of the owners are in scope too.
     rows = conn.execute(
         "with "
-        + core_filings_cte("co.cik = any(%s)")
+        + core_filings_cte(
+            """co.cik = any(%s) and co.id = any(array(
+                   select unnest(%s::bigint[])
+                   union select h.company_id from core.company_history_source h
+                         join core.company pc on pc.cik = h.source_cik
+                         where h.relation = 'predecessor' and pc.id = any(%s)))""",
+            "fl.id = any(%s)",
+        )
         + """
         select f.company_id, f.cik, f.accession, f.form, f.filed::text, f.period::text, f.filer_cik
         from company_core_filings f
-        where f.form = any(%s)
-          and f.filed >= %s
-          and f.period >= %s
-          and not exists (select 1 from fsn.filing s where s.accession = f.accession)
         order by f.filed, f.cik, f.accession
         """,
-        ([c.zfill(10) for c in ciks], sorted(PERIODIC_FORMS), since, PERIOD_FLOOR),
+        ([c.zfill(10) for c in ciks], owners, owners, filing_ids),
     ).fetchall()
     conn.rollback()
     return [Candidate(int(a), b, c, d, e, f, g) for a, b, c, d, e, f, g in rows]
