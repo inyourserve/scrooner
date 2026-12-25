@@ -363,9 +363,35 @@ def test_new_band_cells_carry_derived_or_combined_badges_never_as_printed_ritwik
 
 def test_x172_da_total_element_labelled_with_accretion_is_the_combined_cf_line_not_the_is_line():
     # DUK FY2024: CF 'Depreciation, amortization and accretion (including amortization of nuclear fuel)' on DepreciationDepletionAndAmortization
-    # (6,419) beside a narrower IS 'Depreciation and amortization' (5,793); the IS line must not win. Mutation: without the X172 clause d is the IS 58.
+    # (6,419) is a combined line (X172). X214 (Dhairya ruling 2026-12-25): it is never served as D&A; the pure IS 'Depreciation and
+    # amortization' (5,793) is the value. Mutation: without X214 the cell is the combined CF line.
     ls = [('IS', 'Revenues', 'Operating revenues', 100), ('IS', 'CostDepreciationAmortizationAndDepletion', 'Depreciation and amortization', 58),
           ('CF', 'NetIncomeLoss', 'Net income', 10), ('CF', 'DepreciationDepletionAndAmortization', 'Depreciation, amortization and accretion (including amortization of nuclear fuel)', 64),
           ('CF', 'NetCashProvidedByUsedInOperatingActivities', 'Net cash provided by operating activities', 22)]
     d = run(ls)['depreciation_and_amortization']
-    assert d['status'] == 'combined' and d['tags'] == 'DepreciationDepletionAndAmortization' and 'da_incl_accretion' in d['flags']
+    assert d['status'] == 'mapped' and D(d['value']) == D(58) and 'da_split_from_combined' in d['flags']
+
+
+def test_x214_da_line_with_accretion_or_impairments_and_no_pure_line_stays_combined_with_the_reason():
+    # PNC FY2024 'Depreciation, amortization and accretion'; BIIB FY2018 'Depreciation, amortization and impairments': no pure D&A line on the
+    # IS face and no note fact, so the cell stays combined (served later with its badge, founder standard 2026-11-22)
+    for lb, what in (('Depreciation, amortization and accretion', 'accretion'), ('Depreciation, amortization and impairments', 'impairments')):
+        ls = [('IS', 'Revenues', 'Revenue', 100), ('CF', 'NetIncomeLoss', 'Net income', 10), ('CF', 'DepreciationAndAmortization', lb, 64),
+              ('CF', 'NetCashProvidedByUsedInOperatingActivities', 'Net cash provided by operating activities', 22)]
+        d = run(ls)['depreciation_and_amortization']
+        assert d['status'] == 'combined' and d['value'] is None and f'combined line: D&A includes {what}' in d['why'], (lb, d)
+
+
+def test_x214_note_fact_replaces_only_a_line_whose_label_names_accretion():
+    # PNC FY2023: CF 'Depreciation, amortization and accretion' 217 -> the D&A note fact 1,149. VLY FY2024: CF 'Depreciation and amortization'
+    # 43,789 on an accretion element (evidence-based combined) keeps the precise CF value class; the rounded note 43,700 never replaces it.
+    # Mutation: without the label condition VLY takes the note fact
+    pnc = [('IS', 'Revenues', 'Revenue', 100), ('CF', 'NetIncomeLoss', 'Net income', 10), ('CF', 'DepreciationAndAmortization', 'Depreciation, amortization and accretion', 217),
+           ('CF', 'NetCashProvidedByUsedInOperatingActivities', 'Net cash provided by operating activities', 22)]
+    d = run(pnc, {('DepreciationDepletionAndAmortization', 4): D(1149)})['depreciation_and_amortization']
+    assert d['status'] == 'mapped' and D(d['value']) == D(1149) and 'da_split_from_combined' in d['flags']
+    vly = [('IS', 'Revenues', 'Revenue', 100), ('CF', 'NetIncomeLoss', 'Net income', 10), ('CF', 'DepreciationAmortizationAndAccretionNet', 'Depreciation and amortization', 43789),
+           ('CF', 'AccretionExpense', 'Accretion of asset retirement obligations', 5),
+           ('CF', 'NetCashProvidedByUsedInOperatingActivities', 'Net cash provided by operating activities', 22)]
+    d = run(vly, {('DepreciationDepletionAndAmortization', 4): D(43700)})['depreciation_and_amortization']
+    assert not (d['status'] == 'mapped' and D(d['value']) == D(43700)), d

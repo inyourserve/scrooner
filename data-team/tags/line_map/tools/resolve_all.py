@@ -2981,7 +2981,10 @@ def apply_combined_badged_lines(rows, filings):
             r['why'] = (r.get('why') or '') + f" | X146: '{label}' names an expense only; it never serves {dp}"
             r['flags'] = ';'.join(x for x in ((r.get('flags') or ''), 'label_direction') if x)
             continue
-        badge = _combined_badge(dp, label)
+        blabel = label   # X214: a D&A badge names what the line holds when its label does not
+        if dp == 'depreciation_and_amortization' and 'da_incl_accretion' in (r.get('flags') or '').split(';') and not re.search(r'(?i)accret|impair', label):
+            blabel = label + (' (includes impairments)' if re.search('Impairment', tag) else ' (includes accretion)')
+        badge = _combined_badge(dp, blabel)
         if not badge.startswith('combined:'): continue
         extra = da_amort_addbacks(F[r['accession']], tag, rep, ln, label) if dp == 'depreciation_and_amortization' else []   # X153
         if extra:
@@ -2991,7 +2994,7 @@ def apply_combined_badged_lines(rows, filings):
                          + ', '.join(f"'{l['lb']}'" for l in extra) + " (X153, extends X143: one line of several printed lines of the role)")
             r['flags'] = ';'.join([x for x in (r.get('flags') or '').split(';')
                                    if x and x not in ('label_beyond', 'only_combined', 'only_combined_years', 'only_combined_row')]
-                                  + [_combined_badge(dp, ' plus '.join([label] + [(l['lb'] or '').strip() for l in extra]))])
+                                  + [_combined_badge(dp, ' plus '.join([blabel] + [(l['lb'] or '').strip() for l in extra]))])
             continue
         sibs = role_siblings(F[r['accession']], dp, tag, rep, ln)
         if sibs:   # .99: one of several printed lines of the role and no total: a part, never the data point
