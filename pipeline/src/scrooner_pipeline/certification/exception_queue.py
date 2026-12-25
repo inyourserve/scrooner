@@ -1075,7 +1075,8 @@ def sync(
     Incremental unless `full`; the watermark moves only after the load and the close have committed."""
     deadline = None if budget_s is None else time.monotonic() + budget_s
     state = read_watermark(conn)
-    ids, mark, scope = None, None, {"mode": "full"}
+    ids, mark = None, None
+    scope: dict[str, object] = {"mode": "full"}
     if state is not None:
         start, since = state
         if full:
@@ -1205,7 +1206,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "load" and a.apply and a.sync_closed and a.db_url:
         import psycopg
 
-        budget = SYNC_BUDGET_S
+        budget: float | None = SYNC_BUDGET_S
         if a.full:
             global READ_BUDGET_S
             budget, READ_BUDGET_S = None, 6 * 3600
