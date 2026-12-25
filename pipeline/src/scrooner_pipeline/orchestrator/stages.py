@@ -180,9 +180,37 @@ class FlowRunner:
                 4,
             )
         refreshed = self.refresh_display(m)
-        return StageResult(
-            "done", {"summary": line[:400], "display_refresh": refreshed}
+        result = {"summary": line[:400], "display_refresh": refreshed}
+        review = self.review_sync(m)
+        if review:
+            result["review_sync"] = review
+        return StageResult("done", result)
+
+    def review_sync(self, m: cohort.Member) -> str:
+        """Reviewer Desk status sync (migration 0149): after this company's proofs and display state are fresh, mark the
+        reviewer changes whose cell is now PROVEN with the expected value as live. OFF unless REVIEW_INTAKE=on, and never
+        fails the stage: it only appends review.change_status rows, so a failure is reported and the next run retries."""
+        if os.environ.get("REVIEW_INTAKE", "off").lower() != "on":
+            return ""
+        code, tail = self.run_cmd(
+            [
+                "uv",
+                "run",
+                "--project",
+                "pipeline",
+                "python",
+                "-m",
+                "scrooner_pipeline.review.review_intake",
+                "--sync",
+                "--company-ids",
+                str(m.company_id),
+            ],
+            log=self.out / f"review-sync-{m.company_id}.log",
+            env={"PGOPTIONS": "-c statement_timeout=60000"},
+            cwd=self.root,
         )
+        last = (tail.strip().splitlines() or [""])[-1][:200]
+        return last if code == 0 else f"review sync failed (exit {code}): {last}"
 
     def refresh_display(self, m: cohort.Member) -> str:
         """A re-prove changes verdicts, and cell_display_state, the open-shown file and the exceptions queue are derived from

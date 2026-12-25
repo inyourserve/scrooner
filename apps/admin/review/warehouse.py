@@ -230,6 +230,9 @@ class Warehouse:
     ``cache``: a Django cache for results that are safe to reuse (search); defaults to Django's cache on the
     `warehouse` alias and to none with an explicit connection (tests pass one when they test caching)."""
 
+    alias = "warehouse"  # Django database alias used when no connection is passed
+    unavailable = WarehouseUnavailable  # the error a slow / unreachable database becomes
+
     def __init__(self, connection=None, timeout_ms=None, cache=None):
         self._connection = connection
         configured = getattr(settings, "REVIEW_WAREHOUSE_TIMEOUT_MS", 25_000)
@@ -244,11 +247,11 @@ class Warehouse:
         if self._connection is not None:
             yield self._connection
             return
-        conn = connections["warehouse"]
+        conn = connections[self.alias]
         if conn.vendor != "postgresql":
-            raise WarehouseUnavailable("WAREHOUSE_DATABASE_URL is not a Postgres database; pipeline data is unavailable.")
+            raise self.unavailable(f"The `{self.alias}` database is not Postgres; pipeline data is unavailable.")
         if conn.in_atomic_block:
-            raise WarehouseUnavailable("Warehouse reads open their own READ ONLY transaction; do not wrap them in atomic().")
+            raise self.unavailable("Warehouse reads open their own READ ONLY transaction; do not wrap them in atomic().")
         with conn.wrap_database_errors:
             conn.ensure_connection()
             yield conn.connection
@@ -309,10 +312,10 @@ class Warehouse:
         try:
             return self._fetch_unwrapped(queries)
         except DjangoOperationalError as exc:
-            raise WarehouseUnavailable(_unavailable_message(exc)) from exc
+            raise self.unavailable(_unavailable_message(exc)) from exc
         except Exception as exc:
             if psycopg is not None and isinstance(exc, psycopg.OperationalError):
-                raise WarehouseUnavailable(_unavailable_message(exc)) from exc
+                raise self.unavailable(_unavailable_message(exc)) from exc
             raise
 
     def _fetch_unwrapped(self, queries):

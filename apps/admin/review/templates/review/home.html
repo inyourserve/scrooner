@@ -29,12 +29,12 @@
 {% endif %}
 
   <section class="ops-panel">
-    <div class="ops-panel__header"><div><h2>Your open items</h2><p>Your findings still waiting for a lead{% if pending_batch %}, and sample cells waiting for you{% endif %}.</p></div>
+    <div class="ops-panel__header"><div><h2>Your open items</h2><p>Your changes the pipeline has not finished, findings waiting for a lead{% if pending_batch %}, and sample cells waiting for you{% endif %}. <a href="/review/changes/">All my changes</a></p></div>
       {% if lead_waiting is not None %}<a class="rv-btn rv-btn--ghost" href="/review/lead/">Lead queue ({{ lead_waiting }})</a>{% endif %}</div>
     <ul class="rv-items">
       {% if pending_batch %}<li><span class="rv-status rv-status--pending">Sample</span> <a href="/review/queue/?go=next">{{ pending_batch }} sample cell{{ pending_batch|pluralize }} waiting for you →</a></li>{% endif %}
-      {% for i in open_items %}<li><span class="rv-status rv-status--needs_lead">{{ i.kind }}</span> <a href="{{ i.url }}">{{ i.what }}</a> <span class="ops-muted">{{ i.when|timesince }} ago</span></li>
-      {% empty %}{% if not pending_batch %}<li class="ops-muted">Nothing waiting. Everything you flagged has been decided.</li>{% endif %}{% endfor %}
+      {% for i in open_items %}<li><span class="rv-status rv-status--{{ i.css|default:'needs_lead' }}">{{ i.kind }}</span> <a href="{{ i.url }}">{{ i.what }}</a> <span class="ops-muted">{{ i.when|timesince }} ago</span></li>
+      {% empty %}{% if not pending_batch %}<li class="ops-muted">Nothing open. Everything you flagged has been finished.</li>{% endif %}{% endfor %}
     </ul>
   </section>
 </div>

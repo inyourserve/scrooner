@@ -19,6 +19,7 @@
     <nav class="rv-nav" aria-label="Reviewer desk navigation">
       <a href="/review/" {% if p == "/review/" %}class="is-active" aria-current="page"{% endif %}>Companies</a>
       <a href="/review/queue/" {% if p == "/review/queue/" %}class="is-active" aria-current="page"{% endif %}>My queue</a>
+      <a href="/review/changes/" {% if p == "/review/changes/" %}class="is-active" aria-current="page"{% endif %}>My changes</a>
       <a href="/review/guide/" {% if p == "/review/guide/" %}class="is-active" aria-current="page"{% endif %}>Guide</a>
       {% if perms.review.lead_review %}
       <a href="/review/lead/" {% if "/review/lead/" in p %}class="is-active" aria-current="page"{% endif %}>Lead queue</a>

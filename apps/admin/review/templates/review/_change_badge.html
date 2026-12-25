@@ -1,0 +1,1 @@
+{% if change %}<a class="rv-change rv-status rv-status--tone-{{ change.tone }}" href="{% url 'review:changes' %}?company={{ change.item.company_id }}#ch-{{ change.item.pk }}" title="{{ change.kind_label }}: {{ change.label }}{% if change.detail %} — {{ change.detail }}{% endif %}">{{ change.label }}</a>{% endif %}

@@ -4,7 +4,7 @@
 <header class="ops-page-header">
   <p><a href="{% url 'review:company' company_id %}?view=cells">{{ cell.ticker }} · {{ cell.company_name }}</a>{% if batch %} · batch “{{ batch.name }}”{% endif %}</p>
   <h1>{% if cell.display_label %}{{ cell.display_label }}{% else %}{{ cell.data_point|dp_label }}{% endif %}<small>{% if cell.grain == "I" %}As of{% else %}{{ cell.grain|grain_label }} ending{% endif %} {{ cell.period_end|date:"Y-m-d" }}</small></h1>
-  <span>{{ cell.statement|human|capfirst }} · {{ cell.grain|grain_label }}{% if unit %} · in {{ unit }}{% endif %} <span class="ops-muted">(data point <code>{{ cell.data_point }}</code>)</span>{% if not served %} · <b>not served</b> ({{ cell.display|lower }}{% if cell.hide_class %}: {{ cell.hide_class|human }}{% endif %}){% endif %}</span>
+  <span>{{ cell.statement|human|capfirst }} · {{ cell.grain|grain_label }}{% if unit %} · in {{ unit }}{% endif %} <span class="ops-muted">(data point <code>{{ cell.data_point }}</code>)</span>{% if not served %} · <b>not served</b> ({{ cell.display|lower }}{% if cell.hide_class %}: {{ cell.hide_class|human }}{% endif %}){% endif %}{% if cell_change %} · {% if is_lead %}change{% else %}your change{% endif %}: {% include "review/_change_badge.html" with change=cell_change %}{% endif %}</span>
 </header>
 <div class="rv-split">
   <div class="rv-stack">

@@ -510,3 +510,4 @@ class DeskAuditEvent(AppendOnlyModel):
 
 
 from .models_quality import *  # noqa: E402,F401,F403  (registers gold / calibration / comment models)
+from .models_handoff import *  # noqa: E402,F401,F403  (outbox of reviewer changes sent to the pipeline)
