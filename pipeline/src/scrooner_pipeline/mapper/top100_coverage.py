@@ -2541,6 +2541,25 @@ def split_value_served(shown: Any, rebased: Any) -> bool:
         return False
 
 
+STALE_VALUE = "stale_value"
+
+
+def stale_value_issue(shown: Any, hit: dict[str, str] | None) -> str:
+    """Why a shown value is not what the CURRENT resolver row serves, else "". A row with a value (mapped, component_sum,
+    derived_not_printed, split-rebased) must equal the shown value exactly; a row with decision `combined` and no value
+    puts no value in the cell, so any shown canonical value is an older serving. No row: nothing to compare ("")."""
+    if hit is None:
+        return ""
+    rv = str(hit.get("value") or "").strip()
+    if rv:
+        if split_value_served(shown, rv):
+            return ""
+        return f"{STALE_VALUE}: shown {shown}, resolver {hit.get('decision')} value {rv}"
+    if hit.get("decision") == "combined" and str(shown or "").strip():
+        return f"{STALE_VALUE}: shown {shown}, resolver decision combined carries no value"
+    return ""
+
+
 def attach_badges(
     rows: list[dict[str, Any]],
     steps: dict[tuple[str, str], list[tuple[date, dict[str, str]]]],
@@ -2588,17 +2607,14 @@ def attach_badges(
                     r["_badge_issue"] = ""
                 except reg.BadgeUndecided as exc:
                     r["_badge_issue"] += f"; proof step: {exc}"
-        if (
-            hit is not None
-            and str(r["_badge"] or "").startswith("derived:split_rebased(")
-            and not split_value_served(r.get("shown_value"), hit.get("value"))
-        ):
-            # coordinator 2026-12-25 (LRCX weighted_basic FY2019: 152,478,000 shown under split_rebased(10)): the badge
-            # names the re-based count, so a shown value that is not the resolver's re-based value (an older serving of
-            # the as-printed count) is open work until stage 3 serves the re-based value, never a mislabelled shown cell.
-            r["_badge_issue"] = (
-                f"{r['_badge']} badge on a value not re-based (shown {r.get('shown_value')}, re-based {hit.get('value')})"
-            )
+        stale = stale_value_issue(r.get("shown_value"), hit)
+        if stale:
+            # coordinator 2026-12-25 (LRCX weighted_basic FY2019 shown at 152,478,000 under split_rebased(10); GM
+            # depreciation_amortization and CTAS cost_of_revenue shown under combined:): the badge is read from the CURRENT
+            # resolver row while the value is what canonical_fact still holds from an older serving. A badge always
+            # describes the value beside it: a cell whose current resolver row names another value, or no value at all, is
+            # open work until stage 3 serves the resolver's value, never a mislabelled shown cell. One rule, any badge.
+            r["_badge_issue"] = f"{stale} (badge {r['_badge'] or r['_badge_issue'] or 'none'})"
             r["_badge"], r["badge"] = None, ""
         badge, no_parts = r["_badge"] or "", not str(r.get("parts") or "").strip()
         if no_parts and (

@@ -594,7 +594,33 @@ def test_a_split_rebased_badge_is_never_put_on_an_as_printed_value():
         t100.NO_REGISTRY_STEP,
         "",
     )
-    assert (
-        "badge on a value not re-based (shown 152478000, re-based 1524780000)"
-        in stale["reason"]
-    )
+    assert "stale_value: shown 152478000, resolver derived_not_printed value 1524780000" in stale["reason"]
+
+
+def test_a_cell_whose_current_resolver_row_has_no_value_is_not_shown_with_an_older_value():
+    """Coordinator 2026-12-25: GM depreciation_amortization FY2018-25 and CTAS cost_of_revenue FY2017-18 stayed SHOWN_VALUE
+    with the older canonical value under the badge combined:<label>, after the resolver turned the rows into decision
+    combined (no value). The badge describes the value beside it: a combined row with no value opens the cell; a mapped
+    row whose value is the shown value keeps it shown, whatever the badge."""
+    from datetime import date
+
+    combined = {
+        "decision": "combined",
+        "flags": "core;hint_ranked;label_beyond;only_combined;only_combined_years;role_siblings",
+        "nodes": "",
+        "locator": "",
+        "value": "",
+    }
+    mapped = dict(combined, decision="mapped", flags="", value="635312000")
+    steps = {
+        ("T", "cost_of_revenue"): [(date(2017, 5, 31), combined), (date(2018, 5, 31), mapped)]
+    }
+    kw = dict(_sector="general", tag="CostOfOtherServices", parts="")
+    old = _cell(1, "cost_of_revenue", "2017-05-31", t100.SHOWN_VALUE, shown_value="635312000", **kw)
+    ok = _cell(1, "cost_of_revenue", "2018-05-31", t100.SHOWN_VALUE, shown_value="635312000", **kw)
+    stale_mapped = _cell(1, "cost_of_revenue", "2018-05-31", t100.SHOWN_VALUE, shown_value="1", **kw)
+    t100.attach_badges([old, ok, stale_mapped], steps)
+    assert (old["display"], old["badge"], old["reason_code"]) == (t100.OPEN, "", t100.NO_REGISTRY_STEP)
+    assert "decision combined carries no value" in old["reason"]
+    assert ok["display"] == t100.SHOWN_VALUE and ok["badge"]
+    assert stale_mapped["display"] == t100.OPEN
