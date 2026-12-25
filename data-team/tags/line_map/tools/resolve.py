@@ -115,7 +115,7 @@ GROSS_LINE = re.compile(r'(?i)GrossProfit|GrossMargin|gross (profit|margin)')
 REV_HINT = re.compile(r'Revenue|Sales')
 COR_HINT = re.compile(r'^CostOf|CostOfRevenue|CostOfGoods|CostOfServices|CostDirect')
 COS_LABEL = re.compile(r'(?i)^(total )?costs? of(?!.*(business combination|merger|acquisition|integration|restructur))|^food (and|&) paper')  # 'Cost of MetroPCS business combination' (TMUS) is not cost of sales
-# X167: a plain depreciation / amortization line is never cost of revenue by its tag alone (CEG, EXC print 'Depreciation and amortization' under
+# X217: a plain depreciation / amortization line is never cost of revenue by its tag alone (CEG, EXC print 'Depreciation and amortization' under
 # CostOfGoodsAndServicesSoldDepreciationAndAmortization); 'Excluding...' elements are the cost itself and stay.
 DA_COST_TAG = re.compile(r'^CostOf\w*(Depreciation|Amortization|Depletion)(?!\w*Excluding)')
 DA_LABEL = re.compile(r'(?i)^(depreciation|amortization|depletion)')
@@ -136,13 +136,13 @@ COR_ROLE_TAGS = ('CostOfRevenue', 'CostOfGoodsAndServicesSold', 'CostOfGoodsSold
 EQUITY_INCOME = re.compile(r'IncomeLossFromEquityMethodInvestments|EquityMethodInvestments\w*Income|IncomeLossFromEquityMethod')
 def da_cost(tag, lb): return bool(DA_COST_TAG.search(tag) and 'Excluding' not in tag and DA_LABEL.search(lb or ''))
 def cos_nature(tag, lb): return bool((COR_HINT.search(tag) and not da_cost(tag, lb)) or COS_LABEL.search(lb or ''))
-# X165 (.107): a line whose label NAMES cost of services / revenue after a prefix ('Rent-cost of services' PNTG; the dash is blanked in the extract, so it
+# X215 (.114): a line whose label NAMES cost of services / revenue after a prefix ('Rent-cost of services' PNTG; the dash is blanked in the extract, so it
 # reads 'Rentcost of services') is a cost-of-sales line when it sits in the cost block under the costs parent (no gross-profit line printed).
 # Never an 'excluding' / 'net of' phrase, never a selling / general / administrative / depreciation / amortization line, never a total.
 COS_LABEL_INNER = re.compile(r'(?i)costs? of (services?|revenues?|sales|goods sold)\b')
 COS_INNER_NOT = re.compile(r'(?i)\b(excluding|exclusive|excludes|net of|less|before|other than)\b|^total\b|^(selling|general|depreciation|amortization)')
 COS_INNER_NOT_TAG = re.compile(r'SellingGeneralAndAdministrative|GeneralAndAdministrative|SellingAndMarketing|Depreciation|Amortization')
-# X165 v2: a non-cost-of-sales line inside the leading block that is a gain / loss / exit / divestiture / disposal / impairment / restructuring item is
+# X215 v2: a non-cost-of-sales line inside the leading block that is a gain / loss / exit / divestiture / disposal / impairment / restructuring item is
 # an other operating item, never cost of revenue (ENSG 'Losses related to divestitures' BusinessExitCosts1, 'Gain related to divestitures').
 COS_ITEM_TAG = re.compile(r'BusinessExitCosts|GainLoss|Gains?On|LossOn|Gain|Loss|Impairment|Restructuring|Disposal|Divestiture|ExitCost|Litigation')
 COS_ITEM_LB = re.compile(r'(?i)\b(gains?|loss(es)?|divestitures?|disposals?|impairments?|restructuring|exit|litigation|class action|settlement)\b')
@@ -198,20 +198,24 @@ def resolve(f):
         EQC = re.compile(r'^(CommonStock|AdditionalPaidInCapital|RetainedEarnings|AccumulatedOtherComprehensive|TreasuryStock|PreferredStockValue|StockholdersEquity|MinorityInterest|PartnersCapital|MembersEquity|LimitedLiabilityCompany)')
         def is_eq(c): return bool(EQC.match(c)) or (eqhdr is not None and c in by and by[c]['ln'] > eqhdr)
         def subtotal(c): return c in arcs and len(children(arcs, c, onbs) or []) >= 2
+        def before_tsy(c, tsy_sibling): return 'BeforeTreasury' in c or (tsy_sibling and not any(x.startswith('TreasuryStock') for x, _ in (children(arcs, c, onbs) or [])))
         # parent equity = the equity subtotal node (has its own calc children), never a component line
         eqp = None
         eq_combined = False
         if 'StockholdersEquity' in by: eqp = 'StockholdersEquity'
         elif eq_incl in by:
             sub = children(arcs, eq_incl, onbs) or []
-            def eqtotal(c): return c in by and subtotal(c) and not re.match(r'^(AccumulatedOther|RetainedEarnings|CommonStock|AdditionalPaid|Treasury|Preferred)', c) and 'Noncontrolling' not in c and c != 'MinorityInterest'
+            # X173 (MRSH FY2014): a subtotal that sits before treasury stock (its element says so, or treasury stock is its sibling under the
+            # total) is not parent equity: parent equity is then total equity - NCI, or the printed parent line
+            _pre_tsy = any(c.startswith('TreasuryStock') for c, w in sub)
+            def eqtotal(c): return c in by and subtotal(c) and not re.match(r'^(AccumulatedOther|RetainedEarnings|CommonStock|AdditionalPaid|Treasury|Preferred)', c) and 'Noncontrolling' not in c and c != 'MinorityInterest' and not before_tsy(c, _pre_tsy)
             eqp = next((c for c, w in sub if eqtotal(c)), None)
             if eqp is None:
                 nci = [c for c in by if re.search(r'Noncontrolling|MinorityInterest', c) and c != eq_incl and by[c]['val']]
                 if nci: eq_combined = True   # parent equity not printed apart from NCI
                 else: eqp = eq_incl          # no NCI on the face: the printed equity total is the parent equity
         if eqp is None and not eq_combined:
-            eqc = [c for c, w in chf if is_eq(c) and subtotal(c) and c != eq_incl]
+            eqc = [c for c, w in chf if is_eq(c) and subtotal(c) and c != eq_incl and not before_tsy(c, any(x.startswith('TreasuryStock') for x, _ in chf))]
             eqp = eqc[0] if eqc else None
         if eq_combined:
             ncis = [c for c in by if re.search(r'Noncontrolling|MinorityInterest', c) and c != eq_incl and by[c]['val'] and 'Redeemable' not in c and 'Temporary' not in c and by[c]['ln'] < by[eq_incl]['ln']]
@@ -221,6 +225,26 @@ def resolve(f):
                     f"parent equity not printed: {eq_incl} {by[eq_incl]['val']} - {'+'.join(ncis)} (same filing; Dhairya ruling 2026-11-13: parent equity excludes NCI)", 'DERIVED;equity_parent_derived')
             else:
                 put('stockholders_equity', 'combined', [], None, f"parent equity not printed: only {eq_incl} (includes NCI) on the face")
+        # X173: the filer tags its TOTAL equity line StockholdersEquity and hangs the NCI under it in the calc tree (STLD 'Total equity' =
+        # 'Total Steel Dynamics equity' + NCI; AR, WCC, RDNT, FRHC). A node with a valued NCI calc child is a total including NCI: parent equity
+        # is the printed sibling that ties to node - NCI, else node - NCI (derived, same filing). Never when a printed total above it ties to
+        # node + NCI (then the node is the parent line and the calc arc is the filer's error, WPC/XPO).
+        if eqp and eqp in by and eqp != eq_incl:
+            _kids = [(c, w) for c, w in (children(arcs, eqp, onbs) or []) if c in by and by[c]['val'] is not None]
+            _nci = [c for c, w in _kids if w > 0 and re.search(r'Noncontrolling|MinorityInterest', c) and not c.startswith('StockholdersEquityIncluding') and by[c]['val']
+                    and not re.search(r'Redeemable|Temporary', c)]
+            if _nci:
+                _tot, _ns = by[eqp]['val'], sum(by[c]['val'] for c in _nci)
+                _above = any(l['val'] is not None and l['tag'] != eqp and l['tag'].startswith('StockholdersEquityIncluding') and abs(l['val'] - (_tot + _ns)) <= tol(l['val'], _tot + _ns) for l in bs)
+                if not _above:
+                    _par = [c for c, w in _kids if c not in _nci and w > 0 and abs(by[c]['val'] - (_tot - _ns)) <= tol(by[c]['val'], _tot - _ns)]
+                    if _par:
+                        e = by[_par[0]]; put('stockholders_equity', 'mapped', [dict(node(e, 'parent equity'), st='BS')], e['val'],
+                            f"BS R{e['rep']} line {e['ln']}: the filer's {eqp} line is total equity (it carries NCI {'+'.join(_nci)} as a calc child); parent equity is the sibling that ties to it - NCI (X173)", 'equity_total_tag_misuse')
+                    else:
+                        put('stockholders_equity', 'derived', [dict(node(by[eqp], ''), st='BS')] + [dict(node(by[c], ''), st='BS', neg=True) for c in _nci], _tot - _ns,
+                            f"parent equity not printed: {eqp} {_tot} carries NCI {'+'.join(_nci)} as a calc child, so it is total equity: {_tot} - {_ns} (same filing; X173, ruling 2026-11-13)", 'DERIVED;equity_parent_derived;equity_total_tag_misuse')
+                    eqp = None
         if eqp:
             e = by[eqp]; put('stockholders_equity', 'mapped', [dict(node(e, 'parent equity'), st='BS')], e['val'], f"BS R{e['rep']} line {e['ln']}: parent-equity node{' under ' + eq_incl if eq_incl in by else ' under ' + lse['tag']}")
         if liab:
@@ -371,6 +395,13 @@ def resolve(f):
         ni = next((l for l in is_ if l['val'] is not None and l['tag'] == 'NoninterestIncome' and l['ln'] > rev['ln']), None)
         if ni is not None and not any(c == 'NoninterestIncome' for c, _ in kids(rev['tag'])):
             bank_parts, rev = [rev, ni], None
+    # X209 (population audit 2026-12-21, CIM FY2017: 'Net interest income' 606,010 served as revenue under 'Interest income'
+    # 1,138,758): a non-bank statement (no noninterest line) whose top line would be net interest income after a printed gross
+    # interest income has no decided revenue (net or gross), so none is served: combined (open), with the reason
+    if (rev is not None and rev['tag'] == 'InterestIncomeExpenseNet' and not any(re.search(r'(?i)non-?interest', l['tag'] + ' ' + l['lb']) for l in is_)
+            and any(l['val'] is not None and l['ln'] < rev['ln'] and re.match(r'(?i)^(total )?interest (and dividend )?income\s*$', (l['lb'] or '').strip()) and l['val'] > rev['val'] for l in is_)):
+        put('revenue', 'combined', [], None, f"the top line is '{rev['lb']}', net of interest expense, and the statement prints gross interest income above it with no noninterest income: whether revenue is the net or the gross figure is not decided")
+        rev = None
     if rev is None and bank_parts:
         put('revenue', 'component_sum', [dict(node(n, ''), st='IS') for n in bank_parts], sum(n['val'] for n in bank_parts), 'bank IS without a revenue total: net interest income + noninterest income')
     if rev is not None:
@@ -395,11 +426,11 @@ def resolve(f):
                     idx = []
                     for i, (x, ww) in enumerate(order):
                         lbx = (iby[x]['lb'] or '').lower()
-                        # X167: 'Purchased power and fuel from affiliates' repeats the label of the cost-of-sales line printed before it (CEG)
+                        # X217: 'Purchased power and fuel from affiliates' repeats the label of the cost-of-sales line printed before it (CEG)
                         aff = any(len(iby[order[j][0]]['lb'] or '') >= 8 and (iby[order[j][0]]['lb'] or '').lower() in lbx for j in idx)
-                        if cos_nature(x, iby[x]['lb']) or cos_nature_inner(x, iby[x]['lb']) or aff: idx.append(i)   # X165
+                        if cos_nature(x, iby[x]['lb']) or cos_nature_inner(x, iby[x]['lb']) or aff: idx.append(i)   # X215
                     if idx and idx[0] == 0:   # cost-of-sales lines lead the band: the block up to the last one is cost of sales
-                        cn = [x for x, ww in order[:idx[-1] + 1] if ww > 0 and (cos_nature(x, iby[x]['lb']) or cos_nature_inner(x, iby[x]['lb']) or not cos_item(x, iby[x]['lb']))]   # X165 v2
+                        cn = [x for x, ww in order[:idx[-1] + 1] if ww > 0 and (cos_nature(x, iby[x]['lb']) or cos_nature_inner(x, iby[x]['lb']) or not cos_item(x, iby[x]['lb']))]   # X215 v2
                     else:                     # scattered (UNH): only the lines that are cost of sales by nature
                         cn = [order[i][0] for i in idx if order[i][1] > 0]
                         # interleaved: another cost line sits between two cost-of-sales lines (ORCL prints its cloud and
@@ -432,18 +463,18 @@ def resolve(f):
             elif len(neg) == 1 and not opened:
                 x = iby[neg[0]]; put('operating_expenses', 'mapped', [dict(node(x, ''), st='IS')], x['val'], f"IS line {x['ln']}: the expense node between {'/'.join(top)} and OI" + (' (other lines there are gains/income)' if len(rest) > 1 else ''))
             else:
-                # X166: lines printed BELOW the opened opex total and above operating income (MUSA 'Loss on sale of assets') are other operating
+                # X216: lines printed BELOW the opened opex total and above operating income (MUSA 'Loss on sale of assets') are other operating
                 # items, not opex: opex = the printed total - cost of revenue.
                 below = [(c, w) for c, w in rest if opened and any(iby[o]['ln'] < iby[c]['ln'] < oi['ln'] and iby[c]['rep'] == iby[o]['rep'] == oi['rep'] and c not in {x for x, _ in kids(o)} for o in opened if o in iby)]
                 other_op = []
-                eq = [(c, w) for c, w in rest if EQUITY_INCOME.search(c)]   # X167: equity-method income is never opex, wherever printed
+                eq = [(c, w) for c, w in rest if EQUITY_INCOME.search(c)]   # X217: equity-method income is never opex, wherever printed
                 if eq and len(eq) < len(rest): rest = [x for x in rest if x not in eq]
                 if below and len(below) < len(rest): rest = [x for x in rest if x not in below]; other_op = below
                 v = -sum(iby[c]['val'] * w for c, w in rest)
-                put('operating_expenses', 'component_sum', [dict(node(iby[c], ''), st='IS', neg=w > 0) for c, w in rest], v, f"IS: -sum(weight x value) of the lines between {'/'.join(top)} and OI" + (f" (opened {'+'.join(opened)} without cost of revenue)" if opened else '') + (f"; X166 other operating items printed below the total, not opex (GP - opex + these = OI): {'+'.join(c for c, _ in other_op)}" if other_op else ''))
+                put('operating_expenses', 'component_sum', [dict(node(iby[c], ''), st='IS', neg=w > 0) for c, w in rest], v, f"IS: -sum(weight x value) of the lines between {'/'.join(top)} and OI" + (f" (opened {'+'.join(opened)} without cost of revenue)" if opened else '') + (f"; X216 other operating items printed below the total, not opex (GP - opex + these = OI): {'+'.join(c for c, _ in other_op)}" if other_op else ''))
     elif 'NoninterestExpense' in iby and rev is not None and re.search(r'(?i)interest', rev['tag'] + rev['lb'] + ' '.join(c for c, _ in kids(rev['tag']))):
         x = iby['NoninterestExpense']; put('operating_expenses', 'mapped', [dict(node(x, ''), st='IS')], x['val'], 'bank IS: the noninterest expense total (ruling: bank opex = NoninterestExpense)')
-    # X168: equity-REIT sector template (registry data_points.csv: cost_of_revenue and gross_profit OUT for equity_reit; Dhairya ruling 2026-12-25).
+    # X218: equity-REIT sector template (registry data_points.csv: cost_of_revenue and gross_profit OUT for equity_reit; Dhairya ruling 2026-12-25).
     # A REIT whose face prints neither a cost-of-revenue nor a gross-profit line has no cost of revenue / gross profit; its operating expenses are the
     # printed total expenses of the operating block (D&A in; interest out when the total includes it; lines below the total are other operating items).
     if oi is not None and fcik in REIT_CIKS and gp is None and not any(t in iby for t in COR_ROLE_TAGS):
@@ -464,6 +495,16 @@ def resolve(f):
         k = kids(after['tag'])
         tx = [iby[c] for c, w in k if w < 0 and 'IncomeTax' in c]
         pt = [iby[c] for c, w in k if w > 0 and 'BeforeIncomeTax' in c] or [iby[c] for c, w in k if w > 0]
+        # X174: with no 'BeforeIncomeTax' child, the lone +1 child of the net-income node is the pretax line only when its own element or
+        # label says so (PYPL prints 'Income before income taxes' under IncomeLossAttributableToParent). A +1 child that names neither is another
+        # line (OXY FY2015: the 317M income from discontinued operations): the pretax line is then the face line whose element or label names
+        # 'before ... tax' (never discontinued / equity-method / foreign / comprehensive), else the child stays as before.
+        _PT_TAG, _PT_LB = r'BeforeIncomeTax|BeforeTax|PretaxIncome|BeforeProvision', r'(?i)before (provision for |benefit from )?(income )?tax|pre-?tax'
+        _is_pt = lambda l: bool(re.search(_PT_TAG, l['tag']) or re.search(_PT_LB, l['lb'] or ''))
+        if len(pt) == 1 and not _is_pt(pt[0]):
+            _alt = [l for l in sorted(iby.values(), key=lambda l: l['ln']) if l['val'] is not None and _is_pt(l)
+                    and not re.search(r'(?i)discontinued|equity.method|foreign|comprehensive', l['tag'] + (l['lb'] or ''))]
+            if len(_alt) >= 1: pt = _alt[-1:]
         if tx: put('income_tax_expense', 'mapped', [dict(node(tx[0], ''), st='IS')], tx[0]['val'], f"IS: -1 child of {after['tag']}")
         if len(pt) == 1: put('income_before_tax', 'mapped', [dict(node(pt[0], ''), st='IS')], pt[0]['val'], f"IS: +1 child of {after['tag']}")
     # ---------------- cash flow

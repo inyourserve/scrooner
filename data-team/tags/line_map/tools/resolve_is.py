@@ -73,6 +73,20 @@ OPER_TAG = re.compile(r'^(Restructuring\w*|\w*Impairment\w*|AssetImpairmentCharg
 OPER_LB = re.compile(r'(?i)^(restructuring|impairment|asset impairment|litigation|severance|acquisition[- ]related)')
 
 
+DISC_TAG = re.compile(r'^IncomeLossFromDiscontinuedOperations\w*$|^DiscontinuedOperation\w*$')
+DISC_LB = re.compile(r'(?i)\bdiscontinued operations?\b')
+CONT_SUBTOTAL_TAG = re.compile(r'^IncomeLossFromContinuingOperations(IncludingPortionAttributableToNoncontrollingInterest)?$')
+
+
+PURE_REV_LB = re.compile(r'(?i)^total (operating |net )?revenues?(, net)?$')
+
+
+def is_discontinued(l):
+    """X169: a discontinued-operations line (element or label) is never other income (CUEN FY2017 'Loss from discontinued operations')."""
+    if re.search(r'PerBasic|PerDiluted|PerShare|Shares', l['tag']): return False   # per-share and share-count lines of the continuing/discontinued split are no amounts of the band
+    return bool(DISC_TAG.match(l['tag']) or DISC_LB.search(l['lb'] or ''))
+
+
 def band(L, arcs):
     """The valued face lines between operating income and pretax, subtotals removed (a line whose calc children, or whose
     preceding band lines, sum to it is a subtotal of lines already in the band)."""
@@ -105,6 +119,8 @@ def band(L, arcs):
             for k in range(len(prev) - 1):
                 s = sum(sgn(p) for p in prev[k:])
                 if min(abs(s - l['val']), abs(s + l['val'])) <= tol(s, l['val']): drop.add(l['tag']); break
+    # X169: discontinued-operations lines and the after-tax continuing-operations subtotal are never band lines (they stay in `dropped`)
+    drop |= {l['tag'] for l in raw if is_discontinued(l) or CONT_SUBTOTAL_TAG.match(l['tag'])}
     keep = [l for l in raw if l['tag'] not in drop]
     return oi, pt, keep, [l for l in raw if l['tag'] in drop]
 
@@ -158,8 +174,9 @@ def resolve_band(L, arcs, notes, acc=None):
     sv = lambda ls: sum((wt.get(l['tag'], D(1)) * l['val'] for l in ls), D(0))
     if wt and oi['tag'] in wt and wt[oi['tag']] == 1:
         # identity guard: operating income + the signed band must equal pretax, or the band is not the face's own (WFC bank face)
-        s = oi['val'] + sv(keep)
-        brk = abs(s - pt['val']) > tol(s, pt['val'], *[l['val'] for l in keep])
+        disc = [l for l in dropped if is_discontinued(l)]   # X169: a discontinued-operations line printed in the band still sits inside pretax - OI
+        s = oi['val'] + sv(keep) + sv(disc)
+        brk = abs(s - pt['val']) > tol(s, pt['val'], *[l['val'] for l in keep + disc])
     else: brk = False
     idf = ',identity_break' if brk else ''   # T 2019: equity income tagged -6 where the printed total needs +6 (filer sign)
     lab = [l for l in ot if OTHER_IE_LB.match((l['lb'] or '').strip())]
@@ -211,6 +228,18 @@ def resolve_band(L, arcs, notes, acc=None):
             if not oth:
                 out['other_income_expense_net'] = mk('other_income_expense_net', 'not_presented', [], f"{where} holds only interest lines; "
                     + ', '.join(f"'{l['lb']}' (R{l['rep']}:{l['ln']})" for l in rev_rows) + " is a row of the revenue table (ProductOrService member): revenue, not other income", flags='revenue_table_member')
+        # X204 (population audit 2026-12-21, EQH FY2016: insurer 'Other income' 402,000 inside 'Total revenues', no operating-income
+        # line): a line the filer's calc adds into a total printed as revenue only, on a statement with no operating income line,
+        # is operating revenue and never other nonoperating income. A total that says it holds other income (CVX 'Total revenues
+        # and other income') stays under the BMY ruling.
+        if oth and oi['tag'] in ('BenefitsLossesAndExpenses', 'CostsAndExpenses', 'OperatingExpenses'):
+            inrev = [l for l in oth if any(PURE_REV_LB.match((p['lb'] or '').strip()) and any(c == l['tag'] and w > 0 for c, w in (children(arcs, p['tag'], onf) or []))
+                                           for p in onf.values())]
+            if inrev:
+                oth = [l for l in oth if l not in inrev]
+                if not oth:
+                    out['other_income_expense_net'] = mk('other_income_expense_net', 'not_presented', [], f"{where} holds only interest lines; "
+                        + ', '.join(f"'{l['lb']}' (R{l['rep']}:{l['ln']})" for l in inrev) + " is added into total revenues: operating revenue, not other income", flags='inside_total_revenues')
         if oth and all(l['val'] is not None for l in oth):
             sg = lambda l: wt[l['tag']] if l['tag'] in wt else (D(-1) if re.search(r'Expenses?$', l['tag']) and 'IncomeExpense' not in l['tag'] else D(1))
             out['other_income_expense_net'] = mk('other_income_expense_net', 'mapped' if len(oth) == 1 else 'component_sum', oth,
@@ -369,6 +398,14 @@ def resolve_da(L, notes):
         if len(tot) >= 1:
             tot.sort(key=lambda l: (not DA_TOT_LB.search(l['lb'] or ''), l['tag'] not in ('DepreciationDepletionAndAmortization', 'DepreciationAndAmortization'), l['ln']))
             t0 = tot[0]
+            # X207 (population audit 2026-12-21, HOS FY2024: 'Depreciation and amortization, excluding amortization of deferred
+            # certification and dry dock costs' 137,202 served beside that amortization 36,090): a line whose element says it
+            # excludes an amortization is the total only with that line added, proven by the filing's own total fact
+            total = notes.get(('DepreciationDepletionAndAmortization', 4))
+            if src == 'CF' and total is not None and re.search(r'Excluding\w*Amortization', t0['tag']):
+                ex = [l for l in lines if l is not t0 and l['tag'].startswith('Amortization') and abs(t0['val'] + l['val'] - total) <= tol(total, t0['val'], l['val'])]
+                if len(ex) == 1:
+                    return mk('depreciation_and_amortization', 'component_sum', [t0, ex[0]], f"CF face: {t0['lb']} (R{t0['rep']}:{t0['ln']}) plus '{ex[0]['lb']}' (R{ex[0]['rep']}:{ex[0]['ln']}), together the filing's DepreciationDepletionAndAmortization {total}", flags='face;excluded_amort_added')
             partial = t0['tag'] in ('Depreciation', 'OtherDepreciationAndAmortization') or re.search(r'Excluding', t0['tag']) or re.search(r'(?i)property|equipment|plant|excluding', t0['lb'] or '')
             ia = [l for l in lines if src == 'CF' and l is not t0 and INT_LB.search(l['lb'] or '') and not re.match(r'(?i)depreciation', l['lb'] or '') and not CAPSW.search(l['lb'] + l['tag']) and not re.search(r'(?i)inventory|above|below|lease|debt|financing', l['lb'] or '')]
             if src == 'CF' and not ia and (partial or t0['tag'] == 'OtherDepreciationAndAmortization'):
@@ -379,9 +416,22 @@ def resolve_da(L, notes):
                 ls = [t0] + ia
                 return mk('depreciation_and_amortization', 'component_sum', ls, f"CF face: {t0['lb']} excludes intangibles; plus the intangible amortization line(s)", flags='face')
             return mk('depreciation_and_amortization', 'mapped', [t0], f"{src} face: the depreciation and amortization line (R{t0['rep']}:{t0['ln']})", flags='face')
-        accl = [l for l in lines if (re.match(r'^DepreciationAmortizationAndAccretion', l['tag']) or (ACC.search(l['tag']) and re.search(r'Depreciation', l['tag']))) and (ACC_LB.search(l['lb'] or '') or accretion_reported(L, notes))]
+        accl = [l for l in lines if (re.match(r'^DepreciationAmortizationAndAccretion', l['tag']) or (ACC.search(l['tag']) and re.search(r'Depreciation', l['tag'])) or (DA_TOT.match(l['tag']) and ACC_LB.search(l['lb'] or ''))) and (ACC_LB.search(l['lb'] or '') or accretion_reported(L, notes))]   # X172: a D&A-total element whose printed label names accretion/impairment (DUK 'Depreciation, amortization and accretion') is the combined line, never replaced by the narrower IS D&A line
         if src == 'CF' and accl:
-            return mk('depreciation_and_amortization', 'combined', accl[:1], f"CF face prints depreciation and amortization together with accretion/impairment (R{accl[0]['rep']}:{accl[0]['ln']}): combined", flags='da_incl_accretion')
+            # X214 (Dhairya ruling 2026-12-25, option c): a D&A line that also holds accretion or impairments yields to a pure D&A source: the
+            # D&A printed on the IS face (DUK FY2024 5,793M beside the CF 6,419M incl. accretion and nuclear fuel), else (label naming accretion /
+            # impairment only) an undimensioned D&A note fact of another element; otherwise it stays combined and is served with the badge naming
+            # what it includes (founder standard 2026-11-22, X143)
+            a0 = accl[0]
+            what = ' and '.join(w for w, rx in (('accretion', r'(?i)accret'), ('impairments', r'(?i)impair')) if re.search(rx, (a0['lb'] or '') + ' ' + a0['tag'])) or 'accretion'
+            pure = [l for l in isf if (DA_TOT.match(l['tag']) or DA_TOT_LB.search(l['lb'] or '')) and not NOT_DA.search(l['lb'] or '') and not ACC.search(l['tag']) and not l['custom']]
+            if pure:
+                return mk('depreciation_and_amortization', 'mapped', pure[:1], f"IS face: the pure depreciation and amortization line (R{pure[0]['rep']}:{pure[0]['ln']}); the CF line '{a0['lb']}' (R{a0['rep']}:{a0['ln']}) also holds {what} (X214)", flags='face;da_split_from_combined')
+            for t in NOTE_DA if ACC_LB.search(a0['lb'] or '') else ():   # a note fact replaces only a line whose label names what it includes (VLY keeps 43.437M)
+                v = notes.get((t, 4))
+                if v is not None and t != a0['tag'] and v != a0['val']:
+                    return dict(data_point='depreciation_and_amortization', status='mapped', tags=t, value=v, r_page='NOTE', nodes=f'{t}={v} [NOTE]', why=f"undimensioned consolidated D&A note fact; the CF line '{a0['lb']}' also holds {what} (X214)", flags='note_only;da_split_from_combined')
+            return mk('depreciation_and_amortization', 'combined', accl[:1], f"combined line: D&A includes {what} (CF R{a0['rep']}:{a0['ln']} '{a0['lb']}'); no pure D&A line in the filing, served with the combined badge (X214)", flags='da_incl_accretion')
         dep = [l for l in lines if (DEP_TAG.match(l['tag']) or DEP_LB.search(l['lb'] or '')) and not NOT_DA.search(l['lb'] or '')]
         am = [l for l in lines if (AMORT_TAG.match(l['tag']) or INT_LB.search(l['lb'] or '') or re.match(r'(?i)^amortization( expense)?$', l['lb'] or '')) and not NOT_DA.search(l['lb'] or '') and l not in dep]
         if src == 'CF' and dep and am:

@@ -37,6 +37,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+from scrooner_pipeline.common import handoff
 from scrooner_pipeline.mapper import library_csv
 from scrooner_pipeline.mapper import resolver_files as rf
 
@@ -174,7 +175,7 @@ def parse_resolver(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
         else [path]
     )
     if path.is_dir() and not files:
-        files = sorted(path.glob("*.csv"))
+        files = handoff.files(path)
     for path in files:
         _parse_resolver_file(path, rows, rejects)
     return list(rows.values()), rejects

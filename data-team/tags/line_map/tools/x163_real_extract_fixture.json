@@ -1,0 +1,689 @@
+{
+"ALV_operating_expenses_2017-12-31": {
+"ticker": "ALV",
+"dp": "operating_expenses",
+"period": "2017-12-31",
+"b": "0001564590-20-005667",
+"own_value": "1543700000",
+"before_value": "1054300000",
+"after": [
+[
+"own",
+"1543700000"
+]
+],
+"rows": [
+{
+"cik": "0001034670",
+"ticker": "ALV",
+"data_point": "operating_expenses",
+"period_end": "2017-12-31",
+"accession": "0001564590-18-002787",
+"decision": "component_sum",
+"value": "1543700000",
+"nodes": "AmortizationOfIntangibleAssets=47000000.0000 [R2.htm:7]; GoodwillImpairmentLoss=234200000.0000 [R2.htm:6]; -OtherOperatingIncomeExpenseNet=-31900000.0000 [R2.htm:8]; SellingGeneralAndAdministrativeExpense=489700000.0000 [R2.htm:4]; ResearchDevelopmentAndEngineeringExpenseNet=740900000.0000 [R2.htm:5] | why: IS: -sum(weight x value) of the lines between GrossProfit and OI",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+},
+{
+"cik": "0001034670",
+"ticker": "ALV",
+"data_point": "operating_expenses",
+"period_end": "2019-12-31",
+"accession": "0001564590-20-005667",
+"decision": "component_sum",
+"value": "858600000",
+"nodes": "-OtherOperatingIncomeExpenseNet=-42700000.0000 [R2.htm:9]; SellingGeneralAndAdministrativeExpense=398900000.0000 [R2.htm:6]; AmortizationOfIntangibleAssets=11500000.0000 [R2.htm:8]; ResearchDevelopmentAndEngineeringExpenseNet=405500000.0000 [R2.htm:7] | why: IS: -sum(weight x value) of the lines between GrossProfit and OI",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+}
+],
+"filings": [
+{
+"a": "0001564590-18-002787",
+"p": "2017-12-31",
+"fd": "2018-02-22",
+"cik": "0001034670",
+"lines": "CF|6|5|GoodwillImpairmentLoss|0|0|terseLabel|Goodwill, impairment charge|234200000.0000~IS|2|4|SellingGeneralAndAdministrativeExpense|0|1|negatedLabel|Selling, general and administrative expenses|489700000.0000~IS|2|5|ResearchDevelopmentAndEngineeringExpenseNet|1|1|negatedLabel|Research, development and engineering expenses, net|740900000.0000~IS|2|6|GoodwillImpairmentLoss|0|1|negatedLabel|Goodwill, impairment charge|234200000.0000~IS|2|7|AmortizationOfIntangibleAssets|0|1|negatedLabel|Amortization of intangibles|47000000.0000~IS|2|8|OtherOperatingIncomeExpenseNet|0|0|terseLabel|Other expense, net|-31900000.0000"
+},
+{
+"a": "0001564590-20-005667",
+"p": "2019-12-31",
+"fd": "2020-02-21",
+"cik": "0001034670",
+"lines": "CF|6|7|GoodwillImpairmentLoss|0|0|terseLabel|Goodwill, impairment charge|~IS|2|6|SellingGeneralAndAdministrativeExpense|0|1|negatedLabel|Selling, general and administrative expenses|398900000.0000~IS|2|7|ResearchDevelopmentAndEngineeringExpenseNet|1|1|negatedLabel|Research, development and engineering expenses, net|405500000.0000~IS|2|8|AmortizationOfIntangibleAssets|0|1|negatedLabel|Amortization of intangibles|11500000.0000~IS|2|9|OtherOperatingIncomeExpenseNet|0|0|terseLabel|Other income (expense), net|-42700000.0000"
+}
+],
+"compfacts": {
+"0001564590-20-005667": "SellingGeneralAndAdministrativeExpense|4|406600000.0000|2017-12-31~SellingGeneralAndAdministrativeExpense|4|390300000.0000|2018-12-31~AmortizationOfIntangibleAssets|4|11200000.0000|2017-12-31~AmortizationOfIntangibleAssets|4|11200000.0000|2017-12-31~AmortizationOfIntangibleAssets|4|11300000.0000|2018-12-31~AmortizationOfIntangibleAssets|4|11300000.0000|2018-12-31~OtherOperatingIncomeExpenseNet|4|-31700000.0000|2017-12-31~OtherOperatingIncomeExpenseNet|4|-211100000.0000|2018-12-31~ResearchDevelopmentAndEngineeringExpenseNet|4|412600000.0000|2018-12-31~ResearchDevelopmentAndEngineeringExpenseNet|4|370600000.0000|2017-12-31~GoodwillImpairmentLoss|4|234200000.0000|2017-12-31~CostOfGoodsAndServicesSold|4|6457100000.0000|2017-12-31~GrossProfit|4|1679700000.0000|2017-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic|4|89000000.0000|2017-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|4|792400000.0000|2017-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign|4|703400000.0000|2017-12-31~InterestExpense|4|61100000.0000|2017-12-31~RevenueFromContractWithCustomerExcludingAssessedTax|4|8136800000.0000|2017-12-31~OperatingIncomeLoss|4|859600000.0000|2017-12-31"
+}
+},
+"ZWS_operating_expenses_2017-03-31": {
+"ticker": "ZWS",
+"dp": "operating_expenses",
+"period": "2017-03-31",
+"b": "0001439288-19-000021",
+"own_value": "484300000",
+"before_value": "420600000",
+"after": [
+[
+"own",
+"484300000"
+]
+],
+"rows": [
+{
+"cik": "0001439288",
+"ticker": "ZWS",
+"data_point": "operating_expenses",
+"period_end": "2017-03-31",
+"accession": "0001439288-17-000036",
+"decision": "component_sum",
+"value": "484300000",
+"nodes": "AmortizationOfIntangibleAssets=42100000.0000 [R4.htm:7]; -DefinedBenefitPlanActuarialGainLoss=2600000.0000 [R4.htm:6]; RestructuringCharges=31600000.0000 [R4.htm:5]; SellingGeneralAndAdministrativeExpense=413200000.0000 [R4.htm:4] | why: IS: -sum(weight x value) of the lines between GrossProfit and OI",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+},
+{
+"cik": "0001439288",
+"ticker": "ZWS",
+"data_point": "operating_expenses",
+"period_end": "2019-03-31",
+"accession": "0001439288-19-000021",
+"decision": "component_sum",
+"value": "479200000",
+"nodes": "RestructuringCharges=12100000.0000 [R4.htm:5]; SellingGeneralAndAdministrativeExpense=433100000.0000 [R4.htm:4]; AmortizationOfIntangibleAssets=34000000.0000 [R4.htm:6] | why: IS: -sum(weight x value) of the lines between GrossProfit and OI",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+}
+],
+"filings": [
+{
+"a": "0001439288-17-000036",
+"p": "2017-03-31",
+"fd": "2017-05-17",
+"cik": "0001439288",
+"lines": "CF|8|5|AmortizationOfIntangibleAssets|0|0|verboseLabel|Amortization of intangible assets|42100000.0000~CF|8|11|DefinedBenefitPlanActuarialGainLoss|0|1|negatedTerseLabel|Actuarial (gain) loss on pension and postretirement benefit obligations|2600000.0000~IS|4|4|SellingGeneralAndAdministrativeExpense|0|0|terseLabel|Selling, general and administrative expenses|413200000.0000~IS|4|5|RestructuringCharges|0|0|terseLabel|Restructuring and other similar charges|31600000.0000~IS|4|6|DefinedBenefitPlanActuarialGainLoss|0|1|negatedTerseLabel|Actuarial (gain) loss on pension and postretirement benefit obligations|2600000.0000~IS|4|7|AmortizationOfIntangibleAssets|0|0|terseLabel|Amortization of intangible assets|42100000.0000"
+},
+{
+"a": "0001439288-19-000021",
+"p": "2019-03-31",
+"fd": "2019-05-14",
+"cik": "0001439288",
+"lines": "CF|8|12|DefinedBenefitPlanActuarialGainLoss|0|1|negatedNetLabel|Actuarial gain on pension and post retirement benefit obligations|400000.0000~IS|4|4|SellingGeneralAndAdministrativeExpense|0|0|terseLabel|Selling, general and administrative expenses|433100000.0000~IS|4|5|RestructuringCharges|0|0|terseLabel|Restructuring and other similar charges|12100000.0000~IS|4|6|AmortizationOfIntangibleAssets|0|0|terseLabel|Amortization of intangible assets|34000000.0000"
+}
+],
+"compfacts": {
+"0001439288-19-000021": "SellingGeneralAndAdministrativeExpense|4|356100000.0000|2017-03-31~SellingGeneralAndAdministrativeExpense|4|393800000.0000|2018-03-31~AmortizationOfIntangibleAssets|4|41000000.0000|2017-03-31~AmortizationOfIntangibleAssets|4|32200000.0000|2018-03-31~RestructuringCharges|4|26100000.0000|2017-03-31~RestructuringCharges|4|14100000.0000|2018-03-31~DefinedBenefitPlanActuarialGainLoss|4|2600000.0000|2017-03-31~DefinedBenefitPlanActuarialGainLoss|4|3300000.0000|2018-03-31~CostOfGoodsAndServicesSold|4|1086100000.0000|2017-03-31~GrossProfit|4|626400000.0000|2017-03-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic|4|69100000.0000|2017-03-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign|4|38200000.0000|2017-03-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|4|107300000.0000|2017-03-31~InterestExpense|4|88300000.0000|2017-03-31~OperatingIncomeLoss|4|203200000.0000|2017-03-31~RevenueFromContractWithCustomerExcludingAssessedTax|4|1712500000.0000|2017-03-31"
+}
+},
+"AWI_operating_expenses_2016-12-31": {
+"ticker": "AWI",
+"dp": "operating_expenses",
+"period": "2016-12-31",
+"b": "0001564590-19-003978",
+"own_value": "186600000",
+"before_value": "145600000",
+"after": [
+[
+"own",
+"186600000"
+]
+],
+"rows": [
+{
+"cik": "0000007431",
+"ticker": "AWI",
+"data_point": "operating_expenses",
+"period_end": "2016-12-31",
+"accession": "0001564590-17-002497",
+"decision": "component_sum",
+"value": "186600000",
+"nodes": "-IncomeLossFromEquityMethodInvestments=73100000.0000 [R2.htm:6]; RestructuringCharges=34500000.0000 [R2.htm:5]; SellingGeneralAndAdministrativeExpense=225200000.0000 [R2.htm:4] | why: IS: -sum(weight x value) of the lines between GrossProfit and OI",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+},
+{
+"cik": "0000007431",
+"ticker": "AWI",
+"data_point": "operating_expenses",
+"period_end": "2018-12-31",
+"accession": "0001564590-19-003978",
+"decision": "combined",
+"value": "",
+"nodes": "SellingGeneralAndAdministrativeExpense=159000000.0000 [R2.htm:4] | why: the only printed operating line is 'Selling, general and administrative expenses' (SellingGeneralAndAdministrativeExpense at R2.htm:4), served as sga_expense (its label names sga_expense first); operating_expenses is included_in:sga_expense: one printed line serves one data point (X130, pattern P07) | reported only combined: SellingGeneralAndAdministrativeExpense included_in:sga_expense",
+"column": "own",
+"flags": "core;included_in:sga_expense;only_combined;only_combined_years",
+"status": "combined",
+"tags": ""
+}
+],
+"filings": [
+{
+"a": "0001564590-17-002497",
+"p": "2016-12-31",
+"fd": "2017-02-27",
+"cik": "0000007431",
+"lines": "CF|7|12|IncomeLossFromEquityMethodInvestments|0|1|negatedLabel|Equity earnings from joint venture|73100000.0000~CF|7|13|RestructuringCharges|0|0|terseLabel|Separation costs|34500000.0000~IS|2|4|SellingGeneralAndAdministrativeExpense|0|0|terseLabel|Selling, general and administrative expenses|225200000.0000~IS|2|5|RestructuringCharges|0|0|terseLabel|Separation costs|34500000.0000~IS|2|6|IncomeLossFromEquityMethodInvestments|0|1|negatedLabel|Equity earnings from joint venture|73100000.0000"
+},
+{
+"a": "0001564590-19-003978",
+"p": "2018-12-31",
+"fd": "2019-02-25",
+"cik": "0000007431",
+"lines": "CF|8|8|IncomeLossFromEquityMethodInvestments|0|1|negatedLabel|Equity earnings from joint venture|74900000.0000~CF|8|9|RestructuringCharges|0|0|terseLabel|Separation costs|~IS|2|4|SellingGeneralAndAdministrativeExpense|0|0|terseLabel|Selling, general and administrative expenses|159000000.0000~IS|2|5|IncomeLossFromEquityMethodInvestments|0|1|negatedLabel|Equity earnings from joint venture|74900000.0000"
+}
+],
+"compfacts": {
+"0001564590-19-003978": "SellingGeneralAndAdministrativeExpense|4|138600000.0000|2017-12-31~SellingGeneralAndAdministrativeExpense|4|184200000.0000|2016-12-31~RestructuringCharges|4|34500000.0000|2016-12-31~IncomeLossFromEquityMethodInvestments|4|67000000.0000|2017-12-31~IncomeLossFromEquityMethodInvestments|4|73100000.0000|2016-12-31~GrossProfit|4|307000000.0000|2016-12-31~OperatingIncomeLoss|4|195900000.0000|2016-12-31~InterestExpense|4|49500000.0000|2016-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign|4|2800000.0000|2016-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|4|150600000.0000|2016-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic|4|147800000.0000|2016-12-31~CostOfGoodsAndServicesSold|4|530300000.0000|2016-12-31~RevenueFromContractWithCustomerExcludingAssessedTax|4|837300000.0000|2016-12-31"
+}
+},
+"PNR_operating_expenses_2015-12-31": {
+"ticker": "PNR",
+"dp": "operating_expenses",
+"period": "2015-12-31",
+"b": "0000077360-18-000007",
+"own_value": "2008600000",
+"before_value": "982700000",
+"after": [
+[
+"own",
+"2008600000"
+]
+],
+"rows": [
+{
+"cik": "0000077360",
+"ticker": "PNR",
+"data_point": "operating_expenses",
+"period_end": "2015-12-31",
+"accession": "0000077360-16-000058",
+"decision": "component_sum",
+"value": "2008600000",
+"nodes": "ResearchAndDevelopmentExpense=119600000.0000 [R2.htm:9]; SellingGeneralAndAdministrativeExpense=1334300000.0000 [R2.htm:8]; AssetImpairmentCharges=554700000.0000 [R2.htm:10] | why: IS: -sum(weight x value) of the lines between GrossProfit and OI",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+},
+{
+"cik": "0000077360",
+"ticker": "PNR",
+"data_point": "operating_expenses",
+"period_end": "2017-12-31",
+"accession": "0000077360-18-000007",
+"decision": "component_sum",
+"value": "1148300000",
+"nodes": "ResearchAndDevelopmentExpense=115800000.0000 [R2.htm:7]; SellingGeneralAndAdministrativeExpense=1032500000.0000 [R2.htm:6] | why: IS: -sum(weight x value) of the lines between GrossProfit and OI",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+}
+],
+"filings": [
+{
+"a": "0000077360-16-000058",
+"p": "2015-12-31",
+"fd": "2016-02-26",
+"cik": "0000077360",
+"lines": "CF|6|16|AssetImpairmentCharges|0|0|terseLabel|Impairment of goodwill and trade names|554700000.0000~IS|2|8|SellingGeneralAndAdministrativeExpense|0|0|terseLabel|Selling, general and administrative|1334300000.0000~IS|2|9|ResearchAndDevelopmentExpense|0|0|terseLabel|Research and development|119600000.0000~IS|2|10|AssetImpairmentCharges|0|0|terseLabel|Impairment of goodwill and trade names|554700000.0000"
+},
+{
+"a": "0000077360-18-000007",
+"p": "2017-12-31",
+"fd": "2018-02-27",
+"cik": "0000077360",
+"lines": "CF|6|14|AssetImpairmentCharges|0|0|terseLabel|Impairment of trade names|32000000.0000~IS|2|6|SellingGeneralAndAdministrativeExpense|0|0|terseLabel|Selling, general and administrative|1032500000.0000~IS|2|7|ResearchAndDevelopmentExpense|0|0|terseLabel|Research and development|115800000.0000"
+}
+],
+"compfacts": {
+"0000077360-18-000007": "ResearchAndDevelopmentExpense|4|98700000.0000|2015-12-31~ResearchAndDevelopmentExpense|4|114100000.0000|2016-12-31~SellingGeneralAndAdministrativeExpense|4|884000000.0000|2015-12-31~SellingGeneralAndAdministrativeExpense|4|979300000.0000|2016-12-31~AssetImpairmentCharges|4|0.0000|2015-12-31~AssetImpairmentCharges|4|13300000.0000|2016-12-31~GrossProfit|4|1598800000.0000|2015-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic|4|-21800000.0000|2015-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|4|512500000.0000|2015-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign|4|534300000.0000|2015-12-31~InterestExpense|4|106600000.0000|2015-12-31~OperatingIncomeLoss|4|616100000.0000|2015-12-31~SalesRevenueNet|4|4616400000.0000|2015-12-31"
+}
+},
+"GEN_amortization_of_intangibles_2016-03-31": {
+"ticker": "GEN",
+"dp": "amortization_of_intangibles",
+"period": "2016-03-31",
+"b": "0001193125-18-309091",
+"own_value": "86000000",
+"before_value": "57000000",
+"after": [
+[
+"own",
+"86000000"
+]
+],
+"rows": [
+{
+"cik": "0000849399",
+"ticker": "GEN",
+"data_point": "amortization_of_intangibles",
+"period_end": "2016-03-31",
+"accession": "0000849399-16-000022",
+"decision": "mapped",
+"value": "86000000",
+"nodes": "AmortizationOfIntangibleAssets=86000000.0000 [R8.htm:6] | why: CF face line(s) naming intangible amortization",
+"column": "own",
+"flags": "roles;face",
+"status": "mapped",
+"tags": ""
+},
+{
+"cik": "0000849399",
+"ticker": "GEN",
+"data_point": "amortization_of_intangibles",
+"period_end": "2018-03-31",
+"accession": "0001193125-18-309091",
+"decision": "mapped",
+"value": "220000000",
+"nodes": "AmortizationOfIntangibleAssets=220000000.0000 [R4.htm:8] | why: IS face line(s) naming intangible amortization",
+"column": "own",
+"flags": "roles;face",
+"status": "mapped",
+"tags": ""
+}
+],
+"filings": [
+{
+"a": "0000849399-16-000022",
+"p": "2016-03-31",
+"fd": "2016-05-20",
+"cik": "0000849399",
+"lines": "CF|8|6|AmortizationOfIntangibleAssets|0|0|verboseLabel|Amortization of intangibles|86000000.0000"
+},
+{
+"a": "0001193125-18-309091",
+"p": "2018-03-31",
+"fd": "2018-10-26",
+"cik": "0000849399",
+"lines": "IS|4|8|AmortizationOfIntangibleAssets|0|0|terseLabel|Amortization of intangible assets|220000000.0000"
+}
+],
+"compfacts": {
+"0001193125-18-309091": "AmortizationOfIntangibleAssets|4|57000000.0000|2016-03-31~AmortizationOfIntangibleAssets|4|147000000.0000|2017-03-31~GrossProfit|4|2985000000.0000|2016-03-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|4|392000000.0000|2016-03-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign|4|125000000.0000|2016-03-31~CostOfRevenue|4|615000000.0000|2016-03-31~OperatingIncomeLoss|4|457000000.0000|2016-03-31"
+}
+},
+"NRG_depreciation_and_amortization_2016-12-31": {
+"ticker": "NRG",
+"dp": "depreciation_and_amortization",
+"period": "2016-12-31",
+"b": "0001013871-19-000007",
+"own_value": "1367000000",
+"before_value": "756000000",
+"after": [
+[
+"own",
+"1367000000"
+]
+],
+"rows": [
+{
+"cik": "0001013871",
+"ticker": "NRG",
+"data_point": "depreciation_and_amortization",
+"period_end": "2016-12-31",
+"accession": "0001013871-17-000007",
+"decision": "mapped",
+"value": "1367000000",
+"nodes": "DepreciationDepletionAndAmortization=1367000000.0000 [R7.htm:9] | why: CF face: the depreciation and amortization line (R7:9)",
+"column": "own",
+"flags": "roles;face",
+"status": "mapped",
+"tags": ""
+},
+{
+"cik": "0001013871",
+"ticker": "NRG",
+"data_point": "depreciation_and_amortization",
+"period_end": "2018-12-31",
+"accession": "0001013871-19-000007",
+"decision": "mapped",
+"value": "421000000",
+"nodes": "DepreciationDepletionAndAmortization=421000000.0000 [NOTE] | why: the face prints only the combined line DepreciationAmortizationAndAccretionNet; the filing reports DepreciationDepletionAndAmortization as an undimensioned fact: the data point's part of that line (founder decision 2026-11-16: combined lines split)",
+"column": "own",
+"flags": "roles;da_incl_accretion;note_split",
+"status": "mapped",
+"tags": ""
+}
+],
+"filings": [
+{
+"a": "0001013871-17-000007",
+"p": "2016-12-31",
+"fd": "2017-02-28",
+"cik": "0001013871",
+"lines": "CF|7|9|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation and amortization|1367000000.0000~IS|2|9|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation and amortization|1367000000.0000"
+},
+{
+"a": "0001013871-19-000007",
+"p": "2018-12-31",
+"fd": "2019-02-28",
+"cik": "0001013871",
+"lines": "IS|2|5|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation and amortization|421000000.0000"
+}
+],
+"compfacts": {
+"0001013871-19-000007": "DepreciationDepletionAndAmortization|4|756000000.0000|2016-12-31~DepreciationDepletionAndAmortization|4|596000000.0000|2017-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic|4|-942000000.0000|2016-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|4|-931000000.0000|2016-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign|4|11000000.0000|2016-12-31~InterestExpense|4|583000000.0000|2016-12-31~CostOfRevenue|4|6676000000.0000|2016-12-31~OperatingIncomeLoss|4|33000000.0000|2016-12-31~Revenues|4|8915000000.0000|2016-12-31"
+}
+},
+"NRG_operating_expenses_2023-12-31": {
+"ticker": "NRG",
+"dp": "operating_expenses",
+"period": "2023-12-31",
+"b": "0001013871-26-000004",
+"own_value": "1913000000",
+"before_value": "2207000000",
+"after": [
+[
+"own",
+"1913000000"
+]
+],
+"rows": [
+{
+"cik": "0001013871",
+"ticker": "NRG",
+"data_point": "operating_expenses",
+"period_end": "2023-12-31",
+"accession": "0001013871-24-000005",
+"decision": "component_sum",
+"value": "1913000000",
+"nodes": "-GainLossOnSaleOfOtherAssets=1578000000.0000 [R3.htm:11]; AssetImpairmentCharges=26000000.0000 [R3.htm:6]; DepreciationDepletionAndAmortization=1127000000.0000 [R3.htm:5]; BusinessCombinationAcquisitionAndIntegrationCosts=119000000.0000 [R3.htm:9]; SellingGeneralAndAdministrativeExpense=1968000000.0000 [R3.htm:7]; ProvisionForDoubtfulAccounts=251000000.0000 [R3.htm:8] | why: IS: -sum(weight x value) of the lines between Revenues and OI (opened CostsAndExpenses without cost of revenue)",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+},
+{
+"cik": "0001013871",
+"ticker": "NRG",
+"data_point": "operating_expenses",
+"period_end": "2025-12-31",
+"accession": "0001013871-26-000004",
+"decision": "component_sum",
+"value": "4107000000",
+"nodes": "-GainLossOnSaleOfOtherAssets=-25000000.0000 [R3.htm:10]; DepreciationDepletionAndAmortization=1406000000.0000 [R3.htm:5]; SellingGeneralAndAdministrativeExpense=2602000000.0000 [R3.htm:7]; AssetImpairmentCharges=0.0000 [R3.htm:6]; BusinessCombinationAcquisitionAndIntegrationCosts=74000000.0000 [R3.htm:8] | why: IS: -sum(weight x value) of the lines between Revenues and OI (opened CostsAndExpenses without cost of revenue)",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+}
+],
+"filings": [
+{
+"a": "0001013871-24-000005",
+"p": "2023-12-31",
+"fd": "2024-02-28",
+"cik": "0001013871",
+"lines": "CF|7|7|ProvisionForDoubtfulAccounts|0|0|terseLabel|Provision for credit losses|251000000.0000~IS|3|5|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation and amortization|1127000000.0000~IS|3|6|AssetImpairmentCharges|0|0|terseLabel|Impairment losses|26000000.0000~IS|3|7|SellingGeneralAndAdministrativeExpense|0|0|terseLabel|Selling, general and administrative costs|1968000000.0000~IS|3|8|ProvisionForDoubtfulAccounts|0|0|terseLabel|Provision for credit losses|251000000.0000~IS|3|9|BusinessCombinationAcquisitionAndIntegrationCosts|1|0|terseLabel|Acquisition-related transaction and integration costs|119000000.0000~IS|3|11|GainLossOnSaleOfOtherAssets|0|0|verboseLabel|Gain on sale of assets|1578000000.0000"
+},
+{
+"a": "0001013871-26-000004",
+"p": "2025-12-31",
+"fd": "2026-02-24",
+"cik": "0001013871",
+"lines": "CF|8|7|ProvisionForDoubtfulAccounts|0|0|terseLabel|Provision for credit losses|272000000.0000~IS|3|5|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation and amortization|1406000000.0000~IS|3|6|AssetImpairmentCharges|0|0|terseLabel|Impairment losses|0.0000~IS|3|7|SellingGeneralAndAdministrativeExpense|0|0|terseLabel|Selling, general and administrative costs (excluding amortization of customer acquisition costs of $295, $204 and $125, respectively, which are included in depreciation and amortization shown separately above)|2602000000.0000~IS|3|8|BusinessCombinationAcquisitionAndIntegrationCosts|1|0|terseLabel|Acquisition-related transaction and integration costs|74000000.0000~IS|3|10|GainLossOnSaleOfOtherAssets|0|0|verboseLabel|(Loss)/Gain on sale of assets|-25000000.0000"
+}
+],
+"compfacts": {
+"0001013871-26-000004": "SellingGeneralAndAdministrativeExpense|4|2094000000.0000|2023-12-31~SellingGeneralAndAdministrativeExpense|4|2345000000.0000|2024-12-31~ProvisionForDoubtfulAccounts|4|251000000.0000|2023-12-31~ProvisionForDoubtfulAccounts|4|251000000.0000|2023-12-31~ProvisionForDoubtfulAccounts|4|251000000.0000|2023-12-31~ProvisionForDoubtfulAccounts|4|314000000.0000|2024-12-31~ProvisionForDoubtfulAccounts|4|314000000.0000|2024-12-31~ProvisionForDoubtfulAccounts|4|314000000.0000|2024-12-31~DepreciationDepletionAndAmortization|4|1295000000.0000|2023-12-31~DepreciationDepletionAndAmortization|4|1295000000.0000|2023-12-31~DepreciationDepletionAndAmortization|4|1295000000.0000|2023-12-31~DepreciationDepletionAndAmortization|4|1403000000.0000|2024-12-31~DepreciationDepletionAndAmortization|4|1403000000.0000|2024-12-31~DepreciationDepletionAndAmortization|4|1403000000.0000|2024-12-31~GainLossOnSaleOfOtherAssets|4|1578000000.0000|2023-12-31~GainLossOnSaleOfOtherAssets|4|1578000000.0000|2023-12-31~GainLossOnSaleOfOtherAssets|4|208000000.0000|2024-12-31~GainLossOnSaleOfOtherAssets|4|208000000.0000|2024-12-31~AssetImpairmentCharges|4|26000000.0000|2023-12-31~AssetImpairmentCharges|4|26000000.0000|2023-12-31~AssetImpairmentCharges|4|36000000.0000|2024-12-31~AssetImpairmentCharges|4|36000000.0000|2024-12-31~BusinessCombinationAcquisitionAndIntegrationCosts|4|119000000.0000|2023-12-31~BusinessCombinationAcquisitionAndIntegrationCosts|4|30000000.0000|2024-12-31~CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization|4|26483000000.0000|2023-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic|4|261000000.0000|2023-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|4|-213000000.0000|2023-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign|4|-474000000.0000|2023-12-31~OperatingIncomeLoss|4|384000000.0000|2023-12-31~Revenues|4|28823000000.0000|2023-12-31"
+}
+},
+"ALV_operating_expenses_2016-12-31": {
+"ticker": "ALV",
+"dp": "operating_expenses",
+"period": "2016-12-31",
+"b": "0001564590-19-003571",
+"own_value": "1209300000",
+"before_value": "797000000",
+"after": [
+[
+"comparative",
+"797000000"
+]
+],
+"rows": [
+{
+"cik": "0001034670",
+"ticker": "ALV",
+"data_point": "operating_expenses",
+"period_end": "2016-12-31",
+"accession": "0001193125-17-052888",
+"decision": "component_sum",
+"value": "1209300000",
+"nodes": "AmortizationOfIntangibleAssets=43700000.0000 [R2.htm:6]; -OtherOperatingIncomeExpenseNet=-38500000.0000 [R2.htm:7]; SellingGeneralAndAdministrativeExpense=476100000.0000 [R2.htm:4]; ResearchDevelopmentAndEngineeringExpenseNet=651000000.0000 [R2.htm:5] | why: IS: -sum(weight x value) of the lines between GrossProfit and OI",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+},
+{
+"cik": "0001034670",
+"ticker": "ALV",
+"data_point": "operating_expenses",
+"period_end": "2018-12-31",
+"accession": "0001564590-19-003571",
+"decision": "component_sum",
+"value": "1025300000",
+"nodes": "SellingGeneralAndAdministrativeExpense=390300000.0000 [R2.htm:6]; AmortizationOfIntangibleAssets=11300000.0000 [R2.htm:8]; -OtherOperatingIncomeExpenseNet=-211100000.0000 [R2.htm:9]; ResearchDevelopmentAndEngineeringExpenseNet=412600000.0000 [R2.htm:7] | why: IS: -sum(weight x value) of the lines between GrossProfit and OI",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+}
+],
+"filings": [
+{
+"a": "0001193125-17-052888",
+"p": "2016-12-31",
+"fd": "2017-02-23",
+"cik": "0001034670",
+"lines": "IS|2|4|SellingGeneralAndAdministrativeExpense|0|1|negatedLabel|Selling, general and administrative expenses|476100000.0000~IS|2|5|ResearchDevelopmentAndEngineeringExpenseNet|1|1|negatedLabel|Research, development and engineering expenses, net|651000000.0000~IS|2|6|AmortizationOfIntangibleAssets|0|1|negatedLabel|Amortization of intangibles|43700000.0000~IS|2|7|OtherOperatingIncomeExpenseNet|0|0|terseLabel|Other expense, net|-38500000.0000"
+},
+{
+"a": "0001564590-19-003571",
+"p": "2018-12-31",
+"fd": "2019-02-21",
+"cik": "0001034670",
+"lines": "IS|2|6|SellingGeneralAndAdministrativeExpense|0|1|negatedLabel|Selling, general and administrative expenses|390300000.0000~IS|2|7|ResearchDevelopmentAndEngineeringExpenseNet|1|1|negatedLabel|Research, development and engineering expenses, net|412600000.0000~IS|2|8|AmortizationOfIntangibleAssets|0|1|negatedLabel|Amortization of intangibles|11300000.0000~IS|2|9|OtherOperatingIncomeExpenseNet|0|0|terseLabel|Other income (expense), net|-211100000.0000"
+}
+],
+"compfacts": {
+"0001564590-19-003571": "AmortizationOfIntangibleAssets|4|11200000.0000|2017-12-31~AmortizationOfIntangibleAssets|4|10500000.0000|2016-12-31~SellingGeneralAndAdministrativeExpense|4|406600000.0000|2017-12-31~SellingGeneralAndAdministrativeExpense|4|394400000.0000|2016-12-31~ResearchDevelopmentAndEngineeringExpenseNet|4|370600000.0000|2017-12-31~ResearchDevelopmentAndEngineeringExpenseNet|4|357300000.0000|2016-12-31~OtherOperatingIncomeExpenseNet|4|-31700000.0000|2017-12-31~OtherOperatingIncomeExpenseNet|4|-34800000.0000|2016-12-31~GrossProfit|4|1628000000.0000|2016-12-31~InterestExpense|4|62200000.0000|2016-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign|4|612200000.0000|2016-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|4|784200000.0000|2016-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic|4|172000000.0000|2016-12-31~CostOfGoodsAndServicesSold|4|6293600000.0000|2016-12-31~RevenueFromContractWithCustomerExcludingAssessedTax|4|7921600000.0000|2016-12-31~OperatingIncomeLoss|4|831000000.0000|2016-12-31"
+}
+},
+"NRG_operating_expenses_2022-12-31": {
+"ticker": "NRG",
+"dp": "operating_expenses",
+"period": "2022-12-31",
+"b": "0001013871-25-000006",
+"own_value": "2079000000",
+"before_value": "2082000000",
+"after": [
+[
+"comparative",
+"2082000000"
+]
+],
+"rows": [
+{
+"cik": "0001013871",
+"ticker": "NRG",
+"data_point": "operating_expenses",
+"period_end": "2022-12-31",
+"accession": "0001013871-23-000004",
+"decision": "component_sum",
+"value": "2079000000",
+"nodes": "-GainLossOnSaleOfOtherAssets=52000000.0000 [R3.htm:11]; AssetImpairmentCharges=206000000.0000 [R3.htm:6]; DepreciationDepletionAndAmortization=634000000.0000 [R3.htm:5]; SellingGeneralAndAdministrativeExpense=1228000000.0000 [R3.htm:7]; ProvisionForDoubtfulAccounts=11000000.0000 [R3.htm:8]; BusinessCombinationAcquisitionAndIntegrationCosts=52000000.0000 [R3.htm:9] | why: IS: -sum(weight x value) of the lines between Revenues and OI (opened CostsAndExpenses without cost of revenue)",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+},
+{
+"cik": "0001013871",
+"ticker": "NRG",
+"data_point": "operating_expenses",
+"period_end": "2024-12-31",
+"accession": "0001013871-25-000006",
+"decision": "component_sum",
+"value": "3606000000",
+"nodes": "-GainLossOnSaleOfOtherAssets=208000000.0000 [R3.htm:11]; AssetImpairmentCharges=36000000.0000 [R3.htm:6]; DepreciationDepletionAndAmortization=1403000000.0000 [R3.htm:5]; BusinessCombinationAcquisitionAndIntegrationCosts=30000000.0000 [R3.htm:9]; SellingGeneralAndAdministrativeExpense=2031000000.0000 [R3.htm:7]; ProvisionForDoubtfulAccounts=314000000.0000 [R3.htm:8] | why: IS: -sum(weight x value) of the lines between Revenues and OI (opened CostsAndExpenses without cost of revenue)",
+"column": "own",
+"flags": "core",
+"status": "component_sum",
+"tags": ""
+}
+],
+"filings": [
+{
+"a": "0001013871-23-000004",
+"p": "2022-12-31",
+"fd": "2023-02-23",
+"cik": "0001013871",
+"lines": "CF|7|7|ProvisionForDoubtfulAccounts|0|0|terseLabel|Provision for credit losses|11000000.0000~IS|3|5|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation and amortization|634000000.0000~IS|3|6|AssetImpairmentCharges|0|0|terseLabel|Impairment losses|206000000.0000~IS|3|7|SellingGeneralAndAdministrativeExpense|0|0|terseLabel|Selling, general and administrative costs|1228000000.0000~IS|3|8|ProvisionForDoubtfulAccounts|0|0|terseLabel|Provision for credit losses|11000000.0000~IS|3|9|BusinessCombinationAcquisitionAndIntegrationCosts|1|0|terseLabel|Acquisition-related transaction and integration costs|52000000.0000~IS|3|11|GainLossOnSaleOfOtherAssets|0|0|verboseLabel|Gain on sale of assets|52000000.0000"
+},
+{
+"a": "0001013871-25-000006",
+"p": "2024-12-31",
+"fd": "2025-02-26",
+"cik": "0001013871",
+"lines": "CF|8|8|ProvisionForDoubtfulAccounts|0|0|terseLabel|Provision for credit losses|314000000.0000~IS|3|5|DepreciationDepletionAndAmortization|0|0|terseLabel|Depreciation and amortization|1403000000.0000~IS|3|6|AssetImpairmentCharges|0|0|terseLabel|Impairment losses|36000000.0000~IS|3|7|SellingGeneralAndAdministrativeExpense|0|0|terseLabel|Selling, general and administrative costs (excluding amortization of customer acquisition costs of $204, $125 and $83, respectively, which are included in depreciation and amortization shown separately above)|2031000000.0000~IS|3|8|ProvisionForDoubtfulAccounts|0|0|terseLabel|Provision for credit losses|314000000.0000~IS|3|9|BusinessCombinationAcquisitionAndIntegrationCosts|1|0|terseLabel|Acquisition-related transaction and integration costs|30000000.0000~IS|3|11|GainLossOnSaleOfOtherAssets|0|0|verboseLabel|Gain on sale of assets|208000000.0000"
+}
+],
+"compfacts": {
+"0001013871-25-000006": "SellingGeneralAndAdministrativeExpense|4|1145000000.0000|2022-12-31~SellingGeneralAndAdministrativeExpense|4|1145000000.0000|2022-12-31~SellingGeneralAndAdministrativeExpense|4|1843000000.0000|2023-12-31~SellingGeneralAndAdministrativeExpense|4|1843000000.0000|2023-12-31~ProvisionForDoubtfulAccounts|4|11000000.0000|2022-12-31~ProvisionForDoubtfulAccounts|4|11000000.0000|2022-12-31~ProvisionForDoubtfulAccounts|4|11000000.0000|2022-12-31~ProvisionForDoubtfulAccounts|4|11000000.0000|2022-12-31~ProvisionForDoubtfulAccounts|4|251000000.0000|2023-12-31~ProvisionForDoubtfulAccounts|4|251000000.0000|2023-12-31~ProvisionForDoubtfulAccounts|4|251000000.0000|2023-12-31~ProvisionForDoubtfulAccounts|4|251000000.0000|2023-12-31~DepreciationDepletionAndAmortization|4|720000000.0000|2022-12-31~DepreciationDepletionAndAmortization|4|720000000.0000|2022-12-31~DepreciationDepletionAndAmortization|4|720000000.0000|2022-12-31~DepreciationDepletionAndAmortization|4|720000000.0000|2022-12-31~DepreciationDepletionAndAmortization|4|1295000000.0000|2023-12-31~DepreciationDepletionAndAmortization|4|1295000000.0000|2023-12-31~DepreciationDepletionAndAmortization|4|1295000000.0000|2023-12-31~DepreciationDepletionAndAmortization|4|1295000000.0000|2023-12-31~GainLossOnSaleOfOtherAssets|4|52000000.0000|2022-12-31~GainLossOnSaleOfOtherAssets|4|52000000.0000|2022-12-31~GainLossOnSaleOfOtherAssets|4|1578000000.0000|2023-12-31~GainLossOnSaleOfOtherAssets|4|1578000000.0000|2023-12-31~AssetImpairmentCharges|4|206000000.0000|2022-12-31~AssetImpairmentCharges|4|206000000.0000|2022-12-31~AssetImpairmentCharges|4|26000000.0000|2023-12-31~AssetImpairmentCharges|4|26000000.0000|2023-12-31~BusinessCombinationAcquisitionAndIntegrationCosts|4|52000000.0000|2022-12-31~BusinessCombinationAcquisitionAndIntegrationCosts|4|119000000.0000|2023-12-31~CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization|4|27443000000.0000|2022-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic|4|1436000000.0000|2022-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|4|1663000000.0000|2022-12-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign|4|227000000.0000|2022-12-31~OperatingIncomeLoss|4|2018000000.0000|2022-12-31~Revenues|4|31543000000.0000|2022-12-31"
+}
+},
+"GEN_net_income_2023-03-31": {
+"ticker": "GEN",
+"dp": "net_income",
+"period": "2023-03-31",
+"b": "0000849399-25-000033",
+"own_value": "1349000000",
+"before_value": "1334000000",
+"after": [
+[
+"comparative",
+"1334000000"
+]
+],
+"rows": [
+{
+"cik": "0000849399",
+"ticker": "GEN",
+"data_point": "net_income",
+"period_end": "2023-03-31",
+"accession": "0000849399-23-000014",
+"decision": "mapped",
+"value": "1349000000",
+"nodes": "NetIncomeLoss=1349000000.0000 [R5.htm:18] | why: IS line 18 (attributable to parent)",
+"column": "own",
+"flags": "core",
+"status": "mapped",
+"tags": ""
+},
+{
+"cik": "0000849399",
+"ticker": "GEN",
+"data_point": "net_income",
+"period_end": "2025-03-31",
+"accession": "0000849399-25-000033",
+"decision": "mapped",
+"value": "643000000",
+"nodes": "NetIncomeLoss=643000000.0000 [R5.htm:17] | why: IS line 17 (attributable to parent)",
+"column": "own",
+"flags": "core",
+"status": "mapped",
+"tags": ""
+}
+],
+"filings": [
+{
+"a": "0000849399-23-000014",
+"p": "2023-03-31",
+"fd": "2023-05-25",
+"cik": "0000849399",
+"lines": "CF|9|2|NetIncomeLoss|0|0|terseLabel|Net income|1349000000.0000~IS|5|18|NetIncomeLoss|0|0|totalLabel|Net income (loss)|1349000000.0000"
+},
+{
+"a": "0000849399-25-000033",
+"p": "2025-03-31",
+"fd": "2025-05-15",
+"cik": "0000849399",
+"lines": "CF|9|2|NetIncomeLoss|0|0|terseLabel|Net income (loss)|643000000.0000~IS|5|17|NetIncomeLoss|0|0|totalLabel|Net income (loss)|643000000.0000"
+}
+],
+"compfacts": {
+"0000849399-25-000033": "NetIncomeLoss|4|1334000000.0000|2023-03-31~NetIncomeLoss|4|1334000000.0000|2023-03-31~NetIncomeLoss|4|1334000000.0000|2023-03-31~NetIncomeLoss|4|1334000000.0000|2023-03-31~NetIncomeLoss|4|1334000000.0000|2023-03-31~NetIncomeLoss|4|607000000.0000|2024-03-31~NetIncomeLoss|4|607000000.0000|2024-03-31~NetIncomeLoss|4|607000000.0000|2024-03-31~NetIncomeLoss|4|607000000.0000|2024-03-31~NetIncomeLoss|4|607000000.0000|2024-03-31~CostOfRevenue|4|589000000.0000|2023-03-31~GrossProfit|4|2728000000.0000|2023-03-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic|4|337000000.0000|2023-03-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|4|783000000.0000|2023-03-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign|4|446000000.0000|2023-03-31~RevenueFromContractWithCustomerExcludingAssessedTax|4|3317000000.0000|2023-03-31~OperatingIncomeLoss|4|1206000000.0000|2023-03-31"
+}
+},
+"CTAS_other_income_expense_net_2015-05-31": {
+"ticker": "CTAS",
+"dp": "other_income_expense_net",
+"period": "2015-05-31",
+"b": "0000723254-17-000020",
+"own_value": "26691000",
+"before_value": "17888000",
+"rows": [
+{
+"cik": "0000723254",
+"ticker": "CTAS",
+"data_point": "other_income_expense_net",
+"period_end": "2015-05-31",
+"accession": "0000723254-15-000017",
+"decision": "component_sum",
+"value": "26691000",
+"nodes": "DeconsolidationGainOrLossAmount=4952000.0000 [R2.htm:12]; EquityMethodInvestmentRealizedGainLossOnDisposal=21739000.0000 [R2.htm:13] | why: IS lines between OperatingIncomeLoss (R2:11) and pretax (R2:16): the line(s) that are not interest expense or interest income",
+"column": "own",
+"flags": "roles;band",
+"status": "component_sum",
+"tags": ""
+},
+{
+"cik": "0000723254",
+"ticker": "CTAS",
+"data_point": "other_income_expense_net",
+"period_end": "2017-05-31",
+"accession": "0000723254-17-000020",
+"decision": "mapped",
+"value": "0",
+"nodes": "EquityMethodInvestmentRealizedGainLossOnDisposal=0.0000 [R2.htm:11] | why: IS lines between OperatingIncomeLoss (R2:10) and pretax (R2:14): the line(s) that are not interest expense or interest income",
+"column": "own",
+"flags": "roles;band",
+"status": "mapped",
+"tags": ""
+}
+],
+"filings": [
+{
+"a": "0000723254-15-000017",
+"p": "2015-05-31",
+"fd": "2015-07-30",
+"cik": "0000723254",
+"lines": "CF|8|13|DeconsolidationGainOrLossAmount|0|1|negatedTerseLabel|Gain on deconsolidation of Shredding|4952000.0000~CF|8|14|EquityMethodInvestmentRealizedGainLossOnDisposal|0|1|negatedTerseLabel|Gain on sale of stock of an equity method investment|21739000.0000~IS|2|11|OperatingIncomeLoss|0|0|totalLabel|Operating income|696407000.0000~IS|2|12|DeconsolidationGainOrLossAmount|0|0|terseLabel|Gain on deconsolidation of Shredding|4952000.0000~IS|2|13|EquityMethodInvestmentRealizedGainLossOnDisposal|0|0|terseLabel|Gain on sale of stock of an equity method investment|21739000.0000~IS|2|14|InvestmentIncomeInterest|0|1|negatedTerseLabel|Interest income|339000.0000~IS|2|15|InterestExpense|0|0|terseLabel|Interest expense|65161000.0000"
+},
+{
+"a": "0000723254-17-000020",
+"p": "2017-05-31",
+"fd": "2017-07-31",
+"cik": "0000723254",
+"lines": "CF|9|13|DeconsolidationGainOrLossAmount|0|1|negatedTerseLabel|(Gain) loss on Shred-it|25457000.0000~CF|9|14|EquityMethodInvestmentRealizedGainLossOnDisposal|0|1|negatedTerseLabel|Gain on sale of stock of an equity method investment|0.0000~IS|2|10|OperatingIncomeLoss|0|0|totalLabel|Operating income|773691000.0000~IS|2|11|EquityMethodInvestmentRealizedGainLossOnDisposal|0|0|terseLabel|Gain on sale of stock of an equity method investment|0.0000~IS|2|12|InvestmentIncomeInterest|0|1|negatedTerseLabel|Interest income|237000.0000~IS|2|13|InterestExpense|0|0|terseLabel|Interest expense|86524000.0000"
+}
+],
+"compfacts": {
+"0000723254-17-000020": "IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic|4|622502000.0000|2015-05-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest|4|640556000.0000|2015-05-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign|4|18054000.0000|2015-05-31~IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments|4|640556000.0000|2015-05-31~InterestExpense|4|65161000.0000|2015-05-31~InterestIncomeExpenseNet|4|-64822000.0000|2015-05-31~InvestmentIncomeInterest|4|339000.0000|2015-05-31~DeconsolidationGainOrLossAmount|4|-3851000.0000|2015-05-31~OperatingIncomeLoss|4|683639000.0000|2015-05-31~EquityMethodInvestmentRealizedGainLossOnDisposal|4|21739000.0000|2015-05-31"
+}
+}
+}

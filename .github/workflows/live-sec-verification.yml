@@ -8,12 +8,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: live-sec-verification
+  cancel-in-progress: false
+
 jobs:
   sec-contract:
     name: Official SEC endpoint contract
     runs-on: ubuntu-latest
     env:
       SCROONER_LIVE_SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+      # no database secret: a fixed share of the reserve for such jobs (common/sec_rate.py CI_STATIC_RESERVE_RPS)
+      SCROONER_SEC_RUNNER_RPS: "0.05"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

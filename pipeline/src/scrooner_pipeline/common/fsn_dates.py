@@ -6,6 +6,7 @@ END. A true period end in mid-month (52/53-week or 12/16-week calendars: Kroger'
 although the value is stored (FSN missing-quarter review, 2026-11-09)."""
 
 from datetime import date, timedelta
+from functools import lru_cache
 
 
 def _last_day(year: int, month: int) -> date:
@@ -13,16 +14,19 @@ def _last_day(year: int, month: int) -> date:
     return nxt - timedelta(days=1)
 
 
-def nearest_month_ends(d: date) -> set[date]:
+@lru_cache(
+    maxsize=None
+)  # a few thousand distinct dates, asked for millions of times in one company's proof
+def nearest_month_ends(d: date) -> frozenset[date]:
     """The month end(s) nearest to d: the end of d's month or of the month before (both on a tie)."""
     cur = _last_day(d.year, d.month)
     prev = date(d.year, d.month, 1) - timedelta(days=1)
     a, b = (cur - d).days, (d - prev).days
     if a < b:
-        return {cur}
+        return frozenset((cur,))
     if b < a:
-        return {prev}
-    return {cur, prev}
+        return frozenset((prev,))
+    return frozenset((cur, prev))
 
 
 def era_holds(era_from: date, era_to: date | None, end: date) -> bool:

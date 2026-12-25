@@ -27,13 +27,12 @@ completeness discipline as Stage 3d's per-role check, not "sum whatever's
 available."
 """
 
+from collections import Counter
 from datetime import date, timedelta
 from decimal import Decimal
 
 import psycopg
 import structlog
-
-from scrooner_pipeline.mapper import shown_source
 
 from scrooner_pipeline.common.derivation_policy import (
     PER_SHARE_CANONICAL_CONCEPTS,
@@ -42,6 +41,7 @@ from scrooner_pipeline.common.derivation_policy import (
 )
 from scrooner_pipeline.common.errors import log_error, safe_rollback
 from scrooner_pipeline.common.rule_flags import rule_enabled
+from scrooner_pipeline.mapper import shown_source
 
 RULE_PER_SHARE_TTM = "pershare.never_derive_ttm@1"
 
@@ -159,12 +159,86 @@ def _load_metric_ids(conn: psycopg.Connection) -> dict[str, int]:
         return dict(cur.fetchall())
 
 
-def _load_concept_id(conn: psycopg.Connection, name: str) -> int:
+def _load_concept_ids(
+    conn: psycopg.Connection, data_points: set[str]
+) -> dict[str, int]:
+    """data point -> concept id. Base names only: shown_source.fact_relation() turns each into the served concept."""
     with conn.cursor() as cur:
         cur.execute(
-            "select id from analytics.canonical_concept where name = %s", (name,)
+            "select name, id from analytics.canonical_concept where name = any(%s)",
+            (sorted(data_points),),
         )
-        return cur.fetchone()[0]
+        ids = dict(cur.fetchall())
+    return {dp: ids[dp] for dp in data_points}
+
+
+# A new row set below this share of the stored one is read as missing inputs, not as a real change.
+REPLACE_MIN_SHARE = Decimal("0.8")
+
+
+def _replace_metric_rows(
+    conn: psycopg.Connection,
+    company_id: int,
+    metric_ids: list[int],
+    rows: list[dict],
+    period_label: str | None = None,
+) -> dict:
+    """Delete then insert one company's rows, one metric at a time judged: a metric whose new row set is empty or
+    below REPLACE_MIN_SHARE of the stored one is left as stored (logged), never erased. Returns the rows that were
+    written and the ids of the metrics kept."""
+    scope = " and period_label = %s" if period_label else ""
+    extra = (period_label,) if period_label else ()
+    with conn.cursor() as cur:
+        cur.execute(
+            "select metric_definition_id, count(*) from analytics.metric_value "
+            f"where company_id = %s and metric_definition_id = any(%s){scope} group by 1",
+            (company_id, metric_ids, *extra),
+        )
+        stored = dict(cur.fetchall())
+        new = Counter(r["metric_definition_id"] for r in rows)
+        # shown path on: a stored row may rest on an input that is no longer proven, so it is always replaced
+        kept = (
+            []
+            if shown_source.enabled()
+            else sorted(m for m, n in stored.items() if new[m] < n * REPLACE_MIN_SHARE)
+        )
+        if kept:
+            logger.warning(
+                "ttm.stored_rows_kept",
+                company_id=company_id,
+                period_label=period_label,
+                metrics={m: {"stored": stored[m], "new": new[m]} for m in kept},
+            )
+        replaced = [m for m in metric_ids if m not in kept]
+        written = [r for r in rows if r["metric_definition_id"] not in kept]
+        cur.execute(
+            "delete from analytics.metric_value "
+            f"where company_id = %s and metric_definition_id = any(%s){scope}",
+            (company_id, replaced, *extra),
+        )
+        if written:
+            cur.executemany(
+                """
+                    insert into analytics.metric_value
+                        (company_id, metric_definition_id, period_start, period_end, period_label,
+                         value, is_null_reason, source_fact_ids)
+                    values
+                        (%(company_id)s, %(metric_definition_id)s, %(period_start)s, %(period_end)s, %(period_label)s,
+                         %(value)s, %(is_null_reason)s, %(source_fact_ids)s)
+                    """,
+                written,
+            )
+        conn.commit()
+    return {"rows": written, "kept": kept}
+
+
+def _stats(written: dict) -> dict:
+    rows = written["rows"]
+    return {
+        "computed": sum(1 for r in rows if r["value"] is not None),
+        "null": sum(1 for r in rows if r["value"] is None),
+        "kept_metrics": len(written["kept"]),
+    }
 
 
 class FactsByPeriod(dict):
@@ -180,6 +254,9 @@ class FactsByPeriod(dict):
     comes from a derived core.fact (treated as not filed)."""
 
     durations: list[tuple]  # (start, end, value, fact_ids, source_concept_id)
+    # (fiscal_year, fiscal_period) -> EVERY (value, fact_ids, start, end) carrying that label, in the loader's order. The
+    # dict keeps one (the earliest period end); alts lets _ttm_sum pick the period that chains to the anchor.
+    alts: dict
     per_share: bool = False
     derived_keys: frozenset = frozenset()
 
@@ -201,15 +278,24 @@ def _load_company_facts(
             from {shown_source.fact_relation()} cf
             join core.period p on p.id = cf.period_id
             where cf.company_id = %s and cf.canonical_concept_id = %s{shown_source.value_filter()}
+            order by p.end_date desc, p.start_date desc, cf.period_id
             """,
             (company_id, concept_id),
         )
         rows = cur.fetchall()
+    # ORDER BY: two periods of one company can carry the same (fiscal_year, fiscal_period) label (Micron: the quarter ending
+    # 2023-11-30 is labelled FY2023 Q1 beside the true FY2023 Q1 ending 2022-12-01). The dict keeps the LAST row, so without
+    # an order the pick followed the physical row order and flag off and on (analytics.shown_cell) chose different periods
+    # (M3 dry run 2026-12-25: 66 TTM value diffs). Latest end first makes the earliest period the one kept, the same on both paths.
     out = FactsByPeriod(
         ((fy, fp), (val, fids, start, end))
         for fy, fp, val, fids, start, end, _src, _d in rows
         if fp is not None
     )
+    out.alts = {}
+    for fy, fp, val, fids, start, end, _src, _d in rows:
+        if fp is not None:
+            out.alts.setdefault((fy, fp), []).append((val, fids, start, end))
     out.per_share = per_share
     if per_share:
         out.durations = []  # no YTD route for per-share values
@@ -275,8 +361,11 @@ def _compute_growth_for_company(
 ) -> dict:
     rows: list[dict] = []
     q4_periods: dict | None = None
+    concept_ids = _load_concept_ids(
+        conn, {concept for concept, _ in GROWTH_METRICS.values()}
+    )
     for metric_name, (concept_name, lag_years) in GROWTH_METRICS.items():
-        concept_id = _load_concept_id(conn, concept_name)
+        concept_id = concept_ids[concept_name]
         # per-share handling (no YTD route, derived inputs and unfiled Q4 carry their reason) only with the rule ON
         per_share = concept_name in PER_SHARE_CANONICAL_CONCEPTS and rule_enabled(
             RULE_PER_SHARE_TTM
@@ -374,29 +463,11 @@ def _compute_growth_for_company(
                 }
             )
 
-    with conn.cursor() as cur:
-        metric_id_list = [metric_ids[m] for m in GROWTH_METRICS]
-        cur.execute(
-            "delete from analytics.metric_value where company_id = %s and metric_definition_id = any(%s)",
-            (company_id, metric_id_list),
+    return _stats(
+        _replace_metric_rows(
+            conn, company_id, [metric_ids[m] for m in GROWTH_METRICS], rows
         )
-        if rows:
-            cur.executemany(
-                """
-                    insert into analytics.metric_value
-                        (company_id, metric_definition_id, period_start, period_end, period_label,
-                         value, is_null_reason, source_fact_ids)
-                    values
-                        (%(company_id)s, %(metric_definition_id)s, %(period_start)s, %(period_end)s, %(period_label)s,
-                         %(value)s, %(is_null_reason)s, %(source_fact_ids)s)
-                    """,
-                rows,
-            )
-        conn.commit()
-    return {
-        "computed": sum(1 for r in rows if r["value"] is not None),
-        "null": sum(1 for r in rows if r["value"] is None),
-    }
+    )
 
 
 def compute_growth(conn: psycopg.Connection, ciks: set[str]) -> dict:
@@ -474,6 +545,7 @@ INSTANT_CONCEPTS = {
 YTD_MIN_SPAN_DAYS = 80  # durations only; instants (start == end) excluded
 FULL_YEAR_SPAN_DAYS = (350, 380)
 DATE_SLACK_DAYS = 3
+CHAIN_SLACK_DAYS = 7  # a quarter ends within a week of the day before the next one starts (52/53-week calendars)
 PRIOR_YEAR_SLACK_DAYS = 8  # 52/53-week calendars shift a year by up to a week
 
 
@@ -542,20 +614,43 @@ def _ttm_from_ytd(
     )
 
 
+def _chain_hits(by_period: dict, needed: list[tuple[int, str]]) -> list | None:
+    """The four quarter hits oldest first, or None when one is missing or the four do not chain. Walking back from the anchor,
+    each quarter must END within CHAIN_SLACK_DAYS of the day before the next quarter starts: a sum over a gap (a quarter
+    missing under its label, or a label carried by the wrong fiscal year: Micron FY2023 Q1, Apple FY2022 Q4) is not a
+    trailing twelve months. A label shared by two periods (FactsByPeriod.alts) is resolved by the same dates, so the pick no
+    longer depends on which rows a path serves. A plain dict (other modules' loaders) has no `alts`: the dict's one hit."""
+    alts = getattr(by_period, "alts", None) or {}
+    hits: list = []
+    next_start = None
+    for key in reversed(needed):
+        hit = by_period.get(key)
+        cands = alts.get(key) or ([hit] if hit is not None else [])
+        if next_start is not None and cands:
+            want = next_start - timedelta(days=1)
+            ok = [c for c in cands if abs((c[3] - want).days) <= CHAIN_SLACK_DAYS]
+            if not ok:
+                return None
+            hit = hit if hit in ok else ok[0]
+        if hit is None:
+            return None
+        hits.append(hit)
+        next_start = hit[2]
+    hits.reverse()
+    return hits
+
+
 def _ttm_sum(
     by_period: dict, fiscal_year: int, fiscal_period: str
 ) -> tuple[Decimal | None, list[int]]:
     needed = _trailing_quarters(fiscal_year, fiscal_period)
     total = Decimal(0)
     fact_ids: list[int] = []
-    for key in needed:
-        hit = by_period.get(key)
-        if hit is None:
-            break
-        value, fids, _s, _e = hit
-        total += value
-        fact_ids.extend(fids)
-    else:
+    hits = _chain_hits(by_period, needed)
+    if hits is not None:
+        for value, fids, _s, _e in hits:
+            total += value
+            fact_ids.extend(fids)
         return total, fact_ids
 
     if getattr(by_period, "per_share", False):
@@ -683,34 +778,21 @@ def _compute_ttm_margins_for_company(
                 }
             )
 
-    with conn.cursor() as cur:
-        cur.execute(
-            "delete from analytics.metric_value where company_id = %s and metric_definition_id = any(%s) and period_label = 'TTM'",
-            (company_id, [metric_ids[m] for m in MARGIN_CONCEPTS]),
+    return _stats(
+        _replace_metric_rows(
+            conn,
+            company_id,
+            [metric_ids[m] for m in MARGIN_CONCEPTS],
+            rows,
+            period_label="TTM",
         )
-        if rows:
-            cur.executemany(
-                """
-                insert into analytics.metric_value
-                    (company_id, metric_definition_id, period_start, period_end, period_label,
-                     value, is_null_reason, source_fact_ids)
-                values
-                    (%(company_id)s, %(metric_definition_id)s, %(period_start)s, %(period_end)s, %(period_label)s,
-                     %(value)s, %(is_null_reason)s, %(source_fact_ids)s)
-                """,
-                rows,
-            )
-        conn.commit()
-    return {
-        "computed": sum(1 for r in rows if r["value"] is not None),
-        "null": sum(1 for r in rows if r["value"] is None),
-    }
+    )
 
 
 def compute_ttm_margins(conn: psycopg.Connection, ciks: set[str]) -> dict:
     metric_ids = _load_metric_ids(conn)
     concept_names = {name for pair in MARGIN_CONCEPTS.values() for name in pair}
-    concept_ids = {name: _load_concept_id(conn, name) for name in concept_names}
+    concept_ids = _load_concept_ids(conn, concept_names)
     with conn.cursor() as cur:
         cur.execute(
             "select cik, id from core.company where cik = any(%s)", (sorted(ciks),)
@@ -944,38 +1026,22 @@ def _compute_ttm_returns_for_company(
         )
 
     rows = _dedupe_ttm_rows(rows)
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-                delete from analytics.metric_value
-                where company_id = %s and metric_definition_id = any(%s) and period_label = 'TTM'
-                """,
-            (company_id, [metric_ids["roic"], metric_ids["roe"], metric_ids["roa"]]),
+    return _stats(
+        _replace_metric_rows(
+            conn,
+            company_id,
+            [metric_ids["roic"], metric_ids["roe"], metric_ids["roa"]],
+            rows,
+            period_label="TTM",
         )
-        if rows:
-            cur.executemany(
-                """
-                    insert into analytics.metric_value
-                        (company_id, metric_definition_id, period_start, period_end, period_label,
-                         value, is_null_reason, source_fact_ids)
-                    values
-                        (%(company_id)s, %(metric_definition_id)s, %(period_start)s, %(period_end)s, %(period_label)s,
-                         %(value)s, %(is_null_reason)s, %(source_fact_ids)s)
-                    """,
-                rows,
-            )
-        conn.commit()
-    return {
-        "computed": sum(1 for r in rows if r["value"] is not None),
-        "null": sum(1 for r in rows if r["value"] is None),
-    }
+    )
 
 
 def compute_ttm_returns(conn: psycopg.Connection, ciks: set[str]) -> dict:
     metric_ids = _load_metric_ids(conn)
-    concept_ids = {
-        name: _load_concept_id(conn, name)
-        for name in (
+    concept_ids = _load_concept_ids(
+        conn,
+        {
             "operating_income",
             "income_tax_expense",
             "income_before_tax",
@@ -984,8 +1050,8 @@ def compute_ttm_returns(conn: psycopg.Connection, ciks: set[str]) -> dict:
             "stockholders_equity",
             "cash_and_equivalents",
             "total_assets",
-        )
-    }
+        },
+    )
     with conn.cursor() as cur:
         cur.execute(
             "select cik, id from core.company where cik = any(%s)", (sorted(ciks),)

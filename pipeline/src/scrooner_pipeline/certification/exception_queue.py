@@ -8,9 +8,12 @@ Builds queue rows from today's separate sources (files in the repo; nothing is r
   SAMPLE_FAIL  approvals/registry.csv, the latest row per ticker when its verdict is FAIL (owner verifier);
                also approvals/reads/*.csv rows with verdict MISMATCH
   NEEDS_READ   approvals/reads/*.csv rows with verdict NEEDS_READ or REVIEW (owner approver, per the 2026-11-28 review)
+  CENSUS_FAIL  (cert withdrawal) approvals/regressions/<TICKER>-<date>.md, the weekly certified re-check: the latest file
+               per ticker while the registry still says PASS on the sha the file names (owner approver)
   DRILL_MISS   data-team/tags/rules/inbox/drill-auto.csv rows whose STATUS.csv status is open (owner tag_expert);
                cells_affected from the note's cells=N
-  DEAD_LETTER  data-team/tags/line_map/refresh-failures/*.md (a refused resolver refresh; owner data_engineer)
+  DEAD_LETTER  data-team/tags/line_map/refresh-failures/*.md (a refused resolver refresh; owner data_engineer);
+               companies of refresh-state/refused.csv refused MAX_REFUSALS times (closed when the ledger drops them)
   CENSUS_FAIL  no persisted source exists yet (stage 5 prints census results only inside the certificate); rows arrive through
                --extra-csv (the Row column names) until stage 5 writes them directly. Orchestrator dead letters the same way.
 
@@ -35,13 +38,17 @@ import hashlib
 import os
 import re
 import sys
+import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from scrooner_pipeline.certification import registry_check
+from scrooner_pipeline.common import handoff
 from scrooner_pipeline.common.cell_contract import base_name_sql
+from scrooner_pipeline.orchestrator import refusals
 
 ROOT = Path(__file__).resolve().parents[4]
 KINDS = (
@@ -63,9 +70,16 @@ COVERAGE = "data-team/strategy/top100-coverage.csv"
 OPEN_SHOWN = "data-team/strategy/open-shown"
 REGISTRY = "data-team/strategy/approvals/registry.csv"
 READS = "data-team/strategy/approvals/reads"
+REGRESSIONS = "data-team/strategy/approvals/regressions"
+RECHECK_JUDGE = "certified_recheck_v1"
+_REGRESSION_FILE = re.compile(r"([A-Z][A-Z.\-]*)-(\d{4}-\d{2}-\d{2})\.md")
+_CERTIFIED_SHA = re.compile(
+    r"^- certified coverage sha256: `([0-9a-f]{64})`", re.MULTILINE
+)
 DRILL = "data-team/tags/rules/inbox/drill-auto.csv"
 STATUS = "data-team/tags/rules/inbox/STATUS.csv"
 FAILURES = "data-team/tags/line_map/refresh-failures"
+REFUSED_PREFIX = "DEAD_LETTER|resolver_refused|"
 
 
 @dataclass(frozen=True)
@@ -140,11 +154,7 @@ def _open_cell_row(r: dict, sha: str, path: str) -> Row:
 def coverage_rows(root: Path = ROOT) -> list[Row]:
     """OPEN and DISAGREE cells. Source: the per-company open-shown files when that directory has any (the flow and the
     orchestrator rewrite one per company; a company without a file has no open cell), else the legacy per-cell export."""
-    files = (
-        sorted((root / OPEN_SHOWN).glob("*.csv"))
-        if (root / OPEN_SHOWN).is_dir()
-        else []
-    )
+    files = handoff.files(root / OPEN_SHOWN)
     out: list[Row] = []
     if files:
         for f in files:
@@ -187,6 +197,51 @@ def registry_rows(root: Path = ROOT) -> list[Row]:
                 source_path=REGISTRY,
                 evidence_locator=f"{REGISTRY}: {t} {r['date']} seed {r['seed']}",
                 judge_version=UNRECORDED_JUDGE,
+            )
+        )
+    return out
+
+
+def regression_rows(root: Path = ROOT) -> list[Row]:
+    """One CERT_WITHDRAWAL row per ticker whose weekly re-check regression still stands: the registry's latest row is a
+    PASS on the certified sha the file names, dated no later than the file. A new verdict or a new certificate ends it."""
+    latest_file: dict[str, tuple[str, Path]] = {}
+    for f in sorted((root / REGRESSIONS).glob("*.md")):
+        m = _REGRESSION_FILE.fullmatch(f.name)
+        if m:
+            latest_file[m[1]] = (m[2], f)  # sorted by name: the later date wins
+    if not latest_file:
+        return []
+    registry = registry_check.latest_registry(
+        registry_check.read_registry(root / REGISTRY)
+    )
+    out = []
+    for t, (day, f) in sorted(latest_file.items()):
+        hit = _CERTIFIED_SHA.search(f.read_text(encoding="utf-8"))
+        if hit is None:
+            raise ValueError(f"{f}: no certified coverage sha256 line")
+        reg = registry.get(t)
+        if (
+            reg is None
+            or reg["verdict"].strip().upper() != "PASS"
+            or reg["coverage_sha256"].strip() != hit[1]
+            or day < reg["date"]
+        ):
+            continue
+        rel = f"{REGRESSIONS}/{f.name}"
+        out.append(
+            Row(
+                idempotency_key=f"CERT_WITHDRAWAL|{t}|RECHECK_REGRESSION|{hit[1]}",
+                kind="CENSUS_FAIL",
+                cell_key=f"{t}|RECHECK_REGRESSION",
+                root_cause_family="cert_withdrawal:RECHECK_REGRESSION",
+                owner_lane="approver",
+                ticker=t,
+                detail=f"weekly certified re-check {day}: the certified company no longer passes",
+                source_sha=hit[1],
+                source_path=rel,
+                evidence_locator=rel,
+                judge_version=RECHECK_JUDGE,
             )
         )
     return out
@@ -289,6 +344,51 @@ def failure_rows(root: Path = ROOT) -> list[Row]:
     return out
 
 
+def refused_rows(root: Path = ROOT) -> list[Row]:
+    """Companies the resolver drain gave up on (refused MAX_REFUSALS times under the current rules release)."""
+    out = []
+    for t, e in sorted(refusals.entries(root).items()):
+        if e["attempts"] < refusals.MAX_REFUSALS:
+            continue
+        out.append(
+            Row(
+                idempotency_key=f"{REFUSED_PREFIX}{t}|.{e['rules']}",
+                kind="DEAD_LETTER",
+                cell_key=f"refresh:{t}",
+                root_cause_family="refresh_refused:exhausted",
+                owner_lane="data_engineer",
+                ticker=t,
+                detail=f"refused {e['attempts']} times (CI run {e['run_id']}): {e['reason']}"[
+                    :400
+                ],
+                source_path=refusals.LEDGER,
+                evidence_locator=refusals.LEDGER,
+            )
+        )
+    return out
+
+
+def close_refused(conn, root: Path, rows: list[Row]) -> int:
+    """Close the drain's rows the ledger no longer lists (the company passed the gate, or a new rules release retries it).
+    Without the ledger file nothing is closed."""
+    if not (root / refusals.LEDGER).is_file():
+        return 0
+    keep = [
+        r.idempotency_key for r in rows if r.idempotency_key.startswith(REFUSED_PREFIX)
+    ]
+    with conn.cursor() as cur:
+        cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
+        cur.execute(
+            "update ops.exception_queue set closed_at = now(), closed_by = 'exception_queue.sync', close_rule_id = %s, "
+            "close_test_path = %s where closed_at is null and kind = 'DEAD_LETTER' "
+            "and starts_with(idempotency_key, %s) and idempotency_key <> all(%s)",
+            (SYNC_CLOSE_RULE, SYNC_CLOSE_TEST, REFUSED_PREFIX, keep),
+        )
+        n = cur.rowcount
+    conn.commit()
+    return n
+
+
 def extra_rows(path: Path) -> list[Row]:
     """Rows from a CSV with the Row column names (CENSUS_FAIL, orchestrator DEAD_LETTER). Strict: a bad row raises."""
     out = []
@@ -316,23 +416,69 @@ def extra_rows(path: Path) -> list[Row]:
 # base_name does, then take the latest proof per (company, base data point, grain, period): a base row and a _resolved row of one
 # cell are one cell (Ritwik, 2026-11-30: 120 of 159 template DISAGREE cells were missing from the exact-name join).
 BASE_NAME_SQL = base_name_sql("data_point_name")
+# Quarter cells (display-state grain Q since 0144, and the balance-sheet instants at a quarter end, grain I) are not
+# certified work: they land OPEN while their proofs are still arriving (271 `quarter_instant_never_derived` total_debt cells at
+# BA, PFE, JNJ, MRK 2026-12-25). A queue row, and so a certificate or a re-check, never rests on a quarter cell; it is judged
+# when the quarter grain is shown and PROVEN. A quarter-end instant is a grain I row whose period end is no fiscal year end of
+# the company (the year-end balance sheet is also a grain FY row of the same period end). FY and year-end I rows are unchanged.
+NOT_QUARTER_CELL_SQL = """ds.grain <> 'Q' and not (ds.grain = 'I' and not exists (
+        select 1 from analytics.cell_display_state fy
+        where fy.company_id = ds.company_id and fy.grain = 'FY' and fy.period_end = ds.period_end))"""
+# analytics.cell_proof holds millions of rows (6M on 2026-12-25): a latest-per-cell DISTINCT ON over all of it was cancelled by the
+# pooler at 2 minutes and the queue stopped syncing. Both proof reads therefore run per batch of companies (COMPANY_BATCH, on
+# the company_id indexes), so every statement is bounded however many companies there are. The DISAGREE read starts from the
+# cells that have any DISAGREE row (verdict index) and are template cells, then confirms each one's latest row.
+COMPANY_BATCH = 25
+# wall-clock cap of ONE such read over all companies: the sync also runs inside the orchestrator's plan job (90 min), so a
+# loaded database must fail the sync loudly rather than hold the plan until the job is killed
+READ_BUDGET_S = 1200
+_PROOF_DP_SQL = base_name_sql("p.data_point_name")
 LIVE_DISAGREE_SQL = f"""
-with latest as (
-    select distinct on (company_id, {BASE_NAME_SQL}, period_grain, period_end)
-           company_id, {BASE_NAME_SQL} as dp, period_grain, period_end, verdict, reason_code, shown_value, shown_accession
-    from analytics.cell_proof
-    order by company_id, {BASE_NAME_SQL}, period_grain, period_end, proved_at desc, id desc
+with disagreed as materialized (
+    select distinct p.company_id, {_PROOF_DP_SQL} as dp, p.period_grain, p.period_end
+    from analytics.cell_proof p
+    where p.company_id = any(%s::bigint[]) and p.verdict = 'DISAGREE'
+), template as materialized (
+    select d.company_id, d.dp, d.period_grain, d.period_end, ds.display
+    from disagreed d
+    join analytics.cell_display_state ds
+      on ds.company_id = d.company_id and ds.data_point = d.dp and ds.grain = d.period_grain
+     and ds.period_end = d.period_end
+    where {NOT_QUARTER_CELL_SQL}
 )
-select l.company_id, c.primary_ticker, c.cik, l.dp, l.period_grain, l.period_end::text, ds.display,
+select t.company_id, c.primary_ticker, c.cik, t.dp, t.period_grain, t.period_end::text, t.display,
        l.reason_code, l.shown_value, l.shown_accession
-from latest l
-join analytics.cell_display_state ds
-  on ds.company_id = l.company_id and ds.data_point = l.dp and ds.grain = l.period_grain
- and ds.period_end = l.period_end
-join core.company c on c.id = l.company_id
+from template t
+join core.company c on c.id = t.company_id
+cross join lateral (
+    select p.verdict, p.reason_code, p.shown_value, p.shown_accession from analytics.cell_proof p
+    where p.company_id = t.company_id
+      and p.data_point_name in (t.dp, t.dp || '_resolved', t.dp || '_sanity_resolved')
+      and {_PROOF_DP_SQL} = t.dp
+      and p.period_grain = t.period_grain and p.period_end = t.period_end
+    order by p.proved_at desc, p.id desc limit 1
+) l
 where l.verdict = 'DISAGREE'
-order by l.company_id, l.dp, l.period_end
+order by t.company_id, t.dp, t.period_end
 """
+
+
+def _per_company_batch(cur, sql: str) -> list[tuple]:
+    """Run `sql` (one `%s` = a bigint[] of company ids) over every core.company in id order, COMPANY_BATCH at a time."""
+    cur.execute("select id from core.company order by id")
+    ids = [r[0] for r in cur.fetchall()]
+    got: list[tuple] = []
+    t0 = time.monotonic()
+    for i in range(0, len(ids), COMPANY_BATCH):
+        if time.monotonic() - t0 > READ_BUDGET_S:
+            raise TimeoutError(
+                f"queue read exceeded {READ_BUDGET_S}s after {i} of {len(ids)} companies: nothing was synced"
+            )
+        cur.execute(sql, (ids[i : i + COMPANY_BATCH],))
+        got += cur.fetchall()
+    return got
+
+
 LIVE_SOURCE = "analytics.cell_proof (latest per cell) x analytics.cell_display_state"
 
 
@@ -348,9 +494,8 @@ def live_disagree_rows(conn) -> list[Row] | None:
         )
         if not cur.fetchone()[0]:
             return None
-        cur.execute(LIVE_DISAGREE_SQL)
-        got = (
-            cur.fetchall()
+        got = _per_company_batch(
+            cur, LIVE_DISAGREE_SQL
         )  # no rollback: the caller's open transaction is not ours to end
     out = []
     for cid, tick, cik, dp, grain, pend, display, code, val, acc in got:
@@ -425,6 +570,8 @@ def live_restated_rows(conn, root: Path = ROOT, source=None) -> list[Row] | None
         if cell is None:
             continue
         parts = cell.get("parts") or [{"tag": cell.get("tag"), "dims": "", "sign": 1}]
+        if any(p.get("qtrs") for p in parts):
+            continue  # a derived quarter's inputs are not same-period facts (display_cert_load._restate_keys)
         keys = list(
             dict.fromkeys(
                 (p["tag"], p.get("dims") or "", int(p.get("sign", 1))) for p in parts
@@ -433,7 +580,17 @@ def live_restated_rows(conn, root: Path = ROOT, source=None) -> list[Row] | None
         found = [
             x
             for x in dc.restate_findings(
-                [(dp, str(fy), pe, 0 if grain == "I" else 4, acc, keys, Decimal(val))],
+                [
+                    (
+                        dp,
+                        str(fy),
+                        pe,
+                        {"I": 0, "Q": 1}.get(grain, 4),
+                        acc,
+                        keys,
+                        Decimal(val),
+                    )
+                ],
                 src,
             )
             if x.severity == "FAIL"
@@ -499,7 +656,7 @@ def drop_stale_open(
     ]
 
 
-LIVE_OPEN_SQL = """
+LIVE_OPEN_SQL = f"""
 select ds.company_id, c.primary_ticker, c.cik, ds.data_point, ds.grain, ds.period_end::text,
        l.verdict, l.reason_code, l.shown_accession
 from analytics.cell_display_state ds
@@ -510,7 +667,7 @@ left join lateral (
       and p.period_grain = ds.grain and p.period_end = ds.period_end
     order by p.proved_at desc, p.id desc limit 1
 ) l on true
-where ds.display = 'OPEN'
+where ds.company_id = any(%s::bigint[]) and ds.display = 'OPEN' and {NOT_QUARTER_CELL_SQL}
 order by ds.company_id, ds.data_point, ds.period_end
 """
 
@@ -528,8 +685,7 @@ def live_open_rows(conn) -> list[Row] | None:
         )
         if not cur.fetchone()[0]:
             return None
-        cur.execute(LIVE_OPEN_SQL)
-        got = cur.fetchall()
+        got = _per_company_batch(cur, LIVE_OPEN_SQL)
     out = []
     for cid, tick, cik, dp, grain, pend, verdict, code, acc in got:
         if verdict == "DISAGREE":
@@ -561,9 +717,11 @@ def build(
     rows = (
         coverage_rows(root)
         + registry_rows(root)
+        + regression_rows(root)
         + read_rows(root)
         + drill_rows(root)
         + failure_rows(root)
+        + refused_rows(root)
     )
     if conn is not None:
         rows = drop_stale_open(rows, live_not_open_cells(conn))
@@ -719,7 +877,10 @@ def sync(
     """The event-driven refresh: load the sources (upsert; a reappearing cell reopens) then close what they no longer list."""
     rows = build(root, extra, conn, restate_source)
     loaded = load(conn, rows, apply=True)
-    return {"loaded": loaded, "closed": sync_closed(conn, rows)}
+    closed = sync_closed(conn, rows)
+    if n := close_refused(conn, root, rows):
+        closed["DEAD_LETTER"] = n
+    return {"loaded": loaded, "closed": closed}
 
 
 def close_item(

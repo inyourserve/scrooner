@@ -18,7 +18,9 @@ name: Resolver data refresh (new fix files or new extract -> resolver with curre
 #   gate    tests pass AND oracle BAD(after) <= BAD(before) -> commit resolver/<TICKER>.csv + rules/filing_read_cells.csv + a
 #           CHANGELOG row "<V>" = the latest release + .dN (.89 -> .89.d1); otherwise NO data commit, a file
 #           data-team/tags/line_map/refresh-failures/<date>-run<id>.md with the diff summary, and the run fails (red).
-#   no-op   nothing changed for the scope -> nothing committed.
+#   ledger  refresh-state/rules_checked.csv records the rules release each company of the scope ran under, changed or not;
+#           the orchestrator queues every company behind the current release (producers.resolver_behind) until it is there.
+#   no-op   nothing changed for the scope (ledger included) -> nothing committed.
 # Push: reset to origin/main and recompute on every try (idempotent; a rule release that lands meanwhile is never overwritten),
 # up to 30 tries. A push made with GITHUB_TOKEN starts no workflow, so after the push this dispatches top100-auto-trigger
 # (its own switches AUTO_LOOP / AUTO_FLOW_ON_RESOLVER still decide) and tag-library-auto-rebuild explicitly.
@@ -27,8 +29,10 @@ name: Resolver data refresh (new fix files or new extract -> resolver with curre
 # Backlog drain (2026-12-06; 1,655 blocked_on_resolver items at ONE 60-company batch per daily orchestrator run = ~28 days):
 #   the orchestrator dispatches the first batch with `queue` = the rest of its rank-ordered list; after a run that ends clean
 #   (committed, or nothing changed) this run dispatches itself for the next `batch` of the queue (data_refresh.py next-batch
-#   drops tickers that got a file meanwhile), until the queue is empty. A refused gate or a failed extract stops the chain (red
-#   run); the next orchestrator run starts it again from a fresh list.
+#   drops tickers that got a file meanwhile), until the queue is empty. A refused gate (red run) records the batch in
+#   refresh-state/refused.csv and the chain goes on: those companies go behind the rest in 5x smaller batches, and after 3
+#   refusals under one rules release they leave the queue for ops.exception_queue (orchestrator/refusals.py); 5 refusals in a
+#   row stop the chain. A failed extract stops it; the next orchestrator run starts it again from a fresh list.
 #   no covering extract: dispatch pipeline-standard-extract (up to 12 company-disjoint shards, one read-only connection each,
 #   statement_timeout 15 min, pause while pg_stat_activity > 80) and WAIT for it in this run (cap 150 min), so the queue is never
 #   lost on a workflow_run hop; the hop's own refresh later is a no-op or is replaced by the chained dispatch (one pending run
@@ -57,6 +61,9 @@ on:
       batch:
         description: "Backlog drain: companies per chained run (1..300)"
         default: "150"
+      refusals:
+        description: "Backlog drain: refused batches in a row so far (the chain stops at 5)"
+        default: "0"
 
 permissions:
   contents: write
@@ -88,13 +95,22 @@ jobs:
       IN_EXTRACT: ${{ inputs.extract_run_id || github.event.workflow_run.id }}
       IN_QUEUE: ${{ inputs.queue }}
       BATCH: ${{ inputs.batch || '150' }}
-      # this runner's share of the 2/s SEC total (the orchestrator's ingest holds the other 1/s); sec_rate.wait() reads it
-      SCROONER_SEC_RUNNER_RPS: "1"
+      IN_REFUSALS: ${{ inputs.refusals || '0' }}
+      # no database secret: a fixed share of the reserve for such jobs (common/sec_rate.py CI_STATIC_RESERVE_RPS)
+      SCROONER_SEC_RUNNER_RPS: "0.25"
+      # the writer switch of common/handoff.py (rule handoff.storage@1): the same value in every writer job
+      SCROONER_RULES_ENABLED: ""
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -109,19 +125,22 @@ jobs:
           mkdir -p "$W"
           case "$BATCH" in ''|*[!0-9]*) echo "::error::batch must be a number"; exit 1;; esac
           [ "$BATCH" -ge 1 ] && [ "$BATCH" -le 300 ] || { echo "::error::batch must be 1..300"; exit 1; }
+          case "$IN_REFUSALS" in ''|*[!0-9]*) echo "::error::refusals must be a number"; exit 1;; esac
           [ -z "$IN_QUEUE" ] || printf '%s' "$IN_QUEUE" | grep -Eq '^[A-Za-z0-9.,-]+$' || { echo "::error::bad queue"; exit 1; }
           [ -z "$IN_TICKERS" ] || printf '%s' "$IN_TICKERS" | grep -Eq '^[A-Za-z0-9., -]+$' || { echo "::error::bad tickers"; exit 1; }
           case "$EV" in push) MODE=push;; workflow_run) MODE=extract;; *) MODE=dispatch;; esac
           CHANGED=""
           if [ "$MODE" = push ] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-            CHANGED=$(git diff --name-only "$BEFORE_SHA" "$HEAD_SHA" -- data-team/strategy/open-shown-fixes | tr '\n' ',')
+            git diff --name-only "$BEFORE_SHA" "$HEAD_SHA" -- data-team/strategy/open-shown-fixes > "$RUNNER_TEMP/changed.txt"
+            CHANGED=$(tr '\n' ',' < "$RUNNER_TEMP/changed.txt")
           fi
           XCIKS=""
           if [ "$MODE" = extract ]; then
             gh run download "$IN_EXTRACT" --repo "$REPO" -n "standard-extract-$IN_EXTRACT" -D "$W/ext-$IN_EXTRACT"
             XCIKS=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['ciks'])" "$W/ext-$IN_EXTRACT/manifest.json")
           fi
-          python3 "$T" prepare --work "$W/plan" --mode "$MODE" --changed "$CHANGED" --extract-ciks "$XCIKS" --tickers "$IN_TICKERS" | tee "$W/plan.txt"
+          python3 "$T" prepare --work "$W/plan" --mode "$MODE" --changed "$CHANGED" --extract-ciks "$XCIKS" --tickers "$IN_TICKERS" > "$W/plan.txt"
+          cat "$W/plan.txt"
           git checkout -q -- data-team/tags/line_map
           SCOPE=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(','.join(d['tickers']))" "$W/plan/scope.json")
           SCIKS=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(','.join(c.lstrip('0') for c in d['ciks']))" "$W/plan/scope.json")
@@ -170,6 +189,7 @@ jobs:
             echo "dispatched $EXW run $XID for ${N} companies, ${SHARDS} shards; waiting (cap 150 min)" | tee -a "$GITHUB_STEP_SUMMARY"
             ST=""
             for i in $(seq 1 150); do
+              # tolerated: a failed poll reads unknown; the capped loop polls again and fails the step if it never completes
               ST=$(gh run view "$XID" --repo "$REPO" --json status,conclusion --jq '.status + "/" + .conclusion' || echo "unknown/")
               case "$ST" in completed/*) break;; esac
               sleep 60
@@ -183,6 +203,7 @@ jobs:
           echo "run=$RUN" >> "$GITHUB_OUTPUT"
           # prefetch: the next batch's extract runs (DB) while this run fetches SEC evidence; never fatal
           if [ "$MODE" = dispatch ] && [ -n "$IN_QUEUE" ] && ! busy; then
+            # tolerated: prefetch only: the next run dispatches its own extract when none covers it
             NX=$(python3 "$T" next-batch --queue "$IN_QUEUE" --size "$BATCH" | python3 -c "import json,sys; print(json.load(sys.stdin)['ciks'])" || true)
             if [ -n "$NX" ]; then
               N=$(echo "$NX" | tr ',' '\n' | wc -l); SHARDS=$(( N < 12 ? N : 12 ))
@@ -203,10 +224,13 @@ jobs:
         run: |
           set -uo pipefail
           L=data-team/tags/line_map
+          H=pipeline/src/scrooner_pipeline/common/handoff.py
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           for i in $(seq 1 30); do
             git fetch -q origin main && git reset -q --hard origin/main || { sleep $((RANDOM % 20 + 3)); continue; }
+            # nothing a lost attempt wrote survives (ignored files too), then the manifest wins over what is on disk
+            git clean -qfdx -- $L/resolver && python3 $H hydrate resolver || { echo "::error::hydrate failed"; exit 1; }
             V=$(python3 "$T" next-version) || { echo "::error::no version in $L/CHANGELOG.md"; exit 1; }
             A=(--work "$W/a" --mode "$MODE" --changed "$CHANGED" --extract-ciks "$XCIKS" --tickers "$IN_TICKERS" --extract "$W/ext-$XRUN"
                --version "$V" --run-id "$GITHUB_RUN_ID" --extract-run "$XRUN")
@@ -231,20 +255,41 @@ jobs:
               for j in $(seq 1 30); do
                 git fetch -q origin main && git reset -q --hard origin/main || { sleep 5; continue; }
                 mkdir -p $L/refresh-failures && cp "$W/failure.keep" "$FAIL"
-                git add "$FAIL" && git commit -q -m "Resolver data refresh refused (resolver-data-refresh run $GITHUB_RUN_ID): see $FAIL" \
-                  && git push -q origin HEAD:main && break
+                git add "$FAIL"
+                # a named batch is also charged in the refusal ledger (recomputed on every try): the drain goes on behind it
+                CHARGED=""
+                if [ "$MODE" = dispatch ] && [ -n "$IN_TICKERS" ]; then
+                  python3 "$T" refused --work "$W/a" --run-id "$GITHUB_RUN_ID" \
+                    && git add $L/refresh-state/refused.csv && CHARGED=true
+                fi
+                if git commit -q -m "Resolver data refresh refused (resolver-data-refresh run $GITHUB_RUN_ID): see $FAIL" \
+                   && git push -q origin HEAD:main; then
+                  # only a refusal that reached main lets the chain continue (else it would retry the same batch for ever)
+                  [ -z "$CHARGED" ] || echo "refused=true" >> "$GITHUB_OUTPUT"
+                  break
+                fi
                 sleep $((RANDOM % 20 + 3))
               done
               cat "$W/failure.keep" >> "$GITHUB_STEP_SUMMARY"
               echo "::error::gate refused the refresh; nothing committed but $FAIL"; exit 1
             fi
             python3 "$T" changelog "${A[@]}"
-            git add $L/resolver/*.csv $L/rules/filing_read_cells.csv $L/CHANGELOG.md
+            SINK=$(python3 $H mode resolver) || exit 1
+            if [ "$SINK" = storage ]; then
+              # objects first, then the pointers; only the pointers are committed
+              POINTED=$(python3 $H publish resolver --dirty) || { echo "::error::upload to Storage failed"; exit 1; }
+              [ -z "$POINTED" ] || git add -- $POINTED
+            else
+              git add $L/resolver/*.csv
+            fi
+            git add $L/rules/filing_read_cells.csv $L/refresh-state $L/CHANGELOG.md
             git commit -q -m "Resolver data refresh $V (current rules; resolver-data-refresh run $GITHUB_RUN_ID, extract run $XRUN)"
             if git push -q origin HEAD:main; then
               echo "pushed $V: $(git rev-parse --short HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
               git show --stat HEAD | tail -20 >> "$GITHUB_STEP_SUMMARY"
-              echo "pushed=true" >> "$GITHUB_OUTPUT"; exit 0
+              # a commit that only advances the rules-checked ledger changes nothing downstream
+              if [ -n "$(git diff --name-only HEAD~1 HEAD -- $L/resolver data-team/strategy/handoff/resolver $L/rules)" ]; then echo "pushed=true" >> "$GITHUB_OUTPUT"; fi
+              exit 0
             fi
             sleep $((RANDOM % 20 + 3))
           done
@@ -257,16 +302,30 @@ jobs:
           gh workflow run top100-auto-trigger.yml --repo "$REPO" --ref main
           gh workflow run tag-library-auto-rebuild.yml --repo "$REPO" --ref main
           echo "dispatched top100-auto-trigger and tag-library-auto-rebuild" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Backlog drain, next batch (only after a clean run; a refused gate or a failed extract stops the chain)
-        if: success() && steps.s.outputs.mode == 'dispatch' && inputs.queue != ''
+      - name: Backlog drain, next batch (after a clean run, or after a refused batch that was recorded; a failed extract stops the chain)
+        if: >-
+          !cancelled() && steps.s.outputs.mode == 'dispatch' &&
+          ((success() && inputs.queue != '') || steps.r.outputs.refused == 'true')
+        env:
+          REFUSED: ${{ steps.r.outputs.refused }}
         run: |
           set -eu
           git fetch -q origin main && git reset -q --hard origin/main   # files committed meanwhile leave the queue
-          NB=$(python3 "$T" next-batch --queue "$IN_QUEUE" --size "$BATCH")
+          # a refused run leaves its new (untracked) resolver files behind: they would read as "has a file" and drop out
+          git clean -qfdx data-team/tags/line_map/resolver
+          Q="$IN_QUEUE"; N=0
+          if [ "$REFUSED" = true ]; then
+            # the refused batch goes back behind the rest; next-batch orders it by the refusal ledger
+            Q="${IN_QUEUE:+$IN_QUEUE,}$(printf '%s' "$IN_TICKERS" | tr -d ' ')"; N=$((IN_REFUSALS + 1))
+            if [ "$N" -ge 5 ]; then
+              echo "::error::backlog drain: $N batches refused in a row, chain ends (a fault shared by every batch?)"; exit 1
+            fi
+          fi
+          NB=$(python3 "$T" next-batch --queue "$Q" --size "$BATCH")
           NEXT=$(printf '%s' "$NB" | python3 -c "import json,sys; print(json.load(sys.stdin)['batch'])")
           REST=$(printf '%s' "$NB" | python3 -c "import json,sys; print(json.load(sys.stdin)['rest'])")
           if [ -z "$NEXT" ]; then echo "backlog drain: queue empty, chain ends" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
-          gh workflow run resolver-data-refresh.yml --repo "$REPO" --ref main -f tickers="$NEXT" -f queue="$REST" -f batch="$BATCH"
+          gh workflow run resolver-data-refresh.yml --repo "$REPO" --ref main -f tickers="$NEXT" -f queue="$REST" -f batch="$BATCH" -f refusals="$N"
           echo "backlog drain: dispatched the next $(echo "$NEXT" | tr ',' '\n' | wc -l) companies; $(echo "$REST" | tr ',' '\n' | grep -c . || true) left after them" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()

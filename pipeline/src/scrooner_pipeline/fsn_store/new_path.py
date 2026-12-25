@@ -21,13 +21,44 @@ import os
 from typing import Any
 
 FLAG = "HYBRID_NEW_PATH"
-STATEMENT_TIMEOUT = "15s"
+STATEMENT_TIMEOUT = "60s"
 
-NEW_PATH_SQL = """
-select distinct p.company_id
-from analytics.slot_protected_cell p
-join analytics.rule_run r on r.run_id::text = p.run_id
-where (r.rule_id like 'fsn.%%' or r.rule_id = 'company_tag_map.select@1') and r.mode = 'apply'
+# Read cost (2026-12-25): the old single join of all analytics.slot_protected_cell (12.8M rows, 2.5 GB) to
+# analytics.rule_run on `run_id::text` could use no index and hit its 15 s cap on every old-path writer command for
+# 17 nights. Every part below is index-served or reads only the small rule_run / company_value_owner tables:
+#   1. company_value_owner: the tag-map writer adds the owner row in the same transaction as its protected rows.
+#   2. fsn cell writes: few runs, probed one by one through idx_slot_protected_cell_run (`offset 0` keeps the
+#      planner from turning the probes into a scan). fsn.store_load@ writes fsn.* only, never a protected row.
+#   3. a tag-map company without an owner row: found from rule_run.ciks, then (only then) confirmed through the
+#      protected table's primary key (leading company_id), so a restore that removed its rows takes it off the path.
+FSN_CELLS_SQL = """
+select distinct x.company_id
+from analytics.rule_run r
+cross join lateral (
+    select p.company_id from analytics.slot_protected_cell p where p.run_id = r.run_id::text offset 0
+) x
+where r.rule_id like 'fsn.%' and r.rule_id not like 'fsn.store_load@%' and r.mode = 'apply'
+"""
+
+TAG_MAP_UNOWNED_SQL = """
+select c.id
+from (select distinct unnest(r.ciks) as cik from analytics.rule_run r
+      where r.rule_id = 'company_tag_map.select@1' and r.mode = 'apply') k
+join core.company c on c.cik = k.cik
+where c.id <> all(%s::bigint[])
+"""
+
+# run only when TAG_MAP_UNOWNED_SQL returned companies (none on 2026-12-25)
+TAG_MAP_PROBE_SQL = """
+select c.id
+from unnest(%s::bigint[]) c(id)
+cross join lateral (
+    select 1 from analytics.slot_protected_cell p
+    where p.company_id = c.id
+      and p.run_id = any(array(select r.run_id::text from analytics.rule_run r
+                               where r.rule_id = 'company_tag_map.select@1' and r.mode = 'apply'))
+    limit 1
+) x
 """
 
 
@@ -36,20 +67,29 @@ def enabled() -> bool:
 
 
 def company_ids(conn: Any) -> set[int]:
-    """Every company on the new path (read-only, indexed, statement_timeout 15s)."""
+    """Every company on the new path (read-only, index-served, statement_timeout 60s)."""
     conn.execute(f"set statement_timeout = '{STATEMENT_TIMEOUT}'")
-    ids = {int(r[0]) for r in conn.execute(NEW_PATH_SQL).fetchall()}
+    owned: set[int] = set()
     if (
         conn.execute("select to_regclass('analytics.company_value_owner')").fetchone()[
             0
         ]
         is not None
     ):
-        ids |= {
+        owned = {
             int(r[0])
             for r in conn.execute(
                 "select company_id from analytics.company_value_owner"
             ).fetchall()
+        }
+    ids = set(owned)
+    ids |= {int(r[0]) for r in conn.execute(FSN_CELLS_SQL).fetchall()}
+    unowned = [
+        r[0] for r in conn.execute(TAG_MAP_UNOWNED_SQL, (sorted(owned),)).fetchall()
+    ]
+    if unowned:
+        ids |= {
+            int(r[0]) for r in conn.execute(TAG_MAP_PROBE_SQL, (unowned,)).fetchall()
         }
     conn.execute("reset statement_timeout")
     return ids

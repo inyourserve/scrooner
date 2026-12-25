@@ -78,9 +78,13 @@ def resolver_path() -> Path | None:
     )  # the per-company directory (read_claims takes a dir), else the single file
 
 
-@lru_cache(maxsize=4)
-def _claims_by_cik(path: str) -> dict[str, tuple[sl.Claim, ...]]:
-    claims, _rejects, _counts = sl.read_claims(Path(path))
+@lru_cache(maxsize=64)
+def _claims_by_cik(
+    path: str, cik: str | None = None
+) -> dict[str, tuple[sl.Claim, ...]]:
+    """cik -> served claims. With `cik`, only the directory's files holding that company are parsed."""
+    files = None if cik is None else rf.files_for(Path(path), [cik])
+    claims, _rejects, _counts = sl.read_claims(Path(path), files)
     out: dict[str, list[sl.Claim]] = defaultdict(list)
     for c in claims:
         if derived_claim(
@@ -94,6 +98,14 @@ def _claims_by_cik(path: str) -> dict[str, tuple[sl.Claim, ...]]:
         if c.decision in (*SERVED, DERIVED, QUARTERLY) and c.cik:
             out[c.cik].append(c)
     return {k: tuple(v) for k, v in out.items()}
+
+
+def claims_for(path: Path | str, cik: str) -> tuple[sl.Claim, ...]:
+    """One company's served claims (`cik`: 10 digits)."""
+    p = str(path)
+    # a single file is parsed once for every company; a directory per company
+    by_cik = _claims_by_cik(p, cik if Path(p).is_dir() else None)
+    return by_cik.get(cik, ())
 
 
 def derived_claim(c: sl.Claim) -> bool:
@@ -609,7 +621,7 @@ def refuted_map_reasons(
     path = path or resolver_path()
     own: dict[tuple[str, str], set[str]] = {}
     if enabled() and path is not None and cik:
-        own = sl.claim_tags(list(_claims_by_cik(str(path)).get(cik.zfill(10), ())))
+        own = sl.claim_tags(list(claims_for(path, cik.zfill(10))))
     todo = []  # (row, kind, cid, pid, end, instant, tags)
     for r, kind, cid in cand:
         name = rg.base_name(concept_info[cid][0])
@@ -984,7 +996,7 @@ def direct_cells(
     path = path or resolver_path()
     if not enabled() or path is None or not cik:
         return [], stats
-    mine = _claims_by_cik(str(path)).get(cik.zfill(10), ())
+    mine = claims_for(path, cik.zfill(10))
     if not mine:
         return [], stats
     ids = {n: i for i, (n, _s) in concept_info.items()}
@@ -1078,7 +1090,8 @@ def direct_cells(
             )
             continue
         pid, te = located
-        live = [c for c in cs if sl.quarantined(c) is None]
+        home = sl.STATEMENT_CODE.get(concept_info[ids[name]][1], "")
+        live = [c for c in cs if sl.quarantined(c, home) is None]
         picked = pick_claim(live, meta, te, periods[pid][2]) if live else None
         if (
             picked is None and live
@@ -1468,6 +1481,17 @@ def apply_authoritative_copy(conn, cells: list[dict], meta: dict, stats: dict) -
     stats["restated"] = done
 
 
+def _another_element(tag_era: dict, direct: dict) -> bool:
+    """The tag-era cell reads no element the resolver claim reads: not a restated column of the claimed line. EPD FY2020:
+    the resolver claims 'Depreciation, amortization and accretion' 2,071.9M; the FY2022 10-K's narrower 'Depreciation and
+    accretion' 1,697M (amortization now printed apart) is in the tag era of that later filing and was kept as "later".
+    A real rename is decided by the decision-12 face check (apply_authoritative_copy), which proves the line. Pure."""
+    restate = direct.get("_restate")
+    claim = {t for t, _, _ in restate[5]} if restate else set()
+    read = {t for _, t, _ in tag_era.get("_dcml_keys") or ()}
+    return bool(claim and read and not claim & read)
+
+
 def apply_direct(
     conn: psycopg.Connection,
     cells: list[dict],
@@ -1506,7 +1530,13 @@ def apply_direct(
             of, nf = filed.get(old["_accession"]), d.get("_filed")
             # a later copy off by scale, sign or zero is no restatement (restated_later): the resolver cell wins (STX
             # dividends_per_share FY2022: the FY2024 10-K's 2,770,000 copy lost to the own 10-K's 2.77, resolver .91)
-            if of and nf and of > nf and shape(old["value"], d["value"]) == "other":
+            if (
+                of
+                and nf
+                and of > nf
+                and not _another_element(old, d)
+                and shape(old["value"], d["value"]) == "other"
+            ):
                 if old["value"] != d["value"]:
                     kept.append(
                         {

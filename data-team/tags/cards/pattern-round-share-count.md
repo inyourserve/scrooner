@@ -21,9 +21,9 @@ Resolver resolver-all110-.95. 2 elements named in this card have library knowled
 - **Data point definition:** shares_outstanding: Common shares outstanding at period end (all economic classes).
 - **Data point:** shares_outstanding; role shares_outstanding:primary#1
 - **Rules:** X67; X111; B23; B24; B29; resolver functions DERIVED_YIELDS_TO; comparative_fill; fill_printed_zero_and_comparative; shares
-- **Evidence:** 4413 companies, 43163 served, 2408 proven, 125 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P03 share_scale: 104 open hit(s) at 86 companies, e.g. ACHV shares_outstanding 2015-12-31 (resolver) (pattern_hits.csv); pattern P04 round_share_count: 44 open hit(s) at 19 companies, e.g. ATXG shares_outstanding 2017-03-31 (resolver) (pattern_hits.csv); pattern P05 comparative_only_year_hidden: 1 open hit(s) at 1 companies, e.g. WFC shares_outstanding 2023-12-31 (export) (pattern_hits.csv); pattern P08 derived_without_parts: 247 open hit(s) at 38 companies, e.g. AAON shares_outstanding 2014-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P08 (247); P03 (104); P04 (44); P05 (1)
+- **Evidence:** 4413 companies, 43164 served, 2408 proven, 125 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P03 share_scale: 104 open hit(s) at 86 companies, e.g. ACHV shares_outstanding 2015-12-31 (resolver) (pattern_hits.csv); pattern P04 round_share_count: 44 open hit(s) at 19 companies, e.g. ATXG shares_outstanding 2017-03-31 (resolver) (pattern_hits.csv); pattern P05 comparative_only_year_hidden: 1 open hit(s) at 1 companies, e.g. WFC shares_outstanding 2023-12-31 (export) (pattern_hits.csv); pattern P08 derived_without_parts: 274 open hit(s) at 43 companies, e.g. AAON shares_outstanding 2014-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P08 (274); P03 (104); P04 (44); P05 (1)
 
 ### `CommonStockSharesIssued`
 - **Meaning:** Common Stock, Shares, Issued (us-gaap, instant). Total number of common shares of an entity that have been sold or granted to shareholders (includes common shares that were issued, repurchased and remain in the treasury). These shares represent capital invested by the firm's shareholders ...
@@ -31,6 +31,6 @@ Resolver resolver-all110-.95. 2 elements named in this card have library knowled
 - **Data point:** shares_outstanding
 - **Rules:** none
 - **Evidence:** 436 companies, 3658 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** pattern P03 share_scale: 5 open hit(s) at 3 companies, e.g. EXE shares_outstanding 2019-12-31 (resolver) (pattern_hits.csv); pattern P04 round_share_count: 22 open hit(s) at 3 companies, e.g. BMY shares_outstanding 2014-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P04 (22); P03 (5)
+- **Known problems:** pattern P03 share_scale: 4 open hit(s) at 2 companies, e.g. KLNG shares_outstanding 2021-12-31 (resolver) (pattern_hits.csv); pattern P04 round_share_count: 22 open hit(s) at 3 companies, e.g. BMY shares_outstanding 2014-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P04 (22); P03 (4)
 <!-- END GENERATED: tag library rows -->

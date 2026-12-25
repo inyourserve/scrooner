@@ -39,6 +39,9 @@ BADGE_COLUMNS = ("badge", "value", "canonical_fact_id")
 # cell without a badge is demoted to OPEN (demote_unbadged): the later badge_iff_shown CHECK (0142) requires a badge on every
 # shown cell, so a shown cell that cannot name its step is OPEN work, never a row the database would refuse.
 WRITE_BADGE_COLUMNS = True
+# Reporting-currency decision 2026-12-25: the cell's native ISO currency (USD for a USD reporter), after the badge columns; the table
+# gets it with migration 0150 (pending). state_rows always emits it; the writer writes it only while the table has it.
+CURRENCY_COLUMNS = ("reporting_currency",)
 NO_BADGE = "no_badge"
 BADGE_TABLE_COLUMNS_SQL = (
     "select count(*) from information_schema.columns where table_schema = 'analytics' "
@@ -180,7 +183,7 @@ def state_rows(
     run_id: str,
     version: str | Mapping[str, str] | None,
 ) -> list[tuple]:
-    """Table rows (tuples in COLUMNS + BADGE_COLUMNS order). A cell present twice for one key keeps the last (the key is
+    """Table rows (tuples in COLUMNS + BADGE_COLUMNS + CURRENCY_COLUMNS order). A cell present twice for one key keeps the last (the key is
     the PK). hide_class is set exactly for hidden cells; a hidden cell whose class is outside HIDE_ELIGIBLE raises.
     badge, value and canonical_fact_id are set only on a SHOWN_VALUE cell (badge None when attach_badges could not
     name one step: recorded, not enforced, until the shown_cell switch)."""
@@ -221,6 +224,7 @@ def state_rows(
             else version,
             run_id,
             *_shown_fields(r, disp),
+            r.get("_native_currency") or None,
         )
     return list(out.values())
 
@@ -243,11 +247,20 @@ def demote_unbadged(table_rows: list[tuple]) -> tuple[list[tuple], int]:
             r[i_ev] = (
                 f"{NO_BADGE}: the resolver step of the shown value names no badge; the cell is open work, not a shown value"
             )
-            r[i_badge:] = [None] * (len(r) - i_badge)
+            r[i_badge : i_badge + len(BADGE_COLUMNS)] = [None] * len(
+                BADGE_COLUMNS
+            )  # the currency column stays
             t = tuple(r)
             n += 1
         out.append(t)
     return out, n
+
+
+def currency_column_present(conn: Any) -> bool:
+    """True when analytics.cell_display_state has reporting_currency (migration 0150 applied)."""
+    with conn.cursor() as cur:
+        cur.execute(BADGE_TABLE_COLUMNS_SQL, (list(CURRENCY_COLUMNS),))
+        return cur.fetchone()[0] == len(CURRENCY_COLUMNS)
 
 
 def badge_columns_present(conn: Any) -> bool:
@@ -268,6 +281,7 @@ class Written(dict):
     queued: int
     served: int  # analytics.shown_cell_store rows written (0143), 0 while the table does not exist
     quarters_skipped: int  # grain Q rows not written because the grain CHECK lacks 'Q' (0144 not applied)
+    cert_invalidated: int  # certificate cells stamped invalid right after their company's rewrite (0141/0146)
 
 
 QUARTER_GRAIN = "Q"
@@ -342,6 +356,18 @@ def quarter_instant_keys(rows: Iterable[Mapping[str, Any]]) -> frozenset[tuple]:
     )
 
 
+INVALIDATE_CERTS_SQL = "select analytics.invalidate_display_cell_certificates(%s)"
+
+
+def invalidate_function_exists(conn: Any) -> bool:
+    """True when analytics.invalidate_display_cell_certificates(bigint) exists (0132+; 0141 display/accession, 0146 value)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "select to_regprocedure('analytics.invalidate_display_cell_certificates(bigint)') is not null"
+        )
+        return bool(cur.fetchone()[0])
+
+
 def write_display_state(
     conn: Any,
     table_rows: list[tuple],
@@ -392,7 +418,12 @@ def write_display_state(
     q_by: dict[int, list[Any]] = {}
     for q in qrows:
         q_by.setdefault(q.company_id, []).append(q)
-    cols = COLUMNS + (BADGE_COLUMNS if with_badges else ())
+    with_currency = with_badges and currency_column_present(conn)
+    cols = (
+        COLUMNS
+        + (BADGE_COLUMNS if with_badges else ())
+        + (CURRENCY_COLUMNS if with_currency else ())
+    )
     sql = insert_sql(cols)
     table_rows = [t[: len(cols)] for t in table_rows]
     by_company: dict[int, list[tuple]] = {}
@@ -401,6 +432,8 @@ def write_display_state(
     written = Written()
     written.demoted, written.queued, written.served = demoted, 0, 0
     written.quarters_skipped = skipped
+    written.cert_invalidated = 0
+    has_invalidate = invalidate_function_exists(conn)
     for cid, rs in sorted(by_company.items()):
         with conn.transaction(), conn.cursor() as cur:
             cur.execute(
@@ -416,6 +449,12 @@ def write_display_state(
             if has_store:
                 written.served += refresh_store_rows(cur, cid)
         written[cid] = len(rs)
+        if has_invalidate:
+            # right after the company's rewrite, in its own transaction: a certified cell whose display, accession or VALUE
+            # changed (0146, same accession: MA other income 2026-12-25) stops being certified; never by hand
+            with conn.transaction(), conn.cursor() as cur:
+                cur.execute(INVALIDATE_CERTS_SQL, (cid,))
+                written.cert_invalidated += cur.fetchone()[0] or 0
     return written
 
 

@@ -640,3 +640,32 @@ def test_replace_rule_reasons_deletes_only_its_own_rule_company_and_run(store):
         cs.replace_rule_reasons(
             store, r1, 1, RULE, [mk(KEY, other_rule)]
         )  # rule outside scope
+
+
+@pytest.mark.integration
+def test_an_apply_run_supersedes_only_the_cell_keys_it_rewrites(store):
+    """Audit 2026-12-25 row 29: every sweep added a run's rows and never removed the older ones (10 GB a pass)."""
+
+    def reason(cid, dp):
+        key = cc.CellKey(cid, dp, "I", date(2025, 12, 31), date(2025, 12, 31))
+        return cs.BlankReason(key, "not_presented", RULE, "r", source_fact_ids=())
+
+    def rows():
+        return store.execute(
+            "select run_id::text, company_id, data_point_name from analytics.cell_blank_reason order by 2, 3, 1"
+        ).fetchall()
+
+    first = _run(store, mode="apply")
+    cs.write_blank_reasons(
+        store, first, [reason(1, "a"), reason(1, "other"), reason(2, "a")]
+    )
+    dry = _run(store, mode="dry_run")
+    cs.write_blank_reasons(store, dry, [reason(1, "a")])
+    assert len(rows()) == 4  # a dry run removes nothing
+    second = _run(store, mode="apply")
+    cs.write_blank_reasons(store, second, [reason(1, "a")])
+    assert sorted(rows(), key=lambda r: (r[1], r[2])) == [
+        (second, 1, "a"),  # one current row for the rewritten key
+        (first, 1, "other"),  # a key this run did not write (another rule's) stays
+        (first, 2, "a"),  # another company stays
+    ]

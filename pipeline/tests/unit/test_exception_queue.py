@@ -603,6 +603,60 @@ def test_sync_queues_every_template_cell_whose_latest_proof_is_disagree(db, tmp_
     assert _count(db, "kind = 'DISAGREE' and closed_at is null") == 3
 
 
+class _RecordingCursor(psycopg.Cursor):
+    seen: list = []
+
+    def execute(self, query, params=None, **kw):
+        self.seen.append((str(query), params))
+        return super().execute(query, params, **kw)
+
+
+def test_live_proof_reads_run_per_company_batch_and_keep_the_latest_per_cell_result(
+    db, monkeypatch
+):
+    """2026-12-25: one DISTINCT ON over ~6M cell_proof rows was cancelled by the pooler at 2 minutes, so the queue never
+    synced. Every statement that reads cell_proof must be restricted to a bounded batch of companies, with the same result
+    as the latest row per (company, BASE data point, grain, period end). Fails without the per-company batches."""
+    _proof_stubs(db)
+    db.execute(
+        "insert into core.company values (8, '0000000008', 'BBB'), (9, '0000000009', 'CCC')"
+    )
+    proof = (
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, proved_at)"
+        " values (%s, %s, 'FY', '2020-12-31', %s, now() - make_interval(days => %s))"
+    )
+    for cid in (7, 8, 9):
+        for dp in ("revenue", "capex"):
+            db.execute(
+                "insert into analytics.cell_display_state values (%s, %s, '2020-12-31', 'FY', 'SHOWN_VALUE')",
+                (cid, dp),
+            )
+    # 7: the latest row of the cell is under another name of the same base data point (PROVEN): not queued
+    db.execute(proof, (7, "revenue", "DISAGREE", 2))
+    db.execute(proof, (7, "revenue_sanity_resolved", "PROVEN", 1))
+    db.execute(proof, (7, "capex_resolved", "DISAGREE", 1))
+    # 8: an old PROVEN, the latest DISAGREE comes from the revenue sanity row
+    db.execute(proof, (8, "revenue_resolved", "PROVEN", 2))
+    db.execute(proof, (8, "revenue_sanity_resolved", "DISAGREE", 1))
+    db.execute(proof, (9, "capex", "DISAGREE", 1))
+    db.commit()
+    monkeypatch.setattr(eq, "COMPANY_BATCH", 2)
+    _RecordingCursor.seen = []
+    db.cursor_factory = _RecordingCursor
+    got = [(r.company_id, r.data_point) for r in eq.live_disagree_rows(db)]
+    assert got == [(7, "capex"), (8, "revenue"), (9, "capex")]
+    reads = [p for q, p in _RecordingCursor.seen if "from analytics.cell_proof" in q]
+    assert [p[0] for p in reads] == [[7, 8], [9]]
+    _RecordingCursor.seen = []
+    eq.live_open_rows(db)
+    reads = [p for q, p in _RecordingCursor.seen if "from analytics.cell_proof" in q]
+    assert [p[0] for p in reads] == [[7, 8], [9]]
+    # past the wall-clock cap the read fails loudly and syncs nothing
+    monkeypatch.setattr(eq, "READ_BUDGET_S", -1)
+    with pytest.raises(TimeoutError):
+        eq.live_disagree_rows(db)
+
+
 def test_sql_base_name_matches_model_base_name(db):
     from scrooner_pipeline.certification.model import base_name
 
@@ -630,6 +684,7 @@ def test_sync_queues_restated_certified_cells_the_corrected_rule_still_fails(
     from scrooner_pipeline.certification import display_cert as dc
 
     _proof_stubs(db)
+    db.execute("drop table if exists analytics.display_cell_certificate cascade")  # real 0132 table -> narrow stub
     db.execute(
         "create table analytics.display_cell_certificate (company_id bigint, data_point text, period_end date, grain text, "
         "fiscal_year int, display text, accession text, shown_value numeric, restate_keys jsonb, invalidated_reason text, "
@@ -768,3 +823,102 @@ def test_sync_queues_live_open_cells_without_the_coverage_file(db, tmp_path):
         "infile": ("OPEN", "REASON:structural_not_presented"),
         "dis": ("DISAGREE", "identity_break"),
     }
+
+
+def test_live_queue_skips_quarter_cells_but_keeps_year_cells(db, tmp_path):
+    """2026-12-25 M3 blockers: 271 OPEN quarter_instant_never_derived total_debt cells (grain I at a quarter end) and every OPEN
+    grain Q cell landed in the queue of certified companies. A quarter cell never gets a queue row (OPEN or DISAGREE); an OPEN
+    FY cell and an OPEN year-end instant (an I row whose period end is also an FY row's) are unchanged. Fails without
+    NOT_QUARTER_CELL_SQL."""
+    _proof_stubs(db)
+    rows = [
+        ("rev", "2020-12-31", "FY"),  # year cell: queued
+        ("debt", "2020-12-31", "I"),  # year-end instant (an FY row ends there): queued
+        ("debt", "2020-09-30", "I"),  # quarter-end instant: skipped
+        ("rev", "2020-09-30", "Q"),  # quarter cell: skipped
+        ("rev2", "2020-09-30", "Q"),  # quarter DISAGREE: skipped
+    ]
+    for dp, pe, g in rows:
+        db.execute(
+            "insert into analytics.cell_display_state values (7, %s, %s, %s, 'OPEN')",
+            (dp, pe, g),
+        )
+    db.execute(
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, reason_code)"
+        " values (7, 'rev2', 'Q', '2020-09-30', 'DISAGREE', 'identity_break'),"
+        " (7, 'debt', 'I', '2020-09-30', 'OPEN', 'quarter_instant_never_derived')"
+    )
+    db.commit()
+    eq.sync(db, _tree(tmp_path, []))
+    got = {
+        (r[0], r[1])
+        for r in db.execute(
+            "select data_point, cell_key from ops.exception_queue where closed_at is null"
+        ).fetchall()
+    }
+    assert got == {("rev", "rev|FY|2020-12-31"), ("debt", "debt|I|2020-12-31")}
+
+
+def test_a_company_the_resolver_drain_gave_up_on_is_queued_and_closed_when_retried(
+    db, tmp_path
+):
+    """2026-12-25: a refused resolver batch blocked the drain; an exhausted company now waits in the queue instead."""
+    from scrooner_pipeline.orchestrator import refusals
+
+    _tree(tmp_path, [_cov("OPEN", "BLANK", "x", dp="a")])
+    log = tmp_path / "data-team/tags/line_map/CHANGELOG.md"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("| .7 | x |\n")
+    for run in ("1", "2", "3"):
+        refusals.record({"BADCO": "oracle BAD rose"}, run, tmp_path)
+    refusals.record({"ONCE": "tests failed"}, "1", tmp_path)
+    open_rows = (
+        "select ticker, root_cause_family, detail from ops.exception_queue "
+        "where closed_at is null and kind = 'DEAD_LETTER'"
+    )
+    eq.sync(db, tmp_path)
+    ((ticker, family, detail),) = db.execute(open_rows).fetchall()
+    assert ticker == "BADCO" and family == "refresh_refused:exhausted"
+    assert "oracle BAD rose" in detail
+    log.write_text("| .7 | x |\n| .8 | y |\n")  # the next rules release retries it
+    assert eq.sync(db, tmp_path)["closed"]["DEAD_LETTER"] == 1
+    assert db.execute(open_rows).fetchall() == []
+
+
+def test_a_standing_recheck_regression_is_a_cert_withdrawal_row(tmp_path) -> None:
+    a = tmp_path / "data-team/strategy/approvals"
+    (a / "regressions").mkdir(parents=True)
+    old, new = "a" * 64, "b" * 64
+    (a / "registry.csv").write_text(
+        "ticker,date,verdict,coverage_sha256,seed,n,errors,upper_bound_95,approver\n"
+        f"BMY,2026-11-29,PASS,{old},s,32,0,0.09,r\n"
+        f"RECERT,2026-12-22,PASS,{new},s,32,0,0.09,r\n"  # re-certified after its regression: gone
+        f"FAILED,2026-12-22,FAIL,{old},s,32,1,0.14,r\n"  # the approver already ruled: gone
+    )
+    for t, day in (
+        ("BMY", "2026-12-14"),
+        ("BMY", "2026-12-21"),
+        ("RECERT", "2026-12-21"),
+        ("FAILED", "2026-12-21"),
+    ):
+        (a / "regressions" / f"{t}-{day}.md").write_text(
+            f"- certified coverage sha256: `{old}`\n"
+        )
+    rows = eq.regression_rows(tmp_path)
+    assert [(r.ticker, r.kind, r.source_path) for r in rows] == [
+        (
+            "BMY",
+            "CENSUS_FAIL",
+            "data-team/strategy/approvals/regressions/BMY-2026-12-21.md",
+        )
+    ]
+    assert rows[0].idempotency_key == f"CERT_WITHDRAWAL|BMY|RECHECK_REGRESSION|{old}"
+    # the loader reads them: without this nothing consumed approvals/regressions/ (audit row 24)
+    for rel, text in (
+        (eq.COVERAGE, COV_HEAD),
+        (eq.STATUS, "rule_id,status\n"),
+        (eq.DRILL, "rule_id,kind,note\n"),
+    ):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    assert rows[0] in eq.build(tmp_path)

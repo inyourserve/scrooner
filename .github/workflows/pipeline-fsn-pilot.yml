@@ -136,13 +136,15 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
-          set -u
+          set -euo pipefail
+          FAILED=""
           for d in pilot-out/cells/*/; do
             fam=$(basename "$d")
             if [ "$fam" = "unowned" ]; then echo "skip unowned data points: $(zcat "$d/cells.jsonl.gz" | wc -l) rows"; continue; fi
             uv run --project pipeline scrooner-cells load "$d/cells.jsonl.gz" --family "$fam" --plan \
-              --report "pilot-out/plan-$fam.json" || echo "::warning::plan $fam failed"
+              --report "pilot-out/plan-$fam.json" || { FAILED="$FAILED $fam"; echo "::error::plan $fam failed"; }
           done
+          [ -z "$FAILED" ] || { echo "::error::plan failed for:$FAILED"; exit 1; }
       - name: Summary
         if: always()
         run: |

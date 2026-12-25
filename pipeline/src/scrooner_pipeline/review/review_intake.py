@@ -312,6 +312,17 @@ def handle(
                 filing_value=expected,
             )
         ]
+    if not bt.applied:
+        return [
+            Out(
+                cid,
+                "needs_human",
+                f"The proposed mapping of {line.tag} to {c['proposed_data_point']} passes the backtest but does not take "
+                f"effect: {bt.applied_detail}. A data-team reader decides whether a rule change is needed.",
+                rule_id=rid,
+                filing_value=expected,
+            )
+        ]
     if not dry:
         RI.append_row(row, rules_dir)
     cell = {

@@ -1,12 +1,20 @@
 """ONE SEC request budget for every caller on this machine: 2 requests per second in total (founder, 2026-11-17;
 root CLAUDE.md hard rule), whatever a setting, an env override or a tool's own pacing says.
 
-Stdlib only (no settings, no httpx), so the standalone data-team tools (instance_evidence.py, text_disclosure.py,
-lease_instances.py, the exam fetchers) import it under the system python3 as well. Every SEC caller takes its limiter
-from here: common.sec_client.SECClient, fsn_store.edgar_fetch.EdgarClient and the tools through
-data-team/tags/line_map/tools/sec_pace.py. The budget is one flock-protected state file (common.rate_limiter), so N
-processes share it; it is per machine, which is why a workflow that runs SEC fetchers on several runners at once
-must lower each runner's rate so the runners together stay within the ceiling (onboard-company-filings.yml).
+Stdlib only at import time (no settings, no httpx), so the standalone data-team tools (instance_evidence.py,
+text_disclosure.py, lease_instances.py, the exam fetchers) import it under the system python3 as well. Every SEC caller
+takes its limiter from here: common.sec_client.SECClient, fsn_store.edgar_fetch.EdgarClient and the tools through
+data-team/tags/line_map/tools/sec_pace.py.
+
+Two budgets:
+  - this machine: one flock-protected state file (common.rate_limiter), so N processes share it (2/s);
+  - across GitHub runners, where each machine has its own file: a runner in GitHub Actions also takes every request
+    through ONE Postgres advisory lock held for 1/SHARED_RPS (PgSecGate; no table), so all such jobs together start at
+    most SHARED_RPS requests a second however many run. A job with no database secret sets SCROONER_SEC_RUNNER_RPS
+    instead, a fixed share of CI_STATIC_RESERVE_RPS. SHARED_RPS + CI_STATIC_RESERVE_RPS = the ceiling
+    (pipeline/tests/unit/test_sec_rate_workflows.py adds up the workflows' shares). A GitHub job with neither a database
+    nor a share fails at its first request: never a silent own budget.
+Outside this: sessions on a developer machine (their own 2/s file), which the CI budget cannot see.
 
 CLI (the agents' one door to sec.gov; replaces the scratchpad `secfetch` helper):
     PYTHONPATH=pipeline/src python3 -m scrooner_pipeline.common.sec_rate fetch URL OUTFILE
@@ -21,14 +29,19 @@ import gzip
 import os
 import sys
 import tempfile
+import threading
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 from scrooner_pipeline.common.rate_limiter import CrossProcessRateLimiter
 
 SEC_RATE_CEILING = (
     2.0  # requests per second, in total, every process and tool on the machine
 )
+CI_STATIC_RESERVE_RPS = 0.8  # for the GitHub jobs without a database (their SCROONER_SEC_RUNNER_RPS add up to it at most)
+SHARED_RPS = SEC_RATE_CEILING - CI_STATIC_RESERVE_RPS  # every other GitHub job together
+SEC_LOCK_KEY = 0x5EC0_0002  # pg advisory lock key of the cross-runner budget
 
 LOCK_PATH = (
     Path(os.environ.get("SCROONER_SEC_LOCK_PATH") or tempfile.gettempdir())
@@ -36,14 +49,93 @@ LOCK_PATH = (
 )
 
 
+class PgSecGate:
+    """The cross-runner budget: one transaction-scoped advisory lock, held for 1/rps before the request starts, so
+    request starts of every holder of the database are spaced by 1/rps. Transaction scoped, so it works through the
+    transaction pooler. A database error is raised (after one reconnect): no request goes out without the gate."""
+
+    def __init__(self, url: str, rps: float = SHARED_RPS):
+        self._url = url
+        self._interval = 1.0 / rps
+        self._conn: Any = None  # psycopg.Connection, opened on the first request
+        self._lock = threading.Lock()
+
+    def _take(self) -> None:
+        import psycopg
+
+        if self._conn is None or self._conn.closed:
+            self._conn = psycopg.connect(
+                self._url, autocommit=True, connect_timeout=30, prepare_threshold=None
+            )
+        with self._conn.transaction():
+            self._conn.execute("set local statement_timeout = '120s'")
+            self._conn.execute("select pg_advisory_xact_lock(%s)", (SEC_LOCK_KEY,))
+            self._conn.execute("select pg_sleep(%s)", (self._interval,))
+
+    def wait(self) -> None:
+        import psycopg
+
+        with self._lock:
+            try:
+                self._take()
+            except (
+                psycopg.OperationalError
+            ) as exc:  # an idle connection the pooler dropped
+                print(
+                    f"sec_rate: gate connection lost ({type(exc).__name__}), reconnecting",
+                    file=sys.stderr,
+                )
+                if self._conn is not None:
+                    self._conn.close()
+                self._conn = None
+                self._take()
+
+
+_gates: dict[str, PgSecGate] = {}
+
+
+def _gate() -> PgSecGate:
+    url = (os.environ.get("DATABASE_URL") or "").strip()
+    if not url:
+        raise RuntimeError(
+            "SEC request in GitHub Actions with neither DATABASE_URL (the shared budget) nor SCROONER_SEC_RUNNER_RPS "
+            "(a share of the reserve): see common/sec_rate.py"
+        )
+    if url not in _gates:
+        _gates[url] = PgSecGate(url)
+    return _gates[url]
+
+
+def uses_shared_gate() -> bool:
+    """A GitHub Actions job without its own static share. SCROONER_SEC_LIMITER=local is for the test suite."""
+    return (
+        os.environ.get("GITHUB_ACTIONS") == "true"
+        and os.environ.get("SCROONER_SEC_LIMITER") != "local"
+        and runner_rate() is None
+    )
+
+
+class SharedSecLimiter(CrossProcessRateLimiter):
+    """The machine limiter, then the cross-runner gate."""
+
+    def wait(self) -> None:
+        super().wait()
+        _gate().wait()
+
+
 def limiter(
     max_per_second: float | None = None, lock_path: Path | None = None
 ) -> CrossProcessRateLimiter:
-    """The shared limiter at `max_per_second` clamped to SEC_RATE_CEILING (None or anything higher = the ceiling)."""
+    """The shared limiter at `max_per_second` clamped to SEC_RATE_CEILING (None or anything higher = the ceiling) and to
+    this runner's static share; in GitHub Actions without a share, also behind the cross-runner gate."""
     rate = SEC_RATE_CEILING if max_per_second is None else float(max_per_second)
+    share = runner_rate()
+    if share is not None:
+        rate = min(rate, share)
     if rate <= 0:
         raise ValueError("SEC rate must be positive")
-    return CrossProcessRateLimiter(min(rate, SEC_RATE_CEILING), lock_path or LOCK_PATH)
+    cls = SharedSecLimiter if uses_shared_gate() else CrossProcessRateLimiter
+    return cls(min(rate, SEC_RATE_CEILING), lock_path or LOCK_PATH)
 
 
 _shared: CrossProcessRateLimiter | None = None
@@ -58,9 +150,8 @@ def wait() -> None:
 
 
 def runner_rate() -> float | None:
-    """This runner's share of the ceiling when several runners fetch at once (the lock is per machine): env
-    SCROONER_SEC_RUNNER_RPS, e.g. "1" for resolver-data-refresh beside the orchestrator's 1/s ingest. It can only lower
-    the rate (limiter() clamps anything higher to the ceiling); unset or empty = the ceiling."""
+    """SCROONER_SEC_RUNNER_RPS: the static share of a GitHub job that has no database. It can only lower the rate
+    (limiter() clamps anything higher to the ceiling); unset or empty = no static share."""
     env = (os.environ.get("SCROONER_SEC_RUNNER_RPS") or "").strip()
     return float(env) if env else None
 

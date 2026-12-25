@@ -4681,3 +4681,131 @@
 - ~ StockholdersEquity: served_cells
 - ~ WeightedAverageNumberOfDilutedSharesOutstanding: served_cells
 - ~ WeightedAverageNumberOfSharesOutstandingBasic: served_cells
+
+## 2026-12-25 (resolver-all110-.95): 6 element changes, 36393 rows, coverage 65.9%
+- ~ CommonStockSharesOutstanding: known_problems
+- ~ FinanceLeaseLiability: served_cells
+- ~ FinanceLeaseLiabilityCurrent: served_cells
+- ~ FinanceLeaseLiabilityNoncurrent: served_cells
+- ~ IncomeLossFromContinuingOperations: served_cells
+- ~ OperatingExpenses: served_cells, known_problems
+
+## 2026-12-25 (resolver-all110-.95): 57 element changes, 36392 rows, coverage 65.9%
+- ~ AccountsPayableAndAccruedLiabilitiesCurrentAndNoncurrent: served_cells
+- ~ AccountsReceivableNet: served_cells
+- ~ AccountsReceivableNetCurrent: served_cells
+- ~ AmortizationOfIntangibleAssets: served_cells
+- ~ Assets: served_cells
+- ~ CashAndCashEquivalentsAtCarryingValue: served_cells
+- ~ CommonStockDividendsPerShareDeclared: served_cells
+- ~ CommonStockSharesIssued: known_problems
+- ~ CommonStockSharesOutstanding: served_cells, known_problems
+- ~ ComprehensiveIncomeNetOfTax: served_cells
+- ~ CostsAndExpensesRelatedParty: served_cells
+- ~ DebtCurrent: served_cells
+- ~ DepreciationDepletionAndAmortization: served_cells
+- ~ EarningsPerShareBasic: served_cells
+- ~ EarningsPerShareDiluted: served_cells
+- ~ EquitySecuritiesFvNiUnrealizedGainLoss: served_cells
+- ~ FinanceLeaseLiability: served_cells
+- ~ FiniteLivedIntangibleAssetsNet: served_cells
+- ~ GainsLossesOnExtinguishmentOfDebt: served_cells
+- ~ Goodwill: served_cells
+- ~ IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments: served_cells
+- ~ IncomeTaxExpenseBenefit: served_cells
+- ~ IncomeTaxesPaidNet: served_cells
+- ~ IncreaseDecreaseInAccountsPayableAndAccruedLiabilities: served_cells
+- ~ IncreaseDecreaseInInventories: served_cells
+- ~ IncreaseDecreaseInReceivables: served_cells
+- ~ InterestExpense: served_cells
+- ~ InterestExpenseOperating: served_cells
+- ~ InterestExpenseOther: served_cells
+- ~ InterestIncomeExpenseNonoperatingNet: served_cells, known_problems
+- ~ InterestPaidNet: served_cells
+- ~ InventoryNet: served_cells
+- ~ InvestmentIncomeNet: served_cells, known_problems
+- ~ Liabilities: served_cells
+- ~ LongTermDebtAndFinanceLeasesNoncurrent: served_cells
+- ~ MarketingAdministrationandResearchCosts: served_cells
+- ~ NetCashProvidedByUsedInFinancingActivities: served_cells
+- ~ NetCashProvidedByUsedInInvestingActivities: served_cells
+- ~ NetCashProvidedByUsedInOperatingActivities: served_cells
+- ~ NetIncomeLoss: served_cells
+- ~ OperatingExpenses: served_cells
+- ~ OperatingIncomeLoss: served_cells
+- ~ OtherNonoperatingIncomeExpense: served_cells
+- ~ PaymentsForRepurchaseOfCommonStock: served_cells
+- ~ PaymentsOfDividendsCommonStock: served_cells
+- ~ PaymentsToAcquireEquipmentOnLease: served_cells
+- ~ PaymentsToAcquirePropertyPlantAndEquipment: served_cells
+- ~ PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetExcludingLessorAssetUnderOperatingLeaseAfterAccumulatedDepreciationAndAmortization: served_cells
+- ~ ReceivablesNetCurrent: served_cells
+- ~ ResearchAndDevelopmentExpense: served_cells
+- ~ Revenues: served_cells
+- ~ SecuredDebt: served_cells
+- ~ SellingGeneralAndAdministrativeExpense: served_cells
+- ~ ShareBasedCompensation: served_cells
+- ~ StockholdersEquity: served_cells
+- ~ WeightedAverageNumberOfDilutedSharesOutstanding: served_cells
+- ~ WeightedAverageNumberOfSharesOutstandingBasic: served_cells
+
+## 2026-12-25 (resolver-all110-.95): 59 element changes, 36392 rows, coverage 66.0%
+- ~ AccountsPayableCurrent: served_cells
+- ~ AmortizationOfIntangibleAssets: served_cells
+- ~ Assets: served_cells
+- ~ AssetsCurrent: served_cells
+- ~ BalanceSheetLocationAxis: rule_id
+- ~ CapitalLeaseObligations: rule_id
+- ~ CapitalLeaseObligationsCurrent: rule_id
+- ~ CapitalLeaseObligationsNoncurrent: rule_id
+- ~ CashAndCashEquivalentsAtCarryingValue: served_cells
+- ~ ComprehensiveIncomeNetOfTax: served_cells
+- ~ CostOfGoodsAndServicesSold: served_cells
+- ~ CostsAndExpenses: served_cells
+- ~ DebtInstrumentCarryingAmount: rule_id
+- ~ DebtLongtermAndShorttermCombinedAmount: rule_id
+- ~ DeferredTaxAndOtherLiabilitiesNoncurrent: served_cells
+- ~ DepreciationDepletionAndAmortization: served_cells
+- ~ EarningsPerShareBasic: served_cells
+- ~ EarningsPerShareDiluted: served_cells
+- ~ FinanceLeaseLiability: served_cells
+- ~ Goodwill: served_cells
+- ~ IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest: served_cells
+- ~ IncomeLossFromEquityMethodInvestments: served_cells
+- ~ IncomeTaxExpenseBenefit: served_cells
+- ~ IncomeTaxesPaidNet: served_cells
+- ~ IncreaseDecreaseInAccountsPayableAndAccruedLiabilities: served_cells
+- ~ IncreaseDecreaseInInventories: served_cells
+- ~ IncreaseDecreaseInReceivables: served_cells
+- ~ IntangibleAssetsNetExcludingGoodwill: served_cells
+- ~ InterestExpense: served_cells
+- ~ InterestPaidNet: served_cells
+- ~ InventoryNet: served_cells
+- ~ InvestmentIncomeInterest: served_cells
+- ~ InvestmentIncomeNet: served_cells
+- ~ LeaseAndOtherFinancingObligationsCurrent: data_point, served_cells
+- ~ LeaseAndOtherFinancingObligationsNoncurrent: data_point, served_cells
+- ~ LiabilitiesCurrent: served_cells
+- ~ LongTermDebt: rule_id
+- ~ LongTermDebtCurrent: served_cells
+- ~ LongTermDebtNoncurrent: rule_id, served_cells
+- ~ NetCashProvidedByUsedInFinancingActivities: served_cells
+- ~ NetCashProvidedByUsedInInvestingActivities: served_cells
+- ~ NetCashProvidedByUsedInOperatingActivities: served_cells
+- ~ NetIncomeLoss: served_cells
+- ~ NonoperatingIncomeExpense: served_cells
+- ~ OtherLiabilitiesNoncurrent: served_cells
+- ~ PaymentsForRepurchaseOfCommonStock: served_cells
+- ~ PaymentsOfDividendsCommonStock: served_cells
+- ~ PaymentsToAcquirePropertyPlantAndEquipment: served_cells
+- ~ PropertyPlantAndEquipmentNet: served_cells
+- ~ ReceivablesNetCurrent: served_cells
+- ~ Revenues: served_cells
+- ~ SaleLeasebackTransactionDescription: rule_id
+- ~ SaleLeasebackTransactionDescriptionAxis: rule_id
+- ~ SellingGeneralAndAdministrativeExpense: served_cells
+- ~ ShareBasedCompensation: served_cells
+- ~ ShortTermBorrowings: rule_id
+- ~ StockholdersEquity: served_cells
+- ~ WeightedAverageNumberOfDilutedSharesOutstanding: served_cells
+- ~ WeightedAverageNumberOfSharesOutstandingBasic: served_cells

@@ -27,7 +27,10 @@ def _spy(monkeypatch):
     return calls
 
 
-def test_ceiling_is_the_repo_rule():
+def test_ceiling_is_the_repo_rule(monkeypatch):
+    # resolver-data-refresh sets a GitHub runner's share (SCROONER_SEC_RUNNER_RPS=0.25); this test is the machine ceiling,
+    # and with the share left set it refused every refresh (run 51794219569)
+    monkeypatch.delenv("SCROONER_SEC_RUNNER_RPS", raising=False)
     assert sec_pace.CEILING == 2.0
     assert sec_pace.sec_rate.limiter(50)._min_interval == 0.5
 

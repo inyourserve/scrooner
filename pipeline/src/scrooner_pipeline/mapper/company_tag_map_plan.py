@@ -596,9 +596,13 @@ def era_gap_blanks(
     conn, cid: int, concept_info, valued: set, have: set, unread_tail=frozenset()
 ) -> list[dict]:
     """New-only serving: a period inside the read years (I11 window) that no era of the merged map covers is a gap in
-    the map, not a filing fact. Each such cell with no value gets a not_presented row, reason_class era_unmapped
-    (the coverage report counts it BLANK, so it lands in the work queue). Periods after an unread tail are skipped
-    (unchecked)."""
+    the map, not a filing fact. Each such cell with no value gets a not_presented row, reason_class era_unmapped and
+    reason_code its cause (mapper/gap_reasons; era_unmapped only when none is derivable). The coverage report counts it
+    BLANK, so it lands in the work queue. Periods after an unread tail are skipped (unchecked)."""
+    # imported here: these modules import this one (structural_loader -> docmap_loader -> this)
+    from scrooner_pipeline.mapper import gap_reasons as gr
+    from scrooner_pipeline.mapper import structural_direct as sd
+
     with conn.cursor() as cur:
         cur.execute(
             "select coalesce(canonical_concept_id, parent_concept_id), era_from, era_to, rule_id "
@@ -616,6 +620,8 @@ def era_gap_blanks(
         if c is not None:
             spans[c].append((lo, hi or date.max))
     tail = unread_tail_concepts(full)
+    co = gr.load_companies(conn, [cid], sd.resolver_path()).get(cid)
+    names = {n for n, _ in concept_info.values()}
     out: list[dict] = []
     for c, sp in spans.items():
         if c not in concept_info:
@@ -632,6 +638,11 @@ def era_gap_blanks(
                 continue
             if (name, want, end) in have:
                 continue
+            code = (
+                gr.gap_reason(co, name, names, stmt, end, want == "I")
+                or gr.ERA_UNMAPPED
+            )
+            why = gr.TEXT.get(code, "no filing-checked mapping covers this period")
             out.append(
                 {
                     "canonical_concept_id": c,
@@ -640,9 +651,9 @@ def era_gap_blanks(
                     "state": "not_presented",
                     "defect_class": None,
                     "owner": None,
-                    "reason_code": "era_unmapped",
-                    "reason_class": "era_unmapped",
-                    "reason": "no filing-checked mapping covers this period (era_unmapped)",
+                    "reason_code": code,
+                    "reason_class": gr.ERA_UNMAPPED,
+                    "reason": f"{why} ({code})",
                     "rule_id": ERA_GAP_RULE_ID,
                     "period_start": start,
                     "period_end": end,

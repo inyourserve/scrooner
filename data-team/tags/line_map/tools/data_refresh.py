@@ -17,6 +17,8 @@ Subcommands (paths are repo-relative unless absolute; nothing here touches a dat
   next-batch --queue T,T,... --size N       the resolver backlog drain (2026-12-06): the next N queue tickers that still have no
                                             resolver file and can be onboarded -> JSON {batch, rest, ciks} (comma lists, queue order)
   prepare / resolve / oracle / gate / changelog   the steps of one attempt (see the workflow)
+  refused --work DIR --run-id N             record a refused batch in refresh-state/refused.csv (orchestrator/refusals.py):
+                                            those companies go behind the rest of the queue, and out after 3 refusals
 
 The oracle (the lane's: VALUE reads vs resolver, 0.06%): every latest-dated VALUE read of every open-shown-fixes file is
 compared with the resolver row of its cell (fiscal year keyed by filing_reads.fiscal_periods). BAD = the resolver serves no
@@ -44,6 +46,9 @@ REPO = HERE.parents[3]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO / 'pipeline' / 'src'))
 import filing_reads  # noqa: E402
+from scrooner_pipeline.common import handoff  # noqa: E402
+from scrooner_pipeline.orchestrator import refusals  # noqa: E402
+from scrooner_pipeline.orchestrator.versions import RULES_CHECKED, behind_rules, record_checked, rules_number  # noqa: E402
 
 csv.field_size_limit(10**8)
 FIXES = REPO / 'data-team' / 'strategy' / 'open-shown-fixes'
@@ -68,7 +73,7 @@ def read_csv(p: Path) -> list[dict]:
 def ticker_ciks(rdir: Path) -> dict[str, str]:
     """ticker -> company cik (10 digits) from the resolver files."""
     out = {}
-    for p in sorted(rdir.glob('*.csv')):
+    for p in handoff.files(rdir):
         with open(p, newline='') as fh:
             for r in csv.DictReader(fh):
                 if r.get('ticker') and r.get('cik'):
@@ -80,7 +85,7 @@ def ticker_ciks(rdir: Path) -> dict[str, str]:
 def latest_by_cik(rdir: Path) -> dict[str, tuple[str, set]]:
     """cik -> (latest own period_end, accessions) of the resolver output."""
     out: dict[str, tuple[str, set]] = {}
-    for p in sorted(rdir.glob('*.csv')):
+    for p in handoff.files(rdir):
         for r in read_csv(p):
             c = (r.get('cik') or '').zfill(10)
             mx, accs = out.get(c, ('', set()))
@@ -169,11 +174,15 @@ def scope_ciks(sc, tick_cik: dict[str, str], onboard: dict[str, str]) -> dict[st
 TICKER_RE = re.compile(r'^[A-Z0-9][A-Z0-9.\-]{0,11}$')
 
 
-def next_batch(queue, tick_cik: dict[str, str], onboard: dict[str, str], size: int) -> tuple[list[str], list[str]]:
+def next_batch(queue, tick_cik: dict[str, str], onboard: dict[str, str], size: int,
+               behind: frozenset[str] | set[str] = frozenset(),
+               refused: dict[str, dict] | None = None) -> tuple[list[str], list[str]]:
     """The resolver backlog drain (2026-12-06; 1,655 blocked_on_resolver items drained at one 60-company batch per daily
     orchestrator run): split the orchestrator's queue (FSN companies with no resolver file, rank order) into the next batch
-    and the rest. A ticker is kept only while it can still be onboarded, the same rule as scope(): no resolver file yet, a
-    rank-source cik, no existing file sharing that cik; duplicates and malformed tickers are dropped; queue order is kept."""
+    and the rest. A ticker is kept while it can still be onboarded, the same rule as scope() (no resolver file yet, a
+    rank-source cik, no existing file sharing that cik), or while its file is behind the current rules release (`behind`);
+    duplicates and malformed tickers are dropped; queue order is kept, except that companies the gate refused go last
+    (refusals.split)."""
     if size < 1:
         raise ValueError('size must be >= 1')
     have = set(tick_cik.values())
@@ -182,9 +191,11 @@ def next_batch(queue, tick_cik: dict[str, str], onboard: dict[str, str], size: i
         t = t.strip()
         if not t or t in seen or not TICKER_RE.match(t): continue
         seen.add(t)
-        if t in tick_cik or t not in onboard or onboard[t] in have: continue
+        if t in tick_cik:
+            if t not in behind: continue
+        elif t not in onboard or onboard[t] in have: continue
         keep.append(t)
-    return keep[:size], keep[size:]
+    return refusals.split(keep, size, refused or {})
 
 
 def covers(manifest_ciks: str, need) -> bool:
@@ -250,7 +261,7 @@ def oracle(rdir: Path, reads, skips=None) -> dict:
         if (t, e['data_point'], str(e['fiscal_year'])) in skips:
             rev += 1; continue
         if t not in res_cache:
-            p = rdir / f'{t}.csv'
+            p = handoff.ensure(rdir / f'{t}.csv')
             res_cache[t] = read_csv(p) if p.exists() else []
         res = res_cache[t]
         pes = filing_reads.fiscal_periods(res, e) if res else []
@@ -323,6 +334,7 @@ def cmd_prepare(a):
     new_cos = sorted(t for t in sc if t not in tick_cik)
     _write_csv(rules / 'filing_read_cells.csv', merge_cells(old_cells, new_cells, sc), filing_reads.OUT_COLS)
     _write_csv(work / 'skipped.csv', skipped, filing_reads.OUT_COLS + ['reason'])
+    handoff.files(rdir)   # every file of the set on disk before the copy
     shutil.rmtree(work / 'before', ignore_errors=True); shutil.copytree(rdir, work / 'before')
     json.dump(dict(tickers=sc, ciks=sorted(set(sck.values())), new=new_cos), open(work / 'scope.json', 'w'))
     print(json.dumps(dict(tickers=len(sc), new=len(new_cos), scope=sc if len(sc) <= 25 else f'{len(sc)} companies')))
@@ -359,21 +371,32 @@ def cmd_resolve(a):
         if t not in counts:
             print(f'::warning::{t}: no resolver rows from this extract; its file is kept'); continue
         new = read_csv(work / 'split' / f'{t}.csv')
-        old = read_csv(rdir / f'{t}.csv') if (rdir / f'{t}.csv').is_file() else []   # onboarding: no file yet
+        old = read_csv(rdir / f'{t}.csv') if handoff.ensure(rdir / f'{t}.csv').is_file() else []   # onboarding: no file yet
         if rows_key(new) == rows_key(old): continue
         ov = {(r['data_point'], r['period_end'], r.get('grain'), r.get('column')): r.get('value') for r in old}
         nvals += sum(1 for r in new if ov.get((r['data_point'], r['period_end'], r.get('grain'), r.get('column'))) != r.get('value'))
         shutil.copyfile(work / 'split' / f'{t}.csv', rdir / f'{t}.csv'); changed.append(t)
+    # every company of the scope that has a file was run under this release, changed or not (a company the extract gave no
+    # rows for keeps its file, warned above, and is not retried until the next release)
+    ran = [t for t in sc if (rdir / f'{t}.csv').is_file()]
+    record_checked(ran, rules_number(a.version), repo)
+    refusals.clear(ran, repo)   # committed only when the gate passes; a refusal resets the tree and records instead
     json.dump(dict(changed=changed, values_changed=nvals), open(work / 'changed.json', 'w'))
     print(json.dumps(dict(changed=changed, values_changed=nvals)))
 
 
 def output_changed(repo: Path) -> bool:
-    """True when the resolver files or rules/filing_read_cells.csv differ from HEAD, NEW (untracked) files included. The
+    """True when the resolver files, rules/filing_read_cells.csv or the rules-checked ledger differ from HEAD, NEW (untracked) files included. The
     workflow used `git diff --quiet`, which ignores untracked files, so the first onboarding batch (run 47561923995: 149 new
     resolver/<T>.csv written) was reported as "nothing changed" and never committed."""
-    out = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=all', '--',
-                          'data-team/tags/line_map/resolver', 'data-team/tags/line_map/rules/filing_read_cells.csv'],
+    paths = ['data-team/tags/line_map/rules/filing_read_cells.csv', RULES_CHECKED, refusals.LEDGER]
+    # a company held in Storage is compared with its manifest entry, not with git (common/handoff.py)
+    if handoff.pointers(repo, 'resolver'):
+        if handoff.dirty(repo, 'resolver'):
+            return True
+    else:
+        paths.append('data-team/tags/line_map/resolver')
+    out = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=all', '--', *paths],
                          cwd=repo, capture_output=True, text=True, check=True).stdout
     return bool(out.strip())
 
@@ -405,8 +428,27 @@ def cmd_gate(a):
             + ''.join(f'- {c}\n' for c in new_bad)
             + (f"\nTests (tail):\n\n```\n{Path(a.tests_log).read_text()[-4000:]}\n```\n" if a.tests_log and Path(a.tests_log).exists() else '')
             + '\nOwner: the resolver lane (SYSTEMS.md #8): fix the input or the test, then dispatch resolver-data-refresh.yml.\n')
+        json.dump(refused_companies(a.tests == 'pass', sc['tickers'], new_bad, why), open(work / 'refused.json', 'w'))
         print('REFUSED: ' + ' | '.join(why)); sys.exit(1)
     print('gate PASS')
+
+
+def refused_companies(tests_ok: bool, tickers, new_bad, why) -> dict[str, str]:
+    """ticker -> the gate's reason, for the companies a refusal is charged to: those with a new BAD cell when that is all
+    that failed; the whole scope when the tests failed (no single company can be named)."""
+    own = collections.defaultdict(list)
+    for c in new_bad:
+        own[c.split('|')[0]].append(c)
+    if tests_ok and set(own) & set(tickers):
+        return {t: 'oracle BAD rose: ' + '; '.join(own[t]) for t in tickers if t in own}
+    return {t: ' | '.join(why) for t in tickers}
+
+
+def cmd_refused(a):
+    repo, work = Path(a.repo), Path(a.work)
+    reasons = json.load(open(work / 'refused.json'))
+    refusals.record(reasons, a.run_id, repo)
+    print(f"recorded a refusal for {len(reasons)} companies in {refusals.LEDGER}")
 
 
 def cmd_changelog(a):
@@ -428,7 +470,7 @@ def main(argv=None):
     s = sub.add_parser('changed'); s.add_argument('--repo', default=str(REPO))
     s = sub.add_parser('next-batch'); s.add_argument('--repo', default=str(REPO)); s.add_argument('--queue', default='')
     s.add_argument('--size', type=int, required=True); s.add_argument('--rank-source', default='')
-    for name in ('prepare', 'resolve', 'oracle', 'gate', 'changelog'):
+    for name in ('prepare', 'resolve', 'oracle', 'gate', 'changelog', 'refused'):
         s = sub.add_parser(name)
         s.add_argument('--repo', default=str(REPO)); s.add_argument('--work', required=True)
         s.add_argument('--mode', choices=('push', 'extract', 'dispatch'), default='dispatch')
@@ -446,8 +488,10 @@ def main(argv=None):
     elif a.cmd == 'next-batch':
         repo = Path(a.repo)
         onboard = rank_source_ciks(Path(a.rank_source) if a.rank_source else repo / RANK_SOURCE.relative_to(REPO))
-        b, rest = next_batch(a.queue.split(','), ticker_ciks(resolver_dir(repo)), onboard, a.size)
-        print(json.dumps(dict(batch=','.join(b), rest=','.join(rest), ciks=','.join(onboard[t].lstrip('0') for t in b))))
+        tick_cik, queue = ticker_ciks(resolver_dir(repo)), a.queue.split(',')
+        behind = behind_rules([t.strip() for t in queue if t.strip() in tick_cik], repo)
+        b, rest = next_batch(queue, tick_cik, onboard, a.size, behind, refusals.entries(repo))
+        print(json.dumps(dict(batch=','.join(b), rest=','.join(rest), ciks=','.join((tick_cik.get(t) or onboard[t]).lstrip('0') for t in b))))
     elif a.cmd == 'next-version':
         print(next_version((Path(a.repo) / 'data-team' / 'tags' / 'line_map' / 'CHANGELOG.md').read_text()))
     else:

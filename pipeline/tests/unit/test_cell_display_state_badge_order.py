@@ -10,6 +10,7 @@ import pytest
 from scrooner_pipeline.mapper import cell_display_state as cds
 from scrooner_pipeline.mapper import top100_coverage as t100
 
+from tests.unit.display_schema import before_display_migrations
 from tests.unit.test_shown_inputs import FY, _file, _proof, _setup, _state
 
 
@@ -50,7 +51,7 @@ def test_demote_unbadged_is_pure_and_only_touches_shown_without_badge():
     )
     assert by["gross_profit"][i] == t100.OPEN
     assert by["gross_profit"][cds.COLUMNS.index("evidence")].startswith(cds.NO_BADGE)
-    assert by["gross_profit"][len(cds.COLUMNS) :] == (None, None, None)
+    assert by["gross_profit"][len(cds.COLUMNS) : len(cds.COLUMNS + cds.BADGE_COLUMNS)] == (None, None, None)
     assert by["net_income"][i] == t100.OPEN
     assert not any(
         r[i] == t100.SHOWN_VALUE and r[len(cds.COLUMNS)] is None for r in out
@@ -105,6 +106,7 @@ def test_writer_never_writes_a_shown_row_without_a_badge_under_0142(db0140):
 
 def test_writer_before_0140_writes_the_old_columns_only(isolated_database_url):
     with psycopg.connect(isolated_database_url) as c:
+        before_display_migrations(c)
         c.execute(_file("0130"))
         c.execute(_file("0133"))
         cid = c.execute(

@@ -28,7 +28,7 @@ import csv
 import hashlib
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -220,7 +220,9 @@ class LineVocab:
 
 
 def build_vocab(
-    library_dir: Path = LIBRARY_DIR, resolver_dir: Path | None = None
+    library_dir: Path = LIBRARY_DIR,
+    resolver_dir: Path | None = None,
+    tickers: Collection[str] | None = None,
 ) -> LineVocab:
     """The vocabulary from HIDE_FAMILY, the tag library (library.csv primary roles, learned_labels.csv) and the
     current resolver output. A missing file contributes nothing."""
@@ -246,7 +248,7 @@ def build_vocab(
     company_tags: dict[tuple[str, str], set[str]] = {}
     rdir = resolver_dir or rf.LINE_MAP_DIR
     if rf.resolver_files(rdir):
-        with rf.open_rows(rdir) as rows:
+        with rf.open_rows(rdir, tickers) as rows:
             company_tags = resolver_direct_tags(rows)
     labels: dict[str, set[str]] = {}
     ll = library_dir / "learned_labels.csv"

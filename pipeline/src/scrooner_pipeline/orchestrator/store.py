@@ -55,6 +55,12 @@ def annual_ciks(conn: psycopg.Connection, ciks: list[str] | None = None) -> set[
 
 
 MAX_ATTEMPTS = 3  # failures per work item before it is dead-lettered (PIPELINE.md "Failure handling")
+# dead-letter classes that say nothing about the company's data (pooler drop, timeout, crashed runner): the item may be retried
+INFRA_ERROR_CLASSES = ("transient", "db_transient", "lease_expired")
+# the sweep re-queues an infrastructure dead letter this many times since the company's last clean run (each new item has
+# MAX_ATTEMPTS attempts), and not before it has aged: an outage that killed the item must not also burn its re-queues
+MAX_REQUEUES = 2
+REQUEUE_AFTER_S = 6 * 3600
 
 
 def versions_hash(versions: dict[str, Any]) -> str:
