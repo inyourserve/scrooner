@@ -89,7 +89,10 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # derived_parts (its owner; it also loads the derived-not-printed family's concepts). Its body leaves the floor hash; the
 # verdicts that change are the rule's (cells with no proof row before, and the derived FY/instant cells it selects;
 # legacy_version 0, so the rule-scoped re-prove selects exactly them).
-PINNED_HASH = "c10a6fcac63ff9a4e8fdd84804600f10d34603c68078586f67796ccac6afb774"
+# 2026-12-25: re-pinned at the same floor; common/authority.py FaceIndex.statement_filing answers from a column index
+# instead of walking every print (speed only). Same filing: tests/unit/test_statement_filing_index.py compares it with
+# the walk, and one company's 1,707 proof rows (CIK 0000882184) came out identical before and after.
+PINNED_HASH = "eca80926dc1ebd1d292f2d5ce7196c8fedd6a79c56e8fe34b92e4c0dcf6adbc1"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "perimeter": (

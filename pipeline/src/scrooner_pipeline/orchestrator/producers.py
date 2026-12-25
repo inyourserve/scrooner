@@ -308,20 +308,31 @@ def rank_changes(conn: psycopg.Connection, members, rank_set: str) -> int:
 # when the contract changes; the event is idempotent per (company, label).
 DISPLAY_CONTRACT = "0140:shown_has_badge"
 DISPLAY_LAG_TIMEOUT_MS = 120_000
-DISPLAY_LAG_SQL = """select distinct company_id from analytics.cell_display_state
-   where company_id = any(%s) and display = 'SHOWN_VALUE' and badge is null"""
+DISPLAY_LAG_CHUNK = 250
+# one probe per company in chunks: a single DISTINCT over 5,000 companies read the whole 944 MB table and hit the
+# statement timeout (2026-12-25). Migration 0152 adds the partial index that makes each probe index-only.
+DISPLAY_LAG_SQL = """select c.id from unnest(%s::bigint[]) as c(id) cross join lateral
+   (select 1 from analytics.cell_display_state s
+    where s.company_id = c.id and s.display = 'SHOWN_VALUE' and s.badge is null limit 1) hit"""
 BADGE_COLUMN_SQL = """select 1 from information_schema.columns
    where table_schema = 'analytics' and table_name = 'cell_display_state' and column_name = 'badge'"""
 
 
-def display_contract_lag(conn: psycopg.Connection, members) -> int:
+def display_contract_lag(
+    conn: psycopg.Connection, members, *, chunk: int = DISPLAY_LAG_CHUNK
+) -> int:
     """One proof-only (stage 4) rule_version event per cohort company holding a SHOWN_VALUE row without a badge. Stage 4's
     display refresh rewrites the company's rows (delete then insert): a badge on every SHOWN cell, or the cell demoted to
     OPEN with an exceptions-queue row. Nothing to do (0) before migration 0140 adds the badge column."""
     if not conn.execute(BADGE_COLUMN_SQL).fetchone():
         return 0
     by_id = {m.company_id: m for m in members}
-    lag = _read_capped(conn, DISPLAY_LAG_SQL, (sorted(by_id),), DISPLAY_LAG_TIMEOUT_MS)
+    ids = sorted(by_id)
+    lag = []
+    for i in range(0, len(ids), chunk):
+        lag += _read_capped(
+            conn, DISPLAY_LAG_SQL, (ids[i : i + chunk],), DISPLAY_LAG_TIMEOUT_MS
+        )
     new = 0
     with conn.transaction():
         for (cid,) in sorted(lag):

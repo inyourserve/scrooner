@@ -880,6 +880,24 @@ def test_display_contract_lag_reproves_only_companies_with_unbadged_shown_rows(l
     assert worker.is_proof_only(versions_of_item)
 
 
+def test_display_contract_lag_covers_every_chunk(lake):
+    lake.execute(
+        "create schema analytics; create table analytics.cell_display_state (company_id bigint, data_point text, "
+        "display text, badge text)"
+    )
+    lake.execute(
+        "insert into analytics.cell_display_state values (1,'revenue','SHOWN_VALUE',null), (1,'sbc','SHOWN_VALUE',null), "
+        "(2,'revenue','SHOWN_VALUE','x'), (3,'revenue','SHOWN_VALUE',null)"
+    )
+    ms = [
+        cohort.Member(i, t, i, str(i) * 3)
+        for i, t in ((1, "AAA"), (2, "BBB"), (3, "CCC"))
+    ]
+    assert (
+        producers.display_contract_lag(lake, ms, chunk=1) == 2
+    )  # AAA and CCC, once each
+
+
 def test_rule_changes_emits_only_changed_companies(lake, tmp_path):
     root = Path(__file__).parents[3]
     # a throwaway git repo with the real script: AAA's resolver rows change in the second commit, BBB's do not

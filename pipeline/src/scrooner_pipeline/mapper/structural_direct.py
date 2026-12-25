@@ -79,7 +79,8 @@ def resolver_path() -> Path | None:
 
 
 @lru_cache(maxsize=4)
-def _claims_by_cik(path: str) -> dict[str, tuple[sl.Claim, ...]]:
+def _claims_by_cik(path: str, scope: str = "") -> dict[str, tuple[sl.Claim, ...]]:
+    """`scope` is only the cache key of rf.company_scope(), which limits the files read_claims opens."""
     claims, _rejects, _counts = sl.read_claims(Path(path))
     out: dict[str, list[sl.Claim]] = defaultdict(list)
     for c in claims:
@@ -609,7 +610,9 @@ def refuted_map_reasons(
     path = path or resolver_path()
     own: dict[tuple[str, str], set[str]] = {}
     if enabled() and path is not None and cik:
-        own = sl.claim_tags(list(_claims_by_cik(str(path)).get(cik.zfill(10), ())))
+        own = sl.claim_tags(
+            list(_claims_by_cik(str(path), rf.company_scope()).get(cik.zfill(10), ()))
+        )
     todo = []  # (row, kind, cid, pid, end, instant, tags)
     for r, kind, cid in cand:
         name = rg.base_name(concept_info[cid][0])
@@ -984,7 +987,7 @@ def direct_cells(
     path = path or resolver_path()
     if not enabled() or path is None or not cik:
         return [], stats
-    mine = _claims_by_cik(str(path)).get(cik.zfill(10), ())
+    mine = _claims_by_cik(str(path), rf.company_scope()).get(cik.zfill(10), ())
     if not mine:
         return [], stats
     ids = {n: i for i, (n, _s) in concept_info.items()}
