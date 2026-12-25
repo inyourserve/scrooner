@@ -8,6 +8,12 @@ from scrooner_pipeline.common import rule_flags
 
 
 @pytest.fixture(autouse=True)
+def _usd_reporter(monkeypatch):
+    """The fixtures here are USD reporters: no currency / FX read (the fake connection has no such tables)."""
+    monkeypatch.setattr(price_metrics, "_usd_context", lambda _conn, _company: None)
+
+
+@pytest.fixture(autouse=True)
 def _per_share_rule_on(monkeypatch):
     """RU-1 behaviour is behind pershare.never_derive_ttm@1; test_price_metrics.py keeps the flag-off (legacy) tests."""
     monkeypatch.setenv(rule_flags.ENV_ENABLED, price_metrics.RULE_PER_SHARE_TTM)
