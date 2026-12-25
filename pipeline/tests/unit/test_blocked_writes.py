@@ -5,7 +5,10 @@ The DB tests run against the real triggers of 0113/0119/0123 (CI: Postgres 16)."
 from __future__ import annotations
 
 import ast
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import psycopg
@@ -24,7 +27,7 @@ SRC = PIPELINE / "src" / "scrooner_pipeline"
 
 def _argv(monkeypatch, argv, run_id=None, override=None):
     monkeypatch.setattr(dbc.sys, "argv", argv)
-    monkeypatch.setattr(dbc.os, "getpid", lambda: 4242)
+    monkeypatch.setattr(dbc, "RUN_TOKEN", "tok1")
     for key, value in (("GITHUB_RUN_ID", run_id), ("SCROONER_WRITER_NAME", override)):
         if value is None:
             monkeypatch.delenv(key, raising=False)
@@ -36,31 +39,51 @@ def _argv(monkeypatch, argv, run_id=None, override=None):
 def test_writer_name_is_the_program_and_command(monkeypatch):
     assert _argv(
         monkeypatch, ["/venv/bin/scrooner-map", "resolve-parser-results", "revenue"]
-    ) == ("scrooner-map:resolve-parser-results@4242")
+    ) == ("scrooner-map:resolve-parser-results@tok1")
     assert (
         _argv(
             monkeypatch,
             ["/x/mapper/per_share_release.py", "apply", "/pkg"],
             run_id="77",
         )
-        == "per_share_release:apply@77.4242"
+        == "per_share_release:apply@77.tok1"
     )
     assert (
         _argv(monkeypatch, ["scripts/shared_accession_apply.py", "--mode", "x"])
-        == "shared_accession_apply@4242"
+        == "shared_accession_apply@tok1"
     )
     assert (
         _argv(monkeypatch, ["-"], run_id="77", override="pipeline-recompute:population")
-        == "pipeline-recompute:population@77.4242"
+        == "pipeline-recompute:population@77.tok1"
     )
-    assert _argv(monkeypatch, ["-"]) == "python-inline@4242"
+    assert _argv(monkeypatch, ["-"]) == "python-inline@tok1"
 
 
-def test_writer_name_keeps_the_run_and_pid_when_truncated(monkeypatch):
+def test_writer_name_keeps_the_run_and_token_when_truncated(monkeypatch):
     name = _argv(monkeypatch, ["scrooner-map", "r" * 80], run_id="51663477269")
     assert len(name) == dbc.APPLICATION_NAME_LIMIT and name.endswith(
-        "@51663477269.4242"
+        "@51663477269.tok1"
     )
+
+
+def test_two_jobs_of_one_run_with_the_same_pid_have_different_names():
+    code = (
+        "import os, sys; os.getpid = lambda: 7; sys.argv = ['scrooner-map', 'resolve-facts']; "
+        "from scrooner_pipeline.db.connection import writer_name; print(writer_name())"
+    )
+    env = {**os.environ, "GITHUB_RUN_ID": "77", "SCROONER_WRITER_NAME": ""}
+    names = [
+        subprocess.run(
+            [sys.executable, "-c", code],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        for _ in range(2)
+    ]
+    assert names[0] != names[1]
+    assert all(n.startswith("scrooner-map:resolve-facts@77.") for n in names)
 
 
 def test_exit_code_zero_is_a_clean_finish():
@@ -123,6 +146,7 @@ ENTRY_POINTS = {
 OTHER_ENTRY_POINTS = [
     "jobs/map.py:restore_before_image_cmd",
     "mapper/per_share_release.py:main",
+    "mapper/tax_rate_release.py:main",
     "../../scripts/split_release_apply.py:main",
     "../../scripts/shared_accession_apply.py:main",
 ]

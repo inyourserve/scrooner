@@ -1,6 +1,7 @@
 import os
 import re
 import sys
+import uuid
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator
 
@@ -14,11 +15,14 @@ logger = structlog.get_logger()
 # Postgres truncates application_name to NAMEDATALEN - 1
 APPLICATION_NAME_LIMIT = 63
 _COMMAND_RE = re.compile(r"[a-z][a-z0-9_-]*")
+# This process's own id in writer_name(). Not the pid: two matrix jobs of one GitHub run are separate runners and can
+# hold the same pid, and would then count each other's skip rows.
+RUN_TOKEN = uuid.uuid4().hex[:12]
 
 
 def writer_name() -> str:
     """This process's name in pg_stat_activity and in the skip tables (analytics.owned_write_skipped,
-    slot_protected_write_skipped): `<program>[:<subcommand>]@<GitHub run id>.<pid>`, or SCROONER_WRITER_NAME in place of
+    slot_protected_write_skipped): `<program>[:<subcommand>]@<GitHub run id>.<RUN_TOKEN>`, or SCROONER_WRITER_NAME in place of
     the program part (inline workflow scripts, where argv names nothing)."""
     base = os.environ.get("SCROONER_WRITER_NAME", "").strip()
     if not base:
@@ -28,7 +32,7 @@ def writer_name() -> str:
         if len(argv) > 1 and _COMMAND_RE.fullmatch(argv[1]):
             base = f"{base}:{argv[1]}"
     run = os.environ.get("GITHUB_RUN_ID", "")
-    suffix = f"@{run}.{os.getpid()}" if run else f"@{os.getpid()}"
+    suffix = f"@{run}.{RUN_TOKEN}" if run else f"@{RUN_TOKEN}"
     return base[: APPLICATION_NAME_LIMIT - len(suffix)] + suffix
 
 

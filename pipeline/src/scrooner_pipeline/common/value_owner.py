@@ -28,15 +28,20 @@ def owned_company_ids(cur: Any, company_ids: Iterable[int]) -> list[int]:
     return [r[0] for r in cur.fetchall()]
 
 
-def run_company_ids(cur: Any, run_id: str, *, blank_reasons: bool = False) -> list[int]:
+def run_company_ids(
+    cur: Any, run_id: str, *, blank_reasons: bool = False, demoted_facts: bool = False
+) -> list[int]:
     """The companies an apply run touched: its archived cells, its protected cells and, on request, its blank
-    reasons. For a restore, which has a run id and no company list."""
+    reasons and its fact demotions (a run can demote a fact and change no cell). For a restore, which has a run id
+    and no company list."""
     sql = (
         "select company_id from analytics.canonical_fact_retired where run_id = %(run)s "
         "union select company_id from analytics.slot_protected_cell where run_id = %(run)s"
     )
     if blank_reasons:
         sql += " union select company_id from analytics.cell_blank_reason where run_id = %(run)s::uuid"
+    if demoted_facts:
+        sql += " union select company_id from analytics.fact_authority_retired where run_id = %(run)s"
     cur.execute(sql, {"run": run_id})
     return [r[0] for r in cur.fetchall()]
 
