@@ -192,6 +192,10 @@ BADGE_KINDS = (
     "derived:",
     "perimeter:",
 )
+# Overlay badges (reporting-currency decision 2026-12-25): never a resolver step (no data_points.csv row may use one), so not in
+# BADGE_KINDS (which 0140 and its rendering pin). The USD layer's badge is converted:<CCY>→USD@<rate> (<source> <date or range>);
+# the display CHECK from 0150 admits BADGE_KINDS plus these.
+OVERLAY_BADGE_KINDS = ("converted:",)
 CELL_STATES = ("not_applicable", "not_disclosed", "included_in:")
 
 

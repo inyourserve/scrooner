@@ -44,6 +44,18 @@ def test_shares_outstanding_is_not_monetary_though_unit_class_says_money():
     assert rows[0]["display"] == t100.SHOWN_VALUE
 
 
+def test_coda_unit_error_in_lone_annual_report_is_not_a_currency_change():
+    """CODA (CIK 1334325): the FY2025 10-K 0001493152-26-004135 tags every monetary anchor EUR, the FY2026 10-Qs are USD."""
+    annual = ["EUR", "EUR", "shares", "pure"]
+    assert rc.reporting_currency(annual) == "EUR"  # the annual report alone would flag
+    assert rc.corroborated_currency(annual, ["USD", "USD"]) is None
+    assert rc.corroborated_currency(annual, ["EUR"]) == "EUR"  # a later filing agrees: a real EUR reporter
+    assert rc.corroborated_currency(annual, ["GBP"]) is None  # a different currency contradicts
+    assert rc.corroborated_currency(annual, []) == "EUR"  # nothing to contradict (20-F filer)
+    assert rc.corroborated_currency(annual, None) == "EUR"
+    assert rc.corroborated_currency(["USD"], ["EUR"]) is None
+
+
 def test_is_monetary():
     assert rc.is_monetary("money") and rc.is_monetary("per_share")
     assert not rc.is_monetary("shares")
@@ -151,7 +163,7 @@ def test_reporting_currencies_chunks_and_flags():
     conn = _Conn([(1, "CAD"), (1, "shares"), (2, "USD"), (3, "EUR"), (3, "USD")])
     out = rc.reporting_currencies(conn, [3, 2, 1, 1], chunk=2)
     assert out == {1: "CAD"}
-    assert conn.cur.calls == [[1, 2], [3]]
+    assert conn.cur.calls == [[1, 2], [1], [3]]  # the flagged company 1 is re-read on the periodic forms
     assert rc.reporting_currencies(_Conn([]), []) == {}
 
 
@@ -188,3 +200,50 @@ def test_quarter_display_untouched_for_a_usd_reporter():
     q = [_qcell("revenue", "Q")]
     t100.apply_quarter_display(q, fy)
     assert q[0]["hide_class"] != "non_usd_reporting"
+
+
+class _FwdCur:
+    def __init__(self, annual, periodic):
+        self.annual, self.periodic, self.rows = annual, periodic, []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def execute(self, sql, params):
+        src = self.annual if "10-Q" not in params["forms"] else self.periodic
+        self.rows = [(c, u) for c in params["ids"] for u in src.get(c, ())]
+
+    def fetchall(self):
+        return self.rows
+
+
+class _FwdConn:
+    def __init__(self, annual, periodic):
+        self.c = _FwdCur(annual, periodic)
+
+    def cursor(self):
+        return self.c
+
+
+def test_reporting_currencies_uses_the_corroboration_read():
+    annual = {1: ["EUR"], 2: ["CAD"], 3: ["USD"]}
+    periodic = {1: ["USD"], 2: ["CAD"]}
+    assert rc.reporting_currencies(_FwdConn(annual, periodic), [1, 2, 3]) == {2: "CAD"}
+
+
+def test_native_currency_is_carried_on_every_row_and_the_hide_stays_until_the_switch(monkeypatch):
+    rows = [_cell("revenue", company_id=1), _cell("revenue", company_id=2)]
+    t100.attach_non_usd(rows, {1: "CAD"})
+    assert [r["_native_currency"] for r in rows] == ["CAD", "USD"]
+    t100.apply_display(rows)
+    assert rows[0]["display"] == t100.HIDDEN_ROW and rows[0]["hide_class"] == t100.HC_NON_USD
+    assert rows[1]["display"] == t100.SHOWN_VALUE
+    # the one switch: with the USD layer serving, the same cell is shown (native value, currency carried)
+    monkeypatch.setattr(rc, "USD_LAYER_SERVES", True)
+    again = [_cell("revenue", company_id=1)]
+    t100.attach_non_usd(again, {1: "CAD"})
+    t100.apply_display(again)
+    assert again[0]["display"] == t100.SHOWN_VALUE and again[0]["_native_currency"] == "CAD"

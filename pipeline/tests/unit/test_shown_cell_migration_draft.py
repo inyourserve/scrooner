@@ -42,7 +42,9 @@ def test_every_migration_with_the_badge_check_matches_badge_kinds():
     for p in files:
         kinds = cds.badge_kinds_in_check(p.read_text())
         if kinds is not None:
-            assert kinds == reg.BADGE_KINDS, p.name
+            # 0150 onward also admits the USD-layer overlay badge (registry.OVERLAY_BADGE_KINDS); resolver steps never use it
+            want = reg.BADGE_KINDS + (reg.OVERLAY_BADGE_KINDS if p.name >= "0150" else ())
+            assert kinds == want, p.name
     # the parser itself sees a drifted list
     drifted = cds.proposed_0135_sql().replace("|perimeter", "")
     assert cds.badge_kinds_in_check(drifted) != reg.BADGE_KINDS
