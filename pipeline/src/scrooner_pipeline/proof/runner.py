@@ -39,7 +39,14 @@ from scrooner_pipeline.proof.identities import (
     load_printed,
 )
 from scrooner_pipeline.proof.perimeter import apply_perimeter
-from scrooner_pipeline.proof.prove import DETECTOR_VERSION, RULE_ID, Proof, prove_cell
+from scrooner_pipeline.proof.prove import (
+    DETECTOR_VERSION,
+    PROVEN,
+    RULE_ID,
+    UNCHECKED,
+    Proof,
+    prove_cell,
+)
 from scrooner_pipeline.proof.rules import (
     RULES,
     RULES_KEY,
@@ -215,6 +222,24 @@ def _own_filing_loader(
     return load
 
 
+def _nearest_filing(
+    periodic: list[tuple], target: date, exclude: str, not_after: date | None = None
+) -> tuple[str, date] | None:
+    """(accession, filing_date) of the periodic filing whose period of report is within 10 days of `target`: the
+    closest, then the latest filed; `not_after` drops later filings."""
+    near = [
+        (abs((por - target).days), -fdate.toordinal(), acc, fdate)
+        for acc, por, fdate in periodic
+        if acc != exclude
+        and abs((por - target).days) <= 10
+        and (not_after is None or fdate <= not_after)
+    ]
+    if not near:
+        return None
+    best = min(near)
+    return best[2], best[3]
+
+
 def prove_company(
     conn: psycopg.Connection,
     company_id: int,
@@ -236,6 +261,7 @@ def prove_company(
     # derived quarters need the PRIOR quarter's filing too (its year-to-date line), and so does every quarter cell:
     # a quarter column the face does not print is proven by subtraction from the printed year-to-date inputs
     prior_for: dict[tuple[str, date], str] = {}
+    comparative_for: dict[tuple[str, date], str] = {}
     if any(s.period_grain == "Q" for s in shown):
         with conn.cursor() as cur:
             cur.execute(
@@ -244,27 +270,29 @@ def prove_company(
                 (company_id,),
             )
             periodic = cur.fetchall()
+        por_of = {acc: (por, fdate) for acc, por, fdate in periodic}
         for s in shown:
             if s.period_grain != "Q":
                 continue
             prior_end = s.period_start - timedelta(days=1)
-            best = None
-            for acc, por, fdate in periodic:
-                if acc == s.accession or abs((por - prior_end).days) > 10:
-                    continue
-                if (
-                    best is None
-                    or (abs((por - prior_end).days), -fdate.toordinal()) < best[0]
-                ):
-                    best = (
-                        (abs((por - prior_end).days), -fdate.toordinal()),
-                        acc,
-                        fdate,
-                    )
+            best = _nearest_filing(periodic, prior_end, s.accession)
             if best is not None:
-                prior_for[(s.accession, s.period_start)] = best[1]
-                fdates[best[1]] = best[2]
-                by_quarter[quarter_of(best[2])].add(best[1])
+                prior_for[(s.accession, s.period_start)] = best[0]
+                fdates[best[0]] = best[1]
+                by_quarter[quarter_of(best[1])].add(best[0])
+            # a quarter shown from a comparative column (a filing about a year after it): the prior year-to-date of
+            # the same vintage is the comparative of the filing one year after the prior quarter (restated figures,
+            # or an element the original prior filing did not use)
+            own = por_of.get(s.accession)
+            if own is None or (own[0] - s.period_end).days <= 300:
+                continue
+            comp = _nearest_filing(
+                periodic, prior_end + timedelta(days=365), s.accession, own[1]
+            )
+            if comp is not None:
+                comparative_for[(s.accession, s.period_start)] = comp[0]
+                fdates[comp[0]] = comp[1]
+                by_quarter[quarter_of(comp[1])].add(comp[0])
     wants_dims = any(
         s.claim is not None and any("[" in t for _sg, t in s.claim.parts) for s in shown
     )
@@ -283,6 +311,15 @@ def prove_company(
                 else None
             )
             p = prove_cell(s, structure, q, prior)
+            comp = (
+                structures.get(comparative_for.get((acc, s.period_start), ""))
+                if s.period_grain == "Q"
+                else None
+            )
+            if p.verdict == UNCHECKED and comp is not None:
+                again = prove_cell(s, structure, q, comp)
+                if again.verdict == PROVEN:
+                    p = again
             if structure is None and acc and q in cache.missing_quarters:
                 p.reason_text = f"FSN quarter {q} is not in the fsn-notes bucket yet"
             proofs.append(p)

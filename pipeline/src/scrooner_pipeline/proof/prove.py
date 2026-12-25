@@ -1555,6 +1555,23 @@ def _prove_cell(
             if uom_matches(v.uom, cls)
         ]
         if alt:
+            # the face prints only year-to-date columns (a year-to-date 0 buyback line): the quarter is the difference
+            # of two printed year-to-date lines, the same rule as a quarter fact found only in a note
+            if shown.period_grain == "Q" and not never_derived(shown.data_point_name):
+                d = prove_derived(
+                    replace(shown, is_derived=True),
+                    structure,
+                    prior_structure,
+                    fsn_set,
+                    require_face=True,
+                )
+                if d.verdict == PROVEN:
+                    d.checks["statement_face"] = {
+                        "status": "derived",
+                        "why": f"{structure.adsh} prints {line.tag} only as year-to-date",
+                        "rule": "quarter_column_by_subtraction",
+                    }
+                    return d
             p.verdict, p.reason_code = DISAGREE, "period_length_mismatch"
             p.checks["period_length"] = {
                 "status": "fail",
