@@ -1,8 +1,9 @@
 """load_ytd_copies on a migrated scratch database (CI: Postgres 16): MKTX-shaped FY2016 CFO copies.
 
 Mutation checks: drop the co-registrant exclusion -> the co-registrant copy is read; drop `not f.is_derived` -> the
-derived row becomes a copy; restrict the read to authoritative rows -> the original FY (non-authoritative once
-restated) is lost and the original pair cannot form.
+derived row becomes a copy; drop `f.is_authoritative` from the read -> the non-authoritative original FY and 9M are
+read; drop the served input's authority check -> the served non-authoritative FY becomes a copy (ruling 2026-12-26 (a):
+a non-authoritative core.fact is never read).
 """
 
 from __future__ import annotations
@@ -54,7 +55,7 @@ def test_load_ytd_copies_reads_every_periodic_print_of_the_inputs(isolated_datab
         m9_orig = fact(tot, "m9", "m9_16", 23974000, auth=False)
         m9_restated = fact(cont, "m9", "m9_17", 33140000)
         fy_orig = fact(cont, "fy", "k_16", 80289000, auth=False)
-        fact(cont, "fy", "ka_17", 89747000)
+        fy_restated = fact(cont, "fy", "ka_17", 89747000)
         fact(cont, "fy", "coreg", 11111000)  # a co-registrant's filing: never a copy
         fact(cont, "fy", "eightk", 80300000)  # an 8-K: never a pair member, only a recast witness
         conn.execute("update core.fact set is_derived = true where id = %s", (fact(tot, "fy", "m9_17", 1),))  # derived: never
@@ -64,7 +65,7 @@ def test_load_ytd_copies_reads_every_periodic_print_of_the_inputs(isolated_datab
             MapRow("us-gaap", "NetCashProvidedByUsedInOperatingActivities", "CF", "concept", cfo, None, 1, date(2015, 1, 1), date(2015, 12, 31)),
             MapRow("us-gaap", "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations", "CF", "concept", cfo, None, 1, date(2016, 1, 1), date(2017, 12, 31)),
         ]
-        # the served inputs as the mapper selected them: the original FY and the restated 9M
+        # the served inputs as the mapper selected them: the original FY (non-authoritative) and the restated 9M
         cells = [
             {"canonical_concept_id": cfo, "period_id": per["fy"], "value": Decimal(80289000), "source_fact_ids": [fy_orig], "source_value_ids": []},
             {"canonical_concept_id": cfo, "period_id": per["m9"], "value": Decimal(33140000), "source_fact_ids": [m9_restated], "source_value_ids": []},
@@ -75,11 +76,18 @@ def test_load_ytd_copies_reads_every_periodic_print_of_the_inputs(isolated_datab
         fy = sorted((c.accession, c.value) for c in copies[(cfo, per["fy"])] if c.periodic)
         assert [c.accession for c in copies[(cfo, per["fy"])] if not c.periodic] == ["0001564590-17-000002"]  # witness
         assert {f.accession for f in copies.filings} >= {"0001564590-17-001915", "0001564590-18-002919"}
-        assert fy == [("0001564590-17-001915", Decimal(80289000)), ("0001564590-18-002919", Decimal(89747000))]
-        assert len(copies[(cfo, per["m9"])]) == 2
-        a, b, basis = pick_pair(copies[(cfo, per["fy"])], copies[(cfo, per["m9"])], date(2016, 12, 31), date(2016, 9, 30))
-        assert (a.fact_ids, b.fact_ids, basis) == ((fy_orig,), (m9_orig,), "original_pair")
-        assert a.value - b.value == Decimal(56315000)
+        assert fy == [("0001564590-18-002919", Decimal(89747000))]  # never the non-authoritative 80,289
+        assert [(c.accession, c.value) for c in copies[(cfo, per["m9"])]] == [("0001564590-17-020294", Decimal(33140000))]
+        assert m9_orig and all(m9_orig not in c.fact_ids for c in copies[(cfo, per["m9"])])
+        pick = pick_pair(copies[(cfo, per["fy"])], copies[(cfo, per["m9"])], date(2016, 12, 31), date(2016, 9, 30), copies.filings, Decimal(80289000), Decimal(33140000))
+        assert pick.pair is None and pick.reason == "recast_basis_unavailable"
+
+        # the restated FY served: the FY2017 cycle's pair (10-K/A comparative, Q3 2017 10-Q comparative)
+        cells[0] = {"canonical_concept_id": cfo, "period_id": per["fy"], "value": Decimal(89747000), "source_fact_ids": [fy_restated], "source_value_ids": []}
+        copies = load_ytd_copies(conn, co, rows, cells, {cfo: ("tq_cfo", "cash_flow")}, periods)
+        pick = pick_pair(copies[(cfo, per["fy"])], copies[(cfo, per["m9"])], date(2016, 12, 31), date(2016, 9, 30), copies.filings, Decimal(89747000), Decimal(33140000))
+        assert (pick.big.fact_ids, pick.small.fact_ids, pick.basis) == ((fy_restated,), (m9_restated,), "next_year_comparative_pair")
+        assert pick.big.value - pick.small.value == Decimal(56607000)
 
 
 @pytest.mark.integration
@@ -120,6 +128,6 @@ def test_a_custom_line_reads_every_filings_fsn_print(isolated_database_url):
         periods = {per["m9"]: (date(2016, 1, 1), date(2016, 9, 30), "duration"), per["fy"]: (date(2016, 1, 1), date(2016, 12, 31), "duration")}
         copies = load_ytd_copies(conn, co, [], cells, {cid: ("tq_amort", "cash_flow")}, periods)
         assert sorted((c.accession, c.value) for c in copies[(cid, per["m9"])]) == [("x-16-q3", Decimal(-30)), ("x-17-q3", Decimal(-33))]
-        a, b, basis = pick_pair(copies[(cid, per["fy"])], copies[(cid, per["m9"])], date(2016, 12, 31), date(2016, 9, 30))
-        assert (a.value_ids, b.value_ids, basis) == ((fy_orig,), (m9_orig,), "original_pair")
-        assert a.value - b.value == Decimal(-10)
+        p = pick_pair(copies[(cid, per["fy"])], copies[(cid, per["m9"])], date(2016, 12, 31), date(2016, 9, 30))
+        assert (p.big.value_ids, p.small.value_ids, p.basis) == ((fy_orig,), (m9_orig,), "original_pair")
+        assert p.big.value - p.small.value == Decimal(-10)

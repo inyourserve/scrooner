@@ -11,23 +11,31 @@ sum, a derived-not-printed cell, a quarter that is already served or held, a qua
 A missing input means no cell (the blank stays; no other value is ever substituted).
 Family: company_tag_map:derived_quarter. Lineage: source ids of both inputs.
 
-Same vintage (rule derived_quarter.same_vintage@1, 2026-12-25): the two inputs of one subtraction are taken from ONE
-vintage, never the served cells as they happen to be selected. MKTX Q4 2016 CFO was served 47,149K = the ORIGINAL
+Same vintage (rule derived_quarter.same_vintage@2, 2026-12-26): the two inputs of one subtraction are the SERVED
+year-to-date cells, and they must be on ONE basis, the served minuend's (decision 12 / D3: the served FY is the latest
+restated basis; a recast year's quarters come from that basis). MKTX Q4 2016 CFO was served 47,149K = the ORIGINAL
 FY2016 80,289K (10-K 0001564590-17-001915) minus the RESTATED 9M 33,140K (Q3 2017 10-Q 0001564590-17-020294 comparative
-column); the right values are 56,315K (both original) or 56,607K (both restated). The pair is chosen among every
-periodic-form filing's print of the concept's mapped tags (`copies`, loaded by load_ytd_copies):
-  1. the latest filing that prints BOTH inputs (one filing, one basis);
-  2. else the original pair: each input from its OWN period's filing (period of report = the input's end; an
-     amendment of that filing wins over it), the filings the proof derives the quarter from (prove.prove_derived);
-  3. else the next-year comparative pair: each input from the NEXT fiscal year's filing of the same period type (the
-     next 10-K's prior-year column, the next year's same-quarter 10-Q's prior-year YTD column), both restated on
-     that year's basis (MKTX FY2017 operating income exists only as the FY2018 filings' comparatives). Ruling
-     (Dhairya 2026-12-25, decision 12, latest restated basis) with a guard: both comparatives must be on ONE
-     restatement basis, so no amendment (form /A) of a filing of that fiscal year or the next, no recast 8-K (an 8-K
-     carrying a fact of either input) and no restating filing (a print of either input with another value) may be
-     filed between the two filings used; if one is, rule 4. The serve note names both accessions;
-  4. else no value: the quarter stays blank with reason mixed_vintage_inputs (held, owner period_engineer).
-An input whose copies are unknown (no key in `copies`) cannot be placed in a vintage: rule 4.
+column). Each served input is placed in a vintage by the AUTHORITATIVE prints of its own value (`copies`, loaded by
+load_ytd_copies; a core.fact row with is_authoritative = false is never read, CLAUDE.md hard filter, ruling
+2026-12-26 (a)); the selector (pick_pair, the M1 single-vintage selector's quarter path) then takes, in the ruled order:
+  1. the latest filing that prints BOTH served values (one filing, one basis);
+  2. else the original pair: each served value as printed in its OWN period's filing (period of report = the input's
+     end; an amendment of that filing wins over it). An original print that is not authoritative is never read, so a
+     restated input skips to rule 3;
+  3. else the next-year comparative pair: each served value as printed in the NEXT fiscal year's filing of the same
+     period type (the next 10-K's prior-year column, the next year's same-quarter 10-Q's prior-year YTD column), with
+     the guard (Dhairya 2026-12-25, decision 12): no amendment (form /A) of a filing of that fiscal year or the next,
+     no recast 8-K and no restating print of either input filed between the two filings used;
+  4. else no value, the quarter is held with a reason:
+     - recast_basis_unavailable: a served input is a recast (its value has no authoritative print in its own period's
+       filing nor in the next year's) or has no authoritative print at all, and the other input is not printed on that
+       basis (ruling 2026-12-26 (b): PGR FY2018 CFF 549.8M is the FY2019 cycle's recast, no filing prints the 9M 2018 on
+       it; OXY FY2023 pretax 4,662M is the FY2025 10-K's recast). The served cells of that fiscal year that stay on
+       the older basis (Q1, the YTD inputs, the derived Q2/Q3) carry a basis badge (`_basis_badge`, stats
+       derived_quarters_basis_badges) naming their basis and the recasting accession;
+     - mixed_vintage_inputs: rule 3's pair exists but a recast witness lies between its two filings.
+The serve note names both accessions. Invariant: when the four quarters and the FY are served on one basis, Q1 + Q2 +
+Q3 + Q4 = FY (each derived quarter is the difference of two SERVED cells).
 """
 
 from __future__ import annotations
@@ -43,8 +51,9 @@ from scrooner_pipeline.common.periodic_forms import PERIODIC_FORMS_DOMESTIC
 from scrooner_pipeline.proof.prove import PER_SHARE, SHARE_COUNTS, never_derived
 
 LABEL = "derived_quarter"
-RULE_ID = "derived_quarter.same_vintage@1"
+RULE_ID = "derived_quarter.same_vintage@2"
 HOLD_REASON = "mixed_vintage_inputs"
+RECAST_REASON = "recast_basis_unavailable"
 HOLD_OWNER = "period_engineer"
 # a filing's period of report stands for the input's end when within this many days (52/53-week years, month-end
 # rounding of the SEC's period field)
@@ -67,9 +76,9 @@ class Copy:
     value: Decimal
     fact_ids: tuple[int, ...] = ()
     value_ids: tuple[int, ...] = ()
-    # False for a core.fact row that is not the authoritative copy of its key: such a row is a vintage only as its
-    # own period's print or the next year's comparative (rules 2-3), never in rule 1 (HOMB 0001193125-16-759691,
-    # a Q3 2016 10-Q, tags FY2015 amortization 862K and 9M 2015 3,217K, both non-authoritative)
+    # False for a print resting on a core.fact row that is not authoritative: never a pair member nor a witness in any
+    # rule (ruling 2026-12-26 (a); HOMB 0001193125-16-759691, a Q3 2016 10-Q, tags FY2015 amortization 862K and 9M 2015
+    # 3,217K, both non-authoritative). load_ytd_copies does not read such rows; the flag guards any other caller.
     trusted: bool = True
     # False for a print in a non-periodic form (8-K): never a pair member, only a recast witness for rule 3
     periodic: bool = True
@@ -146,35 +155,89 @@ def recast_between(
     return None
 
 
+@dataclass(frozen=True)
+class Pick:
+    """pick_pair's answer. A pair: big/small/basis set, reason None. A refusal: reason (RECAST_REASON or HOLD_REASON),
+    detail (why, for the blank) and recast_in (the accession that printed the served minuend as a recast, when the
+    minuend is one; the badge of the older-basis cells names it)."""
+
+    big: Copy | None = None
+    small: Copy | None = None
+    basis: str | None = None
+    reason: str | None = None
+    detail: str = ""
+    recast_in: str | None = None
+
+    @property
+    def pair(self) -> tuple[Copy, Copy, str] | None:
+        return None if self.reason else (self.big, self.small, self.basis)  # type: ignore[return-value]
+
+
 def pick_pair(
     big: list[Copy],
     small: list[Copy],
     big_end: date,
     small_end: date,
     filings: tuple[Filing, ...] | list[Filing] = (),
-) -> tuple[Copy, Copy, str] | None:
-    """The same-vintage pair (minuend copy, subtrahend copy, basis) or None. Pure. basis 'same_filing' (rule 1) or
-    'original_pair' (rule 2) or 'next_year_comparative_pair' (rule 3, only without a recast_between witness); see
-    the module docstring. Non-periodic copies (8-K) are witnesses only."""
+    served_big: Decimal | None = None,
+    served_small: Decimal | None = None,
+) -> Pick:
+    """The single-vintage selector's quarter path (pure): choose the one-basis pair (minuend copy, subtrahend copy) for
+    a derived quarter = minuend - subtrahend, or refuse with a reason.
+
+    big / small: every print of the minuend / subtrahend year-to-date input (Copy; untrusted or non-periodic prints are
+    never pair members; an 8-K print only witnesses a recast). big_end / small_end: the inputs' period ends. filings:
+    the company's filings (amendments witness a recast for rule 3). served_big / served_small: the served values; when
+    given, only prints of exactly those values count (the pair is on the served basis, so the quarters of a fiscal year
+    add up to its served FY). Rules 1-4 of the module docstring, in that order."""
+    big = [c for c in big if c.trusted]
+    small = [c for c in small if c.trusted]
     all_big, all_small = big, small
-    big = [c for c in big if c.periodic]
-    small = [c for c in small if c.periodic]
-    by_acc = {c.accession: c for c in small if c.trusted}
-    common = [c for c in big if c.trusted and c.accession in by_acc]
+    big = [
+        c for c in big if c.periodic and (served_big is None or c.value == served_big)
+    ]
+    small = [
+        c
+        for c in small
+        if c.periodic and (served_small is None or c.value == served_small)
+    ]
+    by_acc = {c.accession: c for c in small}
+    common = [c for c in big if c.accession in by_acc]
     if common:
         a = _latest(common)
-        return a, by_acc[a.accession], "same_filing"
+        return Pick(a, by_acc[a.accession], "same_filing")
     a, b = _own_period(big, big_end), _own_period(small, small_end)
     if a is not None and b is not None:
-        return a, b, "original_pair"
-    a, b = _own_period(big, big_end, 1), _own_period(small, small_end, 1)
-    if (
-        a is not None
-        and b is not None
-        and recast_between(a, b, all_big, all_small, big_end, filings) is None
-    ):
-        return a, b, "next_year_comparative_pair"
-    return None
+        return Pick(a, b, "original_pair")
+    a1, b1 = _own_period(big, big_end, 1), _own_period(small, small_end, 1)
+    if a1 is not None and b1 is not None:
+        why = recast_between(a1, b1, all_big, all_small, big_end, filings)
+        if why is None:
+            return Pick(a1, b1, "next_year_comparative_pair")
+        return Pick(reason=HOLD_REASON, detail=why)
+    recast_in = None
+    if a is None and a1 is None and big:
+        recast_in = min(big, key=lambda c: (c.filed or date.max, c.accession)).accession
+    parts = []
+    for name, cs, own, nxt in (("minuend", big, a, a1), ("subtrahend", small, b, b1)):
+        if not cs:
+            parts.append(f"the served {name} has no authoritative print")
+        elif own is not None:
+            parts.append(
+                f"the served {name} is printed in its own period's {own.form} {own.accession}"
+            )
+        elif nxt is not None:
+            parts.append(
+                f"the served {name} is printed in the next year's {nxt.form} {nxt.accession}"
+            )
+        else:
+            first = min(cs, key=lambda c: (c.filed or date.max, c.accession))
+            parts.append(
+                f"the served {name} is printed authoritatively only in {first.form} {first.accession} and later"
+                " (a later basis than its own period's or the next year's filing)"
+            )
+    detail = "; ".join(parts)
+    return Pick(reason=RECAST_REASON, detail=detail, recast_in=recast_in)
 
 
 def _base(name: str) -> str:
@@ -226,10 +289,13 @@ def derive_quarters(
     periods: dict[int, tuple[date, date, str]],
     copies: dict[tuple[int, int], list[Copy]] | None = None,
     refused: list[dict] | None = None,
+    badges: dict[tuple[int, int], str] | None = None,
 ) -> list[dict]:
     """The derived quarter cells (pure); `cells`/`stats` are not touched. copies: (canonical concept id, period id)
-    -> every filing's print of that year-to-date input. A quarter whose inputs have no same-vintage pair is appended
-    to `refused` (when given) as {canonical_concept_id, period_id, reason, inputs}."""
+    -> every authoritative filing print of that year-to-date input. A quarter whose served inputs have no one-basis
+    pair is appended to `refused` (when given) as {canonical_concept_id, period_id, reason, detail, inputs}; when the
+    served FY is a recast, `badges` (when given) gets (concept, period) -> basis badge for every served or derived cell
+    of that fiscal year before the FY end."""
     filings = getattr(copies, "filings", ())
     copies = copies or {}
     by_dates = {(s, e): pid for pid, (s, e, t) in periods.items() if t != "instant"}
@@ -250,6 +316,7 @@ def derive_quarters(
         if sp is not None:
             groups[(c["canonical_concept_id"], start)][sp] = c
     out: list[dict] = []
+    recasts: list[tuple[int, date, date, str]] = []
     for (cid, _start), g in groups.items():
         for big, small in RULES:
             a, b = g.get(big), g.get(small)
@@ -262,25 +329,31 @@ def derive_quarters(
                 continue
             if _span(*periods[target][:2]) != "Q1":
                 continue
-            pair = pick_pair(
+            pick = pick_pair(
                 copies.get((cid, a["period_id"]), []),
                 copies.get((cid, b["period_id"]), []),
                 a_end,
                 b_end,
                 filings,
+                Decimal(a["value"]),
+                Decimal(b["value"]),
             )
-            if pair is None:
+            if pick.reason:
                 if refused is not None:
                     refused.append(
                         {
                             "canonical_concept_id": cid,
                             "period_id": target,
-                            "reason": HOLD_REASON,
+                            "reason": pick.reason,
+                            "detail": pick.detail,
                             "inputs": (a["period_id"], b["period_id"]),
                         }
                     )
+                if pick.recast_in and big == "FY":
+                    # the fiscal year's served cells before the FY end stay on the older basis: badge them
+                    recasts.append((cid, _start, a_end, pick.recast_in))
                 continue
-            ca, cb, basis = pair
+            ca, cb, basis = pick.big, pick.small, pick.basis
             out.append(
                 {
                     "canonical_concept_id": cid,
@@ -299,6 +372,19 @@ def derive_quarters(
                     "_vintage_accessions": (ca.accession, cb.accession),
                 }
             )
+    if badges is not None:
+        for cid, fy_start, fy_end, acc in recasts:
+            for c in cells + out:
+                if c["canonical_concept_id"] != cid or c["period_id"] not in periods:
+                    continue
+                start, end, _ = periods[c["period_id"]]
+                if fy_start <= start and end < fy_end:
+                    accs = c.get("_vintage_accessions")
+                    own = f" ({', '.join(accs)})" if accs else ""
+                    badges[(cid, c["period_id"])] = (
+                        f"basis: as originally filed{own}; the fiscal year ending {fy_end} is served as recast in"
+                        f" {acc}, and no filing prints this period on that basis ({RULE_ID})"
+                    )
     return out
 
 
@@ -316,8 +402,14 @@ def add_derived_quarters(
     """Adds the derived quarters to `cells`; a quarter refused for want of a same-vintage pair is held with its reason
     (stats["held"], and its blank row is replaced by a reasoned defect blank), never served from mixed inputs."""
     refused: list[dict] = []
-    new = derive_quarters(cells, stats, concept_info, periods, copies, refused)
-    stats["derived_quarters_refused_mixed_vintage"] = len(refused)
+    badges: dict[tuple[int, int], str] = {}
+    new = derive_quarters(cells, stats, concept_info, periods, copies, refused, badges)
+    stats["derived_quarters_refused_mixed_vintage"] = sum(
+        1 for r in refused if r["reason"] == HOLD_REASON
+    )
+    stats["derived_quarters_refused_recast_basis"] = sum(
+        1 for r in refused if r["reason"] == RECAST_REASON
+    )
     by_basis: dict[str, int] = defaultdict(int)
     for c in new:
         by_basis[c["_vintage_basis"]] += 1
@@ -337,9 +429,20 @@ def add_derived_quarters(
             {
                 "canonical_concept_id": r["canonical_concept_id"],
                 "period_id": r["period_id"],
-                "reason": HOLD_REASON,
+                "reason": r["reason"],
             }
         )
+        if r["reason"] == RECAST_REASON:
+            why = (
+                "held by the tag-map mapper: the quarter's served year-to-date inputs are not printed on one basis"
+                f" ({r['detail']}), so the quarter is not derived across a recast ({RULE_ID})"
+            )
+        else:
+            why = (
+                "held by the tag-map mapper: the next year's comparatives are the only common basis and a recast"
+                f" lies between them ({r['detail']}), so the quarter is not derived from inputs of different"
+                f" vintages ({RULE_ID})"
+            )
         stats["blanks"].append(
             {
                 "canonical_concept_id": r["canonical_concept_id"],
@@ -348,18 +451,22 @@ def add_derived_quarters(
                 "state": "defect",
                 "defect_class": "guard_hidden",
                 "owner": HOLD_OWNER,
-                "reason_code": HOLD_REASON,
-                "reason": (
-                    "held by the tag-map mapper: no single filing prints both year-to-date inputs, and neither"
-                    " the periods' own filings nor the next year's filings print both, so the quarter is not"
-                    f" derived from inputs of different vintages ({RULE_ID})"
-                ),
+                "reason_code": r["reason"],
+                "reason": why,
                 "rule_id": RULE_ID,
                 "period_start": start,
                 "period_end": end,
                 "grain": _grain_q(start, end),
             }
         )
+    for c in cells + new:
+        text = badges.get((c["canonical_concept_id"], c["period_id"]))
+        if text:
+            c["_basis_badge"] = text
+    stats["derived_quarters_basis_badges"] = [
+        {"canonical_concept_id": k[0], "period_id": k[1], "badge": t}
+        for k, t in sorted(badges.items())
+    ]
     if not new:
         return 0
     cells.extend(new)
@@ -375,7 +482,7 @@ def copies_from_rows(
     """Group fact rows into per-input copies. Pure.
 
     rows: (taxonomy, tag, period_id, value, fact_id, accession, filed, form, period_of_report, period_end[,
-    is_authoritative]).
+    is_authoritative]); a row whose is_authoritative is False is dropped unread (hard filter, ruling 2026-12-26 (a)).
     tag_rows: (taxonomy, tag) -> [(canonical_concept_id, sign, era_from, era_to)] of the concept rows (scale 1).
     served_tags: (canonical_concept_id, period_id) -> {(taxonomy, tag): sign} of the tag the served input itself was
     read from (any era: it IS the input's line).
@@ -415,6 +522,8 @@ def copies_from_rows(
     for row in rows:
         taxonomy, tag, period_id, value, fact_id, acc, filed, form, por, end = row[:10]
         auth = bool(row[10]) if len(row) > 10 else True
+        if not auth:
+            continue
         periodic = form in PERIODIC_FORMS_DOMESTIC
         if not periodic and not form.startswith("8-K"):
             continue
@@ -506,10 +615,10 @@ def load_ytd_copies(
     """Every periodic filing's print of each year-to-date input a derived quarter could use. Copies come from
     (a) core.fact prints of the concept's mapped tags (tag era as company_tag_map) and of the tag the served input was
     read from, (b) fsn.value prints (undimensioned, no co-registrant, iprx 0) of the custom tag a served fsn_xbrl
-    input was read from, (c) the served input itself when all its parts come from one filing. Copies include rows
-    that are not the authoritative copy: a vintage is a filing's OWN print (the original 10-K's FY is
-    non-authoritative once a later 10-K restates it), and pick_pair only ever pairs two prints of one filing, of the
-    two periods' own filings, or of the next year's filings, never an arbitrary row. Filings in which the company is
+    input was read from, (c) the served input itself when all its parts come from one filing and every core.fact it
+    cites is authoritative. A core.fact row with is_authoritative = false is never read (the SQL filters it; ruling
+    2026-12-26 (a)): an original print superseded by a restatement is no copy, so a restated input pairs only on the
+    restated basis (rule 3) or is held. Filings in which the company is
     only a co-registrant (or quarantined) are excluded, as in company_tag_map._load_fact_vintages. A handful of
     indexed reads per company."""
     from scrooner_pipeline.common.company_filings import HAS_FACT, core_filings_cte
@@ -543,7 +652,7 @@ def load_ytd_copies(
             cur.execute(
                 """
                 select f.id, c.taxonomy, c.tag, f.value, fl.accession_number, fl.filing_date, fl.form,
-                       fl.period_of_report
+                       fl.period_of_report, f.is_authoritative
                 from core.fact f join core.concept c on c.id = f.concept_id join core.filing fl on fl.id = f.filing_id
                 where f.id = any(%s)
                 """,
@@ -571,6 +680,8 @@ def load_ytd_copies(
             vs = [vmeta.get(v) for v in c.get("source_value_ids") or ()]
             if None in fs or None in vs:
                 continue
+            if not all(m[7] for m in fs):
+                continue  # cites a non-authoritative fact: neither a copy nor a tag source
             accs = {m[3] for m in fs} | {m[3] for m in vs}
             if len(accs) == 1:
                 m = (fs or vs)[0]
@@ -604,13 +715,14 @@ def load_ytd_copies(
                 cur.execute(
                     """
                     select c.taxonomy, c.tag, f.period_id, f.value, f.id, fl.accession_number, fl.filing_date,
-                           fl.form, fl.period_of_report, p.end_date, f.is_authoritative
+                           fl.form, fl.period_of_report, p.end_date
                     from core.fact f
                     join core.concept c on c.id = f.concept_id
                     join core.period p on p.id = f.period_id
                     join core.filing fl on fl.id = f.filing_id
                     where f.company_id = %s and f.concept_id = any(%s) and f.period_id = any(%s)
                       and f.filing_id = any(%s)
+                      and f.is_authoritative  -- the ONLY authority filter of this read: no flag is returned
                       and not f.is_derived
                       and not exists (
                           select 1 from core.filing_registrant r

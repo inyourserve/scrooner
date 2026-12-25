@@ -2209,7 +2209,7 @@ def resolve_for_company(
         load_ytd_copies,
     )
 
-    # Q = YTD_n - YTD_(n-1) from ONE vintage (rule derived_quarter.same_vintage@1): every filing's print of the inputs
+    # Q = YTD_n - YTD_(n-1) on the served inputs' ONE basis (rule derived_quarter.same_vintage@2): authoritative prints only
     ytd_copies = load_ytd_copies(conn, company_id, rows, cells, concept_info, periods)
     add_derived_quarters(cells, stats, concept_info, periods, ytd_copies)
 
