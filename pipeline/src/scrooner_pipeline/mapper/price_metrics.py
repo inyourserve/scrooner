@@ -56,6 +56,7 @@ import structlog
 from scrooner_pipeline.common.derivation_policy import PER_SHARE_NOT_DERIVED_REASON
 from scrooner_pipeline.common.rule_flags import rule_enabled
 from scrooner_pipeline.common.errors import log_error, safe_rollback
+from scrooner_pipeline.mapper.served_inputs import load_served_concept_ids
 from scrooner_pipeline.mapper import shown_source
 from scrooner_pipeline.mapper.ttm import _trailing_quarters
 
@@ -227,12 +228,8 @@ def _ttm_eps_at_anchor(
 
 
 def _load_concept_ids(conn: psycopg.Connection, names: set[str]) -> dict[str, int]:
-    with conn.cursor() as cur:
-        cur.execute(
-            "select name, id from analytics.canonical_concept where name = any(%s)",
-            (sorted(names),),
-        )
-        return dict(cur.fetchall())
+    """data point -> the SERVED concept's id (see mapper/served_inputs)."""
+    return load_served_concept_ids(conn, names)
 
 
 def _latest_instant_fact(

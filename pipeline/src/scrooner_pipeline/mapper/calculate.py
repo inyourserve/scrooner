@@ -69,6 +69,10 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.common.errors import log_error, safe_rollback
+from scrooner_pipeline.mapper.served_inputs import (
+    load_served_concept_ids,
+    metrics_to_keep,
+)
 from scrooner_pipeline.mapper import bs_anchor, rule_flags
 from scrooner_pipeline.mapper.rule_flags import DECISIONS, GuardDecision
 from scrooner_pipeline.common.rule_flags import rule_enabled
@@ -266,10 +270,12 @@ def _load_target_metrics(conn: psycopg.Connection) -> list[dict]:
                     """,
                     (metric_id,),
                 )
-                # (concept_name, concept_id, role, is_instant)
+                # (concept_name, served concept_id, role, is_instant)
+                found = cur2.fetchall()
+                served = load_served_concept_ids(conn, {r[0] for r in found})
                 inputs = [
-                    (name, cid, role, statement == "balance_sheet")
-                    for name, cid, role, statement in cur2.fetchall()
+                    (name, served[name], role, statement == "balance_sheet")
+                    for name, _cid, role, statement in found
                 ]
                 targets.append({"id": metric_id, "name": metric_name, "inputs": inputs})
     return targets
@@ -554,6 +560,9 @@ def calculate_for_company(
             )
 
     target_ids = [t["id"] for t in targets]
+    kept = metrics_to_keep(conn, company_id, target_ids, rows, "period_label != 'TTM'")
+    target_ids = [i for i in target_ids if i not in kept]
+    rows = [r for r in rows if r["metric_definition_id"] not in kept]
     with conn.cursor() as cur:
         # Scoped to only the metric_definition_ids this stage owns AND
         # excluding period_label='TTM' -- an unscoped delete here (found

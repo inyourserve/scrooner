@@ -19,6 +19,9 @@ class MetricCursor:
     def execute(self, sql, params=()):
         self.conn.executed.append((" ".join(sql.split()), params))
 
+    def fetchall(self):
+        return []  # no stored metric rows, so nothing is kept back
+
     def executemany(self, sql, rows):
         self.conn.rows.extend(dict(row) for row in rows)
 
@@ -90,7 +93,7 @@ def test_calculation_matches_instant_facts_by_end_date_and_scopes_delete(monkeyp
     assert by_metric[11]["source_fact_ids"] == [101, 102]
     assert by_metric[12]["value"] is None
     assert by_metric[12]["is_null_reason"] == "incomplete:invested_capital_add"
-    delete_sql, params = conn.executed[0]
+    ((delete_sql, params),) = [e for e in conn.executed if e[0].startswith("delete")]
     assert "company_id = %s" in delete_sql
     assert "metric_definition_id = any(%s)" in delete_sql
     assert "period_label != 'TTM'" in delete_sql
