@@ -21,10 +21,9 @@ from collections import defaultdict
 from decimal import Decimal
 from pathlib import Path
 
-import psycopg
-
+from scrooner_pipeline.common.blocked_writes import fail_on_blocked_writes
 from scrooner_pipeline.common import rule_flags
-from scrooner_pipeline.common.config import settings
+from scrooner_pipeline.db.connection import connect
 from scrooner_pipeline.corporate_actions import share_basis as sb
 
 RELEASE = "split_release_1"
@@ -49,6 +48,7 @@ def load_package(pkg_dir: Path) -> dict[int, dict[tuple[str, int], sb.PackageCel
     return pkg
 
 
+@fail_on_blocked_writes
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("package_dir", type=Path)
@@ -60,9 +60,7 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(f"refusing: {rule} is not ON ({rule_flags.ENV_ENABLED})")
     pkg = load_package(args.package_dir)
     ids = [int(x) for x in args.companies.split(",") if x] or sorted(pkg)
-    with psycopg.connect(
-        settings.database_url, application_name="split_release_apply"
-    ) as conn:
+    with connect() as conn:
         conn.execute("set statement_timeout = '120s'")
         out = sb.run_split_rebase(conn, ids, run_id=args.run_id, package=pkg)
     print(

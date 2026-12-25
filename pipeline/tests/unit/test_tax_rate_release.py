@@ -26,8 +26,10 @@ def _plan(value="-0.404"):
 
 
 class FakeConn:
-    def __init__(self, table=True):
+    def __init__(self, table=True, owned=()):
         self.table = table
+        self.owned = list(owned)
+        self.statements = []
 
     def cursor(self):
         return self
@@ -42,10 +44,18 @@ class FakeConn:
         pass
 
     def execute(self, sql, params=None):
+        self.statements.append(" ".join(sql.split()).lower())
         return self
 
     def fetchone(self):
+        if "company_value_owner" in self.statements[-1]:
+            return (True,)
         return ("analytics.fact_authority_retired" if self.table else None,)
+
+    def fetchall(self):
+        if "company_value_owner" in self.statements[-1]:
+            return [(i,) for i in self.owned]
+        return [(7,)]  # the companies of the run being restored
 
     def __enter__(self):
         return self
@@ -121,3 +131,16 @@ def test_restore_is_logged_and_needs_the_token(monkeypatch):
     ] == 1 and runs == ["rollback"]
     with pytest.raises(tr.ReleaseRefused):
         tr.restore(FakeConn(), "run-apply", "no")
+
+
+def test_apply_and_restore_refuse_an_owned_company_before_any_write(pkg, monkeypatch):
+    d, digest, calls = pkg
+    restored = []
+    monkeypatch.setattr(tr.rr, "restore", lambda cur, run_id: restored.append(run_id))
+    for call in (
+        lambda c: tr.apply(c, d, digest, tr.CONFIRM_TOKEN, environ=ON),
+        lambda c: tr.restore(c, "run-apply", tr.CONFIRM_TOKEN),
+    ):
+        with pytest.raises(tr.ReleaseRefused, match="company_id 7.*tagmap-plan"):
+            call(FakeConn(owned=[7]))
+        assert calls["applied"] == [] and calls["runs"] == [] and restored == []

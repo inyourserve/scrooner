@@ -17,6 +17,9 @@ WRITE = re.compile(r"(insert into|update)\s+analytics\.canonical_fact\b", re.I)
 KNOWN = {
     "corporate_actions/stock_splits.py",
     "mapper/balance_identity.py",
+    # certified-guard hold only (restore --keep-source-kind): copies family and citations of a row company_tag_map wrote, and
+    # gated, in the same run onto the restored row of the SAME value. No value is written.
+    "mapper/certified_guard.py",
     "mapper/company_tag_map.py",
     "mapper/concept_fallback.py",
     "mapper/conflict_resolution.py",

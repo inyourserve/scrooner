@@ -44,6 +44,7 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.common.errors import safe_rollback
+from scrooner_pipeline.common.value_owner import owned_company_ids
 from scrooner_pipeline.parsers import cost_of_revenue_parser, revenue_parser
 from scrooner_pipeline.sanity.tag_investigator import FIXABLE_CONCEPTS
 
@@ -168,9 +169,22 @@ def resolve_parser_results(conn: psycopg.Connection, concept_name: str) -> dict:
             (primary_id,),
         )
         parser_results = cur.fetchall()
+        # companies with a value owner are never written here (no writer flag): the guard would drop the row
+        owned = set(owned_company_ids(cur, [r[0] for r in parser_results]))
+
+    considered = len(parser_results)
+    parser_results = [r for r in parser_results if r[0] not in owned]
+    if owned:
+        logger.info(
+            "main_parser.resolve_parser_results.skipped_owned",
+            concept=concept_name,
+            companies=len(owned),
+            rows=considered - len(parser_results),
+        )
 
     stats = {
-        "considered": len(parser_results),
+        "considered": considered,
+        "skipped_owned": considered - len(parser_results),
         "applied": 0,
         "no_matching_period": 0,
         "errored": 0,
