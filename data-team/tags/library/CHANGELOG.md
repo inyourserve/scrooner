@@ -4528,3 +4528,68 @@
 - ~ StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest: served_cells
 - ~ WeightedAverageNumberOfDilutedSharesOutstanding: served_cells
 - ~ WeightedAverageNumberOfSharesOutstandingBasic: served_cells
+
+## 2026-12-25 (resolver-all110-.95): 63 element changes, 36392 rows, coverage 65.9%
+- ~ AccountsReceivableNetCurrent: served_cells
+- ~ AdjustmentsToAdditionalPaidInCapitalSharebasedCompensationRequisiteServicePeriodRecognitionValue: served_cells
+- ~ AdvancesFromFederalHomeLoanBanks: served_cells
+- ~ AmortizationOfIntangibleAssets: served_cells
+- ~ CommonStockSharesOutstanding: known_problems
+- ~ ComprehensiveIncomeNetOfTax: served_cells
+- ~ CostOfGoodsAndServicesSold: served_cells
+- ~ CostOfRevenue: served_cells
+- ~ CostsAndExpenses: served_cells
+- ~ Depreciation: served_cells
+- ~ DepreciationAmortizationAndAccretionNet: served_cells
+- ~ EarningsPerShareBasic: served_cells
+- ~ EarningsPerShareDiluted: served_cells
+- ~ FinanceLeaseLiability: served_cells
+- ~ FinanceLeaseLiabilityCurrent: served_cells
+- ~ FinanceLeaseLiabilityNoncurrent: served_cells
+- ~ ForeignCurrencyTransactionGainLossRealized: served_cells
+- ~ GainLossOnDispositionOfAssets1: served_cells
+- ~ GainLossOnSaleOfBusiness: served_cells
+- ~ GainsLossesOnExtinguishmentOfDebt: served_cells
+- ~ Goodwill: served_cells
+- ~ GoodwillImpairmentLoss: served_cells
+- ~ IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest: data_point, served_cells
+- ~ IncomeLossFromEquityMethodInvestments: served_cells
+- ~ IncomeTaxExpenseBenefit: served_cells
+- ~ IncomeTaxesPaidNet: served_cells
+- ~ IncomeTaxesPaidRefundClassifiedAsOperatingActivities: served_cells
+- ~ IncreaseDecreaseInAccountsAndOtherReceivables: served_cells
+- ~ IncreaseDecreaseInAccountsPayable: served_cells
+- ~ IncreaseDecreaseInInventories: served_cells
+- ~ InterestAndOtherIncome: served_cells
+- ~ InterestExpense: served_cells
+- ~ InterestExpenseBorrowings: served_cells
+- ~ InterestExpenseOperating: served_cells
+- ~ InterestIncomeExpenseNet: served_cells, known_problems
+- ~ InterestIncomeExpenseNonoperatingNet: known_problems
+- ~ InterestIncomeOther: served_cells
+- ~ InterestPaidNet: served_cells
+- ~ InterestRevenueExpenseNet: served_cells
+- ~ InvestmentIncomeInterest: served_cells
+- ~ InvestmentIncomeNet: served_cells
+- + KsopCompensationExpense
+- ~ LeaseCost: data_point, served_cells
+- ~ NetCashProvidedByUsedInFinancingActivities: served_cells
+- ~ NetCashProvidedByUsedInInvestingActivities: served_cells
+- ~ NetCashProvidedByUsedInOperatingActivitiesContinuingOperations: served_cells
+- ~ NetIncomeLoss: served_cells
+- ~ NetIncomeLossAvailableToCommonStockholdersBasic: served_cells
+- ~ Noncashsharebasedcompensation: served_cells
+- ~ NoninterestIncome: served_cells
+- ~ OperatingExpenses: served_cells, known_problems
+- ~ OtherNonOperatingIncomeExpenseNet: served_cells
+- ~ OtherNonoperatingIncomeExpense: served_cells
+- ~ PaymentsToAcquireProductiveAssets: served_cells
+- ~ ProfitLoss: served_cells
+- ~ ReceivablesNetCurrent: served_cells
+- ~ ResearchAndDevelopmentExpense: served_cells
+- ~ RevenueFromContractWithCustomerExcludingAssessedTax: served_cells
+- ~ SellingGeneralAndAdministrativeExpense: served_cells
+- ~ ShareBasedCompensation: served_cells
+- ~ WarehouseAgreementBorrowings: data_point, served_cells
+- ~ WeightedAverageNumberOfDilutedSharesOutstanding: served_cells
+- ~ WeightedAverageNumberOfSharesOutstandingBasic: served_cells

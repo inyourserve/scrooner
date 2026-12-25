@@ -215,6 +215,15 @@ Resolver resolver-all110-.95. 43 elements named in this card have library knowle
 - **Pattern hits:** none
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseShortTermBorrowings@2021; PostconfirmationShortTermBorrowings@2021; PreconfirmationShortTermBorrowings@2021
 
+### `FinanceLeaseLiability`
+- **Meaning:** Finance Lease, Liability (us-gaap, instant, credit). Present value of lessee's discounted obligation for lease payments from finance lease.
+- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
+- **Data point:** total_debt
+- **Rules:** X57
+- **Evidence:** 708 companies, 2811 served, 22 proven, 3 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
 ### `LongTermDebt`
 - **Meaning:** Long-Term Debt (us-gaap, instant, credit). Amount, after deduction of unamortized premium (discount) and debt issuance cost, of long-term debt. Excludes lease obligation.
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
@@ -235,15 +244,6 @@ Resolver resolver-all110-.95. 43 elements named in this card have library knowle
 - **Pattern hits:** none
 - **Deprecation:** replaces NotesPayableRelatedPartiesClassifiedCurrent@2023
 
-### `FinanceLeaseLiability`
-- **Meaning:** Finance Lease, Liability (us-gaap, instant, credit). Present value of lessee's discounted obligation for lease payments from finance lease.
-- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
-- **Data point:** total_debt
-- **Rules:** X57
-- **Evidence:** 702 companies, 2785 served, 22 proven, 3 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
 ### `OtherLiabilitiesNoncurrent`
 - **Meaning:** Other Liabilities, Noncurrent (us-gaap, instant, credit). Amount of liabilities classified as other, due after one year or the normal operating cycle, if longer.
 - **Data point definition:** total_liabilities: Total liabilities as printed.
@@ -259,7 +259,7 @@ Resolver resolver-all110-.95. 43 elements named in this card have library knowle
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
 - **Rules:** none
-- **Evidence:** 657 companies, 2684 served, 4 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 658 companies, 2685 served, 4 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -268,7 +268,7 @@ Resolver resolver-all110-.95. 43 elements named in this card have library knowle
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
 - **Data point:** total_debt
 - **Rules:** none
-- **Evidence:** 664 companies, 2579 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 665 companies, 2585 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -371,7 +371,7 @@ Resolver resolver-all110-.95. 43 elements named in this card have library knowle
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
 - **Data point:** total_debt
 - **Rules:** none
-- **Evidence:** 106 companies, 723 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 106 companies, 722 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FederalHomeLoanBankAdvancesMaturitiesSummary@2013; FederalHomeLoanBankAdvancesMaturitiesSummaryByInterestRateType@2012; FederalHomeLoanBankAdvancesMaturitiesSummaryByInterestRateTypeInterestRateRange@2016

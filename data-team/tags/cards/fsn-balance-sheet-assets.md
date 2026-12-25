@@ -236,7 +236,7 @@ Resolver resolver-all110-.95. 33 elements named in this card have library knowle
 - **Data point definition:** goodwill: Goodwill at period end as printed.
 - **Data point:** goodwill; role goodwill:primary#1
 - **Rules:** X78; B20
-- **Evidence:** 2948 companies, 26118 served, 4387 proven, 212 certified cells; last verified 2026-11-15
+- **Evidence:** 2948 companies, 26119 served, 4387 proven, 212 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces BusinessCombinationGoodwillRecognizedSegmentAllocation@2013; FreshStartAdjustmentIncreaseDecreaseGoodwill@2021; FreshStartAdjustmentIncreaseDecreaseReorganizationValueInExcessOfAmountsAllocableToIdentifiableAssets@2021; PostconfirmationGoodwill@2021 (+2 more)
@@ -246,7 +246,7 @@ Resolver resolver-all110-.95. 33 elements named in this card have library knowle
 - **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
 - **Data point:** accounts_receivable; role accounts_receivable:primary#1
 - **Rules:** B09; B10; B11; B12; B13; B30
-- **Evidence:** 2810 companies, 23976 served, 3022 proven, 166 certified cells; last verified 2026-11-15
+- **Evidence:** 2812 companies, 23990 served, 3022 proven, 166 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces AccountsReceivableRelatedPartiesCurrent@2023
@@ -283,7 +283,7 @@ Resolver resolver-all110-.95. 33 elements named in this card have library knowle
 - **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
 - **Data point:** accounts_receivable; role accounts_receivable:primary#2
 - **Rules:** B09; B10; B11; B12; B13; B30
-- **Evidence:** 436 companies, 3151 served, 498 proven, 23 certified cells; last verified 2026-11-15
+- **Evidence:** 434 companies, 3136 served, 498 proven, 23 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseReceivablesNet@2021; PostconfirmationReceivablesNet@2021; PreconfirmationReceivablesNet@2021

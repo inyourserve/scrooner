@@ -25,7 +25,7 @@ Resolver resolver-all110-.95. 2 elements named in this card have library knowled
 - **Data point definition:** income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax).; interest_expense: Total interest expense as printed on the income statement or stated in MD&A, incl. finance-lease and financing-obligation interest (matches the total_debt perimeter). (+4 more)
 - **Data point:** interest_income; interest_expense; other_income_expense_net; income_before_tax; revenue; polarity interest_income:signed; role interest_income:primary#6
 - **Rules:** X93; I27; I26; resolver functions apply_label_beyond
-- **Evidence:** 325 companies, 1389 served, 119 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 325 companies, 1384 served, 119 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 6 open hit(s) at 3 companies, e.g. AMAT interest_income 2021-10-31 (export) (pattern_hits.csv); pattern P06 own_10k_year_hidden: 58 open hit(s) at 8 companies, e.g. AMAT interest_income 2023-10-29 (export) (pattern_hits.csv); pattern P07 line_double_count: 18 open hit(s) at 5 companies, e.g. ALTI interest_expense 2023-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P06 (58); P07 (18); P05 (6)
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToInvestmentIncomeNet@2013; CashFlowHedgeGainReclassifiedToInvestmentIncome@2013; CashFlowHedgeLossReclassifiedToInvestmentIncome@2013
