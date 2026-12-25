@@ -71,3 +71,28 @@ def test_x203_every_non_interest_line_beside_the_labelled_other_line_counts():
                     ('NonoperatingIncomeExpenses', 1), ('GainsLossesOnExchangeDifferencesOnTranslationRecognisedInProfitOrLoss', 1)))
     r = resolve_is.resolve(filing('IS', rows, calc), {})['other_income_expense_net']
     assert r['status'] == 'component_sum' and r['value'] == D(-1150000), r
+
+
+# ---- X204 EQH FY2018 10-K (0001333986-19-000010) R4 lines 11-22 (prints FY2016 Other income 402,000 the same way)
+def _eqh(total_label):
+    rows = [(10, 'InvestmentManagementAndServiceFees', True, False, 'Investment management and service fees', 4268000000),
+            (11, 'OtherIncome', False, False, 'Other income', 516000000),
+            (12, 'Revenues', False, False, total_label, 4784000000),
+            (18, 'InterestExpense', False, False, 'Interest expense', 231000000),
+            (21, 'BenefitsLossesAndExpenses', False, False, 'Total benefits and other deductions', 2323000000),
+            (22, 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments', False, False,
+             'Income (loss) from continuing operations, before income taxes', 2461000000)]
+    pt = 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments'
+    calc = '~'.join(['29|Revenues|OtherIncome|1', '29|Revenues|InvestmentManagementAndServiceFees|1', f'29|{pt}|Revenues|1', f'29|{pt}|BenefitsLossesAndExpenses|-1'])
+    import resolve_is
+    return resolve_is.resolve(filing('IS', rows, calc), {})['other_income_expense_net']
+
+
+def test_x204_other_income_inside_total_revenues_is_revenue():
+    r = _eqh('Total revenues')
+    assert r['status'] == 'not_presented' and 'inside_total_revenues' in r['flags'], r
+
+
+def test_x204_a_total_that_names_other_income_keeps_the_line():
+    r = _eqh('Total revenues and other income')
+    assert r['status'] == 'mapped' and r['value'] == D(516000000), r

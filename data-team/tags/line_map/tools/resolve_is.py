@@ -78,6 +78,9 @@ DISC_LB = re.compile(r'(?i)\bdiscontinued operations?\b')
 CONT_SUBTOTAL_TAG = re.compile(r'^IncomeLossFromContinuingOperations(IncludingPortionAttributableToNoncontrollingInterest)?$')
 
 
+PURE_REV_LB = re.compile(r'(?i)^total (operating |net )?revenues?(, net)?$')
+
+
 def is_discontinued(l):
     """X169: a discontinued-operations line (element or label) is never other income (CUEN FY2017 'Loss from discontinued operations')."""
     if re.search(r'PerBasic|PerDiluted|PerShare|Shares', l['tag']): return False   # per-share and share-count lines of the continuing/discontinued split are no amounts of the band
@@ -225,6 +228,18 @@ def resolve_band(L, arcs, notes, acc=None):
             if not oth:
                 out['other_income_expense_net'] = mk('other_income_expense_net', 'not_presented', [], f"{where} holds only interest lines; "
                     + ', '.join(f"'{l['lb']}' (R{l['rep']}:{l['ln']})" for l in rev_rows) + " is a row of the revenue table (ProductOrService member): revenue, not other income", flags='revenue_table_member')
+        # X204 (population audit 2026-12-21, EQH FY2016: insurer 'Other income' 402,000 inside 'Total revenues', no operating-income
+        # line): a line the filer's calc adds into a total printed as revenue only, on a statement with no operating income line,
+        # is operating revenue and never other nonoperating income. A total that says it holds other income (CVX 'Total revenues
+        # and other income') stays under the BMY ruling.
+        if oth and oi['tag'] in ('BenefitsLossesAndExpenses', 'CostsAndExpenses', 'OperatingExpenses'):
+            inrev = [l for l in oth if any(PURE_REV_LB.match((p['lb'] or '').strip()) and any(c == l['tag'] and w > 0 for c, w in (children(arcs, p['tag'], onf) or []))
+                                           for p in onf.values())]
+            if inrev:
+                oth = [l for l in oth if l not in inrev]
+                if not oth:
+                    out['other_income_expense_net'] = mk('other_income_expense_net', 'not_presented', [], f"{where} holds only interest lines; "
+                        + ', '.join(f"'{l['lb']}' (R{l['rep']}:{l['ln']})" for l in inrev) + " is added into total revenues: operating revenue, not other income", flags='inside_total_revenues')
         if oth and all(l['val'] is not None for l in oth):
             sg = lambda l: wt[l['tag']] if l['tag'] in wt else (D(-1) if re.search(r'Expenses?$', l['tag']) and 'IncomeExpense' not in l['tag'] else D(1))
             out['other_income_expense_net'] = mk('other_income_expense_net', 'mapped' if len(oth) == 1 else 'component_sum', oth,
