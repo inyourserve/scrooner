@@ -3018,8 +3018,8 @@ def apply_display(rows: list[dict[str, Any]]) -> None:
         )
         no_period = before or reason_hc == HC_PRE_FILING
         hc: str | None = None
-        if r.get("_non_usd") and rcur.is_monetary(
-            unit_class(r.get("data_point") or "")
+        if r.get("_non_usd") and rcur.is_monetary_data_point(
+            r.get("data_point") or "", unit_class(r.get("data_point") or "")
         ):
             # V1 serves USD only: a monetary cell of a non-USD reporter is never shown, even when a value exists
             r["display"], hc = HIDDEN_ROW, HC_NON_USD
@@ -3825,7 +3825,9 @@ def apply_quarter_display(
         r.setdefault("parts", "")
         by_row[(r["company_id"], r["data_point"])].append(r)
         cur = r.get("_non_usd") or non_usd.get(r["company_id"])
-        if cur and rcur.is_monetary(unit_class(r.get("data_point") or "")):
+        if cur and rcur.is_monetary_data_point(
+            r.get("data_point") or "", unit_class(r.get("data_point") or "")
+        ):
             r["_non_usd"] = cur
             r["display"], r["hide_class"] = HIDDEN_ROW, HC_NON_USD
             r["reason_code"] = rcur.NON_USD_REASON

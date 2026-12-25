@@ -32,6 +32,18 @@ def test_reporting_currency_rules():
     assert rc.reporting_currency([]) is None
 
 
+def test_shares_outstanding_is_not_monetary_though_unit_class_says_money():
+    from scrooner_pipeline.proof.prove import unit_class
+
+    assert unit_class("shares_outstanding") == "money"  # the gap the name set closes
+    assert not rc.is_monetary_data_point("shares_outstanding", "money")
+    assert rc.is_monetary_data_point("share_buybacks", "money")
+    rows = [_cell("shares_outstanding")]
+    t100.attach_non_usd(rows, {1: "CAD"})
+    t100.apply_display(rows)
+    assert rows[0]["display"] == t100.SHOWN_VALUE
+
+
 def test_is_monetary():
     assert rc.is_monetary("money") and rc.is_monetary("per_share")
     assert not rc.is_monetary("shares")
