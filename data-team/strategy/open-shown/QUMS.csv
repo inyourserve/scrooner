@@ -1,3 +1,0 @@
-work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
-blank,3256,QUMS,4758,income_tax_expense,2026,2026-03-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
-blank,3256,QUMS,4758,other_income_expense_net,2026,2026-03-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,

@@ -1,5 +1,0 @@
-work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
-blank,3350,SUNS,4129,sga_expense,2024,2024-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
-blank,3350,SUNS,4129,sga_expense,2025,2025-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
-blank,3350,SUNS,4129,total_debt,2024,2024-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,0002012706-25-000004,,
-verifier_check,3350,SUNS,4129,dividends_per_share,2024,2024-12-31,PROVEN,,verifier self-check gate: shown cell has no accession or R page,0.6300,0002012706-25-000004,,

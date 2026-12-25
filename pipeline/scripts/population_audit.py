@@ -24,6 +24,11 @@ when unused. The seed is written in the report.
 Writes OUT/population-audit-<date>.md (seed, method, per-stratum table, every mismatch) and
 OUT/population-audit-<date>-cells.csv (every drawn cell with its outcome). Read-only on the database (SELECT only,
 read-only sessions, statement_timeout per read); no SEC requests.
+
+Each finished company is appended to OUT/population-audit-<date>-shard<i>of<n>-checkpoint.jsonl; after a wall-cap hit
+(exit 3) or a failure, the same command (keep --frame-cache) checks only the rest. Removed once the CSV is written.
+Env (milliseconds / seconds): AUDIT_FRAME_TIMEOUT_MS (frame and detail reads, default 600000; the frame read took 147 s on a loaded DB), AUDIT_READ_TIMEOUT_MS
+(each checker read, 60000), AUDIT_WALL_CLOCK_S (--wall-clock-s default, 3600).
 """
 
 from __future__ import annotations
@@ -41,14 +46,15 @@ from decimal import Decimal
 from pathlib import Path
 
 import psycopg
+
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import draw_check as dck
 from scrooner_pipeline.certification import population_audit as pa
 from scrooner_pipeline.orchestrator import cohort
 
-FRAME_TIMEOUT_MS = 180000
-READ_TIMEOUT_MS = 60000
-WALL_CLOCK_S = 3600
+FRAME_TIMEOUT_MS = int(os.environ.get("AUDIT_FRAME_TIMEOUT_MS") or 600000)
+READ_TIMEOUT_MS = int(os.environ.get("AUDIT_READ_TIMEOUT_MS") or 60000)
+WALL_CLOCK_S = int(os.environ.get("AUDIT_WALL_CLOCK_S") or 3600)
 RECHECK_TIMEOUT_MS = 25000
 AUDIT_DIR = Path(__file__).resolve().parents[2] / "data-team/strategy/audit"
 
@@ -59,6 +65,19 @@ def _connect() -> psycopg.Connection:
     )
     conn.read_only = True
     return conn
+
+
+class WallCap(RuntimeError):
+    pass
+
+
+def _write_cells(path: str, results: list[dict]) -> None:
+    """Atomic: a runner treats a non-empty cells CSV as a finished shard."""
+    with open(path + ".tmp", "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(results[0]))
+        w.writeheader()
+        w.writerows(results)
+    os.replace(path + ".tmp", path)
 
 
 def _pct(x: float | None) -> str:
@@ -171,11 +190,26 @@ def main(argv: list[str] | None = None) -> int:
         help="stop checking after this many seconds (a full-coverage draw of ~14,000 cells needs ~4 h)",
     )
     ap.add_argument(
+        "--shard",
+        help="i/n (n <= 4): check only the drawn cells of companies with company_id %% n == i-1; the draw itself is the "
+        "same in every shard (same frame, n, seed). Writes population-audit-<date>-shard<i>of<n>-cells.csv only",
+    )
+    ap.add_argument(
+        "--merge-cells",
+        nargs="+",
+        type=Path,
+        help="skip checking: build the report from these shard cells CSVs (same frame cache, n and seed)",
+    )
+    ap.add_argument(
         "--frame-cache",
         type=Path,
         help="gzip CSV of the frame read: written on first run, reused after",
     )
     a = ap.parse_args(argv)
+    try:
+        shard = pa.parse_shard(a.shard)
+    except ValueError as e:
+        ap.error(str(e))
     if a.from_cells:
         return rescore(a.from_cells)
     if a.recheck:
@@ -214,13 +248,16 @@ def main(argv: list[str] | None = None) -> int:
     else:
         with _connect() as conn:
             conn.execute(f"set statement_timeout = {FRAME_TIMEOUT_MS}")
-            gap_cells, gap_cos = conn.execute(pa.FRAME_GAP_SQL).fetchone()
-            raw = conn.execute(pa.FRAME_SQL).fetchall()
+            raw, gap_cells, gap_cos = pa.split_frame(
+                conn.execute(pa.FRAME_SQL).fetchall()
+            )
         if cache is not None:
-            with gzip.open(cache, "wt", newline="") as fh:
+            tmp = cache.with_name(cache.name + ".tmp")
+            with gzip.open(tmp, "wt", newline="") as fh:
                 w = csv.writer(fh)
                 w.writerow([gap_cells, gap_cos])
                 w.writerows(raw)
+            tmp.replace(cache)
     frame = pa.build_frame(raw, ranks, statements)
     del raw
     frame_cos = len({k.company_id for k in frame})
@@ -231,22 +268,57 @@ def main(argv: list[str] | None = None) -> int:
             f"--cover-company needs --n >= {pa.coverage_pairs(frame)} (company x statement pairs)"
         )
     drawn = pa.draw_frame(frame, a.n, a.seed, cover_company=a.cover_company)
+    if a.cover_company:
+        miss = pa.uncovered_pairs(frame, drawn)
+        print(
+            f"company x statement pairs without a drawn cell: {len(miss)}", flush=True
+        )
+    n_drawn = len(drawn)
+    if shard[1] > 1:
+        drawn = pa.shard_draw(drawn, shard)
+    if a.merge_cells:
+        drawn = []
     print(
-        f"frame {len(frame):,} cells / {frame_cos:,} companies sha {sha[:12]}; drawn {len(drawn)}",
+        f"frame {len(frame):,} cells / {frame_cos:,} companies sha {sha[:12]}; drawn {n_drawn}; this shard {shard[0]}/{shard[1]}: {len(drawn)}",
         flush=True,
     )
     del frame
+    stem = a.out_dir / f"population-audit-{a.date}"
+    ckpt = None
+    done: dict[int, list[dict]] = {}
+    if not a.merge_cells:
+        ckpt = pa.Checkpoint(
+            Path(f"{stem}-shard{shard[0]}of{shard[1]}-checkpoint.jsonl"),
+            {
+                "seed": a.seed,
+                "n": a.n,
+                "cover_company": a.cover_company,
+                "frame_sha256": sha,
+                "audit": pa.AUDIT_VERSION,
+                "checker": dck.CHECKER_VERSION,
+                "shard": list(shard),
+            },
+        )
+        done = dict(ckpt.done)
+        if done:
+            print(f"resume: {len(done)} companies from the checkpoint", flush=True)
+    drawn_here = len(drawn)
+    drawn = [k for k in drawn if k.company_id not in done]
     with _connect() as conn:
         conn.execute(f"set statement_timeout = {FRAME_TIMEOUT_MS}")
-        rows = conn.execute(
-            pa.DETAIL_SQL,
-            {
-                "cid": [k.company_id for k in drawn],
-                "dp": [k.data_point for k in drawn],
-                "pe": [k.period_end for k in drawn],
-                "g": [k.grain for k in drawn],
-            },
-        ).fetchall()
+        rows = (
+            []
+            if not drawn
+            else conn.execute(
+                pa.DETAIL_SQL,
+                {
+                    "cid": [k.company_id for k in drawn],
+                    "dp": [k.data_point for k in drawn],
+                    "pe": [k.period_end for k in drawn],
+                    "g": [k.grain for k in drawn],
+                },
+            ).fetchall()
+        )
         got = {(int(r[0]), r[1], str(r[2])[:10], r[3]) for r in rows}
         missing = [
             k
@@ -278,14 +350,16 @@ def main(argv: list[str] | None = None) -> int:
 
     def check(cid: int) -> list[dict]:
         if time.time() - t0 > a.wall_clock_s:
-            raise RuntimeError("wall-clock cap reached")
+            raise WallCap
         if not hasattr(local, "src"):
             local.src = dc.SqlFactSource(_connect(), timeout_ms=READ_TIMEOUT_MS)
         items = by_co[cid]
         cells = [pa.to_cell(r) for _k, r in items]
+        broken = False
         try:
             checks = dc.auto_check(cells, local.src)
         except dc.SourceBroken as e:
+            broken = True
             checks = [
                 dck.AutoCheck(
                     c.data_point, c.fiscal_year, dck.NEEDS_READ, "none", None, str(e)
@@ -334,19 +408,44 @@ def main(argv: list[str] | None = None) -> int:
                     "detail": ch.detail,
                 }
             )
+        # a broken-source result is not a finding about the cells: leave the company for a rerun to check again
+        if ckpt is not None and not broken:
+            ckpt.add(cid, out)
         return out
 
     results: list[dict] = []
-    with ThreadPoolExecutor(max_workers=a.workers) as ex:
-        for i, out in enumerate(ex.map(check, sorted(by_co)), 1):
-            results += out
-            if i % 100 == 0:
-                print(
-                    f"  {i}/{len(by_co)} companies, {time.time() - t0:.0f}s", flush=True
-                )
+    if a.merge_cells:
+        for path in a.merge_cells:
+            with open(path, newline="") as fh:
+                results += list(csv.DictReader(fh))
+        drawn_here = len(results)  # only its length is reported below
+    else:
+        results += [row for rows_ in done.values() for row in rows_]
+        try:
+            with ThreadPoolExecutor(max_workers=a.workers) as ex:
+                for i, out in enumerate(ex.map(check, sorted(by_co)), 1):
+                    results += out
+                    if i % 100 == 0:
+                        print(
+                            f"  {i}/{len(by_co)} companies, {time.time() - t0:.0f}s",
+                            flush=True,
+                        )
+        except WallCap:
+            assert ckpt is not None
+            print(
+                f"wall-clock cap {a.wall_clock_s}s reached: {len(ckpt.done)} companies checkpointed in {ckpt.path}; "
+                "rerun the same command to resume",
+                flush=True,
+            )
+            return 3
 
     results.sort(
-        key=lambda r: (r["stratum"], r["company_id"], r["data_point"], r["period_end"])
+        key=lambda r: (
+            r["stratum"],
+            int(r["company_id"]),
+            r["data_point"],
+            r["period_end"],
+        )
     )
     # a drawn cell that could not be checked (it vanished before the detail read) is still in n, unread
     tallies, pooled = pa.tally(
@@ -355,11 +454,16 @@ def main(argv: list[str] | None = None) -> int:
         sizes,
     )
     a.out_dir.mkdir(parents=True, exist_ok=True)
-    stem = a.out_dir / f"population-audit-{a.date}"
-    with open(f"{stem}-cells.csv", "w", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=list(results[0]))
-        w.writeheader()
-        w.writerows(results)
+    if shard[1] > 1 and not a.merge_cells:
+        shard_stem = f"{stem}-shard{shard[0]}of{shard[1]}"
+        _write_cells(f"{shard_stem}-cells.csv", results)
+        if ckpt is not None:
+            ckpt.remove()
+        print(
+            f"shard {shard[0]}/{shard[1]}: {len(results)} cells -> {shard_stem}-cells.csv ({time.time() - t0:.0f}s)"
+        )
+        return 0
+    _write_cells(f"{stem}-cells.csv", results)
 
     mism = [r for r in results if r["outcome"] == dck.AUTO_MISMATCH]
     causes = pa.group_causes((r["cause"], r) for r in mism)
@@ -376,7 +480,7 @@ def main(argv: list[str] | None = None) -> int:
         "",
         "## Draw",
         "",
-        f"- Seed: `{a.seed}`; requested n = {a.n}; drawn {len(drawn)}; checked {len(results)}.",
+        f"- Seed: `{a.seed}`; requested n = {a.n}; drawn {drawn_here}; checked {len(results)}.",
         *redrawn,
         (
             f"- Frame: analytics.cell_display_state, display = SHOWN_VALUE with a recorded value: {pooled.population:,} cells, "
@@ -469,6 +573,8 @@ def main(argv: list[str] | None = None) -> int:
         "",
     ]
     Path(f"{stem}.md").write_text("\n".join(L))
+    if ckpt is not None:
+        ckpt.remove()
     print(_verdict(pooled))
     return int(pooled.over_bar)
 

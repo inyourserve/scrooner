@@ -1,3 +1,0 @@
-work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
-proof,83,ETN,2852,interest_expense,2018,2018-12-31,UNCHECKED,no_proof_row,0001551182-21-000022 carries no InterestExpense fact for the column ending 2018-12-31,258000000,0001551182-21-000022,R2.htm,
-proof,83,ETN,2852,total_liabilities,2015,2015-12-31,PROVEN,no_registry_step,"shown value fits no registry step: badge_undecided: total_liabilities/general mapped ['core', 'filing_read', 'replaces:derived', 'text_stated']: 0 matching steps []",15765000000,0001551182-17-000014,"R4.htm (derived: us-gaap:LiabilitiesCurrent + us-gaap:LiabilitiesNoncurrent) of 0001551182-17-000014, read FY2015 10-K",

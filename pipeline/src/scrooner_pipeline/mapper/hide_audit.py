@@ -36,12 +36,10 @@ from typing import Any
 
 from scrooner_pipeline.certification.display_cert import (
     _INCLUDED_IN_RE,
-    HC_VERIFIED_ABSENT,
     HIDE_FAMILY,
     HIDE_YEAR_ALLOWLIST,
     LINE_NOT_PURE,
     YEAR_HIDE_FAMILY,
-    full_search_evidenced,
     own_line_tags,
 )
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
@@ -505,7 +503,7 @@ def row_tags(rows: Iterable[dict[str, Any]]) -> dict[tuple[int, str], set[str]]:
 
 def line_tested_year(r: dict[str, Any], shown_keys: set[tuple[Any, Any, Any]]) -> bool:
     """A hidden year the approver judges by the printed-line test (display_cert.line_tested_hide): an allowlisted data
-    point, a not-pure line (only combined, only after tax) or a search-evidenced verified absence; a year hidden as
+    point or a not-pure line (only combined, only after tax); a year hidden as
     included in another data point's SHOWN cell of the same year is printed inside it and exempt. Pure."""
     if r.get("display") != _HIDDEN_YEAR:
         return False
@@ -517,11 +515,7 @@ def line_tested_year(r: dict[str, Any], shown_keys: set[tuple[Any, Any, Any]]) -
         and (r["company_id"], m.group(1), r.get("fiscal_year")) in shown_keys
     ):
         return False
-    return (
-        r.get("data_point") in HIDE_YEAR_ALLOWLIST
-        or hc in LINE_NOT_PURE
-        or (hc == HC_VERIFIED_ABSENT and full_search_evidenced(r.get("evidence")))
-    )
+    return r.get("data_point") in HIDE_YEAR_ALLOWLIST or hc in LINE_NOT_PURE
 
 
 def printed_year_candidates(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
