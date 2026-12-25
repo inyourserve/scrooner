@@ -35,6 +35,7 @@ from decimal import Decimal
 import psycopg
 import structlog
 
+from scrooner_pipeline.common import usd_guard
 from scrooner_pipeline.common.config import settings
 from scrooner_pipeline.common.errors import log_error, safe_rollback
 from scrooner_pipeline.mapper import rule_flags, shown_source, ttm_guards
@@ -1176,6 +1177,7 @@ def calculate_expanded_metrics_for_company(
             """,
             rows,
         )
+        usd_guard.enforce(conn, company_id)
         conn.commit()
 
     computed = sum(1 for r in rows if r["value"] is not None)
