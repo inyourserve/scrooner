@@ -55,7 +55,8 @@ def test_format_change_is_loud():
 def test_source_url_one_request_shape():
     u = fx.source_url(lastobs=10)
     assert u.startswith("https://www.federalreserve.gov/datadownload/Output.aspx?rel=H10&series=") and "lastobs=10" in u
-    assert "from=2026-01-01&to=2026-02-01" in fx.source_url(date(2026, 1, 1), date(2026, 2, 1))
+    ranged = fx.source_url(date(2026, 1, 1), date(2026, 2, 1))
+    assert "lastobs=&from=01/01/2026&to=02/01/2026" in ranged  # the live service needs lastobs present and MM/DD/YYYY
 
 
 class _Cur:
@@ -87,3 +88,16 @@ def test_store_batches_and_keeps_provenance():
     sql, params = conn.cur.calls[0]
     assert "on conflict (rate_date, currency, rate) do nothing" in sql
     assert params[0][5:] [0] == "http://x" and params[0][7] == "ab" * 32
+
+
+def test_empty_response_is_refused():
+    import httpx
+
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, content=b""))
+    with httpx.Client(transport=transport) as c:
+        with pytest.raises(ValueError):
+            fx.fetch("http://x", c)
+    ok = httpx.MockTransport(lambda req: httpx.Response(200, content=FIX.read_bytes()))
+    with httpx.Client(transport=ok) as c:
+        text, sha = fx.fetch("http://x", c)
+    assert len(sha) == 64 and text.startswith('"Series Description"')

@@ -39,6 +39,9 @@ BADGE_COLUMNS = ("badge", "value", "canonical_fact_id")
 # cell without a badge is demoted to OPEN (demote_unbadged): the later badge_iff_shown CHECK (0142) requires a badge on every
 # shown cell, so a shown cell that cannot name its step is OPEN work, never a row the database would refuse.
 WRITE_BADGE_COLUMNS = True
+# Reporting-currency decision 2026-12-25: the cell's native ISO currency (USD for a USD reporter), after the badge columns; the table
+# gets it with migration 0150 (pending). state_rows always emits it; the writer writes it only while the table has it.
+CURRENCY_COLUMNS = ("reporting_currency",)
 NO_BADGE = "no_badge"
 BADGE_TABLE_COLUMNS_SQL = (
     "select count(*) from information_schema.columns where table_schema = 'analytics' "
@@ -180,7 +183,7 @@ def state_rows(
     run_id: str,
     version: str | Mapping[str, str] | None,
 ) -> list[tuple]:
-    """Table rows (tuples in COLUMNS + BADGE_COLUMNS order). A cell present twice for one key keeps the last (the key is
+    """Table rows (tuples in COLUMNS + BADGE_COLUMNS + CURRENCY_COLUMNS order). A cell present twice for one key keeps the last (the key is
     the PK). hide_class is set exactly for hidden cells; a hidden cell whose class is outside HIDE_ELIGIBLE raises.
     badge, value and canonical_fact_id are set only on a SHOWN_VALUE cell (badge None when attach_badges could not
     name one step: recorded, not enforced, until the shown_cell switch)."""
@@ -221,6 +224,7 @@ def state_rows(
             else version,
             run_id,
             *_shown_fields(r, disp),
+            r.get("_native_currency") or None,
         )
     return list(out.values())
 
@@ -243,11 +247,20 @@ def demote_unbadged(table_rows: list[tuple]) -> tuple[list[tuple], int]:
             r[i_ev] = (
                 f"{NO_BADGE}: the resolver step of the shown value names no badge; the cell is open work, not a shown value"
             )
-            r[i_badge:] = [None] * (len(r) - i_badge)
+            r[i_badge : i_badge + len(BADGE_COLUMNS)] = [None] * len(
+                BADGE_COLUMNS
+            )  # the currency column stays
             t = tuple(r)
             n += 1
         out.append(t)
     return out, n
+
+
+def currency_column_present(conn: Any) -> bool:
+    """True when analytics.cell_display_state has reporting_currency (migration 0150 applied)."""
+    with conn.cursor() as cur:
+        cur.execute(BADGE_TABLE_COLUMNS_SQL, (list(CURRENCY_COLUMNS),))
+        return cur.fetchone()[0] == len(CURRENCY_COLUMNS)
 
 
 def badge_columns_present(conn: Any) -> bool:
@@ -392,7 +405,12 @@ def write_display_state(
     q_by: dict[int, list[Any]] = {}
     for q in qrows:
         q_by.setdefault(q.company_id, []).append(q)
-    cols = COLUMNS + (BADGE_COLUMNS if with_badges else ())
+    with_currency = with_badges and currency_column_present(conn)
+    cols = (
+        COLUMNS
+        + (BADGE_COLUMNS if with_badges else ())
+        + (CURRENCY_COLUMNS if with_currency else ())
+    )
     sql = insert_sql(cols)
     table_rows = [t[: len(cols)] for t in table_rows]
     by_company: dict[int, list[tuple]] = {}
