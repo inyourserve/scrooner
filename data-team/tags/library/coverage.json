@@ -5,8 +5,8 @@
  "rows_with_usage": 10068,
  "rows_full": 119,
  "taxonomy_elements": 22756,
- "served_cells": 1682288,
- "served_cells_all_elements_full": 1108311,
+ "served_cells": 1682329,
+ "served_cells_all_elements_full": 1108345,
  "coverage_pct": 65.9,
  "pattern_hits": {
   "P01": {
@@ -34,12 +34,12 @@
    "cells": 187
   },
   "P07": {
-   "companies": 1237,
-   "cells": 10239
+   "companies": 1240,
+   "cells": 10253
   },
   "P08": {
    "companies": 243,
-   "cells": 1491
+   "cells": 1499
   }
  }
 }
