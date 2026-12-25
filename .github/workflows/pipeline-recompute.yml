@@ -216,17 +216,20 @@ jobs:
         # is ignored by the pooler). Order per resolve-conflict-fills' own
         # docstring: statement fallbacks first, then conflict fills.
         if: env.POPULATION_STAGES != 'none'
+        env:
+          SCROONER_WRITER_NAME: pipeline-recompute:population
         run: |
           uv run --project pipeline python - <<'PY'
-          import os, psycopg
-          from scrooner_pipeline.common.config import settings
+          import os
+          from scrooner_pipeline.common import blocked_writes
+          from scrooner_pipeline.db.connection import connect
           from scrooner_pipeline.mapper.concept_fallback import resolve_all_arithmetic_fallbacks
           from scrooner_pipeline.mapper.conflict_resolution import resolve_all_conflict_fills
           steps = {
               "resolve-statement-fallbacks": resolve_all_arithmetic_fallbacks,
               "resolve-conflict-fills": resolve_all_conflict_fills,
           }
-          with psycopg.connect(settings.database_url) as conn:
+          with blocked_writes.guard(), connect() as conn:
               conn.execute("set statement_timeout = 0")
               for stage in os.environ["POPULATION_STAGES"].split():
                   print("---", stage, "---", flush=True)
@@ -234,15 +237,17 @@ jobs:
                   conn.commit()
           PY
       - name: Merge company tag preferences into *_resolved concepts
+        env:
+          SCROONER_WRITER_NAME: pipeline-recompute:tag-preferences
         run: |
           uv run --project pipeline python - <<'PY'
-          import psycopg
-          from scrooner_pipeline.common.config import settings
+          from scrooner_pipeline.common import blocked_writes
+          from scrooner_pipeline.db.connection import connect
           from scrooner_pipeline.sanity.tag_investigator import (
               FIXABLE_CONCEPTS,
               resolve_company_tag_preferences,
           )
-          with psycopg.connect(settings.database_url) as conn:
+          with blocked_writes.guard(), connect() as conn:
               conn.execute("set statement_timeout = 0")
               for concept, resolved in FIXABLE_CONCEPTS.items():
                   print(resolved, resolve_company_tag_preferences(conn, concept, resolved))

@@ -4,7 +4,9 @@ is one class of the 2026-12-21 population audit's served-wrong cells that cell_p
 from __future__ import annotations
 
 import ast
+import dataclasses
 import hashlib
+import json
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -15,7 +17,13 @@ from scrooner_pipeline.common import rule_flags
 from scrooner_pipeline.proof import independent as ind
 from scrooner_pipeline.proof import rules, runner
 from scrooner_pipeline.proof.fsn import FilingStructure, NumValue, PreLine
-from scrooner_pipeline.proof.prove import DISAGREE, PROVEN, Proof, Shown
+from scrooner_pipeline.proof.prove import (
+    DETECTOR_VERSION,
+    DISAGREE,
+    PROVEN,
+    Proof,
+    Shown,
+)
 
 END = date(2024, 12, 31)
 ADSH = "0000000001-25-000001"
@@ -341,22 +349,65 @@ def test_registering_the_rule_reproves_nothing():
     rule = rules.RULES["independent_reading"]
     # a rule without a selector makes the orchestrator re-prove every company with an open verdict
     assert rule.applies is not None and not rule.applies(_proof().shown)
-    assert rules.rules_used(_proof().shown, {})  # sanity: the record machinery runs
-    assert "independent_reading" not in rules.rules_used(_proof().shown, {})
-    assert (
-        rules.rules_used(_proof().shown, {"independent_reading": {}})[
-            "independent_reading"
-        ]
-        == rule.version
+    dry, on = _proof(), _proof()
+    ind.apply_independent([dry], STRUCTURES, "dry_run")
+    ind.apply_independent([on], STRUCTURES, "on")
+    assert "independent_reading" not in rules.rules_used(dry.shown, dry.checks)
+    assert rules.rules_used(on.shown, on.checks)["independent_reading"] == rule.version
+
+
+def test_a_version_bump_rewrites_only_rows_whose_reading_changes(monkeypatch):
+    p = _proof()
+    ind.apply_independent([p], STRUCTURES, "dry_run")
+    s = p.shown
+    stored = json.loads(json.dumps(p.row()["checks"], default=str))
+
+    def scoped(checks):
+        row = (1, s.data_point_name, s.period_grain, s.period_start, s.period_end, DETECTOR_VERSION, checks,
+               s.value, s.accession, p.verdict, p.reason_code)  # fmt: skip
+        conn = type(
+            "C", (), {"execute": lambda self, *a: self, "fetchall": lambda self: [row]}
+        )()
+        return runner.scope_proofs(conn, 1, [p])
+
+    bumped = dataclasses.replace(rules.RULES["independent_reading"], version=99)
+    monkeypatch.setitem(rules.RULES, "independent_reading", bumped)
+    to_write, _stamp, kept, _why = scoped(stored)
+    assert (to_write, kept) == ([], 1)
+    changed = {
+        **stored,
+        "independent_reading": {**stored["independent_reading"], "status": "agree"},
+    }
+    assert scoped(changed)[0] == [p]
+
+
+def test_the_two_labels_the_replay_misread():
+    st = filing(
+        ("BS", "A", "Total assets", 900_000),
+        ("BS", "S", "Subordinated debt, net of unamortized issuance costs", 16_000),
+        ("BS", "F", "Advances from Federal Home Loan Bank", 67_000),
+        ("BS", "C", "Less: unamortized debt issuance costs", 5_000),
+        qtrs=0,
     )
+    assert read(st, "total_debt", 83_000, "I") == ind.AGREE
+    assert read(st, "total_debt", 67_000, "I") == ind.CONFLICT
+    st = filing(
+        ("BS", "R", "Trade accounts and notes receivable, net", 222_000), qtrs=0
+    )
+    assert read(st, "accounts_receivable", 222_000, "I") != ind.CONFLICT
+    st = filing(
+        ("BS", "N", "Accounts and notes receivable from related parties", 222_000),
+        qtrs=0,
+    )
+    assert read(st, "accounts_receivable", 222_000, "I") == ind.CONFLICT
 
 
 def test_a_change_to_the_reading_bumps_the_rule_version():
     tree = ast.parse(Path(ind.__file__).read_text())
     got = hashlib.sha256(ast.dump(tree).encode()).hexdigest()[:16]
     assert (rules.RULES["independent_reading"].version, got) == (
-        2,
-        "f4deef2d8de0c17e",
+        3,
+        "a5f391e336fc2fbc",
     ), (
         "proof/independent.py changed: bump the rule version in proof/rules.py and re-pin here"
     )

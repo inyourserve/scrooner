@@ -57,6 +57,7 @@ from typing import Any
 import psycopg
 import structlog
 from scrooner_pipeline.common.served_names import served_name
+from scrooner_pipeline.common.value_owner import all_owned_company_ids
 
 logger = structlog.get_logger()
 
@@ -563,8 +564,11 @@ def resolve_company_tag_preferences(
 
     primary_id = _concept_id(conn, concept_name)
     resolved_id = _concept_id(conn, resolved_concept_name)
-    # companies on the hybrid FSN path are never written here (HYBRID_NEW_PATH, fsn_store/new_path.py)
-    skip_ids = sorted(new_path.excluded_company_ids(conn)) or [-1]
+    # never written here: companies on the hybrid FSN path (HYBRID_NEW_PATH, fsn_store/new_path.py) and, whatever that
+    # flag says, owned companies (the owner guard would drop the writes)
+    with conn.cursor() as cur:
+        owned = all_owned_company_ids(cur)
+    skip_ids = sorted(new_path.excluded_company_ids(conn) | set(owned)) or [-1]
 
     with conn.cursor() as cur:
         cur.execute(

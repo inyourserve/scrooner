@@ -29,8 +29,9 @@ PLAN = [
 
 
 class FakeDB:
-    def __init__(self, taken=(), facts=None, guard=True):
+    def __init__(self, taken=(), facts=None, guard=True, owned=()):
         self.taken = set(taken)
+        self.owned = list(owned)
         self.guard = guard
         self.protected = []
         self.statements = []
@@ -66,6 +67,15 @@ class FakeDB:
         s = " ".join(sql.split()).lower()
         self.statements.append(s)
         if s.startswith("set "):
+            return self
+        if "to_regclass('analytics.company_value_owner')" in s:
+            self.result = [(True,)]
+            return self
+        if "from analytics.company_value_owner" in s:
+            self.result = [(i,) for i in self.owned if i in params[0]]
+            return self
+        if "union select company_id" in s:
+            self.result = [(1,), (2,)]
             return self
         if "to_regclass('analytics.slot_protected_cell')" in s:
             self.result = [(self.guard,)]
@@ -189,7 +199,13 @@ def test_a_stale_cell_refuses_the_whole_run_before_any_write(pkg, db):
 def test_apply_inserts_both_concepts_with_the_filed_fact_and_writes_evidence(pkg):
     d, m, calls = pkg
     out = ie.apply(FakeDB(), d, m["digest"], ie.CONFIRM_TOKEN, environ=ON)
-    assert out == {"run_id": "run-apply", "inserted": 4, "protected": 4, "hold_reasons": 1, "cells": 2}
+    assert out == {
+        "run_id": "run-apply",
+        "inserted": 4,
+        "protected": 4,
+        "hold_reasons": 1,
+        "cells": 2,
+    }
     assert {(r.company_id, r.canonical_concept_id, r.period_id, r.value, r.source_fact_ids) for r in calls["rows"]} == {
         (1, 7, 10, Decimal("67000000"), (501,)), (1, 8, 10, Decimal("67000000"), (501,)),
         (2, 7, 20, Decimal("261672000"), (502,)), (2, 8, 20, Decimal("261672000"), (502,)),
@@ -271,3 +287,30 @@ def test_a_changed_keep_list_is_refused(pkg):
 def test_every_hold_code_of_the_plan_has_a_reason():
     assert set(ie.HOLD_REASONS) == {"hold_net_label", "hold_no_overlap", "hold_nonbank_ieo", "hold_not_on_face",
                                     "hold_label_unread", "hold_perimeter", "hold_sign"}  # fmt: skip
+
+
+def test_apply_and_restore_refuse_an_owned_company_before_any_write(pkg):
+    d, m, calls = pkg
+    for call in (
+        lambda db: ie.apply(db, d, m["digest"], ie.CONFIRM_TOKEN, environ=ON),
+        lambda db: ie.restore(db, "run-apply", ie.CONFIRM_TOKEN),
+    ):
+        db = FakeDB(owned=[2])
+        with pytest.raises(ie.ReleaseRefused, match="company_id 2.*tagmap-plan"):
+            call(db)
+        assert db.protected == [] and not any(
+            calls[k]
+            for k in (
+                "rows",
+                "evidence",
+                "runs",
+                "restored",
+                "reasons",
+                "reasons_deleted",
+            )
+        )
+        assert not [
+            s
+            for s in db.statements
+            if s.startswith(("insert", "update", "delete", "set local"))
+        ]

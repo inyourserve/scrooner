@@ -9,6 +9,8 @@ import os
 
 import typer
 
+from scrooner_pipeline.common.blocked_writes import fail_on_blocked_writes
+from scrooner_pipeline.common.value_owner import owned_company_ids, refusal
 from scrooner_pipeline.db.connection import get_connection
 from scrooner_pipeline.incidents.dashboard import (
     summarize,
@@ -66,6 +68,7 @@ def impact_cmd(
 
 
 @app.command("verify")
+@fail_on_blocked_writes
 def verify_cmd(
     company_id: int = typer.Argument(..., help="core.company.id to verify."),
     no_yfinance: bool = typer.Option(
@@ -85,5 +88,10 @@ def verify_cmd(
     never included -- it has no per-company mode, see verifier.py's
     module docstring."""
     with get_connection() as conn:
+        with conn.cursor() as cur:
+            owned = owned_company_ids(cur, [company_id])
+        if owned:
+            typer.echo(refusal("scrooner-incidents verify", owned), err=True)
+            raise typer.Exit(1)
         result = verify_company(conn, company_id, include_yfinance=not no_yfinance)
     typer.echo(render_verify(result))
