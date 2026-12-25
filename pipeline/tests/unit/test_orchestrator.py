@@ -3030,3 +3030,34 @@ def test_a_worker_that_lost_its_lease_writes_nothing(conn, write):
     assert conn.execute(state).fetchone() == before
     for table in ("work_item_stage", "work_dead_letter", "company_served_version"):
         assert conn.execute(f"select count(*) from ops.{table}").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("failures", [2, 99])
+def test_connect_retries_a_connection_error_a_bounded_number_of_times(
+    monkeypatch, failures
+):
+    """The plan job's connect() had no retry: one refused connection killed the whole run."""
+    from scrooner_pipeline.orchestrator import __main__ as cli
+
+    calls, waits = [], []
+
+    class C:
+        def execute(self, sql):
+            calls.append(sql)
+
+    def fake(url, **kw):
+        if len(waits) < failures:
+            raise psycopg.OperationalError("max clients reached")
+        return C()
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x/y")
+    monkeypatch.delenv("SCROONER_DATABASE_URL", raising=False)
+    monkeypatch.setattr(cli.psycopg, "connect", fake)
+    monkeypatch.setattr(cli.time, "sleep", waits.append)
+    if failures == 2:
+        assert isinstance(cli.connect(7), C)
+        assert waits == [5, 10] and calls == ["set statement_timeout = 7"]
+    else:
+        with pytest.raises(psycopg.OperationalError):
+            cli.connect()
+        assert waits == [5, 10, 20, 40]
