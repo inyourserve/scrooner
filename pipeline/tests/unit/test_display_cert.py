@@ -485,7 +485,9 @@ def test_bundle_source_round_trip(tmp_path):
         dc._lit("x'; drop table y; --")
 
 
-def test_pooled_bound_uses_latest_pass_rows(tmp_path):
+def test_pooled_bound_uses_the_latest_row_of_every_company_whatever_its_verdict(
+    tmp_path,
+):
     reg = tmp_path / "r.csv"
     with open(reg, "w", newline="") as fh:
         w = csv.writer(fh)
@@ -495,7 +497,8 @@ def test_pooled_bound_uses_latest_pass_rows(tmp_path):
         w.writerow(["B", "d", "PASS", "", "", 32, 0, "", ""])
         w.writerow(["C", "d", "FAIL", "", "", 32, 2, "", ""])
     n, k, ub = dc.pooled_bound(reg)
-    assert (n, k) == (64, 0) and ub == pytest.approx(dc.clopper_pearson_upper(0, 64))
+    # A's superseded FAIL row does not count; C's FAIL draw (2 errors) does (audit row 25)
+    assert (n, k) == (96, 2) and ub == pytest.approx(dc.clopper_pearson_upper(2, 96))
 
 
 def test_read_request(tmp_path):

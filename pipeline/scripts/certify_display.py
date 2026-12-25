@@ -283,7 +283,9 @@ def main(argv: list[str] | None = None) -> int:
             },
         )
         pn, pk, pub = dc.pooled_bound(a.registry)
-        print(f"pooled over PASS companies: {pk}/{pn} wrong, 95% upper bound {pub:.4%}")
+        print(
+            f"pooled over every company's latest draw: {pk}/{pn} wrong, 95% upper bound {pub:.4%}"
+        )
     print(dc.to_json(run))
     print(f"wrote {md}")
     return {"PASS": 0, "FAIL": 1}.get(run.verdict, 2)

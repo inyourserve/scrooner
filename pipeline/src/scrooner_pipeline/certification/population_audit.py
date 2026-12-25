@@ -15,9 +15,11 @@ Method (CERTIFICATION-METHOD-2026-11-16.md, "Automated draw checker" and the 202
   canonical_fact row it shows, exactly as the coverage export states it. The checker still ignores the claim's tag for
   an as-printed cell and finds the fact through its own element families.
 - Outcomes: AUTO_MATCH, AUTO_MISMATCH (counted as an error), NEEDS_READ (counted separately, never a match).
+- Reads: a filing read (column read_verdict of the cells CSV, MATCH or MISMATCH) replaces the machine outcome.
 - Bound: one-sided 95% Clopper-Pearson (display_cert.clopper_pearson_upper) and Wilson, per stratum and pooled,
-  against the 1.5% bar of the 2026-11-29 cohort amendment. The rate is mismatches over machine-decided cells; the
-  conservative rate also counts every NEEDS_READ cell as an error.
+  against the 1.5% bar of the 2026-11-29 cohort amendment. Until a NEEDS_READ cell is read it counts in n AND as a
+  possible error: that bound (upper_bound) is the one compared with the bar. The observed rate and its bound over the
+  read (matched or mismatched) cells alone are reported beside it and never decide anything.
 Read-only: SELECTs only, own statement_timeout per read.
 """
 
@@ -206,17 +208,22 @@ class Tally:
         return self.mismatch / self.decided if self.decided else None
 
     @property
-    def upper_cp(self) -> float:
+    def read_cells_upper_cp(self) -> float:
+        """Bound over the read cells only: excludes every unread cell, so never the reported bound."""
         return clopper_pearson_upper(self.mismatch, self.decided)
 
     @property
-    def upper_wilson(self) -> float:
-        return wilson_upper(self.mismatch, self.decided)
+    def upper_bound(self) -> float:
+        """THE bound: every drawn cell in n, every unread one a possible error."""
+        return clopper_pearson_upper(self.mismatch + self.needs_read, self.drawn)
 
     @property
-    def conservative_upper_cp(self) -> float:
-        """NEEDS_READ counted as errors: the bound if every unread cell were wrong."""
-        return clopper_pearson_upper(self.mismatch + self.needs_read, self.drawn)
+    def upper_bound_wilson(self) -> float:
+        return wilson_upper(self.mismatch + self.needs_read, self.drawn)
+
+    @property
+    def over_bar(self) -> bool:
+        return self.upper_bound > BAR_UPPER_95
 
     def add(self, outcome: str) -> None:
         self.drawn += 1
@@ -238,6 +245,26 @@ def tally(
         by.setdefault(s, Tally(s)).add(outcome)
         pooled.add(outcome)
     return list(by.values()), pooled
+
+
+def effective_outcome(outcome: str, read_verdict: str = "") -> str:
+    """A filing read (MATCH or MISMATCH) replaces the machine outcome; any other verdict leaves the cell as it was."""
+    v = (read_verdict or "").strip().upper()
+    if v == "MATCH":
+        return dck.AUTO_MATCH
+    if v == "MISMATCH":
+        return dck.AUTO_MISMATCH
+    return outcome
+
+
+def score_cells(rows: Iterable[Mapping[str, str]]) -> tuple[list[Tally], Tally]:
+    """Re-score a cells CSV (columns stratum, outcome, optionally read_verdict) once reads are filled in. The file
+    holds the draw, not the frame, so populations are 0."""
+    res = [
+        (r["stratum"], effective_outcome(r["outcome"], r.get("read_verdict") or ""))
+        for r in rows
+    ]
+    return tally(res, {s: 0 for s, _ in res})
 
 
 def weighted_rate(tallies: Iterable[Tally]) -> float | None:

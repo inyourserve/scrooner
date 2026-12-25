@@ -42,7 +42,6 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
 from functools import lru_cache
-from math import comb
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -2374,7 +2373,8 @@ def check_hidden_years(
 
 
 def clopper_pearson_upper(k: int, n: int, alpha: float = 0.05) -> float:
-    """Exact one-sided upper bound: the p with P(X <= k | n, p) = alpha."""
+    """Exact one-sided upper bound: the p with P(X <= k | n, p) = alpha. The CDF is summed in log space: comb(n, i)
+    as an integer does not fit a float at large n (240 errors in 14,002 cells raised OverflowError)."""
     if n <= 0:
         return 1.0
     if k >= n:
@@ -2382,8 +2382,15 @@ def clopper_pearson_upper(k: int, n: int, alpha: float = 0.05) -> float:
     lo, hi = 0.0, 1.0
     for _ in range(100):
         p = (lo + hi) / 2
-        cdf = sum(comb(n, i) * p**i * (1 - p) ** (n - i) for i in range(k + 1))
-        lo, hi = (p, hi) if cdf > alpha else (lo, p)
+        step = math.log(p) - math.log1p(-p)
+        term = n * math.log1p(-p)  # log P(X = 0)
+        terms = [term]
+        for i in range(k):
+            term += math.log((n - i) / (i + 1)) + step
+            terms.append(term)
+        top = max(terms)
+        log_cdf = top + math.log(math.fsum(math.exp(t - top) for t in terms))
+        lo, hi = (p, hi) if log_cdf > math.log(alpha) else (lo, p)
     return hi
 
 
@@ -3287,12 +3294,13 @@ def certified_tickers(registry: Path) -> list[str]:
 
 
 def pooled_bound(registry: Path) -> tuple[int, int, float]:
-    """Pool the random shown draws of every PASS row (latest per ticker)."""
+    """Pool the random shown draws of every row (latest per ticker), whatever its verdict: pooling only PASS rows drops
+    exactly the draws that found errors."""
     if not Path(registry).exists():
         return 0, 0, 1.0
-    passed = [r for r in latest_rows(_read_rows(registry)) if r["verdict"] == "PASS"]
-    n = sum(int(r["n"]) for r in passed)
-    k = sum(int(r["errors"]) for r in passed)
+    rows = latest_rows(_read_rows(registry))
+    n = sum(int(r["n"]) for r in rows)
+    k = sum(int(r["errors"]) for r in rows)
     return n, k, clopper_pearson_upper(k, n)
 
 
