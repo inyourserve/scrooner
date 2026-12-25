@@ -319,3 +319,16 @@ def test_home_lists_my_wrong_verdict_waiting_for_a_lead(client, reviewer):
         response = client.get(reverse("review:home"))
     items = response.context["open_items"]
     assert [i["kind"] for i in items] == ["Wrong verdict"] and "revenue" in items[0]["what"]
+
+
+def test_home_counts_only_my_companies_and_shows_a_notice_when_the_database_is_slow(client, reviewer):
+    from review.warehouse import WarehouseUnavailable
+    CompanyAssignment.objects.create(company_id=CID, ticker="ACME", reviewer=reviewer)
+    wh = MagicMock()
+    wh.served_companies.side_effect = WarehouseUnavailable("The pipeline database took too long to answer. Try again in a minute.")
+    wh.company_cells.return_value = []
+    with patch("review.views._wh", return_value=wh):
+        response = client.get(reverse("review:home"))
+    assert response.status_code == 200
+    wh.served_companies.assert_called_once_with(company_ids=[CID])  # never the whole display-state table
+    assert "took too long" in response.content.decode()

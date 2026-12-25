@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import psycopg
@@ -33,11 +34,30 @@ from .conn import ReconnectingConnection
 from .store import emit_event
 
 
+CONNECT_ATTEMPTS = (
+    5  # a full pooler or a dropped handshake usually clears within the 75 s this waits
+)
+CONNECT_BACKOFF_S = 5  # doubled after each failed attempt
+
+
 def connect(timeout_ms: int = 120_000) -> psycopg.Connection:
+    """One autocommit connection with its statement_timeout set in-session. A connection error is retried a bounded number of
+    times (the plan job died on its first attempt when the pooler was full); the last error is raised."""
     url = os.environ.get("SCROONER_DATABASE_URL") or os.environ["DATABASE_URL"]
-    c = psycopg.connect(url, autocommit=True, connect_timeout=30)
-    c.execute(f"set statement_timeout = {timeout_ms}")
-    return c
+    for attempt in range(1, CONNECT_ATTEMPTS + 1):
+        try:
+            c = psycopg.connect(url, autocommit=True, connect_timeout=30)
+            c.execute(f"set statement_timeout = {timeout_ms}")
+            return c
+        except psycopg.OperationalError as e:
+            if attempt == CONNECT_ATTEMPTS:
+                raise
+            print(  # stderr: the plan job reads the last stdout line as JSON; the error text is not printed (it can name the host)
+                f"WARNING database connect attempt {attempt} of {CONNECT_ATTEMPTS} failed: {type(e).__name__}",
+                file=sys.stderr,
+            )
+            time.sleep(CONNECT_BACKOFF_S * 2 ** (attempt - 1))
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def connect_resilient(timeout_ms: int = 120_000) -> ReconnectingConnection:
@@ -194,10 +214,12 @@ def sync_exception_queue(conn) -> dict:
 
 def guarded_producer(name: str, run, conn):
     """A producer that READS for events (new_filings) is retried by the next plan run; a statement timeout in it must not stop
-    the plan, the unblock and the sweep. Loud: stderr and {"error": ...} in the plan JSON, never a silent 0."""
+    the plan, the unblock and the sweep. Loud: stderr and {"error": ...} in the plan JSON, never a silent 0. EVERY exception is
+    guarded, not only the database's: a settings ValidationError raised by an import inside stale_resolves killed every full
+    plan from 2026-12-21 to 2026-12-25 (runs 51658107377, 51745958010), so no sweep, new filing or rule event was planned."""
     try:
         return run()
-    except psycopg.Error as e:
+    except Exception as e:  # noqa: BLE001 -- one producer's failure must not stop the others or the planning
         try:
             conn.rollback()
         except psycopg.Error:
@@ -261,6 +283,15 @@ def cmd_plan(a, conn) -> int:
     ciks = {m.cik for m in members}
     miss = producers.resolver_missing(conn, members)
     out["resolver_missing"] = len(miss)
+    # then every company resolved under an older rules release (guarded: its failure must not drop the missing ones)
+    behind = guarded_producer(
+        "resolver_behind", lambda: producers.resolver_behind(conn, members), conn
+    )
+    if isinstance(behind, dict):
+        out["resolver_behind"] = behind
+    else:
+        out["resolver_behind"] = len(behind)
+        miss = miss + behind
     # ONE batch per dispatch, in rank order: resolver-data-refresh commits once per batch, never once per company, and drains
     # resolver_queue itself, one batch after another (the orchestrator no longer paces the backlog)
     out["resolver_batch"], out["resolver_queue"] = producers.resolver_dispatch(
@@ -291,6 +322,7 @@ def cmd_plan(a, conn) -> int:
         "queued": sw.queued,
         "merged": sw.merged,
         "already_done": sw.already_done,
+        "requeued": sw.requeued,
     }
     out["pending_items"] = conn.execute(
         "select count(*) from ops.work_item where status in ('pending','retry_wait') and dry_run = %s",
@@ -340,6 +372,10 @@ def cmd_work(a, conn, ingest: bool = False) -> int:
     def served(cik: str):
         return versions.current(conn, [by_cik[cik]])[cik]
 
+    t_end = (
+        time.monotonic() + a.wall_clock
+    )  # one wall clock for the item loop AND the proof loop (was 2x)
+    stages.WALL_DEADLINE = t_end
     tally = worker.work_loop(
         conn,
         runner,
@@ -374,7 +410,7 @@ def cmd_work(a, conn, ingest: bool = False) -> int:
             shards=min(12, a.shards),
             dry_run=a.dry_run,
             served_versions=None,
-            wall_clock_s=a.wall_clock,
+            wall_clock_s=max(0, int(t_end - time.monotonic())),
         )
     print(
         json.dumps(

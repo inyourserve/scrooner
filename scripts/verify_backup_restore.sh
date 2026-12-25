@@ -33,6 +33,7 @@ canary_created=0
 
 cleanup() {
   if [[ "$canary_created" == "1" ]]; then
+    # tolerated: cleanup in the exit trap; the script's own exit status must stand
     psql --dbname "$source_database" --set ON_ERROR_STOP=1 \
       --command "drop table if exists public.scrooner_restore_canary" >/dev/null || true
   fi

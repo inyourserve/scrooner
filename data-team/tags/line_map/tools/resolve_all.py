@@ -11,6 +11,8 @@ ROLES = list(csv.DictReader(open(os.environ.get('ROLES_CSV', os.path.join(os.pat
 INSTANT_DPS = {'total_assets', 'total_liabilities', 'stockholders_equity', 'current_assets', 'current_liabilities', 'total_debt', 'cash_and_equivalents',
                'accounts_receivable', 'accounts_payable', 'inventory', 'goodwill', 'intangible_assets', 'ppe_net', 'shares_outstanding', 'deposits', 'loans_net'}
 import resolve_bs, resolve_cf, resolve_is, standard_inputs, total_debt
+from scrooner_pipeline.common.column_tie import LATEST_FAILS_TIE, parse_ties, sign_error_source   # X164
+from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 FAMILY_DPS = set(resolve_bs.FAMILY) | {'current_assets', 'current_liabilities'} | set(resolve_cf.DPS)
 POLARITY = {r['data_point']: r for r in csv.DictReader(open(os.environ.get('POLARITY_CSV', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'polarity.csv'))))}
 
@@ -238,7 +240,10 @@ def apply_latest_print(rows, compfacts, filings=()):
     figure of the LATEST later 10-K that presents its period (flows: FY+2, else FY+1; instants: FY+1), recomputed the way THAT filing
     resolves the data point (its elements and weights) from its comparative column, when every part has one undimensioned value at the
     date. A later coarser copy that agrees within half its unit never replaces a precise value. Restated years (SPGI FY2017, VLO FY2016,
-    TMO FY2016-17, FTNT FY2018, MSFT FY2016 opex, MPC FY2018 GP 9,039). Per-share figures, share counts and total_debt are not touched."""
+    TMO FY2016-17, FTNT FY2018, MSFT FY2016 opex, MPC FY2018 GP 9,039). Per-share figures, share counts and total_debt are not touched.
+    X164 (AMD FY2021 cash flow: the FY2023 10-K column prints investing +686 and financing +1,895 with flipped signs): a later column
+    whose sign error alone breaks its own printed totals yields to the latest earlier column that passes (common/column_tie); flag
+    latest_column_fails_own_tie."""
     served = ('mapped', 'component_sum', 'derived')
     face_loc = {}
     for f in filings:   # element -> its first face line in THAT filing (the locator cited for a later print)
@@ -247,6 +252,7 @@ def apply_latest_print(rows, compfacts, filings=()):
             q = x.split('|')
             if len(q) >= 9 and q[0] in ('IS', 'BS', 'CF', 'EQ', 'SE') and q[3] not in d: d[q[3]] = f"R{q[1]}.htm:{q[2]}"
     face_tags = face_loc
+    ties = {f['a']: parse_ties(f.get('ties')) for f in filings}   # X164: filing -> its cash-flow column checks
     by, cand = collections.defaultdict(list), collections.defaultdict(list)
     for r in rows:
         cand[(r['cik'], r['data_point'])].append(r)   # own cells and cells already filled from a comparative column
@@ -270,8 +276,18 @@ def apply_latest_print(rows, compfacts, filings=()):
             later = []
             for k in ((1,) if q == 0 else (2, 1)):
                 b = next((x for x in lst if abs((date.fromisoformat(str(x['period_end'])) - pe).days - 365 * k) <= 45), None)
-                if b is not None and presents(b['accession'], str(r['period_end']), q): later.append((k, b)); break   # the latest filing that presents the year
+                if b is not None and presents(b['accession'], str(r['period_end']), q): later.append((k, b))   # latest first
             if not later: continue
+            def check_of(x):
+                return next((c for d_, q_, c in ties.get(x['accession'], ()) if q_ == q and fsn_end_matches(date.fromisoformat(d_), pe)), None)
+            chosen, rejected = sign_error_source([x for _, x in later] + [r], check_of, {t for _, t, _, _ in parse(r)})
+            if rejected:
+                why_ = (f"{LATEST_FAILS_TIE}: the column of {', '.join(x['accession'] for x in rejected)} for {r['period_end']} fails its own printed-totals "
+                        f"check by the sign error alone; the source is {chosen['accession']}, whose column passes (X164)")
+                later = [(k, x) for k, x in later if x is chosen]
+                r['flags'] = ';'.join(x for x in (r.get('flags', ''), LATEST_FAILS_TIE) if x)
+                r['why'] = f"{r.get('why') or ''}; {why_}"
+                if not later: continue   # the cell's own column is the passing one
             k, b = later[0]
             if b['accession'] == r['accession'] or 'calc_weight_flip' in (b.get('flags') or ''): continue   # a filing with inverted signs is no source (QCOM FY2019)
             facts = collections.defaultdict(set)
@@ -337,7 +353,7 @@ def apply_latest_print(rows, compfacts, filings=()):
             loc = lambda t, l: f"{fl[t.split('[')[0]]}@{b['accession']}" if t.split('[')[0] in fl and l.startswith('R') else f"NOTE@{b['accession']}"   # the later filing's own line
             r.update(status=r['status'] if parts is mine else b['status'], value=new, tags=r.get('tags', '') if parts is mine else b.get('tags', ''), accession=b['accession'], column='comparative',
                      nodes='; '.join(f"{'-' if w < 0 else ''}{t}={next(iter(facts[t]))} [{loc(t, l)}]" for w, t, _, l in parts),
-                     why=f"latest print: the FY+{k} 10-K {b['accession']} re-presents the year as {new} (own filing {old}), recomputed from {how}; one vintage per year (rulings 2026-11-17)")
+                     why=f"latest print: the FY+{k} 10-K {b['accession']} re-presents the year as {new} (own filing {old}), recomputed from {how}; one vintage per year (rulings 2026-11-17)" + (f"; {why_}" if rejected else ''))
             r['flags'] = ';'.join(x for x in (r.get('flags', ''), 'latest_print', 'split_adjusted' if split else '', 'polarity_flip' if flip else '') if x)
             if flip: r['why'] += f"; polarity: the later filing reports {-new} on an element of the opposite sign; {dp} is positive (rules/polarity.csv), value normalised"
             if split: r['why'] += f"; split_adjusted: the later print differs from the own print {old} by a {split}-for-1 split ratio"
@@ -2587,6 +2603,30 @@ def role_siblings(f, dp, tag, rep, ln):
             and (re.search(pat, l['lb'] or '') or re.search(pat, l['tag']))]
 
 
+# X153 (.102, population audit 2026-12-21, EPD FY2022-23 D&A 'Depreciation and accretion' beside separately printed 'Amortization of
+# intangible assets' and 'Other amortization'): extends X143. A depreciation line served as D&A whose label names no amortization is
+# one of several printed add-backs of the role: the other amortization add-backs of the same operating section are part of D&A. They are
+# summed with it (status component_sum, the combined badge names every printed line). An amortization line is never added when its
+# label names debt, lease, financing, deferred, contract-cost, premium or stock items, or capitalized software (resolve_is.NOT_DA, CAPSW:
+# the same perimeter resolve_is.resolve_da uses), nor when its element is a calc child of the served line. Dry-dock amortization is
+# NOT added: that definition is a pending proposal (audit 2026-12-21 proposal 3; RULEBOOK has no dry-dock ruling), so HOS stays as is.
+_DA_ADDBACK_LB = re.compile(r'(?i)^(other )?amortization( expense)?( of (intangible assets?|acquired intangible assets?|acquisition[- ]related intangibles?|other intangible assets?|customer relationships?))?$')
+
+
+def da_amort_addbacks(f, tag, rep, ln, label):
+    """The other valued amortization add-backs printed on the operating section of the CF report of a served depreciation line; [] when
+    the served line's label already names amortization or the data point has no such lines. Pure."""
+    if not f or re.search(r'(?i)amortiz', label or ''): return []
+    L, arcs = parse(f)
+    cf = [l for l in L if l['rep'] == rep]
+    top = next((l['ln'] for l in cf if l['tag'] == 'NetCashProvidedByUsedInOperatingActivities'), None)
+    if top is None: return []
+    inside = {c for g in arcs.get(tag, {}).values() for c, _ in g}
+    return [l for l in cf if l['ln'] < top and l['ln'] != ln and l['val'] is not None and l['val'] > 0 and l['tag'] not in inside
+            and (_DA_ADDBACK_LB.match((l['lb'] or '').strip()) or re.match(r'^(AmortizationOfIntangibleAssets|AdjustmentForAmortization|Amortization)$', l['tag']))
+            and not resolve_is.NOT_DA.search(l['lb'] or '') and not resolve_is.CAPSW.search((l['lb'] or '') + l['tag'])]
+
+
 _COMBINED_SERVE_SKIP = {'other_income_expense_net', 'dividends_paid', 'operating_expenses', 'comprehensive_income'}
 
 
@@ -2681,6 +2721,64 @@ def _x151_total_holds_cor(r, c, f):
     return bool(re.match(r'(?i)^total\b', lb.strip())) and all(a == rep and b < ln for _, a, b in cps)
 
 
+# X162 (.104, identity re-prove 2026-12-22, gross_profit class): cost of revenue by FACE STRUCTURE. When the income statement prints
+# a revenue line and a gross-profit line, revenue - gross profit as printed is the cost of revenue, and it is the sum of every valued
+# line printed between the two (a calc parent of other lines in the set counts once, never parent + children; a 'Total ...' line
+# equal to the lines above it is that parent). A served cost_of_revenue that does not tie to revenue - gross profit is re-served
+# from those lines only when their sum DOES tie (exact identity, or no change). Never when the lines are only D&A (X151 f) and
+# never a line whose own label misfits the role (X145, common/role_label.py, applied to the lines the serving did not hold).
+_X162_SKIP_TAG = re.compile(r'Abstract$|Member$|^GrossProfit$')
+
+
+def _x162_candidates(L, arcs, rl, gl):
+    raw = [l for l in L if l['rep'] == rl['rep'] and rl['ln'] < l['ln'] < gl['ln'] and l['val'] is not None and not _X162_SKIP_TAG.search(l['tag'])]
+    by = {l['tag']: l for l in raw}
+    drop = set()
+    for i, l in enumerate(raw):
+        kids = [c for c, _ in (children(arcs, l['tag'], by) or []) if c in by and c != l['tag']]
+        if len(kids) >= 2: drop.add(l['tag']); continue
+        prev = [p for p in raw[:i] if p['tag'] not in drop]
+        if len(prev) >= 2 and re.match(r'(?i)total\b', l['lb'] or ''):
+            for k in range(len(prev) - 1):
+                s = sum((p['val'] for p in prev[k:]), D(0))
+                if abs(s - l['val']) <= tol(s, l['val']): drop.add(l['tag']); break
+    return [l for l in raw if l['tag'] not in drop]
+
+
+def apply_cor_face_structure(rows, filings=()):
+    from scrooner_pipeline.common import role_label
+    F = {f['a']: f for f in filings}
+    rev = {(r['accession'], r['period_end']): r for r in rows if r['data_point'] == 'revenue' and (r.get('column') or 'own') == 'own' and r.get('status') in ('mapped', 'component_sum') and r.get('value') is not None}
+    parsed = {}
+    for r in rows:
+        if r['data_point'] != 'cost_of_revenue' or (r.get('column') or 'own') != 'own' or r.get('status') not in ('mapped', 'component_sum') or r.get('value') is None: continue
+        f, rv = F.get(r['accession']), rev.get((r['accession'], r['period_end']))
+        if not f or not rv: continue
+        if r['accession'] not in parsed:
+            L, arcs = parse(f); parsed[r['accession']] = (face(L, 'IS'), arcs)
+        fl, arcs = parsed[r['accession']]
+        gl = next((l for l in fl if l['val'] is not None and l['tag'] == 'GrossProfit'), None)
+        if gl is None: continue
+        rl = [l for l in fl if l['val'] is not None and l['ln'] < gl['ln'] and l['val'] == D(rv['value'])]
+        if not rl: continue
+        rl = rl[-1]
+        want = rl['val'] - gl['val']
+        if want <= 0 or abs(D(r['value']) - want) <= tol(r['value'], want): continue
+        cand = _x162_candidates(fl, arcs, rl, gl)
+        if not cand or abs(sum((l['val'] for l in cand), D(0)) - want) > tol(want, *[l['val'] for l in cand]): continue
+        if all(_X151_DA.search(l['tag']) and 'Excluding' not in l['tag'] for l in cand): continue
+        held = {t for t, _ in _x148_lines(r)}
+        if any(l['tag'] not in held and role_label.label_misfit('cost_of_revenue', l['lb']) for l in cand): continue
+        old = (r.get('why') or '')[:100]
+        r.update(status='mapped' if len(cand) == 1 else 'component_sum', value=want, tags='+'.join(l['tag'] for l in cand),
+                 r_page='+'.join(sorted({f"R{l['rep']}.htm" for l in cand})),
+                 nodes='; '.join(f"{l['tag']}={l['val']} [R{l['rep']}.htm:{l['ln']}]" for l in cand)
+                 + f" | why: X162: revenue {rl['val']} - printed gross profit {gl['val']} = {want} = every line printed between them (was {old})",
+                 why=f"X162: cost of revenue is every line printed between revenue (R{rl['rep']}:{rl['ln']}) and gross profit (R{gl['rep']}:{gl['ln']})")
+        r['flags'] = ';'.join([x for x in (r.get('flags') or '').split(';') if x and not x.startswith(('derived:', 'combined:', 'as_printed'))] + ['cor_face_structure'])
+    return rows
+
+
 def apply_opex_structure_guard(rows, filings=()):
     col = lambda r: r.get('column') or 'own'
     F = {f['a']: f for f in filings}
@@ -2747,6 +2845,16 @@ def apply_combined_badged_lines(rows, filings):
             continue
         badge = _combined_badge(dp, label)
         if not badge.startswith('combined:'): continue
+        extra = da_amort_addbacks(F[r['accession']], tag, rep, ln, label) if dp == 'depreciation_and_amortization' else []   # X153
+        if extra:
+            r.update(status='component_sum', value=v + sum(l['val'] for l in extra), tags='+'.join([tag] + [l['tag'] for l in extra]),
+                     nodes='; '.join([f"{tag}={standard_inputs._plain(num)} [R{rep}.htm:{ln}]"] + [f"{l['tag']}={standard_inputs._plain(l['val'])} [R{l['rep']}.htm:{l['ln']}]" for l in extra]),
+                     why=f"D&A = the printed depreciation line '{label}' plus the amortization add-back(s) of the same operating section "
+                         + ', '.join(f"'{l['lb']}'" for l in extra) + " (X153, extends X143: one line of several printed lines of the role)")
+            r['flags'] = ';'.join([x for x in (r.get('flags') or '').split(';')
+                                   if x and x not in ('label_beyond', 'only_combined', 'only_combined_years', 'only_combined_row')]
+                                  + [_combined_badge(dp, ' plus '.join([label] + [(l['lb'] or '').strip() for l in extra]))])
+            continue
         sibs = role_siblings(F[r['accession']], dp, tag, rep, ln)
         if sibs:   # .99: one of several printed lines of the role and no total: a part, never the data point
             r['why'] = (r.get('why') or '') + (f" | X143: '{label}' is one of several printed {dp} lines (also "
@@ -3315,6 +3423,7 @@ if __name__ == '__main__':
     rows = apply_other_income_band(rows, filings)   # X134 (.93)
     rows = apply_combined_band_and_dividends(rows)   # X141: after X134 (a band it can split is split first)
     rows = apply_cash_less_restricted(rows, notefacts, filings)   # X135 (.93)
+    rows = apply_cor_face_structure(rows, filings)   # X162 (.104): before X151, so the guard sees the corrected cost of revenue
     rows = apply_opex_structure_guard(rows, filings)   # X151 (.100): before X143 and the reads
     rows = apply_combined_badged_lines(rows, filings)   # X143 (.96): before the reads, so a read's old 'HIDE line_presented_combined' is reversed (filing_reads)
     import filing_reads   # reviewed full-10-K reads (rules/filing_read_cells.csv): last, the resolver's own agreeing XBRL node always stays (X109)

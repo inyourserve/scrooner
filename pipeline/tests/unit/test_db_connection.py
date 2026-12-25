@@ -154,3 +154,28 @@ def test_all_three_failing_nightly_writes_go_through_the_reconnecting_helper():
 
     for module in (plausibility_check, timeseries_check, snapshot):
         assert "run_write_with_reconnect(" in inspect.getsource(module), module.__name__
+
+
+def test_pgoptions_statement_timeout_is_issued_in_session(
+    isolated_database_url, monkeypatch
+):
+    """2026-12-25 audit row 17: the pooler drops PGOPTIONS startup parameters, so programs started with a 15 minute
+    timeout ran under the pooler's 2 minutes. The pooler is simulated by an explicit startup `options`, which overrides
+    the PGOPTIONS environment the way the pooler's own default does. Fails without apply_session_timeout."""
+    from scrooner_pipeline.db import connection as dbc
+
+    real = psycopg.connect
+    monkeypatch.setenv(
+        "PGOPTIONS",
+        "-c default_transaction_read_only=on -c statement_timeout=900000",
+    )
+    monkeypatch.setattr(
+        dbc.psycopg,
+        "connect",
+        lambda _url, **kw: real(
+            isolated_database_url, options="-c statement_timeout=120000"
+        ),
+    )
+    with dbc.get_connection() as conn:
+        conn.rollback()  # a later rollback must not undo the setting
+        assert conn.execute("show statement_timeout").fetchone()[0] == "15min"

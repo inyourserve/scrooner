@@ -144,16 +144,16 @@ The FSN-era total-debt rule is the release-prep lane (era_detect → assemble_fs
 <!-- BEGIN GENERATED: tag library rows (build_library.py from library.csv, resolver-all110-.95). Do not edit by hand: the next build rewrites this block. -->
 ## From the tag library (generated)
 
-Resolver resolver-all110-.95. 40 elements named in this card have library knowledge; the 30 most served are below. Every element: `data-team/tags/library/library.csv` or `browser.html`.
+Resolver resolver-all110-.95. 43 elements named in this card have library knowledge; the 30 most served are below. Every element: `data-team/tags/library/library.csv` or `browser.html`.
 
 ### `LiabilitiesCurrent`
 - **Meaning:** Liabilities, Current (us-gaap, instant, credit). Total obligations incurred as part of normal operations that are expected to be paid during the following twelve months or within one business cycle, if longer.
-- **Data point definition:** current_liabilities: Total current liabilities as printed on a classified balance sheet. [not applicable: bank,insurer,bdc]; stockholders_equity: Equity attributable to the parent at period end. (+1 more)
-- **Data point:** current_liabilities; total_liabilities; stockholders_equity
+- **Data point definition:** current_liabilities: Total current liabilities as printed on a classified balance sheet. [not applicable: bank,insurer,bdc]; stockholders_equity: Equity attributable to the parent at period end. (+2 more)
+- **Data point:** current_liabilities; total_liabilities; stockholders_equity; total_assets
 - **Rules:** X39; C03; C09; B01; B04; resolver functions resolve; regions; resolve_family
-- **Evidence:** 589 companies, 8524 served, 32338 proven, 200 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P07 line_double_count: 30 open hit(s) at 3 companies, e.g. EPD current_liabilities 2014-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P07 (30)
+- **Evidence:** 3903 companies, 42804 served, 32338 proven, 225 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 112 open hit(s) at 11 companies, e.g. DKL current_liabilities 2014-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (112)
 - **Deprecation:** replaces EquityMethodInvestmentSummarizedFinancialInformationCurrentLiabilities@2020; FreshStartAdjustmentIncreaseDecreaseCurrentLiabilities@2021; PostconfirmationCurrentLiabilities@2021; PreconfirmationCurrentLiabilities@2021 (+3 more)
 
 ### `Liabilities`
@@ -161,9 +161,9 @@ Resolver resolver-all110-.95. 40 elements named in this card have library knowle
 - **Data point definition:** stockholders_equity: Equity attributable to the parent at period end.; total_liabilities: Total liabilities as printed.
 - **Data point:** total_liabilities; stockholders_equity
 - **Rules:** C03; F02; B25; resolver functions resolve; run; apply_tl_corroboration
-- **Evidence:** 544 companies, 5753 served, 29466 proven, 151 certified cells; last verified 2026-11-15
-- **Known problems:** filer XBRL error 0000101829-20-000013: RTX (UTX) FY2019 10-K utx-20191231.htm consolidated balance sheet prints Total Liabilities 95,390 (2018: 93,492);  the XBRL tags only the 2018 value (R4.htm show; pattern P07 line_double_count: 18 open hit(s) at 2 companies, e.g. KKR stockholders_equity 2016-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P07 (18)
+- **Evidence:** 4296 companies, 37519 served, 29466 proven, 176 certified cells; last verified 2026-11-15
+- **Known problems:** filer XBRL error 0000101829-20-000013: RTX (UTX) FY2019 10-K utx-20191231.htm consolidated balance sheet prints Total Liabilities 95,390 (2018: 93,492);  the XBRL tags only the 2018 value (R4.htm show; pattern P07 line_double_count: 210 open hit(s) at 23 companies, e.g. AAMI stockholders_equity 2020-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (210)
 - **Deprecation:** replaces EquityMethodInvestmentSummarizedFinancialInformationLiabilities@2020; FreshStartAdjustmentIncreaseDecreaseLiabilities@2021; PostconfirmationLiabilities@2021; PreconfirmationLiabilities@2021 (+4 more)
 
 ### `LongTermDebtNoncurrent`
@@ -171,75 +171,56 @@ Resolver resolver-all110-.95. 40 elements named in this card have library knowle
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
 - **Rules:** D14; resolver functions run
-- **Evidence:** 378 companies, 4315 served, 203 proven, 10 certified cells; last verified 2026-11-15
+- **Evidence:** 1771 companies, 14710 served, 203 proven, 10 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces NonRecourseDebt@2022
-
-### `LongTermDebtAndCapitalLeaseObligations`
-- **Meaning:** Long-Term Debt and Lease Obligation (us-gaap, instant, credit). Amount of long-term debt and lease obligation, classified as noncurrent.
-- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
-- **Data point:** total_debt; total_liabilities
-- **Rules:** none
-- **Evidence:** 188 companies, 2106 served, 40 proven, 5 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
 
 ### `LongTermDebtCurrent`
 - **Meaning:** Long-Term Debt, Current Maturities (us-gaap, instant, credit). Amount, after deduction of unamortized premium (discount) and debt issuance cost, of long-term debt classified as current. Excludes lease obligation.
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
 - **Rules:** D14; resolver functions run
-- **Evidence:** 282 companies, 1971 served, 5 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 1475 companies, 8532 served, 5 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseCurrentMaturitiesOfLongTermDebt@2021; NonRecourseDebt@2022; PostconfirmationCurrentMaturitiesOfLongTermDebt@2021; PreconfirmationCurrentMaturitiesOfLongTermDebt@2021
 
+### `NoninterestExpense`
+- **Meaning:** Noninterest Expense (us-gaap, duration, debit). Total aggregate amount of all noninterest expense.
+- **Data point definition:** noninterest_expense: Total noninterest expense as printed. [not applicable: general,insurer,equity_reit,utility,bdc]; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income. (+3 more)
+- **Data point:** noninterest_expense; operating_expenses; revenue; other_income_expense_net; polarity noninterest_expense:positive; operating_expenses:positive; role noninterest_expense:primary#1; operating_expenses:primary#3
+- **Rules:** C28; I14; I09; I10; I11; I12; I13; resolver functions resolve
+- **Evidence:** 347 companies, 7207 served, 919 proven, 11 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 110 open hit(s) at 5 companies, e.g. BANR noninterest_expense 2014-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (110)
+- **Deprecation:** replaces NoninterestExpenseMember@2013
+
+### `LongTermDebtAndCapitalLeaseObligations`
+- **Meaning:** Long-Term Debt and Lease Obligation (us-gaap, instant, credit). Amount of long-term debt and lease obligation, classified as noncurrent.
+- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
+- **Data point:** total_debt; total_liabilities
+- **Rules:** none
+- **Evidence:** 469 companies, 4417 served, 40 proven, 5 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
 ### `ShortTermBorrowings`
 - **Meaning:** Short-Term Debt (us-gaap, instant, credit). Reflects the total carrying amount as of the balance sheet date of debt having initial terms less than one year or the normal operating cycle, if longer.
-- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
-- **Data point:** total_debt
+- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
+- **Data point:** total_debt; total_liabilities
 - **Rules:** none
-- **Evidence:** 178 companies, 1282 served, 13 proven, 6 certified cells; last verified 2026-11-15
+- **Evidence:** 673 companies, 3681 served, 13 proven, 6 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseShortTermBorrowings@2021; PostconfirmationShortTermBorrowings@2021; PreconfirmationShortTermBorrowings@2021
-
-### `DebtCurrent`
-- **Meaning:** Debt, Current (us-gaap, instant, credit). Amount of debt and lease obligation, classified as current.
-- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
-- **Data point:** total_debt
-- **Rules:** none
-- **Evidence:** 157 companies, 1215 served, 4 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `OtherLiabilitiesNoncurrent`
-- **Meaning:** Other Liabilities, Noncurrent (us-gaap, instant, credit). Amount of liabilities classified as other, due after one year or the normal operating cycle, if longer.
-- **Data point definition:** total_liabilities: Total liabilities as printed.
-- **Data point:** total_liabilities
-- **Rules:** none
-- **Evidence:** 119 companies, 1128 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces DueToAffiliateNoncurrent@2023; DueToEmployeesNoncurrent@2023; DueToOfficersOrStockholdersNoncurrent@2023; DueToOtherRelatedPartiesNoncurrent@2023 (+5 more)
-
-### `NoninterestExpense`
-- **Meaning:** Noninterest Expense (us-gaap, duration, debit). Total aggregate amount of all noninterest expense.
-- **Data point definition:** noninterest_expense: Total noninterest expense as printed. [not applicable: general,insurer,equity_reit,utility,bdc]; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
-- **Data point:** noninterest_expense; operating_expenses; polarity noninterest_expense:positive; operating_expenses:positive; role noninterest_expense:primary#1; operating_expenses:primary#3
-- **Rules:** C28; I14; I09; I10; I11; I12; I13; resolver functions resolve
-- **Evidence:** 37 companies, 798 served, 919 proven, 11 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces NoninterestExpenseMember@2013
 
 ### `FinanceLeaseLiability`
 - **Meaning:** Finance Lease, Liability (us-gaap, instant, credit). Present value of lessee's discounted obligation for lease payments from finance lease.
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
 - **Data point:** total_debt
 - **Rules:** X57
-- **Evidence:** 153 companies, 693 served, 22 proven, 3 certified cells; last verified 2026-11-15
+- **Evidence:** 717 companies, 2856 served, 22 proven, 3 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -248,26 +229,37 @@ Resolver resolver-all110-.95. 40 elements named in this card have library knowle
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
 - **Rules:** D11; resolver functions run
-- **Evidence:** 97 companies, 656 served, 68 proven, 2 certified cells; last verified 2026-11-15
+- **Evidence:** 535 companies, 2796 served, 68 proven, 2 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseLongTermDebt@2021; NonRecourseDebt@2022; PostconfirmationLongTermDebt@2021; PreconfirmationLongTermDebt@2021
+
+### `NotesPayableCurrent`
+- **Meaning:** Notes Payable, Current (us-gaap, instant, credit). Sum of the carrying values as of the balance sheet date of the portions of long-term notes payable due within one year or the operating cycle if longer.
+- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
+- **Data point:** total_debt; total_liabilities
+- **Rules:** none
+- **Evidence:** 749 companies, 2791 served, 0 proven, 2 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaces NotesPayableRelatedPartiesClassifiedCurrent@2023
+
+### `OtherLiabilitiesNoncurrent`
+- **Meaning:** Other Liabilities, Noncurrent (us-gaap, instant, credit). Amount of liabilities classified as other, due after one year or the normal operating cycle, if longer.
+- **Data point definition:** total_liabilities: Total liabilities as printed.
+- **Data point:** total_liabilities
+- **Rules:** none
+- **Evidence:** 321 companies, 2737 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaces DueToAffiliateNoncurrent@2023; DueToEmployeesNoncurrent@2023; DueToOfficersOrStockholdersNoncurrent@2023; DueToOtherRelatedPartiesNoncurrent@2023 (+5 more)
 
 ### `FinanceLeaseLiabilityNoncurrent`
 - **Meaning:** Finance Lease, Liability, Noncurrent (us-gaap, instant, credit). Present value of lessee's discounted obligation for lease payments from finance lease, classified as noncurrent.
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
 - **Rules:** none
-- **Evidence:** 65 companies, 276 served, 4 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `SecuredDebt`
-- **Meaning:** Secured Debt (us-gaap, instant, credit). Carrying value as of the balance sheet date, including the current and noncurrent portions, of collateralized debt obligations (with maturities initially due after one year or beyond the operating cycle, if longer). Such obligations include...
-- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
-- **Data point:** total_debt
-- **Rules:** none
-- **Evidence:** 26 companies, 238 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 659 companies, 2686 served, 4 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -276,157 +268,168 @@ Resolver resolver-all110-.95. 40 elements named in this card have library knowle
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
 - **Data point:** total_debt
 - **Rules:** none
-- **Evidence:** 66 companies, 229 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 666 companies, 2586 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
-### `UnsecuredDebt`
-- **Meaning:** Unsecured Debt (us-gaap, instant, credit). Including the current and noncurrent portions, carrying value as of the balance sheet date of uncollateralized debt obligations (with maturities initially due after one year or beyond the operating cycle if longer).
+### `DebtCurrent`
+- **Meaning:** Debt, Current (us-gaap, instant, credit). Amount of debt and lease obligation, classified as current.
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
 - **Data point:** total_debt
 - **Rules:** none
-- **Evidence:** 21 companies, 175 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 378 companies, 2326 served, 4 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
-
-### `LineOfCredit`
-- **Meaning:** Long-Term Line of Credit (us-gaap, instant, credit). The carrying value as of the balance sheet date of the current and noncurrent portions of long-term obligations drawn from a line of credit, which is a bank's commitment to make loans up to a specific amount. Examples of items that might be...
-- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
-- **Data point:** total_debt
-- **Rules:** none
-- **Evidence:** 21 companies, 150 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreasePostconfirmationCreditFacility@2021; LineOfCreditFacilityAmountOutstanding@2014; PostconfirmationPostconfirmationCreditFacility@2021; PreconfirmationPostconfirmationCreditFacility@2021
-
-### `CapitalLeaseObligationsCurrent`
-- **Meaning:** Capital Lease Obligations, Current (Deprecated 2026) (us-gaap, instant, credit). Amount of capital lease obligation due within one year or the normal operating cycle, if longer.
-- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
-- **Data point:** total_debt
-- **Rules:** none
-- **Evidence:** 40 companies, 140 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseCurrentMaturitiesOfCapitalLeaseObligations@2021; PostconfirmationCurrentMaturitiesOfCapitalLeaseObligations@2021; PreconfirmationCurrentMaturitiesOfCapitalLeaseObligations@2021
-
-### `CommercialPaper`
-- **Meaning:** Commercial Paper (us-gaap, instant, credit). Carrying value as of the balance sheet date of short-term borrowings using unsecured obligations issued by banks, corporations and other borrowers to investors. The maturities of these money market securities generally do not exceed 270 day...
-- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
-- **Data point:** total_debt
-- **Rules:** none
-- **Evidence:** 26 companies, 139 served, 2 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `NotesPayable`
-- **Meaning:** Notes Payable (us-gaap, instant, credit). Including the current and noncurrent portions, aggregate carrying amount of all types of notes payable, as of the balance sheet date, with initial maturities beyond one year or beyond the normal operating cycle, if longer.
-- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
-- **Data point:** total_debt
-- **Rules:** none
-- **Evidence:** 17 companies, 124 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces NotesPayableRelatedPartiesCurrentAndNoncurrent@2023
-
-### `SeniorNotes`
-- **Meaning:** Senior Notes (us-gaap, instant, credit). Including the current and noncurrent portions, carrying value as of the balance sheet date of Notes with the highest claim on the assets of the issuer in case of bankruptcy or liquidation (with maturities initially due after one year or bey...
-- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
-- **Data point:** total_debt
-- **Rules:** none
-- **Evidence:** 17 companies, 117 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `NotesPayableCurrent`
-- **Meaning:** Notes Payable, Current (us-gaap, instant, credit). Sum of the carrying values as of the balance sheet date of the portions of long-term notes payable due within one year or the operating cycle if longer.
-- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
-- **Data point:** total_debt
-- **Rules:** none
-- **Evidence:** 25 companies, 115 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces NotesPayableRelatedPartiesClassifiedCurrent@2023
-
-### `LinesOfCreditCurrent`
-- **Meaning:** Line of Credit, Current (us-gaap, instant, credit). The carrying value as of the balance sheet date of the current portion of long-term obligations drawn from a line of credit, which is a bank's commitment to make loans up to a specific amount. Examples of items that might be included in the...
-- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
-- **Data point:** total_debt
-- **Rules:** none
-- **Evidence:** 21 companies, 103 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `LongTermLineOfCredit`
-- **Meaning:** Long-Term Line of Credit, Noncurrent (us-gaap, instant, credit). The carrying value as of the balance sheet date of the noncurrent portion of long-term obligations drawn from a line of credit, which is a bank's commitment to make loans up to a specific amount. Examples of items that might be included in ...
-- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
-- **Data point:** total_debt; total_liabilities
-- **Rules:** none
-- **Evidence:** 17 companies, 97 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `OtherShortTermBorrowings`
-- **Meaning:** Other Short-Term Borrowings (us-gaap, instant, credit). Amount of borrowings classified as other, maturing within one year or the normal operating cycle, if longer.
-- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
-- **Data point:** total_debt
-- **Rules:** none
-- **Evidence:** 19 companies, 89 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `DebtAndCapitalLeaseObligations`
-- **Meaning:** Debt and Lease Obligation (us-gaap, instant, credit). Amount of short-term and long-term debt and lease obligation.
-- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
-- **Data point:** total_debt
-- **Rules:** none
-- **Evidence:** 12 companies, 80 served, 0 proven, 0 certified cells; last verified 2026-11-02
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces BorrowedFunds@2014
 
 ### `LongTermNotesPayable`
 - **Meaning:** Notes Payable, Noncurrent (us-gaap, instant, credit). Carrying value as of the balance sheet date of notes payable (with maturities initially due after one year or beyond the operating cycle if longer), excluding current portion.
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
 - **Rules:** none
-- **Evidence:** 13 companies, 80 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 492 companies, 1792 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces NotesPayableRelatedPartiesNoncurrent@2023
+
+### `LinesOfCreditCurrent`
+- **Meaning:** Line of Credit, Current (us-gaap, instant, credit). The carrying value as of the balance sheet date of the current portion of long-term obligations drawn from a line of credit, which is a bank's commitment to make loans up to a specific amount. Examples of items that might be included in the...
+- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
+- **Data point:** total_debt; total_liabilities
+- **Rules:** none
+- **Evidence:** 377 companies, 1534 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `LineOfCredit`
+- **Meaning:** Long-Term Line of Credit (us-gaap, instant, credit). The carrying value as of the balance sheet date of the current and noncurrent portions of long-term obligations drawn from a line of credit, which is a bank's commitment to make loans up to a specific amount. Examples of items that might be...
+- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
+- **Data point:** total_debt; total_liabilities
+- **Rules:** none
+- **Evidence:** 238 companies, 1288 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreasePostconfirmationCreditFacility@2021; LineOfCreditFacilityAmountOutstanding@2014; PostconfirmationPostconfirmationCreditFacility@2021; PreconfirmationPostconfirmationCreditFacility@2021
+
+### `ConvertibleNotesPayableCurrent`
+- **Meaning:** Convertible Notes Payable, Current (us-gaap, instant, credit). Carrying value as of the balance sheet date of the portion of long-term debt due within one year or the operating cycle if longer identified as Convertible Notes Payable. Convertible Notes Payable is a written promise to pay a note which ca...
+- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
+- **Data point:** total_debt; total_liabilities
+- **Rules:** none
+- **Evidence:** 392 companies, 1247 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `CapitalLeaseObligationsCurrent`
+- **Meaning:** Capital Lease Obligations, Current (Deprecated 2026) (us-gaap, instant, credit). Amount of capital lease obligation due within one year or the normal operating cycle, if longer.
+- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
+- **Data point:** total_debt
+- **Rules:** none
+- **Evidence:** 329 companies, 1091 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseCurrentMaturitiesOfCapitalLeaseObligations@2021; PostconfirmationCurrentMaturitiesOfCapitalLeaseObligations@2021; PreconfirmationCurrentMaturitiesOfCapitalLeaseObligations@2021
+
+### `LongTermLineOfCredit`
+- **Meaning:** Long-Term Line of Credit, Noncurrent (us-gaap, instant, credit). The carrying value as of the balance sheet date of the noncurrent portion of long-term obligations drawn from a line of credit, which is a bank's commitment to make loans up to a specific amount. Examples of items that might be included in ...
+- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
+- **Data point:** total_debt; total_liabilities
+- **Rules:** none
+- **Evidence:** 225 companies, 1070 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `SecuredDebt`
+- **Meaning:** Secured Debt (us-gaap, instant, credit). Carrying value as of the balance sheet date, including the current and noncurrent portions, of collateralized debt obligations (with maturities initially due after one year or beyond the operating cycle, if longer). Such obligations include...
+- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
+- **Data point:** total_debt; total_liabilities
+- **Rules:** none
+- **Evidence:** 152 companies, 998 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `NotesPayable`
+- **Meaning:** Notes Payable (us-gaap, instant, credit). Including the current and noncurrent portions, aggregate carrying amount of all types of notes payable, as of the balance sheet date, with initial maturities beyond one year or beyond the normal operating cycle, if longer.
+- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
+- **Data point:** total_debt; total_liabilities
+- **Rules:** none
+- **Evidence:** 224 companies, 963 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaces NotesPayableRelatedPartiesCurrentAndNoncurrent@2023
+
+### `SubordinatedDebt`
+- **Meaning:** Subordinated Debt (us-gaap, instant, credit). Including the current and noncurrent portions, carrying value as of the balance sheet date of subordinated debt (with initial maturities beyond one year or beyond the operating cycle if longer). Subordinated debt places a lender in a lien p...
+- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
+- **Data point:** total_debt
+- **Rules:** none
+- **Evidence:** 144 companies, 955 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `AdvancesFromFederalHomeLoanBanks`
+- **Meaning:** Advance from Federal Home Loan Bank (us-gaap, instant, credit). Amount of borrowings as of the balance sheet date from the Federal Home Loan Bank, which are primarily used to cover shortages in the required reserve balance and liquidity shortages.
+- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
+- **Data point:** total_debt
+- **Rules:** none
+- **Evidence:** 106 companies, 722 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaces FederalHomeLoanBankAdvancesMaturitiesSummary@2013; FederalHomeLoanBankAdvancesMaturitiesSummaryByInterestRateType@2012; FederalHomeLoanBankAdvancesMaturitiesSummaryByInterestRateTypeInterestRateRange@2016
+
+### `UnsecuredDebt`
+- **Meaning:** Unsecured Debt (us-gaap, instant, credit). Including the current and noncurrent portions, carrying value as of the balance sheet date of uncollateralized debt obligations (with maturities initially due after one year or beyond the operating cycle if longer).
+- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
+- **Data point:** total_debt; total_liabilities
+- **Rules:** none
+- **Evidence:** 78 companies, 559 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `SeniorNotes`
+- **Meaning:** Senior Notes (us-gaap, instant, credit). Including the current and noncurrent portions, carrying value as of the balance sheet date of Notes with the highest claim on the assets of the issuer in case of bankruptcy or liquidation (with maturities initially due after one year or bey...
+- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
+- **Data point:** total_debt; total_liabilities
+- **Rules:** none
+- **Evidence:** 88 companies, 483 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
 
 ### `OtherLongTermDebtNoncurrent`
 - **Meaning:** Other Long-Term Debt, Noncurrent (us-gaap, instant, credit). Amount of long-term debt classified as other, payable after one year or the operating cycle, if longer.
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
 - **Rules:** none
-- **Evidence:** 17 companies, 64 served, 0 proven, 0 certified cells; last verified 2026-11-02
+- **Evidence:** 136 companies, 424 served, 0 proven, 0 certified cells; last verified 2026-11-02
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
-### `DebtLongtermAndShorttermCombinedAmount`
-- **Meaning:** Debt, Long-Term and Short-Term, Combined Amount (us-gaap, instant, credit). Represents the aggregate of total long-term debt, including current maturities and short-term debt.
-- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
-- **Data point:** total_debt
-- **Rules:** none
-- **Evidence:** 10 companies, 52 served, 83 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities`
-- **Meaning:** Long-Term Debt and Lease Obligation, Including Current Maturities (us-gaap, instant, credit). Amount of long-term debt and lease obligation, including portion classified as current.
-- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest.
-- **Data point:** total_debt
-- **Rules:** none
-- **Evidence:** 6 companies, 48 served, 0 proven, 0 certified cells; last verified 2026-11-02
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `LongTermNotesAndLoans`
-- **Meaning:** Notes and Loans, Noncurrent (us-gaap, instant, credit). Carrying value as of the balance sheet date of all notes and loans payable (with maturities initially due after one year or beyond the operating cycle if longer), excluding current portion.
+### `DebtAndCapitalLeaseObligations`
+- **Meaning:** Debt and Lease Obligation (us-gaap, instant, credit). Amount of short-term and long-term debt and lease obligation.
 - **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
 - **Data point:** total_debt; total_liabilities
 - **Rules:** none
-- **Evidence:** 6 companies, 48 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 65 companies, 422 served, 0 proven, 0 certified cells; last verified 2026-11-02
 - **Known problems:** none recorded
 - **Pattern hits:** none
+- **Deprecation:** replaces BorrowedFunds@2014
+
+### `NotesPayableRelatedPartiesNoncurrent`
+- **Meaning:** Notes Payable, Related Parties, Noncurrent (Deprecated 2023) (us-gaap, instant, credit). The amount for notes payable (written promise to pay), payable to related parties, which are due after one year (or one business cycle).
+- **Data point definition:** total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks;  excludes operating leases and accrued interest. (+1 more)
+- **Data point:** total_debt; total_liabilities
+- **Rules:** none
+- **Evidence:** 170 companies, 415 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaced by LongTermNotesPayable@2023; NotesPayableNoncurrentRelatedPartyTypeExtensibleEnumeration@2023; [RelatedPartyMember@2023; RelatedPartyTransactionsByRelatedPartyAxis]@2023
+
+### `DueToRelatedPartiesCurrent`
+- **Meaning:** Due to Related Parties, Current (Deprecated 2023) (us-gaap, instant, credit). Carrying amount as of the balance sheet date of obligations due all related parties. For classified balance sheets, represents the current portion of such liabilities (due within one year or within the normal operating cycle if longer).
+- **Data point definition:** accounts_payable: Trade accounts payable at period end. [not applicable: bank]; total_debt: Total debt: short- and long-term borrowings incl. current portion, commercial paper, finance and capital leases (face or notes), financing obligations and failed sale-leasebacks (+2 more)
+- **Data point:** accounts_payable; total_debt; total_liabilities
+- **Rules:** none
+- **Evidence:** 128 companies, 396 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** pattern P07 line_double_count: 46 open hit(s) at 14 companies, e.g. AEI accounts_payable 2019-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (46)
+- **Deprecation:** replaced by OtherLiabilitiesCurrent@2023; OtherLiabilityCurrentRelatedPartyTypeExtensibleEnumeration@2023; [RelatedPartyMember@2023; RelatedPartyTransactionsByRelatedPartyAxis]@2023
 <!-- END GENERATED: tag library rows -->

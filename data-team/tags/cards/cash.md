@@ -94,29 +94,29 @@ Resolver resolver-all110-.95. 10 elements named in this card have library knowle
 
 ### `CashAndCashEquivalentsAtCarryingValue`
 - **Meaning:** Cash and Cash Equivalent (us-gaap, instant, debit). Amount of cash and cash equivalent. Cash includes, but is not limited to, currency on hand, demand deposit with financial institution, and account with general characteristic of demand deposit. Cash equivalent includes, but is not limited t...
-- **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
-- **Data point:** cash_and_equivalents; role cash_and_equivalents:primary#1
+- **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.; total_assets: Total assets as printed.
+- **Data point:** cash_and_equivalents; total_assets; role cash_and_equivalents:primary#1
 - **Rules:** B05; B06; B07; B08; family resolve_all.NARROW[cash_and_equivalents]
-- **Evidence:** 662 companies, 6922 served, 22866 proven, 198 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 2 companies, e.g. DELL cash_and_equivalents 2015-01-30 (export) (pattern_hits.csv)
-- **Pattern hits:** P05 (2)
+- **Evidence:** 4223 companies, 37165 served, 22866 proven, 202 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 2 companies, e.g. DELL cash_and_equivalents 2015-01-30 (export) (pattern_hits.csv); pattern P07 line_double_count: 94 open hit(s) at 12 companies, e.g. AIXN cash_and_equivalents 2015-05-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (94); P05 (2)
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseCashAndCashEquivalents@2021; PostconfirmationCashAndCashEquivalents@2021; PreconfirmationCashAndCashEquivalents@2021
 
 ### `CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents`
 - **Meaning:** Cash, Cash Equivalent, Restricted Cash, and Restricted Cash Equivalent, Continuing Operation (us-gaap, instant, debit). Amount of cash and cash equivalent, and cash and cash equivalent restricted to withdrawal or usage; attributable to continuing operation. Cash includes, but is not limited to, currency on hand, demand deposit with financial institution, and...
-- **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
-- **Data point:** cash_and_equivalents; role cash_and_equivalents:primary#6
+- **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.; total_assets: Total assets as printed.
+- **Data point:** cash_and_equivalents; total_assets; role cash_and_equivalents:primary#6
 - **Rules:** B05; B06; B07; B08
-- **Evidence:** 100 companies, 403 served, 666 proven, 8 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P05 comparative_only_year_hidden: 4 open hit(s) at 4 companies, e.g. CRWD cash_and_equivalents 2018-01-31 (export) (pattern_hits.csv)
-- **Pattern hits:** P05 (4)
+- **Evidence:** 694 companies, 1870 served, 666 proven, 10 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P05 comparative_only_year_hidden: 4 open hit(s) at 4 companies, e.g. CRWD cash_and_equivalents 2018-01-31 (export) (pattern_hits.csv); pattern P07 line_double_count: 10 open hit(s) at 2 companies, e.g. BOTY cash_and_equivalents 2022-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (10); P05 (4)
 
 ### `CashAndDueFromBanks`
 - **Meaning:** Cash and Due from Banks (us-gaap, instant, debit). For banks and other depository institutions: Includes cash on hand (currency and coin), cash items in process of collection, noninterest bearing deposits due from other financial institutions (including corporate credit unions), and noninte...
 - **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
 - **Data point:** cash_and_equivalents; role cash_and_equivalents:primary#4
 - **Rules:** B05; B06; B07; B08
-- **Evidence:** 21 companies, 208 served, 91 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 102 companies, 818 served, 91 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -125,16 +125,7 @@ Resolver resolver-all110-.95. 10 elements named in this card have library knowle
 - **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
 - **Data point:** cash_and_equivalents; role cash_and_equivalents:combined#1
 - **Rules:** B05; B06; B07; B08
-- **Evidence:** 5 companies, 18 served, 0 proven, 0 certified cells; last verified 2026-11-02
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `RestrictedCashAndCashEquivalents`
-- **Meaning:** Restricted Cash and Cash Equivalent (us-gaap, instant, debit). Amount of cash and cash equivalent restricted as to withdrawal or usage. Cash includes, but is not limited to, currency on hand, demand deposit with financial institution, and account with general characteristic of demand deposit. Cash equi...
-- **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
-- **Data point:** cash_and_equivalents
-- **Rules:** none
-- **Evidence:** 3 companies, 17 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 20 companies, 92 served, 0 proven, 0 certified cells; last verified 2026-11-02
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -143,7 +134,16 @@ Resolver resolver-all110-.95. 10 elements named in this card have library knowle
 - **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
 - **Data point:** cash_and_equivalents
 - **Rules:** none
-- **Evidence:** 5 companies, 13 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 20 companies, 48 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `RestrictedCashAndCashEquivalents`
+- **Meaning:** Restricted Cash and Cash Equivalent (us-gaap, instant, debit). Amount of cash and cash equivalent restricted as to withdrawal or usage. Cash includes, but is not limited to, currency on hand, demand deposit with financial institution, and account with general characteristic of demand deposit. Cash equi...
+- **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
+- **Data point:** cash_and_equivalents
+- **Rules:** none
+- **Evidence:** 15 companies, 48 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -152,7 +152,7 @@ Resolver resolver-all110-.95. 10 elements named in this card have library knowle
 - **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
 - **Data point:** cash_and_equivalents
 - **Rules:** none
-- **Evidence:** 1 companies, 8 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 3 companies, 10 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -170,16 +170,17 @@ Resolver resolver-all110-.95. 10 elements named in this card have library knowle
 - **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
 - **Data point:** cash_and_equivalents
 - **Rules:** none
-- **Evidence:** 1 companies, 2 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 2 companies, 3 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseRestrictedCashAndCashEquivalentsCurrent@2021; PostconfirmationRestrictedCashAndCashEquivalentsCurrent@2021; PreconfirmationRestrictedCashAndCashEquivalentsCurrent@2021
 
 ### `CashAndCashEquivalentsFairValueDisclosure`
 - **Meaning:** Cash and Cash Equivalents, Fair Value Disclosure (us-gaap, instant, debit). Fair value portion of currency on hand as well as demand deposits with banks or financial institutions. Includes other kinds of accounts that have the general characteristics of demand deposits. Also includes short-term, highly liquid inves...
-- **Data point:** none (the resolver never serves it)
+- **Data point definition:** total_assets: Total assets as printed.
+- **Data point:** total_assets
 - **Rules:** none
-- **Evidence:** 0 companies, 0 served, 0 proven, 0 certified cells; last verified 2026-11-02
+- **Evidence:** 1 companies, 1 served, 0 proven, 0 certified cells; last verified 2026-11-02
 - **Known problems:** none recorded
 - **Pattern hits:** none
 <!-- END GENERATED: tag library rows -->

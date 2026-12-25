@@ -72,7 +72,7 @@ def test_hide_class_values_match_the_classes_apply_display_assigns():
     listed = _effective_hide_classes()
     assert listed == set(cds.HIDE_CLASSES)
     # HIDE_ELIGIBLE's values are a subset; verified_absent is assigned directly by apply_display
-    assert set(t100.HIDE_ELIGIBLE.values()) | {t100.HC_VERIFIED_ABSENT} == listed
+    assert set(t100.HIDE_ELIGIBLE.values()) | {t100.HC_VERIFIED_ABSENT, t100.HC_NON_USD} == listed
 
 
 def test_state_rows_grain_hide_class_and_out():
@@ -541,3 +541,104 @@ def test_every_open_cell_carries_a_reason():
     assert ev["sga_expense"].startswith("blank:no_docmap: nothing served")
     assert ev["cfo"].startswith("proof_disagrees: ")
     assert ev["ppe_net"] == "kept as written"
+
+
+def test_a_split_rebased_badge_is_never_put_on_an_as_printed_value():
+    """Coordinator 2026-12-25: LRCX weighted_basic_shares FY2019 was shown at the printed 152,478,000 under the badge
+    derived:split_rebased(10, ...), because the display write read the CURRENT resolver row (re-based 1,524,780,000)
+    while canonical_fact still held an older serving. The badge must describe the shown value: a split-rebased row whose
+    re-based value is not the shown value opens the cell; the re-based value keeps it shown."""
+    from datetime import date
+
+    why = (
+        "WeightedAverageNumberOfSharesOutstandingBasic=152478000.0000 [R2.htm:16] | why: IS face "
+        "WeightedAverageNumberOfSharesOutstandingBasic; split basis (X142): filed 2019-08-20 before 1 stock split(s) "
+        "(10-for-1 between 2024-08-29 and 2025-08-11 [pair:weighted_basic_shares:0000707549-24-000106>"
+        "0000707549-26-000037]): the mapped value 152478000 x 10 = 1524780000 on the post-split basis (derived; EPS is "
+        "never scaled)"
+    )
+    row = {
+        "decision": "derived_not_printed",
+        "flags": "roles;split_basis_derived",
+        "nodes": why,
+        "locator": "",
+        "value": "1524780000",
+    }
+    steps = {("T", "weighted_basic_shares"): [(date(2019, 6, 30), row)]}
+    kw = dict(
+        _sector="general",
+        tag="WeightedAverageNumberOfSharesOutstandingBasic",
+        parts="WeightedAverageNumberOfSharesOutstandingBasic=152478000@0000707549-19-000124#R2",
+    )
+    stale = _cell(
+        1,
+        "weighted_basic_shares",
+        "2019-06-30",
+        t100.SHOWN_VALUE,
+        shown_value="152478000",
+        **kw,
+    )
+    fresh = _cell(
+        1,
+        "weighted_basic_shares",
+        "2019-06-30",
+        t100.SHOWN_VALUE,
+        shown_value="1524780000",
+        **kw,
+    )
+    t100.attach_badges([stale, fresh], steps)
+    assert fresh["display"] == t100.SHOWN_VALUE
+    assert fresh["_badge"].startswith("derived:split_rebased(10, ")
+    assert (stale["display"], stale["reason_code"], stale["badge"]) == (
+        t100.OPEN,
+        t100.NO_REGISTRY_STEP,
+        "",
+    )
+    assert "stale_value: shown 152478000, resolver derived_not_printed value 1524780000" in stale["reason"]
+
+
+def test_a_cell_whose_current_resolver_row_has_no_value_is_not_shown_with_an_older_value():
+    """Coordinator 2026-12-25: GM depreciation_amortization FY2018-25 and CTAS cost_of_revenue FY2017-18 stayed SHOWN_VALUE
+    with the older canonical value under the badge combined:<label>, after the resolver turned the rows into decision
+    combined (no value). The badge describes the value beside it: a combined row with no value opens the cell; a mapped
+    row whose value is the shown value keeps it shown, whatever the badge."""
+    from datetime import date
+
+    combined = {
+        "decision": "combined",
+        "flags": "core;hint_ranked;label_beyond;only_combined;only_combined_years;role_siblings",
+        "nodes": "",
+        "locator": "",
+        "value": "",
+    }
+    mapped = dict(combined, decision="mapped", flags="", value="635312000")
+    steps = {
+        ("T", "cost_of_revenue"): [(date(2017, 5, 31), combined), (date(2018, 5, 31), mapped)]
+    }
+    kw = dict(_sector="general", tag="CostOfOtherServices", parts="")
+    old = _cell(1, "cost_of_revenue", "2017-05-31", t100.SHOWN_VALUE, shown_value="635312000", **kw)
+    ok = _cell(1, "cost_of_revenue", "2018-05-31", t100.SHOWN_VALUE, shown_value="635312000", **kw)
+    stale_mapped = _cell(1, "cost_of_revenue", "2018-05-31", t100.SHOWN_VALUE, shown_value="1", **kw)
+    t100.attach_badges([old, ok, stale_mapped], steps)
+    assert (old["display"], old["badge"], old["reason_code"]) == (t100.OPEN, "", t100.NO_REGISTRY_STEP)
+    assert "decision combined carries no value" in old["reason"]
+    assert ok["display"] == t100.SHOWN_VALUE and ok["badge"]
+    assert stale_mapped["display"] == t100.OPEN
+
+
+def test_writer_invalidates_each_rewritten_company_certificate_cells(db):
+    # coordinator 2026-12-25 (MA other income: certified values changed under the same accession): after a company's display
+    # rewrite the writer calls analytics.invalidate_display_cell_certificates(company) (0141/0146 stamp the stale cells), so
+    # no certified badge sits on a changed value; one shared place, never by hand. A stub records the calls here.
+    cells = [_cell(1, "revenue", "2024-12-31", t100.SHOWN_VALUE), _cell(2, "revenue", "2024-12-31", t100.SHOWN_VALUE)]
+    # no function (before 0132): the writer still writes, and calls nothing
+    assert cds.write_display_state(db, cds.state_rows(cells, [], "r0", None)).cert_invalidated == 0
+    db.execute("create table analytics.zz_invalidate_calls (company_id bigint)")
+    db.execute(
+        "create function analytics.invalidate_display_cell_certificates(p_company_id bigint default null) returns bigint "
+        "language sql as $$ insert into analytics.zz_invalidate_calls values (p_company_id); select 2::bigint $$"
+    )
+    db.commit()
+    written = cds.write_display_state(db, cds.state_rows(cells, [], "r1", None))
+    assert written.cert_invalidated == 4
+    assert db.execute("select company_id from analytics.zz_invalidate_calls order by 1").fetchall() == [(1,), (2,)]

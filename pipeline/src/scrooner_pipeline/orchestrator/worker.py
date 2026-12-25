@@ -26,7 +26,13 @@ from typing import Any, Protocol
 
 import psycopg
 
-from .store import MAX_ATTEMPTS, STAGE_NAMES, STAGE_ORDER, stage_index
+from .store import (
+    INFRA_ERROR_CLASSES,
+    MAX_ATTEMPTS,
+    STAGE_NAMES,
+    STAGE_ORDER,
+    stage_index,
+)
 
 # a stage (the flow of a large company, JPM about 50 minutes) can run longer than a short lease; another worker's reap_expired then
 # re-queued an item that was still running (MS, 2026-11-29). A crashed worker's item waits this long; workflow jobs time out at 6 h.
@@ -55,6 +61,10 @@ def is_proof_only(versions: Any) -> bool:
     if isinstance(versions, list):
         return any(is_proof_only(v) for v in versions)
     return False
+
+
+class LeaseLost(Exception):
+    """This worker no longer owns the item (its lease expired and another worker reaped or re-claimed it): write nothing."""
 
 
 class StageError(Exception):
@@ -107,6 +117,9 @@ class Item:
     versions: dict[str, Any]
     dry_run: bool
     attempts: int
+    locked_by: str | None = (
+        None  # the worker that claimed it; every later write requires it still to hold the item
+    )
 
 
 class Runner(Protocol):
@@ -128,7 +141,7 @@ with c as (
 update ops.work_item w set status = 'running', locked_by = %(who)s, updated_at = now(),
        lease_expires_at = now() + make_interval(secs => %(lease)s)
 from c where w.id = c.id
-returning w.id, w.cik, w.from_stage, w.causes, w.versions, w.dry_run, w.attempts
+returning w.id, w.cik, w.from_stage, w.causes, w.versions, w.dry_run, w.attempts, w.locked_by
 """
 # An open dead letter blocks its company until its owner resolves it, EXCEPT an infrastructure one (transient error or
 # expired lease, nothing wrong with the company's data) against an item planned AFTER it: a new event (a canary, a new
@@ -137,7 +150,7 @@ returning w.id, w.cik, w.from_stage, w.causes, w.versions, w.dry_run, w.attempts
 # 50606996192). The sweep still skips dead-lettered companies (planner.sweep), so this is never a retry loop.
 DEAD_LETTER_OPEN = (
     "not exists (select 1 from ops.work_dead_letter d where d.cik = w.cik and d.resolved_at is null"
-    " and not (d.error_class in ('transient', 'lease_expired') and w.created_at > d.created_at))"
+    f" and not (d.error_class in {INFRA_ERROR_CLASSES} and w.created_at > d.created_at))"
 )
 _STAGE1_DONE = "exists (select 1 from ops.work_item_stage s where s.work_item_id = w.id and s.stage = 1)"
 FILTER_SHARD = f"w.from_stage <> 1 or {_STAGE1_DONE}"
@@ -358,10 +371,35 @@ def claim(
     return Item(*row)
 
 
+def _update_owned(conn, item: Item, assignments: str, params: tuple = ()) -> str | None:
+    """Release or re-status a claimed item, only while this worker still holds it. None = applied."""
+    rows: list[int] = []
+    res = _guarded(
+        conn,
+        item.id,
+        lambda: rows.append(
+            conn.execute(
+                f"update ops.work_item set {assignments}, updated_at = now() where id = %s and locked_by is not distinct from %s",
+                (*params, item.id, item.locked_by),
+            ).rowcount
+        ),
+    )
+    if res is None and not rows[0]:
+        return "lease_lost"
+    return res
+
+
 def _checkpoint(
     conn, item: Item, stage: int, res: StageResult, lease_s: int = LEASE_SECONDS
 ) -> None:
     with conn.transaction():
+        # first, so a lost lease writes no stage row (the row lock also holds off a concurrent reap until commit)
+        if not conn.execute(
+            "update ops.work_item set lease_expires_at = now() + make_interval(secs => %s), updated_at = now() "
+            "where id = %s and locked_by is not distinct from %s",
+            (lease_s, item.id, item.locked_by),
+        ).rowcount:
+            raise LeaseLost(f"work item {item.id}: lease lost at stage {stage}")
         conn.execute(
             """insert into ops.work_item_stage (work_item_id, stage, stage_name, status, attempt, detail)
                values (%s, %s, %s, %s, %s, %s::jsonb)
@@ -375,10 +413,6 @@ def _checkpoint(
                 item.attempts,
                 json.dumps(res.detail, default=str),
             ),
-        )
-        conn.execute(
-            "update ops.work_item set lease_expires_at = now() + make_interval(secs => %s), updated_at = now() where id = %s",
-            (lease_s, item.id),
         )
 
 
@@ -446,7 +480,7 @@ def fail(
     *,
     backoff_base: int = BACKOFF_BASE_SECONDS,
 ) -> str:
-    """Record a failed attempt. Returns 'retry_wait' or 'dead'."""
+    """Record a failed attempt. Returns 'retry_wait' or 'dead' ('superseded' or 'lease_lost': nothing to record)."""
     attempts = item.attempts + 1
     cls = getattr(exc, "error_class", "error")
     transient = isinstance(exc, Transient)
@@ -454,18 +488,15 @@ def fail(
     status = "dead" if dead else "retry_wait"
     delay = backoff_base * 4 ** (attempts - 1)
     conn.rollback()
-    res = _guarded(
+    res = _update_owned(
         conn,
-        item.id,
-        lambda: conn.execute(
-            """update ops.work_item set status = %s, attempts = %s, last_error = %s, error_class = %s, locked_by = null,
-                  lease_expires_at = null, updated_at = now(), finished_at = case when %s then now() else null end,
-                  next_attempt_at = now() + make_interval(secs => %s) where id = %s""",
-            (status, attempts, str(exc)[:4000], cls, dead, delay, item.id),
-        ),
+        item,
+        "status = %s, attempts = %s, last_error = %s, error_class = %s, locked_by = null, lease_expires_at = null, "
+        "finished_at = case when %s then now() else null end, next_attempt_at = now() + make_interval(secs => %s)",
+        (status, attempts, str(exc)[:4000], cls, dead, delay),
     )
-    if res == "superseded":
-        return res  # the company was re-planned meanwhile: this item's labels now live in the queued one
+    if res:
+        return res  # superseded: this item's labels now live in the queued one; lease_lost: another worker owns it
     if dead:
         _dead_letter(conn, item.id, item.cik, stage, cls, str(exc), attempts)
     conn.commit()
@@ -481,11 +512,12 @@ def finish(
     from .store import versions_hash
 
     with conn.transaction():
-        conn.execute(
+        if not conn.execute(
             """update ops.work_item set status = 'done', finished_at = now(), updated_at = now(), locked_by = null,
-                  lease_expires_at = null where id = %s""",
-            (item.id,),
-        )
+                  lease_expires_at = null where id = %s and locked_by is not distinct from %s""",
+            (item.id, item.locked_by),
+        ).rowcount:
+            raise LeaseLost(f"work item {item.id}: lease lost before finish")
         if not item.dry_run:
             if served_versions is not None:
                 conn.execute(
@@ -517,7 +549,7 @@ def run_item(
     only_through: int | None = None,
     backoff_base: int = BACKOFF_BASE_SECONDS,
 ) -> str:
-    """Run one claimed item. Returns done | released | retry_wait | dead."""
+    """Run one claimed item. Returns done | released | retry_wait | dead | superseded | lease_lost | blocked_*."""
     order = STAGE_ORDER[stage_index(item.from_stage) :]
     done = _done_stages(conn, item)
     stage = None
@@ -531,14 +563,10 @@ def run_item(
                     raise
                 _checkpoint(conn, item, stage, res)
             if only_through is not None and stage == only_through:
-                released = _guarded(
+                released = _update_owned(
                     conn,
-                    item.id,
-                    lambda: conn.execute(
-                        "update ops.work_item set status = 'pending', locked_by = null, lease_expires_at = null, "
-                        "updated_at = now() where id = %s",
-                        (item.id,),
-                    ),
+                    item,
+                    "status = 'pending', locked_by = null, lease_expires_at = null",
                 )
                 conn.commit()
                 return released or "released"
@@ -553,20 +581,16 @@ def run_item(
         )
         return "done"
     except Blocked as e:
-        blocked_status, blocked_error = (
-            e.status,
-            str(e)[:4000],
-        )  # bound now: the lambda below must not read the except variable (ruff F821)
-        blocked = _guarded(
+        blocked_status, blocked_error = e.status, str(e)[:4000]
+        blocked = _update_owned(
             conn,
-            item.id,
-            lambda: conn.execute(
-                "update ops.work_item set status = %s, locked_by = null, lease_expires_at = null, updated_at = now(), "
-                "last_error = %s where id = %s",
-                (blocked_status, blocked_error, item.id),
-            ),
+            item,
+            "status = %s, locked_by = null, lease_expires_at = null, last_error = %s",
+            (blocked_status, blocked_error),
         )
         return blocked or blocked_status
+    except LeaseLost:
+        return "lease_lost"
     except StageError as e:
         return fail(conn, item, e, e.stage or stage, backoff_base=backoff_base)
     except (
@@ -605,7 +629,7 @@ def work_loop(
     max_items: int | None = None,
     backoff_base: int = BACKOFF_BASE_SECONDS,
     idle_wait_s: int = 30,
-    log: Callable[[str], None] = print,
+    log: Callable[[str], None] = lambda m: print(m, flush=True),
 ) -> dict[str, int]:
     """Take items until none is due (or the wall clock / item cap ends the loop). Items waiting in retry_wait are
     waited for while the clock allows, so a transient failure is retried within the same run."""
@@ -618,6 +642,7 @@ def work_loop(
         "blocked_on_ingest": 0,
         "blocked_on_resolver": 0,
         "superseded": 0,
+        "lease_lost": 0,
     }
     who = worker_id()
     n = 0
@@ -674,6 +699,9 @@ def work_loop(
             time.sleep(max(float(nxt), 0) + 1 if nxt > 0 else idle_wait_s)
             continue
         n += 1
+        log(
+            f"work item {item.id} cik {item.cik}: started"
+        )  # a stage can run for an hour; show it is alive
         out = run_item(
             conn,
             item,

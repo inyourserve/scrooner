@@ -1,4 +1,5 @@
 import csv
+import logging
 import secrets
 from collections import Counter, defaultdict
 from datetime import date
@@ -19,7 +20,7 @@ from django.utils.encoding import force_str
 from django.utils.http import urlsafe_base64_decode
 from django.views.decorators.http import require_POST
 
-from . import audit, bulk, outcomes, stats
+from . import audit, bulk, handoff, outcomes, stats
 from .filing_view import as_date, load_filing_view
 from .forms import AdditionForm, BatchForm, CustomFieldForm, MappingReviewForm, ProposalForm, VerdictForm
 from .models import (Addition, Adjudication, BatchAssignment, BatchCell, CompanyAssignment, CompanySignoff, CustomField,
@@ -29,10 +30,12 @@ from .roles import (ADMIN, LEAD, REVIEWER, admin_required, export_required, is_l
                     role_of)
 from .models_quality import place_gold
 from .sampling import draw, split_reviewers
+from .views_changes import attach_statement_badges
 from .views_quality import cell_thread_context
 from .warehouse import (STATEMENT_ORDER, STATEMENT_SHORT, Warehouse, WarehouseUnavailable, cell_key, population_sha, sec_links)
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
 SERVED_CACHE_SECONDS = 300
 
 
@@ -160,7 +163,8 @@ def home(request):
     error = None
     if mine:
         try:
-            served = {row["company_id"]: row["served_cells"] for row in _served_companies()}
+            ids = [a.company_id for a in mine]
+            served = {row["company_id"]: row["served_cells"] for row in _wh().served_companies(company_ids=ids)}
         except WarehouseUnavailable as exc:
             error = str(exc)
         progress = outcomes.company_progress([a.company_id for a in mine], served)
@@ -191,9 +195,16 @@ def home(request):
             if cell is not None:
                 resume["cell"] = cell
                 resume["cell_url"] = reverse("review:cell", args=[cell["company_id"], cell["data_point"], cell["grain"], cell["period_end"].isoformat()])
+    open_items = _my_open_items(request.user, lq)
+    for change in handoff.open_change_rows(request.user):
+        item = change["item"]
+        open_items.append({"kind": change["label"], "css": f"tone-{change['tone']}", "when": item.created_at,
+                           "what": f"{item.ticker or item.company_id} · {change['kind_label']} · {item.label}",
+                           "url": reverse("review:changes") + f"#ch-{item.pk}"})
+    open_items.sort(key=lambda i: i["when"], reverse=True)
     return render(request, "review/home.html", {
-        "assigned": rows, "pending_batch": len(pending), "error": error, "resume": resume,
-        "open_items": _my_open_items(request.user, lq)[:20],
+        "assigned": rows, "pending_batch": len(pending), "error": error, "resume": resume, "lead_gate": handoff.lead_gate(),
+        "open_items": open_items[:20],
         "lead_waiting": sum(len(v) for v in lq.values()) if is_lead(request.user) else None,
     })
 
@@ -445,6 +456,13 @@ def company(request, company_id):
             # same rule as the rv-td-differs highlight in company/statements.html (cell_differs)
             for st in statements:
                 st["rows"] = [r for r in st["rows"] if r["differs"]]
+    if view_name in ("statements", "unmapped") and context.get("view") and context.get("filing"):
+        try:
+            badges = handoff.company_badges(request.user, lead, company_id)
+        except Exception:  # noqa: BLE001 - badges are a hint; the statements must render without them
+            logger.exception("change badges failed for company %s", company_id)
+        else:
+            attach_statement_badges(context["view"]["statements"], badges, context["filing"]["accession"])
     context["line_filter"] = line_filter or "all"
     audit.record(request, "company.view", "company", company_id, view=view_name, filing=accession or "")
     return render(request, "review/company.html", context)
@@ -601,7 +619,10 @@ def cell_review(request, company_id, data_point, grain, period_end):
                 served_value=cell["shown_value"], accession=cell["evidence_accession"] or cell["shown_accession"] or "",
                 pipeline_verdict=cell["pipeline_verdict"] or "", batch=batch, supersedes=previous)
             row.full_clean()
-            row.save()
+            with transaction.atomic():
+                row.save()
+                change = handoff.record_verdict(row, served_proof_id=cell.get("proof_id"))
+            handoff.try_publish([change])
             audit.record(request, "cell.verdict", "cell", f"{company_id}|{data_point}|{grain}|{period}", outcome=row.outcome,
                          reason=row.reason, reviewer_value=row.reviewer_value, id=row.pk, batch=batch.pk if batch else None)
             if batch:
@@ -620,10 +641,15 @@ def cell_review(request, company_id, data_point, grain, period_end):
     if neighbours["report"] and not cell["r_page"]:
         links.update({"r_page": sec_links(cell["cik"], cell["position_accession"] or cell["shown_accession"], neighbours["report"]["r_page"]).get("r_page")})
     audit.record(request, "cell.view", "cell", f"{company_id}|{data_point}|{grain}|{period}")
+    try:
+        cell_change = handoff.company_badges(request.user, lead, company_id)["cells"].get((handoff.base_data_point(data_point), grain, period))
+    except Exception:  # noqa: BLE001 - a hint only
+        logger.exception("change badge failed for cell %s", key)
+        cell_change = None
     return render(request, "review/cell.html", {
         "cell": cell, "served": served, "certificate": certificate, "neighbours": neighbours, "table": table, "links": links, "proof_links": proof_links,
         "form": form, "history": history.order_by("-created_at"), "adjudications": adjudications,
-        "mine": mine, "hide_verdict": hide_verdict, "batch": batch, "is_lead": lead, "company_id": company_id,
+        "mine": mine, "hide_verdict": hide_verdict, "batch": batch, "is_lead": lead, "company_id": company_id, "cell_change": cell_change,
         "thread": cell_thread_context(request, key),
         "dcml": (cell.get("checks") or {}).get("unit_scale", {}).get("dcml") if isinstance(cell.get("checks"), dict) else None,
         "uom": (cell.get("checks") or {}).get("unit_scale", {}).get("uom") if isinstance(cell.get("checks"), dict) else None,
@@ -692,20 +718,26 @@ def fsn_line(request, company_id, accession, report, line):
             obj = MappingReview(**base, our_decision=decision, our_data_point=", ".join(row["data_points"]), reviewer=request.user,
                                 supersedes=previous, **review_form.cleaned_data)
             try:
-                obj.save()
+                with transaction.atomic():
+                    obj.save()
+                    change = handoff.record_mapping_review(obj)
             except ValidationError as exc:
                 review_form.add_error(None, exc)
             else:
+                handoff.try_publish([change])
                 audit.record(request, "mapping.review", "fsn_line", f"{accession}|{report}|{line}", outcome=obj.outcome, id=obj.pk)
                 return redirect(reverse("review:company", args=[company_id]) + f"?filing={accession}#l-{report}-{line}")
         if action == "propose" and proposal_form.is_valid():
             previous = my_proposals.filter(reviewer=request.user).order_by("-created_at", "-id").first()
             obj = MappingProposal(**base, reviewer=request.user, supersedes=previous, **proposal_form.cleaned_data)
             try:
-                obj.save()
+                with transaction.atomic():
+                    obj.save()
+                    change = handoff.record_proposal(obj)
             except ValidationError as exc:
                 proposal_form.add_error(None, exc)
             else:
+                handoff.try_publish([change])
                 audit.record(request, "mapping.propose", "fsn_line", f"{accession}|{report}|{line}", kind=obj.kind, target=obj.target_label, id=obj.pk)
                 return redirect(reverse("review:company", args=[company_id]) + f"?filing={accession}&view=unmapped")
     audit.record(request, "fsn_line.view", "fsn_line", f"{accession}|{report}|{line}")
@@ -714,6 +746,7 @@ def fsn_line(request, company_id, accession, report, line):
         "review_form": review_form, "proposal_form": proposal_form,
         "my_reviews": my_reviews.select_related("reviewer").order_by("-created_at"), "my_proposals": my_proposals.select_related("reviewer").order_by("-created_at"),
         "hide_verdict": _hide_verdict_for(request.user), "company_id": company_id, "is_lead": is_lead(request.user),
+        "lead_gate": handoff.lead_gate(),
     })
 
 
@@ -745,7 +778,7 @@ def addition_new(request, company_id, supersedes_id=None):
     if request.method == "POST" and form.is_valid():
         data = form.cleaned_data
         periods = data["periods"][:1] if previous is not None else data["periods"]
-        created = []
+        created, changes = [], []
         with transaction.atomic():
             group = previous.group if previous is not None else None
             for p in periods:
@@ -760,9 +793,12 @@ def addition_new(request, company_id, supersedes_id=None):
                 row = Addition.objects.create(**kwargs)
                 group = row.group
                 created.append(row)
+                changes.append(handoff.record_addition(row))
         audit.record(request, "addition.create" if previous is None else "addition.revise", "company", company_id,
                      ids=[r.pk for r in created], supersedes=previous.pk if previous else None)
-        messages.success(request, f"Recorded {len(created)} reviewer-added value(s); they go to the lead queue.")
+        handoff.try_publish(changes)
+        where = "the lead queue" if handoff.lead_gate() else "the pipeline's check against the filing (see My changes)"
+        messages.success(request, f"Recorded {len(created)} reviewer-added value(s); they go to {where}.")
         return redirect(reverse("review:company", args=[company_id]) + "?view=additions")
     return render(request, "review/addition_form.html", {"form": form, "company": company_row, "company_id": company_id, "previous": previous})
 

@@ -46,7 +46,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 30 was passed by the tests alone on 2026-12-25 (25 min of pytest, run 51767031354, 4855 passed, job cancelled)
+    timeout-minutes: 45
     # A real Postgres for the DB-backed tests (added 2026-11-03). Before this, every
     # test that needs SCROONER_TEST_DATABASE_URL was skipped in CI (107 of them), so
     # no SQL path had ever run here. Never mark a failing DB test as skipped to get green.
@@ -93,6 +94,14 @@ jobs:
           for migration in pipeline/db/migrations/*.sql; do
             psql --set ON_ERROR_STOP=1 --file "$migration"
           done
+      # scripts/top100_flow.sh is zsh and its test runs it (test_ci_masked_failures.py)
+      - name: Ensure zsh and zstd
+        run: |
+          if ! command -v zsh >/dev/null || ! command -v zstd >/dev/null; then
+            # `apt-get update` took most of 3.5 minutes; try the image's package lists first
+            sudo apt-get install -y -qq --no-install-recommends zsh zstd \
+              || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh zstd; }
+          fi
       # Storage read for the tests that need an archived >5 MB file (tag library.csv, common/repo_archive.py). conftest
       # pins SUPABASE_* to placeholders; only the archived_repo_file fixture reads these. Unset (fork PR): those tests
       # skip with the reason; set but the download fails: they fail.
@@ -248,7 +257,7 @@ jobs:
   advisory-quality:
     name: Advisory formatting, typing, and dependency audits
     runs-on: ubuntu-latest
-    continue-on-error: true
+    continue-on-error: true  # tolerated: advisory job (format, types, audits); the required jobs gate main
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

@@ -26,6 +26,9 @@ on:
         description: "true = scrooner-proof --full (write every cell's verdict: needed when a NEW rule changes verdicts of cells whose stored rows were not selected by the rule-scoped run)"
         type: boolean
         default: false
+      shards:
+        description: "Shards (1-12; company-disjoint). CLAUDE.md: at most 4 for a wide run beside other jobs"
+        default: "12"
       dry_run:
         description: "true = plan only (dry-run items), run nothing"
         type: boolean
@@ -46,6 +49,7 @@ env:
   ONLY_STALE: ${{ inputs.only_stale && '--only-stale' || '' }}
   FULL: ${{ inputs.full && '--full' || '' }}
   DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
+  SHARDS: ${{ inputs.shards || '12' }}
 
 jobs:
   # Deliberately NO wait for FSN writes (decision 2026-11-29, data engineer): this job writes analytics.cell_proof only and reads
@@ -64,6 +68,7 @@ jobs:
           printf '%s' "$RANKS" | grep -Eq '^[0-9]{1,4}-[0-9]{1,4}$' || { echo "::error::bad ranks"; exit 1; }
           printf '%s' "$LABEL" | grep -Eq '^[A-Za-z0-9@+._-]{1,60}$' || { echo "::error::bad label"; exit 1; }
           [ -z "$TICKERS" ] || printf '%s' "$TICKERS" | grep -Eq '^[A-Za-z0-9.,-]+$' || { echo "::error::bad tickers"; exit 1; }
+          printf '%s' "$SHARDS" | grep -Eq '^([1-9]|1[0-2])$' || { echo "::error::shards must be 1-12"; exit 1; }
       - uses: actions/checkout@v4
         with:
           ref: main
@@ -91,6 +96,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+      - name: CI is green for this code (before any production write)
+        if: inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/heavy_job_guard.sh require-green
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -101,10 +111,10 @@ jobs:
       - run: uv sync --project pipeline --locked
       - id: p
         run: |
-          set -eu
+          set -euo pipefail
           export PYTHONPATH=pipeline/src
           BEFORE=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator proof-counts --ranks "$RANKS" ${TICKERS:+--tickers "$TICKERS"} | tail -1)
-          OUT=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator reprove --ranks "$RANKS" --label "$LABEL" --shards 12 ${TICKERS:+--tickers "$TICKERS"} $ONLY_STALE $FULL $DRY | tail -1)
+          OUT=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator reprove --ranks "$RANKS" --label "$LABEL" --shards "$SHARDS" ${TICKERS:+--tickers "$TICKERS"} $ONLY_STALE $FULL $DRY | tail -1)
           echo "pending=$(echo "$OUT" | jq -r .pending_items)" >> "$GITHUB_OUTPUT"
           echo "matrix=$(echo "$OUT" | jq -c .matrix)" >> "$GITHUB_OUTPUT"
           echo "shards=$(echo "$OUT" | jq -r '.matrix.shard | length')" >> "$GITHUB_OUTPUT"
@@ -125,6 +135,8 @@ jobs:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}  # Settings requires it even for a proof (no SEC request is made)
+      # Reviewer Desk status sync after each company's proof (migration 0151); repo variable, off unless set to "on"
+      REVIEW_INTAKE: ${{ vars.REVIEW_INTAKE || 'off' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -135,6 +147,11 @@ jobs:
           key: ${{ runner.os }}-fsn-reads-v1-${{ github.run_id }}
           restore-keys: |
             ${{ runner.os }}-fsn-reads-v1-
+      - name: CI is green for this code (before any production write)
+        if: inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/heavy_job_guard.sh require-green
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -194,6 +211,7 @@ jobs:
           python-version: "3.12"
       - run: uv sync --project pipeline --locked
       - run: |
+          set -euo pipefail
           export PYTHONPATH=pipeline/src
           AFTER=$(uv run --project pipeline python -m scrooner_pipeline.orchestrator proof-counts --ranks "$RANKS" ${TICKERS:+--tickers "$TICKERS"} | tail -1)
           { echo '### Proof verdicts AFTER (newest row per cell)'; echo '```json'; echo "$AFTER" | jq .; echo '```'; echo '```'; uv run --project pipeline python -m scrooner_pipeline.orchestrator report; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -215,7 +233,8 @@ jobs:
     steps:
       - run: |
           set -eu
-          if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].name' | grep -q '^stale-'; then
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].name' > "$RUNNER_TEMP/artifacts.txt"
+          if grep -q '^stale-' "$RUNNER_TEMP/artifacts.txt"; then
             gh workflow run pipeline-orchestrator-reprove.yml --repo "$GITHUB_REPOSITORY" --ref main \
               -f ranks="$RANKS" -f label="$LABEL" -f tickers="$TICKERS" -f only_stale=${{ inputs.only_stale }} -f full=${{ inputs.full }}
             echo "a shard stopped for newer proof rules: dispatched this workflow again on the new main" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -21,11 +21,11 @@ Resolver resolver-all110-.95. 1 elements named in this card have library knowled
 
 ### `SellingGeneralAndAdministrativeExpense`
 - **Meaning:** Selling, General and Administrative Expense (us-gaap, duration, debit). The aggregate total costs related to selling a firm's product and services, as well as all other general and administrative expenses. Direct selling expenses (for example, credit, warranty, and advertising) are expenses that can be directly...
-- **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income. (+4 more)
-- **Data point:** sga_expense; operating_expenses; other_income_expense_net; gross_profit; revenue; polarity sga_expense:positive; role sga_expense:primary#1
+- **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc] (+5 more)
+- **Data point:** sga_expense; operating_expenses; revenue; cost_of_revenue; gross_profit; other_income_expense_net; polarity sga_expense:positive; role sga_expense:primary#1
 - **Rules:** I15; I16; I17; I18; family resolve_all.NARROW[sga_expense]
-- **Evidence:** 376 companies, 6242 served, 3623 proven, 151 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P07 line_double_count: 18 open hit(s) at 2 companies, e.g. LH operating_expenses 2014-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P07 (18)
+- **Evidence:** 1824 companies, 24308 served, 3623 proven, 151 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 102 open hit(s) at 24 companies, e.g. ABVC revenue 2017-09-30 (resolver) (pattern_hits.csv); pattern P08 derived_without_parts: 4 open hit(s) at 1 companies, e.g. TUSK gross_profit 2019-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (102); P08 (4)
 - **Deprecation:** replaces RelatedPartyTransactionSellingGeneralAndAdministrativeExpensesFromTransactionsWithRelatedParty@2023
 <!-- END GENERATED: tag library rows -->

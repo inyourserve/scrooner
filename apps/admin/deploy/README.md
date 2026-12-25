@@ -25,6 +25,11 @@ the read-only warehouse role below.
 | `DJANGO_LOG_LEVEL` | Root log level (default INFO; logs go to stdout) |
 | `ADMIN_DATABASE_URL` | Desk's own Postgres (`default`): accounts, sessions, verdicts, sign-offs, audit. Migrations run here |
 | `WAREHOUSE_DATABASE_URL` | Pipeline data via `review_desk_reader` on the Supabase session pooler (port 5432, `sslmode=require`) |
+| `REVIEW_HANDOFF_DATABASE_URL` | Reviewer changes to the pipeline (`handoff` alias) via role `review_desk_writer`: INSERT on `review.change`, SELECT on `review.change`, `review.change_status`, `review.change_current`, nothing else. Defaults to `WAREHOUSE_DATABASE_URL` (whose read-only role then cannot send: changes stay "Not yet sent"). Django never migrates this alias |
+| `REVIEW_HANDOFF_TIMEOUT_MS` | statement_timeout of each send / status read, clamped 1000..30000 (default 5000) |
+| `REVIEW_HANDOFF_CONN_MAX_AGE` | Seconds a worker keeps its handoff connection (default: `WAREHOUSE_CONN_MAX_AGE`) |
+| `REVIEW_PUBLISH_ENABLED` | `true` (default): reviewer changes are sent to `review.change` right after the save and by `publish_review_changes`. `false`: they stay in the desk outbox, shown as "Not yet sent" |
+| `REVIEW_LEAD_GATE` | `false` (default, founder 2026-12-25): a change goes straight to the pipeline's proof check. `true`: the old flow, sent only after a lead's Wrong adjudication or Confirmed decision |
 | `REVIEW_WAREHOUSE_TIMEOUT_MS` | Per-query warehouse timeout, clamped 1000..30000 (default 25000) |
 | `REVIEW_DESK_BASE_URL` | Public base URL used in invitation emails, no trailing slash |
 | `REVIEW_INVITE_TIMEOUT_DAYS` | Invitation link lifetime in days (default 7) |
@@ -53,6 +58,21 @@ psql "$WAREHOUSE_DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/admin/deploy/check_rea
 
 The staff cockpit pages (`/`, `/coverage/`, `/ops/`) read other tables and will get "permission denied" with this
 role; the hosted instance is the desk only.
+
+## Reviewer changes to the pipeline (feedback loop)
+
+A Wrong verdict, a Wrong mapping review, a mapping proposal or a reviewer addition is written to the desk outbox
+(`review_handoffitem`) with the desk row, then sent as one `insert ... on conflict (desk_item_id) do nothing` into
+`review.change`. The pipeline writes `review.change_status`; reviewers read it on **My changes** (`/review/changes/`)
+and as badges on statement lines and cells. A send that fails (pooler down, role missing) never breaks the save; run
+the retry on a schedule next to the desk:
+
+```bash
+python manage.py publish_review_changes   # idempotent; every 5 minutes is enough; exit 1 when the pipeline refused
+```
+
+The `review` schema and the `review_desk_writer` role come from the pipeline's migration (0151); creating the role's
+password and setting `REVIEW_HANDOFF_DATABASE_URL` is a production change (founder's typed words).
 
 ## First run (in the container shell, `/app/apps/admin`)
 

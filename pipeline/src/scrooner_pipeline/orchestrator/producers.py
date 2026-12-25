@@ -17,6 +17,8 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -367,6 +369,19 @@ def rank_band(rank: int) -> str:
     return f"{lo}+"
 
 
+# canonical_concept names a template data point is written under: the same list as mapper/company_tag_map_plan._candidates
+# (a parity test pins it). Not imported from there: that module loads common.config, whose Settings require env vars the
+# plan job does not set, so the import failed the whole plan step (run 51745958010, 2026-12-25).
+CONCEPT_ALIASES = {
+    "revenue": ["revenue_sanity_resolved"],
+    "revenue_sanity": ["revenue_sanity_resolved"],
+}
+
+
+def concept_candidates(dp: str) -> list[str]:
+    return [dp, dp + "_resolved", *CONCEPT_ALIASES.get(dp, [])]
+
+
 def resolver_served_points(ticker: str, root: Path = ROOT) -> set[str]:
     """Data points the company's current resolver file serves a value for, inside the data window (decision in
     SERVING_DECISIONS, value non-empty, period_end >= DATA_WINDOW_START). Empty when the file is absent."""
@@ -385,6 +400,63 @@ def resolver_served_points(ticker: str, root: Path = ROOT) -> set[str]:
         }
 
 
+END_TOLERANCE_DAYS = 7  # a resolver period_end vs canonical period end_date: the FSN month-end rounding of a 52/53-week year
+VALUE_DRIFT_SQL = """select f.company_id, c.name, p.end_date, f.value
+   from analytics.canonical_fact f join core.period p on p.id = f.period_id
+   join analytics.canonical_concept c on c.id = f.canonical_concept_id
+   where f.company_id = any(%s) and c.name = any(%s) and p.fiscal_period = 'FY' and p.end_date >= %s"""
+
+
+def resolver_fy_rows(
+    ticker: str, root: Path = ROOT
+) -> list[tuple[str, date, str, str]]:
+    """(data_point, period_end, decision, value) of the company's current resolver file, FY rows inside the data window."""
+    import csv
+
+    p = root / f"data-team/tags/line_map/resolver/{ticker}.csv"
+    if not p.is_file():
+        return []
+    with p.open(newline="", encoding="utf-8") as fh:
+        return [
+            (
+                r["data_point"],
+                date.fromisoformat(r["period_end"]),
+                r.get("decision") or "",
+                (r.get("value") or "").strip(),
+            )
+            for r in csv.DictReader(fh)
+            if (r.get("grain") or "FY") in ("FY", "A")
+            and (r.get("period_end") or "") >= DATA_WINDOW_START
+        ]
+
+
+def value_drift(
+    served: dict[str, list[tuple[date, Decimal]]], rows, template: set[str]
+) -> list[str]:
+    """Cells where canonical_fact holds an OLDER serving than the current resolver file says (stage 3 has not re-run since):
+    "dp@end" for (a) a serving row whose value differs from the stored value of the same period (LRCX weighted_basic_shares:
+    the resolver re-based x10, canonical_fact kept the as-printed count) and (b) a `combined` row (the line is the company's
+    own, no value) while a value is still stored (GM depreciation_amortization, CTAS cost_of_revenue). A cell with no stored
+    value is the `missing` check's business. `served`: data_point -> [(period end, value)] under every concept-name candidate."""
+    out = set()
+    for dp, end, decision, value in rows:
+        if dp not in template:
+            continue
+        stored = [
+            v
+            for e, v in served.get(dp, ())
+            if abs((e - end).days) <= END_TOLERANCE_DAYS
+        ]
+        if not stored:
+            continue
+        if decision in SERVING_DECISIONS and value:
+            if all(Decimal(value) != v for v in stored):
+                out.add(f"{dp}@{end}")
+        elif decision == "combined":
+            out.add(f"{dp}@{end}")
+    return sorted(out)
+
+
 def stale_resolves(
     conn: psycopg.Connection,
     members,
@@ -400,9 +472,6 @@ def stale_resolves(
     keyed on (template version, resolver rows sha, the missing data points), so a re-resolve that cannot close a gap with
     the same inputs is never planned again; a new resolver file, template or gap re-opens it. Rank order, at most `cap` NEW
     events per call. Returns {"stale", "events", "missing_points", "by_rank"} (stale counts every lagging member)."""
-    # concept names a data point is written under
-    from scrooner_pipeline.mapper.company_tag_map_plan import _candidates
-
     from .versions import resolver_rows_sha
 
     out: dict[str, Any] = {"stale": 0, "events": 0, "missing_points": 0, "by_rank": {}}
@@ -444,7 +513,8 @@ def stale_resolves(
             tmpl[cid] = (tv, dps)
         for cid, name in _read_capped(conn, CONCEPTS_SQL, (part,), timeout_ms):
             have.setdefault(cid, set()).add(name)
-    stale, new, points = [], 0, 0
+    stored = _stored_values(conn, ids, tmpl, chunk, timeout_ms)
+    stale, new, points, changed_cells = [], 0, 0, 0
     by_rank: dict[str, int] = {}
     for m in cands:
         if m.company_id not in tmpl:
@@ -452,9 +522,19 @@ def stale_resolves(
         tv, dps = tmpl[m.company_id]
         names = have.get(m.company_id, set())
         want = set(dps) & resolver_served_points(m.ticker, root)
-        missing = sorted(d for d in want if not any(c in names for c in _candidates(d)))
-        if not missing:
+        missing = sorted(
+            d for d in want if not any(c in names for c in concept_candidates(d))
+        )
+        changed = (
+            value_drift(
+                stored.get(m.company_id, {}), resolver_fy_rows(m.ticker, root), set(dps)
+            )
+            if stored is not None
+            else []
+        )
+        if not missing and not changed:
             continue
+        changed_cells += len(changed)
         stale.append(m)
         points += len(missing)
         band = rank_band(m.rank)
@@ -471,12 +551,41 @@ def stale_resolves(
                         "template": tv,
                         "resolver_rows": resolver_rows_sha(m.ticker, root),
                         "missing": missing,
+                        **({"changed": changed} if changed else {}),
                     },
                     "from_stage": 3,
                 },
                 source="stale_resolve",
             )
     out.update(stale=len(stale), events=new, missing_points=points, by_rank=by_rank)
+    if changed_cells:
+        out["changed_cells"] = changed_cells
+    return out
+
+
+def _stored_values(conn, ids, tmpl, chunk, timeout_ms):
+    """company_id -> data_point -> [(period end, stored value)] for FY rows of canonical_fact, or None when the database has
+    no value column / core.period (a bare test database): value drift is then not checked."""
+    if (
+        conn.execute("select to_regclass('core.period')").fetchone()[0] is None
+        or not conn.execute(
+            "select 1 from information_schema.columns where table_schema='analytics' and table_name='canonical_fact' "
+            "and column_name='value'"
+        ).fetchone()
+    ):
+        return None
+    dps = sorted({d for _, (_, ds) in tmpl.items() for d in ds})
+    owner = {c: d for d in dps for c in concept_candidates(d)}
+    out: dict[int, dict[str, list]] = {}
+    for i in range(0, len(ids), chunk):
+        for cid, name, end, value in _read_capped(
+            conn,
+            VALUE_DRIFT_SQL,
+            (ids[i : i + chunk], sorted(owner), DATA_WINDOW_START),
+            timeout_ms,
+        ):
+            if value is not None:
+                out.setdefault(cid, {}).setdefault(owner[name], []).append((end, value))
     return out
 
 
@@ -552,6 +661,22 @@ def resolver_missing(conn: psycopg.Connection, members, root: Path = ROOT) -> li
         if m.cik in have_fsn
         and m.ticker.strip()  # no ticker: stage 3 dead-letters it (cohort_no_ticker); a batch slot would be wasted
         and not (root / f"data-team/tags/line_map/resolver/{m.ticker}.csv").is_file()
+    ]
+
+
+def resolver_behind(conn: psycopg.Connection, members, root: Path = ROOT) -> list:
+    """Cohort members whose resolver file was built under an older rules release than the current one, in rank order:
+    they join the resolver batch after the companies with no file, so a rule release reaches every company. The refresh
+    records each company it ran (versions.record_checked), which takes it off this list until the next release. Same
+    annual-filing condition as resolver_missing (the extract reads annual filings only)."""
+    from .versions import behind_rules
+
+    behind = behind_rules({m.ticker for m in members if m.ticker.strip()}, root)
+    have_fsn = annual_ciks(conn, [m.cik for m in members if m.ticker in behind])
+    return [
+        m
+        for m in sorted(members, key=lambda m: m.rank)
+        if m.ticker in behind and m.cik in have_fsn
     ]
 
 

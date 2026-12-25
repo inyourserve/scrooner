@@ -16,6 +16,59 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 PROVE = "pipeline/src/scrooner_pipeline/proof/prove.py"
 LINE_MAP = "data-team/tags/line_map"
+# Rules release each company was last resolved under. A refresh rewrites resolver/<T>.csv only when rows differ (the
+# resolver_version column ignored), so the file's own stamp cannot say "re-resolved, nothing changed": this ledger does.
+RULES_CHECKED = f"{LINE_MAP}/refresh-state/rules_checked.csv"
+
+
+def rules_number(stamp: str | None) -> int | None:
+    """The rules release in a resolver version: 'resolver-all110-.104.d3' or '.104.d3' -> 104 (.dN is a data refresh)."""
+    m = re.search(r"(?:^|-)\.(\d+)(?:\.d\d+)?$", (stamp or "").strip())
+    return int(m.group(1)) if m else None
+
+
+def current_rules(root: Path = ROOT) -> int:
+    """The newest rules release in line_map/CHANGELOG.md."""
+    text = (root / LINE_MAP / "CHANGELOG.md").read_text(encoding="utf-8")
+    found = [int(n) for n in re.findall(r"^\|\s*\.(\d+)(?:\.d\d+)?\s*\|", text, re.M)]
+    if not found:
+        raise RuntimeError("no version row in line_map/CHANGELOG.md")
+    return max(found)
+
+
+def checked_rules(root: Path = ROOT) -> dict[str, int]:
+    p = root / RULES_CHECKED
+    if not p.is_file():
+        return {}
+    with p.open(newline="", encoding="utf-8") as fh:
+        return {r["ticker"]: int(r["rules"]) for r in csv.DictReader(fh)}
+
+
+def record_checked(tickers, rules: int, root: Path = ROOT) -> None:
+    """The resolver refresh ran these companies under release `rules` (whether or not their rows changed)."""
+    have = checked_rules(root)
+    have.update({t: rules for t in tickers})
+    p = root / RULES_CHECKED
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh, lineterminator="\n")
+        w.writerow(("ticker", "rules"))
+        w.writerows(sorted(have.items()))
+
+
+def behind_rules(tickers, root: Path = ROOT) -> set[str]:
+    """Tickers with a resolver file whose newest release (file stamp or ledger) is older than the current rules. A file
+    with an unreadable stamp counts as behind; a ticker without a file is not listed (that is resolver_missing's)."""
+    want, checked, out = current_rules(root), checked_rules(root), set()
+    for t in tickers:
+        p = root / LINE_MAP / "resolver" / f"{t}.csv"
+        if checked.get(t, 0) >= want or not p.is_file():
+            continue
+        with p.open(newline="", encoding="utf-8") as fh:
+            first = next(csv.DictReader(fh), None)
+        if first is None or (rules_number(first.get("resolver_version")) or 0) < want:
+            out.add(t)
+    return out
 
 
 def detector_version(root: Path = ROOT) -> str:

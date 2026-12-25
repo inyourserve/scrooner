@@ -271,11 +271,12 @@ def test_band_sign_follows_pretax_when_no_calc_reaches_the_line_population_audit
            ('IS', 'InterestIncomeExpenseNonoperatingNet', 'Investment income', 10792),
            ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', 'Loss before income taxes', -180115)]
     o = run(smr)['other_income_expense_net']
-    assert o['status'] == 'component_sum' and o['value'] == D(84658), o
+    # ruling 2026-12-25: 'Investment income' (its label does not say interest) is inside the band: 61,031 + 23,627 + 10,792
+    assert o['status'] == 'component_sum' and o['value'] == D(95450), o
     # a band that already foots keeps the filed signs
     smr[2] = smr[2][:3] + (23627,); smr[4] = smr[4][:3] + (-180115 - 0,)
     smr[4] = smr[4][:3] + (-275565 + 61031 + 23627 + 10792,)
-    assert run(smr)['other_income_expense_net']['value'] == D(84658)
+    assert run(smr)['other_income_expense_net']['value'] == D(95450)
 
 
 def test_operating_result_labelled_loss_from_continuing_operations_opens_the_band():
@@ -288,3 +289,73 @@ def test_operating_result_labelled_loss_from_continuing_operations_opens_the_ban
             ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments', 'Net (loss) before income taxes', -339928)]
     o = run(ioni)['other_income_expense_net']
     assert o['value'] == D(26407), o
+
+
+def test_interest_and_other_income_element_labelled_interest_income_is_not_mixed_population_audit_2026_12_21():
+    # AZTA FY2019 (10-K 0001558370-21-016314 R4): 'Interest income' under InterestAndOtherIncome is plain interest income; the band
+    # is 'Loss on extinguishment of debt' -14,339 + 'Other expenses, net' -1,386 = -15,725, not the labelled other line alone
+    azta = [('IS', 'Revenues', 'Total revenue', 334179), ('IS', 'OperatingIncomeLoss', 'Operating loss', -47431),
+            ('IS', 'InterestAndOtherIncome', 'Interest income', 1449), ('IS', 'InterestExpense', 'Interest expense', 22250),
+            ('IS', 'GainsLossesOnExtinguishmentOfDebt', 'Loss on extinguishment of debt', -14339),
+            ('IS', 'OtherNonoperatingIncomeExpense', 'Other expenses, net', -1386),
+            ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', 'Loss before income taxes', -83957)]
+    o = run(azta)['other_income_expense_net']
+    assert o['value'] == D(-15725), o
+    assert R.kind(dict(tag='InterestAndOtherIncome', lb='Interest and other income')) == 'mixed'
+
+
+def test_single_band_line_holding_interest_income_is_badged_combined_population_audit_2026_12_21():
+    # WHR FY2021 R3: 'Interest and sundry (income) expense' is the only band line besides interest expense; SHAK FY2017 R4 'Other
+    # income, net' 128,123 holds interest income 77 (InvestmentIncomeInterest, printed on no face line of its own)
+    whr = [('IS', 'Revenues', 'Net sales', 21985), ('IS', 'OperatingIncomeLoss', 'Operating profit', 2348),
+           ('IS', 'NonoperatingIncomeExpense', 'Interest and sundry (income) expense', 159), ('IS', 'InterestExpense', 'Interest expense', 175),
+           ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', 'Earnings before income taxes', 2332)]
+    o = run(whr)['other_income_expense_net']
+    assert o['value'] == D(159) and 'combined:interest income' in o['flags'].split(';'), o
+    shak = [('IS', 'Revenues', 'TOTAL REVENUE', 358), ('IS', 'OperatingIncomeLoss', 'OPERATING INCOME', 33813),
+            ('IS', 'NonoperatingIncomeExpense', 'Other income, net', 128123), ('IS', 'InterestExpense', 'Interest expense', 1643),
+            ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', 'INCOME BEFORE INCOME TAXES', 160293)]
+    o = run(shak, {('InvestmentIncomeInterest', 4): D(77)})['other_income_expense_net']
+    assert o['value'] == D(128123) and 'combined:interest income' in o['flags'].split(';'), o
+    # no interest anywhere: the line stays as printed
+    o = run(shak)['other_income_expense_net']
+    assert o['value'] == D(128123) and 'combined:interest income' not in o['flags'].split(';'), o
+
+
+def test_investment_related_income_is_inside_the_other_income_band_ruling_2026_12_25():
+    # AP FY2016 R4 (0001193125-17-085559): 'Investment-related income' 481 (InvestmentIncomeInterestAndDividend) is not interest
+    # (its label does not say interest): band = 481 + 'Other - net' -1,074 = -593; interest income is not served from that line
+    ap = [('IS', 'Revenues', 'Net sales', 332), ('IS', 'OperatingIncomeLoss', '(Loss) income from operations', -54530),
+          ('IS', 'InvestmentIncomeInterestAndDividend', 'Investment-related income', 481), ('IS', 'InterestExpense', 'Interest expense', 2397),
+          ('IS', 'OtherNonoperatingIncomeExpense', 'Other - net', -1074),
+          ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', '(Loss) income before income taxes', -57520)]
+    out = run(ap)
+    assert out['other_income_expense_net']['value'] == D(-593), out['other_income_expense_net']
+    assert out['interest_income']['status'] == 'combined', out['interest_income']
+    # a line that says interest stays interest (AMZN shape)
+    assert run(IS_AMZN)['interest_income']['value'] == D(51)
+
+
+def test_new_band_cells_carry_derived_or_combined_badges_never_as_printed_ritwik_2026_12_24():
+    # Ritwik condition on work/audit-other-income: MA FY2025 R3 band = 'Investment income' 325 + 'Gains (losses) on equity
+    # investments, net' -88 + 'Other income (expense), net' 166 = 403, a sum of printed lines -> derived:sum(...) with its parts;
+    # WHR's one line holding interest -> combined:interest income; a single plain other line stays as_printed
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'pipeline', 'src'))
+    from scrooner_pipeline.metrics import registry as reg
+
+    def badge(o):
+        return reg.badge_for('other_income_expense_net', 'general', dict(decision=o['status'], flags=o.get('flags') or '', nodes=o['nodes']))
+    ma = [('IS', 'Revenues', 'Net revenue', 32791), ('IS', 'OperatingIncomeLoss', 'Operating income', 18897),
+          ('IS', 'InvestmentIncomeNet', 'Investment income', 325),
+          ('IS', 'EquitySecuritiesFVNIAndWithoutReadilyDeterminableFairValueGainLoss', 'Gains (losses) on equity investments, net', -88),
+          ('IS', 'InterestExpenseNonoperating', 'Interest expense', 722),
+          ('IS', 'OtherNonoperatingIncomeExpense', 'Other income (expense), net', 166),
+          ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', 'Income before income taxes', 18578)]
+    o = run(ma)['other_income_expense_net']
+    assert o['value'] == D(403) and len(o['nodes'].split('; ')) == 3, o
+    assert badge(o) == 'derived:sum(printed nonoperating lines)', o
+    whr = [('IS', 'Revenues', 'Net sales', 21985), ('IS', 'OperatingIncomeLoss', 'Operating profit', 2348),
+           ('IS', 'NonoperatingIncomeExpense', 'Interest and sundry (income) expense', 159), ('IS', 'InterestExpense', 'Interest expense', 175),
+           ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', 'Earnings before income taxes', 2332)]
+    assert badge(run(whr)['other_income_expense_net']) == 'combined:interest income'
+    assert badge(run(IS_AMZN)['other_income_expense_net']) == 'as_printed'

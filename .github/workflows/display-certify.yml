@@ -71,6 +71,7 @@ jobs:
           # the first from the second). Copy both so the approver can commit both files from cert-out/ as they are.
           cp $A/registry.csv cert-out/registry.csv 2>/dev/null || true
           cp $A/registry-history.csv cert-out/registry-history.csv 2>/dev/null || true
+          BROKEN=""
           for r in $REQUESTS; do
             echo "::group::$r"
             # approver-committed filing reads of the drawn cells the automated checker could not settle:
@@ -80,14 +81,21 @@ jobs:
             READS=""
             rf="$A/reads/${t}-$(printf %s "$sha" | cut -c1-12).csv"
             if [ -n "$sha" ] && [ -f "$rf" ]; then READS="--reads $rf"; echo "reads: $rf"; fi
+            touch "$RUNNER_TEMP/before-certify"
+            rc=0
             timeout 300 uv run --project pipeline python pipeline/scripts/certify_display.py \
-              --request "$r" --live $READS --out-dir cert-out --registry cert-out/registry.csv || echo "exit $? for $r"
+              --request "$r" --live $READS --out-dir cert-out --registry cert-out/registry.csv || rc=$?
+            # exit 0 PASS, 1 FAIL, 2 REVIEW are verdicts ONLY when a certificate was written: a traceback also exits 1
+            new=$(find cert-out -name '*-display-cert-*.json' -newer "$RUNNER_TEMP/before-certify")
+            echo "exit $rc for $r"
+            if [ "$rc" -gt 2 ] || [ -z "$new" ]; then BROKEN="$BROKEN $r"; echo "::error::no verdict for $r (exit $rc)"; fi
             echo "::endgroup::"
           done
           for f in cert-out/*-display-cert-*.md; do [ -f "$f" ] && { cat "$f"; echo; } >> "$GITHUB_STEP_SUMMARY"; done
           # also in the log, so a session without artifact access can read the findings
           for f in cert-out/*-display-cert-*.md; do [ -f "$f" ] && { echo "===== $f"; cat "$f"; }; done
           for f in cert-out/*-evidence.csv; do [ -f "$f" ] && { echo "===== $f"; grep -v ',MATCH,\|,INFO,' "$f"; }; done
+          [ -z "$BROKEN" ] || { echo "::error::certify did not reach a verdict for:$BROKEN"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

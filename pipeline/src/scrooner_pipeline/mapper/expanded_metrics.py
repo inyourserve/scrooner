@@ -482,6 +482,14 @@ def _shares_outstanding_now_and_1y_ago(
     return now_value, None
 
 
+LATEST_WINDOW_SQL = """
+    select source_zip from core.institutional_ownership
+    where company_id = %s
+    order by filing_date desc nulls last
+    limit 1
+"""
+
+
 def _institutional_ownership_shares(
     conn: psycopg.Connection, company_id: int
 ) -> Decimal | None:
@@ -523,16 +531,14 @@ def _institutional_ownership_shares(
         # picking the window with the latest real filing_date is the
         # robust way to find "the most recent reporting window",
         # instead of a fragile string comparison over source_zip itself.
-        cur.execute(
-            """
-            select source_zip from core.institutional_ownership
-            where company_id = %s
-            group by source_zip
-            order by max(filing_date) desc nulls last
-            limit 1
-            """,
-            (company_id,),
-        )
+        # The window of the row with the latest filing_date (the same window the old
+        # `group by source_zip order by max(filing_date) desc nulls last limit 1` picked, and the
+        # same arbitrary choice between windows tied on the date). Written as a plain ordered
+        # LIMIT 1 so it is one index-only probe on
+        # idx_institutional_ownership_company_filing_date (company_id, filing_date desc nulls
+        # last) include (source_zip) (migration 0147); the group-by had to read every row of a
+        # large company from the heap and hit the 120 s statement timeout (2026-12-24).
+        cur.execute(LATEST_WINDOW_SQL, (company_id,))
         row = cur.fetchone()
         latest_window = row[0] if row else None
         if latest_window is None:

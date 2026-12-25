@@ -46,26 +46,26 @@ Sector Analyst face counts (Reader 1, latest 10-K, FC by them): PremiumsEarnedNe
 <!-- BEGIN GENERATED: tag library rows (build_library.py from library.csv, resolver-all110-.95). Do not edit by hand: the next build rewrites this block. -->
 ## From the tag library (generated)
 
-Resolver resolver-all110-.95. 6 elements named in this card have library knowledge. Every element: `data-team/tags/library/library.csv` or `browser.html`.
+Resolver resolver-all110-.95. 9 elements named in this card have library knowledge. Every element: `data-team/tags/library/library.csv` or `browser.html`.
 
 ### `Revenues`
 - **Meaning:** Revenues (us-gaap, duration, credit). Amount of revenue recognized from goods sold, services rendered, insurance premiums, or other activities that constitute an earning process. Includes, but is not limited to, investment and interest income before deduction of interest expens...
-- **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+3 more)
-- **Data point:** revenue; gross_profit; other_income_expense_net; income_before_tax
+- **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+4 more)
+- **Data point:** revenue; gross_profit; other_income_expense_net; operating_expenses; income_before_tax
 - **Rules:** X123
-- **Evidence:** 430 companies, 4248 served, 12391 proven, 94 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P07 line_double_count: 8 open hit(s) at 2 companies, e.g. LH other_income_expense_net 2018-12-31 (resolver) (pattern_hits.csv)
-- **Pattern hits:** P07 (8)
+- **Evidence:** 2394 companies, 18469 served, 12391 proven, 94 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 20 open hit(s) at 4 companies, e.g. LH other_income_expense_net 2018-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (20)
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToRevenueNet@2013; CashFlowHedgeGainReclassifiedToRevenue@2013; CashFlowHedgeLossReclassifiedToRevenue@2013; DevelopmentStageEnterpriseCumulativeRevenue@2012 (+10 more)
 
 ### `RevenueFromContractWithCustomerExcludingAssessedTax`
 - **Meaning:** Revenue from Contract with Customer, Excluding Assessed Tax (us-gaap, duration, credit). Amount, excluding tax collected from customer, of revenue from satisfaction of performance obligation by transferring promised good or service to customer. Tax collected from customer is tax assessed by governmental authority that is both i...
-- **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income. (+2 more)
-- **Data point:** gross_profit; revenue; operating_expenses
+- **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+4 more)
+- **Data point:** gross_profit; revenue; income_before_tax; operating_expenses; other_income_expense_net
 - **Rules:** none
-- **Evidence:** 390 companies, 3780 served, 16994 proven, 99 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
+- **Evidence:** 2170 companies, 16817 served, 16994 proven, 100 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 4 open hit(s) at 2 companies, e.g. BEAM income_before_tax 2024-12-31 (resolver) (pattern_hits.csv); pattern P08 derived_without_parts: 1 open hit(s) at 1 companies, e.g. TUSK gross_profit 2025-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (4); P08 (1)
 - **Deprecation:** replaces InitialFranchiseFees@2026; PropertyManagementFeeRevenue@2026; RevenueRecognitionMilestoneMethodRevenueRecognized@2026
 
 ### `BenefitsLossesAndExpenses`
@@ -73,9 +73,19 @@ Resolver resolver-all110-.95. 6 elements named in this card have library knowled
 - **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
 - **Data point:** operating_expenses; polarity operating_expenses:positive; role operating_expenses:primary#2
 - **Rules:** I14; I09; I10; I11; I12; I13
-- **Evidence:** 27 companies, 274 served, 101 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 74 companies, 687 served, 101 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
+
+### `PolicyholderBenefitsAndClaimsIncurredNet`
+- **Meaning:** Policyholder Benefits and Claims Incurred, Net (us-gaap, duration, debit). Amount, after effects of policies assumed or ceded, of expense related to the provision for policy benefits and costs incurred.
+- **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
+- **Data point:** operating_expenses
+- **Rules:** none
+- **Evidence:** 9 companies, 41 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaces IncurredClaimsFinancialGuaranteeInsuranceContracts@2024; IncurredClaimsPropertyCasualtyAndLiability@2024; PolicyholderBenefitsAndClaimsIncurredHealthCare@2024; PolicyholderBenefitsAndClaimsIncurredLifeAndAnnuity@2024 (+2 more)
 
 ### `PolicyholderBenefitsAndClaimsIncurredHealthCare`
 - **Meaning:** Policyholder Benefits and Claims Incurred, Net, Health (Deprecated 2024) (us-gaap, duration, debit). Amount, after effect of policies assumed or ceded, of expense related to provision for policy benefits and costs incurred for health insurance contracts.
@@ -87,15 +97,34 @@ Resolver resolver-all110-.95. 6 elements named in this card have library knowled
 - **Pattern hits:** none
 - **Deprecation:** replaced by PolicyholderBenefitsAndClaimsIncurredNet@2024; [HealthInsuranceProductLineMember@2024; srt:ProductOrServiceAxis@2024; srt:ProductsAndServicesDomain]@2024
 
-### `PolicyholderBenefitsAndClaimsIncurredNet`
-- **Meaning:** Policyholder Benefits and Claims Incurred, Net (us-gaap, duration, debit). Amount, after effects of policies assumed or ceded, of expense related to the provision for policy benefits and costs incurred.
-- **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
-- **Data point:** operating_expenses
+### `PremiumsWrittenGross`
+- **Meaning:** Premiums Written, Gross (us-gaap, duration, credit). Amount of direct and assumed premiums written.
+- **Data point definition:** other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).; revenue: Total revenues (net sales) for the period as printed: the top line of the income statement, after returns and allowances (+1 more)
+- **Data point:** other_income_expense_net; revenue
 - **Rules:** none
-- **Evidence:** 5 companies, 17 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 2 companies, 17 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
-- **Deprecation:** replaces IncurredClaimsFinancialGuaranteeInsuranceContracts@2024; IncurredClaimsPropertyCasualtyAndLiability@2024; PolicyholderBenefitsAndClaimsIncurredHealthCare@2024; PolicyholderBenefitsAndClaimsIncurredLifeAndAnnuity@2024 (+2 more)
+
+### `IncurredClaimsPropertyCasualtyAndLiability`
+- **Meaning:** Policyholder Benefits and Claims Incurred, Net, Property, Casualty and Liability (Deprecated 2024) (us-gaap, duration, debit). Amount, after effect of policies assumed or ceded, of expense related to provision for policy benefits and costs incurred for property and casualty insurance contracts.
+- **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
+- **Data point:** other_income_expense_net; operating_expenses
+- **Rules:** none
+- **Evidence:** 2 companies, 6 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaced by PolicyholderBenefitsAndClaimsIncurredNet@2024; [PropertyLiabilityAndCasualtyInsuranceSegmentMember@2024; srt:ProductOrServiceAxis@2024; srt:ProductsAndServicesDomain]@2024
+
+### `PremiumsEarnedNet`
+- **Meaning:** Premiums Earned, Net (us-gaap, duration, credit). Amount, after premiums ceded to other entities and premiums assumed by the entity, of premiums earned.
+- **Data point definition:** revenue: Total revenues (net sales) for the period as printed: the top line of the income statement, after returns and allowances;  excise follows the filer's own presentation (X56).
+- **Data point:** revenue
+- **Rules:** none
+- **Evidence:** 1 companies, 3 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaces PremiumsEarnedNetAccidentAndHealth@2025; PremiumsEarnedNetLife@2025; PremiumsEarnedNetOtherInsurance@2025; PremiumsEarnedNetPropertyAndCasualty@2025 (+1 more)
 
 ### `PremiumsWrittenNet`
 - **Meaning:** Premiums Written, Net (us-gaap, duration, credit). Amount, after premiums ceded to other entities and premiums assumed by the entity, of premiums written.

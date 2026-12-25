@@ -603,6 +603,60 @@ def test_sync_queues_every_template_cell_whose_latest_proof_is_disagree(db, tmp_
     assert _count(db, "kind = 'DISAGREE' and closed_at is null") == 3
 
 
+class _RecordingCursor(psycopg.Cursor):
+    seen: list = []
+
+    def execute(self, query, params=None, **kw):
+        self.seen.append((str(query), params))
+        return super().execute(query, params, **kw)
+
+
+def test_live_proof_reads_run_per_company_batch_and_keep_the_latest_per_cell_result(
+    db, monkeypatch
+):
+    """2026-12-25: one DISTINCT ON over ~6M cell_proof rows was cancelled by the pooler at 2 minutes, so the queue never
+    synced. Every statement that reads cell_proof must be restricted to a bounded batch of companies, with the same result
+    as the latest row per (company, BASE data point, grain, period end). Fails without the per-company batches."""
+    _proof_stubs(db)
+    db.execute(
+        "insert into core.company values (8, '0000000008', 'BBB'), (9, '0000000009', 'CCC')"
+    )
+    proof = (
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, proved_at)"
+        " values (%s, %s, 'FY', '2020-12-31', %s, now() - make_interval(days => %s))"
+    )
+    for cid in (7, 8, 9):
+        for dp in ("revenue", "capex"):
+            db.execute(
+                "insert into analytics.cell_display_state values (%s, %s, '2020-12-31', 'FY', 'SHOWN_VALUE')",
+                (cid, dp),
+            )
+    # 7: the latest row of the cell is under another name of the same base data point (PROVEN): not queued
+    db.execute(proof, (7, "revenue", "DISAGREE", 2))
+    db.execute(proof, (7, "revenue_sanity_resolved", "PROVEN", 1))
+    db.execute(proof, (7, "capex_resolved", "DISAGREE", 1))
+    # 8: an old PROVEN, the latest DISAGREE comes from the revenue sanity row
+    db.execute(proof, (8, "revenue_resolved", "PROVEN", 2))
+    db.execute(proof, (8, "revenue_sanity_resolved", "DISAGREE", 1))
+    db.execute(proof, (9, "capex", "DISAGREE", 1))
+    db.commit()
+    monkeypatch.setattr(eq, "COMPANY_BATCH", 2)
+    _RecordingCursor.seen = []
+    db.cursor_factory = _RecordingCursor
+    got = [(r.company_id, r.data_point) for r in eq.live_disagree_rows(db)]
+    assert got == [(7, "capex"), (8, "revenue"), (9, "capex")]
+    reads = [p for q, p in _RecordingCursor.seen if "from analytics.cell_proof" in q]
+    assert [p[0] for p in reads] == [[7, 8], [9]]
+    _RecordingCursor.seen = []
+    eq.live_open_rows(db)
+    reads = [p for q, p in _RecordingCursor.seen if "from analytics.cell_proof" in q]
+    assert [p[0] for p in reads] == [[7, 8], [9]]
+    # past the wall-clock cap the read fails loudly and syncs nothing
+    monkeypatch.setattr(eq, "READ_BUDGET_S", -1)
+    with pytest.raises(TimeoutError):
+        eq.live_disagree_rows(db)
+
+
 def test_sql_base_name_matches_model_base_name(db):
     from scrooner_pipeline.certification.model import base_name
 
@@ -768,3 +822,37 @@ def test_sync_queues_live_open_cells_without_the_coverage_file(db, tmp_path):
         "infile": ("OPEN", "REASON:structural_not_presented"),
         "dis": ("DISAGREE", "identity_break"),
     }
+
+
+def test_live_queue_skips_quarter_cells_but_keeps_year_cells(db, tmp_path):
+    """2026-12-25 M3 blockers: 271 OPEN quarter_instant_never_derived total_debt cells (grain I at a quarter end) and every OPEN
+    grain Q cell landed in the queue of certified companies. A quarter cell never gets a queue row (OPEN or DISAGREE); an OPEN
+    FY cell and an OPEN year-end instant (an I row whose period end is also an FY row's) are unchanged. Fails without
+    NOT_QUARTER_CELL_SQL."""
+    _proof_stubs(db)
+    rows = [
+        ("rev", "2020-12-31", "FY"),  # year cell: queued
+        ("debt", "2020-12-31", "I"),  # year-end instant (an FY row ends there): queued
+        ("debt", "2020-09-30", "I"),  # quarter-end instant: skipped
+        ("rev", "2020-09-30", "Q"),  # quarter cell: skipped
+        ("rev2", "2020-09-30", "Q"),  # quarter DISAGREE: skipped
+    ]
+    for dp, pe, g in rows:
+        db.execute(
+            "insert into analytics.cell_display_state values (7, %s, %s, %s, 'OPEN')",
+            (dp, pe, g),
+        )
+    db.execute(
+        "insert into analytics.cell_proof (company_id, data_point_name, period_grain, period_end, verdict, reason_code)"
+        " values (7, 'rev2', 'Q', '2020-09-30', 'DISAGREE', 'identity_break'),"
+        " (7, 'debt', 'I', '2020-09-30', 'OPEN', 'quarter_instant_never_derived')"
+    )
+    db.commit()
+    eq.sync(db, _tree(tmp_path, []))
+    got = {
+        (r[0], r[1])
+        for r in db.execute(
+            "select data_point, cell_key from ops.exception_queue where closed_at is null"
+        ).fetchall()
+    }
+    assert got == {("rev", "rev|FY|2020-12-31"), ("debt", "debt|I|2020-12-31")}

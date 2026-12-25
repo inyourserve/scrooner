@@ -18,7 +18,9 @@ name: Resolver data refresh (new fix files or new extract -> resolver with curre
 #   gate    tests pass AND oracle BAD(after) <= BAD(before) -> commit resolver/<TICKER>.csv + rules/filing_read_cells.csv + a
 #           CHANGELOG row "<V>" = the latest release + .dN (.89 -> .89.d1); otherwise NO data commit, a file
 #           data-team/tags/line_map/refresh-failures/<date>-run<id>.md with the diff summary, and the run fails (red).
-#   no-op   nothing changed for the scope -> nothing committed.
+#   ledger  refresh-state/rules_checked.csv records the rules release each company of the scope ran under, changed or not;
+#           the orchestrator queues every company behind the current release (producers.resolver_behind) until it is there.
+#   no-op   nothing changed for the scope (ledger included) -> nothing committed.
 # Push: reset to origin/main and recompute on every try (idempotent; a rule release that lands meanwhile is never overwritten),
 # up to 30 tries. A push made with GITHUB_TOKEN starts no workflow, so after the push this dispatches top100-auto-trigger
 # (its own switches AUTO_LOOP / AUTO_FLOW_ON_RESOLVER still decide) and tag-library-auto-rebuild explicitly.
@@ -114,14 +116,16 @@ jobs:
           case "$EV" in push) MODE=push;; workflow_run) MODE=extract;; *) MODE=dispatch;; esac
           CHANGED=""
           if [ "$MODE" = push ] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-            CHANGED=$(git diff --name-only "$BEFORE_SHA" "$HEAD_SHA" -- data-team/strategy/open-shown-fixes | tr '\n' ',')
+            git diff --name-only "$BEFORE_SHA" "$HEAD_SHA" -- data-team/strategy/open-shown-fixes > "$RUNNER_TEMP/changed.txt"
+            CHANGED=$(tr '\n' ',' < "$RUNNER_TEMP/changed.txt")
           fi
           XCIKS=""
           if [ "$MODE" = extract ]; then
             gh run download "$IN_EXTRACT" --repo "$REPO" -n "standard-extract-$IN_EXTRACT" -D "$W/ext-$IN_EXTRACT"
             XCIKS=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['ciks'])" "$W/ext-$IN_EXTRACT/manifest.json")
           fi
-          python3 "$T" prepare --work "$W/plan" --mode "$MODE" --changed "$CHANGED" --extract-ciks "$XCIKS" --tickers "$IN_TICKERS" | tee "$W/plan.txt"
+          python3 "$T" prepare --work "$W/plan" --mode "$MODE" --changed "$CHANGED" --extract-ciks "$XCIKS" --tickers "$IN_TICKERS" > "$W/plan.txt"
+          cat "$W/plan.txt"
           git checkout -q -- data-team/tags/line_map
           SCOPE=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(','.join(d['tickers']))" "$W/plan/scope.json")
           SCIKS=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(','.join(c.lstrip('0') for c in d['ciks']))" "$W/plan/scope.json")
@@ -170,6 +174,7 @@ jobs:
             echo "dispatched $EXW run $XID for ${N} companies, ${SHARDS} shards; waiting (cap 150 min)" | tee -a "$GITHUB_STEP_SUMMARY"
             ST=""
             for i in $(seq 1 150); do
+              # tolerated: a failed poll reads unknown; the capped loop polls again and fails the step if it never completes
               ST=$(gh run view "$XID" --repo "$REPO" --json status,conclusion --jq '.status + "/" + .conclusion' || echo "unknown/")
               case "$ST" in completed/*) break;; esac
               sleep 60
@@ -183,6 +188,7 @@ jobs:
           echo "run=$RUN" >> "$GITHUB_OUTPUT"
           # prefetch: the next batch's extract runs (DB) while this run fetches SEC evidence; never fatal
           if [ "$MODE" = dispatch ] && [ -n "$IN_QUEUE" ] && ! busy; then
+            # tolerated: prefetch only: the next run dispatches its own extract when none covers it
             NX=$(python3 "$T" next-batch --queue "$IN_QUEUE" --size "$BATCH" | python3 -c "import json,sys; print(json.load(sys.stdin)['ciks'])" || true)
             if [ -n "$NX" ]; then
               N=$(echo "$NX" | tr ',' '\n' | wc -l); SHARDS=$(( N < 12 ? N : 12 ))
@@ -239,12 +245,14 @@ jobs:
               echo "::error::gate refused the refresh; nothing committed but $FAIL"; exit 1
             fi
             python3 "$T" changelog "${A[@]}"
-            git add $L/resolver/*.csv $L/rules/filing_read_cells.csv $L/CHANGELOG.md
+            git add $L/resolver/*.csv $L/rules/filing_read_cells.csv $L/refresh-state $L/CHANGELOG.md
             git commit -q -m "Resolver data refresh $V (current rules; resolver-data-refresh run $GITHUB_RUN_ID, extract run $XRUN)"
             if git push -q origin HEAD:main; then
               echo "pushed $V: $(git rev-parse --short HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
               git show --stat HEAD | tail -20 >> "$GITHUB_STEP_SUMMARY"
-              echo "pushed=true" >> "$GITHUB_OUTPUT"; exit 0
+              # a commit that only advances the rules-checked ledger changes nothing downstream
+              if [ -n "$(git diff --name-only HEAD~1 HEAD -- $L/resolver $L/rules)" ]; then echo "pushed=true" >> "$GITHUB_OUTPUT"; fi
+              exit 0
             fi
             sleep $((RANDOM % 20 + 3))
           done

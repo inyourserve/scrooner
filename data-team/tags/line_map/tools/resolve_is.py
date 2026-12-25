@@ -22,6 +22,7 @@ IE_TAG = re.compile(r'^(InterestExpense\w*|FinanceLeaseAndFinancingObligationInt
 IE_LB = re.compile(r'(?i)^(total )?(interest expense|interest and debt expense|interest on|finance lease interest|interest cost)|^interest( and amortization of debt)?$|^(debt|capital leases?|finance leases?|long-term debt)$')
 II_TAG = re.compile(r'^(InvestmentIncomeInterest|InterestIncomeOther|InterestAndDividendIncomeOperating|InvestmentIncomeInterestAndDividend|InterestIncomeOperating|InterestIncomeNonoperating|InterestAndOtherIncomeAbstract|InterestIncome\w*|InvestmentIncomeDividend|InvestmentIncomeNet)$')
 II_LB = re.compile(r'(?i)^(?!investment income and other)(interest income|investment income|interest and dividend income|dividend and interest income|interest and investment income)')
+GROSS_IE_FAMILY = ('InterestExpense', 'InterestExpenseNonoperating', 'InterestExpenseDebt', 'InterestAndDebtExpense', 'InterestExpenseOperating', 'InterestExpenseBorrowings')
 NET_TAG = re.compile(r'^(InterestIncomeExpenseNet|InterestIncomeExpenseNonoperatingNet|InterestAndOtherIncome|InterestIncomeExpenseAfterProvisionForLoanLoss|InvestmentIncomeInterestAndDebtExpense)$')
 NET_LB = re.compile(r'(?i)interest.*(and other|net)|net.*interest|interest and other|other.*interest')
 
@@ -35,9 +36,19 @@ MIXED_LB = re.compile(r'(?i)interest.*\b(and|&)\b.*\b(other|investment|dividend|
 II_NOTE = ('InvestmentIncomeInterest', 'InterestIncomeOther', 'InterestAndDividendIncomeOperating', 'InvestmentIncomeInterestAndDividend')
 
 
+def _cr():
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'pipeline', 'src'))
+    from scrooner_pipeline.mapper import cell_rules
+    return cell_rules
+
+
 def kind(l):
     t, lb = l['tag'], l['lb'] or ''
     if t.startswith('InterestCostsCapitalized') or re.search(r'(?i)^(less:? )?(capitalized interest|interest capitalized)', lb): return 'IEcap'  # SCCO: an offset to gross interest; neither other income nor gross IE
+    # AZTA FY2019 (population audit 2026-12-21): InterestAndOtherIncome labelled plainly 'Interest income' is interest income, not a
+    # mixed line; the element name alone never makes it mixed (it would pull the band down to the labelled other line, dropping
+    # 'Loss on extinguishment of debt')
+    if t in ('InterestAndOtherIncome', 'InterestAndOtherNet') and re.match(r'(?i)^(total )?interest income\s*$', lb.strip()): return 'II'
     if MIXED_LB.search(lb) or t in ('InterestAndOtherIncome', 'InterestAndOtherNet', 'InterestAndOtherFinancialCharges', 'InterestAndOtherIncomeExpenseNet'): return 'mixed'
     if NETINT_LB.search(lb) or (NET_TAG.match(t) and not IE_LB.search(lb) and not II_LB.search(lb)): return 'netint'
     # X147 (approver FAIL ETS FY2025, b742be713): a NET interest element whose label names both income and expense ('Interest
@@ -47,7 +58,10 @@ def kind(l):
     if re.search(r'(?i)\b(and|&)\s+other', lb) or t in ('OtherNonoperatingIncomeExpense', 'NonoperatingIncomeExpense', 'OtherNonoperatingIncome'): return 'other'
     if IE_LB.search(lb) or IE_TAG.match(t): return 'IE'
     if re.search(r'(?i)\b(and|&)\s+other', lb) or t in ('OtherNonoperatingIncomeExpense', 'NonoperatingIncomeExpense', 'OtherNonoperatingIncome'): return 'other'
-    if II_LB.search(lb) or II_TAG.match(t): return 'II'
+    if II_LB.search(lb) or II_TAG.match(t):
+        # Dhairya ruling 2026-12-25 (doc 02; AP FY2016, GCMG): only a line whose label says interest is interest; 'Investment-related
+        # income' stays inside the other-income band (cell_rules.names_interest)
+        return 'II' if not lb.strip() or _cr().names_interest(lb) else 'other'
     return 'other'
 
 
@@ -135,6 +149,7 @@ def resolve_band(L, arcs, notes, acc=None):
     ks = [(kind(l), l) for l in keep]
     ie = [l for k, l in ks if k == 'IE']; ii = [l for k, l in ks if k == 'II']; mx = [l for k, l in ks if k == 'mixed']
     nt = [l for k, l in ks if k == 'netint']; ot = [l for k, l in ks if k == 'other']
+    inv = [l for k, l in ks if k == 'other' and (II_LB.search(l['lb'] or '') or II_TAG.match(l['tag']))]   # investment income without 'interest' (ruling 2026-12-25)
     where = f"IS lines between {oi['tag']} (R{oi['rep']}:{oi['ln']}) and pretax (R{pt['rep']}:{pt['ln']})"
     # polarity: a band line enters with its calc weight toward pretax (AVGO 'Impairment on investment' 106 is weight -1), the
     # fact's own sign otherwise; a negated label only flips the display, never the fact (ruling 2026-11-14, resolver-vs-served)
@@ -165,8 +180,16 @@ def resolve_band(L, arcs, notes, acc=None):
         else:
             why = f"{where}: the line(s) that are not interest expense or interest income"
         if note: why += f" ({note})"
+        hold = ''
+        if status == 'mapped' and len(lines_used) == 1 and not (ii or nt or mx):
+            # WHR FY2021 'Interest and sundry (income) expense', SHAK FY2017 'Other income, net' (InvestmentIncomeInterest 77): the one
+            # line holds interest income -> the registry's combined step (cell_rules.band_line_holds_interest; population audit 2026-12-21)
+            inote = next((notes.get((t, 4)) for t in II_NOTE if notes.get((t, 4)) is not None), None)
+            if _cr().band_line_holds_interest(lines_used[0]['lb'], inote, False):
+                hold = ';' + _cr().COMBINED_INTEREST_BADGE
+                why += f"; '{lines_used[0]['lb']}' holds interest income" + (f" (the filing reports interest income {inote} on no face line of its own)" if inote and not _cr().names_interest(lines_used[0]['lb']) else '')
         out['other_income_expense_net'] = mk('other_income_expense_net', status, lines_used, why,
-                                             flags='band' + (';labelled_other_line' if mx and status != 'combined' else '') + idf, value=val)
+                                             flags='band' + (';labelled_other_line' if mx and status != 'combined' else '') + idf + hold, value=val)
     elif len(ot) == 1 and not (ie or ii or nt) and ot[0]['tag'] == 'NonoperatingIncomeExpense':
         out['other_income_expense_net'] = mk('other_income_expense_net', 'combined', ot, f"{where}: a single nonoperating total ('{ot[0]['lb']}') is printed; it holds interest and other items together")
     else:
@@ -203,7 +226,7 @@ def resolve_band(L, arcs, notes, acc=None):
         out['interest_expense'] = mk('interest_expense', 'mapped' if len(ie) == 1 else 'component_sum', ie, f"{where}: interest expense line(s), gross", flags='band')
     elif nt or mx:
         src = next((l for l in nt + mx if re.search(r'(?i)\bexpense\b', l['lb'] or '')), (nt + mx)[0])   # the expense line, not 'interest and other income'
-        cands = [t for t in ('InterestExpense', 'InterestExpenseNonoperating', 'InterestExpenseDebt', 'InterestAndDebtExpense') if notes.get((t, 4)) is not None]
+        cands = [t for t in GROSS_IE_FAMILY if notes.get((t, 4)) is not None]   # X153: the whole gross interest-expense family of roles.csv, not four elements (AGCO FY2025 InterestExpenseOperating)
         own = {l['tag'] for l in nt + mx}
         note_ie = next((t for t in cands if t not in own), None) or next(iter(cands), None)   # LIN: a gross tag other than the net line's own tag wins; MCD 'net of capitalized interest' keeps its own
         if note_ie:
@@ -218,6 +241,12 @@ def resolve_band(L, arcs, notes, acc=None):
         t = next(t for t in II_NOTE if notes.get((t, 4)) is not None); v = notes[(t, 4)]; src = (nt + mx)[0]
         out['interest_income'] = dict(data_point='interest_income', status='mapped', tags=t, value=v, r_page='NOTE', nodes=f'{t}={v} [NOTE]',
                                       why=f"{where} prints only '{src['lb']}'; interest income is the undimensioned note fact {t}", flags='note_only')
+    elif inv and any(notes.get((t, 4)) is not None for t in II_NOTE):
+        t = next(t for t in II_NOTE if notes.get((t, 4)) is not None); v = notes[(t, 4)]
+        out['interest_income'] = dict(data_point='interest_income', status='mapped', tags=t, value=v, r_page='NOTE', nodes=f'{t}={v} [NOTE]',
+                                      why=f"{where} prints interest only inside '{inv[0]['lb']}' (an other-income line, ruling 2026-12-25); interest income is the undimensioned note fact {t}", flags='note_only')
+    elif inv:
+        out['interest_income'] = mk('interest_income', 'combined', [inv[0]], f"{where}: interest income only inside '{inv[0]['lb']}', which the other-income band holds (ruling 2026-12-25)")
     elif nt or mx:
         # AMGN FY2016: 'Interest expense, net' beside 'Interest and other income, net': interest income sits in the line whose label
         # names income, never in the expense line (map reconcile 2026-11-16)

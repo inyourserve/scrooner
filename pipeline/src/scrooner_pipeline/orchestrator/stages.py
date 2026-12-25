@@ -24,7 +24,9 @@ import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -66,6 +68,37 @@ def classify(code: int, tail: str, stage: int) -> Exception:
     return Permanent(msg, FLOW_ERROR_CLASS.get(code, f"exit_{code}"), stage)
 
 
+# monotonic deadline of the whole worker run (set by `work`): a stage subprocess must not outlive the run's wall clock
+# (2026-12-25: a 6 h subprocess timeout ran past the 300 min wall clock and the 345 min job cap, silently)
+WALL_DEADLINE: float | None = None
+
+
+def _cap_timeout(timeout: int) -> int:
+    if WALL_DEADLINE is None:
+        return timeout
+    return max(60, min(timeout, int(WALL_DEADLINE - time.monotonic())))
+
+
+def _kill_group(p: subprocess.Popen, grace: float = 5.0) -> None:
+    """SIGTERM the child's whole process group, wait a short grace, then SIGKILL it."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(p.pid, sig)
+        except ProcessLookupError:
+            break
+        if sig == signal.SIGTERM:
+            try:
+                p.wait(timeout=grace)
+            except subprocess.TimeoutExpired:
+                continue
+            # the leader may exit on TERM while a grandchild ignores it: still send KILL to the group
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    p.wait()
+
+
 def sh(
     cmd: list[str],
     *,
@@ -75,19 +108,22 @@ def sh(
     timeout: int = 6 * 3600,
 ) -> tuple[int, str]:
     log.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with log.open("wb") as fh:
-            p = subprocess.run(
-                cmd,
-                cwd=cwd,
-                env={**os.environ, **(env or {})},
-                stdout=fh,
-                stderr=subprocess.STDOUT,
-                timeout=timeout,
-            )
-        code = p.returncode
-    except subprocess.TimeoutExpired:
-        return 124, "command timed out (ReadTimeout)"
+    with log.open("wb") as fh:
+        # own process group: on a timeout the whole tree (uv -> scrooner-proof / flow children) dies, not only the direct
+        # child, so no grandchild keeps a DB session open (the never-reaped sessions of the 2026-12 pooler outage)
+        p = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env={**os.environ, **(env or {})},
+            stdout=fh,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        try:
+            code = p.wait(timeout=_cap_timeout(timeout))
+        except subprocess.TimeoutExpired:
+            _kill_group(p)
+            return 124, "command timed out (ReadTimeout)"
     return code, log.read_text(errors="replace")[-4000:]
 
 
@@ -168,9 +204,37 @@ class FlowRunner:
                 4,
             )
         refreshed = self.refresh_display(m)
-        return StageResult(
-            "done", {"summary": line[:400], "display_refresh": refreshed}
+        result = {"summary": line[:400], "display_refresh": refreshed}
+        review = self.review_sync(m)
+        if review:
+            result["review_sync"] = review
+        return StageResult("done", result)
+
+    def review_sync(self, m: cohort.Member) -> str:
+        """Reviewer Desk status sync (migration 0151): after this company's proofs and display state are fresh, mark the
+        reviewer changes whose cell is now PROVEN with the expected value as live. OFF unless REVIEW_INTAKE=on, and never
+        fails the stage: it only appends review.change_status rows, so a failure is reported and the next run retries."""
+        if os.environ.get("REVIEW_INTAKE", "off").lower() != "on":
+            return ""
+        code, tail = self.run_cmd(
+            [
+                "uv",
+                "run",
+                "--project",
+                "pipeline",
+                "python",
+                "-m",
+                "scrooner_pipeline.review.review_intake",
+                "--sync",
+                "--company-ids",
+                str(m.company_id),
+            ],
+            log=self.out / f"review-sync-{m.company_id}.log",
+            env={"PGOPTIONS": "-c statement_timeout=60000"},
+            cwd=self.root,
         )
+        last = (tail.strip().splitlines() or [""])[-1][:200]
+        return last if code == 0 else f"review sync failed (exit {code}): {last}"
 
     def refresh_display(self, m: cohort.Member) -> str:
         """A re-prove changes verdicts, and cell_display_state, the open-shown file and the exceptions queue are derived from

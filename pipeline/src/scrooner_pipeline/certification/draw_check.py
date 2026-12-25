@@ -2843,6 +2843,13 @@ class Read:
     reader: str
     evidence: str
     check: str = READ_DRAWN
+    # The cell the reader read, by content (cell_value, cell_accession, cell_period, cell_tag columns; all four or none).
+    # A finding read carrying it settles the finding for any coverage export whose cell has the same content, so a new
+    # coverage sha does not orphan it (certified-regression loop, 2026-12-25); () = a legacy read, keyed by the file's sha.
+    cell: tuple[str, ...] = ()
+
+
+CELL_COLS = ("cell_value", "cell_accession", "cell_period", "cell_tag")
 
 
 def read_rows(path: Path | None) -> list[Read]:
@@ -2872,7 +2879,12 @@ def read_rows(path: Path | None) -> list[Read]:
             if chk != READ_DRAWN and (chk, *k) in seen:
                 raise ValueError(f"{path}:{i}: a second {chk} read of {k[0]} {k[1]}")
             seen.add((chk, *k))
-            out.append(Read(*k, v, reader, ev, chk))
+            fp = tuple((r.get(c) or "").strip() for c in CELL_COLS)
+            if any(fp) and not all(fp[:3]):
+                raise ValueError(
+                    f"{path}:{i}: a cell fingerprint needs cell_value, cell_accession and cell_period (cell_tag may be empty)"
+                )
+            out.append(Read(*k, v, reader, ev, chk, fp if any(fp) else ()))
     return out
 
 

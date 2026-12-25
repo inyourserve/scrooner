@@ -58,14 +58,68 @@ Population (any filer with both): `CryptoAssetFairValue` vs Current + Noncurrent
 <!-- BEGIN GENERATED: tag library rows (build_library.py from library.csv, resolver-all110-.95). Do not edit by hand: the next build rewrites this block. -->
 ## From the tag library (generated)
 
-Resolver resolver-all110-.95. 1 elements named in this card have library knowledge. Every element: `data-team/tags/library/library.csv` or `browser.html`.
+Resolver resolver-all110-.95. 7 elements named in this card have library knowledge. Every element: `data-team/tags/library/library.csv` or `browser.html`.
 
 ### `CryptoAssetRealizedAndUnrealizedGainLossNonoperating`
 - **Meaning:** Crypto Asset, Realized and Unrealized Gain (Loss), Nonoperating (us-gaap, duration, credit). Amount of realized and unrealized gain (loss) from remeasurement of crypto asset, classified as nonoperating. Excludes crypto asset held for platform user.
 - **Data point definition:** other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
 - **Data point:** other_income_expense_net
 - **Rules:** none
-- **Evidence:** 2 companies, 3 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 7 companies, 11 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `CryptoAssetUnrealizedGainLossOperating`
+- **Meaning:** Crypto Asset, Unrealized Gain (Loss), Operating (us-gaap, duration, credit). Amount of unrealized gain (loss) from remeasurement of crypto asset, classified as operating. Excludes crypto asset held for platform user.
+- **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
+- **Data point:** operating_expenses; other_income_expense_net
+- **Rules:** none
+- **Evidence:** 5 companies, 7 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `CryptoAssetRealizedAndUnrealizedGainLossOperating`
+- **Meaning:** Crypto Asset, Realized and Unrealized Gain (Loss), Operating (us-gaap, duration, credit). Amount of realized and unrealized gain (loss) from remeasurement of crypto asset, classified as operating. Excludes crypto asset held for platform user.
+- **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
+- **Data point:** operating_expenses
+- **Rules:** none
+- **Evidence:** 4 companies, 5 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `CryptoAssetRealizedGainLossOperating`
+- **Meaning:** Crypto Asset, Realized Gain (Loss), Operating (us-gaap, duration, credit). Amount of realized gain (loss) from remeasurement of crypto asset, classified as operating. Excludes crypto asset held for platform user.
+- **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.; other_income_expense_net: All non-operating, non-interest income and expense between operating income and pretax income (ruling 2026-11-21 d).
+- **Data point:** other_income_expense_net; operating_expenses
+- **Rules:** none
+- **Evidence:** 2 companies, 2 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `CryptoAssetFairValue`
+- **Meaning:** Crypto Asset, Fair Value (us-gaap, instant, debit). Fair value of crypto asset. Excludes crypto asset held for platform user.
+- **Data point definition:** total_assets: Total assets as printed.
+- **Data point:** total_assets
+- **Rules:** none
+- **Evidence:** 1 companies, 1 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `RegulatoryLiabilityCurrent`
+- **Meaning:** Regulatory Liability, Current (us-gaap, instant, credit). The amount for the individual regulatory current liability as itemized in a table of regulatory current liabilities as of the end of the period.
+- **Data point definition:** total_liabilities: Total liabilities as printed.
+- **Data point:** total_liabilities
+- **Rules:** none
+- **Evidence:** 1 companies, 1 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `RegulatoryLiabilityNoncurrent`
+- **Meaning:** Regulatory Liability, Noncurrent (us-gaap, instant, credit). The amount for the individual regulatory noncurrent liability as itemized in a table of regulatory noncurrent liabilities as of the end of the period.
+- **Data point definition:** total_liabilities: Total liabilities as printed.
+- **Data point:** total_liabilities
+- **Rules:** none
+- **Evidence:** 1 companies, 1 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 <!-- END GENERATED: tag library rows -->

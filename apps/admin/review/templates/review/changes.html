@@ -1,0 +1,29 @@
+{% extends "review/base.html" %}{% load review_tags %}{% block title %}My changes{% endblock %}{% block content %}
+<header class="ops-page-header"><p>Reviewer Desk</p><h1>{% if is_lead %}Changes sent to the pipeline{% else %}My changes{% endif %}</h1>
+  <span>Every Wrong value, mapping change and added value you recorded goes {% if lead_gate %}to the pipeline after a lead confirms it{% else %}straight to the pipeline{% endif %}. The pipeline checks it against the filing and writes back what it did; that is the status below. Newest first.</span></header>
+{% if error %}<p class="rv-errors" role="status">{{ error }} Statuses below may be out of date.</p>{% endif %}
+<form class="rv-toolbar" method="get" aria-label="Filter changes">
+  <label>Status <select name="status">{% for value, label, n in filters %}<option value="{{ value }}" {% if params.status == value %}selected{% endif %}>{{ label }} ({{ n }})</option>{% endfor %}</select></label>
+  <label>Company <input name="company" value="{{ params.company }}" placeholder="Ticker or id" size="10"></label>
+  {% if is_lead %}<label>Reviewer <select name="reviewer"><option value="">Anyone</option>{% for u in reviewers %}<option value="{{ u.pk }}" {% if params.reviewer == u.pk|stringformat:"s" %}selected{% endif %}>{{ u.get_username }}</option>{% endfor %}</select></label>{% endif %}
+  <button class="rv-btn" type="submit">Filter</button> <a class="rv-btn rv-btn--ghost" href="{% url 'review:changes' %}">Clear</a>
+  <span class="rv-hint">{{ rows|length }} change{{ rows|length|pluralize }}{% if truncated %}, newest 500 shown{% endif %}</span>
+</form>
+<section class="ops-panel"><div class="ds-table-container rv-scroll"><table class="ds-table rv-cards rv-changes">
+<thead><tr><th>Status</th><th>Change</th><th>Values</th><th>What the pipeline says</th>{% if is_lead %}<th>Reviewer</th>{% endif %}<th>When</th><th><span class="rv-sr">Action</span></th></tr></thead>
+<tbody>{% for r in rows %}<tr id="ch-{{ r.item.pk }}">
+  <td data-label="Status"><span class="rv-status rv-status--tone-{{ r.tone }}" data-status="{{ r.status }}">{{ r.label }}</span></td>
+  <td class="rv-cards__title" data-label="Change"><span class="rv-sub">{{ r.kind_label }}</span>
+    <strong>{{ r.item.ticker|default:r.item.company_id }}</strong> · {% if r.url %}<a href="{{ r.url }}">{{ r.item.label }}</a>{% else %}{{ r.item.label }}{% endif %}</td>
+  <td data-label="Values">{% if r.proposed_value is not None %}<span class="rv-sub">You said {{ r.proposed_value|num }}{% if r.unit %} {{ r.unit }}{% endif %}</span>{% endif %}
+    {% if r.served_value is not None %}<span class="rv-sub">We served {{ r.served_value|num }}</span>{% endif %}
+    {% if r.filing_value is not None %}<span class="rv-sub">Filing {{ r.filing_value|num }}</span>{% endif %}
+    {% if r.new_value is not None %}<span class="rv-sub"><b>Now {{ r.new_value|num }}</b></span>{% endif %}
+    <span class="rv-sub ops-muted">full units</span></td>
+  <td data-label="Pipeline">{{ r.detail|default:"—" }}</td>
+  {% if is_lead %}<td data-label="Reviewer">{{ r.item.reviewer.get_username }}</td>{% endif %}
+  <td data-label="When"><span class="rv-sub">Saved {{ r.item.created_at|date:"Y-m-d H:i" }}</span>{% if r.sent_at %}<span class="rv-sub">Sent {{ r.sent_at|date:"Y-m-d H:i" }}</span>{% endif %}{% if r.status_at %}<span class="rv-sub">Status {{ r.status_at|date:"Y-m-d H:i" }}</span>{% endif %}</td>
+  <td data-label="Action">{% if r.can_withdraw and r.item.reviewer_id == request.user.id %}<form method="post" action="{% url 'review:change_withdraw' r.item.pk %}">{% csrf_token %}<button class="rv-btn rv-btn--ghost" type="submit" aria-label="Withdraw change: {{ r.item.label }}">Withdraw</button></form>{% endif %}</td>
+</tr>{% empty %}<tr><td colspan="{% if is_lead %}7{% else %}6{% endif %}">No change{% if params.status or params.company or params.reviewer %} with these filters{% else %} yet. When you mark a value Wrong, propose a mapping or add a value, it shows up here{% endif %}.</td></tr>{% endfor %}</tbody>
+</table></div></section>
+{% endblock %}

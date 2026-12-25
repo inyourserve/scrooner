@@ -7,7 +7,8 @@ order, on top of main's committed schema, long before anyone runs them on the li
 Checks (exit 1 on any failure):
 - names match NNNN_snake_case.sql, numbers are unique, none collides with a committed migration, each is above the
   highest committed number; the pending set continues main's sequence with no hole (a gap must be listed in migrations/SKIPPED.txt);
-- each file applies with psql ON_ERROR_STOP in one transaction (--single-transaction);
+- each file applies with psql ON_ERROR_STOP in one transaction (--single-transaction), except a file holding a
+  statement Postgres refuses inside a transaction block (`create index concurrently`, 0147), which applies without it;
 - every `create table|view|materialized view` object answers `select * from <obj> limit 0`, and every
   `alter table <t> add column [if not exists] <c>` answers `select <c> from <t> limit 0`.
 
@@ -31,6 +32,20 @@ ADD_COL_RE = re.compile(r"\badd\s+column\s+(?:if\s+not\s+exists\s+)?([a-z_][a-z0
 def strip_comments(sql: str) -> str:
     sql = re.sub(r"/\*.*?\*/", " ", sql, flags=re.S)
     return re.sub(r"--[^\n]*", " ", sql)
+
+
+# statements Postgres refuses inside a transaction block
+NO_TRANSACTION_RE = re.compile(
+    r"\b(?:create\s+(?:unique\s+)?index|drop\s+index|reindex\s+(?:\([^)]*\)\s*)?(?:index|table|schema|database|system)|"
+    r"detach\s+partition\s+[a-z0-9_.]+)\s+concurrently\b"
+    r"|(?:^|;)\s*vacuum\b|\b(?:create|drop)\s+(?:database|tablespace)\b|\balter\s+system\b",
+    re.I,
+)
+
+
+def needs_no_transaction(sql: str) -> bool:
+    """True when the file cannot be replayed with --single-transaction (comments and string literals do not count)."""
+    return bool(NO_TRANSACTION_RE.search(re.sub(r"'(?:[^']|'')*'", "''", strip_comments(sql))))
 
 
 def smoke_targets(sql: str) -> list[str]:
@@ -129,7 +144,8 @@ def main() -> int:
     for n in notes:
         print(f"note: {n}")
     for p in pending:
-        r = psql("--single-transaction", "-f", str(p))
+        flags = [] if needs_no_transaction(p.read_text(encoding="utf-8")) else ["--single-transaction"]
+        r = psql(*flags, "-f", str(p))
         if r.returncode:
             errors.append(f"{p.name}: does not apply on the committed schema:\n{r.stderr.strip()}")
             continue

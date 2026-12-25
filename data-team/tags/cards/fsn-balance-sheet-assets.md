@@ -199,81 +199,81 @@ Insurer and bank use of AR/inventory beyond counts; STE/SUI "(including goodwill
 <!-- BEGIN GENERATED: tag library rows (build_library.py from library.csv, resolver-all110-.95). Do not edit by hand: the next build rewrites this block. -->
 ## From the tag library (generated)
 
-Resolver resolver-all110-.95. 29 elements named in this card have library knowledge. Every element: `data-team/tags/library/library.csv` or `browser.html`.
-
-### `Goodwill`
-- **Meaning:** Goodwill (us-gaap, instant, debit). Amount, after accumulated impairment loss, of asset representing future economic benefit arising from other asset acquired in business combination or from joint venture formation or both, that is not individually identified and separately r...
-- **Data point definition:** goodwill: Goodwill at period end as printed.
-- **Data point:** goodwill; role goodwill:primary#1
-- **Rules:** X78; B20
-- **Evidence:** 650 companies, 6954 served, 4387 proven, 211 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces BusinessCombinationGoodwillRecognizedSegmentAllocation@2013; FreshStartAdjustmentIncreaseDecreaseGoodwill@2021; FreshStartAdjustmentIncreaseDecreaseReorganizationValueInExcessOfAmountsAllocableToIdentifiableAssets@2021; PostconfirmationGoodwill@2021 (+2 more)
+Resolver resolver-all110-.95. 33 elements named in this card have library knowledge; the 30 most served are below. Every element: `data-team/tags/library/library.csv` or `browser.html`.
 
 ### `CashAndCashEquivalentsAtCarryingValue`
 - **Meaning:** Cash and Cash Equivalent (us-gaap, instant, debit). Amount of cash and cash equivalent. Cash includes, but is not limited to, currency on hand, demand deposit with financial institution, and account with general characteristic of demand deposit. Cash equivalent includes, but is not limited t...
-- **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
-- **Data point:** cash_and_equivalents; role cash_and_equivalents:primary#1
+- **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.; total_assets: Total assets as printed.
+- **Data point:** cash_and_equivalents; total_assets; role cash_and_equivalents:primary#1
 - **Rules:** B05; B06; B07; B08; family resolve_all.NARROW[cash_and_equivalents]
-- **Evidence:** 662 companies, 6922 served, 22866 proven, 198 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 2 companies, e.g. DELL cash_and_equivalents 2015-01-30 (export) (pattern_hits.csv)
-- **Pattern hits:** P05 (2)
+- **Evidence:** 4223 companies, 37165 served, 22866 proven, 202 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 2 companies, e.g. DELL cash_and_equivalents 2015-01-30 (export) (pattern_hits.csv); pattern P07 line_double_count: 94 open hit(s) at 12 companies, e.g. AIXN cash_and_equivalents 2015-05-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (94); P05 (2)
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseCashAndCashEquivalents@2021; PostconfirmationCashAndCashEquivalents@2021; PreconfirmationCashAndCashEquivalents@2021
+
+### `AssetsCurrent`
+- **Meaning:** Assets, Current (us-gaap, instant, debit). Amount of asset recognized for present right to economic benefit, classified as current.
+- **Data point definition:** current_assets: Total current assets as printed on a classified balance sheet. [not applicable: bank,insurer,bdc]; total_assets: Total assets as printed.
+- **Data point:** current_assets; total_assets
+- **Rules:** X39; C09; B01; B04; resolver functions resolve; regions; resolve_family
+- **Evidence:** 3918 companies, 36030 served, 32318 proven, 228 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P07 line_double_count: 90 open hit(s) at 17 companies, e.g. ABTC current_assets 2018-06-30 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (90)
+- **Deprecation:** replaces EquityMethodInvestmentSummarizedFinancialInformationCurrentAssets@2020; FreshStartAdjustmentIncreaseDecreaseCurrentAssets@2021; PostconfirmationCurrentAssets@2021; PreconfirmationCurrentAssets@2021 (+3 more)
 
 ### `PropertyPlantAndEquipmentNet`
 - **Meaning:** Property, Plant, and Equipment, after Accumulated Depreciation, Depletion, and Amortization (us-gaap, instant, debit). Amount, after accumulated depreciation, depletion, and amortization, of property, plant, and equipment. Includes, but is not limited to, land and land improvement; building; machinery and equipment; furniture and fixture; and work of art, h...
 - **Data point definition:** ppe_net: Property, plant and equipment net of accumulated depreciation at period end (incl. finance-lease ROU only where the filer prints them together).
 - **Data point:** ppe_net; role ppe_net:primary#1
 - **Rules:** B22
-- **Evidence:** 648 companies, 6528 served, 32159 proven, 182 certified cells; last verified 2026-11-15
+- **Evidence:** 3971 companies, 35365 served, 32159 proven, 183 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FlightEquipmentOwnedNet@2016; FreshStartAdjustmentIncreaseDecreasePropertyAndEquipmentNet@2021; PostconfirmationPropertyAndEquipmentNet@2021; PreconfirmationPropertyAndEquipmentNet@2021
 
-### `AssetsCurrent`
-- **Meaning:** Assets, Current (us-gaap, instant, debit). Amount of asset recognized for present right to economic benefit, classified as current.
-- **Data point definition:** current_assets: Total current assets as printed on a classified balance sheet. [not applicable: bank,insurer,bdc]
-- **Data point:** current_assets
-- **Rules:** X39; C09; B01; B04; resolver functions resolve; regions; resolve_family
-- **Evidence:** 589 companies, 6509 served, 32318 proven, 200 certified cells; last verified 2026-11-15
+### `Goodwill`
+- **Meaning:** Goodwill (us-gaap, instant, debit). Amount, after accumulated impairment loss, of asset representing future economic benefit arising from other asset acquired in business combination or from joint venture formation or both, that is not individually identified and separately r...
+- **Data point definition:** goodwill: Goodwill at period end as printed.
+- **Data point:** goodwill; role goodwill:primary#1
+- **Rules:** X78; B20
+- **Evidence:** 2948 companies, 26120 served, 4387 proven, 212 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
-- **Deprecation:** replaces EquityMethodInvestmentSummarizedFinancialInformationCurrentAssets@2020; FreshStartAdjustmentIncreaseDecreaseCurrentAssets@2021; PostconfirmationCurrentAssets@2021; PreconfirmationCurrentAssets@2021 (+3 more)
+- **Deprecation:** replaces BusinessCombinationGoodwillRecognizedSegmentAllocation@2013; FreshStartAdjustmentIncreaseDecreaseGoodwill@2021; FreshStartAdjustmentIncreaseDecreaseReorganizationValueInExcessOfAmountsAllocableToIdentifiableAssets@2021; PostconfirmationGoodwill@2021 (+2 more)
 
 ### `AccountsReceivableNetCurrent`
 - **Meaning:** Accounts Receivable, after Allowance for Credit Loss, Current (us-gaap, instant, debit). Amount, after allowance for credit loss, of right to consideration from customer for product sold and service rendered in normal course of business, classified as current.
 - **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
 - **Data point:** accounts_receivable; role accounts_receivable:primary#1
 - **Rules:** B09; B10; B11; B12; B13; B30
-- **Evidence:** 455 companies, 4744 served, 3022 proven, 165 certified cells; last verified 2026-11-15
+- **Evidence:** 2814 companies, 24009 served, 3022 proven, 166 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces AccountsReceivableRelatedPartiesCurrent@2023
-
-### `IntangibleAssetsNetExcludingGoodwill`
-- **Meaning:** Intangible Asset, Excluding Goodwill, after Accumulated Amortization (us-gaap, instant, debit). Amount, after accumulated amortization, of finite- and indefinite-lived intangible assets and capitalized cost for software to be sold, leased, or marketed. Excludes goodwill.
-- **Data point:** intangible_assets; role intangible_assets:primary#1
-- **Rules:** B21
-- **Evidence:** 489 companies, 4571 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** none recorded
-- **Pattern hits:** none
 
 ### `InventoryNet`
 - **Meaning:** Inventory, Net (us-gaap, instant, debit). Amount after valuation and LIFO reserves of inventory expected to be sold, or consumed within one year or operating cycle, if longer.
 - **Data point definition:** inventory: Inventories at period end as printed. [not applicable: bank,lender,broker_am,insurer,equity_reit,bdc]
 - **Data point:** inventory; role inventory:primary#1
 - **Rules:** B15; B14; resolver functions inventory_header_sum
-- **Evidence:** 425 companies, 4499 served, 3308 proven, 170 certified cells; last verified 2026-11-15
+- **Evidence:** 2332 companies, 20656 served, 3308 proven, 170 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseInventories@2021; PostconfirmationInventories@2021; PreconfirmationInventories@2021
+
+### `IntangibleAssetsNetExcludingGoodwill`
+- **Meaning:** Intangible Asset, Excluding Goodwill, after Accumulated Amortization (us-gaap, instant, debit). Amount, after accumulated amortization, of finite- and indefinite-lived intangible assets and capitalized cost for software to be sold, leased, or marketed. Excludes goodwill.
+- **Data point:** intangible_assets; role intangible_assets:primary#1
+- **Rules:** B21
+- **Evidence:** 2391 companies, 18137 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
 
 ### `FiniteLivedIntangibleAssetsNet`
 - **Meaning:** Intangible Asset, Finite-Lived, after Accumulated Amortization (us-gaap, instant, debit). Amount, after accumulated amortization, of finite-lived intangible asset. Excludes goodwill and capitalized cost for software to be sold, leased, or marketed.
 - **Data point:** intangible_assets; role intangible_assets:primary#2
 - **Rules:** B21
-- **Evidence:** 224 companies, 1667 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 1435 companies, 9015 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FiniteLivedIntangibleAssetsFutureAmortizationExpense@2012; FreshStartAdjustmentIncreaseDecreaseAmortizableIntangibleAssets@2021; PostconfirmationAmortizableIntangibleAssets@2021; PreconfirmationAmortizableIntangibleAssetsNet@2021
@@ -283,7 +283,7 @@ Resolver resolver-all110-.95. 29 elements named in this card have library knowle
 - **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
 - **Data point:** accounts_receivable; role accounts_receivable:primary#2
 - **Rules:** B09; B10; B11; B12; B13; B30
-- **Evidence:** 109 companies, 996 served, 498 proven, 23 certified cells; last verified 2026-11-15
+- **Evidence:** 434 companies, 3126 served, 498 proven, 23 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseReceivablesNet@2021; PostconfirmationReceivablesNet@2021; PreconfirmationReceivablesNet@2021
@@ -293,25 +293,7 @@ Resolver resolver-all110-.95. 29 elements named in this card have library knowle
 - **Data point definition:** ppe_net: Property, plant and equipment net of accumulated depreciation at period end (incl. finance-lease ROU only where the filer prints them together).
 - **Data point:** ppe_net; role ppe_net:primary#2
 - **Rules:** B22
-- **Evidence:** 157 companies, 693 served, 478 proven, 25 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents`
-- **Meaning:** Cash, Cash Equivalent, Restricted Cash, and Restricted Cash Equivalent, Continuing Operation (us-gaap, instant, debit). Amount of cash and cash equivalent, and cash and cash equivalent restricted to withdrawal or usage; attributable to continuing operation. Cash includes, but is not limited to, currency on hand, demand deposit with financial institution, and...
-- **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
-- **Data point:** cash_and_equivalents; role cash_and_equivalents:primary#6
-- **Rules:** B05; B06; B07; B08
-- **Evidence:** 100 companies, 403 served, 666 proven, 8 certified cells; last verified 2026-11-15
-- **Known problems:** pattern P05 comparative_only_year_hidden: 4 open hit(s) at 4 companies, e.g. CRWD cash_and_equivalents 2018-01-31 (export) (pattern_hits.csv)
-- **Pattern hits:** P05 (4)
-
-### `RealEstateInvestmentPropertyNet`
-- **Meaning:** Real Estate Investment Property, Net (us-gaap, instant, debit). Amount of real estate investment property, net of accumulated depreciation, which may include the following: (1) land available-for-sale; (2) land available-for-development; (3) investments in building and building improvements; (4) tenant ...
-- **Data point definition:** ppe_net: Property, plant and equipment net of accumulated depreciation at period end (incl. finance-lease ROU only where the filer prints them together).
-- **Data point:** ppe_net; role ppe_net:primary#4
-- **Rules:** B22
-- **Evidence:** 27 companies, 279 served, 47 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 551 companies, 2413 served, 478 proven, 25 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -320,26 +302,26 @@ Resolver resolver-all110-.95. 29 elements named in this card have library knowle
 - **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
 - **Data point:** accounts_receivable; role accounts_receivable:primary#4
 - **Rules:** X100; B09; B10; B11; B12; B13; B30
-- **Evidence:** 28 companies, 246 served, 141 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 330 companies, 1981 served, 141 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces AccountsReceivableRelatedParties@2023
 
-### `CashAndDueFromBanks`
-- **Meaning:** Cash and Due from Banks (us-gaap, instant, debit). For banks and other depository institutions: Includes cash on hand (currency and coin), cash items in process of collection, noninterest bearing deposits due from other financial institutions (including corporate credit unions), and noninte...
-- **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
-- **Data point:** cash_and_equivalents; role cash_and_equivalents:primary#4
+### `CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents`
+- **Meaning:** Cash, Cash Equivalent, Restricted Cash, and Restricted Cash Equivalent, Continuing Operation (us-gaap, instant, debit). Amount of cash and cash equivalent, and cash and cash equivalent restricted to withdrawal or usage; attributable to continuing operation. Cash includes, but is not limited to, currency on hand, demand deposit with financial institution, and...
+- **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.; total_assets: Total assets as printed.
+- **Data point:** cash_and_equivalents; total_assets; role cash_and_equivalents:primary#6
 - **Rules:** B05; B06; B07; B08
-- **Evidence:** 21 companies, 208 served, 91 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
+- **Evidence:** 694 companies, 1870 served, 666 proven, 10 certified cells; last verified 2026-11-15
+- **Known problems:** pattern P05 comparative_only_year_hidden: 4 open hit(s) at 4 companies, e.g. CRWD cash_and_equivalents 2018-01-31 (export) (pattern_hits.csv); pattern P07 line_double_count: 10 open hit(s) at 2 companies, e.g. BOTY cash_and_equivalents 2022-12-31 (resolver) (pattern_hits.csv)
+- **Pattern hits:** P07 (10); P05 (4)
 
-### `AccountsNotesAndLoansReceivableNetCurrent`
-- **Meaning:** Accounts and Financing Receivable, after Allowance for Credit Loss, Current (us-gaap, instant, debit). Amount, after allowance for credit loss, of accounts and financing receivables, classified as current. Includes, but is not limited to, notes and loan receivable.
-- **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
-- **Data point:** accounts_receivable; role accounts_receivable:primary#3
-- **Rules:** B09; B10; B11; B12; B13; B30
-- **Evidence:** 24 companies, 207 served, 159 proven, 0 certified cells; last verified 2026-11-15
+### `RealEstateInvestmentPropertyNet`
+- **Meaning:** Real Estate Investment Property, Net (us-gaap, instant, debit). Amount of real estate investment property, net of accumulated depreciation, which may include the following: (1) land available-for-sale; (2) land available-for-development; (3) investments in building and building improvements; (4) tenant ...
+- **Data point definition:** ppe_net: Property, plant and equipment net of accumulated depreciation at period end (incl. finance-lease ROU only where the filer prints them together).
+- **Data point:** ppe_net; role ppe_net:primary#4
+- **Rules:** B22
+- **Evidence:** 169 companies, 1641 served, 47 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -348,7 +330,25 @@ Resolver resolver-all110-.95. 29 elements named in this card have library knowle
 - **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
 - **Data point:** accounts_receivable; role accounts_receivable:primary#5
 - **Rules:** B09; B10; B11; B12; B13; B30
-- **Evidence:** 23 companies, 148 served, 95 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 201 companies, 970 served, 95 proven, 1 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `CashAndDueFromBanks`
+- **Meaning:** Cash and Due from Banks (us-gaap, instant, debit). For banks and other depository institutions: Includes cash on hand (currency and coin), cash items in process of collection, noninterest bearing deposits due from other financial institutions (including corporate credit unions), and noninte...
+- **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
+- **Data point:** cash_and_equivalents; role cash_and_equivalents:primary#4
+- **Rules:** B05; B06; B07; B08
+- **Evidence:** 102 companies, 818 served, 91 proven, 0 certified cells; last verified 2026-11-15
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `AccountsNotesAndLoansReceivableNetCurrent`
+- **Meaning:** Accounts and Financing Receivable, after Allowance for Credit Loss, Current (us-gaap, instant, debit). Amount, after allowance for credit loss, of accounts and financing receivables, classified as current. Includes, but is not limited to, notes and loan receivable.
+- **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
+- **Data point:** accounts_receivable; role accounts_receivable:primary#3
+- **Rules:** B09; B10; B11; B12; B13; B30
+- **Evidence:** 86 companies, 639 served, 159 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -357,7 +357,7 @@ Resolver resolver-all110-.95. 29 elements named in this card have library knowle
 - **Data point definition:** total_liabilities: Total liabilities as printed.
 - **Data point:** total_liabilities
 - **Rules:** C02; resolver functions resolve
-- **Evidence:** 27 companies, 107 served, 0 proven, 0 certified cells; last verified 2026-11-02
+- **Evidence:** 129 companies, 400 served, 0 proven, 0 certified cells; last verified 2026-11-02
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces EquityMethodInvestmentSummarizedFinancialInformationLiabilitiesAndEquity@2020; FreshStartAdjustmentIncreaseDecreaseLiabilitiesAndStockholdersEquity@2021; PostconfirmationLiabilitiesAndStockholdersEquity@2021; PreconfirmationLiabilitiesAndStockholdersEquity@2021
@@ -367,7 +367,54 @@ Resolver resolver-all110-.95. 29 elements named in this card have library knowle
 - **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
 - **Data point:** accounts_receivable; role accounts_receivable:primary#7
 - **Rules:** B09; B10; B11; B12; B13; B30
-- **Evidence:** 10 companies, 61 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 45 companies, 215 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `CashCashEquivalentsAndShortTermInvestments`
+- **Meaning:** Cash, Cash Equivalents, and Short-Term Investments (us-gaap, instant, debit). Cash includes currency on hand as well as demand deposits with banks or financial institutions. It also includes other kinds of accounts that have the general characteristics of demand deposits in that the customer may deposit additional fu...
+- **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
+- **Data point:** cash_and_equivalents; role cash_and_equivalents:combined#1
+- **Rules:** B05; B06; B07; B08
+- **Evidence:** 20 companies, 92 served, 0 proven, 0 certified cells; last verified 2026-11-02
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `AssetsNet`
+- **Meaning:** Net Assets (us-gaap, instant, debit). Amount of net assets (liabilities).
+- **Data point definition:** stockholders_equity: Equity attributable to the parent at period end.; total_assets: Total assets as printed.
+- **Data point:** total_assets; stockholders_equity
+- **Rules:** none
+- **Evidence:** 21 companies, 59 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaces CumulativeEffectOfNewAccountingPrincipleInPeriodOfAdoption@2020; NetAssetsAdjustedBalance@2020; NewAccountingPronouncementOrChangeInAccountingPrincipleCumulativeEffectOfChangeOnEquityOrNetAssets1@2020; VariableInterestEntityConsolidatedCarryingAmountAssetsAndLiabilitiesNet@2020 (+1 more)
+
+### `InventoryRealEstate`
+- **Meaning:** Inventory, Real Estate (us-gaap, instant, debit). Amount of real estate project held for sale, held for development, and under development with intent to sell upon completion of project.
+- **Data point definition:** inventory: Inventories at period end as printed. [not applicable: bank,lender,broker_am,insurer,equity_reit,bdc]
+- **Data point:** inventory
+- **Rules:** none
+- **Evidence:** 7 companies, 48 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+
+### `PrepaidExpenseAndOtherAssetsCurrent`
+- **Meaning:** Prepaid Expense and Other Assets, Current (us-gaap, instant, debit). Amount of asset related to consideration paid in advance for costs that provide economic benefits in future periods, and amount of other assets that are expected to be realized or consumed within one year or the normal operating cycle, if l...
+- **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
+- **Data point:** accounts_receivable
+- **Rules:** none
+- **Evidence:** 17 companies, 45 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreasePrepaidAndOtherCurrentAssets@2021; PostconfirmationPrepaidAndOtherCurrentAssets@2021; PreconfirmationPrepaidAndOtherCurrentAssets@2021
+
+### `Inventories`
+- **Meaning:** (no taxonomy label) (unknown)
+- **Data point definition:** inventory: Inventories at period end as printed. [not applicable: bank,lender,broker_am,insurer,equity_reit,bdc]
+- **Data point:** inventory
+- **Rules:** X50; X137; B15; resolver functions apply_face_label_overrides; apply_absent_in_own_filing; inventory_header_sum
+- **Evidence:** 16 companies, 40 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -380,23 +427,34 @@ Resolver resolver-all110-.95. 29 elements named in this card have library knowle
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
-### `CashCashEquivalentsAndShortTermInvestments`
-- **Meaning:** Cash, Cash Equivalents, and Short-Term Investments (us-gaap, instant, debit). Cash includes currency on hand as well as demand deposits with banks or financial institutions. It also includes other kinds of accounts that have the general characteristics of demand deposits in that the customer may deposit additional fu...
-- **Data point definition:** cash_and_equivalents: Cash and cash equivalents at period end as printed.
-- **Data point:** cash_and_equivalents; role cash_and_equivalents:combined#1
-- **Rules:** B05; B06; B07; B08
-- **Evidence:** 5 companies, 18 served, 0 proven, 0 certified cells; last verified 2026-11-02
+### `OtherAssets`
+- **Meaning:** Other Assets (us-gaap, instant, debit). Amount of assets classified as other.
+- **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
+- **Data point:** accounts_receivable
+- **Rules:** X100
+- **Evidence:** 3 companies, 23 served, 0 proven, 0 certified cells; last verified -
+- **Known problems:** none recorded
+- **Pattern hits:** none
+- **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseOtherAssets@2021; PledgedAssetsNotSeparatelyReportedOtherFinancialInstruments@2022; PostconfirmationOtherAssets@2021; PreconfirmationOtherAssets@2021
+
+### `PrepaidExpenseCurrent`
+- **Meaning:** Prepaid Expense, Current (us-gaap, instant, debit). Amount of asset related to consideration paid in advance for costs that provide economic benefits within a future period of one year or the normal operating cycle, if longer.
+- **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]; inventory: Inventories at period end as printed. [not applicable: bank,lender,broker_am,insurer,equity_reit,bdc] (+1 more)
+- **Data point:** accounts_receivable; total_assets; inventory
+- **Rules:** X50; resolver functions apply_face_label_overrides; apply_absent_in_own_filing
+- **Evidence:** 6 companies, 17 served, 11 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
-### `Inventories`
-- **Meaning:** (no taxonomy label) (unknown)
-- **Data point definition:** inventory: Inventories at period end as printed. [not applicable: bank,lender,broker_am,insurer,equity_reit,bdc]
-- **Data point:** inventory
-- **Rules:** X50; X137; B15; resolver functions apply_face_label_overrides; apply_absent_in_own_filing; inventory_header_sum
-- **Evidence:** 4 companies, 13 served, 0 proven, 0 certified cells; last verified -
+### `AssetsNoncurrent`
+- **Meaning:** Assets, Noncurrent (us-gaap, instant, debit). Sum of the carrying amounts as of the balance sheet date of all assets that are expected to be realized in cash, sold or consumed after one year or beyond the normal operating cycle, if longer.
+- **Data point definition:** total_assets: Total assets as printed.
+- **Data point:** total_assets
+- **Rules:** none
+- **Evidence:** 7 companies, 13 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
+- **Deprecation:** replaces EquityMethodInvestmentSummarizedFinancialInformationNoncurrentAssets@2020; VariableInterestEntityConsolidatedAssetsNoncurrent@2020; VariableInterestEntityConsolidatedAssetsNoncurrentNotPledged@2020; VariableInterestEntityConsolidatedAssetsNoncurrentPledged@2020
 
 ### `InventoryPartsAndComponentsNetOfReserves`
 - **Meaning:** Inventory, Parts and Components, Net of Reserves (us-gaap, instant, debit). Carrying amount, net of valuation reserves and adjustments, as of the balance sheet date for elements of machinery or equipment held for the purpose of replacing similar parts in the course of repair or maintenance.
@@ -407,25 +465,6 @@ Resolver resolver-all110-.95. 29 elements named in this card have library knowle
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
-### `InventoryRealEstate`
-- **Meaning:** Inventory, Real Estate (us-gaap, instant, debit). Amount of real estate project held for sale, held for development, and under development with intent to sell upon completion of project.
-- **Data point definition:** inventory: Inventories at period end as printed. [not applicable: bank,lender,broker_am,insurer,equity_reit,bdc]
-- **Data point:** inventory
-- **Rules:** none
-- **Evidence:** 1 companies, 9 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `OtherAssets`
-- **Meaning:** Other Assets (us-gaap, instant, debit). Amount of assets classified as other.
-- **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
-- **Data point:** accounts_receivable
-- **Rules:** X100
-- **Evidence:** 1 companies, 8 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseOtherAssets@2021; PledgedAssetsNotSeparatelyReportedOtherFinancialInstruments@2022; PostconfirmationOtherAssets@2021; PreconfirmationOtherAssets@2021
-
 ### `Receivables`
 - **Meaning:** (no taxonomy label) (us-gaap?)
 - **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
@@ -435,41 +474,12 @@ Resolver resolver-all110-.95. 29 elements named in this card have library knowle
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
-### `PrepaidExpenseCurrent`
-- **Meaning:** Prepaid Expense, Current (us-gaap, instant, debit). Amount of asset related to consideration paid in advance for costs that provide economic benefits within a future period of one year or the normal operating cycle, if longer.
-- **Data point definition:** inventory: Inventories at period end as printed. [not applicable: bank,lender,broker_am,insurer,equity_reit,bdc]
-- **Data point:** inventory
-- **Rules:** X50; resolver functions apply_face_label_overrides; apply_absent_in_own_filing
-- **Evidence:** 1 companies, 5 served, 11 proven, 0 certified cells; last verified 2026-11-15
-- **Known problems:** none recorded
-- **Pattern hits:** none
-
-### `PrepaidExpenseAndOtherAssetsCurrent`
-- **Meaning:** Prepaid Expense and Other Assets, Current (us-gaap, instant, debit). Amount of asset related to consideration paid in advance for costs that provide economic benefits in future periods, and amount of other assets that are expected to be realized or consumed within one year or the normal operating cycle, if l...
-- **Data point definition:** accounts_receivable: Trade accounts receivable, net of allowance, at period end. [not applicable: bank]
-- **Data point:** accounts_receivable
+### `Inventory`
+- **Meaning:** (no taxonomy label) (us-gaap?)
+- **Data point definition:** cf_inventory_change: Cash-flow change in inventories, raw XBRL sign.; inventory: Inventories at period end as printed. [not applicable: bank,lender,broker_am,insurer,equity_reit,bdc]
+- **Data point:** inventory; cf_inventory_change
 - **Rules:** none
-- **Evidence:** 1 companies, 3 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreasePrepaidAndOtherCurrentAssets@2021; PostconfirmationPrepaidAndOtherCurrentAssets@2021; PreconfirmationPrepaidAndOtherCurrentAssets@2021
-
-### `DeferredIncomeTaxAssetsNet`
-- **Meaning:** Deferred Income Tax Assets, Net (us-gaap, instant, debit). Amount, after allocation of valuation allowances and deferred tax liability, of deferred tax asset attributable to deductible differences and carryforwards, with jurisdictional netting.
-- **Data point definition:** total_liabilities: Total liabilities as printed.
-- **Data point:** total_liabilities
-- **Rules:** none
-- **Evidence:** 1 companies, 1 served, 0 proven, 0 certified cells; last verified -
-- **Known problems:** none recorded
-- **Pattern hits:** none
-- **Deprecation:** replaces FreshStartAdjustmentIncreaseDecreaseDeferredIncomeTaxAssetsCurrent@2021; FreshStartAdjustmentIncreaseDecreaseDeferredIncomeTaxAssetsNoncurrent@2021; PostconfirmationDeferredIncomeTaxAssetsCurrent@2021; PostconfirmationDeferredIncomeTaxAssetsNoncurrent@2021 (+2 more)
-
-### `IntangibleAssetsNetIncludingGoodwill`
-- **Meaning:** Intangible Asset, Including Goodwill, after Accumulated Amortization (us-gaap, instant, debit). Amount, after accumulated amortization, of finite- and indefinite-lived intangible assets, goodwill, and capitalized cost for software to be sold, leased, or marketed.
-- **Data point definition:** goodwill: Goodwill at period end as printed.
-- **Data point:** goodwill; intangible_assets; role goodwill:combined#1; intangible_assets:combined#1
-- **Rules:** B21; B20
-- **Evidence:** 21 companies, 0 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 2 companies, 6 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 <!-- END GENERATED: tag library rows -->

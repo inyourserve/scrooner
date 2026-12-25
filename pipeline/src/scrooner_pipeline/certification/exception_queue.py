@@ -35,6 +35,7 @@ import hashlib
 import os
 import re
 import sys
+import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from collections.abc import Sequence
@@ -316,23 +317,69 @@ def extra_rows(path: Path) -> list[Row]:
 # base_name does, then take the latest proof per (company, base data point, grain, period): a base row and a _resolved row of one
 # cell are one cell (Ritwik, 2026-11-30: 120 of 159 template DISAGREE cells were missing from the exact-name join).
 BASE_NAME_SQL = base_name_sql("data_point_name")
+# Quarter cells (display-state grain Q since 0144, and the balance-sheet instants at a quarter end, grain I) are not
+# certified work: they land OPEN while their proofs are still arriving (271 `quarter_instant_never_derived` total_debt cells at
+# BA, PFE, JNJ, MRK 2026-12-25). A queue row, and so a certificate or a re-check, never rests on a quarter cell; it is judged
+# when the quarter grain is shown and PROVEN. A quarter-end instant is a grain I row whose period end is no fiscal year end of
+# the company (the year-end balance sheet is also a grain FY row of the same period end). FY and year-end I rows are unchanged.
+NOT_QUARTER_CELL_SQL = """ds.grain <> 'Q' and not (ds.grain = 'I' and not exists (
+        select 1 from analytics.cell_display_state fy
+        where fy.company_id = ds.company_id and fy.grain = 'FY' and fy.period_end = ds.period_end))"""
+# analytics.cell_proof holds millions of rows (6M on 2026-12-25): a latest-per-cell DISTINCT ON over all of it was cancelled by the
+# pooler at 2 minutes and the queue stopped syncing. Both proof reads therefore run per batch of companies (COMPANY_BATCH, on
+# the company_id indexes), so every statement is bounded however many companies there are. The DISAGREE read starts from the
+# cells that have any DISAGREE row (verdict index) and are template cells, then confirms each one's latest row.
+COMPANY_BATCH = 25
+# wall-clock cap of ONE such read over all companies: the sync also runs inside the orchestrator's plan job (90 min), so a
+# loaded database must fail the sync loudly rather than hold the plan until the job is killed
+READ_BUDGET_S = 1200
+_PROOF_DP_SQL = base_name_sql("p.data_point_name")
 LIVE_DISAGREE_SQL = f"""
-with latest as (
-    select distinct on (company_id, {BASE_NAME_SQL}, period_grain, period_end)
-           company_id, {BASE_NAME_SQL} as dp, period_grain, period_end, verdict, reason_code, shown_value, shown_accession
-    from analytics.cell_proof
-    order by company_id, {BASE_NAME_SQL}, period_grain, period_end, proved_at desc, id desc
+with disagreed as materialized (
+    select distinct p.company_id, {_PROOF_DP_SQL} as dp, p.period_grain, p.period_end
+    from analytics.cell_proof p
+    where p.company_id = any(%s::bigint[]) and p.verdict = 'DISAGREE'
+), template as materialized (
+    select d.company_id, d.dp, d.period_grain, d.period_end, ds.display
+    from disagreed d
+    join analytics.cell_display_state ds
+      on ds.company_id = d.company_id and ds.data_point = d.dp and ds.grain = d.period_grain
+     and ds.period_end = d.period_end
+    where {NOT_QUARTER_CELL_SQL}
 )
-select l.company_id, c.primary_ticker, c.cik, l.dp, l.period_grain, l.period_end::text, ds.display,
+select t.company_id, c.primary_ticker, c.cik, t.dp, t.period_grain, t.period_end::text, t.display,
        l.reason_code, l.shown_value, l.shown_accession
-from latest l
-join analytics.cell_display_state ds
-  on ds.company_id = l.company_id and ds.data_point = l.dp and ds.grain = l.period_grain
- and ds.period_end = l.period_end
-join core.company c on c.id = l.company_id
+from template t
+join core.company c on c.id = t.company_id
+cross join lateral (
+    select p.verdict, p.reason_code, p.shown_value, p.shown_accession from analytics.cell_proof p
+    where p.company_id = t.company_id
+      and p.data_point_name in (t.dp, t.dp || '_resolved', t.dp || '_sanity_resolved')
+      and {_PROOF_DP_SQL} = t.dp
+      and p.period_grain = t.period_grain and p.period_end = t.period_end
+    order by p.proved_at desc, p.id desc limit 1
+) l
 where l.verdict = 'DISAGREE'
-order by l.company_id, l.dp, l.period_end
+order by t.company_id, t.dp, t.period_end
 """
+
+
+def _per_company_batch(cur, sql: str) -> list[tuple]:
+    """Run `sql` (one `%s` = a bigint[] of company ids) over every core.company in id order, COMPANY_BATCH at a time."""
+    cur.execute("select id from core.company order by id")
+    ids = [r[0] for r in cur.fetchall()]
+    got: list[tuple] = []
+    t0 = time.monotonic()
+    for i in range(0, len(ids), COMPANY_BATCH):
+        if time.monotonic() - t0 > READ_BUDGET_S:
+            raise TimeoutError(
+                f"queue read exceeded {READ_BUDGET_S}s after {i} of {len(ids)} companies: nothing was synced"
+            )
+        cur.execute(sql, (ids[i : i + COMPANY_BATCH],))
+        got += cur.fetchall()
+    return got
+
+
 LIVE_SOURCE = "analytics.cell_proof (latest per cell) x analytics.cell_display_state"
 
 
@@ -348,9 +395,8 @@ def live_disagree_rows(conn) -> list[Row] | None:
         )
         if not cur.fetchone()[0]:
             return None
-        cur.execute(LIVE_DISAGREE_SQL)
-        got = (
-            cur.fetchall()
+        got = _per_company_batch(
+            cur, LIVE_DISAGREE_SQL
         )  # no rollback: the caller's open transaction is not ours to end
     out = []
     for cid, tick, cik, dp, grain, pend, display, code, val, acc in got:
@@ -499,7 +545,7 @@ def drop_stale_open(
     ]
 
 
-LIVE_OPEN_SQL = """
+LIVE_OPEN_SQL = f"""
 select ds.company_id, c.primary_ticker, c.cik, ds.data_point, ds.grain, ds.period_end::text,
        l.verdict, l.reason_code, l.shown_accession
 from analytics.cell_display_state ds
@@ -510,7 +556,7 @@ left join lateral (
       and p.period_grain = ds.grain and p.period_end = ds.period_end
     order by p.proved_at desc, p.id desc limit 1
 ) l on true
-where ds.display = 'OPEN'
+where ds.company_id = any(%s::bigint[]) and ds.display = 'OPEN' and {NOT_QUARTER_CELL_SQL}
 order by ds.company_id, ds.data_point, ds.period_end
 """
 
@@ -528,8 +574,7 @@ def live_open_rows(conn) -> list[Row] | None:
         )
         if not cur.fetchone()[0]:
             return None
-        cur.execute(LIVE_OPEN_SQL)
-        got = cur.fetchall()
+        got = _per_company_batch(cur, LIVE_OPEN_SQL)
     out = []
     for cid, tick, cik, dp, grain, pend, verdict, code, acc in got:
         if verdict == "DISAGREE":

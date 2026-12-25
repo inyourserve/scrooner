@@ -139,6 +139,9 @@ class _WriteConn:
             def execute(self, *_a):
                 pass
 
+            def fetchall(self):
+                return []  # nothing stored yet, so every metric is replaced
+
             def executemany(self, _sql, rows):
                 conn.inserted.extend(rows)
 
@@ -153,7 +156,7 @@ def _run_growth(monkeypatch, by_concept, q4_periods):
         name: i
         for i, name in enumerate(sorted({c for c, _ in ttm.GROWTH_METRICS.values()}), 1)
     }
-    monkeypatch.setattr(ttm, "_load_concept_id", lambda _c, name: concept_ids[name])
+    monkeypatch.setattr(ttm, "_load_served_concept_ids", lambda _c, _n: concept_ids)
     names = {v: k for k, v in concept_ids.items()}
     monkeypatch.setattr(
         ttm,

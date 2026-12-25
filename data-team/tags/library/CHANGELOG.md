@@ -4060,3 +4060,632 @@
 - ~ InducedConversionOfConvertibleDebtExpense: served_cells
 - + InsuranceClaimsAndPolicyholderBenefitsNetOfReinsurance
 - ... 402 more
+
+## 2026-12-24 (resolver-all110-.95): 8775 element changes, 36391 rows, coverage 65.5%
+- + A2017ConvertibleSubordiantedDebt
+- + A2018ConvertibleSubordinatedDebt
+- + AccountingAndAuditFees
+- + AccountingExpenses
+- + AccountsAndAccruedIncomeReceivableNet
+- + AccountsAndAccruedReceivableCurrent
+- + AccountsAndContractsReceivableNet
+- + AccountsAndContractsReceivableNetCurrent
+- + AccountsAndGrantsReceivableNetCurrent
+- ~ AccountsAndNotesReceivableNet: served_cells
+- ~ AccountsAndOtherReceivablesNetCurrent: served_cells, certified_cells
+- ~ AccountsNotesAndLoansReceivableNetCurrent: served_cells
+- + AccountsPayable
+- + AccountsPayableAccruedExpensesAndLeaseLiabilities
+- + AccountsPayableAccruedExpensesAndOperatingLeaseLiabilities
+- + AccountsPayableAccruedExpensesAndOtherCurrentLiabilities
+- + AccountsPayableAccruedExpensesAndOtherLiabilities
+- + AccountsPayableAndAccruedAndOtherLiabilities
+- + AccountsPayableAndAccruedCostOfRevenueCurrent
+- + AccountsPayableAndAccruedExpenses
+- + AccountsPayableAndAccruedExpensesAndOtherLiabilities
+- + AccountsPayableAndAccruedExpensesRelatedParties
+- + AccountsPayableAndAccruedLiabilitie
+- + AccountsPayableAndAccruedLiabilities
+- ~ AccountsPayableAndAccruedLiabilitiesCurrent: data_point, served_cells, certified_cells
+- ~ AccountsPayableAndAccruedLiabilitiesCurrentAndNoncurrent: data_point, served_cells, certified_cells
+- + AccountsPayableAndAccruedLiabilitiesCurrentAndNoncurrentExcludingTaxesPayable
+- + AccountsPayableAndAccruedLiabilitiesCurrentExcludeAccountsPayableRelatedParties
+- + AccountsPayableAndAccruedLiabilitiesExcludingEmployeeBenefits
+- + AccountsPayableAndAccruedLiabilitiesExcludingEmployeeRelatedLiabilitiesCurrent
+- + AccountsPayableAndAccruedLiabilitiesExcludingTaxLiabilities
+- ~ AccountsPayableAndAccruedLiabilitiesFairValueDisclosure: data_point, served_cells
+- ~ AccountsPayableAndAccruedLiabilitiesNoncurrent: data_point, served_cells
+- + AccountsPayableAndAccruedTempPayroll
+- ~ AccountsPayableAndOtherAccruedLiabilities: served_cells
+- ~ AccountsPayableAndOtherAccruedLiabilitiesCurrent: served_cells
+- + AccountsPayableAndOtherCurrentLiabilities
+- ~ AccountsPayableAndOtherLiabilities: served_cells
+- + AccountsPayableAndOtherPayables
+- ~ AccountsPayableCurrent: served_cells, certified_cells
+- ~ AccountsPayableCurrentAndNoncurrent: data_point, served_cells
+- + AccountsPayableCurrentAndOther
+- + AccountsPayableCurrentBankOverdraft
+- + AccountsPayableCustomerCreditsAndAccruedExpensesNet
+- + AccountsPayableEquipment
+- + AccountsPayableForPurchaseOfIntangibleAsset
+- + AccountsPayableIncomeTaxesPayableAndAccruedLiabilities
+- + AccountsPayableNoncurrent
+- ~ AccountsPayableOtherCurrent: data_point, served_cells
+- ~ AccountsPayableOtherCurrentAndNoncurrent: data_point, served_cells
+- + AccountsPayableRelatedParties
+- ~ AccountsPayableRelatedPartiesCurrent: data_point, served_cells
+- ~ AccountsPayableTradeCurrent: data_point, served_cells
+- ~ AccountsPayableTradeCurrentAndNoncurrent: served_cells
+- + AccountsPayableWrittenOff
+- + AccountsPayableandAccruedLiabilties1
+- + AccountsReceivable
+- + AccountsReceivableAfterAllowanceForCreditLossCurrentNet
+- + AccountsReceivableAndAccruedInterestReceivable
+- + AccountsReceivableAndContractAssetCurrent
+- + AccountsReceivableAndContractAssets
+- + AccountsReceivableAndContractAssetsNet
+- + AccountsReceivableAndContractAssetsNetCurrent
+- ~ AccountsReceivableAndContractWithCustomerAssetAfterAllowanceForCreditLossCurrent: served_cells
+- + AccountsReceivableAndContractWithCustomerAssetCurrent
+- + AccountsReceivableAndContractWithCustomerAssetsNetCurrent
+- + AccountsReceivableAndInventories
+- + AccountsReceivableAndOtherAssets
+- + AccountsReceivableAndPrepaidExpensesCurrent
+- + AccountsReceivableAndUnbilledRevenueCurrent
+- + AccountsReceivableAndUnbilledRevenueNet
+- + AccountsReceivableCurrent
+- + AccountsReceivableDueFromSPNRelatedParty
+- + AccountsReceivableExcludingFinancingReceivableAfterAllowanceForCreditLoss
+- + AccountsReceivableFinancingReceivableNetInvestmentInLeaseCreditLossExpenseReversalNet
+- ~ AccountsReceivableGross: data_point, served_cells
+- ~ AccountsReceivableGrossCurrent: served_cells
+- + AccountsReceivableIncludingPledgedReceivable
+- + AccountsReceivableIncludingVariableInterestEntitiesAfterAllowanceforCreditLoss
+- + AccountsReceivableLessAllowanceForDoubtfulAccountsOf198And193Respectively
+- + AccountsReceivableLessAllowances20205450002019556000
+- ~ AccountsReceivableNet: served_cells
+- ~ AccountsReceivableNetCurrent: served_cells, certified_cells
+- + AccountsReceivableNetCurrentAndOtherAssetsCurrent
+- + AccountsReceivableNetCurrentFranchiseReceivable
+- ~ AccountsReceivableNetNoncurrent: data_point, served_cells
+- + AccountsReceivableNetOfAllowanceForDoubtfulAccountsAndAllowanceForDiscountsAndReturnsOf7In2022And55In2021
+- + AccountsReceivableNetOfAllowanceForDoubtfulAccountsOf126AtDecember312021And2020
+- + AccountsReceivableNetUnbilled
+- + AccountsReceivablePrepaidExpenseAndOtherAssetsCurrent
+- + AccountsReceivablePrepaidExpenseAndOtherCurrentAssets
+- ~ AccountsReceivableRelatedPartiesCurrent: served_cells
+- + AccountsReceivableRelatedPartiesCurrent1
+- + AccountsReceivableRelatedPartyCurrent
+- + AccountsReceivableSecuritiesNet
+- + AccountsReceivableTradeAfterAllowanceForCreditLossCurrent
+- + AccountsReceivables
+- + AccountsReceivablesAndOtherAmountsNetCurrent
+- + Accountsreceivable
+- + Accountsreceivableandotherofconsolidatedinvestmentproducts
+- ~ AccretionAmortizationOfDiscountsAndPremiumsInvestments: data_point, served_cells
+- ~ AccretionExpense: data_point, served_cells
+- + AccretionExpense3
+- ~ AccretionExpenseIncludingAssetRetirementObligations: data_point, served_cells
+- + AccretionExpenseNonOperating
+- + AccretionExpenses
+- + AccretionExpensesNonOperating
+- + AccretionOfDebtDiscount
+- + AccretionOfDebtDiscountAndIssuanceCost
+- + AccretionOfDiscountOnNoteReceivableRelatedParty
+- + AccretionOfFdicLossShareReceivableNetOfAmortizationOfFdicClawbackPayable
+- + AccretionOfPromissoryNote
+- + AccretionOfRentrelatedIntangiblesAndDeferredRentalRevenue
+- + AccretionOfTermLoan
+- + AccretionOnShorttermNotes
+- + AccretionofDiscountonDebtInstruments
+- + AccruedAndOtherLiabilitiesNoncurrent
+- + AccruedCapitalRepairAndMaintenanceExpendituresCurrent
+- ~ AccruedCappingClosurePostClosureAndEnvironmentalCostsNoncurrent: served_cells
+- ~ AccruedEnvironmentalLossContingenciesNoncurrent: served_cells
+- + AccruedIncomeReceivable
+- ~ AccruedIncomeTaxes: data_point, served_cells
+- ~ AccruedIncomeTaxesNoncurrent: served_cells
+- ~ AccruedInsuranceNoncurrent: data_point, served_cells
+- + AccruedInterestAndDividendsReceivable
+- + AccruedInterestAndOperatingLeaseIncomeReceivableNet
+- + AccruedInterestPayableRelatedParties
+- + AccruedInterestPayableToRelatedParty
+- + AccruedInterestPrepaidExpensesAndOtherReceivables
+- ~ AccruedInvestmentIncomeReceivable: data_point, served_cells
+- + AccruedLegalSettlementNonCurrent
+- ~ AccruedLiabilitiesAndOtherLiabilities: data_point, served_cells
+- ~ AccruedLiabilitiesCurrent: data_point, served_cells
+- + AccruedLicenseAgreementPayments1
+- + AccruedPreferredReturnReceivable
+- ~ AccruedRentNoncurrent: data_point, served_cells
+- + AccruedRoyaltiesNonCurrent
+- ~ AccruedSalariesCurrent: data_point, served_cells
+- + AccruedSocialInsuranceAdjustment
+- + AccruedStockCompensationExpense
+- ~ AccumulatedDeferredInvestmentTaxCredit: data_point, served_cells
+- ~ AccumulatedDepreciationDepletionAndAmortizationPropertyPlantAndEquipmentPeriodIncreaseDecrease: data_point, served_cells
+- + AccumulatedLossesOfUnconsolidatedCompanyInExcessOfInvestment
+- + AccumulatedNetChangeInUnrealizedAppreciationOnInvestmentInBitcoin
+- + AccumulatedNetInvestmentLoss
+- + AccumulatedNetRealizedGain
+- + AccumulatedNetRealizedGainLossOnInvestments
+- + AccumulatedNetRealizedGainlossOnInvestmentInBitcoin
+- + AccumulatedNetRealizedLoss
+- + AccumulatedNetRealizedLossGain
+- + AcquiredDepositIntangibleAssetAmortization
+- ~ AcquiredInProcessResearchAndDevelopment: served_cells
+- + AcquiredInprocessResearchAndDevelopment
+- + AcquiredIntangibleAssets
+- + AcquiredIntangibleAssetsAmortizationExpense
+- + AcquiredIntangiblesAmortization
+- + AcquiredPriorityReviewVoucherExpense
+- + AcquisitionAndDisposalsRelatedCreditsCosts
+- + AcquisitionAndDivestitureRelatedCosts
+- ~ AcquisitionAndIntegrationCosts: served_cells
+- + AcquisitionAndIntegrationExpenses
+- ~ AcquisitionAndRestructuringCosts: served_cells
+- + AcquisitionAndRestructuringRelatedExpenseIncome
+- ~ AcquisitionCosts: data_point, served_cells
+- + AcquisitionCostsAndGoodwillImpairment
+- + AcquisitionDebtNetOfCurrentPortion
+- + AcquisitionDevelopmentAndOtherPursuitCosts
+- + AcquisitionEarnOutLiability
+- + AcquisitionEarnOutLiabilityNoncurrent
+- + AcquisitionIntegrationRestructuringandOtherExpenses
+- + AcquisitionNotesPayableCurrent
+- + AcquisitionOfCommonStockForTaxWitholdingObligations
+- + AcquisitionOfPropertyAndEquipment
+- + AcquisitionOfPropertyOnOperatingLease
+- + AcquisitionOfRealEstateOwnedAndCapitalExpenditures
+- + AcquisitionOfTreasuryStock
+- + AcquisitionOfUKLtdRemaining20Shares
+- + AcquisitionRelatedAmortizationAndRemeasurement
+- + AcquisitionRelatedAmortizationImpairmentAndRemeasurement
+- + AcquisitionRelatedAndExitAndRealignmentCharges
+- + AcquisitionRelatedChargesAndIntangibleAmortization
+- + AcquisitionRelatedChargesImpairmentAndOther
+- + AcquisitionRelatedChargesProductDiscontinuationAndOtherExpenses
+- + AcquisitionRelatedContingentConsiderationCosts
+- + AcquisitionRelatedCostsAndFairValueAdjustmentsToInitialPurchasePriceAllocation
+- ~ AcquisitionRelatedExpenses: served_cells
+- + AcquisitionRelatedGainLossImpairmentAndOtherNet
+- + AcquisitionRelatedIncomeExpenseNet
+- + AcquisitionRelatedObligationsChangesInFairValueGainLoss
+- + AcquisitionRelatedObligationsChangesinFairValueGainLoss
+- + AcquisitionRelatedObligationsSettlementGainLoss
+- + AcquisitionRelatedTransactionCosts
+- + AcquisitionRestructuringAndRelatedCosts
+- + AcquisitionTerminatedTransactionAndPreOpeningExpenses
+- + AcquisitionTransactionAndOtherExpenses
+- + AcquisitionandDisposalsRelatedCreditsCosts
+- + Acquisitionandintegrationrelatedexpenses
+- + Acquisitionoftreasurystock
+- + AcquisitionrelatedCostsRecognisedAsExpenseForTransactionRecognisedSeparatelyFromAcquisitionOfAssetsAndAssumptionOfLiabilitiesInBusinessCombination
+- + AcqusitionCosts
+- + AdValoremTaxes
+- + AdditionsToFixedAssets
+- + AdditionsToOilAndNaturalGasProperties
+- + AdditionsToPropertyPlantAndEquipment
+- + Additionstolowerofcostormarketreserve
+- + AdjustValuationOfReceivables
+- + AdjustedCostOfGoodsAndServicesSold
+- + AdjustedSoftwareDevelopment
+- ~ AdjustmentDepreciationAndAmortization: served_cells
+- + AdjustmentDepreciationAndDepletion
+- ~ AdjustmentForAmortization: data_point, served_cells
+- + AdjustmentForAmortizationAndAccretionOfInterestAndFees
+- + AdjustmentForAmortizationExcludingFinancingCostsAndDiscounts
+- + AdjustmentForAmortizationExpense
+- + AdjustmentForDepreciationAmortizationAndAccruedContingencies
+- + AdjustmentOfDeferredFinancingCosts
+- + AdjustmentOfEarnOutAccrual
+- ~ AdjustmentOfWarrantsGrantedForServices: data_point, served_cells
+- + AdjustmentOnEarnOutReceivableFairValue
+- + AdjustmentToPayableForTaxReceivableAgreement
+- + AdjustmentsForAmortisationExpense
+- + AdjustmentsForAmortisationExpenseAndImpairmentLossReversalOfImpairmentLossRecognisedInProfitOrLossIntangibleAssets
+- + AdjustmentsForAmortization
+- ~ AdjustmentsForDepreciationAndAmortisationExpense: served_cells
+- + AdjustmentsForDepreciationAndAmortisationExpenseAndImpairmentLossReversalOfImpairmentLossRecognisedInProfitOrLoss
+- ~ AdjustmentsForDepreciationExpense: served_cells
+- + AdjustmentsForDepreciationExpensePropertyPlantAndEquipment
+- + AdjustmentsForIncreaseInOtherProvisionsArisingFromPassageOfTime
+- + AdjustmentsForSharebasedPayments
+- + AdjustmentsOfFairValueOfStockBasedCompensation
+- ~ AdjustmentsToAdditionalPaidInCapitalConvertibleDebtWithConversionFeature: data_point, served_cells
+- ~ AdjustmentsToAdditionalPaidInCapitalSharebasedCompensationRequisiteServicePeriodRecognitionValue: served_cells
+- + AdjustmentsToShareBasedCompensationExpense
+- + AdjustmenttoNonCashStockCompensationExpense
+- + AdministrationFeeRelatedParty
+- + AdministrativeCostsAssociatedWithSpecialPurposeEntities
+- + AdministrativeExpense
+- + AdministrativeExpensesFromRelatedParty
+- + AdministrativeExpensesRelatedParty
+- ~ AdministrativeFeesExpense: data_point, served_cells
+- + AdministrativeMarketingResearchDevelopmentExpenses
+- + AdministrativeRestructuringCharges
+- + AdmissionsAdvisory
+- + AdvanceFutureRoyaltiesLiabilityNoncurrent
+- + AdvanceOnTekneConvertibleReceivables
+- + AdvancedProjectsAndDevelopmentCosts
+- + AdvancedProjectsDevelopmentAndOtherExpense
+- ~ AdvancesFromFederalHomeLoanBanks: served_cells
+- + AdvancesFromFederalHomeLoanBanksAndSecuredDebt
+- + AdvancesFromFederalHomeLoansBanks
+- + AdvancesFromFinancingCompaniesNoncurrent
+- + AdvertisingAndPromotional
+- ~ AdvertisingExpense: data_point, served_cells
+- ~ AdvertisingExpenseAndOtherServices: served_cells
+- + AdvertisingFundContributionsFromFranchisees
+- + AdvertisingFundExpense
+- ~ AdvertisingRevenue: data_point, served_cells
+- ~ AdvertisingRevenueCost: data_point, served_cells
+- + Advertisingfundsexpense
+- + AdvisorFees
+- + AdvisoryFee
+- + AdvisoryFeeToRelatedParty
+- + AdvisoryFeesAndSettlementCosts
+- + AdvisoryServicesFee
+- ~ AffiliateCosts: data_point, served_cells
+- + AffiliateRevenueShare
+- ~ AffordableHousingProjectInvestmentWriteDownAmount: data_point, served_cells
+- ~ AgriculturalRelatedInventory: data_point, served_cells
+- ~ AircraftMaintenanceMaterialsAndRepairs: served_cells
+- ~ AircraftRental: served_cells
+- + AirdropIncome
+- ~ AirlineRelatedInventoryNet: data_point, served_cells
+- + AllCostsOfGoodsSoldOtherThanRestructuringAndRelatedCharges
+- + AllocatedParentInterestExpense
+- + AllocatedShareBasedCompensation
+- ~ AllocatedShareBasedCompensationExpense: served_cells
+- + AllocatedShareBasedCompensationExpenseGross
+- + AllocatedShareBasedCompensationExpenseNetOfCapitalizedInventoryCost
+- + AllocatedShareBasedCompensationExpenseRestrictedStock
+- + AllocatedStockbasedCompensation
+- + AllowanceForBadDebtrelatedPartiesReceivable
+- + AllowanceForCreditLosses
+- ~ AllowanceForDoubtfulAccountsReceivablePeriodIncreaseDecrease: data_point, served_cells
+- ~ AllowanceForDoubtfulAccountsReceivableRecoveries: data_point, served_cells
+- ~ AllowanceForDoubtfulAccountsReceivableWriteOffs: data_point, served_cells
+- + AllowanceForEquityFundsUsedDuringConstruction
+- ~ AllowanceForLoanAndLeaseLossRecoveryOfBadDebts: data_point, served_cells
+- ~ AllowanceForLoanAndLeaseLossesWriteOffs: data_point, served_cells
+- ~ AllowanceForLoanAndLeaseLossesWriteoffsNet: data_point, served_cells
+- + AllowanceForNotesAndAdvances
+- + AllowanceForObsoleteInventory
+- + AllowanceForSalesTaxRecoverable
+- + AllowanceRecoveryForSalesTaxRecoverable
+- + AmericanExpressPointsIncome
+- + AmortisationExpense
+- ~ AmortisationIntangibleAssetsOtherThanGoodwill: served_cells
+- + Amortization
+- + AmortizationAccretionOfFeesDiscountsPremiumsAndIntangibleAssetsNet
+- ~ AmortizationAcquiredIntangibleAssets: data_point, served_cells
+- + AmortizationAcquiredUnfavorableContractBacklog
+- + AmortizationAndAcquisitionRelatedCosts
+- ~ AmortizationAndDepreciationOfDecontaminatingAndDecommissioningAssets: data_point, served_cells
+- + AmortizationAndEarnoutExpenses
+- + AmortizationAndImpairmentOfAcquisitionRelatedIntangibles
+- ~ AmortizationAndImpairmentOfIntangibleAssets: data_point, served_cells
+- + AmortizationAndImpairmentOfIntangibleAssetsFinitelived
+- + AmortizationAndImpairmentOfOtherIntangibleAssets
+- + AmortizationAndImpairmentWriteOffOfCoreDepositIntangible
+- + AmortizationContractIntangibles
+- + AmortizationCoreDepositAndOtherIntangibleAssets
+- + AmortizationDebtDiscount
+- + AmortizationExcludingAmortizationOfDebtIssuanceCostsAndDiscounts
+- + AmortizationExcludingOperatingLeasesAndDebtIssuanceCosts
+- + AmortizationExpense
+- + AmortizationExpenseOfAcquiredIntangibleAssets
+- + AmortizationExpenseOfIntangibleAssets
+- + AmortizationIncludingAmortizationOfRegulatoryAssetLiability
+- + AmortizationIntangibleAssets
+- + AmortizationNonproduction
+- ~ AmortizationOfAboveAndBelowMarketLeases: data_point, served_cells
+- + AmortizationOfAcquiredContracts
+- + AmortizationOfAcquiredFiniteLivedIntangibleAssets
+- + AmortizationOfAcquiredIntangible
+- + AmortizationOfAcquiredIntangibleAsset
+- ~ AmortizationOfAcquiredIntangibleAssets: data_point, served_cells
+- + AmortizationOfAcquiredIntangibleAssetsAndOther
+- + AmortizationOfAcquiredIntangibleAssetsIncludingImpairmentOfIntangibleAssets
+- + AmortizationOfAcquiredIntangiblesAndOther
+- + AmortizationOfAcquiredLeaseIntangibleAssets
+- + AmortizationOfAcquiredTechnology
+- + AmortizationOfAcquiredTechnologyAndInventory
+- + AmortizationOfAcquiredTenantImprovements
+- + AmortizationOfAcquisitionCostOfIntangibleAssets
+- ~ AmortizationOfAcquisitionCosts: data_point, served_cells
+- + AmortizationOfAcquisitionCostsAndIntangibleAssets
+- ~ AmortizationOfAcquisitionRelatedIntangibleAssets: served_cells
+- ~ AmortizationOfAcquisitionRelatedIntangibles: data_point, served_cells
+- ~ AmortizationOfAdvanceRoyalty: data_point, served_cells
+- ~ AmortizationOfBelowMarketLease: data_point, served_cells
+- + AmortizationOfCloudComputingArrangements
+- + AmortizationOfCommitmentFee
+- + AmortizationOfContractLiabilities
+- + AmortizationOfCoreDepositIntangible
+- + AmortizationOfCoreDepositIntangibleAssets
+- + AmortizationOfCustomerDeposits
+- + AmortizationOfCustomerListIntangible
+- + AmortizationOfDebtDiscount
+- ~ AmortizationOfDebtDiscountPremium: data_point, served_cells
+- + AmortizationOfDebtDiscountpremium
+- + AmortizationOfDebtDiscounts
+- + AmortizationOfDebtIssuanceCosts
+- + AmortizationOfDebtIssuanceCostsAndOtherFees
+- + AmortizationOfDebtIssuanceCostsWarrant
+- + AmortizationOfDeferredAcquisitionCostsAndIntangibles
+- ~ AmortizationOfDeferredCharges: data_point, served_cells
+- + AmortizationOfDeferredCostsAndIntangibleAssets
+- ~ AmortizationOfDeferredLeasingFees: data_point, served_cells
+- ~ AmortizationOfDeferredLoanOriginationFeesNet: data_point, served_cells
+- + AmortizationOfDeferredPolicyAcquisitionCostsAndIntangibles
+- ~ AmortizationOfDeferredSalesCommissions: data_point, served_cells
+- + AmortizationOfDeferredStockCompensation
+- + AmortizationOfDiscountOnBondsPayable
+- + AmortizationOfDrillingContractIntangibles
+- + AmortizationOfEquipment
+- + AmortizationOfEquityBasedCompensation
+- + AmortizationOfFinancingCost
+- ~ AmortizationOfFinancingCosts: data_point, served_cells
+- ~ AmortizationOfFinancingCostsAndDiscounts: data_point, served_cells
+- + AmortizationOfFinancingCostsExclusiveOfAmountsWrittenOff
+- + AmortizationOfFiniteLivedIdentifiableIntangibleAssetLiabilityNet
+- + AmortizationOfFiniteLivedIntangibles
+- + AmortizationOfGainOnIntangibleAssetSale
+- + AmortizationOfIdentifiableIntangibleAssets
+- + AmortizationOfInplaceIntangibles
+- + AmortizationOfIntangibleAndOtherAssets
+- + AmortizationOfIntangibleAndOtherLongTermAssets
+- + AmortizationOfIntangibleAsset
+- + AmortizationOfIntangibleAssetCreditMarks
+- ~ AmortizationOfIntangibleAssets: served_cells, certified_cells, known_problems
+- + AmortizationOfIntangibleAssets1
+- ~ AmortizationOfIntangibleAssetsAcquired: data_point, served_cells
+- + AmortizationOfIntangibleAssetsAndCapitalizedContractCost
+- + AmortizationOfIntangibleAssetsAndCapitalizedSoftwareDevelopmentCosts
+- + AmortizationOfIntangibleAssetsAndContractLiabilitiesNet
+- + AmortizationOfIntangibleAssetsAndDeferredCosts
+- + AmortizationOfIntangibleAssetsAndDeferredProceedsNet
+- + AmortizationOfIntangibleAssetsAndEarnOuts
+- + AmortizationOfIntangibleAssetsAndFinanceLeases
+- + AmortizationOfIntangibleAssetsAndLiabilities
+- + AmortizationOfIntangibleAssetsAndLicenseAndSupplyAgreement
+- + AmortizationOfIntangibleAssetsAndNonCashAcquisitionRelatedCost
+- + AmortizationOfIntangibleAssetsAndNonCashAcquisitionRelatedItems
+- + AmortizationOfIntangibleAssetsAndOther
+- + AmortizationOfIntangibleAssetsAndOtherExcludingFinancingCosts
+- + AmortizationOfIntangibleAssetsAndResearchDevelopmentExpense
+- + AmortizationOfIntangibleAssetsConsolidatedBasis
+- + AmortizationOfIntangibleAssetsContinuingAndDiscontinuedOperations
+- + AmortizationOfIntangibleAssetsContinuingOperations
+- + AmortizationOfIntangibleAssetsContinuingOperationsDiscontinuedOperations
+- + AmortizationOfIntangibleAssetsCoreDepositsAndNonCompete
+- ... 8375 more
+
+## 2026-12-25 (resolver-all110-.95): 63 element changes, 36391 rows, coverage 65.9%
+- ~ AccountsPayableCurrent: served_cells
+- ~ AccountsReceivableNetCurrent: served_cells
+- ~ Amortization: rule_id
+- ~ Amortizationofacquisitionrelatedintangibleassetscostofproductssold: served_cells
+- ~ Amortizationofacquisitionrelatedintangibleassetsoperatingexpenses: served_cells
+- ~ Assets: served_cells
+- ~ AssetsCurrent: served_cells
+- ~ CashAndCashEquivalentsAtCarryingValue: served_cells
+- ~ CommonStockDividendsPerShareCashPaid: served_cells
+- ~ CommonStockSharesOutstanding: served_cells, known_problems
+- ~ ComprehensiveIncomeNetOfTaxIncludingPortionAttributableToNoncontrollingInterest: served_cells
+- ~ CostOfRevenue: served_cells
+- ~ DebtCurrent: served_cells
+- ~ Depreciation: served_cells
+- ~ DepreciationAmortizationAndImpairment: served_cells
+- ~ DepreciationAndImpairmentOnDispositionOfPropertyAndEquipment: served_cells
+- ~ DepreciationandImpairmentonDispositionofPropertyandEquipment: served_cells
+- ~ EarningsPerShareBasic: served_cells
+- ~ EarningsPerShareDiluted: served_cells
+- ~ Goodwill: served_cells
+- ~ GrossProfit: served_cells
+- ~ IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest: served_cells
+- ~ IncomeTaxExpenseBenefit: served_cells
+- ~ IncomeTaxesPaidNet: served_cells
+- ~ IncreaseDecreaseInAccountsPayable: served_cells
+- ~ IncreaseDecreaseInAccountsReceivable: served_cells
+- ~ IncreaseDecreaseInInventories: served_cells
+- ~ IntangibleAssetsNetExcludingGoodwill: served_cells
+- ~ InterestAndDebtExpense: rule_id
+- ~ InterestExpense: rule_id
+- ~ InterestExpenseBorrowings: rule_id
+- ~ InterestExpenseNonoperating: served_cells
+- ~ InterestExpenseOperating: rule_id
+- ~ InterestIncomeExpenseNet: rule_id
+- ~ InterestIncomeExpenseNonoperatingNet: rule_id, served_cells
+- ~ InterestIncomeOther: served_cells
+- ~ InterestPaidNet: served_cells
+- ~ InventoryNet: served_cells
+- ~ InvestmentIncomeInterest: served_cells
+- ~ Liabilities: served_cells
+- ~ LiabilitiesCurrent: served_cells
+- ~ LongTermDebtAndCapitalLeaseObligations: served_cells
+- ~ NetCashProvidedByUsedInFinancingActivities: served_cells
+- ~ NetCashProvidedByUsedInInvestingActivities: served_cells
+- ~ NetCashProvidedByUsedInOperatingActivities: served_cells
+- ~ NoninterestIncome: rule_id
+- ~ NonoperatingIncomeExpense: served_cells
+- ~ OperatingExpenses: served_cells
+- ~ OperatingIncomeLoss: served_cells
+- ~ OtherNonoperatingIncomeExpense: served_cells
+- ~ OtherNonoperatingIncomeExpenseNet: served_cells
+- ~ PaymentsForRepurchaseOfCommonStock: served_cells
+- ~ PaymentsOfDividends: served_cells
+- ~ PaymentsToAcquireOtherProductiveAssets: rule_id
+- ~ PaymentsToAcquirePropertyPlantAndEquipment: served_cells
+- ~ PropertyPlantAndEquipmentNet: served_cells
+- ~ ResearchAndDevelopmentExpense: served_cells
+- ~ RevenueFromContractWithCustomerExcludingAssessedTax: served_cells
+- ~ SellingGeneralAndAdministrativeExpense: served_cells
+- ~ ShareBasedCompensation: rule_id, served_cells
+- ~ StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest: served_cells
+- ~ WeightedAverageNumberOfDilutedSharesOutstanding: served_cells
+- ~ WeightedAverageNumberOfSharesOutstandingBasic: served_cells
+
+## 2026-12-25 (resolver-all110-.95): 63 element changes, 36392 rows, coverage 65.9%
+- ~ AccountsReceivableNetCurrent: served_cells
+- ~ AdjustmentsToAdditionalPaidInCapitalSharebasedCompensationRequisiteServicePeriodRecognitionValue: served_cells
+- ~ AdvancesFromFederalHomeLoanBanks: served_cells
+- ~ AmortizationOfIntangibleAssets: served_cells
+- ~ CommonStockSharesOutstanding: known_problems
+- ~ ComprehensiveIncomeNetOfTax: served_cells
+- ~ CostOfGoodsAndServicesSold: served_cells
+- ~ CostOfRevenue: served_cells
+- ~ CostsAndExpenses: served_cells
+- ~ Depreciation: served_cells
+- ~ DepreciationAmortizationAndAccretionNet: served_cells
+- ~ EarningsPerShareBasic: served_cells
+- ~ EarningsPerShareDiluted: served_cells
+- ~ FinanceLeaseLiability: served_cells
+- ~ FinanceLeaseLiabilityCurrent: served_cells
+- ~ FinanceLeaseLiabilityNoncurrent: served_cells
+- ~ ForeignCurrencyTransactionGainLossRealized: served_cells
+- ~ GainLossOnDispositionOfAssets1: served_cells
+- ~ GainLossOnSaleOfBusiness: served_cells
+- ~ GainsLossesOnExtinguishmentOfDebt: served_cells
+- ~ Goodwill: served_cells
+- ~ GoodwillImpairmentLoss: served_cells
+- ~ IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest: data_point, served_cells
+- ~ IncomeLossFromEquityMethodInvestments: served_cells
+- ~ IncomeTaxExpenseBenefit: served_cells
+- ~ IncomeTaxesPaidNet: served_cells
+- ~ IncomeTaxesPaidRefundClassifiedAsOperatingActivities: served_cells
+- ~ IncreaseDecreaseInAccountsAndOtherReceivables: served_cells
+- ~ IncreaseDecreaseInAccountsPayable: served_cells
+- ~ IncreaseDecreaseInInventories: served_cells
+- ~ InterestAndOtherIncome: served_cells
+- ~ InterestExpense: served_cells
+- ~ InterestExpenseBorrowings: served_cells
+- ~ InterestExpenseOperating: served_cells
+- ~ InterestIncomeExpenseNet: served_cells, known_problems
+- ~ InterestIncomeExpenseNonoperatingNet: known_problems
+- ~ InterestIncomeOther: served_cells
+- ~ InterestPaidNet: served_cells
+- ~ InterestRevenueExpenseNet: served_cells
+- ~ InvestmentIncomeInterest: served_cells
+- ~ InvestmentIncomeNet: served_cells
+- + KsopCompensationExpense
+- ~ LeaseCost: data_point, served_cells
+- ~ NetCashProvidedByUsedInFinancingActivities: served_cells
+- ~ NetCashProvidedByUsedInInvestingActivities: served_cells
+- ~ NetCashProvidedByUsedInOperatingActivitiesContinuingOperations: served_cells
+- ~ NetIncomeLoss: served_cells
+- ~ NetIncomeLossAvailableToCommonStockholdersBasic: served_cells
+- ~ Noncashsharebasedcompensation: served_cells
+- ~ NoninterestIncome: served_cells
+- ~ OperatingExpenses: served_cells, known_problems
+- ~ OtherNonOperatingIncomeExpenseNet: served_cells
+- ~ OtherNonoperatingIncomeExpense: served_cells
+- ~ PaymentsToAcquireProductiveAssets: served_cells
+- ~ ProfitLoss: served_cells
+- ~ ReceivablesNetCurrent: served_cells
+- ~ ResearchAndDevelopmentExpense: served_cells
+- ~ RevenueFromContractWithCustomerExcludingAssessedTax: served_cells
+- ~ SellingGeneralAndAdministrativeExpense: served_cells
+- ~ ShareBasedCompensation: served_cells
+- ~ WarehouseAgreementBorrowings: data_point, served_cells
+- ~ WeightedAverageNumberOfDilutedSharesOutstanding: served_cells
+- ~ WeightedAverageNumberOfSharesOutstandingBasic: served_cells
+
+## 2026-12-25 (resolver-all110-.95): 17 element changes, 36393 rows, coverage 65.9%
+- ~ CostOfGoodsAndServicesSold: rule_id, served_cells
+- ~ CostsAndExpensesRelatedParty: rule_id
+- ~ DepartmentOfEnergyCostShare: served_cells
+- ~ GeneralAndAdministrativeExpense: served_cells
+- ~ GrossProfit: rule_id, served_cells
+- ~ InterestIncomeExpenseNonoperatingNet: served_cells, known_problems
+- ~ InvestmentIncomeInterestAndDividend: served_cells
+- ~ InvestmentIncomeNet: served_cells, known_problems
+- ~ NetIncomeLoss: served_cells
+- ~ OperatingCostsAndExpenses: served_cells
+- ~ OperatingExpenses: served_cells
+- ~ OperatingIncomeLoss: served_cells
+- ~ OtherCostShareInterestExpense: served_cells
+- ~ OtherExpenses: served_cells
+- ~ ResearchAndDevelopmentExpense: served_cells
+- + SponsoredCostShare
+- ~ StoreImpairment: rule_id
+
+## 2026-12-25 (resolver-all110-.95): 67 element changes, 36393 rows, coverage 65.9%
+- ~ AccountsAndOtherReceivablesNetCurrent: served_cells
+- ~ AccountsPayableCurrent: served_cells
+- ~ AccountsReceivableNetCurrent: served_cells
+- ~ AdjustmentForAmortization: served_cells
+- ~ AmortizationOfIntangibleAssets: served_cells
+- ~ Assets: served_cells
+- ~ AssetsCurrent: served_cells
+- ~ CashAndCashEquivalentsAtCarryingValue: served_cells
+- ~ ChangeInUnrealizedGainLossOnForeignCurrencyFairValueHedgingInstruments1: served_cells
+- ~ CommonStockDividendsPerShareDeclared: served_cells
+- ~ CommonStockSharesOutstanding: known_problems
+- ~ ComprehensiveIncomeNetOfTax: served_cells
+- ~ CostOfGoodsAndServicesSold: served_cells
+- ~ CostsAndExpensesAll: served_cells
+- ~ DefinedBenefitPlanOtherCosts: served_cells
+- ~ Depreciation: served_cells
+- ~ EarningsPerShareBasic: served_cells
+- ~ EarningsPerShareDiluted: served_cells
+- ~ FinanceLeaseLiability: served_cells
+- ~ GainsLossesOnExtinguishmentOfDebt: served_cells
+- ~ Goodwill: served_cells
+- ~ GoodwillAndIntangibleAssetImpairment: served_cells
+- ~ GrossProfit: served_cells
+- ~ IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest: served_cells
+- ~ IncomeLossFromEquityMethodInvestments: served_cells
+- ~ IncomeTaxExpenseBenefit: served_cells
+- ~ IncomeTaxesPaidNet: served_cells
+- ~ IncreaseDecreaseInAccountsPayableAndAccruedLiabilities: served_cells
+- ~ IncreaseDecreaseInAccountsReceivable: served_cells
+- ~ IncreaseDecreaseInInventories: served_cells
+- ~ IntangibleAssetsNetExcludingGoodwill: served_cells
+- ~ InterestExpense: served_cells
+- ~ InterestExpenseBorrowings: served_cells
+- ~ InterestExpenseNonoperating: served_cells
+- ~ InterestExpenseOperating: served_cells
+- ~ InterestIncomeExpenseNonoperatingNet: served_cells
+- ~ InterestPaidNet: served_cells
+- ~ InventoryNet: served_cells
+- ~ InvestmentIncomeInterest: served_cells
+- ~ InvestmentIncomeNet: served_cells, known_problems
+- ~ InvestmentIncomeNonoperating: served_cells
+- ~ InvestmentLossIncome: data_point, served_cells
+- ~ Liabilities: served_cells
+- ~ LiabilitiesCurrent: served_cells
+- ~ LongTermDebtCurrent: served_cells
+- ~ LongTermDebtNoncurrent: served_cells
+- ~ NetCashProvidedByUsedInFinancingActivities: served_cells
+- ~ NetCashProvidedByUsedInInvestingActivities: served_cells
+- ~ NetCashProvidedByUsedInOperatingActivities: served_cells
+- ~ NetIncomeLoss: served_cells
+- ~ NetIncomeLossAvailableToCommonStockholdersBasic: served_cells
+- ~ OperatingIncomeLoss: served_cells
+- ~ OtherNonoperatingIncomeExpense: served_cells
+- ~ OtherOperatingIncomeExpenseNet: served_cells
+- ~ PaymentsForProceedsFromProductiveAssets: served_cells
+- ~ PaymentsOfDividendsCommonStock: served_cells
+- ~ PaymentsToAcquirePropertyPlantAndEquipment: served_cells
+- ~ ProfitLoss: served_cells
+- ~ PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization: served_cells
+- ~ ReceivablesNetCurrent: served_cells
+- ~ ResearchAndDevelopmentExpense: served_cells
+- ~ RevenueFromContractWithCustomerIncludingAssessedTax: served_cells
+- ~ SellingGeneralAndAdministrativeExpense: served_cells
+- ~ ShareBasedCompensation: served_cells
+- ~ StockholdersEquity: served_cells
+- ~ WeightedAverageNumberOfDilutedSharesOutstanding: served_cells
+- ~ WeightedAverageNumberOfSharesOutstandingBasic: served_cells
+
+## 2026-12-25 (resolver-all110-.95): 6 element changes, 36393 rows, coverage 65.9%
+- ~ CommonStockSharesOutstanding: known_problems
+- ~ FinanceLeaseLiability: served_cells
+- ~ FinanceLeaseLiabilityCurrent: served_cells
+- ~ FinanceLeaseLiabilityNoncurrent: served_cells
+- ~ IncomeLossFromContinuingOperations: served_cells
+- ~ OperatingExpenses: served_cells, known_problems

@@ -63,6 +63,11 @@ DATABASES = {
     # Health checks drop a pooler-closed connection before reuse instead of failing the request.
     "warehouse": dj_database_url.parse(os.getenv("WAREHOUSE_DATABASE_URL", local_database),
                                        conn_max_age=int(os.getenv("WAREHOUSE_CONN_MAX_AGE", "60")), conn_health_checks=True),
+    # Reviewer changes -> pipeline (`review` schema, role review_desk_writer: INSERT on review.change, SELECT on the
+    # three review objects). Defaults to the warehouse URL; never migrated by Django (cockpit.db_router).
+    "handoff": dj_database_url.parse(os.getenv("REVIEW_HANDOFF_DATABASE_URL") or os.getenv("WAREHOUSE_DATABASE_URL", local_database),
+                                     conn_max_age=int(os.getenv("REVIEW_HANDOFF_CONN_MAX_AGE", os.getenv("WAREHOUSE_CONN_MAX_AGE", "60"))),
+                                     conn_health_checks=True),
 }
 DATABASE_ROUTERS = ["cockpit.db_router.WarehouseRouter"]
 
@@ -129,6 +134,12 @@ LOGGING = {
 # ---- Reviewer Desk (review app) ----------------------------------------------------------------------------------
 # Outside reviewers log in at /review/login/ and are never is_staff, so the staff-only cockpit refuses them.
 REVIEW_WAREHOUSE_TIMEOUT_MS = max(1000, min(int(os.getenv("REVIEW_WAREHOUSE_TIMEOUT_MS", "25000")), 30000))
+# Feedback loop (founder 2026-12-25): a reviewer's change goes straight to the pipeline's proof check (review.change);
+# the pipeline writes its status back (review.change_status) and the desk shows it on "My changes".
+REVIEW_PUBLISH_ENABLED = os.getenv("REVIEW_PUBLISH_ENABLED", "true").lower() == "true"
+# true = the old behaviour: a change is sent only after a lead adjudicates / confirms it.
+REVIEW_LEAD_GATE = os.getenv("REVIEW_LEAD_GATE", "false").lower() == "true"
+REVIEW_HANDOFF_TIMEOUT_MS = max(1000, min(int(os.getenv("REVIEW_HANDOFF_TIMEOUT_MS", "5000")), 30000))
 REVIEW_DESK_BASE_URL = os.getenv("REVIEW_DESK_BASE_URL", "http://localhost:8100")
 REVIEW_INVITE_TIMEOUT_DAYS = int(os.getenv("REVIEW_INVITE_TIMEOUT_DAYS", "7"))
 PASSWORD_RESET_TIMEOUT = REVIEW_INVITE_TIMEOUT_DAYS * 24 * 3600

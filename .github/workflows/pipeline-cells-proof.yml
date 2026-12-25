@@ -102,7 +102,8 @@ jobs:
             skip=""
             if [ "$SKIP_PROVED" = "true" ]; then skip="and c.id not in (select distinct company_id from analytics.cell_proof)"; fi
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "set statement_timeout = '120s'; select distinct c.cik from analytics.canonical_fact cf join core.company c on c.id = cf.company_id where cf.family in ($fams) $skip order by 1" \
-              | grep -E '^[0-9]{10}$' > ciks.txt
+              > ciks.raw
+            grep -E '^[0-9]{10}$' ciks.raw > ciks.txt
           fi
           echo "companies: $(wc -l < ciks.txt)"
           python3 - <<'EOF' >> "$GITHUB_OUTPUT"
@@ -143,6 +144,17 @@ jobs:
           key: ${{ runner.os }}-fsn-reads-v1-${{ github.run_id }}
           restore-keys: |
             ${{ runner.os }}-fsn-reads-v1-
+      - name: Guard script from this run's own ref
+        if: inputs.write
+        uses: actions/checkout@v4
+        with:
+          path: .ci-guard
+          sparse-checkout: scripts/ci
+      - name: CI is green for this code (before any production write)
+        if: inputs.write
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .ci-guard/scripts/ci/heavy_job_guard.sh require-green "$(git rev-parse HEAD)"
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -204,6 +216,17 @@ jobs:
           key: ${{ runner.os }}-fsn-reads-v1-${{ github.run_id }}
           restore-keys: |
             ${{ runner.os }}-fsn-reads-v1-
+      - name: Guard script from this run's own ref
+        if: inputs.write
+        uses: actions/checkout@v4
+        with:
+          path: .ci-guard
+          sparse-checkout: scripts/ci
+      - name: CI is green for this code (before any production write)
+        if: inputs.write
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .ci-guard/scripts/ci/heavy_job_guard.sh require-green "$(git rev-parse HEAD)"
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
