@@ -129,3 +129,21 @@ def test_x206_split_of_an_expense_line_takes_its_pretax_weight_and_interest_magn
     assert r['value'] == D(-4400000), r
     parts = sum((D(-1) if n.startswith('-') else D(1)) * D(n.split('=')[1].split()[0]) for n in r['nodes'].split('; '))
     assert parts == D(-4400000)
+
+
+# ---- X207 HOS FY2025 10-K (0000866829-26-000008) R7 lines 4-5, DepreciationDepletionAndAmortization 187,382
+def _hos(total):
+    import resolve_is
+    f = filing('CF', [(4, 'DepreciationAndAmortizationExcludingAmortizationOfDeferredRecertificationAndDryDockCosts', True, False,
+                       'Depreciation and amortization, excluding amortization of deferred certification and dry dock costs', 134538000),
+                      (5, 'AmortizationOfDeferredRecertificationAndDryDockCosts', True, False, 'Amortization of deferred certification and dry dock costs', 52844000)] + CF_TOTALS)
+    return resolve_is.resolve(f, {('DepreciationDepletionAndAmortization', 4): D(total)} if total else {})['depreciation_and_amortization']
+
+
+def test_x207_excluded_amortization_is_added_when_the_total_fact_proves_it():
+    r = _hos(187382000)
+    assert r['status'] == 'component_sum' and r['value'] == D(187382000), r
+
+
+def test_x207_nothing_is_added_without_the_total_fact():
+    assert _hos(None)['value'] == D(134538000)

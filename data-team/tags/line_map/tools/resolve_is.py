@@ -398,6 +398,14 @@ def resolve_da(L, notes):
         if len(tot) >= 1:
             tot.sort(key=lambda l: (not DA_TOT_LB.search(l['lb'] or ''), l['tag'] not in ('DepreciationDepletionAndAmortization', 'DepreciationAndAmortization'), l['ln']))
             t0 = tot[0]
+            # X207 (population audit 2026-12-21, HOS FY2024: 'Depreciation and amortization, excluding amortization of deferred
+            # certification and dry dock costs' 137,202 served beside that amortization 36,090): a line whose element says it
+            # excludes an amortization is the total only with that line added, proven by the filing's own total fact
+            total = notes.get(('DepreciationDepletionAndAmortization', 4))
+            if src == 'CF' and total is not None and re.search(r'Excluding\w*Amortization', t0['tag']):
+                ex = [l for l in lines if l is not t0 and l['tag'].startswith('Amortization') and abs(t0['val'] + l['val'] - total) <= tol(total, t0['val'], l['val'])]
+                if len(ex) == 1:
+                    return mk('depreciation_and_amortization', 'component_sum', [t0, ex[0]], f"CF face: {t0['lb']} (R{t0['rep']}:{t0['ln']}) plus '{ex[0]['lb']}' (R{ex[0]['rep']}:{ex[0]['ln']}), together the filing's DepreciationDepletionAndAmortization {total}", flags='face;excluded_amort_added')
             partial = t0['tag'] in ('Depreciation', 'OtherDepreciationAndAmortization') or re.search(r'Excluding', t0['tag']) or re.search(r'(?i)property|equipment|plant|excluding', t0['lb'] or '')
             ia = [l for l in lines if src == 'CF' and l is not t0 and INT_LB.search(l['lb'] or '') and not re.match(r'(?i)depreciation', l['lb'] or '') and not CAPSW.search(l['lb'] + l['tag']) and not re.search(r'(?i)inventory|above|below|lease|debt|financing', l['lb'] or '')]
             if src == 'CF' and not ia and (partial or t0['tag'] == 'OtherDepreciationAndAmortization'):
