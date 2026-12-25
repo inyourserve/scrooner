@@ -174,7 +174,7 @@ def test_bad_rows_are_rejected_alone_and_the_rest_loads(
         REV22
         + f"ZZT,no_such_point,mapped,2022-12-31,0000000099-23-000010,us-gaap:X,IS,R4:2,p,{CHK}\n"
         + f"ZZT,revenue,mapped,2021-12-31,0000000099-22-000010,SalesRevenueNet,IS,R4:2,unprefixed tag unknown to the SEC feed,{CHK}\n"
-        + "ZZT,revenue,mapped,2020-12-31,0000000099-21-000010,us-gaap:SalesRevenueNet,IS,R4:2,p,calc Assets: FAIL\n"
+        + "ZZT,revenue,mapped,2020-12-31,0000000099-21-000010,us-gaap:SalesRevenueNet,IS,R4:2,p,filing integrity: FAIL\n"
         + f"ZZT,revenue,mapped,2019-12-31,not-an-accession,us-gaap:SalesRevenueNet,IS,R4:2,p,{CHK}\n"
         + f"ZZT,revenue,derived,2018-12-31,0000000099-19-000010,us-gaap:SalesRevenueNet,IS,R4:2,p,{CHK}\n"
         + f"ZZT,revenue,no_role,2017-12-31,0000000099-18-000010,,IS,,p,{CHK}\n"
@@ -283,7 +283,7 @@ def test_resolver_output_format_loads_with_checked_signs_and_per_node_evidence(
             "Revenues [R4.htm:2] | why: IS line 2",
             5,
             "0000000099-24-000010",
-            chk="calc Assets: FAIL",
+            chk="filing integrity: FAIL",
             grain="FY",
         )
     )
