@@ -200,3 +200,27 @@ def test_d21_failed_sale_leaseback_current_portion_tagged_per_transaction_is_deb
     finally:
         total_debt.LEASES.pop(a, None)
         if saved is not None: total_debt.LEASES[a] = saved
+
+
+def test_d22_other_capital_lease_part_located_only_by_member_is_added():
+    # YUMC FY2016 10-K 0001564590-17-003681: face 'Capital lease obligations' (noncurrent) 28M; the current portion 1M exists only
+    # under BalanceSheetLocationAxis = AccountsPayableAndOtherCurrentLiabilities (R69; committed pre-842 location evidence). 28 + 1 = 29M.
+    a = '0001564590-17-003681'
+    f = dict(cik='1673358', a=a, p='2016-12-31', fd='2017-02-28', calc='',
+             lines='~'.join(f"BS|5|{i + 1}|{t}|0|0||{lb}|{v}" for i, (t, lb, v) in enumerate((
+                 ('Assets', 'Total assets', 7000000000), ('AccountsPayableAndAccruedLiabilitiesCurrent', 'Accounts payable and other current liabilities', 1000000000),
+                 ('CapitalLeaseObligationsNoncurrent', 'Capital lease obligations', 28000000), ('StockholdersEquity', 'Total equity', 3000000000)))))
+    vals = _vals(f, ('CapitalLeaseObligationsNoncurrent', '2016-12-31', 28000000))
+    saved = total_debt.LEASES.pop(a, None)
+    try:
+        total_debt.LEASES.clear(); total_debt.load_evidence()
+        own = _own(total_debt.run([f], vals, {}))
+        assert D(own['value']) == D(29000000), own
+        assert 'CapitalLeaseObligationsCurrent[BalanceSheetLocation=AccountsPayableAndOtherCurrentLiabilities]' in own['tags'], own['tags']
+        # a debt member: inside a debt line, not added
+        total_debt.LEASES[a] = {'2016-12-31': [('CapitalLeaseObligationsCurrent', 'us-gaap:ShortTermBorrowingsMember', D(1000000))]}
+        r = _own(total_debt.run([f], vals, {}))
+        assert D(r['value']) == D(28000000) and 'located in a debt line' in r['flags'], r
+    finally:
+        total_debt.LEASES.pop(a, None)
+        if saved is not None: total_debt.LEASES[a] = saved

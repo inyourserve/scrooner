@@ -140,6 +140,19 @@ def run(filings, vals, flloc):
                 fv = next(v for t, v, *_ in nodes if t == face_parts[0]); tot_ = vv[col].get(fam)
                 ov = tot_ - fv if tot_ is not None and tot_ >= fv else vv[col].get(other)
                 pars = lease_parent.get(other, set())
+                if ov is None and fam == 'CapitalLeaseObligations':
+                    # D22 (YUMC FY2016-18): the other part exists only located by a BalanceSheetLocationAxis member (FSN drops it):
+                    # outside debt -> added as the instance part, a debt member -> inside, skipped (D12 rule 1, one figure per member)
+                    located = sorted({(m, v) for t, m, v in (LEASES.get(f['a']) or {}).get(col, []) if t == other and m and '=' not in m})
+                    for m, v in located:
+                        name = m.rpartition(':')[2]
+                        name = name[:-len('Member')] if name.endswith('Member') and name != 'Member' else name
+                        if DEBT_MEMBER.search(name):
+                            flags.append(f'{other} located in a debt line ({name}): not added')
+                        else:
+                            nodes.append((f'{other}[BalanceSheetLocation={name}]', v, 'NOTE',
+                                          f"the other part of the face {face_parts[0]}, located in {name} (instance BalanceSheetLocationAxis): outside debt (D22)"))
+                    if located: continue
                 if ov and fam == 'CapitalLeaseObligations' and not (pars and pars & set(onbs) and not pars & tags):
                     # pre-842: absence is not evidence (CVX keeps current capital leases in short-term debt); a non-debt calc parent is
                     flags.append(f'READER CHECK: {other} {ov} beside the face {face_parts[0]} with no location member or non-debt calc parent: not added')

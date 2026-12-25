@@ -261,3 +261,12 @@ def test_perimeter_never_owes_a_sale_leaseback_member(tmp_path):
     )
     p, n = _perimeter(FACE, 53461, inst.load(f))
     assert (p.verdict, n) == (PROVEN, 0)
+
+
+def test_located_other_part_resolves_and_is_owed_by_the_perimeter():
+    # D22, YUMC FY2016: the current capital lease 1M exists only under BalanceSheetLocationAxis = AccountsPayableAndOther
+    # CurrentLiabilities; the resolver part reads back from the committed file, and it is an outside-debt location
+    part = "CapitalLeaseObligationsCurrent[BalanceSheetLocation=AccountsPayableAndOtherCurrentLiabilities]"
+    _, _, base, segs = inst.split_instance_part(part)
+    f = inst.lookup("0001564590-17-003681", base, segs, date(2016, 12, 31))
+    assert f is not None and f.value == Decimal(1000000) and f.part_tag == part
