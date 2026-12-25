@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from scrooner_pipeline.mapper.derived_quarters import add_derived_quarters
+from scrooner_pipeline.mapper.derived_quarters import Copy, add_derived_quarters
 
 D = date
 CFO, EPS = 1, 2
@@ -45,9 +45,25 @@ def _ytd(cid, vals):
     return [_cell(cid, p, v, 100 + p) for p, v in zip((1, 2, 3, 4), vals)]
 
 
+def _own_copies(cells):
+    """Each served YTD cell printed only in its own period's filing (the original vintage)."""
+    out = {}
+    for c in cells:
+        end = PERIODS[c["period_id"]][1]
+        acc = f"acc-{c['period_id']}"
+        out[(c["canonical_concept_id"], c["period_id"])] = [
+            Copy(acc, end, "10-Q", end, c["value"], c["source_fact_ids"][0])
+        ]
+    return out
+
+
+def _add(cells, stats, info=INFO):
+    return add_derived_quarters(cells, stats, info, PERIODS, _own_copies(cells))
+
+
 def test_aapl_shaped_cfo_q2_q3_q4_derived():
     cells = _ytd(CFO, ("39895", "62585", "91443", "118254"))
-    assert add_derived_quarters(cells, _stats(), INFO, PERIODS) == 3
+    assert _add(cells, _stats()) == 3
     got = {c["period_id"]: c for c in cells if c["period_id"] > 10}
     assert got[12]["value"] == Decimal(22690)
     assert got[13]["value"] == Decimal(28858)
@@ -58,7 +74,7 @@ def test_aapl_shaped_cfo_q2_q3_q4_derived():
 
 def test_eps_is_never_derived():
     cells = _ytd(EPS, ("1.0", "2.0", "3.0", "4.0"))
-    assert add_derived_quarters(cells, _stats(), INFO, PERIODS) == 0
+    assert _add(cells, _stats()) == 0
     assert len(cells) == 4
 
 
@@ -66,7 +82,7 @@ def test_missing_input_gives_no_cell_and_keeps_the_blank():
     cells = [c for c in _ytd(CFO, ("1", "3", "6", "10")) if c["period_id"] != 3]
     stats = _stats()
     stats["blanks"] = [{"canonical_concept_id": CFO, "period_id": 13}]
-    assert add_derived_quarters(cells, stats, INFO, PERIODS) == 1  # Q2 only
+    assert _add(cells, stats) == 1  # Q2 only
     assert [c["period_id"] for c in cells if c["period_id"] > 10] == [12]
     assert stats["blanks"] == [{"canonical_concept_id": CFO, "period_id": 13}]
 
@@ -75,22 +91,22 @@ def test_derived_blank_is_replaced_by_the_cell():
     cells = _ytd(CFO, ("1", "3", "6", "10"))
     stats = _stats()
     stats["blanks"] = [{"canonical_concept_id": CFO, "period_id": 14}]
-    add_derived_quarters(cells, stats, INFO, PERIODS)
+    _add(cells, stats)
     assert stats["blanks"] == []
 
 
 def test_component_served_held_and_instant_skipped():
     cells = _ytd(CFO, ("1", "3", "6", "10"))
     cells[0]["_from_components"] = True
-    assert add_derived_quarters(cells, _stats(), INFO, PERIODS) == 2  # Q3, Q4 only
+    assert _add(cells, _stats()) == 2  # Q3, Q4 only
     cells = _ytd(CFO, ("1", "3", "6", "10"))
     cells.append(_cell(CFO, 12, "99", 5))  # already served: untouched
     stats = _stats()
     stats["held"] = [{"canonical_concept_id": CFO, "period_id": 13}]
-    assert add_derived_quarters(cells, stats, INFO, PERIODS) == 1
+    assert _add(cells, stats) == 1
     assert next(c for c in cells if c["period_id"] == 12)["value"] == Decimal(99)
     info = {CFO: ("total_assets_resolved", "balance_sheet")}
     assert (
-        add_derived_quarters(_ytd(CFO, ("1", "3", "6", "10")), _stats(), info, PERIODS)
+        _add(_ytd(CFO, ("1", "3", "6", "10")), _stats(), info)
         == 0
     )

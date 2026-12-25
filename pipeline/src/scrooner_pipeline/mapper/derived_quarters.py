@@ -10,17 +10,92 @@ Never derived: EPS and share counts (proof.prove.never_derived / unit_class), in
 sum, a derived-not-printed cell, a quarter that is already served or held, a quarter whose period row does not exist.
 A missing input means no cell (the blank stays; no other value is ever substituted).
 Family: company_tag_map:derived_quarter. Lineage: source ids of both inputs.
+
+Same vintage (rule derived_quarter.same_vintage@1, 2026-12-25): the two inputs of one subtraction are taken from ONE
+vintage, never the served cells as they happen to be selected. MKTX Q4 2016 CFO was served 47,149K = the ORIGINAL
+FY2016 80,289K (10-K 0001564590-17-001915) minus the RESTATED 9M 33,140K (Q3 2017 10-Q 0001564590-17-020294 comparative
+column); the right values are 56,315K (both original) or 56,607K (both restated). The pair is chosen among every
+periodic-form filing's print of the concept's mapped tags (`copies`, loaded by load_ytd_copies):
+  1. the latest filing that prints BOTH inputs (one filing, one basis);
+  2. else the original pair: each input from its OWN period's filing (period of report = the input's end; an
+     amendment of that filing wins over it), the filings the proof derives the quarter from (prove.prove_derived);
+  3. else the next-year comparative pair: each input from the NEXT fiscal year's filing of the same period type (the
+     next 10-K's prior-year column, the next year's same-quarter 10-Q's prior-year YTD column), both restated on
+     that year's basis (MKTX FY2017 operating income exists only as the FY2018 filings' comparatives);
+  4. else no value: the quarter stays blank with reason mixed_vintage_inputs (held, owner period_engineer).
+An input whose copies are unknown (no key in `copies`) cannot be placed in a vintage: rule 4.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Any
 
+from scrooner_pipeline.common.fsn_dates import era_holds
+from scrooner_pipeline.common.periodic_forms import PERIODIC_FORMS_DOMESTIC
 from scrooner_pipeline.proof.prove import PER_SHARE, SHARE_COUNTS, never_derived
 
 LABEL = "derived_quarter"
+RULE_ID = "derived_quarter.same_vintage@1"
+HOLD_REASON = "mixed_vintage_inputs"
+HOLD_OWNER = "period_engineer"
+# a filing's period of report stands for the input's end when within this many days (52/53-week years, month-end
+# rounding of the SEC's period field)
+OWN_PERIOD_DAYS = 10
+# a 10-Q prints the tag ITS OWN filing uses, which can lag the 10-K's era cut (MKTX: 2016 10-Qs print
+# NetCashProvidedByUsedInOperatingActivities, the FY2016 10-K ...ContinuingOperations): the same one-year slack as
+# company_tag_map.TENQ_ERA_SLACK (rule 2, _tenq_in_era)
+TENQ_ERA_SLACK = timedelta(days=370)
+
+
+@dataclass(frozen=True)
+class Copy:
+    """One filing's print of a year-to-date input, already in served units (row sign applied)."""
+
+    accession: str
+    filed: date | None
+    form: str
+    por: date | None  # the filing's period of report
+    value: Decimal
+    fact_id: int
+
+
+def _latest(copies: list[Copy]) -> Copy:
+    return max(copies, key=lambda c: (c.filed or date.min, c.accession))
+
+
+def _own_period(copies: list[Copy], end: date, years: int = 0) -> Copy | None:
+    """The copy printed in the filing whose period of report is `end` (years=0) or the same period one year later
+    (years=1: the prior-year column); an amendment of that filing wins (latest filed)."""
+    own = [
+        c
+        for c in copies
+        if c.por is not None
+        and abs((c.por - end).days - 365 * years) <= OWN_PERIOD_DAYS
+    ]
+    return _latest(own) if own else None
+
+
+def pick_pair(
+    big: list[Copy], small: list[Copy], big_end: date, small_end: date
+) -> tuple[Copy, Copy, str] | None:
+    """The same-vintage pair (minuend copy, subtrahend copy, basis) or None. Pure. basis 'same_filing' (rule 1) or
+    'original_pair' (rule 2) or 'next_year_comparative_pair' (rule 3); see the module docstring."""
+    by_acc = {c.accession: c for c in small}
+    common = [c for c in big if c.accession in by_acc]
+    if common:
+        a = _latest(common)
+        return a, by_acc[a.accession], "same_filing"
+    a, b = _own_period(big, big_end), _own_period(small, small_end)
+    if a is not None and b is not None:
+        return a, b, "original_pair"
+    a, b = _own_period(big, big_end, 1), _own_period(small, small_end, 1)
+    if a is not None and b is not None:
+        return a, b, "next_year_comparative_pair"
+    return None
 
 
 def _base(name: str) -> str:
@@ -70,8 +145,13 @@ def derive_quarters(
     stats: dict[str, Any],
     concept_info: dict[int, tuple[str, str]],
     periods: dict[int, tuple[date, date, str]],
+    copies: dict[tuple[int, int], list[Copy]] | None = None,
+    refused: list[dict] | None = None,
 ) -> list[dict]:
-    """The derived quarter cells (pure); `cells`/`stats` are not touched."""
+    """The derived quarter cells (pure); `cells`/`stats` are not touched. copies: (canonical concept id, period id)
+    -> every filing's print of that year-to-date input. A quarter whose inputs have no same-vintage pair is appended
+    to `refused` (when given) as {canonical_concept_id, period_id, reason, inputs}."""
+    copies = copies or {}
     by_dates = {(s, e): pid for pid, (s, e, t) in periods.items() if t != "instant"}
     held = {(h["canonical_concept_id"], h["period_id"]) for h in stats["held"]}
     served = {(c["canonical_concept_id"], c["period_id"]) for c in cells}
@@ -102,24 +182,46 @@ def derive_quarters(
                 continue
             if _span(*periods[target][:2]) != "Q1":
                 continue
+            pair = pick_pair(
+                copies.get((cid, a["period_id"]), []),
+                copies.get((cid, b["period_id"]), []),
+                a_end,
+                b_end,
+            )
+            if pair is None:
+                if refused is not None:
+                    refused.append(
+                        {
+                            "canonical_concept_id": cid,
+                            "period_id": target,
+                            "reason": HOLD_REASON,
+                            "inputs": (a["period_id"], b["period_id"]),
+                        }
+                    )
+                continue
+            ca, cb, basis = pair
             out.append(
                 {
                     "canonical_concept_id": cid,
                     "period_id": target,
-                    "value": a["value"] - b["value"],
+                    "value": ca.value - cb.value,
                     "value_source": LABEL,
-                    "source_fact_ids": sorted(
-                        set(a["source_fact_ids"]) | set(b["source_fact_ids"])
+                    "source_fact_ids": sorted({ca.fact_id, cb.fact_id}),
+                    "source_value_ids": [],
+                    "serve_note": (
+                        f"{LABEL}: {big} {ca.value} ({ca.accession}) - {small} {cb.value} ({cb.accession}),"
+                        f" one vintage: {basis} ({RULE_ID})"
                     ),
-                    "source_value_ids": sorted(
-                        set(a["source_value_ids"]) | set(b["source_value_ids"])
-                    ),
-                    "serve_note": f"{LABEL}: {big} {a['value']} - {small} {b['value']} (both served printed year-to-date cells)",
                     "_scaled": False,
                     "_derived_quarter": True,
+                    "_vintage_basis": basis,
                 }
             )
     return out
+
+
+def _grain_q(start: date, end: date) -> str | None:
+    return "Q" if _span(start, end) == "Q1" else None
 
 
 def add_derived_quarters(
@@ -127,16 +229,189 @@ def add_derived_quarters(
     stats: dict[str, Any],
     concept_info: dict[int, tuple[str, str]],
     periods: dict[int, tuple[date, date, str]],
+    copies: dict[tuple[int, int], list[Copy]] | None = None,
 ) -> int:
-    new = derive_quarters(cells, stats, concept_info, periods)
+    """Adds the derived quarters to `cells`; a quarter refused for want of a same-vintage pair is held with its reason
+    (stats["held"], and its blank row is replaced by a reasoned defect blank), never served from mixed inputs."""
+    refused: list[dict] = []
+    new = derive_quarters(cells, stats, concept_info, periods, copies, refused)
+    stats["derived_quarters_refused_mixed_vintage"] = len(refused)
+    by_basis: dict[str, int] = defaultdict(int)
+    for c in new:
+        by_basis[c["_vintage_basis"]] += 1
+    stats["derived_quarters_by_basis"] = dict(by_basis)
+    keys = {(c["canonical_concept_id"], c["period_id"]) for c in new} | {
+        (r["canonical_concept_id"], r["period_id"]) for r in refused
+    }
+    if keys:
+        stats["blanks"] = [
+            b
+            for b in stats["blanks"]
+            if (b.get("canonical_concept_id"), b.get("period_id")) not in keys
+        ]
+    for r in refused:
+        start, end, _ = periods[r["period_id"]]
+        stats["held"].append(
+            {
+                "canonical_concept_id": r["canonical_concept_id"],
+                "period_id": r["period_id"],
+                "reason": HOLD_REASON,
+            }
+        )
+        stats["blanks"].append(
+            {
+                "canonical_concept_id": r["canonical_concept_id"],
+                "concept_name": concept_info[r["canonical_concept_id"]][0],
+                "period_id": r["period_id"],
+                "state": "defect",
+                "defect_class": "guard_hidden",
+                "owner": HOLD_OWNER,
+                "reason_code": HOLD_REASON,
+                "reason": (
+                    "held by the tag-map mapper: no single filing prints both year-to-date inputs, and neither"
+                    " the periods' own filings nor the next year's filings print both, so the quarter is not"
+                    f" derived from inputs of different vintages ({RULE_ID})"
+                ),
+                "rule_id": RULE_ID,
+                "period_start": start,
+                "period_end": end,
+                "grain": _grain_q(start, end),
+            }
+        )
     if not new:
         return 0
-    keys = {(c["canonical_concept_id"], c["period_id"]) for c in new}
-    stats["blanks"] = [
-        b
-        for b in stats["blanks"]
-        if (b.get("canonical_concept_id"), b.get("period_id")) not in keys
-    ]
     cells.extend(new)
     stats["derived_quarters"] = len(new)
     return len(new)
+
+
+def copies_from_rows(
+    rows: list[tuple],
+    tag_rows: dict[tuple[str | None, str], list[tuple[int, int, date, date | None]]],
+) -> dict[tuple[int, int], list[Copy]]:
+    """Group fact rows into per-input copies. Pure.
+
+    rows: (taxonomy, tag, period_id, value, fact_id, accession, filed, form, period_of_report, period_end).
+    tag_rows: (taxonomy, tag) -> [(canonical_concept_id, sign, era_from, era_to)] of the concept rows (scale 1).
+    A tag counts for a concept only where its row's era holds the filing's period of report or the input's end (the
+    per-filing tag era of company_tag_map._filing_in_era), a 10-Q's print within TENQ_ERA_SLACK of the era (rule 2,
+    company_tag_map._tenq_in_era); a tag mapped with both signs is skipped. One copy per filing: a filing printing two
+    different values for one input (two tags, two units) gives no copy."""
+    per: dict[tuple[int, int, str], dict] = {}
+    for taxonomy, tag, period_id, value, fact_id, acc, filed, form, por, end in rows:
+        if form not in PERIODIC_FORMS_DOMESTIC:
+            continue
+        for cid, sign, era_from, era_to in tag_rows.get((taxonomy, tag), ()):
+            in_era = (
+                por is not None and era_holds(era_from, era_to, por)
+            ) or era_holds(era_from, era_to, end)
+            if not in_era and form.startswith("10-Q"):
+                hi = era_to + TENQ_ERA_SLACK if era_to else date.max
+                in_era = era_from - TENQ_ERA_SLACK <= end <= hi
+            if not in_era:
+                continue
+            v = Decimal(sign) * Decimal(value)
+            k = (cid, period_id, acc)
+            cur = per.get(k)
+            if cur is None:
+                per[k] = {
+                    "copy": Copy(acc, filed, form, por, v, fact_id),
+                    "values": {v},
+                }
+            else:
+                cur["values"].add(v)
+    out: dict[tuple[int, int], list[Copy]] = defaultdict(list)
+    for (cid, period_id, _acc), d in per.items():
+        if len(d["values"]) == 1:
+            out[(cid, period_id)].append(d["copy"])
+    return dict(out)
+
+
+def tag_rows_from_map(
+    map_rows,
+) -> dict[tuple[str | None, str], list[tuple[int, int, date, date | None]]]:
+    """(taxonomy, tag) -> [(canonical_concept_id, sign, era_from, era_to)] of the 'concept' rows. Pure. A tag mapped
+    with both signs is dropped (which sign a copy carries would be a guess); a concept with any scaled row (a
+    filing-checked override) is dropped (its copies are not in served units)."""
+    signs: dict[tuple[str | None, str], set[int]] = defaultdict(set)
+    tag_rows: dict[tuple[str | None, str], list[tuple[int, int, date, date | None]]] = (
+        defaultdict(list)
+    )
+    scaled: set[int] = set()
+    for r in map_rows:
+        if r.decision != "concept" or r.tag is None or r.canonical_concept_id is None:
+            continue
+        if r.scale != 1:
+            scaled.add(r.canonical_concept_id)
+            continue
+        signs[(r.taxonomy, r.tag)].add(int(r.sign or 1))
+        tag_rows[(r.taxonomy, r.tag)].append(
+            (r.canonical_concept_id, int(r.sign or 1), r.era_from, r.era_to)
+        )
+    return {
+        k: kept
+        for k, v in tag_rows.items()
+        if len(signs[k]) == 1 and (kept := [x for x in v if x[0] not in scaled])
+    }
+
+
+def load_ytd_copies(
+    conn, company_id: int, map_rows, cells: list[dict], concept_info, periods
+) -> dict[tuple[int, int], list[Copy]]:
+    """Every periodic filing's print (core.fact, standard tags) of each year-to-date input a derived quarter could use,
+    three indexed reads. Copies include rows that are not the authoritative copy: a vintage is a filing's OWN print
+    (the original 10-K's FY is non-authoritative once a later 10-K restates it), and pick_pair only ever pairs two
+    prints of one filing or of the two periods' own filings, never an arbitrary row. Filings in which the company is
+    only a co-registrant (or quarantined) are excluded, as in company_tag_map._load_fact_vintages."""
+    from scrooner_pipeline.common.company_filings import HAS_FACT, core_filings_cte
+
+    tag_rows = tag_rows_from_map(map_rows)
+    concepts = {cid for v in tag_rows.values() for cid, *_ in v}
+    pids = sorted(
+        {
+            c["period_id"]
+            for c in cells
+            if c["canonical_concept_id"] in concepts
+            and c["period_id"] in periods
+            and periods[c["period_id"]][2] != "instant"
+            and _span(*periods[c["period_id"]][:2]) in ("Q1", "H1", "M9", "FY")
+        }
+    )
+    tags = sorted({t for _, t in tag_rows})
+    if not pids or not tags:
+        return {}
+    with conn.cursor() as cur:
+        # two reads: the company's filings (the shared rule), then the facts of exactly those filings (indexed on
+        # company, period); one joined statement planned the CTE per fact row and ran past the timeout (MKTX)
+        cur.execute(
+            "with "
+            + core_filings_cte("co.id = %s", HAS_FACT)
+            + " select id from company_core_filings",
+            (company_id,),
+        )
+        filing_ids = [r[0] for r in cur.fetchall()]
+        # concept ids first, so the fact read uses (company_id, concept_id, period_id), not a scan of every
+        # company's facts of the tag
+        cur.execute("select id from core.concept where tag = any(%s)", (tags,))
+        concept_ids = [r[0] for r in cur.fetchall()]
+        if not filing_ids or not concept_ids:
+            return {}
+        cur.execute(
+            """
+            select c.taxonomy, c.tag, f.period_id, f.value, f.id, fl.accession_number, fl.filing_date, fl.form,
+                   fl.period_of_report, p.end_date
+            from core.fact f
+            join core.concept c on c.id = f.concept_id
+            join core.period p on p.id = f.period_id
+            join core.filing fl on fl.id = f.filing_id
+            where f.company_id = %s and f.concept_id = any(%s) and f.period_id = any(%s) and f.filing_id = any(%s)
+              and not f.is_derived
+              and not exists (
+                  select 1 from core.filing_registrant r
+                  where r.accession_number = fl.accession_number and r.company_id = f.company_id
+                    and r.role in ('co_registrant', 'quarantined'))
+            """,
+            (company_id, concept_ids, pids, filing_ids),
+        )
+        rows = cur.fetchall()
+    return copies_from_rows(rows, tag_rows)

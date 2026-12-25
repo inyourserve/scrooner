@@ -2204,9 +2204,14 @@ def resolve_for_company(
     from scrooner_pipeline.mapper.derived_cells import (
         add_derived_cells,
     )  # circular via dqc_checks
-    from scrooner_pipeline.mapper.derived_quarters import add_derived_quarters
+    from scrooner_pipeline.mapper.derived_quarters import (
+        add_derived_quarters,
+        load_ytd_copies,
+    )
 
-    add_derived_quarters(cells, stats, concept_info, periods)
+    # Q = YTD_n - YTD_(n-1) from ONE vintage (rule derived_quarter.same_vintage@1): every filing's print of the inputs
+    ytd_copies = load_ytd_copies(conn, company_id, rows, cells, concept_info, periods)
+    add_derived_quarters(cells, stats, concept_info, periods, ytd_copies)
 
     add_derived_cells(conn, company_id, cells, stats, concept_info, periods)
     filed_by_accession = stats.pop("_filed_by_accession", {})

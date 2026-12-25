@@ -324,7 +324,7 @@ def test_a_second_copy_of_a_key_never_rolls_the_company_back(isolated_database_u
     monkeypatch.setenv("SCROONER_RULES_ENABLED", "company_tag_map.select@1")
     from scrooner_pipeline.mapper import derived_quarters as dq
 
-    def add_a_copy(cells, stats, concept_info, periods):
+    def add_a_copy(cells, stats, concept_info, periods, copies=None):
         dup = {**cells[0], "value": cells[0]["value"] + 1, "_derived_quarter": True}
         cells.append(dup)
         return 1
