@@ -56,7 +56,6 @@ import structlog
 from scrooner_pipeline.common.derivation_policy import PER_SHARE_NOT_DERIVED_REASON
 from scrooner_pipeline.common.rule_flags import rule_enabled
 from scrooner_pipeline.common.errors import log_error, safe_rollback
-from scrooner_pipeline.mapper.served_inputs import load_served_concept_ids
 from scrooner_pipeline.mapper import shown_source
 from scrooner_pipeline.mapper.ttm import _trailing_quarters
 
@@ -228,8 +227,12 @@ def _ttm_eps_at_anchor(
 
 
 def _load_concept_ids(conn: psycopg.Connection, names: set[str]) -> dict[str, int]:
-    """data point -> the SERVED concept's id (see mapper/served_inputs)."""
-    return load_served_concept_ids(conn, names)
+    with conn.cursor() as cur:
+        cur.execute(
+            "select name, id from analytics.canonical_concept where name = any(%s)",
+            (sorted(names),),
+        )
+        return dict(cur.fetchall())
 
 
 def _latest_instant_fact(
@@ -242,7 +245,7 @@ def _latest_instant_fact(
             from {shown_source.fact_relation()} cf
             join core.period p on p.id = cf.period_id
             where cf.company_id = %s and cf.canonical_concept_id = %s{shown_source.value_filter()}
-            order by p.end_date desc
+            order by p.end_date desc, p.start_date desc
             limit 1
             """,
             (company_id, concept_id),
@@ -296,7 +299,10 @@ def _load_shares_outstanding_fallback(
     data) has nothing; never overrides a working value. No source_fact_ids
     (this isn't sourced from core.fact at all) -- lineage instead is the
     row's own accession_number, inspectable directly in
-    core.shares_outstanding_fallback."""
+    core.shares_outstanding_fallback.
+    Flag serve.shown_cell_path@1 on: None, a cover-page count is not a proven cell."""
+    if shown_source.enabled():
+        return None
     with conn.cursor() as cur:
         cur.execute(
             "select shares, filing_date from core.shares_outstanding_fallback where company_id = %s",
@@ -313,7 +319,10 @@ def _load_latest_diluted_weighted_shares(
     Outstanding. Multi-class filers (Comcast, UPS, Ford, Mastercard) tag
     their point-in-time share count per class, which the Company Facts API
     strips, but they still file this total undimensioned. Read from
-    core.fact (authoritative only) because no canonical concept holds it."""
+    core.fact (authoritative only) because no canonical concept holds it.
+    Flag serve.shown_cell_path@1 on: None; the caller reads the proven weighted_diluted_shares cell instead."""
+    if shown_source.enabled():
+        return None
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -480,9 +489,19 @@ def calculate_price_metrics_for_company(
         if "shares_outstanding" in concept_ids
         else None
     )
+    if shown_source.enabled():
+        weighted_shares = (
+            _latest_instant_fact(
+                conn, company_id, concept_ids["weighted_diluted_shares"]
+            )
+            if "weighted_diluted_shares" in concept_ids
+            else None
+        )
+    else:
+        weighted_shares = _load_latest_diluted_weighted_shares(conn, company_id)
     shares_hit, shares_reason = _choose_shares(
         primary_shares,
-        _load_latest_diluted_weighted_shares(conn, company_id),
+        weighted_shares,
         _load_shares_outstanding_fallback(conn, company_id),
         date.today(),
     )
@@ -689,7 +708,9 @@ def calculate_price_metrics(conn: psycopg.Connection, ciks: set[str]) -> dict:
             (price_metric_names,),
         )
         metric_ids = dict(cur.fetchall())
-    concept_ids = _load_concept_ids(conn, TTM_CONCEPTS | INSTANT_CONCEPTS)
+    concept_ids = _load_concept_ids(
+        conn, TTM_CONCEPTS | INSTANT_CONCEPTS | {"weighted_diluted_shares"}
+    )
 
     with conn.cursor() as cur:
         cur.execute(

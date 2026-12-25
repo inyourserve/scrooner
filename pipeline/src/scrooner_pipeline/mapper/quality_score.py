@@ -56,11 +56,9 @@ from decimal import Decimal
 import psycopg
 import structlog
 
+from scrooner_pipeline.mapper import shown_source
 from scrooner_pipeline.common.errors import log_error, safe_rollback
-from scrooner_pipeline.mapper.served_inputs import (
-    load_served_concept_ids,
-    metrics_to_keep,
-)
+from scrooner_pipeline.mapper.served_inputs import metrics_to_keep
 
 logger = structlog.get_logger()
 
@@ -83,10 +81,12 @@ _GROSS_PROFIT_FALLBACK_CONCEPTS = ["cost_of_revenue"]
 
 
 def _load_concept_ids(conn: psycopg.Connection) -> dict[str, int]:
-    """data point -> the SERVED concept's id (see mapper/served_inputs)."""
-    return load_served_concept_ids(
-        conn, REQUIRED_CONCEPTS + _GROSS_PROFIT_FALLBACK_CONCEPTS
-    )
+    with conn.cursor() as cur:
+        cur.execute(
+            "select name, id from analytics.canonical_concept where name = any(%s)",
+            (REQUIRED_CONCEPTS + _GROSS_PROFIT_FALLBACK_CONCEPTS,),
+        )
+        return dict(cur.fetchall())
 
 
 def _load_fy_facts(
@@ -96,11 +96,11 @@ def _load_fy_facts(
     id_to_name = {v: k for k, v in concept_ids.items()}
     with conn.cursor() as cur:
         cur.execute(
-            """
+            f"""
             select cf.canonical_concept_id, p.fiscal_year, cf.value
-            from analytics.canonical_fact cf
+            from {shown_source.fact_relation()} cf
             join core.period p on p.id = cf.period_id
-            where cf.company_id = %s and cf.canonical_concept_id = any(%s) and p.fiscal_period = 'FY'
+            where cf.company_id = %s{shown_source.value_filter()} and cf.canonical_concept_id = any(%s) and p.fiscal_period = 'FY'
             """,
             (company_id, list(concept_ids.values())),
         )
@@ -224,11 +224,11 @@ def calculate_piotroski_for_company(
         # the same FY period row per doc 09's period-normalization design).
         with conn.cursor() as cur:
             cur.execute(
-                """
+                f"""
                 select p.start_date, p.end_date
-                from analytics.canonical_fact cf
+                from {shown_source.fact_relation()} cf
                 join core.period p on p.id = cf.period_id
-                where cf.company_id = %s and cf.canonical_concept_id = %s and p.fiscal_period = 'FY' and p.fiscal_year = %s
+                where cf.company_id = %s{shown_source.value_filter()} and cf.canonical_concept_id = %s and p.fiscal_period = 'FY' and p.fiscal_year = %s
                 limit 1
                 """,
                 (company_id, concept_ids["net_income"], fy),

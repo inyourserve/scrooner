@@ -664,6 +664,22 @@ def resolver_missing(conn: psycopg.Connection, members, root: Path = ROOT) -> li
     ]
 
 
+def resolver_behind(conn: psycopg.Connection, members, root: Path = ROOT) -> list:
+    """Cohort members whose resolver file was built under an older rules release than the current one, in rank order:
+    they join the resolver batch after the companies with no file, so a rule release reaches every company. The refresh
+    records each company it ran (versions.record_checked), which takes it off this list until the next release. Same
+    annual-filing condition as resolver_missing (the extract reads annual filings only)."""
+    from .versions import behind_rules
+
+    behind = behind_rules({m.ticker for m in members if m.ticker.strip()}, root)
+    have_fsn = annual_ciks(conn, [m.cik for m in members if m.ticker in behind])
+    return [
+        m
+        for m in sorted(members, key=lambda m: m.rank)
+        if m.ticker in behind and m.cik in have_fsn
+    ]
+
+
 RESOLVER_QUEUE_CAP = 3000  # tickers handed to resolver-data-refresh as its drain queue (~6 chars each, one dispatch input)
 
 

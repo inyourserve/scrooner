@@ -139,7 +139,9 @@ def test_rule_event_targets_only_affected_companies_and_never_fans_out(conn):
     )
 
 
-def test_a_plan_with_no_usage_index_leaves_an_all_company_rule_event_for_the_full_plan(conn):
+def test_a_plan_with_no_usage_index_leaves_an_all_company_rule_event_for_the_full_plan(
+    conn,
+):
     """The tickers and reprove plans call plan_events(conn, None, cohort=...). They must not consume a '*' rule event
     (2026-12-04..25: 9 of 9 proof-rule bumps were marked 'unscoped' by such plans and reached no company).
     Mutation: drop `and (cik <> '*' or %s)` and the event is planned as unscoped here."""
@@ -371,7 +373,12 @@ def test_infrastructure_dead_letter_does_not_block_a_newer_item(conn):
     """JPM 2026-12-19/20: a 2026-12-08 transient dead letter kept every later item (the canary event's) pending forever,
     so the canary gate saw no flow result. A transient or lease_expired dead letter yields to an item planned after it;
     a data (permanent) dead letter, and an item planned before the dead letter, still wait for the owner."""
-    cases = (("1", "transient", 0), ("2", "lease_expired", 0), ("3", "exit_31", 0), ("10", "transient", 2))
+    cases = (
+        ("1", "transient", 0),
+        ("2", "lease_expired", 0),
+        ("3", "exit_31", 0),
+        ("10", "transient", 2),
+    )
     for cik, cls, item_age_days in cases:
         conn.execute(
             "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at, created_at) "
@@ -393,7 +400,10 @@ def test_infrastructure_dead_letter_does_not_block_a_newer_item(conn):
     while (it := worker.claim(conn, who="w")) is not None:
         got.append(it.cik)
         conn.execute("update ops.work_item set status='done' where id=%s", (it.id,))
-    assert sorted(got) == ["1", "2"]  # exit_31 (a data failure) and the older item still wait for the owner
+    assert sorted(got) == [
+        "1",
+        "2",
+    ]  # exit_31 (a data failure) and the older item still wait for the owner
 
 
 def test_clean_rerun_auto_resolves_the_dead_letter(conn):
@@ -674,6 +684,7 @@ def test_ingest_sets_one_request_per_second(conn, tmp_path):
 
     def run_cmd(cmd, *, log, env=None, cwd=None, timeout=0):
         seen.append((cmd, env))
+        _nightly_report(cmd)
         return 0, ""
 
     r = _runner(conn, tmp_path, run_cmd)
@@ -695,6 +706,80 @@ def test_ingest_load_failure_is_classified_not_swallowed(conn, tmp_path):
             worker.Item(1, "1", 1, [], {}, False, 0)
         )
     assert e.value.stage == 1
+
+
+def _nightly_report(cmd, ciks="", **report):
+    """What `scrooner-fsn nightly` leaves behind: its report and the CIKs it built."""
+    if "nightly" not in cmd:
+        return
+    out = Path(cmd[cmd.index("--out") + 1])
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "ciks.txt").write_text(ciks)
+    Path(cmd[cmd.index("--report") + 1]).write_text(json.dumps(report))
+
+
+def _ingest(conn, tmp_path, *accessions, ciks="", **report):
+    def run_cmd(cmd, *, log, env=None, cwd=None, timeout=0):
+        _nightly_report(cmd, ciks, **report)
+        return 0, ""
+
+    versions = {"new_filing": [{"accessions": list(accessions), "from_stage": 1}]}
+    return _runner(conn, tmp_path, run_cmd).stage1(
+        worker.Item(1, "1", 1, ["new_filing"], versions, False, 0)
+    )
+
+
+def _ingest_queue(conn):
+    return conn.execute(
+        "select detail from ops.exception_queue where root_cause_family = 'ingest:not_in_fsn_store' order by detail"
+    ).fetchall()
+
+
+def test_ingest_is_done_only_when_the_accessions_are_in_fsn_filing(conn, tmp_path):
+    result = _ingest(conn, tmp_path, "ingested-1")
+    assert (result.status, result.detail["checked"]) == ("done", 1)
+
+
+@pytest.mark.parametrize(
+    "report,ciks",
+    [
+        ({"filings": [{"accession": "a-1"}], "deferred": [{"accession": "a-1"}]}, ""),
+        (
+            {
+                "filings": [{"accession": "a-1"}],
+                "failed": [{"accession": "a-1", "error": "ReadTimeout('x')"}],
+            },
+            "",
+        ),
+        ({"filings": [{"accession": "a-1"}]}, "1"),  # built, the load left it out
+    ],
+)
+def test_ingest_miss_a_retry_can_fix_is_transient(conn, tmp_path, report, ciks):
+    with pytest.raises(worker.Transient) as e:
+        _ingest(conn, tmp_path, "a-1", ciks=ciks, **report)
+    assert e.value.stage == 1 and "a-1" in str(e.value)
+
+
+def test_ingest_miss_no_retry_can_fix_is_queued_with_its_reason_never_done(
+    conn, tmp_path
+):
+    report = {
+        "filings": [{"accession": "a-1"}],
+        "failed": [{"accession": "a-1", "error": "ConversionError('no instance')"}],
+    }
+    result = _ingest(conn, tmp_path, "a-1", "a-2", "ingested-1", **report)
+    assert result.status == "skipped" and set(result.detail["missing"]) == {
+        "a-1",
+        "a-2",
+    }
+    (one,), (two,) = _ingest_queue(conn)
+    assert one.startswith("a-1: build failed: ConversionError") and two.startswith(
+        "a-2: not selected"
+    )
+    _ingest(conn, tmp_path, "a-1", "a-2", **report)
+    assert (
+        len(_ingest_queue(conn)) == 2
+    )  # one row per filing, however often it is retried
 
 
 # ---- cohort, versions, producers ----------------------------------------------------------------------------------
@@ -2735,7 +2820,9 @@ def test_stale_resolve_replans_served_companies_missing_a_template_point_their_r
         ("eps", "2020-12-31", "mapped", "1"),  # not in the template: never a gap
     ]
     _resolver_file(tmp_path, "AAA", served)
-    _resolver_file(tmp_path, "BBB", served + [("goodwill", "2014-12-31", "mapped", "3")])
+    _resolver_file(
+        tmp_path, "BBB", served + [("goodwill", "2014-12-31", "mapped", "3")]
+    )
     for t in ("CCC", "DDD", "EEE"):
         _resolver_file(tmp_path, t, served[:1])
     for cik in ("111", "222", "333", "444"):
@@ -2768,25 +2855,35 @@ def test_stale_resolve_replans_served_companies_missing_a_template_point_their_r
         ).fetchall()
 
     out = producers.stale_resolves(lake, ms, tmp_path, cap=1)
-    assert out == {"stale": 2, "events": 1, "missing_points": 2, "by_rank": {"1-100": 2}}
+    assert out == {
+        "stale": 2,
+        "events": 1,
+        "missing_points": 2,
+        "by_rank": {"1-100": 2},
+    }
     sha = versions.resolver_rows_sha("BBB", tmp_path)
-    assert events() == [
-        (
-            "222",
-            {
-                "stale_resolve": {
-                    "template": "catalog-x",
-                    "resolver_rows": sha,
-                    "missing": ["total_assets"],
+    assert (
+        events()
+        == [
+            (
+                "222",
+                {
+                    "stale_resolve": {
+                        "template": "catalog-x",
+                        "resolver_rows": sha,
+                        "missing": ["total_assets"],
+                    },
+                    "from_stage": 3,
                 },
-                "from_stage": 3,
-            },
-        )
-    ]  # rank order: BBB (rank 2) before CCC (rank 3); the cap holds CCC for the next run
+            )
+        ]
+    )  # rank order: BBB (rank 2) before CCC (rank 3); the cap holds CCC for the next run
     assert producers.stale_resolves(lake, ms, tmp_path, cap=1)["events"] == 1
     assert [c for c, v in events()] == ["222", "333"]
     assert events()[1][1]["stale_resolve"]["missing"] == ["revenue"]
-    assert producers.stale_resolves(lake, ms, tmp_path, cap=1)["events"] == 0  # same inputs: never again
+    assert (
+        producers.stale_resolves(lake, ms, tmp_path, cap=1)["events"] == 0
+    )  # same inputs: never again
     planner.plan_events(lake, None, cohort={"111", "222", "333", "444", "555"})
     assert sorted((r[0], r[1], r[2]) for r in items(lake, "status <> 'done'")) == [
         ("222", 3, "pending"),
@@ -2794,7 +2891,9 @@ def test_stale_resolve_replans_served_companies_missing_a_template_point_their_r
     ]
     # a new resolver file for BBB re-opens it once its queued item has run
     lake.execute("update ops.work_item set status = 'done' where status = 'pending'")
-    _resolver_file(tmp_path, "BBB", served + [("revenue", "2021-12-31", "mapped", "11")])
+    _resolver_file(
+        tmp_path, "BBB", served + [("revenue", "2021-12-31", "mapped", "11")]
+    )
     assert producers.stale_resolves(lake, ms, tmp_path, cap=5)["events"] == 1
     assert events()[-1][0] == "222"
 
@@ -2815,7 +2914,9 @@ def test_stale_resolve_replans_a_company_whose_stored_value_is_older_than_its_re
         "create table analytics.canonical_fact (id bigserial primary key, company_id bigint, canonical_concept_id bigint, period_id bigint, value numeric); "
         "create table if not exists core.period (id bigint primary key, fiscal_period text, fiscal_year int, end_date date)"
     )
-    lake.execute("insert into analytics.canonical_concept values (1,'weighted_basic_shares'),(2,'cost_of_revenue')")
+    lake.execute(
+        "insert into analytics.canonical_concept values (1,'weighted_basic_shares'),(2,'cost_of_revenue')"
+    )
     lake.execute(
         "insert into core.period values (1,'FY',2019,'2019-06-30'),(2,'FY',2019,'2019-06-29')"
     )
@@ -2829,19 +2930,47 @@ def test_stale_resolve_replans_a_company_whose_stored_value_is_older_than_its_re
         "insert into analytics.canonical_fact (company_id, canonical_concept_id, period_id, value) values "
         "(1,1,1,152478000),(1,2,1,5),(2,1,1,7),(2,2,1,681150000),(3,1,2,10),(3,2,2,5)"
     )
-    _resolver_file(tmp_path, "AAA", [("weighted_basic_shares", "2019-06-30", "derived_not_printed", "1524780000"), ("cost_of_revenue", "2019-06-30", "mapped", "5")])
-    _resolver_file(tmp_path, "BBB", [("weighted_basic_shares", "2019-06-30", "mapped", "7"), ("cost_of_revenue", "2019-06-30", "combined", "")])
-    _resolver_file(tmp_path, "CCC", [("weighted_basic_shares", "2019-06-30", "mapped", "11"), ("cost_of_revenue", "2019-06-30", "mapped", "5")])  # stored under the 52/53-week end 2019-06-29
+    _resolver_file(
+        tmp_path,
+        "AAA",
+        [
+            (
+                "weighted_basic_shares",
+                "2019-06-30",
+                "derived_not_printed",
+                "1524780000",
+            ),
+            ("cost_of_revenue", "2019-06-30", "mapped", "5"),
+        ],
+    )
+    _resolver_file(
+        tmp_path,
+        "BBB",
+        [
+            ("weighted_basic_shares", "2019-06-30", "mapped", "7"),
+            ("cost_of_revenue", "2019-06-30", "combined", ""),
+        ],
+    )
+    _resolver_file(
+        tmp_path,
+        "CCC",
+        [
+            ("weighted_basic_shares", "2019-06-30", "mapped", "11"),
+            ("cost_of_revenue", "2019-06-30", "mapped", "5"),
+        ],
+    )  # stored under the 52/53-week end 2019-06-29
     ms = []
     for rk, (cid, tk) in enumerate([(1, "AAA"), (2, "BBB"), (3, "CCC")], 1):
         cik = str(cid) * 3
         lake.execute(
             "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at) "
-            "values (%s,3,'{}','{}',md5(%s) || md5(%s),'done',now())", (cik, cik, cik),
+            "values (%s,3,'{}','{}',md5(%s) || md5(%s),'done',now())",
+            (cik, cik, cik),
         )
         lake.execute(
             "insert into ops.company_served_version (cik, versions, versions_hash, work_item_id) "
-            "select cik, '{}', versions_hash, id from ops.work_item where cik = %s", (cik,),
+            "select cik, '{}', versions_hash, id from ops.work_item where cik = %s",
+            (cik,),
         )
         ms.append(cohort.Member(rk, tk, cid, cik))
     out = producers.stale_resolves(lake, ms, tmp_path, cap=5)
@@ -2849,8 +2978,14 @@ def test_stale_resolve_replans_a_company_whose_stored_value_is_older_than_its_re
     ev = lake.execute(
         "select cik, versions->'stale_resolve'->'changed' from ops.pipeline_event where source='stale_resolve' order by id"
     ).fetchall()
-    assert ev == [("111", ["weighted_basic_shares@2019-06-30"]), ("222", ["cost_of_revenue@2019-06-30"]), ("333", ["weighted_basic_shares@2019-06-30"])]
-    assert producers.stale_resolves(lake, ms, tmp_path, cap=5)["events"] == 0  # same inputs: never again
+    assert ev == [
+        ("111", ["weighted_basic_shares@2019-06-30"]),
+        ("222", ["cost_of_revenue@2019-06-30"]),
+        ("333", ["weighted_basic_shares@2019-06-30"]),
+    ]
+    assert (
+        producers.stale_resolves(lake, ms, tmp_path, cap=5)["events"] == 0
+    )  # same inputs: never again
 
 
 def test_stale_resolve_is_a_no_op_without_the_analytics_tables(lake, tmp_path):
@@ -2945,15 +3080,13 @@ def _transient_dead(conn, cik="1", error="db_transient"):
     """A company whose item died on infrastructure, old enough for the sweep to take it again."""
     conn.execute(
         "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash) values (%s, 3, '{rule_version}', "
-        "'{\"rule_version\": [{\"manual\": \"x\"}]}', md5(%s) || md5(%s))",
+        '\'{"rule_version": [{"manual": "x"}]}\', md5(%s) || md5(%s))',
         (cik, cik, cik),
     )
     for _ in range(store.MAX_ATTEMPTS):
         item = worker.claim(conn, who="w")
         assert item is not None
-        worker.fail(
-            conn, item, worker.Transient("pooler", error), 3, backoff_base=0
-        )
+        worker.fail(conn, item, worker.Transient("pooler", error), 3, backoff_base=0)
     conn.execute(
         "update ops.work_dead_letter set created_at = now() - interval '7 hour' where resolved_at is null"
     )
@@ -3030,3 +3163,34 @@ def test_a_worker_that_lost_its_lease_writes_nothing(conn, write):
     assert conn.execute(state).fetchone() == before
     for table in ("work_item_stage", "work_dead_letter", "company_served_version"):
         assert conn.execute(f"select count(*) from ops.{table}").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("failures", [2, 99])
+def test_connect_retries_a_connection_error_a_bounded_number_of_times(
+    monkeypatch, failures
+):
+    """The plan job's connect() had no retry: one refused connection killed the whole run."""
+    from scrooner_pipeline.orchestrator import __main__ as cli
+
+    calls, waits = [], []
+
+    class C:
+        def execute(self, sql):
+            calls.append(sql)
+
+    def fake(url, **kw):
+        if len(waits) < failures:
+            raise psycopg.OperationalError("max clients reached")
+        return C()
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x/y")
+    monkeypatch.delenv("SCROONER_DATABASE_URL", raising=False)
+    monkeypatch.setattr(cli.psycopg, "connect", fake)
+    monkeypatch.setattr(cli.time, "sleep", waits.append)
+    if failures == 2:
+        assert isinstance(cli.connect(7), C)
+        assert waits == [5, 10] and calls == ["set statement_timeout = 7"]
+    else:
+        with pytest.raises(psycopg.OperationalError):
+            cli.connect()
+        assert waits == [5, 10, 20, 40]

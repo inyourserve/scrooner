@@ -189,13 +189,16 @@ require_green() {
     || deny "GitHub API error listing ci.yml runs"
   history=$(gh api "repos/$GITHUB_REPOSITORY/commits?sha=$sha&per_page=100" --jq '.[].sha') \
     || deny "GitHub API error listing the history of $sha"
-  # newest commit first; a commit with no run (bot pushes start none) or a skipped/cancelled Python job says nothing
+  # newest commit first; a commit with no run (bot pushes start none) or a Python job that never ran (skipped, or cancelled
+  # while pending) says nothing. One that STARTED and was cancelled (the job timeout reports as cancelled) is not green.
   for candidate in $history; do
     while read -r id result; do
       [ -n "$id" ] || continue
       [ "$result" != startup_failure ] || deny "ci.yml run $id for $candidate did not start"
       conclusion=$(gh run view "$id" --repo "$GITHUB_REPOSITORY" --json jobs \
-        --jq ".jobs[] | select(.name == \"$CI_PYTHON_JOB\") | .conclusion") || deny "GitHub API error reading ci.yml run $id"
+        --jq ".jobs[] | select(.name == \"$CI_PYTHON_JOB\")
+              | if .conclusion == \"cancelled\" and any(.steps[]?; .conclusion == \"success\") then \"cut_short\" else .conclusion end") \
+        || deny "GitHub API error reading ci.yml run $id"
       case "$conclusion" in
         success) echo "require-green: ci.yml Python job succeeded on $candidate (run $id), covering $sha"; return 0;;
         ""|skipped|cancelled) ;;

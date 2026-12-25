@@ -19,10 +19,9 @@ from scrooner_pipeline.mapper.docmap_loader import served_concept
 
 REPO = Path(__file__).resolve().parents[3]
 ROOTS = (REPO / "pipeline/src/scrooner_pipeline", REPO / "apps/backend")
-HELPERS = re.compile(r"served_name|served_concept|load_served_concept_ids")
-READS_VALUES = re.compile(
-    r"(from|join)\s+analytics\.(canonical_fact|shown_cell)\b|fact_relation\(\)"
-)
+HELPERS = re.compile(r"served_name|served_concept")
+# direct reads only: mapper/shown_source.fact_relation() resolves base names itself
+READS_VALUES = re.compile(r"(from|join)\s+analytics\.(canonical_fact|shown_cell)\b")
 SQL_BY_BASE_NAME = re.compile(
     r"\b(?:cc|cc\d|concept|canonical_concept)\.name\s*(?:=|in\s*\()\s*'(%s)'"
     % "|".join(sorted(BASE_ONLY_BY_SERVED_NAME))
@@ -36,7 +35,7 @@ _WRITERS = """mapper/company_tag_map.py mapper/company_tag_map_plan.py mapper/co
 mapper/conflict_resolution.py corporate_actions/stock_splits.py corporate_actions/share_basis.py
 normalizer/cell_loader.py parsers/main_parser.py""".split()  # build the served rows from raw ones, or map names
 _READS_BOTH_OR_TAGS = """certification/loader.py mapper/top100_coverage.py orchestrator/producers.py
-statements/classify.py mapper/coverage_matrix.py sanity/period_completeness.py""".split()  # ask for served names too
+statements/classify.py mapper/coverage_matrix.py sanity/period_completeness.py common/display_gate.py""".split()  # ask for served names too
 _MANUAL_ONE_SHOTS = """mapper/bs_anchor_dryrun.py mapper/ttm_guards_dryrun.py mapper/interest_expense_era_release.py
 mapper/slot_is_not_presented.py""".split()  # not imported or scheduled; fix before any rerun (base rows are gone)
 ALLOWED = set(_WRITERS + _READS_BOTH_OR_TAGS + _MANUAL_ONE_SHOTS)
@@ -71,7 +70,9 @@ def test_no_sql_asks_for_a_base_name():
     found = {
         name: m.group(0)
         for name, source in _modules()
-        if (m := SQL_BY_BASE_NAME.search(source))
+        # a module whose only reads go through fact_relation() may look up base concept ids
+        if not ("fact_relation()" in source and not READS_VALUES.search(source))
+        and (m := SQL_BY_BASE_NAME.search(source))
     }
     assert found == {}
 

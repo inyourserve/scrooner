@@ -44,6 +44,7 @@ REPO = HERE.parents[3]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO / 'pipeline' / 'src'))
 import filing_reads  # noqa: E402
+from scrooner_pipeline.orchestrator.versions import RULES_CHECKED, behind_rules, record_checked, rules_number  # noqa: E402
 
 csv.field_size_limit(10**8)
 FIXES = REPO / 'data-team' / 'strategy' / 'open-shown-fixes'
@@ -169,11 +170,13 @@ def scope_ciks(sc, tick_cik: dict[str, str], onboard: dict[str, str]) -> dict[st
 TICKER_RE = re.compile(r'^[A-Z0-9][A-Z0-9.\-]{0,11}$')
 
 
-def next_batch(queue, tick_cik: dict[str, str], onboard: dict[str, str], size: int) -> tuple[list[str], list[str]]:
+def next_batch(queue, tick_cik: dict[str, str], onboard: dict[str, str], size: int,
+               behind: frozenset[str] | set[str] = frozenset()) -> tuple[list[str], list[str]]:
     """The resolver backlog drain (2026-12-06; 1,655 blocked_on_resolver items drained at one 60-company batch per daily
     orchestrator run): split the orchestrator's queue (FSN companies with no resolver file, rank order) into the next batch
-    and the rest. A ticker is kept only while it can still be onboarded, the same rule as scope(): no resolver file yet, a
-    rank-source cik, no existing file sharing that cik; duplicates and malformed tickers are dropped; queue order is kept."""
+    and the rest. A ticker is kept while it can still be onboarded, the same rule as scope() (no resolver file yet, a
+    rank-source cik, no existing file sharing that cik), or while its file is behind the current rules release (`behind`);
+    duplicates and malformed tickers are dropped; queue order is kept."""
     if size < 1:
         raise ValueError('size must be >= 1')
     have = set(tick_cik.values())
@@ -182,7 +185,9 @@ def next_batch(queue, tick_cik: dict[str, str], onboard: dict[str, str], size: i
         t = t.strip()
         if not t or t in seen or not TICKER_RE.match(t): continue
         seen.add(t)
-        if t in tick_cik or t not in onboard or onboard[t] in have: continue
+        if t in tick_cik:
+            if t not in behind: continue
+        elif t not in onboard or onboard[t] in have: continue
         keep.append(t)
     return keep[:size], keep[size:]
 
@@ -364,16 +369,19 @@ def cmd_resolve(a):
         ov = {(r['data_point'], r['period_end'], r.get('grain'), r.get('column')): r.get('value') for r in old}
         nvals += sum(1 for r in new if ov.get((r['data_point'], r['period_end'], r.get('grain'), r.get('column'))) != r.get('value'))
         shutil.copyfile(work / 'split' / f'{t}.csv', rdir / f'{t}.csv'); changed.append(t)
+    # every company of the scope that has a file was run under this release, changed or not (a company the extract gave no
+    # rows for keeps its file, warned above, and is not retried until the next release)
+    record_checked([t for t in sc if (rdir / f'{t}.csv').is_file()], rules_number(a.version), repo)
     json.dump(dict(changed=changed, values_changed=nvals), open(work / 'changed.json', 'w'))
     print(json.dumps(dict(changed=changed, values_changed=nvals)))
 
 
 def output_changed(repo: Path) -> bool:
-    """True when the resolver files or rules/filing_read_cells.csv differ from HEAD, NEW (untracked) files included. The
+    """True when the resolver files, rules/filing_read_cells.csv or the rules-checked ledger differ from HEAD, NEW (untracked) files included. The
     workflow used `git diff --quiet`, which ignores untracked files, so the first onboarding batch (run 47561923995: 149 new
     resolver/<T>.csv written) was reported as "nothing changed" and never committed."""
     out = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=all', '--',
-                          'data-team/tags/line_map/resolver', 'data-team/tags/line_map/rules/filing_read_cells.csv'],
+                          'data-team/tags/line_map/resolver', 'data-team/tags/line_map/rules/filing_read_cells.csv', RULES_CHECKED],
                          cwd=repo, capture_output=True, text=True, check=True).stdout
     return bool(out.strip())
 
@@ -446,8 +454,10 @@ def main(argv=None):
     elif a.cmd == 'next-batch':
         repo = Path(a.repo)
         onboard = rank_source_ciks(Path(a.rank_source) if a.rank_source else repo / RANK_SOURCE.relative_to(REPO))
-        b, rest = next_batch(a.queue.split(','), ticker_ciks(resolver_dir(repo)), onboard, a.size)
-        print(json.dumps(dict(batch=','.join(b), rest=','.join(rest), ciks=','.join(onboard[t].lstrip('0') for t in b))))
+        tick_cik, queue = ticker_ciks(resolver_dir(repo)), a.queue.split(',')
+        behind = behind_rules([t.strip() for t in queue if t.strip() in tick_cik], repo)
+        b, rest = next_batch(queue, tick_cik, onboard, a.size, behind)
+        print(json.dumps(dict(batch=','.join(b), rest=','.join(rest), ciks=','.join((tick_cik.get(t) or onboard[t]).lstrip('0') for t in b))))
     elif a.cmd == 'next-version':
         print(next_version((Path(a.repo) / 'data-team' / 'tags' / 'line_map' / 'CHANGELOG.md').read_text()))
     else:

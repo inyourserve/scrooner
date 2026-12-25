@@ -1,5 +1,5 @@
-"""quality_score, quality_flags, reconciliation and tax_reconciliation read the SERVED concept names and never erase
-stored rows on inputs they cannot find."""
+"""quality_score, quality_flags, reconciliation and tax_reconciliation never erase stored rows on inputs they cannot
+find. Concept names are resolved by mapper/shown_source.py."""
 
 import pytest
 
@@ -51,30 +51,6 @@ class _Conn:
 
     def commit(self):
         pass
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("module", MODULES)
-def test_inputs_are_the_served_concepts(module):
-    wanted = list(module.REQUIRED_CONCEPTS)
-    concepts = [(n, i) for i, n in enumerate(wanted, 1)]
-    served = {
-        n: "revenue_sanity_resolved"
-        if n == "revenue"
-        else n
-        if n.endswith("_resolved")
-        else f"{n}_resolved"
-        for n in wanted
-    }
-    concepts += [(s, i) for i, (n, s) in enumerate(served.items(), 100) if s != n]
-    got = module._load_concept_ids(_Conn(concepts))
-    by_name = dict(concepts)
-    assert {n: got[n] for n in wanted} == {n: by_name[served[n]] for n in wanted}
-
-
-@pytest.mark.unit
-def test_a_missing_concept_is_left_out_so_the_seed_check_still_fires():
-    assert served_inputs.load_served_concept_ids(_Conn(), {"net_income"}) == {}
 
 
 def _run(module, conn):
