@@ -103,6 +103,15 @@ def test_x153_a_line_that_names_amortization_takes_no_addbacks():
     assert r['value'] == D(1797) and r['status'] == 'mapped'
 
 
+def test_x214_plain_label_combined_da_badge_names_accretion():
+    # X214 (option c): a D&A line combined on evidence (accretion element, plain label) is served with a badge that names what it includes.
+    # Mutation: without the X214 badge clause the badge is 'combined:Depreciation and amortization'
+    cf = EPD_CF.replace('DepreciationAndAccretion|0|0|label|Depreciation and accretion', 'DepreciationAmortizationAndAccretionNet|0|0|label|Depreciation and amortization')
+    row = dict(_epd_row(), nodes='DepreciationAmortizationAndAccretionNet=1797.0000 [R6.htm:4] | why: face prints only the combined line')
+    r = RA.apply_combined_badged_lines([row], [dict(a='A1', lines=cf, calc='')])[0]
+    assert r['status'] in ('mapped', 'component_sum') and any('includes accretion' in x for x in r['flags'].split(';')), r['flags']
+
+
 # ---- fix 2026-12-25 (Dhairya population diff): TWLO FY2020 'Purchases of long-lived and intangible assets' (PP&E element) 59.1M stays capex
 def test_x155_long_lived_and_intangible_label_stays_capex():
     f = cf_filing([OP, ('PaymentsToAcquirePropertyPlantAndEquipment', 25800, False, 'Purchases of long-lived and intangible assets'),
