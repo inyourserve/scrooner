@@ -23,6 +23,9 @@ apply(rows, path): the rule, run last in resolve_all (XBRL the resolver resolved
     DE other income FY2022-25 under ruling 9). A derived row stays as it is (counted, not served).
 Nothing here is inferred: every applied row carries the exact quote and the R page of the filing read."""
 import csv, os, re, sys, collections
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'pipeline', 'src'))
+from scrooner_pipeline.common import handoff  # noqa: E402
 from decimal import Decimal as D
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -246,7 +249,7 @@ def import_files(resolver_dir, files, skips_path=None):
     for fp in files:
         for e in csv.DictReader(open(fp, encoding='utf-8-sig')):
             tk = e['ticker']; src = os.path.basename(fp)
-            res = list(csv.DictReader(open(os.path.join(resolver_dir, tk + '.csv'))))
+            res = list(csv.DictReader(open(handoff.ensure(os.path.join(resolver_dir, tk + '.csv')))))
             cik = res[0]['cik'] if res else ''
             pes = fiscal_periods(res, e)
             row = dict(cik=cik, ticker=tk, data_point=e['data_point'], period_end=pes[0] if len(pes) == 1 else '', fiscal_year=e['fiscal_year'],

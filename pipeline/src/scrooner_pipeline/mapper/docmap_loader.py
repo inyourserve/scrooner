@@ -1145,7 +1145,9 @@ def load(
     }
     docs: dict[int, tuple[str, list[DocmapRow]]] = {}
     era_log_rows: list[dict] = []
-    global_cands = global_candidates(conn) if extend_eras else {}
+    # a seq scan of all of company_tag_map (2.3M rows): only when there is a docmap to extend. Without this every
+    # company of the flow paid it, docmap or not, and timed out (61 open dead letters, exit 11, 2026-12-25)
+    global_cands = global_candidates(conn) if extend_eras and files else {}
     stats["extended"] = []
     for p in files:
         md = p.with_suffix(".md")

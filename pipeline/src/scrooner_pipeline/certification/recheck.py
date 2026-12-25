@@ -5,7 +5,8 @@ mechanical checks (display_cert.certify(..., mechanical=True): gate, hide classe
 badges, total_debt census, derived and combined census; no new draw) on its CURRENT coverage export.
 A company that no longer passes, or that is missing from the export, gets a regression entry
 data-team/strategy/approvals/regressions/<TICKER>-<date>.md. It never writes a verdict: the
-approver (Ritwik) decides what the regression means for the certificate.
+approver (Ritwik) records the next one. A regression also withdraws that company's certificate and opens a
+CERT_WITHDRAWAL queue row (withdraw_certificates; the row is exception_queue.regression_rows).
 
 Pure apart from the injected fact-source factory, so the same code runs live and in tests.
 """
@@ -19,6 +20,8 @@ from pathlib import Path
 
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import draw_check as dck
+from scrooner_pipeline.certification import exception_queue as eq
+from scrooner_pipeline.certification import registry_check
 
 
 @dataclass(frozen=True)
@@ -176,6 +179,42 @@ def recheck(
         p = regressions_dir / f"{t}-{today}.md"
         p.write_text(_entry(t, today, body, sha, cur))
         out.append(Result(t, status, detail, p))
+    return out
+
+
+_VALID_CELLS = """
+from analytics.display_cell_certificate d, core.company c
+where c.id = d.company_id and upper(c.primary_ticker) = %s and d.sample_hash = %s and d.invalidated_at is null
+"""
+
+
+def withdraw_certificates(
+    conn, tickers: list[str], apply: bool, root: Path = eq.ROOT
+) -> dict[str, int]:
+    """Withdraw the certificate of each regressed ticker (invalidated_at / invalidated_reason on its valid cells, the
+    columns every certification reader already honours) and open its CERT_WITHDRAWAL queue row, in one transaction.
+    Returns ticker -> cells withdrawn (dry run: that would be). A ticker with no standing regression file raises."""
+    rows = {r.ticker: r for r in eq.regression_rows(root)}
+    missing = sorted(set(tickers) - set(rows))
+    if missing:
+        raise ValueError(f"no standing regression entry for {missing}")
+    out = {}
+    with conn.cursor() as cur:
+        cur.execute("set local statement_timeout = 60000")
+        for t in sorted(set(tickers)):
+            key = (t, rows[t].source_sha)
+            if apply:
+                cur.execute(
+                    "update analytics.display_cell_certificate x set invalidated_at = now(), invalidated_reason = %s "
+                    f"where x.id in (select d.id {_VALID_CELLS})",
+                    (registry_check.WITHDRAWN_REASON, *key),
+                )
+                out[t] = cur.rowcount
+            else:
+                cur.execute(f"select count(*) {_VALID_CELLS}", key)
+                out[t] = cur.fetchone()[0]
+    # commits (apply) or rolls back (dry run) the whole transaction, the updates above included
+    eq.load(conn, [rows[t] for t in sorted(out)], apply)
     return out
 
 

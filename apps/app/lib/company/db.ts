@@ -227,14 +227,28 @@ export interface StatementPeriod {
   period_end: string;
 }
 
+// Launch rule (pipeline common/display_gate.py): every statement cell carries its
+// analytics.cell_display_state display. A value is present only on SHOWN_VALUE; OPEN and
+// UNVERIFIED (no display-state row) cells are "not yet verified" with their reason.
+export type CellDisplay = "SHOWN_VALUE" | "OPEN" | "UNVERIFIED" | "HIDDEN_ROW" | "HIDDEN_YEAR" | "OUT";
+
+export interface StatementCell {
+  display: CellDisplay;
+  badge: string | null;
+  reason: string | null;
+}
+
 export interface StatementLineRow {
   label: string;
   values: (string | null)[];
+  cells?: StatementCell[];
+  suppressed_reason?: string;
 }
 
 export interface Statement {
   periods: StatementPeriod[];
   lines: StatementLineRow[];
+  unverified_reason?: string;
 }
 
 // Direct SQL port of pipeline's statements/classify.py::get_statement --

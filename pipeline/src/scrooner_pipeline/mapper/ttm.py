@@ -42,7 +42,6 @@ from scrooner_pipeline.common.derivation_policy import (
 from scrooner_pipeline.common.errors import log_error, safe_rollback
 from scrooner_pipeline.common.rule_flags import rule_enabled
 from scrooner_pipeline.mapper import shown_source
-from scrooner_pipeline.mapper.docmap_loader import served_concept
 
 RULE_PER_SHARE_TTM = "pershare.never_derive_ttm@1"
 
@@ -160,16 +159,17 @@ def _load_metric_ids(conn: psycopg.Connection) -> dict[str, int]:
         return dict(cur.fetchall())
 
 
-def _load_served_concept_ids(
+def _load_concept_ids(
     conn: psycopg.Connection, data_points: set[str]
 ) -> dict[str, int]:
-    """data point -> id of the concept the stock page SERVES for it (docmap_loader.served_concept: revenue is
-    revenue_sanity_resolved, else `<dp>_resolved` where it exists). The FSN write stores a company's values under the
-    served name only, so reading the base name finds nothing for it (PIPELINE.md M3, one path)."""
+    """data point -> concept id. Base names only: shown_source.fact_relation() turns each into the served concept."""
     with conn.cursor() as cur:
-        cur.execute("select name, id from analytics.canonical_concept")
+        cur.execute(
+            "select name, id from analytics.canonical_concept where name = any(%s)",
+            (sorted(data_points),),
+        )
         ids = dict(cur.fetchall())
-    return {dp: ids[served_concept(dp, set(ids))] for dp in data_points}
+    return {dp: ids[dp] for dp in data_points}
 
 
 # A new row set below this share of the stored one is read as missing inputs, not as a real change.
@@ -196,7 +196,12 @@ def _replace_metric_rows(
         )
         stored = dict(cur.fetchall())
         new = Counter(r["metric_definition_id"] for r in rows)
-        kept = sorted(m for m, n in stored.items() if new[m] < n * REPLACE_MIN_SHARE)
+        # shown path on: a stored row may rest on an input that is no longer proven, so it is always replaced
+        kept = (
+            []
+            if shown_source.enabled()
+            else sorted(m for m, n in stored.items() if new[m] < n * REPLACE_MIN_SHARE)
+        )
         if kept:
             logger.warning(
                 "ttm.stored_rows_kept",
@@ -356,7 +361,7 @@ def _compute_growth_for_company(
 ) -> dict:
     rows: list[dict] = []
     q4_periods: dict | None = None
-    concept_ids = _load_served_concept_ids(
+    concept_ids = _load_concept_ids(
         conn, {concept for concept, _ in GROWTH_METRICS.values()}
     )
     for metric_name, (concept_name, lag_years) in GROWTH_METRICS.items():
@@ -787,7 +792,7 @@ def _compute_ttm_margins_for_company(
 def compute_ttm_margins(conn: psycopg.Connection, ciks: set[str]) -> dict:
     metric_ids = _load_metric_ids(conn)
     concept_names = {name for pair in MARGIN_CONCEPTS.values() for name in pair}
-    concept_ids = _load_served_concept_ids(conn, concept_names)
+    concept_ids = _load_concept_ids(conn, concept_names)
     with conn.cursor() as cur:
         cur.execute(
             "select cik, id from core.company where cik = any(%s)", (sorted(ciks),)
@@ -1034,7 +1039,7 @@ def _compute_ttm_returns_for_company(
 
 def compute_ttm_returns(conn: psycopg.Connection, ciks: set[str]) -> dict:
     metric_ids = _load_metric_ids(conn)
-    concept_ids = _load_served_concept_ids(
+    concept_ids = _load_concept_ids(
         conn,
         {
             "operating_income",

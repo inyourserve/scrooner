@@ -11,7 +11,7 @@ NOTHING, so a re-load is a no-op), then calls analytics.invalidate_display_cell_
 transaction so an older certificate of the company is marked superseded. It is a production write and needs the
 founder's typed words. Refused: a non-PASS verdict, a schema violation, a coverage file that does not hash to the stated
 sha256, a SHOWN cell that disagrees with the coverage file, a sampled cell not marked SAMPLED, a drawn cell not MATCH,
-a bound whose n is not the drawn count.
+a bound whose n is not the drawn count, an approver who is the preparer named by the certification request.
 
     python -m scrooner_pipeline.certification.display_cert_load CERT.json [--apply]
 """
@@ -31,6 +31,10 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from scrooner_pipeline.certification.display_cert import coverage_fiscal_label
+
+REQUESTS = "data-team/strategy/approvals/requests"
+_PREPARER = re.compile(r"^- preparer: `([^`]+)`", re.MULTILINE)
 SCHEMA_PATH = (
     Path(__file__).resolve().parent / "schemas" / "display_certificate.v1.schema.json"
 )
@@ -139,8 +143,14 @@ def _opt(v: Any) -> Any:
     return v
 
 
+def _derived_quarter(cell: dict) -> bool:
+    return any(p.get("qtrs") for p in cell.get("parts") or ())
+
+
 def _restate_keys(cell: dict) -> tuple[tuple[str, str], ...]:
-    if cell["display"] != "SHOWN_VALUE":
+    if cell["display"] != "SHOWN_VALUE" or _derived_quarter(cell):
+        # a derived quarter's inputs differ in period and duration from the cell: the single-period restatement check
+        # cannot compare them (0152); a changed served value still shows as stale_value
         return ()
     if cell["parts"]:
         return tuple(
@@ -151,7 +161,7 @@ def _restate_keys(cell: dict) -> tuple[tuple[str, str], ...]:
 
 def _restate_signs(cell: dict) -> tuple[int, ...]:
     """The sign of each _restate_keys entry's part (the first part of a repeated key decides)."""
-    if cell["display"] != "SHOWN_VALUE" or not cell["parts"]:
+    if cell["display"] != "SHOWN_VALUE" or not cell["parts"] or _derived_quarter(cell):
         return ()
     first: dict[tuple[str, str], int] = {}
     for p in cell["parts"]:
@@ -205,6 +215,23 @@ def untraced_settlements(doc: dict) -> list[str]:
     return out
 
 
+def person(name: str) -> str:
+    """A name for comparison: the role or place in brackets, case, spacing and punctuation do not make another person."""
+    bare = re.sub(r"\([^)]*\)", " ", name)
+    return " ".join(re.findall(r"[a-z0-9]+", bare.casefold()))
+
+
+def preparers(repo_root: Path, coverage_sha256: str) -> list[str]:
+    """The `- preparer:` of every certification request on this coverage file. Empty when no request records one (the
+    per-company requests of scripts/ci/top100_gate.py do not)."""
+    out = []
+    for f in sorted((repo_root / REQUESTS).glob("*.md")):
+        text = f.read_text(encoding="utf-8")
+        if f"sha256: `{coverage_sha256}`" in text:
+            out += _PREPARER.findall(text)
+    return out
+
+
 def parse(json_path: Path, repo_root: Path) -> Certificate:
     """Validate one certificate against the schema and its coverage file. Raises ValueError on any disagreement."""
     name = json_path.name
@@ -245,6 +272,14 @@ def parse(json_path: Path, repo_root: Path) -> Certificate:
         )
     if doc["sample_hash"] != doc["coverage_sha256"]:
         raise ValueError(f"{name}: sample_hash differs from coverage_sha256")
+    approver = person(doc["approver"])
+    if not approver:
+        raise ValueError(f"{name}: approver {doc['approver']!r} names nobody")
+    for p in preparers(repo_root, doc["coverage_sha256"]):
+        if person(p) == approver:
+            raise ValueError(
+                f"{name}: approver {doc['approver']!r} is the preparer {p!r} of the certification request"
+            )
     cov_path = repo_root / doc["coverage_path"]
     actual = hashlib.sha256(cov_path.read_bytes()).hexdigest()
     if actual != doc["coverage_sha256"]:
@@ -255,7 +290,7 @@ def parse(json_path: Path, repo_root: Path) -> Certificate:
     with cov_path.open(newline="", encoding="utf-8") as fh:
         for r in csv.DictReader(fh):
             if r["display"] == "SHOWN_VALUE":
-                shown[(r["data_point"], r["fiscal_year"])] = r
+                shown[(r["data_point"], coverage_fiscal_label(r))] = r
     cells: list[CertCell] = []
     seen: set[tuple[str, str, str]] = set()
     for c in doc["cells"]:
@@ -288,7 +323,9 @@ def parse(json_path: Path, repo_root: Path) -> Certificate:
         cells.append(
             CertCell(
                 c["data_point"],
-                int(c["fiscal_year"]),
+                int(
+                    c["fiscal_year"][:4]
+                ),  # "2024Q1": the quarter is the grain + period_end
                 date.fromisoformat(c["period_end"]),
                 c["grain"],
                 c["display"],
@@ -383,11 +420,33 @@ def rows(cert: Certificate) -> list[tuple]:
     ]
 
 
+GRAIN_CHECK_SQL = """
+select pg_get_constraintdef(oid) from pg_constraint
+where conname = 'display_cell_certificate_grain_check'
+  and conrelid = 'analytics.display_cell_certificate'::regclass
+"""
+QUARTER_NOT_LOADED = (
+    "quarter cells (grain Q) not loaded: analytics.display_cell_certificate's grain CHECK lacks 'Q' "
+    "(migration 0152 not applied); they stay uncertified"
+)
+
+
+def quarter_grain_allowed(conn) -> bool:
+    with conn.cursor() as cur:
+        row = cur.execute(GRAIN_CHECK_SQL).fetchone()
+    return bool(row) and "'Q'" in str(row[0])
+
+
 def load(conn, cert: Certificate, apply: bool, verify=None) -> int:
-    """Insert (apply) or only count what would be inserted (dry run). Returns rows that are / would be new."""
+    """Insert (apply) or only count what would be inserted (dry run). Returns rows that are / would be new.
+    Before 0152 the grain Q rows are left out and the reason is printed."""
     data = rows(cert)
     with conn.cursor() as cur:
         cur.execute("set local statement_timeout = 120000")
+        quarters = sum(1 for r in data if r[3] == "Q")
+        if quarters and not quarter_grain_allowed(conn):
+            data = [r for r in data if r[3] != "Q"]
+            print(f"{cert.ticker}: {quarters} {QUARTER_NOT_LOADED}")
         if not apply:
             cur.execute(
                 "select count(*) from unnest(%s::text[], %s::date[], %s::text[]) as t(d, p, g) "

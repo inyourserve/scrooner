@@ -70,6 +70,7 @@ def select(
     session_of=None,
     ident: dict | None = None,
     refused: list | None = None,
+    withdrawn: frozenset[tuple[str, str]] | set[tuple[str, str]] = frozenset(),
 ) -> list[tuple[str, str, str]]:
     """(ticker, sample_hash, certificate file name) to load, sorted. Only a latest-PASS hash that is not already the
     single valid DB hash; a missing certificate file raises (never load a guess). When approver_of(name) and
@@ -81,6 +82,10 @@ def select(
             continue
         h = r["coverage_sha256"].strip()
         if sorted(set(db.get(t, []))) == [h]:
+            continue
+        if (t, h) in withdrawn:
+            # the weekly re-check withdrew this certificate: the old PASS row must never load it back
+            print(f"::warning::{t} {h[:12]}: certificate withdrawn, not reloaded")
             continue
         name = f"{t}-{h[:12]}.json"
         if name not in cert_names:
@@ -119,6 +124,7 @@ def main(argv: list[str] | None = None) -> int:
         args.db_url, options="-c default_transaction_read_only=on"
     ) as conn:
         db = registry_check.read_db(conn)
+        withdrawn = registry_check.read_withdrawn(conn)
     refused: list = []
     plan = select(
         registry_check.read_registry(),
@@ -128,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
         row_session,
         identity(),
         refused,
+        withdrawn,
     )
     for t, h, why in refused:
         print(f"::error::REFUSED {t} {h[:12]}: {why}")

@@ -121,7 +121,9 @@ jobs:
       - name: Per-share reader over the cohort (report only)
         if: always()
         run: |
+          # tolerated: report only, never gates; the Gate step above decides pass or fail
           [ -d companies ] && uv run --project pipeline python -I $S/fsn_company_pershare.py companies pershare_cells.jsonl || true
+          # tolerated: report only, as above
           [ -f pershare_cells.jsonl ] && python3 -c "import json,collections; c=collections.Counter((r['concept'],r['verdict']) for r in map(json.loads,open('pershare_cells.jsonl'))); [print(*k,v) for k,v in sorted(c.items())]" || true
       - uses: actions/upload-artifact@v4
         if: always()

@@ -69,10 +69,12 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.common.errors import log_error, safe_rollback
+from scrooner_pipeline.mapper.served_inputs import metrics_to_keep
 from scrooner_pipeline.mapper import bs_anchor, rule_flags
 from scrooner_pipeline.mapper.rule_flags import DECISIONS, GuardDecision
 from scrooner_pipeline.common.rule_flags import rule_enabled
-from scrooner_pipeline.mapper import quick_ratio_evidence, shown_inputs
+from scrooner_pipeline.mapper import quick_ratio_evidence, shown_inputs, shown_source
+from scrooner_pipeline.mapper.sector_templates import data_point_applies, sic_group
 from scrooner_pipeline.mapper.calculate_shapes import (
     CONCEPT_MATERIALITY_FLOORS,
     compute as _compute,
@@ -282,12 +284,12 @@ def _load_canonical_facts(conn: psycopg.Connection, company_id: int) -> dict:
     periods: period_id -> (start, end, fiscal_period)."""
     with conn.cursor() as cur:
         cur.execute(
-            """
+            f"""
             select cf.canonical_concept_id, cf.period_id, cf.value, cf.source_fact_ids,
                    p.start_date, p.end_date, p.fiscal_period, p.period_type
-            from analytics.canonical_fact cf
+            from {shown_source.fact_relation()} cf
             join core.period p on p.id = cf.period_id
-            where cf.company_id = %s
+            where cf.company_id = %s{shown_source.value_filter()}
             """,
             (company_id,),
         )
@@ -321,6 +323,34 @@ def _load_facts(conn: psycopg.Connection, company_id: int) -> dict:
     if rule_enabled(SHOWN_CELL_PATH_RULE):
         return shown_inputs.load_shown_cells(conn, company_id)
     return _load_canonical_facts(conn, company_id)
+
+
+def _sector_group(conn: psycopg.Connection, company_id: int) -> str:
+    with conn.cursor() as cur:
+        cur.execute(
+            "select cik, sic_code from core.company where id = %s", (company_id,)
+        )
+        row = cur.fetchone()
+    cik, sic = row if row else ("", None)
+    return sic_group(cik, int(sic) if sic and sic.strip().isdigit() else None)
+
+
+def _shown_zero_block(
+    facts: dict, missing: dict[int, str], group: str, period_id: int, end
+) -> str | None:
+    """Why a zero_when_absent input missing from the shown cells may NOT be read as zero, or None when it may."""
+    for concept_id, name in sorted(missing.items(), key=lambda kv: kv[1]):
+        if not data_point_applies(name, group):
+            return f"not_applicable:{name}:{group}"
+        evidenced = any(
+            cid == concept_id
+            and cell.status == "NOT_PRESENTED"
+            and (pid == period_id or facts["periods"][pid][1] == end)
+            for (cid, pid), cell in facts.get("cells", {}).items()
+        )
+        if not evidenced:
+            return f"input_not_served:{name}"
+    return None
 
 
 def _record_w10_dry_run(
@@ -365,6 +395,8 @@ def calculate_for_company(
         facts["by_end_date"],
         facts["periods"],
     )
+
+    group: str | None = None
 
     stats = {"computed": 0, "null": 0}
     rows: list[dict] = []
@@ -487,6 +519,21 @@ def calculate_for_company(
                             sorted(concept_id_to_name[c] for c in missing)
                         )
                     break
+                if missing and shown_path:
+                    # an unproven input is not a zero: only a line the filing does not present, in a sector
+                    # whose template has the line, counts as zero
+                    group = group or _sector_group(conn, company_id)
+                    evidence_reason = _shown_zero_block(
+                        facts,
+                        {c: concept_id_to_name[c] for c in missing},
+                        group,
+                        period_id,
+                        end,
+                    )
+                    if evidence_reason is not None:
+                        incomplete_role = role
+                        values_by_role.pop(role, None)
+                        break
                 if missing and inventory_rule_on:
                     # a missing inventory is a zero only where the filing says the line is not presented
                     if inventory_ctx is None:
@@ -554,6 +601,9 @@ def calculate_for_company(
             )
 
     target_ids = [t["id"] for t in targets]
+    kept = metrics_to_keep(conn, company_id, target_ids, rows, "period_label != 'TTM'")
+    target_ids = [i for i in target_ids if i not in kept]
+    rows = [r for r in rows if r["metric_definition_id"] not in kept]
     with conn.cursor() as cur:
         # Scoped to only the metric_definition_ids this stage owns AND
         # excluding period_label='TTM' -- an unscoped delete here (found

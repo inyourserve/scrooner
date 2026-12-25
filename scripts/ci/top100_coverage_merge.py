@@ -12,7 +12,7 @@ mid-reload (values rewritten, proof not yet rerun) and an export of that moment 
 
 Each target file is written to a temp file next to it and renamed into place, so a reader never sees a partial file.
 Header columns must match between export and target; a mismatch is an error (exit 2), never a silent reshaping. The one
-exception is a header that only APPENDS listed columns (APPENDABLE: badge and sector, 2026-11-22) to the other (an
+exception is a header that only APPENDS listed columns (APPENDABLE: badge and sector, 2026-11-22; disagree_grid, the last summary column, 2026-12-25) to the other (an
 export written by newer code, or by older code still in flight): the longer header is kept and the rows without those columns carry them
 blank; the report names the columns.
 Summary rows stay sorted by rank. Exit 0 and a one-line report per file; nothing else is touched.
@@ -30,7 +30,7 @@ from pathlib import Path
 SUMMARY = "top100-coverage-summary.csv"
 FULL = "top100-coverage.csv"
 # columns a newer export may append (top100_coverage.CSV_COLUMNS, certify_display badge checks of 2026-11-22)
-APPENDABLE = ("badge", "sector")
+APPENDABLE = ("badge", "sector", "disagree_grid")
 
 
 def parse_ids(raw: str | None) -> set[str] | None:

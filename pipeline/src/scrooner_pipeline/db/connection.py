@@ -1,3 +1,5 @@
+import os
+import re
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator
 
@@ -9,10 +11,22 @@ from scrooner_pipeline.common.config import settings
 logger = structlog.get_logger()
 
 
+def apply_session_timeout(conn: psycopg.Connection) -> psycopg.Connection:
+    """Issue the caller's PGOPTIONS statement_timeout in-session. The pooler drops PGOPTIONS startup parameters, so a
+    program the orchestrator started with `-c statement_timeout=900000` really ran under the pooler's 2 minutes. Committed
+    at once (a later rollback must not undo it). No statement_timeout in PGOPTIONS: nothing is sent."""
+    found = re.findall(r"statement_timeout=(\w+)", os.environ.get("PGOPTIONS", ""))
+    if found:
+        conn.execute("select set_config('statement_timeout', %s, false)", (found[-1],))
+        if not conn.autocommit:
+            conn.commit()
+    return conn
+
+
 @contextmanager
 def get_connection() -> Iterator[psycopg.Connection]:
     with psycopg.connect(settings.database_url) as conn:
-        yield conn
+        yield apply_session_timeout(conn)
 
 
 def run_tolerating_exit_commit_failure(
@@ -91,5 +105,5 @@ def run_write_with_reconnect(
                     attempt_conn.close()
                 except Exception:
                     pass
-        attempt_conn = psycopg.connect(settings.database_url)
+        attempt_conn = apply_session_timeout(psycopg.connect(settings.database_url))
     raise AssertionError("unreachable")  # pragma: no cover

@@ -42,6 +42,8 @@ from typing import Any
 
 import psycopg
 
+from scrooner_pipeline.common import handoff
+from scrooner_pipeline.mapper import resolver_files as rf
 from scrooner_pipeline.mapper.dqc_checks import tolerance
 from scrooner_pipeline.proof.identities import (
     EQUITY_INCL_NCI_TAG,
@@ -306,10 +308,12 @@ def gp_claim(row: dict[str, str]) -> GpClaim | None:
     return GpClaim(acc, pe, (t0, v0), (t1, v1), f"{t0} {l0}; {t1} {l1}")
 
 
-@lru_cache(maxsize=2)
-def _gp_claims(path: str) -> dict[str, tuple[GpClaim, ...]]:
+@lru_cache(maxsize=64)
+def _gp_claims(path: str, cik: str | None = None) -> dict[str, tuple[GpClaim, ...]]:
     p = Path(path)
-    files = sorted(p.glob("*.csv")) if p.is_dir() else [p]
+    files = [p] if p.is_file() else handoff.files(p)
+    if cik is not None and not p.is_file():
+        files = rf.files_for(p, [cik])
     out: dict[str, list[GpClaim]] = defaultdict(list)
     for f in files:
         with f.open(newline="") as fh:
@@ -368,7 +372,8 @@ def load_gp_hosts(
     ).fetchone()
     if row is None:
         return {}
-    claims = _gp_claims(str(path)).get(str(row[0]).zfill(10), ())
+    cik = str(row[0]).zfill(10)
+    claims = _gp_claims(str(path), cik if Path(path).is_dir() else None).get(cik, ())
     if not claims:
         return {}
     ends = {e for _s, e, _p in periods.values()} | {c.period_end for c in claims}

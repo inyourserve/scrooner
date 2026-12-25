@@ -123,6 +123,34 @@ def _copy(
     return len(rows)
 
 
+# predecessor cik -> successor cik (whole history), or its core.company_history_source windows
+# [(successor cik, from YYYYMMDD, to YYYYMMDD)]
+Predecessors = dict[str, "str | list[tuple[str, str, str]]"]
+WHOLE_HISTORY = ("00000000", "99999999")
+
+
+def _windows(predecessors: Predecessors, cik: str) -> list[tuple[str, str, str]]:
+    v = predecessors.get(cik) or []
+    return [(v, *WHOLE_HISTORY)] if isinstance(v, str) else list(v)
+
+
+def history_owner(predecessors: Predecessors, cik: str, period: str) -> str | None:
+    """The successor cik whose window holds `period` (FSN sub.period) for a predecessor cik, or None.
+    The window decides, never the order of the rows: two companies claiming one period is refused."""
+    owners = {s for s, f, t in _windows(predecessors, cik) if f <= period <= t}
+    if len(owners) > 1:
+        raise ValueError(
+            f"company_history_source: cik {cik} period {period} is claimed by {sorted(owners)}"
+        )
+    return next(iter(owners), None)
+
+
+def _dir_cik(predecessors: Predecessors, cik: str) -> str:
+    """The company a directory belongs to: its own cik, or the one successor of a predecessor cik."""
+    owners = {s for s, _, _ in _windows(predecessors, cik)}
+    return next(iter(owners)) if len(owners) == 1 else cik
+
+
 def load_company(
     conn: psycopg.Connection,
     company_dir: Path,
@@ -130,7 +158,7 @@ def load_company(
     loader_commit: str | None = None,
     run_id: str | None = None,
     force: bool = False,
-    predecessors: dict[str, str] | None = None,
+    predecessors: Predecessors | None = None,
     increment: bool = False,
     bulk_missing: bool = False,
 ) -> dict[str, Any]:
@@ -147,7 +175,8 @@ def load_company(
     cik = m["cik"]
     with conn.cursor() as cur:
         cur.execute(
-            "select id from core.company where cik = %s", (predecessors.get(cik, cik),)
+            "select id from core.company where cik = %s",
+            (_dir_cik(predecessors, cik),),
         )
         row = cur.fetchone()
     if row is None:
@@ -269,26 +298,24 @@ def load_company(
                 )
                 counts["edgar_filings_kept"] = cur.fetchone()[0]
             sub_ciks = {r["cik"].zfill(10) for r in subs.values()}
+            successors = {s for c in sub_ciks for s, _, _ in _windows(predecessors, c)}
             cur.execute(
                 "select cik, id from core.company where cik = any(%s)",
-                (
-                    sorted(
-                        sub_ciks
-                        | {predecessors[c] for c in sub_ciks if c in predecessors}
-                    ),
-                ),
+                (sorted(sub_ciks | successors),),
             )
             cid_of = dict(cur.fetchall())
+
             # a company directory holds its whole history (fsn_store.shard writes predecessor
-            # registrants' filings into it, core.company_history_source): a filer CIK outside the
-            # company master is this company's predecessor
-            for pred in sub_ciks:
-                if pred not in cid_of:
-                    cid_of[pred] = (
-                        cid_of.get(predecessors.get(pred, ""), company_id)
-                        if pred in predecessors
-                        else company_id
-                    )
+            # registrants' filings into it, core.company_history_source). A filer cik outside the
+            # company master belongs to the company whose window holds the filing's period, whatever
+            # directory is being loaded; with no window it is this company's predecessor
+            def owner_of(r) -> int:
+                c = r["cik"].zfill(10)
+                if c in cid_of:
+                    return cid_of[c]
+                succ = history_owner(predecessors, c, (r.get("period") or "").strip())
+                return cid_of.get(succ, company_id)
+
             cur.executemany(
                 """
                 insert into fsn.filing (accession, company_id, cik, form, period, fy, fp, fye, filed, accepted,
@@ -299,7 +326,7 @@ def load_company(
                 [
                     (
                         a,
-                        cid_of.get(r["cik"].zfill(10)),
+                        owner_of(r),
                         r["cik"].zfill(10),
                         r["form"],
                         _d8(r.get("period")),
@@ -323,6 +350,7 @@ def load_company(
             )
             filing_rows = cur.fetchall()
             filing_id = {a: i for a, i, _ in filing_rows}
+            filing_company = {a: c for a, _, c in filing_rows}
             # rows of filings owned by another company that already existed are not re-inserted
             cur.execute(
                 "select filing_id from fsn.line where filing_id = any(%s) limit 1",
@@ -429,7 +457,7 @@ def load_company(
                 val_rows.append(
                     (
                         *vk,
-                        cid_of.get(subs[r["adsh"]]["cik"].zfill(10)),
+                        filing_company[r["adsh"]],
                         _num(r.get("value")),
                         r.get("footnote") or None,
                         _float(r.get("durp")),
@@ -524,7 +552,7 @@ def run(
     *,
     force: bool = False,
     git_commit: str | None = None,
-    predecessors: dict[str, str] | None = None,
+    predecessors: Predecessors | None = None,
     connect: Callable[[], psycopg.Connection] | None = None,
     increment: bool = False,
     input_sha: str | None = None,
@@ -632,7 +660,7 @@ def plan(
     companies_root: Path,
     ciks: list[str] | None = None,
     *,
-    predecessors: dict[str, str] | None = None,
+    predecessors: Predecessors | None = None,
     increment: bool = False,
     force: bool = False,
     bulk_missing: bool = False,
@@ -662,7 +690,7 @@ def plan(
             cik = m["cik"]
             row = conn.execute(
                 "select id from core.company where cik = %s",
-                (predecessors.get(cik, cik),),
+                (_dir_cik(predecessors, cik),),
             ).fetchone()
             if row is None:
                 out["companies"][cik] = {"error": f"no core.company for cik {cik}"}

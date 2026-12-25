@@ -5,6 +5,22 @@ error rate and 95% upper bounds per stratum and pooled. Method: certification/po
   python pipeline/scripts/population_audit.py --n 2400 --seed population-audit-2026-12-21 \
       --out-dir data-team/strategy/audit --date 2026-12-21 --workers 4
 
+  python pipeline/scripts/population_audit.py --from-cells OUT/population-audit-<date>-cells.csv
+
+re-scores a cells file after its read_verdict column is filled (no database). Both forms exit 1 when the pooled 95%
+upper bound (every unread cell a possible error) is above the bar (population_audit.BAR_UPPER_95).
+
+  python pipeline/scripts/population_audit.py --recheck data-team/strategy/audit/population-audit-2026-12-21-cells.csv \
+      [--out-dir OUT --date D]
+
+reports, read-only, for every cell that audit counts as wrong whether the page still serves the wrong value
+(STILL_SERVED), serves another (CHANGED) or none (NOT_SHOWN); exit 1 while any is STILL_SERVED.
+
+  python pipeline/scripts/population_audit.py --redraw --n 2400 --out-dir OUT --date D
+
+a re-draw with a seed no earlier report (in data-team/strategy/audit or OUT) records: a new random one, or --seed
+when unused. The seed is written in the report.
+
 Writes OUT/population-audit-<date>.md (seed, method, per-stratum table, every mismatch) and
 OUT/population-audit-<date>-cells.csv (every drawn cell with its outcome). Read-only on the database (SELECT only,
 read-only sessions, statement_timeout per read); no SEC requests.
@@ -33,6 +49,8 @@ from scrooner_pipeline.orchestrator import cohort
 FRAME_TIMEOUT_MS = 180000
 READ_TIMEOUT_MS = 60000
 WALL_CLOCK_S = 3600
+RECHECK_TIMEOUT_MS = 25000
+AUDIT_DIR = Path(__file__).resolve().parents[2] / "data-team/strategy/audit"
 
 
 def _connect() -> psycopg.Connection:
@@ -48,27 +66,98 @@ def _pct(x: float | None) -> str:
 
 
 def _row(t: pa.Tally) -> str:
-    bar = "yes" if t.decided and t.upper_cp <= pa.BAR_UPPER_95 else "no"
+    bar = "no" if t.over_bar else "yes"
     return (
         f"| {t.name} | {t.population:,} | {t.drawn} | {t.match} | {t.mismatch} | {t.needs_read} | {_pct(t.rate)} "
-        f"| {_pct(t.upper_cp) if t.decided else 'n/a'} | {_pct(t.upper_wilson) if t.decided else 'n/a'} "
-        f"| {_pct(t.conservative_upper_cp) if t.drawn else 'n/a'} | {bar} |"
+        f"| {_pct(t.read_cells_upper_cp) if t.decided else 'n/a'} | {_pct(t.upper_bound) if t.drawn else 'n/a'} "
+        f"| {_pct(t.upper_bound_wilson) if t.drawn else 'n/a'} | {bar} |"
     )
 
 
 HEAD = (
-    "| stratum | shown cells | drawn | auto-match | mismatch | needs read | error rate | 95% upper (CP) "
-    "| 95% upper (Wilson) | 95% upper, reads as errors (CP) | CP upper <= 1.5% |\n"
+    "| stratum | shown cells | drawn | match | mismatch | unread | observed rate, read cells "
+    "| 95% upper, read cells only | 95% UPPER BOUND, unread as errors (CP) | same (Wilson) "
+    f"| bound <= {100 * pa.BAR_UPPER_95:g}% |\n"
     "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|"
 )
+
+
+def _verdict(pooled: pa.Tally) -> str:
+    return (
+        f"drawn {pooled.drawn} match {pooled.match} mismatch {pooled.mismatch} unread {pooled.needs_read}; "
+        f"observed rate on read cells {_pct(pooled.rate)} (95% upper over read cells only "
+        f"{_pct(pooled.read_cells_upper_cp)}); 95% upper bound with unread as errors {_pct(pooled.upper_bound)} "
+        f"{'ABOVE' if pooled.over_bar else 'within'} the {100 * pa.BAR_UPPER_95:g}% bar"
+    )
+
+
+def rescore(cells_csv: Path) -> int:
+    with open(cells_csv, newline="") as fh:
+        _tallies, pooled = pa.score_cells(csv.DictReader(fh))
+    print(_verdict(pooled))
+    return int(pooled.over_bar)
+
+
+def recheck(cells_csv: Path, out_dir: Path | None, date: str | None) -> int:
+    with open(cells_csv, newline="") as fh:
+        wrong = pa.wrong_cells(csv.DictReader(fh))
+    if not wrong:
+        print(f"{cells_csv}: no wrong cell")
+        return 0
+    keys = [pa.cell_key(r) for r in wrong]
+    with _connect() as conn:
+        conn.execute(f"set statement_timeout = {RECHECK_TIMEOUT_MS}")
+        served = {
+            (int(cid), dp, str(pe)[:10], g): Decimal(v)
+            for cid, dp, pe, g, v in conn.execute(
+                pa.SERVED_SQL,
+                {
+                    "cid": [k[0] for k in keys],
+                    "dp": [k[1] for k in keys],
+                    "pe": [k[2] for k in keys],
+                    "g": [k[3] for k in keys],
+                },
+            ).fetchall()
+            if v is not None
+        }
+    rows = pa.recheck_status(wrong, served)
+    for r in rows:
+        print(
+            f"{r['status']:12} {r['ticker']:6} {r['data_point']} {r['period_end']} {r['grain']} "
+            f"wrong {r['wrong_value']} served now {r['served_now'] or '-'}"
+        )
+    n = {s: sum(1 for r in rows if r["status"] == s) for s in pa.RECHECK_STATUSES}
+    print(f"wrong cells {len(rows)}: " + ", ".join(f"{s} {v}" for s, v in n.items()))
+    if out_dir is not None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        with open(out_dir / f"population-recheck-{date}.csv", "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+    return int(bool(n[pa.STILL_SERVED]))
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--n", type=int, default=2400)
-    ap.add_argument("--seed", required=True)
-    ap.add_argument("--out-dir", type=Path, required=True)
-    ap.add_argument("--date", required=True)
+    ap.add_argument("--seed")
+    ap.add_argument("--out-dir", type=Path)
+    ap.add_argument("--date")
+    ap.add_argument(
+        "--from-cells",
+        type=Path,
+        help="re-score a cells CSV with its read_verdict column; no draw, no database",
+    )
+    ap.add_argument(
+        "--recheck",
+        type=Path,
+        help="an audit cells CSV: is each cell it counts as wrong still served? (read-only)",
+    )
+    ap.add_argument(
+        "--redraw",
+        action="store_true",
+        help="draw with a seed no earlier report records (a new random one unless an unused --seed is given)",
+    )
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument(
         "--cover-company",
@@ -87,6 +176,27 @@ def main(argv: list[str] | None = None) -> int:
         help="gzip CSV of the frame read: written on first run, reused after",
     )
     a = ap.parse_args(argv)
+    if a.from_cells:
+        return rescore(a.from_cells)
+    if a.recheck:
+        if a.out_dir and not a.date:
+            ap.error("--out-dir needs --date")
+        return recheck(a.recheck, a.out_dir, a.date)
+    redrawn: list[str] = []
+    if a.redraw:
+        if not (a.out_dir and a.date):
+            ap.error("give --out-dir and --date")
+        previous = pa.previous_seeds([AUDIT_DIR, a.out_dir])
+        try:
+            a.seed = pa.redraw_seed(a.seed, previous, a.date)
+        except ValueError as e:
+            ap.error(str(e))
+        redrawn = [
+            f"- Re-draw: this seed differs from every earlier draw's ({', '.join(sorted(previous))})."
+        ]
+        print(f"re-draw seed {a.seed}", flush=True)
+    if not (a.seed and a.out_dir and a.date):
+        ap.error("give --seed, --out-dir and --date (or --from-cells)")
     if not 1 <= a.workers <= 6:
         ap.error("--workers must be 1..6 (shared pooler)")
     t0 = time.time()
@@ -238,7 +348,12 @@ def main(argv: list[str] | None = None) -> int:
     results.sort(
         key=lambda r: (r["stratum"], r["company_id"], r["data_point"], r["period_end"])
     )
-    tallies, pooled = pa.tally(((r["stratum"], r["outcome"]) for r in results), sizes)
+    # a drawn cell that could not be checked (it vanished before the detail read) is still in n, unread
+    tallies, pooled = pa.tally(
+        [(r["stratum"], r["outcome"]) for r in results]
+        + [(k.stratum, dck.NEEDS_READ) for k in missing],
+        sizes,
+    )
     a.out_dir.mkdir(parents=True, exist_ok=True)
     stem = a.out_dir / f"population-audit-{a.date}"
     with open(f"{stem}-cells.csv", "w", newline="") as fh:
@@ -262,6 +377,7 @@ def main(argv: list[str] | None = None) -> int:
         "## Draw",
         "",
         f"- Seed: `{a.seed}`; requested n = {a.n}; drawn {len(drawn)}; checked {len(results)}.",
+        *redrawn,
         (
             f"- Frame: analytics.cell_display_state, display = SHOWN_VALUE with a recorded value: {pooled.population:,} cells, "
             f"{frame_cos:,} companies; frame sha256 `{sha}` (sorted `company_id|data_point|period_end|grain|stratum` lines)."
@@ -269,7 +385,8 @@ def main(argv: list[str] | None = None) -> int:
         f"- Frame gap (not drawn): {gap_cells:,} SHOWN_VALUE rows in {gap_cos} companies have no recorded value or badge.",
         (
             "- Strata: rank band (`doc/data-moat/team/top1000/universe_5000.csv`; companies not in it are `unranked`) x "
-            "registry statement x badge class. Allocation `display_cert.allocate` (one per stratum, rest proportional)."
+            "registry statement x grain (FY, I, Q) x badge class. Allocation `display_cert.allocate_by_grain`: each grain "
+            "in proportion with a minimum, then one per stratum and the rest proportional."
         ),
         "",
         "## Method",
@@ -278,24 +395,32 @@ def main(argv: list[str] | None = None) -> int:
             "Each drawn cell goes through `display_cert.auto_check` / `draw_check.check_cell` against the cited filing's own "
             'facts in fsn.* (CERTIFICATION-METHOD-2026-11-16.md, "Automated draw checker"). The served value is '
             "`cell_display_state.value`; the claim (tag, and for a derived cell its parts when its source values sum to the "
-            "shown value in one filing) comes from the canonical_fact row the cell shows. AUTO_MISMATCH counts as an error; "
-            "NEEDS_READ is counted separately and never as a match. Error rate = mismatches / (matches + mismatches). Bounds "
-            "are one-sided 95%: Clopper-Pearson (exact) and Wilson; the last bound counts every NEEDS_READ as an error. The "
-            "bar is the 2026-11-29 cohort amendment: pooled 95% upper bound <= 1.5%. The amendment's second condition (a drawn "
+            "shown value in one filing) comes from the canonical_fact row the cell shows. AUTO_MISMATCH counts as an error. "
+            "A NEEDS_READ cell stays in n and counts as a possible error until it is read (read_verdict in the cells CSV, "
+            "then `--from-cells`). Observed rate = mismatches / (matches + mismatches), read cells only. Bounds are one-sided "
+            "95%: Clopper-Pearson (exact) and Wilson. The bar is the 2026-11-29 cohort amendment: pooled 95% upper bound, "
+            "unread cells as errors, <= 1.5%. The amendment's second condition (a drawn "
             "cell per company per family) is a certification condition, not met or claimed by a population sample."
         ),
         "",
         "## Result",
         "",
+        f"**{_verdict(pooled)}.**",
+        "",
         HEAD,
         _row(pooled),
         "",
-        f"Stratum-weighted error rate: {_pct(pa.weighted_rate(tallies))}.",
+        f"Stratum-weighted observed rate (read cells only): {_pct(pa.weighted_rate(tallies))}.",
         "",
         "### By rank band",
         "",
         HEAD,
         *[_row(t) for t in pa.roll_up(tallies, 1)],
+        "",
+        "### By grain",
+        "",
+        HEAD,
+        *[_row(t) for t in pa.by_grain(tallies)],
         "",
         "### By badge class",
         "",
@@ -344,11 +469,8 @@ def main(argv: list[str] | None = None) -> int:
         "",
     ]
     Path(f"{stem}.md").write_text("\n".join(L))
-    print(
-        f"drawn {pooled.drawn} match {pooled.match} mismatch {pooled.mismatch} needs_read {pooled.needs_read} "
-        f"rate {_pct(pooled.rate)} cp95 {_pct(pooled.upper_cp)} wilson95 {_pct(pooled.upper_wilson)}"
-    )
-    return 0
+    print(_verdict(pooled))
+    return int(pooled.over_bar)
 
 
 if __name__ == "__main__":

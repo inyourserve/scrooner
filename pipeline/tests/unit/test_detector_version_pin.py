@@ -89,7 +89,25 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # derived_parts (its owner; it also loads the derived-not-printed family's concepts). Its body leaves the floor hash; the
 # verdicts that change are the rule's (cells with no proof row before, and the derived FY/instant cells it selects;
 # legacy_version 0, so the rule-scoped re-prove selects exactly them).
-PINNED_HASH = "c10a6fcac63ff9a4e8fdd84804600f10d34603c68078586f67796ccac6afb774"
+# 2026-12-25 (reporting currency, work/reporting-currency-2): re-pinned at the same floor and the same rule versions (component_parts
+# stays v3, cf_period_column v1). The proof now reads the filing's ONE currency (FilingStructure.currency, set by fsn_db.filing_currency) instead of the
+# literal "USD" in find_value / uom_matches / _finish / dims; while common/reporting_currency.USD_LAYER_SERVES is False that currency
+# is always "USD", so every verdict is unchanged (test_proof_native_currency pins the switch-off path). When the switch is flipped,
+# non-USD filings are proved for the first time: bump DETECTOR_VERSION in that same change (re-proves every cell).
+# 2026-12-25 (RULEBOOK D21, VIAV): re-pinned at the same floor; common/instance_facts.py also reads the committed
+# sale-leaseback evidence (SaleLeasebackTransactionDescriptionAxis members) and perimeter.instance_missing skips any axis but
+# BalanceSheetLocation. No existing verdict changes: a lookup hits the new rows only for a part naming their segments (no
+# claim carried one before), and no transaction member ever read as an outside-debt location (names hold no 'Liabilit').
+# 2026-12-25 (throughput, audit row 18): re-pinned at the same floor; proof/runner.py and proof/shown.py read one company's
+# resolver files (structural_direct.claims_for) instead of parsing the whole directory. Same claims, no verdict changes
+# (test_resolver_per_company_read.py).
+# 2026-12-25 (merge of the two re-pins above: reporting currency + audit row 18): the combined tree of both; same floor.
+# 2026-12-25 (merge): also common/authority.py FaceIndex.statement_filing answers from a column index instead of walking
+# every print (speed only). Same filing: tests/unit/test_statement_filing_index.py compares it with the walk, and one
+# company's 1,707 proof rows (CIK 0000882184) came out identical before and after.
+# 2026-12-25 (audit row 27): re-pinned at the same floor; prove.py imports TEXT_NOT_STORED. The verdicts that change are
+# rules stated_zero and text_stated (v2), which own the changed code and select exactly their own cells.
+PINNED_HASH = "b3a2dcebf932c3a1e5f134725ebe0593bf68019d3be1e3de5b50dbff3a4e4a2e"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "perimeter": (
@@ -126,7 +144,7 @@ RULE_PINS = {
     ),
     "component_parts": (
         3,
-        "8238832bae65593ba5beaf09b8832bc840d6f436be7af1c0e86d419b004bf94c",
+        "1fb6ae2f7a23f4ae3e8a3f005b2f09e454bbb4579e151d380e3fd40c891cb8c6",
     ),
     "non_interest_band": (
         1,
@@ -161,16 +179,16 @@ RULE_PINS = {
         "a0680a9dd345c1e43f261f5a685ac97466d047564527d875e30ff4e55918d364",
     ),
     "stated_zero": (
-        1,
-        "c69cb33c7d31bdd099334c657ac49296a6c3a9150c0e69466be406db9fdc6b5f",
+        2,
+        "5dc5bf96d902ea01c6c04d749e32e143108baa75e1e80012cb5d758b9681eb80",
     ),
     "text_stated": (
-        1,
-        "4c0d6c12693cd5225b11b41d775bc64af17234db1efd2e27390d14320abd2059",
+        2,
+        "9baefb34e5e3fd4bca1204e7a2bbafe0f043ce2a506d40c931cb8ed60d091d6d",
     ),
     "cf_period_column": (
         1,
-        "9484e8892325265ebcf3b0c70e3ac0d78674a8b352f75667f1ab5ae282cf5b91",
+        "d4b9fc61c6d1c744d50aca90d7a026c34602bd4bd29187f88f41f474f9a46483",
     ),
     "debt_composition": (
         1,
@@ -215,8 +233,8 @@ RULE_VERSIONS = {
     "printed_zero_note": 1,
     "element_family": 1,
     "split_parts": 2,
-    "stated_zero": 1,
-    "text_stated": 1,
+    "stated_zero": 2,
+    "text_stated": 2,
     "debt_composition": 1,
     "identity_costs_and_expenses": 1,
     "perimeter_family_total": 3,

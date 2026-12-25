@@ -360,7 +360,7 @@ def resolver_debt_flags(cik: str) -> dict[Any, str]:
     if path is None:
         return {}
     best: dict[Any, Any] = {}
-    for c in sd._claims_by_cik(str(path)).get(str(cik).zfill(10), ()):
+    for c in sd.claims_for(path, str(cik).zfill(10)):
         if c.data_point != "total_debt":
             continue
         b = best.get(c.period_end)

@@ -359,3 +359,13 @@ def test_new_band_cells_carry_derived_or_combined_badges_never_as_printed_ritwik
            ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', 'Earnings before income taxes', 2332)]
     assert badge(run(whr)['other_income_expense_net']) == 'combined:interest income'
     assert badge(run(IS_AMZN)['other_income_expense_net']) == 'as_printed'
+
+
+def test_x172_da_total_element_labelled_with_accretion_is_the_combined_cf_line_not_the_is_line():
+    # DUK FY2024: CF 'Depreciation, amortization and accretion (including amortization of nuclear fuel)' on DepreciationDepletionAndAmortization
+    # (6,419) beside a narrower IS 'Depreciation and amortization' (5,793); the IS line must not win. Mutation: without the X172 clause d is the IS 58.
+    ls = [('IS', 'Revenues', 'Operating revenues', 100), ('IS', 'CostDepreciationAmortizationAndDepletion', 'Depreciation and amortization', 58),
+          ('CF', 'NetIncomeLoss', 'Net income', 10), ('CF', 'DepreciationDepletionAndAmortization', 'Depreciation, amortization and accretion (including amortization of nuclear fuel)', 64),
+          ('CF', 'NetCashProvidedByUsedInOperatingActivities', 'Net cash provided by operating activities', 22)]
+    d = run(ls)['depreciation_and_amortization']
+    assert d['status'] == 'combined' and d['tags'] == 'DepreciationDepletionAndAmortization' and 'da_incl_accretion' in d['flags']

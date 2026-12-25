@@ -31,19 +31,14 @@ from random import Random
 import psycopg
 import structlog
 
+from scrooner_pipeline.common import company_rules
+
 logger = structlog.get_logger()
 
+# rows of common/company_rules.csv (rule market_price.mock_base); a company without a row gets no mock series
 MOCK_BASE_PRICE = {
-    "0000019617": Decimal("210"),  # JPM
-    "0000320187": Decimal("75"),  # NKE
-    "0000320193": Decimal("220"),  # AAPL
-    "0000789019": Decimal("430"),  # MSFT
-    "0000895728": Decimal("45"),  # ENB
-    "0001046179": Decimal("190"),  # TSM
-    "0001287750": Decimal("21"),  # ARCC
-    "0001512673": Decimal("75"),  # XYZ (Block)
-    "0001652044": Decimal("175"),  # GOOGL
-    "0001713445": Decimal("110"),  # RDDT
+    cik: Decimal(row["value"])
+    for cik, row in company_rules.rows("market_price.mock_base").items()
 }
 
 TRADING_DAYS = 30  # small, well-scoped -- enough to test the shape, not a full history

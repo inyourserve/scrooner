@@ -10,10 +10,13 @@ from pathlib import Path
 
 import psycopg
 import pytest
+from scrooner_pipeline.common.cell_contract import base_name
 from scrooner_pipeline.mapper import cell_display_state as cds
 from scrooner_pipeline.mapper import shown_inputs as si
 from scrooner_pipeline.metrics import provenance as prov
 from scrooner_pipeline.metrics.registry import get_registry
+
+from tests.unit.display_schema import before_display_migrations
 
 DB = Path(__file__).parents[2] / "db"
 FY = (date(2024, 1, 1), date(2024, 12, 31))
@@ -26,6 +29,7 @@ def _file(n: str) -> str:
 
 
 def _setup(c):
+    before_display_migrations(c)
     c.execute(_file("0130"))
     c.execute(_file("0133"))
     c.execute(cds.proposed_0135_sql())
@@ -184,15 +188,12 @@ def loaded(isolated_database_url):
 
 def test_only_shown_proven_cells_are_value_inputs(loaded):
     got, k, dur, _inst = loaded
-    assert set(got["by_period_id"]) == {
-        k["revenue"],
-        k["gross_profit"],
-        k["cash_and_equivalents"],
-    }
+    # a row comes back under every concept id of its data point (base and `*_resolved`: shown_source name resolution)
+    served = {base_name(cell.concept) for cell in got["cells"].values() if cell.status == "PROVEN"}
+    assert served == {"revenue", "gross_profit", "cash_and_equivalents"}
+    assert {k["revenue"], k["gross_profit"], k["cash_and_equivalents"]} <= set(got["by_period_id"])
     assert got["by_period_id"][k["revenue"]][dur] == (Decimal(1000), [11])
-    assert got["by_end_date"] == {
-        k["cash_and_equivalents"]: {FY[1]: (Decimal(50), [11])}
-    }
+    assert got["by_end_date"][k["cash_and_equivalents"]] == {FY[1]: (Decimal(50), [11])}
     for absent in (
         "net_income",
         "accounts_payable",

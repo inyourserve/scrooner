@@ -15,6 +15,8 @@ import pytest
 from scrooner_pipeline.common.cell_contract import base_name_sql
 from scrooner_pipeline.mapper import cell_display_state as cds
 
+from tests.unit.display_schema import before_display_migrations
+
 DB = Path(__file__).parents[2] / "db"
 VIEW = f"select {', '.join(cds.VIEW_COLUMNS)} from analytics.shown_cell where company_id = %s order by data_point, period_end, cell_state"
 
@@ -58,6 +60,7 @@ def db(isolated_database_url):
     """One company: two shown FY values (rev 2023, 2024), one instant shown value, one shown value whose proof is
     DISAGREE (never served), and one hidden structural_not_presented line proved NOT_PRESENTED under `<dp>_resolved`."""
     with psycopg.connect(isolated_database_url) as c:
+        before_display_migrations(c)
         for n in ("0130", "0133", "0140", "0142"):
             c.execute(_file(n))
         cid = c.execute(

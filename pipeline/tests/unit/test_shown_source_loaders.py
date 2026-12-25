@@ -1,5 +1,5 @@
 """ttm / expanded_metrics / price_metrics input loaders behind serve.shown_cell_path@1 (one-display-path plan step 5, M3).
-Flag off: the SQL and result are exactly today's (analytics.canonical_fact, no shown filter). Flag on: the same loader
+Flag off: the loader reads analytics.canonical_fact (through shown_source's name resolution, no shown filter). Flag on: the same loader
 reads analytics.shown_cell restricted to cell_state = 'value'; an unproven cell is absent from the view, so the loader
 returns nothing and the metric is null with its existing reason. The view (draft 0135) is faked as the rows it returns."""
 
@@ -48,15 +48,24 @@ def _on(monkeypatch):
     monkeypatch.setenv(rule_flags.ENV_ENABLED, RULE)
 
 
+def _facts_sql(sql):
+    return "from analytics.canonical_fact f" in sql and "shown_cell" not in sql
+
+
+def _shown_sql(sql):
+    return (
+        "from analytics.shown_cell f" in sql
+        and "cf.cell_state = 'value'" in sql
+        and "canonical_fact" not in sql
+    )
+
+
 def _uses_facts(conn):
-    return "analytics.canonical_fact cf" in conn.sql[0]
+    return _facts_sql(conn.sql[0])
 
 
 def _uses_shown(conn):
-    return (
-        "analytics.shown_cell cf" in conn.sql[0]
-        and "cf.cell_state = 'value'" in conn.sql[0]
-    )
+    return _shown_sql(conn.sql[0])
 
 
 TTM_ROW = (2024, "FY", D("100"), [1], date(2024, 1, 1), date(2024, 12, 31), 5, False)
@@ -66,7 +75,7 @@ TTM_ROW = (2024, "FY", D("100"), [1], date(2024, 1, 1), date(2024, 12, 31), 5, F
 def test_ttm_flag_off_is_canonical_fact_and_unchanged():
     conn = FakeConn([TTM_ROW])
     out = ttm._load_company_facts(conn, 1, 9)
-    assert _uses_facts(conn) and "shown_cell" not in conn.sql[0]
+    assert _uses_facts(conn)
     assert out[(2024, "FY")] == (D("100"), [1], date(2024, 1, 1), date(2024, 12, 31))
 
 
@@ -75,7 +84,7 @@ def test_ttm_flag_on_reads_the_shown_view_and_unproven_is_absent(monkeypatch):
     _on(monkeypatch)
     conn = FakeConn([])  # the view omits an unproven cell
     out = ttm._load_company_facts(conn, 1, 9)
-    assert _uses_shown(conn) and not _uses_facts(conn)
+    assert _uses_shown(conn)
     assert dict(out) == {} and out.durations == []
     assert ttm._ttm_sum(out, 2024, "Q4") == (
         None,
@@ -108,9 +117,7 @@ def test_expanded_shares_1y_ago_flag_off_is_canonical_fact_and_unchanged():
         D("1000"),
         D("900"),
     )
-    assert (
-        "analytics.canonical_fact cf" in conn.sql[1] and "shown_cell" not in conn.sql[1]
-    )
+    assert _facts_sql(conn.sql[1])
 
 
 @pytest.mark.unit
@@ -123,8 +130,7 @@ def test_expanded_shares_1y_ago_flag_on_reads_shown_and_unproven_is_null(monkeyp
         D("1000"),
         None,
     )
-    assert "analytics.shown_cell cf" in conn.sql[1]
-    assert "cf.cell_state = 'value'" in conn.sql[1]
+    assert _shown_sql(conn.sql[1])
 
 
 QROW = (2024, "Q1", D("5"), [3], date(2024, 3, 31), False)
@@ -142,7 +148,7 @@ def test_price_loaders_flag_off_are_canonical_fact_and_unchanged():
     c3 = FakeConn([NOW])
     assert price_metrics._latest_instant_fact(c3, 1, 9) == NOW
     for c in (c1, c2, c3):
-        assert _uses_facts(c) and "shown_cell" not in c.sql[0]
+        assert _uses_facts(c)
 
 
 @pytest.mark.unit
@@ -159,4 +165,4 @@ def test_price_loaders_flag_on_read_shown_and_unproven_is_absent(monkeypatch):
         price_metrics._latest_instant_fact(c3, 1, 9) is None
     )  # callers then write their null reason
     for c in (c1, c2, c3):
-        assert _uses_shown(c) and not _uses_facts(c)
+        assert _uses_shown(c)

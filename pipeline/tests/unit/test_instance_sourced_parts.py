@@ -235,3 +235,38 @@ def test_perimeter_leaves_a_lease_inside_a_debt_line_or_without_location_alone(t
     facts = inst.load(f)
     p, n = _perimeter(FACE, 53461, facts)
     assert (p.verdict, n) == (PROVEN, 0)  # in debt: not owed; unlocated: never owed here (a reader decides)
+
+
+# ---- D21: sale-leaseback obligations tagged per transaction (VIAV FY2017, ruling 2026-12-25) ----------------------
+VIAV = "0000912093-17-000022"
+
+
+def test_sale_leaseback_part_resolves_to_the_committed_row():
+    # the resolver part total_debt.slb_current writes, read back exactly as the loader and the proof read it
+    part = "CapitalLeaseObligationsCurrent[SaleLeasebackTransactionDescription=SantaRosaSaleLeasebackTransaction]"
+    _, _, base, segs = inst.split_instance_part(part)
+    f = inst.lookup(VIAV, base, segs, date(2017, 6, 30))
+    assert f is not None and f.value == Decimal(800000) and f.axis == inst.SLB_AXIS
+    assert f.part_tag == part
+    assert inst.lookup(VIAV, base, segs, date(2017, 7, 1)) is None  # the FSN month-end column only
+
+
+def test_perimeter_never_owes_a_sale_leaseback_member(tmp_path):
+    # a transaction member says nothing about the printed line, even when its name reads like a liability line
+    f = tmp_path / "slb.csv"
+    f.write_text(
+        "cik,adsh,instance,ddate,instance_date,tag,axis,member,value,decimals,r_page\n"
+        f"0000789019,{ADSH},m.xml,2016-06-30,2016-06-30,CapitalLeaseObligationsCurrent,"
+        "us-gaap:SaleLeasebackTransactionDescriptionAxis,x:OtherLiabilitiesMember,25000000,-6,\n"
+    )
+    p, n = _perimeter(FACE, 53461, inst.load(f))
+    assert (p.verdict, n) == (PROVEN, 0)
+
+
+def test_located_other_part_resolves_and_is_owed_by_the_perimeter():
+    # D22, YUMC FY2016: the current capital lease 1M exists only under BalanceSheetLocationAxis = AccountsPayableAndOther
+    # CurrentLiabilities; the resolver part reads back from the committed file, and it is an outside-debt location
+    part = "CapitalLeaseObligationsCurrent[BalanceSheetLocation=AccountsPayableAndOtherCurrentLiabilities]"
+    _, _, base, segs = inst.split_instance_part(part)
+    f = inst.lookup("0001564590-17-003681", base, segs, date(2016, 12, 31))
+    assert f is not None and f.value == Decimal(1000000) and f.part_tag == part

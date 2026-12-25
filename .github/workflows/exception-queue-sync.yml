@@ -12,12 +12,15 @@ on:
       - "data-team/tags/rules/inbox/**"
       - "data-team/strategy/approvals/**"
       - "data-team/strategy/open-shown/**"
+      - "data-team/strategy/handoff/open-shown/**"
       - "data-team/strategy/top100-coverage.csv"
       - "data-team/tags/line_map/refresh-failures/**"
+      - "data-team/tags/line_map/refresh-state/refused.csv"
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: exception-queue-sync
@@ -27,13 +30,21 @@ jobs:
   sync:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45  # the live reads run per company batch: a loaded database makes the run long, never one statement
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      - name: CI is green for this code (before any production write)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/heavy_job_guard.sh require-green
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
