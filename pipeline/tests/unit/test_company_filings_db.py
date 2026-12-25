@@ -10,6 +10,7 @@ from datetime import date
 import psycopg
 import pytest
 
+from scrooner_pipeline.fsn_store import increment
 from scrooner_pipeline.common.company_filings import (
     HAS_FACT,
     company_filing_accessions,
@@ -310,3 +311,55 @@ def test_a_real_successor_report_still_wins_the_shared_period(shell_world):
         got = {f.accession: f for f in company_filings(conn, cid, source=source) if f.period == date(2016, 12, 31)}
         assert set(got) == {"SH-S16"}, source  # 18 of 20 is not under 25%
         assert got["SH-S16"].reason is None
+
+
+def test_nightly_candidates_are_the_shared_rule_over_filings_not_in_the_store(world):
+    conn, ids = world
+    pred = conn.execute(
+        "insert into core.company (cik, company_name, fiscal_year_end) values (%s,'P','1231') returning id", (P,)
+    ).fetchone()[0]
+    # not in fsn.filing yet
+    _core(conn, pred, "P-15Q", "10-Q", date(2015, 3, 31), P)  # owned by the predecessor's company row
+    conn.commit()  # candidates() ends with a rollback
+    # the only pending filing sits on the predecessor's row: the successor must still be found
+    assert [(c.company_id, c.accession) for c in increment.candidates(conn, [S], date(2014, 1, 1))] == [
+        (ids["S"], "P-15Q")
+    ]
+    _core(conn, ids["S"], "S-24", "10-Q", date(2024, 3, 31), S)
+    _core(conn, ids["E"], "E-16Q", "10-Q", date(2016, 3, 31), E)  # E's exclude window
+    _core(conn, ids["N"], "N-24", "10-Q", date(2024, 3, 31), N)  # N is not asked for
+    _core(conn, ids["S"], "S-24K", "8-K", date(2024, 4, 30), S)  # not periodic
+    _core(conn, ids["S"], "S-13", "10-K", date(2013, 9, 30), S)  # before since
+    conn.commit()
+
+    got = increment.candidates(conn, [S, E], date(2014, 1, 1))
+    assert [(c.company_id, c.cik, c.accession, c.filer_cik) for c in got] == [
+        (ids["S"], S, "P-15Q", P),
+        (ids["S"], S, "S-24", S),
+    ]
+    assert increment.candidates(conn, [S, E], date(2025, 1, 1)) == []
+
+
+def _probe_loops(conn, company_id) -> int:
+    """How many times the shell probe over the company's filings (core.filing p) ran in the core CTE."""
+    plan = conn.execute(
+        "explain (analyze, format json) with "
+        + core_filings_cte("co.id = %s")
+        + " select * from company_core_filings",
+        (company_id,),
+    ).fetchone()[0]
+    loops, stack = 0, [plan[0]["Plan"]]
+    while stack:
+        node = stack.pop()
+        if node.get("Relation Name") == "filing" and node.get("Alias") == "p":
+            loops += node["Actual Loops"]
+        stack.extend(node.get("Plans", ()))
+    return loops
+
+
+def test_the_shell_probe_runs_only_for_periods_a_predecessor_window_covers(world):
+    """Unguarded it read every filing of the company once per filing: quadratic, 10 minutes for the top 100
+    (hourly coverage export, run 51824296202)."""
+    conn, ids = world
+    assert _probe_loops(conn, ids["N"]) == 0  # no predecessor: the company's filings are never re-scanned
+    assert _probe_loops(conn, ids["S"]) > 0

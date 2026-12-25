@@ -63,6 +63,21 @@ MAX_REQUEUES = 2
 REQUEUE_AFTER_S = 6 * 3600
 
 
+# the company itself is the reason: nothing failed (migration 0155 gives these their own status)
+REFUSAL_CLASSES = ("cohort_excluded", "cohort_no_ticker")
+
+
+def closed_status(conn: psycopg.Connection, want: str) -> str:
+    """`want` ('refused' | 'superseded') once ops.work_item's status check admits it (migration 0155), else 'dead', the
+    only closed-without-done status before it."""
+    admitted = conn.execute(
+        "select 1 from pg_constraint where conrelid = 'ops.work_item'::regclass and contype = 'c' "
+        "and pg_get_constraintdef(oid) like %s",
+        (f"%'{want}'%",),
+    ).fetchone()
+    return want if admitted else "dead"
+
+
 def versions_hash(versions: dict[str, Any]) -> str:
     """sha256 of the canonical JSON (sorted keys, compact), the idempotency half of (cik, cause, versions)."""
     blob = json.dumps(versions, sort_keys=True, separators=(",", ":"), default=str)

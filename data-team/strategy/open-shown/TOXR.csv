@@ -1,7 +1,0 @@
-work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
-blank,3316,TOXR,4310,cash_flow_financing,2025,2025-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
-blank,3316,TOXR,4310,cash_flow_investing,2025,2025-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
-blank,3316,TOXR,4310,cfo,2025,2025-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
-blank,3316,TOXR,4310,income_before_tax,2025,2025-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
-blank,3316,TOXR,4310,income_tax_expense,2025,2025-12-31,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
-verifier_check,3316,TOXR,4310,total_assets,2025,2025-12-31,PROVEN,,"verifier self-check identity: identity balance_sheet breaks FY2025: 247658271 vs 247693539 (diff -35268, tolerance 1.5); total_assets is the member no filing fact or proof supports; members total_assets=247658271 [AUTO_MISMATCH], total_liabilities=35268 [AUTO_MATCH], stockholders_equity=247658271 [AUTO_MATCH]; filing 0001213900-26-036689: NCI None, temporary equity None, other mezzanine - | verifier self-check draw_check: AUTO_MISMATCH (family) filing 247693539.0000: value differs: tier 1 Assets=247693539.0000 (dcml 0, 2025-12-31, qtrs 0), shown 247658271",247658271,0001213900-26-036689,R3.htm,

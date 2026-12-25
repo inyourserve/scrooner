@@ -29,8 +29,10 @@ import psycopg
 from .store import (
     INFRA_ERROR_CLASSES,
     MAX_ATTEMPTS,
+    REFUSAL_CLASSES,
     STAGE_NAMES,
     STAGE_ORDER,
+    closed_status,
     stage_index,
 )
 
@@ -267,9 +269,13 @@ def _fold(conn, wid: int) -> int | None:
             ),
         )
     conn.execute(
-        """update ops.work_item set status = 'dead', error_class = 'superseded', last_error = %s, locked_by = null,
+        """update ops.work_item set status = %s, error_class = 'superseded', last_error = %s, locked_by = null,
               lease_expires_at = null, finished_at = now(), updated_at = now() where id = %s""",
-        (f"folded into queued item {sib[0] if sib else '?'}", wid),
+        (
+            closed_status(conn, "superseded"),
+            f"folded into queued item {sib[0] if sib else '?'}",
+            wid,
+        ),
     )
     return sib[0] if sib else None
 
@@ -480,7 +486,8 @@ def fail(
     *,
     backoff_base: int = BACKOFF_BASE_SECONDS,
 ) -> str:
-    """Record a failed attempt. Returns 'retry_wait' or 'dead' ('superseded' or 'lease_lost': nothing to record)."""
+    """Record a failed attempt. Returns 'retry_wait', 'dead' or 'refused' ('superseded' or 'lease_lost': nothing to
+    record). A refusal keeps its dead-letter and queue rows like any permanent error; only the item's status differs."""
     attempts = item.attempts + 1
     cls = getattr(exc, "error_class", "error")
     transient = isinstance(exc, Transient)
@@ -488,6 +495,8 @@ def fail(
     status = "dead" if dead else "retry_wait"
     delay = backoff_base * 4 ** (attempts - 1)
     conn.rollback()
+    if dead and cls in REFUSAL_CLASSES:
+        status = closed_status(conn, "refused")
     res = _update_owned(
         conn,
         item,
@@ -639,6 +648,7 @@ def work_loop(
         "released": 0,
         "retry_wait": 0,
         "dead": 0,
+        "refused": 0,
         "blocked_on_ingest": 0,
         "blocked_on_resolver": 0,
         "superseded": 0,

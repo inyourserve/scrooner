@@ -722,6 +722,9 @@ def draw_check_all(
             if conn_cm is not None:
                 source.conn.rollback()
             checks = dck.check_draw(sample, *got, calc) if sample else []
+            checks = dc.period_reads(sample, checks, source)
+            if conn_cm is not None:
+                source.conn.rollback()
             if store is not None and sample:
                 three = {
                     s.key: s for s in dck.three_source(sample, checks, *got, store, cik)

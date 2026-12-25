@@ -2,7 +2,8 @@ name: Orchestrator re-prove (stage 4 only, a rank range, <= 4 shards, no served 
 
 # Founder-approved 2026-11-29: re-prove ranks 101-1000 on current main so the stale cell_proof rows (all 72,858
 # restated_copies_disagree rows are cell_proof_v1_2026-10-31, never re-proved) are re-judged by the current rules (R13, debt_composition v1).
-# It runs ONLY stage 4 (`scrooner-proof run --ciks <cik> --write`, rule-scoped) through the orchestrator's work items
+# It runs ONLY stage 4 (the company's fsn.filing_check refresh, then `scrooner-proof run --ciks <cik> --write`, rule-scoped;
+# a failed refresh means no proof for that company) through the orchestrator's work items
 # (proof_only): no loader, no canonical_fact, no served versions, no certify request; each company ends with a coverage export that upserts cell_display_state and writes its open-shown file (artifact). At most 4 shards;
 # each company is one short-lived proof process with its own statement_timeout, and the worker's own connection reconnects
 # if the pooler drops it. The DISAGREE / UNCHECKED counts (newest verdict per cell) are printed before and after in the summary.
@@ -10,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       ranks:
-        description: "Rank range of the rank source (doc/data-moat/team/top1000/shards.csv)"
+        description: "Rank range of the rank source (doc/data-moat/team/top1000/universe_5000.csv)"
         default: "101-1000"
       label:
         description: "Label of this re-prove (events are idempotent per label)"
@@ -52,7 +53,8 @@ env:
   SHARDS: ${{ inputs.shards || '12' }}
 
 jobs:
-  # Deliberately NO wait for FSN writes (decision 2026-11-29, data engineer): this job writes analytics.cell_proof only and reads
+  # Deliberately NO wait for FSN writes (decision 2026-11-29, data engineer): this job writes analytics.cell_proof and each
+  # company's own fsn.filing_check rows and reads
   # fsn.* of companies that are already loaded; the bulk FSN loads chain for hours and insert other companies' rows. It still
   # sets statement_timeout per process, runs <= 4 shards and reconnects a dropped pooler connection.
   validate:
@@ -135,6 +137,10 @@ jobs:
       max-parallel: 4
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
+      # the proof's independent reading in DRY RUN only (records cell_proof.checks.independent_reading, changes no
+      # verdict or served value): repo variable PROOF_INDEPENDENT_READING=dry_run, off unless set. No variable can turn a
+      # rule on here: the expression names one rule in one mode
+      SCROONER_RULES_DRYRUN: ${{ vars.PROOF_INDEPENDENT_READING == 'dry_run' && 'proof.independent_reading@1' || '' }}
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

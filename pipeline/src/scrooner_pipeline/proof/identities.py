@@ -34,15 +34,19 @@ import psycopg
 
 from scrooner_pipeline.common.filer_calc_lift import (  # noqa: F401  (re-exported: tests and shown.py)
     CHECK_MEMBERS,
+    FACE_GAP_PARENT,
+    FACE_GAP_RULE,
     PARENT_DP,
     CheckRow,
+    face_gap_tie,
     lift_route,
     lifting_row,
     related_tags,
     residual_line_tie,
 )
 from scrooner_pipeline.mapper.dqc_checks import tolerance
-from scrooner_pipeline.proof.fsn import FilingStructure, fsn_ddate
+from scrooner_pipeline.fsn_store.stmt_effective import effective_stmt_sql
+from scrooner_pipeline.proof.fsn import STD_PREFIXES, FilingStructure, fsn_ddate
 from scrooner_pipeline.proof.prove import DISAGREE, NOT_PRESENTED, PROVEN, Proof
 
 REASON = "identity_break"
@@ -157,7 +161,91 @@ def load_filing_checks(conn: psycopg.Connection, company_id: int) -> FilingCheck
                     tags,
                 )
             )
+        apply_face_gaps(cur, out)
     return dict(out)
+
+
+def apply_face_gaps(cur: Any, checks: FilingChecks) -> None:
+    """Pass the failed L&SE calc rows that only omit printed mezzanine / noncontrolling lines (filer_calc_lift.
+    face_gap_tie), for every reader of the company's check rows: the identity quarantine and the authority pool. One
+    query each for lines, values and calc arcs, only when the company has such a failed row."""
+    failed = [
+        (key, row)
+        for key, rows in checks.items()
+        for row in rows
+        if not row.ok and row.check_id.startswith(f"calc:{FACE_GAP_PARENT}:")
+    ]
+    if not failed:
+        return
+    accessions = sorted({key[0] for key, _row in failed})
+    cur.execute(
+        f"""
+        select f.accession, l.report, l.line, t.tag, l.plabel, t.version
+        from fsn.line l join fsn.filing f on f.id = l.filing_id join fsn.tag t on t.id = l.tag_id
+        where f.accession = any(%s) and {effective_stmt_sql("l")} = 'BS' and not l.inpth
+        """,
+        (accessions,),
+    )
+    face: dict[str, list] = defaultdict(list)
+    for acc, report, line, tag, label, version in cur.fetchall():
+        custom = not str(version).startswith(STD_PREFIXES)
+        face[acc].append((report, line, tag, label or "", custom))
+    cur.execute(
+        """
+        select f.accession, t.tag, v.ddate, v.value
+        from fsn.value v join fsn.filing f on f.id = v.filing_id join fsn.tag t on t.id = v.tag_id
+        where f.accession = any(%s) and v.dim_id = 0 and v.qtrs = 0 and v.uom = 'USD' and v.coreg = ''
+          and v.value is not null
+        order by v.iprx desc
+        """,
+        (accessions,),
+    )
+    values = {(acc, tag, dd): Decimal(v) for acc, tag, dd, v in cur.fetchall()}
+    cur.execute(
+        """
+        select f.accession, p.tag, c.tag
+        from fsn.calc_arc a join fsn.filing f on f.id = a.filing_id
+        join fsn.tag p on p.id = a.parent_tag_id join fsn.tag c on c.id = a.child_tag_id
+        where f.accession = any(%s)
+        """,
+        (accessions,),
+    )
+    kids: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for acc, parent, child in cur.fetchall():
+        kids[(acc, parent)].add(child)
+    for (acc, ddate, _qtrs_), row in failed:
+        below: set[str] = set()
+        todo = list(row.children)
+        while todo:
+            for child in kids.get((acc, todo.pop()), ()):
+                if child not in below:
+                    below.add(child)
+                    todo.append(child)
+        found = face_gap_tie(
+            row,
+            face.get(acc, []),
+            lambda t, a=acc, d=ddate: values.get((a, t, d)),
+            below,
+        )
+        if found is not None:
+            row.ok, row.face_gap = True, found
+
+
+def mark_face_gaps(proofs: list[Proof], checks: FilingChecks) -> None:
+    """Record on each cell of a column that passed on the face-complete sum why it passed. A PROVEN cell carries the
+    reason in reason_text (cell_proof allows a reason_code on DISAGREE and NOT_PRESENTED only)."""
+    for p in proofs:
+        s = p.shown
+        key = (s.accession or "", fsn_ddate(s.period_end), _qtrs(s.period_grain))
+        for row in checks.get(key, []):
+            if row.face_gap and related_tags(row, base_name(s.data_point_name), s.tags):
+                p.checks[FACE_GAP_RULE] = row.face_gap
+                if p.verdict == PROVEN and not p.reason_text:
+                    lines = ", ".join(row.face_gap["omitted_face_lines"])
+                    p.reason_text = (
+                        f"{FACE_GAP_RULE}: {row.check_id} ties with the printed {lines}"
+                    )
+                break
 
 
 def load_printed(
@@ -796,6 +884,7 @@ def apply_identities(
     """Post-pass over a company's proofs (in place). Returns {check name: failures}; a quarantined column counts
     under its check id. `checks` None = filing_check not loaded: every identity is judged by the hand fallback."""
     printed = printed or {}
+    mark_face_gaps(proofs, checks or {})
     by_period: dict[PeriodKey, dict[str, Proof]] = defaultdict(dict)
     for p in proofs:
         s = p.shown

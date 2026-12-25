@@ -1,10 +1,10 @@
 """The single exceptions queue (PIPELINE.md section 4, step M5): loader, close and report for ops.exception_queue (0135).
 
-Builds queue rows from today's separate sources (files in the repo; nothing is read from the live DB):
+Builds queue rows from today's separate sources (the live proof and display state, plus files in the repo):
 
-  OPEN         data-team/strategy/top100-coverage.csv, display = OPEN and class <> DISAGREE (no proof, no evidenced hide);
-               family "<class>:<reason_code>", owner resolver, one row per cell
-  DISAGREE     the same file, class = DISAGREE; family = reason_code, owner proof
+  OPEN         live analytics.cell_display_state, display = OPEN (family "LIVE:<proof verdict>:<reason_code>", owner
+               resolver, one row per cell); data-team/strategy/open-shown/*.csv only enriches the family where it lists the cell
+  DISAGREE     live analytics.cell_proof: a template cell whose latest proof is DISAGREE; family = reason_code, owner proof
   SAMPLE_FAIL  approvals/registry.csv, the latest row per ticker when its verdict is FAIL (owner verifier);
                also approvals/reads/*.csv rows with verdict MISMATCH
   NEEDS_READ   approvals/reads/*.csv rows with verdict NEEDS_READ or REVIEW (owner approver, per the 2026-11-28 review)
@@ -17,7 +17,14 @@ Builds queue rows from today's separate sources (files in the repo; nothing is r
   CENSUS_FAIL  no persisted source exists yet (stage 5 prints census results only inside the certificate); rows arrive through
                --extra-csv (the Row column names) until stage 5 writes them directly. Orchestrator dead letters the same way.
 
-The key of an OPEN/DISAGREE item is the cell (no sha: the coverage file is rebuilt hourly). The key of a stage 5 item is
+INCREMENTAL (the default of the sync): the OPEN/DISAGREE cells of only the companies whose display state was rewritten,
+or whose proofs the proof writer changed (proof/marker.py), since the watermark (ops.pipeline_event, source
+exception_queue.watermark) are read, upserted and closed; every other kind is synced whole. A full pass over every
+company takes too long on a loaded database: run it by hand on a quiet one with `load --apply --sync-closed --full`. Not
+seen by an incremental run: a company whose display rows were all deleted, and a cell_proof change made outside the
+proof writer (SQL by hand, or proof code older than the marker); run `--full` for those.
+
+The key of an OPEN/DISAGREE item is the cell (no sha: the display state is rebuilt on every run). The key of a stage 5 item is
 ticker + coverage_sha256 + judge version (a new sha is a new item; the old one closes when the check passes on it).
 
 Usage (from the repo root, PYTHONPATH=pipeline/src):
@@ -35,6 +42,7 @@ import argparse
 import csv
 import glob
 import hashlib
+import json
 import os
 import re
 import sys
@@ -42,6 +50,7 @@ import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from collections.abc import Sequence
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -49,6 +58,8 @@ from scrooner_pipeline.certification import registry_check
 from scrooner_pipeline.common import handoff
 from scrooner_pipeline.common.cell_contract import base_name_sql
 from scrooner_pipeline.orchestrator import refusals
+from scrooner_pipeline.orchestrator.store import versions_hash
+from scrooner_pipeline.proof.marker import PROOF_EVENT_KEY, PROOF_EVENT_SOURCE
 
 ROOT = Path(__file__).resolve().parents[4]
 KINDS = (
@@ -64,9 +75,7 @@ LANES = ("resolver", "proof", "verifier", "tag_expert", "approver", "data_engine
 CHUNK = 1000
 STATEMENT_TIMEOUT_MS = 120_000
 UNRECORDED_JUDGE = "unrecorded"  # registry.csv has no judge-version column yet
-COVERAGE = "data-team/strategy/top100-coverage.csv"
-# per-company OPEN cells, rewritten by every flow/orchestrator run (the per-cell COVERAGE file is no longer committed: its
-# last commit on main is 2026-11-16, so 100% of the OPEN rows loaded from it on 2026-11-29 were two weeks old)
+# per-company OPEN cells, rewritten by every flow/orchestrator run; they only enrich the live rows' family
 OPEN_SHOWN = "data-team/strategy/open-shown"
 REGISTRY = "data-team/strategy/approvals/registry.csv"
 READS = "data-team/strategy/approvals/reads"
@@ -151,23 +160,16 @@ def _open_cell_row(r: dict, sha: str, path: str) -> Row:
     )
 
 
-def coverage_rows(root: Path = ROOT) -> list[Row]:
-    """OPEN and DISAGREE cells. Source: the per-company open-shown files when that directory has any (the flow and the
-    orchestrator rewrite one per company; a company without a file has no open cell), else the legacy per-cell export."""
-    files = handoff.files(root / OPEN_SHOWN)
+def coverage_rows(root: Path = ROOT, tickers: set[str] | None = None) -> list[Row]:
+    """OPEN and DISAGREE cells of the per-company open-shown files (the flow and the orchestrator rewrite one per company; a
+    company without a file has no open cell). `tickers`: only those companies' files."""
     out: list[Row] = []
-    if files:
-        for f in files:
-            sha, rel = _sha(f), f"{OPEN_SHOWN}/{f.name}"
-            with f.open(newline="", encoding="utf-8") as fh:
-                out.extend(_open_cell_row(r, sha, rel) for r in csv.DictReader(fh))
-        return out
-    path = root / COVERAGE
-    sha = _sha(path)
-    with path.open(newline="", encoding="utf-8") as fh:
-        for r in csv.DictReader(fh):
-            if r["display"] == "OPEN":
-                out.append(_open_cell_row(r, sha, COVERAGE))
+    for f in handoff.files(root / OPEN_SHOWN):
+        if tickers is not None and f.stem not in tickers:
+            continue
+        sha, rel = _sha(f), f"{OPEN_SHOWN}/{f.name}"
+        with f.open(newline="", encoding="utf-8") as fh:
+            out.extend(_open_cell_row(r, sha, rel) for r in csv.DictReader(fh))
     return out
 
 
@@ -432,6 +434,30 @@ COMPANY_BATCH = 25
 # wall-clock cap of ONE such read over all companies: the sync also runs inside the orchestrator's plan job (90 min), so a
 # loaded database must fail the sync loudly rather than hold the plan until the job is killed
 READ_BUDGET_S = 1200
+# wall-clock cap of one whole sync (file reads, live reads, upsert): below the 45 minutes of the jobs that run it. An overrun
+# never moves the watermark, so the next run reads the same companies again (the upsert is idempotent; on the orchestrator's
+# autocommit connection chunks already written stay).
+SYNC_BUDGET_S = 2400
+# incremental sync: at most this many changed companies per run, oldest change first, so every run finishes and the next one
+# takes the rest (about 1 s of server time per large company on a loaded database)
+MAX_CHANGED = 500
+# the watermark trails the run's start: a display writer's updated_at is its transaction start, and it may commit later
+WATERMARK_OVERLAP = timedelta(minutes=15)
+FIRST_LOOKBACK = timedelta(hours=24)  # no watermark yet (before the first run)
+WATERMARK_SOURCE = "exception_queue.watermark"
+WATERMARK_KEY = "exception_queue_watermark"
+# a company changed when its display rows were rewritten, or when the proof writer recorded a new or removed proof (a proof
+# alone can change a row's class, family and value). The display read has no updated_at index and one statement over the whole
+# table passed 115 s on a cold cache, so it reads CHANGED_PAGES heap pages at a time (TID range scans, sequential reads).
+CHANGED_PAGES = 10_000  # 80 MB
+CHANGED_SQL = """
+select company_id, max(updated_at) from analytics.cell_display_state
+where ctid >= %s::tid and ctid < %s::tid and updated_at > %s group by 1
+"""
+PROVED_SQL = f"""
+select (versions->>'{PROOF_EVENT_KEY}')::bigint, max(occurred_at) from ops.pipeline_event
+where source = '{PROOF_EVENT_SOURCE}' and occurred_at > %s group by 1
+"""
 _PROOF_DP_SQL = base_name_sql("p.data_point_name")
 LIVE_DISAGREE_SQL = f"""
 with disagreed as materialized (
@@ -463,18 +489,41 @@ order by t.company_id, t.dp, t.period_end
 """
 
 
-def _per_company_batch(cur, sql: str) -> list[tuple]:
-    """Run `sql` (one `%s` = a bigint[] of company ids) over every core.company in id order, COMPANY_BATCH at a time."""
-    cur.execute("select id from core.company order by id")
-    ids = [r[0] for r in cur.fetchall()]
+class SyncBudgetExceeded(TimeoutError):
+    pass
+
+
+def check_budget(deadline: float | None) -> None:
+    if deadline is not None and time.monotonic() >= deadline:
+        raise SyncBudgetExceeded(
+            f"exception queue sync passed its {SYNC_BUDGET_S}s wall-clock budget: nothing was synced"
+        )
+
+
+def _per_company_batch(
+    cur,
+    sql: str,
+    company_ids: Sequence[int] | None = None,
+    deadline: float | None = None,
+    params=lambda batch: (batch,),
+    size: int | None = None,
+) -> list[tuple]:
+    """Run `sql` (one `%s` = a bigint[] of company ids, or what `params` builds from a batch) over every core.company in id
+    order (or `company_ids`), COMPANY_BATCH at a time."""
+    if company_ids is None:
+        cur.execute("select id from core.company order by id")
+        company_ids = [r[0] for r in cur.fetchall()]
+    ids = sorted(company_ids)
+    step = size or COMPANY_BATCH
     got: list[tuple] = []
     t0 = time.monotonic()
-    for i in range(0, len(ids), COMPANY_BATCH):
+    for i in range(0, len(ids), step):
         if time.monotonic() - t0 > READ_BUDGET_S:
             raise TimeoutError(
                 f"queue read exceeded {READ_BUDGET_S}s after {i} of {len(ids)} companies: nothing was synced"
             )
-        cur.execute(sql, (ids[i : i + COMPANY_BATCH],))
+        check_budget(deadline)
+        cur.execute(sql, params(ids[i : i + step]))
         got += cur.fetchall()
     return got
 
@@ -482,11 +531,13 @@ def _per_company_batch(cur, sql: str) -> list[tuple]:
 LIVE_SOURCE = "analytics.cell_proof (latest per cell) x analytics.cell_display_state"
 
 
-def live_disagree_rows(conn) -> list[Row] | None:
+def live_disagree_rows(
+    conn, company_ids: Sequence[int] | None = None, deadline: float | None = None
+) -> list[Row] | None:
     """Template cells (a cell_display_state row exists, whatever its display state: SHOWN_VALUE, OPEN, HIDDEN_ROW,
-    HIDDEN_YEAR) whose LATEST cell_proof verdict is DISAGREE, read from the live database. top100-coverage.csv is rebuilt on a
-    schedule and lists only display = OPEN cells, so a cell proved DISAGREE after the last rebuild (or hidden) never reached the
-    queue (M1 gate re-review 2026-11-29: 24 such cells). None when the proof tables do not exist (a queue-only database)."""
+    HIDDEN_YEAR) whose LATEST cell_proof verdict is DISAGREE, read from the live database. A file lists only display = OPEN
+    cells, so a cell proved DISAGREE after it was written (or hidden) never reached the queue (M1 gate re-review 2026-11-29: 24
+    such cells). None when the proof tables do not exist (a queue-only database)."""
     with conn.cursor() as cur:
         cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
         cur.execute(
@@ -495,7 +546,7 @@ def live_disagree_rows(conn) -> list[Row] | None:
         if not cur.fetchone()[0]:
             return None
         got = _per_company_batch(
-            cur, LIVE_DISAGREE_SQL
+            cur, LIVE_DISAGREE_SQL, company_ids, deadline
         )  # no rollback: the caller's open transaction is not ours to end
     out = []
     for cid, tick, cik, dp, grain, pend, display, code, val, acc in got:
@@ -620,14 +671,36 @@ def live_restated_rows(conn, root: Path = ROOT, source=None) -> list[Row] | None
 LIVE_NOT_OPEN_SQL = """
 select company_id, data_point, period_end::text
 from analytics.cell_display_state
+where company_id = any(%s::bigint[])
 group by 1, 2, 3
 having not bool_or(display = 'OPEN')
 """
 
 
-def live_not_open_cells(conn) -> set[tuple[int, str, str]] | None:
+# materialized: the batch's rows are read once through the company index and hash-joined to the keys (one index probe per key
+# was still on its first batches after 12 minutes live, 2026-12-25)
+LIVE_NOT_OPEN_KEYS_SQL = """
+with d as materialized (
+    select company_id, data_point, period_end, display from analytics.cell_display_state
+    where company_id = any(%(ids)s::bigint[])
+)
+select company_id, data_point, period_end::text
+from d
+join unnest(%(cid)s::bigint[], %(dp)s::text[], %(pe)s::date[]) k(company_id, data_point, period_end)
+  using (company_id, data_point, period_end)
+group by 1, 2, 3
+having not bool_or(display = 'OPEN')
+"""
+
+
+def live_not_open_cells(
+    conn,
+    company_ids: Sequence[int] | None = None,
+    deadline: float | None = None,
+    listed: set[tuple[int, str, str]] | None = None,
+) -> set[tuple[int, str, str]] | None:
     """Cells whose LIVE display state (analytics.cell_display_state, every grain of the period) is no longer OPEN: shown,
-    hidden row or hidden year. top100-coverage.csv is no longer rebuilt into git (summary only), so its OPEN rows go stale: a
+    hidden row or hidden year. A file's OPEN rows go stale: a
     cell that is now SHOWN_VALUE or hidden with evidence kept an open queue row and the gate counted it (2026-11-30: 243 of 490
     structural_not_presented rows were SHOWN_VALUE live). None when the state table does not exist (a queue-only database)."""
     with conn.cursor() as cur:
@@ -635,8 +708,32 @@ def live_not_open_cells(conn) -> set[tuple[int, str, str]] | None:
         cur.execute("select to_regclass('analytics.cell_display_state') is not null")
         if not cur.fetchone()[0]:
             return None
-        cur.execute(LIVE_NOT_OPEN_SQL)
-        return {(int(c), dp, pe) for c, dp, pe in cur.fetchall()}
+        if listed is None:
+            got = _per_company_batch(cur, LIVE_NOT_OPEN_SQL, company_ids, deadline)
+        else:
+            # only the cells the files list are asked about: the whole not-open state (2M+ rows) is never sent to the client
+            by_company: dict[int, list[tuple[str, str]]] = defaultdict(list)
+            for cid, dp, pe in listed:
+                by_company[cid].append((dp, pe))
+
+            def keys(batch: list[int]) -> dict:
+                k = [(c, dp, pe) for c in batch for dp, pe in by_company[c]]
+                return {
+                    "ids": batch,
+                    "cid": [x[0] for x in k],
+                    "dp": [x[1] for x in k],
+                    "pe": [x[2] for x in k],
+                }
+
+            wanted = set(by_company) if company_ids is None else set(company_ids)
+            got = _per_company_batch(
+                cur,
+                LIVE_NOT_OPEN_KEYS_SQL,
+                sorted(wanted & set(by_company)),
+                deadline,
+                keys,
+            )
+    return {(int(c), dp, pe) for c, dp, pe in got}
 
 
 def drop_stale_open(
@@ -650,7 +747,7 @@ def drop_stale_open(
         for r in rows
         if not (
             r.kind == "OPEN"
-            and (r.source_path or "").startswith((COVERAGE, OPEN_SHOWN))
+            and (r.source_path or "").startswith(OPEN_SHOWN)
             and (r.company_id, r.data_point, r.period_end) in not_open
         )
     ]
@@ -672,10 +769,12 @@ order by ds.company_id, ds.data_point, ds.period_end
 """
 
 
-def live_open_rows(conn) -> list[Row] | None:
+def live_open_rows(
+    conn, company_ids: Sequence[int] | None = None, deadline: float | None = None
+) -> list[Row] | None:
     """The queue's primary OPEN source: every template cell the LIVE display state says is OPEN (analytics.cell_display_state),
-    with the family from its latest cell_proof verdict and reason. top100-coverage.csv is no longer rebuilt into git, so it can
-    only enrich (build keeps the file's richer resolver family where the file lists the same cell). A cell whose latest proof is
+    with the family from its latest cell_proof verdict and reason. The open-shown files only enrich (build keeps the file's
+    richer resolver family where the file lists the same cell). A cell whose latest proof is
     DISAGREE is the DISAGREE kind's (live_disagree_rows), never queued twice. None without the state/proof tables."""
     with conn.cursor() as cur:
         cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
@@ -685,7 +784,7 @@ def live_open_rows(conn) -> list[Row] | None:
         )
         if not cur.fetchone()[0]:
             return None
-        got = _per_company_batch(cur, LIVE_OPEN_SQL)
+        got = _per_company_batch(cur, LIVE_OPEN_SQL, company_ids, deadline)
     out = []
     for cid, tick, cik, dp, grain, pend, verdict, code, acc in got:
         if verdict == "DISAGREE":
@@ -712,10 +811,29 @@ def live_open_rows(conn) -> list[Row] | None:
 
 
 def build(
-    root: Path = ROOT, extra: Sequence[Path] = (), conn=None, restate_source=None
+    root: Path = ROOT,
+    extra: Sequence[Path] = (),
+    conn=None,
+    restate_source=None,
+    company_ids: Sequence[int] | None = None,
+    deadline: float | None = None,
 ) -> list[Row]:
+    """`company_ids` scopes the cell rows (open-shown files and live reads) to those companies; every other kind is whole."""
+    tickers = None
+    if company_ids is not None and conn is not None:
+        with conn.cursor() as cur:
+            cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
+            cur.execute(
+                "select primary_ticker from core.company where id = any(%s)",
+                (list(company_ids),),
+            )
+            tickers = {r[0] for r in cur.fetchall()}
+    files = coverage_rows(root, tickers)
+    if company_ids is not None:
+        scope = set(company_ids)
+        files = [r for r in files if r.company_id in scope]
     rows = (
-        coverage_rows(root)
+        files
         + registry_rows(root)
         + regression_rows(root)
         + read_rows(root)
@@ -724,13 +842,20 @@ def build(
         + refused_rows(root)
     )
     if conn is not None:
-        rows = drop_stale_open(rows, live_not_open_cells(conn))
+        listed = {
+            (r.company_id, r.data_point, r.period_end)
+            for r in rows
+            if r.kind == "OPEN" and r.company_id and r.data_point and r.period_end
+        }
+        rows = drop_stale_open(
+            rows, live_not_open_cells(conn, company_ids, deadline, listed)
+        )
         have = {
             (r.company_id, r.data_point, r.period_end) for r in rows if r.kind == "OPEN"
         }
         rows += [
             r
-            for r in live_open_rows(conn) or []
+            for r in live_open_rows(conn, company_ids, deadline) or []
             if (r.company_id, r.data_point, r.period_end) not in have
         ]  # the file's richer family wins where it lists the same cell
         have = {
@@ -740,7 +865,7 @@ def build(
         }
         rows += [
             r
-            for r in live_disagree_rows(conn) or []
+            for r in live_disagree_rows(conn, company_ids, deadline) or []
             if (r.company_id, r.data_point, r.period_end) not in have
         ]  # the file's row wins when it lists the cell
         have = {
@@ -812,7 +937,9 @@ def _params(r: Row) -> dict:
     return {k: getattr(r, k) for k in COLUMNS}
 
 
-def load(conn, rows: list[Row], apply: bool) -> dict[str, int]:
+def load(
+    conn, rows: list[Row], apply: bool, deadline: float | None = None
+) -> dict[str, int]:
     """Upsert rows in chunks inside one transaction. Dry run: count new vs existing, roll back, write nothing."""
     keys = [r.idempotency_key for r in rows]
     with conn.cursor() as cur:
@@ -824,6 +951,7 @@ def load(conn, rows: list[Row], apply: bool) -> dict[str, int]:
         existing = cur.fetchone()[0]
         if apply:
             for i in range(0, len(rows), CHUNK):
+                check_budget(deadline)
                 cur.executemany(UPSERT, [_params(r) for r in rows[i : i + CHUNK]])
     if apply:
         conn.commit()
@@ -839,11 +967,16 @@ SYNC_CLOSE_RULE = "source_closed"
 SYNC_CLOSE_TEST = "pipeline/tests/unit/test_exception_queue.py"
 
 
-def sync_closed(conn, rows: list[Row]) -> dict[str, int]:
+def sync_closed(
+    conn, rows: list[Row], company_ids: Sequence[int] | None = None
+) -> dict[str, int]:
     """Close open rows of the file-built kinds whose key the current sources no longer list (a drill proposal closed in
     STATUS.csv, a cell now PROVEN, a registry verdict superseded). Fails CLOSED per kind: when the sources produced no row of a
     kind at all while the table holds open rows of it, that kind is skipped (a missing or unreadable file must never mass-close
-    the queue). Returns {kind: closed} for the kinds it closed (skipped kinds: {kind: -1})."""
+    the queue). Returns {kind: closed} for the kinds it closed (skipped kinds: {kind: -1}).
+
+    `company_ids` (an incremental run): OPEN and DISAGREE close only rows of those companies, whose state was read just now,
+    so no row of a kind among them means their cells are resolved."""
     present: dict[str, list[str]] = defaultdict(list)
     for r in rows:
         present[r.kind].append(r.idempotency_key)
@@ -851,6 +984,21 @@ def sync_closed(conn, rows: list[Row]) -> dict[str, int]:
     with conn.cursor() as cur:
         cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
         for kind in SYNCED_KINDS:
+            if company_ids is not None and kind in ("OPEN", "DISAGREE"):
+                cur.execute(
+                    "update ops.exception_queue set closed_at = now(), closed_by = 'exception_queue.sync', "
+                    "close_rule_id = %s, close_test_path = %s where kind = %s and closed_at is null "
+                    "and company_id = any(%s::bigint[]) and idempotency_key <> all(%s::text[])",
+                    (
+                        SYNC_CLOSE_RULE,
+                        SYNC_CLOSE_TEST,
+                        kind,
+                        list(company_ids),
+                        present[kind],
+                    ),
+                )
+                out[kind] = cur.rowcount
+                continue
             cur.execute(
                 "select count(*) from ops.exception_queue where kind = %s and closed_at is null",
                 (kind,),
@@ -871,16 +1019,120 @@ def sync_closed(conn, rows: list[Row]) -> dict[str, int]:
     return out
 
 
+def read_watermark(conn) -> tuple[datetime, datetime | None] | None:
+    """(the run's start by the database clock, the stored watermark). None when the state the incremental sync needs is not
+    there (a queue-only database): the caller then reads everything."""
+    with conn.cursor() as cur:
+        cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
+        cur.execute(
+            "select to_regclass('ops.pipeline_event') is not null and to_regclass('analytics.cell_proof') is not null "
+            "and to_regclass('analytics.cell_display_state') is not null and to_regclass('core.company') is not null "
+            "and exists (select 1 from information_schema.columns where table_schema = 'analytics' "
+            "and table_name = 'cell_display_state' and column_name = 'updated_at')"
+        )
+        if not cur.fetchone()[0]:
+            return None
+        cur.execute("select now()")
+        start = cur.fetchone()[0]
+        cur.execute(
+            "select max((versions->>%s)::timestamptz) from ops.pipeline_event where source = %s",
+            (WATERMARK_KEY, WATERMARK_SOURCE),
+        )
+        return start, cur.fetchone()[0]
+
+
+def changed_companies(
+    conn,
+    since: datetime,
+    start: datetime,
+    limit: int | None = None,
+    deadline: float | None = None,
+) -> tuple[list[int], datetime, int]:
+    """(companies to sync, the watermark to store once they are synced, how many changed). Oldest change first, at most
+    `limit` (companies sharing the last change time stay together, so none is skipped)."""
+    with conn.cursor() as cur:
+        cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
+        cur.execute(
+            "select pg_relation_size('analytics.cell_display_state'::regclass) / current_setting('block_size')::int"
+        )
+        pages = int(cur.fetchone()[0])
+        changed = []
+        for first in range(0, pages + 1, CHANGED_PAGES):
+            check_budget(deadline)
+            end = first + CHANGED_PAGES
+            # the last range is open: the table may grow while it is read
+            end = end if end <= pages else 4294967294
+            cur.execute(CHANGED_SQL, (f"({first},0)", f"({end},0)", since))
+            changed += cur.fetchall()
+        cur.execute(PROVED_SQL, (since,))
+        changed += cur.fetchall()
+    latest: dict[int, datetime] = {}
+    for company_id, at in changed:
+        latest[company_id] = max(at, latest.get(company_id, at))
+    got = sorted(latest.items(), key=lambda x: (x[1], x[0]))
+    limit = limit or MAX_CHANGED
+    mark = start - WATERMARK_OVERLAP
+    if len(got) > limit:
+        cut = got[limit - 1][1]
+        mark = min(mark, cut)
+        return [c for c, at in got if at <= cut], mark, len(got)
+    return [c for c, _ in got], mark, len(got)
+
+
+def write_watermark(conn, mark: datetime) -> None:
+    """One ops.pipeline_event row, written already planned so the orchestrator's planner never takes it as an event."""
+    versions = {WATERMARK_KEY: mark.isoformat()}
+    with conn.cursor() as cur:
+        cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
+        cur.execute(
+            "insert into ops.pipeline_event (cik, cause, versions, versions_hash, source, planned_at, plan_outcome) "
+            "values ('*', 'rule_version', %s::jsonb, %s, %s, now(), 'no_companies') "
+            "on conflict (cik, cause, versions_hash) do nothing",
+            (json.dumps(versions), versions_hash(versions), WATERMARK_SOURCE),
+        )
+    conn.commit()
+
+
 def sync(
-    conn, root: Path = ROOT, extra: Sequence[Path] = (), restate_source=None
+    conn,
+    root: Path = ROOT,
+    extra: Sequence[Path] = (),
+    restate_source=None,
+    budget_s: float | None = SYNC_BUDGET_S,
+    full: bool = False,
+    on_rows=None,
 ) -> dict:
-    """The event-driven refresh: load the sources (upsert; a reappearing cell reopens) then close what they no longer list."""
-    rows = build(root, extra, conn, restate_source)
-    loaded = load(conn, rows, apply=True)
-    closed = sync_closed(conn, rows)
+    """The event-driven refresh: load the sources (upsert; a reappearing cell reopens) then close what they no longer list.
+    Incremental unless `full`; the watermark moves only after the load and the close have committed."""
+    deadline = None if budget_s is None else time.monotonic() + budget_s
+    state = read_watermark(conn)
+    ids, mark = None, None
+    scope: dict[str, object] = {"mode": "full"}
+    if state is not None:
+        start, since = state
+        if full:
+            mark = start - WATERMARK_OVERLAP
+        else:
+            ids, mark, changed = changed_companies(
+                conn, since or start - FIRST_LOOKBACK, start, deadline=deadline
+            )
+            scope = {
+                "mode": "incremental",
+                "since": (since or start - FIRST_LOOKBACK).isoformat(),
+                "no_watermark": since is None,
+                "changed": changed,
+                "synced": len(ids),
+            }
+    rows = build(root, extra, conn, restate_source, company_ids=ids, deadline=deadline)
+    if on_rows:
+        on_rows(rows)
+    loaded = load(conn, rows, apply=True, deadline=deadline)
+    closed = sync_closed(conn, rows, ids)
     if n := close_refused(conn, root, rows):
         closed["DEAD_LETTER"] = n
-    return {"loaded": loaded, "closed": closed}
+    if mark is not None:
+        write_watermark(conn, mark)
+    return {"loaded": loaded, "closed": closed, "scope": scope}
 
 
 def close_item(
@@ -964,7 +1216,13 @@ def main(argv: list[str] | None = None) -> int:
     ld.add_argument(
         "--sync-closed",
         action="store_true",
-        help="with --apply: also close open rows the sources no longer list (fails closed per kind)",
+        help="with --apply: also close open rows the sources no longer list (fails closed per kind). Incremental: only "
+        "the companies whose display state or proofs changed since the watermark",
+    )
+    ld.add_argument(
+        "--full",
+        action="store_true",
+        help="with --apply --sync-closed: every company, no wall-clock budget (run by hand on a quiet database)",
     )
     rp.add_argument("--days", type=int, default=14)
     rp.add_argument("--top", type=int, default=25)
@@ -976,13 +1234,34 @@ def main(argv: list[str] | None = None) -> int:
     cl.add_argument("--evidence")
     a = ap.parse_args(argv)
 
+    if a.cmd == "load" and a.apply and a.sync_closed and a.db_url:
+        import psycopg
+
+        budget: float | None = SYNC_BUDGET_S
+        if a.full:
+            global READ_BUDGET_S
+            budget, READ_BUDGET_S = None, 6 * 3600
+        with psycopg.connect(a.db_url) as conn:
+            out = sync(
+                conn,
+                a.root,
+                a.extra_csv,
+                budget_s=budget,
+                full=a.full,
+                on_rows=lambda rows: print(format_counts(rows)),
+            )
+        print(out["loaded"])
+        print("sync-closed:", out["closed"])
+        print("scope:", out["scope"])
+        return 0
     if a.cmd == "load":
         live = None
+        deadline = time.monotonic() + SYNC_BUDGET_S
         if a.apply and a.db_url:
             import psycopg
 
             live = psycopg.connect(a.db_url)
-        rows = build(a.root, a.extra_csv, live)
+        rows = build(a.root, a.extra_csv, live, deadline=deadline)
         print(format_counts(rows))
         if a.dry_run and not a.db_url:
             print("dry run: files only (no --db-url / DATABASE_URL), nothing written")
@@ -995,9 +1274,7 @@ def main(argv: list[str] | None = None) -> int:
         if live is not None:
             live.close()
         with psycopg.connect(a.db_url) as conn:
-            print(load(conn, rows, apply=a.apply))
-            if a.apply and a.sync_closed:
-                print("sync-closed:", sync_closed(conn, rows))
+            print(load(conn, rows, apply=a.apply, deadline=deadline))
         return 0
     if not a.db_url:
         print("--db-url or DATABASE_URL required", file=sys.stderr)

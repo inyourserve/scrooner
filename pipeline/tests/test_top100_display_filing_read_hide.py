@@ -172,52 +172,61 @@ def test_a_row_class_read_for_one_year_is_a_year_class_or_open_never_a_row_class
     )
 
 
-def test_a_year_hide_with_a_full_text_search_quote_is_verified_absent_for_any_data_point(
+def test_a_year_hide_resting_on_a_search_sentence_is_open_and_a_structural_one_stays_hidden(
     tmp_path,
 ):
-    """Dhairya ruling (founder standard 2026-11-22, hide only when the figure is in no filing): a reader's year hide whose
-    quote records a full-text search of every 10-K and 10-Q finding no amount is a verified absence for ANY data point
-    (GILD interest_income FY2014-21, GILD-2026-11-23.csv), exported as the year class verified_absent with the search
-    quote as evidence. Without the search quote an off-allowlist year stays OPEN. Mutation: drop full_search_evidenced
-    from apply_display and the first cell is OPEN."""
+    """Founder 2026-12-25 (doc 02, "open the 192 hides"), superseding the search-quote half of the 2026-11-22 ruling: off
+    the allowlist the year is OPEN search_claim_not_verifiable. An allowlisted data point (printed-line test) and a row
+    never reported in any year (line absent from every presentation) keep their hide, search sentence or not. Mutation:
+    restore `or full_search_evidenced(...)` in apply_display and the first cell is hidden again."""
     d = tmp_path / "resolver"
     d.mkdir()
     q = (
-        "HIDE never_reported for FY2014: no 10-K or 10-Q states a FY2014 interest-income amount. EDGAR full-text "
+        "HIDE never_reported for FY2014: no 10-K or 10-Q states a FY2014 amount. EDGAR full-text "
         "search ciks=0000882095 forms=10-K q=interest and dividend income 0 hits"
     )
+    row = '1,T,{dp},2014-12-31,FY,not_presented,,,0000000001-15-000001,own,,filing_read_hide;{cls},"{q}",R4.htm,,r.90\n'
     (d / "T.csv").write_text(
         HEADER
-        + f'1,T,interest_income,2014-12-31,FY,not_presented,,,0000000001-15-000001,own,,filing_read_hide;never_reported,"{q}",R4.htm,,r.90\n'
-        + '1,T,other_income_expense_net,2014-12-31,FY,not_presented,,,0000000001-15-000001,own,,filing_read_hide;never_reported,"no line on R4",R4.htm,,r.90\n'
+        + row.format(dp="interest_income", cls="verified_absent", q=q)
+        + row.format(dp="dividends_paid", cls="verified_absent", q=q)
+        + row.format(dp="research_and_development", cls="never_reported", q=q)
     )
     h = t100.load_filing_read_hides(tmp_path)
     rows = [
         _cell("interest_income", 2014, "REASON", "filing_read_hide"),
         _cell("interest_income", 2024, "PROVEN", accession="Z", r_page="R5"),
-        _cell("other_income_expense_net", 2014, "REASON", "filing_read_hide"),
-        _cell("other_income_expense_net", 2024, "PROVEN", accession="Z", r_page="R5"),
+        _cell("dividends_paid", 2014, "REASON", "filing_read_hide"),
+        _cell("dividends_paid", 2024, "PROVEN", accession="Z", r_page="R5"),
+        _cell("research_and_development", 2014, "REASON", "filing_read_hide"),
     ]
     t100.attach_filing_read_hides(rows, h)
     t100.apply_display(rows)
     by = {(r["data_point"], r["fiscal_year"]): r for r in rows}
     ii = by[("interest_income", 2014)]
-    assert (ii["display"], ii["hide_class"]) == ("HIDDEN_YEAR", "verified_absent")
+    assert (ii["display"], ii["hide_class"], ii["reason_code"]) == (
+        "OPEN",
+        "",
+        "search_claim_not_verifiable",
+    )
     assert "full-text search" in ii["evidence"]
-    oie = by[("other_income_expense_net", 2014)]
-    assert (oie["display"], oie["hide_class"]) == ("OPEN", "")
+    div = by[("dividends_paid", 2014)]
+    assert (div["display"], div["hide_class"]) == ("HIDDEN_YEAR", "verified_absent")
+    rnd = by[("research_and_development", 2014)]
+    assert (rnd["display"], rnd["hide_class"]) == (
+        "HIDDEN_ROW",
+        "structural_not_presented",
+    )
 
 
 def test_every_full_search_hide_quote_in_filing_read_cells_is_a_no_amount_search():
     """Parity (Stage 4 Prove, M2): every HIDE row of data-team/tags/line_map/rules/filing_read_cells.csv whose quote records
-    a full-text search records one that found no amount, so full_search_evidenced (export) and the certificate's copy
-    (display_cert) both accept it. BAC capex FY2015-25 ("8 hits only ... none from the FY2015 10-K onward"), AAPL goodwill
+    a full-text search records one that found no amount, so full_search_evidenced recognises it as a search claim (such
+    a year opens off the allowlist). BAC capex FY2015-25 ("8 hits only ... none from the FY2015 10-K onward"), AAPL goodwill
     and CRWD cf_inventory_change ("finds 'goodwill' only in the title ...") stayed OPEN before. Mutation: drop
     `hits only|none from` (or the quoted-term `only in` branch) from _NO_AMOUNT_RE and this fails."""
     import csv
     from pathlib import Path
-
-    from scrooner_pipeline.certification import display_cert as dc
 
     path = (
         Path(__file__).resolve().parents[2]
@@ -233,10 +242,7 @@ def test_every_full_search_hide_quote_in_filing_read_cells_is_a_no_amount_search
     missed = [
         (r["ticker"], r["data_point"], r["fiscal_year"])
         for r in hides
-        if not (
-            t100.full_search_evidenced(r["quote"])
-            and dc.full_search_evidenced(r["quote"])
-        )
+        if not t100.full_search_evidenced(r["quote"])
     ]
     assert missed == []
     bac = [r for r in hides if (r["ticker"], r["data_point"]) == ("BAC", "capex")]
@@ -246,7 +252,7 @@ def test_every_full_search_hide_quote_in_filing_read_cells_is_a_no_amount_search
         "full-text search q=x: 8 hits only, all before FY2015",
         "full-text search q=x: none from the FY2015 10-K onward",
     ):
-        assert t100.full_search_evidenced(q) and dc.full_search_evidenced(q), q
+        assert t100.full_search_evidenced(q), q
     # the phrases never accept a search that found an amount
     assert not t100.full_search_evidenced(
         "EDGAR full-text search q=capex: 12 hits, the FY2016 10-K prints 1,234"

@@ -1,3 +1,0 @@
-work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
-blank,3257,ESP,379,cash_flow_financing,2022,2022-06-30,BLANK,era_unmapped,no filing-checked mapping covers this period (era_unmapped),,,,
-proof,3257,ESP,379,dividends_per_share,2022,2022-06-30,UNCHECKED,no_proof_row,0001174947-22-001033 carries no CommonStockDividendsPerShareCashPaid fact for the column ending 2022-06-30,0,0001174947-22-001033,,

@@ -21,6 +21,7 @@ from numbers import Number
 import psycopg
 
 from scrooner_pipeline.collector.logs import RunRecord, get_recent_runs
+from scrooner_pipeline.fsn_store import expectation
 
 
 @dataclass(frozen=True)
@@ -188,6 +189,7 @@ where f.company_id = any(%(ids)s)
   and not exists (select 1 from core.company_history_source h
                   where h.company_id = f.company_id and h.relation = 'exclude'
                     and f.period_of_report between h.valid_from and h.valid_to)
+  {no_xbrl}
 order by f.company_id, f.filing_date, f.accession_number
 """
 
@@ -266,8 +268,11 @@ def fetch_fsn_missing_filings(
     with conn.cursor() as cur:
         cur.execute(f"set statement_timeout = '{FSN_FRESHNESS_STATEMENT_TIMEOUT}'")
         try:
+            no_xbrl = ""
+            if _scalar(conn, "select to_regclass('ops.exception_queue')") is not None:
+                no_xbrl = f"and {expectation.not_classified('f.accession_number')}"
             cur.execute(
-                FSN_MISSING_FILINGS_SQL,
+                FSN_MISSING_FILINGS_SQL.format(no_xbrl=no_xbrl),
                 {
                     "ids": cohort_ids,
                     "since": FSN_FRESHNESS_SINCE,

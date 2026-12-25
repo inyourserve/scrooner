@@ -1,4 +1,0 @@
-work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
-proof,4940,AEAE,2978,accounts_payable,2023,2023-12-31,UNCHECKED,no_proof_row,the filing presents no accounts_payable line on its BS,433404.0000,0001193125-24-097784,R2.htm,
-proof,4940,AEAE,2978,accounts_payable,2024,2024-12-31,UNCHECKED,no_proof_row,the filing presents no accounts_payable line on its BS,872888.0000,0001193125-25-066878,R2.htm,
-proof,4940,AEAE,2978,accounts_payable,2025,2025-12-31,UNCHECKED,no_proof_row,the filing presents no accounts_payable line on its BS,1358942.0000,0001193125-26-114361,R2.htm,

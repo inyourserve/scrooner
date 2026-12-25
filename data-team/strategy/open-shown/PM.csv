@@ -1,2 +1,0 @@
-work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
-proof,38,PM,5761,other_income_expense_net,2017,2017-12-31,DISAGREE,shown_differs_from_printed_line,"production shows 78000000 (NetPeriodicDefinedBenefitsExpenseReversalOfExpenseExcludingServiceCostComponent), the printed NetPeriodicDefinedBenefitsExpenseReversalOfExpenseExcludingServiceCostComponent line reads -78000000.0000 (slack 1500000.0)",78000000,0001413329-20-000007,R2.htm,

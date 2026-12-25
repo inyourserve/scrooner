@@ -11,7 +11,13 @@ from datetime import date
 from decimal import Decimal
 
 from scrooner_pipeline.proof import runner
-from scrooner_pipeline.proof.prove import DETECTOR_VERSION, DISAGREE, PROVEN, Proof, Shown
+from scrooner_pipeline.proof.prove import (
+    DETECTOR_VERSION,
+    DISAGREE,
+    PROVEN,
+    Proof,
+    Shown,
+)
 from scrooner_pipeline.proof.rules import RULES_KEY, rules_used
 
 START, END = date(2023, 6, 1), date(2024, 5, 31)
@@ -36,11 +42,21 @@ def _proof(name: str, checks: dict) -> Proof:
 
 
 def test_a_rule_only_the_fresh_proof_ran_selects_the_cell():
-    stored_checks = {RULES_KEY: {"identities": 1, "text_stated": 1}, "identity": {"name": "operating_income"}}
-    row = (9, "cost_of_revenue_resolved", "FY", START, END, DETECTOR_VERSION, stored_checks)
+    stored_checks = {
+        RULES_KEY: {"identities": 1, "text_stated": 1},
+        "identity": {"name": "operating_income"},
+    }
+    row = (
+        9, "cost_of_revenue_resolved", "FY", START, END, DETECTOR_VERSION, stored_checks,
+        Decimal(15_143_000_000), "acc", DISAGREE, "identity_break",
+    )  # fmt: skip
     fresh = _proof(
         "cost_of_revenue_resolved",
-        {"identity_costs_and_expenses": {"relation": "revenue - operating_expenses = operating_income"}},
+        {
+            "identity_costs_and_expenses": {
+                "relation": "revenue - operating_expenses = operating_income"
+            }
+        },
     )
     assert "identity_costs_and_expenses" in rules_used(fresh.shown, fresh.checks)
     to_write, to_stamp, kept, why = runner.scope_proofs(_Conn([row]), 1, [fresh])
@@ -50,7 +66,10 @@ def test_a_rule_only_the_fresh_proof_ran_selects_the_cell():
 def test_a_cell_whose_fresh_rules_match_its_record_is_kept():
     fresh = _proof("revenue_sanity_resolved", {})
     rec = rules_used(fresh.shown, fresh.checks)
-    row = (9, "revenue_sanity_resolved", "FY", START, END, DETECTOR_VERSION, {RULES_KEY: rec})
+    row = (
+        9, "revenue_sanity_resolved", "FY", START, END, DETECTOR_VERSION, {RULES_KEY: rec},
+        Decimal(15_143_000_000), "acc", PROVEN, None,
+    )  # fmt: skip
     to_write, _stamp, kept, _why = runner.scope_proofs(_Conn([row]), 1, [fresh])
     assert to_write == [] and kept == 1
     assert DISAGREE != PROVEN

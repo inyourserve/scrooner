@@ -95,8 +95,7 @@ def rank_source(root: Path | None = None) -> tuple[dict[str, int], dict[int, int
     root = root or cohort.ROOT
     by_t: dict[str, int] = {}
     by_c: dict[int, int] = {}
-    src = os.environ.get("TOP100_RANK_SOURCE") or str(root / cohort.SUMMARY)
-    with Path(src).open(newline="", encoding="utf-8") as fh:
+    with cohort.rank_source_path(root).open(newline="", encoding="utf-8") as fh:
         for row in csv.DictReader(fh):
             if not (row.get("rank") or "").isdigit():
                 continue

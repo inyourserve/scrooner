@@ -1,6 +1,0 @@
-work,rank,ticker,company_id,data_point,fiscal_year,period_end,class,reason_code,reason,shown_value,accession,r_page,parts
-blank,3444,ETHV,3152,cash_flow_financing,2025,2025-12-31,BLANK,no_docmap,,,,,
-blank,3444,ETHV,3152,cash_flow_investing,2025,2025-12-31,BLANK,no_docmap,,,,,
-blank,3444,ETHV,3152,cfo,2025,2025-12-31,BLANK,no_docmap,,,,,
-blank,3444,ETHV,3152,income_before_tax,2025,2025-12-31,BLANK,no_docmap,,,,,
-blank,3444,ETHV,3152,income_tax_expense,2025,2025-12-31,BLANK,no_docmap,,,,,

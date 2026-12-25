@@ -9,11 +9,16 @@ one unit of the coarsest decimals when dcml is missing.
 
 from __future__ import annotations
 
+import ast
+import hashlib
+import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Iterable
 
 import psycopg
@@ -71,6 +76,7 @@ class FaceLine:
     dcml: int | None
     negating: bool
     label: str
+    crdr: str | None = None
 
     def contribution(self) -> Decimal:
         """What the line adds to the change in cash: the printed sign (negating label), inverted again for a
@@ -87,6 +93,9 @@ class Print:
     value: Decimal
     dcml: int | None
     line: int | None
+    shared: bool = (
+        False  # copied into this statement's column from the tag's other statement
+    )
 
 
 # FSN writes decimals="INF" (exact) as a sentinel; |dcml| beyond this is exact (no rounding) and
@@ -195,8 +204,8 @@ def load_filing(conn: psycopg.Connection, filing_id: int) -> dict[str, Any]:
     with conn.cursor() as cur:
         cur.execute(
             """
-            select es, line, tag, version, inpth, report, negating, plabel from (
-                select %s as es, l.report, l.line, t.tag, t.version, l.inpth, l.negating, l.plabel
+            select es, line, tag, version, inpth, report, negating, plabel, crdr from (
+                select %s as es, l.report, l.line, t.tag, t.version, l.inpth, l.negating, l.plabel, t.crdr
                 from fsn.line l join fsn.tag t on t.id = l.tag_id
                 where l.filing_id = %%s
             ) x where es in ('BS', 'IS', 'CF')
@@ -243,29 +252,55 @@ def load_filing(conn: psycopg.Connection, filing_id: int) -> dict[str, Any]:
     on: dict[str, set[str]] = defaultdict(
         set
     )  # statement -> tags on it (a tag may sit on two)
-    cf_face: list[tuple[int, str, str, bool, str]] = []
-    for stmt, line, tag, version, inpth, report, negating, plabel in lines:
+    faces: dict[str, list[tuple]] = defaultdict(list)
+    also: dict[tuple[str, str], dict[str, int]] = defaultdict(dict)  # stmt -> line
+    for stmt, line, tag, version, inpth, report, negating, plabel, crdr in lines:
         if inpth:
             continue
-        if stmt == "CF":
-            cf_face.append((report, tag, version, negating, plabel or ""))
+        faces[stmt].append((report, tag, version, negating, plabel or "", crdr))
+        also[(tag, version)].setdefault(stmt, line)
         stmt_of.setdefault((tag, version), stmt)
         line_of.setdefault((tag, version), line)
         on[stmt].add(tag)
     flat, by_col = index_values(values, stmt_of, line_of)
+    alts = index_alts(values, stmt_of)
+    members = index_members(member_values, stmt_of)
+    _share_statements(by_col, alts, members, also)
     groups: dict[tuple[str, str, int], list[tuple[str, str, int]]] = defaultdict(list)
     for grp, _arc, ptag, pver, ctag, cver, w in arcs:
         groups[(ptag, pver, grp)].append((ctag, cver, w))
     return {
         "stmt_of": stmt_of,
         "columns": by_col,
-        "alts": index_alts(values, stmt_of),
-        "members": index_members(member_values, stmt_of),
+        "alts": alts,
+        "members": members,
         "groups": groups,
         "on": on,
         "values": flat,
-        "cf_face": cf_face,
+        "faces": faces,
     }
+
+
+def _share_statements(by_col: dict, alts: dict, members: dict, also: dict) -> None:
+    """A tag printed on two statements (ProfitLoss on the income statement and atop the cash-flow statement) belongs
+    to BOTH columns of its date: indexed under one only, the other statement's calc group never sees it (ABBV).
+    The copy is marked `shared`: it can make a group foot, never make one fail (check_column)."""
+    for (stmt, ddate, qtrs), col in list(by_col.items()):
+        for key, pr in list(col.items()):
+            for other, line in also.get(key, {}).items():
+                if other == stmt:
+                    continue
+                target = (other, ddate, qtrs)
+                if target not in by_col:
+                    continue  # the other statement has no column at this date
+                by_col[target].setdefault(
+                    key, Print(pr.tag, pr.version, pr.value, pr.dcml, line, True)
+                )
+                if key in alts.get((stmt, ddate, qtrs), {}):
+                    alts[target].setdefault(key, list(alts[(stmt, ddate, qtrs)][key]))
+                for dim, rows in list(members.get((stmt, ddate, qtrs), {}).items()):
+                    if key in rows:
+                        members[target][dim].setdefault(key, rows[key])
 
 
 ALT_COMBOS = (
@@ -331,6 +366,69 @@ def _resolve_calc_failure(
     return None
 
 
+def _is_subtotal(
+    v: Decimal, running: Decimal, added: list[Decimal], tol: Decimal
+) -> bool:
+    """A printed line that repeats the running total, or the sum of the lines just above it."""
+    return v != 0 and (
+        abs(v - running) <= tol
+        or any(
+            abs(v - sum(added[-k:], Decimal(0))) <= tol
+            for k in range(2, len(added) + 1)
+        )
+    )
+
+
+def _face_sums(
+    stmt: str,
+    face: list[FaceLine],
+    parent: Print,
+    children: list[str],
+    tol: Decimal,
+) -> str | None:
+    """A calc group that fails (wrong weight or sign, or a partial child list) passes only when the PRINTED lines
+    above the parent sum to it in order. The block starts at the top of the face or right after a heading or a
+    cash-flow section total, holds every child of the group, and takes every line; subtotals are not added again.
+    Signs are never searched: the cash-flow and balance-sheet faces use the printed sign, the income statement the
+    balance type of each element against the parent's."""
+    for report in sorted({ln.report for ln in face}):
+        rows = [ln for ln in face if ln.report == report]
+        for end in [i for i, ln in enumerate(rows) if ln.tag == parent.tag]:
+            above = {ln.tag for ln in rows[:end]}
+            if not set(children) <= above:
+                continue
+            first = min(i for i, ln in enumerate(rows[:end]) if ln.tag in children)
+            starts = [
+                i
+                for i in range(first + 1)
+                if i == 0 or rows[i - 1].value is None or rows[i - 1].tag in CF_PARTS
+            ]
+            for start in starts:
+                added: list[Decimal] = []
+                running, used = Decimal(0), [parent]
+                for ln in rows[start:end]:
+                    if ln.value is None or ln.tag == parent.tag:
+                        continue
+                    if stmt != "IS":
+                        v = ln.contribution()
+                    elif ln.value == 0:
+                        v = Decimal(0)
+                    elif ln.crdr and rows[end].crdr:
+                        v = ln.value if ln.crdr == rows[end].crdr else -ln.value
+                    else:
+                        break  # no balance type: the sign is unknown
+                    pr = Print(ln.tag, "", v, ln.dcml, None)
+                    if _is_subtotal(v, running, added, tol_of([*used, pr])):
+                        continue
+                    running += v
+                    added.append(v)
+                    used.append(pr)
+                else:
+                    if len(added) >= 2 and abs(parent.value - running) <= tol_of(used):
+                        return "face_lines"
+    return None
+
+
 def check_column(
     stmt: str,
     col: dict[tuple[str, str], Print],
@@ -355,8 +453,6 @@ def check_column(
         terms = [(t, w) for c, v, w in children if (t := col.get((c, v))) is not None]
         if len(terms) < len(children):
             continue
-        if any(stmt_of.get((c, v)) != stmt for c, v, _ in children):
-            continue
         rhs = sum((t.value * w for t, w in terms), Decimal(0))
         tol = tol_of([parent, *(t for t, _ in terms)])
         ok = abs(parent.value - rhs) <= tol
@@ -374,10 +470,13 @@ def check_column(
                 tol,
                 members,
             )
+            if not why and face and not CF_CHANGE_RE.match(ptag):
+                why = _face_sums(stmt, face, parent, [c for c, _v, _w in children], tol)
             if why:
                 ok, detail["resolved_by"] = True, why
         out.append(
             {
+                "shared": parent.shared or any(t.shared for t, _ in terms),
                 "check_id": f"calc:{ptag}:{grp}",
                 "ok": ok,
                 "lhs": parent.value,
@@ -418,6 +517,16 @@ def check_column(
         rec = cf_change_check(col, groups, face)
         if rec is not None:
             out.append(rec)
+            # a change-in-cash calc group is judged by cf_parts_eq_change, never by a plain sum of the face
+            # (which would add the change subtotals in again)
+            for r in out:
+                if (
+                    rec["ok"]
+                    and not r["ok"]
+                    and r["check_id"].startswith("calc:")
+                    and CF_CHANGE_RE.match(r["detail"]["parent"])
+                ):
+                    r["ok"], r["detail"]["resolved_by"] = True, "cf_parts_eq_change"
     if stmt == "IS":
         gp = {t: p for (t, _v), p in col.items() if t in IS_GP[1:]}
         if len(gp) == 3:
@@ -431,20 +540,25 @@ def check_column(
                     "rhs": rhs,
                     "tol": tol,
                     "detail": {},
+                    "shared": any(p.shared for p in gp.values()),
                 }
             )
+    # a group or identity evaluated here only through a shared copy never adds a failure to the column
+    out = [r for r in out if not (r.pop("shared", False) and not r["ok"])]
     return out
 
 
 def face_column(
-    cf_face: list[tuple[int, str, str, bool, str]],
+    lines: list[tuple],
     col: dict[tuple[str, str], Print],
     values: dict[tuple[str, date, int], Print],
-    ddate: date,
+    ddate: date | None,
 ) -> list[FaceLine]:
+    """lines: (report, tag, version, negating, label[, crdr]) of one statement. ddate: also take a value the filer
+    tagged as an instant at that date (cash-flow faces only)."""
     out = []
-    for report, tag, version, negating, label in cf_face:
-        pr = col.get((tag, version)) or values.get((tag, ddate, 0))
+    for report, tag, version, negating, label, *crdr in lines:
+        pr = col.get((tag, version)) or (values.get((tag, ddate, 0)) if ddate else None)
         out.append(
             FaceLine(
                 report,
@@ -453,6 +567,7 @@ def face_column(
                 pr.dcml if pr else None,
                 negating,
                 label,
+                crdr[0] if crdr else None,
             )
         )
     return out
@@ -601,13 +716,7 @@ def _cf_face(face: list[FaceLine], changes: list[Print]) -> dict[str, Any] | Non
                     subs.append(pr)
                     continue
                 tol = tol_of([*used, pr])
-                if v != 0 and (
-                    abs(v - running) <= tol
-                    or any(
-                        abs(v - sum(added[-k:], Decimal(0))) <= tol
-                        for k in range(2, len(added) + 1)
-                    )
-                ):
+                if _is_subtotal(v, running, added, tol):
                     continue
                 used.append(pr)
                 added.append(v)
@@ -697,6 +806,14 @@ NI_TOTAL, NI_NCI, NI_PARENT = (
     "NetIncomeLoss",
 )
 NI_TAGS = (NI_TOTAL, NI_PARENT)
+NCI_RE = re.compile(
+    r"(?i)(IncomeLoss|ProfitLoss|Earnings)\w*(Noncontrolling|MinorityInterest)"
+)
+NCI_NOT_RE = re.compile(r"(?i)Including|Before|PerShare|Comprehensive|EquityMethod")
+NI_DISC = (
+    "IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity",
+    "IncomeLossFromDiscontinuedOperationsNetOfTax",
+)
 CF_CASH_TOTAL = "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"
 BS_CASH = (
     "CashAndCashEquivalentsAtCarryingValue",
@@ -728,6 +845,59 @@ def _row(
     }
 
 
+def _nci_sets(lines: list[Print]) -> list[list[Print]]:
+    """The NCI lines an income statement prints, all together, or without the one that is the others' subtotal."""
+    if not lines:
+        return []
+    out = [lines]
+    for i, p in enumerate(lines):
+        rest = lines[:i] + lines[i + 1 :]
+        if len(rest) > 1 and p.value == sum((r.value for r in rest), Decimal(0)):
+            out.append(rest)
+    return out
+
+
+def _neg(p: Print) -> Print:
+    return Print(p.tag, p.version, -p.value, p.dcml, None)
+
+
+def _nci_lines(on: dict, values: dict, ddate: date, qtrs: int) -> list[Print]:
+    return [
+        values[(t, ddate, qtrs)]
+        for t in sorted(on.get("IS", ()))
+        if NCI_RE.search(t) and not NCI_NOT_RE.search(t) and (t, ddate, qtrs) in values
+    ]
+
+
+def _ni_rebuilt(
+    on: dict, values: dict, ddate: date, qtrs: int, cf: Print, parent: Print
+) -> dict[str, Any] | None:
+    """The cash-flow statement starts from total net income the income statement does not tag as ProfitLoss: parent
+    net income plus the NCI lines (BRT, RGLD, FLR), less discontinued operations when it starts from continuing."""
+    disc = next(
+        (
+            values[(t, ddate, qtrs)]
+            for t in NI_DISC
+            if t in on.get("IS", ()) and (t, ddate, qtrs) in values
+        ),
+        None,
+    )
+    sets = _nci_sets(_nci_lines(on, values, ddate, qtrs))
+    tries = [[parent, *s] for s in sets]
+    if disc is not None and disc.value != 0:
+        tries += [[parent, *s, _neg(disc)] for s in [*sets, []]]
+    for terms in tries:
+        row = _row(
+            "cross_cf_ni_eq_is_ni",
+            cf,
+            terms,
+            {"cf_tag": cf.tag, "is_tags": [p.tag for p in terms]},
+        )
+        if row["ok"]:
+            return row
+    return None
+
+
 def check_ties(
     on: dict[str, set[str]], values: dict[tuple[str, date, int], Print]
 ) -> list[tuple[str, date, int, dict[str, Any]]]:
@@ -746,20 +916,25 @@ def check_ties(
         if qtrs > 0:
             total, nci, parent = v(NI_TOTAL, "IS"), v(NI_NCI, "IS"), v(NI_PARENT, "IS")
             if total and nci and parent:
-                nci_neg = Print(nci.tag, nci.version, -nci.value, nci.dcml, None)
-                out.append(
-                    (
-                        "IS",
-                        ddate,
-                        qtrs,
-                        _row(
+                row = _row(
+                    "is_ni_total_minus_nci_eq_parent",
+                    parent,
+                    [total, _neg(nci)],
+                    {},
+                )
+                if not row["ok"]:
+                    # redeemable and other NCI lines are deducted too (UDR, KKR)
+                    for lines_ in _nci_sets(_nci_lines(on, values, ddate, qtrs)):
+                        alt = _row(
                             "is_ni_total_minus_nci_eq_parent",
                             parent,
-                            [total, nci_neg],
-                            {},
-                        ),
-                    )
-                )
+                            [total, *map(_neg, lines_)],
+                            {"nci_tags": [p.tag for p in lines_]},
+                        )
+                        if alt["ok"]:
+                            row = alt
+                            break
+                out.append(("IS", ddate, qtrs, row))
             for tag in NI_TAGS:
                 cf = v(tag, "CF")
                 if cf is None:
@@ -767,19 +942,16 @@ def check_ties(
                 is_ = [p for t in NI_TAGS if (p := v(t, "IS")) is not None]
                 if is_:
                     best = min(is_, key=lambda p: abs(p.value - cf.value))
-                    out.append(
-                        (
-                            "CF",
-                            ddate,
-                            qtrs,
-                            _row(
-                                "cross_cf_ni_eq_is_ni",
-                                cf,
-                                [best],
-                                {"cf_tag": tag, "is_tag": best.tag},
-                            ),
-                        )
+                    row = _row(
+                        "cross_cf_ni_eq_is_ni",
+                        cf,
+                        [best],
+                        {"cf_tag": tag, "is_tag": best.tag},
                     )
+                    own = v(NI_PARENT, "IS")
+                    if not row["ok"] and tag == NI_TOTAL and own:
+                        row = _ni_rebuilt(on, values, ddate, qtrs, cf, own) or row
+                    out.append(("CF", ddate, qtrs, row))
                 break
         else:
             cf_total = v(CF_CASH_TOTAL, "CF")
@@ -877,7 +1049,7 @@ def apply_corrections(
                 continue
             for (t, ver), pr in list(col.items()):
                 if t == tag and pr.value == c.xbrl_value:
-                    npr = Print(t, ver, c.printed_value, pr.dcml, pr.line)
+                    npr = Print(t, ver, c.printed_value, pr.dcml, pr.line, pr.shared)
                     col[(t, ver)] = npr
                     data.get("alts", {}).get(key, {})[(t, ver)] = [c.printed_value]
                     data["values"][(t, key[1], qtrs)] = npr
@@ -894,13 +1066,57 @@ def check_filing(
     carries them in detail['filer_xbrl_corrections'] (accession, tag, xbrl and printed value, evidence)."""
     rows, counts = filing_check_rows(conn, filing_id)
     if write:
-        _replace_rows(conn, filing_id, rows)
+        with conn.cursor() as cur:
+            cur.execute(
+                "select id, accession, fsn_set, src_sha256 from fsn.filing where id = %s",
+                (filing_id,),
+            )
+            meta = cur.fetchall()
+        stamp = check_stamp(*meta[0][1:]) if meta else None
+        _replace_rows(conn, filing_id, rows, stamp)
     return counts
 
 
-def _replace_rows(conn: psycopg.Connection, filing_id: int, rows: list[tuple]) -> None:
-    import json
+# The code whose output a stored row is. Its hash is part of every row's stamp (detail->>'stamp'), so a change to any
+# of them makes every stored row stale. The syntax tree is hashed: a comment or formatting edit does not.
+CHECKER_SOURCES = (
+    "fsn_store/checks.py",
+    "fsn_store/stmt_effective.py",
+    "common/filer_xbrl_errors.py",
+    "common/fsn_dropped_facts.py",
+)
 
+
+@lru_cache(maxsize=1)
+def checker_version() -> str:
+    root = Path(__file__).resolve().parents[1]
+    h = hashlib.sha256()
+    for rel in CHECKER_SOURCES:
+        h.update(ast.dump(ast.parse((root / rel).read_text())).encode())
+    return h.hexdigest()
+
+
+def check_stamp(accession: str, fsn_set: str, src_sha256: str | None) -> str:
+    """What a filing's check rows were computed from: the checker code, the FSN extract the filing was loaded from and
+    this filing's own rows of the two correction registers. Rows with another stamp (or none) are stale. A reload of
+    the filing deletes its rows (cascade); a job adding values to a loaded filing removes the stamp (dim_note)."""
+    inputs = [
+        checker_version(),
+        fsn_set,
+        src_sha256,
+        [c.as_detail() for c in fxe.for_accession(accession)],
+        [f.as_detail() for f in fdf.for_accession(accession)],
+    ]
+    return hashlib.sha256(
+        json.dumps(inputs, sort_keys=True, default=str).encode()
+    ).hexdigest()[:16]
+
+
+def _replace_rows(
+    conn: psycopg.Connection, filing_id: int, rows: list[tuple], stamp: str | None
+) -> None:
+    if stamp:
+        rows = [(*r[:-1], {**r[-1], "stamp": stamp}) for r in rows]
     with conn.cursor() as cur:
         cur.execute("delete from fsn.filing_check where filing_id = %s", (filing_id,))
         cur.executemany(
@@ -945,10 +1161,11 @@ def filing_check_rows(
             data["stmt_of"],
             data.get("alts", {}).get(key),
             data.get("members", {}).get(key),
-            (
-                face_column(data["cf_face"], col, data["values"], ddate)
-                if stmt == "CF"
-                else None
+            face_column(
+                data["faces"].get(stmt, []),
+                col,
+                data["values"],
+                ddate if stmt == "CF" else None,
             ),
         ):
             rows.append(
@@ -1017,36 +1234,67 @@ def _verdicts(rows) -> dict[tuple, tuple[bool, tuple[str, ...]]]:
 
 
 def refresh_company(
-    conn: psycopg.Connection, company_id: int, *, apply: bool = False
+    conn: psycopg.Connection,
+    company_id: int,
+    *,
+    apply: bool = False,
+    full: bool = False,
 ) -> dict[str, int]:
-    """Re-run the checker over a company's stored filings and replace only the filings whose verdicts changed.
+    """Re-run the checker over a company's STALE filings and replace their check rows.
 
     fsn.filing_check was written once, at FSN load, by the checker of that day; the per-company flow never re-ran
     it, so a checker improvement (e.g. the filer's own calc tree for cf_parts_eq_change, with FX, restricted cash
     and discontinued flows inside it) never reached the stored rows the proof reads: 5,562 cf_parts_eq_change
-    rows failed under the old fallback, ~2,000 top-1,000 cells OPEN on them (2026-12-21). Idempotent: a filing
-    whose (stmt, ddate, qtrs, check_id) -> ok set is unchanged is not written. Returns counts, including
-    fail_to_ok / ok_to_fail per check so a dry run shows what a refresh would move."""
+    rows failed under the old fallback, ~2,000 top-1,000 cells OPEN on them (2026-12-21).
+
+    Stale = the filing prints a statement and has no check row, or a row whose stamp is not the current check_stamp (older checker, newer
+    FSN extract or correction rows, or rows written before stamps). A company with no stale filing costs two queries
+    and writes nothing. `full` re-checks every filing. Returns counts, including fail_to_ok / ok_to_fail per check so
+    a dry run shows what a refresh would move."""
     with conn.cursor() as cur:
         cur.execute(
-            "select id from fsn.filing where company_id = %s order by accepted",
+            "select id, accession, fsn_set, src_sha256 from fsn.filing where company_id = %s order by accepted",
             (company_id,),
         )
-        ids = [r[0] for r in cur.fetchall()]
+        filings = cur.fetchall()
         cur.execute(
-            "select c.filing_id, c.stmt, c.ddate, c.qtrs, c.check_id, c.ok, c.detail from fsn.filing_check c "
-            "join fsn.filing f on f.id = c.filing_id where f.company_id = %s",
+            "select c.filing_id, c.detail->>'stamp' from fsn.filing_check c "
+            "join fsn.filing f on f.id = c.filing_id where f.company_id = %s group by 1, 2",
             (company_id,),
         )
+        held: dict[int, set] = defaultdict(set)
+        for fid, got in cur.fetchall():
+            held[fid].add(got)
+        stamps = {fid: check_stamp(acc, fs, sha) for fid, acc, fs, sha in filings}
+        ids = [fid for fid in stamps if full or held.get(fid) != {stamps[fid]}]
+        unchecked = [fid for fid in ids if fid not in held]
+        if unchecked and not full:
+            # a filing with no statement line (a 10-K/A of Part III only) gives no check row: not stale for lack of one
+            cur.execute(
+                "select distinct filing_id from fsn.line where filing_id = any(%s) and stmt in ('IS', 'BS', 'CF', 'CI')",
+                (unchecked,),
+            )
+            printed = {r[0] for r in cur.fetchall()}
+            ids = [fid for fid in ids if fid in held or fid in printed]
         stored: dict[int, dict[tuple, tuple[bool, tuple[str, ...]]]] = defaultdict(dict)
-        for fid, stmt, dd, q, cid, ok, det in cur.fetchall():
-            stored[fid][(stmt, str(dd), int(q), cid)] = (bool(ok), _kids(det))
+        if ids:
+            cur.execute(
+                "select filing_id, stmt, ddate, qtrs, check_id, ok, detail from fsn.filing_check "
+                "where filing_id = any(%s)",
+                (ids,),
+            )
+            for fid, stmt, dd, q, cid, ok, det in cur.fetchall():
+                stored[fid][(stmt, str(dd), int(q), cid)] = (bool(ok), _kids(det))
     out: dict[str, int] = defaultdict(int)
-    out["filings"] = len(ids)
+    out["filings"] = len(filings)
+    out["filings_stale"] = len(ids)
     for fid in ids:
         rows, _ = filing_check_rows(conn, fid)
         new = _verdicts(rows)
         old = stored.get(fid, {})
+        # a stale filing is rewritten even with equal verdicts: lhs / rhs / tol and the stamp are stored too
+        if apply and (rows or old):
+            _replace_rows(conn, fid, rows, stamps[fid])
         if new == old:
             continue
         out["filings_changed"] += 1
@@ -1061,8 +1309,6 @@ def refresh_company(
                 out["added" if b else f"added_fail:{k[3].split(':')[0]}"] += 1
             elif b is None and a is not None:
                 out["removed"] += 1
-        if apply:
-            _replace_rows(conn, fid, rows)
     return dict(out)
 
 
@@ -1070,19 +1316,21 @@ def main(argv: list[str] | None = None) -> int:
     """python -m scrooner_pipeline.fsn_store.checks --company-ids 1,2 [--apply]: refresh stale filing checks
     (dry run by default: prints what would move). One transaction per company."""
     import argparse
-    import json
     import os
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--company-ids", required=True)
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument(
+        "--full", action="store_true", help="re-check every filing, not only stale ones"
+    )
     ap.add_argument("--statement-timeout", default="10min")
     a = ap.parse_args(argv)
     dsn = os.environ.get("SCROONER_DATABASE_URL") or os.environ["DATABASE_URL"]
     with psycopg.connect(dsn) as conn:
         conn.execute(f"set statement_timeout = '{a.statement_timeout}'")
         for cid in [int(x) for x in a.company_ids.split(",") if x.strip()]:
-            got = refresh_company(conn, cid, apply=a.apply)
+            got = refresh_company(conn, cid, apply=a.apply, full=a.full)
             conn.commit()
             print(f"filing-check refresh {cid}: " + json.dumps(got, sort_keys=True))
     return 0

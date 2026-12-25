@@ -23,7 +23,8 @@ def _build(tmp_path):
     return json.loads(out.strip().splitlines()[-1]), cards
 
 
-def test_build_writes_the_library_with_the_db_columns(tmp_path):
+def test_build_writes_the_library_with_the_db_columns(tmp_path, need_resolver):
+    need_resolver()
     cov, cards = _build(tmp_path)
     assert cov['rows'] > 0 and 0 <= cov['coverage_pct'] <= 100
     rows = list(csv.DictReader(open(tmp_path / 'library.csv')))
@@ -44,7 +45,8 @@ def test_build_writes_the_library_with_the_db_columns(tmp_path):
     assert 'capex:positive' in by['PaymentsToAcquirePropertyPlantAndEquipment']['polarity'].split(';')
 
 
-def test_every_hand_written_card_gets_a_generated_block_and_keeps_its_prose(tmp_path):
+def test_every_hand_written_card_gets_a_generated_block_and_keeps_its_prose(tmp_path, need_resolver):
+    need_resolver()
     cov, cards = _build(tmp_path)
     for name in sorted(os.listdir(CARDS)):
         if not name.endswith('.md'):
@@ -110,8 +112,9 @@ def test_version_check_fails_when_the_library_is_older_than_the_resolver(tmp_pat
     assert B.version_number('resolver-all110-.100') == 100 and B.version_number('dev') is None
 
 
-def test_committed_library_is_built_for_the_newest_resolver_version():
+def test_committed_library_is_built_for_the_newest_resolver_version(need_resolver):
     """The CI gate (also `build_library.py --check-version`): every resolver release rebuilds the library."""
+    need_resolver()
     assert B.check_version() == ''
 
 
