@@ -136,7 +136,7 @@ NET_REVENUE_LB = re.compile(r'(?i)\b(net\s+(sales|revenues?)|(sales|revenues?),?
 
 
 def net_of_excise(is_, rev):
-    """X219 (founder 2026-12-25, Canopy FY2024 10-K 0000950170-24-066240 R4: 'Revenue' 343,934, 'Excise taxes' 46,788, 'Net revenue'
+    """X227 (founder 2026-12-25, Canopy FY2024 10-K 0000950170-24-066240 R4: 'Revenue' 343,934, 'Excise taxes' 46,788, 'Net revenue'
     297,146): when the face prints a gross revenue line, then only excise / sales-tax lines, then a net revenue line equal to the
     gross less those taxes, the net line is revenue. Position and arithmetic on the face; no calc arc needed."""
     after = [l for l in is_ if l['val'] is not None and l['ln'] > rev['ln']]
@@ -392,14 +392,14 @@ def resolve(f):
             and any(l['val'] is not None and l['ln'] < rev['ln'] and re.match(r'(?i)^(total )?interest (and dividend )?income\s*$', (l['lb'] or '').strip()) and l['val'] > rev['val'] for l in is_)):
         put('revenue', 'combined', [], None, f"the top line is '{rev['lb']}', net of interest expense, and the statement prints gross interest income above it with no noninterest income: whether revenue is the net or the gross figure is not decided")
         rev = None
-    gross = None   # X219
+    gross = None   # X227
     if rev is not None:
         net = net_of_excise(is_, rev)
         if net is not None: gross, rev = rev, net
     if rev is None and bank_parts:
         put('revenue', 'component_sum', [dict(node(n, ''), st='IS') for n in bank_parts], sum(n['val'] for n in bank_parts), 'bank IS without a revenue total: net interest income + noninterest income')
     if rev is not None:
-        put('revenue', 'mapped', [dict(node(rev, ''), st='IS')], rev['val'], (f"X219: net of the excise taxes printed under line {gross['ln']}; " if gross else '') + f"IS line {rev['ln']}: top line" + next((f", +1 child of {p['tag']}" for p in (gp, oi) if p is not None and (rev['tag'], 1) in [(c, 1) for c, w in kids(p['tag']) if w > 0]), ''))
+        put('revenue', 'mapped', [dict(node(rev, ''), st='IS')], rev['val'], (f"X227: net of the excise taxes printed under line {gross['ln']}; " if gross else '') + f"IS line {rev['ln']}: top line" + next((f", +1 child of {p['tag']}" for p in (gp, oi) if p is not None and (rev['tag'], 1) in [(c, 1) for c, w in kids(p['tag']) if w > 0]), ''))
     if oi is not None:
         put('operating_income', 'mapped', [dict(node(oi, ''), st='IS')], oi['val'], f"IS line {oi['ln']}")
         k = kids(oi['tag']); top = {gp['tag']} if gp is not None else ({rev['tag']} if rev is not None else set())

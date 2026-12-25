@@ -1,7 +1,7 @@
-"""Resolver rule X219: a printed gross revenue, then the excise taxes, then net revenue: the net line is revenue.
+"""Resolver rule X227: a printed gross revenue, then the excise taxes, then net revenue: the net line is revenue.
 Fixtures: Canopy Growth (CIK 1737927) income statements R4.htm, CAD in thousands as printed, read from sec.gov 2026-12-25:
 FY2026 10-K 0001193125-26-270260 (latest) and FY2024 10-K 0000950170-24-066240 (the year served gross before the rule).
-Elements and labels as the R pages print them. Run: python3 -m pytest data-team/tags/line_map/tools/test_x219_net_of_excise.py.
+Elements and labels as the R pages print them. Run: python3 -m pytest data-team/tags/line_map/tools/test_x227_net_of_excise.py.
 Mutation-checked: with net_of_excise returning None both Canopy tests fail on the gross figure."""
 
 import os
@@ -39,7 +39,7 @@ def _canopy(gross, tax, net, cogs, gm):
 
 def test_canopy_latest_10k_serves_net_revenue():
     r = _revenue(_canopy(346827, 62224, 284603, 214933, 69670))
-    assert (r["tags"], r["value"]) == (NET, D(284603000)) and "X219" in r["path"], r
+    assert (r["tags"], r["value"]) == (NET, D(284603000)) and "X227" in r["path"], r
 
 
 def test_canopy_fy2024_10k_serves_net_revenue():
