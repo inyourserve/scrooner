@@ -3418,6 +3418,81 @@ def test_sweep_folds_a_dead_letter_into_an_item_queued_before_it(
     assert conn.execute("select count(*) from ops.work_item").fetchone()[0] == 2
 
 
+def _apply_0155(conn):
+    name = "0155_work_item_refused_superseded_status.sql"
+    path = next(p for p in (DB / "pending" / name, DB / "migrations" / name) if p.is_file())
+    conn.execute(path.read_text())
+
+
+def _queued(conn, cik, status="pending", error_class=None):
+    return conn.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, error_class) "
+        "values (%s, 3, '{rule_version}', '{}', md5(%s) || md5(%s), %s, %s) returning id",
+        (cik, cik + status, cik, status, error_class),
+    ).fetchone()[0]
+
+
+def _status(conn, wid):
+    return conn.execute(
+        "select status from ops.work_item where id = %s", (wid,)
+    ).fetchone()[0]
+
+
+@pytest.mark.parametrize("applied", [False, True])
+def test_refusals_and_folded_items_get_their_own_status_once_0155_is_applied(
+    conn, applied
+):
+    """2026-12-25: 70 of 263 'dead' rows were refusals and folded items. Before the migration the code still writes dead."""
+    if applied:
+        _apply_0155(conn)
+    refused, folded = ("refused", "superseded") if applied else ("dead", "dead")
+    # a permanent refusal in a worker
+    wid = _queued(conn, "1")
+    item = worker.claim(conn, who="w")
+    out = worker.fail(conn, item, worker.Permanent("no ticker", "cohort_no_ticker"), 3)
+    assert out == refused and _status(conn, wid) == refused
+    assert (
+        conn.execute("select count(*) from ops.work_dead_letter").fetchone()[0] == 1
+    )  # the dead letter is kept as before
+    # an excluded company retired by the planner
+    wid = _queued(conn, "2")
+    planner.retire_excluded(conn, {"2": "excluded: trust"})
+    assert _status(conn, wid) == refused
+    # an item folded into the queued one
+    running = _queued(conn, "3")
+    item = worker.claim(conn, who="w")
+    assert item.id == running
+    _queued(conn, "3", "blocked_on_ingest")
+    assert (
+        worker.fail(conn, item, worker.Transient("pooler"), 3, backoff_base=0)
+        == "superseded"
+    )
+    assert _status(conn, running) == folded
+    # an ordinary permanent error stays dead
+    wid = _queued(conn, "10")
+    item = worker.claim(conn, who="w", ciks=["10"])
+    assert worker.fail(conn, item, worker.Permanent("bug", "worker_bug"), 3) == "dead"
+
+
+def test_0155_moves_the_existing_rows(conn):
+    ids = [
+        _queued(conn, cik, "dead", cls)
+        for cik, cls in (
+            ("1", "cohort_excluded"),
+            ("2", "cohort_no_ticker"),
+            ("3", "superseded"),
+            ("10", "transient"),
+        )
+    ]
+    _apply_0155(conn)
+    assert [_status(conn, i) for i in ids] == [
+        "refused",
+        "refused",
+        "superseded",
+        "dead",
+    ]
+
+
 @pytest.mark.parametrize("write", ["checkpoint", "finish", "fail"])
 def test_a_worker_that_lost_its_lease_writes_nothing(conn, write):
     """A reaped item re-claimed by another worker: the first worker's late checkpoint, finish or failure is refused."""
