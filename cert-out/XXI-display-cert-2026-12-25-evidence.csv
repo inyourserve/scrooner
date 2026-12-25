@@ -1,0 +1,22 @@
+check,data_point,fiscal_year,result,served,filing,evidence
+shown,cash_and_equivalents,2025,MATCH,117702933,117702933.0000,Cash=117702933.0000@0001213900-26-037460#R3 (fsn reports R3)
+shown,total_liabilities,2025,MATCH,486809000.0000,486809000.0000,Liabilities=486809000.0000@0001628280-26-073570#R2 (fsn reports R2)
+shown,current_assets,2025,MATCH,118168734,118168734.0000,AssetsCurrent=118168734.0000@0001213900-26-037460#R3 (fsn reports R3)
+shown,current_liabilities,2025,MATCH,2481681,2481681.0000,LiabilitiesCurrent=2481681.0000@0001213900-26-037460#R3 (fsn reports R3)
+shown,total_assets,2025,MATCH,3926876543,3926876543.0000,Assets=3926876543.0000@0001213900-26-037460#R3 (fsn reports R3)
+shown,stockholders_equity,2025,MATCH,3440068271,3440068271.0000,"StockholdersEquity=3440068271.0000@0001213900-26-037460#R3 (fsn reports R3,R6)"
+shown,accounts_payable,2025,MATCH,2481681,2481681.0000,AccountsPayableAndAccruedLiabilitiesCurrent=2481681.0000@0001213900-26-037460#R3 (fsn reports R3)
+shown,shares_outstanding,2025,MATCH,651390912.0000,651390912.0000,CommonStockSharesOutstanding[ClassOfStock=CommonClassB]=304842759.0000@0001213900-26-037460#R4 (fsn reports R4); CommonStockSharesOutstanding[ClassOfStock=CommonClassA]=346548153.0000@0001213900-26-037460#R4 (fsn reports R4)
+total_debt,total_debt,2025,MATCH,484326591,484326591.0000,face {'ConvertibleLongTermNotesPayable': Decimal('484326591.0000')}; lease no lease facts
+draw_check,cash_and_equivalents,2025,AUTO_MATCH,,117702933.0000,"family; verified_by machine; tier 2: Cash=117702933.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,total_liabilities,2025,AUTO_MATCH,,486809000.0000,"family; verified_by machine; tier 1: Liabilities=486809000.0000 (dcml -3, 2025-12-31, qtrs 0)"
+draw_check,current_assets,2025,AUTO_MATCH,,118168734.0000,"family; verified_by machine; tier 1: AssetsCurrent=118168734.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,current_liabilities,2025,AUTO_MATCH,,2481681.0000,"family; verified_by machine; tier 1: LiabilitiesCurrent=2481681.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,total_assets,2025,AUTO_MATCH,,3926876543.0000,"family; verified_by machine; tier 1: Assets=3926876543.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,stockholders_equity,2025,AUTO_MATCH,,3440068271.0000,"family; verified_by machine; tier 1: StockholdersEquity=3440068271.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,accounts_payable,2025,AUTO_MATCH,,2481681.0000,"label; verified_by machine; line 'Accounts payable and accrued expenses': AccountsPayableAndAccruedLiabilitiesCurrent=2481681.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,shares_outstanding,2025,NEEDS_READ,,651390912.0000,parts; verified_by pending_read; no second share count to check the scale against (draw_check@11): read the filing; was parts match
+hidden_row,accounts_receivable,*,INFO,,,"no presented, undimensioned, annual ['AccountsAndOtherReceivablesNetCurrent', 'AccountsNotesAndLoansReceivableNetCurrent', 'AccountsReceivableNet', 'AccountsReceivableNetCurrent', 'PremiumsReceivableAtCarryingValue', 'ReceivablesNetCurrent'] fact at a display-year end in any periodic filing"
+hidden_row,goodwill,*,INFO,,,"no presented, undimensioned, annual ['Goodwill'] fact at a display-year end in any periodic filing"
+hidden_row,inventory,*,INFO,,,"no presented, undimensioned, annual ['InventoryNet'] fact at a display-year end in any periodic filing"
+hidden_row,ppe_net,*,INFO,,,"no presented, undimensioned, annual ['PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization', 'PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetExcludingLessorAssetUnderOperatingLeaseAfterAccumulatedDepreciationAndAmortization', 'PropertyPlantAndEquipmentNet', 'PublicUtilitiesPropertyPlantAndEquipmentNet', 'RealEstateInvestmentPropertyNet'] fact at a display-year end in any periodic filing"

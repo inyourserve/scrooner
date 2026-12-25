@@ -1,0 +1,68 @@
+check,data_point,fiscal_year,result,served,filing,evidence
+shown,stockholders_equity,2025,MATCH,-4168118,4168118.0000,"StockholdersEquity=-4168118.0000@0001477932-26-000781#R2 (fsn reports R2,R5)"
+shown,cash_and_equivalents,2025,MATCH,485927,485927.0000,"CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents=485927.0000@0001477932-26-000781#R2 (fsn reports R2,R6)"
+shown,current_assets,2025,MATCH,560177,560177.0000,AssetsCurrent=560177.0000@0001477932-26-000781#R2 (fsn reports R2)
+shown,total_liabilities,2025,MATCH,4728295,4728295.0000,Liabilities=4728295.0000@0001477932-26-000781#R2 (fsn reports R2)
+shown,total_assets,2025,MATCH,116586383,116586383.0000,Assets=116586383.0000@0001477932-26-000781#R2 (fsn reports R2)
+shown,current_liabilities,2025,MATCH,128295,128295.0000,LiabilitiesCurrent=128295.0000@0001477932-26-000781#R2 (fsn reports R2)
+shown,accounts_payable,2025,MATCH,6193,6193.0000,AccountsPayableAndAccruedLiabilitiesCurrent=6193.0000@0001477932-26-000781#R2 (fsn reports R2)
+shown,shares_outstanding,2025,MATCH,8386666.0000,8386666.0000,CommonStockSharesOutstanding[ClassOfStock=CommonClassA]=360000.0000@0001477932-26-000781#R3 (fsn reports R3); CommonStockSharesOutstanding[ClassOfStock=CommonClassB]=3833333.0000@0001477932-26-000781#R3 (fsn reports R3); CommonStockSharesOutstanding[ClassOfStock=ClassBOrdinaryShares]=3833333.0000@0001477932-26-000781#R3 (fsn reports R3); CommonStockSharesOutstanding[ClassOfStock=ClassAOrdinaryShares]=360000.0000@0001477932-26-000781#R3 (fsn reports R3)
+shown,cfo,2025,MATCH,-444357,444357.0000,NetCashProvidedByUsedInOperatingActivities=-444357.0000@0001477932-26-000781#R6 (fsn reports R6)
+shown,cash_flow_financing,2025,MATCH,115800975,115800975.0000,NetCashProvidedByUsedInFinancingActivities=115800975.0000@0001477932-26-000781#R6 (fsn reports R6)
+shown,cash_flow_investing,2025,MATCH,-115000000,115000000.0000,NetCashProvidedByUsedInInvestingActivities=-115000000.0000@0001477932-26-000781#R6 (fsn reports R6)
+shown,cf_ap_change,2025,MATCH,-9934,9934.0000,IncreaseDecreaseInAccountsPayableAndAccruedLiabilities=-9934.0000@0001477932-26-000781#R6 (fsn reports R6)
+shown,sga_expense,2025,MATCH,360173,360173.0000,GeneralAndAdministrativeExpense=360173.0000@0001477932-26-000781#R4 (fsn reports R4)
+shown,operating_income,2025,MATCH,-360173,360173.0000,OperatingIncomeLoss=-360173.0000@0001477932-26-000781#R4 (fsn reports R4)
+shown,diluted_eps,2025,MATCH,0.1000,0.1000,EarningsPerShareBasicAndDiluted=0.1000@0001477932-26-000781#R4 (fsn reports R4)
+shown,income_tax_expense,2025,MATCH,0,0.0000,IncomeTaxExpenseBenefit=0.0000@0001477932-26-000781#R4 (fsn reports R4)
+shown,basic_eps,2025,MATCH,0.1000,0.1000,EarningsPerShareBasicAndDiluted=0.1000@0001477932-26-000781#R4 (fsn reports R4)
+shown,net_income,2025,MATCH,666033,666033.0000,"NetIncomeLoss=666033.0000@0001477932-26-000781#R4 (fsn reports R4,R5)"
+shown,income_before_tax,2025,MATCH,666033,666033.0000,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=666033.0000@0001477932-26-000781#R4 (fsn reports R4)
+shown,revenue,2025,MATCH,360173,360173.0000,GeneralAndAdministrativeExpense=360173.0000@0001477932-26-000781#R4 (fsn reports R4)
+shown,interest_income,2025,MATCH,1026206,1026206.0000,"InvestmentIncomeInterest=1026206.0000@0001477932-26-000781#R4 (fsn reports R4,R6)"
+total_debt,total_debt,2025,REVIEW,94360.0000,0,face {}; lease no lease facts
+draw_check,stockholders_equity,2025,AUTO_MATCH,,-4168118.0000,"family; verified_by machine; tier 1: StockholdersEquity=-4168118.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,cash_and_equivalents,2025,AUTO_MATCH,,485927.0000,"family; verified_by machine; tier 2: CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents=485927.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,current_assets,2025,AUTO_MATCH,,560177.0000,"family; verified_by machine; tier 1: AssetsCurrent=560177.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,total_liabilities,2025,AUTO_MATCH,,4728295.0000,"family; verified_by machine; tier 1: Liabilities=4728295.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,total_assets,2025,AUTO_MATCH,,116586383.0000,"family; verified_by machine; tier 1: Assets=116586383.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,current_liabilities,2025,AUTO_MATCH,,128295.0000,"family; verified_by machine; tier 1: LiabilitiesCurrent=128295.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,accounts_payable,2025,AUTO_MATCH,,6193.0000,"label; verified_by machine; line 'Accounts payable and accrued expenses': AccountsPayableAndAccruedLiabilitiesCurrent=6193.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,shares_outstanding,2025,NEEDS_READ,,8386666.0000,parts; verified_by pending_read; temporary-equity shares exist beside the share count (draw_check@11): read the filing; was parts match
+draw_check,cfo,2025,AUTO_MATCH,,-444357.0000,"family; verified_by machine; tier 1: NetCashProvidedByUsedInOperatingActivities=-444357.0000 (dcml 0, 2025-12-31, qtrs 4)"
+draw_check,cash_flow_financing,2025,AUTO_MATCH,,115800975.0000,"family; verified_by machine; tier 1: NetCashProvidedByUsedInFinancingActivities=115800975.0000 (dcml 0, 2025-12-31, qtrs 4)"
+draw_check,cash_flow_investing,2025,AUTO_MATCH,,-115000000.0000,"family; verified_by machine; tier 1: NetCashProvidedByUsedInInvestingActivities=-115000000.0000 (dcml 0, 2025-12-31, qtrs 4)"
+draw_check,cf_ap_change,2025,AUTO_MATCH,,-9934.0000,"label; verified_by machine; line 'Accounts payable and accrued expenses': IncreaseDecreaseInAccountsPayableAndAccruedLiabilities=-9934.0000 (dcml 0, 2025-12-31, qtrs 4)"
+draw_check,sga_expense,2025,AUTO_MATCH,,360173.0000,"family; verified_by machine; tier 2: GeneralAndAdministrativeExpense=360173.0000 (dcml 0, 2025-12-31, qtrs 4)"
+draw_check,operating_income,2025,AUTO_MATCH,,-360173.0000,"family; verified_by machine; tier 1: OperatingIncomeLoss=-360173.0000 (dcml 0, 2025-12-31, qtrs 4)"
+draw_check,diluted_eps,2025,NEEDS_READ,,0.1000,family; verified_by pending_read; weighted shares x EPS cannot be checked against net income (draw_check@11): read the filing; was family match
+draw_check,income_tax_expense,2025,AUTO_MATCH,,0.0000,"family; verified_by machine; tier 1: IncomeTaxExpenseBenefit=0.0000 (dcml 0, 2025-12-31, qtrs 4)"
+draw_check,basic_eps,2025,NEEDS_READ,,0.1000,family; verified_by pending_read; weighted shares x EPS cannot be checked against net income (draw_check@11): read the filing; was family match
+draw_check,net_income,2025,AUTO_MATCH,,666033.0000,"family; verified_by machine; tier 1: NetIncomeLoss=666033.0000 (dcml 0, 2025-12-31, qtrs 4)"
+draw_check,income_before_tax,2025,AUTO_MATCH,,666033.0000,"family; verified_by machine; tier 1: IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=666033.0000 (dcml 0, 2025-12-31, qtrs 4)"
+draw_check,revenue,2025,NEEDS_READ,,,"family; verified_by read:Ritwik (cloud) approver session_01GLmSDz8UUfjBrVex2j8ugb; no fact of the checker's revenue family at 2025-12-31 in 0001477932-26-000781 (custom, dimensioned or note-only line): read the filing"
+draw_check,interest_income,2025,AUTO_MATCH,,1026206.0000,"label; verified_by machine; line 'Interest earned on investments held in Trust Account': InvestmentIncomeInterest=1026206.0000 (dcml 0, 2025-12-31, qtrs 4)"
+hidden_row,accounts_receivable,*,INFO,,,"no presented, undimensioned, annual ['AccountsAndOtherReceivablesNetCurrent', 'AccountsNotesAndLoansReceivableNetCurrent', 'AccountsReceivableNet', 'AccountsReceivableNetCurrent', 'PremiumsReceivableAtCarryingValue', 'ReceivablesNetCurrent'] fact at a display-year end in any periodic filing"
+hidden_row,amortization_of_intangibles,*,INFO,,,"no presented, undimensioned, annual ['AmortizationOfIntangibleAssets'] fact at a display-year end in any periodic filing"
+hidden_row,capex,*,INFO,,,"no presented, undimensioned, annual ['PaymentsToAcquireProductiveAssets', 'PaymentsToAcquirePropertyPlantAndEquipment'] fact at a display-year end in any periodic filing"
+hidden_row,cash_paid_for_income_taxes,*,REVIEW,,,no tag family on file for this data point: approver checks the filings by hand
+hidden_row,cash_paid_for_interest,*,REVIEW,,,no tag family on file for this data point: approver checks the filings by hand
+hidden_row,cf_ar_change,*,REVIEW,,,no tag family on file for this data point: approver checks the filings by hand
+hidden_row,cf_inventory_change,*,INFO,,,"no presented, undimensioned, annual ['IncreaseDecreaseInInventories'] fact at a display-year end in any periodic filing"
+hidden_row,comprehensive_income,*,INFO,,,"no presented, undimensioned, annual ['ComprehensiveIncomeNetOfTax'] fact at a display-year end in any periodic filing"
+hidden_row,cost_of_revenue,*,INFO,,,"no presented, undimensioned, annual ['CostOfGoodsAndServicesSold', 'CostOfRevenue'] fact at a display-year end in any periodic filing"
+hidden_row,depreciation_and_amortization,*,INFO,,,"no presented, undimensioned, annual ['DepreciationAmortizationAndAccretionNet', 'DepreciationAndAmortization', 'DepreciationDepletionAndAmortization'] fact at a display-year end in any periodic filing"
+hidden_row,dividends_paid,*,INFO,,,"no presented, undimensioned, annual ['PaymentsOfDividends', 'PaymentsOfDividendsCommonStock'] fact at a display-year end in any periodic filing"
+hidden_row,dividends_per_share,*,INFO,,,"no presented, undimensioned, annual ['CommonStockDividendsPerShareCashPaid', 'CommonStockDividendsPerShareDeclared'] fact at a display-year end in any periodic filing"
+hidden_row,goodwill,*,INFO,,,"no presented, undimensioned, annual ['Goodwill'] fact at a display-year end in any periodic filing"
+hidden_row,gross_profit,*,INFO,,,"no presented, undimensioned, annual ['GrossProfit'] fact at a display-year end in any periodic filing"
+hidden_row,interest_expense,*,INFO,,,"no presented, undimensioned, annual ['InterestAndDebtExpense', 'InterestExpense', 'InterestExpenseDebt', 'InterestExpenseNonoperating', 'InterestExpenseOperating'] fact at a display-year end in any periodic filing"
+hidden_row,inventory,*,INFO,,,"no presented, undimensioned, annual ['InventoryNet'] fact at a display-year end in any periodic filing"
+hidden_row,operating_expenses,*,INFO,,,"no presented, undimensioned, annual ['CostsAndExpenses', 'OperatingCostsAndExpenses', 'OperatingExpenses'] fact at a display-year end in any periodic filing"
+hidden_row,other_income_expense_net,*,INFO,,,"no presented, undimensioned, annual ['NonoperatingIncomeExpense', 'OtherNonoperatingIncomeExpense'] fact at a display-year end in any periodic filing"
+hidden_row,ppe_net,*,INFO,,,"no presented, undimensioned, annual ['PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization', 'PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetExcludingLessorAssetUnderOperatingLeaseAfterAccumulatedDepreciationAndAmortization', 'PropertyPlantAndEquipmentNet', 'PublicUtilitiesPropertyPlantAndEquipmentNet', 'RealEstateInvestmentPropertyNet'] fact at a display-year end in any periodic filing"
+hidden_row,research_and_development,*,INFO,,,"no presented, undimensioned, annual ['ResearchAndDevelopmentExpense'] fact at a display-year end in any periodic filing"
+hidden_row,sbc,*,INFO,,,"no presented, undimensioned, annual ['AllocatedShareBasedCompensationExpense', 'ShareBasedCompensation', 'ShareBasedCompensationArrangementByShareBasedPaymentAwardCompensationCost1'] fact at a display-year end in any periodic filing"
+hidden_row,share_buybacks,*,INFO,,,"no presented, undimensioned, annual ['PaymentsForRepurchaseOfCommonStock'] fact at a display-year end in any periodic filing"
+hidden_row,weighted_basic_shares,*,REVIEW,,,no tag family on file for this data point: approver checks the filings by hand
+hidden_row,weighted_diluted_shares,*,REVIEW,,,no tag family on file for this data point: approver checks the filings by hand

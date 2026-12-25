@@ -1,0 +1,22 @@
+check,data_point,fiscal_year,result,served,filing,evidence
+shown,total_liabilities,2025,MATCH,740748,740748.0000,Liabilities=740748.0000@0001493152-26-006447#R2 (fsn reports R2)
+shown,total_assets,2025,MATCH,70223492,70223492.0000,Assets=70223492.0000@0001493152-26-006447#R2 (fsn reports R2)
+shown,stockholders_equity,2025,MATCH,11258,11258.0000,"StockholdersEquity=11258.0000@0001493152-26-006447#R2 (fsn reports R2,R5)"
+shown,shares_outstanding,2025,MATCH,1928100,1928100.0000,CommonStockSharesOutstanding=1928100.0000@0001493152-26-006447#R3 (fsn reports R3)
+shown,cash_and_equivalents,2025,MATCH,692004,692004.0000,Cash=692004.0000@0001493152-26-006447#R2 (fsn reports R2)
+shown,current_assets,2025,MATCH,752006,752006.0000,AssetsCurrent=752006.0000@0001493152-26-006447#R2 (fsn reports R2)
+shown,current_liabilities,2025,MATCH,50748,50748.0000,LiabilitiesCurrent=50748.0000@0001493152-26-006447#R2 (fsn reports R2)
+draw_check,total_liabilities,2025,AUTO_MATCH,,740748.0000,"family; verified_by machine; tier 1: Liabilities=740748.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,total_assets,2025,AUTO_MATCH,,70223492.0000,"family; verified_by machine; tier 1: Assets=70223492.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,stockholders_equity,2025,AUTO_MATCH,,11258.0000,"family; verified_by machine; tier 1: StockholdersEquity=11258.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,shares_outstanding,2025,NEEDS_READ,,1928100.0000,family; verified_by pending_read; no second share count to check the scale against (draw_check@11): read the filing; was family match
+draw_check,cash_and_equivalents,2025,AUTO_MATCH,,692004.0000,"family; verified_by machine; tier 2: Cash=692004.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,current_assets,2025,AUTO_MATCH,,752006.0000,"family; verified_by machine; tier 1: AssetsCurrent=752006.0000 (dcml 0, 2025-12-31, qtrs 0)"
+draw_check,current_liabilities,2025,AUTO_MATCH,,50748.0000,"family; verified_by machine; tier 1: LiabilitiesCurrent=50748.0000 (dcml 0, 2025-12-31, qtrs 0)"
+restate,current_liabilities,2025,REVIEW,,,latest face-column filing 0001493152-26-050736 lacks LiabilitiesCurrent and no identity rebuilds the total: an approver reads the cell
+hidden_row,accounts_payable,*,INFO,,,"no presented, undimensioned, annual ['AccountsPayableCurrent', 'AccountsPayableCurrentAndNoncurrent', 'AccountsPayableTradeCurrent'] fact at a display-year end in any periodic filing"
+hidden_row,accounts_receivable,*,INFO,,,"no presented, undimensioned, annual ['AccountsAndOtherReceivablesNetCurrent', 'AccountsNotesAndLoansReceivableNetCurrent', 'AccountsReceivableNet', 'AccountsReceivableNetCurrent', 'PremiumsReceivableAtCarryingValue', 'ReceivablesNetCurrent'] fact at a display-year end in any periodic filing"
+hidden_row,goodwill,*,INFO,,,"no presented, undimensioned, annual ['Goodwill'] fact at a display-year end in any periodic filing"
+hidden_row,inventory,*,INFO,,,"no presented, undimensioned, annual ['InventoryNet'] fact at a display-year end in any periodic filing"
+hidden_row,ppe_net,*,INFO,,,"no presented, undimensioned, annual ['PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization', 'PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetExcludingLessorAssetUnderOperatingLeaseAfterAccumulatedDepreciationAndAmortization', 'PropertyPlantAndEquipmentNet', 'PublicUtilitiesPropertyPlantAndEquipmentNet', 'RealEstateInvestmentPropertyNet'] fact at a display-year end in any periodic filing"
+hidden_row,total_debt,*,INFO,,,"no presented, undimensioned, annual ['CapitalLeaseObligationsCurrent', 'CapitalLeaseObligationsNoncurrent', 'CommercialPaper', 'ConvertibleDebtCurrent', 'ConvertibleDebtNoncurrent', 'ConvertibleLongTermNotesPayable', 'ConvertibleNotesPayableCurrent', 'DebtAndCapitalLeaseObligations', 'DebtCurrent', 'FinanceLeaseLiabilityCurrent', 'FinanceLeaseLiabilityNoncurrent', 'LoansPayableCurrent', 'LongTermDebt', 'LongTermDebtAndCapitalLeaseObligations', 'LongTermDebtAndCapitalLeaseObligationsCurrent', 'LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities', 'LongTermDebtCurrent', 'LongTermDebtNoncurrent', 'LongTermLoansPayable', 'LongTermNotesPayable', 'NotesPayableCurrent', 'OtherShortTermBorrowings', 'SecuredDebt', 'SeniorLongTermNotes', 'SeniorNotes', 'SeniorNotesCurrent', 'ShortTermBorrowings', 'ShortTermDebt', 'UnsecuredLongTermDebt'] fact at a display-year end in any periodic filing"
