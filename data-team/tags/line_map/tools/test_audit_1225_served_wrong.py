@@ -96,3 +96,17 @@ def test_x204_other_income_inside_total_revenues_is_revenue():
 def test_x204_a_total_that_names_other_income_keeps_the_line():
     r = _eqh('Total revenues and other income')
     assert r['status'] == 'mapped' and r['value'] == D(516000000), r
+
+
+# ---- X205 SITE FY2019 10-K (0001650729-20-000004) R4 lines 6-8
+def test_x205_a_combined_expense_line_is_served_negative(monkeypatch):
+    import resolve_all
+    a = '0001650729-20-000004'
+    f = filing('IS', [(6, 'OperatingIncomeLoss', False, False, 'Operating income', 124900000),
+                      (7, 'InterestExpense', False, True, 'Interest and other non-operating expenses', 33400000),
+                      (8, 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', False, False, 'Income before taxes', 91500000)], a=a)
+    row = dict(accession=a, column='own', data_point='other_income_expense_net', status='combined', value='', flags='only_combined',
+               nodes='InterestExpense=33400000 [R7.htm:7]', why="'Interest and other non-operating expenses' holds interest")
+    monkeypatch.setattr(resolve_all, '_combined_line_label', lambda r: 'Interest and other non-operating expenses')
+    r = resolve_all.apply_combined_band_and_dividends([row], [f])[0]
+    assert r['status'] == 'mapped' and r['value'] == D(-33400000) and r['nodes'].startswith('-InterestExpense=33400000'), r

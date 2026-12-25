@@ -2598,7 +2598,30 @@ def _combined_badge(dp, label):
     return 'combined:' + label.replace('%', '%25').replace(';', '%3B').replace(',', '%2C')
 
 
-def apply_combined_band_and_dividends(rows):
+def band_line_sign(f, tag):
+    """X205 (population audit 2026-12-21, SITE FY2019: 'Interest and other non-operating expenses' 33,400, an expense, served
+    as +33,400 other income): the sign of a band line served whole is its effect on pretax, proven by operating income + the
+    signed band = pretax (cell_rules.band_signs). None when the filing cannot prove it and the element names an expense."""
+    from scrooner_pipeline.mapper import cell_rules
+    expense = bool(re.search(r'Expenses?$', tag) and 'Income' not in tag)
+    if f is not None:
+        L, arcs = parse(f)
+        b = resolve_is.band(L, arcs)
+        if b:
+            oi, pt, keep, _ = b
+            if any(l['tag'] == tag for l in keep):
+                wt = resolve_is.weights(arcs, pt['tag'], {l['tag']: l for l in face(L, 'IS') if l['val'] is not None})
+                bl = [cell_rules.BandLine(l['tag'], 'other', l['val'], wt.get(l['tag'])) for l in keep]
+                t = tol(oi['val'], pt['val'], *[l['val'] for l in keep])
+                signs, _n = cell_rules.band_signs(oi['val'], pt['val'], bl, t)
+                if abs(oi['val'] + sum(sg * l.value for sg, l in zip(signs, bl)) - pt['val']) <= t:
+                    return next(sg for sg, l in zip(signs, bl) if l.tag == tag)
+                if tag in wt: return wt[tag]
+    return None if expense else D(1)
+
+
+def apply_combined_band_and_dividends(rows, filings=()):
+    F = {f['a']: f for f in filings}
     served_ii = {(r['accession'], r.get('column') or 'own', t) for r in rows
                  if r['data_point'] == 'interest_income' and r.get('status') in ('mapped', 'component_sum')
                  for t in re.findall(r'(?:^|; )-?(\w+)(?:\[[^\]]*\])?=', (r.get('nodes') or '').split(' | why')[0])}
@@ -2619,8 +2642,10 @@ def apply_combined_band_and_dividends(rows):
             flags = (r.get('flags') or '').split(';')
             if 'dividends_incl_preferred' not in flags or tag != 'PaymentsOfDividends' or len(nodes) > 2: continue
             step = 'dividends_paid fallback 2'
+        sign = band_line_sign(F.get(r['accession']), tag) if dp == 'other_income_expense_net' else D(1)
+        if sign is None: continue   # an expense line whose effect on pretax the filing cannot prove stays combined (open)
         badge = _combined_badge(dp, label)
-        r.update(status='mapped', value=v, tags=tag, nodes=f"{tag}={standard_inputs._plain(v)} [{page}]",
+        r.update(status='mapped', value=sign * v, tags=tag, nodes=f"{'-' if sign < 0 else ''}{tag}={standard_inputs._plain(v)} [{page}]",
                  why=f"the only printed line holding {dp} is the combined line '{label}' ({tag}); served as that line with the badge "
                      f"{badge} (registry {step}, founder standard 2026-11-22, X141)")
         r['flags'] = ';'.join([x for x in (r.get('flags') or '').split(';')
@@ -3540,7 +3565,7 @@ if __name__ == '__main__':
     rows = apply_combined_ap_change(rows)   # X133 (.92)
     rows = apply_combined_working_capital_change(rows)   # X137 (.94)
     rows = apply_other_income_band(rows, filings)   # X134 (.93)
-    rows = apply_combined_band_and_dividends(rows)   # X141: after X134 (a band it can split is split first)
+    rows = apply_combined_band_and_dividends(rows, filings)   # X141: after X134 (a band it can split is split first)
     rows = apply_cash_less_restricted(rows, notefacts, filings)   # X135 (.93)
     rows = apply_cor_face_structure(rows, filings)   # X162 (.104): before X151, so the guard sees the corrected cost of revenue
     rows = apply_opex_structure_guard(rows, filings)   # X151 (.100): before X143 and the reads
