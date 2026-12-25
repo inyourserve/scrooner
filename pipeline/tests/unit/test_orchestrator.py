@@ -2846,3 +2846,27 @@ def test_stage_subprocess_timeout_is_capped_by_the_run_wall_clock(monkeypatch):
     assert stages._cap_timeout(6 * 3600) <= 600
     monkeypatch.setattr(stages, "WALL_DEADLINE", None)
     assert stages._cap_timeout(6 * 3600) == 6 * 3600
+
+
+def test_stale_resolve_concept_names_match_the_writer_and_never_import_settings():
+    """The plan job has no app settings env: importing mapper.company_tag_map_plan (common.config Settings) failed the whole
+    plan step (run 51745958010). Mutation: import _candidates inside producers -> the subprocess check fails; change the
+    alias list -> the parity check fails."""
+    import sys
+
+    from scrooner_pipeline.mapper.company_tag_map_plan import _candidates
+
+    for dp in ("revenue", "revenue_sanity", "total_assets", "goodwill", "diluted_eps"):
+        assert producers.concept_candidates(dp) == _candidates(dp)
+    code = (
+        "import sys; from scrooner_pipeline.orchestrator import producers; "
+        "sys.exit(1 if 'scrooner_pipeline.common.config' in sys.modules else 0)"
+    )
+    src = Path(producers.__file__).parents[2]
+    r = subprocess.run(
+        [sys.executable, "-c", code],
+        env={"PATH": "/usr/bin:/bin", "PYTHONPATH": str(src)},
+        capture_output=True,
+        text=True,
+    )
+    assert r.returncode == 0, r.stderr[-500:]

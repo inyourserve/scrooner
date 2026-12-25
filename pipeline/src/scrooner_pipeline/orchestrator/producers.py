@@ -369,6 +369,19 @@ def rank_band(rank: int) -> str:
     return f"{lo}+"
 
 
+# canonical_concept names a template data point is written under: the same list as mapper/company_tag_map_plan._candidates
+# (a parity test pins it). Not imported from there: that module loads common.config, whose Settings require env vars the
+# plan job does not set, so the import failed the whole plan step (run 51745958010, 2026-12-25).
+CONCEPT_ALIASES = {
+    "revenue": ["revenue_sanity_resolved"],
+    "revenue_sanity": ["revenue_sanity_resolved"],
+}
+
+
+def concept_candidates(dp: str) -> list[str]:
+    return [dp, dp + "_resolved", *CONCEPT_ALIASES.get(dp, [])]
+
+
 def resolver_served_points(ticker: str, root: Path = ROOT) -> set[str]:
     """Data points the company's current resolver file serves a value for, inside the data window (decision in
     SERVING_DECISIONS, value non-empty, period_end >= DATA_WINDOW_START). Empty when the file is absent."""
@@ -459,9 +472,6 @@ def stale_resolves(
     keyed on (template version, resolver rows sha, the missing data points), so a re-resolve that cannot close a gap with
     the same inputs is never planned again; a new resolver file, template or gap re-opens it. Rank order, at most `cap` NEW
     events per call. Returns {"stale", "events", "missing_points", "by_rank"} (stale counts every lagging member)."""
-    # concept names a data point is written under
-    from scrooner_pipeline.mapper.company_tag_map_plan import _candidates
-
     from .versions import resolver_rows_sha
 
     out: dict[str, Any] = {"stale": 0, "events": 0, "missing_points": 0, "by_rank": {}}
@@ -512,7 +522,9 @@ def stale_resolves(
         tv, dps = tmpl[m.company_id]
         names = have.get(m.company_id, set())
         want = set(dps) & resolver_served_points(m.ticker, root)
-        missing = sorted(d for d in want if not any(c in names for c in _candidates(d)))
+        missing = sorted(
+            d for d in want if not any(c in names for c in concept_candidates(d))
+        )
         changed = (
             value_drift(
                 stored.get(m.company_id, {}), resolver_fy_rows(m.ticker, root), set(dps)
@@ -554,8 +566,6 @@ def stale_resolves(
 def _stored_values(conn, ids, tmpl, chunk, timeout_ms):
     """company_id -> data_point -> [(period end, stored value)] for FY rows of canonical_fact, or None when the database has
     no value column / core.period (a bare test database): value drift is then not checked."""
-    from scrooner_pipeline.mapper.company_tag_map_plan import _candidates
-
     if (
         conn.execute("select to_regclass('core.period')").fetchone()[0] is None
         or not conn.execute(
@@ -565,7 +575,7 @@ def _stored_values(conn, ids, tmpl, chunk, timeout_ms):
     ):
         return None
     dps = sorted({d for _, (_, ds) in tmpl.items() for d in ds})
-    owner = {c: d for d in dps for c in _candidates(d)}
+    owner = {c: d for d in dps for c in concept_candidates(d)}
     out: dict[int, dict[str, list]] = {}
     for i in range(0, len(ids), chunk):
         for cid, name, end, value in _read_capped(
