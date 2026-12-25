@@ -1,7 +1,10 @@
 """Instance-sourced facts: dimensioned facts that exist only in a filing's XBRL instance (the FSN load drops facts that
 carry only a BalanceSheetLocationAxis member, so neither fsn.value nor core.fact has them). The evidence source is a
 committed file read from sec.gov instances (FILING-CHECKED): data-team/tags/line_map/_lease-locations-pre842-
-2026-11-14.csv (cik, adsh, instance, ddate, tag, balance_sheet_location_member, value, decimals).
+2026-11-14.csv (cik, adsh, instance, ddate, tag, balance_sheet_location_member, value, decimals), plus failed
+sale-leaseback financing obligations tagged only per transaction (SaleLeasebackTransactionDescriptionAxis; VIAV, ruling
+2026-12-25, RULEBOOK D21): data-team/tags/line_map/_debt-sale-leaseback-instance-2026-12-25.csv (cik, adsh, instance,
+ddate = the FSN month-end column, instance_date, tag, axis, member, value, decimals, r_page).
 
 A map part names such a fact as `Tag[Axis=Member]` (stored in company_tag_map.tag as `Tag[Axis=Member]`, axes sorted,
 no namespace prefix and no Axis/Member suffix: no ':' because the table forbids it). It resolves ONLY to a row of this
@@ -22,7 +25,10 @@ from scrooner_pipeline.proof.fsn import NumValue
 
 REPO = Path(__file__).resolve().parents[4]
 FACTS_PATH = REPO / "data-team/tags/line_map/_lease-locations-pre842-2026-11-14.csv"
+SLB_FACTS_PATH = REPO / "data-team/tags/line_map/_debt-sale-leaseback-instance-2026-12-25.csv"
+FACTS_PATHS = (FACTS_PATH, SLB_FACTS_PATH)
 LOCATION_AXIS = "BalanceSheetLocation"
+SLB_AXIS = "SaleLeasebackTransactionDescription"
 VERSION = "instance"
 
 _SPEC_RE = re.compile(r"^(?P<neg>-?)(?P<tag>[^\[\]]+)\[(?P<dims>[^\[\]]*=[^\[\]]*)\]$")
@@ -38,6 +44,7 @@ class InstanceFact:
     member: str
     value: Decimal
     decimals: int | None
+    axis: str = LOCATION_AXIS  # the one axis of segs, as the FSN store names it
 
     @property
     def part_tag(self) -> str:
@@ -75,29 +82,39 @@ def split_instance_part(spec: str) -> tuple[int, str, str, str]:
     return -1 if m["neg"] else 1, prefix, local, normalize_dims(m["dims"])
 
 
-def _member_segs(member: str) -> str:
-    name = member.strip().rpartition(":")[2]
-    name = (
-        name[: -len("Member")] if name.endswith("Member") and name != "Member" else name
-    )
-    return f"{LOCATION_AXIS}={name};"
+def _strip(raw: str, suffix: str) -> str:
+    name = raw.strip().rpartition(":")[2]
+    return name[: -len(suffix)] if name.endswith(suffix) and name != suffix else name
 
 
-_cache: dict[Path, dict[Key, InstanceFact]] = {}
+def _member_segs(member: str, axis: str = LOCATION_AXIS) -> str:
+    return f"{axis}={_strip(member, 'Member')};"
+
+
+_cache: dict[tuple[Path, ...], dict[Key, InstanceFact]] = {}
 
 
 def load(path: Path | None = None) -> dict[Key, InstanceFact]:
-    """The file's located facts (member present) keyed (adsh, tag, segs, ddate). Rows without a member are not
-    dimensioned facts and are not served from here. A key with two different values is dropped (ambiguous)."""
-    p = path or FACTS_PATH
-    if p in _cache:
-        return _cache[p]
+    """The files' dimensioned facts (member present) keyed (adsh, tag, segs, ddate): every file of FACTS_PATHS, or
+    the one path given. A row's axis is its `axis` column, else BalanceSheetLocation (its member column
+    balance_sheet_location_member). Rows without a member are not dimensioned facts and are not served from here.
+    A key with two different values is dropped (ambiguous)."""
+    paths = (path,) if path else FACTS_PATHS
+    if paths in _cache:
+        return _cache[paths]
     out: dict[Key, InstanceFact] = {}
     bad: set[Key] = set()
-    if p.exists():
+    for p in paths:
+        if not p.exists():
+            continue
         with p.open(newline="") as fh:
             for r in csv.DictReader(fh):
-                member = (r.get("balance_sheet_location_member") or "").strip()
+                raw_axis = (r.get("axis") or "").strip()
+                axis = _strip(raw_axis, "Axis") if raw_axis else LOCATION_AXIS
+                member = (
+                    r.get("member") if raw_axis else r.get("balance_sheet_location_member")
+                ) or ""
+                member = member.strip()
                 if not member:
                     continue
                 dec = (r.get("decimals") or "").strip()
@@ -106,10 +123,11 @@ def load(path: Path | None = None) -> dict[Key, InstanceFact]:
                     r["instance"].strip(),
                     date.fromisoformat(r["ddate"].strip()),
                     r["tag"].strip(),
-                    _member_segs(member),
+                    _member_segs(member, axis),
                     member,
                     Decimal(r["value"].strip()),
                     int(dec) if dec not in ("", "INF") else None,
+                    axis,
                 )
                 k = (f.adsh, f.tag, f.segs, f.ddate)
                 if k in out and out[k].value != f.value:
@@ -117,7 +135,7 @@ def load(path: Path | None = None) -> dict[Key, InstanceFact]:
                 out[k] = f
     for k in bad:
         del out[k]
-    _cache[p] = out
+    _cache[paths] = out
     return out
 
 

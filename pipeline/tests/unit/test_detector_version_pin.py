@@ -89,7 +89,11 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # derived_parts (its owner; it also loads the derived-not-printed family's concepts). Its body leaves the floor hash; the
 # verdicts that change are the rule's (cells with no proof row before, and the derived FY/instant cells it selects;
 # legacy_version 0, so the rule-scoped re-prove selects exactly them).
-PINNED_HASH = "c10a6fcac63ff9a4e8fdd84804600f10d34603c68078586f67796ccac6afb774"
+# 2026-12-25 (RULEBOOK D21, VIAV): re-pinned at the same floor; common/instance_facts.py also reads the committed
+# sale-leaseback evidence (SaleLeasebackTransactionDescriptionAxis members) and perimeter.instance_missing skips any axis but
+# BalanceSheetLocation. No existing verdict changes: a lookup hits the new rows only for a part naming their segments (no
+# claim carried one before), and no transaction member ever read as an outside-debt location (names hold no 'Liabilit').
+PINNED_HASH = "2c26be5fef00c2657e594dcaa6bf9a6e2ce20449dc43d15a442d09baf6504091"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "perimeter": (

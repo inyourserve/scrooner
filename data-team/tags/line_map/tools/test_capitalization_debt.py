@@ -169,3 +169,34 @@ def test_fhlb_advances_and_warehouse_lines_are_debt_population_audit_2026_12_21(
                 ('BS', 'Liabilities', 'Total liabilities', 903), ('BS', 'LiabilitiesAndStockholdersEquity', 'Total', 900)])
         own = next(r for r in total_debt.run([f], [], {}) if r['column'] == 'own')
         assert D(own['value']) == D(37839 + v), own
+
+
+def test_d21_failed_sale_leaseback_current_portion_tagged_per_transaction_is_debt():
+    # VIAV FY2017 10-K 0000912093-17-000022 (ruling 2026-12-25): face 'Long-term debt' ConvertibleDebtNoncurrent 931.4M; the
+    # Eningen and Santa Rosa financing obligations sit in other non-current liabilities (calc arc) as the undimensioned
+    # CapitalLeaseObligationsNoncurrent 27.8M; their current portions 0.1M + 0.8M exist ONLY per SaleLeasebackTransactionDescriptionAxis
+    # member (R100, committed evidence _debt-sale-leaseback-instance-2026-12-25.csv). Total debt 931.4 + 27.8 + 0.9 = 960.1M.
+    a = '0000912093-17-000022'
+    f = dict(cik='912093', a=a, p='2017-06-30', fd='2017-08-29', calc='g|OtherLiabilitiesNoncurrent|CapitalLeaseObligationsNoncurrent|1',
+             lines='~'.join(f"BS|4|{i + 1}|{t}|0|0||{lb}|{v}" for i, (t, lb, v) in enumerate((
+                 ('Assets', 'Total assets', 2600000000), ('ConvertibleDebtNoncurrent', 'Long-term debt', 931400000),
+                 ('OtherLiabilitiesNoncurrent', 'Other non-current liabilities', 200000000),
+                 ('StockholdersEquity', 'Total stockholders equity', 900000000)))))
+    vals = _vals(f, ('CapitalLeaseObligationsNoncurrent', '2017-06-30', 27800000), ('CapitalLeaseObligationsNoncurrent', '2016-06-30', 28700000),
+                 ('ConvertibleDebtNoncurrent', '2016-06-30', 583300000))
+    saved = total_debt.LEASES.pop(a, None)
+    try:
+        total_debt.load_slb()
+        rows = total_debt.run([f], vals, {})
+        own = _own(rows)
+        assert D(own['value']) == D(960100000), own
+        assert ('CapitalLeaseObligationsCurrent[SaleLeasebackTransactionDescription=EningenSiteSaleAndLeasebackTransaction]' in own['tags']
+                and 'CapitalLeaseObligationsCurrent[SaleLeasebackTransactionDescription=SantaRosaSaleLeasebackTransaction]' in own['tags']), own['tags']
+        comp = next(r for r in rows if r['column'] == 'comparative')
+        assert D(comp['value']) == D(583300000 + 28700000 + 900000), comp
+        # the members do not partition the taken noncurrent (another obligation in it): nothing added
+        vals2 = _vals(f, ('CapitalLeaseObligationsNoncurrent', '2017-06-30', 30000000))
+        assert D(_own(total_debt.run([f], vals2, {}))['value']) == D(931400000 + 30000000)
+    finally:
+        total_debt.LEASES.pop(a, None)
+        if saved is not None: total_debt.LEASES[a] = saved
