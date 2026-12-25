@@ -30,6 +30,11 @@ from scrooner_pipeline.common.blocked_writes import fail_on_blocked_writes
 from scrooner_pipeline.common import cell_store as cs
 from scrooner_pipeline.common.rule_flags import rule_enabled
 from scrooner_pipeline.db.connection import connect
+from scrooner_pipeline.common.value_owner import (
+    owned_company_ids,
+    refusal,
+    run_company_ids,
+)
 from scrooner_pipeline.mapper import derived_row_retirement as rr
 from scrooner_pipeline.mapper.ttm import RULE_PER_SHARE_TTM
 
@@ -110,6 +115,9 @@ def apply(
                     f"analytics.{table} does not exist ({why}); nothing applied"
                 )
         ids, fsn = _ids_and_fsn(package_dir)
+        owned = owned_company_ids(cur, ids)
+        if owned:
+            raise ReleaseRefused(refusal("per_share_release apply", owned))
         plan = build_plan(cur, ids, fsn)
     if plan.digest() != reviewed_digest:
         raise ReleaseRefused(
@@ -145,6 +153,10 @@ def apply(
 def restore(conn: Any, run_id: str, confirm: str) -> dict[str, Any]:
     if confirm != CONFIRM_TOKEN:
         raise ReleaseRefused("confirm token mismatch; nothing restored")
+    with conn.cursor() as cur:
+        owned = owned_company_ids(cur, run_company_ids(cur, run_id))
+    if owned:
+        raise ReleaseRefused(refusal("per_share_release restore", owned))
     with conn.transaction(), conn.cursor() as cur:
         rb = cs.start_rule_run(conn, rr.RULE_PER_SHARE, "rollback", "on", [], train=TRAIN,
                                before_image_ref=f"restore of {run_id}")  # fmt: skip

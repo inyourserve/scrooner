@@ -44,6 +44,11 @@ from scrooner_pipeline.common import cell_store as cs
 from scrooner_pipeline.common.cell_contract import CellKey
 from scrooner_pipeline.common.rule_flags import rule_enabled
 from scrooner_pipeline.db.connection import connect
+from scrooner_pipeline.common.value_owner import (
+    owned_company_ids,
+    refusal,
+    run_company_ids,
+)
 from scrooner_pipeline.mapper import canonical_archive as ca
 
 RULE_ID = "interest_expense.era_tag_fill@1"
@@ -237,6 +242,12 @@ def apply(
             raise ReleaseRefused(
                 "migration 0113 (analytics.slot_protected_cell) is not applied; nothing applied"
             )
+        owned = owned_company_ids(
+            cur,
+            [c.company_id for c in cells] + [int(h["company_id"]) for h in holds],
+        )
+        if owned:
+            raise ReleaseRefused(refusal("interest_expense_era_release apply", owned))
         problems = stale_cells(cur, cells, holds)
         ids = _concept_ids(cur)
     if problems:
@@ -314,6 +325,10 @@ def apply(
 def restore(conn: Any, run_id: str, confirm: str) -> dict[str, Any]:
     if confirm != CONFIRM_TOKEN:
         raise ReleaseRefused("confirm token mismatch; nothing restored")
+    with conn.cursor() as cur:
+        owned = owned_company_ids(cur, run_company_ids(cur, run_id, blank_reasons=True))
+    if owned:
+        raise ReleaseRefused(refusal("interest_expense_era_release restore", owned))
     rb = cs.start_rule_run(
         conn,
         RULE_ID,

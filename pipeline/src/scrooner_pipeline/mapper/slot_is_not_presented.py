@@ -52,6 +52,11 @@ from scrooner_pipeline.common.blocked_writes import fail_on_blocked_writes
 from scrooner_pipeline.common import cell_store as cs
 from scrooner_pipeline.common.cell_contract import CellKey
 from scrooner_pipeline.common.rule_flags import rule_enabled, rule_mode
+from scrooner_pipeline.common.value_owner import (
+    owned_company_ids,
+    refusal,
+    run_company_ids,
+)
 from scrooner_pipeline.mapper import canonical_archive as ca
 
 RULE_ID = "slot.is_operating_income_not_presented@1"
@@ -357,7 +362,10 @@ def apply(
                 "protected blanks cannot be written"
             )
         planned, summary = plan(cur, pkg)
+        owned = owned_company_ids(cur, [p.company_id for p in planned])
     conn.rollback()
+    if owned:
+        raise ReleaseRefused(refusal("slot_is_not_presented apply", owned))
     by_cik: dict[str, list[PlannedCell]] = defaultdict(list)
     for p in planned:
         by_cik[p.cell.cik].append(p)
@@ -416,6 +424,11 @@ def restore(
             row = cur.fetchone()
             if row is None or row[0] != RULE_ID or row[1] != "apply":
                 raise ReleaseRefused(f"run {run_id} is not an apply run of {RULE_ID}")
+            owned = owned_company_ids(
+                cur, run_company_ids(cur, run_id, blank_reasons=True)
+            )
+            if owned:
+                raise ReleaseRefused(refusal("slot_is_not_presented restore", owned))
             cur.execute("set local scrooner.slot_writer = 'on'")
             restored = ca.restore_run(cur, run_id)
             reasons = cs.delete_run_blank_reasons(conn, run_id)

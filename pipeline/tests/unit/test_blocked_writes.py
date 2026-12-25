@@ -259,7 +259,9 @@ def test_only_this_writers_new_rows_count(db):
         db, "select value from analytics.canonical_fact where company_id = %s", db["co"]
     ) == [(2,)]
     assert _query(db, "select count(*) from analytics.owned_write_skipped") == [(1,)]
-    with dbc.get_connection() as conn:  # a row already there under this writer's name ...
+    with (
+        dbc.get_connection() as conn
+    ):  # a row already there under this writer's name ...
         _write(conn, db, 4)
     with bw.guard():  # ... is not one this run dropped
         pass
@@ -278,8 +280,15 @@ def test_a_rolled_back_plan_is_quiet_and_a_failing_writer_keeps_its_error(db):
 
 
 @pytest.mark.integration
-def test_the_command_that_drops_writes_today_exits_non_zero(db):
+def test_resolve_parser_results_skips_owned_companies_and_writes_the_rest(db):
     from scrooner_pipeline.jobs import map as map_job
+
+    def parsed(conn, company_id, period_id, concept_id):
+        conn.execute(
+            "insert into analytics.concept_parser_result (company_id, canonical_concept_id, value, period_end, source_form, source_accession, source_report, parser_name) "
+            "select %s, %s, 5, end_date, '10-K', 'a', 'R4', 'revenue_parser' from core.period where id = %s",
+            (company_id, concept_id, period_id),
+        )
 
     with psycopg.connect(db["url"]) as conn:
         ids = {}
@@ -291,17 +300,36 @@ def test_the_command_that_drops_writes_today_exits_non_zero(db):
             ids[name] = conn.execute(
                 "select id from analytics.canonical_concept where name = %s", (name,)
             ).fetchone()[0]
+        free = conn.execute(
+            "insert into core.company (cik, company_name) values ('0000009999', 'FREE') returning id"
+        ).fetchone()[0]
+        free_period = conn.execute(
+            "insert into core.period (company_id, start_date, end_date, period_type) values (%s,'2018-01-01','2018-12-31','duration') returning id",
+            (free,),
+        ).fetchone()[0]
+        conn.commit()
+        conn.execute("set local scrooner.writer = 'company_tag_map'")
         conn.execute(
-            "insert into analytics.concept_parser_result (company_id, canonical_concept_id, value, period_end, source_form, source_accession, source_report, parser_name) "
-            "select %s, %s, 5, end_date, '10-K', 'a', 'R4', 'revenue_parser' from core.period where id = %s",
-            (db["co"], ids["revenue"], db["period"]),
+            "insert into analytics.canonical_fact (company_id, canonical_concept_id, period_id, value, source_fact_ids) values (%s,%s,%s,1,'{}')",
+            (db["co"], ids["revenue_sanity_resolved"], db["period"]),
         )
+        parsed(conn, db["co"], db["period"], ids["revenue"])
+        parsed(conn, free, free_period, ids["revenue"])
         conn.commit()
     result = CliRunner().invoke(map_job.app, ["resolve-parser-results", "revenue"])
-    assert result.exit_code == bw.BLOCKED_EXIT, (result.output, result.exception)
-    assert _query(db, "select operation from analytics.owned_write_skipped") == [
-        ("INSERT",)
-    ]
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert (
+        "'considered': 2" in result.output
+        and "'skipped_owned': 1" in result.output
+        and "'applied': 1" in result.output
+    )
+    rows = _query(
+        db,
+        "select company_id, value from analytics.canonical_fact where canonical_concept_id = %s order by company_id",
+        ids["revenue_sanity_resolved"],
+    )
+    assert rows == sorted([(db["co"], 1), (free, 5)])
+    assert _query(db, "select count(*) from analytics.owned_write_skipped") == [(0,)]
 
 
 @pytest.mark.integration

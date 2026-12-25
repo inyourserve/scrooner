@@ -54,6 +54,7 @@ from scrooner_pipeline.common.cell_store import (
 )
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.common.history_floor import HISTORY_FLOOR
+from scrooner_pipeline.common.value_owner import owned_company_ids, refusal
 from scrooner_pipeline.normalizer.facts import normalize_payload
 
 logger = structlog.get_logger()
@@ -865,6 +866,18 @@ def load(
             for c in by_company[cid]:
                 rep.reject(c.line, "unknown_company", company_id=cid)
             del by_company[cid]
+    with conn.cursor() as cur:
+        owned = owned_company_ids(cur, by_company)
+    if owned and apply:
+        # before the run row, periods, reasons and protection: none of them may describe a value that is dropped
+        raise OwnedCompanyRefused(refusal("cell_loader load", owned))
+    if owned:
+        logger.warning(
+            "cell_loader.plan_includes_owned_companies",
+            family=family,
+            companies=len(owned),
+            apply_would="refuse",
+        )
     prov = _has_provenance_columns(conn)
     if any(c.source_value_ids for c in cells) and not _has_source_value_ids(conn):
         raise RuntimeError(
@@ -973,6 +986,11 @@ def _load_company(
     """One company in one transaction; plan mode raises _PlanRollback at the end so it rolls back."""
     if True:
         with conn.transaction():
+            if apply:  # ownership can be taken while a long load runs
+                with conn.cursor() as cur:
+                    owned = owned_company_ids(cur, [cid])
+                if owned:
+                    raise OwnedCompanyRefused(refusal("cell_loader load", owned))
             # the 0113 guard (trg_slot_protected_cell_guard, live) silently skips any
             # canonical_fact write on a protected cell unless the session is the slot
             # writer; the cell loader IS the authorised writer of its family's cells
@@ -1156,6 +1174,10 @@ def _load_company(
                 raise _PlanRollback
 
 
+class OwnedCompanyRefused(Exception):
+    """A load or restore names a company with a value owner; nothing was written."""
+
+
 class _PlanRollback(Exception):
     """Raised inside the per-company transaction in plan mode so it rolls back."""
 
@@ -1204,6 +1226,11 @@ def restore(
     back each company."""
     import gzip
 
+    if apply:
+        with conn.cursor() as cur:
+            owned = owned_company_ids(cur, company_ids)
+        if owned:
+            raise OwnedCompanyRefused(refusal("cell_loader restore", owned))
     with conn.cursor() as cur:
         cur.execute(
             "select id, name from analytics.canonical_concept where name = any(%s)",
