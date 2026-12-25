@@ -1081,7 +1081,8 @@ def direct_cells(
             )
             continue
         pid, te = located
-        live = [c for c in cs if sl.quarantined(c) is None]
+        home = sl.STATEMENT_CODE.get(concept_info[ids[name]][1], "")
+        live = [c for c in cs if sl.quarantined(c, home) is None]
         picked = pick_claim(live, meta, te, periods[pid][2]) if live else None
         if (
             picked is None and live

@@ -146,7 +146,7 @@ def test_certificate_records_n_bound_and_strata(tmp_path):
     assert float(b["upper_95"]) <= 0.015 and b["target_upper_95"] == "0.015000"
     assert sum(x["drawn"] for x in b["strata"]) == 199
     assert sum(1 for c in cert["cells"] if c["evidence"] == "drawn") == 199
-    assert "1.49%" in dc.render(run, "2026-11-22")
+    assert "1.49%" in dc.render(run, "2026-11-22", "a")
 
 
 # ---------------------------------------------------------------- mechanical re-check
@@ -276,6 +276,11 @@ def test_certify_display_cli_dedupes_the_registry_and_writes_the_approver(tmp_pa
         "--registry",
         str(reg),
     ]
+    # no default approver (audit row 26): a run that names nobody certifies nothing
+    nobody = subprocess.run(cmd, capture_output=True, text=True, cwd=REPO)
+    assert nobody.returncode == 2 and "--approver is required" in nobody.stderr
+    assert not reg.exists() and not (tmp_path / "o").exists()
+    cmd[2:2] = ["--approver", "Ritwik (cloud)"]
     for _ in range(2):
         assert (
             subprocess.run(cmd, capture_output=True, text=True, cwd=REPO).returncode

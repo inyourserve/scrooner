@@ -149,6 +149,7 @@ class PlanReport:
     no_companies: int = 0
     blocked_on_ingest: int = 0
     requeued: int = 0
+    deferred: int = 0
     outcomes: dict[int, str] = field(default_factory=dict)
 
 
@@ -440,6 +441,22 @@ def _plan_one(
     return outcome
 
 
+def close_resolved_dead_letters(
+    conn: psycopg.Connection, ids: list[int] | None = None
+) -> int:
+    """Close the exceptions-queue DEAD_LETTER row (worker._queue_row, key DEAD_LETTER|cik|work item) of every resolved dead
+    letter, or of the dead letters `ids`: a re-queue, a passing rerun, a retirement or a manual resolve all count."""
+    return conn.execute(
+        """update ops.exception_queue q set closed_at = now(), closed_by = 'orchestrator.sweep',
+                  close_rule_id = 'dead_letter_resolved', close_test_path = 'pipeline/tests/unit/test_orchestrator.py'
+           from ops.work_dead_letter d
+           where q.idempotency_key = 'DEAD_LETTER|' || d.cik || '|' || d.work_item_id::text
+             and q.closed_at is null and d.resolved_at is not null
+             and (%(ids)s::bigint[] is null or d.id = any(%(ids)s::bigint[]))""",
+        {"ids": ids},
+    ).rowcount
+
+
 def requeue_transient_dead(
     conn: psycopg.Connection, ciks: Collection[str], *, dry_run: bool = False
 ) -> int:
@@ -494,6 +511,7 @@ def requeue_transient_dead(
                 "update ops.work_dead_letter set resolved_at = now(), resolution = 'requeued_transient' where id = any(%s)",
                 ([r[0] for r in items],),
             )
+            close_resolved_dead_letters(conn, [r[0] for r in items])
     return len(dead)
 
 
@@ -513,6 +531,9 @@ def sweep(
     """
     report = PlanReport()
     report.requeued = requeue_transient_dead(conn, current_versions, dry_run=dry_run)
+    # rows left open by any other resolver of a dead letter (and before 2026-12-25)
+    if not dry_run:
+        close_resolved_dead_letters(conn)
     served = dict(
         conn.execute(
             "select cik, versions_hash from ops.company_served_version"
@@ -538,11 +559,16 @@ def sweep(
                 (cik, versions_hash(ev)),
             ).fetchone()[0]
             outcome = _plan_one(conn, ev_id, cik, "rule_version", ev, dry_run)
+            report.events += 1
+            if outcome == "deferred":
+                # a re-prove for this company was queued after `blocked` was read: the event stays unplanned (planned_at
+                # null), so a later plan run takes it once that item is done
+                report.deferred += 1
+                continue
             conn.execute(
                 "update ops.pipeline_event set planned_at = coalesce(planned_at, now()), "
                 "plan_outcome = coalesce(plan_outcome, %s) where id = %s",
                 (outcome, ev_id),
             )
-            report.events += 1
             setattr(report, outcome, getattr(report, outcome) + 1)
     return report

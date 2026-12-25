@@ -15,7 +15,7 @@ fiscal year (the filing's OWN column; a later filing is never carried back):
 - stmts: per part ('BS+BS+NOTE') or one for all; the r_pages tokens may carry it too ('BS R5:21+BS R5:22+NOTE').
 - r_pages: per part 'R5:21' (report 5, line 21) or one token for all parts; NOTE = no R page.
 - filing_checks: the filer's own calc arithmetic on the filing ('calc Assets: ok;calc ...: FAIL'). A filing with any
-  FAIL is quarantined: none of its rows load (STRUCTURAL-MAPPING.md section 2).
+  FAIL quarantines the statement that check is about (STRUCTURAL-MAPPING.md section 2); the other statements load.
 - era: each row covers its own fiscal year (day after the previous year ended .. period_end; 52/53-week neighbours
   close, as docmap fixes do) unless era_from/era_to are given. --open-last leaves each series' last era open-ended.
 - three shapes are recognised: the per-filing line_map CSVs (<TICKER>.csv), the per-cell shape above (also the
@@ -956,9 +956,47 @@ def reason_evidence(
     }
 
 
-def quarantined(c: Claim) -> str | None:
+FACE_STATEMENTS = frozenset({"BS", "IS", "CF", "CI", "EQ"})
+CALC_FAIL_RE = re.compile(r"^calc (\w+): FAIL\b")
+PATH_STMT_RE = re.compile(r"\s*(BS|IS|CF|CI|EQ)\b")
+
+
+def check_statement(check: str) -> str | None:
+    """The statement a failed check is about. tools/resolve.py emits two calc checks: the balance sheet's L&SE root and
+    the cash flow's change-in-cash root ('...PeriodIncreaseDecrease...'). None = not of that form: nothing says which
+    statement failed, so it is a filing-level failure. Pure."""
+    m = CALC_FAIL_RE.match(check)
+    if not m:
+        return None
+    return "CF" if "PeriodIncreaseDecrease" in m.group(1) else "BS"
+
+
+def quarantined(c: Claim, home: str) -> str | None:
+    """Why this claim may not load, or None. `home` is the statement code of the claim's concept.
+
+    A failed calc check quarantines the STATEMENT it is about, never the other statements of the filing. A claim
+    touches its concept's statement, every statement its parts were read from and the statement its path names; any
+    failed one of those quarantines it. A failure that names no statement, or a claim whose statement is unknown, is
+    quarantined as the whole filing was. Pure."""
     bad = [x.strip() for x in c.checks.split(";") if re.search(r"\bFAIL\b", x)]
-    return "; ".join(bad) if bad else None
+    if not bad:
+        return None
+    pm = PATH_STMT_RE.match(c.path or "")
+    mine = {
+        home,
+        *(s or "" for s in c.stmts),
+        pm.group(1) if pm else "",
+    } & FACE_STATEMENTS
+    failed = [(x, check_statement(x)) for x in bad]
+    if not mine or any(st is None for _, st in failed):
+        return f"filing quarantined, its own calc check failed: {'; '.join(bad)}"
+    hit = [(x, st) for x, st in failed if st in mine]
+    if not hit:
+        return None
+    return (
+        f"statement {'+'.join(sorted({str(st) for _, st in hit}))} quarantined, its own calc check failed: "
+        + "; ".join(x for x, _ in hit)
+    )
 
 
 def evidence_text(c: Claim) -> str:
@@ -1818,9 +1856,17 @@ def load(
                 stats["refused_comparative"] = stats.get("refused_comparative", 0) + 1
                 reject(f"no-filing reason refused, a filing presents the period: {pw}")
                 continue
-        q = quarantined(c)
+        q = quarantined(
+            c,
+            STATEMENT_CODE.get(
+                concept_statement.get(
+                    dl.served_concept(c.data_point, set(concept_ids)), ""
+                ),
+                "",
+            ),
+        )
         if q:
-            reject(f"filing quarantined, its own calc check failed: {q}")
+            reject(q)
             continue
         if c in refuted:
             e = refuted[c][0][0]

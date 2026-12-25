@@ -14,6 +14,7 @@ on:
       - "data-team/strategy/open-shown/**"
       - "data-team/strategy/top100-coverage.csv"
       - "data-team/tags/line_map/refresh-failures/**"
+      - "data-team/tags/line_map/refresh-state/refused.csv"
   workflow_dispatch:
 
 permissions:

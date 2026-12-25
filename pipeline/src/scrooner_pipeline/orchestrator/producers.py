@@ -24,6 +24,7 @@ from typing import Any
 
 import psycopg
 
+from . import refusals
 from .store import annual_ciks, emit_event
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -699,13 +700,17 @@ def resolver_dispatch(
     batch: int,
     cap: int = RESOLVER_QUEUE_CAP,
     waiting: frozenset[str] = frozenset(),
+    refused: dict[str, dict] | None = None,
 ) -> tuple[str, str]:
     """(first batch, the rest) of resolver_missing's rank-ordered list, as comma lists: resolver-data-refresh runs the batch and
     then dispatches itself for the next one from the rest (the backlog drain, 2026-12-06), so the backlog no longer waits one
     orchestrator run per batch. Companies whose work items already wait in blocked_on_resolver (`waiting`, ciks) go first,
-    rank order kept within each group. The rest is capped at `cap` tickers; whatever is past it waits for the next plan."""
+    rank order kept within each group. Companies the refresh gate refused (`refused`, refusals.entries) go behind all others,
+    in smaller batches, and drop out after refusals.MAX_REFUSALS. The rest is capped at `cap` tickers; whatever is past it
+    waits for the next plan."""
     tickers = [m.ticker for m in sorted(miss, key=lambda m: m.cik not in waiting)]
-    return ",".join(tickers[:batch]), ",".join(tickers[batch : batch + cap])
+    first, rest = refusals.split(tickers, batch, refused or {})
+    return ",".join(first), ",".join(rest[:cap])
 
 
 def resolver_waiting(conn: psycopg.Connection) -> frozenset[str]:

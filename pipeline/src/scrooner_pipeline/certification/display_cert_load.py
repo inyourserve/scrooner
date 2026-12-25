@@ -11,7 +11,7 @@ NOTHING, so a re-load is a no-op), then calls analytics.invalidate_display_cell_
 transaction so an older certificate of the company is marked superseded. It is a production write and needs the
 founder's typed words. Refused: a non-PASS verdict, a schema violation, a coverage file that does not hash to the stated
 sha256, a SHOWN cell that disagrees with the coverage file, a sampled cell not marked SAMPLED, a drawn cell not MATCH,
-a bound whose n is not the drawn count.
+a bound whose n is not the drawn count, an approver who is the preparer named by the certification request.
 
     python -m scrooner_pipeline.certification.display_cert_load CERT.json [--apply]
 """
@@ -31,6 +31,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+REQUESTS = "data-team/strategy/approvals/requests"
+_PREPARER = re.compile(r"^- preparer: `([^`]+)`", re.MULTILINE)
 SCHEMA_PATH = (
     Path(__file__).resolve().parent / "schemas" / "display_certificate.v1.schema.json"
 )
@@ -205,6 +207,23 @@ def untraced_settlements(doc: dict) -> list[str]:
     return out
 
 
+def person(name: str) -> str:
+    """A name for comparison: the role or place in brackets, case, spacing and punctuation do not make another person."""
+    bare = re.sub(r"\([^)]*\)", " ", name)
+    return " ".join(re.findall(r"[a-z0-9]+", bare.casefold()))
+
+
+def preparers(repo_root: Path, coverage_sha256: str) -> list[str]:
+    """The `- preparer:` of every certification request on this coverage file. Empty when no request records one (the
+    per-company requests of scripts/ci/top100_gate.py do not)."""
+    out = []
+    for f in sorted((repo_root / REQUESTS).glob("*.md")):
+        text = f.read_text(encoding="utf-8")
+        if f"sha256: `{coverage_sha256}`" in text:
+            out += _PREPARER.findall(text)
+    return out
+
+
 def parse(json_path: Path, repo_root: Path) -> Certificate:
     """Validate one certificate against the schema and its coverage file. Raises ValueError on any disagreement."""
     name = json_path.name
@@ -245,6 +264,14 @@ def parse(json_path: Path, repo_root: Path) -> Certificate:
         )
     if doc["sample_hash"] != doc["coverage_sha256"]:
         raise ValueError(f"{name}: sample_hash differs from coverage_sha256")
+    approver = person(doc["approver"])
+    if not approver:
+        raise ValueError(f"{name}: approver {doc['approver']!r} names nobody")
+    for p in preparers(repo_root, doc["coverage_sha256"]):
+        if person(p) == approver:
+            raise ValueError(
+                f"{name}: approver {doc['approver']!r} is the preparer {p!r} of the certification request"
+            )
     cov_path = repo_root / doc["coverage_path"]
     actual = hashlib.sha256(cov_path.read_bytes()).hexdigest()
     if actual != doc["coverage_sha256"]:

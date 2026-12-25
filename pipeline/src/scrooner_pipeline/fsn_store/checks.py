@@ -60,6 +60,27 @@ CF_DISC_RE = re.compile(r"^(Net)?CashProvidedByUsedIn\w*DiscontinuedOperations\w
 
 
 @dataclass(frozen=True)
+class FaceLine:
+    """One printed line of a cash-flow face, in one column."""
+
+    report: int
+    tag: str
+    value: (
+        Decimal | None
+    )  # the column's duration value, else the value tagged as an instant at its date
+    dcml: int | None
+    negating: bool
+    label: str
+
+    def contribution(self) -> Decimal:
+        """What the line adds to the change in cash: the printed sign (negating label), inverted again for a
+        "Less: ..." line, which the face subtracts (CLF)."""
+        value = self.value or Decimal(0)  # a line with no value adds nothing
+        v = -value if self.negating else value
+        return -v if self.label.strip().lower().startswith("less") else v
+
+
+@dataclass(frozen=True)
 class Print:
     tag: str
     version: str
@@ -174,8 +195,8 @@ def load_filing(conn: psycopg.Connection, filing_id: int) -> dict[str, Any]:
     with conn.cursor() as cur:
         cur.execute(
             """
-            select es, line, tag, version, inpth from (
-                select %s as es, l.report, l.line, t.tag, t.version, l.inpth
+            select es, line, tag, version, inpth, report, negating, plabel from (
+                select %s as es, l.report, l.line, t.tag, t.version, l.inpth, l.negating, l.plabel
                 from fsn.line l join fsn.tag t on t.id = l.tag_id
                 where l.filing_id = %%s
             ) x where es in ('BS', 'IS', 'CF')
@@ -222,9 +243,12 @@ def load_filing(conn: psycopg.Connection, filing_id: int) -> dict[str, Any]:
     on: dict[str, set[str]] = defaultdict(
         set
     )  # statement -> tags on it (a tag may sit on two)
-    for stmt, line, tag, version, inpth in lines:
+    cf_face: list[tuple[int, str, str, bool, str]] = []
+    for stmt, line, tag, version, inpth, report, negating, plabel in lines:
         if inpth:
             continue
+        if stmt == "CF":
+            cf_face.append((report, tag, version, negating, plabel or ""))
         stmt_of.setdefault((tag, version), stmt)
         line_of.setdefault((tag, version), line)
         on[stmt].add(tag)
@@ -240,6 +264,7 @@ def load_filing(conn: psycopg.Connection, filing_id: int) -> dict[str, Any]:
         "groups": groups,
         "on": on,
         "values": flat,
+        "cf_face": cf_face,
     }
 
 
@@ -313,6 +338,7 @@ def check_column(
     stmt_of: dict,
     alts: dict | None = None,
     members: dict | None = None,
+    face: list[FaceLine] | None = None,
 ) -> list[dict[str, Any]]:
     """Checks of one column: every calc parent with all children printed in this column, plus the identities.
     alts: index_alts() of this column (optional). A calc group that fails is not a failure when another group of the same
@@ -389,7 +415,7 @@ def check_column(
                     }
                 )
     if stmt == "CF":
-        rec = cf_change_check(col, groups)
+        rec = cf_change_check(col, groups, face)
         if rec is not None:
             out.append(rec)
     if stmt == "IS":
@@ -410,8 +436,32 @@ def check_column(
     return out
 
 
+def face_column(
+    cf_face: list[tuple[int, str, str, bool, str]],
+    col: dict[tuple[str, str], Print],
+    values: dict[tuple[str, date, int], Print],
+    ddate: date,
+) -> list[FaceLine]:
+    out = []
+    for report, tag, version, negating, label in cf_face:
+        pr = col.get((tag, version)) or values.get((tag, ddate, 0))
+        out.append(
+            FaceLine(
+                report,
+                tag,
+                pr.value if pr else None,
+                pr.dcml if pr else None,
+                negating,
+                label,
+            )
+        )
+    return out
+
+
 def cf_change_check(
-    col: dict[tuple[str, str], Print], groups: dict
+    col: dict[tuple[str, str], Print],
+    groups: dict,
+    face: list[FaceLine] | None = None,
 ) -> dict[str, Any] | None:
     """cf_parts_eq_change: the change in cash equals its parts.
 
@@ -424,6 +474,8 @@ def cf_change_check(
        printed change line (the ASU 2016-18 cash-plus-restricted-cash total when printed). Whether the
        change line includes FX is the filer's layout (HD prints the change before FX): the column ties if
        it ties either way; an "Excluding" change line never includes FX.
+    3. The face itself: the section totals plus every line printed between the last of them and the change
+       line, whatever its tag or period type (held-for-sale and discontinued-operations cash lines).
     """
     changes = [p for (t, _v), p in col.items() if CF_CHANGE_RE.match(t)]
     if not changes:
@@ -436,6 +488,8 @@ def cf_change_check(
     if tree is not None and tree["ok"]:
         return tree
     fb = _cf_fallback(col, changes)
+    if fb is not None and not fb["ok"] and face:
+        fb = _cf_face(face, changes) or fb
     if tree is None:
         return fb
     if fb is not None and fb["ok"]:
@@ -462,6 +516,9 @@ def _cf_tree(
                 continue
             rhs = sum((t.value * w for t, w in terms), Decimal(0))
             tol = tol_of([change, *(t for t, _ in terms)])
+            double = _counts_change_twice(terms, tol)
+            if double:
+                rhs -= double
             return {
                 "check_id": "cf_parts_eq_change",
                 "ok": abs(change.value - rhs) <= tol,
@@ -474,6 +531,111 @@ def _cf_tree(
                     "children": [[c, str(w)] for c, _v, w in children],
                 },
             }
+    return None
+
+
+def _counts_change_twice(terms: list[tuple[Print, int]], tol: Decimal) -> Decimal:
+    """The amount a change-in-cash calc tree counts twice: its children hold the three section totals AND
+    change-in-cash subtotals that add up to the same amount (HSIC 0001000228-20-000018 R8: the sections and FX
+    give 112,277, the tree adds the continuing 115,335 and discontinued (3,058) changes again and foots the
+    misprinted 224,554). Zero when the tree does not do that."""
+    subs = [t.value * w for t, w in terms if CF_CHANGE_RE.match(t.tag)]
+    rest = [(t, t.value * w) for t, w in terms if not CF_CHANGE_RE.match(t.tag)]
+    tags = {t.tag for t, _ in rest}
+    if not subs or not all(x in tags or y in tags for x, y in zip(CF_PARTS, CF_CONT)):
+        return Decimal(0)
+    again = sum(subs, Decimal(0))
+    once = sum((v for _, v in rest), Decimal(0))
+    return again if again != 0 and abs(again - once) <= tol else Decimal(0)
+
+
+def _cf_face(face: list[FaceLine], changes: list[Print]) -> dict[str, Any] | None:
+    """The face foots: section totals + every line between the last section total and the change line. A line that
+    repeats the running total, or the sum of the lines just above it, is a subtotal and is not added again; a
+    change line that excludes FX takes no FX line. None when no report's face ties."""
+    for c in changes:
+        for report in sorted({ln.report for ln in face}):
+            rows = [ln for ln in face if ln.report == report]
+            at = [i for i, ln in enumerate(rows) if ln.tag == c.tag]
+            if not at:
+                continue
+            end = at[-1]
+            sections: list[tuple[int, FaceLine]] = []
+            for total, cont in zip(CF_PARTS, CF_CONT):
+                hit = [
+                    (i, ln)
+                    for tag in (total, cont)
+                    for i, ln in enumerate(rows[:end])
+                    if ln.tag == tag and ln.value is not None
+                ]
+                if not hit:
+                    break
+                sections.append(hit[0])
+            if len(sections) < 3:
+                continue
+            start = max(i for i, _ in sections)
+            used = [
+                Print(ln.tag, "", ln.value or Decimal(0), ln.dcml, None)
+                for _, ln in sections
+            ]
+            running = sum((p.value for p in used), Decimal(0))
+            # a continuing-operations layout keeps discontinued flows on their own lines among the sections
+            if any(ln.tag in CF_CONT for _, ln in sections):
+                for ln in rows[:start]:
+                    if ln.value is not None and CF_DISC_RE.match(ln.tag):
+                        used.append(Print(ln.tag, "", ln.value, ln.dcml, None))
+                        running += ln.value
+            added: list[Decimal] = []
+            between: list[str] = []
+            subs: list[
+                Print
+            ] = []  # other change-in-cash lines: subtotal or addend, decided at the end
+            for ln in rows[start + 1 : end]:
+                if ln.value is None or ln.tag == c.tag:
+                    continue
+                if "Excluding" in c.tag and CF_FX_RE.match(ln.tag):
+                    continue
+                v = ln.contribution()
+                pr = Print(ln.tag, "", v, ln.dcml, None)
+                if CF_CHANGE_RE.match(ln.tag):
+                    subs.append(pr)
+                    continue
+                tol = tol_of([*used, pr])
+                if v != 0 and (
+                    abs(v - running) <= tol
+                    or any(
+                        abs(v - sum(added[-k:], Decimal(0))) <= tol
+                        for k in range(2, len(added) + 1)
+                    )
+                ):
+                    continue
+                used.append(pr)
+                added.append(v)
+                between.append(ln.tag)
+                running += v
+            # change-in-cash lines that together repeat the running total are subtotals (HSIC's continuing and
+            # discontinued changes); otherwise they are addends
+            again = sum((p.value for p in subs), Decimal(0))
+            if subs and not (
+                again != 0 and abs(again - running) <= tol_of([*used, *subs])
+            ):
+                used.extend(subs)
+                between.extend(p.tag for p in subs)
+                running += again
+            tol = tol_of([c, *used])
+            if between and abs(c.value - running) <= tol:
+                return {
+                    "check_id": "cf_parts_eq_change",
+                    "ok": True,
+                    "lhs": c.value,
+                    "rhs": running,
+                    "tol": tol,
+                    "detail": {
+                        "change_tag": c.tag,
+                        "form": "face_lines",
+                        "between": between,
+                    },
+                }
     return None
 
 
@@ -494,7 +656,11 @@ def _cf_fallback(
         if form_parts == "continuing"
         else []
     )
-    fx = [p for t, p in tags.items() if CF_FX_RE.match(t)]
+    # the whole EffectOfExchangeRate* family, a total (with discontinued operations) before continuing-only
+    fx = sorted(
+        (p for t, p in tags.items() if CF_FX_RE.match(t)),
+        key=lambda p: p.tag.endswith("ContinuingOperations"),
+    )
     base = sum((p.value for p in parts + disc), Decimal(0))
     # several change or FX elements can sit in one column: try every (change, FX) pairing in priority
     # order; the column passes if any ties and the detail records which did (6b0b4355)
@@ -779,6 +945,11 @@ def filing_check_rows(
             data["stmt_of"],
             data.get("alts", {}).get(key),
             data.get("members", {}).get(key),
+            (
+                face_column(data["cf_face"], col, data["values"], ddate)
+                if stmt == "CF"
+                else None
+            ),
         ):
             rows.append(
                 (

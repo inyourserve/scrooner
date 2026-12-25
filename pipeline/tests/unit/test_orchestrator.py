@@ -1150,6 +1150,13 @@ def test_resolver_dispatch_hands_the_refresh_one_batch_and_the_rest_as_its_queue
 
 
 # ---- proof rule bumps: re-prove only the affected companies --------------------------------------------------------
+def test_resolver_dispatch_puts_refused_companies_behind_the_rest():
+    """2026-12-25: the refused batch was the first batch again on the next plan run."""
+    miss = [cohort.Member(i, f"T{i}", i, str(i)) for i in range(1, 5)]
+    refused = {"T1": {"attempts": 1}, "T2": {"attempts": 3}}
+    assert producers.resolver_dispatch(miss, 2, refused=refused) == ("T3,T4", "T1")
+
+
 def test_proof_rule_bump_replans_only_companies_with_stale_rows(lake):
     from scrooner_pipeline.proof import rules
 
@@ -1554,12 +1561,18 @@ def _jobs_text(path: Path) -> dict[str, str]:
     return out
 
 
+def _needs(job: str) -> set[str]:
+    """The job's `needs:` as a set, `[a, b]` or a single name (no YAML parser in the locked dependencies)."""
+    line = next(ln for ln in job.splitlines() if ln.startswith("    needs:"))
+    return {x.strip() for x in line.split(":", 1)[1].strip().strip("[]").split(",")}
+
+
 def test_canary_gate_fails_closed_in_the_orchestrator_workflow():
     jobs = _jobs_text(ROOT_REPO / ".github/workflows/pipeline-orchestrator.yml")
     work, gate = jobs["work"], jobs["canary-gate"]
     # the rest of the companies depend on the gate AND, when the canary ran, require its success. The condition uses
     # always() (a skipped gate on a non-canary run must not skip the work), so it is evaluated for every outcome here.
-    assert "needs: [wait-for-fsn-write, plan, canary-gate]" in work
+    assert {"wait-for-fsn-write", "plan", "canary-gate"} <= _needs(work)
     (cond,) = re.findall(r"^    if: (.+)$", work, re.M)
     expr = cond.replace("&&", " and ").replace("||", " or ").replace("always()", "True")
     names = {
@@ -3217,6 +3230,48 @@ def test_sweep_leaves_fresh_and_data_dead_letters_alone(conn):
         "update ops.work_dead_letter set created_at = now() - interval '7 hour', error_class = 'worker_bug'"
     )
     assert planner.sweep(conn, {"1": {"v": 1}}).requeued == 0
+
+
+def test_a_dead_letter_the_sweep_requeues_closes_its_exception_queue_row(conn):
+    """2026-12-25: the queue row stayed open after the item was re-queued, so it listed work nobody had to do."""
+    _transient_dead(conn)
+    open_rows = "select count(*) from ops.exception_queue where kind = 'DEAD_LETTER' and closed_at is null"
+    assert conn.execute(open_rows).fetchone()[0] == 1
+    assert planner.requeue_transient_dead(conn, {"1"}) == 1
+    assert conn.execute(open_rows).fetchone()[0] == 0
+
+
+def test_sweep_closes_queue_rows_of_dead_letters_resolved_elsewhere(conn):
+    _transient_dead(conn)
+    conn.execute(
+        "update ops.work_dead_letter set resolved_at = now(), resolution = 'rerun_passed'"
+    )
+    planner.sweep(conn, {}, dry_run=True)
+    open_rows = "select count(*) from ops.exception_queue where closed_at is null"
+    assert conn.execute(open_rows).fetchone()[0] == 1  # a dry run writes nothing
+    planner.sweep(conn, {})
+    assert conn.execute(open_rows).fetchone()[0] == 0
+
+
+def test_sweep_leaves_a_deferred_event_unplanned_instead_of_crashing(
+    conn, monkeypatch
+):
+    """A re-prove queued between the sweep reading the blocked companies and planning one of them raised AttributeError."""
+    real = planner.emit_event
+
+    def racing_emit(c, **kw):
+        c.execute(
+            "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash) "
+            """values ('1', 4, '{rule_version}', '{"rule_version": [{"proof_only": true}]}', repeat('e', 64))"""
+        )
+        return real(c, **kw)
+
+    monkeypatch.setattr(planner, "emit_event", racing_emit)
+    rep = planner.sweep(conn, {"1": {"v": 1}})
+    assert rep.deferred == 1 and rep.queued == 0 and rep.events == 1
+    assert conn.execute(
+        "select planned_at, plan_outcome from ops.pipeline_event where source = 'sweep'"
+    ).fetchall() == [(None, None)]
 
 
 def test_db_transient_dead_letter_does_not_hold_a_newer_item(conn):
