@@ -384,12 +384,21 @@ def display_contract_lag(
 STALE_RESOLVE_CAP = 150
 # Time-budgeted, not a full pass: on a busy DB one company's cold heap reads cost ~2 s (2026-12-25), so 500-company chunks
 # under a 300 s cap ran the producer for ~40 minutes and then dropped every event (run 51801945964). Now small chunks are
-# checked and their events emitted chunk by chunk until the budget is spent; the start position rotates by the hour, so
-# successive plan runs reach the companies an earlier run did not ("checked" of "candidates" in the plan JSON).
+# checked and their events emitted chunk by chunk until the budget is spent. Each checked company is stamped, and a run takes
+# the never-checked and then the oldest-checked first, so N candidates are all reached within ceil(N / chunk) runs even when
+# a run finishes only one chunk ("checked" of "candidates" in the plan JSON).
 STALE_RESOLVE_CHUNK = 25
 STALE_RESOLVE_TIMEOUT_MS = 90_000
 STALE_RESOLVE_BUDGET_S = 240.0
-STALE_RESOLVE_STRIDE = 397  # prime: the hourly start position walks the whole list
+# The stamp is one ops.pipeline_event row per company (occurred_at = last checked), stored already planned so the planner
+# never takes it: the same pattern as proof/marker.py, and no new table.
+STALE_CHECKED_SOURCE = "stale_resolve.checked"
+STALE_CHECKED_SQL = f"""insert into ops.pipeline_event
+     (cik, cause, versions, versions_hash, source, planned_at, plan_outcome)
+   select c, 'rule_version', v, encode(sha256(convert_to(v::text, 'UTF8')), 'hex'), '{STALE_CHECKED_SOURCE}', now(),
+          'no_companies'
+   from unnest(%s::text[]) as c, (select '{{"stale_checked": true}}'::jsonb as v) x
+   on conflict (cik, cause, versions_hash) do update set occurred_at = now()"""
 SERVING_DECISIONS = frozenset({"mapped", "component_sum", "derived_not_printed"})
 DATA_WINDOW_START = "2015-01-01"  # invariant I11: the loader writes nothing earlier, so an earlier-only value is not a gap
 TEMPLATE_SQL = """select company_id, max(template_version), array_agg(distinct data_point) from analytics.company_data_point_template
@@ -514,17 +523,17 @@ def stale_resolves(
     chunk: int = STALE_RESOLVE_CHUNK,
     timeout_ms: int = STALE_RESOLVE_TIMEOUT_MS,
     budget_s: float = STALE_RESOLVE_BUDGET_S,
-    offset: int | None = None,
 ) -> dict[str, Any]:
     """One stage-3 rule_version event per SERVED cohort company whose canonical_fact lacks a data point that is both in its
     current template (analytics.company_data_point_template, in_template) and served by its current resolver file, or holds
     an older value (value_drift). Members with a queued or running item or an open dead letter are left alone (that item or
     its owner comes first). The event is keyed on (template version, resolver rows sha, the missing data points), so a
     re-resolve that cannot close a gap with the same inputs is never planned again; a new resolver file, template or gap
-    re-opens it. At most `cap` NEW events per call, about `budget_s` seconds of checking: chunks in rank order from a start
-    position that rotates hourly (`offset` overrides it), events emitted per chunk. A chunk cancelled twice stops the sweep
-    with "error" (and what was emitted before it stays). Returns {"stale", "events", "missing_points", "by_rank",
-    "checked", "candidates"}; stale counts the lagging members among the checked."""
+    re-opens it. At most `cap` NEW events per call, about `budget_s` seconds of checking: chunks of the never-checked, then
+    oldest-checked companies (rank order among equals), events emitted and companies stamped per chunk. A cancelled chunk is
+    retried smaller; a single company cancelled twice stops the sweep with "error", and it goes to the back of the queue so
+    it cannot block the others. A lagging company left out by `cap` is not stamped. Returns {"stale", "events",
+    "missing_points", "by_rank", "checked", "candidates"}; stale counts the lagging members among the checked."""
     from .versions import resolver_rows_sha
 
     out: dict[str, Any] = {"stale": 0, "events": 0, "missing_points": 0, "by_rank": {}}
@@ -560,40 +569,54 @@ def stale_resolves(
         ),
         key=lambda m: m.rank,
     )
-    if len(cands) > chunk:
-        if offset is None:
-            offset = int(time.time() // 3600) * STALE_RESOLVE_STRIDE
-        start = offset % len(cands)
-        cands = cands[start:] + cands[:start]
+    last = dict(
+        conn.execute(
+            "select cik, occurred_at from ops.pipeline_event where source = %s",
+            (STALE_CHECKED_SOURCE,),
+        ).fetchall()
+    )
+    cands.sort(
+        key=lambda m: (m.cik in last, last[m.cik].timestamp() if m.cik in last else 0.0)
+    )
     drift = _has_values(conn)
     stale, new, points, changed_cells, checked = 0, 0, 0, 0, 0
     by_rank: dict[str, int] = {}
-    for i in range(0, len(cands), chunk):
+    pos, size, attempt = 0, chunk, 1
+    while pos < len(cands):
         if checked and time.monotonic() >= deadline:
             break
-        part = cands[i : i + chunk]
-        for attempt in (1, 2):
-            try:
-                tmpl, have, stored = _stale_inputs(
-                    conn, [m.company_id for m in part], drift, timeout_ms
-                )
-                break
-            except psycopg.errors.QueryCanceled as e:
-                print(
-                    f"WARNING stale_resolve chunk cancelled (attempt {attempt}): {e}",
-                    file=sys.stderr,
-                )
-                if attempt == 2:
-                    out["error"] = f"QueryCanceled: {e}"[:300]
-        if "error" in out:
+        part = cands[pos : pos + size]
+        try:
+            tmpl, have, stored = _stale_inputs(
+                conn, [m.company_id for m in part], drift, timeout_ms
+            )
+        except psycopg.errors.QueryCanceled as e:
             print(
-                f"::error title=stale_resolve incomplete::cancelled twice after {checked} of {len(cands)} companies",
+                f"WARNING stale_resolve chunk of {len(part)} cancelled: {e}",
+                file=sys.stderr,
+            )
+            if len(part) > 1:
+                size = max(1, len(part) // 5)
+                continue
+            if attempt == 1:
+                attempt = 2
+                continue
+            _stamp_checked(
+                conn, [part[0].cik]
+            )  # to the back: never the head of every run
+            out["error"] = f"QueryCanceled: {e}"[:300]
+            print(
+                f"::error title=stale_resolve incomplete::{part[0].ticker} cancelled twice after {checked} of "
+                f"{len(cands)} companies",
                 file=sys.stderr,
             )
             break
+        pos, attempt = pos + len(part), 1
+        done: list[str] = []
         for m in part:
             checked += 1
             if m.company_id not in tmpl:
+                done.append(m.cik)
                 continue  # no template: seed_templates' job, not a re-resolve
             tv, dps = tmpl[m.company_id]
             names = have.get(m.company_id, set())
@@ -611,6 +634,7 @@ def stale_resolves(
                 else []
             )
             if not missing and not changed:
+                done.append(m.cik)
                 continue
             changed_cells += len(changed)
             stale += 1
@@ -618,7 +642,8 @@ def stale_resolves(
             band = rank_band(m.rank)
             by_rank[band] = by_rank.get(band, 0) + 1
             if new >= cap:
-                continue
+                continue  # not stamped: it stays at the front for the next run
+            done.append(m.cik)
             with conn.transaction():
                 new += emit_event(
                     conn,
@@ -635,6 +660,7 @@ def stale_resolves(
                     },
                     source="stale_resolve",
                 )
+        _stamp_checked(conn, done)
         if new >= cap:
             break
     out.update(
@@ -648,6 +674,12 @@ def stale_resolves(
     if changed_cells:
         out["changed_cells"] = changed_cells
     return out
+
+
+def _stamp_checked(conn, ciks: list[str]) -> None:
+    if ciks:
+        with conn.transaction():
+            conn.execute(STALE_CHECKED_SQL, (ciks,))
 
 
 def _has_values(conn) -> bool:

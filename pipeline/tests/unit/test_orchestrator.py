@@ -3180,19 +3180,57 @@ def _stale_ciks(lake):
     ]
 
 
-def test_stale_resolve_stops_at_its_budget_and_rotates_its_start(lake, tmp_path):
+def _checked(lake):
+    return {
+        r[0]
+        for r in lake.execute(
+            "select cik from ops.pipeline_event where source = 'stale_resolve.checked'"
+        )
+    }
+
+
+def test_stale_resolve_reaches_every_company_within_n_over_chunk_runs(lake, tmp_path):
+    """Release review 2026-12-26: an hourly start offset (hour * 397 mod N) reached 25 of 397 companies in 48 runs. Each run
+    here finishes one chunk only (budget_s=0). Mutations: order by rank alone, or do not stamp -> the same chunk repeats."""
     ms = _three_stale_companies(lake, tmp_path)
-    out = producers.stale_resolves(lake, ms, tmp_path, chunk=1, budget_s=0, offset=0)
-    assert (out["checked"], out["candidates"], out["events"]) == (1, 3, 1)
-    producers.stale_resolves(lake, ms, tmp_path, chunk=1, budget_s=0, offset=2)
-    assert _stale_ciks(lake) == ["111", "333"]
+    runs = [
+        producers.stale_resolves(lake, ms, tmp_path, chunk=2, budget_s=0)
+        for _ in range(2)  # ceil(3 / 2)
+    ]
+    assert [r["checked"] for r in runs] == [2, 2]
+    assert _checked(lake) == {"111", "222", "333"}
+    assert _stale_ciks(lake) == ["111", "222", "333"]
+    # then the oldest-checked first: CCC (stamped with AAA in run 2) is newer than BBB, which run 1 stamped
+    before = dict(
+        lake.execute(
+            "select cik, occurred_at from ops.pipeline_event where source = 'stale_resolve.checked'"
+        ).fetchall()
+    )
+    producers.stale_resolves(lake, ms, tmp_path, chunk=1, budget_s=0)
+    after = dict(
+        lake.execute(
+            "select cik, occurred_at from ops.pipeline_event where source = 'stale_resolve.checked'"
+        ).fetchall()
+    )
+    assert [c for c in after if after[c] != before[c]] == ["222"]
+    assert len(after) == 3  # one row per company, updated in place
+    planner.plan_events(lake, None, cohort={"111", "222", "333"})
+    assert {r[0] for r in items(lake, "status <> 'done'")} == {"111", "222", "333"}
+
+
+def test_stale_resolve_does_not_stamp_a_company_the_cap_left_out(lake, tmp_path):
+    ms = _three_stale_companies(lake, tmp_path)
+    assert producers.stale_resolves(lake, ms, tmp_path, cap=1)["events"] == 1
+    assert _checked(lake) == {"111"}
+    assert producers.stale_resolves(lake, ms, tmp_path, cap=5)["events"] == 2
 
 
 def test_stale_resolve_keeps_emitted_events_when_a_chunk_is_cancelled(
     lake, tmp_path, monkeypatch, capsys
 ):
     """Run 51801945964: the events were emitted only after every read, so one cancelled chunk dropped all of them.
-    A chunk is retried once; the second cancel is an error in the plan JSON and a GitHub annotation."""
+    A company is retried once; the second cancel is an error in the plan JSON and a GitHub annotation, and it goes to the
+    back of the queue so the next run reaches the others."""
     ms = _three_stale_companies(lake, tmp_path)
     real, calls = producers._stale_inputs, []
 
@@ -3203,12 +3241,14 @@ def test_stale_resolve_keeps_emitted_events_when_a_chunk_is_cancelled(
         return real(conn, ids, drift, timeout_ms)
 
     monkeypatch.setattr(producers, "_stale_inputs", flaky)
-    out = producers.stale_resolves(lake, ms, tmp_path, chunk=1, offset=0)
+    out = producers.stale_resolves(lake, ms, tmp_path, chunk=1)
     assert calls == [1, 2, 2]
     assert out["events"] == 1 and out["checked"] == 1
     assert out["error"].startswith("QueryCanceled")
     assert _stale_ciks(lake) == ["111"]
     assert "::error title=stale_resolve incomplete::" in capsys.readouterr().err
+    producers.stale_resolves(lake, ms, tmp_path, chunk=1, budget_s=0)
+    assert _stale_ciks(lake) == ["111", "333"]  # not stuck behind BBB
 
 
 def test_a_cancelled_producer_is_retried_once_then_annotated(capsys):
