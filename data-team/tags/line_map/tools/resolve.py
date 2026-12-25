@@ -115,7 +115,7 @@ GROSS_LINE = re.compile(r'(?i)GrossProfit|GrossMargin|gross (profit|margin)')
 REV_HINT = re.compile(r'Revenue|Sales')
 COR_HINT = re.compile(r'^CostOf|CostOfRevenue|CostOfGoods|CostOfServices|CostDirect')
 COS_LABEL = re.compile(r'(?i)^(total )?costs? of(?!.*(business combination|merger|acquisition|integration|restructur))|^food (and|&) paper')  # 'Cost of MetroPCS business combination' (TMUS) is not cost of sales
-# X217: a plain depreciation / amortization line is never cost of revenue by its tag alone (CEG, EXC print 'Depreciation and amortization' under
+# X223: a plain depreciation / amortization line is never cost of revenue by its tag alone (CEG, EXC print 'Depreciation and amortization' under
 # CostOfGoodsAndServicesSoldDepreciationAndAmortization); 'Excluding...' elements are the cost itself and stay.
 DA_COST_TAG = re.compile(r'^CostOf\w*(Depreciation|Amortization|Depletion)(?!\w*Excluding)')
 DA_LABEL = re.compile(r'(?i)^(depreciation|amortization|depletion)')
@@ -136,13 +136,13 @@ COR_ROLE_TAGS = ('CostOfRevenue', 'CostOfGoodsAndServicesSold', 'CostOfGoodsSold
 EQUITY_INCOME = re.compile(r'IncomeLossFromEquityMethodInvestments|EquityMethodInvestments\w*Income|IncomeLossFromEquityMethod')
 def da_cost(tag, lb): return bool(DA_COST_TAG.search(tag) and 'Excluding' not in tag and DA_LABEL.search(lb or ''))
 def cos_nature(tag, lb): return bool((COR_HINT.search(tag) and not da_cost(tag, lb)) or COS_LABEL.search(lb or ''))
-# X215 (.114): a line whose label NAMES cost of services / revenue after a prefix ('Rent-cost of services' PNTG; the dash is blanked in the extract, so it
+# X221 (.next): a line whose label NAMES cost of services / revenue after a prefix ('Rent-cost of services' PNTG; the dash is blanked in the extract, so it
 # reads 'Rentcost of services') is a cost-of-sales line when it sits in the cost block under the costs parent (no gross-profit line printed).
 # Never an 'excluding' / 'net of' phrase, never a selling / general / administrative / depreciation / amortization line, never a total.
 COS_LABEL_INNER = re.compile(r'(?i)costs? of (services?|revenues?|sales|goods sold)\b')
 COS_INNER_NOT = re.compile(r'(?i)\b(excluding|exclusive|excludes|net of|less|before|other than)\b|^total\b|^(selling|general|depreciation|amortization)')
 COS_INNER_NOT_TAG = re.compile(r'SellingGeneralAndAdministrative|GeneralAndAdministrative|SellingAndMarketing|Depreciation|Amortization')
-# X215 v2: a non-cost-of-sales line inside the leading block that is a gain / loss / exit / divestiture / disposal / impairment / restructuring item is
+# X221 v2: a non-cost-of-sales line inside the leading block that is a gain / loss / exit / divestiture / disposal / impairment / restructuring item is
 # an other operating item, never cost of revenue (ENSG 'Losses related to divestitures' BusinessExitCosts1, 'Gain related to divestitures').
 COS_ITEM_TAG = re.compile(r'BusinessExitCosts|GainLoss|Gains?On|LossOn|Gain|Loss|Impairment|Restructuring|Disposal|Divestiture|ExitCost|Litigation')
 COS_ITEM_LB = re.compile(r'(?i)\b(gains?|loss(es)?|divestitures?|disposals?|impairments?|restructuring|exit|litigation|class action|settlement)\b')
@@ -426,11 +426,11 @@ def resolve(f):
                     idx = []
                     for i, (x, ww) in enumerate(order):
                         lbx = (iby[x]['lb'] or '').lower()
-                        # X217: 'Purchased power and fuel from affiliates' repeats the label of the cost-of-sales line printed before it (CEG)
+                        # X223: 'Purchased power and fuel from affiliates' repeats the label of the cost-of-sales line printed before it (CEG)
                         aff = any(len(iby[order[j][0]]['lb'] or '') >= 8 and (iby[order[j][0]]['lb'] or '').lower() in lbx for j in idx)
-                        if cos_nature(x, iby[x]['lb']) or cos_nature_inner(x, iby[x]['lb']) or aff: idx.append(i)   # X215
+                        if cos_nature(x, iby[x]['lb']) or cos_nature_inner(x, iby[x]['lb']) or aff: idx.append(i)   # X221
                     if idx and idx[0] == 0:   # cost-of-sales lines lead the band: the block up to the last one is cost of sales
-                        cn = [x for x, ww in order[:idx[-1] + 1] if ww > 0 and (cos_nature(x, iby[x]['lb']) or cos_nature_inner(x, iby[x]['lb']) or not cos_item(x, iby[x]['lb']))]   # X215 v2
+                        cn = [x for x, ww in order[:idx[-1] + 1] if ww > 0 and (cos_nature(x, iby[x]['lb']) or cos_nature_inner(x, iby[x]['lb']) or not cos_item(x, iby[x]['lb']))]   # X221 v2
                     else:                     # scattered (UNH): only the lines that are cost of sales by nature
                         cn = [order[i][0] for i in idx if order[i][1] > 0]
                         # interleaved: another cost line sits between two cost-of-sales lines (ORCL prints its cloud and
@@ -463,18 +463,18 @@ def resolve(f):
             elif len(neg) == 1 and not opened:
                 x = iby[neg[0]]; put('operating_expenses', 'mapped', [dict(node(x, ''), st='IS')], x['val'], f"IS line {x['ln']}: the expense node between {'/'.join(top)} and OI" + (' (other lines there are gains/income)' if len(rest) > 1 else ''))
             else:
-                # X216: lines printed BELOW the opened opex total and above operating income (MUSA 'Loss on sale of assets') are other operating
+                # X222: lines printed BELOW the opened opex total and above operating income (MUSA 'Loss on sale of assets') are other operating
                 # items, not opex: opex = the printed total - cost of revenue.
                 below = [(c, w) for c, w in rest if opened and any(iby[o]['ln'] < iby[c]['ln'] < oi['ln'] and iby[c]['rep'] == iby[o]['rep'] == oi['rep'] and c not in {x for x, _ in kids(o)} for o in opened if o in iby)]
                 other_op = []
-                eq = [(c, w) for c, w in rest if EQUITY_INCOME.search(c)]   # X217: equity-method income is never opex, wherever printed
+                eq = [(c, w) for c, w in rest if EQUITY_INCOME.search(c)]   # X223: equity-method income is never opex, wherever printed
                 if eq and len(eq) < len(rest): rest = [x for x in rest if x not in eq]
                 if below and len(below) < len(rest): rest = [x for x in rest if x not in below]; other_op = below
                 v = -sum(iby[c]['val'] * w for c, w in rest)
-                put('operating_expenses', 'component_sum', [dict(node(iby[c], ''), st='IS', neg=w > 0) for c, w in rest], v, f"IS: -sum(weight x value) of the lines between {'/'.join(top)} and OI" + (f" (opened {'+'.join(opened)} without cost of revenue)" if opened else '') + (f"; X216 other operating items printed below the total, not opex (GP - opex + these = OI): {'+'.join(c for c, _ in other_op)}" if other_op else ''))
+                put('operating_expenses', 'component_sum', [dict(node(iby[c], ''), st='IS', neg=w > 0) for c, w in rest], v, f"IS: -sum(weight x value) of the lines between {'/'.join(top)} and OI" + (f" (opened {'+'.join(opened)} without cost of revenue)" if opened else '') + (f"; X222 other operating items printed below the total, not opex (GP - opex + these = OI): {'+'.join(c for c, _ in other_op)}" if other_op else ''))
     elif 'NoninterestExpense' in iby and rev is not None and re.search(r'(?i)interest', rev['tag'] + rev['lb'] + ' '.join(c for c, _ in kids(rev['tag']))):
         x = iby['NoninterestExpense']; put('operating_expenses', 'mapped', [dict(node(x, ''), st='IS')], x['val'], 'bank IS: the noninterest expense total (ruling: bank opex = NoninterestExpense)')
-    # X218: equity-REIT sector template (registry data_points.csv: cost_of_revenue and gross_profit OUT for equity_reit; Dhairya ruling 2026-12-25).
+    # X224: equity-REIT sector template (registry data_points.csv: cost_of_revenue and gross_profit OUT for equity_reit; Dhairya ruling 2026-12-25).
     # A REIT whose face prints neither a cost-of-revenue nor a gross-profit line has no cost of revenue / gross profit; its operating expenses are the
     # printed total expenses of the operating block (D&A in; interest out when the total includes it; lines below the total are other operating items).
     if oi is not None and fcik in REIT_CIKS and gp is None and not any(t in iby for t in COR_ROLE_TAGS):

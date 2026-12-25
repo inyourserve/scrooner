@@ -1,4 +1,4 @@
-"""X215 (resolver .114): with no GrossProfit line printed, cost_of_revenue includes every printed cost-of-services / cost-of-revenue line of the
+"""X221 (resolver .next): with no GrossProfit line printed, cost_of_revenue includes every printed cost-of-services / cost-of-revenue line of the
 cost block, including a rent or occupancy line LABELLED as cost of services (registry option 3; Dhairya ruling 2026-12-25). PNTG (The Pennant
 Group, CIK 1766400): 'Cost of services' + 'Rent-cost of services' (OperatingLeaseExpense; the dash is blanked in the extract).
 Fixture x165_pntg_real_extract_fixture.json: the REAL income-statement face lines and calc arcs of the 10-Ks 0001766400-20-000034 (FY2019, R4) and
@@ -41,7 +41,7 @@ def test_label_guard_counterexamples():
     assert not n('GeneralAndAdministrativeExpense', 'General and administrative') and not n('X', 'Operating expenses, net of cost of revenue')
 
 
-# ---- X215 v2 / X216: ENSG (divestiture, litigation lines inside the cost block) and MUSA (other operating item below the opex total)
+# ---- X221 v2 / X222: ENSG (divestiture, litigation lines inside the cost block) and MUSA (other operating item below the opex total)
 # Fixture x165_ensg_musa_real_extract_fixture.json: real IS faces of ENSG 0001125376-17-000013 (FY2016), 0001125376-18-000028 (FY2017) and
 # MUSA 0001573516-18-000010 (FY2017), cut from the standard extract run 47624167347 (extract.sql). Filing-checked values (Dhairya 2026-12-25):
 # MUSA FY2017 opex 774,795K = 'Total operating expenses' 12,539,410 - cost of revenue 11,764,615; 'Loss on sale of assets' -3,950 is below the total.
@@ -60,11 +60,11 @@ def test_divestiture_and_litigation_lines_stay_out_of_cost_of_revenue_ensg():
 
 def test_other_operating_item_below_the_opex_total_is_not_opex_musa():
     r = _dp('0001573516-18-000010', 'operating_expenses')
-    assert D(r['value']) == D(774795000) and 'GainLossOnSaleOfPropertyPlantEquipment' not in r['tags'] and 'X216' in r['path']
+    assert D(r['value']) == D(774795000) and 'GainLossOnSaleOfPropertyPlantEquipment' not in r['tags'] and 'X222' in r['path']
     assert D(_dp('0001573516-18-000010', 'cost_of_revenue')['value']) == D(11764615000)
 
 
-# ---- X216 fix (calc child of the total is not 'below'), X217 (D&A tag, equity income) and X218 (equity-REIT template)
+# ---- X222 fix (calc child of the total is not 'below'), X223 (D&A tag, equity income) and X224 (equity-REIT template)
 # Fixture x167_real_extract_fixture.json: real IS faces cut from the standard extract run 47624167347 / 47617071832 / 47572310765 / 47562036268.
 # Filing-checked expected values (.runs/x166-verify.csv): GLPI FY2022 opex 281,770K; WES FY2016 opex 685,887K; EXC FY2025 opex 10,446K;
 # CEG 0001868275-23-000014: cost of revenue = purchased power and fuel 17,457M + 5M (affiliates), opex 23,946M - 17,462M = 6,484M;
