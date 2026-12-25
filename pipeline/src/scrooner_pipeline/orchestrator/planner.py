@@ -270,15 +270,20 @@ def plan_events(
         remaining = limit
         while remaining > 0:
             with conn.transaction():
-                # an event of a company outside the cohort stays unplanned: another rank set's run will take it
+                # an event of a company outside the cohort stays unplanned: another rank set's run will take it.
+                # An all-company ('*') rule event is planned only by a run that can scope it (usage given, the full plan):
+                # the tickers and reprove plans pass no usage and used to consume it as 'unscoped' with no work item, so
+                # all 9 proof-rule bumps from 2026-12-04 to 2026-12-25 re-proved nothing.
                 events = conn.execute(
                     """select id, cik, cause, versions from ops.pipeline_event
                        where planned_at is null and (%s::text[] is null or cik = '*' or cik = any(%s::text[]))
+                         and (cik <> '*' or %s)
                          and id > %s
                        order by id limit %s for update skip locked""",
                     (
                         sorted(cohort) if cohort is not None else None,
                         sorted(cohort) if cohort is not None else None,
+                        usage is not None,
                         _last_id.get(id(conn), 0),
                         min(CHUNK, remaining),
                     ),
