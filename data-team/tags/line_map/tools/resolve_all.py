@@ -1324,7 +1324,7 @@ _II_ELEMENT = lambda t: bool(t) and ((PURE_II.match(t) and not NET_II.match(t)) 
 
 
 def apply_interest_split_step(rows, filings=()):
-    """X215 (Dhairya ruling 2026-12-25; consistent with X214, a pure source replaces a combined line, and the TKR ruling, other
+    """X218 (Dhairya ruling 2026-12-25; consistent with X214, a pure source replaces a combined line, and the TKR ruling, other
     income is the non-interest lines between OI and pretax): registry order for other_income_expense_net. When the filing splits
     interest income out of the printed combined line (note or face) and pretax - OI + IE - II ties to that split, the formula
     step goes ahead of the printed combined line, badged INTEREST_SPLIT_BADGE; with no split the printed line stays, badged
@@ -1383,7 +1383,7 @@ def apply_interest_split_step(rows, filings=()):
             ii_tag = ii_nodes[0].group(1)
             r.update(status='component_sum', value=v, tags=f"{line.group(2)}+{ii_tag}",
                      nodes=f"{sg}{line.group(2)}={line.group(3)} [{line.group(4)}]; -{ii_tag}={standard_inputs._plain(amt)} [NOTE]",
-                     why=f"X215: '{label}' holds interest income, which this filing splits out ({ii_tag}); pretax - OI + IE - II ties to the line less that part (ruling 2026-12-25)")
+                     why=f"X218: '{label}' holds interest income, which this filing splits out ({ii_tag}); pretax - OI + IE - II ties to the line less that part (ruling 2026-12-25)")
         r['flags'] = ';'.join([x for x in flags if x != cell_rules.COMBINED_INTEREST_BADGE and not x.startswith('derived:')] + [cell_rules.INTEREST_SPLIT_BADGE])
     return rows
 
@@ -3931,7 +3931,7 @@ if __name__ == '__main__':
     rows = apply_interest_incurred_hold(rows, filings)   # X213 (.113)
     rows = apply_bridge_vintage(rows, filings, compfacts)   # X198 (.113): after every pass that changes a bridge cell
     rows = flag_bridge_mixed_vintage(rows)   # X199
-    rows = apply_interest_split_step(rows, filings)   # X215: last, over the served cells
+    rows = apply_interest_split_step(rows, filings)   # X218: last, over the served cells
     for r in rows:
         if str(r.get('accession', '')).startswith('BEFORE:'): r['accession'] = ''   # a year no 10-K covers and no later column printed
     keys = ['ticker', 'cik', 'accession', 'period_end', 'data_point', 'status', 'tags', 'value', 'r_page', 'nodes', 'why', 'source', 'calc_check', 'flags']

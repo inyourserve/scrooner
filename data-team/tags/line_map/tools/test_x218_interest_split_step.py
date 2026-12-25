@@ -1,8 +1,8 @@
-"""X215 (Dhairya ruling 2026-12-25): when the filing splits interest income out of the printed 'Other income, net' and
+"""X218 (Dhairya ruling 2026-12-25): when the filing splits interest income out of the printed 'Other income, net' and
 pretax - OI + IE - II ties to that split, other income is the formula value (registry step 3), ahead of the printed combined
 line (step 4). With no split the printed line is served badged as combined. Rows are PANW FY2019 (10-K 0001327567-19-000032;
 filing_read flags as served) as the resolver emits them.
-Run: python3 -m pytest data-team/tags/line_map/tools/test_x215_interest_split_step.py. Mutation-checked: drop the
+Run: python3 -m pytest data-team/tags/line_map/tools/test_x218_interest_split_step.py. Mutation-checked: drop the
 apply_interest_split_step body and the split cases fail; drop the COMBINED rename and the no-split case fails."""
 import os, sys
 from decimal import Decimal as D

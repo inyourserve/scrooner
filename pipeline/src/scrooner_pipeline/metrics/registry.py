@@ -565,7 +565,7 @@ class BadgeUndecided(RegistryError):
     OPEN (never defaulted to as_printed; one-display-path plan 2026-11-22, section 3)."""
 
 
-# X215 (Dhairya ruling 2026-12-25): other_income_expense_net. A step only its own flag names (like the split step), and the
+# X218 (Dhairya ruling 2026-12-25): other_income_expense_net. A step only its own flag names (like the split step), and the
 # combined step's earlier label, which committed resolver rows and reviewed filing reads still carry.
 INTEREST_SPLIT_BADGE = "derived:pretax−OI+IE−II (interest income split per note)"
 COMBINED_INTEREST_BADGE = "combined:includes interest income"

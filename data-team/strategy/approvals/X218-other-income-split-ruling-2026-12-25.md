@@ -1,4 +1,4 @@
-# Ruling packet: other_income_expense_net registry order (X215), for Ritwik sign-off
+# Ruling packet: other_income_expense_net registry order (X218), for Ritwik sign-off
 
 Authority: Dhairya's ruling, 2026-12-25, decided under delegation. Status: PROPOSED registry change; no verdict row is edited.
 

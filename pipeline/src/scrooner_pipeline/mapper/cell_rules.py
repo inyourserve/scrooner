@@ -687,7 +687,7 @@ def split_from_combined_line(
     line: Decimal,
     tolerance: Decimal,
 ) -> tuple[Decimal, int] | None:
-    """X215 (Dhairya ruling 2026-12-25): a printed other-income line that holds interest income, whose interest income the same
+    """X218 (Dhairya ruling 2026-12-25): a printed other-income line that holds interest income, whose interest income the same
     filing splits out, is served ex-interest (formula step ahead of the printed combined line), but only when
     pretax - OI + interest expense - interest income ties to the line less the split. `interest_expense` is the magnitude
     printed on a face line of its own (0 when none). `line` may be unsigned: the tie decides its sign. Returns
