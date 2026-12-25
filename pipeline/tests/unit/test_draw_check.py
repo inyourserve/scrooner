@@ -416,7 +416,7 @@ def test_certify_sends_only_unsettled_cells_to_a_read_and_the_certificate_says_w
         blk["pending_read"],
     ) == (1, 1, 0)
     assert blk["read_cells"][0]["reader"] == "agent-7"
-    assert "Automated draw checker" in dc.render(done, "2026-11-22")
+    assert "Automated draw checker" in dc.render(done, "2026-11-22", "a")
 
 
 def test_a_read_that_finds_the_cell_wrong_fails_the_company_and_counts_as_an_error(
