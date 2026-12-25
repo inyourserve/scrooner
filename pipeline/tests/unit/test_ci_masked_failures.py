@@ -56,9 +56,9 @@ def test_job_defaults_shell_bash_is_pipefail_only_for_that_job():
     assert [k for _, k, _ in cmf.scan_workflow(two)] == ["pipe"]
 
 
-def _step_body(workflow: str, name: str) -> str:
+def _step_body(workflow: str, name: str, nth: int = 0) -> str:
     lines = (ROOT / ".github" / "workflows" / workflow).read_text().splitlines()
-    i = next(n for n, x in enumerate(lines) if x.strip().startswith(f"- name: {name}"))
+    i = [n for n, x in enumerate(lines) if x.strip().startswith(f"- name: {name}")][nth]
     j = next(n for n in range(i, len(lines)) if lines[n].strip() == "run: |")
     key = lines[j].index("run:")
     body = []
@@ -118,7 +118,9 @@ def test_a_failed_production_load_fails_the_step_after_trying_every_family(tmp_p
 
 
 PYSTUB = r"""
+echo "$*" >> "${CALLS:-/dev/null}"
 case "$*" in
+  *fsn_store.checks*) [ "$FAIL" = checks ] && exit 1;;
   *pg_stat_activity*) echo 1;;
   *"string_agg(cik"*) echo 0000000001;;
   *"string_agg(primary_ticker"*) echo TST;;
@@ -143,7 +145,7 @@ def _flow(tmp_path, fail: str):
     (reads / "TST-docmap-x.csv").write_text("x\n")
     _stub(tmp_path / "pipeline/.venv/bin/python", PYSTUB)
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    env = dict(os.environ, TOP100_CI="1", DATABASE_URL="x", FAIL=fail)
+    env = dict(os.environ, TOP100_CI="1", DATABASE_URL="x", FAIL=fail, CALLS=str(tmp_path / "calls"))
     return subprocess.run(["zsh", str(tmp_path / "scripts/top100_flow.sh"), "1", "t"], env=env, capture_output=True,
                           text=True, timeout=60)
 
@@ -159,3 +161,67 @@ def test_top100_flow_stops_when_a_program_fails(tmp_path, fail, code):
 def test_top100_flow_holds_a_company_whose_guard_lookup_failed(tmp_path):
     r = _flow(tmp_path, "lookup")
     assert "GUARD_ERROR" in r.stdout, r.stdout + r.stderr
+
+
+def test_top100_flow_proves_nothing_when_the_filing_check_refresh_fails(tmp_path):
+    r = _flow(tmp_path, "checks")
+    assert r.returncode == 16, r.stdout + r.stderr
+    calls = (tmp_path / "calls").read_text()
+    assert "fsn_store.checks" in calls and "jobs.proof" not in calls and "tagmap-plan" not in calls
+
+
+def test_top100_flow_refreshes_checks_before_it_proves(tmp_path):
+    assert _flow(tmp_path, "").returncode == 0
+    calls = (tmp_path / "calls").read_text()
+    assert 0 <= calls.index("fsn_store.checks") < calls.index("jobs.proof")
+
+
+# `uv` is the refresh (writes the ok list) or the proof (records the CIKs it was given)
+_PROOF_UV = r"""
+case "$*" in
+  *fsn_store.checks*) out="${@: -1}"; for c in $OK; do echo "$c" >> "$out"; done; exit "$REFRESH_RC";;
+  *scrooner-proof*) echo "$*" >> "$RUNNER_TEMP/proofs";;
+esac
+"""
+
+
+@pytest.mark.parametrize(
+    ("write", "ok", "rc", "proved", "failed"),
+    [
+        ("true", "0000000001 0000000002", "0", "0000000001,0000000002", False),
+        ("true", "0000000002", "1", "0000000002", True),  # the failed company is not proved, the step fails
+        ("true", "", "1", None, True),
+        ("false", "", "1", "0000000001,0000000002", False),  # a dry run writes nothing and refreshes nothing
+    ],
+)
+@pytest.mark.parametrize("step", [0, 1])
+def test_cells_proof_proves_only_refreshed_companies(tmp_path, step, write, ok, rc, proved, failed):
+    body = _step_body("pipeline-cells-proof.yml", "Prove", step)  # 0 is the pilot job, 1 the cohort shards
+    lines = (ROOT / ".github/workflows/pipeline-cells-proof.yml").read_text()
+    assert lines.count("fsn_store.checks --ciks") == 2
+    body = body.replace("${{ matrix.shard.i }}", "0")
+    r = _bash_step(tmp_path, body, {"uv": _PROOF_UV, "timeout": 'shift\nexec "$@"\n'}, WRITE=write, OK=ok,
+                   REFRESH_RC=rc, CIKS="0000000001,0000000002", PILOT_CIKS="0000000001,0000000002")
+    assert (r.returncode != 0) is failed, r.stdout + r.stderr
+    proofs = tmp_path / "proofs"
+    if proved is None:
+        assert not proofs.exists()
+    else:
+        assert f"--ciks {proved} " in proofs.read_text()
+        assert ("--write" in proofs.read_text()) is (write == "true")
+
+
+def test_every_cells_proof_step_refreshes_before_it_proves():
+    text = (ROOT / ".github/workflows/pipeline-cells-proof.yml").read_text()
+    steps = text.split("      - name: Prove\n")[1:]
+    assert len(steps) == 2
+    for step in steps:
+        step = step.split("      - uses:")[0]
+        assert 0 <= step.index("fsn_store.checks") < step.index("scrooner-proof run")
+        assert 'scrooner-proof run --ciks "$ciks"' in step
+
+
+def test_the_orchestrator_names_the_refresh_failure():
+    from scrooner_pipeline.orchestrator import stages
+
+    assert stages.classify(16, "filing-check refresh FAILED", 3).error_class == "check_refresh_error"

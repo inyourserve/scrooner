@@ -82,9 +82,9 @@ proof() { for c in ${(s:,:)CIKS}; do PGOPTIONS=$PG $PY -c "import sys; from scro
 # Stale filing checks: fsn.filing_check is written at FSN load by that day's checker and the proof reads it. Re-run the
 # current checker over the company's filings and replace only the filings whose verdicts changed (idempotent), so a
 # checker improvement reaches the proof (cf_parts_eq_change through the filer's calc tree: ~2,000 top-1,000 cells OPEN on
-# old-checker fails, 2026-12-21). A failure here is non-fatal: the proof then reads the stored rows as before.
-# tolerated: non-fatal by design (see above); the failure is printed
-PGOPTIONS=$PG $PY -m scrooner_pipeline.fsn_store.checks --company-ids $IDS --apply > $O/checks_refresh.txt 2>&1 || { echo "filing-check refresh FAILED (non-fatal)"; tail -2 $O/checks_refresh.txt; }
+# old-checker fails, 2026-12-21). A failure is fatal (exit 16, as in stage 4): no proof against checks that could not be
+# refreshed.
+PGOPTIONS=$PG $PY -m scrooner_pipeline.fsn_store.checks --company-ids $IDS --apply > $O/checks_refresh.txt 2>&1 || { echo "filing-check refresh FAILED: nothing proved"; tail -3 $O/checks_refresh.txt; exit 16; }
 grep "filing-check refresh" $O/checks_refresh.txt | cut -c1-220
 plan a; proof a
 PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map era-guard --company-ids $IDS --apply > $O/guard.txt 2>&1 || { tail -3 $O/guard.txt; exit 41; }

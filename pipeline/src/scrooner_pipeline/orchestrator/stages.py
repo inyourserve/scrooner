@@ -77,7 +77,7 @@ def _accessions(versions) -> set[str]:
 
 FLOW_STAGE = {11: 3, 12: 3, 21: 3, 22: 3, 31: 4, 41: 4}
 # a flow exit whose permanent error class is named (not exit_<n>): the exception queue groups by it
-FLOW_ERROR_CLASS = {22: "tagmap_plan_error"}
+FLOW_ERROR_CLASS = {16: "check_refresh_error", 22: "tagmap_plan_error"}
 FLOW_PERMANENT = {2: "no_worktree", 13: "no_filing_check_failed", 90: "zstd_missing"}
 
 
