@@ -5,6 +5,13 @@ import pytest
 from scrooner_pipeline.mapper import expanded_metrics
 
 from test_price_metrics import PriceConnection, quarterly
+from scrooner_pipeline.common import usd_guard
+
+
+@pytest.fixture(autouse=True)
+def _usd_reporter(monkeypatch):
+    """The fake connection is a USD reporter; the non-USD guard is tested in test_usd_guard.py."""
+    monkeypatch.setattr(usd_guard, "enforce", lambda conn, company_id: 0)
 
 
 OUTPUT_NAMES = (

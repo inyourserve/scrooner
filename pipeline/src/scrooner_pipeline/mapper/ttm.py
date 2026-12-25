@@ -34,6 +34,7 @@ from decimal import Decimal
 import psycopg
 import structlog
 
+from scrooner_pipeline.common import usd_guard
 from scrooner_pipeline.common.derivation_policy import (
     PER_SHARE_CANONICAL_CONCEPTS,
     PER_SHARE_NOT_DERIVED_REASON,
@@ -228,6 +229,7 @@ def _replace_metric_rows(
                     """,
                 written,
             )
+        usd_guard.enforce(conn, company_id)
         conn.commit()
     return {"rows": written, "kept": kept}
 

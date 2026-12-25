@@ -68,6 +68,7 @@ from decimal import Decimal
 import psycopg
 import structlog
 
+from scrooner_pipeline.common import usd_guard
 from scrooner_pipeline.common.errors import log_error, safe_rollback
 from scrooner_pipeline.mapper.served_inputs import metrics_to_keep
 from scrooner_pipeline.mapper import bs_anchor, rule_flags
@@ -633,6 +634,7 @@ def calculate_for_company(
                 """,
                 rows,
             )
+        usd_guard.enforce(conn, company_id)
         conn.commit()
     logger.info("calculate.company_done", company_id=company_id, **stats)
     return stats

@@ -24,6 +24,8 @@ from __future__ import annotations
 import psycopg
 from psycopg import sql
 
+from scrooner_pipeline.common.reporting_currency import NON_USD_LABEL, NON_USD_REASON
+
 NOT_IN_TEMPLATE = "not_in_template"
 HISTORY_HORIZON = "history_horizon"
 UNDEFINED_BY_MATH = "undefined_by_math"
@@ -95,7 +97,8 @@ def bucket(code: str | None) -> str:
 
 def reason_entry(code: str | None, bucket_name: str | None = None) -> dict:
     b = bucket_name or bucket(code)
-    return {"code": code, "bucket": b, "label": BUCKET_LABELS[b]}
+    label = NON_USD_LABEL if code == NON_USD_REASON else BUCKET_LABELS[b]
+    return {"code": code, "bucket": b, "label": label}
 
 
 def resolve_reasons(
