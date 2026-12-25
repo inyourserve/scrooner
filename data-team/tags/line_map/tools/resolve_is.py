@@ -379,7 +379,7 @@ def resolve_da(L, notes):
                 ls = [t0] + ia
                 return mk('depreciation_and_amortization', 'component_sum', ls, f"CF face: {t0['lb']} excludes intangibles; plus the intangible amortization line(s)", flags='face')
             return mk('depreciation_and_amortization', 'mapped', [t0], f"{src} face: the depreciation and amortization line (R{t0['rep']}:{t0['ln']})", flags='face')
-        accl = [l for l in lines if (re.match(r'^DepreciationAmortizationAndAccretion', l['tag']) or (ACC.search(l['tag']) and re.search(r'Depreciation', l['tag']))) and (ACC_LB.search(l['lb'] or '') or accretion_reported(L, notes))]
+        accl = [l for l in lines if (re.match(r'^DepreciationAmortizationAndAccretion', l['tag']) or (ACC.search(l['tag']) and re.search(r'Depreciation', l['tag'])) or (DA_TOT.match(l['tag']) and ACC_LB.search(l['lb'] or ''))) and (ACC_LB.search(l['lb'] or '') or accretion_reported(L, notes))]   # X172: a D&A-total element whose printed label names accretion/impairment (DUK 'Depreciation, amortization and accretion') is the combined line, never replaced by the narrower IS D&A line
         if src == 'CF' and accl:
             return mk('depreciation_and_amortization', 'combined', accl[:1], f"CF face prints depreciation and amortization together with accretion/impairment (R{accl[0]['rep']}:{accl[0]['ln']}): combined", flags='da_incl_accretion')
         dep = [l for l in lines if (DEP_TAG.match(l['tag']) or DEP_LB.search(l['lb'] or '')) and not NOT_DA.search(l['lb'] or '')]
