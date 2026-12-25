@@ -257,10 +257,37 @@ jobs:
         run: python scripts/check_docs.py
       - name: Check common secret patterns
         run: python scripts/check_secrets.py
+      # The open-source binary, not gitleaks-action (2026-12-25): the action asks api.github.com for the owner type and,
+      # when that call is rate limited, demands a paid GITLEAKS_LICENSE and fails a repo with no leak (run 51793350632).
+      # Same version, flags and commit range as the action used: the pushed commits, or the pull request's commits.
       - name: Gitleaks
-        uses: gitleaks/gitleaks-action@v2
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_VERSION: "8.24.3"
+          GITLEAKS_SHA256: 9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            range="$PR_BASE..$PR_HEAD"
+          else
+            first="$(jq -r '.commits[0].id // empty' "$GITHUB_EVENT_PATH")"
+            last="$(jq -r '.commits[-1].id // empty' "$GITHUB_EVENT_PATH")"
+            if [ -z "$first" ]; then echo "No commits to scan"; exit 0; fi
+            if [ "$first" = "$last" ]; then range="-1 $last"; else range="$first^..$last"; fi
+          fi
+          # gitleaks reports "no leaks" for a range git cannot read, so read it first
+          git rev-list --quiet ${range#-1 }
+          tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$tarball"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$tarball" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" gitleaks
+          case "$range" in
+            -1\ *) log_opts="$range" ;;
+            *) log_opts="--no-merges --first-parent $range" ;;
+          esac
+          "$RUNNER_TEMP/gitleaks" detect --redact -v --exit-code=2 --log-opts="$log_opts"
 
   advisory-quality:
     name: Advisory formatting, typing, and dependency audits
