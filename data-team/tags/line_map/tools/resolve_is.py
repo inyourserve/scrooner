@@ -418,7 +418,20 @@ def resolve_da(L, notes):
             return mk('depreciation_and_amortization', 'mapped', [t0], f"{src} face: the depreciation and amortization line (R{t0['rep']}:{t0['ln']})", flags='face')
         accl = [l for l in lines if (re.match(r'^DepreciationAmortizationAndAccretion', l['tag']) or (ACC.search(l['tag']) and re.search(r'Depreciation', l['tag'])) or (DA_TOT.match(l['tag']) and ACC_LB.search(l['lb'] or ''))) and (ACC_LB.search(l['lb'] or '') or accretion_reported(L, notes))]   # X172: a D&A-total element whose printed label names accretion/impairment (DUK 'Depreciation, amortization and accretion') is the combined line, never replaced by the narrower IS D&A line
         if src == 'CF' and accl:
-            return mk('depreciation_and_amortization', 'combined', accl[:1], f"CF face prints depreciation and amortization together with accretion/impairment (R{accl[0]['rep']}:{accl[0]['ln']}): combined", flags='da_incl_accretion')
+            # X214 (Dhairya ruling 2026-12-25, option c): a D&A line that also holds accretion or impairments yields to a pure D&A source: the
+            # D&A printed on the IS face (DUK FY2024 5,793M beside the CF 6,419M incl. accretion and nuclear fuel), else (label naming accretion /
+            # impairment only) an undimensioned D&A note fact of another element; otherwise it stays combined and is served with the badge naming
+            # what it includes (founder standard 2026-11-22, X143)
+            a0 = accl[0]
+            what = ' and '.join(w for w, rx in (('accretion', r'(?i)accret'), ('impairments', r'(?i)impair')) if re.search(rx, (a0['lb'] or '') + ' ' + a0['tag'])) or 'accretion'
+            pure = [l for l in isf if (DA_TOT.match(l['tag']) or DA_TOT_LB.search(l['lb'] or '')) and not NOT_DA.search(l['lb'] or '') and not ACC.search(l['tag']) and not l['custom']]
+            if pure:
+                return mk('depreciation_and_amortization', 'mapped', pure[:1], f"IS face: the pure depreciation and amortization line (R{pure[0]['rep']}:{pure[0]['ln']}); the CF line '{a0['lb']}' (R{a0['rep']}:{a0['ln']}) also holds {what} (X214)", flags='face;da_split_from_combined')
+            for t in NOTE_DA if ACC_LB.search(a0['lb'] or '') else ():   # a note fact replaces only a line whose label names what it includes (VLY keeps 43.437M)
+                v = notes.get((t, 4))
+                if v is not None and t != a0['tag'] and v != a0['val']:
+                    return dict(data_point='depreciation_and_amortization', status='mapped', tags=t, value=v, r_page='NOTE', nodes=f'{t}={v} [NOTE]', why=f"undimensioned consolidated D&A note fact; the CF line '{a0['lb']}' also holds {what} (X214)", flags='note_only;da_split_from_combined')
+            return mk('depreciation_and_amortization', 'combined', accl[:1], f"combined line: D&A includes {what} (CF R{a0['rep']}:{a0['ln']} '{a0['lb']}'); no pure D&A line in the filing, served with the combined badge (X214)", flags='da_incl_accretion')
         dep = [l for l in lines if (DEP_TAG.match(l['tag']) or DEP_LB.search(l['lb'] or '')) and not NOT_DA.search(l['lb'] or '')]
         am = [l for l in lines if (AMORT_TAG.match(l['tag']) or INT_LB.search(l['lb'] or '') or re.match(r'(?i)^amortization( expense)?$', l['lb'] or '')) and not NOT_DA.search(l['lb'] or '') and l not in dep]
         if src == 'CF' and dep and am:
