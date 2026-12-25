@@ -1,6 +1,6 @@
-# Tag library index (generated 2026-12-24, resolver-all110-.95)
+# Tag library index (generated 2026-12-25, resolver-all110-.95)
 
-36391 rows (10066 with resolver usage, 22756 taxonomy elements); coverage 65.5% of 1682186 resolver-served cells have a full row for every element they use.
+36391 rows (10066 with resolver usage, 22756 taxonomy elements); coverage 65.9% of 1682246 resolver-served cells have a full row for every element they use.
 
 Search and follow links in [browser.html](browser.html). Columns: [library.schema.json](library.schema.json).
 

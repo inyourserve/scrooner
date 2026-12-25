@@ -91,7 +91,7 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Data point definition:** cfo: Net cash provided by (used in) operating activities as printed.
 - **Data point:** cfo; polarity cfo:signed; role cfo:primary#1
 - **Rules:** X84
-- **Evidence:** 4646 companies, 39715 served, 40731 proven, 207 certified cells; last verified 2026-11-15
+- **Evidence:** 4646 companies, 39716 served, 40731 proven, 207 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -100,7 +100,7 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Data point definition:** cash_paid_for_interest: Cash paid for interest, net of amounts capitalized (InterestPaidNet).
 - **Data point:** cash_paid_for_interest; polarity cash_paid_for_interest:positive; role cash_paid_for_interest:primary#1
 - **Rules:** K35
-- **Evidence:** 3771 companies, 27265 served, 1627 proven, 159 certified cells; last verified 2026-11-15
+- **Evidence:** 3771 companies, 27266 served, 1627 proven, 159 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -109,7 +109,7 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Data point definition:** share_buybacks: Cash repurchases of the company's own common stock;  excludes tax-withholding shares, excise tax, employee-plan purchases, subsidiary buybacks and swaps (founder 2026-11-04).
 - **Data point:** share_buybacks; polarity share_buybacks:positive; role share_buybacks:primary#1
 - **Rules:** K10; K11; K12; K13; K14; K15; K16; resolver functions resolve_cf; family resolve_all.NARROW[share_buybacks]
-- **Evidence:** 2794 companies, 21550 served, 29887 proven, 198 certified cells; last verified 2026-11-15
+- **Evidence:** 2794 companies, 21551 served, 29887 proven, 198 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P06 own_10k_year_hidden: 1 open hit(s) at 1 companies, e.g. AXP share_buybacks 2018-12-31 (export) (pattern_hits.csv)
 - **Pattern hits:** P06 (1)
 
@@ -118,7 +118,7 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Data point definition:** cash_paid_for_income_taxes: Cash paid for income taxes, net of refunds, as printed.
 - **Data point:** cash_paid_for_income_taxes; polarity cash_paid_for_income_taxes:signed; role cash_paid_for_income_taxes:primary#1
 - **Rules:** K32; K34; K33
-- **Evidence:** 3487 companies, 21503 served, 1547 proven, 124 certified cells; last verified 2026-11-15
+- **Evidence:** 3487 companies, 21504 served, 1547 proven, 124 certified cells; last verified 2026-11-15
 - **Known problems:** filer XBRL error 0000040545-17-000010: GE FY2016 10-K R7.htm statement of cash flows: Cash recovered (paid) during the year for income taxes (7,469): 7,469 paid;  IncomeTaxesPaidNet is positive for ta; filer XBRL error 0000040545-16-000145: GE FY2016 10-K R7.htm (0000040545-17-000010) prints the FY2015 column: Cash recovered (paid) during the year for income taxes (2,486): 2,486 paid;  the FY2015 10 (+2 more)
 - **Pattern hits:** none
 
@@ -164,7 +164,7 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Data point definition:** dividends_paid: Cash dividends paid to common shareholders.
 - **Data point:** dividends_paid; polarity dividends_paid:positive; role dividends_paid:primary#2
 - **Rules:** X141; K17; K18; K19; K20; K21; K22; K23
-- **Evidence:** 1042 companies, 7300 served, 11139 proven, 96 certified cells; last verified 2026-11-15
+- **Evidence:** 1042 companies, 7301 served, 11139 proven, 96 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces DividendPaymentRestrictionsScheduleAmountsPaid@2013
@@ -183,7 +183,7 @@ Resolver resolver-all110-.95. 27 elements named in this card have library knowle
 - **Data point definition:** dividends_per_share: Dividends declared per common share for the fiscal year.
 - **Data point:** dividends_per_share; polarity dividends_per_share:positive; role dividends_per_share:primary#2
 - **Rules:** none
-- **Evidence:** 637 companies, 4295 served, 787 proven, 12 certified cells; last verified 2026-11-15
+- **Evidence:** 637 companies, 4296 served, 787 proven, 12 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 

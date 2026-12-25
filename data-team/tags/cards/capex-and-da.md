@@ -51,7 +51,7 @@ Resolver resolver-all110-.95. 19 elements named in this card have library knowle
 - **Data point definition:** capex: Payments for property, plant and equipment incl. capitalized software, leased fleets, turnarounds, construction in progress and REIT tenant improvements;  excludes oil and gas property and acreage acquisitions (founder 2026-11-04). [not applicable: insurer,bdc]
 - **Data point:** capex; polarity capex:positive; role capex:primary#1
 - **Rules:** K03; K04; K05; K06; K07; K08; K09; K40; family resolve_cf.CAPEX; resolve_all.NARROW[capex]
-- **Evidence:** 3534 companies, 30368 served, 17784 proven, 149 certified cells; last verified 2026-11-15
+- **Evidence:** 3534 companies, 30369 served, 17784 proven, 149 certified cells; last verified 2026-11-15
 - **Known problems:** none recorded
 - **Pattern hits:** none
 
@@ -88,7 +88,7 @@ Resolver resolver-all110-.95. 19 elements named in this card have library knowle
 - **Data point definition:** cost_of_revenue: Cost of goods sold / cost of revenue for the period: the costs the filer matches to revenue above gross profit. [not applicable: bank,insurer,bdc]; depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers). (+1 more)
 - **Data point:** depreciation_and_amortization; operating_expenses; cost_of_revenue; polarity depreciation_and_amortization:positive; role depreciation_and_amortization:primary-part#7; depreciation_and_amortization:primary-part#8; depreciation_and_amortization:primary#10
 - **Rules:** X86; I44; I49; I43; I45; I46; I47; I48; I50; resolver functions resolve_da; apply_label_beyond
-- **Evidence:** 1354 companies, 8900 served, 449 proven, 0 certified cells; last verified 2026-11-15
+- **Evidence:** 1354 companies, 8901 served, 449 proven, 0 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P05 comparative_only_year_hidden: 2 open hit(s) at 1 companies, e.g. GOOG depreciation_and_amortization 2021-12-31 (export) (pattern_hits.csv); pattern P06 own_10k_year_hidden: 26 open hit(s) at 3 companies, e.g. ACN depreciation_and_amortization 2020-08-31 (export) (pattern_hits.csv); pattern P07 line_double_count: 8 open hit(s) at 2 companies, e.g. LNZA depreciation_and_amortization 2022-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P06 (26); P07 (8); P05 (2)
 
@@ -195,7 +195,7 @@ Resolver resolver-all110-.95. 19 elements named in this card have library knowle
 - **Meaning:** (no taxonomy label) (unknown)
 - **Data point definition:** amortization_of_intangibles: Amortization of acquired finite-lived intangible assets for the period (face line, cash-flow line or note).; depreciation_and_amortization: Depreciation and amortization add-back on the cash-flow statement (incl. depletion for extractive filers).
 - **Data point:** amortization_of_intangibles; depreciation_and_amortization
-- **Rules:** X48; resolver functions amortization_location_total
+- **Rules:** X48; X153; resolver functions amortization_location_total
 - **Evidence:** 1 companies, 9 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
