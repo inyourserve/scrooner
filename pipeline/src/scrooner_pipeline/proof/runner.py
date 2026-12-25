@@ -363,6 +363,28 @@ def fresh_rules_moved(
     return {rid for rid, v in used.items() if eff.get(rid) != v}
 
 
+def _as_stored(checks: dict[str, Any]) -> dict[str, Any]:
+    """The checks payload as jsonb gives it back (Decimal and date as text, tuple as list), without the rule record."""
+    out = json.loads(json.dumps(checks, default=_json_default))
+    out.pop(RULES_KEY, None)
+    return out
+
+
+def result_moved(
+    p: Proof, verdict: str, reason_code: str | None, checks: dict
+) -> list[str]:
+    """What of the fresh proof differs from the stored row's result, with unchanged rules and value: the proof's INPUTS
+    moved (a refreshed fsn.filing_check row, a new filing copy). Empty = the row already says this. Pure."""
+    out = []
+    if verdict != p.verdict:
+        out.append("verdict_changed")
+    if reason_code != p.reason_code:
+        out.append("reason_code_changed")
+    if {k: v for k, v in checks.items() if k != RULES_KEY} != _as_stored(p.checks):
+        out.append("checks_changed")
+    return out
+
+
 def scope_proofs(
     conn: psycopg.Connection,
     company_id: int,
@@ -370,26 +392,22 @@ def scope_proofs(
     floor: date | None = None,
 ) -> tuple[list[Proof], list[tuple[int, dict[str, int]]], int, Counter]:
     """Rule-scoped re-prove (ONE-PATH step 1). Split a company's fresh proofs against its stored rows:
-    to_write  cells with no stored row, a row of another floor version, or a row whose rules moved (reproof_rules);
+    to_write  cells with no stored row, a row of another floor version, or a row whose judged value or filing, rules
+              (reproof_rules), verdict, reason_code or checks payload moved (result_moved);
     to_stamp  (row id, rule record) of unselected LEGACY rows (no record yet): their verdict stands, the record is added;
     kept      unselected rows that already carry a current record (untouched);
-    why       count of the rules that selected cells.
+    why       count of the rules or changes that selected cells.
     The proofs are all computed (identities need the whole period); only the writes are scoped, so a selected cell's
     verdict is exactly what a full re-prove writes."""
-    stored: dict[tuple, tuple[int, str, dict]] = {}
-    judged: dict[
-        tuple, tuple
-    ] = {}  # key -> (shown_value, shown_accession) the stored verdict judged
-    for rid, name, grain, start, end, dv, checks, *judged_cols in conn.execute(
+    stored: dict[tuple, tuple] = {}
+    for rid, name, grain, start, end, dv, checks, *judged in conn.execute(
         """select id, data_point_name, period_grain, period_start, period_end, detector_version, checks,
-                  shown_value, shown_accession
+                  shown_value, shown_accession, verdict, reason_code
            from analytics.cell_proof
            where company_id = %s and basis = 'latest' and rule_id = %s and period_end >= %s""",
         (company_id, RULE_ID, floor or HISTORY_FLOOR),
     ).fetchall():
-        stored[(name, grain, start, end)] = (rid, dv, checks or {})
-        if judged_cols:
-            judged[(name, grain, start, end)] = tuple(judged_cols)
+        stored[(name, grain, start, end)] = (rid, dv, checks or {}, *judged)
     to_write: list[Proof] = []
     to_stamp: list[tuple[int, dict[str, int]]] = []
     kept = 0
@@ -403,26 +421,26 @@ def scope_proofs(
             to_write.append(p)
             why["no_current_floor_row"] += 1
             continue
+        rid, _dv, checks, value, accession, verdict, reason_code = row
         # the stored verdict judged another value or filing (the mapper re-served the cell since: VZ/PG parent equity
         # PROVEN on 2026-11-29 for the including-NCI total while the derived parent equity is served since
         # 2026-12-07): its rules did not move, but it is no verdict on the shown value, so the cell is written again
-        was = judged.get(
-            (s.data_point_name, s.period_grain, s.period_start, s.period_end)
-        )
-        if was is not None and (
-            (was[0] is None) != (s.value is None)
-            or (was[0] is not None and Decimal(was[0]) != s.value)
-            or (was[1] or None) != (s.accession or None)
+        if (
+            (value is None) != (s.value is None)
+            or (value is not None and Decimal(value) != s.value)
+            or (accession or None) != (s.accession or None)
         ):
             to_write.append(p)
             why["shown_value_changed"] += 1
             continue
-        rid, _dv, checks = row
         rec = stored_rules(checks)
         reasons = reproof_rules(rec, s, checks)
         # a rule the FRESH proof ran that the stored row did not run at that version (a new check-key rule such as
         # identity_costs_and_expenses: its key exists only in the fresh checks, so the stored checks never name it)
         reasons = sorted(set(reasons) | fresh_rules_moved(rec, s, p.checks))
+        # same value and rules, another result: the proof's inputs moved (stale filer_arithmetic_fails rows judged from
+        # fsn.filing_check rows that the checks refresh has since passed were never rewritten)
+        reasons = reasons or result_moved(p, verdict, reason_code, checks)
         if reasons:
             to_write.append(p)
             why.update(reasons)
