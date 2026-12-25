@@ -2749,7 +2749,7 @@ def attach_badges(
         if stale:
             if r["data_point"] in split_basis.SHARE_TAGS and r["_badge"]:
                 # X220: the split step re-bases the served count; if it lands on the resolver's value the cell is shown
-                if "split_basis_derived" in str(hit.get("flags") or ""):
+                if "split_basis_derived" in str((hit or {}).get("flags") or ""):
                     r["_split_stale"] = r["_badge"]
             # coordinator 2026-12-25 (LRCX weighted_basic FY2019 shown at 152,478,000 under split_rebased(10); GM
             # depreciation_amortization and CTAS cost_of_revenue shown under combined:): the badge is read from the CURRENT

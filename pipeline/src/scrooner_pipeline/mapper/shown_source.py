@@ -114,4 +114,6 @@ def basis_factors(
 def basis_of(
     factors: dict[tuple[date, str], Decimal], end: date | None, fiscal_period: str
 ) -> Decimal:
+    if end is None:
+        return Decimal(1)
     return factors.get((end, "FY" if fiscal_period == "FY" else "Q"), Decimal(1))

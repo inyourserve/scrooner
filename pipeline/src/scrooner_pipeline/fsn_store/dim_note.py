@@ -203,7 +203,8 @@ def _plan(
                 todo
             ):  # the checker reads member values: these filings' checks are stale now
                 cur.execute(
-                    "update fsn.filing_check set detail = detail - 'stamp' where filing_id = any(%s)",
+                    "update fsn.filing_check set detail = jsonb_set(detail, '{stamp,dirty}', 'true') "
+                    "where filing_id = any(%s) and jsonb_typeof(detail->'stamp') = 'object'",
                     (sorted({k[0] for k, _v in todo}),),
                 )
     return added, present

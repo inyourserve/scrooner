@@ -32,6 +32,7 @@ from scrooner_pipeline.common.rule_flags import OFF, ON
 from scrooner_pipeline.proof.fsn import FilingStructure, fsn_ddate
 
 RULE_KEY = "independent_reading"
+DECIDED_KEY = "independent_reading_decided"
 FLAG = "proof.independent_reading@1"
 CONFLICT_REASON = "independent_reading_conflicts"
 
@@ -191,7 +192,7 @@ _SECTION: dict[str, tuple[str, re.Pattern[str], re.Pattern[str]]] = {
         ),
         _rx(
             r"(operating lease|receivable|securities available|held.to|net of loans|interest payable|accrued interest"
-            r"|issuance cost|allowance|total (debt|borrowing)|investment|held for (sale|investment))"
+            r"|^\W*(less:? )?(unamortized |deferred )?(debt |loan )?(issuance|financing) costs?|allowance|total (debt|borrowing)|investment|held for (sale|investment))"
         ),
     ),
 }
@@ -269,6 +270,8 @@ _LABELLED: dict[str, tuple[str, re.Pattern[str], re.Pattern[str] | None]] = {
 _RECEIVABLE = _rx(r"receivable")
 # "Accounts and other receivables" is the trade line with others in it, not a non-trade receivable
 _TRADE_MIXED = _rx(r"(accounts|trade) (and|&) other receivables")
+# "Trade accounts and notes receivable" is the trade line too: its "notes" are the customers' notes
+_AND_NOTES = _rx(r"(accounts|trade) (and|&) notes(?= receivable)")
 _NOT_TRADE = _rx(
     r"(\bother|contract asset|\bnotes?\b|\bloans?\b|investment|interest|futures|securit|related part|income tax"
     r"|consolidated funds|unbilled|distribution|dividend)"
@@ -558,7 +561,7 @@ def _section_sum(
 
 
 def _non_trade(label: str) -> bool:
-    words = _words(label)
+    words = _AND_NOTES.sub(r"\1", _words(label))
     return not _RECEIVABLE.search(words) or bool(
         _NOT_TRADE.search(words) and not _TRADE_MIXED.search(words)
     )
@@ -842,6 +845,10 @@ def apply_independent(
         got["mode"] = mode
         got["would_verdict"] = "DISAGREE" if conflict else p.verdict
         p.checks[RULE_KEY] = got
+        if conflict and mode == ON:
+            # only a row whose verdict this rule decided records its version (proof/rules.py): an observation does not,
+            # so a later version rewrites only the rows whose reading changes
+            p.checks[DECIDED_KEY] = True
         if conflict and mode == ON:
             p.verdict, p.reason_code, p.reason_text = (
                 "DISAGREE",

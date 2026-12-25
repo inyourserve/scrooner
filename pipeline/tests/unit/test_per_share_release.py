@@ -56,8 +56,9 @@ def _plan(value="1.10"):
 
 
 class FakeConn:
-    def __init__(self, table=True, guard=True):
+    def __init__(self, table=True, guard=True, owned=()):
         self.table, self.guard = table, guard
+        self.owned = list(owned)
         self.result = None
         self.protected = []
         self.statements = []
@@ -80,6 +81,16 @@ class FakeConn:
 
     def execute(self, sql, params=None):
         self.statements.append(" ".join(sql.split()).lower())
+        if (
+            "company_value_owner" in self.statements[-1]
+            or "union select company_id" in self.statements[-1]
+        ):
+            sql_ = self.statements[-1]
+            self.result = (True,) if "to_regclass" in sql_ else None
+            self.rows = [
+                (i,) for i in (self.owned if "company_value_owner" in sql_ else [7, 8])
+            ]
+            return self
         name = params[0] if params else ""
         ok = {
             "analytics.fact_authority_retired": self.table,
@@ -90,6 +101,9 @@ class FakeConn:
 
     def fetchone(self):
         return self.result
+
+    def fetchall(self):
+        return self.rows
 
     def __enter__(self):
         return self
@@ -185,3 +199,20 @@ def test_restore_removes_the_run_s_protection(monkeypatch):
     )
     with pytest.raises(ps.ReleaseRefused):
         ps.restore(conn, "run-apply", "no")
+
+
+def test_apply_and_restore_refuse_an_owned_company_before_any_write(pkg):
+    d, digest, calls = pkg
+    for call in (
+        lambda c: ps.apply(c, d, digest, ps.CONFIRM_TOKEN, environ=BOTH_ON),
+        lambda c: ps.restore(c, "run-apply", ps.CONFIRM_TOKEN),
+    ):
+        conn = FakeConn(owned=[8])
+        with pytest.raises(ps.ReleaseRefused, match="company_id 8.*tagmap-plan"):
+            call(conn)
+        assert calls["applied"] == [] and calls["runs"] == [] and conn.protected == []
+        assert not [
+            s
+            for s in conn.statements
+            if s.startswith(("insert", "update", "delete", "set local"))
+        ]

@@ -3,7 +3,8 @@ name: Cell proof over loaded families (scrooner-proof)
 # Manual only. Runs `scrooner-proof run` (proof v5, analytics.cell_proof semantics, migration 0114)
 # over every company that has cells of the given loaded families, MSFT and HD first, then the
 # rest in shards. DEFAULT IS A DRY RUN: one JSONL report row per cell, attached as artifacts,
-# nothing written. `write: true` upserts analytics.cell_proof and needs the founder's typed words.
+# nothing written. `write: true` upserts analytics.cell_proof (after refreshing the companies' stale fsn.filing_check
+# rows) and needs the founder's typed words.
 # The summary job prints proof % per family and attaches the DISAGREE cell list.
 # Each shard downloads the FSN quarters it needs from fsn-notes (sub+pre+cal+num, ~1.7 GB in all).
 on:
@@ -174,9 +175,20 @@ jobs:
           set -u
           mkdir -p out
           echo "code: $(git rev-parse HEAD)"
-          w=""; if [ "$WRITE" = "true" ]; then w="--write"; fi
-          timeout 110m uv run --project pipeline scrooner-proof run --ciks "$PILOT_CIKS" \
+          w=""; ciks="$PILOT_CIKS"; refresh=0; end=$(( $(date +%s) + 110 * 60 ))
+          if [ "$WRITE" = "true" ]; then
+            w="--write"
+            # fsn.filing_check is refreshed before the proof reads it (as in stage 4). A company whose refresh failed, or
+            # was not reached in time, is not proved. A dry run writes nothing, so it reads the stored rows.
+            : > out/checked-pilot.txt
+            timeout 40m uv run --project pipeline python -m scrooner_pipeline.fsn_store.checks --ciks "$ciks" \
+              --apply --ok-out out/checked-pilot.txt || refresh=$?
+            ciks=$(paste -sd, out/checked-pilot.txt)
+            [ -n "$ciks" ] || { echo "::error::filing-check refresh failed (exit $refresh): nothing proved"; exit 1; }
+          fi
+          timeout $(( end - $(date +%s) ))s uv run --project pipeline scrooner-proof run --ciks "$ciks" \
             --report out/proof-pilot.jsonl $w
+          [ "$refresh" = 0 ] || { echo "::error::filing-check refresh failed (exit $refresh): those companies were not proved"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -250,9 +262,20 @@ jobs:
           set -u
           mkdir -p out
           echo "code: $(git rev-parse HEAD)"
-          w=""; if [ "$WRITE" = "true" ]; then w="--write"; fi
-          timeout 290m uv run --project pipeline scrooner-proof run --ciks "$CIKS" \
+          w=""; ciks="$CIKS"; refresh=0; end=$(( $(date +%s) + 290 * 60 ))
+          if [ "$WRITE" = "true" ]; then
+            w="--write"
+            # fsn.filing_check is refreshed before the proof reads it (as in stage 4). A company whose refresh failed, or
+            # was not reached in time, is not proved. A dry run writes nothing, so it reads the stored rows.
+            : > out/checked-ciks.txt
+            timeout 150m uv run --project pipeline python -m scrooner_pipeline.fsn_store.checks --ciks "$ciks" \
+              --apply --ok-out out/checked-ciks.txt || refresh=$?
+            ciks=$(paste -sd, out/checked-ciks.txt)
+            [ -n "$ciks" ] || { echo "::error::filing-check refresh failed (exit $refresh): nothing proved"; exit 1; }
+          fi
+          timeout $(( end - $(date +%s) ))s uv run --project pipeline scrooner-proof run --ciks "$ciks" \
             --report "out/proof-${{ matrix.shard.i }}.jsonl" $w
+          [ "$refresh" = 0 ] || { echo "::error::filing-check refresh failed (exit $refresh): those companies were not proved"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
