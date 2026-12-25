@@ -1,6 +1,7 @@
 """shown_path_dry_run: the read-only comparison harness for serve.shown_cell_path@1 (PIPELINE.md M3 readiness)."""
 
 import csv
+import json
 import os
 from datetime import date
 from decimal import Decimal
@@ -382,3 +383,96 @@ def test_run_stages_logs_timings_and_keeps_partial_rows(monkeypatch):
         "off:calculate",
         "off:growth",
     }
+
+
+@pytest.mark.unit
+def test_report_is_written_before_reasons_and_survives_a_reasons_failure(tmp_path):
+    off = {"calculate": [_row("FY", D("1"), ids=[5])]}
+    on = {"calculate": []}
+    names = {1: "m"}
+    table, lost = dr.compare(off, on, names)
+    out = tmp_path / "r.json"
+    seen = {}
+
+    def boom():
+        seen["on_disk_before_reasons"] = json.loads(out.read_text())["meta"][
+            "reasons_status"
+        ]
+        raise RuntimeError("QueryCanceled")
+
+    meta = {"companies": 1}
+    dr.finish_report(table, lost, [], meta, str(out), boom, names)
+    rep = json.loads(out.read_text())
+    assert seen["on_disk_before_reasons"] == "pending"
+    assert rep["meta"]["reasons_status"].startswith("failed:RuntimeError")
+    c = rep["cells"][0]
+    assert (c["stage"], c["metric"], c["grain"], c["off"], c["on"], c["lost"]) == (
+        "calculate",
+        "m",
+        "FY",
+        1,
+        0,
+        1,
+    )
+
+
+@pytest.mark.unit
+def test_finish_report_records_reasons_when_ok(tmp_path):
+    off = {"calculate": [_row("FY", D("1"), ids=[5])]}
+    table, lost = dr.compare(off, {"calculate": []}, {1: "m"})
+    out = tmp_path / "r.json"
+    meta = {}
+    dr.finish_report(
+        table,
+        lost,
+        [],
+        meta,
+        str(out),
+        lambda: {lost[0]: "x:no_display_state_row"},
+        {1: "m"},
+    )
+    rep = json.loads(out.read_text())
+    assert rep["meta"]["reasons_status"] == "ok" and rep["lost_reasons"] == {
+        "x:no_display_state_row": 1
+    }
+
+
+class _TimeoutConn:
+    closed = False
+
+    def __init__(self):
+        self.sql = []
+
+    def execute(self, sql, *a):
+        self.sql.append(sql)
+
+    def rollback(self):
+        pass
+
+    def cursor(self):
+        raise AssertionError("replaced by monkeypatch")
+
+
+@pytest.mark.unit
+def test_reasons_timeout_marks_that_batch_unclassified_and_continues(monkeypatch):
+    from psycopg import errors as pe
+
+    lost = [
+        ("calculate", cid, 1, None, date(2025, 12, 31), "FY") for cid in range(1, 8)
+    ]  # 7 companies: 2 batches
+    calls = []
+
+    def fake_batch(conn, keys, off, shown):
+        calls.append(sorted({k[1] for k in keys}))
+        if len(calls) == 1:
+            raise pe.QueryCanceled("300s")
+        return {k: "ok_reason" for k in keys}
+
+    monkeypatch.setattr(dr, "_reasons_batch", fake_batch)
+    conn = _TimeoutConn()
+    out = dr.reasons_for_lost(conn, lost, {}, {})
+    assert calls == [[1, 2, 3, 4, 5], [6, 7]]
+    assert [out[k] for k in lost] == [dr.UNCLASSIFIED] * 5 + ["ok_reason"] * 2
+    assert (
+        "300s" in conn.sql[0] and dr.STATEMENT_TIMEOUT in conn.sql[-1]
+    )  # raised, then restored

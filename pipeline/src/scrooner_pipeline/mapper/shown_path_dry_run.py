@@ -38,6 +38,8 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
+from psycopg import errors as psycopg_errors
+
 from scrooner_pipeline.common import rule_flags as common_flags
 
 RULE = "serve.shown_cell_path@1"
@@ -222,13 +224,51 @@ def classify_input(
     return f"not_proven:{verdict or 'no_proof'}"
 
 
+REASONS_TIMEOUT = "300s"
+REASONS_BATCH_COMPANIES = 5
+UNCLASSIFIED = "unclassified (timeout)"
+
+
 def reasons_for_lost(
     conn: Any,
     lost: list[tuple],
     off: dict[str, list[dict]],
-    shown_fact_ids: dict[int, set[int]],
+    shown_fact_ids: dict[int, set[int]] | Any,
 ) -> dict[tuple, str]:
-    """key -> reason string. One batched query per kind, never per row."""
+    """key -> reason string, in batches of REASONS_BATCH_COMPANIES companies, each query under REASONS_TIMEOUT.
+    A batch whose query is cancelled gets 'unclassified (timeout)' and the run goes on."""
+    by_company: dict[int, list[tuple]] = defaultdict(list)
+    for k in lost:
+        by_company[k[1]].append(k)
+    cids = sorted(by_company)
+    out: dict[tuple, str] = {}
+    try:
+        conn.execute(f"set statement_timeout = '{REASONS_TIMEOUT}'")
+        for n in range(0, len(cids), REASONS_BATCH_COMPANIES):
+            keys = [
+                k for c in cids[n : n + REASONS_BATCH_COMPANIES] for k in by_company[c]
+            ]
+            try:
+                out.update(_reasons_batch(conn, keys, off, shown_fact_ids))
+            except psycopg_errors.QueryCanceled:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                for k in keys:
+                    out[k] = UNCLASSIFIED
+    finally:
+        if not conn.closed:
+            conn.execute(f"set statement_timeout = '{STATEMENT_TIMEOUT}'")
+    return out
+
+
+def _reasons_batch(
+    conn: Any,
+    lost: list[tuple],
+    off: dict[str, list[dict]],
+    shown_fact_ids: Any,
+) -> dict[tuple, str]:
     off_rows = {row_key(s, r): r for s, rows in off.items() for r in rows}
     missing: dict[tuple, set[int]] = {}
     all_ids: set[int] = set()
@@ -246,6 +286,7 @@ def reasons_for_lost(
     store_q: set[int] = set()
     if all_ids:
         with conn.cursor() as cur:
+            # the cells that contain an input id; the && on source_fact_ids is bounded to this batch's companies
             cur.execute(
                 """select cf.company_id, c.name, p.start_date, p.end_date, p.period_type, u.fid
                    from analytics.canonical_fact cf
@@ -258,25 +299,54 @@ def reasons_for_lost(
             for company_id, name, start, end, ptype, fid in cur.fetchall():
                 if fid in all_ids:
                     info[fid] = (company_id, name, start, end, ptype)
+            # only the (company, data point, grain, period_end) keys the inputs map to
+            keys: set[tuple] = set()
+            for company_id, name, start, end, ptype in info.values():
+                g = span_grain(start, end, ptype)
+                gg = "I" if g == "I" else g
+                keys.add((company_id, name, gg, end))
+                if name.endswith("_resolved"):
+                    keys.add((company_id, name[: -len("_resolved")], gg, end))
+            ks = sorted(keys, key=repr)
+            if ks:
+                arr = (
+                    [k[0] for k in ks],
+                    [k[1] for k in ks],
+                    [k[2] for k in ks],
+                    [k[3] for k in ks],
+                )
+                cur.execute(
+                    """select d.company_id, d.data_point, d.grain, d.period_end, d.display, d.hide_class
+                       from analytics.cell_display_state d
+                       join unnest(%s::bigint[], %s::text[], %s::text[], %s::date[])
+                            as k(company_id, dp, grain, pe)
+                         on d.company_id = k.company_id and d.data_point = k.dp
+                        and d.grain = k.grain and d.period_end = k.pe""",
+                    arr,
+                )
+                for company_id, dp, grain, end, disp, hide in cur.fetchall():
+                    display[(company_id, dp, grain, end)] = (disp, hide)
+                cur.execute(
+                    """select distinct on (p.company_id, p.data_point_name, p.period_grain, p.period_end)
+                              p.company_id, p.data_point_name, p.period_grain, p.period_end, p.verdict
+                       from analytics.cell_proof p
+                       join unnest(%s::bigint[], %s::text[], %s::text[], %s::date[])
+                            as k(company_id, dp, grain, pe)
+                         on p.company_id = k.company_id and p.data_point_name = k.dp
+                        and p.period_grain = k.grain and p.period_end = k.pe
+                       where p.basis = 'latest'
+                       order by p.company_id, p.data_point_name, p.period_grain, p.period_end,
+                                p.proved_at desc, p.id desc""",
+                    arr,
+                )
+                for company_id, dp, grain, end, verdict in cur.fetchall():
+                    proof[(company_id, dp, grain, end)] = verdict
             cur.execute(
-                """select company_id, data_point, grain, period_end, display, hide_class
-                   from analytics.cell_display_state where company_id = any(%s)""",
+                "select distinct company_id from analytics.cell_display_state"
+                " where grain = 'Q' and company_id = any(%s)",
                 (sorted(companies),),
             )
-            for company_id, dp, grain, end, disp, hide in cur.fetchall():
-                display[(company_id, dp, grain, end)] = (disp, hide)
-                if grain == "Q":
-                    store_q.add(company_id)
-            cur.execute(
-                """select distinct on (company_id, data_point_name, period_grain, period_end)
-                          company_id, data_point_name, period_grain, period_end, verdict
-                   from analytics.cell_proof
-                   where basis = 'latest' and company_id = any(%s)
-                   order by company_id, data_point_name, period_grain, period_end, proved_at desc, id desc""",
-                (sorted(companies),),
-            )
-            for company_id, dp, grain, end, verdict in cur.fetchall():
-                proof[(company_id, dp, grain, end)] = verdict
+            store_q = {r[0] for r in cur.fetchall()}
     out: dict[tuple, str] = {}
     for k, ids in missing.items():
         if not ids:
@@ -558,6 +628,42 @@ def merge_reports(reports: list[dict]) -> dict:
     }
 
 
+def finish_report(
+    table: dict,
+    lost: list[tuple],
+    errors: list[dict],
+    meta: dict,
+    out_path: str | None,
+    reasons_fn: Any,
+    metric_names: dict[int, str],
+) -> Counter:
+    """Writes the off/on comparison FIRST (reasons_status=pending), then adds lost-row reasons and rewrites it.
+    A failing reasons step leaves the comparison on disk with reasons_status=failed."""
+    reasons: Counter = Counter()
+
+    def write() -> None:
+        if out_path:
+            with open(out_path, "w") as fh:
+                json.dump(
+                    to_json(table, reasons, errors, meta), fh, indent=1, default=str
+                )
+
+    meta["reasons_status"] = "pending"
+    write()
+    try:
+        why = reasons_fn()
+        for k, reason in why.items():
+            stage, _co, mid, _s, _e, label = k
+            c = table[(stage, metric_names.get(mid, f"metric_{mid}"), grain_of(label))]
+            c.lost_reasons[reason] += 1
+            reasons[reason] += 1
+        meta["reasons_status"] = "partial_timeouts" if UNCLASSIFIED in reasons else "ok"
+    except Exception as exc:  # the comparison is already safe on disk
+        meta["reasons_status"] = f"failed:{type(exc).__name__}:{str(exc)[:120]}"
+    write()
+    return reasons
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--universe")
@@ -679,14 +785,6 @@ def main(argv: list[str] | None = None) -> int:
         }
         off, on = drop_errored(off, bad), drop_errored(on, bad)
         table, lost = compare(off, on, metric_names)
-        shown = load_shown_fact_ids(real, [c for c, _k, _r in sample])
-        why = reasons_for_lost(real, lost, off, shown)
-        reasons: Counter = Counter()
-        for k, reason in why.items():
-            stage, _co, mid, _s, _e, label = k
-            c = table[(stage, metric_names.get(mid, f"metric_{mid}"), grain_of(label))]
-            c.lost_reasons[reason] += 1
-            reasons[reason] += 1
         meta = {
             "companies": len(sample),
             "pg_stat_activity": n_conn,
@@ -697,14 +795,18 @@ def main(argv: list[str] | None = None) -> int:
             "stage_seconds": timings,
             "excluded_stage_companies": len(bad),
         }
+
+        def reasons_fn() -> dict[tuple, str]:
+            shown = load_shown_fact_ids(real, [c for c, _k, _r in sample])
+            return reasons_for_lost(real, lost, off, shown)
+
+        reasons = finish_report(
+            table, lost, errors, meta, args.out, reasons_fn, metric_names
+        )
         print(render(table))
         print("lost reasons:", json.dumps(dict(reasons.most_common(15)), indent=1))
+        print("reasons_status:", meta["reasons_status"])
         print("errors (company excluded from that stage):", len(errors), errors[:5])
-        if args.out:
-            with open(args.out, "w") as fh:
-                json.dump(
-                    to_json(table, reasons, errors, meta), fh, indent=1, default=str
-                )
     finally:
         set_flag(False)
         real.close()
