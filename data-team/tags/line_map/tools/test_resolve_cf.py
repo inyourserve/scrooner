@@ -218,6 +218,46 @@ def test_x191_insurer_real_estate_and_equipment_line_is_held():
     assert r['status'] == 'combined' and r['value'] is None and r['flags'] == 'combined_investment_re'
 
 
+def test_x192_tenant_improvements_are_capex_and_leasing_commissions_are_not():
+    # BXP 10-K FY2015 R8 lines 31-38
+    rows = [('TenantLeasingCosts', -90396000, False, True, 'Tenant leasing costs'),
+            ('ConstructionAndDevelopmentCosts', -374664000, False, True, 'Construction in progress'),
+            ('PaymentsForCapitalImprovements', 112755000, True, False, 'Building and other capital improvements'),
+            ('PaymentsForTenantImprovements', 144572000, True, False, 'Tenant improvements')]
+    assert _capex(*rows)['value'] == D(631991000)
+    # the label form on a filer element beside the standard line; a commissions line stays out
+    ppe = ('PaymentsForCapitalImprovements', 100, True, False, 'Capital improvements')
+    assert _capex(ppe, ('x_Ti', 7, True, True, 'Leasing costs capitalized as improvements'))['value'] == D(107)
+    assert _capex(ppe, ('x_Lc', 7, True, True, 'Leasing commissions and tenant improvements'))['value'] == D(100)
+    assert _capex(ppe, ('PaymentsForLeaseCommissions', 7, True, False, 'Leasing commissions'))['value'] == D(100)
+    # the element alone is enough, whatever the label says
+    assert _capex(ppe, ('PaymentsForTenantImprovements', 7, True, False, 'Tenant allowances'))['value'] == D(107)
+
+
+def test_x192_a_line_mixing_improvements_and_lease_costs_alone_is_held():
+    # CIK 921825 FY2025 R9 line 31
+    r = _capex(('PaymentsForLeasingCostsCommissionsAndTenantImprovements', 283841000, True, False, 'Additions to Investment in Real Estate and Non-Acquisition Tenant Improvements and Lease Costs'))
+    assert r['status'] == 'combined' and r['value'] is None and r['flags'] == 'combined_leasing_costs'
+    # the element alone names commissions
+    r = _capex(('PaymentsForLeasingCostsCommissionsAndTenantImprovements', 5, True, False, 'Tenant improvements'))
+    assert r['status'] == 'combined'
+
+
+def test_previously_leased_assets_purchase_is_capex():
+    # Dow Inc 10-K FY2021 (0001751788-22-000011) lines 28-30
+    r = _capex(('PaymentsToAcquireMachineryAndEquipment', 1501000000, True, False, 'Capital expenditures'),
+               ('PaymentsToExploreAndDevelopOilAndGasProperties', 92000000, True, False, 'Investment in gas field developments'),
+               ('PaymentsToAcquireEquipmentOnLease', 694000000, True, False, 'Purchases of previously leased assets'))
+    assert r['value'] == D(2287000000)
+
+
+def test_building_purchase_is_capex():
+    # Gap FY2020: purchases of property and equipment 702M + purchase of building 343M
+    r = _capex(('PaymentsToAcquirePropertyPlantAndEquipment', 702000000, True, False, 'Purchases of property and equipment'),
+               ('PaymentsToAcquireBuildings', 343000000, True, False, 'Purchase of building'))
+    assert r['value'] == D(1045000000)
+
+
 def test_x187_total_and_parts_are_counted_once():
     total = ('x_CapexTotal', -30, False, True, 'Total capital expenditures')
     parts = [('PaymentsToAcquirePropertyPlantAndEquipment', 20, True, False, 'Capital expenditures, plant'),
