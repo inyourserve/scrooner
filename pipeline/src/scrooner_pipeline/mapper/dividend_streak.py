@@ -25,6 +25,7 @@ disclosed here rather than worked around with a heuristic.
 """
 
 from datetime import date
+from decimal import Decimal
 
 import psycopg
 import structlog
@@ -105,12 +106,28 @@ def calculate_streak_for_company(
         latest_fy = max(history.keys())
         streak = 0
         fy = latest_fy
-        while (fy - 1) in history and history[fy] > history[fy - 1]:
+        reason = None
+        factors = shown_source.basis_factors(conn, company_id, "dividends_per_share")
+
+        def basis(year: int) -> Decimal:
+            span = _fy_period_dates(conn, company_id, concept_id, year)
+            return shown_source.basis_of(factors, span[1] if span else None, "FY")
+
+        while (fy - 1) in history:
+            if factors and basis(fy) != basis(fy - 1):
+                reason = shown_source.BASIS_MISMATCH
+                break
+            if not history[fy] > history[fy - 1]:
+                break
             streak += 1
             fy -= 1
-        reason = None
         # flag on: stopping at a missing year while older years are proven means the year is unproven, not the end
-        if shown_source.enabled() and (fy - 1) not in history and min(history) < fy - 1:
+        if (
+            reason is None
+            and shown_source.enabled()
+            and (fy - 1) not in history
+            and min(history) < fy - 1
+        ):
             reason = f"input_not_served:dividends_per_share({fy - 1})"
         period = _fy_period_dates(conn, company_id, concept_id, latest_fy)
         start, end = period if period else (date.today(), date.today())

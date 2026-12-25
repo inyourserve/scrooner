@@ -523,6 +523,30 @@ def calculate_price_metrics_for_company(
                 ),
             )
 
+    # the price is on the latest share basis: a per-share value printed before a split is not (0156)
+    pre_split: set[str] = set()
+    for name in PER_SHARE_TTM_CONCEPTS & set(concept_ids):
+        factors = shown_source.basis_factors(conn, company_id, name)
+        if not factors or anchor is None:
+            continue
+        if never_derive and name == "diluted_eps":
+            used = [
+                (
+                    _anchor_end(
+                        anchor,
+                        quarterly.get("revenue", {}),
+                        quarterly.get("net_income", {}),
+                    ),
+                    "FY",
+                )
+            ]
+        else:
+            ends = getattr(quarterly.get(name, {}), "end_dates", {})
+            used = [(ends.get(k), k[1]) for k in _trailing_quarters(*anchor)]
+        if any(shown_source.basis_of(factors, end, fp) != 1 for end, fp in used):
+            pre_split.add(name)
+            ttm[name] = (None, [])
+
     primary_shares = (
         _latest_instant_fact(conn, company_id, concept_ids["shares_outstanding"])
         if "shares_outstanding" in concept_ids
@@ -703,6 +727,18 @@ def calculate_price_metrics_for_company(
                     mc_fids + cfo_fids + capex_fids,
                 )
             )
+
+    for name, metric in (
+        ("diluted_eps", "trailing_pe"),
+        ("dividends_per_share", "dividend_yield"),
+    ):
+        if price is not None and name in pre_split:
+            for r in rows:
+                if (
+                    r["metric_definition_id"] == metric_ids.get(metric)
+                    and r["value"] is None
+                ):
+                    r["is_null_reason"] = shown_source.BASIS_MISMATCH
 
     with conn.cursor() as cur:
         # Scoped to this stage's own 6 metric_definition_ids AND

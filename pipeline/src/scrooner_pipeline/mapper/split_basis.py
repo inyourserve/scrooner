@@ -74,6 +74,19 @@ UNVERIFIED = "split_basis_unverified"
 CONFLICT = "split_basis_conflict"
 REVIEW = "split_basis_review"
 UNSTATED = "pre_split_basis_unstated"
+# Dhairya 2026-12-26: a shown share count of a listed company that is zero, negative or below 10^4 is held, not repaired
+IMPLAUSIBLE = "share_count_implausible"
+MIN_LISTED_SHARES = Decimal(10000)
+# a filer tags thousands on the face while a note of the same filing tags the count (DDOG FY2017-18, R71)
+NOTE_BADGE = "as_printed:note {page} (face XBRL scale error)"
+# the OPEN reasons under which no metric may use the filed count or per-share value (mapper/shown_source.py)
+HELD_INPUT_REASONS = (
+    "split_basis_[a-z]+",
+    UNSTATED,
+    "pre_spin_nominal_shares",
+    "filer_xbrl_value_differs",
+    IMPLAUSIBLE,
+)
 
 _PART = re.compile(r"=[^@;]+@(\d{10}-\d{2}-\d{6})")
 
@@ -98,13 +111,17 @@ class Face:
     xbrl: Decimal
     face: Decimal
     accession: str
+    note_page: str = ""  # the report page of an undimensioned note fact of the same filing that states the value
 
 
 def load_faces(path: Path = FACE_CSV) -> dict[tuple[str, str, str], Face]:
     with path.open(newline="") as f:
         return {
             (r["ticker"], r["data_point"], r["period_end"]): Face(
-                Decimal(r["xbrl_value"]), Decimal(r["face_value"]), r["accession"]
+                Decimal(r["xbrl_value"]),
+                Decimal(r["face_value"]),
+                r["accession"],
+                r.get("note_page") or "",
             )
             for r in csv.DictReader(f)
         }
@@ -135,6 +152,12 @@ def apply_faces(
         if f.face == f.xbrl and f.xbrl <= NOMINAL_MAX:
             what = NOMINAL
             _open(r, what, f"{f.xbrl} shares in {f.accession} are not the public count")
+        elif scale is None and f.note_page and r.get("accession") == f.accession:
+            what = "note_served"
+            r["_filed_value"] = format(f.xbrl, "f")
+            r["shown_value"] = format(f.face, "f")
+            r["r_page"] = f.note_page
+            r["_badge"] = r["badge"] = NOTE_BADGE.format(page=f.note_page)
         elif scale is None:
             what = FACE_DIFFERS
             _open(
@@ -205,9 +228,12 @@ class Company:
         return out
 
 
+def _decimal_ratio(r: Fraction) -> Decimal:
+    return Decimal(r.numerator) / Decimal(r.denominator)
+
+
 def ratio_text(r: Fraction) -> str:
-    d = Decimal(r.numerator) / Decimal(r.denominator)
-    return format(d.normalize(), "f")
+    return format(_decimal_ratio(r).normalize(), "f")
 
 
 def _times(v: Decimal, f: Fraction) -> Decimal:
@@ -347,6 +373,7 @@ def apply_row(row: dict[str, Any], company: Company) -> str:
             return CONFLICT
     row["shown_value"] = format(value, "f")
     row["_filed_value"] = format(shown, "f")
+    row["_basis_factor"] = _decimal_ratio(factor)
     exact = shown * factor.numerator / factor.denominator
     note = "" if exact == value else ", rounded to a whole share"
     row["_badge"] = row["badge"] = (
@@ -385,7 +412,24 @@ def _per_share(
         f"{ratio_text(s.ratio)} reported from {s.basis_date.isoformat()}" for s in pre
     )
     row["_badge"] = row["badge"] = f"{PRE_SPLIT_PREFIX}{text})"
+    row["_basis_factor"] = _decimal_ratio(company.factor(filed))
     return "basis_stated"
+
+
+def hold_implausible(rows: Iterable[dict[str, Any]]) -> int:
+    """After the face and split steps: a shown share count that no listed company can have is OPEN. Never repaired."""
+    n = 0
+    for r in rows:
+        v = _dec(r.get("shown_value"))
+        if (
+            r["data_point"] in SHARE_TAGS
+            and r.get("display") == "SHOWN_VALUE"
+            and v is not None
+            and v < MIN_LISTED_SHARES
+        ):
+            _open(r, IMPLAUSIBLE, f"{v} shares is not a listed company's share count")
+            n += 1
+    return n
 
 
 def apply(

@@ -376,6 +376,12 @@ def _compute_growth_for_company(
             conn, company_id, concept_id, per_share=per_share
         )
         materiality_floor = CONCEPT_MATERIALITY_FLOORS.get(concept_name, Decimal("0"))
+        # per-share values stay as printed, so two periods compare only on one share basis (independent of the rule flag)
+        factors = (
+            shown_source.basis_factors(conn, company_id, concept_name)
+            if concept_name in PER_SHARE_CANONICAL_CONCEPTS
+            else {}
+        )
         if per_share:
             # A Q4 whose per-share value is not filed has no canonical row,
             # so without this it would have no growth row at all (a blank
@@ -434,10 +440,14 @@ def _compute_growth_for_company(
                     }
                 )
                 continue
-            value_prior, fids_prior, _s, _e = prior
+            value_prior, fids_prior, _s, end_prior = prior
             growth, growth_reason = _growth_value(
                 value_t, value_prior, lag_years, materiality_floor
             )
+            if shown_source.basis_of(factors, end_t, fp) != shown_source.basis_of(
+                factors, end_prior, fp
+            ):
+                growth, growth_reason = None, shown_source.BASIS_MISMATCH
             if growth_reason is not None:
                 rows.append(
                     {

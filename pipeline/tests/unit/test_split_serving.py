@@ -9,6 +9,7 @@ import pytest
 
 from scrooner_pipeline.mapper import split_basis as sb
 from scrooner_pipeline.mapper import top100_coverage as t100
+from scrooner_pipeline.metrics.registry import badge_matches, load_data_points
 
 NVDA_4 = sb.Split(Fraction(4), date(2021, 8, 20), "0001045810-21-000131")
 NVDA_10 = sb.Split(Fraction(10), date(2024, 8, 28), "0001045810-24-000264")
@@ -478,3 +479,43 @@ def test_a_reverse_split_badge_states_its_rounding_and_certification_accepts_it(
     assert not dck.prints_as(Decimal(735600000), cell)
     exact = _reverse("245000000", "735000000")
     assert "rounded" not in exact
+
+
+def _face_row(dp, end, shown, accession="0001564590-20-006422", ticker="DDOG"):
+    return dict(ticker=ticker, company_id=1, data_point=dp, period_end=end, display="SHOWN_VALUE", shown_value=shown,
+                accession=accession, _badge="as_printed", badge="as_printed")
+
+
+def test_x228_a_note_fact_of_the_same_filing_serves_a_mis_scaled_face_count():
+    faces = sb.load_faces()
+    rows = [
+        _face_row("weighted_basic_shares", "2017-12-31", "61000"),
+        _face_row("weighted_diluted_shares", "2018-12-31", "71000"),
+        _face_row("weighted_basic_shares", "2019-12-31", "140000"),  # no undimensioned note fact: held
+        _face_row("weighted_basic_shares", "2018-12-31", "71000", accession="0001564590-21-000000"),  # another filing
+    ]
+    sb.apply_faces(rows, faces, {})
+    note = "as_printed:note R71 (face XBRL scale error)"
+    assert [(r["display"], r["shown_value"], r["badge"]) for r in rows[:2]] == [
+        ("SHOWN_VALUE", "61321000", note),
+        ("SHOWN_VALUE", "70951000", note),
+    ]
+    assert rows[0]["_filed_value"] == "61000" and rows[0]["r_page"] == "R71"
+    assert [(r["display"], r["reason_code"]) for r in rows[2:]] == [("OPEN", sb.FACE_DIFFERS)] * 2
+    defs = load_data_points()
+    assert badge_matches(note, defs[("weighted_basic_shares", "general")].badges)
+
+
+def test_dow_pre_spin_count_is_held():
+    rows = [_face_row("shares_outstanding", "2017-12-31", "100", "0000029915-18-000007", "DOW")]
+    sb.apply_faces(rows, sb.load_faces(), {})
+    assert (rows[0]["display"], rows[0]["reason_code"]) == ("OPEN", sb.NOMINAL)
+
+
+@pytest.mark.parametrize("value, held", [("0", True), ("-891624558", True), ("9999", True), ("10000", False)])
+def test_an_implausible_share_count_is_held_not_repaired(value, held):
+    row = _face_row("shares_outstanding", "2023-12-31", value)
+    eps = _face_row("diluted_eps", "2023-12-31", "0")
+    assert sb.hold_implausible([row, eps]) == int(held)
+    assert (row["display"], row["shown_value"]) == ("OPEN" if held else "SHOWN_VALUE", value)
+    assert eps["display"] == "SHOWN_VALUE"

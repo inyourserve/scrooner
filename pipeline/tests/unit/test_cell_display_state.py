@@ -141,8 +141,8 @@ def test_shown_cell_has_badge_and_value():
         ),
     ]
     got = {t[1]: t for t in cds.state_rows(rows, [], "r", "v")}
-    assert len(cds.COLUMNS + cds.BADGE_COLUMNS + cds.CURRENCY_COLUMNS) == 15
-    assert all(len(t) == 15 for t in got.values())
+    width = len(cds.COLUMNS + cds.BADGE_COLUMNS + cds.CURRENCY_COLUMNS + cds.EXTRA_COLUMNS)
+    assert width == 17 and all(len(t) == width for t in got.values())
     assert got["gross_profit"][11:14] == (
         "derived:revenue-cost_of_revenue",
         Decimal("1234.50"),
@@ -626,18 +626,19 @@ def test_a_cell_whose_current_resolver_row_has_no_value_is_not_shown_with_an_old
     assert stale_mapped["display"] == t100.OPEN
 
 
-def test_native_currency_is_the_last_column_and_survives_a_demotion():
+def test_native_currency_follows_the_badge_columns_and_survives_a_demotion():
     base = {
         "company_id": 1, "ticker": "T", "data_point": "revenue", "period_end": "2024-12-31", "display": t100.SHOWN_VALUE,
         "accession": "A", "shown_value": "5", "_native_currency": "EUR", "_grain": "FY",
     }
     got = cds.state_rows([base], [], "r", "v")
-    assert cds.CURRENCY_COLUMNS == ("reporting_currency",) and got[0][-1] == "EUR"
+    i_ccy = len(cds.COLUMNS + cds.BADGE_COLUMNS)
+    assert cds.CURRENCY_COLUMNS == ("reporting_currency",) and got[0][i_ccy] == "EUR"
     demoted, n = cds.demote_unbadged(got)  # no badge: the SHOWN cell becomes OPEN, the currency stays
-    assert n == 1 and demoted[0][-1] == "EUR" and demoted[0][cds.COLUMNS.index("display")] == t100.OPEN
+    assert n == 1 and demoted[0][i_ccy] == "EUR" and demoted[0][cds.COLUMNS.index("display")] == t100.OPEN
     other = dict(base, data_point="cost_of_revenue")
     other.pop("_native_currency")
-    assert cds.state_rows([other], [], "r", "v")[0][-1] is None
+    assert cds.state_rows([other], [], "r", "v")[0][i_ccy] is None
 
 
 def test_writer_invalidates_each_rewritten_company_certificate_cells(db):

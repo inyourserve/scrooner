@@ -26,6 +26,9 @@ class PriceCursor:
     def execute(self, sql, params=()):
         self.conn.executed.append((" ".join(sql.split()), params))
 
+    def fetchall(self):
+        return []  # shown_source.basis_factors: no split
+
     def executemany(self, sql, rows):
         rows = [dict(row) for row in rows]
         self.conn.rows.extend(rows)
@@ -100,7 +103,7 @@ def test_all_six_price_metrics_compute_with_decimal_lineage(monkeypatch):
     assert rows["dividend_yield"]["value"] == Decimal("0.1")
     assert rows["fcf_yield"]["value"] == Decimal("0.032")
     assert rows["fcf_yield"]["source_fact_ids"] == [150, 130, 131, 132, 133, 140, 141, 142, 143]
-    delete_sql, _params = conn.executed[0]
+    delete_sql = next(s for s, _ in conn.executed if s.startswith("delete"))
     assert "period_label = 'TTM'" in delete_sql
 
 
