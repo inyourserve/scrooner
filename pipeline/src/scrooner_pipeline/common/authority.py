@@ -137,6 +137,22 @@ class FaceIndex:
         default_factory=dict
     )
     note_tags: frozenset[str] = frozenset()
+    _columns: dict[str, dict[tuple[date, int], set[str]]] | None = field(
+        default=None, repr=False, compare=False
+    )
+
+    def columns_of(self, stmt: str) -> dict[tuple[date, int], set[str]]:
+        """(ddate, qtrs) -> the accessions that print it on `stmt`. Built once, on first use, from the loaded prints:
+        statement_filing walked every print of every filing on each call, 232 of one company's 500 s proof."""
+        if self._columns is None:
+            out: dict[str, dict[tuple[date, int], set[str]]] = {}
+            for (acc, _tag), cols in self.prints.items():
+                for s, d, q in cols:
+                    out.setdefault(_STMT_FOLD.get(s, s), {}).setdefault(
+                        (d, q), set()
+                    ).add(acc)
+            self._columns = out
+        return self._columns.get(stmt, {})
 
     def judged(self, accession: str) -> bool:
         return accession in self.filings
@@ -200,16 +216,14 @@ class FaceIndex:
         """THE filing every member of `stmt` is served from for the column: the latest face-eligible filing whose
         face statement `stmt` prints it (latest filed, then accepted; ties to the lower accession). None when no
         judged filing prints the column (the caller keeps per-tag selection)."""
+        accs: set[str] = set()
+        for (d, q), printed in self.columns_of(stmt).items():
+            if column_matches(d, q, start, end, period_type):
+                accs |= printed
         best: tuple[tuple[date, float], str] | None = None
-        for (acc, _tag), cols in self.prints.items():
+        for acc in accs:
             meta = self.filings.get(acc)
             if meta is None:
-                continue
-            if not any(
-                _STMT_FOLD.get(s, s) == stmt
-                and column_matches(d, q, start, end, period_type)
-                for s, d, q in cols
-            ):
                 continue
             if not face_column_eligible(meta[0], meta[1], end, period_type):
                 continue

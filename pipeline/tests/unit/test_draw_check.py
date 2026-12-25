@@ -428,7 +428,7 @@ def test_certify_sends_only_unsettled_cells_to_a_read_and_the_certificate_says_w
         blk["pending_read"],
     ) == (1, 1, 0)
     assert blk["read_cells"][0]["reader"] == "agent-7"
-    assert "Automated draw checker" in dc.render(done, "2026-11-22")
+    assert "Automated draw checker" in dc.render(done, "2026-11-22", "a")
 
 
 def test_a_read_that_finds_the_cell_wrong_fails_the_company_and_counts_as_an_error(
@@ -2139,7 +2139,7 @@ def test_a_calc_total_with_a_child_outside_the_family_and_allowlist_is_not_cash(
 
 
 def test_checker_version_is_bumped_for_the_approver_review():
-    assert dck.CHECKER_VERSION == "draw_check@10"
+    assert dck.CHECKER_VERSION == "draw_check@11"
 
 
 def test_a_compound_r_page_locator_names_the_cited_page_for_a_claim():
@@ -2638,6 +2638,42 @@ def test_subtraction_reads_upgrade_only_a_needs_read_cell() -> None:
     assert got is not None and got[0].outcome == dck.NEEDS_READ
 
 
+def test_a_derived_quarter_that_agrees_with_its_inputs_still_needs_the_faces() -> None:
+    # quarter cells carry their inputs ("parts: ..."); agreeing with the proof's own inputs is not enough (AR, CIEN)
+    c, facts, lines, prior = _cdw()
+    cur, tag = c.accession, "DepreciationAmortizationAndAccretionNet"
+    parts = dc.parse_quarter_parts(
+        f"{tag}[2q]=132900000@{cur}; -{tag}[1q]=66600000@{prior}"
+    )
+    q = replace(c, grain="Q", parts=parts, tag=tag)
+
+    class Bundle:
+        def filing_facts(self, accessions, period_ends):
+            return facts, lines
+
+        def filing_calc(self, accessions):
+            return []
+
+    class Source(Bundle):
+        def __init__(self, faces):
+            self.faces = faces
+
+        def ytd_reads(self, accessions):
+            return facts, self.faces, {cur: {prior}}
+
+    def outcome(source):
+        got = dc.auto_check([q], source)
+        assert got is not None
+        return got[0].outcome
+
+    assert dck.check_cell(q, dck.Filing(facts, lines)).outcome == dck.AUTO_MATCH
+    assert outcome(Source(lines)) == dck.AUTO_MATCH
+    assert outcome(Bundle()) == dck.NEEDS_READ  # no read of the earlier filings
+    facts.append(ff("Depreciation", "5", ddate="2018-06-30", qtrs=2, acc=cur))
+    sib = dck.FilingLine(cur, "Depreciation", 7, "CF", "Depreciation of rental", 0)
+    assert outcome(Source([sib, *lines])) == dck.NEEDS_READ
+
+
 def _mck_2026():
     """MCK 10-K 0000927653-26-000069 R5 (read from fsn.line / fsn.value 2026-12-25): liability lines, then
     'Redeemable noncontrolling interests' 943M above the deficit section; no total-liabilities line."""
@@ -2771,7 +2807,7 @@ def test_capex_subtraction_with_other_capex_lines_on_the_face_needs_a_read() -> 
             dims="LegalEntity=Parent;",
         )
     )
-    fl = dck.Filing(fl.facts, fl.lines)
+    fl = dck.Filing(fl.facts + fl.partial, fl.lines)
     c = cell(
         dp="capex",
         value="2143",

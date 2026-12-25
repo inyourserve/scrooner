@@ -174,7 +174,11 @@ def _sz(**kw):
 
 def test_proof_accepts_a_stated_zero_with_quote_accession_and_matching_period():
     p = pv.prove_cell(_sz(), None, None)
-    assert p.verdict == pv.PROVEN and p.checks["stated_zero"]["quote"] == EVID[0]
+    # audit row 27: no filing text is stored, so the claim's own quote proves nothing
+    assert (p.verdict, p.reason_code) == (pv.UNCHECKED, None)  # 0114: no code on UNCHECKED
+    assert p.checks["stated_zero"]["why"] == "filing_text_not_stored"
+    assert p.reason_text.startswith("filing_text_not_stored: ")
+    assert p.checks["stated_zero"]["quote"] == EVID[0]
     assert p.position_accession == ACC
 
 
@@ -198,7 +202,7 @@ def test_stated_zero_is_its_own_rule_so_only_those_cells_are_reproved():
 
     z = _sz()
     p = pv.prove_cell(z, None, None)
-    assert rl.rules_used(z, p.checks).get("stated_zero") == 1
+    assert rl.rules_used(z, p.checks).get("stated_zero") == 2
     plain = shown("net_income_resolved", "0")
     assert "stated_zero" not in rl.rules_used(plain, {})
     # a stored row without the rule record is re-proved only for the stated_zero cell
@@ -230,7 +234,9 @@ def _ts(**kw):
 
 def test_proof_accepts_a_text_stated_value_with_quote_period_and_equal_value():
     p = pv.prove_cell(_ts(), None, None)
-    assert p.verdict == pv.PROVEN and p.checks["text_stated"]["quote"] == TS_EVID[0]
+    assert (p.verdict, p.reason_code) == (pv.UNCHECKED, None)
+    assert p.checks["text_stated"]["why"] == "filing_text_not_stored"
+    assert p.checks["text_stated"]["quote"] == TS_EVID[0]
     assert p.position_accession == ACC and p.position_value == Decimal("74000000")
 
 
@@ -260,5 +266,14 @@ def test_text_stated_is_its_own_rule():
     z = _ts()
     p = pv.prove_cell(z, None, None)
     used = rl.rules_used(z, p.checks)
-    assert used.get("text_stated") == 1 and "stated_zero" not in used
+    assert used.get("text_stated") == 2 and "stated_zero" not in used
     assert rl.reproof_rules({"identities": 1}, z, p.checks) == ["text_stated"]
+
+
+def test_coverage_names_why_an_unchecked_stated_cell_is_open():
+    # the row stores no reason_code (0114); coverage reads the reason back from the check, not `proof_unchecked`
+    p = pv.prove_cell(_sz(), None, None)
+    row = (p.verdict, p.reason_code, p.reason_text, p.checks)
+    assert tc._with_stated_why(row)[1] == "filing_text_not_stored"
+    other = ("UNCHECKED", None, "no structure", {})
+    assert tc._with_stated_why(other) == other

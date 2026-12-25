@@ -116,10 +116,21 @@ def test_recompute_workflow_has_the_rules_input_and_validates_it_in_every_job():
     )
     assert text.count("python -m scrooner_pipeline.common.rule_flags --dispatch") == 5
     assert text.count('>> "$GITHUB_ENV"') == 5
-    # the nightly and the other scheduled workflows never set the flags
+    # the nightly and the other scheduled workflows never set the flags. The one exception moves no value: the committed
+    # storage switch of the hand-off writers (common/handoff.py), which may name handoff.storage@1 and nothing else
+    switch = re.compile(r'^\s*SCROONER_RULES_ENABLED: "(handoff\.storage@1)?"$', re.M)
+    writers = {
+        "resolver-data-refresh.yml",
+        "top100-flow.yml",
+        "pipeline-orchestrator.yml",
+        "tag-library-learn.yml",
+    }
     for other in (ROOT / ".github" / "workflows").glob("*.yml"):
         if other.name != "pipeline-recompute.yml":
-            assert "SCROONER_RULES" not in other.read_text(), other.name
+            text = other.read_text()
+            if other.name in writers:
+                text = switch.sub("", text)
+            assert "SCROONER_RULES" not in text, other.name
 
 
 @pytest.mark.unit

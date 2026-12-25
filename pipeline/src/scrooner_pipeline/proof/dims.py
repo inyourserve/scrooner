@@ -71,9 +71,9 @@ def find_value_dim(
         if cls == "shares":
             ok = u.startswith("SHARES")
         elif cls == "per_share":
-            ok = u.startswith("USD")
+            ok = u.startswith(structure.currency)
         else:
-            ok = u.startswith("USD") and "/" not in u
+            ok = u.startswith(structure.currency) and "/" not in u
         if ok:
             return v
     return None

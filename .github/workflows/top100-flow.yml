@@ -125,6 +125,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       - name: Restore the FSN read cache (validated inside by fsn.filing.src_sha256)
         uses: actions/cache@v4
         with:
@@ -228,6 +232,10 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       CID: ${{ matrix.id }}
+      # the writer switch of common/handoff.py (rule handoff.storage@1): the same value in every writer job
+      SCROONER_RULES_ENABLED: ""
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
     steps:
       - name: Refuse anything but a dispatch on main
         run: |
@@ -250,18 +258,17 @@ jobs:
           D=$(dirname "$J")
           read -r TK N < <(python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); print(d['ticker'], d['open'])" "$J")
           case "$TK" in *[!A-Za-z0-9.-]*|"") echo "::error::bad ticker '$TK'"; exit 1;; esac
-          F="data-team/strategy/open-shown/$TK.csv"
+          H=pipeline/src/scrooner_pipeline/common/handoff.py
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if [ "$N" -gt 0 ]; then
-            mkdir -p data-team/strategy/open-shown
-            cp "$D/open-shown.csv" "$F"
-            git add "$F"
-          elif [ -f "$F" ]; then
-            git rm -q "$F"
+            PATHS=$(python3 $H write open-shown "$TK.csv" --from "$D/open-shown.csv")
+          elif python3 $H exists open-shown "$TK.csv"; then
+            PATHS=$(python3 $H write open-shown "$TK.csv" --delete)
           else
             echo "$TK: 0 OPEN and no file: nothing to do"; exit 0
-          fi
+          fi || { echo "::error::$TK: open-shown write failed"; exit 1; }
+          [ -z "$PATHS" ] || git add -- $PATHS
           if git diff --cached --quiet; then echo "$TK: open-shown unchanged"; exit 0; fi
           git commit -q -m "Open shown cells for $TK: $N (top100-flow run $GITHUB_RUN_ID)"
           for i in $(seq 1 30); do

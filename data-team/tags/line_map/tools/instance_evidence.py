@@ -17,6 +17,7 @@ DEBT = re.compile(r'Debt|Borrowing|NotesPayable|CommercialPaper|LineOfCredit|Lin
 OUTSIDE = re.compile(r'OtherLiabilit|AccruedLiabilit|AccountsPayable|OtherAccrued')
 CTX = re.compile(r'<(?:xbrli:)?context\b[^>]*\bid="([^"]+)"[^>]*>(.*?)</(?:xbrli:)?context>', re.S)
 CL = re.compile(r'<us-gaap:(CapitalLeaseObligations(?:Current|Noncurrent)?)\b([^>]*)>([^<]*)<')
+SLB_AXIS = 'SaleLeasebackTransactionDescriptionAxis'
 FL = re.compile(r'<us-gaap:FinanceLeaseLiability(?:Current|Noncurrent)?StatementOfFinancialPositionExtensibleList[^>]*>([^<]*)<')
 
 
@@ -45,7 +46,8 @@ def loc_of(fl_list, cl_parents):
 
 
 def read_instance(s, per):
-    """(fl_list, lease facts [(tag, date, location member or '', value)]) from one instance document."""
+    """(fl_list, lease facts [(tag, date, location member, 'SaleLeasebackTransactionDescriptionAxis=member' or '', value)])
+    from one instance document."""
     ctx = {}
     for cid, body in CTX.findall(s):
         d = re.search(r'<(?:xbrli:)?instant>([^<]+)<', body)
@@ -57,6 +59,9 @@ def read_instance(s, per):
         if not c or c.group(1) not in ctx: continue
         dt, dims = ctx[c.group(1)]
         loc = [m for ax, m in dims if ax.endswith('BalanceSheetLocationAxis')]
+        # a failed sale-leaseback's financing obligation tagged per transaction only (VIAV FY2017: the current portion exists
+        # only by SaleLeasebackTransactionDescriptionAxis member; ruling 2026-12-25, RULEBOOK D21): kept as 'Axis=member'
+        loc += [f'{SLB_AXIS}={m}' for ax, m in dims if ax.split(':')[-1] == SLB_AXIS]
         if not dt or (dims and not loc) or len(dims) > 1: continue
         try: facts.append([tag, dt, loc[0] if loc else '', str(D(val.strip()))])
         except Exception: continue

@@ -99,7 +99,7 @@ def test_display_certify_fails_when_no_verdict_was_reached(tmp_path, stub, faile
     body = _step_body("display-certify.yml", "Certify")
     # `uv` is certify_queue (keeps the request list) and certify_display (the case under test); `timeout` passes through
     uv = 'case "$*" in *certify_queue*) echo "${@: -1}"; exit 0;; esac\n' + stub
-    r = _bash_step(tmp_path, body, {"uv": uv, "timeout": 'shift\nexec "$@"\n'},
+    r = _bash_step(tmp_path, body, {"uv": uv, "timeout": 'shift\nexec "$@"\n'}, APPROVER="Ritwik (cloud)",
                    REQUESTS="data-team/strategy/approvals/requests/T-request-2026-01-01.md")
     assert (r.returncode != 0) is failed, r.stdout + r.stderr
 

@@ -248,6 +248,7 @@ def test_to_cell_takes_fact_parts_only_for_a_judged_role_without_a_minus() -> No
         DEBT,
         "DebtCurrent",
         [],
+        "",  # the display state's evidence
         [
             ["DebtCurrent", "", "50", ACC, PE],
             ["LongTermDebtNoncurrent", "", "300", ACC, PE],

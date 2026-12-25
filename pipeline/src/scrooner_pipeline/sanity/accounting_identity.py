@@ -49,6 +49,7 @@ from itertools import combinations
 
 import psycopg
 import structlog
+from scrooner_pipeline.common.served_names import served_name
 
 logger = structlog.get_logger()
 
@@ -231,7 +232,7 @@ def evaluate(
 def _layer_concept_name(name: str, layer: str, known: set[str]) -> str:
     if layer == "raw":
         return name
-    resolved = "revenue_sanity_resolved" if name == "revenue" else f"{name}_resolved"
+    resolved = served_name(name)
     return resolved if resolved in known else name
 
 

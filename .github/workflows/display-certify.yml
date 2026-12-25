@@ -12,6 +12,9 @@ on:
       requests:
         description: 'Request files, space separated, or "pending" for every request without a certificate or final-draw file'
         default: "pending"
+      approver:
+        description: "Who judges this run (named on every certificate; never the preparer)"
+        required: true
 
 permissions:
   # write only to push the outputs to a throwaway certify-out/run-<id> branch (never main); the approver
@@ -33,8 +36,13 @@ jobs:
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
       REQUESTS: ${{ inputs.requests }}
+      APPROVER: ${{ inputs.approver }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -47,6 +55,7 @@ jobs:
       - name: Certify
         run: |
           set -u
+          [ -n "${APPROVER// /}" ] || { echo "::error::no approver named for this run"; exit 1; }
           A=data-team/strategy/approvals
           if [ "$REQUESTS" = "pending" ] || [ -z "$REQUESTS" ]; then
             REQUESTS=""
@@ -84,7 +93,7 @@ jobs:
             touch "$RUNNER_TEMP/before-certify"
             rc=0
             timeout 300 uv run --project pipeline python pipeline/scripts/certify_display.py \
-              --request "$r" --live $READS --out-dir cert-out --registry cert-out/registry.csv || rc=$?
+              --request "$r" --live --approver "$APPROVER" $READS --out-dir cert-out --registry cert-out/registry.csv || rc=$?
             # exit 0 PASS, 1 FAIL, 2 REVIEW are verdicts ONLY when a certificate was written: a traceback also exits 1
             new=$(find cert-out -name '*-display-cert-*.json' -newer "$RUNNER_TEMP/before-certify")
             echo "exit $rc for $r"

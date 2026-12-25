@@ -21,6 +21,8 @@ from typing import Any
 
 import psycopg
 
+from scrooner_pipeline.certification.display_cert import quarter_grain_of
+
 OK_CLASSES = ("PROVEN", "REASON", "DERIVED")
 REPORT_COLUMNS = [
     "data_point",
@@ -67,6 +69,8 @@ def _read(path: Path, company_id: int) -> dict[tuple[str, str], dict[str, str]]:
         for r in csv.DictReader(fh):
             if r.get("company_id") and int(r["company_id"]) != company_id:
                 continue
+            if quarter_grain_of(r):
+                continue  # the guard compares the annual export; a quarter row shares (data_point, fiscal_year)
             out[(r["data_point"], str(r["fiscal_year"]))] = r
     return out
 

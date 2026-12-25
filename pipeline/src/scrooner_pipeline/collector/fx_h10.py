@@ -42,11 +42,12 @@ def source_url(
     to_date: date | None = None,
     lastobs: int | None = None,
 ) -> str:
-    rng = f"&lastobs={lastobs}" if lastobs else ""
-    f = from_date.isoformat() if from_date else ""
-    t = to_date.isoformat() if to_date else ""
+    """The DDP download URL. Verified live 2026-12-25: a date range needs the `lastobs=` parameter present (empty) and dates as
+    MM/DD/YYYY; without them the service answers 200 with an empty body (run() refuses an empty body)."""
+    f = from_date.strftime("%m/%d/%Y") if from_date else ""
+    t = to_date.strftime("%m/%d/%Y") if to_date else ""
     return (
-        f"{BASE_URL}?rel=H10&series={SERIES}{rng}&from={f}&to={t}"
+        f"{BASE_URL}?rel=H10&series={SERIES}&lastobs={lastobs or ''}&from={f}&to={t}"
         "&filetype=csv&label=include&layout=seriescolumn"
     )
 
@@ -112,6 +113,10 @@ def fetch(url: str, client: httpx.Client | None = None) -> tuple[str, str]:
     try:
         resp = client.get(url)
         resp.raise_for_status()
+        if not resp.content.strip():
+            raise ValueError(
+                "empty H.10 response (bad date range or parameters): nothing stored"
+            )
         return resp.text, hashlib.sha256(resp.content).hexdigest()
     finally:
         if own:

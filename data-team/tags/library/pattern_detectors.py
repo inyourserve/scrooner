@@ -18,6 +18,8 @@ from decimal import Decimal, InvalidOperation
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
+sys.path.insert(0, os.path.join(ROOT, 'pipeline', 'src'))
+from scrooner_pipeline.common import handoff  # noqa: E402
 RESOLVER_DIR = os.path.join(ROOT, 'data-team', 'tags', 'line_map', 'resolver')
 ROLES_CSV = os.path.join(ROOT, 'data-team', 'tags', 'line_map', 'rules', 'roles.csv')
 EXPORT_CSV = os.path.join(ROOT, 'data-team', 'strategy', 'top100-coverage.csv')
@@ -443,7 +445,7 @@ def main(argv=None):
     ap.add_argument('--export', default=EXPORT_CSV)
     ap.add_argument('--live', action='store_true', help='run the FSN detectors (P02, P05, P06) over DATABASE_URL, read-only')
     a = ap.parse_args(argv)
-    res = [r for p in sorted(glob.glob(os.path.join(a.resolver, '*.csv'))) for r in rows_of(p)]
+    res = [r for p in handoff.files(a.resolver) for r in rows_of(str(p))]
     exp = rows_of(a.export)
     tags = dp_tags_of(resolver_rows=res)
     dup = presented = None

@@ -62,7 +62,7 @@ import math
 import random
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, replace as _dc_replace
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from functools import cache
@@ -74,7 +74,7 @@ from scrooner_pipeline.common.polarity import is_fixed_positive
 if TYPE_CHECKING:  # import cycle: display_cert imports this module
     from scrooner_pipeline.certification.display_cert import Cell
 
-CHECKER_VERSION = "draw_check@10"  # @10: a quarter rebuilt by subtraction is a match only when no sibling line of the family is left out on the face (AR capex, CIEN D&A), else NEEDS_READ; @9: temporary equity read from the balance sheet face (no tag list), an unclassified line there -> NEEDS_READ; capitalized interest is interest, an unknown interest label -> NEEDS_READ; redeemable/nominal/preferred classes are not shares outstanding, Up-C Class B needs pairing evidence; a derived subtotal needs every face line of its band counted or excluded (dimension-only lines included); share and per-share matches need the EPS x shares and scale cross-checks; quarter subtraction and revenue - cost of revenue are recomputed exactly from the faces; @8: other_income identity uses only printed interest lines (a net line is a subtotal only if it equals the lines above), an interest fact not on the face is never subtracted, ambiguous interest sign/role -> NEEDS_READ; @7: a derived cell's parts must also be the full set of the filing's face lines of the role (derived_complete), else NEEDS_READ; @6: compound R-page locators parse; @5: calc children all admitted, claim needs a presented gated label; @4: calc totals, registry period type, claimed element (2026-11-29 reads); @3: three-source agreement; @2: fixes from the 2026-11-24 reads
+CHECKER_VERSION = "draw_check@11"  # @11: the two 2026-12-25 "@10" rule sets together (quarter cells checked against 3-month facts and stated inputs; the @7-@10 guards, run on printed quarters too); @10: a quarter rebuilt by subtraction is a match only when no sibling line of the family is left out on the face (AR capex, CIEN D&A), else NEEDS_READ; @9: temporary equity read from the balance sheet face (no tag list), an unclassified line there -> NEEDS_READ; capitalized interest is interest, an unknown interest label -> NEEDS_READ; redeemable/nominal/preferred classes are not shares outstanding, Up-C Class B needs pairing evidence; a derived subtotal needs every face line of its band counted or excluded (dimension-only lines included); share and per-share matches need the EPS x shares and scale cross-checks; quarter subtraction and revenue - cost of revenue are recomputed exactly from the faces; @8: other_income identity uses only printed interest lines (a net line is a subtotal only if it equals the lines above), an interest fact not on the face is never subtracted, ambiguous interest sign/role -> NEEDS_READ; @7: a derived cell's parts must also be the full set of the filing's face lines of the role (derived_complete), else NEEDS_READ; @6: compound R-page locators parse; @5: calc children all admitted, claim needs a presented gated label; @4: calc totals, registry period type, claimed element (2026-11-29 reads); @3: three-source agreement; @2: fixes from the 2026-11-24 reads
 AUTO_MATCH = "AUTO_MATCH"
 AUTO_MISMATCH = "AUTO_MISMATCH"
 NEEDS_READ = "NEEDS_READ"
@@ -664,8 +664,10 @@ from fsn.filing f
 join fsn.value v on v.filing_id = f.id
 join fsn.tag t on t.id = v.tag_id
 join fsn.dim d on d.id = v.dim_id
-where f.accession = any(%(acc)s) and v.qtrs in (0, 4) and coalesce(v.coreg, '') = '' and v.value is not null
-  and exists (select 1 from unnest(%(pe)s::date[]) p(d) where v.ddate between p.d - 7 and p.d + 7)
+where f.accession = any(%(acc)s) and v.qtrs in (0, 1, 2, 3, 4) and coalesce(v.coreg, '') = '' and v.value is not null
+  and exists (select 1 from unnest(%(pe)s::date[]) p(d)
+              where v.ddate between p.d - 7 and p.d + 7
+                 or (v.qtrs between 1 and 3 and v.ddate between p.d - 105 and p.d - 75))
 """
 FILING_LINE_SQL = """
 select f.accession, t.tag, l.report, l.stmt, coalesce(l.plabel, ''), coalesce(l.line, 0), coalesce(l.negating, false)
@@ -817,16 +819,37 @@ class Filing:
         lines: list[FilingLine],
         calc: Iterable[CalcArc] = (),
     ):
-        self.facts = [f for f in facts if usd_unit(f.uom)]
+        usd = [f for f in facts if usd_unit(f.uom)]
+        # the annual and instant checks see qtrs 0 and 4 only; the 1-3 quarter durations serve the quarter cells
+        self.facts = [f for f in usd if f.qtrs in (0, 4)]
+        self.partial = [f for f in usd if f.qtrs in (1, 2, 3)]
+        self._calc_arcs = list(calc)
+        self._quarter: Filing | None = None
         self.lines = lines
         self._printed: dict[tuple[str, str], list[FilingLine]] = {}
         for ln in lines:
             self._printed.setdefault((ln.accession, ln.tag), []).append(ln)
         self._calc: dict[tuple[str, str], dict[int, list[CalcArc]]] = {}
-        for a in calc:
+        for a in self._calc_arcs:
             self._calc.setdefault((a.accession, a.parent), {}).setdefault(
                 a.grp, []
             ).append(a)
+
+    def pool(self, qtrs: int) -> list[FilingFact]:
+        """The facts that hold a duration of `qtrs` quarters."""
+        return self.partial if qtrs in (1, 2, 3) else self.facts
+
+    def quarter_view(self) -> "Filing":
+        """The same filings with the 3-month facts standing where the annual ones stand (instants unchanged), so every
+        family, tier, identity and calculation rule reads a printed quarter exactly as it reads a year."""
+        if self._quarter is None:
+            self._quarter = Filing(
+                [replace(f, qtrs=4) for f in self.partial if f.qtrs == 1]
+                + [f for f in self.facts if f.qtrs == 0],
+                self.lines,
+                self._calc_arcs,
+            )
+        return self._quarter
 
     def calc_total(
         self, acc: str, dp: str, tag: str, period_end: str
@@ -862,7 +885,7 @@ class Filing:
     ) -> FilingFact | None:
         cand = [
             f
-            for f in self.facts
+            for f in self.pool(qtrs)
             if f.accession == acc
             and f.tag == tag
             and f.dims == dims
@@ -904,7 +927,7 @@ class Filing:
                 and g.tag.startswith("IncomeLossFromDiscontinuedOperations")
                 and g.dims == ""
                 and g.value != 0
-                for g in self.facts
+                for g in self.pool(f.qtrs)
             )
         return True
 
@@ -1030,7 +1053,7 @@ def _dimensioned(
     return next(
         (
             f
-            for f in fl.facts
+            for f in fl.pool(qtrs)
             if f.accession == acc
             and f.tag == tag
             and f.dims
@@ -1669,11 +1692,11 @@ def _interest_guard(c: Cell, fl: Filing, res: AutoCheck) -> AutoCheck:
             and (f := line_value(fl, acc, ln.tag, pe, 4)) is not None
             and f.value != 0
         ):
-            return _to_read(res, f"unrecognised interest line {ln.plabel!r} {_fmt(f)}")
+            return to_read(res, f"unrecognised interest line {ln.plabel!r} {_fmt(f)}")
     return res
 
 
-def _to_read(res: AutoCheck, why: str) -> AutoCheck:
+def to_read(res: AutoCheck, why: str) -> AutoCheck:
     return AutoCheck(
         res.data_point,
         res.fiscal_year,
@@ -1737,7 +1760,7 @@ def _share_class_guard(c: Cell, fl: Filing, res: AutoCheck) -> AutoCheck:
         for ln in fl.lines
     )
     if up_c and nci and not paired:
-        return _to_read(
+        return to_read(
             res,
             "Class B/V beside a noncontrolling interest and no line shows it pairs 1:1 with an exchangeable unit",
         )
@@ -1813,29 +1836,107 @@ def _share_cross_check(c: Cell, fl: Filing, res: AutoCheck) -> AutoCheck:
         eps = _class_values(fl, acc, (_WEIGHTED[wdp][1], "EarningsPerShareBasicAndDiluted", _CONTINUING_EPS[side]), pe, 4)  # fmt: skip
         ni = next((f.value for t in _NI_TAGS[side] if (f := fl.fact(acc, t, pe, 4))), None)  # fmt: skip
         if not weighted or not eps or ni is None or ni == 0:
-            return _to_read(res, "weighted shares x EPS cannot be checked against net income")  # fmt: skip
+            return to_read(res, "weighted shares x EPS cannot be checked against net income")  # fmt: skip
         if "" in eps:
             product = sum(weighted.values(), Decimal(0)) * eps[""]
         elif set(weighted) <= set(eps):
             product = sum((v * eps[d] for d, v in weighted.items()), Decimal(0))
         else:
-            return _to_read(res, "no EPS for every share class")
+            return to_read(res, "no EPS for every share class")
         if abs(product - ni) > abs(ni) * Decimal("0.02"):
-            return _to_read(res, f"weighted shares x EPS = {product:f}, net income {ni:f}")  # fmt: skip
+            return to_read(res, f"weighted shares x EPS = {product:f}, net income {ni:f}")  # fmt: skip
         count = sum(weighted.values(), Decimal(0))
         other = sum(
             _class_values(fl, acc, ("CommonStockSharesOutstanding", "SharesOutstanding", "CommonStockSharesIssued"), pe, 0).values(),
             Decimal(0),
         )  # fmt: skip
     if not count or not other:
-        return _to_read(res, "no second share count to check the scale against")
+        return to_read(res, "no second share count to check the scale against")
     if not Decimal("0.2") <= abs(count / other) <= 5:
-        return _to_read(res, f"share count {count:f} and {other:f} differ in scale")
+        return to_read(res, f"share count {count:f} and {other:f} differ in scale")
     return res
 
 
+def _check_quarter_parts(c: Cell, fl: Filing) -> AutoCheck:
+    """A derived quarter against its stated inputs (display_cert._quarter_input): the two year-to-date facts in the
+    filings the proof names; EPS and share counts are never derived."""
+    from scrooner_pipeline.certification.display_cert import _quarter_input
+
+    dp, fy = c.key
+    shown = c.value if c.value is not None else Decimal(0)
+    if dp in PER_SHARE or "shares" in dp:
+        return AutoCheck(
+            dp,
+            fy,
+            AUTO_MISMATCH,
+            "parts",
+            None,
+            f"{dp} is never derived (founder 2026-11-17), shown as {c.badge}",
+        )
+    if "," in c.tag:
+        return AutoCheck(
+            dp,
+            fy,
+            NEEDS_READ,
+            "parts",
+            None,
+            f"derived quarter of several tags ({c.tag}): the stated inputs name one; read the filings",
+        )
+    facts = fl.facts + fl.partial
+    total, ev = Decimal(0), []
+    for p in c.parts:
+        f = _quarter_input(facts, p, c.period_end)
+        if f is None:
+            return AutoCheck(
+                dp,
+                fy,
+                NEEDS_READ,
+                "parts",
+                None,
+                f"no fact {p.tag} qtrs={p.qtrs} for quarter ending {c.period_end} in {p.accession}",
+            )
+        magnitude = is_fixed_positive(dp) or dp in MAGNITUDE
+        same = abs(f.value) == abs(p.value) if magnitude else f.value == p.value
+        if not same:
+            return AutoCheck(
+                dp,
+                fy,
+                AUTO_MISMATCH,
+                "parts",
+                f.value,
+                f"input {p.tag} claimed {p.value}, the filing tags {_fmt(f)}",
+            )
+        total += p.sign * p.value
+        ev.append(("-" if p.sign < 0 else "+") + _fmt(f))
+    if total != shown:
+        return AutoCheck(
+            dp,
+            fy,
+            AUTO_MISMATCH,
+            "parts",
+            total,
+            f"inputs give {total}, shown {shown}: " + " ".join(ev),
+        )
+    return AutoCheck(dp, fy, AUTO_MATCH, "parts", total, f"{c.badge}: " + " ".join(ev))
+
+
 def check_cell(c: Cell, fl: Filing) -> AutoCheck:
-    """One drawn SHOWN cell against the cited filing's facts. See the module docstring for the outcomes."""
+    """One drawn SHOWN cell against the cited filing's facts. See the module docstring for the outcomes. A quarter
+    cell is checked against the 10-Q's 3-month facts, a derived quarter against its two stated inputs."""
+    if c.derived_quarter:
+        return _check_quarter_parts(c, fl)
+    if c.grain != "Q" or is_instant(c.data_point):
+        return _guarded_check(c, fl)
+    a = _guarded_check(c, fl.quarter_view())
+    return replace(
+        a,
+        detail=a.detail.replace("qtrs 4", "qtrs 1"),
+        fact=None if a.fact is None else replace(a.fact, qtrs=1),
+    )
+
+
+def _guarded_check(c: Cell, fl: Filing) -> AutoCheck:
+    """_check_cell plus the guards a match must also pass."""
     res = _check_cell(c, fl)
     if c.data_point == "other_income_expense_net":
         return _interest_guard(c, fl, res)
@@ -2400,7 +2501,7 @@ def _band(fl: Filing, acc: str, pe: str) -> Band | None:
         # is never subtracted; it only keeps a non-matching value from being called wrong
         ii = _one(fl.tier(acc, "interest_income", pe)[1])
         if ii is not None and not fl.printed(acc, ii.tag, "IS"):
-            out = _dc_replace(out, unprinted_interest=True)
+            out = replace(out, unprinted_interest=True)
     return out
 
 
@@ -2691,11 +2792,10 @@ def period_subtraction(c: Cell, fl: Filing, priors: set[str]) -> AutoCheck | Non
         if not lines:
             continue
         ev = []
-        used = {t for t, _big, _stmt in lines}
         for t, big, stmt in lines:
             small = [
                 f
-                for f in fl.facts
+                for f in fl.pool(small_q)
                 if f.accession in priors
                 and f.tag == t
                 and f.qtrs == small_q
@@ -3239,6 +3339,14 @@ def three_source_cell(
     """Three-source agreement of one shown cell. A cell the checker found AUTO_MISMATCH is DISAGREE (its FSN source
     differs from the shown value) whatever the other two say."""
     dp, fy = c.key
+    if c.grain == "Q":
+        return SourceCheck(
+            dp,
+            fy,
+            SINGLE,
+            (),
+            "quarter cell: companyfacts and the R page are read for annual and instant figures only",
+        )
     q = _qtrs(dp)
     legs = _legs(c, a, fl)
     out, n_present, bad = [], [], []

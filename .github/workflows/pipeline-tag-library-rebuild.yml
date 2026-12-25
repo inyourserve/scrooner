@@ -21,6 +21,7 @@ on:
     paths:
       - "data-team/tags/line_map/resolver-all110-*.csv"
       - "data-team/tags/line_map/resolver/*.csv"
+      - "data-team/strategy/handoff/resolver/**"
 
 permissions:
   contents: read
@@ -43,6 +44,10 @@ jobs:
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       - name: CI is green for this code (before any production write)
         if: inputs.apply || github.event_name == 'push'
         env:

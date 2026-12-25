@@ -27,6 +27,8 @@ Same design as the retired script, ported not reinvented:
 import psycopg
 import structlog
 
+from scrooner_pipeline.common.served_names import served_name
+
 logger = structlog.get_logger()
 
 CONCEPT_SEARCH_KEYWORDS: dict[str, list[str]] = {
@@ -203,6 +205,7 @@ def build_tag_candidates(conn: psycopg.Connection) -> dict:
         "candidates_written": 0,
     }
 
+    ids_by_name = {c["name"]: c["id"] for c in concepts}
     for concept in concepts:
         # Added 2026-09-08 (part of the "prioritize by coverage" ask):
         # a concept already >=85% covered has nowhere meaningful left
@@ -210,7 +213,13 @@ def build_tag_candidates(conn: psycopg.Connection) -> dict:
         # (and whoever reads it) spends zero attention on concepts that
         # don't need any, same 85% threshold report_status() already
         # uses to call something "well_covered".
-        coverage = canonical_coverage.get(concept["id"], 0)
+        # a data point is covered where it is served: an FSN-written company has no base-concept rows
+        coverage = max(
+            canonical_coverage.get(concept["id"], 0),
+            canonical_coverage.get(
+                ids_by_name.get(served_name(concept["name"]), concept["id"]), 0
+            ),
+        )
         if total_companies and coverage >= 0.85 * total_companies:
             with conn.cursor() as cur:
                 cur.execute(

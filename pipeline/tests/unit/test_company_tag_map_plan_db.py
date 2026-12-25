@@ -146,10 +146,12 @@ def test_coverage_gate_applies_a_full_window_map_and_rolls_back_a_short_one(isol
 
 
 @pytest.mark.integration
-def test_new_only_old_rows_of_every_concept_are_deleted_era_gap_is_blank(isolated_database_url, monkeypatch):
+def test_new_only_old_rows_of_every_concept_are_deleted_era_gap_is_blank(isolated_database_url, monkeypatch, tmp_path):
     """Founder 2026-11-14: a tag-map company serves only new-system cells. An old-path row of a concept with a map row,
-    of a base concept with none, is deleted; an era-short concept is blanked with era_unmapped, never kept."""
+    of a base concept with none, is deleted; an era-short concept is blanked as a gap (reason_class era_unmapped, the
+    reason_code naming its cause), never kept."""
     monkeypatch.setenv("SCROONER_RULES_ENABLED", "company_tag_map.select@1")
+    monkeypatch.setenv("SCROONER_STRUCTURAL_RESOLVER", str(tmp_path))  # an empty resolver output: nothing for this company
     with psycopg.connect(isolated_database_url) as conn:
         x = _seed(conn)
         co, per, fil, fact = x["company"]("0000001401", True)
@@ -166,7 +168,7 @@ def test_new_only_old_rows_of_every_concept_are_deleted_era_gap_is_blank(isolate
         assert "error" not in rep[co], rep[co]
         assert _one(conn, served, co, x["rev"]) == Decimal("110")
         assert conn.execute(served, (co, x["opex"])).fetchall() == []  # era short inside the read years: blank, old 7 gone
-        assert conn.execute("select reason_code from analytics.cell_blank_reason where company_id = %s and data_point_name = 'tm_opex' and period_end = '2018-12-31'", (co,)).fetchall() == [("era_unmapped",)]
+        assert conn.execute("select reason_code from analytics.cell_blank_reason where company_id = %s and data_point_name = 'tm_opex' and period_end = '2018-12-31'", (co,)).fetchall() == [("gap_company_not_resolved",)]
 
 
 @pytest.mark.integration

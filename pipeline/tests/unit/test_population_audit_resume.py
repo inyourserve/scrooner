@@ -137,7 +137,7 @@ def test_wall_cap_keeps_finished_companies_and_rerun_checks_only_the_rest(
         run.ckpt.read_text() + '{"company_id": 3, "ro'
     )  # killed mid-write
     run.cost = 0
-    assert run() == 0
+    assert run() == 1  # completed; 4 cells cannot put the bound under the bar
     assert run.checks == ["1", "2", "3", "4"]  # nothing checked twice
     assert run.cells() == ["1", "2", "3", "4"] and not run.ckpt.exists()
     report = (tmp_path / "population-audit-d.md").read_text()
@@ -158,7 +158,7 @@ def test_broken_source_company_is_checked_again_on_rerun(monkeypatch, tmp_path) 
     run.broken = {"1"}
     assert run("--wall-clock-s", "15") == 3
     run.broken, run.cost = set(), 0
-    assert run() == 0
+    assert run() == 1  # completed; 4 cells cannot put the bound under the bar
     assert run.checks == ["2", "1", "3", "4"]
 
 

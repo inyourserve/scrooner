@@ -1,9 +1,11 @@
 """ops.certify_request.status sync (migration 0138) on Postgres 16 (SCROONER_TEST_DATABASE_URL, throwaway copy)."""
 
+import json
 from pathlib import Path
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 from scrooner_pipeline.orchestrator import certify_status
 
 DB = Path(__file__).parents[2] / "db"
@@ -14,9 +16,9 @@ A, B, C = "a" * 64, "b" * 64, "c" * 64
 def conn(isolated_database_url):
     with psycopg.connect(isolated_database_url, autocommit=True) as c:
         c.execute("drop schema if exists ops cascade")
-        c.execute((DB / "pending/0135_exception_queue.sql").read_text())
-        c.execute((DB / "pending/0136_pipeline_event_work_items.sql").read_text())
-        c.execute((DB / "pending/0138_certify_request_status.sql").read_text())
+        c.execute((DB / "migrations/0135_exception_queue.sql").read_text())
+        c.execute((DB / "migrations/0136_pipeline_event_work_items.sql").read_text())
+        c.execute((DB / "migrations/0138_certify_request_status.sql").read_text())
         c.execute("insert into ops.pipeline_event (cik, cause, versions, versions_hash, source) values ('1','new_filing','{}','" + "0" * 64 + "','t')")
         c.execute("insert into ops.work_item (cik, from_stage, causes, versions, versions_hash) values ('1', 1, '{new_filing}', '{}', '" + "0" * 64 + "')")
         yield c
@@ -122,3 +124,83 @@ def test_shallow_sync_keeps_a_known_commit_and_a_full_sync_corrects_it(conn, tmp
     reg.write_text(reg.read_text() + f"CRAC,2026-12-22,FAIL,{B}\n")
     certify_status.sync(conn, reg, shallow)
     assert status(conn)[("CRAC", "b")] == "verdict_fail" and commits()["CRAC"] is None
+
+
+def _stage5(conn, sha):
+    conn.execute(
+        "insert into ops.work_item_stage (work_item_id, stage, stage_name, status, attempt, detail) "
+        "select min(id), 5, 'certify', 'done', 0, %s from ops.work_item",
+        (Jsonb({"decision": "PASS", "coverage_sha256": sha}),),
+    )
+
+
+def _stage5_detail(conn):
+    return conn.execute("select detail from ops.work_item_stage where stage = 5").fetchone()[0]
+
+
+def _verdict_registry(tmp_path, verdict):
+    p = tmp_path / "registry.csv"
+    p.write_text(
+        "ticker,date,verdict,coverage_sha256,seed,n,errors,upper_bound_95,approver\n"
+        f"BA,2026-11-29,{verdict},{A},s,7,0,0.348164,r\n"
+    )
+    return p
+
+
+def test_a_fail_records_the_judges_reasons_on_the_stage_5_detail(conn, tmp_path):
+    file_req(conn, "BA", A)
+    _stage5(conn, A)
+    (tmp_path / "certificates").mkdir()
+    (tmp_path / "certificates" / f"BA-{A[:12]}.json").write_text(
+        json.dumps(
+            {
+                "coverage_sha256": A,
+                "gate": [
+                    {"data_point": "revenue", "fiscal_year": "2020", "severity": "FAIL", "detail": "badge wrong"},
+                    {"data_point": "capex", "fiscal_year": "2021", "severity": "INFO", "detail": "fine"},
+                ],
+                "cells": [
+                    {"data_point": "revenue", "fiscal_year": "2020", "result": "MISMATCH", "detail": "same cell"},
+                    {"data_point": "goodwill", "fiscal_year": "2019", "result": "MISMATCH", "detail": "filing prints 5"},
+                    {"data_point": "inventory", "fiscal_year": "2019", "result": "SAMPLED", "detail": "x"},
+                ],
+                "draw_check": {
+                    "read_cells": [
+                        {"data_point": "interest_income", "fiscal_year": "2025", "verdict": "MISMATCH", "evidence": "a net line"}
+                    ]
+                },
+            }
+        )
+    )
+    certify_status.sync(conn, _verdict_registry(tmp_path, "FAIL"))
+    detail = _stage5_detail(conn)
+    assert detail["decision"] == "PASS"  # the gate's own result stays
+    assert detail["judge"] == {
+        "verdict": "FAIL",
+        "reasons": [
+            "interest_income 2025: filing read: a net line",
+            "revenue 2020: badge wrong",
+            "goodwill 2019: filing prints 5",
+        ],
+        "total": 3,
+        "source": f"certificates/BA-{A[:12]}.json",
+    }
+    # the approver corrects the verdict: the reasons go
+    certify_status.sync(conn, _verdict_registry(tmp_path, "PASS"))
+    assert "judge" not in _stage5_detail(conn)
+
+
+def test_a_fail_without_a_certificate_states_the_registry_numbers(conn, tmp_path):
+    file_req(conn, "BA", A)
+    _stage5(conn, A)
+    certify_status.sync(conn, _verdict_registry(tmp_path, "FAIL"))
+    assert _stage5_detail(conn)["judge"]["reasons"] == [
+        "no certificate JSON committed; 0 error(s) in 7 drawn cells, 95% upper bound 0.348164"
+    ]
+
+
+def test_reasons_never_land_on_a_stage_run_for_another_coverage_file(conn, tmp_path):
+    file_req(conn, "BA", A)
+    _stage5(conn, B)
+    certify_status.sync(conn, _verdict_registry(tmp_path, "FAIL"))
+    assert "judge" not in _stage5_detail(conn)

@@ -26,6 +26,7 @@ from . import (
     freshness,
     planner,
     producers,
+    refusals,
     stages,
     versions,
     worker,
@@ -295,7 +296,10 @@ def cmd_plan(a, conn) -> int:
     # ONE batch per dispatch, in rank order: resolver-data-refresh commits once per batch, never once per company, and drains
     # resolver_queue itself, one batch after another (the orchestrator no longer paces the backlog)
     out["resolver_batch"], out["resolver_queue"] = producers.resolver_dispatch(
-        miss, a.resolver_batch, waiting=producers.resolver_waiting(conn)
+        miss,
+        a.resolver_batch,
+        waiting=producers.resolver_waiting(conn),
+        refused=refusals.entries(),
     )
     rep = planner.plan_events(
         conn,
@@ -323,6 +327,7 @@ def cmd_plan(a, conn) -> int:
         "merged": sw.merged,
         "already_done": sw.already_done,
         "requeued": sw.requeued,
+        "deferred": sw.deferred,
     }
     out["pending_items"] = conn.execute(
         "select count(*) from ops.work_item where status in ('pending','retry_wait') and dry_run = %s",

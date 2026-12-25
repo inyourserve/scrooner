@@ -24,6 +24,9 @@ from typing import Any
 
 import psycopg
 
+from scrooner_pipeline.common import handoff
+
+from . import refusals
 from .store import annual_ciks, emit_event
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -308,20 +311,31 @@ def rank_changes(conn: psycopg.Connection, members, rank_set: str) -> int:
 # when the contract changes; the event is idempotent per (company, label).
 DISPLAY_CONTRACT = "0140:shown_has_badge"
 DISPLAY_LAG_TIMEOUT_MS = 120_000
-DISPLAY_LAG_SQL = """select distinct company_id from analytics.cell_display_state
-   where company_id = any(%s) and display = 'SHOWN_VALUE' and badge is null"""
+DISPLAY_LAG_CHUNK = 250
+# one probe per company in chunks: a single DISTINCT over 5,000 companies read the whole 944 MB table and hit the
+# statement timeout (2026-12-25). Migration 0153 adds the partial index that makes each probe index-only.
+DISPLAY_LAG_SQL = """select c.id from unnest(%s::bigint[]) as c(id) cross join lateral
+   (select 1 from analytics.cell_display_state s
+    where s.company_id = c.id and s.display = 'SHOWN_VALUE' and s.badge is null limit 1) hit"""
 BADGE_COLUMN_SQL = """select 1 from information_schema.columns
    where table_schema = 'analytics' and table_name = 'cell_display_state' and column_name = 'badge'"""
 
 
-def display_contract_lag(conn: psycopg.Connection, members) -> int:
+def display_contract_lag(
+    conn: psycopg.Connection, members, *, chunk: int = DISPLAY_LAG_CHUNK
+) -> int:
     """One proof-only (stage 4) rule_version event per cohort company holding a SHOWN_VALUE row without a badge. Stage 4's
     display refresh rewrites the company's rows (delete then insert): a badge on every SHOWN cell, or the cell demoted to
     OPEN with an exceptions-queue row. Nothing to do (0) before migration 0140 adds the badge column."""
     if not conn.execute(BADGE_COLUMN_SQL).fetchone():
         return 0
     by_id = {m.company_id: m for m in members}
-    lag = _read_capped(conn, DISPLAY_LAG_SQL, (sorted(by_id),), DISPLAY_LAG_TIMEOUT_MS)
+    ids = sorted(by_id)
+    lag = []
+    for i in range(0, len(ids), chunk):
+        lag += _read_capped(
+            conn, DISPLAY_LAG_SQL, (ids[i : i + chunk],), DISPLAY_LAG_TIMEOUT_MS
+        )
     new = 0
     with conn.transaction():
         for (cid,) in sorted(lag):
@@ -387,7 +401,7 @@ def resolver_served_points(ticker: str, root: Path = ROOT) -> set[str]:
     SERVING_DECISIONS, value non-empty, period_end >= DATA_WINDOW_START). Empty when the file is absent."""
     import csv
 
-    p = root / f"data-team/tags/line_map/resolver/{ticker}.csv"
+    p = handoff.ensure(root / f"data-team/tags/line_map/resolver/{ticker}.csv")
     if not p.is_file():
         return set()
     with p.open(newline="", encoding="utf-8") as fh:
@@ -413,7 +427,7 @@ def resolver_fy_rows(
     """(data_point, period_end, decision, value) of the company's current resolver file, FY rows inside the data window."""
     import csv
 
-    p = root / f"data-team/tags/line_map/resolver/{ticker}.csv"
+    p = handoff.ensure(root / f"data-team/tags/line_map/resolver/{ticker}.csv")
     if not p.is_file():
         return []
     with p.open(newline="", encoding="utf-8") as fh:
@@ -500,7 +514,9 @@ def stale_resolves(
             if m.cik in served
             and m.cik not in busy
             and m.ticker.strip()
-            and (root / f"data-team/tags/line_map/resolver/{m.ticker}.csv").is_file()
+            and handoff.exists(
+                root / f"data-team/tags/line_map/resolver/{m.ticker}.csv"
+            )
         ),
         key=lambda m: m.rank,
     )
@@ -660,7 +676,9 @@ def resolver_missing(conn: psycopg.Connection, members, root: Path = ROOT) -> li
         for m in sorted(members, key=lambda m: m.rank)
         if m.cik in have_fsn
         and m.ticker.strip()  # no ticker: stage 3 dead-letters it (cohort_no_ticker); a batch slot would be wasted
-        and not (root / f"data-team/tags/line_map/resolver/{m.ticker}.csv").is_file()
+        and not handoff.exists(
+            root / f"data-team/tags/line_map/resolver/{m.ticker}.csv"
+        )
     ]
 
 
@@ -688,13 +706,17 @@ def resolver_dispatch(
     batch: int,
     cap: int = RESOLVER_QUEUE_CAP,
     waiting: frozenset[str] = frozenset(),
+    refused: dict[str, dict] | None = None,
 ) -> tuple[str, str]:
     """(first batch, the rest) of resolver_missing's rank-ordered list, as comma lists: resolver-data-refresh runs the batch and
     then dispatches itself for the next one from the rest (the backlog drain, 2026-12-06), so the backlog no longer waits one
     orchestrator run per batch. Companies whose work items already wait in blocked_on_resolver (`waiting`, ciks) go first,
-    rank order kept within each group. The rest is capped at `cap` tickers; whatever is past it waits for the next plan."""
+    rank order kept within each group. Companies the refresh gate refused (`refused`, refusals.entries) go behind all others,
+    in smaller batches, and drop out after refusals.MAX_REFUSALS. The rest is capped at `cap` tickers; whatever is past it
+    waits for the next plan."""
     tickers = [m.ticker for m in sorted(miss, key=lambda m: m.cik not in waiting)]
-    return ",".join(tickers[:batch]), ",".join(tickers[batch : batch + cap])
+    first, rest = refusals.split(tickers, batch, refused or {})
+    return ",".join(first), ",".join(rest[:cap])
 
 
 def resolver_waiting(conn: psycopg.Connection) -> frozenset[str]:
@@ -711,7 +733,7 @@ def resolver_ready(members, root: Path = ROOT) -> set[str]:
     return {
         m.cik
         for m in members
-        if (root / f"data-team/tags/line_map/resolver/{m.ticker}.csv").is_file()
+        if handoff.exists(root / f"data-team/tags/line_map/resolver/{m.ticker}.csv")
     }
 
 

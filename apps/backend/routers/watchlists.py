@@ -123,7 +123,7 @@ def list_watchlist(
                         from analytics.canonical_fact cf
                         join analytics.canonical_concept cc on cc.id = cf.canonical_concept_id
                         join core.period p on p.id = cf.period_id
-                        where cf.company_id = any(%s::bigint[]) and cc.name = 'diluted_eps'
+                        where cf.company_id = any(%s::bigint[]) and cc.name = 'diluted_eps_resolved'
                           and p.fiscal_period in ('Q1', 'Q2', 'Q3', 'Q4')
                     )
                     select company_id, metric_name, value::text, period_end::text, period_label, rank

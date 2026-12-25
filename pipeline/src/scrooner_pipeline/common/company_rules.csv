@@ -1,0 +1,25 @@
+rule,cik,value,reason,evidence
+facts.extraction_excluded,0001046179,TSM,"20-F ifrs-full filer: identity, periods and units only",doc 02 2026-08-27 (20-F/40-F outside V1); doc/learnings/normalizer-day-04-facts.md
+facts.extraction_excluded,0000895728,ENB,"40-F filer at the golden-set scope decision: identity, periods and units only","doc 02 2026-08-27 (20-F/40-F outside V1); doc/learnings/normalizer-day-04-facts.md; ENB files 10-K since FY2017, so this row is a scope hold to revisit"
+sector.override,0000849145,Financials,sic_7389_financials_override,"Heritage Global (HGBL): one-time review of the SIC 7389 population, 2026-09-06 (company_master/sector_bucket.py history); yfinance used as a reference only"
+sector.override,0001141391,Financials,sic_7389_financials_override,"Mastercard (MA): one-time review of the SIC 7389 population, 2026-09-06 (company_master/sector_bucket.py history); yfinance used as a reference only"
+sector.override,0001408198,Financials,sic_7389_financials_override,"MSCI: one-time review of the SIC 7389 population, 2026-09-06 (company_master/sector_bucket.py history); yfinance used as a reference only"
+sector.override,0001633917,Financials,sic_7389_financials_override,"PayPal (PYPL): one-time review of the SIC 7389 population, 2026-09-06 (company_master/sector_bucket.py history); yfinance used as a reference only"
+sector.override,0001101433,Financials,sic_7389_financials_override,"QuoteMedia (QMCI): one-time review of the SIC 7389 population, 2026-09-06 (company_master/sector_bucket.py history); yfinance used as a reference only"
+sector.override,0001662991,Financials,sic_7389_financials_override,"Sezzle (SEZL): one-time review of the SIC 7389 population, 2026-09-06 (company_master/sector_bucket.py history); yfinance used as a reference only"
+sector.override,0001192323,Financials,sic_7389_financials_override,"Superstar Platforms (SPST): one-time review of the SIC 7389 population, 2026-09-06 (company_master/sector_bucket.py history); yfinance used as a reference only"
+sector.override,0001403161,Financials,sic_7389_financials_override,"Visa (V): one-time review of the SIC 7389 population, 2026-09-06 (company_master/sector_bucket.py history); yfinance used as a reference only"
+sector.override,0001365135,Financials,sic_7389_financials_override,"Western Union (WU): one-time review of the SIC 7389 population, 2026-09-06 (company_master/sector_bucket.py history); yfinance used as a reference only"
+market_price.mock_base,0000019617,210,arbitrary mock base price for JPM; not a real quote,company_master/market_price.py docstring (mock data only)
+market_price.mock_base,0000320187,75,arbitrary mock base price for NKE; not a real quote,company_master/market_price.py docstring (mock data only)
+market_price.mock_base,0000320193,220,arbitrary mock base price for AAPL; not a real quote,company_master/market_price.py docstring (mock data only)
+market_price.mock_base,0000789019,430,arbitrary mock base price for MSFT; not a real quote,company_master/market_price.py docstring (mock data only)
+market_price.mock_base,0000895728,45,arbitrary mock base price for ENB; not a real quote,company_master/market_price.py docstring (mock data only)
+market_price.mock_base,0001046179,190,arbitrary mock base price for TSM; not a real quote,company_master/market_price.py docstring (mock data only)
+market_price.mock_base,0001287750,21,arbitrary mock base price for ARCC; not a real quote,company_master/market_price.py docstring (mock data only)
+market_price.mock_base,0001512673,75,arbitrary mock base price for XYZ; not a real quote,company_master/market_price.py docstring (mock data only)
+market_price.mock_base,0001652044,175,arbitrary mock base price for GOOGL; not a real quote,company_master/market_price.py docstring (mock data only)
+market_price.mock_base,0001713445,110,arbitrary mock base price for RDDT; not a real quote,company_master/market_price.py docstring (mock data only)
+history.ticker_proxy_confirmed,0001512673,,Block: SQ to XYZ ticker change announced with the Square to Block rename,"public rename record, Dec 2021; reviewed 2026-08-16 (company_master/history.py)"
+quick_ratio.contract_asset_note_read,0000029989,,"the WIP line is client billable costs, not inventory, all years","OMC 10-K FY2016 0000029989-17-000004 and FY2015 0000029989-16-000015, Note 2 Significant Accounting Policies"
+total_debt_fixes.keep_prior_row_on_difference,0000789019,MSFT,existing hand-verified total_debt fix rows win over the structural sum where they differ,data-team/companies/reads/fixes/MSFT-fixes-2026-11-13.csv

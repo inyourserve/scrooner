@@ -38,6 +38,7 @@ PRINTS = {
 class _Struct:
     def __init__(self, adsh, store=None):
         self.adsh = adsh
+        self.currency = "USD"
         self.pre: list = []
         self.store = store  # accession -> _Struct, the runner's loader; None = no other filing held
 

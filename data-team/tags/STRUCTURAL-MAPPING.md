@@ -38,7 +38,7 @@ A resolver walks one filing's statement, in line order, with its calc arcs. It r
 - The cross-check is the company's declared tree, evaluated on its own values. That is `fsn.filing_check` `calc:<root>` plus the BS check. There are no operand lists.
 - Mezzanine, NCI, excise, fx and discontinued flows enter because the filer put them in the tree.
 - **Served values must sit on that tree.** Each served member must equal the node value in **one** filing, the filing it is served from. A served cell whose value is not the node in its own filing is a wrong-value finding. That catches the vintage mixes, e.g. JPM 2015-Q1 assets taken from a later 10-Q's summary table.
-- A filing whose own check fails is quarantined. Nothing is served from it as PROVEN.
+- A failed check quarantines the statement it is about (balance sheet or cash flow) in that filing: nothing of that statement is served from it as PROVEN, the other statements load. A claim that reads or belongs to the failed statement is quarantined with it. A failure that names no statement quarantines the whole filing.
 
 ## 3. Not printed → DERIVED from the same tree, or a reason
 - **DERIVED:** the value is computed only from nodes of the same filing and column. Evidence is the arithmetic path, e.g. GP = revenue − COR, or L = L&SE − equity side.
