@@ -3018,8 +3018,8 @@ def apply_display(rows: list[dict[str, Any]]) -> None:
         )
         no_period = before or reason_hc == HC_PRE_FILING
         hc: str | None = None
-        if r.get("_non_usd") and rcur.is_monetary(
-            unit_class(r.get("data_point") or "")
+        if r.get("_non_usd") and rcur.is_monetary_data_point(
+            r.get("data_point") or "", unit_class(r.get("data_point") or "")
         ):
             # V1 serves USD only: a monetary cell of a non-USD reporter is never shown, even when a value exists
             r["display"], hc = HIDDEN_ROW, HC_NON_USD
@@ -3817,10 +3817,22 @@ def apply_quarter_display(
         if r.get("shown_value"):
             peers[(r["company_id"], r["data_point"])].append(r["shown_value"])
     by_row: dict[tuple[int, str], list[dict[str, Any]]] = defaultdict(list)
+    # non-USD reporters (ruling 2026-12-25): the FY rows carry `_non_usd`; the quarter (Q) and quarter-end instant (I) grains
+    # take the same hide, so no grain serves a monetary cell of such a company
+    non_usd = {f["company_id"]: f["_non_usd"] for f in fy_rows if f.get("_non_usd")}
     for r in rows:
         r["_badge"], r["badge"], r["hide_class"] = None, "", ""
         r.setdefault("parts", "")
         by_row[(r["company_id"], r["data_point"])].append(r)
+        cur = r.get("_non_usd") or non_usd.get(r["company_id"])
+        if cur and rcur.is_monetary_data_point(
+            r.get("data_point") or "", unit_class(r.get("data_point") or "")
+        ):
+            r["_non_usd"] = cur
+            r["display"], r["hide_class"] = HIDDEN_ROW, HC_NON_USD
+            r["reason_code"] = rcur.NON_USD_REASON
+            r["reason"] = f"{rcur.NON_USD_LABEL}: {cur}"
+            continue
         if r["class"] in _Q_VALUE_CLASSES and filer_scale_error(
             r["data_point"],
             r.get("shown_value"),

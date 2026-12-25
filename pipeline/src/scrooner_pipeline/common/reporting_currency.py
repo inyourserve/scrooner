@@ -49,6 +49,23 @@ def reporting_currency(uoms: Iterable[str | None]) -> str | None:
     return None
 
 
+# share counts by data point name. proof.prove.unit_class knows only three of them (shares_outstanding, the dei-and-balance-sheet
+# count, falls through to "money"), so the display layer tests the name too.
+SHARE_COUNT_DATA_POINTS = frozenset(
+    {
+        "shares_outstanding",
+        "shares_outstanding_resolved",
+        "weighted_basic_shares",
+        "weighted_diluted_shares",
+    }
+)
+
+
+def is_monetary_data_point(data_point: str, unit_class: str) -> bool:
+    """A cell is monetary unless its data point is a share count (by name) or its proof unit class is shares."""
+    return data_point not in SHARE_COUNT_DATA_POINTS and is_monetary(unit_class)
+
+
 def is_monetary(unit_class: str) -> bool:
     """money and per_share data points are currency-denominated (EPS, DPS included); shares are not (proof.prove.unit_class)."""
     return unit_class != "shares"

@@ -32,6 +32,18 @@ def test_reporting_currency_rules():
     assert rc.reporting_currency([]) is None
 
 
+def test_shares_outstanding_is_not_monetary_though_unit_class_says_money():
+    from scrooner_pipeline.proof.prove import unit_class
+
+    assert unit_class("shares_outstanding") == "money"  # the gap the name set closes
+    assert not rc.is_monetary_data_point("shares_outstanding", "money")
+    assert rc.is_monetary_data_point("share_buybacks", "money")
+    rows = [_cell("shares_outstanding")]
+    t100.attach_non_usd(rows, {1: "CAD"})
+    t100.apply_display(rows)
+    assert rows[0]["display"] == t100.SHOWN_VALUE
+
+
 def test_is_monetary():
     assert rc.is_monetary("money") and rc.is_monetary("per_share")
     assert not rc.is_monetary("shares")
@@ -141,3 +153,38 @@ def test_reporting_currencies_chunks_and_flags():
     assert out == {1: "CAD"}
     assert conn.cur.calls == [[1, 2], [3]]
     assert rc.reporting_currencies(_Conn([]), []) == {}
+
+
+def _qcell(dp, grain, **kw):
+    r = _cell(dp, **kw)
+    r.update(
+        {"_grain": grain, "_quarter_instant": grain == "I", "period_end": "2024-09-30"}
+    )
+    return r
+
+
+def test_quarter_and_quarter_instant_grains_hide_monetary_cells_too():
+    fy = [_cell("revenue")]
+    t100.attach_non_usd(fy, {1: "EUR"})
+    t100.apply_display(fy)
+    q = [
+        _qcell("revenue", "Q"),
+        _qcell("diluted_eps_resolved", "Q"),
+        _qcell("total_assets", "I"),
+        _qcell("weighted_diluted_shares", "Q"),
+    ]
+    t100.apply_quarter_display(q, fy)
+    by = {r["data_point"]: r for r in q}
+    for dp in ("revenue", "diluted_eps_resolved", "total_assets"):
+        assert by[dp]["display"] == t100.HIDDEN_ROW
+        assert by[dp]["hide_class"] == "non_usd_reporting"
+    assert by["weighted_diluted_shares"]["display"] != t100.HIDDEN_ROW
+    assert by["weighted_diluted_shares"]["hide_class"] == ""
+
+
+def test_quarter_display_untouched_for_a_usd_reporter():
+    fy = [_cell("revenue")]
+    t100.apply_display(fy)
+    q = [_qcell("revenue", "Q")]
+    t100.apply_quarter_display(q, fy)
+    assert q[0]["hide_class"] != "non_usd_reporting"
