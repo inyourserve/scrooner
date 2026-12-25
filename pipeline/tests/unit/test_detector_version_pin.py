@@ -110,12 +110,14 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # 2026-12-25 (rule filer_calc_omits_face_line): re-pinned at the same floor. The verdicts that change are the new rule's
 # (legacy_version 0; it owns face_gap_tie, apply_face_gaps and mark_face_gaps); outside those, the change is its
 # constants, the CheckRow.face_gap slot and the two calls into it.
-PINNED_HASH = "e18ab3e9b5f7197998baaa12dbb5489191763ef35b6f57ec91c8f7a629402364"
+# 2026-12-25 (face_gap_tie review fix: lines count only after the liabilities section): re-pinned at the same floor;
+# outside the rule's owners the change is its _EQUITY_SIDE constant.
+PINNED_HASH = "acc19a4704919e68f2db2d327c7579192540fe60b91e0dc213dcceb66a692ea9"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "filer_calc_omits_face_line": (
         1,
-        "6884428d6f7ca1ed999f1dbaabfa3ba3b7891d09613f2c48f23711b6e037277b",
+        "ee71d801e8893272f9f05556654ffba49978c9acc25942080131d5aaaea0b725",
     ),
     "perimeter": (
         3,

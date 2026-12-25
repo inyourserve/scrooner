@@ -148,6 +148,11 @@ _MEZZANINE_LABEL = re.compile(
 _NOT_MEZZANINE = re.compile(
     r"StockholdersEquity|PartnersCapital|^Liabilit|IncludingPortion"
 )
+# calc children that are not liability lines: they never set where the liabilities section ends
+_EQUITY_SIDE = re.compile(
+    r"Equity|PartnersCapital|MembersCapital|Redeemable|MinorityInterest|NoncontrollingInterest|RetainedEarnings|"
+    r"Stock|PaidInCapital|ComprehensiveIncome"
+)
 
 
 def face_gap_tie(
@@ -160,7 +165,9 @@ def face_gap_tie(
     sheet prints between liabilities and equity: redeemable stock, temporary equity, noncontrolling interests. The
     total is checked against the face-complete sum: it passes only when the group's residual equals, within the
     filer's rounding, the sum of ALL those printed lines (AES FY2017: 36,124 - 32,436 = 782 + 2,906). A residual that
-    needs any other line stays failed. `face` = the balance sheet's (report, line, tag, label, is_custom);
+    needs any other line stays failed. Only lines printed between the end of the liabilities section (the last of the
+    `Liabilities` total and the group's liability children) and the L&SE total count; a balance sheet where neither is
+    printed stays failed. `face` = the balance sheet's (report, line, tag, label, is_custom);
     `descendants` = calc descendants of the group's children (already inside the sum). Pure."""
     if (
         failed.ok
@@ -177,12 +184,20 @@ def face_gap_tie(
         if tag != FACE_GAP_PARENT:
             continue
         above = [f for f in face if f[0] == report and f[1] < total_line]
-        first = min((f[1] for f in above if f[2] in children), default=None)
-        if first is None:
+        liabilities_end = max(
+            (
+                f[1]
+                for f in above
+                if f[2] == "Liabilities"
+                or (f[2] in children and not _EQUITY_SIDE.search(f[2]))
+            ),
+            default=None,
+        )
+        if liabilities_end is None:
             continue
         lines: dict[str, Decimal] = {}
         for _r, line, t, label, custom in above:
-            if line <= first or t in inside or _NOT_MEZZANINE.search(t):
+            if line <= liabilities_end or t in inside or _NOT_MEZZANINE.search(t):
                 continue
             if not (
                 _MEZZANINE_TAG.search(t) or (custom and _MEZZANINE_LABEL.search(label))
