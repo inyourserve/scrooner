@@ -97,7 +97,10 @@ class CaptureConn:
         return CaptureCursor(self, self._real.cursor(*a, **kw))
 
     def commit(self) -> None:
-        return None
+        """A captured commit has nothing to persist (writes are captured, never sent), so it ENDS the read
+        transaction with a real rollback. A no-op here left the session idle in transaction while Python computed,
+        and the role's idle_in_transaction_session_timeout (0145, 10 min) closed the connection."""
+        self._real.rollback()
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._real, name)
@@ -404,6 +407,8 @@ def run_stages(
     errors: list[dict],
     stages_wanted: list[str] | None = None,
     pass_name: str = "",
+    out: dict[str, list[dict]] | None = None,
+    timings: dict[str, float] | None = None,
 ) -> dict[str, list[dict]]:
     """Runs the switched calculators with the current flag; returns captured rows per stage.
     Per-company errors are appended to `errors` as dicts (stage, cik, error_class, pass, message)."""
@@ -437,7 +442,7 @@ def run_stages(
         mod.log_error, mod.safe_rollback = record_error, safe_rollback
     real_psycopg = expanded_metrics.psycopg
     expanded_metrics.psycopg = _SameConnPsycopg(real_psycopg, conn)
-    out: dict[str, list[dict]] = {}
+    out = {} if out is None else out
     try:
         stages = {
             "calculate": calculate.calculate,
@@ -451,8 +456,15 @@ def run_stages(
             if stages_wanted is not None and name not in stages_wanted:
                 continue
             before = len(conn.rows)
-            fn(conn, ciks)
-            out[name] = conn.rows[before:]
+            t0 = time.monotonic()
+            try:
+                fn(conn, ciks)
+            finally:
+                out[name] = conn.rows[before:]  # partial rows survive a stage that dies
+                took = round(time.monotonic() - t0, 1)
+                if timings is not None:
+                    timings[f"{pass_name}:{name}"] = took
+                print(f"stage {pass_name}:{name} {took}s", file=sys.stderr, flush=True)
     finally:
         expanded_metrics.psycopg = real_psycopg
         for mod, a, fa, b, fb in saved:
@@ -534,6 +546,7 @@ def merge_reports(reports: list[dict]) -> dict:
     return {
         "meta": {
             "companies": sum(m.get("companies", 0) for m in metas),
+            "partial_shards": [m.get("shard") for m in metas if m.get("partial")],
             "seconds_max": max((m.get("seconds", 0) for m in metas), default=0),
             "shards": [m.get("shard") for m in metas],
             "stages": sorted({x for m in metas for x in m.get("stages", [])}),
@@ -604,8 +617,17 @@ def main(argv: list[str] | None = None) -> int:
         conn = CaptureConn(real)
         ciks = {cik for _cid, cik, _r in sample}
         errors: list[dict] = []
+        timings: dict[str, float] = {}
+        off: dict[str, list[dict]] = {}
+        on: dict[str, list[dict]] = {}
+        partial = None
         set_flag(False)
-        off = run_stages(conn, ciks, errors, stages_wanted, "off")
+        try:
+            run_stages(conn, ciks, errors, stages_wanted, "off", off, timings)
+        except psycopg.Error as exc:
+            if not real.closed:
+                raise
+            partial = f"off:{type(exc).__name__}:{str(exc)[:120]}"
         elapsed_off = time.monotonic() - started
         if elapsed_off > args.wall_minutes * 60 / 2:
             print(
@@ -614,8 +636,42 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 3
         set_flag(True)
-        on = run_stages(conn, ciks, errors, stages_wanted, "on")
+        if partial is None:
+            try:
+                run_stages(conn, ciks, errors, stages_wanted, "on", on, timings)
+            except psycopg.Error as exc:
+                if not real.closed:
+                    raise
+                partial = f"on:{type(exc).__name__}:{str(exc)[:120]}"
         set_flag(False)
+        if partial is not None:
+            # the connection is gone: write what the run has, mark it partial, stop this shard cleanly
+            print(
+                f"STOP: connection closed ({partial}); partial report", file=sys.stderr
+            )
+            if args.out:
+                meta = {
+                    "companies": len(sample),
+                    "partial": partial,
+                    "stage_seconds": timings,
+                    "stages": stages_wanted,
+                    "shard": args.shard,
+                    "seconds": round(time.monotonic() - started),
+                    "flag": RULE,
+                }
+                with open(args.out, "w") as fh:
+                    json.dump(
+                        {
+                            "meta": meta,
+                            "errors": errors,
+                            "lost_reasons": {},
+                            "cells": [],
+                        },
+                        fh,
+                        indent=1,
+                        default=str,
+                    )
+            return 4
         for e in errors:
             e["company_id"] = cik_company.get(e["cik"])
         bad = {
@@ -638,6 +694,7 @@ def main(argv: list[str] | None = None) -> int:
             "flag": RULE,
             "stages": stages_wanted,
             "shard": args.shard,
+            "stage_seconds": timings,
             "excluded_stage_companies": len(bad),
         }
         print(render(table))

@@ -115,6 +115,9 @@ class _FakeReal:
     def cursor(self):
         return _FakeCur(self)
 
+    def rollback(self):
+        pass
+
 
 class _FakeCur:
     def __init__(self, real):
@@ -333,3 +336,49 @@ def test_merge_reports_adds_company_disjoint_shards():
         and m["errors"] == [{"e": 1}]
         and len(c["diff_examples"]) == 2
     )
+
+
+@pytest.mark.unit
+def test_captured_commit_rolls_back_the_real_connection():
+    real = _RbReal()
+    dr.CaptureConn(real).commit()
+    assert real.rollbacks == 1
+
+
+@pytest.mark.integration
+def test_captured_commit_leaves_no_open_transaction(isolated_database_url):
+    """After a read and a captured commit the session is IDLE, not INTRANS (idle_in_transaction timeout target)."""
+    import psycopg
+    from psycopg.pq import TransactionStatus
+
+    with psycopg.connect(
+        isolated_database_url
+    ) as real:  # non-autocommit: a read opens a transaction
+        conn = dr.CaptureConn(real)
+        with conn.cursor() as cur:
+            cur.execute("select 1")
+            cur.fetchone()
+        assert real.info.transaction_status == TransactionStatus.INTRANS
+        conn.commit()
+        assert real.info.transaction_status == TransactionStatus.IDLE
+
+
+@pytest.mark.unit
+def test_run_stages_logs_timings_and_keeps_partial_rows(monkeypatch):
+    from scrooner_pipeline.mapper import calculate, ttm
+
+    conn = dr.CaptureConn(_RbReal())
+
+    def boom(c, k):
+        c.rows.append({"company_id": 1})
+        raise RuntimeError("closed")
+
+    monkeypatch.setattr(calculate, "calculate", lambda c, k: None)
+    monkeypatch.setattr(ttm, "compute_growth", boom)
+    out, timings = {}, {}
+    with pytest.raises(RuntimeError):
+        dr.run_stages(conn, set(), [], ["calculate", "growth"], "off", out, timings)
+    assert out["growth"] == [{"company_id": 1}] and set(timings) == {
+        "off:calculate",
+        "off:growth",
+    }
