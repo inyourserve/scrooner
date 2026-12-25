@@ -308,3 +308,22 @@ def test_a_served_sum_counts_as_its_own_filings_copy_and_a_disagreement_drops_th
     add_derived_quarters(cells, stats, INFO, PERIODS, merged)
     q4 = next(c for c in cells if c["period_id"] == P_Q4)
     assert q4["value"] == Decimal(30) and q4["source_fact_ids"] == [1, 2, 3, 4]
+
+
+def test_a_non_authoritative_same_filing_pair_is_not_rule_1():
+    """HOMB (Home BancShares) Q3 2016 10-Q 0001193125-16-759691 tags FY2015 amortization 862K and 9M 2015 3,217K, both
+    non-authoritative (FY below 9M): rule 1 must not pair them; the original pair is used."""
+    fy_end, m9_end = PERIODS[P_FY][1], PERIODS[P_M9][1]
+    # the HOMB shape moved onto this file's fiscal 2016: a next-year 10-Q tagging the prior year's FY and 9M
+    bad = ("0001193125-16-759691", D(2017, 11, 4), "10-Q", D(2017, 9, 30))
+    rows = [
+        (US, "A", P_FY, Decimal(862000), 1, *bad, fy_end, False),
+        (US, "A", P_M9, Decimal(3217000), 2, *bad, m9_end, False),
+        (US, "A", P_FY, Decimal(3800000), 3, "k16", D(2017, 2, 26), "10-K", fy_end, fy_end, True),
+        (US, "A", P_M9, Decimal(2900000), 4, "q16", D(2016, 11, 5), "10-Q", m9_end, m9_end, True),
+    ]
+    copies = copies_from_rows(rows, {(US, "A"): [(CFO, 1, *_era(2016, 2016))]})
+    got = pick_pair(copies[(CFO, P_FY)], copies[(CFO, P_M9)], fy_end, m9_end)
+    assert got is not None
+    a, b, basis = got
+    assert (a.fact_ids, b.fact_ids, basis) == ((3,), (4,), "original_pair")

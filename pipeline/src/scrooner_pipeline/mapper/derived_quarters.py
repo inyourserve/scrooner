@@ -29,7 +29,7 @@ An input whose copies are unknown (no key in `copies`) cannot be placed in a vin
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
@@ -63,6 +63,10 @@ class Copy:
     value: Decimal
     fact_ids: tuple[int, ...] = ()
     value_ids: tuple[int, ...] = ()
+    # False for a core.fact row that is not the authoritative copy of its key: such a row is a vintage only as its
+    # own period's print or the next year's comparative (rules 2-3), never in rule 1 (HOMB 0001193125-16-759691,
+    # a Q3 2016 10-Q, tags FY2015 amortization 862K and 9M 2015 3,217K, both non-authoritative)
+    trusted: bool = True
 
 
 def _latest(copies: list[Copy]) -> Copy:
@@ -86,8 +90,8 @@ def pick_pair(
 ) -> tuple[Copy, Copy, str] | None:
     """The same-vintage pair (minuend copy, subtrahend copy, basis) or None. Pure. basis 'same_filing' (rule 1) or
     'original_pair' (rule 2) or 'next_year_comparative_pair' (rule 3); see the module docstring."""
-    by_acc = {c.accession: c for c in small}
-    common = [c for c in big if c.accession in by_acc]
+    by_acc = {c.accession: c for c in small if c.trusted}
+    common = [c for c in big if c.trusted and c.accession in by_acc]
     if common:
         a = _latest(common)
         return a, by_acc[a.accession], "same_filing"
@@ -294,7 +298,8 @@ def copies_from_rows(
 ) -> dict[tuple[int, int], list[Copy]]:
     """Group fact rows into per-input copies. Pure.
 
-    rows: (taxonomy, tag, period_id, value, fact_id, accession, filed, form, period_of_report, period_end).
+    rows: (taxonomy, tag, period_id, value, fact_id, accession, filed, form, period_of_report, period_end[,
+    is_authoritative]).
     tag_rows: (taxonomy, tag) -> [(canonical_concept_id, sign, era_from, era_to)] of the concept rows (scale 1).
     served_tags: (canonical_concept_id, period_id) -> {(taxonomy, tag): sign} of the tag the served input itself was
     read from (any era: it IS the input's line).
@@ -309,15 +314,23 @@ def copies_from_rows(
             by_tag[k].append((cid, pid, sign))
     per: dict[tuple[int, int, str], dict] = {}
 
-    def add(cid, period_id, sign, value, fact_id, acc, filed, form, por):
+    def add(cid, period_id, sign, value, fact_id, acc, filed, form, por, auth):
         v = Decimal(sign) * Decimal(value)
         k = (cid, period_id, acc)
         cur = per.setdefault(
-            k, {"copy": Copy(acc, filed, form, por, v, (fact_id,)), "values": set()}
+            k,
+            {
+                "copy": Copy(acc, filed, form, por, v, (fact_id,)),
+                "values": set(),
+                "auth": False,
+            },
         )
         cur["values"].add(v)
+        cur["auth"] = cur["auth"] or auth
 
-    for taxonomy, tag, period_id, value, fact_id, acc, filed, form, por, end in rows:
+    for row in rows:
+        taxonomy, tag, period_id, value, fact_id, acc, filed, form, por, end = row[:10]
+        auth = bool(row[10]) if len(row) > 10 else True
         if form not in PERIODIC_FORMS_DOMESTIC:
             continue
         hits: set[tuple[int, int]] = set()
@@ -334,11 +347,11 @@ def copies_from_rows(
             if pid == period_id:
                 hits.add((cid, sign))
         for cid, sign in hits:
-            add(cid, period_id, sign, value, fact_id, acc, filed, form, por)
+            add(cid, period_id, sign, value, fact_id, acc, filed, form, por, auth)
     out: dict[tuple[int, int], list[Copy]] = defaultdict(list)
     for (cid, period_id, _acc), d in per.items():
         if len(d["values"]) == 1:
-            out[(cid, period_id)].append(d["copy"])
+            out[(cid, period_id)].append(replace(d["copy"], trusted=d["auth"]))
     return dict(out)
 
 
@@ -503,7 +516,7 @@ def load_ytd_copies(
                 cur.execute(
                     """
                     select c.taxonomy, c.tag, f.period_id, f.value, f.id, fl.accession_number, fl.filing_date,
-                           fl.form, fl.period_of_report, p.end_date
+                           fl.form, fl.period_of_report, p.end_date, f.is_authoritative
                     from core.fact f
                     join core.concept c on c.id = f.concept_id
                     join core.period p on p.id = f.period_id
