@@ -2182,53 +2182,14 @@ HIDE_CLASSES = frozenset(
 # hide classes whose hidden year inside the filing window is judged by the printed-line test, not the allowlist
 LINE_NOT_PURE = frozenset({ONLY_COMBINED, HC_AFTER_TAX})
 
-# Dhairya ruling 2026-11-22 (resolver .90 X129, the export's verified_absent hide class): a year hidden because a
-# full-text search of every 10-K and 10-Q found no amount is verified_absent for ANY data point, evidenced by the
-# search quote in the cell's evidence. Same test as mapper.top100_coverage.full_search_evidenced (that module imports
-# this one, so the test lives here too; test_display_cert keeps the two in step).
-_FULL_SEARCH_RE = re.compile(r"full[- ](?:text|document) search", re.I)
-_NO_AMOUNT_RE = re.compile(
-    r"\b0 (?:hits|matches)\b|returns 0\b|finds? no\b|no 10-K or 10-Q (?:states|prints)|finds only|finds? ['\x22][^'\x22]{1,60}['\x22] only in (?:the title|product|risk)|\bhits only\b|\bnone from\b",
-    re.I,
-)
-
-
-def full_search_evidenced(evidence: str | None) -> bool:
-    """True when a hide quote records a full-text search of the filings that found no amount. Pure."""
-    ev = evidence or ""
-    return bool(_FULL_SEARCH_RE.search(ev) and _NO_AMOUNT_RE.search(ev))
-
-
-def search_evidenced_absent(c: Cell) -> bool:
-    """A verified_absent year evidenced by a full-text search quote: valid for any data point (still subject to the
-    printed-line test in check_hidden_years)."""
-    return c.hide_class == HC_VERIFIED_ABSENT and full_search_evidenced(c.evidence)
-
-
-def search_scope_gap(c: Cell, cik: str | None) -> str:
-    """doc 02 Dhairya ruling 2026-11-22 (NOT DISCLOSED): every 10-K and 10-Q presenting the period was searched.
-    The quote must name the scope that guarantees it: the company's CIK and the form types that present the
-    period (10-K for a duration; 10-K and 10-Q for an instant, since a 10-Q shows the prior year-end column).
-    Returns what is missing, or "" when the scope covers them."""
-    ev = c.evidence or ""
-    missing = []
-    if cik and cik.lstrip("0") not in ev:
-        missing.append(f"CIK {cik.lstrip('0')}")
-    if "10-K" not in ev:
-        missing.append("10-K")
-    if c.data_point in INSTANT_DPS and "10-Q" not in ev:
-        missing.append("10-Q (an instant: 10-Qs present the year-end column)")
-    return ", ".join(missing)
+# Founder decision 2026-12-25 (doc 02, "open the 192 hides"): a "searched every filing, found nothing" sentence cannot be
+# verified, so it hides nothing. A verified_absent year inside the filing window needs the VERIFIED_ABSENT_HIDE allowlist.
 
 
 def line_tested_hide(c: Cell) -> bool:
-    """A hidden year inside the filing window that is judged by the printed-line test: an allowlisted data point,
-    a not-pure line (only combined, only after tax) or a search-evidenced verified absence."""
-    return (
-        c.data_point in HIDE_YEAR_ALLOWLIST
-        or c.hide_basis in LINE_NOT_PURE
-        or search_evidenced_absent(c)
-    )
+    """A hidden year inside the filing window that is judged by the printed-line test: an allowlisted data point or
+    a not-pure line (only combined, only after tax)."""
+    return c.data_point in HIDE_YEAR_ALLOWLIST or c.hide_basis in LINE_NOT_PURE
 
 
 def _hide_fail(c: Cell, why: str) -> Finding:
@@ -2266,16 +2227,12 @@ def check_hide_reasons(cells: list[Cell]) -> list[Finding]:
                         "verified_absent applies to a year, not a whole row (that is structural_not_presented)",
                     )
                 )
-            elif (
-                hc == HC_VERIFIED_ABSENT
-                and c.data_point not in HIDE_YEAR_ALLOWLIST
-                and not full_search_evidenced(c.evidence)
-            ):
+            elif hc == HC_VERIFIED_ABSENT and c.data_point not in HIDE_YEAR_ALLOWLIST:
                 out.append(
                     _hide_fail(
                         c,
                         f"verified_absent, but {c.data_point} is not on the VERIFIED_ABSENT_HIDE allowlist "
-                        "and the cell carries no full-text search evidence",
+                        "(a search sentence is not evidence, doc 02 2026-12-25)",
                     )
                 )
             continue
@@ -2463,7 +2420,6 @@ def check_hidden_years(
     cells: list[Cell],
     year_ends: dict[str, list[str]],
     lines: dict[str, set[str]] | None = None,
-    cik: str | None = None,
 ) -> list[Finding]:
     out = []
     lines = lines or {}
@@ -2499,25 +2455,7 @@ def check_hidden_years(
                     *c.key,
                     "FAIL",
                     f"periodic filing {presenting[0]} presents {c.period_end} (own or comparative column): not a pre-filing year, "
-                    f"and {c.data_point} is neither on the hide allowlist nor hidden as reported only combined "
-                    "nor a verified absence evidenced by a full-text search",
-                )
-            )
-            continue
-        gap = (
-            search_scope_gap(c, cik)
-            if search_evidenced_absent(c)
-            and c.data_point not in HIDE_YEAR_ALLOWLIST
-            and c.hide_basis not in LINE_NOT_PURE
-            else ""
-        )
-        if gap:
-            out.append(
-                Finding(
-                    "hidden_year",
-                    *c.key,
-                    "FAIL",
-                    f"not-disclosed search evidence does not cover every presenting filing: {gap}",
+                    f"and {c.data_point} is neither on the hide allowlist nor hidden as reported only combined",
                 )
             )
             continue
@@ -2539,7 +2477,7 @@ def check_hidden_years(
                     "hidden_year",
                     *c.key,
                     "INFO",
-                    f"{'only combined' if c.hide_basis == ONLY_COMBINED else 'only after tax' if c.hide_basis == HC_AFTER_TAX else 'allowlisted' if c.data_point in HIDE_YEAR_ALLOWLIST else 'search-evidenced verified absence'}: {len(presenting)} periodic filing(s) present {c.period_end}, none prints a {c.data_point} line",
+                    f"{'only combined' if c.hide_basis == ONLY_COMBINED else 'only after tax' if c.hide_basis == HC_AFTER_TAX else 'allowlisted'}: {len(presenting)} periodic filing(s) present {c.period_end}, none prints a {c.data_point} line",
                 )
             )
     return out
@@ -3095,7 +3033,7 @@ def _certify(
                     )
                 )
                 return run
-        run.hides += check_hidden_years(annual, year_ends, lines, cik)
+        run.hides += check_hidden_years(annual, year_ends, lines)
     return run
 
 
