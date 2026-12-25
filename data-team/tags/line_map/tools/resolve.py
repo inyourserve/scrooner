@@ -360,6 +360,13 @@ def resolve(f):
         ni = next((l for l in is_ if l['val'] is not None and l['tag'] == 'NoninterestIncome' and l['ln'] > rev['ln']), None)
         if ni is not None and not any(c == 'NoninterestIncome' for c, _ in kids(rev['tag'])):
             bank_parts, rev = [rev, ni], None
+    # X209 (population audit 2026-12-21, CIM FY2017: 'Net interest income' 606,010 served as revenue under 'Interest income'
+    # 1,138,758): a non-bank statement (no noninterest line) whose top line would be net interest income after a printed gross
+    # interest income has no decided revenue (net or gross), so none is served: combined (open), with the reason
+    if (rev is not None and rev['tag'] == 'InterestIncomeExpenseNet' and not any(re.search(r'(?i)non-?interest', l['tag'] + ' ' + l['lb']) for l in is_)
+            and any(l['val'] is not None and l['ln'] < rev['ln'] and re.match(r'(?i)^(total )?interest (and dividend )?income\s*$', (l['lb'] or '').strip()) and l['val'] > rev['val'] for l in is_)):
+        put('revenue', 'combined', [], None, f"the top line is '{rev['lb']}', net of interest expense, and the statement prints gross interest income above it with no noninterest income: whether revenue is the net or the gross figure is not decided")
+        rev = None
     if rev is None and bank_parts:
         put('revenue', 'component_sum', [dict(node(n, ''), st='IS') for n in bank_parts], sum(n['val'] for n in bank_parts), 'bank IS without a revenue total: net interest income + noninterest income')
     if rev is not None:

@@ -159,3 +159,14 @@ def test_x208_debt_beside_a_royalty_sale_liability_is_held():
                       (36, 'LiabilitiesAndStockholdersEquity', False, False, 'Total liabilities and stockholders equity', 309568000)], p='2016-12-31')
     own = next(r for r in total_debt.run([f], [], {}) if r['column'] == 'own')
     assert own['status'] == 'combined' and own['value'] == '', own
+
+
+# ---- X209 CIM FY2017 10-K (0001628280-18-001906) R4 lines 2-4
+def test_x209_net_interest_income_of_a_non_bank_is_not_served_as_revenue():
+    import resolve
+    f = filing('IS', [(2, 'InvestmentIncomeInterest', False, False, 'Interest income', 1138758000),
+                      (3, 'InterestExpense', False, False, 'Interest expense', 532748000),
+                      (4, 'InterestIncomeExpenseNet', False, False, 'Net interest income', 606010000),
+                      (31, 'NetIncomeLoss', False, False, 'Net income (loss)', 524668000)])
+    out, _ = resolve.resolve(f)
+    assert out['revenue']['status'] == 'combined' and out['revenue']['value'] is None, out['revenue']
