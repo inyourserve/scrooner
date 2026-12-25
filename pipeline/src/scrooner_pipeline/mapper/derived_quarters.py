@@ -53,14 +53,16 @@ TENQ_ERA_SLACK = timedelta(days=370)
 
 @dataclass(frozen=True)
 class Copy:
-    """One filing's print of a year-to-date input, already in served units (row sign applied)."""
+    """One filing's print of a year-to-date input, already in served units (row sign applied). fact_ids / value_ids:
+    the core.fact / fsn.value rows it was read from (lineage)."""
 
     accession: str
     filed: date | None
     form: str
     por: date | None  # the filing's period of report
     value: Decimal
-    fact_id: int
+    fact_ids: tuple[int, ...] = ()
+    value_ids: tuple[int, ...] = ()
 
 
 def _latest(copies: list[Copy]) -> Copy:
@@ -206,8 +208,8 @@ def derive_quarters(
                     "period_id": target,
                     "value": ca.value - cb.value,
                     "value_source": LABEL,
-                    "source_fact_ids": sorted({ca.fact_id, cb.fact_id}),
-                    "source_value_ids": [],
+                    "source_fact_ids": sorted(set(ca.fact_ids) | set(cb.fact_ids)),
+                    "source_value_ids": sorted(set(ca.value_ids) | set(cb.value_ids)),
                     "serve_note": (
                         f"{LABEL}: {big} {ca.value} ({ca.accession}) - {small} {cb.value} ({cb.accession}),"
                         f" one vintage: {basis} ({RULE_ID})"
@@ -288,19 +290,37 @@ def add_derived_quarters(
 def copies_from_rows(
     rows: list[tuple],
     tag_rows: dict[tuple[str | None, str], list[tuple[int, int, date, date | None]]],
+    served_tags: dict[tuple[int, int], dict[tuple[str | None, str], int]] | None = None,
 ) -> dict[tuple[int, int], list[Copy]]:
     """Group fact rows into per-input copies. Pure.
 
     rows: (taxonomy, tag, period_id, value, fact_id, accession, filed, form, period_of_report, period_end).
     tag_rows: (taxonomy, tag) -> [(canonical_concept_id, sign, era_from, era_to)] of the concept rows (scale 1).
-    A tag counts for a concept only where its row's era holds the filing's period of report or the input's end (the
-    per-filing tag era of company_tag_map._filing_in_era), a 10-Q's print within TENQ_ERA_SLACK of the era (rule 2,
-    company_tag_map._tenq_in_era); a tag mapped with both signs is skipped. One copy per filing: a filing printing two
-    different values for one input (two tags, two units) gives no copy."""
+    served_tags: (canonical_concept_id, period_id) -> {(taxonomy, tag): sign} of the tag the served input itself was
+    read from (any era: it IS the input's line).
+    A map tag counts for a concept only where its row's era holds the filing's period of report or the input's end
+    (the per-filing tag era of company_tag_map._filing_in_era), a 10-Q's print within TENQ_ERA_SLACK of the era (rule
+    2, company_tag_map._tenq_in_era). One copy per filing: a filing printing two different values for one input
+    (two tags, two units) gives no copy."""
+    served_tags = served_tags or {}
+    by_tag: dict[tuple[str | None, str], list[tuple[int, int, int]]] = defaultdict(list)
+    for (cid, pid), tags in served_tags.items():
+        for k, sign in tags.items():
+            by_tag[k].append((cid, pid, sign))
     per: dict[tuple[int, int, str], dict] = {}
+
+    def add(cid, period_id, sign, value, fact_id, acc, filed, form, por):
+        v = Decimal(sign) * Decimal(value)
+        k = (cid, period_id, acc)
+        cur = per.setdefault(
+            k, {"copy": Copy(acc, filed, form, por, v, (fact_id,)), "values": set()}
+        )
+        cur["values"].add(v)
+
     for taxonomy, tag, period_id, value, fact_id, acc, filed, form, por, end in rows:
         if form not in PERIODIC_FORMS_DOMESTIC:
             continue
+        hits: set[tuple[int, int]] = set()
         for cid, sign, era_from, era_to in tag_rows.get((taxonomy, tag), ()):
             in_era = (
                 por is not None and era_holds(era_from, era_to, por)
@@ -308,23 +328,36 @@ def copies_from_rows(
             if not in_era and form.startswith("10-Q"):
                 hi = era_to + TENQ_ERA_SLACK if era_to else date.max
                 in_era = era_from - TENQ_ERA_SLACK <= end <= hi
-            if not in_era:
-                continue
-            v = Decimal(sign) * Decimal(value)
-            k = (cid, period_id, acc)
-            cur = per.get(k)
-            if cur is None:
-                per[k] = {
-                    "copy": Copy(acc, filed, form, por, v, fact_id),
-                    "values": {v},
-                }
-            else:
-                cur["values"].add(v)
+            if in_era:
+                hits.add((cid, sign))
+        for cid, pid, sign in by_tag.get((taxonomy, tag), ()):
+            if pid == period_id:
+                hits.add((cid, sign))
+        for cid, sign in hits:
+            add(cid, period_id, sign, value, fact_id, acc, filed, form, por)
     out: dict[tuple[int, int], list[Copy]] = defaultdict(list)
     for (cid, period_id, _acc), d in per.items():
         if len(d["values"]) == 1:
             out[(cid, period_id)].append(d["copy"])
     return dict(out)
+
+
+def merge_served_copies(
+    copies: dict[tuple[int, int], list[Copy]],
+    served: dict[tuple[int, int], Copy],
+) -> dict[tuple[int, int], list[Copy]]:
+    """Add each served input as a copy of its own filing (a sum whose parts come from one filing, an fsn_xbrl custom
+    line), then keep ONE copy per filing: a filing whose copies (fact rows, fsn rows, the served input) disagree gives
+    no copy at all (which print is the input's would be a guess). Pure."""
+    out: dict[tuple[int, int], list[Copy]] = {}
+    for key in set(copies) | set(served):
+        group: dict[str, list[Copy]] = defaultdict(list)
+        for c in copies.get(key, []):
+            group[c.accession].append(c)
+        if key in served:
+            group[served[key].accession].append(served[key])
+        out[key] = [cs[0] for cs in group.values() if len({c.value for c in cs}) == 1]
+    return out
 
 
 def tag_rows_from_map(
@@ -355,34 +388,48 @@ def tag_rows_from_map(
     }
 
 
+_QTRS = {"Q1": 1, "H1": 2, "M9": 3, "FY": 4}
+
+
+def _unit_sign(served: Decimal, stored: Decimal) -> int | None:
+    if stored == 0 or served == 0:
+        return 1 if served == stored else None
+    if served == stored:
+        return 1
+    if served == -stored:
+        return -1
+    return None  # scaled or a sum: not a single-line copy
+
+
 def load_ytd_copies(
     conn, company_id: int, map_rows, cells: list[dict], concept_info, periods
 ) -> dict[tuple[int, int], list[Copy]]:
-    """Every periodic filing's print (core.fact, standard tags) of each year-to-date input a derived quarter could use,
-    three indexed reads. Copies include rows that are not the authoritative copy: a vintage is a filing's OWN print
-    (the original 10-K's FY is non-authoritative once a later 10-K restates it), and pick_pair only ever pairs two
-    prints of one filing or of the two periods' own filings, never an arbitrary row. Filings in which the company is
-    only a co-registrant (or quarantined) are excluded, as in company_tag_map._load_fact_vintages."""
+    """Every periodic filing's print of each year-to-date input a derived quarter could use. Copies come from
+    (a) core.fact prints of the concept's mapped tags (tag era as company_tag_map) and of the tag the served input was
+    read from, (b) fsn.value prints (undimensioned, no co-registrant, iprx 0) of the custom tag a served fsn_xbrl
+    input was read from, (c) the served input itself when all its parts come from one filing. Copies include rows
+    that are not the authoritative copy: a vintage is a filing's OWN print (the original 10-K's FY is
+    non-authoritative once a later 10-K restates it), and pick_pair only ever pairs two prints of one filing, of the
+    two periods' own filings, or of the next year's filings, never an arbitrary row. Filings in which the company is
+    only a co-registrant (or quarantined) are excluded, as in company_tag_map._load_fact_vintages. A handful of
+    indexed reads per company."""
     from scrooner_pipeline.common.company_filings import HAS_FACT, core_filings_cte
+    from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 
     tag_rows = tag_rows_from_map(map_rows)
-    concepts = {cid for v in tag_rows.values() for cid, *_ in v}
-    pids = sorted(
-        {
-            c["period_id"]
-            for c in cells
-            if c["canonical_concept_id"] in concepts
-            and c["period_id"] in periods
-            and periods[c["period_id"]][2] != "instant"
-            and _span(*periods[c["period_id"]][:2]) in ("Q1", "H1", "M9", "FY")
-        }
-    )
-    tags = sorted({t for _, t in tag_rows})
-    if not pids or not tags:
+    inputs = [
+        c
+        for c in cells
+        if c["period_id"] in periods
+        and periods[c["period_id"]][2] != "instant"
+        and _span(*periods[c["period_id"]][:2]) in _QTRS
+        and (c.get("source_fact_ids") or c.get("source_value_ids"))
+    ]
+    if not inputs:
         return {}
+    fids = sorted({f for c in inputs for f in c.get("source_fact_ids") or ()})
+    vids = sorted({v for c in inputs for v in c.get("source_value_ids") or ()})
     with conn.cursor() as cur:
-        # two reads: the company's filings (the shared rule), then the facts of exactly those filings (indexed on
-        # company, period); one joined statement planned the CTE per fact row and ran past the timeout (MKTX)
         cur.execute(
             "with "
             + core_filings_cte("co.id = %s", HAS_FACT)
@@ -390,28 +437,131 @@ def load_ytd_copies(
             (company_id,),
         )
         filing_ids = [r[0] for r in cur.fetchall()]
-        # concept ids first, so the fact read uses (company_id, concept_id, period_id), not a scan of every
-        # company's facts of the tag
-        cur.execute("select id from core.concept where tag = any(%s)", (tags,))
-        concept_ids = [r[0] for r in cur.fetchall()]
-        if not filing_ids or not concept_ids:
-            return {}
-        cur.execute(
-            """
-            select c.taxonomy, c.tag, f.period_id, f.value, f.id, fl.accession_number, fl.filing_date, fl.form,
-                   fl.period_of_report, p.end_date
-            from core.fact f
-            join core.concept c on c.id = f.concept_id
-            join core.period p on p.id = f.period_id
-            join core.filing fl on fl.id = f.filing_id
-            where f.company_id = %s and f.concept_id = any(%s) and f.period_id = any(%s) and f.filing_id = any(%s)
-              and not f.is_derived
-              and not exists (
-                  select 1 from core.filing_registrant r
-                  where r.accession_number = fl.accession_number and r.company_id = f.company_id
-                    and r.role in ('co_registrant', 'quarantined'))
-            """,
-            (company_id, concept_ids, pids, filing_ids),
+        fmeta: dict[int, tuple] = {}
+        if fids:
+            cur.execute(
+                """
+                select f.id, c.taxonomy, c.tag, f.value, fl.accession_number, fl.filing_date, fl.form,
+                       fl.period_of_report
+                from core.fact f join core.concept c on c.id = f.concept_id join core.filing fl on fl.id = f.filing_id
+                where f.id = any(%s)
+                """,
+                (fids,),
+            )
+            fmeta = {r[0]: r[1:] for r in cur.fetchall()}
+        vmeta: dict[int, tuple] = {}
+        if vids:
+            cur.execute(
+                """
+                select v.id, v.tag_id, v.value, v.uom, fl.accession, fl.filed, fl.form, fl.period
+                from fsn.value v join fsn.filing fl on fl.id = v.filing_id
+                where v.id = any(%s)
+                """,
+                (vids,),
+            )
+            vmeta = {r[0]: r[1:] for r in cur.fetchall()}
+        # (c) the served input as its own filing's copy; (a) the tag it was read from
+        served: dict[tuple[int, int], Copy] = {}
+        served_tags: dict[tuple[int, int], dict[tuple[str | None, str], int]] = {}
+        fsn_tags: dict[tuple[int, str], list[tuple[int, int, int]]] = defaultdict(list)
+        for c in inputs:
+            key = (c["canonical_concept_id"], c["period_id"])
+            fs = [fmeta.get(f) for f in c.get("source_fact_ids") or ()]
+            vs = [vmeta.get(v) for v in c.get("source_value_ids") or ()]
+            if None in fs or None in vs:
+                continue
+            accs = {m[3] for m in fs} | {m[3] for m in vs}
+            if len(accs) == 1:
+                m = (fs or vs)[0]
+                served[key] = Copy(
+                    m[3],
+                    m[4],
+                    m[5],
+                    m[6],
+                    Decimal(c["value"]),
+                    tuple(c.get("source_fact_ids") or ()),
+                    tuple(c.get("source_value_ids") or ()),
+                )
+            if len(fs) == 1 and not vs:
+                sign = _unit_sign(Decimal(c["value"]), Decimal(fs[0][2]))
+                if sign is not None:
+                    served_tags.setdefault(key, {})[(fs[0][0], fs[0][1])] = sign
+            if len(vs) == 1 and not fs and vs[0][1] is not None:
+                sign = _unit_sign(Decimal(c["value"]), Decimal(vs[0][1]))
+                if sign is not None:
+                    fsn_tags[(vs[0][0], vs[0][2])].append((key[0], key[1], sign))
+        tags = sorted(
+            {t for _, t in tag_rows} | {t for d in served_tags.values() for _, t in d}
         )
-        rows = cur.fetchall()
-    return copies_from_rows(rows, tag_rows)
+        rows: list[tuple] = []
+        pids = sorted({c["period_id"] for c in inputs})
+        if tags and filing_ids:
+            cur.execute("select id from core.concept where tag = any(%s)", (tags,))
+            concept_ids = [r[0] for r in cur.fetchall()]
+            if concept_ids:
+                # (company_id, concept_id, period_id) index; the company's filings by the shared rule
+                cur.execute(
+                    """
+                    select c.taxonomy, c.tag, f.period_id, f.value, f.id, fl.accession_number, fl.filing_date,
+                           fl.form, fl.period_of_report, p.end_date
+                    from core.fact f
+                    join core.concept c on c.id = f.concept_id
+                    join core.period p on p.id = f.period_id
+                    join core.filing fl on fl.id = f.filing_id
+                    where f.company_id = %s and f.concept_id = any(%s) and f.period_id = any(%s)
+                      and f.filing_id = any(%s)
+                      and not f.is_derived
+                      and not exists (
+                          select 1 from core.filing_registrant r
+                          where r.accession_number = fl.accession_number and r.company_id = f.company_id
+                            and r.role in ('co_registrant', 'quarantined'))
+                    """,
+                    (company_id, concept_ids, pids, filing_ids),
+                )
+                rows = cur.fetchall()
+        copies = copies_from_rows(rows, tag_rows, served_tags)
+        # (b) every filing's print of a custom line, series index (company_id, tag_id, ddate, qtrs) where dim_id = 0
+        if fsn_tags:
+            cur.execute(
+                """
+                select v.id, v.tag_id, v.uom, v.ddate, v.qtrs, v.value, fl.accession, fl.filed, fl.form, fl.period
+                from fsn.value v join fsn.filing fl on fl.id = v.filing_id
+                where v.company_id = %s and v.tag_id = any(%s) and v.dim_id = 0 and v.iprx = 0 and v.coreg = ''
+                  and v.qtrs between 1 and 4 and v.value is not null
+                """,
+                (company_id, sorted({t for t, _ in fsn_tags})),
+            )
+            fsn_rows: dict[tuple[int, int, str], dict] = {}
+            for (
+                vid,
+                tag_id,
+                uom,
+                ddate,
+                qtrs,
+                value,
+                acc,
+                filed,
+                form,
+                por,
+            ) in cur.fetchall():
+                if form not in PERIODIC_FORMS_DOMESTIC:
+                    continue
+                for cid, pid, sign in fsn_tags.get((tag_id, uom), ()):
+                    start, end, _ = periods[pid]
+                    if _QTRS.get(
+                        _span(start, end) or ""
+                    ) != qtrs or not fsn_end_matches(ddate, end):
+                        continue
+                    v = Decimal(sign) * Decimal(value)
+                    d = fsn_rows.setdefault(
+                        (cid, pid, acc),
+                        {
+                            "copy": Copy(acc, filed, form, por, v, (), (vid,)),
+                            "values": set(),
+                        },
+                    )
+                    d["values"].add(v)
+            for (cid, pid, _acc), d in fsn_rows.items():
+                if len(d["values"]) == 1:
+                    copies.setdefault((cid, pid), []).append(d["copy"])
+    return merge_served_copies(copies, served)

@@ -52,7 +52,7 @@ def _own_copies(cells):
         end = PERIODS[c["period_id"]][1]
         acc = f"acc-{c['period_id']}"
         out[(c["canonical_concept_id"], c["period_id"])] = [
-            Copy(acc, end, "10-Q", end, c["value"], c["source_fact_ids"][0])
+            Copy(acc, end, "10-Q", end, c["value"], (c["source_fact_ids"][0],))
         ]
     return out
 

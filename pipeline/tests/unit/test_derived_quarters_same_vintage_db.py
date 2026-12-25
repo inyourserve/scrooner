@@ -52,7 +52,7 @@ def test_load_ytd_copies_reads_every_periodic_print_of_the_inputs(isolated_datab
                         co, concept, unit, per[p], fil[f], Decimal(v), auth, derived, raw)
 
         m9_orig = fact(tot, "m9", "m9_16", 23974000, auth=False)
-        fact(cont, "m9", "m9_17", 33140000)
+        m9_restated = fact(cont, "m9", "m9_17", 33140000)
         fy_orig = fact(cont, "fy", "k_16", 80289000, auth=False)
         fact(cont, "fy", "ka_17", 89747000)
         fact(cont, "fy", "coreg", 11111000)  # a co-registrant's filing: never a copy
@@ -64,7 +64,11 @@ def test_load_ytd_copies_reads_every_periodic_print_of_the_inputs(isolated_datab
             MapRow("us-gaap", "NetCashProvidedByUsedInOperatingActivities", "CF", "concept", cfo, None, 1, date(2015, 1, 1), date(2015, 12, 31)),
             MapRow("us-gaap", "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations", "CF", "concept", cfo, None, 1, date(2016, 1, 1), date(2017, 12, 31)),
         ]
-        cells = [{"canonical_concept_id": cfo, "period_id": per[k]} for k in per]
+        # the served inputs as the mapper selected them: the original FY and the restated 9M
+        cells = [
+            {"canonical_concept_id": cfo, "period_id": per["fy"], "value": Decimal(80289000), "source_fact_ids": [fy_orig], "source_value_ids": []},
+            {"canonical_concept_id": cfo, "period_id": per["m9"], "value": Decimal(33140000), "source_fact_ids": [m9_restated], "source_value_ids": []},
+        ]
         periods = {per["m9"]: (date(2016, 1, 1), date(2016, 9, 30), "duration"), per["fy"]: (date(2016, 1, 1), date(2016, 12, 31), "duration")}
         copies = load_ytd_copies(conn, co, rows, cells, {cfo: ("tq_cfo", "cash_flow")}, periods)
 
@@ -72,5 +76,48 @@ def test_load_ytd_copies_reads_every_periodic_print_of_the_inputs(isolated_datab
         assert fy == [("0001564590-17-001915", Decimal(80289000)), ("0001564590-18-002919", Decimal(89747000))]
         assert len(copies[(cfo, per["m9"])]) == 2
         a, b, basis = pick_pair(copies[(cfo, per["fy"])], copies[(cfo, per["m9"])], date(2016, 12, 31), date(2016, 9, 30))
-        assert (a.fact_id, b.fact_id, basis) == (fy_orig, m9_orig, "original_pair")
+        assert (a.fact_ids, b.fact_ids, basis) == ((fy_orig,), (m9_orig,), "original_pair")
         assert a.value - b.value == Decimal(56315000)
+
+
+@pytest.mark.integration
+def test_a_custom_line_reads_every_filings_fsn_print(isolated_database_url):
+    """A served input read from a custom tag (fsn_xbrl): every periodic filing's undimensioned print of that tag for
+    the period (fsn.value), signed as served; a dimensioned or co-registrant row never. Mutation: drop `v.dim_id = 0`
+    -> the dimensioned 999 row makes the Q3 2016 10-Q's copy ambiguous and the original pair cannot form."""
+    with psycopg.connect(isolated_database_url) as conn:
+        cid = _one(conn, "insert into analytics.canonical_concept (name, statement, combination_mode) values ('tq_amort','cash_flow','first_match') returning id")
+        co = _one(conn, "insert into core.company (cik, company_name) values ('0000000777','X') returning id")
+        per = {
+            k: _one(conn, "insert into core.period (company_id, start_date, end_date, period_type) values (%s,'2016-01-01',%s,'duration') returning id", co, end)
+            for k, end in (("m9", "2016-09-30"), ("fy", "2016-12-31"))
+        }
+        tag = _one(conn, "insert into fsn.tag (tag, version, custom) values ('AmortizationOfThings','x-2016',true) returning id")
+        fil = {
+            k: _one(conn, "insert into fsn.filing (accession, company_id, cik, form, period, filed, fsn_set) values (%s,%s,'0000000777',%s,%s,%s,'t') returning id", acc, co, form, por, filed)
+            for k, acc, form, por, filed in (
+                ("q3_16", "x-16-q3", "10-Q", "2016-09-30", "2016-10-28"),
+                ("k_16", "x-17-k", "10-K", "2016-12-31", "2017-02-21"),
+                ("q3_17", "x-17-q3", "10-Q", "2017-09-30", "2017-10-27"),
+            )
+        }
+
+        def val(f, ddate, qtrs, v, dim=0):
+            return _one(conn, "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) values (%s,%s,%s,%s,%s,'USD',%s,%s) returning id", fil[f], co, tag, ddate, qtrs, dim, Decimal(v))
+
+        m9_orig = val("q3_16", "2016-09-30", 3, 30)
+        m9_rest = val("q3_17", "2016-09-30", 3, 33)
+        fy_orig = val("k_16", "2016-12-31", 4, 40)
+        seg = _one(conn, "insert into fsn.dim (dimh, segments, segt) values ('0xq4v', 'Segment=A;', false) returning id")
+        val("q3_16", "2016-09-30", 3, 999, dim=seg)  # a segment member: never a copy
+        conn.commit()
+        cells = [
+            {"canonical_concept_id": cid, "period_id": per["fy"], "value": Decimal(-40), "source_fact_ids": [], "source_value_ids": [fy_orig]},
+            {"canonical_concept_id": cid, "period_id": per["m9"], "value": Decimal(-33), "source_fact_ids": [], "source_value_ids": [m9_rest]},
+        ]
+        periods = {per["m9"]: (date(2016, 1, 1), date(2016, 9, 30), "duration"), per["fy"]: (date(2016, 1, 1), date(2016, 12, 31), "duration")}
+        copies = load_ytd_copies(conn, co, [], cells, {cid: ("tq_amort", "cash_flow")}, periods)
+        assert sorted((c.accession, c.value) for c in copies[(cid, per["m9"])]) == [("x-16-q3", Decimal(-30)), ("x-17-q3", Decimal(-33))]
+        a, b, basis = pick_pair(copies[(cid, per["fy"])], copies[(cid, per["m9"])], date(2016, 12, 31), date(2016, 9, 30))
+        assert (a.value_ids, b.value_ids, basis) == ((fy_orig,), (m9_orig,), "original_pair")
+        assert a.value - b.value == Decimal(-10)

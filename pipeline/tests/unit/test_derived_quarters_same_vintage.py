@@ -226,12 +226,12 @@ def test_input_without_known_copies_is_held():
 
 
 def test_own_period_amendment_beats_the_original_filing():
-    a = Copy("k", D(2017, 2, 1), "10-K", D(2016, 12, 31), Decimal(100), 1)
-    a_amend = Copy("ka", D(2017, 3, 1), "10-K/A", D(2016, 12, 31), Decimal(101), 2)
-    later = Copy("k2", D(2018, 2, 1), "10-K", D(2017, 12, 31), Decimal(120), 3)
-    b = Copy("q3", D(2016, 11, 1), "10-Q", D(2016, 9, 30), Decimal(70), 4)
+    a = Copy("k", D(2017, 2, 1), "10-K", D(2016, 12, 31), Decimal(100), (1,))
+    a_amend = Copy("ka", D(2017, 3, 1), "10-K/A", D(2016, 12, 31), Decimal(101), (2,))
+    later = Copy("k2", D(2018, 2, 1), "10-K", D(2017, 12, 31), Decimal(120), (3,))
+    b = Copy("q3", D(2016, 11, 1), "10-Q", D(2016, 9, 30), Decimal(70), (4,))
     ca, cb, basis = pick_pair([a, a_amend, later], [b], D(2016, 12, 31), D(2016, 9, 30))
-    assert (ca.fact_id, cb.fact_id, basis) == (2, 4, "original_pair")
+    assert (ca.fact_ids, cb.fact_ids, basis) == ((2,), (4,), "original_pair")
     assert pick_pair([later], [b], D(2016, 12, 31), D(2016, 9, 30)) is None
 
 
@@ -274,3 +274,37 @@ def test_tenq_slack_matches_the_mapper():
     from scrooner_pipeline.mapper import company_tag_map as ctm
 
     assert dq.TENQ_ERA_SLACK == ctm.TENQ_ERA_SLACK
+
+
+def test_the_served_inputs_own_tag_is_read_in_any_era():
+    """A served input read from a tag no map row covers for that period (resolver claim): every filing's print of THAT
+    tag for that period is a copy, signed as served."""
+    end = PERIODS[P_FY][1]
+    rows = [
+        (US, "Claimed", P_FY, Decimal(7), 1, "own", D(2017, 2, 1), "10-K", end, end),
+        (US, "Claimed", P_FY, Decimal(8), 2, "next", D(2018, 2, 1), "10-K", D(2017, 12, 31), end),
+        (US, "Claimed", P_M9, Decimal(3), 3, "own9", D(2016, 11, 1), "10-Q", D(2016, 9, 30), D(2016, 9, 30)),
+    ]
+    got = copies_from_rows(rows, {}, {(CFO, P_FY): {(US, "Claimed"): -1}})
+    assert sorted((c.accession, c.value) for c in got[(CFO, P_FY)]) == [
+        ("next", Decimal(-8)),
+        ("own", Decimal(-7)),
+    ]
+    assert (CFO, P_M9) not in got  # the tag served the FY only
+
+
+def test_a_served_sum_counts_as_its_own_filings_copy_and_a_disagreement_drops_the_filing():
+    fy = Copy("k16", D(2017, 2, 1), "10-K", D(2016, 12, 31), Decimal(100), (1, 2))
+    m9 = Copy("q16", D(2016, 11, 1), "10-Q", D(2016, 9, 30), Decimal(70), (3, 4))
+    other = Copy("q16", D(2016, 11, 1), "10-Q", D(2016, 9, 30), Decimal(71), (5,))
+    merged = dq.merge_served_copies(
+        {(CFO, P_M9): [other]}, {(CFO, P_FY): fy, (CFO, P_M9): m9}
+    )
+    assert merged[(CFO, P_FY)] == [fy]
+    assert merged[(CFO, P_M9)] == []  # q16 prints 70 and 71 for the 9M: no copy
+    merged = dq.merge_served_copies({}, {(CFO, P_FY): fy, (CFO, P_M9): m9})
+    cells = _served(CFO, (48950450, 48950453))  # any two YTD cells of the concept
+    stats = {"held": [], "blanks": []}
+    add_derived_quarters(cells, stats, INFO, PERIODS, merged)
+    q4 = next(c for c in cells if c["period_id"] == P_Q4)
+    assert q4["value"] == Decimal(30) and q4["source_fact_ids"] == [1, 2, 3, 4]
