@@ -1,4 +1,5 @@
-"""The proof loader must load concepts whose served values are stated_zero / text_stated / printed_zero."""
+"""The proof loader must load concepts whose served values are stated_zero / text_stated / printed_zero, and the
+derived-not-printed family (rule derived_parts: such a cell has no map claim row either and was never proven)."""
 
 from __future__ import annotations
 
@@ -32,7 +33,7 @@ class _Conn:
         return _Cur(self.log)
 
 
-def test_stated_family_concepts_queries_all_three_families():
+def test_stated_family_concepts_queries_the_stated_and_derived_families():
     c = _Conn()
     assert shown.stated_family_concepts(c, 1732) == {"interest_income"}
     ((sql, params),) = c.log
@@ -41,6 +42,7 @@ def test_stated_family_concepts_queries_all_three_families():
         "company_tag_map:printed_zero",
         "company_tag_map:stated_zero",
         "company_tag_map:text_stated",
+        "company_tag_map:derived_not_printed",
     }
 
 

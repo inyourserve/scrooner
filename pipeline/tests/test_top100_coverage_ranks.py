@@ -56,6 +56,17 @@ def test_company_ids_csv(tmp_path):
 
 
 class _Cur:
+    """A cursor with no rows, for both read styles: conn.execute(...).fetchall() and cur.execute(...); cur.fetchall()."""
+
+    def execute(self, *_a, **_k):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_a):
+        return False
+
     def fetchall(self):
         return []
 
@@ -73,13 +84,7 @@ class _Conn:
         return _Cur()
 
     def cursor(self, *_a, **_k):
-        return self
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_a):
-        return False
+        return _Cur()
 
 
 def test_rank_500_company_without_docmap_gets_open_cells(tmp_path, monkeypatch):

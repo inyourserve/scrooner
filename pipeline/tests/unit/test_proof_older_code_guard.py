@@ -79,10 +79,18 @@ def full_run(monkeypatch):
     monkeypatch.setattr(runner, "load_filing_checks", lambda *a, **k: {})
     monkeypatch.setattr(runner, "write_proofs", lambda c, ps: written.extend(ps) or len(ps))
     monkeypatch.setattr(runner, "purge_unserved", lambda *a, **k: 0)
+    # run() refreshes the serving rows after a write (0143, cell_display_state.refresh_shown_cell_store); recorded here so
+    # the tests also state that a refused company's serving rows are left alone
+    from scrooner_pipeline.mapper import cell_display_state as cds
+
+    served: list = []
+    monkeypatch.setattr(cds, "refresh_shown_cell_store", lambda c, ids: served.append(list(ids)) or {})
 
     def go(stored):
         totals = runner.run(_Conn(stored), {"0001341439"}, fsn_root=Path("."), write=True)
         return totals, written
+
+    go.served = served
 
     return go
 
@@ -93,11 +101,13 @@ def test_older_code_never_writes_over_rows_a_newer_rule_judged(full_run, monkeyp
     monkeypatch.setattr(runner, "RULES", older)
     totals, written = full_run(["identities", "text_stated", "identity_costs_and_expenses"])
     assert written == [] and totals["errored"] == 1
+    assert full_run.served == []  # nothing written, so the serving rows are not rebuilt either
 
 
 def test_current_code_writes(full_run):
     totals, written = full_run(["identities", "text_stated", "identity_costs_and_expenses"])
     assert len(written) == 1 and totals["errored"] == 0
+    assert full_run.served == [[5203]]  # the serving rows follow the new proofs, for this company only
 
 
 def test_every_check_key_only_rule_added_for_m1_has_a_stored_cell_selector():
