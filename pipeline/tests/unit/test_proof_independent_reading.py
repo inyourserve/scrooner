@@ -4,7 +4,9 @@ is one class of the 2026-12-21 population audit's served-wrong cells that cell_p
 from __future__ import annotations
 
 import ast
+import dataclasses
 import hashlib
+import json
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -15,7 +17,13 @@ from scrooner_pipeline.common import rule_flags
 from scrooner_pipeline.proof import independent as ind
 from scrooner_pipeline.proof import rules, runner
 from scrooner_pipeline.proof.fsn import FilingStructure, NumValue, PreLine
-from scrooner_pipeline.proof.prove import DISAGREE, PROVEN, Proof, Shown
+from scrooner_pipeline.proof.prove import (
+    DETECTOR_VERSION,
+    DISAGREE,
+    PROVEN,
+    Proof,
+    Shown,
+)
 
 END = date(2024, 12, 31)
 ADSH = "0000000001-25-000001"
@@ -28,9 +36,13 @@ def filing(*rows, qtrs=4, notes=()) -> FilingStructure:
         st.pre.append(PreLine(2, i, stmt, tag, "us-gaap/2024", label, False))
         q = 0 if stmt == "BS" else qtrs
         if value is not None and not st.num.get((tag, END, q)):
-            st.num[(tag, END, q)].append(NumValue(tag, "", END, q, "USD", Decimal(value), -3))
+            st.num[(tag, END, q)].append(
+                NumValue(tag, "", END, q, "USD", Decimal(value), -3)
+            )
     for tag, value in notes:
-        st.num[(tag, END, qtrs)].append(NumValue(tag, "", END, qtrs, "USD", Decimal(value), -3))
+        st.num[(tag, END, qtrs)].append(
+            NumValue(tag, "", END, qtrs, "USD", Decimal(value), -3)
+        )
     return st
 
 
@@ -77,34 +89,68 @@ def test_balance_sheet_totals_are_checked_against_the_other_side():
         ("BS", "Assets", "Total assets", 100_000),
         ("BS", "Liabilities", "Total liabilities", 60_000),
         ("BS", "StockholdersEquity", "Total stockholders' equity", 40_000),
-        ("BS", "LiabilitiesAndStockholdersEquity", "Total liabilities and stockholders' equity", 100_000),
+        (
+            "BS",
+            "LiabilitiesAndStockholdersEquity",
+            "Total liabilities and stockholders' equity",
+            100_000,
+        ),
     )
-    for dp, v in (("total_assets", 100_000), ("total_liabilities", 60_000), ("stockholders_equity", 40_000)):
+    for dp, v in (
+        ("total_assets", 100_000),
+        ("total_liabilities", 60_000),
+        ("stockholders_equity", 40_000),
+    ):
         assert read(st, dp, v, "I") == ind.AGREE
         assert read(st, dp, v - 7_000, "I") == ind.CONFLICT
 
 
 def test_income_to_common_served_as_net_income_conflicts():
     st = filing(
-        ("IS", "NetIncomeLossAvailableToCommonStockholdersBasic", "Net income allocable to common shares", 9_000),
+        (
+            "IS",
+            "NetIncomeLossAvailableToCommonStockholdersBasic",
+            "Net income allocable to common shares",
+            9_000,
+        ),
         ("CF", "ProfitLoss", "Net income", 29_000),
         ("CF", "DividendsPreferred", "Distributions paid on preferred stock", 20_000),
     )
     assert read(st, "net_income", 9_000) == ind.CONFLICT
     # without a cash flow starting from net income, the preferred distribution alone says it
     st = filing(
-        ("IS", "NetIncomeLossAvailableToCommonStockholdersBasic", "Net income available to common shareholders", 9_000),
-        ("IS", "PreferredStockDividendsIncomeStatementImpact", "Preferred stock dividends", 20_000),
+        (
+            "IS",
+            "NetIncomeLossAvailableToCommonStockholdersBasic",
+            "Net income available to common shareholders",
+            9_000,
+        ),
+        (
+            "IS",
+            "PreferredStockDividendsIncomeStatementImpact",
+            "Preferred stock dividends",
+            20_000,
+        ),
     )
     assert read(st, "net_income", 9_000) == ind.CONFLICT
 
 
 def test_a_dna_line_left_out_conflicts_and_the_full_sum_agrees():
     st = filing(
-        ("CF", "D1", "Depreciation and amortization, excluding dry dock costs", 137_000),
+        (
+            "CF",
+            "D1",
+            "Depreciation and amortization, excluding dry dock costs",
+            137_000,
+        ),
         ("CF", "D2", "Amortization of dry dock costs", 36_000),
         ("CF", "D3", "Amortization of debt discount", 2_000),
-        ("CF", "NetCashProvidedByUsedInOperatingActivities", "Net cash provided by operating activities", 500_000),
+        (
+            "CF",
+            "NetCashProvidedByUsedInOperatingActivities",
+            "Net cash provided by operating activities",
+            500_000,
+        ),
     )
     assert read(st, "depreciation_and_amortization", 137_000) == ind.CONFLICT
     assert read(st, "depreciation_and_amortization", 173_000) == ind.AGREE
@@ -121,15 +167,96 @@ def test_receivable_the_filing_states_differently_or_labels_otherwise_conflicts(
     assert read(st, "accounts_receivable", 3_000, "I") == ind.CONFLICT
 
 
+def test_a_line_picked_by_its_printed_label():
+    st = filing(
+        ("BS", "A", "Inventories", 5_000_000),
+        ("BS", "B", "Prepaid expenses", 700_000),
+        ("BS", "C", "Total current assets", 9_000_000),
+        ("IS", "S", "Selling and marketing", 300_000),
+        ("IS", "G", "General and administrative", 200_000),
+    )
+    assert read(st, "inventory", 5_000_000, "I") == ind.AGREE
+    assert read(st, "inventory", 700_000, "I") == ind.CONFLICT
+    assert read(st, "current_assets", 9_000_000, "I") == ind.AGREE
+    assert read(st, "current_assets", 5_000_000, "I") == ind.CONFLICT
+    assert read(st, "sga_expense", 500_000) == ind.AGREE  # the two lines summed
+    assert read(st, "sga_expense", 450_000) == ind.CONFLICT
+
+
+def test_ppe_net_as_gross_less_accumulated():
+    st = filing(
+        ("BS", "G", "Property and equipment", 900_000),
+        ("BS", "A", "Accumulated depreciation", 400_000),
+        ("BS", "N", "Property and equipment, net", None),
+    )
+    assert read(st, "ppe_net", 500_000, "I") == ind.AGREE
+    assert read(st, "ppe_net", 400_000, "I") == ind.CONFLICT
+
+
+def test_interest_paid_is_read_from_the_supplemental_block_only():
+    st = filing(
+        ("CF", "InterestOnDeposits", "Interest on deposits", 50_000),
+        ("CF", "F", "Net cash used in financing activities", -1_000),
+        ("CF", "InterestPaidNet", "Cash paid for interest", 70_000),
+    )
+    assert read(st, "cash_paid_for_interest", 70_000) == ind.AGREE
+    assert read(st, "cash_paid_for_interest", 50_000) == ind.CONFLICT
+
+
+def _later_years():
+    this = filing(("BS", "X", "Stock in trade", 5_000), qtrs=0)
+    later = filing(("BS", "InventoryNet", "Inventories", 5_000), qtrs=0)
+    later.adsh, later.period, later.filed = (
+        "0000000001-26-000001",
+        date(2025, 12, 31),
+        date(2026, 2, 20),
+    )
+    return this, later
+
+
+def test_the_next_years_prior_column_is_read_when_this_filing_offers_no_line():
+    this, later = _later_years()
+    assert (
+        ind.check(this, "inventory", Decimal(5_000), END, "I")["status"] == ind.NO_CHECK
+    )
+    got = ind.check(this, "inventory", Decimal(5_000), END, "I", later)
+    assert (got["status"], got["method"]) == (ind.AGREE, "cross_period")
+    assert ind.later_filing(this, {this.adsh: this, later.adsh: later}, "I") is later
+    assert ind.later_filing(later, {this.adsh: this, later.adsh: later}, "I") is None
+    s = Shown(1, "inventory_resolved", "I", END, END, Decimal(5_000), (), this.adsh, ())
+    p = Proof(shown=s, verdict=PROVEN)
+    ind.apply_independent([p], {this.adsh: this, later.adsh: later}, "dry_run")
+    assert p.checks["independent_reading"]["method"] == "cross_period"
+
+
+def test_an_unflagged_run_does_not_rewrite_a_row_to_drop_the_reading():
+    p = _proof()
+    stored = {"independent_reading": {"status": "conflict"}}
+    assert runner.result_moved(p, PROVEN, None, stored) == []
+    ind.apply_independent([p], STRUCTURES, "dry_run")
+    assert runner.result_moved(p, PROVEN, None, {}) == ["checks_changed"]
+
+
 def test_a_cell_nothing_can_test_says_so():
-    st = filing(("BS", "InventoryNet", "Inventories", 5_000))
-    got = ind.check(st, "inventory_resolved", Decimal(5_000), END, "I")
+    st = filing(("BS", "Deriv", "Derivative assets", 5_000))
+    got = ind.check(st, "derivative_assets_resolved", Decimal(5_000), END, "I")
     assert got["status"] == ind.NO_CHECK and got["why"]
     assert ind.check(None, "revenue", Decimal(1), END, "FY")["status"] == ind.NO_CHECK
 
 
 def _proof(value=32_489_000, derived=False) -> Proof:
-    s = Shown(1, "revenue_sanity_resolved", "FY", date(2024, 1, 1), END, Decimal(value), (), ADSH, (), derived)
+    s = Shown(
+        1,
+        "revenue_sanity_resolved",
+        "FY",
+        date(2024, 1, 1),
+        END,
+        Decimal(value),
+        (),
+        ADSH,
+        (),
+        derived,
+    )
     return Proof(shown=s, verdict=PROVEN)
 
 
@@ -140,14 +267,27 @@ STRUCTURES = {
 
 def test_modes_off_records_nothing_dry_run_records_on_changes_the_verdict():
     off, dry, on = _proof(), _proof(), _proof()
-    assert ind.apply_independent([off], STRUCTURES, "off") == {} and "independent_reading" not in off.checks
+    assert (
+        ind.apply_independent([off], STRUCTURES, "off") == {}
+        and "independent_reading" not in off.checks
+    )
     assert ind.apply_independent([dry], STRUCTURES, "dry_run") == {"conflict": 1}
-    assert dry.verdict == PROVEN and dry.checks["independent_reading"]["would_verdict"] == DISAGREE
+    assert (
+        dry.verdict == PROVEN
+        and dry.checks["independent_reading"]["would_verdict"] == DISAGREE
+    )
     ind.apply_independent([on], STRUCTURES, "on")
-    assert on.verdict == DISAGREE and on.reason_code == ind.CONFLICT_REASON and on.reason_text
+    assert (
+        on.verdict == DISAGREE
+        and on.reason_code == ind.CONFLICT_REASON
+        and on.reason_text
+    )
     derived = _proof(derived=True)
     ind.apply_independent([derived], STRUCTURES, "on")
-    assert derived.verdict == PROVEN and derived.checks["independent_reading"]["status"] == ind.NO_CHECK
+    assert (
+        derived.verdict == PROVEN
+        and derived.checks["independent_reading"]["status"] == ind.NO_CHECK
+    )
 
 
 @pytest.mark.parametrize("mode", ["off", "dry_run", "on"])
@@ -177,11 +317,21 @@ def test_the_runner_applies_the_flag(monkeypatch, mode):
             return [("0000000001", 1)]
 
     proof = _proof()
-    cache = type("C", (), {"loaded": {"2025q1": STRUCTURES}, "fallbacks": [], "missing_quarters": set()})()
+    cache = type(
+        "C",
+        (),
+        {"loaded": {"2025q1": STRUCTURES}, "fallbacks": [], "missing_quarters": set()},
+    )()
     monkeypatch.setattr(runner, "require_zstd", lambda: None)
     monkeypatch.setattr(runner, "StructureCache", lambda *a, **k: cache)
     monkeypatch.setattr(runner, "prove_company", lambda *a, **k: [proof])
-    for name in ("apply_identities", "apply_perimeter", "load_printed", "load_filing_checks", "resolver_debt_flags"):
+    for name in (
+        "apply_identities",
+        "apply_perimeter",
+        "load_printed",
+        "load_filing_checks",
+        "resolver_debt_flags",
+    ):
         monkeypatch.setattr(runner, name, lambda *a, **k: {})
     for env, m in ((rule_flags.ENV_ENABLED, "on"), (rule_flags.ENV_DRYRUN, "dry_run")):
         monkeypatch.delenv(env, raising=False)
@@ -190,21 +340,74 @@ def test_the_runner_applies_the_flag(monkeypatch, mode):
     totals = runner.run(Conn(), {"0000000001"}, fsn_root=Path("."))
     assert totals["errored"] == 0
     assert proof.verdict == (DISAGREE if mode == "on" else PROVEN)
-    assert totals.get("independent_reading") == (None if mode == "off" else {"conflict": 1})
+    assert totals.get("independent_reading") == (
+        None if mode == "off" else {"conflict": 1}
+    )
 
 
 def test_registering_the_rule_reproves_nothing():
     rule = rules.RULES["independent_reading"]
     # a rule without a selector makes the orchestrator re-prove every company with an open verdict
     assert rule.applies is not None and not rule.applies(_proof().shown)
-    assert rules.rules_used(_proof().shown, {})  # sanity: the record machinery runs
-    assert "independent_reading" not in rules.rules_used(_proof().shown, {})
-    assert rules.rules_used(_proof().shown, {"independent_reading": {}})["independent_reading"] == rule.version
+    dry, on = _proof(), _proof()
+    ind.apply_independent([dry], STRUCTURES, "dry_run")
+    ind.apply_independent([on], STRUCTURES, "on")
+    assert "independent_reading" not in rules.rules_used(dry.shown, dry.checks)
+    assert rules.rules_used(on.shown, on.checks)["independent_reading"] == rule.version
+
+
+def test_a_version_bump_rewrites_only_rows_whose_reading_changes(monkeypatch):
+    p = _proof()
+    ind.apply_independent([p], STRUCTURES, "dry_run")
+    s = p.shown
+    stored = json.loads(json.dumps(p.row()["checks"], default=str))
+
+    def scoped(checks):
+        row = (1, s.data_point_name, s.period_grain, s.period_start, s.period_end, DETECTOR_VERSION, checks,
+               s.value, s.accession, p.verdict, p.reason_code)  # fmt: skip
+        conn = type(
+            "C", (), {"execute": lambda self, *a: self, "fetchall": lambda self: [row]}
+        )()
+        return runner.scope_proofs(conn, 1, [p])
+
+    bumped = dataclasses.replace(rules.RULES["independent_reading"], version=99)
+    monkeypatch.setitem(rules.RULES, "independent_reading", bumped)
+    to_write, _stamp, kept, _why = scoped(stored)
+    assert (to_write, kept) == ([], 1)
+    changed = {
+        **stored,
+        "independent_reading": {**stored["independent_reading"], "status": "agree"},
+    }
+    assert scoped(changed)[0] == [p]
+
+
+def test_the_two_labels_the_replay_misread():
+    st = filing(
+        ("BS", "A", "Total assets", 900_000),
+        ("BS", "S", "Subordinated debt, net of unamortized issuance costs", 16_000),
+        ("BS", "F", "Advances from Federal Home Loan Bank", 67_000),
+        ("BS", "C", "Less: unamortized debt issuance costs", 5_000),
+        qtrs=0,
+    )
+    assert read(st, "total_debt", 83_000, "I") == ind.AGREE
+    assert read(st, "total_debt", 67_000, "I") == ind.CONFLICT
+    st = filing(
+        ("BS", "R", "Trade accounts and notes receivable, net", 222_000), qtrs=0
+    )
+    assert read(st, "accounts_receivable", 222_000, "I") != ind.CONFLICT
+    st = filing(
+        ("BS", "N", "Accounts and notes receivable from related parties", 222_000),
+        qtrs=0,
+    )
+    assert read(st, "accounts_receivable", 222_000, "I") == ind.CONFLICT
 
 
 def test_a_change_to_the_reading_bumps_the_rule_version():
     tree = ast.parse(Path(ind.__file__).read_text())
     got = hashlib.sha256(ast.dump(tree).encode()).hexdigest()[:16]
-    assert (rules.RULES["independent_reading"].version, got) == (1, "6db61c4acfccee58"), (
+    assert (rules.RULES["independent_reading"].version, got) == (
+        3,
+        "a5f391e336fc2fbc",
+    ), (
         "proof/independent.py changed: bump the rule version in proof/rules.py and re-pin here"
     )

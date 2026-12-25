@@ -243,7 +243,7 @@ RULE_VERSIONS = {
     "quarter_from_ytd": 1,
     "computed_quarter_source": 1,
     "role_label_fit": 1,
-    "independent_reading": 1,
+    "independent_reading": 3,
     "claim": 1,
     "period_length": 1,
     "statement_face": 1,

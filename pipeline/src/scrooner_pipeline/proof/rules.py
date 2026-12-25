@@ -137,12 +137,13 @@ RULES: dict[str, Rule] = {
         Rule("period_length", 1, check_keys=("period_length",)),
         Rule("statement_face", 1, check_keys=("statement_face",)),
         # the filing re-read by a route that never uses the resolver's line (proof/independent.py); runs only under
-        # the flag proof.independent_reading@1, so its key exists only on rows proved with the flag
+        # the flag proof.independent_reading@1. Its version is recorded only where it decided a verdict (mode on): the
+        # reading itself is compared by content (runner.result_moved), so a dry run is not rewritten by a version bump
         Rule(
             "independent_reading",
-            1,
+            3,
             legacy_version=0,
-            check_keys=("independent_reading",),
+            check_keys=("independent_reading_decided",),
             applies=_never,
         ),
         Rule(

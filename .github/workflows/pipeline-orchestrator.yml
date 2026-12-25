@@ -299,6 +299,10 @@ jobs:
       matrix:
         shard: [0, 1, 2, 3, 4]
     env:
+      # the proof's independent reading in DRY RUN only (records cell_proof.checks.independent_reading, changes no
+      # verdict or served value): repo variable PROOF_INDEPENDENT_READING=dry_run, off unless set. No variable can turn a
+      # rule on here: the expression names one rule in one mode
+      SCROONER_RULES_DRYRUN: ${{ vars.PROOF_INDEPENDENT_READING == 'dry_run' && 'proof.independent_reading@1' || '' }}
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -474,6 +478,10 @@ jobs:
       max-parallel: 20
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
+      # the proof's independent reading in DRY RUN only (records cell_proof.checks.independent_reading, changes no
+      # verdict or served value): repo variable PROOF_INDEPENDENT_READING=dry_run, off unless set. No variable can turn a
+      # rule on here: the expression names one rule in one mode
+      SCROONER_RULES_DRYRUN: ${{ vars.PROOF_INDEPENDENT_READING == 'dry_run' && 'proof.independent_reading@1' || '' }}
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
