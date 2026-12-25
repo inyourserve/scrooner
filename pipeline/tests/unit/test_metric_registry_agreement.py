@@ -205,7 +205,11 @@ def test_dhairya_2026_11_22_calls_are_in_the_table():
 @pytest.mark.unit
 def test_eps_is_never_derived_and_every_derivation_uses_one_filing():
     for k in (("basic_eps", "general"), ("diluted_eps", "general")):
-        assert DP[k].never_derive and DP[k].badges == ("as_printed",)
+        # X220: the printed value, or the printed value with its pre-split basis stated; never a derived step
+        assert DP[k].never_derive and DP[k].badges == (
+            "as_printed",
+            "as_printed:pre-split basis (split <ratio> reported from <date>)",
+        )
     assert all(d.inputs_one_filing for d in DP.values())
 
 
@@ -223,8 +227,9 @@ def test_data_point_loader_rejects_bad_rows(tmp_path):
         text.replace(",yes,no,,", ",yes,no,reason given while applicable,", 1),
     ]
     eps = [ln for ln in text.splitlines() if ln.startswith("basic_eps,general,")][0]
-    bad[1] = text.replace(eps, eps.replace(",as_printed,yes,yes,", ",as_printed|derived:net_income/weighted_basic_shares,yes,yes,", 1)
-                          .replace("holding exactly the data point,", "holding exactly the data point > 2. net income / shares,", 1), 1)
+    stated = "as_printed:pre-split basis (split <ratio> reported from <date>)"
+    bad[1] = text.replace(eps, eps.replace(f"{stated},yes,yes,", f"{stated}|derived:net_income/weighted_basic_shares,yes,yes,", 1)
+                          .replace('(never scaled, X220)"', '(never scaled, X220) > 3. net income / shares"', 1), 1)
     for b in bad:
         assert b != text
         f.write_text(b)

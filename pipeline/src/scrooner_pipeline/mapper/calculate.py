@@ -322,7 +322,36 @@ def _load_facts(conn: psycopg.Connection, company_id: int) -> dict:
     cells only (analytics.shown_cell, one batched read per company); an unproven input is simply absent."""
     if rule_enabled(SHOWN_CELL_PATH_RULE):
         return shown_inputs.load_shown_cells(conn, company_id)
-    return _load_canonical_facts(conn, company_id)
+    facts = _load_canonical_facts(conn, company_id)
+    _rebase_share_counts(conn, company_id, facts)
+    return facts
+
+
+def _rebase_share_counts(
+    conn: psycopg.Connection, company_id: int, facts: dict
+) -> None:
+    """X220: per-share metrics (book value per share) divide by the share count the page shows. canonical_fact holds
+    the count as filed, so a split-rebased display cell replaces its canonical value here. In place."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select f.canonical_concept_id, f.period_id, d.value
+            from analytics.cell_display_state d
+            join analytics.canonical_fact f on f.id = d.canonical_fact_id and f.company_id = d.company_id
+            where d.company_id = %s and d.data_point = 'shares_outstanding' and d.display = 'SHOWN_VALUE'
+              and d.badge like 'derived:split_rebased(%%'
+            """,
+            (company_id,),
+        )
+        rows = cur.fetchall()
+    for concept_id, period_id, value in rows:
+        cells = facts["by_period_id"].get(concept_id, {})
+        if period_id not in cells:
+            continue
+        cells[period_id] = (value, cells[period_id][1])
+        _start, end, _fp = facts["periods"][period_id]
+        if end in facts["by_end_date"].get(concept_id, {}):
+            facts["by_end_date"][concept_id][end] = cells[period_id]
 
 
 def _sector_group(conn: psycopg.Connection, company_id: int) -> str:

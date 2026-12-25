@@ -73,6 +73,7 @@ from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.mapper import comparative_guard as cg
 from scrooner_pipeline.mapper import hide_audit as ha
 from scrooner_pipeline.mapper import resolver_files as rf
+from scrooner_pipeline.mapper import split_basis
 from scrooner_pipeline.mapper import docmap_loader as dl
 from scrooner_pipeline.mapper import gap_reasons as gr
 from scrooner_pipeline.mapper import structural_loader as sl
@@ -1646,6 +1647,7 @@ def build_rows(
         )
     attach_badges(rows, load_resolver_steps(tickers=tickers))
     hold_inconsistent_totals(rows)
+    _apply_split_basis(conn, rows)
     note: dict[int, str] = {}
     for c in companies:
         note_parts: list[str] = []
@@ -1660,6 +1662,18 @@ def build_rows(
         if note_parts:
             note[c.company_id] = "; ".join(note_parts)
     return rows, note
+
+
+def _apply_split_basis(conn: Any, rows: list[dict[str, Any]]) -> None:
+    """X220 (mapper/split_basis.py): shown share counts on the latest split basis, pre-split EPS / DPS say so."""
+    ids = sorted(
+        {r["company_id"] for r in rows if r["data_point"] in split_basis.DATA_POINTS}
+    )
+    if not ids:
+        return
+    counts = split_basis.apply(rows, split_basis.load_companies(conn, ids))
+    if counts:
+        print(f"split basis (X220): {counts}", flush=True)
 
 
 def build_rows_chunked(
@@ -2694,8 +2708,14 @@ def attach_badges(
                     r["_badge_issue"] = ""
                 except reg.BadgeUndecided as exc:
                     r["_badge_issue"] += f"; proof step: {exc}"
+        r["_resolver_hit"] = hit
+        r["_split_stale"] = None
         stale = stale_value_issue(r.get("shown_value"), hit)
         if stale:
+            if r["data_point"] in split_basis.SHARE_TAGS and r["_badge"]:
+                # X220: the split step re-bases the served count; if it lands on the resolver's value the cell is shown
+                if "split_basis_derived" in str(hit.get("flags") or ""):
+                    r["_split_stale"] = r["_badge"]
             # coordinator 2026-12-25 (LRCX weighted_basic FY2019 shown at 152,478,000 under split_rebased(10); GM
             # depreciation_amortization and CTAS cost_of_revenue shown under combined:): the badge is read from the CURRENT
             # resolver row while the value is what canonical_fact still holds from an older serving. A badge always
@@ -4301,6 +4321,7 @@ def build_quarter_rows(
         rows, rcom.load_signals(conn, {r["company_id"] for r in rows})
     )
     apply_quarter_display(rows, fy_rows)
+    _apply_split_basis(conn, rows)
     return rows
 
 

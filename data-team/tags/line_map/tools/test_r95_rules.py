@@ -86,3 +86,12 @@ def test_oracle_counts_a_reviewed_skip_apart_from_bad(tmp_path):
               ('DE', 'total_debt', '2020'), ('MU', 'cf_ar_change', '2023'), ('MU', 'cf_inventory_change', '2023')]:
         assert k in got
     assert ('SHOP', 'total_debt', '2021') not in got   # an input gap, not a ruling: stays BAD
+
+
+def test_x221_a_units_error_is_not_a_split():
+    # WRB: one copy of a diluted count in thousands, beside a real 3-for-2: 1/667 was read as a reverse split
+    for q in (D('0.0015'), D('0.001'), D(1000), D(667)):
+        assert resolve_all._clean_factor(q) is None
+    assert resolve_all._clean_factor(D('1.5')) == D('1.5')
+    assert resolve_all._clean_factor(D(50)) == D(50)
+    assert resolve_all._clean_factor(D('0.125')) == D('0.125')
