@@ -139,6 +139,25 @@ def test_rule_event_targets_only_affected_companies_and_never_fans_out(conn):
     )
 
 
+def test_a_plan_with_no_usage_index_leaves_an_all_company_rule_event_for_the_full_plan(conn):
+    """The tickers and reprove plans call plan_events(conn, None, cohort=...). They must not consume a '*' rule event
+    (2026-12-04..25: 9 of 9 proof-rule bumps were marked 'unscoped' by such plans and reached no company).
+    Mutation: drop `and (cik <> '*' or %s)` and the event is planned as unscoped here."""
+    ev(conn, "*", "rule_version", rule="R1")
+    ev(conn, "10", "new_filing", accession="a1")
+    rep = planner.plan_events(conn, None, cohort={"10"})
+    assert rep.unscoped == 0 and rep.events == 1
+    assert conn.execute(
+        "select planned_at is null, plan_outcome from ops.pipeline_event where cik = '*'"
+    ).fetchone() == (True, None)
+    # the full plan, which has the usage index, then scopes it
+    rep = planner.plan_events(conn, Usage({"R1": ["10"]}))
+    assert rep.unscoped == 0
+    assert conn.execute(
+        "select planned_at is not null from ops.pipeline_event where cik = '*'"
+    ).fetchone()[0]
+
+
 def test_rule_event_for_a_company_not_ingested_is_blocked_on_ingest(conn):
     ev(
         conn, "99", "rule_version", rule="a"
@@ -387,7 +406,7 @@ def test_clean_rerun_auto_resolves_the_dead_letter(conn):
         "values ('1',3,'{}','{}',repeat('e',64),'running','w',now()+interval '1 hour') returning id"
     )
     wid = conn.execute("select max(id) from ops.work_item").fetchone()[0]
-    worker.finish(conn, worker.Item(wid, "1", 3, [], {}, False, 0), {"v": 1})
+    worker.finish(conn, worker.Item(wid, "1", 3, [], {}, False, 0, "w"), {"v": 1})
     assert conn.execute(
         "select resolution, resolved_at is not null from ops.work_dead_letter"
     ).fetchone() == ("rerun_passed", True)
@@ -827,7 +846,7 @@ def _load_publish():
     return m
 
 
-def test_publish_commits_only_named_files_and_retries_the_push(tmp_path):
+def test_publish_commits_only_named_files_and_retries_the_push(tmp_path, monkeypatch):
     pub_mod = _load_publish()
     g = lambda cwd, *a: subprocess.run(
         ["git", *a], cwd=cwd, check=True, capture_output=True, text=True
@@ -877,10 +896,12 @@ def test_publish_commits_only_named_files_and_retries_the_push(tmp_path):
         return real_git(repo_, *a, check=check)
 
     pub_mod.git = racing_git
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "step_output"))  # the dispatch of the judge reads it
     out = pub_mod.publish(
         repo, tmp_path / "parts", "run-url", retries=3, sleep=lambda s: None
     )
     assert out == "pushed" and calls["n"] == 1
+    assert (tmp_path / "step_output").read_text() == "requests=1\n"
     files = g(other, "pull", "-q", "origin", "main") or g(
         other, "ls-tree", "-r", "--name-only", "HEAD"
     ).split("\n")
@@ -1242,6 +1263,7 @@ def test_proof_only_run_leaves_an_open_dead_letter_open(lake):
         {"rule_version": [{"proof_only": True}]},
         False,
         0,
+        "w",
     )
     assert worker.run_item(lake, item, Fake(), lambda c: {"v": 1}) == "done"
     assert (
@@ -2071,7 +2093,7 @@ def test_a_transient_failure_release_and_block_fold_into_the_queued_item(conn):
             "update ops.work_item set lease_expires_at = now() + interval '1 hour' where id = %s",
             (old,),
         )
-        it = worker.Item(old, "1", 4, ["rule_version"], {}, False, 0)
+        it = worker.Item(old, "1", 4, ["rule_version"], {}, False, 0, "w")
         if mode == "fail":
             assert (
                 worker.fail(conn, it, worker.Transient("503"), 4, backoff_base=0)
@@ -2498,7 +2520,7 @@ def test_a_timed_out_producer_never_keeps_resolved_items_blocked(
     monkeypatch.setattr(
         planner,
         "sweep",
-        lambda *a, **k: argparse.Namespace(queued=0, merged=0, already_done=0),
+        lambda *a, **k: planner.PlanReport(),
     )
     monkeypatch.setattr(versions, "current", lambda *a, **k: {})
     a = argparse.Namespace(
@@ -2834,3 +2856,208 @@ def test_stale_resolve_replans_a_company_whose_stored_value_is_older_than_its_re
 def test_stale_resolve_is_a_no_op_without_the_analytics_tables(lake, tmp_path):
     ms = [cohort.Member(1, "AAA", 1, "111")]
     assert producers.stale_resolves(lake, ms, tmp_path)["events"] == 0
+
+
+def test_stage_subprocess_timeout_is_capped_by_the_run_wall_clock(monkeypatch):
+    """2026-12-25: a stage subprocess had a 6 h timeout, so one item ran past the 300 min wall clock and the job cap."""
+    import time
+
+    from scrooner_pipeline.orchestrator import stages
+
+    monkeypatch.setattr(stages, "WALL_DEADLINE", time.monotonic() + 600)
+    assert stages._cap_timeout(6 * 3600) <= 600
+    monkeypatch.setattr(stages, "WALL_DEADLINE", None)
+    assert stages._cap_timeout(6 * 3600) == 6 * 3600
+
+
+def test_stale_resolve_concept_names_match_the_writer_and_never_import_settings():
+    """The plan job has no app settings env: importing mapper.company_tag_map_plan (common.config Settings) failed the whole
+    plan step (run 51745958010). Mutation: import _candidates inside producers -> the subprocess check fails; change the
+    alias list -> the parity check fails."""
+    import sys
+
+    from scrooner_pipeline.mapper.company_tag_map_plan import _candidates
+
+    for dp in ("revenue", "revenue_sanity", "total_assets", "goodwill", "diluted_eps"):
+        assert producers.concept_candidates(dp) == _candidates(dp)
+    code = (
+        "import sys; from scrooner_pipeline.orchestrator import producers; "
+        "sys.exit(1 if 'scrooner_pipeline.common.config' in sys.modules else 0)"
+    )
+    src = Path(producers.__file__).parents[2]
+    r = subprocess.run(
+        [sys.executable, "-c", code],
+        env={"PATH": "/usr/bin:/bin", "PYTHONPATH": str(src)},
+        capture_output=True,
+        text=True,
+    )
+    assert r.returncode == 0, r.stderr[-500:]
+
+
+def test_stage_timeout_kills_the_grandchild_too(tmp_path):
+    """A timed-out stage must not leave a grandchild (uv -> scrooner-proof) alive holding a DB session."""
+    import os
+    import sys
+    import time
+
+    from scrooner_pipeline.orchestrator import stages
+
+    pidfile = tmp_path / "gc.pid"
+    code_gc = f"import os,time;open({str(pidfile)!r},'w').write(str(os.getpid()));time.sleep(120)"
+    code = f"import subprocess,sys,time;subprocess.Popen([sys.executable,'-c',{code_gc!r}]);time.sleep(120)"
+    rc, _ = stages.sh([sys.executable, "-c", code], log=tmp_path / "l.log", timeout=2)
+    assert rc == 124
+    pid = int(pidfile.read_text())
+    time.sleep(0.5)
+    try:
+        os.kill(pid, 0)
+        alive = True
+    except ProcessLookupError:
+        alive = False
+    if alive:
+        os.kill(pid, 9)
+    assert not alive
+
+
+def test_a_producer_failing_with_any_exception_does_not_stop_the_plan(capsys):
+    """2026-12-21..25: stale_resolves raised a pydantic ValidationError (not a psycopg.Error) and every full plan died.
+    Mutation: guard only psycopg.Error and the ValueError below escapes."""
+    from scrooner_pipeline.orchestrator.__main__ import guarded_producer
+
+    class _Conn:
+        rolled_back = 0
+
+        def rollback(self):
+            self.rolled_back += 1
+
+    def boom():
+        raise ValueError("settings: database_url Field required")
+
+    conn = _Conn()
+    out = guarded_producer("stale_resolve", boom, conn)
+    assert out == {"error": "ValueError: settings: database_url Field required"}
+    assert conn.rolled_back == 1
+    assert "WARNING producer stale_resolve failed" in capsys.readouterr().err
+    assert guarded_producer("ok", lambda: 7, conn) == 7
+
+
+def _transient_dead(conn, cik="1", error="db_transient"):
+    """A company whose item died on infrastructure, old enough for the sweep to take it again."""
+    conn.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash) values (%s, 3, '{rule_version}', "
+        "'{\"rule_version\": [{\"manual\": \"x\"}]}', md5(%s) || md5(%s))",
+        (cik, cik, cik),
+    )
+    for _ in range(store.MAX_ATTEMPTS):
+        item = worker.claim(conn, who="w")
+        assert item is not None
+        worker.fail(
+            conn, item, worker.Transient("pooler", error), 3, backoff_base=0
+        )
+    conn.execute(
+        "update ops.work_dead_letter set created_at = now() - interval '7 hour' where resolved_at is null"
+    )
+    return item.id
+
+
+def test_sweep_requeues_an_infrastructure_dead_letter_a_bounded_number_of_times(conn):
+    """2026-12-25 audit row 16: a company dead-lettered on a pooler drop or timeout was never planned again."""
+    wanted = {"1": {"v": 1}}
+    first = _transient_dead(conn)
+    for n in range(1, store.MAX_REQUEUES + 1):
+        rep = planner.sweep(conn, wanted)
+        assert rep.requeued == 1, n
+        item = worker.claim(conn, who="w")
+        assert item is not None and item.id != first and item.from_stage == 3
+        assert item.versions == {"rule_version": [{"manual": "x"}]}
+        for _ in range(store.MAX_ATTEMPTS):
+            worker.fail(conn, item, worker.Transient("pooler"), 3, backoff_base=0)
+            item = worker.claim(conn, who="w") or item
+        conn.execute(
+            "update ops.work_dead_letter set created_at = now() - interval '7 hour' where resolved_at is null"
+        )
+    assert planner.sweep(conn, wanted).requeued == 0  # the budget is spent
+    assert (
+        conn.execute(
+            "select count(*) from ops.work_dead_letter where resolved_at is null"
+        ).fetchone()[0]
+        == 1
+    )  # and it stays visible to its owner
+
+
+def test_sweep_leaves_fresh_and_data_dead_letters_alone(conn):
+    _transient_dead(conn)
+    conn.execute("update ops.work_dead_letter set created_at = now()")
+    assert planner.sweep(conn, {"1": {"v": 1}}).requeued == 0
+    conn.execute(
+        "update ops.work_dead_letter set created_at = now() - interval '7 hour', error_class = 'worker_bug'"
+    )
+    assert planner.sweep(conn, {"1": {"v": 1}}).requeued == 0
+
+
+def test_db_transient_dead_letter_does_not_hold_a_newer_item(conn):
+    _transient_dead(conn)
+    conn.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash) "
+        "values ('1', 3, '{new_filing}', '{}', md5('n') || md5('n'))"
+    )
+    assert worker.claim(conn, who="w") is not None
+
+
+@pytest.mark.parametrize("write", ["checkpoint", "finish", "fail"])
+def test_a_worker_that_lost_its_lease_writes_nothing(conn, write):
+    """A reaped item re-claimed by another worker: the first worker's late checkpoint, finish or failure is refused."""
+    conn.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash) "
+        "values ('1', 3, '{rule_version}', '{}', md5('a') || md5('a'))"
+    )
+    old = worker.claim(conn, who="first")
+    conn.execute(
+        "update ops.work_item set lease_expires_at = now() - interval '1 second'"
+    )
+    new = worker.claim(conn, who="second")
+    assert new is not None and new.id == old.id
+    state = "select status, locked_by, attempts, lease_expires_at from ops.work_item"
+    before = conn.execute(state).fetchone()
+    if write == "fail":
+        assert worker.fail(conn, old, worker.Permanent("late"), 3) == "lease_lost"
+    else:
+        with pytest.raises(worker.LeaseLost):
+            if write == "checkpoint":
+                worker._checkpoint(conn, old, 3, worker.StageResult())
+            else:
+                worker.finish(conn, old, {"v": 1})
+    assert conn.execute(state).fetchone() == before
+    for table in ("work_item_stage", "work_dead_letter", "company_served_version"):
+        assert conn.execute(f"select count(*) from ops.{table}").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("failures", [2, 99])
+def test_connect_retries_a_connection_error_a_bounded_number_of_times(
+    monkeypatch, failures
+):
+    """The plan job's connect() had no retry: one refused connection killed the whole run."""
+    from scrooner_pipeline.orchestrator import __main__ as cli
+
+    calls, waits = [], []
+
+    class C:
+        def execute(self, sql):
+            calls.append(sql)
+
+    def fake(url, **kw):
+        if len(waits) < failures:
+            raise psycopg.OperationalError("max clients reached")
+        return C()
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x/y")
+    monkeypatch.delenv("SCROONER_DATABASE_URL", raising=False)
+    monkeypatch.setattr(cli.psycopg, "connect", fake)
+    monkeypatch.setattr(cli.time, "sleep", waits.append)
+    if failures == 2:
+        assert isinstance(cli.connect(7), C)
+        assert waits == [5, 10] and calls == ["set statement_timeout = 7"]
+    else:
+        with pytest.raises(psycopg.OperationalError):
+            cli.connect()
+        assert waits == [5, 10, 20, 40]

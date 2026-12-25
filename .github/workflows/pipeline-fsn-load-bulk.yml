@@ -192,6 +192,11 @@ jobs:
           key: ${{ runner.os }}-fsn-quarters-v1-${{ github.run_id }}
           restore-keys: |
             ${{ runner.os }}-fsn-quarters-v1-
+      - name: CI is green for this code (before any production write)
+        if: inputs.apply
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/heavy_job_guard.sh require-green
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true

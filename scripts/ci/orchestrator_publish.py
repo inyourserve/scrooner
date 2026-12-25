@@ -14,6 +14,7 @@ usage: orchestrator_publish.py PARTS_DIR [--repo .] [--run-url URL] [--retries 3
 
 import argparse
 import json
+import os
 import random
 import shutil
 import subprocess
@@ -98,6 +99,10 @@ def publish(repo: Path, parts: Path, run_url: str = "", retries: int = 30, push:
             if not push:
                 return "committed (no push)"
             git(repo, "push", "-q", "origin", "HEAD:main")
+            requests = [p for p in paths if p.startswith("data-team/strategy/approvals/requests/")]
+            if requests and os.environ.get("GITHUB_OUTPUT"):  # the workflow dispatches the judge on this
+                with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+                    fh.write(f"requests={len(requests)}\n")
             return "pushed"
         except RuntimeError as e:
             last = str(e)

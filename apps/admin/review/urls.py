@@ -31,6 +31,6 @@ urlpatterns = [
 ]
 
 # Lead queue / dashboards / exports and onboarding / guide / audit live in sibling modules (same `review` namespace).
-for _module in ("review.urls_lead", "review.urls_onboarding", "review.urls_quality"):
+for _module in ("review.urls_lead", "review.urls_onboarding", "review.urls_quality", "review.urls_changes"):
     if find_spec(_module) is not None:
         urlpatterns.append(path("", include(_module)))

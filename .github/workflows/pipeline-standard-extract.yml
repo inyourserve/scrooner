@@ -166,6 +166,7 @@ jobs:
         run: |
           set -eu
           for i in $(seq 1 60); do
+            # tolerated: a failed count leaves $used empty, the test below fails, the loop waits and ends red
             used=$(psql "$DATABASE_URL" -tAc "select count(*) from pg_stat_activity" | tr -d ' ')
             echo "client sessions now: $used (limit $MAX_BACKENDS)"
             [ "$used" -le "$MAX_BACKENDS" ] && exit 0
@@ -233,6 +234,7 @@ jobs:
         run: |
           set -eu
           for i in $(seq 1 60); do
+            # tolerated: a failed count leaves $used empty, the test below fails, the loop waits and ends red
             used=$(psql "$DATABASE_URL" -tAc "select count(*) from pg_stat_activity" | tr -d ' ')
             echo "client sessions now: $used (limit $MAX_BACKENDS)"
             [ "$used" -le "$MAX_BACKENDS" ] && exit 0

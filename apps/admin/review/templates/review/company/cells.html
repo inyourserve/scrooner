@@ -20,7 +20,7 @@
 {% empty %}<section class="ops-empty"><h2>No served cells</h2><p>This company has no cell shown on the website yet. You can still check its statements as filed and propose mappings.</p></section>{% endfor %}
 {% if blank_cells %}
 <section class="ops-panel">
-  <div class="ops-panel__header"><div><h2>Lines we show but leave blank or hidden for a period</h2><p>If the filing prints a value here, add it (it goes to the lead queue, marked reviewer-added).</p></div></div>
+  <div class="ops-panel__header"><div><h2>Lines we show but leave blank or hidden for a period</h2><p>If the filing prints a value here, add it (it is sent to the pipeline’s check against the filing, marked reviewer-added).</p></div></div>
   <div class="ds-table-container rv-scroll"><table class="ds-table"><thead><tr><th>Data point</th><th>Period</th><th>Grain</th><th>State</th><th>Reason</th><th></th></tr></thead><tbody>
   {% for c in blank_cells %}<tr><td>{{ c.data_point|dp_label }}<span class="rv-sub">{{ c.data_point }}</span></td><td>{{ c.period_end|date:"Y-m-d" }}</td><td>{{ c.grain|grain_label }}</td><td><span class="rv-status rv-status--excluded">{{ c.display|lower }}</span></td><td>{{ c.hide_class|human|default:"—" }}</td>
     <td><a href="{% url 'review:addition_new' company_id %}?data_point={{ c.data_point }}&period_end={{ c.period_end|date:'Y-m-d' }}&grain={{ c.grain }}&statement={{ c.statement }}">add value</a></td></tr>{% endfor %}

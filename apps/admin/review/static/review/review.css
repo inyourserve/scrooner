@@ -305,3 +305,11 @@ a.rv-sq:hover, a.rv-sq:focus-visible { outline: 2px solid var(--ds-color-action)
 /* cell screen filing table: a 10-K face has 3+ value columns; keep the label column readable (cells ignore min-width) */
 .rv-neighbours { min-width: 42rem !important; }
 .rv-neighbours th:nth-child(2), .rv-neighbours td:nth-child(2) { width: 14rem; }
+
+/* Changes sent to the pipeline (My changes, badges on lines and cells) */
+.rv-status--tone-ok { background: var(--rv-ok-bg); color: var(--rv-ok-text); }
+.rv-status--tone-warn { background: var(--rv-warn-bg); color: var(--rv-warn-text); }
+.rv-status--tone-bad { background: var(--rv-bad-bg); color: var(--rv-bad-text); }
+.rv-status--tone-muted { background: var(--rv-muted-bg); color: var(--ds-color-text-secondary); }
+.rv-change { margin-left: 4px; text-decoration: none; white-space: normal; }
+.rv-changes td form { margin: 0; }

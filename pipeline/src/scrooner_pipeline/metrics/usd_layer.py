@@ -44,9 +44,7 @@ def _conv(
         return None
 
 
-def quarterly_to_usd(
-    series: Mapping[Any, Any], ccy: str, table: fx.FxTable, unit_class: str
-):
+def quarterly_to_usd(series: Any, ccy: str, table: fx.FxTable, unit_class: str):
     """(fy, fp) -> (value, fact_ids) quarters in native currency -> USD layer (average rate over the quarter). A quarter with no
     end date or no rate is dropped (missing). Keeps the series' `end_dates` and `derived_keys` when it has them."""
     ends = getattr(series, "end_dates", None) or {}

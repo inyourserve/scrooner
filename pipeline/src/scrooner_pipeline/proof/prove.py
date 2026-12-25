@@ -974,7 +974,7 @@ def _finish(
         or (Decimal("0.5") <= abs(shown.value / expect) <= Decimal(2))
     )
     p.checks["unit_scale"] = {
-        "status": "pass" if (uom_matches(uom, cls) and mag_ok) else "fail",
+        "status": "pass" if (uom_matches(uom, cls, currency) and mag_ok) else "fail",
         "uom": uom,
         "dcml": dcml,
         "class": cls,

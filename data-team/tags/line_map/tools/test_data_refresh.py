@@ -220,7 +220,8 @@ def test_next_batch_cli_reads_the_resolver_files_and_rank_source(tmp_path, capsy
     repo = tmp_path / 'repo'
     rdir = repo / 'data-team' / 'tags' / 'line_map' / 'resolver'; rdir.mkdir(parents=True)
     with open(rdir / 'ABC.csv', 'w', newline='') as fh:
-        w = csv.DictWriter(fh, fieldnames=COLS); w.writeheader(); w.writerow({c: '' for c in COLS} | _row('0000000001', '2023-12-31', 'a1') | {'ticker': 'ABC'})
+        w = csv.DictWriter(fh, fieldnames=COLS); w.writeheader(); w.writerow({c: '' for c in COLS} | _row('0000000001', '2023-12-31', 'a1') | {'ticker': 'ABC', 'resolver_version': '.104'})
+    (rdir.parent / 'CHANGELOG.md').write_text('| .104 | current release: ABC is up to date |\n')
     rs = tmp_path / 'u.csv'; rs.write_text('rank,company_id,cik,ticker\n1,4,0000000001,ABC\n2,5,0000000009,NEWCO\n3,6,0000000010,N2\n')
     dr.main(['next-batch', '--repo', str(repo), '--queue', 'ABC,NEWCO,N2', '--size', '1', '--rank-source', str(rs)])
     assert json.loads(capsys.readouterr().out) == dict(batch='NEWCO', rest='N2', ciks='9')

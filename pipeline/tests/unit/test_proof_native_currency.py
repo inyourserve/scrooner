@@ -62,3 +62,21 @@ def test_filing_currency_is_usd_until_the_switch(monkeypatch):
 def test_value_dim_follows_the_currency():
     assert _s("EUR").value_dim("Assets", DD, 0, "Seg=A;").value == D("7")
     assert _s("USD").value_dim("Assets", DD, 0, "Seg=A;") is None
+
+
+def _finish_case(uom, currency):
+    from types import SimpleNamespace
+
+    from scrooner_pipeline.proof.prove import Proof, _finish
+
+    shown = SimpleNamespace(value=D("100"), presentation_scale=0, data_point_name="revenue", tags=("Revenues",))
+    p = Proof(shown=shown, verdict="")
+    return _finish(p, shown, "money", D("100"), uom, 0, 1, "the printed Revenues line", currency=currency)
+
+
+def test_finish_unit_scale_uses_the_filing_currency():
+    assert _finish_case("EUR", "EUR").verdict == "PROVEN"  # the native unit of a non-USD filing proves
+    assert _finish_case("EUR", "EUR").checks["unit_scale"]["status"] == "pass"
+    assert _finish_case("USD", "EUR").verdict == "DISAGREE"  # a USD fact in a EUR filing: units never mixed
+    assert _finish_case("USD", "USD").verdict == "PROVEN"  # the switch-off path is unchanged
+    assert _finish_case("EUR", "USD").verdict == "DISAGREE"

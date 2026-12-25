@@ -84,6 +84,7 @@ jobs:
               [ "$(wc -c < "$f")" -lt 5242880 ] || { echo "::error::$f is 5 MB or more: not committed (founder rule 2026-11-20)"; OVER="$OVER $f"; git checkout -q -- "$f" 2>/dev/null; continue; }
               git add "$f"
             done
+            # tolerated: only the commit message text
             V=$(python3 -c "import json; print(json.load(open('/tmp/library-summary.json'))['resolver_version'])" 2>/dev/null || echo unknown)
             git commit -q -m "Tag library rebuilt for $V: library.csv ${NEW:0:12} in Storage (tag-library-auto-rebuild run $GITHUB_RUN_ID)"
             git push -q origin HEAD:main && { echo "pushed"; git log -1 --stat | tail -12 >> "$GITHUB_STEP_SUMMARY"; [ -z "$OVER" ] || { echo "::error::oversized, left out of git:$OVER"; exit 1; }; exit 0; }

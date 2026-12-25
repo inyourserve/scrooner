@@ -16,7 +16,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 
-from . import audit, models_quality, outcomes, stats, views_quality
+from . import audit, handoff, models_quality, outcomes, stats, views_quality
 from .forms import AdjudicationForm, LeadDecisionForm
 from .models import (Addition, Adjudication, CompanyAssignment, CompanySignoff, LeadDecision, MappingProposal,
                      MappingReview, Outcome, ReviewBatch, Verdict, WrongReason)
@@ -211,9 +211,11 @@ def cell(request, company_id, data_point, grain, period_end):
                         outcome=data["outcome"], reason=data.get("reason") or "", correct_value=data.get("reviewer_value"),
                         note=data.get("note", ""), served_value=getattr(source, "served_value", None),
                         accession=getattr(source, "accession", "") or "")
+                    change = handoff.record_adjudication(row)
                     audit.record(request, "lead.adjudicate", "cell", f"{key[0]}|{key[1]}|{key[2]}|{key[3].isoformat()}",
                                  adjudication=row.pk, outcome=row.outcome, reason=row.reason, correct_value=row.correct_value,
                                  amended=amended, supersedes_adjudication=current_adj.pk if current_adj else None)
+                handoff.try_publish([change])
                 messages.success(request, "Adjudication recorded." + (" (amended)" if amended else ""))
                 return redirect(request.POST.get("next") or reverse("review:lead"))
     else:
@@ -292,9 +294,11 @@ def item(request, target_type, target_id):
                         target_type=target_type, target_id=target.pk, company_id=target.company_id, lead=request.user,
                         decision=decision, corrected_value=data.get("corrected_value") if corrected else None,
                         corrected_target=data.get("corrected_target", "").strip() if corrected else "", note=note)
+                    change = handoff.record_lead_decision(row, target)
                     audit.record(request, "lead.decide", target_type, target.pk, decision=row.decision, decision_id=row.pk,
                                  corrected_value=row.corrected_value, corrected_target=row.corrected_target,
                                  previous_decision=decisions[-1].pk if decisions else None)
+                handoff.try_publish([change])
                 messages.success(request, f"Decision recorded: {row.get_decision_display()}.")
                 return redirect(request.POST.get("next") or reverse("review:lead"))
     else:

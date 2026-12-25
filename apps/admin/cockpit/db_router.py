@@ -10,6 +10,8 @@ class WarehouseRouter:
         return "warehouse" if model._meta.app_label in self.route_app_labels else None
 
     def allow_migrate(self, db, app_label, **_hints):
+        if db in ("warehouse", "handoff"):  # pipeline-owned databases: Django never creates or alters anything there
+            return False
         if app_label in self.route_app_labels:
             return False
         return db == "default"
