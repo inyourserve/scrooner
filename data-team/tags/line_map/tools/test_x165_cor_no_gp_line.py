@@ -62,3 +62,35 @@ def test_other_operating_item_below_the_opex_total_is_not_opex_musa():
     r = _dp('0001573516-18-000010', 'operating_expenses')
     assert D(r['value']) == D(774795000) and 'GainLossOnSaleOfPropertyPlantEquipment' not in r['tags'] and 'X166' in r['path']
     assert D(_dp('0001573516-18-000010', 'cost_of_revenue')['value']) == D(11764615000)
+
+
+# ---- X166 fix (calc child of the total is not 'below'), X167 (D&A tag, equity income) and X168 (equity-REIT template)
+# Fixture x167_real_extract_fixture.json: real IS faces cut from the standard extract run 47624167347 / 47617071832 / 47572310765 / 47562036268.
+# Filing-checked expected values (.runs/x166-verify.csv): GLPI FY2022 opex 281,770K; WES FY2016 opex 685,887K; EXC FY2025 opex 10,446K;
+# CEG 0001868275-23-000014: cost of revenue = purchased power and fuel 17,457M + 5M (affiliates), opex 23,946M - 17,462M = 6,484M;
+# VMRK FY2021 / ESS FY2020: equity-REIT template, cost of revenue and gross profit not in template, opex = printed 'Total expenses'.
+FX3 = {f['a']: f for f in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'x167_real_extract_fixture.json')))}
+
+
+def _r(a): return resolve.resolve(FX3[a])[0]
+
+
+def test_glpi_calc_child_printed_after_oi_stays_in_opex():
+    assert D(_r('0001575965-23-000007')['operating_expenses']['value']) == D(281770000)
+
+
+def test_wes_equity_income_is_never_opex():
+    assert D(_r('0001423902-17-000012')['operating_expenses']['value']) == D(685887000)
+
+
+def test_da_line_tagged_cost_of_goods_da_is_not_cost_of_revenue_exc_ceg():
+    assert D(_r('0001109357-26-000018')['operating_expenses']['value']) == D(10446000000) and 'cost_of_revenue' not in _r('0001109357-26-000018')
+    d = _r('0001868275-23-000014')
+    assert D(d['cost_of_revenue']['value']) == D(17462000000) and D(d['operating_expenses']['value']) == D(6484000000)
+
+
+def test_equity_reit_template_vmrk_ess():
+    for a, tot in (('0001564590-22-005566', 1843570000), ('0000920522-21-000015', 1069274000)):
+        d = _r(a)
+        assert d['cost_of_revenue']['status'] == 'not_in_template' and d['gross_profit']['status'] == 'not_in_template'
+        assert D(d['operating_expenses']['value']) == D(tot)
