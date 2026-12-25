@@ -70,7 +70,8 @@ RULE_ID = "proof.cell_proof@1"
 # ONE-PATH step 1 (2026-11-16): this string is now the FLOOR, kept at v21. The v22 changes (era-parts component-sum
 # authority, split parts) are rule-scoped changes in proof/rules.py, not a floor bump: only the cells that used those
 # rules are re-proved. Bump the floor only for a breaking change no rule owns.
-DETECTOR_VERSION = "cell_proof_v21_2026-11-16"
+# v22 (2026-12-25): USD_LAYER_SERVES flipped, non-USD filings are proved in their own currency for the first time.
+DETECTOR_VERSION = "cell_proof_v22_2026-12-25"
 PROVEN, DISAGREE, NOT_PRESENTED, UNCHECKED = (
     "PROVEN",
     "DISAGREE",
