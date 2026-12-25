@@ -1,6 +1,7 @@
 """Orchestrator (PIPELINE.md M4): event log, planner, sweep, worker, stage runner. DB tests run on Postgres 16
 (SCROONER_TEST_DATABASE_URL; CI: postgres:16) over migrations 0135 and 0136 on a throwaway database copy."""
 
+import argparse
 import json
 import subprocess
 from pathlib import Path
@@ -2836,14 +2837,9 @@ def test_stale_resolve_is_a_no_op_without_the_analytics_tables(lake, tmp_path):
     assert producers.stale_resolves(lake, ms, tmp_path)["events"] == 0
 
 
-def test_stale_proof_replans_a_company_whose_proof_row_is_stale_though_its_value_is_right(
-    lake, tmp_path
-):
-    """2026-12-25: DASH FY2019 diluted EPS kept a proof of -3.088 while -15.44 was served; stale_resolve compares values and
-    never re-planned it. Mutations: drop the detector condition -> AAA is not planned; drop value_drift -> BBB is not; drop
-    the proved_at cut -> CCC is not; drop the cited-check probe -> DDD is not; flag every filer_arithmetic_fails row ->
-    EEE (fresh proof, check still failing) is planned; drop the busy filter -> FFF is planned; drop the cap -> more than
-    one event per call; drop the budget or the cap stop -> more companies are scanned; drop cells_sha from the event key -> BBB's second drift is never re-planned."""
+def _stale_proof_lake(lake, tmp_path):
+    """Companies 1-7, all served: 1 old detector, 2 value drift, 3 judged before the checks refresh, 4 cited check passes
+    now, 5 still failing (not stale), 6 stale but queued, 7 current. Returns the cohort members."""
     det = "cell_proof_vNEW"
     prove = tmp_path / versions.PROVE
     prove.parent.mkdir(parents=True)
@@ -2900,32 +2896,114 @@ def test_stale_proof_replans_a_company_whose_proof_row_is_stale_though_its_value
     proof(7)  # current: not stale
     queue(lake, "666")
 
-    def planned():
-        return [
-            r[0]
-            for r in lake.execute(
-                "select cik from ops.pipeline_event where source = 'stale_proof' order by id"
-            )
-        ]
+    return ms
 
-    out = producers.stale_proofs(lake, ms, tmp_path, budget_s=0)
-    assert (out["scanned"], out["unscanned"], out["events"]) == (0, 6, 0)
-    out = producers.stale_proofs(lake, ms, tmp_path, cap=0, chunk=1)
-    assert (out["scanned"], out["unscanned"]) == (0, 6)
-    out = producers.stale_proofs(lake, ms, tmp_path, cap=1)
+
+def _stale_planned(conn):
+    return [
+        r[0]
+        for r in conn.execute(
+            "select cik from ops.pipeline_event where source = 'stale_proof' order by id"
+        )
+    ]
+
+
+def test_stale_proof_full_seed_replans_companies_whose_proof_row_is_stale_though_the_value_is_right(
+    lake, tmp_path
+):
+    """2026-12-25: DASH FY2019 diluted EPS kept a proof of -3.088 while -15.44 was served; stale_resolve compares values and
+    never re-planned it. Mutations: drop the detector condition -> AAA is not planned; drop value_drift -> BBB is not; drop
+    the refresh cut -> CCC is not; drop the cited-check probe -> DDD is not; flag every filer_arithmetic_fails row ->
+    EEE is planned; drop the busy filter -> FFF is planned; drop cells_sha -> BBB's second drift is never re-planned;
+    drop the watermark write -> the seed leaves none."""
+    ms = _stale_proof_lake(lake, tmp_path)
+    out = producers.stale_proofs_full(lake, ms, tmp_path, scope="1-7")
     assert out == {
-        "stale": 4, "events": 1, "cells": 4, "old_detector": 1, "value_drift": 1, "old_check": 2,
+        "stale": 4, "events": 4, "cells": 4, "old_detector": 1, "value_drift": 1, "old_check": 2,
         "scanned": 6, "unscanned": 0,
     }  # fmt: skip
-    assert planned() == ["111"]
-    assert producers.stale_proofs(lake, ms, tmp_path, cap=10)["events"] == 3
-    assert planned() == ["111", "222", "333", "444"]
-    assert producers.stale_proofs(lake, ms, tmp_path, cap=10)["events"] == 0
+    assert _stale_planned(lake) == ["111", "222", "333", "444"]
+    assert producers.read_watermark(lake, "1-7")["detector"] == "cell_proof_vNEW"
+    assert producers.stale_proofs_full(lake, ms, tmp_path, scope="1-7")["events"] == 0
     assert lake.execute(
         "select distinct (versions->>'from_stage')::int from ops.pipeline_event where source = 'stale_proof'"
     ).fetchall() == [(3,)]
     lake.execute("update analytics.cell_proof set shown_value = -4 where company_id = 2")
-    assert producers.stale_proofs(lake, ms, tmp_path, cap=10)["events"] == 1
+    assert producers.stale_proofs_full(lake, ms, tmp_path, scope="1-7")["events"] == 1
+    # the state row is never planned as an event
+    planner.plan_events(lake, None, cohort={m.cik for m in ms})
+    assert lake.execute(
+        "select count(*) from ops.pipeline_event where source = %s", (producers.STATE_SOURCE,)
+    ).fetchone()[0] == 1
+
+
+def test_stale_proof_step_reads_only_companies_written_since_its_watermark(
+    lake, tmp_path, monkeypatch
+):
+    """The plan step must not read every proof (999 s for 1,000 companies). Mutations: ignore the watermark -> the third run
+    scans again; drop the rule_run source -> BBB is never read; drop the first-run lookback -> CCC (finished 48 h ago) is
+    read; move the watermark to `now` when the cap stops the run -> the second run plans nothing; write it on a dry run ->
+    a watermark exists after write=False; drop the budget or cap stop -> more companies are scanned; one watermark for all
+    rank sets -> the other scope scans nothing."""
+    ms = _stale_proof_lake(lake, tmp_path)
+    lake.execute(
+        "create table analytics.rule_run (ciks text[], mode text, finished_at timestamptz)"
+    )
+
+    def finished(cik, hours):
+        lake.execute(
+            "insert into ops.work_item_stage (work_item_id, stage, stage_name, status, attempt, finished_at) "
+            "select id, 4, 'prove', 'done', 1, now() - make_interval(hours => %s) from ops.work_item "
+            "where cik = %s and status = 'done' "
+            "on conflict (work_item_id, stage) do update set finished_at = excluded.finished_at",
+            (hours, cik),
+        )
+
+    finished("111", 10)
+    lake.execute("insert into analytics.rule_run values ('{222}','apply', now() - interval '8 hours')")
+    lake.execute("insert into analytics.rule_run values ('{444}','dry_run', now() - interval '1 hour')")
+    finished("333", 48)
+    finished("555", 4)
+
+    def step(scope="1-7", **kw):
+        out = producers.stale_proofs(lake, ms, tmp_path, scope=scope, **kw)
+        return out["scanned"], out["unscanned"], out["events"]
+
+    with monkeypatch.context() as m:  # no statement runs once the budget or the cap is spent
+        m.setattr(producers, "stale_proof_cells", lambda *a, **k: pytest.fail("read proofs"))
+        assert step(budget_s=0, write=False) == (0, 3, 0)
+        assert step(write=False, cap=0) == (0, 3, 0)
+    assert producers.read_watermark(lake, "1-7") is None
+    assert step(cap=1, chunk=2) == (1, 2, 1)  # oldest change first
+    assert _stale_planned(lake) == ["111"]
+    assert step(chunk=1) == (3, 0, 1)  # AAA again (overlap, no new event), BBB, EEE (clean)
+    assert _stale_planned(lake) == ["111", "222"]
+    assert step() == (0, 0, 0)
+    finished("444", 0)
+    assert step() == (1, 0, 1)
+    assert _stale_planned(lake) == ["111", "222", "444"]
+    assert step(scope="1-100") == (4, 0, 0)  # its own watermark: first run of that rank set
+    assert lake.execute(
+        "select count(*) from ops.pipeline_event where source = %s", (producers.STATE_SOURCE,)
+    ).fetchone()[0] == 2
+
+
+def test_plan_stale_proofs_full_runs_the_seed_alone(monkeypatch, capsys):
+    """Mutation: drop the flag's branch -> the normal plan runs (and fails on the missing connection)."""
+    from scrooner_pipeline.orchestrator import __main__ as cli
+
+    seen = {}
+    monkeypatch.setattr(cli.cohort, "resolve", lambda conn, ranks: ["m"])
+    monkeypatch.setattr(
+        cli.producers,
+        "stale_proofs_full",
+        lambda conn, members, **kw: seen.update(kw, members=members) or {"events": 0},
+    )
+    monkeypatch.setattr(cli, "sync_exception_queue", lambda conn: None)
+    ns = argparse.Namespace(ranks="1-1000", dry_run=True, tickers="", stale_proofs_full=True)
+    assert cli.cmd_plan(ns, None) == 0
+    assert seen == {"scope": "1-1000", "write": False, "members": ["m"]}
+    assert "stale_proofs_full" in capsys.readouterr().out
 
 
 def test_stale_proof_is_a_no_op_without_the_analytics_tables(lake, tmp_path):

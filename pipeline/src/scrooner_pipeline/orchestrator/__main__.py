@@ -216,6 +216,13 @@ def cmd_plan(a, conn) -> int:
     )  # every plan run, tickers runs included
     if getattr(a, "tickers", ""):
         return cmd_plan_tickers(a, conn, members)
+    if getattr(a, "stale_proofs_full", False):
+        # the one-off seed alone, for a quiet database: its events are planned by the next plan run
+        seed = producers.stale_proofs_full(
+            conn, members, scope=a.ranks, write=not a.dry_run
+        )
+        print(json.dumps({"ranks": a.ranks, "stale_proofs_full": seed}))
+        return 0
     out: dict = {
         "cohort": len(members),
         "ranks": a.ranks,
@@ -261,7 +268,11 @@ def cmd_plan(a, conn) -> int:
     out["stale_proof"] = guarded_producer(
         "stale_proof",
         lambda: producers.stale_proofs(
-            conn, members, cap=getattr(a, "stale_cap", producers.STALE_RESOLVE_CAP)
+            conn,
+            members,
+            scope=a.ranks,
+            cap=getattr(a, "stale_cap", producers.STALE_RESOLVE_CAP),
+            write=not a.dry_run,
         ),
         conn,
     )
@@ -468,6 +479,7 @@ def main(argv=None) -> int:
         p.add_argument("--canary", choices=("any", "only", "exclude"), default="any")
         p.add_argument("--resolver-batch", type=int, default=25)
         p.add_argument("--stale-cap", type=int, default=producers.STALE_RESOLVE_CAP)
+        p.add_argument("--stale-proofs-full", action="store_true")
         p.add_argument("--wall-clock", type=int, default=19000)
     sub.add_parser("report")
     for name in ("reprove", "proof-counts"):
