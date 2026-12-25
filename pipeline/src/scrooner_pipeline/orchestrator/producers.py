@@ -14,6 +14,7 @@ Every producer is idempotent (events are unique on cik, cause, versions) and ret
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -134,6 +135,9 @@ def new_filings(
 
 
 FIRST_LOAD_CAP = 5  # first FSN loads per plan run (~15 SEC requests per filing at 1 request/second each)
+FIRST_LOAD_ATTEMPTS = 3  # asks for one list of filings, then dead letter
+FIRST_LOAD_RETRY_HOURS = 24  # between two asks: plan runs come many times a day
+FIRST_LOAD_FAILED = "first_load_failed"
 FIRST_LOAD_SQL = """select c.cik, array_agg(f.accession_number order by f.accession_number)
    from core.filing f join core.company c on c.id = f.company_id
    where c.cik = any(%s) and f.form = any(%s) and f.period_of_report >= %s
@@ -147,12 +151,14 @@ def first_loads(
     since: str = SINCE,
     *,
     cap: int = FIRST_LOAD_CAP,
+    retry_after_hours: int = FIRST_LOAD_RETRY_HOURS,
     timeout_ms: int = NEW_FILINGS_TIMEOUT_MS,
 ) -> int:
     """new_filing events (from stage 1) for at most `cap` cohort companies that have periodic filings in core.filing but NO
     fsn.filing row. new_filings leaves them to the manual bulk loader, so their items waited in blocked_on_ingest with no
     owner (14 items since 2026-11-29). Companies with a waiting item go first, then rank order; the cap bounds the SEC cost
-    per run, and the event is idempotent per accession list, so a later run takes the next ones."""
+    per run. A load that left no fsn row is asked again after retry_after_hours, FIRST_LOAD_ATTEMPTS times in all for the
+    same list of filings, then the company's item is dead-lettered; a new filing reopens it."""
     ciks = sorted({m.cik for m in members})
     sql = FIRST_LOAD_SQL.format(expected=_expected(conn))
     rows: list = []
@@ -171,33 +177,94 @@ def first_loads(
             "select distinct cik from ops.work_item where status = 'blocked_on_ingest'"
         )
     }
-    tried = {  # a first load already asked for (running, done or dead-lettered) never holds a cap slot again
+    in_flight = {
         r[0]
         for r in conn.execute(
-            "select distinct cik from ops.pipeline_event where cause = 'new_filing' and versions ? 'first_load'"
-            " and versions->>'ingest' = %s",
+            "select cik from ops.work_item where status in ('pending', 'running', 'retry_wait') and not dry_run"
+            " union select cik from ops.pipeline_event where cause = 'new_filing' and versions ? 'first_load'"
+            " and planned_at is null and versions->>'ingest' = %s",
             (str(expectation.INGEST_CONTRACT),),
         )
     }
-    rows = [r for r in rows if r[0] not in tried]
+    dead = dict(
+        conn.execute(
+            "select cik, bool_and(error_class = %s) from ops.work_dead_letter where resolved_at is null group by cik",
+            (FIRST_LOAD_FAILED,),
+        ).fetchall()
+    )
     rank = {m.cik: m.rank for m in members}
     rows.sort(key=lambda r: (r[0] not in waiting, rank.get(r[0], 10**9), r[0]))
     new = 0
-    with conn.transaction():
-        for cik, accs in rows[:cap]:
+    for cik, accs in rows:
+        # attempts count per list of missing filings: a new filing starts a new budget
+        tried, recent = conn.execute(
+            "select count(*), coalesce(max(occurred_at) > now() - make_interval(hours => %s), false)"
+            " from ops.pipeline_event where cause = 'new_filing' and versions ? 'first_load'"
+            " and cik = %s and versions->>'ingest' = %s and versions->'accessions' = %s::jsonb",
+            (
+                retry_after_hours,
+                cik,
+                str(expectation.INGEST_CONTRACT),
+                json.dumps(list(accs)),
+            ),
+        ).fetchone()
+        if cik in dead:
+            # only our own dead letter is reopened, and only by a filing that was never asked for
+            if tried or not dead[cik]:
+                continue
+        elif cik in in_flight or recent:
+            continue
+        if tried >= FIRST_LOAD_ATTEMPTS:
+            _dead_letter_first_load(conn, cik, accs, tried)
+            continue
+        if new >= cap:
+            continue
+        versions = {
+            "accessions": list(accs),
+            "from_stage": 1,
+            "first_load": True,
+            "ingest": expectation.INGEST_CONTRACT,
+        }
+        if tried:
+            versions["attempt"] = tried + 1
+        with conn.transaction():
+            if cik in dead:
+                conn.execute(
+                    "update ops.work_dead_letter set resolved_at = now(), resolution = 'new_filing_reopens'"
+                    " where cik = %s and error_class = %s and resolved_at is null",
+                    (cik, FIRST_LOAD_FAILED),
+                )
             new += emit_event(
                 conn,
                 cik=cik,
                 cause="new_filing",
-                versions={
-                    "accessions": list(accs),
-                    "from_stage": 1,
-                    "first_load": True,
-                    "ingest": expectation.INGEST_CONTRACT,
-                },
+                versions=versions,
                 source="collector",
             )
     return new
+
+
+def _dead_letter_first_load(
+    conn: psycopg.Connection, cik: str, accessions, attempts: int
+) -> None:
+    """The waiting item of a company whose first load never produced an fsn row becomes a visible dead letter."""
+    from .worker import _dead_letter, _queue_row
+
+    error = (
+        f"first FSN load asked {attempts} times and fsn.filing still has no row for this company; missing: "
+        + ", ".join(accessions)
+    )
+    with conn.transaction():
+        row = conn.execute(
+            """update ops.work_item set status = 'dead', error_class = %s, last_error = %s, attempts = %s,
+                      finished_at = now(), updated_at = now()
+               where cik = %s and status = 'blocked_on_ingest' and not dry_run returning id""",
+            (FIRST_LOAD_FAILED, error[:4000], attempts, cik),
+        ).fetchone()
+        if row is None:
+            return  # already dead-lettered, or no waiting item
+        _dead_letter(conn, row[0], cik, 1, FIRST_LOAD_FAILED, error, attempts)
+    _queue_row(conn, row[0], cik, 1, FIRST_LOAD_FAILED, error)
 
 
 SERVED_POPULATION = 5000
