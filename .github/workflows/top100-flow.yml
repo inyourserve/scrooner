@@ -125,6 +125,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       - name: Restore the FSN read cache (validated inside by fsn.filing.src_sha256)
         uses: actions/cache@v4
         with:

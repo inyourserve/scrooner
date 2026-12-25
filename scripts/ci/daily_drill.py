@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.join(ROOT, 'pipeline', 'src'))
 # stdlib only, so the resolve job's plain python3 imports it. cell_proof names the resolved layer; the resolver and the metric
 # registry (pipeline/src/scrooner_pipeline/metrics/registry/data_points.csv) use the base name.
 from scrooner_pipeline.certification.model import base_name  # noqa: E402
+from scrooner_pipeline.common import handoff  # noqa: E402
 
 EPOCH = date(2026, 11, 17)
 WINDOW_START = '2015-01-01'
@@ -292,7 +293,7 @@ def predictor_decided_tags(rules_dir=None):
 def resolver_read_tags(resolver_dir=None):
     """Every element a committed resolver row reads (nodes or tags), at any company or filing."""
     out = set()
-    for p in glob.glob(os.path.join(resolver_dir or os.path.join(ROOT, 'data-team', 'tags', 'line_map', 'resolver'), '*.csv')):
+    for p in handoff.files(resolver_dir or os.path.join(ROOT, 'data-team', 'tags', 'line_map', 'resolver')):
         for r in csv.DictReader(open(p)):
             out.update(NODE_TAG.findall(r.get('nodes') or ''))
             out.update(t for t in re.split(r'[+;,]', r.get('tags') or '') if t)

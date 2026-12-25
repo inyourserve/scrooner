@@ -42,6 +42,7 @@ from typing import Any
 
 import psycopg
 
+from scrooner_pipeline.common import handoff
 from scrooner_pipeline.mapper import resolver_files as rf
 from scrooner_pipeline.mapper.dqc_checks import tolerance
 from scrooner_pipeline.proof.identities import (
@@ -310,8 +311,8 @@ def gp_claim(row: dict[str, str]) -> GpClaim | None:
 @lru_cache(maxsize=64)
 def _gp_claims(path: str, cik: str | None = None) -> dict[str, tuple[GpClaim, ...]]:
     p = Path(path)
-    files = sorted(p.glob("*.csv")) if p.is_dir() else [p]
-    if cik is not None and p.is_dir():
+    files = [p] if p.is_file() else handoff.files(p)
+    if cik is not None and not p.is_file():
         files = rf.files_for(p, [cik])
     out: dict[str, list[GpClaim]] = defaultdict(list)
     for f in files:

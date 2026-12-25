@@ -1,0 +1,54 @@
+name: FX H.10 daily rates (raw.fx_rate_h10; one request to federalreserve.gov)
+
+# Reporting-currency decision 2026-12-25 (data-team/strategy/reporting-currency-design.md). The collector-style job: fetch the Federal
+# Reserve H.10 daily CSV (ONE request), parse, append raw rows (append-only, dedupe on date+currency+rate). No conversion here.
+# OFF until the founder applies migrations 0149 and 0150 and sets the repository variable FX_H10_DAILY to "true"; a manual dispatch
+# from main always runs (use it for the one-time backfill: from=2015-01-01). Cron 06:17 UTC (the H.10 is published on weekdays around 4 pm ET
+# for the day, so the morning run picks up the prior business day; lastobs=10 heals any missed day).
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "Backfill start date YYYY-MM-DD (empty = the last 10 observations)"
+        default: ""
+      to:
+        description: "Backfill end date YYYY-MM-DD (empty = latest)"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fx-h10-daily
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    if: github.event_name == 'workflow_dispatch' || vars.FX_H10_DAILY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: pipeline/uv.lock
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --project pipeline --locked
+      - env:
+          FROM: ${{ inputs.from }}
+          TO: ${{ inputs.to }}
+        run: |
+          set -euo pipefail
+          ARGS=""
+          [ -n "$FROM" ] && ARGS="$ARGS --from $FROM"
+          [ -n "$TO" ] && ARGS="$ARGS --to $TO"
+          PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.collector.fx_h10 $ARGS | tee -a "$GITHUB_STEP_SUMMARY"

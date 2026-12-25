@@ -3942,8 +3942,12 @@ def apply_quarter_display(
         r.setdefault("parts", "")
         by_row[(r["company_id"], r["data_point"])].append(r)
         cur = r.get("_non_usd") or non_usd.get(r["company_id"])
-        if cur and rcur.is_monetary_data_point(
-            r.get("data_point") or "", unit_class(r.get("data_point") or "")
+        if (
+            cur
+            and not rcur.USD_LAYER_SERVES  # the one switch, same as the FY grain (apply_display)
+            and rcur.is_monetary_data_point(
+                r.get("data_point") or "", unit_class(r.get("data_point") or "")
+            )
         ):
             r["_non_usd"] = cur
             r["display"], r["hide_class"] = HIDDEN_ROW, HC_NON_USD

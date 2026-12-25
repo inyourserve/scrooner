@@ -70,6 +70,10 @@ jobs:
       SHARD_TIMEOUT_SECS: "1800"
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true

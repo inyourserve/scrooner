@@ -247,3 +247,14 @@ def test_native_currency_is_carried_on_every_row_and_the_hide_stays_until_the_sw
     t100.attach_non_usd(again, {1: "CAD"})
     t100.apply_display(again)
     assert again[0]["display"] == t100.SHOWN_VALUE and again[0]["_native_currency"] == "CAD"
+
+
+def test_quarter_grains_follow_the_one_switch_too(monkeypatch):
+    monkeypatch.setattr(rc, "USD_LAYER_SERVES", True)
+    fy = [_cell("revenue")]
+    t100.attach_non_usd(fy, {1: "EUR"})
+    t100.apply_display(fy)
+    q = [_qcell("revenue", "Q"), _qcell("total_assets", "I")]
+    t100.apply_quarter_display(q, fy)
+    assert all(r["hide_class"] != "non_usd_reporting" for r in q)
+    assert all(r["display"] != t100.HIDDEN_ROW or r["hide_class"] != "non_usd_reporting" for r in q)

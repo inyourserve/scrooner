@@ -20,6 +20,7 @@ import psycopg
 
 from scrooner_pipeline.common import filer_xbrl_errors as fxe
 from scrooner_pipeline.common import fsn_dropped_facts as fdf
+from scrooner_pipeline.common import reporting_currency as rcur
 from scrooner_pipeline.proof.fsn import (
     STATEMENTS,
     STD_PREFIXES,
@@ -45,7 +46,7 @@ def apply_filer_corrections(s: FilingStructure) -> None:
             if s.num.get((tag, dd, qtrs)):
                 continue
             s.num[(tag, dd, qtrs)].append(
-                NumValue(tag, line.version, dd, qtrs, "USD", c.printed_value, None)
+                NumValue(tag, line.version, dd, qtrs, s.currency, c.printed_value, None)
             )
             s.corrections.append(c)
             continue
@@ -75,7 +76,7 @@ def apply_filer_corrections(s: FilingStructure) -> None:
             key = (f.tag, fsn_ddate(s.period), f.qtrs, f.segment)
             if not s.dim_num.get(key):
                 s.dim_num[key].append(
-                    NumValue(f.tag, "", key[1], f.qtrs, "USD", f.value, None)
+                    NumValue(f.tag, "", key[1], f.qtrs, s.currency, f.value, None)
                 )
                 s.corrections.append(f)
         else:
@@ -85,9 +86,24 @@ def apply_filer_corrections(s: FilingStructure) -> None:
             dd = fsn_ddate(s.period)
             if not s.num.get((f.tag, dd, f.qtrs)):
                 s.num[(f.tag, dd, f.qtrs)].append(
-                    NumValue(f.tag, line.version, dd, f.qtrs, "USD", f.value, None)
+                    NumValue(f.tag, line.version, dd, f.qtrs, s.currency, f.value, None)
                 )
                 s.corrections.append(f)
+
+
+def filing_currency(s: FilingStructure) -> str:
+    """The currency the proof reads this filing in: "USD" while the USD layer is off (USD_LAYER_SERVES False: the unit-strict V1
+    proof is unchanged), else the single non-USD currency of the filing's undimensioned anchor facts (common/reporting_currency),
+    USD when the anchors carry USD, none or two currencies. One currency per filing, so a proof never mixes units."""
+    if not rcur.USD_LAYER_SERVES:
+        return "USD"
+    uoms = [
+        v.uom
+        for (tag, _d, _q), vs in s.num.items()
+        if tag in rcur.ANCHOR_TAGS
+        for v in vs
+    ]
+    return rcur.reporting_currency(uoms) or "USD"
 
 
 def load_filings(
@@ -180,6 +196,7 @@ def load_filings(
             else:
                 s.dim_num[(tag, ddate, int(qtrs), segments)].append(nv)
     for acc in out:
+        out[acc].currency = filing_currency(out[acc])
         apply_filer_corrections(out[acc])
     # a filing row with neither lines nor values (a co-registrant copy loaded under another company) is not held
     return {acc: s for acc, s in out.items() if id_of[acc] in has_rows}

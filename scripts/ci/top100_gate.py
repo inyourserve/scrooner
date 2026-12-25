@@ -29,6 +29,10 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "pipeline" / "src"))
+
+from scrooner_pipeline.common import handoff  # noqa: E402
+
 BAD_REASONS = {"no_public_filing_for_period", "before_first_10k"}
 ACC = re.compile(r"^\d{10}-\d{2}-\d{6}$")
 PART = re.compile(r"@(\d{10}-\d{2}-\d{6})#(R\d+(?:\.htm)?)$")
@@ -48,7 +52,7 @@ def resolver_versions(resolver: str, ticker: str) -> tuple[str, str]:
     p = Path(resolver) if resolver else None
     if p is None:
         return "", ""
-    f = p / f"{ticker}.csv" if p.is_dir() else p
+    f = handoff.ensure(p / f"{ticker}.csv") if p.is_dir() or p.name == "resolver" else p
     if not f.is_file():
         return "", ""
     vs: list[str] = []

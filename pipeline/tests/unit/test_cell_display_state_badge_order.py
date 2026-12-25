@@ -50,7 +50,7 @@ def test_demote_unbadged_is_pure_and_only_touches_shown_without_badge():
     )
     assert by["gross_profit"][i] == t100.OPEN
     assert by["gross_profit"][cds.COLUMNS.index("evidence")].startswith(cds.NO_BADGE)
-    assert by["gross_profit"][len(cds.COLUMNS) :] == (None, None, None)
+    assert by["gross_profit"][len(cds.COLUMNS) : len(cds.COLUMNS + cds.BADGE_COLUMNS)] == (None, None, None)
     assert by["net_income"][i] == t100.OPEN
     assert not any(
         r[i] == t100.SHOWN_VALUE and r[len(cds.COLUMNS)] is None for r in out

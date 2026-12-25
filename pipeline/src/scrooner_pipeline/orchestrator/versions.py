@@ -14,6 +14,8 @@ import io
 import re
 from pathlib import Path
 
+from scrooner_pipeline.common import handoff
+
 ROOT = Path(__file__).resolve().parents[4]
 PROVE = "pipeline/src/scrooner_pipeline/proof/prove.py"
 LINE_MAP = "data-team/tags/line_map"
@@ -70,6 +72,7 @@ def behind_rules(tickers, root: Path = ROOT) -> set[str]:
     """Tickers with a resolver file whose newest release (file stamp or ledger) is older than the current rules. A file
     with an unreadable stamp counts as behind; a ticker without a file is not listed (that is resolver_missing's)."""
     want, checked, out = current_rules(root), checked_rules(root), set()
+    handoff.files(root / LINE_MAP / "resolver")  # fetch missing files together
     for t in tickers:
         p = root / LINE_MAP / "resolver" / f"{t}.csv"
         if checked.get(t, 0) >= want or not p.is_file():
@@ -109,7 +112,7 @@ def resolver_rows_sha(ticker: str, root: Path = ROOT) -> str:
     """sha256 of the company's resolver + rules rows without the resolver_version column ('none' when it has no file)."""
     h, seen = hashlib.sha256(), False
     for rel in (f"{LINE_MAP}/resolver/{ticker}.csv", f"{LINE_MAP}/{ticker}.csv"):
-        p = root / rel
+        p = handoff.ensure(root / rel)
         if not p.is_file():
             continue
         seen = True
