@@ -411,6 +411,58 @@ def debt_note_total(column_values, target):
     return next((t for t, v in sorted(column_values.items()) if 'Debt' in t and not NOT_NOTE_TOTAL.search(t) and v == target), None)
 
 
+# a printed 'Total borrowings' closing its own section is the debt figure, not one more part beside its lines (Synchrony FY2014 27,460)
+SECTION_TOTAL_LB = re.compile(r'(?i)^total (borrowings|debt)\b(?!.*\b(and|leases?|equity)\b)')
+SECTION_HEADER_LB = re.compile(r'(?i)\b(debt|borrowings)\b')
+
+
+def section_total(region, claimed_tags, value_of, facts, hidden, col):
+    """(total line, the lines of its section) when a claimed total line labelled 'Total borrowings / debt' closes a debt section
+    whose every line is claimed and the lines tie to it (each its printed value, else its member facts, else a dash), else
+    (None, [])."""
+    for i, t in enumerate(region):
+        total = value_of(t)
+        if t['prole'] != 'totalLabel' or t['tag'] not in claimed_tags or not total or not SECTION_TOTAL_LB.match(t['lb']): continue
+        start = next((j for j in range(i - 1, -1, -1) if region[j]['tag'].endswith('Abstract')), None)
+        if start is None or not SECTION_HEADER_LB.search(region[start]['lb']): continue
+        sect = [l for l in region[start + 1:i] if not l['tag'].endswith('Member')]
+        if len(sect) < 2 or any(l['tag'] not in claimed_tags for l in sect): continue
+        parts = []
+        for l in sect:
+            v = value_of(l)
+            if v is None:
+                by = [x for m in (facts.get((l['tag'], col)) or {}).values() for x in m.values()]
+                v = sum(by, D(0)) if by else None if hidden(l) else D(0)
+            parts.append(v)
+        if None not in parts and abs(sum(parts) - total) <= tol(total, *parts):
+            return t, sect
+    return None, []
+
+
+# the filing's own VIE disclosure tags the line's element under its consolidated VIEs (Ellington 'Other secured borrowings, at
+# fair value' = the securitization trusts' debt; the face label says nothing about VIEs)
+VIE_MEMBER = re.compile(r'(?:^|;)(VariableInterestEntitiesByClassificationOfEntity|ConsolidatedEntities|LegalEntity)=VariableInterestEntityPrimaryBeneficiary\w*;')
+
+
+CONSOLIDATED_MEMBER = re.compile(r'(?:^|;)ConsolidatedEntities=ConsolidatedEntities;')
+
+
+def vie_member_badge(dimensioned, l, part_tag, value, col, other_col):
+    """The badge name of a claimed line that is the consolidated VIEs' debt by the filing's own facts, else None: the line's element
+    carries a VIE-member figure EQUAL to the line's value (a different figure can be other debt under the same element: Invesco CIP
+    debt beside corporate 'Debt'). A column with no VIE-member fact of its own counts when the other column has one and this column
+    states the same figure for consolidated entities."""
+    if not value: return None
+    def facts(c, member):
+        return [v for _, seg, v in dimensioned.get((l['tag'], c), ()) if member.search(seg)]
+    same = lambda vs: any(abs(v - value) <= tol(value, v) for v in vs)
+    here = facts(col, VIE_MEMBER)
+    if not (same(here) if here else bool(other_col and facts(other_col, VIE_MEMBER)) and same(facts(col, CONSOLIDATED_MEMBER))):
+        return None
+    lb = l['lb'].rstrip(' :,')
+    return 'VIE portion of ' + lb if '[' in part_tag else lb + ' of consolidated variable interest entities'
+
+
 def cip_debt_part(dimensioned, col):
     """The debt elements the filing reports at `col` for its consolidated VIEs alone: [(part tag, value)] when they state one figure."""
     hit = sorted((t, seg, v) for (t, d), facts in dimensioned.items() if d == col and DEBT.match(t) and not NOTDEBT.search(t)
@@ -535,7 +587,12 @@ def run(filings, vals, flloc):
             # no value: a printed dash (no fact of any kind at the date: zero, doc 02 line-level absence) or a hidden one (member-only
             # facts, or an extract that cannot tell)
             hidden = lambda l: 'facts' not in f or (l['tag'], col) in seen_facts or (l['tag'], col) in taken
+            value_at = lambda l: l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
+            sect_total, sect = section_total(region, tags, value_at, dims, hidden, col)
+            if sect_total:
+                flags.append(f"printed total '{sect_total['lb']}' ties to the lines of its section: the total is served")
             for l, why in cand:
+                if l in sect: continue
                 v = l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
                 parts = []
                 if v is None and l['ln'] < e_ln and l['tag'] not in by_member and (DEBT.match(l['tag']) or LABEL_DEBT.search(NET_OF_DEBT_COSTS.sub('', l['lb'])) or vie_debt(l['lb']) or related_note(l) or royalty_sale_debt(l['lb'], l['tag']) or secured_securitization(l) or overdraft_kind(l, od_payable) == 'bank'):
@@ -543,7 +600,9 @@ def run(filings, vals, flloc):
                     across = [] if parts else cross_axis_members(dims, presented, l['tag'], col)
                     if across:
                         printed = lambda t: onbs[t]['val'] if kind == 'own' and t in onbs else vv[col].get(t)
-                        union = lambda t: cross_axis_members(dims, presented, t, col) or segment_splits(dimensioned, t, col)
+                        # a sibling line stated only by member counts in the tie too (AMH FY2016 asset-backed securitizations)
+                        union = lambda t: (cross_axis_members(dims, presented, t, col) or [(None, p, x) for p, x in member_parts(dims, presented, t, col)]
+                                           or segment_splits(dimensioned, t, col))
                         total_of = segment_tie(arcs, l['tag'], printed, union, lambda t: (t, col) in seen_facts)
                         if total_of:
                             parts = [(f"{l['tag']}[{a}={m}]", x) for a, m, x in across]
@@ -776,8 +835,12 @@ def run(filings, vals, flloc):
             total = sum((v for _, v, *_ in nodes), D(0))
             face_lb = {f"BS R{l['rep']}:{l['ln']}": l['lb'] for l, _ in cand}
             vie_locs = {f"BS R{l['rep']}:{l['ln']}" for l, _ in cand if l['ln'] in vie_section}
-            badged = [n for t, _, loc_, _ in nodes if loc_ in face_lb
-                      and (n := badge_name(face_lb[loc_], t, kind) or (face_lb[loc_].rstrip(' :,') + ' of consolidated variable interest entities' if loc_ in vie_locs else None))]
+            face_line = {f"BS R{l['rep']}:{l['ln']}": l for l, _ in cand}
+            other_col = prior if kind == 'own' else own
+            badged = [n for t, v, loc_, _ in nodes if loc_ in face_lb
+                      and (n := badge_name(face_lb[loc_], t, kind) or (face_lb[loc_].rstrip(' :,') + ' of consolidated variable interest entities' if loc_ in vie_locs else None)
+                           or vie_member_badge(dimensioned, face_line[loc_], t, v, col, other_col))]
+            badged += [n for l in sect if (n := badge_name(l['lb'], l['tag'], kind))]
             seg_badge = ['sum of segments of ' + ' + '.join(summed)] if summed else []
             if badged or cip_badge or seg_badge or note_badge: flags.append(vie_badge(badged + cip_badge + seg_badge + note_badge))
             inside = descendants(arcs, {t.split('[')[0] for t, *_ in nodes}, onbs)

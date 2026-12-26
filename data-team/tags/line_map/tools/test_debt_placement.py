@@ -67,3 +67,57 @@ def test_interest_and_fair_value_disclosures_are_still_not_debt():
     assert not total_debt.carried_at_fair_value(dict(tag='DebtInstrumentFairValue', lb='Long-term debt (fair value $5)'))
     assert not total_debt.carried_at_fair_value(dict(tag='DerivativeLiabilities', lb='Derivatives on debt, at fair value'))
     assert total_debt.NOTE_WITH_INTEREST.sub(r'\1', 'Accounts payable and accrued interest') == 'Accounts payable and accrued interest'
+
+
+# X265 verify 2026-12-27 (data verifier on 5480282ce)
+@pytest.mark.parametrize(('column', 'total'), [('own', '830028000'), ('comparative', '497083000')])
+def test_securitization_debt_the_filing_tags_under_consolidated_vies_is_badged(column, total):
+    r = _row(FX['ELL'], column)   # Ellington: the face label names no VIE; the 2018 column has no VIE-member fact of its own
+    assert D(r['value']) == D(total), (r['value'], r['flags'])
+    assert 'Other secured borrowings%2C at fair value of consolidated variable interest entities' in r['flags']
+
+
+def test_a_line_with_no_vie_member_fact_gets_no_vie_badge():
+    f = dict(FX['ELL'])
+    f['facts'] = '~'.join(x for x in f['facts'].split('~') if 'VariableInterestEntity' not in x)
+    r = _row(f, 'own')
+    assert D(r['value']) == D('830028000') and 'variable interest' not in r['flags']
+
+
+def test_a_zero_revolver_part_still_counts_and_a_member_only_sibling_ties():
+    r = _row(FX['AMH16'], 'comparative')   # 0 + 321,735 + 2,442,863 + 108,148 + 49,828
+    assert r['value'] and D(r['value']) == D('2922574000'), (r['value'], r['flags'])
+    assert 'LineOfCredit[CreditFacility=RevolvingCreditFacility]=0' in r['parts']
+
+
+def test_a_printed_total_borrowings_line_is_served_alone():
+    r = _row(FX['SYF'], 'own')   # 655 related party + 14,967 securitization + 8,245 + 3,593 term loans = 27,460 (millions)
+    assert r['value'] and D(r['value']) == D('27460000000'), (r['value'], r['flags'])
+    assert r['tags'] == 'LongTermDebtandDuetoRelatedParties'
+    assert 'Borrowings of consolidated securitization entities' in r['flags'] and 'Related party debt' in r['flags']
+
+
+def test_a_total_borrowings_line_its_section_does_not_tie_to_is_not_served_alone():
+    f = dict(FX['SYF'])
+    f['dims'] = f['dims'].replace('8245000000', '1000000000')
+    r = _row(f, 'own')
+    assert not r['value'], (r['value'], r['flags'])
+
+
+def test_note_finance_leases_are_added_to_immunitybio_fy2022():
+    r = _row(FX['IBRX22'], 'comparative')   # 431,901 + 241,271 + finance leases 141
+    assert r['value'] and D(r['value']) == D('673313000') and 'FinanceLeaseLiability=141000' in r['parts']
+
+
+def test_a_vie_figure_that_is_not_the_lines_own_gets_no_vie_badge():
+    f = dict(FX['ELL'])   # the same element under the VIE member with another amount is other debt (Invesco CIP beside 'Debt')
+    f['facts'] = '~'.join(x.rsplit('|', 1)[0] + '|7000000.0000' if 'VariableInterestEntity' in x else x for x in f['facts'].split('~'))
+    r = _row(f, 'own')
+    assert D(r['value']) == D('830028000') and 'variable interest' not in r['flags']
+
+
+def test_one_member_part_that_is_vie_debt_badges_a_portion_not_the_line():
+    line = dict(tag='LongTermDebt', lb='Long-term debt')
+    facts = {('LongTermDebt', '2025-12-31'): [('', 'ConsolidatedEntities=VariableInterestEntityPrimaryBeneficiary;LongtermDebtType=SecuritizedDebtObligation;', D('2139719000'))]}
+    part = 'LongTermDebt[LongtermDebtType=SecuritizedDebtObligation]'
+    assert total_debt.vie_member_badge(facts, line, part, D('2139719000'), '2025-12-31', None) == 'VIE portion of Long-term debt'
