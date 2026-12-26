@@ -27,6 +27,9 @@ NET_TAG = re.compile(r'^(InterestIncomeExpenseNet|InterestIncomeExpenseNonoperat
 NET_LB = re.compile(r'(?i)interest.*(and other|net)|net.*interest|interest and other|other.*interest')
 
 
+# X218 LSTR: 'Interest and debt (income) expense' (FY2025 'expense (income)') is the net interest and debt line: never other
+# income, never gross interest expense. It never serves interest_income either: LSTR prints its 'Investment income' as revenue
+DEBT_NET_LB = re.compile(r'(?i)^interest and debt (\(income\) expense|expense \(income\))')
 NETINT_LB = re.compile(r'(?i)(interest[^,]*,\s*net\b|interest (income|expense)[^,]*\b(and|\(|/)\s*(interest )?(income|expense)|net interest|interest, net|interest (expense|income)?\W+net\b|interest (expense|income)?\s*[-–—]\s*net)')
 AFFIL_LB = re.compile(r'(?i)affiliat|related part')
 NET_BOTH_LB = re.compile(r'(?i)\bincome\b.*\bexpenses?\b|\bexpenses?\b.*\bincome\b')
@@ -50,7 +53,7 @@ def kind(l):
     # 'Loss on extinguishment of debt')
     if t in ('InterestAndOtherIncome', 'InterestAndOtherNet') and re.match(r'(?i)^(total )?interest income\s*$', lb.strip()): return 'II'
     if MIXED_LB.search(lb) or t in ('InterestAndOtherIncome', 'InterestAndOtherNet', 'InterestAndOtherFinancialCharges', 'InterestAndOtherIncomeExpenseNet'): return 'mixed'
-    if NETINT_LB.search(lb) or (NET_TAG.match(t) and not IE_LB.search(lb) and not II_LB.search(lb)): return 'netint'
+    if DEBT_NET_LB.search(lb.strip()) or NETINT_LB.search(lb) or (NET_TAG.match(t) and not IE_LB.search(lb) and not II_LB.search(lb)): return 'netint'
     # X147 (approver FAIL ETS FY2025, b742be713): a NET interest element whose label names both income and expense ('Interest
     # income (expense)', InterestIncomeExpenseNonoperatingNet) is the net line, never gross interest income or expense: the II/IE
     # label tests below must not claim it, so it serves interest_income/interest_expense only as combined (or their note facts)
@@ -276,7 +279,7 @@ def resolve_band(L, arcs, notes, acc=None):
                                       why=f"{where} prints interest only inside '{inv[0]['lb']}' (an other-income line, ruling 2026-12-25); interest income is the undimensioned note fact {t}", flags='note_only')
     elif inv:
         out['interest_income'] = mk('interest_income', 'combined', [inv[0]], f"{where}: interest income only inside '{inv[0]['lb']}', which the other-income band holds (ruling 2026-12-25)")
-    elif nt or mx:
+    elif mx or any(not DEBT_NET_LB.search((l['lb'] or '').strip()) for l in nt):
         # AMGN FY2016: 'Interest expense, net' beside 'Interest and other income, net': interest income sits in the line whose label
         # names income, never in the expense line (map reconcile 2026-11-16)
         src = next((l for l in mx + nt if re.search(r'(?i)\bincome\b', l['lb'] or '')), (nt + mx)[0])
