@@ -76,13 +76,13 @@ def test_the_metric_stage_applies_the_hold_to_fy_and_q4(monkeypatch):
 def test_the_metric_stage_never_serves_net_change_silently_without_fx(monkeypatch):
     got = _calculate(monkeypatch, "net_change_in_cash", derived_vintage.Source())
     assert got["FY"] == (D(161) * MIL, None, None)
-    fx = ("EffectOfExchangeRateOnCashAndCashEquivalents", date(2015, 1, 1), END, D(-1) * MIL, 1, False)
+    fx = ("EffectOfExchangeRateOnCashAndCashEquivalents", date(2015, 1, 1), END, D(-1) * MIL, 1, False, True, True, 1)
     got = _calculate(monkeypatch, "net_change_in_cash", derived_vintage.Source(), facts_extra=[fx])
     assert got["FY"] == (D(161) * MIL, None, "perimeter:excludes FX effect")
-    line = ("CashAndCashEquivalentsPeriodIncreaseDecrease", date(2015, 1, 1), END, D(150) * MIL, 1, True)
+    line = ("CashAndCashEquivalentsPeriodIncreaseDecrease", date(2015, 1, 1), END, D(150) * MIL, 1, True, True, True, 1)
     got = _calculate(monkeypatch, "net_change_in_cash", derived_vintage.Source(), facts_extra=[line])
     assert got["FY"] == (D(150) * MIL, None, None)
-    unusable = line[:5] + (False,)
+    unusable = line[:5] + (False,) + line[6:]
     got = _calculate(monkeypatch, "net_change_in_cash", derived_vintage.Source(), facts_extra=[unusable])
     assert got["FY"] == (None, "not yet verified: printed_line_not_authoritative", None)
 
@@ -99,7 +99,7 @@ def test_the_served_printed_line_cites_the_fsn_face_line_and_no_core_fact(monkey
     assert got["source_fact_ids"] and got["badge"] is None
 
 
-def test_cash_facts_reads_every_copy_and_flags_the_authoritative_ones():
+def test_cash_facts_reads_every_copy_and_flags_the_authoritative_ones(monkeypatch):
     seen = []
 
     class Spy(Cur):
@@ -108,11 +108,35 @@ def test_cash_facts_reads_every_copy_and_flags_the_authoritative_ones():
 
     cur = Spy([], [[]])
     conn = type("Conn", (), {"cursor": lambda self: cur})()
+    monkeypatch.setattr(calculate.usd_guard, "non_usd_companies", lambda *a: {})
     assert calculate._cash_facts(conn, 1) == []
     sql, params = seen[0]
-    select, where = sql.split(" where ")
+    select, where = sql.split("where f.company_id")
     assert "f.is_authoritative" in select and "is_authoritative" not in where
-    assert params[2] == "EffectOfExchangeRateOn%"
+    assert "10-Q" not in params[0] and "10-K" in params[0]
+    assert params[4] == "EffectOfExchangeRateOn%" and params[1] == "USD"
+
+    tag = "CashAndCashEquivalentsPeriodIncreaseDecrease"
+
+    def row(value, filing, matches, acc, por=END):
+        return (tag, date(2015, 1, 1), END, value, filing, True, acc, True, date(2016, 3, 1), "20-F", por, matches)
+
+    stale = row(D(9), 3, True, "old", por=date(2018, 12, 31))  # outside the authority window
+    facts = [row(D(1), 1, True, "a"), row(D(7), 1, False, "a"), row(D(72), 2, False, "b"), row(D(5), 4, True, "c"), stale]
+    seen.clear()
+    cur = Spy([], [facts, [("a", [tag]), ("b", [])]])
+    got = calculate._cash_facts(type("Conn", (), {"cursor": lambda self: cur})(), 1)
+    face_sql, face_params = seen[1]
+    assert "l.stmt = 'CF'" in face_sql and "not l.inpth" in face_sql and face_params == (["a", "b", "c"],)
+    # (filing, value, authoritative, on the face): the other currency is dropped beside the served one, alone it stays a
+    # print with no value; a statement that does not present the element; a statement that is not loaded
+    assert [(r[4], r[3], r[5], r[6]) for r in got] == [(1, D(1), True, True), (2, None, False, False), (4, D(5), True, None)]
+    # SJ reports in CNY: its CNY statement is read, never the older USD filing's figure
+    monkeypatch.setattr(calculate.usd_guard, "non_usd_companies", lambda *a: {1: "CNY"})
+    seen.clear()
+    cur = Spy([], [[]])
+    calculate._cash_facts(type("Conn", (), {"cursor": lambda self: cur})(), 1)
+    assert seen[0][1][1] == "CNY" and "u.unit_name" in seen[0][0]
 
 
 def test_quality_flags_holds_fcf_gt_net_income(monkeypatch):

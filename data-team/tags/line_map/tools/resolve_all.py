@@ -660,12 +660,6 @@ def _prints_all(column, inputs, accession):
     return True
 
 
-def _rounded_copy(of, value, values):
-    """value is `of` printed coarser (ruling 15 precision; X230: not when that statement prints as finely as `of`)."""
-    from scrooner_pipeline.mapper import cell_rules
-    return value == of or (cell_rules.finest_print([of, value]) == of and not cell_rules.printed_at_statement_scale(values, of))
-
-
 def latest_face_print(cik, end, filings, faces, column):
     """(value, citation) of the net change the latest authority-eligible FACE column prints for the year ending `end`
     (doc 02 authority eligibility: a 10-K up to two years and 10 days after; decision 12). Only a line on the filing's own
@@ -686,12 +680,8 @@ def latest_face_print(cik, end, filings, faces, column):
         used = [line] + ([] if includes_fx else [t for t in cell_rules._fx_lines(col, pos) if col[t]])
         cite = f"R{pos[line][0]}.htm:{'+'.join(str(pos[t][1]) for t in used)}@{f['a']}"
         prints.append((value, cite, list(col.values())))
-    if not prints: return None
-    best = prints[0]
-    for p in prints[1:]:
-        if p[0] != best[0] and _rounded_copy(p[0], best[0], best[2]): best = p   # an older, finer print of the same figure
-        elif not _rounded_copy(best[0], p[0], p[2]): break   # the figure was different before: a restatement since
-    return best[0], best[1]
+    best = cell_rules.latest_finest_print(prints)
+    return None if best is None else (best[0], best[1])
 
 
 def apply_derived_holds(rows, compfacts, filings):

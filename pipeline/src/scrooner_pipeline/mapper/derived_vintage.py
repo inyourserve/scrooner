@@ -10,10 +10,14 @@ quarter rules:
   printed_net_change_hold=<code>        the year's latest eligible face print states another figure: held
 Without resolver files nothing can be checked: every such cell is held (fail closed).
 
-net_change_in_cash always includes the FX effect: the column's printed line, else the authoritative printed line in
-core.fact (including-FX; or excluding-FX, plus FX when that filing prints an FX line). A printed line that cannot be
-used holds the cell. The sum of the sections is served only without one, badged when an FX line is printed.
-Non-authoritative facts are never a value: they only show that a line was printed.
+net_change_in_cash always includes the FX effect: the column's printed line, else the line in core.fact of the LATEST
+filing that prints one (decision 12; never an older figure instead). Its line is the including-FX element, else the
+excluding-FX element, which without an FX line in that column IS the full change (the ASU 2016-18 element is named so).
+The figure needs an authoritative copy, else the cell is held. The sum of the sections is served only when no filing
+prints a line, badged when an FX line is printed.
+Non-authoritative facts are never a value: they only show that a line was printed. A fact counts only when its filing's
+cash-flow statement presents the element (FSN face): an FX or net-change fact that stands in a note or nowhere on the
+statement is neither a value nor a printed line. A year's figure is read from annual filings, never from a 10-Q's alone.
 """
 
 from __future__ import annotations
@@ -36,6 +40,9 @@ PRINTED_HOLD_FLAG = "printed_net_change_hold="
 CITED_BADGE = "as_printed:net change as printed, "  # + R<page>.htm:<line>@<accession>
 NOT_AUTHORITATIVE_CODE = "printed_line_not_authoritative"
 FX_NOT_AUTHORITATIVE_CODE = "printed_fx_not_authoritative"
+FX_UNVERIFIED_CODE = "printed_fx_unverified"  # the filing's face is not loaded
+CURRENCY_CODE = "printed_currency_mismatch"
+FULL_YEAR_DAYS = 350
 RESTATED_FLAG = "restated_year="
 MISSING_CODE = "resolver_files_missing"
 MIXED_CODE = "mixed_vintage_inputs"
@@ -196,83 +203,105 @@ FX_PREFIX = "EffectOfExchangeRateOn"  # every element of the FX line starts so
 NET_CHANGE_TAGS = INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS + FX_TAGS
 
 
+def _column_print(
+    column: dict[str, tuple[Decimal, bool, bool | None]],
+) -> tuple[str, Decimal | None, bool, tuple[Decimal, bool] | None] | None:
+    """What one filing's column prints for a period: (line tag, net change including FX, backed by authoritative facts,
+    (its FX figure, authoritative)). column: tag -> (value, authoritative, on_face); value None: printed in another
+    currency than the served one. None: no net-change line. Value None: the column's figure cannot be read (another
+    currency; or an FX fact beside an excluding-FX line and the face is not loaded to say whether it is printed)."""
+    line = next((t for t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS if t in column), None)
+    if line is None:
+        return None
+    value, ok, _ = column[line]
+    if value is None:
+        return line, None, False, None
+    fx_tags = sorted(
+        (t for t in column if t.startswith(FX_PREFIX) and column[t][0]),
+        key=lambda t: (FX_TAGS.index(t) if t in FX_TAGS else len(FX_TAGS), t),
+    )
+    fx = column[fx_tags[0]] if fx_tags else None
+    if line in INCLUDING_FX_TAGS:
+        return line, value, ok, None if fx is None or fx[2] is None else fx[:2]
+    if fx is not None and fx[2] is None:
+        return line, None, False, None
+    total = cell_rules.full_net_change(
+        value, fx is not None, fx[0] if fx and fx_tags[0] in FX_TAGS else None
+    )
+    if total is None:  # a printed FX line of a continuing or discontinued part only
+        return line, value, False, fx[:2]
+    return line, total, ok and (fx is None or fx[1]), None if fx is None else fx[:2]
+
+
 def net_change_from_facts(
     facts: list[tuple], start: date, end: date, summed: Decimal
 ) -> tuple[Decimal | None, str | None]:
     """(value, badge) for start..end from the filings' facts. value None: a printed line exists that cannot be used,
-    and the second element is the hold code.
-    facts: (tag, start, end, value, filing, is_authoritative). A period that is not printed is the difference of two
-    printed year-to-date figures of the same tag."""
-    every = {(t, s, e, f): v for t, s, e, v, f, _ in facts}
-    by_key = {(t, s, e): (v, f) for t, s, e, v, f, ok in facts if ok}
-    allowed = {(t, s, e, f) for t, s, e, _, f, ok in facts if ok}
+    and the second element is the hold code. facts: (tag, start, end, value, filing, is_authoritative, on_face,
+    is_annual_filing, filed); on_face None: the filing's cash-flow statement is not loaded. A period that is not printed
+    is the difference of two printed year-to-date figures."""
+    facts = [row for row in facts if row[6] is not False]
+    annual = {row[:4] for row in facts if row[7]}
+    columns: dict[tuple[date, date], dict] = {}
+    filed: dict = {}
+    for tag, s, e, v, f, ok, face, is_annual, when in facts:
+        if (e - s).days >= FULL_YEAR_DAYS and not is_annual:
+            if (tag, s, e, v) not in annual:
+                continue
+        columns.setdefault((s, e), {}).setdefault(f, {})[tag] = (v, ok, face)
+        filed[f] = (when, f)
 
-    def span(table: dict, tag: str) -> tuple[Decimal, int | None] | None:
-        if (tag, start, end) in table:
-            return table[(tag, start, end)]
-        for (t, s, e), (v, _) in table.items():
-            prior = table.get((tag, s, start - timedelta(days=1)))
-            if t == tag and e == end and s < start and prior is not None:
-                return v - prior[0], None
-        return None
-
-    seen = {(t, s, e): (v, f) for (t, s, e, f), v in every.items()}
-    fx_tags = sorted(
-        {t for t, *_ in every if t.startswith(FX_PREFIX)},
-        key=lambda t: (t not in FX_TAGS, FX_TAGS.index(t) if t in FX_TAGS else 0, t),
-    )
-
-    def column_fx(filing: int | None) -> tuple[str, Decimal] | None:
-        """The FX line printed in that filing's column, any copy (a difference of two prints: in either of them)."""
-        for t in fx_tags:
-            if filing is None:
-                hit = span(seen, t)
-                if hit is not None and hit[0]:
-                    return t, hit[0]
-            elif every.get((t, start, end, filing)):
-                return t, every[(t, start, end, filing)]
-        return None
-
-    def fx_of(filing: int | None) -> Decimal | None:
-        """The authoritative FX figure of that column."""
-        for t in FX_TAGS:
-            hit = span(by_key, t) if filing is None else None
-            if hit is not None and hit[1] is None:
-                return hit[0]
-            if filing is not None and (t, start, end, filing) in allowed:
-                return every[(t, start, end, filing)]
-        return None
-
-    for tag in INCLUDING_FX_TAGS:
-        hit = span(by_key, tag)
-        if hit is None:
-            continue
-        line = column_fx(hit[1]) if tag == _CASH else None
-        # a filer's subtotal before FX under the generic element: it equals the sections, not sections plus FX
-        if (
-            line is not None
-            and abs(hit[0] - summed) <= 10**6
-            and abs(hit[0] - summed) < abs(hit[0] - summed - line[1])
+    def printed(s: date, e: date) -> tuple[Decimal | None, str | None, str | None, tuple | None] | None:
+        """(value, hold code, line tag, (FX figure, authoritative)) of the latest print of s..e; None: no filing prints a line."""
+        prints = []
+        for f, column in sorted(
+            columns.get((s, e), {}).items(), key=lambda kv: filed[kv[0]], reverse=True
         ):
-            fx = fx_of(hit[1])
-            if fx is None:
-                return None, FX_NOT_AUTHORITATIVE_CODE
-            return hit[0] + fx, None
-        return hit[0], None
-    for tag in EXCLUDING_FX_TAGS:
-        hit = span(by_key, tag)
-        if hit is None:
-            continue
-        value = cell_rules.full_net_change(
-            hit[0], column_fx(hit[1]) is not None, fx_of(hit[1])
-        )
-        if value is not None:
-            return value, None
-        break
-    if any(span(seen, t) is not None for t in INCLUDING_FX_TAGS):
-        return None, NOT_AUTHORITATIVE_CODE
-    printed = any(v and t in fx_tags and e == end for (t, _, e, _), v in every.items())
-    return summed, EXCLUDES_FX_BADGE if printed else None
+            hit = _column_print(column)
+            if hit is not None:
+                prints.append((hit[1], hit, [v for v, _, _ in column.values() if v is not None]))
+        if not prints:
+            return None
+        if prints[0][0] is None:
+            line = prints[0][1][0]
+            latest = max(columns[(s, e)], key=lambda f: filed[f])
+            code = CURRENCY_CODE if columns[(s, e)][latest].get(line, (0,))[0] is None else FX_UNVERIFIED_CODE
+            return None, code, None, None
+        best = cell_rules.latest_finest_print([p for p in prints if p[0] is not None])
+        value, (line, _, _, fx), _ = best
+        if not any(p[0] == value and p[1][2] for p in prints):
+            if line not in EXCLUDING_FX_TAGS or fx is None:
+                return None, NOT_AUTHORITATIVE_CODE, None, None
+            if any(t in c for t in INCLUDING_FX_TAGS for c in columns[(s, e)].values()):
+                return None, FX_NOT_AUTHORITATIVE_CODE, None, None
+            return None  # an FX line is printed and cannot be added, and no line includes it: the badged sum
+        return value, None, line, fx
+
+    hit = printed(start, end)
+    if hit is None:
+        for s in sorted({s for s, e in columns if e == end and s < start}):
+            prior = (s, start - timedelta(days=1))
+            if prior in columns:
+                year, nine = printed(s, end), printed(*prior)
+                if year is None or nine is None:
+                    continue
+                code = year[1] or nine[1]
+                both_generic = year[2] == nine[2] == _CASH
+                fx = None if year[3] is None or nine[3] is None else (year[3][0] - nine[3][0], year[3][1] and nine[3][1])
+                hit = (None if code else year[0] - nine[0]), code, _CASH if both_generic else None, fx
+                break
+    if hit is not None:
+        value, code, line, fx = hit
+        if code:
+            return None, code
+        # a filer's subtotal before FX under the generic element: it equals the sections, not sections plus FX
+        if line == _CASH and fx and fx[0] and abs(value - summed) <= 10**6 and abs(value - summed) < abs(value - summed - fx[0]):
+            return (value + fx[0], None) if fx[1] else (None, FX_NOT_AUTHORITATIVE_CODE)
+        return value, None
+    shown = any(
+        row[3] and row[0].startswith(FX_PREFIX) and row[2] == end for row in facts
+    )
+    return summed, EXCLUDES_FX_BADGE if shown else None
 
 
 def net_change(

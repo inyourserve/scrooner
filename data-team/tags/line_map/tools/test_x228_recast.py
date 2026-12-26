@@ -612,8 +612,8 @@ def test_a_column_that_does_not_tie_still_serves_its_including_fx_line():
     assert 'printed_net_change=999|50|R9.htm:3@LATER' in flags
 
 
-def _fact(tag, start, end, value, filing=1, ok=True):
-    return (tag, date(*start), date(*end), D(value), filing, ok)
+def _fact(tag, start, end, value, filing=1, ok=True, face=True, annual=True):
+    return (tag, date(*start), date(*end), D(value), filing, ok, face, annual, filing)   # filed in the order of the number
 
 
 def test_net_change_from_the_printed_facts_for_quarters_and_uncovered_years():
@@ -657,7 +657,7 @@ def test_an_excluding_fx_line_with_no_fx_line_is_the_net_change_without_a_badge(
     values = dict(zip([TOT[d] for d in SEC3], map(D, (cfo, cfi, cff))))
     values[_EXCL_R] = D(change)
     assert cell_rules.printed_net_change(values, _face_of(*values)) == D(change)
-    facts = [(_EXCL_R, start, end, D(change), 1, True), (_EXCL_R, start, end, D(change), 2, False)]
+    facts = [(_EXCL_R, start, end, D(change), 1, True, True, True, 1), (_EXCL_R, start, end, D(change), 2, False, True, True, 2)]
     summed = D(cfo + cfi + cff)
     assert derived_vintage.net_change(end, start, summed, derived_vintage.Source(), facts, 'FY') == (D(change), None)
 
@@ -682,7 +682,7 @@ def _rog(later, face_tags=None, late_p='2023-12-31', late_column=None):
 
 
 def _rog_facts(*values):
-    return [(_INCL_R, date(2021, 1, 1), _ROG_END, D(v), n, False) for n, v in enumerate(values)]
+    return [(_INCL_R, date(2021, 1, 1), _ROG_END, D(v), n, False, True, True, n) for n, v in enumerate(values)]
 
 
 def test_rog_fy2021_serves_the_latest_finest_face_print_and_cites_its_fsn_line():
@@ -812,3 +812,56 @@ def test_htz_q4_2016_investing_is_never_the_figure_cut_from_the_recast_year():
     periods = {1: (date(2016, 1, 1), end, 'duration'), 2: (date(2016, 10, 1), end, 'duration')}
     assert derived_vintage.apply_q4_holds(cells, stats, source, periods, {12: (cfi + '_resolved', 'cash_flow')}, set()) == 1
     assert D(91000000) not in [c['value'] for c in cells] and stats['held'][0]['reason'] == 'mixed_vintage_inputs'
+
+
+def test_btct_an_fx_fact_that_is_not_on_the_cash_flow_statement_is_never_added():
+    """BTCT FY2023 (10-K 0001213900-24-032825 R7): no FX line; 'net decrease (5)' in thousands, cash 48 to 43. The XBRL
+    also carries an FX fact of (2,537)K that no statement line presents."""
+    y, end = date(2023, 1, 1), date(2023, 12, 31)
+    values = {TOT['cfo']: D(3808000), TOT['cash_flow_investing']: D(-4620000), TOT['cash_flow_financing']: D(807000), _EXCL_R: D(-5000)}
+    assert cell_rules.printed_net_change({**values, _FX_R: D(-2537000)}, _face_of(*values)) == D(-5000)
+    facts = [(_EXCL_R, y, end, D(-5000), 1, True, True, True, 1), (_FX_R, y, end, D(-2537000), 1, True, False, True, 1)]
+    assert derived_vintage.net_change(end, y, D(-5000), derived_vintage.Source(), facts, 'FY') == (D(-5000), None)
+    printed = [facts[0], (_FX_R, y, end, D(-2537000), 1, True, True, True, 1)]   # an FX line that is printed is added
+    assert derived_vintage.net_change(end, y, D(-5000), derived_vintage.Source(), printed, 'FY') == (D(-2542000), None)
+    unloaded = [facts[0], (_FX_R, y, end, D(-2537000), 1, True, None, True, 1)]   # the face is not loaded: neither figure
+    assert derived_vintage.net_change(end, y, D(-5000), derived_vintage.Source(), unloaded, 'FY') == (None, 'printed_fx_unverified')
+    note = [(_INCL_R, y, end, D(-2542000), 1, True, False, True, 1), facts[0]]   # a note print is no printed line either
+    assert derived_vintage.net_change(end, y, D(-5000), derived_vintage.Source(), note, 'FY') == (D(-5000), None)
+
+
+def test_cycn_a_full_year_value_from_a_10q_is_never_the_year():
+    """CYCN FY2018: the Q3 2019 10-Q 0001104659-19-062590 tags the nine months of 2019 with the 2018 year (124,760,000);
+    the FY2019 10-K prints 2018 sections that add to 0, cash 0 at both ends."""
+    y, end = date(2018, 1, 1), date(2018, 12, 31)
+    q = (_INCL_R, y, end, D(124760000), 1, True, True, False, 1)
+    assert derived_vintage.net_change(end, y, D(0), derived_vintage.Source(), [q], 'FY') == (D(0), None)
+    agreeing = (_INCL_R, y, end, D(124760000), 2, False, True, True, 2)   # an annual filing states it too
+    assert derived_vintage.net_change(end, y, D(0), derived_vintage.Source(), [q, agreeing], 'FY') == (D(124760000), None)
+    nine = (_INCL_R, y, date(2018, 9, 30), D(30), 3, True, True, False, 3)   # a 10-Q's own nine months still cuts the fourth quarter
+    year = (_INCL_R, y, end, D(43), 2, True, True, True, 2)
+    assert derived_vintage.net_change(end, date(2018, 10, 1), D(20), derived_vintage.Source(), [nine, year], 'Q4') == (D(13), None)
+
+
+# ---- decision 12: the latest print wins the line choice (verifier, ASU 2016-18 recasts) ----
+@pytest.mark.parametrize('own,recast,y,end,sections', [
+    (-127319000, -122317000, date(2016, 1, 1), date(2016, 12, 31), -122317000),   # ANIP 0001144204-17-012507 / -18-011197
+    (-22401000, -21112000, date(2016, 1, 1), date(2016, 12, 31), -21112000),      # ALGT 0001362468-17-000006 / -19-000010
+    (-68907000, -60041000, date(2016, 10, 1), date(2017, 9, 30), -60041000),      # UTI 0001261654-17-000046 / -19-000060
+    (357535, 5365000, date(2016, 1, 1), date(2016, 12, 31), 5365000),             # PRTH 0001615774-17-001024 / 0001628280-19-003666
+], ids=['ANIP', 'ALGT', 'UTI', 'PRTH'])
+def test_the_latest_restricted_cash_recast_is_served_though_its_element_says_excluding_fx(own, recast, y, end, sections):
+    old, new = (CHG, y, end, D(own), 1, True, True, True, 1), (_EXCL_R, y, end, D(recast), 2, True, True, True, 2)
+    none = derived_vintage.Source()
+    assert derived_vintage.net_change(end, y, D(sections), none, [old, new], 'FY') == (D(recast), None)
+    unbacked = new[:5] + (False,) + new[6:]   # the latest print has no authoritative copy: held, never the older figure
+    assert derived_vintage.net_change(end, y, D(sections), none, [old, unbacked], 'FY') == (None, 'printed_line_not_authoritative')
+
+
+def test_sj_a_later_print_in_another_currency_holds_and_is_never_served_as_usd():
+    """SJ FY2019: the later 20-F 0001213900-21-024136 prints 72,057K CNY; the 10-K's (41,327) USD is superseded."""
+    y, end = date(2019, 1, 1), date(2019, 12, 31)
+    usd = (CHG, y, end, D(-41327), 1, True, True, True, 1)
+    cny = (_INCL_R, y, end, None, 2, False, True, True, 2)
+    got = derived_vintage.net_change(end, y, D(-41327), derived_vintage.Source(), [usd, cny], 'FY')
+    assert got == (None, 'printed_currency_mismatch')

@@ -1253,6 +1253,28 @@ def finest_print(values: Iterable[Decimal]) -> Decimal | None:
     return fine
 
 
+def latest_finest_print(prints: list[tuple]) -> tuple | None:
+    """The print that states a figure (decision 12 with ruling 15). prints: (value, any, column values), latest first. The
+    latest print, else an older finer print of the same figure; a different older figure ends the search (the figure was
+    restated since). X230: a coarser figure on a statement that prints as finely is a restatement, not a rounding."""
+
+    def rounded(of: Decimal, value: Decimal, column: list[Decimal]) -> bool:
+        return value == of or (
+            finest_print([of, value]) == of
+            and not printed_at_statement_scale(column, of)
+        )
+
+    best = None
+    for p in prints:
+        if best is None:
+            best = p
+        elif p[0] != best[0] and rounded(p[0], best[0], best[2]):
+            best = p
+        elif not rounded(best[0], p[0], p[2]):
+            break
+    return best
+
+
 def printed_at_statement_scale(
     statement_values: Iterable[Decimal], own: Decimal
 ) -> bool:

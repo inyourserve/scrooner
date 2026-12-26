@@ -69,7 +69,9 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.common import usd_guard
+from scrooner_pipeline.common.authority import face_column_eligible
 from scrooner_pipeline.common.errors import log_error, safe_rollback
+from scrooner_pipeline.common.periodic_forms import ANNUAL_FORMS_ALL
 from scrooner_pipeline.mapper.served_inputs import metrics_to_keep
 from scrooner_pipeline.mapper import bs_anchor, derived_vintage, rule_flags
 from scrooner_pipeline.mapper.rule_flags import DECISIONS, GuardDecision
@@ -396,21 +398,65 @@ def _source_holds(
 
 
 def _cash_facts(conn: psycopg.Connection, company_id: int) -> list[tuple]:
-    """Every printed net-change and FX fact: (tag, start, end, value, filing, is_authoritative). The non-authoritative
-    ones are never a value (derived_vintage): they show that a line was printed."""
+    """Every net-change and FX fact in the company's reporting currency: (tag, start, end, value, filing,
+    is_authoritative, on_face, is_annual_filing, filing_date). The non-authoritative ones are never a value
+    (derived_vintage): they show what was printed. on_face: the filing's cash-flow statement presents the element (FSN),
+    None when that statement is not loaded. Only filings inside the authority window of the period (doc 02) count.
+    A column that prints the period only in another currency than the served one keeps its line with no value (it is
+    still the latest print): a convenience translation beside it is read, a CNY figure is never served as USD."""
+    currency = usd_guard.non_usd_companies(conn, [company_id]).get(company_id, "USD")
     with conn.cursor() as cur:
         cur.execute(
             """
-            select c.tag, p.start_date, p.end_date, f.value, f.filing_id, f.is_authoritative
+            select c.tag, p.start_date, p.end_date, f.value, f.filing_id, f.is_authoritative,
+                   fl.accession_number, fl.form = any(%s), fl.filing_date, fl.form, fl.period_of_report,
+                   upper(u.unit_name) = %s
             from core.fact f
             join core.concept c on c.id = f.concept_id
             join core.period p on p.id = f.period_id
+            join core.unit u on u.id = f.unit_id
+            join core.filing fl on fl.id = f.filing_id
             where f.company_id = %s and c.taxonomy = 'us-gaap' and (c.tag = any(%s) or c.tag like %s)
               and p.start_date is not null and f.value is not null
             """,
-            (company_id, list(derived_vintage.NET_CHANGE_TAGS), f"{derived_vintage.FX_PREFIX}%"),
+            (
+                list(ANNUAL_FORMS_ALL),
+                currency,
+                company_id,
+                list(derived_vintage.NET_CHANGE_TAGS),
+                f"{derived_vintage.FX_PREFIX}%",
+            ),
         )
-        return cur.fetchall()
+        found = [
+            row
+            for row in cur.fetchall()
+            if face_column_eligible(row[9], row[10], row[2], "duration")
+        ]
+        if not found:
+            return []
+        # one read for all the filings: the elements each cash-flow statement presents (no row: not loaded)
+        cur.execute(
+            """
+            select x.accession, array_agg(distinct t.tag) filter (where not l.inpth)
+            from fsn.filing x
+            join fsn.line l on l.filing_id = x.id and l.stmt = 'CF'
+            join fsn.tag t on t.id = l.tag_id
+            where x.accession = any(%s)
+            group by x.accession
+            """,
+            (sorted({row[6] for row in found}),),
+        )
+        face = {acc: set(tags or ()) for acc, tags in cur.fetchall()}
+    rows = [
+        (*row[:6], row[0] in face[row[6]] if row[6] in face else None, *row[7:])
+        for row in found
+    ]
+    served = {(r[1], r[2], r[4]) for r in rows if r[11]}
+    return [
+        r[:9] if r[11] else (*r[:3], None, r[4], False, *r[6:9])
+        for r in rows
+        if r[11] or (r[1], r[2], r[4]) not in served
+    ]
 
 
 def _year_values(facts: dict, inputs: list, end) -> dict[str, Decimal]:
