@@ -60,6 +60,7 @@ from scrooner_pipeline.common.authority import (
     latest_complete_filing,
 )
 from scrooner_pipeline.common import instance_facts
+from scrooner_pipeline.mapper.print_gates import apply_print_gates
 from scrooner_pipeline.mapper.per_share_scale import scale_error_cell_indexes
 from scrooner_pipeline.common.polarity import apply_polarity, flip_note
 from scrooner_pipeline.common.tag_aliases import with_aliases
@@ -2265,6 +2266,9 @@ def resolve_for_company(
     # before the derived steps, so no quarter or derived cell is computed from a held value (and again after them)
     cell_hold = company_rules.rows("cell.hold").get((crow[0] or "") if crow else "")
     apply_cell_holds(cells, stats, cell_hold, periods, concept_info)
+    apply_print_gates(
+        conn, company_id, cells, stats, periods, concept_info, _grain, RULE_ID
+    )
 
     from scrooner_pipeline.mapper.derived_cells import (
         add_derived_cells,
@@ -2333,6 +2337,9 @@ def resolve_for_company(
 
     cells = _cr.authority_gate(conn, cells, stats)
     apply_cell_holds(cells, stats, cell_hold, periods, concept_info)
+    apply_print_gates(
+        conn, company_id, cells, stats, periods, concept_info, _grain, RULE_ID
+    )
     _blank_keys = {
         (b.get("canonical_concept_id"), b.get("period_id")) for b in stats["blanks"]
     }
