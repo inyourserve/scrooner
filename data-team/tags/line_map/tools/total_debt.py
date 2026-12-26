@@ -379,6 +379,38 @@ CIP_COMBINED_LB = re.compile(r'(?i)\bdebt\b[^,;]*\band other liabilit\w*[^,;]*\b
 CIP_SPLIT_SEGMENTS = re.compile(r'^ConsolidatedEntities=\w*VariableInterestEntit\w*PrimaryBeneficiary;$')
 
 
+# X265 (placement of printed debt lines, verifier 0f9d0a165): the filing's structure places the line.
+# 'Related-party convertible notes and accrued interest' (ImmunityBio) is a note line carrying its interest, not an interest line.
+NOTE_WITH_INTEREST = re.compile(r'(?i)(\b(?:notes?|loans?|debt|borrowings?)\b[^,;]*?)\s+and accrued interest(?: payable)?\b')
+# a debt line the balance sheet carries at fair value ('Debt, at fair value' Apollo; '10% senior secured notes - at fair value' CBL;
+# 'Related-party convertible note payable, at fair value' ImmunityBio) is the carried amount, not a fair-value disclosure
+AT_FAIR_VALUE_LB = re.compile(r'(?i)\bat fair value\b')
+FAIR_VALUE_DEBT_NOUN = re.compile(r'(?i)\b(debt|debentures|borrowings?|notes|notes? payable|loans? payable|term loans?)\b')
+NOT_NOTE_TOTAL = re.compile(r'FairValue|Securit|Receivable|Face|Gross|Maturit|Repayment')
+
+
+def carried_at_fair_value(l):
+    lb = PARENS.sub(' ', l['lb'])
+    return bool(AT_FAIR_VALUE_LB.search(lb) and FAIR_VALUE_DEBT_NOUN.search(lb) and not NOT_BORROWING_LB.search(lb)
+                and not AFFIL.match(l['tag']) and not REPO.match(l['tag']))
+
+
+def cross_axis_members(facts, presented, tag, col):
+    """[(axis, member, value)] of a face line whose presented members sit on two or more axes, each member on one only
+    (AMH 'Revolving credit facility and Term loan facility, net': CreditFacility=Revolving, DebtInstrument=TermLoan): different
+    parts of the line, not two views of it. The caller takes them only when their sum ties to a printed total."""
+    hit = [(axis, m, v) for axis, by in sorted((facts.get((tag, col)) or {}).items()) for m, v in sorted(by.items()) if m in presented]
+    if len({a for a, _, _ in hit}) < 2 or len({m for _, m, _ in hit}) != len(hit):
+        return []
+    return hit
+
+
+def debt_note_total(column_values, target):
+    """The debt element the filing reports at exactly `target` in the column: the filer's own debt note total (Pacira FY2014
+    'LongTermDebtIncludingRoyaltyInterestObligation' 103,376 = convertible notes 103,100 + royalty obligation 276)."""
+    return next((t for t, v in sorted(column_values.items()) if 'Debt' in t and not NOT_NOTE_TOTAL.search(t) and v == target), None)
+
+
 def cip_debt_part(dimensioned, col):
     """The debt elements the filing reports at `col` for its consolidated VIEs alone: [(part tag, value)] when they state one figure."""
     hit = sorted((t, seg, v) for (t, d), facts in dimensioned.items() if d == col and DEBT.match(t) and not NOTDEBT.search(t)
@@ -408,11 +440,12 @@ def run(filings, vals, flloc):
         # utilities print a CAPITALIZATION section (equity, then long-term debt) before current liabilities (NEE): a standard
         # debt-role element after the first equity line is still debt; custom lines there are not taken (equity labels)
         region += [l for l in lines if l['ln'] >= e_ln and DEBT.match(l['tag']) and (not l['custom'] or LOANS_PAYABLE_LB.search(l['lb']))]
-        cand = []; cip_lines = []; header = ''; unknown_od = []; od_payable = overdraft_in_payables(face(L, 'CF'))
+        cand = []; cip_lines = []; header = ''; vie_section = set(); unknown_od = []; od_payable = overdraft_in_payables(face(L, 'CF'))
         for l in region:
             if l['tag'].endswith('Abstract'): header = l['lb']
             elif l['val'] is None and not l['custom']: pass
             if l['val'] is None and l['tag'].endswith('Abstract'): continue
+            if VIE_WORD.search(header) and not re.search(r'(?i)exclud|other than|including', header): vie_section.add(l['ln'])
             od = None if l['tag'].endswith(('Abstract', 'Member')) or not a_ln < l['ln'] < e_ln else overdraft_kind(l, od_payable)
             if od:
                 if od == 'bank': cand.append((l, f"bank overdraft, a short-term borrowing ('{l['lb']}')"))
@@ -422,7 +455,10 @@ def run(filings, vals, flloc):
                 cip_lines.append(l); continue
             if not l['tag'].endswith(('Abstract', 'Member')) and a_ln < l['ln'] < e_ln and royalty_sale_debt(l['lb'], l['tag']) and not REPO.match(l['tag']):
                 cand.append((l, f"{SALE_WHY}: a liability for a sale of future royalties or revenue ('{l['lb']}')")); continue
-            if l['tag'].endswith('Abstract') or NOTDEBT.search(l['tag'] + ' ' + l['lb']): continue
+            if not l['tag'].endswith(('Abstract', 'Member')) and a_ln < l['ln'] < e_ln and carried_at_fair_value(l):
+                cand.append((l, f"debt carried at fair value on the balance sheet ('{l['lb']}')")); continue
+            noted = NOTE_WITH_INTEREST.sub(r'\1', l['lb'])
+            if l['tag'].endswith('Abstract') or NOTDEBT.search(l['tag'] + ' ' + noted): continue
             if DEBT.match(l['tag']): cand.append((l, 'debt-role tag'))
             elif secured_securitization(l):
                 cand.append((l, f"securitization accounted for as a secured borrowing ('{l['lb']}')"))
@@ -432,7 +468,7 @@ def run(filings, vals, flloc):
                 cand.append((l, 'debt from affiliates/related parties: the own label names debt'))   # TMUS 'Long-term debt to affiliates'
             elif a_ln < l['ln'] < e_ln and SECURED_OBLIGATION_LB.match(l['lb']):
                 cand.append((l, f"collateralized obligation: an other secured financing ('{l['lb']}', ruling 2026-12-26)"))
-            elif l['custom'] and (LABEL_DEBT.search(l['lb']) or LABEL_DEBT.search(header)) and not re.search(r'(?i)interest|operating', l['lb'] + ' ' + l['tag']):
+            elif l['custom'] and (LABEL_DEBT.search(l['lb']) or LABEL_DEBT.search(header)) and not re.search(r'(?i)interest|operating', noted + ' ' + l['tag']):
                 cand.append((l, 'custom line, debt label' + ('' if LABEL_DEBT.search(l['lb']) else f" (under header '{header}')")))
             elif related_note(l):
                 cand.append((l, f"X239: note or loan of a related party ('{l['lb']}')"))
@@ -504,6 +540,14 @@ def run(filings, vals, flloc):
                 parts = []
                 if v is None and l['ln'] < e_ln and l['tag'] not in by_member and (DEBT.match(l['tag']) or LABEL_DEBT.search(NET_OF_DEBT_COSTS.sub('', l['lb'])) or vie_debt(l['lb']) or related_note(l) or royalty_sale_debt(l['lb'], l['tag']) or secured_securitization(l) or overdraft_kind(l, od_payable) == 'bank'):
                     parts = member_parts(dims, presented, l['tag'], col)
+                    across = [] if parts else cross_axis_members(dims, presented, l['tag'], col)
+                    if across:
+                        printed = lambda t: onbs[t]['val'] if kind == 'own' and t in onbs else vv[col].get(t)
+                        union = lambda t: cross_axis_members(dims, presented, t, col) or segment_splits(dimensioned, t, col)
+                        total_of = segment_tie(arcs, l['tag'], printed, union, lambda t: (t, col) in seen_facts)
+                        if total_of:
+                            parts = [(f"{l['tag']}[{a}={m}]", x) for a, m, x in across]
+                            flags.append(f"members of '{l['lb']}' on two axes tie to {total_of}")
                 split = segment_splits(dimensioned, l['tag'], col) if v is None else []
                 if any(x for _, _, x in split):
                     # a line the filing states only by segment (Ford): summed when the sum ties to a printed total, else held.
@@ -717,13 +761,28 @@ def run(filings, vals, flloc):
                                     tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
                                     flags='; '.join(flags + [why_not]), fl_loc=loc or ''))
                     continue
+            # a royalty obligation the filer's own debt note totals as debt is debt (ASC 470-10), badged
+            royal_lines = [(l, v) for l in region if a_ln < l['ln'] < e_ln and l['ln'] not in considered
+                           for v in [l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])]
+                           if v and royalty_lines_left_out([l], lambda _l: v, hidden)]
+            noted_total = royal_lines and nodes and debt_note_total(vv[col], sum((v for _, v, *_ in nodes), D(0)) + sum((v for _, v in royal_lines), D(0)))
+            note_badge = []
+            if noted_total:
+                for l, v in royal_lines:
+                    nodes.append((l['tag'], v, f"BS R{l['rep']}:{l['ln']}", f"royalty obligation the filer's debt note totals as debt ({noted_total} {sum((x for _, x, *_ in nodes), D(0)) + v})"))
+                    note_badge.append(l['lb'])
+            else:
+                royal_lines = []
             total = sum((v for _, v, *_ in nodes), D(0))
             face_lb = {f"BS R{l['rep']}:{l['ln']}": l['lb'] for l, _ in cand}
-            badged = [n for t, _, loc_, _ in nodes if loc_ in face_lb and (n := badge_name(face_lb[loc_], t, kind))]
+            vie_locs = {f"BS R{l['rep']}:{l['ln']}" for l, _ in cand if l['ln'] in vie_section}
+            badged = [n for t, _, loc_, _ in nodes if loc_ in face_lb
+                      and (n := badge_name(face_lb[loc_], t, kind) or (face_lb[loc_].rstrip(' :,') + ' of consolidated variable interest entities' if loc_ in vie_locs else None))]
             seg_badge = ['sum of segments of ' + ' + '.join(summed)] if summed else []
-            if badged or cip_badge or seg_badge: flags.append(vie_badge(badged + cip_badge + seg_badge))
+            if badged or cip_badge or seg_badge or note_badge: flags.append(vie_badge(badged + cip_badge + seg_badge + note_badge))
             inside = descendants(arcs, {t.split('[')[0] for t, *_ in nodes}, onbs)
-            left_lines = [l for l in region if a_ln < l['ln'] < liab_ln and l['ln'] not in considered and l['tag'] not in inside]
+            left_lines = [l for l in region if a_ln < l['ln'] < liab_ln and l['ln'] not in considered and l['tag'] not in inside
+                          and l['ln'] not in {x['ln'] for x, _ in royal_lines}]
             value_of = lambda l: l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
             left, why_left = royalty_lines_left_out(left_lines, value_of, hidden), 'royalty_named_line_not_claimed'
             parents = collections.defaultdict(set)
