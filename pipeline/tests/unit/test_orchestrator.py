@@ -3756,7 +3756,7 @@ def test_connect_retries_a_connection_error_a_bounded_number_of_times(
 
     monkeypatch.setenv("DATABASE_URL", "postgresql://x/y")
     monkeypatch.delenv("SCROONER_DATABASE_URL", raising=False)
-    monkeypatch.setattr(cli.psycopg, "connect", fake)
+    monkeypatch.setattr(cli, "open_connection", fake)
     monkeypatch.setattr(cli.time, "sleep", waits.append)
     if failures == 2:
         assert isinstance(cli.connect(7), C)
@@ -3792,44 +3792,102 @@ def test_awaiting_first_annual_leaves_the_denominator_until_the_first_xbrl_annua
     assert [m.ticker for m in cohort.launch_members(lake, ms)] == ["AAA", "EEE"]
 
 
+CERTIFICATE_TABLE = (
+    "create table analytics.display_cell_certificate (id bigint generated always as identity, company_id bigint, "
+    "data_point text default 'revenue', fiscal_year int default 2024, grain text default 'FY', "
+    "sample_hash text, certified_at timestamptz, invalidated_at timestamptz)"
+)
+
+
 def test_certification_count_is_certified_over_the_launch_denominator(
     lake, tmp_path, monkeypatch, capsys
 ):
-    """certified / launch: latest verdict PASS, among launch members only. Mutations: divide by the planned members ->
-    3; count every PASS -> the awaiting EEE counts; take any PASS rather than the latest -> BBB counts; drop the report
-    line -> the report assert fails."""
+    """Among launch members whose latest verdict is PASS: AAA certified (its replaced certificate is invalidated, the
+    newer one whole), FFF partial, GGG and JJJ withdrawn (every cell invalidated), HHH (no certificate rows), III (another
+    sample hash) and KKK (old certificate withdrawn, the new PASS not loaded) without a loaded certificate. LLL (PASS row with no sha) too. Mutations:
+    count every PASS -> EEE counts; take any PASS rather than the latest -> BBB counts; look at every certificate ->
+    AAA drops; drop the sha match -> III and KKK move; treat all invalidated as partial -> GGG, JJJ move."""
+    passing = ["AAA", "FFF", "GGG", "HHH", "III", "JJJ", "KKK", "LLL"]
+    ids = dict(zip(passing, [1, 7, 8, 9, 10, 11, 12, 13]))
+    sha = {t: t[0].lower() * 64 for t in passing}
+    sha["LLL"] = ""  # a PASS row without a coverage sha, and no certificate
     src = tmp_path / "u.csv"
     src.write_text(
         "rank,company_id,cik,ticker,excluded\n"
         "1,1,111,AAA,\n2,2,222,BBB,\n3,5,555,EEE,\n4,6,666,GONE,excluded:dormant: x\n"
+        + "".join(f"{n},{ids[t]},{ids[t]},{t},\n" for n, t in enumerate(passing[1:], 5))
     )
     monkeypatch.setenv("TOP100_RANK_SOURCE", str(src))
     reg = tmp_path / certify_status.REGISTRY
     reg.parent.mkdir(parents=True)
     reg.write_text(
         "ticker,date,verdict,coverage_sha256\n"
-        "AAA,2026-12-01,PASS,a\nBBB,2026-12-01,PASS,b\nBBB,2026-12-02,FAIL,c\nEEE,2026-12-01,PASS,d\n"
-        "GONE,2026-12-01,PASS,e\n"
+        "BBB,2026-12-01,PASS,b\nBBB,2026-12-02,FAIL,c\nEEE,2026-12-01,PASS,d\nGONE,2026-12-01,PASS,e\n"
+        + "".join(f"{t},2026-12-01,PASS,{sha[t]}\n" for t in passing)
     )
     lake.execute("insert into core.company values (5,'555','EEE')")
+    lake.execute("create schema analytics")
+    lake.execute(CERTIFICATE_TABLE)
     lake.execute("alter table fsn.filing add column company_id bigint")
     lake.execute("delete from fsn.filing")
     lake.execute(
         "insert into fsn.filing (id, company_id, cik, accession) values (900,1,'111','a'),(901,2,'222','b')"
     )
+    for n, t in enumerate(passing[1:]):
+        lake.execute(
+            "insert into core.company values (%s,%s,%s)", (ids[t], str(ids[t]), t)
+        )
+        lake.execute(
+            "insert into fsn.filing (id, company_id, cik, accession) values (%s,%s,%s,%s)",
+            (910 + n, ids[t], str(ids[t]), t),
+        )
+    # (ticker, sample hash, certified_at, invalidated)
+    for t, sample, at, invalid in [
+        ("AAA", "old", "2026-12-01", True),
+        ("AAA", sha["AAA"], "2026-12-20", False),
+        ("FFF", sha["FFF"], "2026-12-21", False),
+        ("FFF", sha["FFF"], "2026-12-21", True),
+        ("GGG", sha["GGG"], "2026-12-21", True),
+        ("GGG", sha["GGG"], "2026-12-21", True),
+        ("III", "z" * 64, "2026-12-21", False),
+        ("JJJ", sha["JJJ"], "2026-12-21", True),
+        ("KKK", "old", "2026-12-01", True),
+    ]:
+        lake.execute(
+            "insert into analytics.display_cell_certificate (company_id, sample_hash, certified_at, invalidated_at)"
+            " values (%s,%s,%s,case when %s then now() end)",
+            (ids[t], sample, at, invalid),
+        )
     got = cohort.certification_count(lake, tmp_path)
     assert got == {
         "certified": 1,
-        "launch": 2,
+        "partial": 1,
+        "withdrawn": 2,
+        "unloaded": 4,
+        "launch": 9,
         "awaiting_first_annual": 1,
         "excluded": 1,
     }
-    monkeypatch.setattr(cohort, "certification_count", lambda conn: got)
+    # a shown cell the weekly re-check found uncovered makes the whole certificate partial, for its own sha only
+    regressions = reg.parent / "regressions"
+    regressions.mkdir()
+    for sample, expected in (("0" * 64, (1, 1)), (sha["AAA"], (0, 2))):
+        (regressions / "AAA-2026-12-28.md").write_text(
+            f"- certified coverage sha256: `{sample}`\n- uncovered cell: `revenue|2026-12-31|FY`\n"
+        )
+        again = cohort.certification_count(lake, tmp_path)
+        assert (again["certified"], again["partial"]) == expected
+    # four different numbers, so a line printing another line's count fails
+    shown = {**got, "certified": 1, "partial": 2, "withdrawn": 3, "unloaded": 5}
+    monkeypatch.setattr(cohort, "certification_count", lambda conn: shown)
     monkeypatch.setattr(certify_status, "sync", lambda *a: {})
     assert orchestrator_cli.cmd_report(None, lake) == 0
     assert (
-        "certified companies: 1 / 2 (launch denominator; awaiting first annual 1, excluded 1)"
-        in capsys.readouterr().out
+        "certified companies: 1 / 9 (launch denominator; awaiting first annual 1, excluded 1)\n"
+        "partially certified companies: 2 (some cell certificates withdrawn or shown cells uncovered, "
+        "not counted as certified)\n"
+        "withdrawn companies: 3 (every cell certificate withdrawn; awaiting re-certification)\n"
+        "PASS without a loaded certificate: 5\n" in capsys.readouterr().out
     )
 
 
@@ -3845,6 +3903,8 @@ def test_orchestrator_report_runs_with_only_database_url(
     conn.execute("create schema core")
     conn.execute("create table core.company (id bigint primary key, cik text)")
     conn.execute("alter table fsn.filing add column company_id bigint")
+    conn.execute("create schema analytics")
+    conn.execute(CERTIFICATE_TABLE)
     src = Path(__file__).parents[2] / "src"
     r = subprocess.run(
         [sys.executable, "-m", "scrooner_pipeline.orchestrator", "report"],
@@ -3856,6 +3916,9 @@ def test_orchestrator_report_runs_with_only_database_url(
     )
     assert r.returncode == 0, r.stderr[-3000:]
     assert "certified companies: 0 / 0 (launch denominator" in r.stdout
+    assert "partially certified companies: 0 (" in r.stdout
+    assert "withdrawn companies: 0 (" in r.stdout
+    assert "PASS without a loaded certificate: 0" in r.stdout
 
 
 def test_excluded_by_reason_groups_the_rank_source_and_skips_keep(
@@ -4104,27 +4167,45 @@ def test_stale_rule_companies_read_in_chunks_equal_the_one_statement_scan(
     assert usage.open_verdict_companies() == opened and len(opened) > 2
 
 
-def test_db_rule_usage_reads_cell_proof_in_chunks_and_not_at_all_for_a_rules_file(
-    lake, monkeypatch
-):
-    """A '*' rules-file event scanned all of cell_proof in one statement under 120 s. Mutations: drop the RULE_FILE skip;
-    stop after the first chunk; drop the company_tag_map read."""
+def _rule_usage_tables(lake):
+    """cell_proof for companies 101-106, company_tag_map naming 'perimeter' on 107 (and a file name, never recorded live)."""
     lake.execute("create schema if not exists analytics")
     lake.execute(
         "create table analytics.cell_proof (id bigserial primary key, company_id bigint, checks jsonb);"
         "create table analytics.company_tag_map (company_id bigint, rule_id text);"
     )
     lake.execute(
-        "insert into core.company (id, cik) select n, 'c' || n from generate_series(101, 107) n"
+        "insert into core.company (id, cik) select n, '900' || n from generate_series(101, 107) n"
     )
     for n in range(101, 107):
         lake.execute(
             "insert into analytics.cell_proof (company_id, checks) values (%s, %s::jsonb)",
             (n, json.dumps({"rules": {"perimeter": 1} if n % 2 else {"other": 1}})),
         )
-    lake.execute(
-        "insert into analytics.company_tag_map values (107, 'perimeter'), (102, 'roles.csv')"
-    )
+    lake.execute("insert into analytics.company_tag_map values (107, 'perimeter')")
+
+
+class _Spy:
+    """The connection, recording every statement."""
+
+    def __init__(self, conn, seen):
+        self.conn, self.seen = conn, seen
+
+    def execute(self, sql, params=None):
+        self.seen.append(sql)
+        return self.conn.execute(sql, params)
+
+    def __getattr__(self, name):
+        return getattr(self.conn, name)
+
+
+def test_db_rule_usage_reads_cell_proof_in_chunks_and_nothing_for_a_rules_file(
+    lake, monkeypatch
+):
+    """A '*' rules-file event scanned cell_proof, then company_tag_map (no rule_id index), once per file and both ran
+    into the statement_timeout. Mutations: drop the RULE_FILE return; stop after the first chunk; drop the
+    company_tag_map read."""
+    _rule_usage_tables(lake)
     old = """select distinct c.cik from analytics.cell_proof p join core.company c on c.id = p.company_id
              where p.checks->'rules' ? %s
              union
@@ -4132,21 +4213,43 @@ def test_db_rule_usage_reads_cell_proof_in_chunks_and_not_at_all_for_a_rules_fil
              where m.rule_id = %s"""
     monkeypatch.setattr(planner, "PROOF_CHUNK", 2)
     seen: list[str] = []
-
-    class Spy:
-        def execute(self, sql, params=None):
-            seen.append(sql)
-            return lake.execute(sql, params)
-
-    usage = planner.DbRuleUsage(Spy())
-    for rule in ("perimeter", "other", "roles.csv", "nobody@1"):
+    usage = planner.DbRuleUsage(_Spy(lake, seen))
+    for rule in ("perimeter", "other", "nobody@1"):
         same = sorted(r[0] for r in lake.execute(old, (rule, rule)).fetchall()) or None
         assert usage.companies(rule) == same
-    assert usage.companies("perimeter") == ["c101", "c103", "c105", "c107"]
+    assert usage.companies("perimeter") == ["900101", "900103", "900105", "900107"]
     seen.clear()
-    assert usage.companies("roles.csv") == ["c102"]
+    assert usage.companies("roles.csv") is None
     assert usage.companies("extract_families.txt") is None
-    assert not [q for q in seen if "cell_proof" in q]
+    assert not seen
+
+
+def test_a_plan_reads_company_tag_map_at_most_once(lake):
+    """Mutations: drop the cache; query per rule. A plan of rules-file events only reads it not at all."""
+    _rule_usage_tables(lake)
+    seen: list[str] = []
+    usage = planner.DbRuleUsage(_Spy(lake, seen))
+    for n, rule in enumerate(("roles.csv", "filing_read_cells.csv")):
+        store.emit_event(
+            lake,
+            cik="*",
+            cause="rule_version",
+            versions={"rule": rule, "range": str(n)},
+            source="git",
+        )
+    assert planner.plan_events(lake, usage).unscoped == 2
+    assert not [q for q in seen if "company_tag_map" in q]
+    for rule in ("perimeter", "other", "nobody@1"):
+        store.emit_event(
+            lake,
+            cik="*",
+            cause="rule_version",
+            versions={"rule": rule},
+            source="git",
+        )
+    report = planner.plan_events(lake, usage)
+    assert (report.events, report.unscoped) == (3, 1)
+    assert len([q for q in seen if "company_tag_map" in q]) == 1
 
 
 def test_a_failing_plan_events_still_sweeps_and_then_fails_the_plan(

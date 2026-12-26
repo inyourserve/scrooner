@@ -132,6 +132,11 @@ def limiter(
     share = runner_rate()
     if share is not None:
         rate = min(rate, share)
+    # SCROONER_SEC_JOB_MAX_RPS: an extra per-job cap. It only lowers the rate and, unlike a static share, keeps the job
+    # behind the cross-runner gate.
+    cap = (os.environ.get("SCROONER_SEC_JOB_MAX_RPS") or "").strip()
+    if cap:
+        rate = min(rate, float(cap))
     if rate <= 0:
         raise ValueError("SEC rate must be positive")
     cls = SharedSecLimiter if uses_shared_gate() else CrossProcessRateLimiter

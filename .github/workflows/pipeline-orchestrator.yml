@@ -129,6 +129,12 @@ jobs:
         with:
           name: orchestrator-superseded
           path: superseded.txt
+      - name: Heavy database gate
+        if: steps.wait.outputs.superseded != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAVY_GUARD_SELF: pipeline-orchestrator.yml
+        run: scripts/ci/heavy_job_guard.sh gate 330
       # resolved after the waits, then used by every job below: the run's jobs cannot run different code
       - name: Resolve the one sha this run uses
         id: sha

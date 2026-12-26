@@ -51,6 +51,7 @@ import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from collections.abc import Sequence
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -205,14 +206,45 @@ def registry_rows(root: Path = ROOT) -> list[Row]:
     return out
 
 
+_SCOPE = re.compile(r"^- withdrawal scope: `(cells|company|none)`$", re.MULTILINE)
+_REASON = re.compile(r"^- withdrawal reason: `([a-z_]+)`", re.MULTILINE)
+_CELL = re.compile(
+    r"^- withdraw cell: `([a-z0-9_]+)\|(\d{4}-\d{2}-\d{2})\|([A-Z]+)`$", re.MULTILINE
+)
+
+
+def certified_sha(path: Path, text: str) -> str:
+    hit = _CERTIFIED_SHA.search(text)
+    if hit is None:
+        raise ValueError(f"{path}: no certified coverage sha256 line")
+    return hit[1]
+
+
+def parse_withdrawal(text: str) -> tuple[str, str, list[tuple[str, str, str]]] | None:
+    """(scope, reason, cells) of a regression file; None for one written before per-cell withdrawal (whole company)."""
+    scope = _SCOPE.search(text)
+    if scope is None:
+        return None
+    reason, cells = _REASON.search(text), _CELL.findall(text)
+    if reason is None or (scope[1] == "cells") != bool(cells):
+        raise ValueError(f"regression file: scope {scope[1]} with {len(cells)} cells")
+    return scope[1], reason[1], cells
+
+
 def regression_rows(root: Path = ROOT) -> list[Row]:
     """One CERT_WITHDRAWAL row per ticker whose weekly re-check regression still stands: the registry's latest row is a
-    PASS on the certified sha the file names, dated no later than the file. A new verdict or a new certificate ends it."""
+    PASS on the certified sha the file names, dated no later than the file. A new verdict or a new certificate ends it.
+    A certificate withdrawn whole before per-cell withdrawal (a file of this sha with no scope line) keeps that row:
+    it is not restored and gets no second one."""
     latest_file: dict[str, tuple[str, Path]] = {}
+    legacy: dict[tuple[str, str], Path] = {}
     for f in sorted((root / REGRESSIONS).glob("*.md")):
         m = _REGRESSION_FILE.fullmatch(f.name)
         if m:
             latest_file[m[1]] = (m[2], f)  # sorted by name: the later date wins
+            text = f.read_text(encoding="utf-8")
+            if parse_withdrawal(text) is None:
+                legacy[(m[1], certified_sha(f, text))] = f
     if not latest_file:
         return []
     registry = registry_check.latest_registry(
@@ -220,28 +252,40 @@ def regression_rows(root: Path = ROOT) -> list[Row]:
     )
     out = []
     for t, (day, f) in sorted(latest_file.items()):
-        hit = _CERTIFIED_SHA.search(f.read_text(encoding="utf-8"))
-        if hit is None:
-            raise ValueError(f"{f}: no certified coverage sha256 line")
+        text = f.read_text(encoding="utf-8")
+        sha = certified_sha(f, text)
+        plan = parse_withdrawal(text)
         reg = registry.get(t)
         if (
             reg is None
             or reg["verdict"].strip().upper() != "PASS"
-            or reg["coverage_sha256"].strip() != hit[1]
+            or reg["coverage_sha256"].strip() != sha
             or day < reg["date"]
         ):
             continue
+        reason, affected = "RECHECK_REGRESSION", 1
+        done = "the whole certificate withdrawn"
+        if (t, sha) in legacy:
+            f = legacy[(t, sha)]
+        elif plan is not None:
+            scope, reason, cells = plan
+            if scope == "cells":
+                affected, done = len(cells), f"{len(cells)} cell(s) withdrawn"
+            elif scope == "none":
+                affected = len(registry_check.UNCOVERED_CELL.findall(text))
+                done = f"{affected} shown cell(s) without a certificate, none withdrawn"
         rel = f"{REGRESSIONS}/{f.name}"
         out.append(
             Row(
-                idempotency_key=f"CERT_WITHDRAWAL|{t}|RECHECK_REGRESSION|{hit[1]}",
+                idempotency_key=f"CERT_WITHDRAWAL|{t}|{reason}|{sha}",
                 kind="CENSUS_FAIL",
-                cell_key=f"{t}|RECHECK_REGRESSION",
-                root_cause_family="cert_withdrawal:RECHECK_REGRESSION",
+                cell_key=f"{t}|{reason}",
+                root_cause_family=f"cert_withdrawal:{reason}",
+                cells_affected=affected,
                 owner_lane="approver",
                 ticker=t,
-                detail=f"weekly certified re-check {day}: the certified company no longer passes",
-                source_sha=hit[1],
+                detail=f"weekly certified re-check {day}: {reason}, {done}",
+                source_sha=sha,
                 source_path=rel,
                 evidence_locator=rel,
                 judge_version=RECHECK_JUDGE,
@@ -372,6 +416,12 @@ def refused_rows(root: Path = ROOT) -> list[Row]:
 
 
 def close_refused(conn, root: Path, rows: list[Row]) -> int:
+    """_close_refused in its own transaction."""
+    with _transaction(conn):
+        return _close_refused(conn, root, rows)
+
+
+def _close_refused(conn, root: Path, rows: list[Row]) -> int:
     """Close the drain's rows the ledger no longer lists (the company passed the gate, or a new rules release retries it).
     Without the ledger file nothing is closed."""
     if not (root / refusals.LEDGER).is_file():
@@ -388,7 +438,6 @@ def close_refused(conn, root: Path, rows: list[Row]) -> int:
             (SYNC_CLOSE_RULE, SYNC_CLOSE_TEST, REFUSED_PREFIX, keep),
         )
         n = cur.rowcount
-    conn.commit()
     return n
 
 
@@ -437,7 +486,7 @@ COMPANY_BATCH = 25
 READ_BUDGET_S = 1200
 # wall-clock cap of one whole sync (file reads, live reads, upsert): below the 45 minutes of the jobs that run it. An overrun
 # never moves the watermark, so the next run reads the same companies again (the upsert is idempotent; on the orchestrator's
-# autocommit connection chunks already written stay).
+# autocommit connection too nothing is written).
 SYNC_BUDGET_S = 2400
 # incremental sync: at most this many changed companies per run, oldest change first, so every run finishes and the next one
 # takes the rest (about 1 s of server time per large company on a loaded database)
@@ -938,10 +987,26 @@ def _params(r: Row) -> dict:
     return {k: getattr(r, k) for k in COLUMNS}
 
 
+@contextmanager
+def _transaction(conn, *, rollback: bool = False):
+    """One explicit transaction on either kind of connection. On an autocommit connection (the orchestrator's) there is none
+    otherwise: SET LOCAL is a no-op there and every statement commits by itself. A non-autocommit connection is committed
+    (or rolled back) at the end, as these functions always did."""
+    with conn.transaction(force_rollback=rollback):
+        yield
+    if not conn.autocommit:
+        conn.rollback() if rollback else conn.commit()
+
+
 def load(
     conn, rows: list[Row], apply: bool, deadline: float | None = None
 ) -> dict[str, int]:
     """Upsert rows in chunks inside one transaction. Dry run: count new vs existing, roll back, write nothing."""
+    with _transaction(conn, rollback=not apply):
+        return _load(conn, rows, apply, deadline)
+
+
+def _load(conn, rows: list[Row], apply: bool, deadline: float | None) -> dict[str, int]:
     keys = [r.idempotency_key for r in rows]
     with conn.cursor() as cur:
         cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
@@ -954,10 +1019,6 @@ def load(
             for i in range(0, len(rows), CHUNK):
                 check_budget(deadline)
                 cur.executemany(UPSERT, [_params(r) for r in rows[i : i + CHUNK]])
-    if apply:
-        conn.commit()
-    else:
-        conn.rollback()
     return {"rows": len(rows), "new": len(rows) - existing, "existing": existing}
 
 
@@ -969,6 +1030,14 @@ SYNC_CLOSE_TEST = "pipeline/tests/unit/test_exception_queue.py"
 
 
 def sync_closed(
+    conn, rows: list[Row], company_ids: Sequence[int] | None = None
+) -> dict[str, int]:
+    """_sync_closed in its own transaction."""
+    with _transaction(conn):
+        return _sync_closed(conn, rows, company_ids)
+
+
+def _sync_closed(
     conn, rows: list[Row], company_ids: Sequence[int] | None = None
 ) -> dict[str, int]:
     """Close open rows of the file-built kinds whose key the current sources no longer list (a drill proposal closed in
@@ -1016,7 +1085,6 @@ def sync_closed(
                 (SYNC_CLOSE_RULE, SYNC_CLOSE_TEST, kind, present[kind]),
             )
             out[kind] = cur.rowcount
-    conn.commit()
     return out
 
 
@@ -1081,6 +1149,11 @@ def changed_companies(
 
 
 def write_watermark(conn, mark: datetime) -> None:
+    with _transaction(conn):
+        _write_watermark(conn, mark)
+
+
+def _write_watermark(conn, mark: datetime) -> None:
     """One ops.pipeline_event row, written already planned so the orchestrator's planner never takes it as an event."""
     versions = {WATERMARK_KEY: mark.isoformat()}
     with conn.cursor() as cur:
@@ -1091,7 +1164,6 @@ def write_watermark(conn, mark: datetime) -> None:
             "on conflict (cik, cause, versions_hash) do nothing",
             (json.dumps(versions), versions_hash(versions), WATERMARK_SOURCE),
         )
-    conn.commit()
 
 
 # --- Orphaned display state: canonical_fact rewritten, display state not rebuilt ---------------------------------------
@@ -1130,20 +1202,18 @@ def orphan_sync(
 ) -> dict:
     """Check `company_ids` (None: every company) in batches; open or reopen a queue row per blank company and close the
     rows of checked companies that are whole again. Returns {checked, companies: [ids]}. Commits."""
-    with conn.cursor() as cur:
+    with _transaction(conn), conn.cursor() as cur:
         cur.execute(ORPHAN_READY_SQL)
         if not cur.fetchone()[0]:
-            conn.rollback()
             return {"checked": 0, "companies": []}
         if company_ids is None:
             cur.execute("select id from core.company order by id")
             company_ids = [r[0] for r in cur.fetchall()]
-    conn.rollback()
     ids, found = sorted(set(company_ids)), []
     for i in range(0, len(ids), ORPHAN_BATCH):
         check_budget(deadline)
         batch = ids[i : i + ORPHAN_BATCH]
-        with conn.cursor() as cur:
+        with _transaction(conn), conn.cursor() as cur:
             cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
             cur.execute(ORPHAN_SQL, {"ids": batch})
             rows = [
@@ -1189,7 +1259,6 @@ def orphan_sync(
                     ],
                 ),
             )
-        conn.commit()
         found += [r.company_id for r in rows]
     return {"checked": len(ids), "companies": found}
 
@@ -1204,33 +1273,39 @@ def sync(
     on_rows=None,
 ) -> dict:
     """The event-driven refresh: load the sources (upsert; a reappearing cell reopens) then close what they no longer list.
-    Incremental unless `full`; the watermark moves only after the load and the close have committed."""
+    Incremental unless `full`. Explicit transactions, on an autocommit connection too: the reads (so their SET LOCAL
+    timeout applies), load and close together (all or nothing), the orphan check one batch at a time, and the watermark
+    last, so it moves only after everything before it has committed."""
     deadline = None if budget_s is None else time.monotonic() + budget_s
-    state = read_watermark(conn)
-    ids, mark = None, None
-    scope: dict[str, object] = {"mode": "full"}
-    if state is not None:
-        start, since = state
-        if full:
-            mark = start - WATERMARK_OVERLAP
-        else:
-            ids, mark, changed = changed_companies(
-                conn, since or start - FIRST_LOOKBACK, start, deadline=deadline
-            )
-            scope = {
-                "mode": "incremental",
-                "since": (since or start - FIRST_LOOKBACK).isoformat(),
-                "no_watermark": since is None,
-                "changed": changed,
-                "synced": len(ids),
-            }
-    rows = build(root, extra, conn, restate_source, company_ids=ids, deadline=deadline)
+    with _transaction(conn):
+        state = read_watermark(conn)
+        ids, mark = None, None
+        scope: dict[str, object] = {"mode": "full"}
+        if state is not None:
+            start, since = state
+            if full:
+                mark = start - WATERMARK_OVERLAP
+            else:
+                ids, mark, changed = changed_companies(
+                    conn, since or start - FIRST_LOOKBACK, start, deadline=deadline
+                )
+                scope = {
+                    "mode": "incremental",
+                    "since": (since or start - FIRST_LOOKBACK).isoformat(),
+                    "no_watermark": since is None,
+                    "changed": changed,
+                    "synced": len(ids),
+                }
+        rows = build(
+            root, extra, conn, restate_source, company_ids=ids, deadline=deadline
+        )
     if on_rows:
         on_rows(rows)
-    loaded = load(conn, rows, apply=True, deadline=deadline)
-    closed = sync_closed(conn, rows, ids)
-    if n := close_refused(conn, root, rows):
-        closed["DEAD_LETTER"] = n
+    with _transaction(conn):
+        loaded = _load(conn, rows, True, deadline)
+        closed = _sync_closed(conn, rows, ids)
+        if n := _close_refused(conn, root, rows):
+            closed["DEAD_LETTER"] = n
     # incremental: the changed companies only; the daily `orphans` command checks every company
     orphans = orphan_sync(conn, ids, deadline)
     if mark is not None:

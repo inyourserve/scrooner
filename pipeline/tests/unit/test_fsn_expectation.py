@@ -169,3 +169,122 @@ def test_the_plan_job_can_read_the_stored_payloads():
     env = job.split("\n    steps:\n", 1)[0]
     for name in ("SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SEC_USER_AGENT"):
         assert f"{name}: ${{{{ secrets.{name} }}}}" in env
+
+
+def test_a_company_the_cohort_never_plans_still_gets_a_reason_per_filing(db):
+    out = classify(
+        db,
+        not_planned={CIK: "excluded:no_statement_template"},
+        load=PAYLOAD.__getitem__,
+    )
+    assert (out["no_xbrl"], out["not_planned"], out["expected"]) == (2, 2, 0)
+    rows = db.execute(
+        "select cell_key, close_evidence from ops.exception_queue where root_cause_family = 'ingest:company_not_planned'"
+        " order by cell_key"
+    ).fetchall()
+    assert [r[0] for r in rows] == ["filing:excluded", "filing:has-xbrl"]
+    assert "no_statement_template" in rows[0][1]
+    assert classify(db, not_planned={CIK: "x"})["not_planned"] == 0  # read once
+    # the exclusion lifted: the filing with XBRL is asked for again
+    assert producers.new_filings(db, MEMBERS) == 1
+    assert asked(db) == [["has-xbrl"]]
+
+
+def test_producers_classify_the_retired_companies(db):
+    out = producers.classify_expectations(
+        db, [], load=PAYLOAD.__getitem__, not_planned={CIK: "r"}
+    )
+    assert out["no_xbrl"] == 2
+
+
+def test_older_pages_from_an_earlier_fetch_are_read(db):
+    db.execute(
+        "insert into raw.sec_submissions (cik, fetched_at, source_url, sha256, storage_path, http_status)"
+        " values (%s, '2026-12-20', 'u', 'sha-new', 'later/base', 200)",
+        (CIK,),
+    )
+    payload = {**PAYLOAD, "later/base": PAYLOAD["base"]}
+    # the newest fetch holds only the recent file; the page stored before it still counts
+    assert classify(db, load=payload.__getitem__)["no_xbrl"] == 2
+    assert db.execute(
+        "select source_path from ops.exception_queue where cell_key = 'filing:no-xbrl'"
+    ).fetchone() == ("later/base",)
+
+
+def test_a_filing_no_payload_lists_gets_its_own_reason_and_stays_expected(db):
+    empty = {"base": {"filings": {"recent": {}}}, "page": {}}
+    out = classify(db, load=empty.__getitem__)
+    assert (out["not_listed"], out["expected"], out["no_xbrl"]) == (4, 4, 0)
+    open_rows = (
+        "select count(*) from ops.exception_queue where closed_at is null"
+        " and root_cause_family = 'ingest:not_in_submissions'"
+    )
+    assert db.execute(open_rows).fetchone() == (4,)
+    assert producers.new_filings(db, MEMBERS) == 1  # still asked for
+    cid = db.execute("select id from core.company").fetchone()[0]
+    db.execute(
+        "insert into fsn.filing (company_id, accession, cik, form, period, filed, fsn_set)"
+        " values (%s, 'has-xbrl', %s, '10-Q', '2025-06-30', '2025-07-31', '2025q3')",
+        (cid, CIK),
+    )
+    classify(db, load=empty.__getitem__)
+    assert db.execute(open_rows).fetchone() == (3,)
+
+
+def _blocked(db, accession_periods):
+    """A waiting item and the company's annual reports, each (accession, payload file, period)."""
+    cid = db.execute("select id from core.company").fetchone()[0]
+    raw = db.execute("select id from raw.sec_submissions limit 1").fetchone()[0]
+    for accession, period in accession_periods:
+        db.execute(
+            "insert into core.filing (company_id, accession_number, form, filing_date, period_of_report,"
+            " raw_submission_id) values (%s, %s, '10-K', %s, %s, %s)",
+            (cid, accession, period, period, raw),
+        )
+    db.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, last_error)"
+        " values (%s, 3, '{new_filing}', '{}', repeat('a', 64), 'blocked_on_ingest', 'no annual yet')",
+        (CIK,),
+    )
+
+
+def _reason(db):
+    return db.execute("select last_error from ops.work_item").fetchone()[0]
+
+
+def test_a_first_annual_without_xbrl_is_the_reason_on_the_waiting_item(db):
+    _blocked(db, [("first-10k", "2025-12-31")])
+    payload = {
+        **PAYLOAD,
+        "base": {
+            "filings": {"recent": {"accessionNumber": ["first-10k"], "isXBRL": [0]}}
+        },
+    }
+    out = producers.classify_expectations(
+        db, MEMBERS, load=payload.__getitem__, not_planned={}
+    )
+    assert out["blocked_explained"] == 1
+    assert "no XBRL" in _reason(db) and "10-K first-10k filed 2025-12-31" in _reason(db)
+    again = producers.classify_expectations(
+        db, MEMBERS, load=payload.__getitem__, not_planned={}
+    )
+    assert again["blocked_explained"] == 0
+
+
+def test_an_annual_that_can_still_land_keeps_the_waiting_reason(db):
+    _blocked(db, [("first-10k", "2024-12-31"), ("second-10k", "2025-12-31")])
+    payload = {
+        **PAYLOAD,
+        "base": {
+            "filings": {
+                "recent": {
+                    "accessionNumber": ["first-10k", "second-10k"],
+                    "isXBRL": [0, 1],
+                }
+            }
+        },
+    }
+    out = producers.classify_expectations(
+        db, MEMBERS, load=payload.__getitem__, not_planned={}
+    )
+    assert out["blocked_explained"] == 0 and _reason(db) == "no annual yet"
