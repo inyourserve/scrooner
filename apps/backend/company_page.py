@@ -123,7 +123,7 @@ peer_metrics_gated as (
 ),
 ranked_metrics as (
   select md.metric_name, mv.metric_definition_id, mv.value::text as value, mv.period_label,
-         mv.period_end::text as period_end, mv.is_null_reason,
+         mv.period_end::text as period_end, mv.is_null_reason, mv.badge,
          row_number() over (
            partition by md.metric_name
            order by (mv.period_label = 'TTM') desc, mv.period_end desc
@@ -184,14 +184,15 @@ derived_rows as (
          (case md.metric_name when 'ebitda' then 5.5 else 4.5 end)::numeric as display_order,
          case md.metric_name when 'ebitda' then 'EBITDA' else 'Free Cash Flow' end as display_label,
          ap.fiscal_year, ap.fiscal_period, ap.end_date as end_date, ap.grain,
-         mv.value::text as raw_value, md.id as metric_definition_id, company.id as company_id
+         mv.value::text as raw_value, mv.is_null_reason as held_reason, md.id as metric_definition_id,
+         company.id as company_id
   from recent_periods ap
   cross join selected_company company
   join analytics.metric_definition md on md.metric_name in ('ebitda', 'fcf')
   join analytics.metric_value mv
     on mv.company_id = company.id and mv.metric_definition_id = md.id
    and mv.period_end = ap.end_date and mv.period_label = ap.fiscal_period
-  where mv.value is not null
+  where mv.value is not null or starts_with(mv.is_null_reason, 'not yet verified')
 ),
 derived_checked as (
   select dr.*, (
@@ -212,9 +213,11 @@ derived_statement_rows as (
   select statement, display_order, display_label, fiscal_year, fiscal_period,
          end_date::text as period_end,
          case when unverified is null then raw_value end as value,
-         case when unverified is null then 'SHOWN_VALUE' else 'OPEN' end as display,
-         case when unverified is null then 'derived:calculated from verified filing lines' end as badge,
-         case when unverified is not null
+         case when unverified is null and raw_value is not null then 'SHOWN_VALUE' else 'OPEN' end as display,
+         case when unverified is null and raw_value is not null
+              then 'derived:calculated from verified filing lines' end as badge,
+         case when raw_value is null then held_reason
+              when unverified is not null
               then 'calculated from lines not yet verified: ' || replace(array_to_string(unverified, ', '), '_', ' ')
          end as reason
   from derived_checked
@@ -286,6 +289,7 @@ select
       'period_label', period_label,
       'period_end', period_end,
       'is_null_reason', is_null_reason,
+      'badge', badge,
       'open_inputs', case when rm.value is not null
         then {open_inputs_sql("company.id", "rm.metric_definition_id", "rm.period_end::date")} end
     ) order by metric_name)

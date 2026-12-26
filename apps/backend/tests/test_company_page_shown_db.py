@@ -131,3 +131,58 @@ def test_page_shows_proven_cells_and_no_raw_value(conn):
         assert lines[name]["cells"][0]["display"] == display, name
     assert page["bookValue"] is None
     assert page["quarterlyResults"]["unverified_reason"]
+
+
+@pytest.mark.integration
+def test_a_held_free_cash_flow_stays_in_the_statement_with_its_reason_code(conn):
+    c = conn
+    cid = c.execute(
+        "insert into core.company (cik, company_name) values ('0000000910', 'HELD FCF TEST') returning id"
+    ).fetchone()[0]
+    c.execute(
+        "insert into core.listing (company_id, ticker, security_type) values (%s, 'ZZHF', 'Common Stock')",
+        (cid,),
+    )
+    c.execute(
+        "insert into core.period (company_id, start_date, end_date, period_type, fiscal_year, fiscal_period) "
+        "values (%s, %s, %s, 'duration', 2025, 'FY')",
+        (cid, *FY),
+    )
+    concept = c.execute(
+        "insert into analytics.canonical_concept (name, statement, combination_mode) values "
+        "('revenue', 'income_statement', 'first_match') on conflict (name) do update set name = excluded.name returning id"
+    ).fetchone()[0]
+    c.execute(
+        "insert into analytics.statement_line (statement, display_order, display_label, canonical_concept_id) "
+        "values ('income_statement', 950, 'revenue', %s)",
+        (concept,),
+    )
+    c.execute(
+        "insert into analytics.cell_display_state (company_id, data_point, period_end, grain, display) "
+        "values (%s, 'revenue', %s, 'FY', 'OPEN')",
+        (cid, FY[1]),
+    )
+    with c.cursor() as cur:
+        cds.refresh_store_rows(cur, cid)
+    found = c.execute(
+        "select id from analytics.metric_definition where metric_name = 'fcf'"
+    ).fetchone()
+    metric = (
+        found
+        or c.execute(
+            "insert into analytics.metric_definition (metric_name, formula_description, requires_price) "
+            "values ('fcf', 'cfo - capex', false) returning id"
+        ).fetchone()
+    )[0]
+    reason = "not yet verified: mixed_vintage_inputs"
+    c.execute(
+        "insert into analytics.metric_value (company_id, metric_definition_id, period_start, period_end, "
+        "period_label, value, is_null_reason) values (%s, %s, %s, %s, 'FY', null, %s)",
+        (cid, metric, *FY, reason),
+    )
+
+    page = get_company_page_data(c, "ZZHF")
+
+    line = {x["label"]: x for x in page["cashFlow"]["lines"]}["Free Cash Flow"]
+    assert line["values"] == [None]
+    assert line["cells"][0]["display"] == "OPEN" and line["cells"][0]["reason"] == reason

@@ -540,10 +540,10 @@ def test_dbrg_net_change_in_cash_serves_the_printed_line():
     face = [_cf('LATER', [(t, i, 1) for i, t in enumerate(DBRG)])]
     flags = _flags(_derived(rows, {'LATER': DBRG}, face))
     assert 'printed_net_change=43918000|-25014000' in flags and not any(f.startswith('derived_hold:net_change') for f in flags)
-    holds, printed = derived_vintage.from_rows(rows)
-    end = date(2015, 12, 31)
-    assert derived_vintage.apply('net_change_in_cash', end, D(-25014000), None, holds, printed) == (D(43918000), None)
-    assert derived_vintage.apply('net_change_in_cash', end, D(1), None, holds, printed) == (D(1), None)   # other inputs: not this column
+    source = derived_vintage.from_rows(rows)
+    end, start = date(2015, 12, 31), date(2015, 1, 1)
+    assert derived_vintage.net_change(end, start, D(-25014000), source, [], 'FY') == (D(43918000), None)
+    assert derived_vintage.net_change(end, start, D(1), source, [], 'FY') == (D(1), derived_vintage.EXCLUDES_FX_BADGE)   # other inputs: not this column
 
 
 def test_inputs_no_one_column_prints_are_held_and_a_column_that_prints_both_is_not():
@@ -552,8 +552,9 @@ def test_inputs_no_one_column_prints_are_held_and_a_column_that_prints_both_is_n
     rows = mixed()
     flags = _flags(_derived(rows, {'LATER': {cfo: 121000000, capex: 45000000}, 'OWN': {cfo: 103000000, capex: 40000000}}))
     assert 'derived_hold:fcf:mixed_vintage_inputs' in flags
-    holds, printed = derived_vintage.from_rows(rows)
-    assert derived_vintage.apply('fcf', date(2015, 12, 31), D(81000000), None, holds, printed) == (None, 'not yet verified: mixed_vintage_inputs')
+    source = derived_vintage.from_rows(rows)
+    for period in ('FY', 'Q4'):   # a held year holds its fourth quarter too
+        assert derived_vintage.apply('fcf', date(2015, 12, 31), D(81000000), None, source, period) == (None, 'not yet verified: mixed_vintage_inputs')
     assert not _flags(_derived(mixed(), {'LATER': {cfo: 121000000, capex: 40000000}, 'OWN': {cfo: 103000000, capex: 40000000}}))
 
 
@@ -563,3 +564,125 @@ def test_a_total_cfo_with_a_capex_line_without_its_discontinued_part_is_held():
     column = {cfo: 100, DIS['cfo']: 7, capex: 40}
     rows = [_cell('cfo', 'A', 100, cfo, end='2015-12-31'), _cell('capex', 'A', 40, capex, end='2015-12-31')]
     assert 'derived_hold:fcf:mixed_perimeter_inputs' in _flags(_derived(rows, {'A': column}))
+
+
+# ---- the net-change line and FX (Dhairya pre-review of 96f9b80d8) ----
+_EXCL = 'CashAndCashEquivalentsPeriodIncreaseDecreaseExcludingExchangeRateEffect'
+_SECTIONS = {TOT['cfo']: D(100), TOT['cash_flow_investing']: D(-30), TOT['cash_flow_financing']: D(-20)}
+
+
+def _face_of(*tags):
+    return {t: (6, i) for i, t in enumerate(tags)}
+
+
+@pytest.mark.parametrize('excl', [_EXCL, 'CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseExcludingExchangeRateEffect'])
+def test_an_excluding_fx_subtotal_is_never_the_net_change(excl):
+    values = {**_SECTIONS, excl: D(50), _FX: D(-7), CHG: D(43)}
+    face = _face_of(*_SECTIONS, excl, _FX, CHG)
+    assert cell_rules.net_change_line(values, face) == (CHG, True)
+    assert cell_rules.cash_tie(values, face) == D(43) and cell_rules.printed_net_change(values, face) == D(43)
+    after = _face_of(*_SECTIONS, _FX, CHG, excl)   # the subtotal printed below the total is still not it
+    assert cell_rules.net_change_line(values, after) == (CHG, True)
+
+
+def test_a_generic_line_with_fx_printed_after_it_excludes_fx():
+    values = {**_SECTIONS, CHG: D(50), _FX: D(-7)}
+    face = _face_of(*_SECTIONS, CHG, _FX)
+    assert cell_rules.net_change_line(values, face) == (CHG, False)
+    assert cell_rules.printed_net_change(values, face) == D(43)
+    # the calc adds FX into the line: it includes FX wherever FX is printed
+    assert cell_rules.net_change_line(values, face, {(CHG, _FX)}) == (CHG, True)
+
+
+def test_printed_net_change_paths_of_one_column():
+    face = _face_of(*_SECTIONS, _EXCL, _FX)
+    assert cell_rules.printed_net_change({**_SECTIONS, _EXCL: D(50), _FX: D(-7)}, face) == D(43)   # excluding + FX line
+    assert cell_rules.printed_net_change({**_SECTIONS, _EXCL: D(50)}, _face_of(*_SECTIONS, _EXCL)) is None   # no FX line
+
+
+def test_a_column_that_does_not_tie_still_serves_its_including_fx_line():
+    column = {TOT['cfo']: 100, TOT['cash_flow_investing']: -30, TOT['cash_flow_financing']: -20, CHG: 999}
+    rows = [_cell(d, 'LATER', column[TOT[d]], TOT[d], end='2015-12-31') for d in SEC3]
+    flags = _flags(_derived(rows, {'LATER': column}, [_cf('LATER', [(t, i, 1) for i, t in enumerate(column)])]))
+    assert 'printed_net_change=999|50' in flags
+
+
+def _fact(tag, start, end, value, filing=1):
+    return (tag, date(*start), date(*end), D(value), filing)
+
+
+def test_net_change_from_the_printed_facts_for_quarters_and_uncovered_years():
+    end, start = date(2015, 12, 31), date(2015, 10, 1)
+    none = derived_vintage.Source()
+    fy, nine = _fact(CHG, (2015, 1, 1), (2015, 12, 31), 43), _fact(CHG, (2015, 1, 1), (2015, 9, 30), 30)
+    assert derived_vintage.net_change(end, start, D(20), none, [fy, nine], 'Q4') == (D(13), None)
+    assert derived_vintage.net_change(end, date(2015, 1, 1), D(50), none, [fy], 'FY') == (D(43), None)
+    excl = _fact(_EXCL, (2015, 1, 1), (2015, 12, 31), 50)
+    assert derived_vintage.net_change(end, date(2015, 1, 1), D(50), none, [excl, _fact(_FX, (2015, 1, 1), (2015, 12, 31), -7)], 'FY') == (D(43), None)
+    for facts in ([excl], [excl, _fact(_FX, (2015, 1, 1), (2015, 12, 31), -7, filing=2)], []):   # no FX from that column
+        assert derived_vintage.net_change(end, date(2015, 1, 1), D(50), none, facts, 'FY') == (D(50), 'perimeter:excludes FX effect')
+
+
+# ---- fail closed, the loader, the fourth quarter ----
+def test_without_resolver_files_every_source_cell_is_held(monkeypatch):
+    monkeypatch.setattr(derived_vintage, '_source_path', lambda: None)
+    source = derived_vintage.load('1')
+    assert source.missing
+    for metric in derived_vintage.METRIC_INPUTS:
+        assert derived_vintage.apply(metric, date(2015, 12, 31), D(1), None, source) == (None, 'not yet verified: resolver_files_missing')
+    assert derived_vintage.apply('gross_margin', date(2015, 12, 31), D(1), None, source) == (D(1), None)
+
+
+def test_load_reads_the_flags_of_one_company_from_the_resolver_files(monkeypatch, tmp_path):
+    (tmp_path / 'X.csv').write_text('cik,ticker,data_point,period_end,flags\n'
+                                    '7,X,cfo,2015-12-31,core;derived_hold:fcf:mixed_vintage_inputs;restated_year=100\n'
+                                    '7,X,capex,2016-12-31,restated_year=\n'
+                                    '8,Y,cfo,2015-12-31,derived_hold:fcf:mixed_perimeter_inputs\n')
+    monkeypatch.setattr(derived_vintage, '_source_path', lambda: tmp_path)
+    source = derived_vintage.load('0000000007')
+    assert source.holds == {('fcf', date(2015, 12, 31)): 'mixed_vintage_inputs'} and not source.missing
+    assert source.restated == {('cfo', date(2015, 12, 31)): D(100), ('capex', date(2016, 12, 31)): None}
+
+
+def test_the_resolver_marks_a_year_that_is_not_the_own_print():
+    own_rows = [_cell('cfo', 'OWN', 100000000, TOT['cfo']), _cell('capex', 'OWN', 40000000, 'P'),
+                _cell('revenue', 'LATER', 7, 'R', column='comparative')]
+    own = resolve_all.own_prints(own_rows)
+    own_rows[0].update(value=D(121000000), column='comparative')
+    out = resolve_all.mark_restated_years(own_rows, own)
+    assert [r['flags'] for r in out] == ['restated_year=100000000', '', 'restated_year=']
+
+
+MIL = 1000000
+_PERIODS = {1: (date(2015, 1, 1), date(2015, 12, 31), 'duration'), 2: (date(2015, 10, 1), date(2015, 12, 31), 'duration'),
+            3: (date(2015, 1, 1), date(2015, 3, 31), 'duration')}
+_CONCEPTS = {10: ('cfo_resolved', 'cash_flow'), 11: ('revenue_resolved', 'income_statement')}
+
+
+def _q4(fy_value, source, subtracted=frozenset()):
+    cell = lambda cid, pid, v, ids: dict(canonical_concept_id=cid, period_id=pid, value=D(v), source_fact_ids=ids)
+    cells = [cell(10, 1, fy_value * MIL, [1]), cell(10, 2, 30 * MIL, [2]), cell(10, 3, 9 * MIL, [3]), cell(11, 1, 500 * MIL, [4]), cell(11, 2, 90 * MIL, [5])]
+    stats = {'held': [], 'blanks': []}
+    n = derived_vintage.apply_q4_holds(cells, stats, source, _PERIODS, _CONCEPTS, set(subtracted))
+    return n, [(c['canonical_concept_id'], c['period_id']) for c in cells], stats
+
+
+def test_a_fourth_quarter_cut_from_a_restated_year_is_held_with_a_reason():
+    end = date(2015, 12, 31)
+    source = derived_vintage.Source(restated={('cfo', end): D(100) * MIL, ('revenue', end): D(400) * MIL})
+    n, kept, stats = _q4(121, source)
+    assert n == 1 and (10, 2) not in kept and (10, 3) in kept and (11, 2) in kept   # a printed revenue quarter is no subtraction
+    assert stats['held'] == [dict(canonical_concept_id=10, period_id=2, reason='mixed_vintage_inputs')]
+    assert stats['blanks'][0]['reason'].startswith('not yet verified') and stats['blanks'][0]['reason_code'] == 'mixed_vintage_inputs'
+    assert _q4(121, source, subtracted={5})[0] == 2
+    assert _q4(100, source)[0] == 0   # the served year is the own print: one vintage
+    assert _q4(121, derived_vintage.Source(missing=True))[0] == 1
+
+
+def test_a_q4_metric_of_a_restated_year_is_held_unless_the_served_year_is_the_own_print():
+    end = date(2015, 12, 31)
+    source = derived_vintage.Source(restated={('cfo', end): D(100) * MIL})
+    held = derived_vintage.apply('fcf', end, D(1), None, source, 'Q4', {'cfo': D(121) * MIL})
+    assert held == (None, 'not yet verified: mixed_vintage_inputs')
+    assert derived_vintage.apply('fcf', end, D(1), None, source, 'Q4', {'cfo': D(100) * MIL}) == (D(1), None)
+    assert derived_vintage.apply('fcf', end, D(1), None, source, 'FY', {'cfo': D(121) * MIL}) == (D(1), None)

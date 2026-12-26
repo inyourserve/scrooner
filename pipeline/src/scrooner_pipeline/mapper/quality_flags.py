@@ -138,7 +138,7 @@ def calculate_quality_flags_for_company(
     with conn.cursor() as cur:
         cur.execute("select cik from core.company where id = %s", (company_id,))
         found = cur.fetchone()
-    source_holds = derived_vintage.load(found[0]) if found else ({}, {})
+    source_holds = derived_vintage.load(found[0]) if found else derived_vintage.Source()
 
     # --- fcf_gt_net_income + zero_debt: one row per FY year ---
     for fy in all_years:
@@ -189,7 +189,7 @@ def calculate_quality_flags_for_company(
                             end,
                             Decimal(1) if fcf > facts["net_income"][fy] else Decimal(0),
                             None,
-                            *source_holds,
+                            source_holds,
                         ),
                     )
                 )

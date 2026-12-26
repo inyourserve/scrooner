@@ -687,7 +687,7 @@ def apply_derived_holds(rows, compfacts, filings):
                     col, pos = column(a, end), faces.get(a, ({},))[0]
                     sections = [col.get(t, col.get(c, 0) + col.get(d, 0)) for t, c, d in cell_rules.SECTION_TOTALS.values()]
                     if all(abs(D(r['value']) - s) <= min(_unit(r['value']), D(10 ** 6)) / 2 for r, s in zip(inputs, sections)):
-                        printed = cell_rules.cash_tie(col, pos)
+                        printed = cell_rules.printed_net_change(col, pos, faces.get(a, ({}, {}, set()))[2])
                     if printed is not None: break
                 if printed is not None:   # the printed line is served: nothing is derived from the inputs
                     inputs[0]['flags'] = ';'.join(x for x in (inputs[0].get('flags', ''), f'printed_net_change={printed}|{served}') if x)
@@ -706,6 +706,26 @@ def apply_derived_holds(rows, compfacts, filings):
                     codes.append('mixed_perimeter_inputs')
             for code in codes[:1]:
                 inputs[0]['flags'] = ';'.join(x for x in (inputs[0].get('flags', ''), f'derived_hold:{metric}:{code}') if x)
+    return rows
+
+
+def own_prints(rows):
+    """(cik, period_end, data point) -> the own filing's figure, taken before the latest print moves a year."""
+    dps = {d for v in DERIVED_INPUTS.values() for d in v}
+    return {(r['cik'], str(r['period_end']), r['data_point']): D(r['value']) for r in rows
+            if r['data_point'] in dps and r.get('value') not in (None, '') and (r.get('column') or 'own') == 'own'}
+
+
+def mark_restated_years(rows, own):
+    """Flag restated_year=<own print> on a year whose served figure is not the own filing's (empty: it has none): a Q4
+    cut from it and the own-year nine months would mix vintages (Ritwik 2026-12-26)."""
+    dps = {d for v in DERIVED_INPUTS.values() for d in v}
+    for r in rows:
+        if r['data_point'] not in dps or r.get('value') in (None, '') or r.get('status') not in VALUED: continue
+        was = own.get((r['cik'], str(r['period_end']), r['data_point']))
+        if was is None and (r.get('column') or 'own') == 'own': continue
+        if was is not None and abs(D(r['value']) - was) <= min(_unit(was), D(10 ** 6)) / 2: continue
+        r['flags'] = ';'.join(x for x in (r.get('flags', ''), f"restated_year={'' if was is None else was}") if x)
     return rows
 
 
@@ -4221,6 +4241,7 @@ if __name__ == '__main__':
     rows = apply_lease_latest_print(rows, compfacts, filings)
     rows = apply_own_section_totals(rows, filings)   # X228
     from scrooner_pipeline.mapper import cell_rules
+    own = own_prints(rows)
     before = {id(r): dict(r) for r in rows if r['data_point'] in cell_rules.SECTION_TOTALS}
     rows = apply_latest_print(rows, compfacts, filings)
     rows = apply_one_column_sections(rows, before, compfacts, filings)
@@ -4253,6 +4274,7 @@ if __name__ == '__main__':
     rows = apply_interest_split_step(rows, filings, notefacts)   # X218: last, over the served cells
     rows = apply_non_trade_ar_change(rows, filings)   # X242: after every fill and combined step
     rows = apply_derived_holds(rows, compfacts, filings)   # over the served cells
+    rows = mark_restated_years(rows, own)
     for r in rows:
         if str(r.get('accession', '')).startswith('BEFORE:'): r['accession'] = ''   # a year no 10-K covers and no later column printed
     keys = ['ticker', 'cik', 'accession', 'period_end', 'data_point', 'status', 'tags', 'value', 'r_page', 'nodes', 'why', 'source', 'calc_check', 'flags']

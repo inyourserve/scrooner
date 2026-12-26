@@ -977,26 +977,95 @@ def section_print_is_complete(
     return cash_tie(values, face_lines) is not None
 
 
-def cash_tie(
+def _fx_lines(
     values: dict[str, Decimal], face_lines: dict[str, tuple[int, int]]
+) -> list[str]:
+    fx = [
+        t
+        for t in face_lines
+        if t.startswith("EffectOfExchangeRateOn") and t in values
+    ]
+    whole = [
+        t
+        for t in fx
+        if not t.endswith(("ContinuingOperations", "DiscontinuedOperations"))
+    ]
+    return whole or fx
+
+
+def net_change_line(
+    values: dict[str, Decimal],
+    face_lines: dict[str, tuple[int, int]],
+    calc_children: set[tuple[str, str]] = frozenset(),
+) -> tuple[str, bool] | None:
+    """(the statement's net-change-in-cash line, whether it includes FX). Chosen by structure: not an
+    excluding-FX subtotal, then the calc parent, then the last such line before the cash roll. A line is
+    excluding FX when its name says so, or when an FX line is printed after it and the calc does not add FX into it."""
+    named = [
+        t
+        for t in face_lines
+        if t.startswith("Cash")
+        and "PeriodIncreaseDecrease" in t
+        and "Discontinued" not in t
+        and t in values
+    ]
+    parts = ("ContinuingOperations", "DisposalGroup", "HeldforSale", "HeldForSale")
+    candidates = [t for t in named if not any(p in t for p in parts)] or named
+    if not candidates:
+        return None
+    parents = {p for p, c in calc_children if c in candidates or c.startswith("EffectOfExchangeRateOn")}
+
+    def rank(t: str):
+        return (
+            "ExcludingExchangeRateEffect" not in t and "BeforeEffect" not in t,
+            t in parents,
+            face_lines[t],
+        )
+
+    line = max(candidates, key=rank)
+    if "IncludingExchangeRateEffect" in line:
+        return line, True
+    if "ExcludingExchangeRateEffect" in line or "BeforeEffect" in line:
+        return line, False
+    later = any(
+        face_lines[t][0] == face_lines[line][0]
+        and face_lines[t][1] > face_lines[line][1]
+        and (line, t) not in calc_children
+        for t in _fx_lines(values, face_lines)
+    )
+    return line, not later
+
+
+def printed_net_change(
+    values: dict[str, Decimal],
+    face_lines: dict[str, tuple[int, int]],
+    calc_children: set[tuple[str, str]] = frozenset(),
+) -> Decimal | None:
+    """The net change including FX that one column prints: its including-FX line, else its excluding-FX line plus
+    its FX line. None when the column prints neither."""
+    found = net_change_line(values, face_lines, calc_children)
+    if found is None:
+        return None
+    line, includes_fx = found
+    if includes_fx:
+        return values[line]
+    fx = _fx_lines(values, face_lines)
+    return values[line] + sum(values[t] for t in fx) if fx else None
+
+
+def cash_tie(
+    values: dict[str, Decimal],
+    face_lines: dict[str, tuple[int, int]],
+    calc_children: set[tuple[str, str]] = frozenset(),
 ) -> Decimal | None:
     """The printed net change in cash of one column, when that column ties to it: the three section totals, FX, and any
     other line printed on the same cash-flow statement between the last section total and the net-change line (ruling
     2026-12-26, DBRG FY2015 "Cash held by investment entities consolidated"). values: element -> the column's one value
     for the year. None: no net-change line, a section missing, or no tie."""
-    change = next(
-        (
-            t
-            for t in face_lines
-            if t.startswith("Cash")
-            and "PeriodIncreaseDecrease" in t
-            and "Discontinued" not in t
-            and t in values
-        ),
-        None,
-    )
-    if change is None:
+    found = net_change_line(values, face_lines, calc_children)
+    if found is None:
         return None
+    change, includes_fx = found
     parts, used = [], []
     for t, c, d in SECTION_TOTALS.values():
         if t in face_lines and t in values:
@@ -1010,20 +1079,8 @@ def cash_tie(
                 used.append(d)
         else:
             return None
-    fx = []
-    if "ExcludingExchangeRateEffect" not in change:
-        fx = [
-            t
-            for t in face_lines
-            if t.startswith("EffectOfExchangeRateOn") and t in values
-        ]
-        whole = [
-            t
-            for t in fx
-            if not t.endswith(("ContinuingOperations", "DiscontinuedOperations"))
-        ]
-        fx = whole or fx
-        parts += [values[t] for t in fx]
+    if includes_fx:
+        parts += [values[t] for t in _fx_lines(values, face_lines)]
     report = face_lines[change][0]
     last = max(
         (face_lines[t][1] for t in used if face_lines[t][0] == report), default=None

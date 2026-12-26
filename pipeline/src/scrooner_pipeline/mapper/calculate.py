@@ -386,22 +386,41 @@ def _record_w10_dry_run(
     )
 
 
-SOURCE_COLUMN_METRICS = frozenset(
-    {
-        "net_change_in_cash",
-        "fcf",
-        "fcf_margin",
-        "ocf_to_net_income",
-        "capex_pct_revenue",
-    }
-)
-
-
-def _source_holds(conn: psycopg.Connection, company_id: int) -> tuple[dict, dict]:
+def _source_holds(
+    conn: psycopg.Connection, company_id: int
+) -> derived_vintage.Source:
     with conn.cursor() as cur:
         cur.execute("select cik from core.company where id = %s", (company_id,))
         row = cur.fetchone()
-    return derived_vintage.load(row[0]) if row else ({}, {})
+    return derived_vintage.load(row[0]) if row else derived_vintage.Source()
+
+
+def _cash_facts(conn: psycopg.Connection, company_id: int) -> list[tuple]:
+    """The printed net-change and FX facts: (tag, start, end, value, filing)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select c.tag, p.start_date, p.end_date, f.value, f.filing_id
+            from core.fact f
+            join core.concept c on c.id = f.concept_id
+            join core.period p on p.id = f.period_id
+            where f.company_id = %s and f.is_authoritative and c.taxonomy = 'us-gaap' and c.tag = any(%s)
+              and p.start_date is not null and f.value is not null
+            """,
+            (company_id, list(derived_vintage.NET_CHANGE_TAGS)),
+        )
+        return cur.fetchall()
+
+
+def _year_values(facts: dict, inputs: list, end) -> dict[str, Decimal]:
+    """data point -> the served FY figure of the year ending `end`."""
+    out = {}
+    for name, concept_id, _role, _is_instant in inputs:
+        for period_id, (value, _ids) in facts["by_period_id"].get(concept_id, {}).items():
+            start, stop, label = facts["periods"][period_id]
+            if label == "FY" and stop == end:
+                out[derived_vintage.base_name(name)] = value
+    return out
 
 
 def calculate_for_company(
@@ -419,7 +438,8 @@ def calculate_for_company(
 
     stats = {"computed": 0, "null": 0}
     rows: list[dict] = []
-    source_holds: tuple[dict, dict] | None = None
+    source_holds: derived_vintage.Source | None = None
+    cash_facts: list | None = None
     inventory_rule_on = rule_enabled(quick_ratio_evidence.RULE_ID)
     inventory_ctx: quick_ratio_evidence.Context | None = None
 
@@ -596,12 +616,27 @@ def calculate_for_company(
                 )
                 if materials_reason is not None:
                     value, null_reason = None, materials_reason
-            if fiscal_period == "FY" and metric_name in SOURCE_COLUMN_METRICS:
+            badge = None
+            if metric_name in derived_vintage.METRIC_INPUTS:
                 if source_holds is None:
                     source_holds = _source_holds(conn, company_id)
+                if metric_name == "net_change_in_cash" and value is not None:
+                    if cash_facts is None:
+                        cash_facts = _cash_facts(conn, company_id)
+                    value, badge = derived_vintage.net_change(
+                        end, start, value, source_holds, cash_facts, fiscal_period
+                    )
                 value, null_reason = derived_vintage.apply(
-                    metric_name, end, value, null_reason, *source_holds
+                    metric_name,
+                    end,
+                    value,
+                    null_reason,
+                    source_holds,
+                    fiscal_period,
+                    _year_values(facts, inputs, end),
                 )
+                if value is None:
+                    badge = None
             rows.append(
                 {
                     "company_id": company_id,
@@ -612,6 +647,7 @@ def calculate_for_company(
                     "value": value,
                     "is_null_reason": null_reason,
                     "source_fact_ids": source_fact_ids or None,
+                    "badge": badge,
                 }
             )
             metric_period_ids.append(period_id)
@@ -652,10 +688,10 @@ def calculate_for_company(
                 """
                 insert into analytics.metric_value
                     (company_id, metric_definition_id, period_start, period_end, period_label,
-                     value, is_null_reason, source_fact_ids)
+                     value, is_null_reason, source_fact_ids, badge)
                 values
                     (%(company_id)s, %(metric_definition_id)s, %(period_start)s, %(period_end)s, %(period_label)s,
-                     %(value)s, %(is_null_reason)s, %(source_fact_ids)s)
+                     %(value)s, %(is_null_reason)s, %(source_fact_ids)s, %(badge)s)
                 """,
                 rows,
             )

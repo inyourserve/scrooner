@@ -2126,6 +2126,28 @@ def apply_cell_holds(
     cells[:] = keep
 
 
+def _hold_restated_q4(
+    conn, cik: str, cells: list[dict], stats: dict, periods, concept_info
+) -> None:
+    """A Q4 subtracted from a restated year is not served (Ritwik 2026-12-26, mapper/derived_vintage)."""
+    from scrooner_pipeline.mapper import derived_vintage
+
+    if not cik:
+        return
+    source = derived_vintage.load(cik)
+    if not (source.restated or source.missing):
+        return
+    ids = sorted({i for c in cells for i in c.get("source_fact_ids") or ()})
+    with conn.cursor() as cur:
+        cur.execute(
+            "select id from core.fact where id = any(%s) and is_derived", (ids,)
+        )
+        subtracted = {r[0] for r in cur.fetchall()}
+    stats["restated_q4_held"] = derived_vintage.apply_q4_holds(
+        cells, stats, source, periods, concept_info, subtracted
+    )
+
+
 def resolve_for_company(
     conn: psycopg.Connection,
     company_id: int,
@@ -2333,6 +2355,9 @@ def resolve_for_company(
 
     cells = _cr.authority_gate(conn, cells, stats)
     apply_cell_holds(cells, stats, cell_hold, periods, concept_info)
+    _hold_restated_q4(
+        conn, crow[0] if crow else "", cells, stats, periods, concept_info
+    )
     _blank_keys = {
         (b.get("canonical_concept_id"), b.get("period_id")) for b in stats["blanks"]
     }
