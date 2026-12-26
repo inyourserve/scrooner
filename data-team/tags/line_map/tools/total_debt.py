@@ -222,10 +222,14 @@ FINANCE_LEASE_LINE = re.compile(r'(?i)OperatingAndFinanceLease|FinanceAndOperati
 def debt_captioned(l, parents):
     """Is this unclaimed balance-sheet line debt by element, calc position or caption."""
     if REPO.match(l['tag']) or overdraft_kind(l) == 'book': return False
-    if DEBT.match(l['tag']) and not NOTDEBT.search(l['tag'] + ' ' + l['lb']): return True
-    if l['tag'] in TAXONOMY_DEBT or any(DEBT.match(p) for p in parents.get(l['tag'], ())): return True
+    # a line that IS interest, or an operating lease line naming no debt, is not debt whatever sums it (some FASB calc roles sum
+    # OperatingLeaseLiability into debt totals)
+    if re.match(r'(?i)\W*(accrued )?interest\b', l['lb']) or re.search(r'InterestPayable|AccruedInterest', l['tag']): return False
     lb = NOT_DEBT_PHRASE.sub(' ', LABEL_NOISE.sub(' ', l['lb']))
-    return bool(DEBT_NOUN.search(lb)) and not re.match(r'(?i)\W*total\b', lb)
+    named = bool(DEBT_NOUN.search(lb)) and not re.match(r'(?i)\W*total\b', lb)
+    if re.search(r'OperatingLease(?!AndFinance)', l['tag']) or re.search(r'(?i)\boperating lease', l['lb']): return named
+    if DEBT.match(l['tag']) and not NOTDEBT.search(l['tag'] + ' ' + l['lb']): return True
+    return named or rollup_borrowing(l) or any(DEBT.match(p) for p in parents.get(l['tag'], ()))
 
 
 def descendants(arcs, tags, onbs):
