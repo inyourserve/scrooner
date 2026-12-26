@@ -349,26 +349,40 @@ def cmd_plan(a, conn) -> int:
         waiting=producers.resolver_waiting(conn),
         refused=refusals.entries(),
     )
-    rep = planner.plan_events(
-        conn,
-        planner.ProofRuleUsage(
-            conn, cur_rules, planner.DbRuleUsage(conn), selectorless=selectorless
-        ),
-        cohort=ciks,
-        dry_run=a.dry_run,
-    )
-    out["planned"] = {
-        k: getattr(rep, k)
-        for k in (
-            "events",
-            "queued",
-            "merged",
-            "already_done",
-            "unscoped",
-            "no_companies",
-            "blocked_on_ingest",
+    # its own guarded step: a failed plan_events (a timed-out rule-usage read) must not skip the sweep and the dead-letter
+    # re-queue below. Its events stay unplanned and the job still fails, after the sweep
+    plan_failure: Exception | None = None
+    try:
+        rep = planner.plan_events(
+            conn,
+            planner.ProofRuleUsage(
+                conn, cur_rules, planner.DbRuleUsage(conn), selectorless=selectorless
+            ),
+            cohort=ciks,
+            dry_run=a.dry_run,
         )
-    }
+        out["planned"] = {
+            k: getattr(rep, k)
+            for k in (
+                "events",
+                "queued",
+                "merged",
+                "already_done",
+                "unscoped",
+                "no_companies",
+                "blocked_on_ingest",
+            )
+        }
+    except Exception as e:  # noqa: BLE001 -- raised again after the sweep
+        if connection_lost(conn, e) or settings_error(e):
+            raise
+        conn.rollback()
+        plan_failure = e
+        out["planned"] = {"error": f"{type(e).__name__}: {e}"[:300]}
+        print(
+            f"::error title=plan_events failed::{type(e).__name__}; its events stay unplanned, the sweep still runs",
+            file=sys.stderr,
+        )
     sw = planner.sweep(conn, versions.current(conn, members), dry_run=a.dry_run)
     out["sweep"] = {
         "queued": sw.queued,
@@ -383,6 +397,8 @@ def cmd_plan(a, conn) -> int:
     ).fetchone()[0]
     out["matrix"] = {"shard": list(range(min(a.shards, max(out["pending_items"], 1))))}
     print(json.dumps(out))
+    if plan_failure is not None:
+        raise plan_failure
     return 0
 
 

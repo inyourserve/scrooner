@@ -16,6 +16,7 @@ current versions and plans them; running it twice with the same current versions
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -46,6 +47,34 @@ class RuleUsage(Protocol):
         """CIKs whose served cells a rule touched, or None when the index cannot say (never an empty guess)."""
 
 
+# analytics.cell_proof (7 GB, 6M rows on 2026-12-26) is read a few companies at a time, through its company_id index: one
+# statement over the whole table ran into its 300 s statement_timeout and failed the plan (run 51836371897).
+PROOF_CHUNK = 25
+# the company ids cell_proof holds, one index probe each (a `select distinct` would read the whole table)
+PROOF_COMPANIES_SQL = """with recursive t(id) as (
+    select min(company_id) from analytics.cell_proof
+    union all
+    select (select min(company_id) from analytics.cell_proof where company_id > t.id) from t where t.id is not null)
+select id from t where id is not null"""
+# cell_proof's checks->'rules' holds proof rule ids only, never a file of line_map/rules/, so a rules-file event has
+# nothing to find there (the full plan would read the whole table once per changed file)
+RULE_FILE = re.compile(r"\.(csv|txt|json|ya?ml|md)$")
+USAGE_PROOF_SQL = """select distinct c.cik from analytics.cell_proof p join core.company c on c.id = p.company_id
+   where p.company_id = any(%s) and p.checks -> 'rules' ? %s"""
+
+
+def _proof_company_ids(conn: psycopg.Connection) -> list[int]:
+    return [r[0] for r in conn.execute(PROOF_COMPANIES_SQL).fetchall()]
+
+
+def _by_company(conn: psycopg.Connection, sql: str, ids: list[int], *params) -> list:
+    """`sql` over `ids`, PROOF_CHUNK of them (its first parameter) per statement."""
+    rows: list = []
+    for i in range(0, len(ids), PROOF_CHUNK):
+        rows += conn.execute(sql, (ids[i : i + PROOF_CHUNK], *params)).fetchall()
+    return rows
+
+
 class DbRuleUsage:
     """Usage from what the DB records today (there is no maintained, indexed rule -> company index yet).
 
@@ -60,26 +89,23 @@ class DbRuleUsage:
 
     def companies(self, rule_id: str) -> list[str] | None:
         self.conn.execute(f"set statement_timeout = '{self.timeout}'")
-        rows = self.conn.execute(
-            """select distinct c.cik from analytics.cell_proof p join core.company c on c.id = p.company_id
-               where p.checks->'rules' ? %s
-               union
-               select distinct c.cik from analytics.company_tag_map m join core.company c on c.id = m.company_id
-               where m.rule_id = %s""",
-            (rule_id, rule_id),
-        ).fetchall()
-        return sorted(r[0] for r in rows) or None
+        found: set[str] = set()
+        if not RULE_FILE.search(rule_id):
+            rows = _by_company(
+                self.conn, USAGE_PROOF_SQL, _proof_company_ids(self.conn), rule_id
+            )
+            found.update(r[0] for r in rows)
+        found.update(
+            r[0]
+            for r in self.conn.execute(
+                """select distinct c.cik from analytics.company_tag_map m join core.company c on c.id = m.company_id
+                   where m.rule_id = %s""",
+                (rule_id,),
+            ).fetchall()
+        )
+        return sorted(found) or None
 
 
-# analytics.cell_proof (7 GB, 6M rows on 2026-12-26) is read a few companies at a time, through its company_id index: one
-# statement over the whole table ran into its 300 s statement_timeout and failed the plan (run 51836371897).
-PROOF_CHUNK = 25
-# the company ids cell_proof holds, one index probe each (a `select distinct` would read the whole table)
-PROOF_COMPANIES_SQL = """with recursive t(id) as (
-    select min(company_id) from analytics.cell_proof
-    union all
-    select (select min(company_id) from analytics.cell_proof where company_id > t.id) from t where t.id is not null)
-select id from t where id is not null"""
 # `<@` first: a row whose whole record is current (almost every row) costs one containment test, not one row per rule
 STALE_SQL = """select distinct c.cik, r.key
    from analytics.cell_proof p join core.company c on c.id = p.company_id,
@@ -124,30 +150,23 @@ class ProofRuleUsage:
         self._open: list[str] | None = None
         self._ids: list[int] | None = None
 
-    def _by_company(self, sql: str, *params) -> list:
-        """`sql` over every company with proof rows, PROOF_CHUNK ids (its first parameter) per statement."""
+    def _over_companies(self, sql: str, *params) -> list:
+        """`sql` over every company with proof rows, a chunk per statement."""
         self.conn.execute(f"set statement_timeout = '{self.timeout}'")
         if self._ids is None:
-            self._ids = [
-                r[0] for r in self.conn.execute(PROOF_COMPANIES_SQL).fetchall()
-            ]
-        rows: list = []
-        for i in range(0, len(self._ids), PROOF_CHUNK):
-            rows += self.conn.execute(
-                sql, (self._ids[i : i + PROOF_CHUNK], *params)
-            ).fetchall()
-        return rows
+            self._ids = _proof_company_ids(self.conn)
+        return _by_company(self.conn, sql, self._ids, *params)
 
     def open_verdict_companies(self) -> list[str]:
         if self._open is None:
-            self._open = sorted({r[0] for r in self._by_company(OPEN_VERDICT_SQL)})
+            self._open = sorted({r[0] for r in self._over_companies(OPEN_VERDICT_SQL)})
         return self._open
 
     def stale(self) -> dict[str, list[str]]:
         if self._stale is None:
             cur = json.dumps(self.current)
             out: dict[str, set[str]] = {}
-            for cik, rid in self._by_company(STALE_SQL, cur, cur):
+            for cik, rid in self._over_companies(STALE_SQL, cur, cur):
                 out.setdefault(rid, set()).add(cik)
             self._stale = {k: sorted(v) for k, v in out.items()}
         return self._stale

@@ -3178,10 +3178,14 @@ def test_stale_resolve_replans_a_cell_whose_stated_source_kind_the_resolver_drop
     head = "cik,ticker,data_point,period_end,grain,decision,value,flags\n"
     d = tmp_path / "data-team/tags/line_map/resolver"
     d.mkdir(parents=True)
-    for cid, tk, flags in ((1, "AAA", "note_split;filing_read"), (2, "BBB", "text_stated")):
+    for cid, tk, flags in (
+        (1, "AAA", "note_split;filing_read"),
+        (2, "BBB", "text_stated"),
+    ):
         cik = str(cid) * 3
         (d / f"{tk}.csv").write_text(
-            head + f"{cid},{tk},accounts_receivable,2015-12-31,I,mapped,2948000000,{flags}\n"
+            head
+            + f"{cid},{tk},accounts_receivable,2015-12-31,I,mapped,2948000000,{flags}\n"
         )
         lake.execute(
             "insert into analytics.company_data_point_template values (%s,'accounts_receivable',true,'catalog-x')",
@@ -4025,3 +4029,107 @@ def test_stale_rule_companies_read_in_chunks_equal_the_one_statement_scan(
     assert set(whole) == {"a", "b", "gone", "old"}
     assert usage.stale() == {k: sorted(v) for k, v in whole.items()}
     assert usage.open_verdict_companies() == opened and len(opened) > 2
+
+
+def test_db_rule_usage_reads_cell_proof_in_chunks_and_not_at_all_for_a_rules_file(
+    lake, monkeypatch
+):
+    """A '*' rules-file event scanned all of cell_proof in one statement under 120 s. Mutations: drop the RULE_FILE skip;
+    stop after the first chunk; drop the company_tag_map read."""
+    lake.execute("create schema if not exists analytics")
+    lake.execute(
+        "create table analytics.cell_proof (id bigserial primary key, company_id bigint, checks jsonb);"
+        "create table analytics.company_tag_map (company_id bigint, rule_id text);"
+    )
+    lake.execute(
+        "insert into core.company (id, cik) select n, 'c' || n from generate_series(101, 107) n"
+    )
+    for n in range(101, 107):
+        lake.execute(
+            "insert into analytics.cell_proof (company_id, checks) values (%s, %s::jsonb)",
+            (n, json.dumps({"rules": {"perimeter": 1} if n % 2 else {"other": 1}})),
+        )
+    lake.execute(
+        "insert into analytics.company_tag_map values (107, 'perimeter'), (102, 'roles.csv')"
+    )
+    old = """select distinct c.cik from analytics.cell_proof p join core.company c on c.id = p.company_id
+             where p.checks->'rules' ? %s
+             union
+             select distinct c.cik from analytics.company_tag_map m join core.company c on c.id = m.company_id
+             where m.rule_id = %s"""
+    monkeypatch.setattr(planner, "PROOF_CHUNK", 2)
+    seen: list[str] = []
+
+    class Spy:
+        def execute(self, sql, params=None):
+            seen.append(sql)
+            return lake.execute(sql, params)
+
+    usage = planner.DbRuleUsage(Spy())
+    for rule in ("perimeter", "other", "roles.csv", "nobody@1"):
+        same = sorted(r[0] for r in lake.execute(old, (rule, rule)).fetchall()) or None
+        assert usage.companies(rule) == same
+    assert usage.companies("perimeter") == ["c101", "c103", "c105", "c107"]
+    seen.clear()
+    assert usage.companies("roles.csv") == ["c102"]
+    assert usage.companies("extract_families.txt") is None
+    assert not [q for q in seen if "cell_proof" in q]
+
+
+def test_a_failing_plan_events_still_sweeps_and_then_fails_the_plan(
+    lake, monkeypatch, capsys
+):
+    """Mutation: leave plan_events unguarded -> the sweep never runs and no item is queued."""
+    import argparse
+
+    from scrooner_pipeline.orchestrator import __main__ as cli
+
+    monkeypatch.setattr(
+        cohort,
+        "resolve",
+        lambda conn, ranks, root=None: [cohort.Member(1, "AAA", 1, "111")],
+    )
+    monkeypatch.setattr(cli, "sync_exception_queue", lambda conn: {})
+    monkeypatch.setattr(
+        producers, "classify_expectations", lambda *a, **k: {"held": set()}
+    )
+    for name, value in (
+        ("resolver_ready", set()),
+        ("seed_templates", {}),
+        ("proof_rule_versions", (0, {}, set())),
+        ("new_filings", 0),
+        ("first_loads", 0),
+        ("rank_changes", 0),
+        ("display_contract_lag", {}),
+        ("stale_resolves", {}),
+        ("resolver_missing", []),
+        ("resolver_behind", []),
+        ("resolver_waiting", frozenset()),
+        ("resolver_dispatch", ("", "")),
+    ):
+        monkeypatch.setattr(producers, name, lambda *a, _v=value, **k: _v)
+    monkeypatch.setattr(versions, "current", lambda conn, ms: {"111": {"r": 1}})
+
+    def timed_out(conn, *a, **k):
+        conn.execute("set statement_timeout = 10")
+        try:
+            conn.execute("select pg_sleep(1)")
+        finally:
+            conn.execute("set statement_timeout = 0")
+
+    monkeypatch.setattr(planner, "plan_events", timed_out)
+    a = argparse.Namespace(
+        ranks="1-100",
+        tickers="",
+        dry_run=False,
+        shards=8,
+        base=None,
+        head=None,
+        resolver_batch=25,
+    )
+    with pytest.raises(psycopg.errors.QueryCanceled):
+        cli.cmd_plan(a, lake)
+    out = capsys.readouterr()
+    assert json.loads(out.out)["sweep"]["queued"] == 1
+    assert [r[0] for r in items(lake)] == ["111"]
+    assert "::error title=plan_events failed::" in out.err
