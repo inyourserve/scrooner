@@ -32,7 +32,7 @@ def test_ma_note_value_has_the_r_page_of_its_own_filing(
 
 
 def test_wmt_fy2019_other_income_is_the_printed_8368_not_the_double_count():
-    """Stored facts of WMT's FY2019 and FY2021 10-Ks: the later one tags the extinguishment element with the 'Other
+    """X256. Stored facts of WMT's FY2019 and FY2021 10-Ks: the later one tags the extinguishment element with the 'Other
     (gains) and losses' amount and prints no extinguishment line."""
     gl, non = "GainsLossesOnExtinguishmentOfDebt", "NonoperatingIncomeExpense"
     base, later = "0000104169-19-000016", "0000104169-21-000033"
@@ -65,7 +65,7 @@ def test_wmt_fy2019_other_income_is_the_printed_8368_not_the_double_count():
 
 
 def test_wmt_restated_column_does_not_accept_the_double_count():
-    """The stale_value check's own copy of the sum (cell_rules.restated_column) reads printed lines only too."""
+    """X256. The stale_value check's own copy of the sum (cell_rules.restated_column) reads printed lines only too."""
     from scrooner_pipeline.mapper import cell_rules as cr
 
     gl, non = "GainsLossesOnExtinguishmentOfDebt", "NonoperatingIncomeExpense"
@@ -89,6 +89,65 @@ def test_wmt_restated_column_does_not_accept_the_double_count():
 
     assert not accepts(2 * v)
     assert accepts(v)
+
+
+# X256 negative fixtures, stored facts (2026-12-26): the later filing drops a line but its tagged amount for that element is
+# not a repeat of a printed part, so the restate is the one main makes.
+GD = (
+    "depreciation_and_amortization",
+    "2018-12-31",
+    ("0000040533-19-000010", "0000040533-21-000010"),
+    -6,
+    {  # element: (as first filed, later filing, printed by the later filing)
+        "Depreciation": ("493000000", "436000000", True),
+        "AmortizationOfIntangibleAssets": ("270000000", "270000000", False),
+    },
+)
+JEF = (
+    "operating_expenses",
+    "2020-11-30",
+    ("0000096223-21-000009", "0000096223-23-000009"),
+    -3,
+    {
+        "DepreciationDepletionAndAmortization": ("158439000", "158439000", True),
+        "FloorBrokerageExchangeAndClearanceFees": ("266592000", "266592000", True),
+        "GeneralAndAdministrativeExpense": ("1078956000", "0", False),
+        "LaborAndRelatedExpense": ("2940863000", "2944071000", True),
+    },
+)
+
+
+@pytest.mark.parametrize("data_point,end,accessions,dcml,parts", [GD, JEF])
+def test_x256_a_real_restatement_is_unchanged(data_point, end, accessions, dcml, parts):
+    from scrooner_pipeline.mapper import cell_rules as cr
+
+    base, later = accessions
+    rows, lines = [], []
+    for tag, (was, now, printed) in parts.items():
+        rows.append((base, tag, end, 4, base, "2019-02-01", D(was), dcml))
+        rows.append((base, tag, end, 4, later, "2021-02-01", D(now), dcml))
+        lines.append((base, tag, "IS", 2, 1, tag, []))
+        if printed:
+            lines.append((later, tag, "IS", 2, 1, tag, []))
+    was = sum(D(v[0]) for v in parts.values())
+    now = sum(D(v[1]) for v in parts.values())
+    src = dc.BundleFactSource({"restate_prints": rows, "face_lines": lines})
+    cell = (data_point, end[:4], end, 4, base, [(t, "", 1) for t in parts], was)
+    (decision,) = dc.restate_decisions([cell], src)
+    assert (decision.severity, decision.later) == ("FAIL", now)
+
+    face = [("IS", 2, 1, "x", frozenset())]
+    assert cr.restated_column(
+        data_point,
+        now,
+        ",".join(parts),
+        [(t, D(v[0])) for t, v in parts.items()],
+        was,
+        {t: (D(v[0]), dcml) for t, v in parts.items()},
+        {t: (D(v[1]), dcml) for t, v in parts.items()},
+        {t: face for t in parts},
+        {t: face for t, v in parts.items() if v[2]},
+    )
 
 
 def test_ma_sbc_fy2016_has_a_fix_row_at_the_later_printed_149():

@@ -1739,7 +1739,7 @@ def test_restate_multi_part_cell_is_rebuilt_as_a_signed_sum_at_its_own_value():
         ((), 1),  # no stored lines for the later filing: unknown, unchanged
     ],
 )
-def test_a_sum_part_the_later_filing_does_not_print_is_not_its_restated_column(later_prints, findings):
+def test_x256_an_unprinted_duplicate_of_a_printed_part_is_not_added(later_prints, findings):
     """WMT FY2019 other income (FILING-CHECKED 2026-12-26): 8,368 on both income statements; the FY2021 10-K also tags
     GainsLossesOnExtinguishmentOfDebt -8,368 with no line, and the sum of the two served -16,736."""
     gl, non = "GainsLossesOnExtinguishmentOfDebt", "NonoperatingIncomeExpense"
