@@ -86,10 +86,6 @@ _REGRESSION_FILE = re.compile(r"([A-Z][A-Z.\-]*)-(\d{4}-\d{2}-\d{2})\.md")
 _CERTIFIED_SHA = re.compile(
     r"^- certified coverage sha256: `([0-9a-f]{64})`", re.MULTILINE
 )
-# lines certification/reinstate.py appends to a regression file: a reinstated entry no longer stands
-_REINSTATED = re.compile(r"^- reinstated: ", re.MULTILINE)
-_NEW_REQUEST = re.compile(r"^- new certify request: `([^`]+)`", re.MULTILINE)
-_NOT_BACK = re.compile(r"^- not reinstated: (.+)$", re.MULTILINE)
 DRILL = "data-team/tags/rules/inbox/drill-auto.csv"
 STATUS = "data-team/tags/rules/inbox/STATUS.csv"
 FAILURES = "data-team/tags/line_map/refresh-failures"
@@ -211,8 +207,7 @@ def registry_rows(root: Path = ROOT) -> list[Row]:
 
 def regression_rows(root: Path = ROOT) -> list[Row]:
     """One CERT_WITHDRAWAL row per ticker whose weekly re-check regression still stands: the registry's latest row is a
-    PASS on the certified sha the file names, dated no later than the file. A new verdict, a new certificate or a
-    reinstatement ends it; a new certify request leaves it standing and becomes its evidence locator."""
+    PASS on the certified sha the file names, dated no later than the file. A new verdict or a new certificate ends it."""
     latest_file: dict[str, tuple[str, Path]] = {}
     for f in sorted((root / REGRESSIONS).glob("*.md")):
         m = _REGRESSION_FILE.fullmatch(f.name)
@@ -225,10 +220,7 @@ def regression_rows(root: Path = ROOT) -> list[Row]:
     )
     out = []
     for t, (day, f) in sorted(latest_file.items()):
-        text = f.read_text(encoding="utf-8")
-        if _REINSTATED.search(text):
-            continue
-        hit = _CERTIFIED_SHA.search(text)
+        hit = _CERTIFIED_SHA.search(f.read_text(encoding="utf-8"))
         if hit is None:
             raise ValueError(f"{f}: no certified coverage sha256 line")
         reg = registry.get(t)
@@ -240,15 +232,6 @@ def regression_rows(root: Path = ROOT) -> list[Row]:
         ):
             continue
         rel = f"{REGRESSIONS}/{f.name}"
-        detail = (
-            f"weekly certified re-check {day}: the certified company no longer passes"
-        )
-        locator = rel
-        if blocked := _NOT_BACK.findall(text):
-            detail = f"weekly certified re-check {day}: certificate withdrawn; not reinstated: {blocked[-1]}"
-        if requests := _NEW_REQUEST.findall(text):
-            locator = requests[-1]
-            detail = f"weekly certified re-check {day}: certificate withdrawn; new certification requested ({locator})"
         out.append(
             Row(
                 idempotency_key=f"CERT_WITHDRAWAL|{t}|RECHECK_REGRESSION|{hit[1]}",
@@ -257,10 +240,10 @@ def regression_rows(root: Path = ROOT) -> list[Row]:
                 root_cause_family="cert_withdrawal:RECHECK_REGRESSION",
                 owner_lane="approver",
                 ticker=t,
-                detail=detail,
+                detail=f"weekly certified re-check {day}: the certified company no longer passes",
                 source_sha=hit[1],
                 source_path=rel,
-                evidence_locator=locator,
+                evidence_locator=rel,
                 judge_version=RECHECK_JUDGE,
             )
         )
