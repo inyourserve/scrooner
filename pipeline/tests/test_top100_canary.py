@@ -231,3 +231,10 @@ def test_committed_canary_set_is_ten_diverse_top100_companies():
     }
     summ = {r["company_id"]: r["ticker"] for r in csv.DictReader(open(ROOT / "data-team/strategy/top100-coverage-summary.csv"))}
     assert all(summ.get(r["company_id"]) == r["ticker"] for r in rows)
+
+
+def test_a_stale_certified_yes_still_counts_as_certified_before(repo, tmp_path):
+    r, base = repo
+    head = commit(r, {"data-team/strategy/top100-coverage-summary.csv": SUM_HDR + "2,CERT,22,0,stale,stale\n"})
+    b = json.loads(snap(r, base, head, tmp_path).read_text())
+    assert b["companies"]["22"]["certified"] is True
