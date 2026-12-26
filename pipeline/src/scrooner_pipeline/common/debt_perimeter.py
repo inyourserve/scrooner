@@ -190,3 +190,96 @@ def face_debt_lines_outside_claim(
             continue
         out.append(tag)
     return out
+
+
+# Perimeter badges of a component total (doc 02, Dhairya rulings 2026-12-26). The strings are badges of the registry's
+# `perimeter:includes <line>` step.
+CHAPTER11_BADGE_NAME = "debt subject to compromise (Chapter 11)"
+_VIE_TEXT = re.compile(
+    r"(?i)variable[- ]interest entit|\bVIEs?\b|\bCIPs?\b|consolidated (sponsored )?(investment (product|entit)|funds?\b)"
+    r"|non-?recourse|securiti[sz]|\bCLOs?\b"
+)
+_NOT_VIE = re.compile(
+    r"(?i)(excluding|other than)[^)]{0,30}(\bVIE|variable[- ]interest|\bCIP|consolidated)"
+)
+_VIE_ELEMENT = re.compile(
+    r"VariableInterestEntit|ConsolidatedInvestment(Product|Entit)|ConsolidatedFunds"
+)
+_PARENS = re.compile(r"\([^)]*\)")
+
+
+def vie_names(
+    parts: Iterable[str], bs_labels: Mapping[str, str], member_hits: Iterable[str]
+) -> list[str]:
+    """The badge names of the debt parts that hold consolidated VIE / CIP / securitization borrowing, read from the
+    line's caption (a parenthetical counts: APA '($657 ... related to Altus VIE)'), its element name, or a value of the
+    part under a VIE / consolidated-investment-entity member (`member_hits`)."""
+    hits = set(member_hits)
+    out = []
+    for tag in parts:
+        label = bs_labels.get(tag, "")
+        bare = " ".join(_PARENS.sub(" ", label).split()).rstrip(" :,") or tag
+        if _NOT_VIE.search(label):
+            continue
+        if _VIE_TEXT.search(bare):
+            out.append(bare)
+        elif _VIE_TEXT.search(label) or tag in hits:
+            out.append(f"{bare} of consolidated variable interest entities")
+        elif _VIE_ELEMENT.search(tag):
+            out.append(bare)
+    return list(dict.fromkeys(out))
+
+
+LSTC_TAG = "LiabilitiesSubjectToCompromise"
+# a DEBT-ONLY total of the LSTC note. 'DebtAndAccruedInterest' is not debt only and the whole LSTC balance never counts
+LSTC_DEBT_ELEMENT = re.compile(
+    r"(?i)^(LiabilitiesSubjectToCompromise(LongTerm)?Debt(ExcludingDebtIssuanceCostsAndDiscountPremium)?"
+    r"|(LongTermDebt|Debt|DebtInstrument)SubjectToCompromise"
+    r"|LongTermDebtNetExcludingDeferredFinancingCostsSubjectToCompromise)$"
+)
+_DIP = re.compile(
+    r"(?i)^DebtorInPossession\w*(Borrowings\w*|Loans?|Debt|CreditFacility)\w*$"
+)
+
+
+def chapter11_debt(
+    claimed: Iterable[str],
+    bs_labels: Mapping[str, str],
+    values: Mapping[str, Decimal],
+) -> tuple[str, list[str]]:
+    """Debt of a filer in Chapter 11 (doc 02 e0e3dfa60), for the cell's column: ('none', []) when the balance sheet prints
+    no liabilities subject to compromise; ('hold', []) when it does and the filing states no debt-only total of them (or
+    the claim holds a figure off the face, which may already contain it): reason lstc_debt_unitemized; ('add', tags) with
+    the parts to add: the itemized debt element and printed debtor-in-possession borrowings not yet claimed."""
+    claim = set(claimed)
+    in_chapter11 = any(
+        values.get(t, Decimal(0)) > 0
+        for t, label in bs_labels.items()
+        if t == LSTC_TAG
+        or (
+            re.search(r"(?i)subject to compromise", label)
+            and not re.search(r"(?i)\bnot subject", label)
+        )
+    )
+    if not in_chapter11:
+        return "none", []
+    itemized = {t: v for t, v in values.items() if LSTC_DEBT_ELEMENT.match(t) and v > 0}
+    if (
+        not itemized
+        or max(itemized.values()) - min(itemized.values())
+        > max(itemized.values()) / 100
+    ):
+        return "hold", []
+    if any(
+        t not in bs_labels and t not in itemized and not _LEASE_PART.match(t)
+        for t in claim
+    ):
+        return "hold", []
+    add = [
+        t
+        for t in sorted(bs_labels)
+        if _DIP.match(t) and t not in claim and values.get(t, Decimal(0)) > 0
+    ]
+    if not claim & set(itemized):
+        add.append(min(itemized, key=lambda t: (len(t), t)))
+    return "add", add

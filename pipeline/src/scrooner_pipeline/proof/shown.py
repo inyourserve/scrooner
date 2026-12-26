@@ -24,6 +24,7 @@ from scrooner_pipeline.common.authority import (
     face_column_eligible,
     load_face_indexes,
     absent_part_is_zero,
+    load_debt_perimeter,
     load_interim_face,
     latest_complete_filing,
     latest_eligible,
@@ -872,6 +873,7 @@ def claim_with_interim_face_debt(
     accession: str | None,
     end: date,
     evidence: dict[str, tuple],
+    zero_parts: tuple[str, ...] = (),
 ) -> tuple[Claim | None, tuple[str, ...]]:
     """Rule interim_face_debt (X251): a total_debt component claim read from a 10-Q also holds the debt lines that
     balance sheet prints in the cell's column (common/debt_perimeter.face_debt_lines_outside_claim, the mapper's
@@ -887,7 +889,8 @@ def claim_with_interim_face_debt(
     ddate = fsn_ddate(end)
     added = tuple(
         dp.face_debt_lines_outside_claim(
-            [t for _s, t in claim.parts],
+            # parity with the mapper: it drops the parts evidenced as zero (absent from this face) before X251
+            [t for _s, t in claim.parts if t not in zero_parts],
             labels,
             arcs,
             {t: v for (t, d), v in values.items() if d == ddate},
@@ -902,6 +905,68 @@ def claim_with_interim_face_debt(
         ),
         added,
     )
+
+
+def claim_with_chapter11(
+    claim: Claim | None,
+    name: str,
+    accession: str | None,
+    end: date,
+    evidence: dict[str, tuple],
+    zero_parts: tuple[str, ...] = (),
+) -> tuple[Claim | None, bool, tuple[str, ...]]:
+    """Rule chapter11_lstc_debt (doc 02 e0e3dfa60), the mapper's decision (common/debt_perimeter.chapter11_debt):
+    (claim with the parts added, held as lstc_debt_unitemized, tags added)."""
+    if (
+        claim is None
+        or name.removesuffix("_resolved") != "total_debt"
+        or accession not in evidence
+    ):
+        return claim, False, ()
+    labels, values, _vie = evidence[accession]
+    ddate = fsn_ddate(end)
+    claimed = [t for _s, t in claim.parts if t not in zero_parts] or list(claim.tags)
+    state, tags = dp.chapter11_debt(
+        claimed, labels, {t: v for (t, d), v in values.items() if d == ddate}
+    )
+    if state == "hold":
+        return claim, True, ()
+    if not tags:
+        return claim, False, ()
+    parts = claim.parts or tuple((1, t) for t in claim.tags[:1])
+    stmts = claim.part_stmts or (claim.stmt,) * len(parts)
+    return (
+        replace(
+            claim,
+            kind="component",
+            parts=parts + tuple((1, t) for t in tags),
+            part_stmts=stmts + tuple("BS" if t in labels else "NOTE" for t in tags),
+        ),
+        False,
+        tuple(tags),
+    )
+
+
+def perimeter_names(
+    claim: Claim | None,
+    accession: str | None,
+    end: date,
+    evidence: dict[str, tuple],
+    face_debt_added: tuple[str, ...],
+    chapter11_added: tuple[str, ...],
+) -> tuple[str, ...]:
+    """The names the perimeter badge of a total carries: the consolidated VIE / CIP debt of a total that took a 10-Q face
+    line (X251), and debt subject to compromise (Chapter 11)."""
+    out: list[str] = []
+    if face_debt_added and claim is not None and accession in evidence:
+        labels, _values, hits = evidence[accession]
+        ddate = fsn_ddate(end)
+        out += dp.vie_names(
+            [t for _s, t in claim.parts], labels, {t for t, d in hits if d == ddate}
+        )
+    if any(dp.LSTC_DEBT_ELEMENT.match(t) for t in chapter11_added):
+        out.append(dp.CHAPTER11_BADGE_NAME)
+    return tuple(out)
 
 
 def load_shown(
@@ -984,6 +1049,18 @@ def load_shown(
         if any(r[1] == "component" and r[5] == "total_debt_resolved" for r in map_rows)
         or any(r[1] == "component" and r[5] == "total_debt" for r in map_rows)
         else {}
+    )
+    # total_debt perimeter badges and Chapter 11 (any form): the balance sheets the cells are read from
+    debt_ev = load_debt_perimeter(
+        conn,
+        {
+            a
+            for r in rows
+            if r[0].removesuffix("_resolved") == "total_debt"
+            for a in [facts[f][1] for f in (r[6] or []) if f in facts]
+            + [fsn_facts[v][1] for v in (r[8] or []) if v in fsn_facts]
+            if a
+        },
     )
     out: list[Shown] = []
     filing_checks = load_filing_checks(conn, company_id)
@@ -1087,10 +1164,6 @@ def load_shown(
         claim = claim_for(
             map_rows, name, end, por_by.get(accession) if accession else None
         )
-        # rule interim_face_debt (X251): the 10-Q's own face debt lines are parts of its total_debt
-        claim, face_debt_added = claim_with_interim_face_debt(
-            claim, name, accession, end, interim_face
-        )
         # rule 1: the parts of a component claim the cell's own filing omits on its face while its calc parent ties
         zero_parts = tuple(
             t
@@ -1098,6 +1171,16 @@ def load_shown(
             if absent_part_is_zero(
                 face, ties, accession, t, part_parents.get(t), start, end, ptype
             )
+        )
+        # rule interim_face_debt (X251): the 10-Q's own face debt lines are parts of its total_debt
+        claim, face_debt_added = claim_with_interim_face_debt(
+            claim, name, accession, end, interim_face, zero_parts
+        )
+        claim, chapter11_hold, chapter11_added = claim_with_chapter11(
+            claim, name, accession, end, debt_ev, zero_parts
+        )
+        perimeter = perimeter_names(
+            claim, accession, end, debt_ev, face_debt_added, chapter11_added
         )
         # statement coherence: every member of the statement and period is read from the statement filing (the
         # latest face-eligible filing that prints the column, common/authority); its copy is THE authoritative one
@@ -1222,6 +1305,9 @@ def load_shown(
                 text_stated_evidence=ts_ev,
                 authority_skips=skips,
                 face_debt_added=face_debt_added,
+                chapter11_added=chapter11_added,
+                chapter11_hold=chapter11_hold,
+                perimeter=perimeter,
             )
         )
     return out

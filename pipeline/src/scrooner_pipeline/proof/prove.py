@@ -38,7 +38,12 @@ from scrooner_pipeline.common.polarity import apply_polarity
 from scrooner_pipeline.common.tag_aliases import with_aliases
 from scrooner_pipeline.proof.dims import find_value_dim, split_part
 from scrooner_pipeline.proof.fsn import FilingStructure, NumValue, PreLine, fsn_ddate
-from scrooner_pipeline.proof.rules import RULES_KEY, TEXT_NOT_STORED, rules_used
+from scrooner_pipeline.proof.rules import (
+    LSTC_UNITEMIZED,
+    RULES_KEY,
+    TEXT_NOT_STORED,
+    rules_used,
+)
 
 # the tags mapper/concept_fallback.compute_total_debt sums into total_debt_resolved (DebtInstrumentCarryingAmount is
 # only its cross-check, never a part): the registry's debt composition, rule debt_composition. Kept here so the proof
@@ -434,6 +439,11 @@ class Shown:
     authority_skips: tuple[tuple[str, str, str], ...] = ()
     # rule interim_face_debt (X251): 10-Q balance-sheet debt lines added to the claim
     face_debt_added: tuple[str, ...] = ()
+    # Chapter 11 (doc 02 e0e3dfa60): parts added to the claim, or held as lstc_debt_unitemized
+    chapter11_added: tuple[str, ...] = ()
+    chapter11_hold: bool = False
+    # names the cell's perimeter badge carries (VIE / CIP debt, debt subject to compromise)
+    perimeter: tuple[str, ...] = ()
 
 
 @dataclass
@@ -1451,6 +1461,19 @@ def prove_cell(
     were corrected before the comparison (proof/fsn_db.apply_filer_corrections), so a cell equal to the filing's
     printed line is PROVEN; the check records which correction and its evidence."""
     p = _prove_cell(shown, structure, fsn_set, prior_structure)
+    if shown.chapter11_hold:
+        # an UNCHECKED row carries no reason_code (0114 check): the reason is in checks and reason_text
+        p.verdict, p.reason_code = UNCHECKED, None
+        p.checks["chapter11"] = {"status": "unchecked", "why": LSTC_UNITEMIZED}
+        p.reason_text = (
+            f"{LSTC_UNITEMIZED}: the balance sheet prints liabilities subject to compromise and the filing states no "
+            "debt-only total of them"
+        )
+    if shown.perimeter:
+        p.checks["perimeter_badge"] = {
+            "status": "n/a",
+            "badge": "perimeter:includes " + " + ".join(shown.perimeter),
+        }
     if structure is not None and structure.corrections:
         tags = {
             *(t for t in (p.position_tag,) if t),

@@ -288,6 +288,18 @@ def run(filings, vals, flloc):
             if not any(t.startswith('FinanceLeaseLiability') for t in nt) and not fl and not on_face_lease:
                 for t in ('FinanceLeaseObligationsCurrent', 'FinanceLeaseObligationsNoncurrent'):
                     if vv[col].get(t): nodes.append((t, vv[col][t], 'NOTE', 'pre-842 build-to-suit finance lease obligation: a financing obligation (ruling 2026-11-16)'))
+            # Chapter 11 (doc 02 e0e3dfa60, common/debt_perimeter.chapter11_debt, the mapper's and proof's decision): debt
+            # inside liabilities subject to compromise counts only when the filing states a debt-only total of it
+            colvals = dict(vv[col])
+            if kind == 'own': colvals.update({l['tag']: l['val'] for l in lines if l['val'] is not None})
+            state11, add11 = dp.chapter11_debt([t for t, *_ in nodes], {l['tag']: l['lb'] for l in lines}, colvals)
+            if state11 == 'hold':
+                out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
+                                tags='LiabilitiesSubjectToCompromise', parts='liabilities subject to compromise with no debt-only total stated',
+                                r_pages='', value='', flags='lstc_debt_unitemized', fl_loc=loc or ''))
+                continue
+            nodes += [(t, colvals[t], 'NOTE', 'Chapter 11: debt subject to compromise or debtor-in-possession borrowing') for t in add11]
+            if any(dp.LSTC_DEBT_ELEMENT.match(t) for t in add11): flags.append('perimeter:includes ' + dp.CHAPTER11_BADGE_NAME)
             total = sum((v for _, v, *_ in nodes), D(0))
             # X208 (population audit 2026-12-21, SUPN FY2015: convertible notes 7,085 served beside 'Non-recourse liability related to
             # sale of future royalties' 497 + 30,031): whether a sale of future royalties is debt is not decided (ASC 470-10-25 books

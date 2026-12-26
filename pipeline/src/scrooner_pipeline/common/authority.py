@@ -495,3 +495,57 @@ def load_instant_fact_ids(
             (sorted(accessions), sorted(tags)),
         ).fetchall()
     }
+
+
+def load_debt_perimeter(
+    conn: Any, accessions: set[str]
+) -> dict[
+    str, tuple[dict[str, str], dict[tuple[str, date], Decimal], set[tuple[str, date]]]
+]:
+    """accession -> ({tag: label} of its balance-sheet lines; {(tag, ddate): undimensioned USD value} of those lines and of
+    every 'subject to compromise' element; {(tag, ddate)} of the lines with a positive value under a VIE or
+    consolidated-investment-entity member): the evidence of the total_debt perimeter badges and of the Chapter 11 rule.
+    Empty before the FSN store exists."""
+    if (
+        not accessions
+        or conn.execute("select to_regclass('fsn.line')").fetchone()[0] is None
+    ):
+        return {}
+    ids = dict(
+        conn.execute(
+            "select id, accession from fsn.filing where accession = any(%s)",
+            (sorted(accessions),),
+        ).fetchall()
+    )
+    out: dict[str, Any] = {}
+    tag_ids: set[int] = set()
+    for fid, tag_id, tag, label in conn.execute(
+        """
+        select l.filing_id, t.id, t.tag, l.plabel from fsn.line l join fsn.tag t on t.id = l.tag_id
+        where l.filing_id = any(%s) and l.stmt = 'BS' and not l.inpth
+        """,
+        (list(ids),),
+    ).fetchall():
+        out.setdefault(ids[fid], ({}, {}, set()))[0][tag] = label or ""
+        tag_ids.add(tag_id)
+    for fid, tag, ddate, value, segments in conn.execute(
+        """
+        select v.filing_id, t.tag, v.ddate, v.value, d.segments
+        from fsn.value v join fsn.tag t on t.id = v.tag_id left join fsn.dim d on d.id = v.dim_id
+        where v.filing_id = any(%s) and (v.tag_id = any(%s) or t.tag ilike '%%SubjectToCompromise%%')
+          and v.qtrs = 0 and v.iprx = 0 and v.uom = 'USD' and coalesce(v.coreg, '') = '' and v.value is not null
+          and (v.dim_id = 0 or d.segments ~ 'VariableInterestEntit|ConsolidatedInvestment')
+        """,
+        (list(ids), list(tag_ids)),
+    ).fetchall():
+        ev = out.get(ids[fid])
+        if ev is None:
+            continue
+        if not segments:
+            ev[1][(tag, ddate)] = Decimal(value)
+        elif value > 0 and not any(
+            x in segments
+            for x in ("Excluding", "NonVariable", "Nonconsolidated", "NonConsolidated")
+        ):
+            ev[2].add((tag, ddate))
+    return out

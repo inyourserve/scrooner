@@ -58,6 +58,7 @@ from scrooner_pipeline.common.authority import (
     load_instant_fact_ids,
     load_interim_face,
     load_calc_ties,
+    load_debt_perimeter,
     load_face_indexes,
     latest_complete_filing,
 )
@@ -1008,6 +1009,61 @@ def _interim_face_parts(
     return out
 
 
+def _chapter11_parts(
+    comps: list[tuple[MapRow, Fact]],
+    concept_id: int,
+    end: date,
+    debt_ev: dict[str, tuple],
+    facts: dict[tuple[str, str, date], tuple[int, Decimal]],
+) -> list[tuple[MapRow, Fact]] | str:
+    """Chapter 11 (doc 02 e0e3dfa60, common/debt_perimeter.chapter11_debt), any form: the parts to add to a total_debt
+    cell (itemized debt subject to compromise, printed DIP borrowings), [] outside Chapter 11, or the hold reason."""
+    first = comps[0][1]
+    if first.accession not in debt_ev:
+        return []
+    labels, values, _vie = debt_ev[first.accession]
+    ddate = fsn_ddate(end)
+    state, tags = dp.chapter11_debt(
+        [str(r.tag) for r, _ in comps],
+        labels,
+        {t: v for (t, d), v in values.items() if d == ddate},
+    )
+    if state == "hold":
+        return "lstc_debt_unitemized"
+    out = []
+    for tag in tags:
+        fact = facts.get((first.accession, tag, end))
+        if fact is None:
+            return "component_without_authoritative_fact"
+        row = MapRow(
+            "us-gaap",
+            tag,
+            "BS",
+            "component",
+            None,
+            concept_id,
+            1,
+            date.min,
+            None,
+            serve_note=f"Chapter 11: {dp.CHAPTER11_BADGE_NAME}: {tag}",
+        )
+        out.append(
+            (
+                row,
+                Fact(
+                    fact[1],
+                    fact[0],
+                    end,
+                    False,
+                    first.filing_id,
+                    first.accession,
+                    first.filed,
+                ),
+            )
+        )
+    return out
+
+
 def _face_lines_of_one_filing(
     comps: list[tuple[MapRow, Fact]], arcs: dict[str, set[tuple[str, str]]]
 ) -> bool:
@@ -1156,6 +1212,7 @@ def _proof_guard(
 HOLD_OWNERS = {
     "proof_disagree": "verifier",
     "component_without_authoritative_fact": "data_engineer_l1",
+    "lstc_debt_unitemized": "data_engineer_l1",
     "component_missing_for_period": "data_engineer_l1",
 }
 
@@ -1337,6 +1394,7 @@ def build_cells(
     calc_parents: dict[str, set[str]] | None = None,
     interim_face: dict[str, tuple] | None = None,
     interim_facts: dict[tuple[str, str, date], tuple[int, Decimal]] | None = None,
+    debt_ev: dict[str, tuple] | None = None,
 ) -> tuple[list[dict], dict]:
     """Pure core: map rows + facts + calc evidence -> canonical cells. concept_info: id -> (name, statement).
     vintages: every authoritative filing's print of the component tags (sec_api), so a sum whose parts' latest
@@ -1455,6 +1513,16 @@ def build_cells(
             # one sign per concept (common/polarity.py, shared with the proof): a single printed element whose
             # filer uses the opposite polarity is flipped, flagged, the raw value kept in the note
             served, flipped = apply_polarity(concept_info[key[0]][0], ref_value)
+            if _base(concept_info[key[0]][0]) == "total_debt" and key[1] in periods:
+                extra = _chapter11_parts(
+                    d, key[0], periods[key[1]][1], debt_ev or {}, interim_facts or {}
+                )
+                if isinstance(extra, str):
+                    hold(key, extra)
+                    continue
+                if extra:
+                    served += sum(f.value for _, f in extra)
+                    d = d + extra
             cells.append(
                 {
                     "canonical_concept_id": key[0],
@@ -1564,6 +1632,13 @@ def build_cells(
                 hold(key, "component_without_authoritative_fact")
                 continue
             c = c + added
+            extra = _chapter11_parts(
+                c, key[0], periods[key[1]][1], debt_ev or {}, interim_facts or {}
+            )
+            if isinstance(extra, str):
+                hold(key, extra)
+                continue
+            c = c + extra
         cells.append(
             {
                 "canonical_concept_id": key[0],
@@ -2288,16 +2363,23 @@ def resolve_for_company(
         for f in fs
     }
     arcs, dcml = load_calc_evidence(conn, accessions)
-    # X251: the 10-Q balance sheets, only when the map sums total_debt from parts
+    # X251 and Chapter 11: the balance sheets total_debt is read from, only when the map holds total_debt
     interim_face: dict[str, tuple] = {}
-    if any(
-        r.decision == "component"
-        and _base(concept_info.get(r.parent_concept_id or -1, ("",))[0]) == "total_debt"
+    debt_ev: dict[str, tuple] = {}
+    debt_rows = [
+        r
         for r in rows
-    ):
+        if _base(concept_info.get(r.parent_concept_id or -1, ("",))[0]) == "total_debt"
+    ]
+    if any(r.decision == "component" for r in debt_rows):
         interim_face = load_interim_face(conn, accessions)
+    if debt_rows:
+        debt_ev = load_debt_perimeter(conn, accessions)
     interim_facts = load_instant_fact_ids(
-        conn, set(interim_face), {t for ev in interim_face.values() for t in ev[0]}
+        conn,
+        set(interim_face) | set(debt_ev),
+        {t for ev in interim_face.values() for t in ev[0]}
+        | {t for ev in debt_ev.values() for t, _d in ev[1]},
     )
     no_auth = _load_no_authoritative(conn, company_id, used)
     cells, stats = build_cells(
@@ -2321,6 +2403,7 @@ def resolve_for_company(
         ),
         interim_face=interim_face,
         interim_facts=interim_facts,
+        debt_ev=debt_ev,
     )
     from scrooner_pipeline.mapper import structural_direct as sd
 

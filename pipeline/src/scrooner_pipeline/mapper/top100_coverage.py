@@ -87,7 +87,12 @@ from scrooner_pipeline.mapper import structural_loader as sl
 from scrooner_pipeline.mapper.note_report_lookup import load_lookup
 from scrooner_pipeline.proof.prove import DETECTOR_VERSION, unit_class
 from scrooner_pipeline.proof.fsn import fsn_ddate
-from scrooner_pipeline.proof.rules import TEXT_NOT_STORED, row_is_current, stale_rules
+from scrooner_pipeline.proof.rules import (
+    LSTC_UNITEMIZED,
+    TEXT_NOT_STORED,
+    row_is_current,
+    stale_rules,
+)
 
 CLASSES = ("PROVEN", "REASON", "DERIVED", "HELD", "DISAGREE", "UNCHECKED", "BLANK")
 REASON_STATES = {
@@ -1056,6 +1061,8 @@ def _with_stated_why(proof: tuple) -> tuple:
         for key in ("stated_zero", "text_stated"):
             if (checks.get(key) or {}).get("why") == TEXT_NOT_STORED:
                 return (proof[0], TEXT_NOT_STORED, *proof[2:])
+        if (checks.get("chapter11") or {}).get("why") == LSTC_UNITEMIZED:
+            return (proof[0], LSTC_UNITEMIZED, *proof[2:])
     return proof
 
 
@@ -1618,6 +1625,7 @@ def build_rows(
                         "_shown_acc": pacc or "",
                         "_family": sfam,
                         "_canonical_fact_id": sfid,
+                        "_perimeter": proof_perimeter(pchecks),
                         "_sector": sectors.get(c.company_id, "general"),
                         "tag": ptag or "",
                         "value_source": psrc
@@ -2860,6 +2868,10 @@ def attach_badges(
                     r["_badge_issue"] = ""
                 except reg.BadgeUndecided as exc:
                     r["_badge_issue"] += f"; proof step: {exc}"
+        if r["_badge"]:
+            r["_badge"] = r["badge"] = with_perimeter(
+                r["_badge"], r.get("_perimeter") or ""
+            )
         r["_resolver_hit"] = hit
         r["_split_stale"] = None
         # a restated column (attach_restated_columns) is not the resolver's vintage: nothing to compare
@@ -3155,6 +3167,22 @@ def hold_inconsistent_totals(rows: list[dict[str, Any]]) -> int:
 
 
 _ACC_RX = re.compile(r"^\d{10}-\d{2}-\d{6}$")
+
+
+def proof_perimeter(checks: dict[str, Any] | None) -> str:
+    """The perimeter badge the cell's proof recorded (consolidated VIE / CIP debt, debt subject to compromise), or ''."""
+    return ((checks or {}).get("perimeter_badge") or {}).get("badge") or ""
+
+
+def with_perimeter(badge: str | None, perimeter: str) -> str | None:
+    """The proof's perimeter badge on a badged cell; two perimeter badges name both sets of lines. Pure."""
+    if not badge or not perimeter:
+        return badge
+    lead = "perimeter:includes "
+    if not badge.startswith(lead):
+        return perimeter
+    names = badge[len(lead) :].split(" + ") + perimeter[len(lead) :].split(" + ")
+    return lead + " + ".join(dict.fromkeys(names))
 
 
 def proof_step(r: dict[str, Any]) -> str:
@@ -4212,6 +4240,7 @@ def apply_quarter_display(
                 badge, problem = None, Q_INSTANT_DERIVED
             else:
                 badge, problem = quarter_badge(r, fy_badges)
+                badge = with_perimeter(badge, r.get("_perimeter") or "")
                 if badge and r.get("_quarter_instant") and badge.startswith("derived:"):
                     badge, problem = None, Q_INSTANT_DERIVED
             if badge:
@@ -4481,6 +4510,7 @@ def build_quarter_rows(
                         "_checks": pchecks or {},
                         "_family": sfam,
                         "_canonical_fact_id": sfid,
+                        "_perimeter": proof_perimeter(pchecks),
                         "_sector": sector,
                         "_q_presence": ipresence[e] if inst else presence[e],
                     }

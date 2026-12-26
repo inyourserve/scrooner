@@ -13,8 +13,13 @@ import pytest
 
 from scrooner_pipeline.common import debt_perimeter as dp
 from scrooner_pipeline.mapper.company_tag_map import Fact, MapRow, build_cells
+from scrooner_pipeline.mapper.top100_coverage import proof_perimeter, with_perimeter
 from scrooner_pipeline.proof.prove import Claim
-from scrooner_pipeline.proof.shown import claim_with_interim_face_debt
+from scrooner_pipeline.proof.shown import (
+    claim_with_chapter11,
+    claim_with_interim_face_debt,
+    perimeter_names,
+)
 
 CUR = "LongTermDebtAndCapitalLeaseObligationsCurrent"
 NON = "LongTermDebtAndCapitalLeaseObligations"
@@ -213,3 +218,182 @@ def test_trade_payables_and_derivatives_are_not_debt_lines(tag, label):
     labels = {**LABELS, tag: label}
     arcs = ARCS | {("LiabilitiesCurrent", tag)}
     assert _lines([CUR, NON], labels, arcs, {**VALUES, tag: 5}) == [REV]
+
+
+# --- Chapter 11 (doc 02 e0e3dfa60) and the perimeter badge (doc 02 VIE ruling) ---------------------------------------
+
+LSTC = "LiabilitiesSubjectToCompromise"
+DIP = "DebtorInPossessionFinancingBorrowingsOutstanding"
+# WFRD 10-Q 0001603923-19-000095, 2019-09-30 (FILING-CHECKED, .runs/2026-12-26-x249-x251-verify.md)
+WFRD_LABELS = {
+    "DebtCurrent": "Short-term borrowings and current portion of long-term debt",
+    "LongTermDebtAndCapitalLeaseObligations": "Long-term debt",
+    DIP: "Outstanding borrowings",
+    "Liabilities": "Total liabilities not subject to compromise",
+    LSTC: "Liabilities subject to compromise",
+}
+WFRD = {
+    "DebtCurrent": 320,
+    "LongTermDebtAndCapitalLeaseObligations": 59,
+    DIP: 1386,
+    LSTC: 7634,
+    "LiabilitiesSubjectToCompromiseDebtAndAccruedInterest": 7634,
+}
+# EXE 10-K FY2020: the LSTC note states the debt alone
+EXE = {
+    "LongTermDebtCurrent": 1929,
+    LSTC: 8643,
+    "LiabilitiesSubjecttoCompromiseDebt": 7166,
+}
+
+
+def _dec(values):
+    return {t: Decimal(v) for t, v in values.items()}
+
+
+def test_wfrd_q3_2019_debt_subject_to_compromise_is_not_itemized():
+    claimed = ["DebtCurrent", "LongTermDebtAndCapitalLeaseObligations", DIP]
+    assert dp.chapter11_debt(claimed, WFRD_LABELS, _dec(WFRD)) == ("hold", [])
+    # not in Chapter 11 (balance 0, or only the 'not subject to compromise' total): the rule does not apply
+    assert dp.chapter11_debt(claimed, WFRD_LABELS, _dec({**WFRD, LSTC: 0}))[0] == "none"
+
+
+def test_exe_fy2020_itemized_debt_is_added_with_dip():
+    labels = {
+        "DebtCurrent": "Current debt",
+        DIP: "DIP borrowings",
+        LSTC: "Liabilities subject to compromise",
+    }
+    state, add = dp.chapter11_debt(["DebtCurrent"], labels, _dec({**EXE, DIP: 100}))
+    assert (state, add) == ("add", [DIP, "LiabilitiesSubjecttoCompromiseDebt"])
+    # a claimed figure off the face may already hold the compromised debt: held, never added twice
+    assert (
+        dp.chapter11_debt(["DebtInstrumentCarryingAmount"], labels, _dec(EXE))[0]
+        == "hold"
+    )
+    # two debt-only totals that disagree: held
+    two = {
+        **EXE,
+        "LiabilitiesSubjectToCompromiseDebtExcludingDebtIssuanceCostsAndDiscountPremium": 9000,
+    }
+    assert dp.chapter11_debt(["LongTermDebtCurrent"], labels, _dec(two))[0] == "hold"
+
+
+@pytest.mark.parametrize(
+    ("form_end", "values", "want"),
+    [
+        (date(2019, 9, 30), WFRD, None),
+        (date(2020, 12, 31), EXE, 9095),
+    ],
+)
+def test_company_tag_map_chapter11(form_end, values, want):
+    tag = next(iter(values))
+    rows = [
+        MapRow(
+            "us-gaap", tag, "BS", "component", None, DEBT_ID, 1, date(2015, 2, 1), None
+        )
+    ]
+    facts = {
+        ("us-gaap", tag): {7: Fact(Decimal(values[tag]), 1, form_end, False, 10, "a")}
+    }
+    elem = "LiabilitiesSubjecttoCompromiseDebt"
+    labels = {t: WFRD_LABELS.get(t, t) for t in (tag, LSTC)}
+    ev = {"a": (labels, {(t, form_end): Decimal(v) for t, v in values.items()}, set())}
+    cells, stats = build_cells(
+        rows,
+        facts,
+        INFO,
+        {},
+        {},
+        {7: (form_end, form_end, "instant")},
+        debt_ev=ev,
+        interim_facts={("a", elem, form_end): (2, Decimal(values.get(elem, 0)))},
+    )
+    if want is None:
+        assert cells == []
+        assert [h["reason"] for h in stats["held"]] == ["lstc_debt_unitemized"]
+    else:
+        assert [c["value"] for c in cells] == [Decimal(want)]
+
+
+def test_proof_chapter11_holds_wfrd_and_adds_exe():
+    claim = Claim("component", "BS", parts=((1, "DebtCurrent"),), part_stmts=("BS",))
+    end = date(2019, 9, 30)
+    ev = {"a": (WFRD_LABELS, {(t, end): Decimal(v) for t, v in WFRD.items()}, set())}
+    assert claim_with_chapter11(claim, "total_debt_resolved", "a", end, ev) == (
+        claim,
+        True,
+        (),
+    )
+    end = date(2020, 12, 31)
+    ev = {
+        "a": (
+            {"DebtCurrent": "Current debt", LSTC: "Liabilities subject to compromise"},
+            {(t, end): Decimal(v) for t, v in EXE.items()},
+            set(),
+        )
+    }
+    got, held, added = claim_with_chapter11(claim, "total_debt_resolved", "a", end, ev)
+    assert (held, added) == (False, ("LiabilitiesSubjecttoCompromiseDebt",))
+    assert got.parts[-1] == (
+        1,
+        "LiabilitiesSubjecttoCompromiseDebt",
+    ) and got.part_stmts == ("BS", "NOTE")
+    assert perimeter_names(got, "a", end, ev, (), added) == (dp.CHAPTER11_BADGE_NAME,)
+
+
+def test_an_absent_mapped_part_evidenced_zero_does_not_stop_the_face_line():
+    acc, end, cur, rev, non, total = CASES[0]
+    claim = Claim(
+        "component", "BS", parts=((1, CUR), (1, NON), (1, "ShortTermBorrowings"))
+    )
+    ev = {acc: (LABELS, ARCS, _column(end, cur, rev, non))}
+    assert claim_with_interim_face_debt(claim, "total_debt", acc, end, ev)[1] == ()
+    got, added = claim_with_interim_face_debt(
+        claim, "total_debt", acc, end, ev, ("ShortTermBorrowings",)
+    )
+    assert added == (REV,) and got.parts[-1] == (1, REV)
+
+
+@pytest.mark.parametrize(
+    ("tag", "label", "hit", "name"),
+    [
+        (
+            "LongTermDebtOfConsolidatedInvestmentProducts",
+            "Debt of CIP",
+            False,
+            "Debt of CIP",
+        ),
+        (
+            "LongTermDebtNoncurrent",
+            "LONG-TERM DEBT (Note 9) ($657 and $624 related to Altus VIE)",
+            False,
+            "LONG-TERM DEBT of consolidated variable interest entities",
+        ),
+        (
+            "LongTermDebt",
+            "Long-term debt",
+            True,
+            "Long-term debt of consolidated variable interest entities",
+        ),
+        ("LongTermDebt", "Long-term debt", False, None),
+        ("LongTermDebt", "Long-term debt (excluding VIE debt)", False, None),
+    ],
+)
+def test_vie_and_cip_debt_is_named_for_the_badge(tag, label, hit, name):
+    assert dp.vie_names([tag], {tag: label}, {tag} if hit else set()) == (
+        [name] if name else []
+    )
+
+
+def test_the_perimeter_badge_reaches_the_shown_cell():
+    checks = {"perimeter_badge": {"badge": "perimeter:includes Debt of CIP"}}
+    assert with_perimeter(
+        "derived:sum(printed debt lines)+finance_leases", proof_perimeter(checks)
+    ) == ("perimeter:includes Debt of CIP")
+    assert (
+        with_perimeter("perimeter:includes A", "perimeter:includes B")
+        == "perimeter:includes A + B"
+    )
+    assert with_perimeter(None, "perimeter:includes B") is None
+    assert with_perimeter("as_printed", proof_perimeter({})) == "as_printed"

@@ -121,12 +121,18 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # owns face_debt_lines_outside_claim, load_interim_face and claim_with_interim_face_debt) and resolver_beats_combined v8
 # (load_shown calls them). Outside the owners: constants, load_instant_fact_ids (mapper lineage, no verdict), the
 # Shown.face_debt_added field. Only a total_debt component claim of a 10-Q missing a printed debt line changes verdict.
-PINNED_HASH = "790f6df7e185c472e0efaa5a45dd1fa12732d06b27c16250a1aae215424db7e8"
+# 2026-12-26 (X251 review): same floor. New rule chapter11_lstc_debt v1 (legacy_version 0; owns chapter11_debt,
+# load_debt_perimeter, claim_with_chapter11) and the perimeter badge check; interim_face_debt v1 not yet deployed.
+PINNED_HASH = "d879eddeed3d9879f45d4a49da140647b2d1becc027f11971264e64b3f370d98"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "chapter11_lstc_debt": (
+        1,
+        "45208468c8a192a6cd4d2f2d748cb68c3c792829ec94267ded607118dc448493",
+    ),
     "interim_face_debt": (
         1,
-        "e1d176d7177e3c917cb09e4bf340f164833eafeec14b19439c0816b13412ea51",
+        "1a550efd3345cc3fb724e9bea43c34f9cfa8e8d43f394802fc9c5aa36de92457",
     ),
     "filer_calc_omits_face_line": (
         1,
@@ -194,7 +200,7 @@ RULE_PINS = {
     ),
     "resolver_beats_combined": (
         8,
-        "0cfe5a2a62c5742d5feee1b03e0a0df5e4f04540644cf4b94af835992b632b30",
+        "6fc41b89e395189b4179ddd8a5ed9bbed260a06c6106b647f456f03b9cfb443d",
     ),
     "authority_tag_sum": (
         2,
@@ -246,6 +252,7 @@ RULE_PINS = {
 # So a bump is not done when this pin is re-set: it is done when the re-prove has run (the component_parts v1->v3 bumps
 # left ~460 PROVEN cells reported as missing proof, open shown 1,485 -> 1,648, values unchanged).
 RULE_VERSIONS = {
+    "chapter11_lstc_debt": 1,
     "interim_face_debt": 1,
     "prior_quarter_vintage": 1,
     "equity_statement_column": 1,
