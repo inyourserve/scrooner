@@ -248,6 +248,24 @@ def restated_label_sql(filing_id: str, tag_match: str) -> str:
     )
 
 
+def face_value_dim_sql(alias: str) -> str:
+    """True when the fsn.value row `alias` is its face line's figure: undimensioned, or, when the filing prints no
+    undimensioned figure for the column, one carrying a FACE_LINE_MEMBERS member on an element with a face line."""
+    members = ", ".join(f"'{m}'" for m in FACE_LINE_MEMBERS)
+    stmts = ", ".join(f"'{s}'" for s in FACE_STMTS)
+    same = " and ".join(
+        f"u.{c} = {alias}.{c}" for c in ("filing_id", "tag_id", "ddate", "qtrs")
+    )
+    return (
+        f"({alias}.dim_id = 0 or ({alias}.iprx = 0 and exists (select 1 from fsn.dim dm where dm.id = {alias}.dim_id "
+        f"and dm.segments in ({members})) "
+        f"and exists (select 1 from (select * from fsn.line x where x.filing_id = {alias}.filing_id offset 0) fl "
+        f"where fl.tag_id = {alias}.tag_id and fl.stmt in ({stmts})) "
+        f"and not exists (select 1 from fsn.value u where {same} and u.dim_id = 0 and u.iprx = 0 "
+        "and coalesce(u.coreg, '') = '' and u.value is not null)))"
+    )
+
+
 def precise_print(prints: list[tuple[Decimal, int | None, int, bool]]) -> int:
     """Index of the print to serve among one line's prints of one column, latest first, each (value, decimals, calc
     children, restatement label). The latest wins unless an earlier, finer print differs from it only by the later
@@ -281,6 +299,8 @@ PROFIT_TAGS = ("NetIncomeLoss", "ProfitLoss")
 # The one member a face line may carry and still be that line: the part that is not with a related party.
 NONRELATED = "RelatedPartyTransactionsByRelatedParty=NonrelatedParty;"
 EQUITY_SHARES = "EquityComponents=CommonStock;"
+# the one list of members a face line may carry alone and still be that line (FaceIndex and face_value_dim_sql)
+FACE_LINE_MEMBERS = (NONRELATED,)
 # A held print is one analytics.cell_evidence row (0100): the decision is made here once and written; the status view
 # (0156) only reads it. Active = this rule id and not superseded.
 HOLD_RULE_ID = f"selector.{DOES_NOT_TIE}@1"
@@ -817,7 +837,8 @@ _MEMBER_SQL = f"""
     select o.company_id, o.accession, t.tag, v.ddate, v.qtrs, v.value, v.dcml, d.segments
     from (select * from fsn.filing x where x.company_id = any(%s) offset 0) o
     cross join lateral (select * from fsn.value y where y.filing_id = o.id offset 0) v
-    join fsn.dim d on d.id = v.dim_id and d.segments in ('{NONRELATED}', '{EQUITY_SHARES}')
+    join fsn.dim d on d.id = v.dim_id
+                  and d.segments in ({", ".join(f"'{m}'" for m in (*FACE_LINE_MEMBERS, EQUITY_SHARES))})
     join fsn.tag t on t.id = v.tag_id
     where v.iprx = 0 and v.coreg = '' and v.value is not null
 """

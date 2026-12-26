@@ -572,49 +572,72 @@ def test_the_view_never_takes_a_print_the_selector_held(db139, name):
     assert _st(db, cell) == "stale_restated"
 
 
-def test_a_face_line_tagged_non_related_party_is_that_lines_print_5909(db139):
-    """Good Gaming: the FY2023 10-K's accounts payable carries only NonrelatedParty; it is the latest print of the line."""
+@pytest.mark.parametrize(
+    "member, is_the_line", [("Nonrelated", True), ("Related", False)]
+)
+def test_a_face_line_tagged_non_related_party_is_that_lines_print_5909(
+    db139, member, is_the_line
+):
+    """Good Gaming: the FY2023 10-K's accounts payable carries only NonrelatedParty; it is the latest print of the line,
+    for the selector, the certification and the 0156 view alike. A related-party figure alone is another line."""
     db = db139
     cert = dl.parse(GILD, ROOT)
     tags = _seed(db, cert)
-    end = date(2022, 12, 31)
-    tag = (
-        tags.get("AccountsPayableCurrent")
-        or db.execute(
-            "insert into fsn.tag (tag, version) values ('AccountsPayableCurrent', 'v') returning id"
-        ).fetchone()[0]
+    cell = next(
+        x
+        for x in cert.cells
+        if x.grain == "I"
+        and x.display == "SHOWN_VALUE"
+        and len(x.restate_keys) == 1
+        and not x.restate_keys[0][1]
+        and x.restate_keys[0][0] not in ("Assets", "LiabilitiesAndStockholdersEquity")
     )
-    dims = {}
-    for n, member in enumerate(("Nonrelated", "Related"), start=1):
-        dims[member] = db.execute(
-            "insert into fsn.dim (dimh, segments, segt) values (%s, %s, false) returning id",
-            (f"0x{n}", f"RelatedPartyTransactionsByRelatedParty={member}Party;"),
-        ).fetchone()[0]
-    rows = (
-        ("0000000000-24-000001", "10-Q", date(2023, 9, 30), "2023-11-14", 0, 426386),
-        ("0000000000-24-000002", "10-K", date(2023, 12, 31), "2024-04-01", dims["Nonrelated"], 426385),
-    )  # fmt: skip
-    for acc, form, por, filed, dim, value in rows:
-        fid = db.execute(
-            "insert into fsn.filing (accession, company_id, cik, form, fsn_set, accepted, filed, period, fye) "
-            "values (%s, %s, 'x', %s, 's', %s, %s, %s, '1231') returning id",
-            (acc, cert.company_id, form, filed, filed, por),
-        ).fetchone()[0]
-        for d, v in ((dim, value), (dims["Related"], 0)) if dim else ((0, value),):
-            db.execute(
-                "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value, iprx, coreg) "
-                "values (%s, %s, %s, %s, 0, 'USD', %s, %s, 0, '')",
-                (fid, cert.company_id, tag, end, d, v),
-            )
+    dl.load(db, cert, apply=True)
+    for num in ("0152", "0156"):
+        db.execute(_sql(num))
+    tag, end, base = cell.restate_keys[0][0], cell.period_end, cell.accession
+    later, value = "0000000000-27-000080", cell.shown_value + 10**10
+    db.execute(
+        "update fsn.filing set period = %s, filed = '2026-02-01' where accession = %s",
+        (end, base),
+    )
+    _val(db, cert, tags, base, tag, end, 0, cell.shown_value)
+    _later(db, cert, later, "2027-02-01", _y(cell, 1), fye=end.strftime("%m%d"))
+    db.execute(
+        "update fsn.filing set filed = '2027-02-01' where accession = %s", (later,)
+    )
+    _val(db, cert, tags, later, "Assets", end, 0, 1)
+    dim = db.execute(
+        "insert into fsn.dim (dimh, segments, segt) values ('0x9', %s, false) returning id",
+        (f"RelatedPartyTransactionsByRelatedParty={member}Party;",),
+    ).fetchone()[0]
+    db.execute(
+        "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value, iprx, coreg) "
+        "select id, company_id, %s, %s, 0, 'USD', %s, %s, 0, '' from fsn.filing where accession = %s",
+        (tags[tag], end, dim, value, later),
+    )
+    for acc in (base, later):
         db.execute(
             "insert into fsn.line (filing_id, report, line, stmt, inpth, tag_id, plabel, negating) "
-            "values (%s, 2, 1, 'BS', false, %s, 'Accounts payable', false)",
-            (fid, tag),
+            "select id, 2, 1, 'BS', false, %s, 'Line', false from fsn.filing where accession = %s",
+            (tags[tag], acc),
         )
     db.commit()
     face = au.load_face_indexes(db, [cert.company_id])[cert.company_id]
-    picked = face.statement_filing(
-        "BS", None, end, "instant", ["AccountsPayableCurrent"]
+    pick = face.statement_filing("BS", None, end, "instant", [tag])
+    assert pick == (later if is_the_line else base)
+    assert _st(db, cell) == ("stale_restated" if is_the_line else "valid")
+    judged = (
+        cell.data_point,
+        "2025",
+        end.isoformat(),
+        0,
+        base,
+        [(tag, "", 1)],
+        cell.shown_value,
     )
-    assert picked == "0000000000-24-000002"
-    assert face.values[(picked, "AccountsPayableCurrent")][(end, 0)][0] == 426385
+    assert [
+        d.later_acc
+        for d in dc.restate_decisions([judged], dc.SqlFactSource(db))
+        if d.severity == "FAIL"
+    ] == ([later] if is_the_line else [])

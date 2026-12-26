@@ -58,7 +58,7 @@ select
                         select later.value, later.dcml
                         from fsn.tag lt
                         join fsn.value later on later.filing_id = face.id and later.tag_id = lt.id and later.ddate = c.period_end
-                                            and later.qtrs = (case c.grain when 'I' then 0 when 'Q' then 1 else 4 end) and later.dim_id = 0 and coalesce(later.coreg, '') = ''
+                                            and later.qtrs = (case c.grain when 'I' then 0 when 'Q' then 1 else 4 end) and (later.dim_id = 0 or (later.iprx = 0 and exists (select 1 from fsn.dim dm where dm.id = later.dim_id and dm.segments in ('RelatedPartyTransactionsByRelatedParty=NonrelatedParty;')) and exists (select 1 from (select * from fsn.line x where x.filing_id = later.filing_id offset 0) fl where fl.tag_id = later.tag_id and fl.stmt in ('BS', 'IS', 'CF', 'CI', 'EQ')) and not exists (select 1 from fsn.value u where u.filing_id = later.filing_id and u.tag_id = later.tag_id and u.ddate = later.ddate and u.qtrs = later.qtrs and u.dim_id = 0 and u.iprx = 0 and coalesce(u.coreg, '') = '' and u.value is not null))) and coalesce(later.coreg, '') = ''
                                             and later.value is not null
                         where lt.tag = k.tag
                         order by later.dcml desc nulls last, later.iprx

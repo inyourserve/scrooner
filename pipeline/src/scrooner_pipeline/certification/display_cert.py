@@ -49,6 +49,7 @@ from scrooner_pipeline.certification import draw_check as dck
 from scrooner_pipeline.certification import tag_equivalence as teq
 from scrooner_pipeline.common.authority import (
     calc_children_sql,
+    face_value_dim_sql,
     held_print_sql,
     order_sql,
     original_order_bound_sql,
@@ -938,6 +939,11 @@ def status_view_0156(sql_0152: str) -> str:
         )
         + view[end:]
     )
+    # the later filing's figure of the line: the same one the selector reads (a single-member face line included)
+    swap(
+        "later.dim_id = 0 and coalesce(later.coreg, '') = ''",
+        face_value_dim_sql("later") + " and coalesce(later.coreg, '') = ''",
+    )
     # dimensioned keys: the same two rules
     dimensioned = (
         "array(select t5.id from fsn.tag t5 where t5.tag = bt.tag)",
@@ -1014,7 +1020,9 @@ left join lateral (
     select later.value, later.dcml
     from fsn.value later
     where later.filing_id = lf.id and later.tag_id = any(k.tag_ids) and later.ddate = k.ddate and later.qtrs = k.qtrs
-      and later.dim_id = 0 and coalesce(later.coreg, '') = '' and later.value is not null
+      and """
+    + face_value_dim_sql("later")
+    + """ and coalesce(later.coreg, '') = '' and later.value is not null
     order by later.dcml desc nulls last, later.iprx
     limit 1
 ) lv on true
