@@ -34,6 +34,7 @@ from typing import Any
 
 import psycopg
 
+from scrooner_pipeline.common import redeemable_common as rcom
 from scrooner_pipeline.common.authority import (
     face_column_eligible,
     latest_eligible,
@@ -687,6 +688,14 @@ def refuted_map_reasons(
         conn, company_id, {(t[0].evidence_adsh, g) for t in todo for g in t[6]}
     )
     ruled = rg.ruled_true_reasons()
+    face = rg.read_face_tags(
+        conn,
+        {
+            t[0].evidence_adsh
+            for t in todo
+            if rg.FACE_REASON in f"{t[0].reason or ''} {t[0].evidence_plabel or ''}"
+        },
+    )
     out = []
     for r, kind, cid, pid, end, instant, tags in todo:
         ev = rg.evidence_for(
@@ -704,6 +713,9 @@ def refuted_map_reasons(
                 kind,
                 tags,
             ),
+        )
+        ev = rg.face_evidence(
+            ev, r.evidence_adsh, f"{r.reason or ''} {r.evidence_plabel or ''}", face
         )
         if ev:
             out.append(
@@ -1275,6 +1287,7 @@ def direct_cells(
             )
             continue
         parts: list[tuple[int, str, Decimal, str, set[int]]] = []
+        label_part = False
         used_fixes: list[fxe.Correction] = []
         used_dropped: list[fsn_dropped.DroppedFact] = []
         member_cites: dict[str, str] = {}
@@ -1285,6 +1298,19 @@ def direct_cells(
                 if i < len(c.node_values) and c.node_values[i]
                 else None
             )
+            if tag == rcom.FACE_LABEL_PART:
+                rp, ln = c.locs[i] if i < len(c.locs) else (None, None)
+                label = face_label(conn, c.accession, rp, ln)
+                counts = rcom.label_share_counts(label)
+                if want is None or (
+                    counts != [want] and want not in rcom.excluded_counts(label)
+                ):
+                    bad = f"{tag}: R{rp}:{ln} of {c.accession} does not print {want} (label {label!r})"
+                    break
+                member_cites[tag] = f'R{rp}:{ln} label "{label}"'
+                label_part = True
+                parts.append((sign, tag, want, "face_label", set()))
+                continue
             if member_facts.is_member_part(tag):
                 spec = member_facts.split_member_part(tag)
                 hit = member_facts.resolve_member_part(
@@ -1470,7 +1496,7 @@ def direct_cells(
                         ],
                         served,
                     )
-                    if not (fix_src or drop_src or zero_src)
+                    if not (fix_src or drop_src or zero_src or label_part)
                     and not any("[" in p[1] for p in parts)
                     and c.decision in ("mapped", "component_sum")
                     else None
@@ -1484,6 +1510,20 @@ def direct_cells(
     stats["served"] = len(cells)
     stats["no_claim_row"] = unclaimed(rows, cells, periods, concept_info)
     return cells, stats
+
+
+def face_label(
+    conn, accession: str, report: int | str | None, line: int | str | None
+) -> str:
+    """The exact label of one balance-sheet face line of a filing, '' when there is none."""
+    if not report or not line:
+        return ""
+    row = conn.execute(
+        "select coalesce(l.plabel, '') from fsn.line l join fsn.filing f on f.id = l.filing_id "
+        "where f.accession = %s and l.report = %s and l.line = %s and l.stmt = 'BS' and not l.inpth",
+        (accession, int(report), int(line)),
+    ).fetchone()
+    return row[0] if row else ""
 
 
 def apply_authoritative_copy(conn, cells: list[dict], meta: dict, stats: dict) -> None:

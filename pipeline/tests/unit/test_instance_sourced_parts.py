@@ -168,6 +168,10 @@ def _structure(face_values: dict[str, int]) -> FilingStructure:
     for i, (tag, v) in enumerate(face_values.items()):
         s.pre.append(PreLine(4, i, "BS", tag, "us-gaap/2017", tag, False))
         s.num[(tag, END, 0)].append(NumValue(tag, "us-gaap/2017", END, 0, "USD", Decimal(v * M), -6))
+    for part in (CUR, NONCUR):  # the note leases' calc weight: their sign in the sum
+        base = part.split("[")[0]
+        s.calc_children["Liabilities"].append((base, False))
+        s.calc_parents[base].add("Liabilities")
     return s
 
 

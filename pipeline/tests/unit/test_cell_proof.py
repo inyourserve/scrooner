@@ -587,6 +587,8 @@ def test_component_sum_reads_a_renamed_extension_tag_as_the_same_line():
     for tag, v in (("OpA", "40000000000"), ("ImpairmentAndRestructuringExpenses", "2000000000")):
         s.pre.append(PreLine(2, 20, "IS", tag, "us-gaap/2025", tag, tag.startswith("Impair")))
         s.num[(tag, DDATE, 4)].append(NumValue(tag, "us-gaap/2025", DDATE, 4, "USD", Decimal(v), -6))
+        s.calc_children["CostsAndExpenses"].append((tag, False))
+        s.calc_parents[tag].add("CostsAndExpenses")
     claim = pv.Claim(
         "component",
         "IS",

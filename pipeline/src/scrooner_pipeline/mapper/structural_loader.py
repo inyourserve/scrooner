@@ -940,6 +940,9 @@ def reason_evidence(
     pairs = {(c.accession, t) for c in todo for t in tagsets[c]}
     facts = rg.read_facts(conn, company_id, pairs)
     ruled = rg.ruled_true_reasons()
+    face = rg.read_face_tags(
+        conn, {c.accession for c in todo if rg.FACE_REASON in f"{c.path} {c.label}"}
+    )
     found: dict[Claim, list[dict]] = {}
     for c in todo:
         by_tag = {t: facts.get((c.accession, t), []) for t in tagsets[c]}
@@ -959,6 +962,7 @@ def reason_evidence(
                 tagsets[c],
             ),
         )
+        ev = rg.face_evidence(ev, c.accession, f"{c.path} {c.label}", face)
         if ev:
             found[c] = ev
     pages = rg.read_pages(

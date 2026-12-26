@@ -28,3 +28,9 @@ Branch work/cert/cert-state-followups-2, CI run 51966874110 green. No migration,
   - another writer's row written inside the run's own write window cannot be told apart;
   - if the snapshot fails, the restore falls back to replacing the company's rows, and logs it.
   - The fallback must show in the flow line (as HELD_CERTIFIED_COMPANY, or a note on it), not only in the log.
+
+## Flow-line ask: f35008985 (approver, 2026-12-26): PASS
+
+work/cert/cert-state-flowline on d2ef307e0, CI 51969779935 green. When the rows-image snapshot failed and the company restore ran, the flow line now carries `restore=whole_company_fallback company=<cik>` (FALLBACK, printed beside HELD). The approver read the diff. The preparer reports 3 of 3 mutants in test_flow_never_blank.py caught.
+
+Note, not blocking: without the snapshot the cell-scoped restore also overwrites newer rows for its own cells, and only the company restore is flagged. That is acceptable, because the "rows-image failed" message is printed once per run.

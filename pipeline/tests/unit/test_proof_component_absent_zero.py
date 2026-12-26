@@ -7,7 +7,7 @@ from datetime import date
 from decimal import Decimal
 
 from scrooner_pipeline.proof import prove
-from scrooner_pipeline.proof.fsn import NumValue
+from scrooner_pipeline.proof.fsn import NumValue, PreLine
 from scrooner_pipeline.proof.prove import PROVEN, UNCHECKED, Claim, Proof, Shown
 from scrooner_pipeline.proof.shown import component_sum_authority
 
@@ -17,7 +17,9 @@ END = date(2024, 12, 31)
 class _Struct:
     adsh = "A-10"
     currency = "USD"
-    pre: list = []
+    pre = [PreLine(2, 1, "BS", "DebtCurrent", "v", "", False)]
+    calc_parents: dict = {}
+    calc_children: dict = {}
 
     def lines_on(self, stmt):
         return []
