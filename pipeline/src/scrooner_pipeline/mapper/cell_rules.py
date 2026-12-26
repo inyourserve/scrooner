@@ -808,7 +808,9 @@ def interest_part_rejected(
     own-period amounts in the company's filings for other periods. `reviewed_partial`: a filing read found the fact covers
     only part of the interest (rules/partial_interest_facts.csv)."""
     if reviewed_partial:
-        return "a filing read shows the fact covers only part of the interest in the line"
+        return (
+            "a filing read shows the fact covers only part of the interest in the line"
+        )
     if PART_ONLY_ELEMENT.search(element):
         return "the element is lease-only interest"
     if element in cash_flow_elements:
