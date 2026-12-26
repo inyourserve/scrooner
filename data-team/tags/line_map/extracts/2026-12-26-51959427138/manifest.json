@@ -1,0 +1,87 @@
+{
+ "run_id": "51959427138",
+ "code_sha": "b2408b10286b96542c60f28f876b5f5a7ecda3a3",
+ "ciks": "820027",
+ "n_ciks": 1,
+ "files": {
+  "bs.jsonl": {
+   "rows": 12,
+   "sha256": "d7f8d21556ca8f066b7ad67c5ba42dd5b9b7c9879d2e293260dce851d73b0bc5",
+   "bytes": 76250
+  },
+  "clines.json": {
+   "rows": 12,
+   "sha256": "fc7c7497c0173f3ebfc5f48379635c977670dc76e685fab46113cacaf220968a",
+   "bytes": 2299
+  },
+  "compfacts.json": {
+   "rows": 12,
+   "sha256": "2778fbe33452558190fe1793f7e378a48aae3d22c4862e7549cea549ae2526f1",
+   "bytes": 221689
+  },
+  "face.jsonl": {
+   "rows": 12,
+   "sha256": "353bca2446bfa0ce255acc21c35a08cc614c9bc7314cff8946ab8f6e34c74293",
+   "bytes": 167189
+  },
+  "filings.json": {
+   "rows": 12,
+   "sha256": "c5a8d018c08704b1aa66767053818ed08a9b56007a2bbc7836a8513d6f2d6d65",
+   "bytes": 437554
+  },
+  "lentity.json": {
+   "rows": 0,
+   "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+   "bytes": 2
+  },
+  "lines.jsonl": {
+   "rows": 12,
+   "sha256": "369482e899b2136316a51d44e9858a667e7832831b61ef2d04717df2d7ade58b",
+   "bytes": 430908
+  },
+  "memberfacts.json": {
+   "rows": 12,
+   "sha256": "9ee91d4eacd2a49d021162ea37578b95da1e604552095e7aea488f56bd62eb3b",
+   "bytes": 5516
+  },
+  "notefacts.json": {
+   "rows": 12,
+   "sha256": "5ef9a70e74b28f41d4f3f55e41f3bf69f98a48ae54c33b947b7d9a560b3af5d0",
+   "bytes": 99624
+  },
+  "notes.jsonl": {
+   "rows": 12,
+   "sha256": "5429d563e768618f16eb894ae805cd445174086d58ffa8e6bf0a0145fa494709",
+   "bytes": 162215
+  },
+  "retries.json": {
+   "rows": 1,
+   "sha256": "f51ebe810a53d4d8776ab016b152188179225d17b944e4e3c9c20d1547d96858",
+   "bytes": 164
+  },
+  "zlines.json": {
+   "rows": 0,
+   "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+   "bytes": 2
+  }
+ },
+ "retries": [
+  {
+   "file": "notes-00.sql",
+   "kind": "notes",
+   "cik": "820027",
+   "batch_timeout_s": 55,
+   "retry_timeout_s": 600,
+   "outcome": "ok_doubled",
+   "shard": 0
+  }
+ ],
+ "shards": {
+  "0": {
+   "lines": 12,
+   "bs": 12,
+   "notes": 12,
+   "face": 12
+  }
+ }
+}
