@@ -127,7 +127,7 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # omitted_lines v1 (legacy_version 0); outside them only its constant tables.
 # 2026-12-26 (Ritwik ruling on X244/X252): re-pinned at the same floor; new verdict source proof/note_debt.py, owned by
 # rule note_only_debt v1 (legacy_version 0); it only lowers PROVEN.
-PINNED_HASH = "78b71f0df3f91d142c12638a11afa3f34aff1b62f55fb72075197fb87b9bc65d"
+PINNED_HASH = "0a0b5b46460c44d3e1d402a458997e416bed5a23af94d9f253ea4a1e8f6a2005"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "note_only_debt": (
@@ -191,8 +191,8 @@ RULE_PINS = {
         "80c19adb6ce597f70cc7d8e1eab8ab4f35fcce2a4da2c1ea6adf43a35ed69587",
     ),
     "component_parts": (
-        4,
-        "3221a53449979989d521339e5755624ba2accf914ecd13e1a0966c831de1fbbc",
+        5,
+        "00b999ea17a5f01530cfd3398f6e1d47f2ec4ce6f772e027417f9385ff3b2465",
     ),
     "non_interest_band": (
         1,
@@ -268,7 +268,7 @@ RULE_VERSIONS = {
     "identity_tie": 1,
     "components_sum": 1,
     "unit_scale": 1,
-    "component_parts": 4,
+    "component_parts": 5,
     "printed_zero": 1,
     "restated_history": 1,
     "pre_filing": 2,

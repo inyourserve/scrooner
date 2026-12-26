@@ -8,7 +8,11 @@ A part's coefficient comes from the filing's own calculation arcs: the product o
 a total whose direction is known (ANCHORS), turned into the data point's direction (DIRECTIONS). A part that sits
 under another claimed part is taken OUT of it (opposite sign). Without a calc path, the face presentation decides
 only where it is explicit (a negating line of the income or cash flow statement; a balance sheet line). Otherwise the
-part is unsigned and the cell cannot be PROVEN. The fact's own sign is never read. Pure.
+part is unsigned and the cell cannot be PROVEN.
+
+The sum is the coefficient times the value AS TAGGED: the coefficient never comes from the fact's sign, but the sum
+does rest on it. A filer that tags an expense negative and also gives it a -1 weight flips the part;
+prove.calc_does_not_tie catches that where the part's parent total is printed and no longer adds up. Pure.
 """
 
 from __future__ import annotations

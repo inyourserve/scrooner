@@ -269,3 +269,38 @@ def test_an_income_statement_negating_label_cell_is_never_proven_through_the_map
     p = _prove(_shown("2023", 70 * map_sign, "a", None, ((map_sign, tag),)), st)
     assert p.verdict == UNCHECKED
     assert p.checks["component_signs"]["unsigned"] == [tag]
+
+
+def _sga_under_operating_income(ga, operating_income):
+    end = date(2023, 12, 31)
+    calc = {"OperatingIncomeLoss": {"GrossProfit": 1, SGA[0]: -1, SGA[1]: -1}}
+    values = {"GrossProfit": 500, SGA[0]: 100, SGA[1]: ga}
+    if operating_income is not None:
+        values["OperatingIncomeLoss"] = operating_income
+    st = _structure("a", calc, values, end)
+    for k in list(st.num):
+        st.num[k] = [replace(st.num[k][0], dcml=0)]
+    return st
+
+
+@pytest.mark.parametrize(
+    "ga,operating_income,shown,verdict",
+    [
+        (
+            -50,
+            350,
+            50,
+            UNCHECKED,
+        ),  # G&A tagged negative under a -1 weight: the total does not add up
+        (50, 350, 150, PROVEN),
+        (-50, None, 50, PROVEN),  # no printed parent: nothing to tie, as before
+    ],
+)
+def test_a_part_tagged_with_the_wrong_sign_is_not_proven_where_the_calc_does_not_tie(
+    ga, operating_income, shown, verdict
+):
+    cell = _shown("2023", shown, "a", None, tuple((1, t) for t in SGA), "sga_expense")
+    p = _prove(cell, _sga_under_operating_income(ga, operating_income))
+    assert p.verdict == verdict, p.reason_text
+    if verdict == UNCHECKED:
+        assert p.reason_text.startswith("calc_does_not_tie")

@@ -1377,7 +1377,78 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
         # never PROVEN from another filing's signs: it only shows a wrong value
         p.verdict = UNCHECKED
         p.reason_text = f"sign_not_established in {structure.adsh}; {structure_read} signs the same figures and agrees"
+    if p.verdict == PROVEN:
+        signed = [  # plain face or note facts with a sign; a member or instance amount has no calc parent to tie
+            b for t, b, v in values if v != 0 and t == b and b in signs
+        ]
+        untied = calc_does_not_tie(
+            structure, signed, ddate, qtrs, cls, shown.presentation_scale
+        )
+        if untied:
+            p.verdict = UNCHECKED
+            p.checks["calc_tie"] = {"status": "n/a", "does_not_tie": untied}
+            p.reason_text = (
+                f"calc_does_not_tie: the calculation of {untied} in {structure.adsh} does not add up to its printed "
+                "value, so a part may be tagged with the wrong sign"
+            )
     return p
+
+
+def calc_does_not_tie(
+    structure: FilingStructure,
+    tags: list[str],
+    ddate: date,
+    qtrs: int,
+    cls: str,
+    scale: int,
+) -> list[str]:
+    """Calc parents of the signed parts that the filing prints a value for but whose own arcs do not add up to it,
+    within half a unit of each figure's printed precision. A filer that tags an expense negative under a -1 weight
+    flips the part, and only its parent's total shows it. A parent with no value for the column ties nothing. With
+    several roles, one role that holds the part and adds up is enough. Pure."""
+    bad: set[str] = set()
+    for tag in tags:
+        for parent in structure.calc_parents.get(tag, ()):
+            total = find_value(structure, parent, ddate, qtrs, cls)
+            if total is None:
+                continue
+            roles = [
+                arcs
+                for arcs in structure.calc_groups.get(parent, {}).values()
+                if any(child == tag for child, _neg in arcs)
+            ] or [structure.calc_children.get(parent, [])]
+            if not any(
+                _arcs_add_up(structure, total, arcs, ddate, qtrs, cls, scale)
+                for arcs in roles
+            ):
+                bad.add(parent)
+    return sorted(bad)
+
+
+def _arcs_add_up(
+    structure: FilingStructure,
+    total: NumValue,
+    arcs: list[tuple[str, bool]],
+    ddate: date,
+    qtrs: int,
+    cls: str,
+    scale: int,
+) -> bool:
+    figures = [total]
+    added = Decimal(0)
+    for child, negative in arcs:
+        nv = find_value(structure, child, ddate, qtrs, cls)
+        if nv is not None:  # a child with no value adds nothing
+            figures.append(nv)
+            added += -nv.value if negative else nv.value
+    tol = sum(
+        (
+            Decimal("0.5") * Decimal(10) ** (-f.dcml if f.dcml is not None else scale)
+            for f in figures
+        ),
+        Decimal(0),
+    )
+    return same(total.value, added, tol)
 
 
 def sign_judged_elsewhere(
