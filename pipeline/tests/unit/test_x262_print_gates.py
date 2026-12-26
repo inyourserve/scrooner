@@ -122,6 +122,17 @@ class _Db:
                 (fid, grp, arc, self.tag(parent), self.tag(child), weight),
             )
 
+    def member_value(self, fid, tag, ddate, value):
+        dim = _one(
+            self.conn,
+            "insert into fsn.dim (dimh, segments) values ('0x1','RelatedParty=Jv;') returning id",
+        )
+        self.conn.execute(
+            "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) "
+            "values (%s,%s,%s,%s,0,'USD',%s,%s)",
+            (fid, self.co, self.tag(tag), ddate, dim, Decimal(value)),
+        )
+
     def fact(self, tag, start, end, value, accession, form, filed):
         ptype = "instant" if start == end else "duration"
         period = _one(
@@ -286,6 +297,49 @@ def test_5773_a_total_that_does_not_foot_is_held(isolated_database_url, cited):
         served, reasons = db.resolve(cl)
     assert served == {date(2020, 12, 31): Decimal("28987520")}
     assert reasons[date(2019, 12, 31)] == "printed_total_fails_own_footing"
+
+
+@pytest.mark.integration
+def test_a_face_with_a_member_only_line_is_not_judged(isolated_database_url):
+    """AMD 10-Q 0000002488-23-000139: total current liabilities 7,572 includes payables to related parties 313 that the
+    store holds only under a member; the undimensioned lines add to 7,259."""
+    lines = [
+        ("AccountsPayableCurrent", "2779000000"),
+        ("AccruedLiabilitiesCurrent", "2971000000"),
+        ("ShortTermBorrowings", "753000000"),
+        ("OtherLiabilitiesCurrent", "756000000"),
+        ("LiabilitiesCurrent", "7572000000"),
+    ]
+    filing = {
+        "lines": [[4, n, tag, v, tag] for n, (tag, v) in enumerate(lines, 20)]
+        + [[4, 47, "OtherReceivablesNetCurrent", None, "from related parties"]],
+        "calc": [
+            [3, n, "LiabilitiesCurrent", tag, 1]
+            for n, (tag, _) in enumerate(lines[:-1])
+        ],
+    }
+    accession = "0000002488-23-000139"
+    with psycopg.connect(isolated_database_url) as conn:
+        db = _Db(conn, "0000002488")
+        fid = db.fsn_filing(accession, "10-Q", "2023-08-02")
+        db.face(
+            fid, filing, "BS", {"2023-06-30": {r[1]: r[3] for r in filing["lines"]}}, 0
+        )
+        db.member_value(fid, "OtherReceivablesNetCurrent", "2023-06-30", "5000000")
+        db.fact(
+            "LiabilitiesCurrent",
+            "2023-07-01",
+            "2023-07-01",
+            "7572000000",
+            accession,
+            "10-Q",
+            "2023-08-02",
+        )
+        cl = db.concept("current_liabilities_resolved", "balance_sheet")
+        db.map_row("LiabilitiesCurrent", "BS", cl)
+        served, reasons = db.resolve(cl)
+    assert served == {date(2023, 7, 1): Decimal("7572000000")}
+    assert not reasons
 
 
 @pytest.mark.integration
