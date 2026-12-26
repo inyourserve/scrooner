@@ -508,6 +508,7 @@ def _plan_chunk(conn, events, usage, cohort, dry_run, report, checked) -> int:
         report.events += 1
         unscoped = False
         fan_out = cik == "*" and proof and among is not None and cohort is not None
+        ciks: list[str] = []
         if fan_out:
             conn.execute(
                 FAN_OUT_SQL,
@@ -518,16 +519,14 @@ def _plan_chunk(conn, events, usage, cohort, dry_run, report, checked) -> int:
                     sorted(cohort),
                 ),
             )
-            ciks = []
         elif cik == "*":
             rule_id = versions.get("rule") or versions.get("template")
-            ciks = (
+            found = (
                 usage.companies(str(rule_id))
                 if (usage is not None and rule_id)
                 else None
             )
-            if ciks is None:
-                unscoped, ciks = True, []
+            unscoped, ciks = found is None, found or []
         elif source == FAN_OUT and among is not None:
             ciks = among(rule, [cik])
         else:
