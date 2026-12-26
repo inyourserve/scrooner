@@ -268,7 +268,12 @@ def resolve_band(L, arcs, notes, acc=None):
             # WHR FY2021 'Interest and sundry (income) expense', SHAK FY2017 'Other income, net' (InvestmentIncomeInterest 77): the one
             # line holds interest income -> the registry's combined step (cell_rules.band_line_holds_interest; population audit 2026-12-21)
             inote = next((notes.get((t, 4)) for t in II_NOTE if notes.get((t, 4)) is not None), None)
-            if _cr().band_line_holds_interest(lines_used[0]['lb'], inote, False):
+            # X253 (RPT FY2019): interest printed on a line of its own anywhere on the statement is not inside this line,
+            # whatever note fact of interest the filing also tags (accretion inside that line)
+            own_line = any(l['val'] is not None and l['tag'] != lines_used[0]['tag']
+                           and l['tag'].startswith(('InterestIncome', 'InterestAndDividendIncome', 'InvestmentIncomeInterest', 'InterestAndFeeIncome'))
+                           for l in face(L, 'IS'))
+            if _cr().band_line_holds_interest(lines_used[0]['lb'], inote, own_line):
                 hold = ';' + _cr().COMBINED_INTEREST_BADGE
                 why += f"; '{lines_used[0]['lb']}' holds interest income" + (f" (the filing reports interest income {inote} on no face line of its own)" if inote and not _cr().names_interest(lines_used[0]['lb']) else '')
         out['other_income_expense_net'] = mk('other_income_expense_net', status, lines_used, why,

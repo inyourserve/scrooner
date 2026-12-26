@@ -56,7 +56,6 @@ def cells(k, extra=()):
 
 @pytest.mark.parametrize('k,extra,value,badge', [
     ('BKH2015', (), 2781000, EXCLUDES),
-    ('KNTK2020', (), 20353000, BOTH),
     ('PNW2018', (), 109040000, None),
     ('PNW2023', (), 102376000, None),
     # interest income is one part of the printed 'Other income' total, and serves as its own cell from the note

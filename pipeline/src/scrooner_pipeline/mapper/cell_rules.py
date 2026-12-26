@@ -758,7 +758,7 @@ X253_AFUDC_NOT_SPLIT = "x253_afudc_not_split"
 X253_INTEREST_NOT_PLACED = "x253_interest_not_placed"
 X253_ONLY_INTEREST_LINE = "x253_only_interest_line"
 X253_REASONS = {
-    LATEST_PRINT_UNAVAILABLE: "a later annual report restates this year and its figure cannot be read, so the first-reported figure is not shown",
+    LATEST_PRINT_UNAVAILABLE: "a later annual report gives another figure for this year that cannot be served yet, so the first-reported figure is not shown",
     X253_AFUDC_NOT_SPLIT: "the capitalized-financing line holds equity AFUDC and the filing's figures do not split it",
     X253_INTEREST_NOT_PLACED: "the filing does not show whether this line holds the separately reported interest income",
     X253_ONLY_INTEREST_LINE: "the only other-income line in the filing is the one reported as interest income",

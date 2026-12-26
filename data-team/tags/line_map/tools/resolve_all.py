@@ -1620,8 +1620,9 @@ def apply_x253_steps(rows, filings, notefacts=None, compfacts=None):
     own = {id(r): dict(r) for r in mine}
     rows = apply_equity_afudc_step(rows, filings, notefacts, compfacts)   # X253: equity AFUDC stays in other income
     rows = apply_interest_basis_step(rows, filings, notefacts, compfacts)   # X253: one interest rule, over the served interest_income cells
-    acted = [r for r in mine if (r.get('status'), str(r.get('value')), r.get('flags') or '', r.get('column') or 'own') != before[id(r)]]
     F = {f['a']: f for f in filings}
+    _withdraw_mixed_investment_income(mine, own, F, notefacts, compfacts)
+    acted = [r for r in mine if (r.get('status'), str(r.get('value')), r.get('flags') or '', r.get('column') or 'own') != before[id(r)]]
     year = lambda r: (r['accession'], str(r.get('period_end')))
     keys = {year(r) for r in acted if r['data_point'] == 'other_income_expense_net'}
     refused = []
@@ -1632,6 +1633,29 @@ def apply_x253_steps(rows, filings, notefacts=None, compfacts=None):
     for r in refused:
         _x253_hold(r, 'LATEST_PRINT_UNAVAILABLE', 'a later 10-K restates this figure and its column cannot be served (X198/X213)')
     return rows
+
+
+def _withdraw_mixed_investment_income(mine, own, F, notefacts, compfacts):
+    """Ruling (d) with 2026-12-25 (FE FY2014 'Investment income' 72): interest_income never serves the figure of a line labelled
+    investment income that other_income_expense_net counts, whether it was read off that line or off a note fact of the same
+    amount, and whichever column each of the two cells serves. A smaller interest note fact of its own stays."""
+    from scrooner_pipeline.mapper import cell_rules
+    mixed = collections.defaultdict(list)   # (cik, period) -> (value, label) of the investment-income lines other income counts
+    for r in mine:
+        if r['data_point'] != 'other_income_expense_net': continue
+        for side, moved in ((r, r), (own[id(r)], own[id(r)])):
+            if side.get('accession') not in F: continue
+            view, _ = _column(moved, F, notefacts, compfacts)
+            face = {(str(l['rep']), str(l['ln'])): l for l in resolve_is.face(parse(view)[0], 'IS')}
+            for m in (_PART_KEY.match(p.strip()) for p in _cited(side)):
+                line = m and face.get((m.group(3), m.group(4)))
+                if line and re.search(r'(?i)investment(-related)? (income|and other income)', line['lb'] or '') and not cell_rules.names_interest(line['lb']):
+                    mixed[(r.get('cik'), str(r.get('period_end')))].append((abs(D(m.group(2))), line['lb']))
+    for r in mine:
+        if r['data_point'] != 'interest_income' or r.get('value') in (None, '') or 'filing_read' in (r.get('flags') or ''): continue
+        hit = next((lb for v, lb in mixed.get((r.get('cik'), str(r.get('period_end'))), ()) if v == abs(D(str(r['value'])))), None)
+        if hit is None: continue
+        r.update(status='combined', value=None, why=f"X253: the figure is '{hit}', mixed investment income that other_income_expense_net holds; was: {r.get('why') or ''}")
 
 
 def _latest_print_differs(r, row, ii, F, compfacts):

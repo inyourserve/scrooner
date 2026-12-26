@@ -2,7 +2,8 @@
 10-K gives another figure (X198 or X213 refused the move), is held as latest_print_unavailable and shows 'not yet verified'.
 
 Real filings: FE FY2021 (own 0001031296-22-000013, later 0001031296-24-000008: 947M own, 945M later, X213), PNW FY2016
-(26,820K own, 47,193K later) and FY2017 (25,981K own, 50,645K later; X198 all-or-nothing). PNW FY2024 is printed the same
+(26,820K own, 47,193K later) and FY2017 (25,981K own, 50,645K later; X198 all-or-nothing). KNTK FY2020: the latest print is the accounting predecessor's column
+(0001692787-23-000009), another figure than the own 20,353K: held (X263/X267 serve it). PNW FY2024 is printed the same
 later: not held."""
 import json
 import os
@@ -31,7 +32,7 @@ def run(k):
     return {r['data_point']: r for r in out}
 
 
-@pytest.mark.parametrize('k', ['FE2021', 'PNW2016', 'PNW2017'])
+@pytest.mark.parametrize('k', ['FE2021', 'PNW2016', 'PNW2017', 'KNTK2020'])
 def test_a_restated_year_that_cannot_move_is_held_with_its_reason(k):
     r = run(k)['other_income_expense_net']
     assert r['value'] is None and r['status'] == 'no_role', r
