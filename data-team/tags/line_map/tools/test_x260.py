@@ -86,8 +86,9 @@ def test_x260_an_element_or_label_that_leaves_debt_cost_out_is_clean():
 
 
 def test_x260_loop_fy2016_an_element_alone_removes_nothing():
-    r = run(LOOP)   # patent amortization under the financing-cost element, and no debt
+    r = run(LOOP, notes='DepreciationAndAmortization|4|211845')   # patent amortization under the financing-cost element, and no debt
     assert r['value'] == D(211845) and r['flags'] == '', r
+    assert held(run(LOOP))   # without the filing's own total the figure is not released
 
 
 def test_x260_cacc_fy2025_the_element_with_disclosed_debt_cost_is_removed():
@@ -103,7 +104,7 @@ def test_x260_the_disclosure_may_sit_in_the_10k_a_year_either_side():
     f = filing(CACC)
     assert ra.apply_debt_cost_not_da([row(CACC)], [f, other], {}, {})[0]['value'] == D(3600000)
     far = filing([('PaymentsOfDebtIssuanceCosts', 'Debt issuance costs paid', 2328000)], a='b', end='2021-12-31')
-    assert ra.apply_debt_cost_not_da([row(CACC)], [f, far], {}, {})[0]['value'] == D(26600000)
+    assert held(ra.apply_debt_cost_not_da([row(CACC)], [f, far], {}, {})[0])   # not classified, and never released unproven
 
 
 def test_x260_dlhc_fy2017_a_da_line_beside_its_own_debt_cost_line_is_clean():
@@ -157,6 +158,40 @@ def test_x260_an_adjacent_year_classifies_but_never_gives_an_amount():
     total = 'DepreciationDepletionAndAmortization|4|57000000~Depreciation|4|39600000~AmortizationOfIntangibleAssets|4|6800000'
     r = ra.apply_debt_cost_not_da([row(CPRT)], [filing(CPRT), dict(other, a='b')], {'b': total}, {})[0]
     assert held(r), r   # another year's D&A total is never served
+
+
+ODFL = [('DepreciationAndAmortizationIncludingDebtIssuanceCosts', 'Depreciation and amortization', 324449000)]   # 0000950170-24-020176 R7
+AVGO23 = [('Amortizationofintangibleandrightofuseassets', 'Amortization of intangible and right-of-use assets', 3333000000),   # 0001730168-23-000096
+          ('Depreciation', 'Depreciation', 502000000), ('AmortizationOfFinancingCostsAndDiscounts', 'Non-cash interest expense', 132000000)]
+CORT = [('AmortizationOfFinancingCosts', 'Depreciation and amortization of property and equipment', 0),   # 0001628280-20-002122 R6, rows shifted
+        ('DeferredIncomeTaxExpenseBenefit', 'Amortization of debt financing costs', 14000)]
+CSW22 = [('Depreciation', 'Depreciation', 11572000),   # 0001624794-22-000040 R9
+         ('AmortizationofIntangiblesandDebtIssuanceCost', 'Amortization of intangible and other assets', 25314000)]
+
+
+def test_x260_odfl_fy2023_serves_the_income_statement_total_without_debt_cost():
+    for notes in ('DepreciationAndAmortization|4|324435000~Depreciation|4|324000000',):
+        r = run(ODFL, notes=notes)
+        assert r['value'] == D(324435000) and r['tags'] == 'DepreciationAndAmortization', r
+    f = filing(ODFL)
+    f['lines'] += '~IS|4|9|DepreciationAndAmortization|0|0||Depreciation and amortization|324435000'
+    r = ra.apply_debt_cost_not_da([row(ODFL)], [f], {'a': 'DepreciationAndAmortization|4|324435000'}, {})[0]
+    assert r['value'] == D(324435000), r
+    assert held(run(ODFL))   # no total in the filing: never released to the old figure
+
+
+def test_x260_avgo_fy2023_is_held_incomplete():
+    assert incomplete(only_depreciation(AVGO23))
+
+
+def test_x260_cort_fy2019_zero_from_a_shifted_row_is_held():
+    assert held(run(CORT, n=1, notes='DepreciationDepletionAndAmortization|4|703000'))
+
+
+def test_x260_csw_fy2022_a_total_that_repeats_the_other_assets_is_not_served():
+    notes = ('DepreciationDepletionAndAmortization|4|36408000~Depreciation|4|11572000~AmortizationOfIntangibleAssets|4|24800000'
+             '~UnamortizedDebtIssuanceExpense|0|2100000')
+    assert held(run(CSW22, notes=notes))
 
 
 def test_x260_labels():

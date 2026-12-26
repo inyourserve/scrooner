@@ -2462,13 +2462,14 @@ def apply_debt_cost_not_da(rows, filings, notefacts, compfacts=None):
         facts = _year_facts(acc, period, F, notefacts, compfacts) if f else {}
         cfo = (_cf_operating(f)[0] or []) if f else []
         flow = [l for l in lines(acc) if l['st'] == 'CF']
+        def beside(label, val, at):
+            """A D&A line whose debt cost the cash-flow statement prints on a line of its own."""
+            return bool(val and re.search(r'(?i)depreciation|depletion', label) and any(
+                (l['rep'], l['ln']) != at and cr.da_debt_cost_label(l['lb']) and re.search(r'(?i)amorti[sz]', l['lb']) for l in flow))
         def kind(label, tag, val, at):
             k = cr.da_debt_cost(label, tag)
             if not k or cr.da_debt_cost_label(label): return k
-            others = [l for l in flow if (l['rep'], l['ln']) != at]
-            if val and re.search(r'(?i)depreciation|depletion', label) and any(
-                    cr.da_debt_cost_label(l['lb']) and re.search(r'(?i)amorti[sz]', l['lb']) for l in others):
-                return None   # the debt cost is on its own line
+            if beside(label, val, at): return None
             return k if company_shows_debt_cost(f, at) else None
         parts = []
         for m in _DA_NODE.finditer((r.get('nodes') or '').split(' | ')[0]):
@@ -2504,6 +2505,14 @@ def apply_debt_cost_not_da(rows, filings, notefacts, compfacts=None):
                                 or 'AmortizationOfIntangible' in l['tag'] or 'AmortizationOfAcquiredIntangible' in l['tag'])
                            and not re.search(r'(?i)impair|gain|loss|payment|purchas', l['lb'] or '') for l in cfo)):
                 why, code = 'it is depreciation only and the filing reports amortization outside it', cr.DA_INCOMPLETE
+        # no release without proof: a figure the debt-cost test names (element or label) and the rules above let stand is kept only
+        # when the filing proves it: the debt cost on its own line, or the filing's D&A total under another element equals it
+        if not why and value is not None:
+            let = [p for p in parts if not p['kind'] and cr.da_debt_cost(p['label'], p['tag'])]
+            tags = {p['tag'] for p in parts}
+            if let and not all(beside(p['label'], p['val'], p['ln']) for p in let) and not (
+                    value and any(facts.get(t) == value for t in resolve_is.NOTE_DA if t not in tags)):
+                why = 'the filing does not prove that it holds no debt cost'
         if not why:
             if debt and not removed: continue
             # lines the label test alone would not have refused: a sum made without one of them was made by this rule too
@@ -2526,11 +2535,14 @@ def apply_debt_cost_not_da(rows, filings, notefacts, compfacts=None):
         # the filing's own D&A total without the debt cost, under another element, before a hold
         pure = None
         dep, am = facts.get('Depreciation'), facts.get('AmortizationOfIntangibleAssets') or D(0)
-        if why and value and dep:
+        # only for a line that names no other content: an 'and other assets' line may hold non-D&A the total repeats (CSW FY2022 step-up)
+        if why and value and code != cr.DA_INCOMPLETE and not any(re.search(r'(?i)\bother\b', p['label']) for p in parts):
             # a difference of a rounding unit or two takes nothing out (CSW FY2020 14,844 beside 14,845)
             unit = D(1000000 if value % 1000000 == 0 else 1000 if value % 1000 == 0 else 1)
+            printed = {(l['tag'], year(l)) for l in resolve_cf.face(resolve_cf.parse(f)[0], 'IS')} if f else set()
+            # not below depreciation plus intangible amortization; without a depreciation fact the income statement must print it
             fits = {(t, facts[t]) for t in resolve_is.NOTE_DA if facts.get(t) and t not in {p['tag'] for p in parts}
-                    and value * D('0.9') <= facts[t] < value - 2 * unit and facts[t] >= (dep + am) * D('0.995')}
+                    and value * D('0.9') <= facts[t] < value - 2 * unit and (facts[t] >= (dep + am) * D('0.995') if dep else (t, facts[t]) in printed)}
             if len({v for _, v in fits}) == 1: pure = min(fits)
         if pure:
             t, v = pure
