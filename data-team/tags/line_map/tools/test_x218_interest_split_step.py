@@ -100,3 +100,26 @@ def test_committed_rows_with_the_earlier_combined_flag_still_badge():
     # the split step is never picked for a row that does not flag it
     assert registry.badge_for('other_income_expense_net', 'general',
                               dict(decision='component_sum', flags='', nodes=LINE)) == 'derived:sum(printed nonoperating lines)'
+
+
+def test_wms_fy2026_amount_also_tagged_interest_and_other_is_not_split(monkeypatch):
+    """WMS FY2026 (0001604028-26-000019; Ritwik 2026-12-26): face line 'Interest income and other, net' 34,455,000; interest_income 25,000,000
+    (InterestIncomeOther, NOTE) is the same fact as InterestAndOtherIncome, a round figure under the note label 'Interest and Other Income'.
+    pretax 559,788,000 - OI 619,202,000 + IE 93,869,000 - II 25,000,000 ties to 9,455,000, but nothing shows the 25.0M is interest only:
+    the printed line stays, badged combined. Without the notefacts guard the step splits it (mutation)."""
+    acc = '0001604028-26-000019'
+    mk = lambda dp, v, nodes, status='mapped', flags='roles': dict(ticker='WMS', cik='0001604028', accession=acc, period_end='2026-03-31', data_point=dp,
+                                                                  status=status, value=D(v), nodes=nodes, why='', flags=flags, column='own')
+    line = 'OtherNonoperatingIncomeExpense=34455000 [R5.htm:11]'
+    rows = [mk('income_before_tax', 559788000, 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments=559788000 [R5.htm:12]'),
+            mk('operating_income', 619202000, 'OperatingIncomeLoss=619202000 [R5.htm:8]'), mk('interest_expense', 93869000, 'InterestIncomeExpenseNonoperatingNet=-93869000 [R5.htm:10]'),
+            mk('interest_income', 25000000, 'InterestIncomeOther=25000000 [NOTE]'),
+            mk('other_income_expense_net', 34455000, line, flags="roles;combined:interest income")]
+    rows[-1]['why'] = "the only printed line is the combined line 'Interest income and other, net'"
+    import copy
+    # without the combined-element fact the split goes ahead (control: the ordinary case)
+    o = resolve_all.apply_interest_split_step(copy.deepcopy(rows), (), {acc: 'InterestIncomeOther|4|25000000.0000'})[-1]
+    assert o['value'] == D(9455000) and o['status'] == 'component_sum', o
+    nf = {acc: 'InterestIncomeOther|4|25000000.0000~InterestAndOtherIncome|4|25000000.0000'}
+    o = resolve_all.apply_interest_split_step(copy.deepcopy(rows), (), nf)[-1]
+    assert o['value'] == D(34455000) and o['status'] == 'mapped' and COMBINED in o['flags'], o

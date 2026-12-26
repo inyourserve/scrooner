@@ -1323,7 +1323,10 @@ def apply_other_income_split(rows, filings, notefacts):
 _II_ELEMENT = lambda t: bool(t) and ((PURE_II.match(t) and not NET_II.match(t)) or t == 'InvestmentIncomeInterestAndDividend')
 
 
-def apply_interest_split_step(rows, filings=()):
+COMBINED_II_ELEMENTS = ('InterestAndOtherIncome', 'InterestAndOtherNet', 'InterestAndOtherIncomeExpenseNet', 'InterestAndDividendIncomeOperating')   # an element that names interest AND other: never proof of interest only
+
+
+def apply_interest_split_step(rows, filings=(), notefacts=None):
     """X218 (Dhairya ruling 2026-12-25; consistent with X214, a pure source replaces a combined line, and the TKR ruling, other
     income is the non-interest lines between OI and pretax): registry order for other_income_expense_net. When the filing splits
     interest income out of the printed combined line (note or face) and pretax - OI + IE - II ties to that split, the formula
@@ -1368,6 +1371,12 @@ def apply_interest_split_step(rows, filings=()):
             line, ii_nodes = m[0], [re.match(r'^-?(\w+)(?:\[[^\]]*\])?=', p.strip()) for p in _split_parts((ii.get('nodes') or '').split(' | why')[0].strip())]
             if len(ii_nodes) != 1 or not ii_nodes[0] or not _II_ELEMENT(ii_nodes[0].group(1)) or ii_nodes[0].group(1) == line.group(2): continue
             fact = D(line.group(3))
+            if notefacts:
+                # Ritwik 2026-12-26 (WMS FY2026): the interest amount must be interest only. The same amount also tagged with a combined
+                # 'interest and other' element (WMS 25,000,000 = InterestIncomeOther and InterestAndOtherIncome, a round note figure) is not shown
+                # to be interest only: the printed line stays, badged combined
+                nf = note_facts(notefacts.get(r['accession']))
+                if any(nf.get((t, 4)) is not None and abs(D(str(nf[(t, 4)]))) == abs(val(ii)) for t in COMBINED_II_ELEMENTS): continue
             if not (cell_rules.names_interest(label) or re.search(r'(?i)\bother\b', label)): continue
             if r['accession'] in F:
                 if any(l['tag'] == ii_nodes[0].group(1) or (l['val'] is not None and abs(l['val']) == abs(val(ii))) for l in face(parse(F[r['accession']])[0], 'IS')): continue
@@ -3931,7 +3940,7 @@ if __name__ == '__main__':
     rows = apply_interest_incurred_hold(rows, filings)   # X213 (.113)
     rows = apply_bridge_vintage(rows, filings, compfacts)   # X198 (.113): after every pass that changes a bridge cell
     rows = flag_bridge_mixed_vintage(rows)   # X199
-    rows = apply_interest_split_step(rows, filings)   # X218: last, over the served cells
+    rows = apply_interest_split_step(rows, filings, notefacts)   # X218: last, over the served cells
     for r in rows:
         if str(r.get('accession', '')).startswith('BEFORE:'): r['accession'] = ''   # a year no 10-K covers and no later column printed
     keys = ['ticker', 'cik', 'accession', 'period_end', 'data_point', 'status', 'tags', 'value', 'r_page', 'nodes', 'why', 'source', 'calc_check', 'flags']
