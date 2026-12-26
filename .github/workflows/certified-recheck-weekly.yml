@@ -5,7 +5,8 @@ name: Certified re-check (weekly, read-only on the DB)
 # companies only. Read-only: the export session is default_transaction_read_only=on, and the checks are indexed
 # SELECTs on fsn.* under a 15 s statement_timeout on one connection. No SEC downloads, no verdicts.
 # A company that no longer passes gets data-team/strategy/approvals/regressions/<TICKER>-<date>.md committed to main
-# (the only write of the check itself), its certificate is withdrawn and a CERT_WITHDRAWAL queue row opened by the
+# (the only write of the check itself), certificates are withdrawn (the changed cells, or the whole company:
+# certification/recheck.py) and a CERT_WITHDRAWAL queue row opened by the
 # withdraw step (dry run that only lists them unless the repo variable CERT_WITHDRAWAL_APPLY is 'true': a production
 # write), and the job FAILS (workflow-health-check.yml then flags it too). An error that stops a
 # re-check also fails the job. Nothing passes silently: zero certified companies is printed as such.
