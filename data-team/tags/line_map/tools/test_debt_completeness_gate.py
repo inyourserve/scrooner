@@ -11,13 +11,15 @@ SALE = ('LiabilityRelatedToSaleOfFutureRoyaltiesNoncurrent', 'Liability related 
 NOTE = ('LongTermDebtNoncurrent', 'Long-term debt', 900)
 
 
-def _col(*extra, debt=(NOTE, SALE), dims=''):
+def _col(*extra, debt=(NOTE, SALE), dims='', hidden=()):
+    """`hidden`: tags of valueless lines that have only dimensioned facts at the date; a valueless line not named here is a printed dash."""
     body = [('Assets', 'Total assets', 100000)] + list(debt) + list(extra) + [('Liabilities', 'Total liabilities', 50000),
                                                                              ('StockholdersEquity', 'Total equity', 50000)]
     lines = '~'.join('|'.join(['BS', '2', str(n), tag, '1' if tag.startswith('Custom') else '0', '0', '', lb, str(v if v is not None else '')])
                      for n, (tag, lb, v) in enumerate(body, 1))
     vals = '~'.join(f'{tag}|0|2025-12-31|{v}' for tag, _, v in body if v is not None)
-    f = dict(cik='0000000001', a='0000000001-26-000001', p='2025-12-31', lines=lines, calc='', dims=dims, notes='')
+    facts = '~'.join([f'{tag}|2025-12-31|{v}' for tag, _, v in body if v is not None] + [f'{tag}|2025-12-31|' for tag in hidden])
+    f = dict(cik='0000000001', a='0000000001-26-000001', p='2025-12-31', lines=lines, calc='', dims=dims, notes='', facts=facts)
     rows = total_debt.run([f], [dict(cik=f['cik'], a=f['a'], p=f['p'], vals=vals)], {})
     return next(r for r in rows if r['column'] == 'own')
 
@@ -48,9 +50,31 @@ def test_lines_that_only_mention_a_debt_word_do_not_hold():
         assert D(_col(('CustomLine', lb, 700))['value']) == D('1400'), lb
 
 
-def test_a_claimed_line_with_no_value_holds_with_the_dims_extract_too():
-    r = _col(('ConvertibleNotesPayableCurrent', 'Convertible notes, current', None))
+def test_a_claimed_line_whose_value_only_sits_on_members_holds_with_the_dims_extract_too():
+    r = _col(('ConvertibleNotesPayableCurrent', 'Convertible notes, current', None), hidden=('ConvertibleNotesPayableCurrent',))
     assert r['value'] == '' and r['flags'].endswith('debt_line_without_value')
+
+
+def test_a_printed_dash_is_zero_not_a_hold():
+    r = _col(('ConvertibleNotesPayableCurrent', 'Convertible notes, current', None))
+    assert D(r['value']) == D('1400') and r['flags'].startswith('perimeter:includes')
+
+
+def test_every_claimed_line_a_dash_serves_zero():
+    r = _col(debt=(('LongTermDebtNoncurrent', 'Long-term debt', None),))
+    assert D(r['value']) == 0 and r['status'] == 'mapped'
+
+
+def test_an_unclaimed_member_only_debt_line_holds_in_any_column():
+    line = ('CustomLine', 'Secured notes', None)
+    r = _col(line, debt=(NOTE,), hidden=('CustomLine',))
+    assert r['value'] == '' and 'unclaimed_debt_line_without_face_value: Secured notes' in r['flags']
+    assert D(_col(line, debt=(NOTE,))['value']) == D('900')
+
+
+def test_royalties_payable_and_accrued_royalties_are_out_not_held():
+    for lb in ('Royalties', 'Royalties payable', 'Accrued royalties', 'Royalty obligations to licensors, accrued'):
+        assert D(_col(('CustomRoyaltyLine', lb, 700), debt=(NOTE,))['value']) == D('900'), lb
 
 
 def test_the_note_total_part_passes_the_served_node_grammar():

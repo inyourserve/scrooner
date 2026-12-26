@@ -237,34 +237,35 @@ def descendants(arcs, tags, onbs):
     return seen
 
 
-def debt_lines_left_out(lines, value_of, nodes, has_dims, parents):
+def debt_lines_left_out(lines, value_of, nodes, hidden, parents):
     """Labels of the unclaimed liability lines that are debt (debt_captioned), or a finance lease beside none in the total.
-    `lines` are the liability lines not considered by any claim; a line with no value counts only when the extract carries no dims."""
+    `lines` are the liability lines not considered by any claim; a line with no value counts when it may be hidden (not a printed dash)."""
     has_lease = any('Lease' in t for t, *_ in nodes)
     out = []
     for l in lines:
         v = value_of(l)
-        if l['tag'].endswith(('Abstract', 'Member')) or v == 0 or (v is None and has_dims): continue
+        if l['tag'].endswith(('Abstract', 'Member')) or v == 0 or (v is None and not hidden(l)): continue
         if not has_lease and FINANCE_LEASE_LINE.search(l['tag'] + ' ' + l['lb']): out.append(l['lb'])
         elif debt_captioned(l, parents): out.append(l['lb'])
     return out
 
 
-# 1. A royalty- or future-revenue-named liability line that no claim takes holds the column, whether or not another royalty line is in the
-# total ('Sale of future royalties, net' has no liability word). Deferred revenue / gain, contract liabilities, payables and accruals are
-# ordinary liabilities, not sale liabilities.
-ROYALTY_NAMED = re.compile(r'(?i)royalt|future (\w+ )?(revenues?|sales)\b|sales? of (\w+ )?(future )?revenues?\b|revenue[- ](interest|participation)')
+# 1. A liability line for a royalty financing or a sale of future royalties / revenue that no claim takes holds the column, whether or not
+# another royalty line is in the total ('Sale of future royalties, net' has no liability word). 'Royalties payable' and accrued royalties
+# are ordinary payables: out, not held. Deferred revenue / gain is not a sale liability.
+ROYALTY_NAMED = re.compile(r'(?i)sales? of (\w+ )?(future )?(royalt|revenue)|future (royalt|revenue|sales)|royalt\w*[- ](interest[- ])?(financing|monetization|purchase)|'
+                           r'financing\b[^,;]*\broyalt|revenue[- ](interest|participation)|royalty interest (liabilit|obligation)|SaleOfFuture(Royalt|Revenue)|RoyaltyFinancing')
 NOT_ROYALTY_HELD = re.compile(r'(?i)deferred (\w+ )?(revenue|income|gain)|deferredrevenue|deferredincome|unearned|contract (with customer )?liabilit|gain on|receivable|'
                               r'\bassets?\b|accrued|accountspayable|royalt(y|ies) payable|payable\W+royalt|expense|interest payable')
 
 
-def royalty_lines_left_out(lines, value_of, has_dims):
+def royalty_lines_left_out(lines, value_of, hidden):
     out = []
     for l in lines:
         v = value_of(l)
-        if l['tag'].endswith(('Abstract', 'Member')) or v == 0 or (v is None and has_dims) or REPO.match(l['tag']): continue
+        if l['tag'].endswith(('Abstract', 'Member')) or v == 0 or (v is None and not hidden(l)) or REPO.match(l['tag']): continue
         text = l['tag'] + ' ' + l['lb']
-        if (ROYALTY_NAMED.search(l['lb']) or ROYALTY_ELEMENT.search(l['tag'])) and not NOT_ROYALTY_HELD.search(text): out.append(l['lb'])
+        if (ROYALTY_NAMED.search(l['lb']) or ROYALTY_NAMED.search(l['tag'])) and not NOT_ROYALTY_HELD.search(text): out.append(l['lb'])
     return out
 
 
@@ -273,10 +274,10 @@ def royalty_lines_left_out(lines, value_of, has_dims):
 # cash overdraft or checks outstanding, or the filing's cash flow statement groups it with accounts payable. IN, no badge: the filing names a
 # bank facility or borrowing for the line ('bank overdraft', 'revolving credit facility and overdrafts'). Anything else is held
 # overdraft_type_unknown, never guessed. A payables line that mentions an overdraft stays a payables line. Note text is not in the extract.
-OVERDRAFT = re.compile(r'(?i)overdraft|outstanding checks|checks ?outstanding|checks (issued|written|drawn)[^,;]*in excess')
-BOOK_OVERDRAFT = re.compile(r'(?i)(book|cash) ?overdraft|outstanding checks|checks ?outstanding|checks (issued|written|drawn)[^,;]*in excess')
+OVERDRAFT = re.compile(r'(?i)overdraft|outstanding checks|checks ?outstanding|checks ((issued|written|drawn)[^,;]*)?in excess')
+BOOK_OVERDRAFT = re.compile(r'(?i)(book|cash) ?overdraft|outstanding checks|checks ?outstanding|checks ((issued|written|drawn)[^,;]*)?in excess')
 BANK_OVERDRAFT_LB = re.compile(r'(?i)\bbank overdrafts?\b')
-BORROWING_WORD_LB = re.compile(r'(?i)\b(borrowings?|loans?|debt|notes? payable|credit (facility|line))\b')
+BORROWING_WORD_LB = re.compile(r'(?i)\b(borrowings?|loans?|debt|notes? payable|credit (facility|line)|lines? of credit)\b')
 
 
 # Note total beside the face (uniQure FY2025: face 'Liability from royalty financing agreement' 473,199; the note's balance 478,722
@@ -317,11 +318,10 @@ def overdraft_kind(l, in_payables=False):
     """'bank', 'book' or 'unknown' for a balance-sheet overdraft line, None for a line that is not one."""
     lb = PARENS.sub(' ', l['lb'])
     if not OVERDRAFT.search(l['tag'] + ' ' + lb) or re.search(r'AccountsPayable', l['tag']) or re.search(r'(?i)\b(accounts|trade) payables?\b', lb): return None
-    bank_lb = BANK_OVERDRAFT_LB.search(lb)
-    if BORROWING_WORD_LB.search(lb): return 'bank'   # the line names a facility or borrowing; one that also holds checks cannot be split
-    if BOOK_OVERDRAFT.search(l['tag'] + ' ' + lb): return 'unknown' if bank_lb else 'book'
-    if in_payables: return 'book'
-    return 'bank' if bank_lb else 'unknown'
+    borrowing = BORROWING_WORD_LB.search(lb)
+    if BOOK_OVERDRAFT.search(l['tag'] + ' ' + lb) or in_payables:   # doc 02 step 1: OUT
+        return 'unknown' if borrowing else 'book'                    # one line holding a borrowing and checks cannot be split: held, never short
+    return 'bank' if borrowing or BANK_OVERDRAFT_LB.search(lb) else 'unknown'   # step 2: a named bank facility or borrowing; step 3
 
 
 def current_by_label(nodes):
@@ -425,6 +425,9 @@ def run(filings, vals, flloc):
                 # several facts under one tag and date (face line + rounded note figure): keep the most precise
                 if cur is None or (unit(v) < unit(cur)): vv[x[2]][x[0]] = v
         per = date.fromisoformat(f['p'])
+        seen_facts, face_values = all_facts_of(f.get('facts'))
+        for (t, d), v in face_values.items():
+            if d in vv: vv[d].setdefault(t, v)   # a face line's own value in an earlier column, whatever element family it is
         dims = member_facts_of(f.get('dims'))
         presented = {l['tag'][:-len('Member')] for l in lines if l['tag'].endswith('Member')}
         cols = sorted(vv.keys(), reverse=True)
@@ -434,7 +437,10 @@ def run(filings, vals, flloc):
         loc = flloc.get(f['a']) or (flloc.get('FY0:' + f['cik']) if latest[f['cik']].endswith(f['a']) else None)
         for col, kind in ((own, 'own'), (prior, 'comparative')):
             if col is None: continue
-            nodes = []; flags = []; lines_of = []; by_member = set()
+            nodes = []; flags = []; lines_of = []; by_member = set(); dashes = []
+            # no value: a printed dash (no fact of any kind at the date: zero, doc 02 line-level absence) or a hidden one (member-only
+            # facts, or an extract that cannot tell)
+            hidden = lambda l: 'facts' not in f or (l['tag'], col) in seen_facts
             for l, why in cand:
                 v = l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
                 parts = []
@@ -443,6 +449,8 @@ def run(filings, vals, flloc):
                 if operating_lease_line(l['lb'], vv[col]):
                     flags.append(f"X160: '{l['lb']}' ({l['tag']}) is an operating lease liability, not debt"); continue
                 if v is None and not parts:
+                    if not hidden(l):
+                        dashes.append((l, why)); continue
                     if l['tag'] not in by_member: flags.append(f"{l['tag']} has no value in this column")
                     continue
                 if parts: by_member.add(l['tag'])
@@ -590,6 +598,8 @@ def run(filings, vals, flloc):
             if not any(t.startswith('FinanceLeaseLiability') for t in nt) and not fl and not on_face_lease:
                 for t in ('FinanceLeaseObligationsCurrent', 'FinanceLeaseObligationsNoncurrent'):
                     if vv[col].get(t): nodes.append((t, vv[col][t], 'NOTE', 'pre-842 build-to-suit finance lease obligation: a financing obligation (ruling 2026-11-16)'))
+            if not nodes and dashes:   # every claimed line is a printed dash: the debt is zero, not missing
+                nodes = [(l['tag'], D(0), f"BS R{l['rep']}:{l['ln']}", why + ', printed dash') for l, why in dashes[:1]]
             royal = [(t.split('[')[0], v) for t, v, _, why in nodes if SALE_WHY in why]
             if royal:
                 why_not = None
@@ -612,13 +622,17 @@ def run(filings, vals, flloc):
             inside = descendants(arcs, {t.split('[')[0] for t, *_ in nodes}, onbs)
             left_lines = [l for l in region if a_ln < l['ln'] < liab_ln and l['ln'] not in considered and l['tag'] not in inside]
             value_of = lambda l: l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
-            left, why_left = royalty_lines_left_out(left_lines, value_of, 'dims' in f), 'royalty_named_line_not_claimed'
+            left, why_left = royalty_lines_left_out(left_lines, value_of, hidden), 'royalty_named_line_not_claimed'
+            parents = collections.defaultdict(set)
+            for p, g in arcs.items():
+                for grp in g.values():
+                    for c, _ in grp: parents[c].add(p)
+            if not left:   # any column: an unclaimed debt line whose value the face does not carry but facts do (member-only) holds
+                left = [l['lb'] for l in left_lines if not l['tag'].endswith(('Abstract', 'Member')) and value_of(l) is None
+                        and (l['tag'], col) in seen_facts and debt_captioned(l, parents)]
+                why_left = 'unclaimed_debt_line_without_face_value'
             if not left and any(SALE_WHY in why for _, _, _, why in nodes):
-                parents = collections.defaultdict(set)
-                for p, g in arcs.items():
-                    for grp in g.values():
-                        for c, _ in grp: parents[c].add(p)
-                left, why_left = debt_lines_left_out(left_lines, value_of, nodes, 'dims' in f, parents), 'debt_incomplete_beside_royalty_sale'
+                left, why_left = debt_lines_left_out(left_lines, value_of, nodes, hidden, parents), 'debt_incomplete_beside_royalty_sale'
             if left:
                 out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
                                 tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
@@ -660,6 +674,20 @@ def member_facts_of(raw):
             axis, member = x[3].split('=', 1)
             out.setdefault((x[0], x[1]), {}).setdefault(axis, {})[member] = D(x[2])
     return out
+
+
+def all_facts_of(raw):
+    """extract.sql `facts` -> (the (tag, ddate) pairs with any fact, {(tag, ddate): the most precise undimensioned value})."""
+    from resolve import unit
+    seen, values = set(), {}
+    for s in (raw or '').split('~'):
+        x = s.split('|')
+        if len(x) == 3:
+            seen.add((x[0], x[1]))
+            if x[2]:
+                v, cur = D(x[2]), values.get((x[0], x[1]))
+                if cur is None or unit(v) < unit(cur): values[(x[0], x[1])] = v
+    return seen, values
 
 
 def member_parts(facts, presented, tag, col):

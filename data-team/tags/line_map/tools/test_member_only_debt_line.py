@@ -71,9 +71,9 @@ def test_member_parts_pass_the_node_grammar():
 
 def test_assemble_carries_the_dims_column(tmp_path):
     f = FX['EXC']
-    (tmp_path / 'lines.jsonl').write_text(json.dumps(dict(cik=f['cik'], a=f['a'], p=f['p'], lines=f['lines'], calc='', dims=f['dims'], notes=None)) + '\n')
+    (tmp_path / 'lines.jsonl').write_text(json.dumps(dict(cik=f['cik'], a=f['a'], p=f['p'], lines=f['lines'], calc='', dims=f['dims'], notes=None, facts=None)) + '\n')
     standard_run.assemble(str(tmp_path))
     assert json.load(open(tmp_path / 'filings.json'))[0]['dims'] == f['dims']
     assert json.load(open(tmp_path / 'filings.json'))[0]['notes'] == ''
     sql = open(os.path.join(HERE, 'extract.sql')).read()
-    assert ' dims,\n' in sql and ' notes\nfrom fl;' in sql
+    assert ' dims,\n' in sql and ' notes,\n' in sql and ' facts\nfrom fl;' in sql

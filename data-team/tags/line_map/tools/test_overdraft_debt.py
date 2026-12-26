@@ -51,7 +51,10 @@ def test_a_cash_overdraft_is_out():
 def test_kinds_by_named_borrowing_then_book_words_then_cash_flow():
     k = lambda tag, lb, cf=False: total_debt.overdraft_kind(dict(tag=tag, lb=lb), cf)
     assert k('ShortTermBorrowings', 'Short-term borrowings and overdrafts') == 'bank'
-    assert k('ShortTermBorrowings', 'Revolving credit facility and overdrafts', True) == 'bank'
+    assert k('ShortTermBorrowings', 'Revolving credit facility and overdrafts', True) == 'unknown'   # cannot be split: held
+    assert k('ShortTermBorrowings', 'Revolving credit facility and overdrafts') == 'bank'
+    assert k('Custom', 'Checks in excess of deposits') == 'book'
+    assert k('Custom', 'Overdraft line of credit') == 'bank'
     assert k('BankOverdrafts', 'Bank overdraft') == 'bank'
     assert k('BankOverdrafts', 'Bank overdraft', True) == 'book'
     assert k('BankOverdrafts', 'Cash overdraft') == 'book'
