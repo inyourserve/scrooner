@@ -25,7 +25,7 @@ class _Cur:
         pass
 
     def fetchall(self):
-        return [("0000000001", 1)]
+        return [("0000000001", 1, "3571")]
 
 
 class _Conn:
