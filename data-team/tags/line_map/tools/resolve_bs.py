@@ -237,6 +237,8 @@ def redeemable_parts(f, cls):
     TemporaryEquitySharesIssued corroborates it; one that disagrees adds nothing."""
     lines = [x for x in (s.split('|') for s in (f.get('lines') or '').split('~')) if len(x) > 7 and x[0] == 'BS' and not x[3].endswith('Abstract')]
     own_lines = [lines[i] for i in redeemable_face_lines([(x[3], x[7]) for x in lines])]
+    # never on a zero line: a redeemable line the face carries at 0 holds no shares, whatever its label or an old tag says
+    own_lines = [x for x in own_lines if len(x) <= 8 or x[8] in ('', None) or D(x[8]) != 0]
     own = [x[7] for x in own_lines]
     if not own:
         return {}

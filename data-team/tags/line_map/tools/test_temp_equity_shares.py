@@ -239,6 +239,28 @@ def test_a_redeemable_label_alone_adds_nothing_and_holds_nothing(ticker, tag, ow
     assert not rc.is_short(signal, D(own), [('CommonStockSharesOutstanding', D(own))])
 
 
+@pytest.mark.parametrize('ticker, own, amount', [('CMRF', '436908325', '160488000'), ('STSR', '13090919', '5350610'),
+                                                 ('KBSR', '148516246', '0'), ('SMA', '55359250', '0.0000')])
+def test_a_dollar_only_or_zero_redeemable_line_serves_the_companys_own_count(ticker, own, amount):
+    # no share count anywhere for the line: nothing is added and nothing is held
+    tag = 'TemporaryEquityCarryingAmountAttributableToParent'
+    f = dict(cik='1', cpv=f'3|12|CommonStockSharesOutstanding|x||{own}', lines=f'BS|2|10|{tag}|0|0||Redeemable common stock|{amount}')
+    assert resolve_bs.shares(f, {'CommonStockSharesOutstanding': D(own)}, {})['value'] == D(own), ticker
+    d = date(2025, 12, 31)
+    facts = [('a', d, 'CommonStockSharesOutstanding', '', D(own))]
+    assert rc.face_signals([('a', d, tag, 'Redeemable common stock')], facts) == {}
+
+
+@pytest.mark.parametrize('zero', ['0', '0.0000'])
+def test_a_zero_line_adds_nothing_even_under_the_spac_label_and_a_tagged_count(zero):
+    f = _filing()
+    f['lines'] = f['lines'].replace('173403838.0000', zero)
+    assert resolve_bs.shares(f, {}, {})['value'] == D('5118750')
+    assert resolve_bs.shares(f, {'CommonStockSharesOutstanding': D('5118750')}, {})['value'] == D('5118750')
+    # the same line with an amount is the SPAC case and still adds
+    assert resolve_bs.shares(_filing(), {}, {})['value'] == D('22368750')
+
+
 def test_the_structure_that_shows_exclusion_still_adds_and_holds():
     d = date(2025, 12, 31)
     bare = 'Class A ordinary shares, 17,250,000 shares at redemption value of $10.00 per share'
