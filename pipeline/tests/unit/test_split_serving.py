@@ -1,4 +1,4 @@
-"""X220: shown share counts on the latest split basis; EPS / DPS unchanged and badged (mapper/split_basis.py)."""
+"""X232: shown share counts on the latest split basis; EPS / DPS unchanged and badged (mapper/split_basis.py)."""
 
 from datetime import date
 from decimal import Decimal

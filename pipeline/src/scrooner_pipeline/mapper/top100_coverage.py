@@ -1696,17 +1696,17 @@ def build_rows(
 
 
 def _apply_split_basis(conn: Any, rows: list[dict[str, Any]]) -> None:
-    """X220 (mapper/split_basis.py): shown share counts on the latest split basis, pre-split EPS / DPS say so."""
+    """X232 (mapper/split_basis.py): shown share counts on the latest split basis, pre-split EPS / DPS say so."""
     ids = sorted(
         {r["company_id"] for r in rows if r["data_point"] in split_basis.DATA_POINTS}
     )
     if not ids:
         return
     companies = split_basis.load_companies(conn, ids)
-    counts = split_basis.apply_faces(rows, split_basis.load_faces(), companies)  # X228
+    counts = split_basis.apply_faces(rows, split_basis.load_faces(), companies)  # X236
     counts |= split_basis.apply(rows, companies)
     if counts:
-        print(f"split basis (X220): {counts}", flush=True)
+        print(f"split basis (X232): {counts}", flush=True)
 
 
 def build_rows_chunked(
@@ -2746,7 +2746,7 @@ def attach_badges(
         stale = stale_value_issue(r.get("shown_value"), hit)
         if stale:
             if r["data_point"] in split_basis.SHARE_TAGS and r["_badge"]:
-                # X220: the split step re-bases the served count; if it lands on the resolver's value the cell is shown
+                # X232: the split step re-bases the served count; if it lands on the resolver's value the cell is shown
                 if "split_basis_derived" in str((hit or {}).get("flags") or ""):
                     r["_split_stale"] = r["_badge"]
             # coordinator 2026-12-25 (LRCX weighted_basic FY2019 shown at 152,478,000 under split_rebased(10); GM
