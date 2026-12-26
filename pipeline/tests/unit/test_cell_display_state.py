@@ -446,8 +446,9 @@ def test_every_flow_coverage_export_writes_display_state():
     calls = [
         ln for ln in flow.splitlines() if "pipeline/scripts/top100_coverage.py" in ln
     ]
-    assert len(calls) == 2
-    assert all("--write-display-state" in ln for ln in calls)
+    # the preflight writes nothing; every real export (main, certified hold, recovery) writes the display state
+    assert [ln for ln in calls if "--preflight" in ln] and len(calls) == 4
+    assert all("--write-display-state" in ln for ln in calls if "--preflight" not in ln)
     assert not any("default_transaction_read_only" in ln for ln in calls)
 
 

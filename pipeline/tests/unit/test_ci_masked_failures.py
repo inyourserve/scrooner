@@ -126,6 +126,7 @@ case "$*" in
   *"string_agg(primary_ticker"*) echo TST;;
   *"select primary_ticker"*) [ "$FAIL" = lookup ] && exit 1; echo TST;;
   *"select cik"*) echo 0000000001;;
+  *--preflight*) ;;
   *top100_coverage.py*)
     [ "$FAIL" = export ] && exit 1
     printf 'ticker,company_id,shown_values,shown_cells,pct_shown_values,open_shown,gate_ready,verifier_certified\nTST,1,1,1,100,0,yes,no\n' \

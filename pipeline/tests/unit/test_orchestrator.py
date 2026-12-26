@@ -1830,7 +1830,8 @@ def test_rank_source_is_the_5000_universe_and_the_flow_passes_it_to_the_coverage
         and (ROOT_REPO / cohort.SUMMARY).is_file()
     )
     flow = (ROOT_REPO / "scripts/top100_flow.sh").read_text()
-    assert flow.count("${RANK_SRC[@]}") == 2  # both coverage exports
+    exports = [ln for ln in flow.splitlines() if "pipeline/scripts/top100_coverage.py" in ln]
+    assert len(exports) == 4 and all("${RANK_SRC[@]}" in ln for ln in exports)  # preflight and the three exports
     m = cohort.summary_members(ROOT_REPO)
     assert len(m) >= 4900 and m[0][0] == 1 and max(r[0] for r in m) >= 5000
 
@@ -4204,3 +4205,41 @@ def test_a_failing_plan_events_still_sweeps_and_then_fails_the_plan(
     assert json.loads(out.out)["sweep"]["queued"] == 1
     assert [r[0] for r in items(lake)] == ["111"]
     assert "::error title=plan_events failed::" in out.err
+
+
+def _killed_flow(tmp_path, export_code):
+    """Stage 3 whose flow was killed on the timeout: the facts_dirty marker it could not clear is left behind."""
+    cmds, gate = _gate_repo(tmp_path)
+    run = tmp_path / ".runs/top100_flow/run_c7"
+    marker = run / "facts_dirty"
+
+    def run_cmd(cmd, *, log, env=None, cwd=None, timeout=0):
+        cmds.append(cmd)
+        if "scripts/top100_flow.sh" in cmd:
+            run.mkdir(parents=True, exist_ok=True)
+            marker.touch()
+            return 124, "command timed out (ReadTimeout)"
+        if "pipeline/scripts/top100_coverage.py" in cmd:
+            return export_code, ""
+        return 0, ""
+
+    return cmds, marker, run_cmd
+
+
+@pytest.mark.parametrize(("export_code", "queued"), [(0, 0), (1, 1)])
+def test_a_killed_flow_rebuilds_the_display_state_or_queues_the_company(
+    conn, tmp_path, export_code, queued
+):
+    conn.execute("create schema core; create table core.company (id bigint, cik text)")
+    conn.execute("insert into core.company values (7, '0000000001')")
+    cmds, marker, run_cmd = _killed_flow(tmp_path, export_code)
+    with pytest.raises(worker.Transient):
+        _runner(conn, tmp_path, run_cmd).stage3(worker.Item(1, "1", 3, [], {}, False, 0))
+    export = [c for c in cmds if "pipeline/scripts/top100_coverage.py" in c]
+    assert export and "--write-display-state" in export[0]
+    assert marker.exists() is bool(queued)
+    events = conn.execute(
+        "select cik, cause, versions->>'proof_only', versions->>'from_stage' from ops.pipeline_event "
+        "where source = 'display_rebuild'"
+    ).fetchall()
+    assert events == [("0000000001", "rule_version", "true", "4")] * queued
