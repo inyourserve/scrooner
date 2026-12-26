@@ -46,6 +46,7 @@ VERDICT_SOURCES = (
     "common/polarity.py",
     "proof/filing_signs.py",
     "proof/omitted_lines.py",
+    "proof/note_debt.py",
 )
 
 PINNED_VERSION = "cell_proof_v21_2026-11-16"
@@ -124,9 +125,15 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # the owners only the Shown.own_filing field, the import and filing_signs' constant tables changed.
 # 2026-12-26 (X252): re-pinned at the same floor; new verdict source proof/omitted_lines.py, its functions owned by rule
 # omitted_lines v1 (legacy_version 0); outside them only its constant tables.
-PINNED_HASH = "3563604c73027b1d4c9203ea6541241ad57ca951a793cdc1f2f1315fbd546fcf"
+# 2026-12-26 (Ritwik ruling on X244/X252): re-pinned at the same floor; new verdict source proof/note_debt.py, owned by
+# rule note_only_debt v1 (legacy_version 0); it only lowers PROVEN.
+PINNED_HASH = "78b71f0df3f91d142c12638a11afa3f34aff1b62f55fb72075197fb87b9bc65d"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "note_only_debt": (
+        1,
+        "d9f2748c0492f5dc5e73947523673c7459c2b0b73f77f928653d662795e3fc0e",
+    ),
     "omitted_lines": (
         1,
         "1ed1e205a5746cca4b605a11bb87b6080b9f0f835a80dda44552367f16ed0413",
@@ -289,6 +296,7 @@ RULE_VERSIONS = {
     "component_part_not_presented": 1,
     "derived_parts": 1,
     "omitted_lines": 1,
+    "note_only_debt": 1,
 }
 
 

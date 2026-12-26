@@ -332,6 +332,19 @@ RULES: dict[str, Rule] = {
             note="v1 (CRM total_debt FY2018): a text_stated cell is judged on the elements its locator names, and a "
             "claim naming a lease family's total carries the parts printed beside it",
         ),
+        # Ritwik 2026-12-26: debt printed in no balance sheet line is not PROVEN while the note's print is not read
+        Rule(
+            "note_only_debt",
+            1,
+            legacy_version=0,
+            check_keys=("note_only_debt",),
+            owners=(
+                "proof/note_debt.py:_member_line_is_the_face_line",
+                "proof/note_debt.py:note_only_amounts",
+                "proof/note_debt.py:apply_note_only_debt",
+            ),
+            data_points=("total_debt",),
+        ),
         # X252 (2026-12-26): a total is never PROVEN while a line of it is left out without a recorded reason
         Rule(
             "omitted_lines",

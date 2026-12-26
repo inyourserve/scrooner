@@ -254,3 +254,18 @@ def test_interest_with_no_total_to_take_it_from_is_no_part_of_other_income():
     tags = ("OtherNonoperatingIncomeExpense", "InterestExpense")
     st = _bare({pretax: {tags[0]: 1, tags[1]: -1}})
     assert filing_signs(st, "other_income_expense_net", tags) == {tags[0]: 1}
+
+
+@pytest.mark.parametrize("map_sign", [1, -1])
+def test_an_income_statement_negating_label_cell_is_never_proven_through_the_map_sign(
+    map_sign,
+):
+    # Ritwik 2026-12-26, 3a: the filing gives no sign, so whatever the map says (and whichever figure matches its sum)
+    # the cell is UNCHECKED; a proof falling back to the map sign would prove it
+    tag = "OtherNonoperatingIncome"
+    st = _bare(pre=[("IS", tag, True)])
+    end = date(2023, 12, 31)
+    st.num[(tag, end, 4)] = [NumValue(tag, "v", end, 4, "USD", Decimal(70), 0)]
+    p = _prove(_shown("2023", 70 * map_sign, "a", None, ((map_sign, tag),)), st)
+    assert p.verdict == UNCHECKED
+    assert p.checks["component_signs"]["unsigned"] == [tag]
