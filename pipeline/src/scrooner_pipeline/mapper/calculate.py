@@ -665,8 +665,6 @@ def calculate_for_company(
                 assert choice is not None  # always a Choice for this metric
                 value = choice.values[0] if choice.values else None
                 null_reason = choice.reason
-                if null_reason == "incomplete:add":
-                    null_reason = evidence_reason or null_reason
             elif choice is not None and choice.reason is not None:
                 value, null_reason = None, choice.reason
             elif incomplete_role is not None:
