@@ -35,6 +35,13 @@ from typing import Any
 from scrooner_pipeline.common import instance_facts, role_label
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.common.polarity import apply_polarity
+from scrooner_pipeline.common.redeemable_common import (
+    FACE_LABEL_PART,
+    SOURCE_TAGS,
+    label_count_check,
+    label_share_counts,
+    redeemable_face_lines,
+)
 from scrooner_pipeline.common.tag_aliases import with_aliases
 from scrooner_pipeline.proof.dims import find_value_dim, split_part
 from scrooner_pipeline.proof.filing_signs import filing_signs, printed_total
@@ -1154,6 +1161,47 @@ def structure_face(structure: FilingStructure, stmt: str) -> set[str]:
     return {ln.tag for ln in structure.lines_on(stmt)}
 
 
+def face_label_value(
+    structure: FilingStructure,
+    ddate: date | None = None,
+    permanent: Decimal | None = None,
+) -> dict[str, Any] | None:
+    """The one balance-sheet line of the filing that prints redeemable common shares on its own and exactly one share count
+    in its label: {value, report, line, label}, else None (rule `face_label_count`). The label is the stored filing text."""
+    face = [ln for ln in structure.pre if ln.stmt == "BS"]
+    hits = [face[i] for i in redeemable_face_lines([(ln.tag, ln.label) for ln in face])]
+    if len(hits) != 1:
+        return None
+    counts = label_share_counts(hits[0].label)
+    if len(counts) != 1:
+        return None
+    at = ddate or (structure.period and fsn_ddate(structure.period))
+    facts = [
+        (tag, "", v.value)
+        for (tag, d, q), values in structure.num.items()
+        if tag in SOURCE_TAGS and d == at and q == 0
+        for v in values
+    ] + [
+        (tag, segs, v.value)
+        for (tag, d, q, segs), values in structure.dim_num.items()
+        if tag in SOURCE_TAGS and d == at and q == 0
+        for v in values
+    ]
+    status, count, pos = label_count_check(
+        counts[0], [ln.label for ln in face], facts, permanent
+    )
+    if count is None:
+        return None
+    cited = hits[0] if pos is None else face[pos]
+    return {
+        "value": count,
+        "report": cited.report,
+        "line": cited.line,
+        "label": cited.label,
+        "status": status,
+    }
+
+
 def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof:
     """A component sum (total debt): the shown value is the signed sum of the parts the company's
     map names, each sign read from the filing (proof/filing_signs, never the map; X244), each part matched in the filing the shown value comes from (same accession), at the cell's column and
@@ -1204,6 +1252,26 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
     all_face = {ln.tag for ln in structure.pre if ln.stmt not in NOTE_STMTS}
     values: list[tuple[str, str, Decimal]] = []  # (claimed tag, base tag read, value)
     for i, (map_sign, tag) in enumerate(claim.parts):
+        if tag == FACE_LABEL_PART:  # read from the face line's own label, never a fact
+            permanent = sum((v for _t, _b, v in values), Decimal(0))
+            label_read = face_label_value(structure, ddate, permanent)
+            if label_read is None:
+                missing.append(tag)
+                continue
+            p.checks["face_label_count"] = {
+                "status": "pass",
+                "accession": structure.adsh,
+                "report": label_read["report"],
+                "line": label_read["line"],
+                "label": label_read["label"],
+                "value": str(label_read["value"]),
+            }
+            values.append((tag, tag, label_read["value"]))
+            found.append(
+                {"tag": tag, "map_sign": map_sign, "value": str(label_read["value"])}
+            )
+            dcmls.append(0)  # a printed whole share count
+            continue
         pstmt = claim.part_stmts[i] if i < len(claim.part_stmts) else claim.stmt
         try:
             base, segs = split_part(tag)

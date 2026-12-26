@@ -706,6 +706,11 @@ def parts_locator(
         if rep is None and fix_pages:
             rep = fix_pages.get(tag)
         page = "" if rep is None else f"R{rep}"
+        if tag == rcom.FACE_LABEL_PART:
+            # no fact carries this part: the proof re-read it from a face line, so it cites that line's page and line
+            read = checks.get("face_label_count") or {}
+            if read.get("accession") == acc and read.get("report"):
+                page = f"R{read['report']}:{read['line']}"
         if rep is None and instance_facts.is_instance_part(tag):
             # an instance-sourced part (Tag[Axis=Member]): the page of the committed instance-facts file, for THIS filing
             page = instance_part_page(acc, tag, inst_pages).replace(".htm", "")
@@ -1650,6 +1655,9 @@ def build_rows(
     attach_redeemable_common(
         rows, rcom.load_signals(conn, {r["company_id"] for r in rows}), steps
     )
+    attach_temp_equity_short(
+        rows, rcom.load_face_signals(conn, {r["company_id"] for r in rows}), steps
+    )
     attach_filing_read_hides(rows, load_filing_read_hides(tickers=tickers))
     attach_x243_holds(rows, load_x243_holds(tickers=tickers))
     attach_presence(rows, load_presence(conn, ids))
@@ -1687,6 +1695,7 @@ def build_rows(
         )
     attach_restated_columns(conn, rows, steps)
     attach_badges(rows, steps)
+    demote_untied_class_sums(rows)
     hold_inconsistent_totals(rows)
     _apply_split_basis(conn, rows)
     note: dict[int, str] = {}
@@ -1775,7 +1784,7 @@ def derived_input_parts(r: dict[str, Any], inputs: list[dict[str, Any] | None]) 
         if i.get("parts"):
             for raw in str(i["parts"]).split(";"):
                 m = re.match(
-                    r"^(-?)([A-Za-z0-9_]+(?:\[[^\]]*\])?)=(-?[0-9.]+)@([0-9-]+)#(R?\d+)$",
+                    r"^(-?)([A-Za-z0-9_]+(?:\[[^\]]*\])?)=(-?[0-9.]+)@([0-9-]+)#(R?\d+)(?::\d+)?$",
                     raw.strip(),
                 )
                 if not m or m.group(4) != acc:
@@ -2936,6 +2945,22 @@ def attach_badges(
             r["reason"] = f"shown value fits no registry step: {r['_badge_issue']}"
 
 
+CLASS_SUM_BADGE = "derived:sum(class shares outstanding)"
+
+
+def demote_untied_class_sums(rows: list[dict[str, Any]]) -> None:
+    """Ritwik and Dhairya 2026-12-26: a share count summed across classes is PROVEN only when it ties to an all-class total
+    printed at the period date. A cell badged CLASS_SUM_BADGE is a sum because the resolver read no such total (with one it
+    serves the total itself), so it is DERIVED, still shown, with the badge. The cover count is dated after the balance sheet:
+    it may support a sum, it neither proves nor rejects one. Pure, in place."""
+    for r in rows:
+        if r.get("class") == "PROVEN" and r.get("_badge") == CLASS_SUM_BADGE:
+            r["class"], r["reason_code"] = "DERIVED", DERIVED_CODE
+            r["reason"] = (
+                "sum of the printed class counts; no printed all-class total to tie it to"
+            )
+
+
 # A derived badge carries its parts (approver FAIL LLY 2026-11-29: 11 shares_outstanding cells badged
 # derived:issued-treasury-employee_benefit_trust with no parts; the census could not rebuild them). A shown cell with a
 # derivation and no parts gets them from the filing's own facts: the elements its locator formula names ('R6.htm; R64.htm
@@ -3311,17 +3336,76 @@ def attach_redeemable_common(
             r["_redeemable_common"] = sig[d]
 
 
+def _claim_parts(
+    r: dict[str, Any], steps: dict[tuple[str, str], list[tuple[date, dict[str, str]]]]
+) -> list[tuple[str, Decimal]]:
+    """The printed parts of the shown value's resolver row ([] when there is none). Pure."""
+    found = _badge_hit(r, steps)
+    if not found:
+        return []
+    claim = sl.from_resolver(found[1], {})
+    tags, vals = claim["tags"].split("+"), claim["node_values"].split("+")
+    return [(t, Decimal(v)) for t, v in zip(tags, vals)] if all(vals) else []
+
+
+def attach_temp_equity_short(
+    rows: list[dict[str, Any]],
+    face: Mapping[int, Mapping[tuple[str, date], rcom.Signal]],
+    steps: dict[tuple[str, str], list[tuple[date, dict[str, str]]]] | None = None,
+) -> None:
+    """Set `_temp_equity_short` (reason, text) on every share-count row whose own filing prints redeemable common in
+    temporary equity and whose shown count does not hold those shares (gated by the face, never by SIC). Pure, in place."""
+    for r in rows:
+        by = face.get(r["company_id"])
+        if (
+            not by
+            or rcom.base_name(r.get("data_point")) != "shares_outstanding"
+            or not r.get("shown_value")
+        ):
+            continue
+        try:
+            d = date.fromisoformat(str(r["period_end"]))
+        except ValueError:
+            continue
+        sig = by.get((str(r.get("accession") or ""), d))
+        if sig is None or not rcom.is_short(
+            sig, Decimal(r["shown_value"]), _claim_parts(r, steps or {})
+        ):
+            continue
+        if sig.shares is not None:
+            r["_temp_equity_short"] = (rcom.REASON, f"{rcom.LABEL}: {sig}")
+        elif sig.label_evidence:
+            code, text = (
+                (rcom.DISAGREE_REASON, rcom.DISAGREE_LABEL)
+                if sig.disagrees
+                else (rcom.LABEL_REASON, rcom.LABEL_LABEL)
+            )
+            r["_temp_equity_short"] = (
+                code,
+                f"{text}: {r.get('accession')} {sig.label_evidence}",
+            )
+        else:
+            r["_temp_equity_short"] = (
+                rcom.UNTAGGED_REASON,
+                f"{rcom.UNTAGGED_LABEL}: {sig}",
+            )
+
+
 def hold_redeemable_common(r: dict[str, Any]) -> None:
     """HOLD one row flagged `_redeemable_common`: a value class becomes HELD with reason redeemable_common_in_temporary_equity
     (open work, a pipeline state: not in HIDE_ELIGIBLE, so never a hidden row; OPEN is not served). A REASON row keeps its
     own reason. In place."""
-    if r.get("_redeemable_common") and (
+    short = r.get("_temp_equity_short")
+    flag = short or r.get("_redeemable_common")
+    if flag and (
         r["class"] in ("PROVEN", "DERIVED", "DISAGREE", "UNCHECKED", "HELD")
         or r.get("_stated_zero")
     ):
         r["class"] = "HELD"
-        r["reason_code"] = rcom.REASON
-        r["reason"] = f"{rcom.LABEL}: {r['_redeemable_common']}"
+        r["reason_code"], r["reason"] = short or (
+            rcom.REASON,
+            f"{rcom.LABEL}: {r['_redeemable_common']}",
+        )
         r["_stated_zero"] = False
 
 
@@ -4602,8 +4686,12 @@ def build_quarter_rows(
     attach_redeemable_common(
         rows, rcom.load_signals(conn, {r["company_id"] for r in rows})
     )
+    attach_temp_equity_short(
+        rows, rcom.load_face_signals(conn, {r["company_id"] for r in rows})
+    )
     apply_quarter_display(rows, fy_rows, load_quarter_da_lines(conn, rows))
     _apply_split_basis(conn, rows)
+    demote_untied_class_sums(rows)
     return rows
 
 
