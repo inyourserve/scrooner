@@ -316,20 +316,31 @@ class Facts:
             for t in missing:
                 self._reprints.setdefault(t, {})
         for tag in tags:
+            # the period's own reprint decides; only a period never reprinted is judged by a span that holds it
+            own, holding = [], []
             for (s, e), prints in self._reprints.get(tag, {}).items():
-                if s > start + timedelta(SLACK_DAYS) or e < end - timedelta(SLACK_DAYS):
-                    continue
-                restated = [f for f in prints if (f.filing_id, f.end) in self._prints]
-                original = [
-                    f for f in prints if (f.filing_id, f.end) not in self._prints
-                ]
-                if any(
-                    not same_amount(a.value, b.value)
-                    for a in restated
-                    for b in original
+                if _near(s, start) and _near(e, end):
+                    own.append(prints)
+                elif s <= start + timedelta(SLACK_DAYS) and e >= end - timedelta(
+                    SLACK_DAYS
                 ):
-                    return True
+                    holding.append(prints)
+            reprinted = [
+                p
+                for p in own
+                if any((f.filing_id, f.end) in self._prints for f in p)
+                and any((f.filing_id, f.end) not in self._prints for f in p)
+            ]
+            if any(self._differs(p) for p in reprinted or holding):
+                return True
         return False
+
+    def _differs(self, prints: list[Fact]) -> bool:
+        restated = [f for f in prints if (f.filing_id, f.end) in self._prints]
+        original = [f for f in prints if (f.filing_id, f.end) not in self._prints]
+        return any(
+            not same_amount(a.value, b.value) for a in restated for b in original
+        )
 
     def has_discontinued(self) -> bool:
         return any(

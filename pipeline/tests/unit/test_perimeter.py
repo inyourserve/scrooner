@@ -357,6 +357,23 @@ def test_quarters_the_filer_never_printed_differently_are_one_basis():
     assert f.window_reason(revenue_ids) is None
 
 
+def test_a_quarter_reprinted_unchanged_is_not_recast_by_its_year():
+    year = (date(2019, 1, 1), date(2019, 12, 31))
+    first = quarters()[0]
+    f = facts(
+        [
+            ("IncomeLossFromDiscontinuedOperationsNetOfTax", year, 40, 1),
+            ("IncomeLossFromDiscontinuedOperationsNetOfTax", first, 10, 2),
+            ("Revenues", year, 4000, 1),
+            ("Revenues", year, 4600, 200),
+            ("Revenues", first, 1000, 2),
+            ("Revenues", first, 1000, 300),
+        ]
+    )
+    assert not f.recast(["Revenues"], *first)
+    assert f.recast(["Revenues"], *quarters()[1])
+
+
 def test_a_wholly_original_window_is_served_with_a_badge():
     f, revenue_ids = window(0)
     assert (f.window_reason(revenue_ids), f.window_badge(revenue_ids)) == (
