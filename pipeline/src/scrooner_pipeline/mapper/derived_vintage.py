@@ -171,7 +171,10 @@ NET_CHANGE_TAGS = INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS + FX_TAGS
 
 
 def printed_from_facts(
-    facts: list[tuple[str, date, date, Decimal, int]], start: date, end: date
+    facts: list[tuple[str, date, date, Decimal, int]],
+    start: date,
+    end: date,
+    summed: Decimal | None = None,
 ) -> Decimal | None:
     """The net change including FX that the filings print for start..end. facts: (tag, start, end, value, filing).
     A period that is not printed is the difference of two printed year-to-date figures of the same tag."""
@@ -188,8 +191,20 @@ def printed_from_facts(
 
     for tag in INCLUDING_FX_TAGS:
         hit = span(tag)
-        if hit is not None:
-            return hit[0]
+        if hit is None:
+            continue
+        if tag == _CASH and summed is not None:
+            # a filer's subtotal before FX under the generic element: it equals the sections, not sections plus FX
+            for fx_tag in FX_TAGS:
+                fx = span(fx_tag)
+                if (
+                    fx is not None
+                    and fx[1] == hit[1]
+                    and abs(hit[0] - summed) <= 10**6
+                    and abs(hit[0] - summed) < abs(hit[0] - summed - fx[0])
+                ):
+                    return hit[0] + fx[0]
+        return hit[0]
     for tag in EXCLUDING_FX_TAGS:
         hit = span(tag)
         if hit is None:
@@ -214,7 +229,7 @@ def net_change(
         for year_end, (value, sections) in source.printed.items():
             if _near(year_end, end) and sections == summed:
                 return value, None
-    printed = printed_from_facts(facts, start, end)
+    printed = printed_from_facts(facts, start, end, summed)
     if printed is not None:
         return printed, None
     return summed, EXCLUDES_FX_BADGE

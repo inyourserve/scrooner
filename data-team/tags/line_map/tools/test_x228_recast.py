@@ -619,6 +619,9 @@ def test_net_change_from_the_printed_facts_for_quarters_and_uncovered_years():
     assert derived_vintage.net_change(end, date(2015, 1, 1), D(50), none, [fy], 'FY') == (D(43), None)
     excl = _fact(_EXCL, (2015, 1, 1), (2015, 12, 31), 50)
     assert derived_vintage.net_change(end, date(2015, 1, 1), D(50), none, [excl, _fact(_FX, (2015, 1, 1), (2015, 12, 31), -7)], 'FY') == (D(43), None)
+    generic, fx = _fact(CHG, (2015, 1, 1), (2015, 12, 31), 50000000), _fact(_FX, (2015, 1, 1), (2015, 12, 31), -7000000)
+    assert derived_vintage.net_change(end, date(2015, 1, 1), D(50000000), none, [generic, fx], 'FY') == (D(43000000), None)   # generic element on the subtotal before FX
+    assert derived_vintage.net_change(end, date(2015, 1, 1), D(57000000), none, [generic, fx], 'FY') == (D(50000000), None)
     for facts in ([excl], [excl, _fact(_FX, (2015, 1, 1), (2015, 12, 31), -7, filing=2)], []):   # no FX from that column
         assert derived_vintage.net_change(end, date(2015, 1, 1), D(50), none, facts, 'FY') == (D(50), 'perimeter:excludes FX effect')
 
