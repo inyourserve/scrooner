@@ -177,15 +177,15 @@ def test_without_the_dim_rows_a_member_claim_is_unchecked(tmp_path, structure):
     assert prove_cell(s, no_dims, "2025q1").verdict == UNCHECKED
 
 
-def test_multi_class_shares_have_no_filing_sign_so_are_not_proven(structure):
-    # X244: a sum is PROVEN only with a calc weight or an explicit presentation; share classes have neither
+def test_disjoint_share_classes_add_up_without_a_filing_sign(structure):
+    # Ritwik 2026-12-26: share classes have no calc arc, and disjoint classes are all-positive (share_class_signs)
     parts = [
         (1, SHARES + "[ClassOfStock=ClassA]"),
         (1, SHARES + "[ClassOfStock=ClassB]"),
     ]
     s = _shown("shares_outstanding_resolved", "2500", parts, "I")
     p = prove_cell(s, structure, "2025q1")
-    assert p.verdict == UNCHECKED and p.checks["component_signs"]["status"] == "n/a"
+    assert p.verdict == PROVEN and p.checks["component_signs"]["status"] == "pass"
 
 
 def test_member_syntax_is_parsed_and_a_bad_bracket_is_unchecked(structure):
