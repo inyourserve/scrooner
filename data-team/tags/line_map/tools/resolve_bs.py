@@ -261,7 +261,46 @@ def redeemable_parts(f, cls):
     return out
 
 
+EQUITY_COLUMN = re.compile(r'EquityComponents=CommonStock(?:;|$)')
+
+
+def plain_class_cpv(cpv):
+    """A class count filed under its ClassOfStock member AND the equity statement's 'common stock' column (EquityComponents=CommonStock)
+    is that class's count (AEXA 0001193125-26-130528 R3, RNGT 0001193125-26-122347 R3: every class fact carries both axes). The
+    column axis is dropped; where the filing also files the plain member fact, the plain one stands."""
+    rows = [s.split('|') for s in (cpv or '').split('~')]
+    plain = {(x[2], x[4].strip(';')) for x in rows if len(x) == 6}
+    out = []
+    for x in rows:
+        if len(x) == 6 and 'ClassOfStock=' in x[4] and EQUITY_COLUMN.search(x[4]):
+            seg = EQUITY_COLUMN.sub('', x[4])
+            if (x[2], seg.strip(';')) in plain: continue
+            x = x[:4] + [seg] + x[5:]
+        out.append('|'.join(x))
+    return '~'.join(out)
+
+
+def drop_redeemable_totals(cls, f):
+    """A class member that already holds another class is never added on top of its parts (Ritwik 2026-12-26). MKLY 0001213900-26-021733:
+    'ClassAOrdinarySharesIncludingSubjectToPossibleRedemption' 17,801,250 = CommonClassA 551,250 + 17,250,000 redeemable. Such a total is left
+    out (the parts are counted); with no tagged redeemable count, the member whose NAME says it includes the redeemable shares of class X
+    stands and class X is left out."""
+    temps = {D(x[5]) for x in (s.split('|') for s in (f.get('cpv') or '').split('~'))
+             if len(x) == 6 and x[2] == 'TemporaryEquitySharesOutstanding' and x[5] not in ('', None) and D(x[5]) > 0}
+    out = collections.OrderedDict(cls)
+    for k, (v, _) in list(cls.items()):
+        if any(o != k and ov + t == v for o, (ov, _r) in out.items() for t in temps):
+            out.pop(k, None)
+    for k, (v, _) in list(out.items()):
+        m = re.search(r'=\w*?Class([A-Z])\w*Including\w*SubjectTo\w*Redemption', k)
+        if not m: continue
+        for o in [o for o, (ov, _r) in out.items() if o != k and o.endswith('=CommonClass' + m.group(1)) and ov < v]:
+            out.pop(o)
+    return out
+
+
 def shares(f, notes, bsby):
+    f = dict(f, cpv=plain_class_cpv(f.get('cpv')))
     und = notes.get('CommonStockSharesOutstanding')
     if und is not None:
         # per-class counts that do not add up to the undimensioned one: it is not the permanent count (0001410578-23-000698
@@ -282,6 +321,7 @@ def shares(f, notes, bsby):
         if len(m) != 1 or other or EQ_STOP.search(m[0] + ' ' + x[3]): continue
         ax = re.search(r'(\w*ClassOfStock)=', x[4]).group(1)
         cls.setdefault(f'{ax}={m[0]}', (D(x[5]), f"R{x[0]}.htm:{x[1]}"))   # the FSN segment verbatim: StatementClassOfStock=CommonClassA
+    cls = drop_redeemable_totals(cls, f)
     # a printed all-class total in the parenthetical (Google Inc FY2014: 'Common and Capital Stock, Shares, Outstanding' 680,172,000, Class C
     # filed as capital stock outside CommonStockSharesOutstanding) wins over an incomplete class sum
     tot = [s.split('|') for s in (f.get('cpv') or '').split('~')]

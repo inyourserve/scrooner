@@ -1688,6 +1688,7 @@ def build_rows(
         )
     attach_restated_columns(conn, rows, steps)
     attach_badges(rows, steps)
+    demote_untied_class_sums(rows)
     hold_inconsistent_totals(rows)
     note: dict[int, str] = {}
     for c in companies:
@@ -2881,6 +2882,20 @@ def attach_badges(
             r["hide_class"] = ""
             r["reason_code"] = NO_REGISTRY_STEP
             r["reason"] = f"shown value fits no registry step: {r['_badge_issue']}"
+
+
+CLASS_SUM_BADGE = "derived:sum(class shares outstanding)"
+
+
+def demote_untied_class_sums(rows: list[dict[str, Any]]) -> None:
+    """Ritwik 2026-12-26: a share count summed across classes is PROVEN only when it ties to a printed all-class total. A cell
+    badged CLASS_SUM_BADGE was served as a sum because the resolver read no such total (with one it serves the total, not a
+    sum), so it is DERIVED, never PROVEN. Still shown, with the badge. Cover-page and equity-statement totals are not read,
+    so this can only understate. Pure, in place."""
+    for r in rows:
+        if r.get("class") == "PROVEN" and r.get("_badge") == CLASS_SUM_BADGE:
+            r["class"], r["reason_code"] = "DERIVED", DERIVED_CODE
+            r["reason"] = "sum of the printed class counts; no printed all-class total to tie it to"
 
 
 # A derived badge carries its parts (approver FAIL LLY 2026-11-29: 11 shares_outstanding cells badged
@@ -4510,6 +4525,7 @@ def build_quarter_rows(
         rows, rcom.load_face_signals(conn, {r["company_id"] for r in rows})
     )
     apply_quarter_display(rows, fy_rows)
+    demote_untied_class_sums(rows)
     return rows
 
 

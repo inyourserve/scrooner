@@ -119,3 +119,40 @@ def test_a_stale_printed_count_and_an_undimensioned_count_that_is_not_the_perman
     # 0001410578-23-000698: the undimensioned 2,383,053 does not add up from the classes beside it
     notes = {'CommonStockSharesOutstanding': D('2383053')}
     assert resolve_bs.shares(_filing(), notes, {})['value'] == D('2383053')
+
+
+def test_class_facts_under_the_common_stock_equity_column_are_read():
+    # FILING-CHECKED 2026-12-26: AEXA 10-K 0001193125-26-130528 R3 (49,460,714 = 34,500,000 + 175,000 + 14,785,714): every
+    # permanent class fact carries ClassOfStock AND EquityComponents=CommonStock
+    seg = 'ClassOfStock=CommonClass%s;EquityComponents=CommonStock;'
+    cpv = '~'.join([
+        '3|13|TemporaryEquitySharesOutstanding|x|ClassOfStock=CommonClassA;|34500000.0000',
+        '3|13|TemporaryEquitySharesOutstanding|x|EquityComponents=CommonStock;|34500000.0000',
+        f'3|21|CommonStockSharesOutstanding|x|{seg % "A"}|175000.0000',
+        f'3|21|CommonStockSharesOutstanding|x|{seg % "B"}|14785714.0000',
+        f'3|21|CommonStockSharesOutstanding|x|{seg % "B"}|14785714.0000',
+    ])
+    f = dict(cik='2079173', cpv=cpv, lines='BS|2|25|TemporaryEquityAggregateAmountOfRedemptionRequirement|0|0||Class A ordinary shares '
+             'subject to possible redemption, $0.0001 par value; 34,500,000 shares at redemption value of approximately $10.10 per share|348366162.0000')
+    r = resolve_bs.shares(f, {}, {})
+    assert (r['status'], r['value']) == ('component_sum', D('49460714'))
+
+
+MKLY_A_INCLUDING = 'ClassOfStock=ClassAOrdinarySharesIncludingSubjectToPossibleRedemption;'
+
+
+def _mkly(temp=True):
+    # FILING-CHECKED 2026-12-26: MKLY 10-K 0001213900-26-021733 R4: 17,250,000 redeemable, 551,250 Class A, 6,543,103 Class B;
+    # the filing also tags 17,801,250 (= Class A + redeemable) under an 'IncludingSubjectToPossibleRedemption' member
+    cpv = [f'4|18|CommonStockSharesOutstanding|x|{SEG % "B"}|6543103.0000', f'4|18|CommonStockSharesOutstanding|x|{MKLY_A_INCLUDING}|17801250.0000',
+           f'4|18|CommonStockSharesOutstanding|x|{SEG % "A"}|551250.0000']
+    if temp:
+        cpv.append(f'4|9|TemporaryEquitySharesOutstanding|x|{SEG % "A"}|17250000.0000')
+    return dict(cik='2067592', cpv='~'.join(cpv), lines='BS|3|31|TemporaryEquityCarryingAmountAttributableToParent|0|0||'
+                'Class A ordinary shares subject to possible redemption|175137749.0000')
+
+
+def test_a_member_that_already_includes_a_class_is_never_added_on_top_of_it():
+    r = resolve_bs.shares(_mkly(), {}, {})
+    assert r['value'] == D('24344353')   # 24,895,603 counted Class A's 551,250 twice
+    assert resolve_bs.shares(_mkly(temp=False), {}, {})['value'] == D('24344353')
