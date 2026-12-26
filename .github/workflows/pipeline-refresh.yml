@@ -50,6 +50,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci/heavy_job_guard.sh require-green
+      - name: Heavy database gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAVY_GUARD_SELF: pipeline-refresh.yml
+        run: scripts/ci/heavy_job_guard.sh gate 330
 
   filing-index:
     needs: wait-for-fsn-write

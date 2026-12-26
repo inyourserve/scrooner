@@ -3,6 +3,7 @@
 The stub answers `gh run list --workflow W --status S` from a per-call script: each call pops the next line of
 <state>/<W>.<S> files ("rows" of "<id> <status> <url>", or the word FAIL for an API error)."""
 
+import json
 import os
 import stat
 import subprocess
@@ -337,3 +338,84 @@ def test_a_superseded_run_never_becomes_the_diff_base(tmp_path):
     assert r.returncode == 0 and r.stdout.strip() == "2026-12-26T09:00:00Z planned-head", r.stdout + r.stderr
     text = (ROOT / ".github" / "workflows" / ORC).read_text()
     assert text.count("heavy_job_guard.sh last-planned-run") == 2 and "name: orchestrator-superseded" in text
+
+
+GATE_STUB = r"""#!/usr/bin/env bash
+# gh run list --workflow W --status in_progress -> ids in $STATE/W.ids; gh run view ID -> the jq program applied to $STATE/ID.json
+wf=""; id=""; q=""
+[ "$2" = view ] && id=$3
+while [ $# -gt 0 ]; do case "$1" in --workflow) wf=$2; shift;; --jq) q=$2; shift;; esac; shift; done
+if [ -n "$id" ]; then [ -f "$STATE/$id.json" ] || exit 1; jq -r "$q" "$STATE/$id.json"; exit 0; fi
+[ -f "$STATE/$wf.ids" ] && cat "$STATE/$wf.ids"
+exit 0
+"""
+ORCH, SANITY, EXTRACT, NIGHTLY = (
+    "pipeline-orchestrator.yml",
+    "pipeline-sanity.yml",
+    "pipeline-standard-extract.yml",
+    "pipeline-refresh.yml",
+)
+
+
+def _run_json(gate, plan="in_progress"):
+    step = {
+        "holds": {"status": "completed", "conclusion": "success"},
+        "waiting": {"status": "in_progress", "conclusion": ""},
+        "not_yet": {"status": "queued", "conclusion": ""},
+    }[gate]
+    return {
+        "jobs": [
+            {"name": "wait", "status": "completed", "steps": [{"name": "Heavy database gate", **step}]},
+            {"name": "Events, planner, daily sweep", "status": plan, "steps": []},
+        ]
+    }
+
+
+def _gate(tmp_path, runs, self_workflow, me=500):
+    state, bindir = tmp_path / "state", tmp_path / "bin"
+    state.mkdir(parents=True)
+    bindir.mkdir()
+    for workflow, rid, body in runs:
+        with (state / f"{workflow}.ids").open("a") as f:
+            f.write(f"{rid}\n")
+        if body is not None:
+            (state / f"{rid}.json").write_text(json.dumps(body))
+    gh = bindir / "gh"
+    gh.write_text(GATE_STUB)
+    gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
+    env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", STATE=str(state), GITHUB_REPOSITORY="o/r",
+               GITHUB_RUN_ID=str(me), HEAVY_GUARD_POLL_SECONDS="0", HEAVY_GUARD_SELF=self_workflow)
+    r = subprocess.run(["bash", str(GUARD), "gate", "0"], capture_output=True, text=True, env=env, timeout=60)
+    return r.returncode == 0
+
+
+@pytest.mark.parametrize(
+    "runs, self_workflow, opens",
+    [
+        ([], SANITY, True),
+        ([(SANITY, 900, _run_json("holds"))], ORCH, False),  # a later run that already works
+        ([(EXTRACT, 100, _run_json("holds"))], ORCH, False),
+        ([(EXTRACT, 100, _run_json("holds"))], NIGHTLY, False),
+        ([(ORCH, 100, _run_json("holds"))], EXTRACT, False),  # planning
+        ([(ORCH, 100, _run_json("holds", plan="completed"))], EXTRACT, True),  # only its shards are left
+        ([(ORCH, 100, _run_json("not_yet"))], EXTRACT, True),  # still in an earlier wait: blocking it could deadlock
+        ([(SANITY, 100, _run_json("waiting"))], EXTRACT, False),  # earlier in the queue
+        ([(SANITY, 900, _run_json("waiting"))], EXTRACT, True),  # later in the queue
+        ([(SANITY, 100, None)], EXTRACT, False),  # API error: closed
+        ([(EXTRACT, 100, _run_json("holds"))], EXTRACT, True),  # its own workflow has its own queue
+    ],
+)
+def test_one_gate_keeps_the_heavy_jobs_apart(tmp_path, runs, self_workflow, opens):
+    assert _gate(tmp_path, runs, self_workflow) is opens
+
+
+def test_every_gated_workflow_runs_the_gate_before_its_work():
+    gated = GUARD.read_text().split("GATED_WORKFLOWS=(", 1)[1].split(")", 1)[0].split()
+    assert sorted(gated) == sorted([ORCH, SANITY, EXTRACT, NIGHTLY])
+    for name in gated:
+        jobs = _jobs((ROOT / ".github" / "workflows" / name).read_text())
+        first = jobs["wait-for-fsn-write"]
+        assert "- name: Heavy database gate\n" in first, name
+        assert f"HEAVY_GUARD_SELF: {name}\n" in first and "heavy_job_guard.sh gate 330" in first, name
+    orch = (ROOT / ".github" / "workflows" / ORCH).read_text()
+    assert "name: Events, planner, daily sweep\n" in orch  # the job name gate_state reads

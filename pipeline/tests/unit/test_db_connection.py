@@ -32,7 +32,7 @@ class _FakeConnection:
 class TestRunToleratingExitCommitFailure:
     def test_healthy_connection_returns_fns_result(self, monkeypatch):
         monkeypatch.setattr(
-            "scrooner_pipeline.db.connection.psycopg.connect",
+            "scrooner_pipeline.db.connection.open_connection",
             lambda _url: _FakeConnection(fail_on_exit=False),
         )
         result = run_tolerating_exit_commit_failure("insider", lambda conn: {"ok": 3})
@@ -45,7 +45,7 @@ class TestRunToleratingExitCommitFailure:
         commit-on-exit fails. That must not surface as a crash, and the
         caller must still see fn()'s real result."""
         monkeypatch.setattr(
-            "scrooner_pipeline.db.connection.psycopg.connect",
+            "scrooner_pipeline.db.connection.open_connection",
             lambda _url: _FakeConnection(fail_on_exit=True),
         )
         result = run_tolerating_exit_commit_failure("insider", lambda conn: {"ok": 3})  # must not raise
@@ -55,13 +55,13 @@ class TestRunToleratingExitCommitFailure:
         def _dying_connect(_url):
             raise psycopg.OperationalError("could not connect")
 
-        monkeypatch.setattr("scrooner_pipeline.db.connection.psycopg.connect", _dying_connect)
+        monkeypatch.setattr("scrooner_pipeline.db.connection.open_connection", _dying_connect)
         result = run_tolerating_exit_commit_failure("insider", lambda conn: {"ok": 3}, default={"errored": True})
         assert result == {"errored": True}
 
     def test_non_operational_error_from_fn_still_propagates(self, monkeypatch):
         monkeypatch.setattr(
-            "scrooner_pipeline.db.connection.psycopg.connect",
+            "scrooner_pipeline.db.connection.open_connection",
             lambda _url: _FakeConnection(fail_on_exit=False),
         )
 
@@ -95,7 +95,7 @@ def test_write_retries_on_a_fresh_connection_after_the_pooler_drops_it(monkeypat
     from scrooner_pipeline.db import connection as dbc
 
     fresh = _RetryConn("fresh")
-    monkeypatch.setattr(dbc.psycopg, "connect", lambda *_a, **_k: fresh)
+    monkeypatch.setattr(dbc, "open_connection", lambda *_a, **_k: fresh)
     used = []
 
     def write(conn):
@@ -124,7 +124,7 @@ def test_write_gives_up_after_the_attempt_limit_and_leaks_nothing(monkeypatch):
         opened.append(c)
         return c
 
-    monkeypatch.setattr(dbc.psycopg, "connect", connect)
+    monkeypatch.setattr(dbc, "open_connection", connect)
 
     def always_fails(conn):
         raise psycopg.OperationalError("connection is closed")
@@ -180,8 +180,8 @@ def test_pgoptions_statement_timeout_is_issued_in_session(
         "-c default_transaction_read_only=on -c statement_timeout=900000",
     )
     monkeypatch.setattr(
-        dbc.psycopg,
-        "connect",
+        dbc,
+        "open_connection",
         lambda _url, **kw: real(
             isolated_database_url, options="-c statement_timeout=120000"
         ),

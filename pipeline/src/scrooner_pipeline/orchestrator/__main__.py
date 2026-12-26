@@ -31,6 +31,8 @@ from . import (
     versions,
     worker,
 )
+from scrooner_pipeline.db.client import open_connection
+
 from .conn import ReconnectingConnection
 from .store import emit_event
 
@@ -39,6 +41,8 @@ CONNECT_ATTEMPTS = (
     5  # a full pooler or a dropped handshake usually clears within the 75 s this waits
 )
 CONNECT_BACKOFF_S = 5  # doubled after each failed attempt
+# the planner's longest statement_timeout is 300 s (new_filings, rule usage); a silent server past this is gone
+CLIENT_DEADLINE_S = 420
 
 
 def connect(timeout_ms: int = 120_000) -> psycopg.Connection:
@@ -47,7 +51,12 @@ def connect(timeout_ms: int = 120_000) -> psycopg.Connection:
     url = os.environ.get("SCROONER_DATABASE_URL") or os.environ["DATABASE_URL"]
     for attempt in range(1, CONNECT_ATTEMPTS + 1):
         try:
-            c = psycopg.connect(url, autocommit=True, connect_timeout=30)
+            c = open_connection(
+                url,
+                deadline_s=max(CLIENT_DEADLINE_S, timeout_ms / 1000 + 120),
+                autocommit=True,
+                connect_timeout=30,
+            )
             c.execute(f"set statement_timeout = {timeout_ms}")
             return c
         except psycopg.OperationalError as e:

@@ -1133,7 +1133,7 @@ def test_incremental_watermark_does_not_move_when_the_sync_fails(
     def boom(*a, **k):
         raise RuntimeError("close failed")
 
-    monkeypatch.setattr(eq, "sync_closed", boom)
+    monkeypatch.setattr(eq, "_sync_closed", boom)
     with pytest.raises(RuntimeError):
         eq.sync(db, root)
     db.rollback()
@@ -1236,3 +1236,41 @@ def test_incremental_change_read_covers_every_page_of_the_display_state(
             db, start - eq.FIRST_LOOKBACK, start, limit=10_000
         )
         assert (changed, sorted(ids)) == (2000, list(range(1, 2001))), step
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_sync_on_an_autocommit_connection_uses_real_transactions(
+    db, tmp_path, monkeypatch, fail
+):
+    """The orchestrator's connection is autocommit: SET LOCAL was a no-op (a warning burst at 2026-12-25 21:05Z) and load
+    and close committed statement by statement. Mutations: drop either `with _transaction` in sync."""
+    url = db.info.dsn
+    db.commit()
+    with psycopg.connect(url, password=db.info.password, autocommit=True) as conn:
+        notices: list[str] = []
+        conn.add_notice_handler(lambda d: notices.append(d.message_primary))
+        row = eq.Row(
+            idempotency_key="DRILL_MISS|autocommit-test",
+            cell_key="x|FY|2025-12-31",
+            ticker="AAA",
+            kind="DRILL_MISS",
+            root_cause_family="t",
+            owner_lane="proof",
+        )
+        monkeypatch.setattr(eq, "build", lambda *a, **k: [row])
+        if fail:
+
+            def boom(*a, **k):
+                raise RuntimeError("close failed")
+
+            monkeypatch.setattr(eq, "_sync_closed", boom)
+            with pytest.raises(RuntimeError):
+                eq.sync(conn, tmp_path)
+        else:
+            eq.sync(conn, tmp_path)
+        assert not [n for n in notices if "SET LOCAL" in n]
+        stored = conn.execute(
+            "select count(*) from ops.exception_queue where idempotency_key = %s",
+            (row.idempotency_key,),
+        ).fetchone()[0]
+        assert stored == (0 if fail else 1)

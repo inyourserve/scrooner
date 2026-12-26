@@ -50,6 +50,7 @@ import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from collections.abc import Sequence
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -371,6 +372,12 @@ def refused_rows(root: Path = ROOT) -> list[Row]:
 
 
 def close_refused(conn, root: Path, rows: list[Row]) -> int:
+    """_close_refused in its own transaction."""
+    with _transaction(conn):
+        return _close_refused(conn, root, rows)
+
+
+def _close_refused(conn, root: Path, rows: list[Row]) -> int:
     """Close the drain's rows the ledger no longer lists (the company passed the gate, or a new rules release retries it).
     Without the ledger file nothing is closed."""
     if not (root / refusals.LEDGER).is_file():
@@ -387,7 +394,6 @@ def close_refused(conn, root: Path, rows: list[Row]) -> int:
             (SYNC_CLOSE_RULE, SYNC_CLOSE_TEST, REFUSED_PREFIX, keep),
         )
         n = cur.rowcount
-    conn.commit()
     return n
 
 
@@ -436,7 +442,7 @@ COMPANY_BATCH = 25
 READ_BUDGET_S = 1200
 # wall-clock cap of one whole sync (file reads, live reads, upsert): below the 45 minutes of the jobs that run it. An overrun
 # never moves the watermark, so the next run reads the same companies again (the upsert is idempotent; on the orchestrator's
-# autocommit connection chunks already written stay).
+# autocommit connection too nothing is written).
 SYNC_BUDGET_S = 2400
 # incremental sync: at most this many changed companies per run, oldest change first, so every run finishes and the next one
 # takes the rest (about 1 s of server time per large company on a loaded database)
@@ -937,10 +943,26 @@ def _params(r: Row) -> dict:
     return {k: getattr(r, k) for k in COLUMNS}
 
 
+@contextmanager
+def _transaction(conn, *, rollback: bool = False):
+    """One explicit transaction on either kind of connection. On an autocommit connection (the orchestrator's) there is none
+    otherwise: SET LOCAL is a no-op there and every statement commits by itself. A non-autocommit connection is committed
+    (or rolled back) at the end, as these functions always did."""
+    with conn.transaction(force_rollback=rollback):
+        yield
+    if not conn.autocommit:
+        conn.rollback() if rollback else conn.commit()
+
+
 def load(
     conn, rows: list[Row], apply: bool, deadline: float | None = None
 ) -> dict[str, int]:
     """Upsert rows in chunks inside one transaction. Dry run: count new vs existing, roll back, write nothing."""
+    with _transaction(conn, rollback=not apply):
+        return _load(conn, rows, apply, deadline)
+
+
+def _load(conn, rows: list[Row], apply: bool, deadline: float | None) -> dict[str, int]:
     keys = [r.idempotency_key for r in rows]
     with conn.cursor() as cur:
         cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
@@ -953,10 +975,6 @@ def load(
             for i in range(0, len(rows), CHUNK):
                 check_budget(deadline)
                 cur.executemany(UPSERT, [_params(r) for r in rows[i : i + CHUNK]])
-    if apply:
-        conn.commit()
-    else:
-        conn.rollback()
     return {"rows": len(rows), "new": len(rows) - existing, "existing": existing}
 
 
@@ -968,6 +986,14 @@ SYNC_CLOSE_TEST = "pipeline/tests/unit/test_exception_queue.py"
 
 
 def sync_closed(
+    conn, rows: list[Row], company_ids: Sequence[int] | None = None
+) -> dict[str, int]:
+    """_sync_closed in its own transaction."""
+    with _transaction(conn):
+        return _sync_closed(conn, rows, company_ids)
+
+
+def _sync_closed(
     conn, rows: list[Row], company_ids: Sequence[int] | None = None
 ) -> dict[str, int]:
     """Close open rows of the file-built kinds whose key the current sources no longer list (a drill proposal closed in
@@ -1015,7 +1041,6 @@ def sync_closed(
                 (SYNC_CLOSE_RULE, SYNC_CLOSE_TEST, kind, present[kind]),
             )
             out[kind] = cur.rowcount
-    conn.commit()
     return out
 
 
@@ -1080,6 +1105,11 @@ def changed_companies(
 
 
 def write_watermark(conn, mark: datetime) -> None:
+    with _transaction(conn):
+        _write_watermark(conn, mark)
+
+
+def _write_watermark(conn, mark: datetime) -> None:
     """One ops.pipeline_event row, written already planned so the orchestrator's planner never takes it as an event."""
     versions = {WATERMARK_KEY: mark.isoformat()}
     with conn.cursor() as cur:
@@ -1090,7 +1120,6 @@ def write_watermark(conn, mark: datetime) -> None:
             "on conflict (cik, cause, versions_hash) do nothing",
             (json.dumps(versions), versions_hash(versions), WATERMARK_SOURCE),
         )
-    conn.commit()
 
 
 def sync(
@@ -1103,35 +1132,40 @@ def sync(
     on_rows=None,
 ) -> dict:
     """The event-driven refresh: load the sources (upsert; a reappearing cell reopens) then close what they no longer list.
-    Incremental unless `full`; the watermark moves only after the load and the close have committed."""
+    Incremental unless `full`. Two explicit transactions, on an autocommit connection too: the reads (so their SET LOCAL
+    timeout applies), then load, close and watermark together (all or nothing)."""
     deadline = None if budget_s is None else time.monotonic() + budget_s
-    state = read_watermark(conn)
-    ids, mark = None, None
-    scope: dict[str, object] = {"mode": "full"}
-    if state is not None:
-        start, since = state
-        if full:
-            mark = start - WATERMARK_OVERLAP
-        else:
-            ids, mark, changed = changed_companies(
-                conn, since or start - FIRST_LOOKBACK, start, deadline=deadline
-            )
-            scope = {
-                "mode": "incremental",
-                "since": (since or start - FIRST_LOOKBACK).isoformat(),
-                "no_watermark": since is None,
-                "changed": changed,
-                "synced": len(ids),
-            }
-    rows = build(root, extra, conn, restate_source, company_ids=ids, deadline=deadline)
+    with _transaction(conn):
+        state = read_watermark(conn)
+        ids, mark = None, None
+        scope: dict[str, object] = {"mode": "full"}
+        if state is not None:
+            start, since = state
+            if full:
+                mark = start - WATERMARK_OVERLAP
+            else:
+                ids, mark, changed = changed_companies(
+                    conn, since or start - FIRST_LOOKBACK, start, deadline=deadline
+                )
+                scope = {
+                    "mode": "incremental",
+                    "since": (since or start - FIRST_LOOKBACK).isoformat(),
+                    "no_watermark": since is None,
+                    "changed": changed,
+                    "synced": len(ids),
+                }
+        rows = build(
+            root, extra, conn, restate_source, company_ids=ids, deadline=deadline
+        )
     if on_rows:
         on_rows(rows)
-    loaded = load(conn, rows, apply=True, deadline=deadline)
-    closed = sync_closed(conn, rows, ids)
-    if n := close_refused(conn, root, rows):
-        closed["DEAD_LETTER"] = n
-    if mark is not None:
-        write_watermark(conn, mark)
+    with _transaction(conn):
+        loaded = _load(conn, rows, True, deadline)
+        closed = _sync_closed(conn, rows, ids)
+        if n := _close_refused(conn, root, rows):
+            closed["DEAD_LETTER"] = n
+        if mark is not None:
+            _write_watermark(conn, mark)
     return {"loaded": loaded, "closed": closed, "scope": scope}
 
 
