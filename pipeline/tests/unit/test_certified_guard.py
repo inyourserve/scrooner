@@ -298,7 +298,7 @@ def test_flow_guards_only_registry_certified_companies():
     from pathlib import Path
 
     flow = (Path(__file__).resolve().parents[3] / "scripts/top100_flow.sh").read_text()
-    guard_at = flow.index("certified-guard --company-id")
+    guard_at = flow.index("certified-guard --company-id $c")  # the first call; guard_again() is only defined above
     check_at = flow.find("is_certified(k, int(sys.argv[1]))")
     assert 0 <= check_at < guard_at
 
