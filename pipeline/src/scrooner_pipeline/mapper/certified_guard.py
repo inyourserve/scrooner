@@ -133,10 +133,31 @@ def guard(
     return regs
 
 
+# families whose proof needs the current resolver row's own quote: a held company must not keep one the resolver dropped
+STATED_FAMILIES = ("company_tag_map:stated_zero", "company_tag_map:text_stated")
+_KEEP_SOURCE_KIND_SQL = """update analytics.canonical_fact f
+   set family = n.family, source_fact_ids = n.source_fact_ids, source_value_ids = n.source_value_ids,
+       rule_run_id = n.rule_run_id
+  from _new_canonical_fact n
+ where f.company_id = %s and n.company_id = f.company_id and n.canonical_concept_id = f.canonical_concept_id
+   and n.period_id = f.period_id and n.value = f.value and f.family = any(%s) and n.family is distinct from f.family"""
+
+
 def restore_before_image(
-    conn: psycopg.Connection, company_id: int, image_dir: Path, *, apply: bool
+    conn: psycopg.Connection,
+    company_id: int,
+    image_dir: Path,
+    *,
+    apply: bool,
+    keep_source_kind: bool = False,
 ) -> dict[str, Any]:
-    """One transaction: the company's rows of the three tables are replaced by the image's rows of that company."""
+    """One transaction: the company's rows of the three tables are replaced by the image's rows of that company.
+
+    `keep_source_kind` (the certified guard's hold, scripts/top100_flow.sh): the guard holds certified VALUES, not the way
+    an unchanged value is sourced. A cell the image stores under a stated family and the replaced rows hold with the SAME
+    value under another source keeps the new source (family and citations); otherwise the restored row asks the proof
+    for a stated quote the resolver no longer has and the certified cell goes OPEN (BMY accounts_receivable). A plain
+    rollback leaves this off: exact rows."""
     staged: dict[str, tuple[str, str]] = {}
     for table, fname in BEFORE_TABLES:
         path = image_dir / fname
@@ -160,6 +181,12 @@ def restore_before_image(
         with conn.transaction():
             conn.execute("set local scrooner.writer = 'company_tag_map'")
             conn.execute("set local scrooner.slot_writer = 'on'")
+            if keep_source_kind:
+                conn.execute(
+                    "create temp table _new_canonical_fact on commit drop as "
+                    "select * from analytics.canonical_fact where company_id = %s",
+                    (company_id,),
+                )
             for table, _ in BEFORE_TABLES:
                 counts[f"{table}.deleted"] = conn.execute(
                     f"delete from analytics.{table} where company_id = %s",
@@ -174,6 +201,10 @@ def restore_before_image(
                     f"insert into analytics.{table} ({header}){overriding} "
                     f"select {header} from {tmp} where company_id = %s",
                     (company_id,),
+                ).rowcount
+            if keep_source_kind:
+                counts["canonical_fact.source_kept"] = conn.execute(
+                    _KEEP_SOURCE_KIND_SQL, (company_id, list(STATED_FAMILIES))
                 ).rowcount
             if not apply:
                 raise _Rollback

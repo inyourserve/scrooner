@@ -9,7 +9,6 @@ one unit of the coarsest decimals when dcml is missing.
 
 from __future__ import annotations
 
-import ast
 import hashlib
 import json
 import re
@@ -17,13 +16,12 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from functools import lru_cache
-from pathlib import Path
 from typing import Any, Iterable
 
 import psycopg
 from scrooner_pipeline.common import filer_xbrl_errors as fxe
 from scrooner_pipeline.common import fsn_dropped_facts as fdf
+from scrooner_pipeline.fsn_store import checks_version
 from scrooner_pipeline.fsn_store.stmt_effective import effective_stmt_sql
 
 STATEMENTS = ("BS", "IS", "CF")
@@ -1068,17 +1066,16 @@ def check_filing(
     if write:
         with conn.cursor() as cur:
             cur.execute(
-                "select id, accession, fsn_set, src_sha256 from fsn.filing where id = %s",
+                "select id, accession from fsn.filing where id = %s",
                 (filing_id,),
             )
             meta = cur.fetchall()
-        stamp = check_stamp(*meta[0][1:]) if meta else None
+        stamp = check_stamp(meta[0][1]) if meta else None
         _replace_rows(conn, filing_id, rows, stamp)
     return counts
 
 
-# The code whose output a stored row is. Its hash is part of every row's stamp (detail->>'stamp'), so a change to any
-# of them makes every stored row stale. The syntax tree is hashed: a comment or formatting edit does not.
+# The code whose output a stored row is (tests/unit/test_checker_version_pin.py pins it to CHECKER_VERSION).
 CHECKER_SOURCES = (
     "fsn_store/checks.py",
     "fsn_store/stmt_effective.py",
@@ -1087,43 +1084,59 @@ CHECKER_SOURCES = (
 )
 
 
-@lru_cache(maxsize=1)
-def checker_version() -> str:
-    root = Path(__file__).resolve().parents[1]
-    h = hashlib.sha256()
-    for rel in CHECKER_SOURCES:
-        h.update(ast.dump(ast.parse((root / rel).read_text())).encode())
-    return h.hexdigest()
-
-
-def check_stamp(accession: str, fsn_set: str, src_sha256: str | None) -> str:
-    """What a filing's check rows were computed from: the checker code, the FSN extract the filing was loaded from and
-    this filing's own rows of the two correction registers. Rows with another stamp (or none) are stale. A reload of
-    the filing deletes its rows (cascade); a job adding values to a loaded filing removes the stamp (dim_note)."""
-    inputs = [
-        checker_version(),
-        fsn_set,
-        src_sha256,
+def check_stamp(accession: str) -> dict[str, Any]:
+    """detail->'stamp' of a filing's rows: the checker and register versions of the checkout that wrote them, and a
+    digest of this filing's own register rows. The rows belong to one load of the filing (a reload deletes the filing
+    and, by cascade, its rows); a job adding values to a loaded filing marks them `dirty` (dim_note)."""
+    own = [
         [c.as_detail() for c in fxe.for_accession(accession)],
         [f.as_detail() for f in fdf.for_accession(accession)],
     ]
-    return hashlib.sha256(
-        json.dumps(inputs, sort_keys=True, default=str).encode()
-    ).hexdigest()[:16]
+    digest = hashlib.sha256(json.dumps(own, sort_keys=True, default=str).encode())
+    return {
+        "v": checks_version.CHECKER_VERSION,
+        "r": checks_version.REGISTER_VERSION,
+        "fix": digest.hexdigest()[:16],
+    }
+
+
+def stamp_state(held: list, current: dict[str, Any]) -> str:
+    """'newer' (a newer checkout wrote them: never overwrite), 'stale' (strictly older: re-check) or 'current', for the
+    stored stamps of one filing. Rows with no stamp object are older than any stamped row."""
+    stamps = [h for h in held if isinstance(h, dict)]
+    if any(h["v"] > current["v"] or h["r"] > current["r"] for h in stamps):
+        return "newer"
+    if len(stamps) < len(held) or any(
+        h["v"] < current["v"]
+        or h.get("dirty")
+        or (h["r"] < current["r"] and h["fix"] != current["fix"])
+        for h in stamps
+    ):
+        return "stale"
+    return "current"
 
 
 def _replace_rows(
-    conn: psycopg.Connection, filing_id: int, rows: list[tuple], stamp: str | None
-) -> None:
+    conn: psycopg.Connection, filing_id: int, rows: list[tuple], stamp: dict | None
+) -> bool:
+    """Replace one filing's check rows, unless a newer checkout wrote the stored ones (False: nothing written)."""
     if stamp:
         rows = [(*r[:-1], {**r[-1], "stamp": stamp}) for r in rows]
     with conn.cursor() as cur:
+        cur.execute(
+            "select distinct detail->'stamp' from fsn.filing_check where filing_id = %s",
+            (filing_id,),
+        )
+        held = [r[0] for r in cur.fetchall()]
+        if stamp and stamp_state(held, stamp) == "newer":
+            return False
         cur.execute("delete from fsn.filing_check where filing_id = %s", (filing_id,))
         cur.executemany(
             "insert into fsn.filing_check (filing_id, stmt, ddate, qtrs, check_id, ok, lhs, rhs, tol, detail) "
             "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)",
             [(*r[:9], json.dumps(r[9], default=str)) for r in rows],
         )
+    return True
 
 
 def filing_check_rows(
@@ -1247,26 +1260,35 @@ def refresh_company(
     and discontinued flows inside it) never reached the stored rows the proof reads: 5,562 cf_parts_eq_change
     rows failed under the old fallback, ~2,000 top-1,000 cells OPEN on them (2026-12-21).
 
-    Stale = the filing prints a statement and has no check row, or a row whose stamp is not the current check_stamp (older checker, newer
-    FSN extract or correction rows, or rows written before stamps). A company with no stale filing costs two queries
+    Stale = the filing prints a statement and has no check row, or its rows are strictly OLDER than this checkout's
+    (stamp_state: older checker, older register with other rows for this filing, values added since, or written before
+    stamps). Rows a newer checkout wrote are never touched, `full` included (filings_newer counts them). A company with no stale filing costs two queries
     and writes nothing. `full` re-checks every filing. Returns counts, including fail_to_ok / ok_to_fail per check so
     a dry run shows what a refresh would move."""
     with conn.cursor() as cur:
         cur.execute(
-            "select id, accession, fsn_set, src_sha256 from fsn.filing where company_id = %s order by accepted",
+            "select id, accession from fsn.filing where company_id = %s order by accepted",
             (company_id,),
         )
         filings = cur.fetchall()
         cur.execute(
-            "select c.filing_id, c.detail->>'stamp' from fsn.filing_check c "
+            "select c.filing_id, c.detail->'stamp' from fsn.filing_check c "
             "join fsn.filing f on f.id = c.filing_id where f.company_id = %s group by 1, 2",
             (company_id,),
         )
-        held: dict[int, set] = defaultdict(set)
+        held: dict[int, list] = defaultdict(list)
         for fid, got in cur.fetchall():
-            held[fid].add(got)
-        stamps = {fid: check_stamp(acc, fs, sha) for fid, acc, fs, sha in filings}
-        ids = [fid for fid in stamps if full or held.get(fid) != {stamps[fid]}]
+            held[fid].append(got)
+        stamps = {fid: check_stamp(acc) for fid, acc in filings}
+        state = {
+            fid: stamp_state(held[fid], stamps[fid]) if fid in held else "none"
+            for fid in stamps
+        }
+        ids = [
+            fid
+            for fid, got in state.items()
+            if got in ("none", "stale") or (full and got != "newer")
+        ]
         unchecked = [fid for fid in ids if fid not in held]
         if unchecked and not full:
             # a filing with no statement line (a 10-K/A of Part III only) gives no check row: not stale for lack of one
@@ -1288,6 +1310,8 @@ def refresh_company(
     out: dict[str, int] = defaultdict(int)
     out["filings"] = len(filings)
     out["filings_stale"] = len(ids)
+    if newer := sum(got == "newer" for got in state.values()):
+        out["filings_newer"] = newer
     for fid in ids:
         rows, _ = filing_check_rows(conn, fid)
         new = _verdicts(rows)
@@ -1313,27 +1337,52 @@ def refresh_company(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """python -m scrooner_pipeline.fsn_store.checks --company-ids 1,2 [--apply]: refresh stale filing checks
-    (dry run by default: prints what would move). One transaction per company."""
+    """python -m scrooner_pipeline.fsn_store.checks (--company-ids 1,2 | --ciks ..) [--apply]: refresh stale filing
+    checks (dry run by default: prints what would move). One connection and transaction per company; a company that
+    fails does not stop the others, and the exit code is 1. --ok-out gets each refreshed company as it finishes: a
+    caller proves those and no others."""
     import argparse
     import os
 
     ap = argparse.ArgumentParser()
-    ap.add_argument("--company-ids", required=True)
+    who = ap.add_mutually_exclusive_group(required=True)
+    who.add_argument("--company-ids")
+    who.add_argument("--ciks")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument(
         "--full", action="store_true", help="re-check every filing, not only stale ones"
     )
+    ap.add_argument("--ok-out", help="append each refreshed id / CIK, one per line")
     ap.add_argument("--statement-timeout", default="10min")
     a = ap.parse_args(argv)
     dsn = os.environ.get("SCROONER_DATABASE_URL") or os.environ["DATABASE_URL"]
-    with psycopg.connect(dsn) as conn:
-        conn.execute(f"set statement_timeout = '{a.statement_timeout}'")
-        for cid in [int(x) for x in a.company_ids.split(",") if x.strip()]:
-            got = refresh_company(conn, cid, apply=a.apply, full=a.full)
-            conn.commit()
-            print(f"filing-check refresh {cid}: " + json.dumps(got, sort_keys=True))
-    return 0
+    failed = []
+    for name in (x.strip() for x in (a.ciks or a.company_ids).split(",")):
+        if not name:
+            continue
+        try:
+            with psycopg.connect(dsn) as conn:
+                conn.execute(f"set statement_timeout = '{a.statement_timeout}'")
+                if a.ciks:
+                    row = conn.execute(
+                        "select id from core.company where cik = %s", (name,)
+                    ).fetchone()
+                    if row is None:
+                        raise LookupError(f"no core.company row for CIK {name}")
+                    cid = row[0]
+                else:
+                    cid = int(name)
+                got = refresh_company(conn, cid, apply=a.apply, full=a.full)
+                conn.commit()
+        except Exception as e:  # noqa: BLE001 - reported and returned as exit 1
+            failed.append(name)
+            print(f"filing-check refresh FAILED {name}: {type(e).__name__}: {e}")
+            continue
+        print(f"filing-check refresh {cid}: " + json.dumps(got, sort_keys=True))
+        if a.ok_out:
+            with open(a.ok_out, "a") as fh:
+                fh.write(f"{name}\n")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

@@ -19,6 +19,15 @@
 #       is a success of the Python job. Fails CLOSED (red, not on main, no result, API error). Called by every
 #       workflow that writes production data, before the write (audit 2026-12-25 row 19).
 #
+#   heavy_job_guard.sh wait-for-turn workflow [max_minutes] [workflow...]
+#       Wait while any of these workflows has an EARLIER run (lower run id) active, queued ones included. Waits only ever
+#       point from a later run to an earlier one, so runs that wait for each other's workflow cannot deadlock. The
+#       orchestrator, resolver-data-refresh and resolver-rediff exclude each other this way, for the whole run.
+#       HEAVY_GUARD_SUPERSEDE_EVENT=push: stop (superseded=true in GITHUB_OUTPUT) when a newer push-triggered run of the
+#       first workflow exists.
+#   heavy_job_guard.sh last-planned-run [event]
+#       "<createdAt> <headSha>" of the newest successful orchestrator run that was not superseded.
+#
 # Needs GH_TOKEN (the workflow's github.token with `actions: read`) and GITHUB_REPOSITORY.
 set -euo pipefail
 
@@ -36,6 +45,7 @@ HEAVY_WORKFLOWS=(
   onboard-company-identity.yml
   onboard-company-filings.yml
   pipeline-orchestrator.yml
+  resolver-rediff.yml
 )
 # FSN-write marker: wait-for-write waits on every workflow listed here. pipeline-fsn-load-filings.yml
 # (the filing loader, fsn.* only) is one, so the top-100 flow and the nightly jobs wait for it. A workflow
@@ -148,25 +158,59 @@ wait_for_idle() {
   done
 }
 
+newer_run_of_event() {
+  # ids of active runs of workflow $1 started by event $2 that are newer than this run
+  local st
+  for st in "${ACTIVE_STATUSES[@]}"; do
+    gh run list --repo "$GITHUB_REPOSITORY" --workflow "$1" --event "$2" --status "$st" --limit 50 --json databaseId \
+      --jq '.[].databaseId' || return 1
+  done | awk -v me="$GITHUB_RUN_ID" 'NF && $1 + 0 > me + 0' | sort -u | tr '\n' ' '
+}
+
 wait_for_turn() {
-  # wait-for-turn workflow [max_minutes]: FIFO queue for a workflow that must not run beside itself. GitHub's `concurrency:`
-  # keeps ONE pending run and CANCELS the older pending one when another is dispatched (2026-11-29: that cancelled a queued
-  # 75-company re-prove). Without a concurrency group every dispatch is kept; this waits until no run of the workflow with a
-  # LOWER run id (an earlier dispatch) is in progress, queued, pending or waiting. Fails CLOSED on an API error; bounded.
-  local wf=$1 max_minutes=${2:-330} start=$SECONDS runs ids earlier waited
+  # wait-for-turn workflow [max_minutes] [workflow...]: FIFO queue for workflows that must not run beside each other. GitHub's
+  # `concurrency:` keeps ONE pending run and CANCELS the older pending one when another is dispatched (2026-11-29: that
+  # cancelled a queued 75-company re-prove). Without a group every dispatch is kept; this waits until no run of any listed
+  # workflow with a LOWER run id (an earlier dispatch) is in progress, queued, pending or waiting. Fails CLOSED on an API
+  # error; bounded.
+  local wf=$1 max_minutes=${2:-330} start=$SECONDS runs ids earlier waited newer w st
+  if [ $# -ge 2 ]; then shift 2; else shift; fi
+  local others=("$@")
   : "${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}"
   while :; do
     waited=$((SECONDS - start))
-    if runs=$(for st in "${ACTIVE_STATUSES[@]}"; do active_runs_status "$wf" "$st" || exit 1; done); then
-      earlier=$(awk -v me="$GITHUB_RUN_ID" 'NF && $1 + 0 < me + 0 {print $1}' <<<"$runs" | sort -u | tr '\n' ' ')
-      if [ -z "${earlier// /}" ]; then echo "my turn: no earlier $wf run is active"; return 0; fi
-      echo "waiting for earlier $wf runs (${waited}s so far): $earlier"
-    else
-      echo "::warning::could not list $wf runs; treating an earlier run as possibly active"
+    # an unreadable list supersedes nothing: the run keeps its place
+    if [ -n "${HEAVY_GUARD_SUPERSEDE_EVENT:-}" ] && newer=$(newer_run_of_event "$wf" "$HEAVY_GUARD_SUPERSEDE_EVENT") \
+        && [ -n "${newer// /}" ]; then
+      echo "superseded: newer $HEAVY_GUARD_SUPERSEDE_EVENT run(s) of $wf are waiting and cover this one: $newer"
+      echo "superseded=true" >>"${GITHUB_OUTPUT:-/dev/null}"
+      return 0
     fi
-    if [ "$waited" -ge $((max_minutes * 60)) ]; then echo "::error::after ${max_minutes} minutes an earlier $wf run is still active or unknown"; exit 1; fi
+    if runs=$(for w in "$wf" ${others[@]+"${others[@]}"}; do
+                for st in "${ACTIVE_STATUSES[@]}"; do active_runs_status "$w" "$st" || exit 1; done
+              done); then
+      earlier=$(awk -v me="$GITHUB_RUN_ID" 'NF && $1 + 0 < me + 0 {print $1}' <<<"$runs" | sort -u | tr '\n' ' ')
+      if [ -z "${earlier// /}" ]; then echo "my turn: no earlier run of $wf ${others[*]+${others[*]}} is active"; return 0; fi
+      echo "waiting for earlier runs of $wf ${others[*]+${others[*]}} (${waited}s so far): $earlier"
+    else
+      echo "::warning::could not list runs; treating an earlier run as possibly active"
+    fi
+    if [ "$waited" -ge $((max_minutes * 60)) ]; then echo "::error::after ${max_minutes} minutes an earlier run of $wf ${others[*]+${others[*]}} is still active or unknown"; exit 1; fi
     sleep "$POLL_SECONDS"
   done
+}
+
+last_planned_run() {
+  # "<createdAt> <headSha>" of the newest successful orchestrator run [of event $1] that did its work. A superseded push run
+  # ends green without planning, so its head must never become a diff base (it uploads the artifact orchestrator-superseded).
+  local event=${1:-} skipped runs
+  skipped=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=orchestrator-superseded&per_page=100" \
+    --jq '.artifacts[].workflow_run.id') || return 1
+  runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow pipeline-orchestrator.yml --status success \
+    ${event:+--event "$event"} --limit 100 --json databaseId,createdAt,headSha \
+    --jq '.[] | "\(.databaseId) \(.createdAt) \(.headSha)"') || return 1
+  awk -v skip="$(tr '\n' ' ' <<<"$skipped")" 'BEGIN { n = split(skip, a, " "); for (i = 1; i <= n; i++) s[a[i]] = 1 }
+    NF && !($1 in s) { print $2, $3; exit }' <<<"$runs"
 }
 
 # the `name:` of the Python job in ci.yml (test_ci_require_green.py keeps them equal)
@@ -213,7 +257,8 @@ case "${1:-}" in
   require-green) shift; require_green "$@" ;;
   wait-for-turn) shift; wait_for_turn "$@" ;;
   wait-for-idle) shift; wait_for_idle "$@" ;;
+  last-planned-run) shift; last_planned_run "$@" ;;
   refuse-if-heavy) refuse_if_heavy ;;
   wait-for-write) shift; wait_for_write "$@" ;;
-  *) echo "usage: $0 refuse-if-heavy | wait-for-write [max_minutes] | wait-for-idle max_minutes workflow... | wait-for-turn workflow [max_minutes] | require-green [sha]" >&2; exit 2 ;;
+  *) echo "usage: $0 refuse-if-heavy | wait-for-write [max_minutes] | wait-for-idle max_minutes workflow... | wait-for-turn workflow [max_minutes] [workflow...] | last-planned-run [event] | require-green [sha]" >&2; exit 2 ;;
 esac
