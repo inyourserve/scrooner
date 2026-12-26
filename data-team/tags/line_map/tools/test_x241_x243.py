@@ -249,33 +249,117 @@ TTC_IMPAIR = [['ImpairmentOfLongLivedAssetsHeldForUse', '2023-12-31', '1383000']
 TTC_LINE = 'Provision for depreciation, amortization, and impairment loss'
 
 
+# ---- X243 impairment guard on every served D&A note cell, over the committed impairment facts (rules/cf_line_impairment.jsonl)
+TTC15, TTC16, TTC17 = '0001047469-15-009397', '0001047469-16-017295', '0000737758-17-000056'
+TTC_TAG = 'DepreciationDepletionAndAmortizationAndAssetImpairment'
+
+
+def ttc(acc, end, value):
+    head = ('NetCashProvidedByUsedInOperatingActivitiesAbstract', '', 'Cash flows from operating activities')
+    f = filing([head, (TTC_TAG, value, TTC_LINE), OP, INV, FIN], a=acc)
+    row = da(value / D(M), cik='737758', accession=acc, end=end, flags='roles;note_only')
+    return dict(f, cik='737758', p=end), row
+
+
+def guard(pair, *others, impairments=None, reads=None):
+    f, row = pair
+    return ra.apply_da_note_check([row], [f, *[o for o, _ in others]], {}, {}, {}, {}, impairments, reads)[0]
+
+
+def imp_held(r):
+    return r['status'] == 'no_role' and r['value'] is None and 'da_impairment_in_line' in r['flags'].split(';')
+
+
+def cell(acc, end, claim, lb, *is_lines, cik='9', tag=DDA):
+    """A note cell whose figure is the cash-flow line `lb` (full dollars), with optional income-statement lines."""
+    f = filing([(tag, claim, lb), OP, INV, FIN], a=acc)
+    inc = [f"IS|4|{i + 1}|{t}|0|0||{l}|{v}" for i, (t, v, l) in enumerate(is_lines)]
+    return dict(f, cik=cik, p=end, lines='~'.join([f['lines'], *inc])), da(claim / D(M), cik=cik, end=end, accession=acc, flags='roles;note_only')
+
+
+def test_x243_the_pipeline_holds_ttc_fy2015_a_note_cell_that_includes_a_write_down(tmp_path):
+    f, _ = ttc(TTC15, '2015-10-31', 63143000)
+    (tmp_path / 'x').mkdir()
+    r = pipeline(tmp_path / 'x', [dict(f, cik='1')], {TTC15: f'{DDA}|4|63143000~{AM}|4|11438000'})['depreciation_and_amortization']
+    assert r['value'] == '' and 'da_impairment_in_line' in r['flags'], r
+
+
+XOM = ('0000034088-24-000018', '2023-12-31', 20641000000, 'Depreciation and depletion (includes impairments)')
+ESAB = ('0001877322-23-000007', '2022-12-31', 65978000, 'Depreciation, amortization and other impairment charges')
+
+
+def test_x243_xom_fy2023_and_esab_fy2022_hold():
+    assert imp_held(guard(cell(*XOM)))
+    assert imp_held(guard(cell(*ESAB)))                                    # its tagged 22,298 is a restructuring charge
+    # nothing tagged at all still holds: the label is the signal, not the amount
+    assert imp_held(guard(cell(*XOM), impairments={XOM[0]: []}))
+    assert imp_held(guard(ttc(TTC15, '2015-10-31', 63143000)))
+
+
+def test_x243_rrc_fy2018_serves_the_income_statement_total():
+    claim, lb = 658081000, 'Depletion, depreciation and amortization and impairment of proved properties'
+    is_lines = (('ResultsOfOperationsDepreciationDepletionAndAmortizationAndValuationProvisions', 635467000, 'Depletion, depreciation and amortization'),
+                ('ImpairmentOfOilAndGasProperties', 22614000, 'Impairment of proved properties'),
+                ('GoodwillImpairmentLoss', 1641197000, 'Impairment of goodwill'))
+    r = guard(cell('0001564590-19-004113', '2018-12-31', claim, lb, *is_lines, cik='315852'))
+    assert r['status'] == 'mapped' and r['value'] == 635467000 and 'da_is_total' in r['flags']
+    # an income-statement total that does not reconcile to the line is not the line's D&A part
+    off = ((is_lines[0][0], 600000000, is_lines[0][2]), *is_lines[1:])
+    assert imp_held(guard(cell('0001564590-19-004113', '2018-12-31', claim, lb, *off, cik='315852')))
+
+
+def test_x243_amcr_fy2020_serves_the_total_the_filing_prints_elsewhere():
+    args = ('0001748790-20-000025', '2020-06-30', 651600000, 'Depreciation, amortization and impairment')
+    r = guard(cell(*args, cik='1748790'))
+    assert r['status'] == 'mapped' and r['value'] == 607200000
+    assert imp_held(guard(cell(*args, cik='1748790'), reads={}))
+    assert imp_held(guard(cell(args[0], args[1], 700000000, args[3], cik='1748790')))   # the read holds only for the figure it read
+
+
+def test_x243_dcoy_fy2022_and_ttc_fy2016_are_released():
+    r = guard(cell('0001615219-23-000030', '2022-12-31', 6677, 'Depreciation, amortization and impairment',
+                   cik='1615219'))
+    assert imp_held(r)   # its goodwill impairment is tagged: without its own line on the statement it counts
+    f, row = cell('0001615219-23-000030', '2022-12-31', 6677, 'Depreciation, amortization and impairment', cik='1615219')
+    f['lines'] += '~CF|8|0|GoodwillImpairmentLoss|0|0||Loss on impairment of goodwill|8865909'
+    r = guard((f, row))
+    assert r['value'] == 6677, r
+    assert guard(ttc(TTC16, '2016-10-31', 64097000))['value'] == 64097000          # the filing's nil statement, read
+    assert imp_held(guard(ttc(TTC16, '2016-10-31', 64097000), reads={}))           # no read and no tagged zero: held
+    # the company's FY2017 10-K tags the FY2016 zero
+    assert guard(ttc(TTC16, '2016-10-31', 64097000), ttc(TTC17, '2017-10-31', 64986000), reads={})['value'] == 64097000
+
+
+def test_x243_what_a_tagged_zero_must_be():
+    fact = lambda v, tag='AssetImpairmentCharges', dim=0, end='2016-10-31': [tag, end, v, dim]
+    check = lambda *facts_: guard(ttc(TTC16, '2016-10-31', 64097000), impairments={TTC16: list(facts_)}, reads={})
+    assert not imp_held(check(fact('0')))
+    assert imp_held(check(fact('0', 'ImpairmentOfIntangibleAssetsFinitelived')))    # one intangible class shows nothing about plant
+    assert imp_held(check(fact('0', dim=7)))                                        # a segment's zero is not the company's
+    assert imp_held(check(fact('0', end='2015-10-31')))
+    assert imp_held(check(fact('0'), fact('5', 'ImpairmentOfIntangibleAssetsFinitelived', dim=7)))
+    assert imp_held(check(fact('0'), fact('5', 'GoodwillImpairmentLoss')))          # no goodwill line of its own here
+    assert not imp_held(check(fact('0'), fact('5', 'InventoryWriteDown')))
+    stranger = cell(TTC17, '2017-10-31', 1, 'Depreciation', cik='1')
+    assert imp_held(guard(ttc(TTC16, '2016-10-31', 64097000), stranger, impairments={TTC16: [], TTC17: [fact('0')]}, reads={}))
+    f, row = ttc(TTC15, '2015-10-31', 63143000)
+    assert guard((f, dict(row, value=D(61760000))))['value'] == 61760000            # not the line's figure
+
+
 def test_x243_ttc_fy2015_holds_because_its_line_includes_a_write_down():
     # 63,143 = 50,322 depreciation + 11,438 amortization + 1,383 write-down
-    r = cf_check(D('63.143'), D('11.438'), TTC_LINE, impair=[['ImpairmentOfLongLivedAssetsHeldForUse', '2024-12-31', '1383000']])
-    assert r['status'] == 'no_role' and r['value'] is None and 'x243_impairment_in_line' in r['flags']
-
-
-def test_x243_an_impairment_line_needs_a_shown_zero():
-    check = lambda impair, label=TTC_LINE: cf_check(100, 30, label, impair=impair)['status']
-    fact = lambda end, v, tag='ImpairmentOfIntangibleAssetsFinitelived': [tag, end, v]
-    assert check(None) == 'no_role'                                                        # nothing fetched
-    assert check([fact('2024-12-31', '0')]) == 'mapped'                                    # tagged zero (TTC FY2017, CG)
-    assert check([fact('2024-12-31', '0'), fact('2024-12-31', '5', 'GoodwillImpairmentLoss')]) == 'no_role'
-    for tag in ('InventoryWriteDown', 'AllowanceForDoubtfulAccountsReceivableWriteOffs'):  # not a long-lived impairment: shows nothing
-        assert check([fact('2023-12-31', '5', tag)]) == 'no_role' and check([fact('2024-12-31', '0', tag)]) == 'no_role', tag
-    assert check([fact('2023-12-31', '0')]) == 'no_role'                                   # a zero for another year says nothing
-    assert check(None, 'Depreciation, amortization and write-downs') == 'no_role'
-    assert check(None, 'Depreciation and amortization') == 'mapped'                         # CG FY2018: no such wording, no proof needed
+    r = cf_check(D('63.143'), D('11.438'), TTC_LINE, impair=[['ImpairmentOfLongLivedAssetsHeldForUse', '2024-12-31', '1383000', 0]])
+    assert imp_held(r)
 
 
 def test_x243_impairment_facts_are_loaded_per_accession(tmp_path):
     import da_note_evidence
     out = str(tmp_path / 'i.jsonl')
-    rows = [('ImpairmentOfLongLivedAssetsHeldForUse', '2015-10-31', D('1383000'))]
+    rows = [('ImpairmentOfLongLivedAssetsHeldForUse', '2015-10-31', D('1383000'), 0)]
     conn = type('C', (), {'execute': lambda self, sql, args: type('R', (), {'fetchall': lambda s: rows})()})()
     da_note_evidence.fetch_impairments(conn, ['x'], out)
     da_note_evidence.fetch_impairments(conn, ['x'], out)
-    assert da_note_evidence.load_impairments(out) == {'x': [['ImpairmentOfLongLivedAssetsHeldForUse', '2015-10-31', '1383000']]}
+    assert da_note_evidence.load_impairments(out) == {'x': [['ImpairmentOfLongLivedAssetsHeldForUse', '2015-10-31', '1383000', 0]]}
     assert len(open(out).readlines()) == 1 and da_note_evidence.load_impairments(str(tmp_path / 'none')) == {}
 
 
@@ -285,9 +369,9 @@ def test_x243_cg_fy2018_and_ttc_fy2016_pass_on_their_cash_flow_line():
     r = cf_check(D('46.9'), 10, 'Depreciation and amortization', line=D('41.1'), end='2020-12-31', comp=comp,
                  period_end='2018-12-31', column='comparative')
     assert r['status'] == 'mapped' and r['value'] == D('46.9') * M
-    # TTC 0001047469-16-017295 R8: 64,097; intangibles 9,550
-    r = cf_check(D('64.097'), D('9.55'), 'Provision for depreciation, amortization, and impairment loss',
-                 tag='DepreciationDepletionAndAmortizationAndAssetImpairment', end='2024-12-31', impair=TTC_IMPAIR)
+    # TTC 0001047469-16-017295 R8: 64,097; intangibles 9,550; the FY2016 zero tagged in the next 10-K
+    r = cf_check(D('64.097'), D('9.55'), TTC_LINE, tag='DepreciationDepletionAndAmortizationAndAssetImpairment',
+                 impair=[['ImpairmentOfLongLivedAssetsHeldForUse', '2024-12-31', '0', 0]])
     assert r['status'] == 'mapped' and r['value'] == D('64.097') * M
 
 

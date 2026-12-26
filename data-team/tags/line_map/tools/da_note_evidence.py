@@ -3,7 +3,7 @@ are read from the filing's own linkbases: the labels the filer prints for the D&
 its calculation trees put under it. One JSON line per accession, appended; accessions already in the file are skipped.
   python3 da_note_evidence.py fetch filings.json ACCESSION[,ACCESSION...] [OUT.jsonl]     (env SEC_USER_AGENT)
   python3 da_note_evidence.py impairments ACCESSION[,ACCESSION...]                      (env DATABASE_URL, read-only)
-resolve_all reads rules/cf_line_impairment.jsonl too (a D&A line that names impairment passes only if the filing shows none).
+resolve_all reads rules/cf_line_impairment.jsonl too (the tagged zero that releases a D&A line naming impairment).
 resolve_all reads rules/da_note_evidence.jsonl (apply_da_note_check); a cell whose filing is not in it is not proven."""
 import json, os, re, sys, time
 import xml.etree.ElementTree as ET
@@ -17,9 +17,9 @@ DDA = 'DepreciationDepletionAndAmortization'
 XL = '{http://www.w3.org/1999/xlink}'
 IMPAIRMENT_PATH = os.path.join(HERE, '..', 'rules', 'cf_line_impairment.jsonl')
 # annual impairment / write-down facts of a filing, every dimension; D&A elements that name impairment are not impairment amounts
-IMPAIRMENT_SQL = """select t.tag, v.ddate, v.value from fsn.filing f join fsn.value v on v.filing_id = f.id join fsn.tag t on t.id = v.tag_id
+IMPAIRMENT_SQL = """select t.tag, v.ddate, v.value, v.dim_id from fsn.filing f join fsn.value v on v.filing_id = f.id join fsn.tag t on t.id = v.tag_id
   where f.accession = %s and v.qtrs = 4 and v.value is not null
-    and t.tag ~* 'impair|write.?down|write.?off' and t.tag !~* 'depreci|amorti|deplet' order by 1, 2, 3"""
+    and t.tag ~* 'impair|write.?down|write.?off' and t.tag !~* 'depreci|amorti|deplet' order by 1, 2, 3, 4"""
 
 
 def _concept(href):
@@ -90,13 +90,13 @@ def fetch_impairments(conn, accessions, out=IMPAIRMENT_PATH):
     have = set(load_impairments(out))
     for a in accessions:
         if a in have: continue
-        facts = [[t, str(d), str(v)] for t, d, v in conn.execute(IMPAIRMENT_SQL, (a,)).fetchall()]
+        facts = [[t, str(d), str(v), int(m)] for t, d, v, m in conn.execute(IMPAIRMENT_SQL, (a,)).fetchall()]
         with open(out, 'a') as o: o.write(json.dumps(dict(acc=a, facts=facts)) + '\n')
         print(a, len(facts), flush=True)
 
 
 def load_impairments(path=IMPAIRMENT_PATH):
-    """{accession: [[tag, end, value]]}; an accession that was never fetched is absent (nothing shown)."""
+    """{accession: [[tag, end, value, dim_id]]}; an accession that was never fetched is absent (nothing shown)."""
     if not os.path.exists(path): return {}
     return {r['acc']: r['facts'] for r in map(json.loads, open(path))}
 

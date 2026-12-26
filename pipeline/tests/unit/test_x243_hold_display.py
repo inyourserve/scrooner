@@ -53,12 +53,12 @@ def test_a_held_cell_is_open_with_the_reason_whatever_it_held(tmp_path):
 
 def test_the_impairment_hold_shows_its_own_reason(tmp_path):
     root = _resolver(tmp_path)
-    held = HELD.replace("x243_no_structural_evidence", "x243_impairment_in_line")
+    held = HELD.replace("x243_no_structural_evidence", "da_impairment_in_line")
     (root / "resolver" / "TST.csv").write_text(HEADER + held)
     r = _cell("PROVEN")
     t100.attach_x243_holds([r], t100.load_x243_holds(root))
     t100.apply_display([r])
-    assert r["display"] == t100.OPEN and r["reason_code"] == "x243_impairment_in_line"
+    assert r["display"] == t100.OPEN and r["reason_code"] == "da_impairment_in_line"
     assert "impairment" in r["reason"] and r["reason"].startswith("not yet verified")
 
 
