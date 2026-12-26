@@ -102,6 +102,10 @@ def _authority_skips(shown: Any) -> bool:
     return bool(getattr(shown, "authority_skips", ()))
 
 
+def _inside_parts(shown: Any) -> bool:
+    return bool(getattr(shown, "inside_parts", ()))
+
+
 def _computed_source(shown: Any) -> bool:
     return bool(getattr(shown, "computed_source", False))
 
@@ -319,6 +323,23 @@ RULES: dict[str, Rule] = {
             note="v1 (CRM total_debt FY2018): a text_stated cell is judged on the elements its locator names, and a "
             "claim naming a lease family's total carries the parts printed beside it",
         ),
+        Rule(
+            "part_inside_parent",
+            1,
+            legacy_version=0,
+            applies=_inside_parts,
+            owners=(
+                "common/debt_perimeter.py:parts_inside_parents",
+                "common/debt_perimeter.py:_side",
+                "common/authority.py:load_bs_evidence",
+                "proof/shown.py:claim_without_inside_parts",
+            ),
+            data_points=("total_debt",),
+            note="v1 (X249, 2026-12-26): a total_debt component claim is judged without a part another part already "
+            "contains in the shown value's own filing (calc descendant, a lease the parent line's label or element "
+            "includes, the current portion a claimed current line carries): LSTR 2022-03-26 finance lease 67,289 inside "
+            "long-term debt 137,289; WST current debt 2,200 twice. A served sum that still adds it no longer ties",
+        ),
         # v22 (2026-11-16): the FIRST rule-scoped changes
         Rule(
             "component_sum_authority",
@@ -377,7 +398,7 @@ RULES: dict[str, Rule] = {
         ),
         Rule(
             "resolver_beats_combined",
-            7,
+            8,
             legacy_version=0,
             applies=_has_splits,
             owners=(
@@ -392,7 +413,7 @@ RULES: dict[str, Rule] = {
             "(2026-11-23, resolver .90): load_shown calls the authority_tag_sum and authority_copy_role helpers; the cells "
             "whose verdict can change are selected by those two rules. v4 (2026-11-28): load_shown applies rule "
             "authority_tag_sum only when the source tags sum to the shown value (authority_tag_sum v2 selects the cells). v5 (2026-11-29): load_shown vetoes an absent-part zero when the "
-            "column prints the part's line under a renamed component tag (component_sum_authority v3 selects the cells). v6 (2026-12-05): load_shown passes the period's NCI parts to authority_skips (authority_copy_role v3 selects the cells). v7 (2026-12-25): load_shown reads source fact periods and takes derived / accession from derived_and_source (computed_quarter_source v1 selects the cells)",
+            "column prints the part's line under a renamed component tag (component_sum_authority v3 selects the cells). v6 (2026-12-05): load_shown passes the period's NCI parts to authority_skips (authority_copy_role v3 selects the cells). v7 (2026-12-25): load_shown reads source fact periods and takes derived / accession from derived_and_source (computed_quarter_source v1 selects the cells). v8 (X249): load_shown drops a claim part its filing already counts inside another part (part_inside_parent v1 selects the cells)",
         ),
         # close-out 2026-11-23 (resolver .90): cells decided by a filing read but left open by the proof
         Rule(

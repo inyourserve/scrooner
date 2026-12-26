@@ -54,11 +54,13 @@ from scrooner_pipeline.common.authority import (
     FaceIndex,
     face_column_eligible,
     absent_part_is_zero,
+    load_bs_evidence,
     load_calc_parents,
     load_calc_ties,
     load_face_indexes,
     latest_complete_filing,
 )
+from scrooner_pipeline.common import debt_perimeter as dp
 from scrooner_pipeline.common import instance_facts
 from scrooner_pipeline.mapper.per_share_scale import scale_error_cell_indexes
 from scrooner_pipeline.common.polarity import apply_polarity, flip_note
@@ -950,6 +952,25 @@ def _check_components(
     return None
 
 
+def _drop_inside_parts(
+    comps: list[tuple[MapRow, Fact]],
+    bs_evidence: dict[str, tuple[dict[str, str], set[tuple[str, str]]]],
+) -> tuple[list[tuple[MapRow, Fact]], list[str]]:
+    """X249: (the parts of a one-filing sum without those another part already contains, a note per part dropped),
+    common/debt_perimeter.parts_inside_parents. No evidence for the filing, or several filings: unchanged."""
+    labels, arcs = bs_evidence.get(comps[0][1].accession, ({}, set()))
+    if not labels or len({f.filing_id for _, f in comps}) != 1:
+        return comps, []
+    parts = [
+        dp.Part(str(r.tag), f.value * _mult(r), str(r.tag) in labels) for r, f in comps
+    ]
+    inside = dp.parts_inside_parents(parts, labels, arcs)
+    return (
+        [x for i, x in enumerate(comps) if i not in inside],
+        [dp.inside_flag(parts[i].tag, *inside[i]) for i in sorted(inside)],
+    )
+
+
 def _face_lines_of_one_filing(
     comps: list[tuple[MapRow, Fact]], arcs: dict[str, set[tuple[str, str]]]
 ) -> bool:
@@ -1277,6 +1298,7 @@ def build_cells(
     face: FaceIndex | None = None,
     ties: dict[tuple[str, str], list[tuple[date, int, bool]]] | None = None,
     calc_parents: dict[str, set[str]] | None = None,
+    bs_evidence: dict[str, tuple[dict[str, str], set[tuple[str, str]]]] | None = None,
 ) -> tuple[list[dict], dict]:
     """Pure core: map rows + facts + calc evidence -> canonical cells. concept_info: id -> (name, statement).
     vintages: every authoritative filing's print of the component tags (sec_api), so a sum whose parts' latest
@@ -1485,6 +1507,9 @@ def build_cells(
             if zero_rows:  # no evidence for some part: unknown, as before
                 hold(key, "component_missing_for_period")
                 continue
+        if _base(pname) == "total_debt":
+            c, inside_notes = _drop_inside_parts(c, bs_evidence or {})
+            zero_notes += inside_notes
         reason = _check_components(c, arcs, _base(pname) == "total_debt")
         needs_tie = reason in TIE_REASONS and _base(pname) in TIE_EVIDENCE
         if (
@@ -2220,6 +2245,18 @@ def resolve_for_company(
         for f in fs
     }
     arcs, dcml = load_calc_evidence(conn, accessions)
+    # X249: balance-sheet lines of the filings, only when the map sums total_debt from a lease or current portion
+    bs_evidence = (
+        load_bs_evidence(conn, accessions)
+        if dp.could_be_inside(
+            r.tag
+            for r in rows
+            if r.decision == "component"
+            and _base(concept_info.get(r.parent_concept_id or -1, ("",))[0])
+            == "total_debt"
+        )
+        else {}
+    )
     no_auth = _load_no_authoritative(conn, company_id, used)
     cells, stats = build_cells(
         rows,
@@ -2240,6 +2277,7 @@ def resolve_for_company(
             company_id,
             [str(r.tag) for r in rows if r.decision == "component" and r.tag],
         ),
+        bs_evidence=bs_evidence,
     )
     from scrooner_pipeline.mapper import structural_direct as sd
 

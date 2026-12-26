@@ -421,3 +421,42 @@ def statement_filing(
     return load_face_indexes(conn, [company_id])[company_id].statement_filing(
         stmt, start, end, period_type
     )
+
+
+def load_bs_evidence(
+    conn: Any, accessions: set[str]
+) -> dict[str, tuple[dict[str, str], set[tuple[str, str]]]]:
+    """accession -> ({tag: label} of its balance-sheet lines, parentheticals excluded; its ADDING calc arcs), the
+    filing evidence of common/debt_perimeter.parts_inside_parents (X249). A filing the FSN store does not hold is
+    absent: no evidence, nothing changes. Empty before the FSN store exists."""
+    if (
+        not accessions
+        or conn.execute("select to_regclass('fsn.line')").fetchone()[0] is None
+    ):
+        return {}
+    ids = dict(
+        conn.execute(
+            "select id, accession from fsn.filing where accession = any(%s)",
+            (sorted(accessions),),
+        ).fetchall()
+    )
+    out: dict[str, tuple[dict[str, str], set[tuple[str, str]]]] = {}
+    for fid, tag, label in conn.execute(
+        """
+        select l.filing_id, t.tag, l.plabel from fsn.line l join fsn.tag t on t.id = l.tag_id
+        where l.filing_id = any(%s) and l.stmt = 'BS' and not l.inpth
+        """,
+        (list(ids),),
+    ).fetchall():
+        out.setdefault(ids[fid], ({}, set()))[0][tag] = label or ""
+    for fid, parent, child in conn.execute(
+        """
+        select a.filing_id, p.tag, c.tag from fsn.calc_arc a
+        join fsn.tag p on p.id = a.parent_tag_id join fsn.tag c on c.id = a.child_tag_id
+        where a.filing_id = any(%s) and a.weight > 0
+        """,
+        (list(ids),),
+    ).fetchall():
+        if ids[fid] in out:
+            out[ids[fid]][1].add((parent, child))
+    return out

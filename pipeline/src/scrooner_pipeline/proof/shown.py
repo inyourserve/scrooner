@@ -11,6 +11,7 @@ structure (proof/fsn.py), so a and b are tied to the same document.
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -23,11 +24,13 @@ from scrooner_pipeline.common.authority import (
     face_column_eligible,
     load_face_indexes,
     absent_part_is_zero,
+    load_bs_evidence,
     latest_complete_filing,
     latest_eligible,
     load_calc_parents,
     load_calc_ties,
 )
+from scrooner_pipeline.common import debt_perimeter as dp
 from scrooner_pipeline.common import filer_xbrl_errors as fxe
 from scrooner_pipeline.common import fsn_dropped_facts as fdf
 from scrooner_pipeline.common.fsn_dates import era_holds, fsn_end_matches
@@ -863,6 +866,52 @@ def derived_and_source(
     return derived, accession, derived != before or accession != was
 
 
+def claim_without_inside_parts(
+    claim: Claim | None,
+    name: str,
+    accession: str | None,
+    copies: list[tuple[str, Decimal, str]],
+    evidence: dict[str, tuple[dict[str, str], set[tuple[str, str]]]],
+) -> tuple[Claim | None, tuple[tuple[str, str, str], ...]]:
+    """Rule part_inside_parent (X249): a total_debt component claim without the parts another part already contains in
+    the shown value's own filing (common/debt_perimeter.parts_inside_parents, the mapper's decision), and what was
+    dropped as (tag, evidence, parent tag). Judged only when that filing is held and prints each part once."""
+    if (
+        claim is None
+        or claim.kind != "component"
+        or name.removesuffix("_resolved") != "total_debt"
+        or accession not in evidence
+        or not dp.could_be_inside(t for _s, t in claim.parts)
+    ):
+        return claim, ()
+    labels, arcs = evidence[accession]
+    tags = {t for _s, t in claim.parts}
+    values: dict[str, set[Decimal]] = defaultdict(set)
+    for a, v, t in copies:
+        if a == accession and t in tags:
+            values[t].add(v)
+    found = [(sg, t) for sg, t in claim.parts if len(values.get(t, ())) == 1]
+    inside = dp.parts_inside_parents(
+        [dp.Part(t, next(iter(values[t])), t in labels) for _s, t in found],
+        labels,
+        arcs,
+    )
+    if not inside:
+        return claim, ()
+    gone = {found[i] for i in inside}
+    keep = [k for k, part in enumerate(claim.parts) if part not in gone]
+    return (
+        replace(
+            claim,
+            parts=tuple(claim.parts[k] for k in keep),
+            part_stmts=tuple(claim.part_stmts[k] for k in keep if claim.part_stmts),
+        ),
+        tuple(
+            (found[i][1], why, parent) for i, (why, parent) in sorted(inside.items())
+        ),
+    )
+
+
 def load_shown(
     conn: psycopg.Connection, company_id: int, *, floor: date = HISTORY_FLOOR
 ) -> list[Shown]:
@@ -927,6 +976,22 @@ def load_shown(
             for fid, tag, acc, fdate, der, fval, pstart, pend in cur.fetchall():
                 facts[fid] = (tag, acc, fdate, bool(der), Decimal(fval))
                 fact_period[fid] = (pstart, pend)
+    # rule part_inside_parent (X249): balance-sheet evidence of the filings total_debt cells are read from, one read
+    bs_evidence = (
+        load_bs_evidence(
+            conn,
+            {
+                a
+                for r in rows
+                if r[0].removesuffix("_resolved") == "total_debt"
+                for a in [facts[f][1] for f in (r[6] or []) if f in facts]
+                + [fsn_facts[v][1] for v in (r[8] or []) if v in fsn_facts]
+                if a
+            },
+        )
+        if dp.could_be_inside(r[3] for r in map_rows if r[1] == "component" and r[3])
+        else {}
+    )
     out: list[Shown] = []
     filing_checks = load_filing_checks(conn, company_id)
     face = load_face_indexes(conn, [company_id])[company_id]
@@ -1028,6 +1093,14 @@ def load_shown(
             auth_accs = {only} if only else set()
         claim = claim_for(
             map_rows, name, end, por_by.get(accession) if accession else None
+        )
+        # rule part_inside_parent (X249): a part its own filing already counts inside another part is no summand
+        claim, inside_parts = claim_without_inside_parts(
+            claim,
+            name,
+            accession,
+            copies_by.get((_base_name(name), period_id), []),
+            bs_evidence,
         )
         # rule 1: the parts of a component claim the cell's own filing omits on its face while its calc parent ties
         zero_parts = tuple(
@@ -1159,6 +1232,7 @@ def load_shown(
                 text_stated=ts,
                 text_stated_evidence=ts_ev,
                 authority_skips=skips,
+                inside_parts=inside_parts,
             )
         )
     return out

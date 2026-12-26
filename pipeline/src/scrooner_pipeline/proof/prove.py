@@ -432,6 +432,8 @@ class Shown:
     # value, why) with why coarser_print (ruling 15: the finer figure wins), filer_scale (a per-share copy 10^3/10^6 too
     # large) or sub_line (the copy's tag is a calc child of another copy of the cell in that filing: PFE 'Product revenues')
     authority_skips: tuple[tuple[str, str, str], ...] = ()
+    # rule part_inside_parent (X249): component parts dropped from the claim as (tag, evidence, parent tag)
+    inside_parts: tuple[tuple[str, str, str], ...] = ()
 
 
 @dataclass

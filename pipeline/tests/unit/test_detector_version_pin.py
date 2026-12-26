@@ -117,9 +117,17 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # resolver_beats_combined v7 (load_shown reads source fact periods). Outside their owners only the call sites and the
 # Shown.computed_source field changed; no verdict a rule does not select.
 # 2026-12-26 (merge of the two re-pins above): the combined tree of both; same floor, no new rule.
-PINNED_HASH = "aa124126f707f8e1dfb44e56093eb71feef31e3fb23cf59dc99fe020fe153b39"
+# 2026-12-26 (X249): re-pinned at the same floor and reviewed rule versions. New rule part_inside_parent v1 (legacy_version 0;
+# owns parts_inside_parents, _side, load_bs_evidence and claim_without_inside_parts) and resolver_beats_combined v8
+# (load_shown calls them). Outside the owners: constants, the Part type, the Shown.inside_parts field. Only a total_debt
+# component claim holding a contained part changes verdict, so the rule-scoped re-prove selects exactly those cells.
+PINNED_HASH = "ddc66b5fed4d785ba3e4be972ad2928486897c790261470d0fada5039ed03326"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "part_inside_parent": (
+        1,
+        "b347f27ad3a86dcbd3986aeb12d4477285b3837147943292fcbce7d1edbe9fc3",
+    ),
     "filer_calc_omits_face_line": (
         1,
         "ee71d801e8893272f9f05556654ffba49978c9acc25942080131d5aaaea0b725",
@@ -185,8 +193,8 @@ RULE_PINS = {
         "749f4d585ca3f87988255c6e2fc9720f404403f8192015a983e7480ea6eef2f7",
     ),
     "resolver_beats_combined": (
-        7,
-        "0b7b97499dad3fbbc5b4e8bbef277ac703b058b6a02c37ad3e7fff23b5846afd",
+        8,
+        "b72e65c46cba44faac5cc11445d357a127c8e0c5d5c2a482afd4b1947815b283",
     ),
     "authority_tag_sum": (
         2,
@@ -238,6 +246,7 @@ RULE_PINS = {
 # So a bump is not done when this pin is re-set: it is done when the re-prove has run (the component_parts v1->v3 bumps
 # left ~460 PROVEN cells reported as missing proof, open shown 1,485 -> 1,648, values unchanged).
 RULE_VERSIONS = {
+    "part_inside_parent": 1,
     "prior_quarter_vintage": 1,
     "equity_statement_column": 1,
     "quarter_from_ytd": 1,
@@ -263,7 +272,7 @@ RULE_VERSIONS = {
     "perimeter": 3,
     "identities": 1,
     "component_sum_authority": 3,
-    "resolver_beats_combined": 7,
+    "resolver_beats_combined": 8,
     "authority_tag_sum": 2,
     "authority_copy_role": 3,
     "printed_zero_note": 1,

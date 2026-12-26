@@ -288,6 +288,7 @@ def run(filings, vals, flloc):
             if not any(t.startswith('FinanceLeaseLiability') for t in nt) and not fl and not on_face_lease:
                 for t in ('FinanceLeaseObligationsCurrent', 'FinanceLeaseObligationsNoncurrent'):
                     if vv[col].get(t): nodes.append((t, vv[col][t], 'NOTE', 'pre-842 build-to-suit finance lease obligation: a financing obligation (ruling 2026-11-16)'))
+            nodes = drop_inside(nodes, lines, arcs, loc, flags)
             total = sum((v for _, v, *_ in nodes), D(0))
             # X208 (population audit 2026-12-21, SUPN FY2015: convertible notes 7,085 served beside 'Non-recourse liability related to
             # sale of future royalties' 497 + 30,031): whether a sale of future royalties is debt is not decided (ASC 470-10-25 books
@@ -309,6 +310,18 @@ def run(filings, vals, flloc):
                             tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes),
                             r_pages='+'.join(loc_ for _, _, loc_, _ in nodes), value=str(total) if nodes else '', flags='; '.join(flags), fl_loc=loc or ''))
     return out
+def drop_inside(nodes, bs_lines, arcs, loc, flags):
+    """RULEBOOK X249: a node another node already contains is not added again (common/debt_perimeter.parts_inside_parents,
+    the same decision as the company tag map and the proof). Member-located nodes ('tag[...]') have their own evidence."""
+    pos = [(p, c) for p, g in arcs.items() for kids in g.values() for c, w in kids if w > 0]
+    labels = {l['tag']: l['lb'] for l in bs_lines}
+    parts = [dp.Part(t, v, where != 'NOTE') for t, v, where, *_ in nodes]
+    inside = dp.parts_inside_parents(parts, labels, pos, loc if loc in ('in', 'out') else None)
+    for i, (why, parent) in sorted(inside.items()):
+        flags.append(dp.inside_flag(parts[i].tag, why, parent))
+    return [n for i, n in enumerate(nodes) if i not in inside]
+
+
 SLB_AXIS = 'SaleLeasebackTransactionDescriptionAxis'
 
 
