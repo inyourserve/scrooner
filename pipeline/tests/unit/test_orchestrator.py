@@ -2835,6 +2835,42 @@ def test_a_company_with_only_quarterly_fsn_filings_waits_for_ingest_not_the_reso
     ).fetchone() == ("pending", None)
 
 
+def test_successor_registrant_counts_the_annual_filings_of_its_predecessor(lake):
+    """XOM 2026-12-26: the holding-company successor files only a 10-Q; its 10-Ks are under the old CIK
+    (core.company_history_source). The item was blocked_on_ingest and the canary never ran it. Mutations: match
+    fsn.filing.cik only -> still blocked; ignore the predecessor window -> 666 counts; ignore 'exclude' -> 777 counts."""
+    lake.execute((DB / "migrations/0121_company_history_source.sql").read_text())
+    for cid, cik in ((4, "0000000444"), (6, "0000000666"), (7, "0000000777")):
+        lake.execute("insert into core.company values (%s,%s,%s)", (cid, cik, f"T{cid}"))
+    lake.execute(
+        "insert into core.company_history_source (company_id, source_cik, relation, source_name, valid_from, valid_to,"
+        " reason) values (4,'0000000044','predecessor','old','2014-01-01','2026-03-31','r'),"
+        " (6,'0000000066','predecessor','old','2014-01-01','2016-12-31','r'),"
+        " (7,'0000000777','exclude','shell','2014-01-01','2026-03-31','r')"
+    )
+    lake.execute(
+        "insert into fsn.filing values (94,'0000000044','p-k','10-K','2025-12-31'),"
+        " (95,'0000000444','s-q','10-Q','2026-09-30'), (96,'0000000066','late-k','10-K','2025-12-31'),"
+        " (97,'0000000777','x-k','10-K','2025-12-31')"
+    )
+    asked = ["0000000444", "0000000666", "0000000777"]
+    assert store.annual_ciks(lake, asked) == {"0000000444"}
+    assert "0000000444" in store.annual_ciks(lake)
+    ev(lake, "0000000444", "rank_change", rank_set="1-9")
+    ev(lake, "0000000666", "rank_change", rank_set="1-9")
+    assert planner.plan_events(lake).blocked_on_ingest == 1
+    lake.execute(
+        "update ops.work_item set status='blocked_on_ingest', last_error=%s where cik='0000000444'",
+        (store.NO_ANNUAL,),
+    )
+    assert planner.unblock_ingested(lake) == 1
+    assert planner.reblock_without_annual(lake) == 0
+    assert [(r[0], r[2]) for r in items(lake)] == [
+        ("0000000444", "pending"),
+        ("0000000666", "blocked_on_ingest"),
+    ]
+
+
 def test_stage3_blocks_on_ingest_when_the_company_has_no_annual_filing(conn, tmp_path):
     _gate_repo(tmp_path)
     (tmp_path / "data-team/tags/line_map/resolver/AAA.csv").unlink()
