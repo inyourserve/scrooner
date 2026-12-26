@@ -83,4 +83,4 @@ def test_the_note_total_part_passes_the_served_node_grammar():
     rows = [dict(ticker='QURE', period_end=r['period_end'], data_point='total_debt', status=r['status'], value=D(r['value']),
                  nodes=r['parts'], accession=r['accession'], column='own')]
     assert resolve_all.normalize_nodes(rows, [fx]) == 0
-    assert 'OtherAccountsPayableAndAccruedLiabilities=5523000 [NOTE]' in rows[0]['nodes']
+    assert 'OtherAccountsPayableAndAccruedLiabilities=5523000.0000 [NOTE]' in rows[0]['nodes']

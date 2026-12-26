@@ -117,7 +117,7 @@ def test_assemble_keeps_an_empty_dims_column_and_no_key_for_an_old_extract(tmp_p
 
 def test_uniqure_royalty_note_total_includes_the_part_in_accrued_expenses():
     r = _own('QURE')   # 0001104659-26-021898: face 473,199; note balance 478,722 includes 5,523 in accrued; long-term debt 49,699
-    assert D(r['value']) == D('528421000') and 'OtherAccountsPayableAndAccruedLiabilities=5523000 [NOTE' in r['parts']
+    assert D(r['value']) == D('528421000') and 'OtherAccountsPayableAndAccruedLiabilities=5523000.0000 [NOTE' in r['parts']
     assert r['flags'].startswith('perimeter:includes Liability from royalty financing agreement')
 
 
