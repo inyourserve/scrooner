@@ -71,6 +71,10 @@ from scrooner_pipeline.mapper.company_tag_map_seed import (
 )
 
 RULE_ID = "company_tag_map.structural@1"
+# X248: a resolver `no_role` row ("no line holds this data point") writes no map row, so a data point whose every row
+# since SINCE is no_role never replaced the loader's OWN rows of an earlier resolver release: the old line kept being
+# served (PDSB revenue = 'Total operating expenses'). Such a row now withdraws them (rename the rule here only).
+NO_LINE_RULE = "X248"
 DECIDED_BY = "structural_resolver"
 HAND_FIX_RULE_ID = dl.FIX_RULE_ID
 # rows structural overrides outright (machine reads): docmap@1, era_extend@1 (and its predictor/guard rows)
@@ -566,10 +570,13 @@ def role_stmts(path: Path) -> dict[str, str]:
 
 
 def read_claims(
-    path: Path, files: list[Path] | None = None
+    path: Path,
+    files: list[Path] | None = None,
+    no_line: list[tuple[str | None, str, str, date]] | None = None,
 ) -> tuple[list[Claim], list[dict], dict[str, int]]:
     """Every recognised file under `path` -> claims, rejects, counters. Pure (no DB). `files` restricts a directory
-    read to those CSVs of it (resolver_files.files_for: the files of the companies asked for)."""
+    read to those CSVs of it (resolver_files.files_for: the files of the companies asked for). `no_line`, when given,
+    collects (cik, ticker, data_point, period_end) of every resolver `no_role` row (NO_LINE_RULE)."""
     if files is None:
         files = [path] if path.is_file() else handoff.files(path)
     roles = role_stmts(path)
@@ -657,6 +664,11 @@ def read_claims(
                         continue
                     qparts, decision = got, "not_presented"
                     counts["quarterly_sum_loaded_as_not_presented"] += 1
+                if decision == "no_role" and resolver and no_line is not None:
+                    pe = _date(r.get("period_end", ""))
+                    if pe is not None and pe >= SINCE:
+                        cik = r["cik"].zfill(10) if r.get("cik") else None
+                        no_line.append((cik, ticker, dp, pe))
                 if decision in NOT_A_DECISION:
                     counts[f"skipped_{decision}"] += 1
                     continue
@@ -1180,6 +1192,9 @@ def _tags_of(rows: list[dict]) -> str:
 @dataclass
 class Plan:
     own_delete: list[int] = field(default_factory=list)
+    withdrawn: list[int] = field(
+        default_factory=list
+    )  # NO_LINE_RULE, also in own_delete
     updates: list[tuple[int, date, date | None]] = field(default_factory=list)
     deletes: list[int] = field(default_factory=list)
     inserts: list[dict] = field(
@@ -1256,14 +1271,30 @@ def plan_company(
     existing: list[dict],
     cells: list[tuple[Claim, date, date | None, list[dict]]],
     names_by_id: dict[int, str],
+    no_line: set[tuple[int, date]] = frozenset(),
 ) -> Plan:
     """existing: every analytics.company_tag_map row of the company. cells: (claim, era_from, era_to, normalized rows).
-    Pure: returns the rows to insert/clip/delete and the reports."""
+    no_line: (concept id, period_end) the resolver read and found no line for. Pure: returns the rows to
+    insert/clip/delete and the reports."""
     plan = Plan()
     keys = {_key(rows[0]) for _, _, _, rows in cells}
     own = [r for r in existing if r["rule_id"] == RULE_ID]
     plan.own_delete = [r["id"] for r in own if _key(r) in keys]
-    rest = [r for r in existing if r["rule_id"] != RULE_ID or _key(r) not in keys]
+    # NO_LINE_RULE: a key with no claim at all, only `no_role` rows: the loader's own value rows holding such a period
+    # are withdrawn. Only its own rows, only value rows, only eras the resolver decided on (never other years).
+    plan.withdrawn = [
+        r["id"]
+        for r in own
+        if _key(r) not in keys
+        and r["decision"] in VALUE_DECISIONS
+        and any(
+            k == _key(r) and r["era_from"] <= pe <= (r["era_to"] or date.max)
+            for k, pe in no_line
+        )
+    ]
+    plan.own_delete += plan.withdrawn
+    gone = set(plan.own_delete)
+    rest = [r for r in existing if r["id"] not in gone]
     fixes = [r for r in rest if is_hand_fix(r)]
     machine = [r for r in rest if r["rule_id"] in MACHINE_RULES]
     library = [
@@ -1724,7 +1755,8 @@ def load(
                 if any(i in company_ids for i, _ in hits)
             ],
         )
-    claims, rejects, counts = read_claims(path, files)
+    no_line: list[tuple[str | None, str, str, date]] = []
+    claims, rejects, counts = read_claims(path, files, no_line)
     stats: dict[str, Any] = {
         **counts,
         "claims": len(claims),
@@ -1941,6 +1973,19 @@ def load(
             continue
         stats["decisions"][c.decision] += 1
         by_company.setdefault(cid, (cik, []))[1].append((c, a, b, rows))
+    withdraw: dict[int, set[tuple[int, date]]] = defaultdict(set)
+    for cik, ticker, dp, pe in no_line:
+        cid = by_cik.get(cik) if cik else None
+        if cid is None:
+            hits = by_ticker.get(ticker, set())
+            if len(hits) != 1:
+                continue
+            ((cid, cik),) = hits
+        k = concept_ids.get(dl.served_concept(dp, set(concept_ids)))
+        if k is None or (company_ids is not None and cid not in company_ids):
+            continue
+        withdraw[cid].add((k, pe))
+        by_company.setdefault(cid, (cik, []))  # a company may have no claim at all
     with conn.cursor() as cur:
         cur.execute(
             "select * from analytics.company_tag_map where company_id = any(%s)",
@@ -1953,7 +1998,9 @@ def load(
             existing[rec["company_id"]].append(rec)
     writes = []
     for cid, (cik, cs) in sorted(by_company.items()):
-        plan = plan_company(existing[cid], cs, names_by_id)
+        plan = plan_company(existing[cid], cs, names_by_id, withdraw.get(cid, set()))
+        if not cs and not plan.withdrawn:
+            continue
         errors = check_overlaps(plan.merged)
         if errors:
             stats["blocked"][cik] = "; ".join(errors[:3])
@@ -1966,6 +2013,7 @@ def load(
             "cells": len(cs),
             "inserted": len([r for r in plan.inserts if r.get("rule_id") == RULE_ID]),
             "previously_structural": len(plan.own_delete),
+            "withdrawn_no_line": len(plan.withdrawn),
             "library_clipped": len(plan.updates),
             "library_deleted": len(plan.deletes),
             "agree": plan.agree,
