@@ -81,6 +81,7 @@ DISC_LB = re.compile(r'(?i)\bdiscontinued operations?\b')
 CONT_SUBTOTAL_TAG = re.compile(r'^IncomeLossFromContinuingOperations(IncludingPortionAttributableToNoncontrollingInterest)?$')
 
 
+REV_END_TAG = re.compile(r'^(CostsAndExpenses|CostOf(Revenue|GoodsAndService|GoodsSold)|OperatingExpenses|OperatingCostsAndExpenses|BenefitsLossesAndExpenses|NoninterestExpense|OperatingIncomeLoss|IncomeLossFromContinuingOperationsBeforeIncomeTaxes)')
 PURE_REV_LB = re.compile(r'(?i)^total (operating |net )?revenues?(, net)?$')
 
 
@@ -98,7 +99,10 @@ def revenue_lines(L, arcs):
         for c, w in (children(arcs, todo.pop(), onf) or []):
             if w > 0 and c not in under: under.add(c); todo.append(c)
     names = {t['tag'] for t in totals}
-    return {(l['rep'], l['ln']) for l in fl if l['tag'] not in names and (l['tag'] in under or any(l['ln'] < t['ln'] for t in totals))}
+    # the revenue section ends at the first cost, operating-income or pretax line: a total reprinted below the expenses (ACIC
+    # FY2023) does not make the expense lines above it revenue
+    end = min((l['ln'] for l in fl if REV_END_TAG.match(l['tag'])), default=10**9)
+    return {(l['rep'], l['ln']) for l in fl if l['tag'] not in names and (l['tag'] in under or any(l['ln'] < min(t['ln'], end) for t in totals))}
 
 
 def is_discontinued(l):

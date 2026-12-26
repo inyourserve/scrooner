@@ -51,6 +51,12 @@ def test_a_nonoperating_line_and_a_total_holding_other_income_are_untouched():
     assert resolve_is.revenue_lines(*resolve_all.parse(_filing(cvx))) == set()
 
 
+def test_a_total_reprinted_below_the_expenses_does_not_make_them_revenue():
+    rows = [(1, 'RevenuesAbstract', 'REVENUE:', ''), (2, 'OtherIncome', 'Other revenue', 5), (3, 'CostsAndExpensesAbstract', 'EXPENSES:', ''),
+            (4, 'GeneralAndAdministrativeExpense', 'General and Administrative Expense', 29), (9, 'Revenues', 'Total revenue', 286)]
+    assert resolve_is.revenue_lines(*resolve_all.parse(_filing(rows))) == {(4, 1), (4, 2)}
+
+
 def test_a_sum_with_one_revenue_part_is_held():
     nodes = 'OtherIncome=46600000.0000 [R4.htm:4]; OtherNonoperatingIncomeExpense=1.0000 [R4.htm:14]'
     o = _run(_row(nodes, status='component_sum'), _filing(CACC))
