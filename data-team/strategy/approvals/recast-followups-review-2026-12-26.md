@@ -62,3 +62,13 @@ Before serve:
 Over-holds (167 new do-not-tie, 6 of 8 sampled holding a right value) are safe side and queued as the next batch. URG and CODA are under X269.
 
 Verdict: PASS for merge. Serve after samples 1 and 2.
+
+### Pre-serve status (approver, 2026-12-27)
+
+From `.runs/2026-12-27-recast-preserve-verify.md`:
+- Condition 2 is MET: 10 of 10 served zeros RIGHT, one per company (OTTR, TCRI, BGSF, AB, ATMU, CRNC, NPHC, EMBC, ASIX, YORW). Each prints 0 or a dash and the roll ties to 0; OTTR, CRNC and NPHC were read on the HTML face.
+- Condition 1 cannot be sampled yet: no resolver file carries `printed_net_change` (the writer, 96f9b80d8, is newer than the latest resolver refresh, 8b2c90baf), so the FSN path serves nothing today.
+
+Ruling:
+- The FACTS path may serve now. It is the path verify-4 (0 of 20 wrong) and the zero stratum covered.
+- The FSN cited-printed-line path does not serve until a verifier has read 5 flagged cells after the next resolver-data-refresh on a post-merge head, with 0 wrong.
