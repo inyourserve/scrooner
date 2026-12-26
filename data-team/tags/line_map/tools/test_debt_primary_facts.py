@@ -85,3 +85,14 @@ def test_ford_segment_splits_that_do_not_tie_are_held(name):
 def test_segment_splits_with_no_printed_total_to_tie_to_are_held():
     r = _own(dict(FX['F_2021'], calc=''))
     assert not r['value'] and 'debt_segment_split_untied' in r['flags'], (r['value'], r['flags'])
+
+
+def test_segment_lines_the_statement_presents_stand_as_printed():
+    f = dict(FX['F_2021'], calc='')   # no total to tie to, but the statement itself presents the two segments (PACCAR, Lennar)
+    members = ('CompanyExcludingFordCredit', 'FordCredit')
+    f['lines'] += ''.join(f'~BS|6|{34 + i}|{m}Member|0|0|label|{m}|' for i, m in enumerate(members))
+    f['dims'] = '~'.join(f'{x[0]}|{x[1]}|{x[5]}|BusinessSegments={m}' for m in members
+                         for x in (s.split('|') for s in f['facts'].split('~'))
+                         if len(x) == 6 and x[4] == f'BusinessSegments={m};ConsolidationItems=OperatingSegments;')
+    r = _own(f)
+    assert D(r['value']) == D('138092000000'), (r['value'], r['flags'])

@@ -495,7 +495,7 @@ def run(filings, vals, flloc):
         loc = flloc.get(f['a']) or (flloc.get('FY0:' + f['cik']) if latest[f['cik']].endswith(f['a']) else None)
         for col, kind in ((own, 'own'), (prior, 'comparative')):
             if col is None: continue
-            nodes = []; flags = []; lines_of = []; by_member = set(); dashes = []; untied = []; summed = []
+            nodes = []; flags = []; lines_of = []; by_member = set(); dashes = []; untied = []; summed = []; whole = False
             # no value: a printed dash (no fact of any kind at the date: zero, doc 02 line-level absence) or a hidden one (member-only
             # facts, or an extract that cannot tell)
             hidden = lambda l: 'facts' not in f or (l['tag'], col) in seen_facts or (l['tag'], col) in taken
@@ -506,13 +506,19 @@ def run(filings, vals, flloc):
                     parts = member_parts(dims, presented, l['tag'], col)
                 split = segment_splits(dimensioned, l['tag'], col) if v is None else []
                 if any(x for _, _, x in split):
-                    # a line the filing states only by segment (Ford): summed when the sum ties to a printed total, else held
+                    # a line the filing states only by segment (Ford): summed when the sum ties to a printed total, else held.
+                    # Segment lines the statement itself presents (member_parts: PACCAR, Lennar) stand as printed, unless a consolidated
+                    # debt total on the face already holds them (Ford FY2014: the segments beside 'Debt' 119,171)
+                    presented_lines = bool(parts) and not any(x['tag'] == 'DebtAndCapitalLeaseObligations' and x['val'] is not None for x, _ in cand)
                     printed = lambda t: onbs[t]['val'] if kind == 'own' and t in onbs else vv[col].get(t)
                     total_of = segment_tie(arcs, l['tag'], printed, lambda t: segment_splits(dimensioned, t, col), lambda t: (t, col) in seen_facts)
                     if total_of is None:
-                        untied.append(l['lb']); continue
-                    parts = [(f"{l['tag']}[{a}={m}]", x) for a, m, x in split]
-                    summed.append(l['lb']); flags.append(f"sum of segments of '{l['lb']}' ties to {total_of}")
+                        if not presented_lines:
+                            untied.append(l['lb']); continue
+                    else:
+                        parts = [(f"{l['tag']}[{a}={m}]", x) for a, m, x in split]
+                        summed.append(l['lb']); whole = whole or not presented_lines
+                        flags.append(f"sum of segments of '{l['lb']}' ties to {total_of}")
                 if v is None and not parts:   # a printed line whose figure the filing tags under two dimensions, or for parent and partnership
                     v = taken.get((l['tag'], col))
                 if operating_lease_line(l['lb'], vv[col]):
@@ -527,7 +533,7 @@ def run(filings, vals, flloc):
                     nodes.append((t, pv, f"BS R{l['rep']}:{l['ln']}", why + ('' if not l['custom'] else ', custom')
                                   + (', member-only face line: the members the statement presents' if parts else '')))
                     lines_of.append(l['ln'])
-            if summed:
+            if whole:
                 printed = lambda t: onbs[t]['val'] if kind == 'own' and t in onbs else vv[col].get(t)
                 untied += [f'{t} does not tie' for t in segment_totals_tie(arcs, {t.split('[')[0] for t, *_ in nodes}, printed,
                                                                           lambda t: segment_splits(dimensioned, t, col), lambda t: (t, col) in seen_facts)]
