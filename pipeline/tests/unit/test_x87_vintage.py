@@ -460,3 +460,29 @@ def test_held_prints_lists_the_periods_print_that_does_not_tie():
     assert [(t, p, a) for t, p, a, _why in ix.held_prints({tag}, periods)] == [
         (tag, 7, "K25")
     ]
+
+
+def test_a_total_that_does_not_foot_its_parts_is_held_5773():
+    # company 5773 Dec 2019: the FY2020 10-K prints total current liabilities 31,560,781 over parts of 31,510,781
+    end = date(2019, 12, 31)
+    filings = [
+        ("QA", "10-Q", date(2020, 9, 30), date(2020, 11, 16)),
+        ("K20", "10-K", date(2020, 12, 31), date(2021, 4, 15)),
+    ]
+    total, a, b = "LiabilitiesCurrent", "DerivativeLiabilitiesCurrent", "DebtCurrent"
+    values = {
+        ("QA", total): {(end, 0): 31570781},
+        ("QA", a): {(end, 0): 14221935},
+        ("QA", b): {(end, 0): 17348846},
+        ("K20", total): {(end, 0): 31560781},
+        ("K20", a): {(end, 0): 14221935},
+        ("K20", b): {(end, 0): 17288846},
+    }
+    ix = _f2(total, filings, values, 0, end, "BS")
+    parts = [(a, Decimal(1)), (b, Decimal(1))]
+    ix.calc = {("QA", total): {1: parts}, ("K20", total): {1: parts}}
+    assert _served(ix, total, "BS", None, end, "instant") == ("QA", 31570781)
+    # a part the column does not print: no footing test, the latest print stands
+    ix.values.pop(("K20", b))
+    ix._by_acc = None
+    assert _served(ix, total, "BS", None, end, "instant") == ("K20", 31560781)

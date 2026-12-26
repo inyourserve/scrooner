@@ -569,3 +569,51 @@ def test_the_view_never_takes_a_print_the_selector_held(db139, name):
     db.commit()
     assert out["cleared"] == 1
     assert _st(db, cell) == "stale_restated"
+
+
+def test_a_face_line_tagged_non_related_party_is_that_lines_print_5909(db139):
+    """Good Gaming: the FY2023 10-K's accounts payable carries only NonrelatedParty; it is the latest print of the line."""
+    db = db139
+    cert = dl.parse(GILD, ROOT)
+    tags = _seed(db, cert)
+    end = date(2022, 12, 31)
+    tag = (
+        tags.get("AccountsPayableCurrent")
+        or db.execute(
+            "insert into fsn.tag (tag, version) values ('AccountsPayableCurrent', 'v') returning id"
+        ).fetchone()[0]
+    )
+    dims = {}
+    for n, member in enumerate(("Nonrelated", "Related"), start=1):
+        dims[member] = db.execute(
+            "insert into fsn.dim (dimh, segments, segt) values (%s, %s, false) returning id",
+            (f"0x{n}", f"RelatedPartyTransactionsByRelatedParty={member}Party;"),
+        ).fetchone()[0]
+    rows = (
+        ("0000000000-24-000001", "10-Q", date(2023, 9, 30), "2023-11-14", 0, 426386),
+        ("0000000000-24-000002", "10-K", date(2023, 12, 31), "2024-04-01", dims["Nonrelated"], 426385),
+    )  # fmt: skip
+    for acc, form, por, filed, dim, value in rows:
+        fid = db.execute(
+            "insert into fsn.filing (accession, company_id, cik, form, fsn_set, accepted, filed, period, fye) "
+            "values (%s, %s, 'x', %s, 's', %s, %s, %s, '1231') returning id",
+            (acc, cert.company_id, form, filed, filed, por),
+        ).fetchone()[0]
+        for d, v in ((dim, value), (dims["Related"], 0)) if dim else ((0, value),):
+            db.execute(
+                "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value, iprx, coreg) "
+                "values (%s, %s, %s, %s, 0, 'USD', %s, %s, 0, '')",
+                (fid, cert.company_id, tag, end, d, v),
+            )
+        db.execute(
+            "insert into fsn.line (filing_id, report, line, stmt, inpth, tag_id, plabel, negating) "
+            "values (%s, 2, 1, 'BS', false, %s, 'Accounts payable', false)",
+            (fid, tag),
+        )
+    db.commit()
+    face = au.load_face_indexes(db, [cert.company_id])[cert.company_id]
+    picked = face.statement_filing(
+        "BS", None, end, "instant", ["AccountsPayableCurrent"]
+    )
+    assert picked == "0000000000-24-000002"
+    assert face.values[(picked, "AccountsPayableCurrent")][(end, 0)][0] == 426385

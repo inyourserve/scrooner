@@ -96,7 +96,7 @@ def test_face_second_run_makes_no_heavy_query_and_is_identical(cache, monkeypatc
     c1, c2 = FakeConn(), FakeConn()
     a = load_face_indexes(c1, [7])[7]
     b = load_face_indexes(c2, [7])[7]
-    assert len(c1.big) == 2 and c2.big == []  # face rows and equity balances
+    assert len(c1.big) == 3 and c2.big == []  # face rows, member facts, calc arcs
     assert (a.filings, a.prints) == (b.filings, b.prints)
     monkeypatch.setenv("SCROONER_FSN_CACHE", "0")
     off = load_face_indexes(FakeConn(), [7])[7]
@@ -107,4 +107,4 @@ def test_face_refetches_when_source_hash_changes(cache):
     load_face_indexes(FakeConn("s1"), [7])
     c = FakeConn("s2")
     load_face_indexes(c, [7])
-    assert len(c.big) == 2
+    assert len(c.big) == 3

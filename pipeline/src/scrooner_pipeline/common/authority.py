@@ -278,6 +278,9 @@ SCALE_BAND = Decimal(
     10
 )  # EPS against the same filing's annual share count: 100x and 1000x scale slips, nothing near
 PROFIT_TAGS = ("NetIncomeLoss", "ProfitLoss")
+# The one member a face line may carry and still be that line: the part that is not with a related party.
+NONRELATED = "RelatedPartyTransactionsByRelatedParty=NonrelatedParty;"
+EQUITY_SHARES = "EquityComponents=CommonStock;"
 # A held print is one analytics.cell_evidence row (0100): the decision is made here once and written; the status view
 # (0156) only reads it. Active = this rule id and not superseded.
 HOLD_RULE_ID = f"selector.{DOES_NOT_TIE}@1"
@@ -381,6 +384,10 @@ class FaceIndex:
     )
     # accession -> column date -> the equity statement's common-stock share balance (a dimensioned fact)
     equity_shares: dict[str, dict[date, Decimal]] = field(default_factory=dict)
+    # (accession, total tag) -> calc role -> [(part tag, weight)], the filing's own calculation linkbase
+    calc: dict[tuple[str, str], dict[int, list[tuple[str, Decimal]]]] = field(
+        default_factory=dict
+    )
 
     def columns_of(self, stmt: str) -> dict[tuple[date, int], set[str]]:
         """(ddate, qtrs) -> the accessions that print it on `stmt`. Built once, on first use, from the loaded prints:
@@ -595,6 +602,8 @@ class FaceIndex:
 
     def _contradiction(self, acc, tag, ddate, qtrs, value, others) -> str | None:
         columns = self.values.get((acc, tag), {})
+        if not self._foots(acc, tag, ddate, qtrs):
+            return "the column does not foot: the total differs from the parts the filing's calc linkbase gives it"
         if tag.startswith("EarningsPerShare") and value:
             profit = next(
                 (p for t in PROFIT_TAGS if (p := self.values.get((acc, t)))), {}
@@ -677,6 +686,24 @@ class FaceIndex:
             if column_matches(d, q, start, end, period_type):
                 return print_
         return None
+
+    def _foots(self, acc: str, tag: str, ddate: date, qtrs: int) -> bool:
+        """False when every calc role of the total whose parts are all printed in the column sums to another figure."""
+        total = self.values[(acc, tag)][(ddate, qtrs)]
+        results = []
+        for parts in self.calc.get((acc, tag), {}).values():
+            prints = [
+                (self.values.get((acc, t), {}).get((ddate, qtrs)), w) for t, w in parts
+            ]
+            if any(p is None for p, _w in prints):
+                continue
+            coarsest = min(
+                (p[1] for p in (total, *(p for p, _w in prints)) if p[1] is not None),
+                default=None,
+            )
+            gap = abs(total[0] - sum(w * p[0] for p, w in prints))
+            results.append(gap <= (rounding_tolerance(coarsest, len(parts)) or 0))
+        return not results or any(results)
 
     def amendment_superseded(
         self,
@@ -762,38 +789,45 @@ def _face_rows(conn: Any, company_ids: list[int]) -> list[tuple]:
     return [r for cid in company_ids for r in per.get(cid, [])]
 
 
-def _equity_rows(conn: Any, company_ids: list[int]) -> list[tuple]:
-    """(company_id, accession, column date, value) of the equity statement's common-stock share balances, cached like
-    the face rows."""
+def _cached_rows(conn: Any, company_ids: list[int], kind: str, sql: str) -> list[tuple]:
+    """Rows of `sql` (company_id first, one %s = the companies), cached per company like the face rows."""
     from scrooner_pipeline.common import fsn_read_cache as rc
 
     shas = rc.company_shas(conn, company_ids) if rc.enabled() else {}
     out: list[tuple] = []
     miss: list[int] = []
     for cid in company_ids:
-        got = rc.get("equity", str(cid), shas[cid]) if shas.get(cid) else None
+        got = rc.get(kind, str(cid), shas[cid]) if shas.get(cid) else None
         if got is None:
             miss.append(cid)
         else:
             out.extend(got)
     if miss:
-        # by filing (offset 0): reading fsn.value by company or tag runs past a minute
-        rows = conn.execute(
-            """
-            select o.company_id, o.accession, v.ddate, v.value
-            from (select * from fsn.filing x where x.company_id = any(%s) offset 0) o
-            cross join lateral (select * from fsn.value y where y.filing_id = o.id offset 0) v
-            join fsn.dim d on d.id = v.dim_id and d.segments = 'EquityComponents=CommonStock;'
-            where v.qtrs = 0 and v.iprx = 0 and v.coreg = '' and v.value is not null
-              and v.tag_id in (select id from fsn.tag where tag = 'SharesOutstanding')
-            """,
-            (miss,),
-        ).fetchall()
+        rows = conn.execute(sql, (miss,)).fetchall()
         for cid in miss:
             if shas.get(cid):
-                rc.put("equity", str(cid), shas[cid], [r for r in rows if r[0] == cid])
+                rc.put(kind, str(cid), shas[cid], [r for r in rows if r[0] == cid])
         out.extend(rows)
     return out
+
+
+# the two single-member facts the face index reads (NONRELATED, EQUITY_SHARES). By filing (offset 0): reading fsn.value
+# by company or tag runs past a minute
+_MEMBER_SQL = f"""
+    select o.company_id, o.accession, t.tag, v.ddate, v.qtrs, v.value, v.dcml, d.segments
+    from (select * from fsn.filing x where x.company_id = any(%s) offset 0) o
+    cross join lateral (select * from fsn.value y where y.filing_id = o.id offset 0) v
+    join fsn.dim d on d.id = v.dim_id and d.segments in ('{NONRELATED}', '{EQUITY_SHARES}')
+    join fsn.tag t on t.id = v.tag_id
+    where v.iprx = 0 and v.coreg = '' and v.value is not null
+"""
+_CALC_SQL = """
+    select o.company_id, o.accession, a.grp, p.tag, c.tag, a.weight
+    from (select * from fsn.filing x where x.company_id = any(%s) offset 0) o
+    cross join lateral (select * from fsn.calc_arc y where y.filing_id = o.id offset 0) a
+    join fsn.tag p on p.id = a.parent_tag_id
+    join fsn.tag c on c.id = a.child_tag_id
+"""
 
 
 def load_face_indexes(conn: Any, company_ids: list[int]) -> dict[int, FaceIndex]:
@@ -805,8 +839,10 @@ def load_face_indexes(conn: Any, company_ids: list[int]) -> dict[int, FaceIndex]
     if conn.execute("select to_regclass('fsn.line')").fetchone()[0] is not None:
         rows = _face_rows(conn, company_ids)
         seen: set[tuple[int, str, str, str, date, int]] = set()
+        lines: dict[tuple[int, str, str], set[str]] = {}
         for cid, acc, form, por, filed, accepted, tag, stmt, ddate, qtrs, *more in rows:
             ix = out[cid]
+            lines.setdefault((cid, acc, tag), set()).add(stmt)
             ix.filings.setdefault(
                 acc,
                 (
@@ -833,8 +869,31 @@ def load_face_indexes(conn: Any, company_ids: list[int]) -> dict[int, FaceIndex]
             seen.add(k)
             ix.prints.setdefault((acc, tag), []).append((stmt, ddate, qtrs))
     if conn.execute("select to_regclass('fsn.dim')").fetchone()[0] is not None:
-        for cid, acc, ddate, value in _equity_rows(conn, company_ids):
-            out[cid].equity_shares.setdefault(acc, {})[ddate] = value
+        for row in _cached_rows(conn, company_ids, "member", _MEMBER_SQL):
+            cid, acc, tag, ddate, qtrs, value, dcml, segments = row
+            ix = out[cid]
+            if segments == EQUITY_SHARES:
+                if tag == "SharesOutstanding" and qtrs == 0:
+                    ix.equity_shares.setdefault(acc, {})[ddate] = value
+                continue
+            # a face line whose only figure for the column carries the non-related member: that is the line's print
+            stmts = lines.get((cid, acc, tag))
+            if stmts and (ddate, qtrs) not in ix.values.get((acc, tag), {}):
+                ix.values.setdefault((acc, tag), {})[(ddate, qtrs)] = (
+                    value,
+                    dcml,
+                    0,
+                    False,
+                )
+                ix.prints.setdefault((acc, tag), []).extend(
+                    (stmt, ddate, qtrs) for stmt in sorted(stmts)
+                )
+    if conn.execute("select to_regclass('fsn.calc_arc')").fetchone()[0] is not None:
+        for cid, acc, grp, parent, child, weight in _cached_rows(
+            conn, company_ids, "calc", _CALC_SQL
+        ):
+            roles = out[cid].calc.setdefault((acc, parent), {})
+            roles.setdefault(grp, []).append((child, weight))
     if conn.execute("select to_regclass('analytics.company_tag_map')").fetchone()[0]:
         notes: dict[int, set[str]] = {}
         for cid, tag in conn.execute(
