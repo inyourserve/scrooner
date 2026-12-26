@@ -5,6 +5,7 @@ import itertools
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import psycopg
@@ -3827,6 +3828,31 @@ def test_certification_count_is_certified_over_the_launch_denominator(
         "certified companies: 1 / 2 (launch denominator; awaiting first annual 1, excluded 1)"
         in capsys.readouterr().out
     )
+
+
+def test_orchestrator_report_runs_with_only_database_url(
+    conn, isolated_database_url, tmp_path
+):
+    """The report job sets DATABASE_URL and nothing else: no import on its path may build Settings. A subprocess with an
+    empty environment and no .env in its cwd (conftest's placeholder settings hid this). Mutation: import
+    load_verifier_verdicts from mapper.top100_coverage -> pydantic ValidationError, exit 1."""
+    conn.execute(
+        (DB / "migrations/0138_certify_request_status.sql").read_text()
+    )  # certify_status.sync writes it
+    conn.execute("create schema core")
+    conn.execute("create table core.company (id bigint primary key, cik text)")
+    conn.execute("alter table fsn.filing add column company_id bigint")
+    src = Path(__file__).parents[2] / "src"
+    r = subprocess.run(
+        [sys.executable, "-m", "scrooner_pipeline.orchestrator", "report"],
+        cwd=tmp_path,
+        env={"DATABASE_URL": isolated_database_url, "PYTHONPATH": str(src)},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert r.returncode == 0, r.stderr[-3000:]
+    assert "certified companies: 0 / 0 (launch denominator" in r.stdout
 
 
 def test_excluded_by_reason_groups_the_rank_source_and_skips_keep(

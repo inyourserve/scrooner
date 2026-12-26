@@ -160,7 +160,7 @@ def launch_members(conn, members: list[Member]) -> list[Member]:
 def certification_count(conn, root: Path = ROOT) -> dict[str, int]:
     """THE headline: certified companies over the launch denominator. Certified = the company's latest registry.csv
     verdict is PASS (the rule of certified_guard and the coverage summary), counted among launch members only."""
-    from scrooner_pipeline.mapper.top100_coverage import load_verifier_verdicts
+    from scrooner_pipeline.common.verifier_verdicts import load_verifier_verdicts
 
     from .certify_status import REGISTRY
 
