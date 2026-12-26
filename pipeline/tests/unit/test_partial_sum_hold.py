@@ -5,8 +5,10 @@ prints a line the sum does not hold. Face lines and values of the four fixtures 
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -28,7 +30,9 @@ FIXTURES = {
         date(2018, 3, 31),
         "instant",
         {"ShortTermBorrowings": "8601000000"},
-        {"LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities": "Liabilities"},
+        {
+            "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities": "Liabilities"
+        },
         {
             "LongTermDebtNoncurrent": False,  # 31,054
             "CapitalLeaseObligationsNoncurrent": False,  # 90
@@ -55,7 +59,9 @@ FIXTURES = {
         date(2024, 3, 31),
         "duration",
         {"OtherNonoperatingIncomeExpense": "3000000"},
-        {"EquitySecuritiesFVNIAndWithoutReadilyDeterminableFairValueGainLoss": "NonoperatingIncomeExpense"},
+        {
+            "EquitySecuritiesFVNIAndWithoutReadilyDeterminableFairValueGainLoss": "NonoperatingIncomeExpense"
+        },
         {
             "InvestmentIncomeNet": True,
             "InterestExpense": True,
@@ -79,7 +85,9 @@ FIXTURES = {
         date(2022, 9, 30),
         "duration",
         {"OtherNonoperatingIncomeExpense": "-13200000"},
-        {"NetPeriodicDefinedBenefitsExpenseReversalOfExpenseExcludingServiceCostComponent": PRETAX},
+        {
+            "NetPeriodicDefinedBenefitsExpenseReversalOfExpenseExcludingServiceCostComponent": PRETAX
+        },
         {
             "OperatingIncomeLoss": True,
             "InterestIncomeExpenseNonoperatingNet": True,
@@ -98,6 +106,14 @@ FIXTURES = {
         TAP_PENSION,
     ),
 }
+
+
+# the rule judges balance-sheet sums only: MA and TAP (other_income) stay as served today, known wrong and not covered
+HELD = ("CVX", "TEX")
+NOT_JUDGED = ("MA", "TAP")
+NOT_HELD_CELLS = json.loads(
+    (Path(__file__).parent / "partial_sum_not_held_cells.json").read_text()
+)
 
 
 def build(name: str, mode: str, omit: frozenset[str] = frozenset()):
@@ -152,7 +168,7 @@ def build(name: str, mode: str, omit: frozenset[str] = frozenset()):
     )
 
 
-@pytest.mark.parametrize("name", FIXTURES)
+@pytest.mark.parametrize("name", HELD)
 def test_filed_line_outside_the_sum_holds_the_cell(name):
     cells, stats = build(name, "on")
     assert cells == []
@@ -166,14 +182,49 @@ def test_complete_sum_is_still_served(name):
     unclaimed = frozenset(
         t
         for t, claimed in FIXTURES[name][6].items()
-        if not claimed
-        and t not in ("Liabilities", "NonoperatingIncomeExpense", PRETAX)
+        if not claimed and t not in ("Liabilities", "NonoperatingIncomeExpense", PRETAX)
     )
     cells, stats = build(name, "on", omit=unclaimed)
     assert [c["value"] for c in cells] == [
         sum(map(Decimal, FIXTURES[name][4].values()))
     ]
     assert stats["held"] == [] and stats["partial_sum_gaps"] == []
+
+
+@pytest.mark.parametrize("name", NOT_JUDGED)
+def test_income_statement_sums_are_not_judged(name):
+    cells, stats = build(name, "on")
+    assert [c["value"] for c in cells] == [
+        sum(map(Decimal, FIXTURES[name][4].values()))
+    ]
+    assert stats["held"] == [] and stats["partial_sum_gaps"] == []
+
+
+@pytest.mark.parametrize(
+    "cell",
+    NOT_HELD_CELLS,
+    ids=lambda c: f"{c['concept']}-{c['company_id']}-{c['period_end']}",
+)
+def test_replayed_capex_and_da_cells_are_not_held(cell):
+    # the 20 capex and 8 D&A cells the unnarrowed rule held, with the printed lines it named
+    parts = set(cell["parts"])
+    printed = parts | set(cell["printed_beside"])
+    assert partial_sum_gap(cell["concept"], parts, printed, set(), set()) is None
+
+
+def test_a_debt_line_printed_as_zero_is_not_missing():
+    day = date(2016, 4, 30)
+    face = FaceIndex(
+        prints={
+            ("A", t): [("BS", day, 0)] for t in ("UnsecuredLongTermDebt", "DebtCurrent")
+        }
+    )
+    args = ("A", {"UnsecuredLongTermDebt"}, None, day, "instant")
+    assert "DebtCurrent" in face.printed_beside(*args)
+    face.zeros.add(("A", "DebtCurrent", day, 0))
+    printed = face.printed_beside(*args)
+    assert printed == {"UnsecuredLongTermDebt"}
+    assert partial_sum_gap("total_debt", args[1], printed, set(), set()) is None
 
 
 @pytest.mark.parametrize("mode", ["off", "dry_run"])
@@ -184,10 +235,22 @@ def test_off_and_dry_run_serve_today_value(mode):
 
 
 def test_no_printed_subtotal_above_a_part_is_not_shown_complete():
-    assert partial_sum_gap("sga_expense", {"A"}, {"A"}, set(), set())
+    assert partial_sum_gap("accounts_payable", {"A"}, {"A"}, set(), set())
+
+
+def test_balance_sheet_subtotal_with_an_unclaimed_child_is_held():
+    arcs = {("Total", "A"), ("Total", "B")}
+    args = ("accounts_payable", {"A"}, {"A", "B", "Total"}, arcs)
+    assert partial_sum_gap(*args, set()).endswith(": B")
+    assert partial_sum_gap(*args, {"B"}) is None
 
 
 def test_subtotals_and_breakdowns_of_a_debt_part_are_not_missing_parts():
-    printed = {"LongTermDebt", "LongTermDebtCurrent", "DebtCurrent", "DebtInstrumentCarryingAmount"}
+    printed = {
+        "LongTermDebt",
+        "LongTermDebtCurrent",
+        "DebtCurrent",
+        "DebtInstrumentCarryingAmount",
+    }
     arcs = {("DebtCurrent", "LongTermDebt"), ("LongTermDebt", "LongTermDebtCurrent")}
     assert partial_sum_gap("total_debt", {"LongTermDebt"}, printed, arcs, set()) is None

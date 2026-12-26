@@ -48,7 +48,7 @@ VERDICT_SOURCES = (
 
 PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # 2026-12-26 (X240): re-pinned at the same floor; debt_perimeter.py gains the constant DEBT_LINE and authority.py the
-# method FaceIndex.printed_beside, both read only by the mapper (mapper.partial_sum_complete); no verdict changes.
+# method FaceIndex.printed_beside, the field zeros and load_face_zeros, all read only by the mapper (mapper.partial_sum_complete); no verdict changes.
 # 2026-11-29: same floor; authority_skips sign_only (authority_copy_role v2: QCOM cf_inventory_change, DIS interest_expense); renamed_part_printed (rule component_sum_authority v3, resolver_beats_combined v5): an absent-part zero is vetoed when the column prints the line under a renamed component tag (IBM total_debt FY2019-21)
 # 2026-11-28: re-pinned at the same floor; common/authority.py reads face rows through the local FSN read cache (egress fix), same rows, no verdict change
 # 2026-11-22: re-pinned at the same floor; prove_component moved under rule component_parts (v2), no floor change
@@ -119,7 +119,7 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # resolver_beats_combined v7 (load_shown reads source fact periods). Outside their owners only the call sites and the
 # Shown.computed_source field changed; no verdict a rule does not select.
 # 2026-12-26 (merge of the two re-pins above): the combined tree of both; same floor, no new rule.
-PINNED_HASH = "44ca394d73143828a2cd29e7cdff97be902da0d1fe37bf113721781b88f32c9f"
+PINNED_HASH = "aafc372045c1e8a98fbef77d82e555cddeaa2971e60b6c399d7b74358715c6fc"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "filer_calc_omits_face_line": (

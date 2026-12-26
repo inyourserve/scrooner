@@ -59,6 +59,7 @@ from scrooner_pipeline.common.authority import (
     load_calc_parents,
     load_calc_ties,
     load_face_indexes,
+    load_face_zeros,
     latest_complete_filing,
 )
 from scrooner_pipeline.common import instance_facts
@@ -2130,6 +2131,8 @@ def resolve_for_company(
     }
     periods = _load_periods(conn, company_id)
     face = load_face_indexes(conn, [company_id])[company_id]
+    if rule_mode(PARTIAL_SUM_RULE) != OFF:
+        load_face_zeros(conn, company_id, face)
     facts = _load_facts(
         conn,
         company_id,
