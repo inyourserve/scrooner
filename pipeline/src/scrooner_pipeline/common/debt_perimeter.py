@@ -117,7 +117,7 @@ _DEBT_CAPTION = re.compile(
     r"|mortgage (notes?|loans?)|loans? payable|secured financings?)\b"
 )
 _NOT_A_DEBT_LINE = re.compile(
-    r"(?i)interest payable|accrued|accounts payable|operating lease|receivable|deposit|derivative|warrant|royalt"
+    r"(?i)interest payable|accrued|accounts payable|accounts (and|&) |operating lease|receivable|deposit|derivative|warrant|royalt"
     r"|securities (sold|loaned|lending)|repurchase|federal funds|^\W*total\b|deferred (revenue|income|tax|rent|compensation)"
     r"|income tax|equity|unrealized|conversion (obligation|feature|option)"
 )
@@ -173,6 +173,7 @@ def face_debt_lines_outside_claim(
             or tag in under_claim
             or tag not in liabilities
             or _EQUITY_TAG.search(tag)
+            or re.search(r"AccountsPayable|Derivative", tag)  # trade payables and derivatives, whatever the caption
         ):
             continue
         if (

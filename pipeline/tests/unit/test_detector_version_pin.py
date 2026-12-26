@@ -121,12 +121,12 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # owns face_debt_lines_outside_claim, load_interim_face and claim_with_interim_face_debt) and resolver_beats_combined v8
 # (load_shown calls them). Outside the owners: constants, load_instant_fact_ids (mapper lineage, no verdict), the
 # Shown.face_debt_added field. Only a total_debt component claim of a 10-Q missing a printed debt line changes verdict.
-PINNED_HASH = "713af09b13b3bcde4902060d027f8f605231fee8b6f1a01e8b120d724bff2c7d"
+PINNED_HASH = "790f6df7e185c472e0efaa5a45dd1fa12732d06b27c16250a1aae215424db7e8"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "interim_face_debt": (
         1,
-        "a37a5e7177a55dc39a052e867f25b48d653b8275883a21b87b2dea0beec84cbe",
+        "e1d176d7177e3c917cb09e4bf340f164833eafeec14b19439c0816b13412ea51",
     ),
     "filer_calc_omits_face_line": (
         1,

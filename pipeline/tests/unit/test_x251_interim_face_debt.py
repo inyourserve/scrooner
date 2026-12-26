@@ -198,3 +198,18 @@ def test_a_line_added_straight_into_total_liabilities_and_equity_counts():
 
 def test_a_deposit_taker_is_left_alone():
     assert _lines([CUR, NON], {**LABELS, "Deposits": "Deposits"}, ARCS, VALUES) == []
+
+
+@pytest.mark.parametrize(
+    ("tag", "label"),
+    [
+        # trade payables and derivatives are not debt lines (population check 2026-12-26)
+        ("CustomTradeAndNotes", "Accounts and notes payable"),
+        ("AccountsPayableAndNotesPayableCurrent", "Notes payable and trade"),
+        ("DerivativeLiabilitiesCurrent", "Crypto asset borrowings"),
+    ],
+)
+def test_trade_payables_and_derivatives_are_not_debt_lines(tag, label):
+    labels = {**LABELS, tag: label}
+    arcs = ARCS | {("LiabilitiesCurrent", tag)}
+    assert _lines([CUR, NON], labels, arcs, {**VALUES, tag: 5}) == [REV]
