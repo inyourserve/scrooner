@@ -1,0 +1,57 @@
+{
+ "cik": "0000871763",
+ "label": "FILING-CHECKED (verifier: note lines and correct values); fsn.value read 2026-12-26 (tagged facts)",
+ "original_10k": "0000950170-24-016399",
+ "later_10k": "0001193125-26-064113",
+ "fy2022_shown_10k": "0000950170-25-023186",
+ "note_11_fy2023_millions": {
+  "interest_expense": "79.7",
+  "interest_income": "-34.2",
+  "foreign_exchange_loss": "21.8",
+  "miscellaneous_income": "-17.4",
+  "total": "49.9"
+ },
+ "facts": {
+  "2023": {
+   "InterestAndOtherNonOperatingExpenses": {
+    "0000950170-24-016399": "49900000",
+    "0001193125-26-064113": "49900000"
+   },
+   "InterestExpense": {
+    "0000950170-24-016399": "79700000",
+    "0001193125-26-064113": "-79700000"
+   },
+   "InterestIncome": {
+    "0000950170-24-016399": "34200000",
+    "0001193125-26-064113": "34200000"
+   }
+  },
+  "2022": {
+   "InterestAndOtherNonOperatingExpenses": {
+    "0000950170-23-003214": "24600000",
+    "0000950170-25-023186": "24600000"
+   },
+   "InterestExpense": {
+    "0000950170-23-003214": "46900000",
+    "0000950170-25-023186": "-46900000"
+   },
+   "InterestIncome": {
+    "0000950170-23-003214": "17900000",
+    "0000950170-25-023186": "17900000"
+   }
+  }
+ },
+ "component_signs": {
+  "InterestAndOtherNonOperatingExpenses": -1,
+  "InterestExpense": 1,
+  "InterestIncome": -1
+ },
+ "wrong_served": {
+  "2022": "-89400000",
+  "2023": "-163800000"
+ },
+ "correct": {
+  "2022": "4400000",
+  "2023": "-4400000"
+ }
+}

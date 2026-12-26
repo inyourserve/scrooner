@@ -31,6 +31,7 @@ Usage (from the repo root, PYTHONPATH=pipeline/src):
   python3 -m scrooner_pipeline.certification.exception_queue load --dry-run [--db-url URL]
   python3 -m scrooner_pipeline.certification.exception_queue load --apply --db-url "$DATABASE_URL"
   python3 -m scrooner_pipeline.certification.exception_queue report --db-url "$DATABASE_URL"
+  python3 -m scrooner_pipeline.certification.exception_queue orphans --db-url "$DATABASE_URL"
   python3 -m scrooner_pipeline.certification.exception_queue close KEY --by who --rule-id R --test-path P
 
 --apply needs migration 0135 applied first (founder's typed words); one transaction, batched, statement_timeout set.
@@ -85,6 +86,10 @@ _REGRESSION_FILE = re.compile(r"([A-Z][A-Z.\-]*)-(\d{4}-\d{2}-\d{2})\.md")
 _CERTIFIED_SHA = re.compile(
     r"^- certified coverage sha256: `([0-9a-f]{64})`", re.MULTILINE
 )
+# lines certification/reinstate.py appends to a regression file: a reinstated entry no longer stands
+_REINSTATED = re.compile(r"^- reinstated: ", re.MULTILINE)
+_NEW_REQUEST = re.compile(r"^- new certify request: `([^`]+)`", re.MULTILINE)
+_NOT_BACK = re.compile(r"^- not reinstated: (.+)$", re.MULTILINE)
 DRILL = "data-team/tags/rules/inbox/drill-auto.csv"
 STATUS = "data-team/tags/rules/inbox/STATUS.csv"
 FAILURES = "data-team/tags/line_map/refresh-failures"
@@ -206,7 +211,8 @@ def registry_rows(root: Path = ROOT) -> list[Row]:
 
 def regression_rows(root: Path = ROOT) -> list[Row]:
     """One CERT_WITHDRAWAL row per ticker whose weekly re-check regression still stands: the registry's latest row is a
-    PASS on the certified sha the file names, dated no later than the file. A new verdict or a new certificate ends it."""
+    PASS on the certified sha the file names, dated no later than the file. A new verdict, a new certificate or a
+    reinstatement ends it; a new certify request leaves it standing and becomes its evidence locator."""
     latest_file: dict[str, tuple[str, Path]] = {}
     for f in sorted((root / REGRESSIONS).glob("*.md")):
         m = _REGRESSION_FILE.fullmatch(f.name)
@@ -219,7 +225,10 @@ def regression_rows(root: Path = ROOT) -> list[Row]:
     )
     out = []
     for t, (day, f) in sorted(latest_file.items()):
-        hit = _CERTIFIED_SHA.search(f.read_text(encoding="utf-8"))
+        text = f.read_text(encoding="utf-8")
+        if _REINSTATED.search(text):
+            continue
+        hit = _CERTIFIED_SHA.search(text)
         if hit is None:
             raise ValueError(f"{f}: no certified coverage sha256 line")
         reg = registry.get(t)
@@ -231,6 +240,15 @@ def regression_rows(root: Path = ROOT) -> list[Row]:
         ):
             continue
         rel = f"{REGRESSIONS}/{f.name}"
+        detail = (
+            f"weekly certified re-check {day}: the certified company no longer passes"
+        )
+        locator = rel
+        if blocked := _NOT_BACK.findall(text):
+            detail = f"weekly certified re-check {day}: certificate withdrawn; not reinstated: {blocked[-1]}"
+        if requests := _NEW_REQUEST.findall(text):
+            locator = requests[-1]
+            detail = f"weekly certified re-check {day}: certificate withdrawn; new certification requested ({locator})"
         out.append(
             Row(
                 idempotency_key=f"CERT_WITHDRAWAL|{t}|RECHECK_REGRESSION|{hit[1]}",
@@ -239,10 +257,10 @@ def regression_rows(root: Path = ROOT) -> list[Row]:
                 root_cause_family="cert_withdrawal:RECHECK_REGRESSION",
                 owner_lane="approver",
                 ticker=t,
-                detail=f"weekly certified re-check {day}: the certified company no longer passes",
+                detail=detail,
                 source_sha=hit[1],
                 source_path=rel,
-                evidence_locator=rel,
+                evidence_locator=locator,
                 judge_version=RECHECK_JUDGE,
             )
         )
@@ -1093,6 +1111,106 @@ def write_watermark(conn, mark: datetime) -> None:
     conn.commit()
 
 
+# --- Orphaned display state: canonical_fact rewritten, display state not rebuilt ---------------------------------------
+# analytics.shown_cell fails closed on a gone fact, so such a company is BLANK on the site with no error anywhere
+# (2026-12-25: 28 companies). Found by: a SHOWN_VALUE display row whose fact (id, company, value) is gone, or a company
+# with SHOWN_VALUE rows and no value row in shown_cell_store. Kind DEAD_LETTER (the table's CHECK), its own key prefix;
+# this code alone opens and closes it.
+ORPHAN_PREFIX = "DEAD_LETTER|display_orphaned|"
+ORPHAN_BATCH = 50
+ORPHAN_READY_SQL = (
+    "select to_regclass('analytics.shown_cell_store') is not null and to_regclass('analytics.canonical_fact') is not null "
+    "and exists (select 1 from information_schema.columns where table_schema = 'analytics' "
+    "and table_name = 'cell_display_state' and column_name = 'canonical_fact_id')"
+)
+ORPHAN_SQL = """
+with s as (
+    select d.company_id, count(*) as shown, count(*) filter (where f.id is null) as orphaned
+    from analytics.cell_display_state d
+    left join analytics.canonical_fact f
+      on f.id = d.canonical_fact_id and f.company_id = d.company_id and f.value = d.value
+    where d.display = 'SHOWN_VALUE' and d.company_id = any(%(ids)s)
+    group by d.company_id
+)
+select s.company_id, s.shown, s.orphaned,
+       not exists (select 1 from analytics.shown_cell_store x
+                   where x.company_id = s.company_id and x.cell_state = 'value') as served_none
+from s
+where s.orphaned > 0 or not exists (select 1 from analytics.shown_cell_store x
+                                    where x.company_id = s.company_id and x.cell_state = 'value')
+order by s.company_id
+"""
+
+
+def orphan_sync(
+    conn, company_ids: Sequence[int] | None = None, deadline: float | None = None
+) -> dict:
+    """Check `company_ids` (None: every company) in batches; open or reopen a queue row per blank company and close the
+    rows of checked companies that are whole again. Returns {checked, companies: [ids]}. Commits."""
+    with conn.cursor() as cur:
+        cur.execute(ORPHAN_READY_SQL)
+        if not cur.fetchone()[0]:
+            conn.rollback()
+            return {"checked": 0, "companies": []}
+        if company_ids is None:
+            cur.execute("select id from core.company order by id")
+            company_ids = [r[0] for r in cur.fetchall()]
+    conn.rollback()
+    ids, found = sorted(set(company_ids)), []
+    for i in range(0, len(ids), ORPHAN_BATCH):
+        check_budget(deadline)
+        batch = ids[i : i + ORPHAN_BATCH]
+        with conn.cursor() as cur:
+            cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
+            cur.execute(ORPHAN_SQL, {"ids": batch})
+            rows = [
+                Row(
+                    idempotency_key=f"{ORPHAN_PREFIX}{cid}",
+                    kind="DEAD_LETTER",
+                    cell_key="display_orphaned",
+                    root_cause_family="display_orphaned",
+                    owner_lane="data_engineer",
+                    company_id=cid,
+                    cells_affected=max(orphaned or shown, 1),
+                    detail=f"{orphaned} of {shown} shown-value display rows point at a gone canonical_fact row"
+                    + (
+                        "; shown_cell has no value for the company"
+                        if served_none
+                        else ""
+                    )
+                    + "; rebuild: orchestrator.display_rebuild",
+                    source_path="exception_queue.orphan_sync",
+                )
+                for cid, shown, orphaned, served_none in cur.fetchall()
+            ]
+            keys = [r.idempotency_key for r in rows]
+            if rows:
+                cur.executemany(UPSERT, [_params(r) for r in rows])
+                # UPSERT reopens cell kinds only: a company orphaned again must not stay closed
+                cur.execute(
+                    "update ops.exception_queue set closed_at = null, closed_by = null, close_rule_id = null, "
+                    "close_test_path = null, reopened_count = reopened_count + 1, opened_at = now() "
+                    "where idempotency_key = any(%s) and closed_at is not null",
+                    (keys,),
+                )
+            cur.execute(
+                "update ops.exception_queue set closed_at = now(), closed_by = 'exception_queue.orphan_sync', "
+                "close_rule_id = %s, close_test_path = %s where idempotency_key = any(%s) and closed_at is null",
+                (
+                    SYNC_CLOSE_RULE,
+                    SYNC_CLOSE_TEST,
+                    [
+                        f"{ORPHAN_PREFIX}{c}"
+                        for c in batch
+                        if f"{ORPHAN_PREFIX}{c}" not in keys
+                    ],
+                ),
+            )
+        conn.commit()
+        found += [r.company_id for r in rows]
+    return {"checked": len(ids), "companies": found}
+
+
 def sync(
     conn,
     root: Path = ROOT,
@@ -1130,9 +1248,11 @@ def sync(
     closed = sync_closed(conn, rows, ids)
     if n := close_refused(conn, root, rows):
         closed["DEAD_LETTER"] = n
+    # incremental: the changed companies only; the daily `orphans` command checks every company
+    orphans = orphan_sync(conn, ids, deadline)
     if mark is not None:
         write_watermark(conn, mark)
-    return {"loaded": loaded, "closed": closed, "scope": scope}
+    return {"loaded": loaded, "closed": closed, "scope": scope, "orphans": orphans}
 
 
 def close_item(
@@ -1224,6 +1344,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="with --apply --sync-closed: every company, no wall-clock budget (run by hand on a quiet database)",
     )
+    op = sub.add_parser(
+        "orphans",
+        help="every company: queue the ones whose display rows point at gone facts or that serve nothing; exit 1 if any",
+    )
+    op.add_argument("--db-url", default=os.environ.get("DATABASE_URL"))
     rp.add_argument("--days", type=int, default=14)
     rp.add_argument("--top", type=int, default=25)
     cl.add_argument("key")
@@ -1282,6 +1407,13 @@ def main(argv: list[str] | None = None) -> int:
     import psycopg
 
     with psycopg.connect(a.db_url) as conn:
+        if a.cmd == "orphans":
+            out = orphan_sync(conn)
+            found = out["companies"]
+            print(
+                f"display orphan check: {out['checked']} companies, {len(found)} blank or partly blank: {found[:200]}"
+            )
+            return 1 if found else 0
         if a.cmd == "report":
             print(report(conn, a.days, a.top))
             return 0

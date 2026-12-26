@@ -4543,6 +4543,28 @@ def select_companies(
     return [c for c in companies if c.company_id in wanted]
 
 
+def preflight(
+    out_dir: Path,
+    shards: Path,
+    reads_dir: Path,
+    company_ids: list[int] | None = None,
+    ranks: tuple[int, int] | None = None,
+) -> int:
+    """Refuse, with no database and no write, whatever `main` would refuse on its file inputs. The flow runs this before
+    its first production write: a refusal after the rewrite left 28 companies blank (2026-12-25, run 51832376152)."""
+    companies = select_companies(
+        universe(shards, DEFAULT_TOP, ranks, company_ids), company_ids, str(shards)
+    )
+    load_lookup()
+    load_fix_pages(reads_dir)
+    load_verifier_verdicts()
+    for c in companies:
+        company_template(reads_dir, c.ticker)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    print(f"preflight ok: {len(companies)} companies")
+    return 0
+
+
 def main(
     out_dir: Path,
     shards: Path,
