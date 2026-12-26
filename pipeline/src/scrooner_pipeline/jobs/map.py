@@ -583,6 +583,25 @@ def certified_guard_cmd(
     )
 
 
+@app.command("rows-image")
+def rows_image_cmd(
+    company_ids: str = typer.Option(
+        ..., "--company-ids", help="Comma-separated core.company ids."
+    ),
+    directory: Path = typer.Option(..., "--dir"),
+    statement_timeout: str = typer.Option("300s", help="Per-statement cap."),
+) -> None:
+    """Write the companies' canonical_fact, cell_blank_reason and slot_protected_cell rows as a before-image directory
+    (restore-before-image --after-dir). Reads the database only."""
+    from scrooner_pipeline.mapper.company_tag_map_plan import write_before_image
+
+    ids = [int(x) for x in company_ids.split(",") if x.strip()]
+    with get_connection() as conn:
+        conn.execute(f"set statement_timeout = '{statement_timeout}'")
+        counts = write_before_image(conn, ids, directory)
+    typer.echo(f"rows-image {company_ids}: {counts}")
+
+
 @app.command("restore-before-image")
 @fail_on_blocked_writes
 def restore_before_image_cmd(
@@ -604,6 +623,11 @@ def restore_before_image_cmd(
         "--cells-from",
         help="A certified-guard --report file: restore only the rows of its cells.",
     ),
+    after_dir: Path = typer.Option(
+        None,
+        "--after-dir",
+        help="rows-image of the company as the run left it: rows changed since are kept (counted kept_newer).",
+    ),
 ) -> None:
     """Put exactly this company's canonical_fact, cell_blank_reason and slot_protected_cell rows back from a
     tagmap-plan before-image: one transaction, batched copy through temp tables."""
@@ -618,6 +642,7 @@ def restore_before_image_cmd(
             apply=apply,
             keep_source_kind=keep_source_kind,
             cells=cg.report_cells(cells_from) if cells_from else None,
+            after_dir=after_dir,
         )
     typer.echo(
         f"restore-before-image [{rep['mode']}] company {company_id}: {rep['counts']}"
