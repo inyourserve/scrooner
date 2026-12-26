@@ -749,7 +749,83 @@ def da_line_names_impairment(label: str | None, tag: str | None) -> bool:
     return bool(_DA_WORD.search(words) and _IMPAIRMENT_WORD.search(words))
 
 
+# X260 (Dhairya ruling 2026-12-26): amortization or write-off of debt-issuance costs and of debt discount is interest, never D&A.
+# Judged from the element the line is tagged with and from its printed label; a clause saying the line leaves it out is dropped.
+X260_HOLD = "x260_debt_cost_not_da"
+_DEBT_ELEMENT = re.compile(
+    r"DebtDiscount|DiscountOnDebt|DebtIssu|DebtPremium|DebtCost|DebtRelatedCost|DebtFinancingCost|DeferredDebt|"
+    r"FinancingCost|FinancingFee|DeferredFinanc|LoanCost|OriginalIssueDiscount|WriteOff\w*Debt|Debt\w*WriteOff|DiscountOn\w*Notes(?!Receivable)",
+    re.I,
+)
+_DEBT_LABEL = re.compile(
+    r"(?i)\bdebt\b[^,;]*?\b(discount|issu|cost|premium|fee)|\b(discount|premium|issuance cost|fee)s?\b[^,;]{0,40}?\b(debt|notes?|loans?|debentures?|borrowings?|"
+    r"credit (facility|agreement)|convertible)\b|financing (cost|fee|charge)|deferred (debt|financing)|loan (cost|fee|issuance)|original issue discount|"
+    r"\boid\b|\b(notes?|loan) discount|beneficial conversion|^\s*amorti[sz]ation of (the )?discounts?\s*$|debt amorti"
+)
+_DEBT_NOT = re.compile(
+    r"(?i)debt securit\w*|(discount|premium)s?( \w+)? (on|of) (\w+ )?(notes?|loans?) receivable|stock issuance costs?|loan origination \w+"
+)
+_LEFT_OUT = re.compile(
+    r"(?i)\(?\b(excluding|exclusive of|except|other than|net of(?= amorti)|less(?= amorti))\b[^)]*\)?"
+)
+# the same in an element name (BSRR '...OtherThanAmortizationOfIntangibleAssetsDebtIssuanceCostsAndDiscounts', TSQ '...LessAmortizationof...')
+_LEFT_OUT_ELEMENT = re.compile(
+    r"(?i)(excluding|exclusiveof|otherthan|except|(netof|less)(?=amorti|debt|deferred)).*$"
+)
+_DA_CONTENT = re.compile(
+    r"(?i)depreciation|depletion|intangible|software|propert|equipment|right[- ]?of[- ]?use"
+)
+
+
+def _debt_words(label):
+    return _DEBT_NOT.sub(" ", _LEFT_OUT.sub(" ", (label or "").replace("%2C", ",")))
+
+
+def da_debt_cost_label(label):
+    """True when the printed label itself names debt cost or debt discount. An element alone is not proof: filers misuse the
+    financing-cost elements (LOOP tags patent amortization AmortizationOfFinancingCosts)."""
+    return bool(_DEBT_LABEL.search(_debt_words(label)))
+
+
+def da_debt_cost(label, tag=""):
+    """What a line says about debt cost: None (nothing), 'debt' (debt cost or debt discount only), 'mixed_da' (debt cost together
+    with depreciation, depletion or an asset's amortization) or 'mixed_other' (together with unnamed other items)."""
+    element = _LEFT_OUT_ELEMENT.sub("", tag or "")
+    words = _debt_words(label)
+    named = _DEBT_LABEL.search(words)
+    if not (named or (_DEBT_ELEMENT.search(element) and "DebtSecurit" not in element)):
+        return None
+    # a label that itself names the debt cost says what else is in the line; the filer's D&A element then adds nothing
+    # (ZDPY 'Amortization of debt discount' tagged OtherDepreciationAndAmortization is debt cost only)
+    if _DA_CONTENT.search(words) or (
+        "Intangible" in element if named else _DA_CONTENT.search(element)
+    ):
+        return "mixed_da"
+    return (
+        "mixed_other"
+        if re.search(r"(?i)\band other\b|\bother (amortization|non)", words)
+        else "debt"
+    )
+
+
+# a depreciation-only figure released by X260 while the same filing reports amortization outside it (AVGO FY2020); X266 corrects it
+DA_INCOMPLETE = "da_incomplete"
+# amortization of prepaid expenses (insurance, R&D, licences) is neither D&A nor debt cost (CDT FY2025)
+DA_PREPAID = "da_prepaid_amortization"
+
+
+def da_prepaid(label, tag=""):
+    """True when a D&A addend's label or element names a prepaid expense; a clause saying the line leaves it out is dropped."""
+    return bool(
+        re.search(r"(?i)prepaid", _LEFT_OUT.sub(" ", label or ""))
+        or "Prepaid" in _LEFT_OUT_ELEMENT.sub("", tag or "")
+    )
+
+
 X243_REASONS = {
+    DA_PREPAID: "this D&A figure holds amortization of prepaid expenses, which is not D&A",
+    DA_INCOMPLETE: "this D&A figure is depreciation only and the filing reports amortization outside it",
+    X260_HOLD: "this D&A figure holds, or cannot be completed without, amortization of debt cost or debt discount, which is interest",
     X243_HOLD: "the filing structure does not show that this D&A figure holds the separately reported intangible amortization",
     X243_IMPAIRMENT: "the filing's D&A line also names impairment or a write-down, and the filing does not show it was zero",
     X243_UNVERIFIED: "it cannot be told from the filing whether this D&A figure holds an impairment or write-down",

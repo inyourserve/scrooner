@@ -20,7 +20,8 @@ Builds queue rows from today's separate sources (the live proof and display stat
 INCREMENTAL (the default of the sync): the OPEN/DISAGREE cells of only the companies whose display state was rewritten,
 or whose proofs the proof writer changed (proof/marker.py), since the watermark (ops.pipeline_event, source
 exception_queue.watermark) are read, upserted and closed; every other kind is synced whole. A full pass over every
-company takes too long on a loaded database: run it by hand on a quiet one with `load --apply --sync-closed --full`. Not
+company (`load --apply --sync-closed --full`) commits FULL_SLICE companies at a time, the ones seen longest ago first: it
+needs no quiet database, and a pass that stops early keeps its work and is taken up where it stopped by the next one. Not
 seen by an incremental run: a company whose display rows were all deleted, and a cell_proof change made outside the
 proof writer (SQL by hand, or proof code older than the marker); run `--full` for those.
 
@@ -491,6 +492,11 @@ SYNC_BUDGET_S = 2400
 # incremental sync: at most this many changed companies per run, oldest change first, so every run finishes and the next one
 # takes the rest (about 1 s of server time per large company on a loaded database)
 MAX_CHANGED = 500
+# full pass: companies per committed slice, tries per slice (a loaded database cancels or deadlocks a statement now and then),
+# and the wall clock after which no new slice starts (below the job's 355 minutes)
+FULL_SLICE = 100
+FULL_TRIES = 3
+FULL_BUDGET_S = 5 * 3600
 # the watermark trails the run's start: a display writer's updated_at is its transaction start, and it may commit later
 WATERMARK_OVERLAP = timedelta(minutes=15)
 FIRST_LOOKBACK = timedelta(hours=24)  # no watermark yet (before the first run)
@@ -867,8 +873,10 @@ def build(
     restate_source=None,
     company_ids: Sequence[int] | None = None,
     deadline: float | None = None,
+    cells_only: bool = False,
 ) -> list[Row]:
-    """`company_ids` scopes the cell rows (open-shown files and live reads) to those companies; every other kind is whole."""
+    """`company_ids` scopes the cell rows (open-shown files and live reads) to those companies; every other kind is whole.
+    `cells_only` (a slice of a full pass, needs `company_ids`): only the OPEN and DISAGREE rows of those companies."""
     tickers = None
     if company_ids is not None and conn is not None:
         with conn.cursor() as cur:
@@ -884,6 +892,8 @@ def build(
         files = [r for r in files if r.company_id in scope]
     rows = (
         files
+        if cells_only
+        else files
         + registry_rows(root)
         + regression_rows(root)
         + read_rows(root)
@@ -930,6 +940,11 @@ def build(
         ]
     for p in extra:
         rows += extra_rows(p)
+    if cells_only:
+        scope = set(company_ids or ())
+        rows = [
+            r for r in rows if r.kind in ("OPEN", "DISAGREE") and r.company_id in scope
+        ]
     return list(
         {r.idempotency_key: r for r in rows}.values()
     )  # one row per key within a batch
@@ -1263,6 +1278,82 @@ def orphan_sync(
     return {"checked": len(ids), "companies": found}
 
 
+FULL_ORDER_SQL = """
+select c.id from core.company c
+left join (select company_id, min(last_seen_at) as seen from ops.exception_queue
+           where closed_at is null and kind in ('OPEN', 'DISAGREE') group by 1) q on q.company_id = c.id
+order by q.seen nulls last, c.id
+"""
+
+
+def _full_pass(conn, root: Path, restate_source, budget_s: float) -> dict:
+    """Read, upsert and close the cell rows of every company, FULL_SLICE companies per transaction. A slice that keeps being
+    cancelled or deadlocked is left as it was and reported; no new slice starts after `budget_s`. Returns
+    {loaded, closed, orphans, companies, failed, remaining}."""
+    import psycopg
+
+    retryable = (
+        psycopg.errors.QueryCanceled,
+        psycopg.errors.DeadlockDetected,
+        psycopg.errors.LockNotAvailable,
+    )
+    t0 = time.monotonic()
+    with _transaction(conn), conn.cursor() as cur:
+        cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
+        cur.execute(FULL_ORDER_SQL)
+        ids = [r[0] for r in cur.fetchall()]
+    loaded: Counter = Counter()
+    closed: Counter = Counter()
+    orphans: list[int] = []
+    failed: list[int] = []
+    done = 0
+    for i in range(0, len(ids), FULL_SLICE):
+        if time.monotonic() - t0 >= budget_s:
+            break
+        part = ids[i : i + FULL_SLICE]
+        for attempt in range(1, FULL_TRIES + 1):
+            try:
+                with _transaction(conn):
+                    rows = build(
+                        root,
+                        (),
+                        conn,
+                        restate_source,
+                        company_ids=part,
+                        cells_only=True,
+                    )
+                    got = _load(conn, rows, True, None)
+                    shut = _sync_closed(conn, rows, part)
+                found = orphan_sync(conn, part)["companies"]
+            except retryable as e:
+                print(
+                    f"full pass: slice at {i}, try {attempt} of {FULL_TRIES}: {type(e).__name__}",
+                    file=sys.stderr,
+                )
+                if attempt == FULL_TRIES:
+                    failed += part
+                continue
+            loaded.update(got)
+            closed.update({k: shut[k] for k in ("OPEN", "DISAGREE")})
+            orphans += found
+            break
+        done += len(part)
+        print(
+            f"full pass: {done} of {len(ids)} companies, {time.monotonic() - t0:.0f}s, rows {loaded['rows']}, "
+            f"closed {dict(closed)}",
+            file=sys.stderr,
+            flush=True,
+        )
+    return {
+        "loaded": dict(loaded),
+        "closed": dict(closed),
+        "orphans": {"checked": done - len(failed), "companies": orphans},
+        "companies": len(ids),
+        "failed": failed,
+        "remaining": len(ids) - done,
+    }
+
+
 def sync(
     conn,
     root: Path = ROOT,
@@ -1275,16 +1366,21 @@ def sync(
     """The event-driven refresh: load the sources (upsert; a reappearing cell reopens) then close what they no longer list.
     Incremental unless `full`. Explicit transactions, on an autocommit connection too: the reads (so their SET LOCAL
     timeout applies), load and close together (all or nothing), the orphan check one batch at a time, and the watermark
-    last, so it moves only after everything before it has committed."""
-    deadline = None if budget_s is None else time.monotonic() + budget_s
+    last, so it moves only after everything before it has committed. `full`: the other kinds first, as one transaction, then
+    the cell rows slice by slice (_full_pass); the watermark moves only when no company was left out."""
+    deadline = None if budget_s is None or full else time.monotonic() + budget_s
     with _transaction(conn):
         state = read_watermark(conn)
-        ids, mark = None, None
+        ids: list[int] | None = None
+        mark: datetime | None = None
         scope: dict[str, object] = {"mode": "full"}
         if state is not None:
             start, since = state
             if full:
-                mark = start - WATERMARK_OVERLAP
+                ids, mark = (
+                    [],
+                    start - WATERMARK_OVERLAP,
+                )  # no company here: the slices follow
             else:
                 ids, mark, changed = changed_companies(
                     conn, since or start - FIRST_LOOKBACK, start, deadline=deadline
@@ -1308,6 +1404,16 @@ def sync(
             closed["DEAD_LETTER"] = n
     # incremental: the changed companies only; the daily `orphans` command checks every company
     orphans = orphan_sync(conn, ids, deadline)
+    if full and state is not None:
+        cells = _full_pass(
+            conn, root, restate_source, FULL_BUDGET_S if budget_s is None else budget_s
+        )
+        loaded = {k: n + cells["loaded"].get(k, 0) for k, n in loaded.items()}
+        closed.update(cells["closed"])
+        orphans = cells["orphans"]
+        scope |= {k: cells[k] for k in ("companies", "failed", "remaining")}
+        if cells["failed"] or cells["remaining"]:
+            mark = None
     if mark is not None:
         write_watermark(conn, mark)
     return {"loaded": loaded, "closed": closed, "scope": scope, "orphans": orphans}
@@ -1400,7 +1506,8 @@ def main(argv: list[str] | None = None) -> int:
     ld.add_argument(
         "--full",
         action="store_true",
-        help="with --apply --sync-closed: every company, no wall-clock budget (run by hand on a quiet database)",
+        help="with --apply --sync-closed: every company, committed a slice at a time; exit 1 when companies are left "
+        "(run it again: it starts with them)",
     )
     op = sub.add_parser(
         "orphans",
@@ -1420,10 +1527,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "load" and a.apply and a.sync_closed and a.db_url:
         import psycopg
 
-        budget: float | None = SYNC_BUDGET_S
-        if a.full:
-            global READ_BUDGET_S
-            budget, READ_BUDGET_S = None, 6 * 3600
+        budget = None if a.full else SYNC_BUDGET_S
         with psycopg.connect(a.db_url) as conn:
             out = sync(
                 conn,
@@ -1436,7 +1540,7 @@ def main(argv: list[str] | None = None) -> int:
         print(out["loaded"])
         print("sync-closed:", out["closed"])
         print("scope:", out["scope"])
-        return 0
+        return 1 if out["scope"].get("failed") or out["scope"].get("remaining") else 0
     if a.cmd == "load":
         live = None
         deadline = time.monotonic() + SYNC_BUDGET_S

@@ -44,3 +44,9 @@ A merge of main aba5cff1b into cc62c81bf, CI green (the advisory job only). The 
 - The code resolutions keep both sides: extract.sql's segments column with the debt keys, standard_run.py's dims/notes/facts lines, and one segment_parts_tie rule in rules.py.
 - The only other file differing from the automatic merge is the test_proof_segment_parts_tie.py helper (calc_children populated, as fsn.py loads it), which the preparer named. The mutation check still bites (3 of 4 tests fail with the gate removed).
 - The detector pin changed only because main's verdict code now holds SEGMENT_AXES and segment_parts_tie; the floor is the same.
+
+## Head c0f25f69a (approver, 2026-12-27): PASS carries over
+
+Since 4bceb38db, the only branch-only commit is fd0c4b06e. Everything else in 4bceb38db..c0f25f69a is already on main (the main merge d1abd8d73).
+- fd0c4b06e adds `if qtrs is None: continue` before the calc-parent tie lookup in prove.segment_parts_tie. find_value reads structure.num[(tag, ddate, qtrs)], which has no None-qtrs keys, so it already returned None there and the tag stayed untied (UNCHECKED). No behaviour change, type-only.
+- segment_parts_tie@1 is re-pinned with no version bump. All CI jobs are green, advisory included.
