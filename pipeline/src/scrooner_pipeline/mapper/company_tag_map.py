@@ -839,14 +839,25 @@ def _note(pairs) -> str | None:
     return "; ".join(notes) or None
 
 
-# X255: a served sum whose parts the filing does not sign is held, never signed by the map
-NO_FILING_SIGN = "component_sign_not_in_filing"
+# X255 (ruling 2026-12-26): a served sum the filing does not sign keeps serving, UNPROVEN (the proof leaves it UNCHECKED);
+# it is held only when it fails to tie to a total the filing prints
+UNTIED = "sum_does_not_tie_to_printed_total"
 
 
 def filing_sum_of(structure_of):
     """build_cells' `sum_of`: the parts of one served sum signed by the filing(s) they were read from
     (proof/filing_signs, the proof's reader), never by company_tag_map's sign; a row keeps its filing-checked scale.
-    None when a filing is not held or does not sign a nonzero part. Pure given `structure_of`."""
+    None when a filing is not held or does not sign a nonzero part (the sum stays unproven); UNTIED when the filing
+    then prints a calc total of exactly these parts that the map-signed sum misses. Pure given `structure_of`."""
+
+    def printed_miss(st, parts, mapped: Decimal, end: date, qtrs: int) -> bool:
+        tags = {t for t, _v in parts}
+        for parent, children in st.calc_children.items():
+            if parent not in tags and {c for c, _n in children} == tags:
+                nv = st.value(parent, fsn_ddate(end), qtrs)
+                if nv is not None and abs(nv.value) != abs(mapped):
+                    return True
+        return False
 
     def tag_in(st, tag: str) -> str:
         base = split_part(tag)[0]
@@ -855,7 +866,7 @@ def filing_sum_of(structure_of):
         )
         return next((t for t in (base, *with_aliases(base)) if t in printed), base)
 
-    def sum_of(pairs, concept: str, end: date, qtrs: int) -> Decimal | None:
+    def sum_of(pairs, concept: str, end: date, qtrs: int) -> Decimal | str | None:
         structures = {f.accession: structure_of(f.accession) for _r, f in pairs}
         if any(st is None for st in structures.values()):
             return None
@@ -867,10 +878,19 @@ def filing_sum_of(structure_of):
             for r, f in pairs
         ]
         if len(structures) == 1:
-            ddate = None if any(_scaled(r) for r, _f in pairs) else fsn_ddate(end)
-            return signed_total(
-                next(iter(structures.values())), concept, parts, ddate, qtrs
+            st = next(iter(structures.values()))
+            scaled = any(_scaled(r) for r, _f in pairs)
+            total = signed_total(
+                st, concept, parts, None if scaled else fsn_ddate(end), qtrs
             )
+            mapped = sum((f.value * _mult(r) for r, f in pairs), Decimal(0))
+            if (
+                total is None
+                and not scaled
+                and printed_miss(st, parts, mapped, end, qtrs)
+            ):
+                return UNTIED
+            return total
         tags = tuple(t for t, _v in parts)
         total = Decimal(0)
         for (tag, value), (_r, f) in zip(parts, pairs):
@@ -881,26 +901,6 @@ def filing_sum_of(structure_of):
         return total
 
     return sum_of
-
-
-def keep_sign_holds(cells: list[dict], stats: dict, sign_held: set) -> None:
-    """A sum held for its signs stays held when the resolver's direct path re-adds it as a sum (several source ids): that
-    value carries the resolver's own signs, not the filing's. A direct single-line cell of the key stays. Pure."""
-    back = {
-        (c["canonical_concept_id"], c["period_id"])
-        for c in cells
-        if (c["canonical_concept_id"], c["period_id"]) in sign_held
-        and len(c.get("source_fact_ids") or []) + len(c.get("source_value_ids") or [])
-        > 1
-    }
-    cells[:] = [
-        c for c in cells if (c["canonical_concept_id"], c["period_id"]) not in back
-    ]
-    have = {(h["canonical_concept_id"], h["period_id"]) for h in stats["held"]}
-    stats["held"].extend(
-        {"canonical_concept_id": c, "period_id": p, "reason": NO_FILING_SIGN}
-        for c, p in sorted(back - have)
-    )
 
 
 def _local(tag: str | None) -> str | None:
@@ -1167,7 +1167,7 @@ HOLD_OWNERS = {
     "proof_disagree": "verifier",
     "component_without_authoritative_fact": "data_engineer_l1",
     "component_missing_for_period": "data_engineer_l1",
-    "component_sign_not_in_filing": "data_engineer_l1",
+    "sum_does_not_tie_to_printed_total": "data_engineer_l1",
 }
 
 
@@ -1351,7 +1351,8 @@ def build_cells(
     """Pure core: map rows + facts + calc evidence -> canonical cells. concept_info: id -> (name, statement).
     vintages: every authoritative filing's print of the component tags (sec_api), so a sum whose parts' latest
     prints sit in different filings can take ALL its parts from the newest filing that prints every one.
-    sum_of (filing_sum_of): signs a component sum from the filing; without it every component sum is held (X255)."""
+    sum_of (filing_sum_of): signs a component sum from the filing; where it cannot, the map-signed sum is served unproven
+    and counted in stats['unsigned_sums'] (X255)."""
     arcs = arcs or {}
     vintages = vintages or {}
     fsn_vintages = fsn_vintages or {}
@@ -1365,6 +1366,7 @@ def build_cells(
         "blanks": [],
         "blank_conflicts": [],
         "combined_lines": [],
+        "unsigned_sums": 0,
     }
 
     def stmt_ok(concept_id: int, stmt: str) -> bool:
@@ -1575,9 +1577,12 @@ def build_cells(
                 pstart, pend, ptype_ = periods[key[1]]
                 qtrs = 0 if ptype_ == "instant" else round((pend - pstart).days / 91)
             total = sum_of(c, pname, c[0][1].end, qtrs)
-        if total is None:
-            hold(key, NO_FILING_SIGN)
+        if total == UNTIED:
+            hold(key, UNTIED)
             continue
+        if total is None:
+            stats["unsigned_sums"] += 1
+            total = sum((f.value * _mult(r) for r, f in c), Decimal(0))
         cells.append(
             {
                 "canonical_concept_id": key[0],
@@ -2324,11 +2329,6 @@ def resolve_for_company(
         ),
         filing_sum_of(filing_structures(conn)),
     )
-    sign_held = {
-        (h["canonical_concept_id"], h["period_id"])
-        for h in stats["held"]
-        if h["reason"] == NO_FILING_SIGN
-    }
     from scrooner_pipeline.mapper import structural_direct as sd
 
     with conn.cursor() as cur:
@@ -2343,7 +2343,6 @@ def resolve_for_company(
     stats["structural_direct_rejected"] = dstats["rejected"]
     stats["structural_direct_no_claim_row"] = dstats["no_claim_row"]
     sd.apply_direct(conn, cells, stats, direct, dstats.get("refuted_reasons"))
-    keep_sign_holds(cells, stats, sign_held)
     # before the derived steps, so no quarter or derived cell is computed from a held value (and again after them)
     cell_hold = company_rules.rows("cell.hold").get((crow[0] or "") if crow else "")
     apply_cell_holds(cells, stats, cell_hold, periods, concept_info)

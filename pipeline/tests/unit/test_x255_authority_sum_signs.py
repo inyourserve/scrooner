@@ -5,6 +5,7 @@ FY2021 (0001820872-24-000005), BIIB FY2015 (0000875045-18-000005), MAN FY2023 (t
 from __future__ import annotations
 
 import json
+import sys
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -13,6 +14,7 @@ import psycopg
 import pytest
 
 from scrooner_pipeline.mapper import company_tag_map as ctm
+from scrooner_pipeline.mapper import structural_loader as sl
 from scrooner_pipeline.proof import shown as sh
 from scrooner_pipeline.proof.fsn import FilingStructure, NumValue, PreLine
 
@@ -320,14 +322,15 @@ def test_a_served_sum_takes_the_filing_sign_not_the_map_sign():
 
 
 @pytest.mark.parametrize("who", sorted(NARROW))
-def test_a_narrow_base_is_held_never_served(who):
-    parts, values, calc, _served_value = NARROW[who]
+def test_a_sum_the_filing_cannot_sign_stays_served_and_unproven(who):
+    """GBTG / BIIB through build_cells: no sign for interest, no printed total of the parts: served as mapped, counted
+    unsigned (the proof leaves it UNCHECKED)."""
+    parts, values, calc, served = NARROW[who]
     cells, stats = _served(parts, values, {"w": _face(_st("w", calc), values)})
-    assert cells == []
-    assert [h["reason"] for h in stats["held"]] == [ctm.NO_FILING_SIGN]
+    assert [c["value"] for c in cells] == [D(served)] and stats["unsigned_sums"] == 1
 
 
-def test_a_filing_not_in_the_store_holds_the_sum():
+def test_a_filing_not_in_the_store_leaves_the_sum_served_and_unproven():
     cells, stats = _served(
         COST_PARTS,
         COST_VALUES,
@@ -335,16 +338,112 @@ def test_a_filing_not_in_the_store_holds_the_sum():
         calc_of={"w": _st("w", COST_CALC)},
         concept="cost_of_revenue",
     )
-    assert cells == []
-    assert [h["reason"] for h in stats["held"]] == [ctm.NO_FILING_SIGN]
+    assert [c["value"] for c in cells] == [D("200")] and stats["unsigned_sums"] == 1
 
 
-def test_a_sign_held_sum_is_not_re_added_by_the_direct_path():
-    key = {"canonical_concept_id": 1, "period_id": 10}
-    cells = [dict(key, source_value_ids=[1, 2], source_fact_ids=[])]
-    stats = {"held": []}
-    ctm.keep_sign_holds(cells, stats, {(1, 10)})
-    assert cells == [] and [h["reason"] for h in stats["held"]] == [ctm.NO_FILING_SIGN]
-    line = [dict(key, source_value_ids=[1], source_fact_ids=[])]
-    ctm.keep_sign_holds(line, {"held": []}, {(1, 10)})
-    assert len(line) == 1
+@pytest.mark.parametrize("printed,held", [("1000", True), ("200", False)])
+def test_an_unsigned_sum_is_held_only_when_it_misses_a_printed_total(printed, held):
+    """synthetic: a filer-specific total (no known direction) of exactly the two parts."""
+    calc = {"SegmentCostTotal": dict.fromkeys(COST_VALUES, 1)}
+    st = _face(_st("w", calc, {"SegmentCostTotal": printed}), COST_VALUES)
+    cells, stats = _served(
+        COST_PARTS, COST_VALUES, {"w": st}, concept="cost_of_revenue"
+    )
+    assert [h["reason"] for h in stats["held"]] == ([ctm.UNTIED] if held else [])
+    assert len(cells) == (0 if held else 1)
+
+
+# synthetic MSFT type: operating expenses proven by the face tie (gross profit - opex = operating income), no calc arcs
+OPEX_LINES = {
+    "GrossProfit": "1000",
+    "ResearchAndDevelopmentExpense": "100",
+    "SellingAndMarketingExpense": "200",
+    "GeneralAndAdministrativeExpense": "50",
+    "OperatingIncomeLoss": "650",
+}
+
+
+@pytest.mark.parametrize("operating_income,served", [("650", True), ("600", False)])
+def test_a_face_tie_opex_with_no_calc_arcs_stays_served_and_unproven(
+    operating_income, served
+):
+    lines = dict(OPEX_LINES, OperatingIncomeLoss=operating_income)
+    concepts = {
+        1: ("operating_expenses", "income_statement"),
+        2: ("gross_profit", "income_statement"),
+        3: ("operating_income", "income_statement"),
+    }
+    own = {"GrossProfit": 2, "OperatingIncomeLoss": 3}
+    rows = [
+        ctm.MapRow("us-gaap", t, "IS", "concept" if t in own else "component", own.get(t),
+                   None if t in own else 1, 1, date(2015, 1, 1), None)
+        for t in lines
+    ]  # fmt: skip
+    facts = {
+        ("us-gaap", t): {
+            10: ctm.Fact(D(v), i, FY_END, False, 1, "w", date(2025, 2, 20))
+        }
+        for i, (t, v) in enumerate(lines.items())
+    }
+    st = _face(_st("w", {}), lines)
+    cells, stats = ctm.build_cells(
+        rows, facts, concepts, {}, periods=FY, sum_of=ctm.filing_sum_of({"w": st}.get)
+    )
+    opex = [c["value"] for c in cells if c["canonical_concept_id"] == 1]
+    assert opex == ([D("350")] if served else []), stats["held"]
+    assert stats["unsigned_sums"] == 1
+
+
+KIDS_BAND = [
+    (11, "OperatingIncomeLoss", "0", "totalLabel", "Operating loss", "-35010000.0000"),
+    (13, "InterestExpenseNonoperating", "0", "terseLabel", "Interest expense (income), net", "2621000.0000"),
+    (14, "GainsLossesOnExtinguishmentOfDebt", "1", "negatedLabel", "Loss on early extinguishment of debt", "-3230000.0000"),
+    (16, "OtherNonoperatingIncomeExpense", "1", "negatedLabel", "Other expense (income)", "-1068000.0000"),
+    (18, PRETAX, "0", "totalLabel", "Net loss before income taxes", "-41929000.0000"),
+]  # fmt: skip
+
+
+def test_kids_fy2024_the_current_resolver_adds_the_interest_expense_back():
+    """KIDS FY2024 R5: pretax -41,929 - operating loss -35,010 + interest expense 2,621 = -4,298 (the served claim, built
+    before X169, read -9,540)."""
+    tools = Path(__file__).parents[3] / "data-team/tags/line_map/tools"
+    sys.path.insert(0, str(tools))
+    import resolve_all
+
+    filing = {
+        "cik": "0001425450",
+        "a": "0001425450-25-000015",
+        "p": "2024-12-31",
+        "fd": "2025-03-05",
+        "fcik": "0001425450",
+        "cpv": "",
+        "calc": "",
+        "lines": "~".join(f"IS|5|{n}|{t}|0|{neg}|{role}|{lb}|{v}" for n, t, neg, role, lb, v in KIDS_BAND),
+    }  # fmt: skip
+    base = dict(
+        cik="0001425450", accession=filing["a"], column="own", source="own", flags=""
+    )
+    rows = [
+        dict(base, data_point="other_income_expense_net", status="not_presented", value=None, nodes="", why=""),
+        dict(base, data_point="operating_income", status="mapped", value="-35010000",
+             nodes="OperatingIncomeLoss=-35010000 [R5.htm:11]"),
+        dict(base, data_point="income_before_tax", status="mapped", value="-41929000",
+             nodes=f"{PRETAX}=-41929000 [R5.htm:18]"),
+    ]  # fmt: skip
+    out = resolve_all.apply_other_income_band(rows, [filing])
+    got = next(r for r in out if r["data_point"] == "other_income_expense_net")
+    assert D(str(got["value"])) == D("-4298000")
+
+
+def test_the_stale_kids_claim_is_not_served():
+    def claim(sign):
+        return sl.Claim(
+            "KIDS", "0001425450", "other_income_expense_net", "component_sum",
+            ((1, None, PRETAX), (-1, None, "OperatingIncomeLoss"), (sign, None, "InterestExpenseNonoperating")),
+            ("", "", ""), ((5, 18), (5, 11), (5, 13)), "0001425450-25-000015", FY_END,
+            node_values=("-41929000.0000", "-35010000.0000", "2621000.0000"),
+            flags="roles;band;band_identity",
+        )  # fmt: skip
+
+    assert "before X169" in (sl.quarantined(claim(-1), "IS") or "")
+    assert sl.quarantined(claim(1), "IS") is None

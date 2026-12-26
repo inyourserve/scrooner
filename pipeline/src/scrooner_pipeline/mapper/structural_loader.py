@@ -975,6 +975,25 @@ def check_statement(check: str) -> str | None:
     return "CF" if "PeriodIncreaseDecrease" in m.group(1) else "BS"
 
 
+_EXPENSE_ELEMENT_RE = re.compile(r"^(InterestExpense\w*|InterestAndDebtExpense)$")
+
+
+def stale_band_sign(c: Claim) -> str | None:
+    """Why an other-income band claim predates resolver rule X169, or None. Pretax - operating income - the band's interest
+    lines adds a positive interest EXPENSE back; a claim that subtracts it was built by a resolver before X169 and counts
+    the interest twice (KIDS FY2024: -9.54M for -4.298M). Such a claim is not served; a re-resolve replaces it. Pure."""
+    if (
+        c.data_point != "other_income_expense_net"
+        or c.decision != "component_sum"
+        or "band_identity" not in c.flags.split(";")
+    ):
+        return None
+    for (sign, _tax, tag), node in zip(c.parts, c.node_values):
+        if sign < 0 and _EXPENSE_ELEMENT_RE.match(tag) and node and Decimal(node) > 0:
+            return f"stale resolver claim (before X169): the interest expense {tag} is subtracted from other income"
+    return None
+
+
 def quarantined(c: Claim, home: str) -> str | None:
     """Why this claim may not load, or None. `home` is the statement code of the claim's concept.
 
@@ -982,6 +1001,9 @@ def quarantined(c: Claim, home: str) -> str | None:
     touches its concept's statement, every statement its parts were read from and the statement its path names; any
     failed one of those quarantines it. A failure that names no statement, or a claim whose statement is unknown, is
     quarantined as the whole filing was. Pure."""
+    stale = stale_band_sign(c)
+    if stale:
+        return stale
     bad = [x.strip() for x in c.checks.split(";") if re.search(r"\bFAIL\b", x)]
     if not bad:
         return None

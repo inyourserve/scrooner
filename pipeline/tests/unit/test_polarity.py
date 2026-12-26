@@ -7,7 +7,6 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-from scrooner_pipeline.mapper.company_tag_map import _mult
 from scrooner_pipeline.common.polarity import apply_polarity, is_fixed_positive
 from scrooner_pipeline.mapper.company_tag_map import Fact, MapRow, build_cells
 from scrooner_pipeline.proof import prove as pv
@@ -25,11 +24,6 @@ INFO = {
 END = date(2021, 12, 31)
 ERA = date(2015, 1, 1)
 TAG = "InterestIncomeExpenseNet"
-
-
-def _sum_as_filed(pairs, concept, end, qtrs):
-    """The filings of these fixtures sign the parts as the map rows do (X255: build_cells signs a sum from them)."""
-    return sum((f.value * _mult(r) for r, f in pairs), Decimal(0))
 
 
 def concept(tag, concept_id, sign=1):
@@ -62,21 +56,22 @@ def test_serve_path_flips_a_single_element_expense_and_keeps_signed_concepts():
         ("us-gaap", "IncomeTaxExpenseBenefit"): {7: fact("-5", 2)},
         ("us-gaap", "NetInt"): {7: fact("-61500000", 3)},
     }
-    cells, _ = build_cells(rows, facts, INFO, {}, {}, sum_of=_sum_as_filed)
+    cells, _ = build_cells(rows, facts, INFO, {}, {})
     by = {c["canonical_concept_id"]: c for c in cells}
     assert by[IE]["value"] == Decimal("61500000")
     assert "polarity_flip" in by[IE]["serve_note"] and "-61500000" in by[IE]["serve_note"]
     assert by[IE]["source_fact_ids"] == [1]  # the raw fact stays the lineage
     assert by[TAX]["value"] == Decimal("-5") and by[TAX]["serve_note"] is None  # a benefit is a real negative
     assert by[NET]["value"] == Decimal("-61500000")  # net interest stays signed
-    cells, _ = build_cells([concept(TAG, IE)], {("us-gaap", TAG): {7: fact("61500000", 1)}}, INFO, {}, {}, sum_of=_sum_as_filed)
+    cells, _ = build_cells([concept(TAG, IE)], {("us-gaap", TAG): {7: fact("61500000", 1)}}, INFO, {}, {})
     assert cells[0]["value"] == Decimal("61500000") and cells[0]["serve_note"] is None
 
 
 @pytest.mark.unit
 def test_a_row_sign_that_already_negates_is_not_flipped_twice():
     cells, _ = build_cells(
-        [concept(TAG, IE, sign=-1)], {("us-gaap", TAG): {7: fact("-61500000", 1)}}, INFO, {}, {}, sum_of=_sum_as_filed)
+        [concept(TAG, IE, sign=-1)], {("us-gaap", TAG): {7: fact("-61500000", 1)}}, INFO, {}, {}
+    )
     assert cells[0]["value"] == Decimal("61500000") and cells[0]["serve_note"] is None
 
 
@@ -86,7 +81,7 @@ def test_a_component_sum_with_minus_weights_keeps_its_computed_sign():
     rows = [comp("A", 1), comp("B", -1)]
     facts = {("us-gaap", "A"): {7: fact("10", 1)}, ("us-gaap", "B"): {7: fact("30", 2)}}
     arcs = {"A-10": {("Capex", "A"), ("Capex", "B")}}
-    cells, _ = build_cells(rows, facts, INFO, arcs, {}, sum_of=_sum_as_filed)
+    cells, _ = build_cells(rows, facts, INFO, arcs, {})
     assert [c["value"] for c in cells] == [Decimal("-20")]
 
 

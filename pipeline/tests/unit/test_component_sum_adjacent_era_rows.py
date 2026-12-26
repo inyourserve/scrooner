@@ -7,17 +7,11 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from scrooner_pipeline.mapper.company_tag_map import _mult
 from scrooner_pipeline.mapper.company_tag_map import Fact, MapRow, build_cells
 
 DA_ID = 31
 INFO = {DA_ID: ("depreciation_and_amortization", "cash_flow")}
 END = date(2018, 1, 28)
-
-
-def _sum_as_filed(pairs, concept, end, qtrs):
-    """The filings of these fixtures sign the parts as the map rows do (X255: build_cells signs a sum from them)."""
-    return sum((f.value * _mult(r) for r, f in pairs), Decimal(0))
 
 
 def _fact(v, i):
@@ -38,7 +32,7 @@ def _world(stub: bool):
         ("us-gaap", "Amort"): {7: _fact("66", 2)},
     }
     arcs = {"A-10": {("P1", "Dep"), ("P2", "Amort")}}
-    return build_cells(rows, facts, INFO, arcs, {}, sum_of=_sum_as_filed)
+    return build_cells(rows, facts, INFO, arcs, {})
 
 
 def test_a_tag_listed_by_two_adjacent_era_rows_counts_once():

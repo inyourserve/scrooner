@@ -7,18 +7,12 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from scrooner_pipeline.mapper.company_tag_map import _mult
 from scrooner_pipeline.mapper.company_tag_map import (
     Fact,
     MapRow,
     _single_source_parts,
     build_cells,
 )
-
-
-def _sum_as_filed(pairs, concept, end, qtrs):
-    """The filings of these fixtures sign the parts as the map rows do (X255: build_cells signs a sum from them)."""
-    return sum((f.value * _mult(r) for r, f in pairs), Decimal(0))
 
 
 def _fact(vid, acc, filed, value):
@@ -92,7 +86,7 @@ def _da(arcs):
         MapRow("us-gaap", "Amort", "CF", "component", None, DA_ID, 1, date(2015, 1, 1), None, "P2"),
     ]
     facts = {("us-gaap", "Dep"): {7: f("700", 1)}, ("us-gaap", "Amort"): {7: f("66", 2)}}
-    return build_cells(rows, facts, DA_INFO, arcs, {}, sum_of=_sum_as_filed)
+    return build_cells(rows, facts, DA_INFO, arcs, {})
 
 
 def test_face_line_sum_without_single_calc_parent_is_served_for_any_concept():
@@ -132,7 +126,7 @@ def _no_gp(revenue, cor, a, b, oi):
         ("us-gaap", "G"): {7: f(b, 5)},
     }
     arcs = {"A-10": {("P1", "M"), ("P2", "G")}}  # no single parent
-    return build_cells(rows, facts, INFO, arcs, {}, sum_of=_sum_as_filed)
+    return build_cells(rows, facts, INFO, arcs, {})
 
 
 def test_opex_without_gross_profit_ties_from_cost_of_revenue_to_operating_income():

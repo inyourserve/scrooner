@@ -8,7 +8,6 @@ from decimal import Decimal
 
 import psycopg
 import pytest
-from scrooner_pipeline.mapper.company_tag_map import _mult
 from scrooner_pipeline.common.authority import latest_eligible
 from scrooner_pipeline.mapper.company_tag_map import Fact, MapRow, build_cells
 from scrooner_pipeline.proof import prove as pv
@@ -21,11 +20,6 @@ REV = 1
 INFO = {REV: ("revenue_sanity_resolved", "income_statement")}
 FY16_END = D(2016, 6, 30)
 OLD, NEW = "SalesRevenueNet", "RevenueFromContractWithCustomerExcludingAssessedTax"
-
-
-def _sum_as_filed(pairs, concept, end, qtrs):
-    """The filings of these fixtures sign the parts as the map rows do (X255: build_cells signs a sum from them)."""
-    return sum((f.value * _mult(r) for r, f in pairs), Decimal(0))
 
 
 def _rows():
@@ -62,7 +56,7 @@ PERIODS = {7: (D(2015, 7, 1), FY16_END, "duration")}
 
 
 def test_mapper_takes_the_latest_filings_print_under_the_tag_its_own_era_uses():
-    cells, _ = build_cells(_rows(), _facts(D(2018, 6, 30)), INFO, {}, {}, PERIODS, sum_of=_sum_as_filed)
+    cells, _ = build_cells(_rows(), _facts(D(2018, 6, 30)), INFO, {}, {}, PERIODS)
     assert [(c["value"], c["source_fact_ids"]) for c in cells] == [
         (Decimal("91154"), [2])
     ]
@@ -74,10 +68,11 @@ def test_a_filing_whose_own_period_is_outside_the_tag_era_is_not_a_candidate():
         _rows()[0],
         MapRow("us-gaap", NEW, "IS", "concept", REV, None, 1, D(2019, 7, 1), None),
     ]
-    cells, _ = build_cells(rows, _facts(D(2018, 6, 30)), INFO, {}, {}, PERIODS, sum_of=_sum_as_filed)
+    cells, _ = build_cells(rows, _facts(D(2018, 6, 30)), INFO, {}, {}, PERIODS)
     assert [c["value"] for c in cells] == [Decimal("85320")]
     cells, _ = build_cells(
-        _rows(), _facts(None), INFO, {}, {}, PERIODS, sum_of=_sum_as_filed)  # unknown period: only the fact's own era
+        _rows(), _facts(None), INFO, {}, {}, PERIODS
+    )  # unknown period: only the fact's own era
     assert [c["value"] for c in cells] == [Decimal("85320")]
 
 
@@ -85,7 +80,7 @@ def test_the_filing_era_never_extends_the_maps_coverage_to_earlier_periods():
     early = Fact(Decimal("5"), 3, D(2014, 6, 30), False, 11, "A-18", D(2018, 8, 3), por=D(2018, 6, 30))
     facts = {("us-gaap", NEW): {8: early}}
     periods = {8: (D(2013, 7, 1), D(2014, 6, 30), "duration")}
-    cells, _ = build_cells(_rows(), facts, INFO, {}, {}, periods, sum_of=_sum_as_filed)
+    cells, _ = build_cells(_rows(), facts, INFO, {}, {}, periods)
     assert cells == []
 
 

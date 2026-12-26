@@ -7,7 +7,6 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from scrooner_pipeline.mapper.company_tag_map import _mult
 from scrooner_pipeline.common.authority import FaceIndex, absent_part_is_zero
 from scrooner_pipeline.mapper.company_tag_map import Fact, MapRow, build_cells
 
@@ -16,11 +15,6 @@ INFO = {DEBT: ("total_debt", "balance_sheet")}
 END = date(2024, 12, 31)
 ACC = "A-10"
 PERIODS = {7: (END, END, "instant")}
-
-
-def _sum_as_filed(pairs, concept, end, qtrs):
-    """The filings of these fixtures sign the parts as the map rows do (X255: build_cells signs a sum from them)."""
-    return sum((f.value * _mult(r) for r, f in pairs), Decimal(0))
 
 
 def _rows(parent="Liabilities"):
@@ -62,7 +56,8 @@ def _build(face, ties, parent="Liabilities", calc_parents=None):
         PERIODS,
         face=face,
         ties=ties,
-        calc_parents=calc_parents, sum_of=_sum_as_filed)
+        calc_parents=calc_parents,
+    )
 
 
 def test_absent_part_is_zero_when_face_omits_it_and_parent_ties():
