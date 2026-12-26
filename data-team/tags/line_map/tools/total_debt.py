@@ -379,6 +379,39 @@ CIP_COMBINED_LB = re.compile(r'(?i)\bdebt\b[^,;]*\band other liabilit\w*[^,;]*\b
 CIP_SPLIT_SEGMENTS = re.compile(r'^ConsolidatedEntities=\w*VariableInterestEntit\w*PrimaryBeneficiary;$')
 
 
+def group_value(dimensioned, tag, col, member):
+    """The one figure of `tag` under the face member (a LegalEntityAxis group column), else None."""
+    vs = {v for coreg, seg, v in dimensioned.get((tag, col), ()) if coreg == member and seg == f'LegalEntity={member};'}
+    return vs.pop() if len(vs) == 1 else None
+
+
+def face_groups(dimensioned, presented, col, liabilities):
+    """The members the statement presents that split the company into columns (Textron Manufacturing and Finance groups): two or
+    more whose total liabilities add up to the consolidated total. A co-registrant subsidiary's liabilities do not add up."""
+    if not liabilities: return []
+    of = {m: group_value(dimensioned, 'Liabilities', col, m) for m in presented}
+    members = sorted(m for m, v in of.items() if v is not None)
+    if len(members) < 2 or abs(sum(of[m] for m in members) - liabilities) > tol(liabilities, liabilities): return []
+    return members
+
+
+def face_segment_columns(cand, dimensioned, members, col):
+    """[(line, why, member, value)] for a balance sheet that prints its debt only in the group columns (no consolidated debt
+    figure): each group gives its claimed lines, or its debt total when that is all it prints; [] when a total and its lines
+    do not tie."""
+    out = []
+    for m in members:
+        got = list({l['tag']: (l, why, m, group_value(dimensioned, l['tag'], col, m)) for l, why in cand
+                    if group_value(dimensioned, l['tag'], col, m) is not None}.values())
+        total = [g for g in got if g[0]['tag'] == 'DebtAndCapitalLeaseObligations']
+        rest = [g for g in got if g not in total]
+        if total and rest:
+            if abs(sum(g[3] for g in rest) - total[0][3]) > tol(total[0][3], *[g[3] for g in rest]): return []
+            got = rest
+        out += got
+    return out
+
+
 def cip_debt_part(dimensioned, col):
     """The debt elements the filing reports at `col` for its consolidated VIEs alone: [(part tag, value)] when they state one figure."""
     hit = sorted((t, seg, v) for (t, d), facts in dimensioned.items() if d == col and DEBT.match(t) and not NOTDEBT.search(t)
@@ -498,7 +531,13 @@ def run(filings, vals, flloc):
             nodes = []; flags = []; lines_of = []; by_member = set(); dashes = []; untied = []; summed = []; whole = False
             # no value: a printed dash (no fact of any kind at the date: zero, doc 02 line-level absence) or a hidden one (member-only
             # facts, or an extract that cannot tell)
-            hidden = lambda l: 'facts' not in f or (l['tag'], col) in seen_facts or (l['tag'], col) in taken
+            liab_now = vv[col].get('Liabilities')
+            if kind == 'own' and any(l['tag'] == 'Liabilities' and l['val'] is not None for l in lines):
+                liab_now = next(l['val'] for l in lines if l['tag'] == 'Liabilities' and l['val'] is not None)
+            groups = face_groups(dimensioned, presented, col, liab_now)
+            # a figure in one of the face's group columns is the line's figure: never read as nothing printed
+            member_valued = lambda l: any(group_value(dimensioned, l['tag'], col, m) for m in groups)
+            hidden = lambda l: 'facts' not in f or (l['tag'], col) in seen_facts or (l['tag'], col) in taken or member_valued(l)
             for l, why in cand:
                 v = l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
                 parts = []
@@ -533,6 +572,16 @@ def run(filings, vals, flloc):
                     nodes.append((t, pv, f"BS R{l['rep']}:{l['ln']}", why + ('' if not l['custom'] else ', custom')
                                   + (', member-only face line: the members the statement presents' if parts else '')))
                     lines_of.append(l['ln'])
+            seg_columns = False
+            if not nodes and not untied:
+                for l, why, m, v in face_segment_columns(cand, dimensioned, groups, col):
+                    seg_columns = True
+                    nodes.append((f"{l['tag']}[LegalEntity={m}]", v, f"BS R{l['rep']}:{l['ln']}", why + f", face column {m}"))
+                    lines_of.append(l['ln'])
+                if seg_columns:
+                    used = {n[0].split('[')[0] for n in nodes}
+                    flags = [x for x in flags if x.split(' ')[0] not in used or not x.endswith('has no value in this column')]
+                    flags.append("sum of the face's group columns, whose total liabilities add up to the consolidated total")
             if whole:
                 printed = lambda t: onbs[t]['val'] if kind == 'own' and t in onbs else vv[col].get(t)
                 untied += [f'{t} does not tie' for t in segment_totals_tie(arcs, {t.split('[')[0] for t, *_ in nodes}, printed,
@@ -700,8 +749,8 @@ def run(filings, vals, flloc):
                                 tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
                                 flags='; '.join(flags + ['cip_combined_line_unsplit: ' + ' | '.join(cip_held)]), fl_loc=loc or ''))
                 continue
-            if not nodes and dashes:   # every claimed line is a printed dash: the debt is zero, not missing
-                nodes = [(l['tag'], D(0), f"BS R{l['rep']}:{l['ln']}", why + ', printed dash') for l, why in dashes[:1]]
+            if not nodes:   # an absent fact is not a printed dash (Dhairya 2026-12-27): zero is served only from a zero fact
+                flags += [f"{l['tag']} has no value in this column" for l, _ in dashes]
             royal = [(t.split('[')[0], v) for t, v, _, why in nodes if SALE_WHY in why]
             if royal:
                 why_not = None
@@ -760,7 +809,7 @@ def run(filings, vals, flloc):
                                 r_pages='', value='', flags='debt_incl_repos (ruling 2026-11-14 d)', fl_loc=loc or ''))
                 continue
             out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col,
-                            status=('component_sum' if len(nodes) > 1 else 'mapped') if nodes else 'not_presented',
+                            status=('component_sum' if len(nodes) > 1 or seg_columns else 'mapped') if nodes else 'not_presented',
                             tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes),
                             r_pages='+'.join(loc_ for _, _, loc_, _ in nodes), value=str(total) if nodes else '', flags='; '.join(flags), fl_loc=loc or ''))
     return out
