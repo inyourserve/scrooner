@@ -1022,3 +1022,67 @@ def test_the_balance_sheet_cash_decides_when_the_face_balances_tie_no_reading():
              bal(restricted, opening, 1015, True), bal(restricted, end, 33609, True),
              bal(_BAL, opening, 1015, False), bal(_BAL, end, 339199, False)]
     assert derived_vintage.net_change(end, y, D(338184), derived_vintage.Source(), facts, 'FY') == (D(338184), None)
+
+
+# ---- readings tried when nothing plainer ties (verify-4) ----
+_AC = 'CashAndCashEquivalentsAtCarryingValue'
+_TOTAL_CASH = 'CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents'
+_DISC = 'NetCashProvidedByUsedInDiscontinuedOperations'
+_VIVK_END = _TOTAL_CASH + 'DisposalGroupIncludingDiscontinuedOperations'
+
+
+def _row(tag, start, end, value, filing=1, ok=True, face=True):
+    return (tag, start, end, D(value), filing, ok, face, True, filing)
+
+
+def test_djco_a_beginning_balance_printed_in_parts_ties():
+    """DJCO FY2025, 0001437749-26-040689 R6: cash 12,986 plus restricted 2,191; ending total 22,838; change 7,661."""
+    y, end, o = date(2024, 10, 1), date(2025, 9, 30), date(2024, 9, 30)
+    facts = [_row(_INCL_R, y, end, 7661000), _row(_AC, o, o, 12986000), _row('RestrictedCashAndCashEquivalents', o, o, 2191000),
+             _row(_TOTAL_CASH, end, end, 22838000)]
+    assert derived_vintage.net_change(end, y, D(7661000), derived_vintage.Source(), facts, 'FY') == (D(7661000), None)
+
+
+@pytest.mark.parametrize('line_tag', [_INCL_R, None], ids=['RENX', 'CCI'])
+def test_discontinued_operations_beside_a_continuing_figure_complete_the_net_change(line_tag):
+    """RENX FY2025 0001213900-26-037999 R7: (581,841) continuing, 408,141 discontinued, cash 227,766 to 54,066.
+    CCI FY2015 0001051470-18-000082 R5: the same with no net-change element, the sections being continuing only."""
+    y, end, o = date(2025, 1, 1), date(2025, 12, 31), date(2024, 12, 31)
+    facts = [_row(_DISC, y, end, 408141), _row(_TOTAL_CASH, o, o, 227766), _row(_TOTAL_CASH, end, end, 54066)]
+    facts += [_row(line_tag, y, end, -581841)] if line_tag else [_row(TOT['cfo'], y, end, -581841)]
+    got = derived_vintage.net_change(end, y, D(-581841), derived_vintage.Source(), facts, 'FY')
+    assert got == (D(-173700), None)
+    no_copy = [(*r[:5], False, *r[6:]) if r[0] == _DISC else r for r in facts]   # no authoritative copy: not served
+    assert derived_vintage.net_change(end, y, D(-581841), derived_vintage.Source(), no_copy, 'FY')[0] is None
+
+
+def test_rei_an_earlier_filing_that_ties_serves_when_the_latest_balances_are_wrong():
+    """REI FY2018: the latest comparative 0001104659-21-037791 R6 repeats the ending cash as the beginning; the original
+    10-K 0001144204-19-011298 prints 15,006,581 to 3,363,726 and the same (11,642,855)."""
+    y, end, o = date(2018, 1, 1), date(2018, 12, 31), date(2017, 12, 31)
+    line = -11642855
+    facts = [_row(_EXCL_R, y, end, line, 1), _row(_AC, o, o, 15006581, 1), _row(_AC, end, end, 3363726, 1),
+             _row(_EXCL_R, y, end, line, 2), _row(_AC, o, o, 3363726, 2), _row(_AC, end, end, 3363726, 2)]
+    none = derived_vintage.Source()
+    assert derived_vintage.net_change(end, y, D(line), none, facts, 'FY') == (D(line), derived_vintage.EARLIER_BADGE)
+    # a latest column that states another figure is a restatement: held
+    other = [r if not (r[0] == _EXCL_R and r[4] == 2) else (*r[:3], D(-9000000), *r[4:]) for r in facts]
+    assert derived_vintage.net_change(end, y, D(line), none, other, 'FY') == _UNTIED
+
+
+def test_vivk_the_ending_total_under_its_second_element_name_ties():
+    """VIVK FY2025 0001829126-26-003530 R6: 3,676,992 to 2,095,896."""
+    y, end, o = date(2025, 1, 1), date(2025, 12, 31), date(2024, 12, 31)
+    facts = [_row(_EXCL_R, y, end, -1581096), _row(_VIVK_END, o, o, 3676992), _row(_VIVK_END, end, end, 2095896),
+             _row(_AC, o, o, 651022), _row(_AC, end, end, 265019)]
+    assert derived_vintage.net_change(end, y, D(-1581096), derived_vintage.Source(), facts, 'FY') == (D(-1581096), None)
+
+
+def test_cnc_a_held_for_sale_reclass_row_stays_undecided():
+    """CNC FY2025 0001071739-26-000049 R9: 3,939 printed, a (138) reclass row, cash 14,156 to 17,957. Held: the
+    held-for-sale cash is added to a beginning balance only, never to the ending one."""
+    y, end, o = date(2025, 1, 1), date(2025, 12, 31), date(2024, 12, 31)
+    facts = [_row(_INCL_R, y, end, 3939), _row(_TOTAL_CASH, o, o, 14156), _row(_TOTAL_CASH, end, end, 17957),
+             _row(_AC, o, o, 14063), _row('RestrictedCashAndCashEquivalents', o, o, 93),   # the parts of 14,156
+             _row('CashAndCashEquivalentsAtCarryingValueHeldForSale', end, end, 138)]
+    assert derived_vintage.net_change(end, y, D(3939), derived_vintage.Source(), facts, 'FY') == _UNTIED

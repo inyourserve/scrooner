@@ -21,6 +21,9 @@ when it equals ending less beginning cash (the line alone, or the line plus an F
 never the element name or the precision). Nothing ties: held net_change_does_not_tie_cash_roll. An older finer figure
 replaces it only when that figure ties its own column and rounds to the latest print at that statement's scale. Without
 the two balances the rules above apply.
+Three readings are tried only when nothing plainer ties: a beginning balance stated in parts (cash, restricted cash,
+held-for-sale cash), discontinued operations printed beside a continuing-operations figure, and, when the latest
+column's own balances tie nothing, the latest earlier filing that ties the same figure (badged).
 Non-authoritative facts are never a value: they only show that a line was printed. A fact counts only when its filing's
 cash-flow statement presents the element (FSN face): an FX or net-change fact that stands in a note or nowhere on the
 statement is neither a value nor a printed line. A year's figure is read from annual filings, never from a 10-Q's alone.
@@ -54,6 +57,9 @@ RESTATED_FLAG = "restated_year="
 MISSING_CODE = "resolver_files_missing"
 MIXED_CODE = "mixed_vintage_inputs"
 EXCLUDES_FX_BADGE = "perimeter:excludes FX effect"
+EARLIER_BADGE = (
+    "as_printed:ties the cash of an earlier filing; the latest filing's balances do not"
+)
 RULE_ID = "serve.source_vintage@1"
 # the metrics and the data points these rules cover (resolve_all.DERIVED_INPUTS)
 METRIC_INPUTS = {
@@ -217,7 +223,28 @@ CASH_BALANCE_TAGS = (
     "CashAndCashEquivalentsAtCarryingValueIncludingDiscontinuedOperations",
     "CashAndDueFromBanks",
     "Cash",
+    # the same total under a second element name (VIVK FY2025)
+    "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsDisposalGroupIncludingDiscontinuedOperations",
 )
+# a beginning balance printed in parts: one cash element plus what the statement adds beside it (DJCO FY2025, AAMI)
+CASH_PARTS = ("CashAndCashEquivalentsAtCarryingValue", "Cash", "CashAndDueFromBanks")
+RESTRICTED_PARTS = (
+    ("RestrictedCashAndCashEquivalents",),
+    ("RestrictedCash",),
+    ("RestrictedCashCurrent", "RestrictedCashNoncurrent"),
+)
+HELD_FOR_SALE_PARTS = (
+    "CashAndCashEquivalentsAtCarryingValueHeldForSale",
+    "DisposalGroupIncludingDiscontinuedOperationCashAndCashEquivalents",
+)
+PART_TAGS = tuple(t for names in RESTRICTED_PARTS for t in names) + HELD_FOR_SALE_PARTS
+BALANCE_TAGS = CASH_BALANCE_TAGS + PART_TAGS
+DISCONTINUED_TOTAL = "NetCashProvidedByUsedInDiscontinuedOperations"
+DISCONTINUED_PARTS = tuple(
+    f"CashProvidedByUsedIn{k}ActivitiesDiscontinuedOperations"
+    for k in ("Operating", "Investing", "Financing")
+)
+DISCONTINUED_TAGS = (DISCONTINUED_TOTAL, *DISCONTINUED_PARTS)
 UNTIED_CODE = "net_change_does_not_tie_cash_roll"
 
 
@@ -323,11 +350,26 @@ class Proof(NamedTuple):
     line: Decimal  # the figure the net-change element holds
     fx: Decimal | None  # the FX figure added to it
     miss: Decimal  # distance from the cash roll
+    discontinued: Decimal | None = None  # the discontinued operations' figure added
 
 
-def _proofs(column: Column, rolls: list[Decimal]) -> list[Proof]:
-    """Every reading of one column that equals ending less beginning cash: each net-change element, alone or plus an FX
-    figure of the column (one element, or all of them: continuing and discontinued)."""
+def _discontinued(column: Column) -> tuple[Decimal, bool] | None:
+    """(discontinued operations' net cash, authoritative) of one column: the total element, else its three parts."""
+    tags = [DISCONTINUED_TOTAL] if DISCONTINUED_TOTAL in column else DISCONTINUED_PARTS
+    found = [
+        (v, column[t][1])
+        for t in tags
+        if t in column and (v := column[t][0]) is not None
+    ]
+    amount = sum((v for v, _ in found), Decimal(0))
+    return (amount, all(ok for _, ok in found)) if amount else None
+
+
+def _figures(
+    column: Column, discontinued: bool
+) -> list[tuple[Decimal, Decimal, Decimal | None, Decimal | None]]:
+    """(value, line, fx, discontinued) of every reading of one column: each net-change element, alone or plus an FX
+    figure of the column (one element, or all of them); with `discontinued`, each of those plus that figure."""
     lines = [
         v
         for t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS
@@ -336,13 +378,24 @@ def _proofs(column: Column, rolls: list[Decimal]) -> list[Proof]:
     fx = [v for t, (v, _, _) in sorted(column.items()) if t.startswith(FX_PREFIX) and v]
     if len(fx) > 1:
         fx.append(sum(fx, Decimal(0)))
+    disc = _discontinued(column) if discontinued else None
+    if discontinued and disc is None:
+        return []
+    extra = None if disc is None else disc[0]
+    return [
+        (line + (amount or 0) + (extra or 0), line, amount, extra)
+        for line in lines
+        for amount in [None, *fx]
+    ]
+
+
+def _proofs(column: Column, rolls: list[Decimal], discontinued: bool) -> list[Proof]:
+    """Every reading of one column that equals ending less beginning cash."""
     found = []
-    for line in lines:
-        for amount in [None, *fx]:
-            value = line if amount is None else line + amount
-            misses = [abs(value - r) for r in rolls if cell_rules.ties(value, r)]
-            if misses:
-                found.append(Proof(value, line, amount, min(misses)))
+    for value, line, amount, disc in _figures(column, discontinued):
+        misses = [abs(value - r) for r in rolls if cell_rules.ties(value, r)]
+        if misses:
+            found.append(Proof(value, line, amount, min(misses), disc))
     return found
 
 
@@ -352,6 +405,31 @@ def _best(proofs: list[Proof]) -> Proof | None:
         return None
     best = min(proofs, key=lambda p: (p.miss, p.fx is not None))
     return best if all(cell_rules.ties(p.value, best.value) for p in proofs) else None
+
+
+def _composite_rolls(
+    closing: dict[str, tuple[Decimal, bool]], opening: dict[str, tuple[Decimal, bool]]
+) -> list[Decimal]:
+    """Ending total less a beginning balance the statement states in parts (only parts it presents)."""
+    stated = {t: v for t, (v, on_face) in opening.items() if on_face}
+    restricted = [
+        sum((stated[t] for t in names if t in stated), Decimal(0))
+        for names in RESTRICTED_PARTS
+        if any(t in stated for t in names)
+    ]
+    held = [stated[t] for t in HELD_FOR_SALE_PARTS if stated.get(t)]
+    starts = set()
+    for tag in CASH_BALANCE_TAGS:
+        if tag not in stated:
+            continue
+        base = stated[tag]
+        adds = [Decimal(0), *restricted] if tag in CASH_PARTS else [Decimal(0)]
+        for add in adds:
+            for hfs in [Decimal(0), *held]:
+                if add or hfs:
+                    starts.add(base + add + hfs)
+    ends = [v for t, (v, _) in closing.items() if t in CASH_BALANCE_TAGS]
+    return [end - start for end in ends for start in starts]
 
 
 def net_change_from_facts(
@@ -375,9 +453,9 @@ def net_change_gated(
     is the difference of two printed year-to-date figures."""
     balances: dict[tuple[int, date], dict[str, tuple[Decimal, bool]]] = {}
     for tag, _, e, v, f, _, face, *_ in facts:
-        if tag in CASH_BALANCE_TAGS and v is not None:
+        if tag in BALANCE_TAGS and v is not None:
             balances.setdefault((f, e), {})[tag] = (v, face is True)
-    facts = [r for r in facts if r[6] is not False and r[0] not in CASH_BALANCE_TAGS]
+    facts = [r for r in facts if r[6] is not False and r[0] not in BALANCE_TAGS]
     annual = {row[:4] for row in facts if row[7]}
     columns: dict[tuple[date, date], dict[int, Column]] = {}
     filed: dict[int, tuple] = {}
@@ -388,37 +466,48 @@ def net_change_gated(
         columns.setdefault((s, e), {}).setdefault(f, {})[tag] = (v, ok, face)
         filed[f] = (when, f)
 
-    def rolls(s: date, e: date, f: int) -> tuple[list[Decimal], list[Decimal]]:
-        """Ending less beginning cash of filing f, per balance element: (from the balances its cash-flow statement
-        presents, from every balance it states). A reading is tried against the first, then the second."""
-        closing = balances.get((f, e), {})
+    def balances_of(
+        s: date, e: date, f: int
+    ) -> tuple[dict[str, tuple[Decimal, bool]], dict[str, tuple[Decimal, bool]]]:
+        """(ending, beginning) balances filing f states for s..e, per element."""
         opening: dict[str, tuple[Decimal, bool]] = {}
         for back in (1, 0, 2, 3):  # the day before the period starts (52-week filers)
             for tag, v in balances.get((f, s - timedelta(days=back)), {}).items():
                 opening.setdefault(tag, v)
+        return balances.get((f, e), {}), opening
+
+    def rolls(s: date, e: date, f: int) -> tuple[list[Decimal], list[Decimal]]:
+        """Ending less beginning cash of filing f, per balance element: (from the balances its cash-flow statement
+        presents, from every balance it states). A reading is tried against the first, then the second."""
+        closing, opening = balances_of(s, e, f)
         found = [
             (closing[t][0] - opening[t][0], closing[t][1] and opening[t][1])
             for t in closing
-            if t in opening
+            if t in opening and t in CASH_BALANCE_TAGS
         ]
         return [roll for roll, on_face in found if on_face], [roll for roll, _ in found]
 
     def readings(column: Column, s: date, e: date, f: int) -> list[Proof]:
         face, every = rolls(s, e, f)
-        return _proofs(column, face) or _proofs(column, every)
+        parts = _composite_rolls(*balances_of(s, e, f))
+        for discontinued in (False, True):
+            for roll in (face, every, parts):
+                if found := _proofs(column, roll, discontinued):
+                    return found
+        return []
 
     def proven(s: date, e: date, order: list[int]) -> Printed | None:
         """The gate. order: the filings that print s..e, latest first. None: the latest column has no cash roll, or it
         states the period only in another currency (the rules without the gate decide)."""
         cols = columns[(s, e)]
         latest = cols[order[0]]
-        roll = rolls(s, e, order[0])[1]
+        roll = rolls(s, e, order[0])[1] or _composite_rolls(
+            *balances_of(s, e, order[0])
+        )
         stated = [t for t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS if t in latest]
         if not roll or all(latest[t][0] is None for t in stated):
             return None
         best = _best(readings(latest, s, e, order[0]))
-        if best is None:
-            return Printed(None, UNTIED_CODE, None, None)
         opening = s - timedelta(days=1)
         scale = _scale(
             [v for v, _, _ in latest.values() if v is not None]
@@ -428,14 +517,28 @@ def net_change_gated(
                 for v, _ in balances.get((order[0], day), {}).values()
             ]
         )
-        for f in order[1:]:
-            older = _best(readings(cols[f], s, e, f))
-            if older is None or older.value == best.value:
-                continue
-            finer = _rounding(older.value) < _rounding(best.value)
-            if not finer or abs(older.value - best.value) * 2 > scale:
-                break  # restated since, or the same figure no finer
-            best = older
+        badge = None
+        if (
+            best is None
+        ):  # the latest column's balances tie nothing: an earlier filing that ties the same figure
+            older = next(
+                (p for f in order[1:] if (p := _best(readings(cols[f], s, e, f)))), None
+            )
+            stated_now = [v for d in (False, True) for v, *_ in _figures(latest, d)]
+            if older is None or not any(
+                abs(older.value - v) * 2 <= scale for v in stated_now
+            ):
+                return Printed(None, UNTIED_CODE, None, None)
+            best, badge = older, EARLIER_BADGE
+        else:
+            for f in order[1:]:
+                older = _best(readings(cols[f], s, e, f))
+                if older is None or older.value == best.value:
+                    continue
+                finer = _rounding(older.value) < _rounding(best.value)
+                if not finer or abs(older.value - best.value) * 2 > scale:
+                    break  # restated since, or the same figure no finer
+                best = older
         backed = [
             (t, v)
             for column in cols.values()
@@ -456,11 +559,18 @@ def net_change_gated(
         # FY2022) or a cited face line states it
         held_elsewhere = (s, e) == (start, end) and best.value in cited | {summed}
         if best.value not in lines and not held_elsewhere:
+            discontinued = {
+                d[0] for c in cols.values() if (d := _discontinued(c)) and d[1]
+            }
             if best.line not in lines:
                 return Printed(None, NOT_AUTHORITATIVE_CODE, None, None)
-            if best.fx is None or best.fx not in fx:
+            if best.fx is not None and best.fx not in fx:
                 return Printed(None, FX_NOT_AUTHORITATIVE_CODE, None, None)
-        return Printed(best.value, None, None, None)
+            if (
+                best.discontinued is not None and best.discontinued not in discontinued
+            ) or (best.fx is None and best.discontinued is None):
+                return Printed(None, NOT_AUTHORITATIVE_CODE, None, None)
+        return Printed(best.value, badge, None, None)
 
     def printed(s: date, e: date) -> Printed | None:
         """The latest print of s..e; None: no filing prints a line."""
@@ -535,13 +645,15 @@ def net_change_gated(
                 if year.value is None or nine.value is None:
                     hit = Printed(None, year.code or nine.code, None, None)
                 else:
-                    hit = Printed(year.value - nine.value, None, None, None)
+                    hit = Printed(
+                        year.value - nine.value, year.code or nine.code, None, None
+                    )
                 gated = (s, end) in gates and prior in gates
                 break
     if hit is not None:
         if hit.value is None:
             return None, hit.code, gated
-        return hit.value, None, gated
+        return hit.value, hit.code, gated  # the code of a served figure is its badge
     shown = any(
         row[3] and row[0].startswith(FX_PREFIX) and row[2] == end for row in facts
     )
@@ -564,10 +676,24 @@ def net_change_gated(
             continue
         if any(cell_rules.ties(summed, r) for r in roll):
             return summed, badge, True
-        for t, (v, _, _) in column.items():
-            if t.startswith(FX_PREFIX) and v and v in column_fx:
-                if any(cell_rules.ties(summed + v, r) for r in roll):
-                    return summed + v, None, True
+        added = [
+            v
+            for t, (v, _, _) in column.items()
+            if t.startswith(FX_PREFIX) and v and v in column_fx
+        ]
+        for v in added:
+            if any(cell_rules.ties(summed + v, r) for r in roll):
+                return summed + v, None, True
+        # sections of continuing operations only: the discontinued figure completes them (CCI FY2015)
+        disc = _discontinued(column)
+        if disc and disc[0] in {
+            d[0]
+            for c in columns[(start, end)].values()
+            if (d := _discontinued(c)) and d[1]
+        }:
+            for v in [Decimal(0), *added]:
+                if any(cell_rules.ties(summed + disc[0] + v, r) for r in roll):
+                    return summed + disc[0] + v, None, True
         return None, UNTIED_CODE, True
     return summed, badge, False
 
