@@ -1320,6 +1320,70 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
     )
 
 
+SEGMENT_AXES = ("BusinessSegments=", "BusinessSectors=")
+
+
+def segment_parts_tie(shown: Shown, p: Proof, structure: FilingStructure) -> Proof:
+    """Rule segment_parts_tie (Dhairya / Ritwik ruling 2026-12-26): a sum of business-segment lines is PROVEN only when
+    it ties to a total the filing prints. The parts always add up to the shown value (they are what was summed), so a
+    face that presents a debt line per segment and no total for it (PACCAR, Lennar) is served as derived and stays
+    UNCHECKED. A tie: a calc group holding the line whose parent has a value equal to the sum of its children (each
+    child its printed value, else the sum of its own segment parts, else nil)."""
+    claim = shown.claim
+    if claim is None or p.verdict != PROVEN:
+        return p
+    split: dict[str, list[tuple[int, str]]] = {}
+    for sign, part in claim.parts:
+        tag, segs = split_part(part)
+        if any(a in segs for a in SEGMENT_AXES):
+            split.setdefault(tag, []).append((sign, segs))
+    if not split:
+        return p
+    st = structure.filing(p.position_accession) or structure
+    ddate, qtrs = _column(shown)
+    sums: dict[str, Decimal] = {}
+    for tag, members in split.items():
+        for sign, segs in members:
+            nv = find_value_dim(st, tag, ddate, qtrs, "money", segs)
+            if nv is not None:
+                sums[tag] = sums.get(tag, Decimal(0)) + sign * nv.value
+    ties: dict[str, str] = {}
+    for tag in split:
+        for parent in sorted(st.calc_parents.get(tag, ())):
+            total = find_value(st, parent, ddate, qtrs, "money")
+            if total is None:
+                continue
+            for kids in st.calc_groups.get(parent, {}).values():
+                if tag not in [c for c, _ in kids]:
+                    continue
+                got = Decimal(0)
+                slack = _half_unit(total, shown)
+                for child, negative in kids:
+                    nv = find_value(st, child, ddate, qtrs, "money")
+                    if nv is not None:
+                        slack += _half_unit(nv, shown)
+                    v = nv.value if nv is not None else sums.get(child, Decimal(0))
+                    got += -v if negative else v
+                if abs(got - total.value) <= slack:
+                    ties[tag] = parent
+    if set(ties) == set(split):
+        p.checks["segment_parts_tie"] = {"status": "pass", "ties_to": ties}
+        return p
+    untied = sorted(set(split) - set(ties))
+    p.verdict, p.reason_code = UNCHECKED, None
+    p.checks["segment_parts_tie"] = {"status": "unchecked", "untied": untied}
+    p.reason_text = (
+        f"derived: the sum of the business-segment lines {untied} ties to no total the filing prints, so it "
+        "is served as derived and not proven"
+    )
+    return p
+
+
+def _half_unit(v: NumValue, shown: Shown) -> Decimal:
+    exp = -v.dcml if v.dcml is not None else shown.presentation_scale
+    return Decimal("0.5") * Decimal(10) ** exp
+
+
 def stated_zero_problem(shown: Shown) -> str | None:
     """Why a stated_zero cell is not proven, or None. It needs the value 0 and the exact quote, the section locator, the
     accession and a quote_period that is the cell's own period (a zero inferred from silence, or a sentence about
@@ -1572,7 +1636,7 @@ def _prove_cell(
         return p
     claim = shown.claim
     if claim is not None and claim.kind == "component":
-        return prove_component(shown, structure, p)
+        return segment_parts_tie(shown, prove_component(shown, structure, p), structure)
     if _note_only(shown) or _note_fact_claim(shown, structure):
         return prove_note(shown, structure, p)
     cls = unit_class(shown.data_point_name)

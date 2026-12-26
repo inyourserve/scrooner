@@ -117,9 +117,16 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # resolver_beats_combined v7 (load_shown reads source fact periods). Outside their owners only the call sites and the
 # Shown.computed_source field changed; no verdict a rule does not select.
 # 2026-12-26 (merge of the two re-pins above): the combined tree of both; same floor, no new rule.
-PINNED_HASH = "aa124126f707f8e1dfb44e56093eb71feef31e3fb23cf59dc99fe020fe153b39"
+# 2026-12-26 (segment lines ruling): re-pinned at the same floor; prove.py gains the SEGMENT_AXES constant and the call site of
+# the new rule segment_parts_tie in _prove_cell. It changes only PROVEN business-segment sums with no printed total to tie to
+# (legacy_version 0: the rule-scoped re-prove selects exactly the segment claims).
+PINNED_HASH = "c2fc4027c48d0a044d00cf0b8893c5250f2bef2fe7f51810084c9debddcd2daa"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "segment_parts_tie": (
+        1,
+        "de1ae34d942cd2260a03e0a378fd3f3bb1337dbb563784975acebf36e95b40c6",
+    ),
     "filer_calc_omits_face_line": (
         1,
         "ee71d801e8893272f9f05556654ffba49978c9acc25942080131d5aaaea0b725",
@@ -277,6 +284,7 @@ RULE_VERSIONS = {
     "identity_face_operating_items": 1,
     "component_part_not_presented": 1,
     "derived_parts": 1,
+    "segment_parts_tie": 1,
 }
 
 

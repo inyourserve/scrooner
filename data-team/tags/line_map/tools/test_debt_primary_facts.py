@@ -96,3 +96,14 @@ def test_segment_lines_the_statement_presents_stand_as_printed():
                          if len(x) == 6 and x[4] == f'BusinessSegments={m};ConsolidationItems=OperatingSegments;')
     r = _own(f)
     assert D(r['value']) == D('138092000000'), (r['value'], r['flags'])
+
+
+def test_paccar_segment_lines_with_no_printed_total_are_derived_from_their_cited_parts():
+    r = _own(FX['PCAR_2023'])   # 0000950170-24-017900: Financial Services 'Commercial paper and bank loans' and 'Term notes'
+    assert r['status'] == 'component_sum' and D(r['value']) == D('14236900000'), (r['value'], r['flags'])
+    for part in ('CommercialPaperAndBankLoans[BusinessSegments=FinancialServices]=5609900000',
+                 'NotesPayable[BusinessSegments=FinancialServices]=8624600000', 'FinanceLeaseLiability=2400000'):
+        assert part in r['parts']
+    assert r['r_pages'].count('BS R') == 2 and 'sum of segments' not in r['flags']
+    badge = badge_for('total_debt', 'general', dict(decision=r['status'], flags=r['flags']))
+    assert badge == 'derived:sum(printed debt lines)+finance_leases'
