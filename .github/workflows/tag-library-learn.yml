@@ -83,10 +83,12 @@ jobs:
       - name: Learn from the filings
         run: python3 data-team/tags/library/learn_from_filings.py out
       - name: Pattern detectors (resolver + export detectors; FSN patterns keep their last --live hits)
-        run: python3 data-team/tags/library/pattern_detectors.py > out/pattern-summary.txt
+        run: |
+          python3 data-team/tags/library/pattern_detectors.py > out/pattern-summary.txt
           cat out/pattern-summary.txt
       - name: Rebuild the library
-        run: python3 data-team/tags/library/build_library.py > out/library-summary.json
+        run: |
+          python3 data-team/tags/library/build_library.py > out/library-summary.json
           cat out/library-summary.json
       - name: Library tests
         run: |

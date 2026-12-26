@@ -25,9 +25,6 @@ import psycopg
 
 from .worker import _merge_versions as _merge_items, has_flag
 from .store import (
-    ANNUAL_EXISTS,
-    ANNUAL_FORMS,
-    ANNUAL_SINCE,
     NO_ANNUAL,
     DEFAULT_FROM_STAGE,
     INFRA_ERROR_CLASSES,
@@ -224,9 +221,9 @@ def unblock_ingested(conn: psycopg.Connection) -> int:
     if conn.execute("select to_regclass('fsn.filing')").fetchone()[0] is None:
         return 0
     return conn.execute(
-        "update ops.work_item w set status = 'pending', last_error = null, updated_at = now() "
-        "where w.status = 'blocked_on_ingest' and " + ANNUAL_EXISTS.format(cik="w.cik"),
-        (list(ANNUAL_FORMS), ANNUAL_SINCE),
+        "update ops.work_item set status = 'pending', last_error = null, updated_at = now() "
+        "where status = 'blocked_on_ingest' and cik = any(%s)",
+        (sorted(annual_ciks(conn)),),
     ).rowcount
 
 
@@ -239,8 +236,8 @@ def reblock_without_annual(conn: psycopg.Connection) -> int:
     return conn.execute(
         "update ops.work_item w set status = 'blocked_on_ingest', last_error = %s, updated_at = now() "
         "where (w.status = 'blocked_on_resolver' or (w.status = 'blocked_on_ingest' and w.last_error is null)) "
-        "and not " + ANNUAL_EXISTS.format(cik="w.cik"),
-        (NO_ANNUAL, list(ANNUAL_FORMS), ANNUAL_SINCE),
+        "and not (w.cik = any(%s))",
+        (NO_ANNUAL, sorted(annual_ciks(conn))),
     ).rowcount
 
 
