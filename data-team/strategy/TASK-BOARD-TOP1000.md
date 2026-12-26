@@ -18,8 +18,9 @@ States: **done** = verified and on main or applied; **wip** = being built, evide
 
 ## Certification follow-ups, 2026-12-26 (Ritwik rulings on the certified_guard review)
 
-- **not started**: canary and coverage-summary "certified" move to the shared `certification/cert_state.py` rule (latest certificate present, sha12 matches registry coverage_sha256, cells not invalidated). Must land before any "certified" number appears in the product or a public report; until then the only valid source is the orchestrator headline (certified / partially certified / withdrawn / PASS without a loaded certificate). Owner: the certified-guard engineer agent (Current project status session); reviewer Ritwik.
-- **not started**: restore only the held cells when a held cell regresses (today the restore is whole-company, which also rolls back changes to withdrawn cells for one cycle). Owner: same; reviewer Ritwik.
+- **wip (branch `work/cert/cert-state-followups`, not merged; reviewer Ritwik)**: coverage-summary and daily-drill "certified" read `certification/cert_state.py`; the canary reads the summary column. After merge run `top100-coverage-hourly` once, or a canary compare can block on a stale "yes".
+- **wip (same branch)**: the certified guard restores only the regressed cells' rows; if the guard still fails afterwards it restores the company's rows (as before) and says so in the flow log.
+- **wip (same branch)**: automatic certify request for a withdrawn company that passes the mechanical re-check (conditions a-e: never restore, one open request, none while the latest row is FAIL, gate failure loud). Runs under `CERT_WITHDRAWAL_APPLY`.
 - **blocked on Ritwik's review of items b-d**: per-cell withdrawal (`work/cert/per-cell-withdrawal`, 46a998f2b plus b-d fixes on top of a1e95325d). Target before Sunday 2026-12-27 20:00Z; if it misses, Monday's run withdraws company-wide.
 
 ## One selector follow-ups, 2026-12-26 (Dhairya; owner: the X87 one-path engineer agent, Current project status session)

@@ -73,9 +73,9 @@ from scrooner_pipeline.common.company_filings import (
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.common.verifier_verdicts import (
     CERT_REGISTRY,  # noqa: F401 -- re-exported: certified_guard reads it from here
-    load_verifier_verdicts,
 )
 from scrooner_pipeline.certification import display_cert as dc
+from scrooner_pipeline.certification.cert_state import company_states, pass_coverage
 from scrooner_pipeline.mapper import cell_rules as cr
 from scrooner_pipeline.mapper import comparative_guard as cg
 from scrooner_pipeline.mapper import hide_audit as ha
@@ -3664,12 +3664,12 @@ def summarize(
     companies: list[Company],
     notes: dict[int, str],
     as_of: str,
-    verdicts: dict[str, str] | None = None,
+    certified: Collection[int] = (),
 ) -> list[dict[str, Any]]:
     """One summary line per company. gate_ready is the top100-flow MECHANICAL gate (shown cells, 0 OPEN, 0 pageless,
-    0 blank parts); verifier_certified is the verifier's certificate (latest registry.csv verdict PASS). They are
-    different claims and never merged (MA 2026-11-21)."""
-    verdicts = verdicts or {}
+    0 blank parts); verifier_certified is "yes" for the company ids in `certified`, those whose certificate stands
+    (certification/cert_state.py: the headline's "certified", never a partial or withdrawn one). They are different
+    claims and never merged (MA 2026-11-21)."""
     if any("display" not in r for r in rows):
         apply_display(rows)
     by: dict[int, dict[str, int]] = defaultdict(lambda: dict.fromkeys(CLASSES, 0))
@@ -3734,9 +3734,7 @@ def summarize(
                 and dd["pageless_shown"] == 0
                 and dd["parts_blank_shown"] == 0
                 else "no",
-                "verifier_certified": "yes"
-                if verdicts.get(c.ticker) == "PASS"
-                else "no",
+                "verifier_certified": "yes" if c.company_id in certified else "no",
                 "pct_proven_plus_reason": f"{100 * (t['PROVEN'] + t['REASON'] + t['DERIVED']) / total:.1f}"
                 if total
                 else "",
@@ -4580,7 +4578,9 @@ def preflight(
     )
     load_lookup()
     load_fix_pages(reads_dir)
-    load_verifier_verdicts()
+    pass_coverage(
+        CERT_REGISTRY
+    )  # an unreadable registry refuses here, not after the rewrite
     for c in companies:
         company_template(reads_dir, c.ticker)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -4627,6 +4627,9 @@ def main(
             if quarters
             else []
         )
+        states = company_states(
+            conn, {c.company_id: c.ticker for c in companies}, CERT_REGISTRY
+        )
     as_of = now.strftime("%Y-%m-%dT%H:%MZ")
     if quarters:
         qs = quarter_summary(qrows)
@@ -4634,7 +4637,13 @@ def main(
             f"quarter grain: {len(qrows)} cells, {sum(1 for r in qrows if r['display'] == SHOWN_VALUE)} shown; {qs}"
         )
     _display_state(rows + qrows, out_cells, now, write_display_state)
-    summary = summarize(rows, companies, notes, as_of, load_verifier_verdicts())
+    summary = summarize(
+        rows,
+        companies,
+        notes,
+        as_of,
+        {cid for cid, st in states.items() if st.state == "certified"},
+    )
     write_csv(out_dir / "top100-coverage.csv", rows, CSV_COLUMNS)
     if quarters:
         write_csv(
