@@ -37,13 +37,17 @@ REPO = re.compile(r'^(FederalFundsPurchased\w*|SecuritiesSoldUnderAgreementsToRe
 # Sales of future revenue are IN total_debt, badged with the line (doc 02, Dhairya ruling 2026-12-26; ASC 470-10; replaces the X208
 # hold): royalty-sale, revenue-interest and royalty-financing liabilities. The line's label or element names it; a royalty the company
 # owes as an expense, a royalty receivable or asset, or a line the filer books as deferred revenue (ASC 606) is not this.
+# Only ASC 470-10 liabilities count (Dhairya ruling 2026-12-26): the filer accounts for the sale as debt and accrues imputed interest,
+# so the line is worded as a liability, financing, obligation, debt or payable; a deferred gain on a royalty or stream sale is not
+# debt (HYMC 'Deferred gain on sale of royalty', a perpetual royalty).
 ROYALTY_SALE = re.compile(r'(?i)SaleOfFuture(Royalt|Revenue)|sales? of (the )?(future )?(royalt|revenues?\b)|revenue[- ]?interest[- ]?(financing|liabilit|purchase)|royalty[- ](interest[- ])?(financing|monetization)')
-NOT_ROYALTY_SALE_LB = re.compile(r'(?i)\b(receivables?|assets?|accrued|royalties payable|interest (payable|expense)|expense)\b|^\W*((current|non-?current) (portion of )?)?deferred (\w+ )?(revenue|income)')
+NOT_ROYALTY_SALE_LB = re.compile(r'(?i)\b(receivables?|assets?|accrued|royalties payable|interest (payable|expense)|expense)\b|^\W*((current|non-?current) (portion of )?)?deferred (\w+ )?(revenue|income)|deferred (\w+ )?gain|gain on (the )?sale')
+ASC470_LB = re.compile(r'(?i)liabilit|financ|obligation|debt|borrow|payable')
 SALE_WHY = 'sale of future revenue'
 
 
 def royalty_sale_debt(lb, tag):
-    return bool(ROYALTY_SALE.search(tag + ' ' + lb)) and not NOT_ROYALTY_SALE_LB.search(lb)
+    return bool(ROYALTY_SALE.search(tag + ' ' + lb) and ASC470_LB.search(lb)) and not NOT_ROYALTY_SALE_LB.search(lb)
 LABEL_DEBT = re.compile(r'(?i)\b(debt|borrowings|notes payable|commercial paper|term loans?|senior notes|bonds payable|finance lease|capital lease)\b')
 # a label that names a debt word is a whole debt line ('Long-term debt and lease obligations', ABBV/CAT/BAX), never lease-only
 DEBT_WORD_LB = re.compile(r'(?i)\b(debt|notes?|borrowings?|loans?)\b')
@@ -204,6 +208,39 @@ def perimeter_flags(flags):
     return [x.strip() for x in (flags or '').split(';') if x.strip().startswith('perimeter:includes ')]
 
 
+# A total holding a sale-of-future-revenue liability was never served before 2026-12-26 (X208 held it), so it is served only when
+# the face leaves no debt line out: a debt-captioned liability line (custom credit facility, convertible notes) or a combined
+# operating-and-finance lease line with no finance lease in the total holds the cell. It is never served short.
+UNCLAIMED_DEBT_LB = re.compile(r'(?i)\b(debt|debentures?|borrowings?|convertible|credit (facilit(y|ies)|agreements?|lines?)|lines? of credit|loans?|notes? payable|'
+                               r'promissory|senior notes|notes,? net|bonds|financing|mortgages?)\b')
+NOT_UNCLAIMED_DEBT_LB = re.compile(r'(?i)\b(total|interest|accrued|derivatives?|warrants?|deferred|receivables?|preferred|equity|operating|issuance|guarantee\w*|commitments?|'
+                                   r'deposits?|held for sale|accounts payable)\b')
+FINANCE_LEASE_LINE = re.compile(r'(?i)OperatingAndFinanceLease|FinanceAndOperatingLease|FinanceLease|CapitalLease|(finance|capital|financing) lease')
+
+
+def descendants(arcs, tags, onbs):
+    """The calc descendants of the claimed face lines: already inside the total."""
+    seen, todo = set(), list(tags)
+    while todo:
+        for c, _ in (children(arcs, todo.pop(), onbs) or []):
+            if c not in seen: seen.add(c); todo.append(c)
+    return seen
+
+
+def debt_lines_left_out(lines, value_of, nodes, has_dims):
+    """Labels of the unclaimed liability lines that are debt by caption (or a finance lease beside none in the total).
+    `lines` are the liability lines not considered by any claim; a line with no value counts only when the extract carries no dims."""
+    has_lease = any('Lease' in t for t, *_ in nodes)
+    out = []
+    for l in lines:
+        v = value_of(l)
+        if l['tag'].endswith(('Abstract', 'Member')) or v == 0 or (v is None and has_dims): continue
+        lb = NET_OF_DEBT_COSTS.sub(' ', LABEL_NOISE.sub(' ', l['lb']))
+        if not has_lease and FINANCE_LEASE_LINE.search(l['tag'] + ' ' + l['lb']): out.append(l['lb'])
+        elif UNCLAIMED_DEBT_LB.search(lb) and not NOT_UNCLAIMED_DEBT_LB.search(lb): out.append(l['lb'])
+    return out
+
+
 def current_by_label(nodes):
     """A node claimed by its label (face_borrowing) that is a current debt line, by its element or its own words."""
     return any(why.startswith((BY_LABEL, BY_TAXONOMY)) and (re.search(r'Current(?!And)', t) and 'Noncurrent' not in t
@@ -265,6 +302,7 @@ def run(filings, vals, flloc):
             if (a_ln < l['ln'] < liab_ln and not l['tag'].endswith(('Abstract', 'Member')) and vie_debt(l['lb'])
                     and not REPO.match(l['tag']) and l['tag'] not in {x['tag'] for x, _ in cand}):
                 cand.append((l, f"X238: consolidated VIE or securitization borrowing ('{l['lb']}')"))
+        considered = {l['ln'] for l, _ in cand}
         # a debt total whose calc children include fed funds purchased / repos (COF 'Total other debt'): its other children
         # replace it when every child is printed on the face; when the repo part is not printed separately, the line is combined
         onbs0 = {l['tag']: l for l in lines if l['val'] is not None}
@@ -468,6 +506,15 @@ def run(filings, vals, flloc):
             face_lb = {f"BS R{l['rep']}:{l['ln']}": l['lb'] for l, _ in cand}
             badged = [n for t, _, loc_, _ in nodes if loc_ in face_lb and (n := badge_name(face_lb[loc_], t))]
             if badged: flags.append(vie_badge(badged))
+            if any(SALE_WHY in why for _, _, _, why in nodes):
+                inside = descendants(arcs, {t.split('[')[0] for t, *_ in nodes}, onbs)
+                left = debt_lines_left_out([l for l in region if a_ln < l['ln'] < liab_ln and l['ln'] not in considered and l['tag'] not in inside],
+                                           lambda l: l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag']), nodes, 'dims' in f)
+                if left:
+                    out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
+                                    tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
+                                    flags='; '.join(flags + ['debt_incomplete_beside_royalty_sale: ' + ' | '.join(left)]), fl_loc=loc or ''))
+                    continue
             if repo_comb:
                 out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
                                 tags='+'.join(l['tag'] for l in repo_comb), parts='; '.join(f"{l['tag']} [BS R{l['rep']}:{l['ln']} holds fed funds purchased / repos with other borrowings]" for l in repo_comb),

@@ -67,3 +67,32 @@ def test_the_taxonomy_path_keeps_the_borrowing_exclusions():
     for change in (dict(custom=True), dict(lb='Accrued interest and other'), dict(tag='OperatingLeaseLiabilityNoncurrent'),
                    dict(tag='SecuritiesSoldUnderAgreementsToRepurchase'), dict(tag='OtherLiabilitiesNoncurrent'), dict(tag='BankOverdrafts', lb='Book overdraft')):
         assert not total_debt.rollup_borrowing(dict(line, **change)), change
+
+
+def test_mnkd_2023_is_held_while_credit_facility_and_convertible_note_lines_are_unclaimed():
+    r = _own('MNKD')   # 0000950170-24-021423 R3 (FILING-CHECKED): 518,637 thousand; without the three lines 476,789
+    assert r['status'] == 'combined' and r['value'] == ''
+    left = r['flags'].split('debt_incomplete_beside_royalty_sale: ')[1]
+    assert all(x in left for x in ('Midcap credit facility - current', 'Midcap credit facility - long term', 'Mann Group convertible note'))
+    assert 'Accrued interest' not in left
+
+
+def test_cytk_2019_is_held_while_the_convertible_notes_line_is_unclaimed():
+    r = _own('CYTK')   # 0001564590-20-008694 R2 (FILING-CHECKED): 272,533 thousand; without the convertible notes 188,328
+    assert r['value'] == '' and r['flags'].endswith('debt_incomplete_beside_royalty_sale: Convertible notes, net')
+
+
+def test_rare_2020_serves_with_its_finance_lease_and_is_held_without_it():
+    r = _own('RARE')   # 0001564590-21-005610 R2 + R65 (FILING-CHECKED): royalty 335,665 + finance leases 1,161 thousand
+    assert D(r['value']) == D('336826000')
+    f = json.load(open(os.path.join(HERE, 'fixture_royalty_sale_debt.json')))['RARE']
+    rows = total_debt.run([f], [dict(cik=f['cik'], a=f['a'], p=f['p'], vals='')], {})
+    r = next(x for x in rows if x['column'] == 'own')
+    assert r['value'] == '' and 'debt_incomplete_beside_royalty_sale: Lease liabilities' in r['flags']
+
+
+def test_hymc_deferred_gain_on_a_royalty_sale_is_not_debt():
+    r = _own('HYMC')   # 0001718405-24-000012 R3 + R22 (FILING-CHECKED): debt 2,330 + 142,617; perpetual royalty sale, deferred gain 29,839
+    assert D(r['value']) == D('144947000') and 'DeferredGainOnSaleOfRoyalty' not in r['tags']
+    for lb in ('Deferred gain on sale of royalty', 'Gain on sale of royalty', 'Sale of royalty'):
+        assert not total_debt.royalty_sale_debt(lb, 'DeferredGainOnSaleOfRoyaltyNoncurrent'), lb
