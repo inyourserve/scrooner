@@ -1258,6 +1258,9 @@ def test_sync_on_an_autocommit_connection_uses_real_transactions(
             owner_lane="proof",
         )
         monkeypatch.setattr(eq, "build", lambda *a, **k: [row])
+        # one company, so the display orphan check runs a batch (it sets a local timeout too)
+        real = eq.orphan_sync
+        monkeypatch.setattr(eq, "orphan_sync", lambda c, ids, d: real(c, [1], d))
         if fail:
 
             def boom(*a, **k):
