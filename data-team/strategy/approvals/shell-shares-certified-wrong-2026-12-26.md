@@ -49,5 +49,5 @@ Ruling:
 - A loan or promissory note payable is borrowing. doc 02 excludes neither related-party nor non-interest-bearing notes from total_debt, so "not presented" is false. That is a hidden-row FAIL, as with ALOV.
 - If a later definition ruling excludes sponsor notes from total_debt, the cell should still show 0 or "none by definition" with that reason, not "not presented". The fix is the total-debt-classes branch (work/de/total-debt-classes, X238), with GIX and HCIC as fixtures.
 - GIX current_liabilities, hidden: NOT a FAIL. The face prints the caption but no subtotal, and the 175,592 is only implied by the working-capital deficit. The printed-total rule does not oblige us to serve an unprinted subtotal. A derived value with a derived badge would be acceptable at re-certification.
-- Evidence: preparer FILING-CHECKED. The approver's own re-read of HCIC R2 did not complete (SEC fetch timed out); the verdict rests on the preparer's check.
+- Evidence: preparer FILING-CHECKED. The approver re-read HCIC R2 through the shared limiter (the fetch finished late): under Current liabilities, Related Party [Member], it prints "Promissory note - related party $ 16,000".
 - Headline: 0 / 4797. DB invalidation of all eight (CCXI, MMTX, SVAQ, MKLY, AEXA, RNGT, GIX, HCIC) needs the founder's typed words.
