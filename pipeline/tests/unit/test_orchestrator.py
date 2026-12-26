@@ -3756,7 +3756,7 @@ def test_connect_retries_a_connection_error_a_bounded_number_of_times(
 
     monkeypatch.setenv("DATABASE_URL", "postgresql://x/y")
     monkeypatch.delenv("SCROONER_DATABASE_URL", raising=False)
-    monkeypatch.setattr(cli.psycopg, "connect", fake)
+    monkeypatch.setattr(cli, "open_connection", fake)
     monkeypatch.setattr(cli.time, "sleep", waits.append)
     if failures == 2:
         assert isinstance(cli.connect(7), C)
