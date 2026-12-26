@@ -499,6 +499,22 @@ class Finding:
     settled: dck.Read | None = None
 
 
+def locator_gaps(
+    accession: str, r_page: str, parts: tuple, derived_quarter: bool
+) -> list[str]:
+    """Why a shown value cannot be traced to its filing: a missing accession or R page, of the cell or of a part (a quarter
+    derived by subtraction names filings only). One rule for the certificate gate and the coverage export."""
+    out = []
+    if not accession or not (r_page or derived_quarter):
+        out.append("shown cell has no accession or R page")
+    out += [
+        f"part {p.tag} has no accession or R page"
+        for p in parts
+        if not p.accession or not (p.r_page or derived_quarter)
+    ]
+    return out
+
+
 def gate(cells: list[Cell]) -> list[Finding]:
     out = []
     shown_rows = {c.data_point for c in cells if c.display == SHOWN}
@@ -512,22 +528,12 @@ def gate(cells: list[Cell]) -> list[Finding]:
         elif c.display == SHOWN:
             if c.value is None:
                 out.append(Finding("gate", *c.key, "FAIL", "shown cell has no value"))
-            if not c.accession or not (c.r_page or c.derived_quarter):
-                out.append(
-                    Finding(
-                        "gate", *c.key, "FAIL", "shown cell has no accession or R page"
-                    )
+            out += [
+                Finding("gate", *c.key, "FAIL", why)
+                for why in locator_gaps(
+                    c.accession, c.r_page, c.parts, c.derived_quarter
                 )
-            for p in c.parts:
-                if not p.accession or not (p.r_page or c.derived_quarter):
-                    out.append(
-                        Finding(
-                            "gate",
-                            *c.key,
-                            "FAIL",
-                            f"part {p.tag} has no accession or R page",
-                        )
-                    )
+            ]
             if (
                 c.parts
                 and c.value is not None
