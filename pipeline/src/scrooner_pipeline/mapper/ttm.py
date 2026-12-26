@@ -715,16 +715,17 @@ def _ttm_margin_perimeter(
     """(numerator, blank reason, badge) for one TTM margin (mapper/perimeter.py): no window spanning two bases, and net
     income on the revenue's perimeter."""
     if not numerator_name.startswith("net_income"):
-        return numerator, facts.window_reason(numerator_ids + revenue_ids), None
+        ids = numerator_ids + revenue_ids
+        return numerator, facts.window_reason(ids), facts.window_badge(ids)
     if len(facts.basis(revenue_ids)) > 1:
         return None, perimeter.MIXED_WINDOW, None
     if facts.basis(revenue_ids) != {"continuing"}:
-        return numerator, None, None
+        return numerator, None, facts.window_badge(revenue_ids)
     hits = _chain_hits(net_income_by_period, _trailing_quarters(*key))
     if (
         hits is None
     ):  # the year-to-date route has no quarters to restate on the continuing basis
-        return None, "perimeter_unproven:no_continuing_income", None
+        return None, perimeter.NO_CONTINUING_INCOME, None
     choice = perimeter.net_income_over_revenue(
         facts, [(start, end, value) for value, _f, start, end in hits], revenue_ids
     )
@@ -995,7 +996,8 @@ def _compute_ttm_returns_for_company(
                     )
 
         if roic_value is not None:
-            mixed = facts.window_reason(fids_op + fids_tax_num + fids_tax_denom)
+            window_ids = fids_op + fids_tax_num + fids_tax_denom
+            mixed = facts.window_reason(window_ids)
             if mixed:
                 roic_value, roic_reason, roic_fids = None, mixed, None
 
@@ -1009,6 +1011,9 @@ def _compute_ttm_returns_for_company(
                 "value": roic_value,
                 "is_null_reason": roic_reason,
                 "source_fact_ids": roic_fids,
+                "badge": facts.window_badge(roic_fids or [])
+                if roic_value is not None
+                else None,
             }
         )
 

@@ -707,7 +707,13 @@ def calculate_price_metrics_for_company(
             rows.append(_row("price_to_sales", None, "zero_denominator", []))
         else:
             rows.append(
-                _row("price_to_sales", market_cap / rev_ttm, None, mc_fids + rev_fids)
+                _row(
+                    "price_to_sales",
+                    market_cap / rev_ttm,
+                    None,
+                    mc_fids + rev_fids,
+                    facts.window_badge(rev_fids),
+                )
             )
 
         # Price/Book = Market Cap / Stockholders' Equity (most recent)

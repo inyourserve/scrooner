@@ -170,7 +170,7 @@ def _metric_window_reason(
             (company_id, metric_definition_id),
         )
         rows = cur.fetchall()
-    if len({badge for _ids, badge in rows if badge}) > 1:
+    if len({badge for _ids, badge in rows} & perimeter.PERIMETER_BADGES) > 1:
         return perimeter.MIXED_WINDOW
     return facts.window_reason([i for ids, _badge in rows for i in ids or ()])
 
@@ -633,6 +633,7 @@ def calculate_expanded_metrics_for_company(
             "value": value,
             "is_null_reason": reason,
             "source_fact_ids": None,
+            "badge": None,
         }
 
     rows: list[dict] = []
@@ -1188,6 +1189,14 @@ def calculate_expanded_metrics_for_company(
                 )
             )
 
+    revenue_badge = facts.window_badge(_revenue_fids)
+    for row in rows:
+        if row["value"] is not None and row["metric_definition_id"] in {
+            metric_ids.get("ev_sales"),
+            metric_ids.get("ebitda_margin"),
+        }:
+            row["badge"] = revenue_badge
+
     with conn.cursor() as cur:
         # Upsert, not delete-then-insert -- found live 2026-09-09/10: this
         # module's rows are all anchored on period_start=period_end=
@@ -1210,13 +1219,14 @@ def calculate_expanded_metrics_for_company(
             """
             insert into analytics.metric_value
                 (company_id, metric_definition_id, period_start, period_end, period_label,
-                 value, is_null_reason, source_fact_ids)
+                 value, is_null_reason, source_fact_ids, badge)
             values
                 (%(company_id)s, %(metric_definition_id)s, %(period_start)s, %(period_end)s, %(period_label)s,
-                 %(value)s, %(is_null_reason)s, %(source_fact_ids)s)
+                 %(value)s, %(is_null_reason)s, %(source_fact_ids)s, %(badge)s)
             on conflict (company_id, metric_definition_id, period_start, period_end, period_label)
             do update set
                 value = excluded.value,
+                badge = excluded.badge,
                 is_null_reason = excluded.is_null_reason,
                 source_fact_ids = excluded.source_fact_ids
             """,

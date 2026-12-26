@@ -32,18 +32,21 @@ NET = cp.NET_CHANGE[0]
 FX = "EffectOfExchangeRateOnCashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"
 
 
-def facts(rows):
+def facts(rows, **kwargs):
     """rows: (tag, span, value, filing_id). Every row can also be named as a served figure's source (ids 1..n)."""
     rows = list(rows)
+    prints = [
+        cp.Fact(tag, span[0], span[1], D(value), i, filing)
+        for i, (tag, span, value, filing) in enumerate(rows, 1)
+    ]
     return cp.Facts(
-        (
-            cp.Fact(tag, span[0], span[1], D(value), i, filing)
-            for i, (tag, span, value, filing) in enumerate(rows, 1)
-        ),
+        prints,
         sources={
-            i: cp.Source(span[0], span[1], filing, False)
-            for i, (_t, span, _v, filing) in enumerate(rows, 1)
+            i: cp.Source(span[0], span[1], filing, False, tag)
+            for i, (tag, span, _v, filing) in enumerate(rows, 1)
         },
+        reprints=prints,
+        faces=kwargs.get("faces"),
     )
 
 
@@ -111,7 +114,7 @@ def test_mrk_q4_continuing_cfo_is_year_less_nine_months():
 
 def test_served_cfo_on_neither_perimeter_is_blank():
     choice = cp.fcf(mrk(), *FY, D(12000), D(4448))
-    assert choice.reason == "perimeter_unproven:cfo_matches_neither_perimeter"
+    assert choice.reason == cp.CFO_NEITHER
 
 
 def test_quarter_with_no_continuing_split_for_the_prior_year_to_date_is_blank():
@@ -120,7 +123,7 @@ def test_quarter_with_no_continuing_split_for_the_prior_year_to_date_is_blank():
         ("CashProvidedByUsedInOperatingActivitiesDiscontinuedOperations", FY, 4556, 1),
     ]
     choice = cp.fcf(facts(rows), *Q4, D(4794), D(1033))
-    assert choice.reason == "perimeter_unproven:no_continuing_split_for_period"
+    assert choice.reason == cp.NO_CFO_SPLIT
 
 
 def both_totals():
@@ -155,10 +158,7 @@ def test_with_totals_for_both_fcf_uses_totals():
     assert inside.values == (D(1000), D(230))
     # revenue is continuing only, so the margin has no total denominator
     f = both_totals()
-    assert (
-        cp.fcf_margin_revenue(f, inside, src(f, 4000))
-        == "perimeter_unproven:revenue_on_the_other_perimeter"
-    )
+    assert cp.fcf_margin_revenue(f, inside, src(f, 4000)) == cp.REVENUE_OTHER
 
 
 def test_undivided_investing_section_means_capex_is_already_total():
@@ -181,16 +181,13 @@ def test_fcf_margin_needs_revenue_on_the_same_perimeter():
     f = mrk()
     choice = cp.fcf(f, *FY, D(14109), D(4448))
     assert cp.fcf_margin_revenue(f, choice, src(f, 48704)) is None
-    assert (
-        cp.fcf_margin_revenue(f, choice, src(f, 55000))
-        == "perimeter_unproven:revenue_on_the_other_perimeter"
-    )
+    assert cp.fcf_margin_revenue(f, choice, src(f, 55000)) == cp.REVENUE_OTHER
 
 
 def test_continuing_fcf_refuses_a_total_print_of_capex():
     f = mrk()
     choice = cp.fcf(f, *FY, D(14109), D(4448), capex_fact_ids=src(f, 55000))
-    assert choice.reason == "perimeter_unproven:capex_not_on_the_continuing_print"
+    assert choice.reason == cp.CAPEX_NOT_CONTINUING
 
 
 # ---- net income over revenue, and windows ----
@@ -200,11 +197,13 @@ def quarters(n=4):
     return [(date(2019, m, 1), date(2019, m + 2, 28)) for m in (1, 4, 7, 10)][:n]
 
 
-def window(restated):
+def window(restated, recast=True):
     """Four quarters of a year with discontinued operations (the FY print says so). The first `restated` quarters were
     reprinted on the continuing basis (their filing prints a discontinued line); the rest only on the total basis."""
     year = (date(2019, 1, 1), date(2019, 12, 31))
     rows = [("IncomeLossFromDiscontinuedOperationsNetOfTax", year, 40, 1)]
+    if recast:  # the year as first printed, and on the continuing basis
+        rows += [("Revenues", year, 4000, 1), ("Revenues", year, 4600, 200)]
     for i, q in enumerate(quarters()):
         filing = 100 + i
         rows.append(("Revenues", q, 1000 + i, filing))
@@ -233,7 +232,11 @@ def test_original_revenue_pairs_total_income():
     choice = cp.net_income_over_revenue(
         f, [(a, b, D(90)) for a, b in quarters()], revenue_ids
     )
-    assert (choice.values, choice.badge, choice.reason) == ((D(360),), None, None)
+    assert (choice.values, choice.badge, choice.reason) == (
+        (D(360),),
+        cp.ORIGINAL_BADGE,
+        None,
+    )
 
 
 def test_a_window_on_two_bases_is_hidden():
@@ -249,12 +252,19 @@ def test_a_derived_quarter_needs_both_sides_restated():
         (date(2019, 1, 1), date(2019, 9, 30)),
     )
     disc = "IncomeLossFromDiscontinuedOperationsNetOfTax"
-    fourth = {7: cp.Source(date(2019, 10, 1), date(2019, 12, 31), 1, True)}
-    mixed = cp.Facts([cp.Fact(disc, *year, D(40), 1, 1)], sources=fourth)
+    fourth = {7: cp.Source(date(2019, 10, 1), date(2019, 12, 31), 1, True, "Revenues")}
+    reprints = [
+        cp.Fact("Revenues", *year, D(4000), 11, 1),
+        cp.Fact("Revenues", *year, D(4600), 12, 200),
+    ]
+    mixed = cp.Facts(
+        [cp.Fact(disc, *year, D(40), 1, 1)], sources=fourth, reprints=reprints
+    )
     assert mixed.window_reason([7]) == cp.MIXED_WINDOW
     both = cp.Facts(
         [cp.Fact(disc, *year, D(40), 1, 1), cp.Fact(disc, *nine, D(30), 2, 2)],
         sources=fourth,
+        reprints=reprints,
     )
     assert both.window_reason([7]) is None
 
@@ -305,7 +315,7 @@ def test_ocf_to_net_income_is_blank_when_no_total_can_be_formed():
         ("CashProvidedByUsedInOperatingActivitiesDiscontinuedOperations", FY, 100, 1),
     ]
     choice = cp.ocf_to_net_income(facts(rows), *Q4, D(300), D(350))
-    assert choice.reason == "perimeter_unproven:no_continuing_split_for_period"
+    assert choice.reason == cp.NO_CFO_SPLIT
 
 
 # ---- net change in cash ----
@@ -327,15 +337,160 @@ def test_without_a_printed_line_the_sum_takes_total_flows_and_fx():
     assert choice.badge == cp.CHANGE_SUM_BADGE
 
 
-def test_a_missing_fx_print_is_not_zero_for_a_company_that_files_the_line():
+def test_without_the_statement_structure_a_missing_fx_print_is_not_assumed_zero():
     f = facts([(FX, NINE, -65, 2)])
-    assert cp.net_change_in_cash(f, *FY, D(1), D(2), D(3)).reason == "missing:fx_effect"
+    assert cp.net_change_in_cash(f, *FY, D(1), D(2), D(3)).reason == cp.NO_STRUCTURE
     none = cp.net_change_in_cash(plain_without_line(), *FY, D(1), D(2), D(3))
     assert (none.values, none.badge) == ((D(6),), cp.CHANGE_NO_FX_BADGE)
 
 
 def plain_without_line():
     return facts([(OCF, FY, 100, 1)])
+
+
+# ---- a quarter that was only never reprinted is not another basis ----
+
+
+def test_quarters_the_filer_never_printed_differently_are_one_basis():
+    f, revenue_ids = window(2, recast=False)
+    assert f.basis(revenue_ids) == {"continuing"}
+    assert f.window_reason(revenue_ids) is None
+
+
+def test_a_wholly_original_window_is_served_with_a_badge():
+    f, revenue_ids = window(0)
+    assert (f.window_reason(revenue_ids), f.window_badge(revenue_ids)) == (
+        None,
+        cp.ORIGINAL_BADGE,
+    )
+
+
+def test_continuing_income_is_derived_from_total_less_discontinued():
+    rows = [
+        ("Revenues", FY, 4000, 1),
+        ("Revenues", FY, 4600, 200),
+        ("NetIncomeLoss", FY, 340, 1),
+        ("IncomeLossFromDiscontinuedOperationsNetOfTax", FY, 40, 1),
+    ]
+    f = facts(rows)
+    choice = cp.net_income_over_revenue(f, [(*FY, D(340))], src(f, 4000))
+    assert (choice.values, choice.badge) == ((D(300),), cp.CONTINUING_DERIVED_BADGE)
+    with_minority = facts(rows + [("ProfitLoss", FY, 400, 1)])
+    assert with_minority.derived_continuing_income(*FY) is None
+
+
+# ---- the face statement ----
+
+
+def lines(*tags, custom=()):
+    return [(t, "us-gaap/2021", None) for t in tags] + [
+        (t, "0000000000-21-000001", caption) for t, caption in custom
+    ]
+
+
+def arcs(parent, *children):
+    return [(parent, c, D(1)) for c in children]
+
+
+def test_face_reads_fx_and_investing_from_the_statement():
+    total = cp.face_from_rows(
+        lines(OCF, ICF, "PaymentsToAcquirePropertyPlantAndEquipment"),
+        arcs(ICF, "PaymentsToAcquirePropertyPlantAndEquipment"),
+    )
+    assert (total.has_fx_line, total.capex_split) == (False, False)
+    split = cp.face_from_rows(
+        lines(
+            FX,
+            "PaymentsToAcquirePropertyPlantAndEquipment",
+            custom=[("OtherFlows", "Net cash used in discontinued operations")],
+        ),
+        [],
+    )
+    assert (split.has_fx_line, split.capex_split) == (True, True)
+    under = cp.face_from_rows(
+        lines("PaymentsToAcquirePropertyPlantAndEquipment"),
+        arcs(
+            ICF + "ContinuingOperations", "PaymentsToAcquirePropertyPlantAndEquipment"
+        ),
+    )
+    assert under.capex_split
+    own = cp.face_from_rows(
+        lines(
+            custom=[
+                (
+                    "CurrencyOnCash",
+                    "Effect of exchange rate changes on cash",
+                )
+            ]
+        ),
+        [],
+    )
+    assert own.custom_fx == ("CurrencyOnCash",)
+
+
+def test_face_total_capex_section_outranks_the_element_names():
+    f = mrk()
+    for filing in (1, 2):
+        f._faces[filing] = cp.Face(capex_split=False)
+    served = src(f, 48704)  # any source from filing 1
+    choice = cp.fcf(f, *FY, D(14109), D(4448), capex_fact_ids=served)
+    assert (choice.values, choice.badge) == ((D(14109), D(4448)), cp.TOTAL_BADGE)
+
+
+def cash_year(face, *extra):
+    return facts([(OCF, FY, 100, 1), *extra], faces={1: face})
+
+
+def test_no_fx_line_on_the_face_means_no_fx_term():
+    f = cash_year(cp.Face(), (FX, NINE, -65, 2))
+    choice = cp.net_change_in_cash(f, *FY, D(100), D(-60), D(-33))
+    assert (choice.values, choice.badge) == ((D(7),), cp.CHANGE_NO_FX_BADGE)
+
+
+def test_an_fx_line_without_a_readable_value_is_not_zero():
+    for face in (cp.Face(standard_fx=True), cp.Face(custom_fx=("CurrencyOnCash",))):
+        choice = cp.net_change_in_cash(cash_year(face), *FY, D(1), D(2), D(3))
+        assert choice.reason == cp.FX_UNREADABLE
+
+
+def test_a_custom_fx_value_is_added():
+    face = cp.Face(
+        custom_fx=("CurrencyOnCash",),
+        values={("CurrencyOnCash", FY[1], 4): D(-2)},
+    )
+    choice = cp.net_change_in_cash(cash_year(face), *FY, D(1), D(2), D(3))
+    assert (choice.values, choice.badge) == ((D(4),), cp.CHANGE_SUM_BADGE)
+
+
+def test_a_printed_line_must_reconcile():
+    f = cash_year(cp.Face(), (NET, FY, 500, 1))
+    assert (
+        cp.net_change_in_cash(f, *FY, D(100), D(-60), D(-33)).reason
+        == cp.NET_DOES_NOT_TIE
+    )
+    face = cp.Face(
+        net_children={NET: [(OCF, D(1)), ("Other", D(1))]},
+        values={(OCF, FY[1], 4): D(100), ("Other", FY[1], 4): D(400)},
+    )
+    tied = cp.net_change_in_cash(
+        cash_year(face, (NET, FY, 500, 1)), *FY, D(100), D(-60), D(-33)
+    )
+    assert (tied.values, tied.reason) == ((D(500),), None)
+    before_fx = cp.net_change_in_cash(
+        cash_year(cp.Face(), (NET, FY, 7, 1), (FX, FY, -3, 1)),
+        *FY,
+        D(100),
+        D(-60),
+        D(-33),
+    )
+    assert (before_fx.values, before_fx.badge) == ((D(4),), cp.CHANGE_FX_ADDED_BADGE)
+
+
+def test_a_line_that_leaves_restricted_cash_out_says_so():
+    old = "CashAndCashEquivalentsPeriodIncreaseDecrease"
+    f = cash_year(cp.Face(restricted_in_flows=True), (old, FY, 7, 1))
+    choice = cp.net_change_in_cash(f, *FY, D(100), D(-60), D(-33))
+    assert (choice.values, choice.badge) == ((D(7),), cp.RESTRICTED_BADGE)
 
 
 # ---- consumers ----
@@ -438,7 +593,7 @@ def test_calculate_serves_mrk_on_one_perimeter(monkeypatch):
         cp.CONTINUING_PAIR_BADGE,
     )
     other = run_calculate(monkeypatch, f, served, {"revenue": src(f, 55000)})
-    assert other["fcf_margin"][2] == "perimeter_unproven:revenue_on_the_other_perimeter"
+    assert other["fcf_margin"][2] == cp.REVENUE_OTHER
     assert other["net_margin"][0] == D(13049) / D(
         48704_000000
     )  # total revenue, total income

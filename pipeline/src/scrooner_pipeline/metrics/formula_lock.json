@@ -36,8 +36,8 @@
   "version": 1
  },
  "debt_to_ebitda": {
-  "fingerprint": "a1f1fc5b1744",
-  "version": 2
+  "fingerprint": "ca8760f2e337",
+  "version": 3
  },
  "debt_to_equity": {
   "fingerprint": "29e86a965a1b",
@@ -68,8 +68,8 @@
   "version": 1
  },
  "dividends_pct_fcf": {
-  "fingerprint": "f970839bc0e0",
-  "version": 2
+  "fingerprint": "b02e2ad68144",
+  "version": 3
  },
  "dps_growth_3y_cagr": {
   "fingerprint": "638871100133",
@@ -80,12 +80,12 @@
   "version": 1
  },
  "ebitda": {
-  "fingerprint": "57497e4ac223",
-  "version": 1
+  "fingerprint": "6bd9d310ff21",
+  "version": 2
  },
  "ebitda_margin": {
-  "fingerprint": "d03483943e11",
-  "version": 1
+  "fingerprint": "14e724d79b57",
+  "version": 2
  },
  "effective_tax_rate_gap": {
   "fingerprint": "567a5875758d",
@@ -116,12 +116,12 @@
   "version": 1
  },
  "ev_ebitda": {
-  "fingerprint": "bf226e0af129",
-  "version": 2
+  "fingerprint": "040b04035155",
+  "version": 3
  },
  "ev_sales": {
-  "fingerprint": "808b14ee9da0",
-  "version": 1
+  "fingerprint": "0154dd090612",
+  "version": 2
  },
  "fcf": {
   "fingerprint": "a4b32aaa3273",
@@ -148,8 +148,8 @@
   "version": 2
  },
  "fcf_per_share": {
-  "fingerprint": "40933f0bd2ea",
-  "version": 1
+  "fingerprint": "dbc05b87860f",
+  "version": 2
  },
  "fcf_yield": {
   "fingerprint": "4526376844ba",
@@ -160,8 +160,8 @@
   "version": 1
  },
  "gross_margin": {
-  "fingerprint": "2480e0ac11a4",
-  "version": 1
+  "fingerprint": "44755d23ffc8",
+  "version": 2
  },
  "institutional_ownership_pct": {
   "fingerprint": "9180532787fa",
@@ -200,8 +200,8 @@
   "version": 2
  },
  "net_debt_ebitda": {
-  "fingerprint": "96d643f543ec",
-  "version": 2
+  "fingerprint": "f11c61d8fb42",
+  "version": 3
  },
  "net_income_growth_10y_cagr": {
   "fingerprint": "d16bfc4cddf6",
@@ -232,8 +232,8 @@
   "version": 3
  },
  "operating_margin": {
-  "fingerprint": "2943f3988bff",
-  "version": 1
+  "fingerprint": "fc7ac667402a",
+  "version": 2
  },
  "payables_days": {
   "fingerprint": "6e344893f906",
@@ -260,8 +260,8 @@
   "version": 2
  },
  "price_to_sales": {
-  "fingerprint": "6dadaa2c8ac2",
-  "version": 1
+  "fingerprint": "5ba9dbd06557",
+  "version": 2
  },
  "profitable_streak_years": {
   "fingerprint": "ec101f266ea7",
@@ -292,16 +292,16 @@
   "version": 1
  },
  "roa": {
-  "fingerprint": "38742fa55b5a",
-  "version": 1
+  "fingerprint": "ae57cd6a777b",
+  "version": 2
  },
  "roe": {
-  "fingerprint": "52df2b697494",
-  "version": 2
+  "fingerprint": "7536fd2897d3",
+  "version": 3
  },
  "roic": {
-  "fingerprint": "a87a96016d8f",
-  "version": 2
+  "fingerprint": "209b77f6b535",
+  "version": 3
  },
  "sbc_pct_revenue": {
   "fingerprint": "c05c376b5799",
@@ -316,8 +316,8 @@
   "version": 1
  },
  "share_repurchases_pct_fcf": {
-  "fingerprint": "3f9e1f32396f",
-  "version": 2
+  "fingerprint": "9f153ffe6e30",
+  "version": 3
  },
  "total_shareholder_yield": {
   "fingerprint": "1f5c42ee58e8",
