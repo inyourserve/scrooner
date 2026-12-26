@@ -997,7 +997,8 @@ select k.acc, k.tag, k.ddate::text, k.qtrs, lf.accession, lf.accepted, lv.value,
     + order_sql("lf")
     + """ as own_at
 from k join f as fx on fx.acc = k.acc and fx.ddate = k.ddate and fx.qtrs = k.qtrs
-join fsn.filing lf on lf.id = fx.id
+-- by id, one row at a time: the planner estimated fx at one row and seq-scanned fsn.filing per key (30s+)
+cross join lateral (select * from fsn.filing x where x.id = fx.id offset 0) lf
 left join lateral (
     select later.value, later.dcml
     from fsn.value later

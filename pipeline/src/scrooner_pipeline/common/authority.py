@@ -302,8 +302,8 @@ def same_print_sql(
 def calc_children_sql(filing_id: str, tag_match: str) -> str:
     """The number of calc children a filing's calc linkbase gives a tag (the most of any one role)."""
     return (
-        f"(select max(n) from (select count(*) n from fsn.calc_arc ca where ca.filing_id = {filing_id} "
-        f"and ca.parent_tag_id {tag_match} group by ca.parent_tag_id, ca.grp) per_role)"
+        f"(select max(n) from (select count(*) n from (select * from fsn.calc_arc x where x.filing_id = {filing_id} "
+        f"offset 0) ca where ca.parent_tag_id {tag_match} group by ca.parent_tag_id, ca.grp) per_role)"
     )
 
 
@@ -312,8 +312,10 @@ def restated_label_sql(filing_id: str, tag_match: str) -> str:
     statement's title says restated."""
     pattern = RESTATEMENT_LABEL.pattern.removeprefix("(?i)").replace("\\b", "\\y")
     return (
-        f"exists (select 1 from fsn.line rl left join fsn.report rr on rr.filing_id = rl.filing_id "
-        f"and rr.report = rl.report where rl.filing_id = {filing_id} and rl.tag_id {tag_match} "
+        # the filing's lines first (offset 0): reading fsn.line by tag instead took RESTATE_PRINTS_SQL past 30s
+        f"exists (select 1 from (select * from fsn.line x where x.filing_id = {filing_id} offset 0) rl "
+        f"left join fsn.report rr on rr.filing_id = rl.filing_id "
+        f"and rr.report = rl.report where rl.tag_id {tag_match} "
         f"and (rl.plabel ~* '{pattern}' or rr.shortname ~* '{TITLE_LABEL.pattern.removeprefix('(?i)')}'))"
     )
 
