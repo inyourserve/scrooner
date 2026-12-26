@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import importlib.util
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -13,6 +15,11 @@ from scrooner_pipeline.screener.resolve import resolve_most_recent_values
 
 END = date(2025, 12, 31)
 METRICS = ("ebitda", "gross_margin", "market_cap", "ev_ebitda")
+spec = importlib.util.spec_from_file_location(
+    "recalc", Path(__file__).resolve().parents[3] / "scripts" / "ci" / "recalc.py"
+)
+recalc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(recalc)
 
 
 def _company(conn, cik: str, unit: str) -> int:
@@ -101,3 +108,33 @@ def test_cad_company_has_no_money_metric(isolated_database_url):
             assert got[name][0] == Decimal(7909000000), name
         assert all(v == Decimal(7909000000) for v, _ in _values(conn, usd).values())
         conn.rollback()
+
+
+def test_recalc_usd_guard_rolls_back_a_dry_run_and_writes_only_the_listed_company(
+    isolated_database_url, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("IN_STATEMENT_TIMEOUT", "60s")
+    with psycopg.connect(isolated_database_url) as conn:
+        _, cad, usd = _build(conn)
+        # a second CAD company that the run is not asked for
+        other = _company(conn, "0990100003", "eur")
+        conn.execute(
+            "insert into analytics.metric_value (company_id, metric_definition_id, period_start, period_end,"
+            " period_label, value) select %s, metric_definition_id, period_start, period_end, period_label, value"
+            " from analytics.metric_value where company_id = %s",
+            (other, cad),
+        )
+        conn.commit()
+        ciks = ["0990100001", "0990100002"]
+        dry = recalc.usd_guard_run(conn, ciks, False, tmp_path)
+        assert [(r["blanked"], r["kept"]) for r in dry] == [(2, 2), (0, 4)]
+        assert len((tmp_path / "usd-guard-before.csv").read_text().splitlines()) == 3
+        for cid in (cad, usd, other):
+            assert all(v is not None for v, _ in _values(conn, cid).values())
+        conn.rollback()
+        recalc.usd_guard_run(conn, ciks, True, tmp_path)
+    with psycopg.connect(isolated_database_url) as conn:
+        assert _values(conn, cad)["ebitda"] == (None, "non_usd_reporting")
+        assert _values(conn, cad)["gross_margin"][0] == Decimal(7909000000)
+        for cid in (usd, other):
+            assert all(v is not None for v, _ in _values(conn, cid).values())
