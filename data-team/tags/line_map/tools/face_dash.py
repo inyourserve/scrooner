@@ -5,16 +5,18 @@ liabilities, a row with the line's own label and exactly two value cells, one a 
 for the other column (that fixes which column is which), or both dashes when the other column has no figure.
 
 Usage: SEC_USER_AGENT=... python3 face_dash.py held.json out.csv cache_dir
-held.json: [{cik, a, col, pe, lines: [{tag, lb, other: [value]}]}]. One request per 2.2 s, sec.gov only."""
+held.json: [{cik, a, col, pe, lines: [{tag, lb, other: [value]}]}]. sec.gov only, on the shared machine-wide SEC budget (sec_pace.py)."""
 import csv
 import json
 import os
 import re
 import sys
-import time
 import urllib.request
 from decimal import Decimal as D
 from html.parser import HTMLParser
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sec_pace  # noqa: E402
 
 DASH = re.compile(r'^[\u2012\u2013\u2014\u2015-]{1,3}$')
 NUMBER = re.compile(r'^\(?\d{1,3}(,\d{3})*(\.\d+)?\)?$|^\(?\d+(\.\d+)?\)?$')
@@ -94,7 +96,7 @@ def evidence(html, line):
 def _get(url, agent, cache):
     path = os.path.join(cache, re.sub(r'[^A-Za-z0-9.-]', '_', url.split('/data/')[1]))
     if not os.path.exists(path):
-        time.sleep(2.2)
+        sec_pace.wait()
         with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': agent}), timeout=60) as r:
             body = r.read()
         with open(path, 'wb') as fh:
