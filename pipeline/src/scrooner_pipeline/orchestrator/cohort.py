@@ -162,11 +162,7 @@ def certification_count(conn, root: Path = ROOT) -> dict[str, int]:
     exactly one CertState (certification/cert_state.py, the rule the certified guard holds cells by): certified, partial,
     withdrawn or unloaded; a shown cell the weekly re-check lists as uncovered makes it partial. A PASS stays in the file after the certificate is withdrawn (31 PASS but 8 certified,
     2026-12-26). Read-only."""
-    from scrooner_pipeline.certification.cert_state import (
-        certificate_states,
-        pass_coverage,
-    )
-    from scrooner_pipeline.certification.registry_check import uncovered_cells
+    from scrooner_pipeline.certification.cert_state import company_states
 
     from .certify_status import REGISTRY
 
@@ -175,21 +171,8 @@ def certification_count(conn, root: Path = ROOT) -> dict[str, int]:
     top = max((m[0] for m in summary_members(root)), default=1)
     members = resolve(conn, f"1-{top}", root)
     launch = launch_members(conn, members)
-    coverage = pass_coverage(root / REGISTRY)
-    passed = {
-        m.company_id: ticker
-        for m in launch
-        if (ticker := (m.ticker or "").upper()) in coverage
-    }
-    regressions = (root / REGISTRY).parent / "regressions"
-    states = certificate_states(
-        conn,
-        {cid: coverage[t] for cid, t in passed.items()},
-        frozenset(
-            cid
-            for cid, t in passed.items()
-            if uncovered_cells(regressions, t, coverage[t])
-        ),
+    states = company_states(
+        conn, {m.company_id: m.ticker for m in launch}, root / REGISTRY
     )
     out = {"certified": 0, "partial": 0, "withdrawn": 0, "unloaded": 0}
     for state in states.values():

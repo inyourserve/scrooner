@@ -599,6 +599,11 @@ def restore_before_image_cmd(
         "--keep-source-kind",
         help="Certified-guard hold: an unchanged value keeps its new source when the image's was a stated claim.",
     ),
+    cells_from: Path = typer.Option(
+        None,
+        "--cells-from",
+        help="A certified-guard --report file: restore only the rows of its cells.",
+    ),
 ) -> None:
     """Put exactly this company's canonical_fact, cell_blank_reason and slot_protected_cell rows back from a
     tagmap-plan before-image: one transaction, batched copy through temp tables."""
@@ -612,6 +617,7 @@ def restore_before_image_cmd(
             directory,
             apply=apply,
             keep_source_kind=keep_source_kind,
+            cells=cg.report_cells(cells_from) if cells_from else None,
         )
     typer.echo(
         f"restore-before-image [{rep['mode']}] company {company_id}: {rep['counts']}"
