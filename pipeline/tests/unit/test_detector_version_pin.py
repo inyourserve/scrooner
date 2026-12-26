@@ -137,6 +137,8 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # v6 plus the FACE_LABEL_PART branch, which only face_label_count claims reach, so component_parts stays v6.
 # 2026-12-26 (merge of the temporary-equity branch with X244/X252): the combined tree; same floor. prove_component is main's
 # v6 plus the FACE_LABEL_PART branch, which only face_label_count claims reach, so component_parts stays v6.
+# 2026-12-26 (merge of the temporary-equity branch with X244/X252): the combined tree; same floor. prove_component is main's
+# v6 plus the FACE_LABEL_PART branch, which only face_label_count claims reach, so component_parts stays v6.
 PINNED_HASH = "164ba8774bef0fdca137d7db07f52ac26df4abd792ce1a4ddf7d1133934be165"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
@@ -206,7 +208,7 @@ RULE_PINS = {
     ),
     "component_parts": (
         6,
-        "861bc6e65578baf0e097c8e76c3d691fb8be3df972195023bd0b1a0b3f10ee19",
+        "04cb74811d10b455aff13092c4fd44531b491a29e4c88ea9e7673572b297738b",
     ),
     "non_interest_band": (
         1,

@@ -1261,14 +1261,14 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
             p.checks["face_label_count"] = {
                 "status": "pass",
                 "accession": structure.adsh,
-                "report": read["report"],
-                "line": read["line"],
-                "label": read["label"],
-                "value": str(read["value"]),
+                "report": label_read["report"],
+                "line": label_read["line"],
+                "label": label_read["label"],
+                "value": str(label_read["value"]),
             }
-            values.append((tag, tag, read["value"]))
+            values.append((tag, tag, label_read["value"]))
             found.append(
-                {"tag": tag, "map_sign": map_sign, "value": str(read["value"])}
+                {"tag": tag, "map_sign": map_sign, "value": str(label_read["value"])}
             )
             dcmls.append(0)  # a printed whole share count
             continue

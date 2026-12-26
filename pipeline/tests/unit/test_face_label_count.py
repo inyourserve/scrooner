@@ -62,3 +62,28 @@ def test_no_value_from_two_lines_or_a_label_without_a_count():
         )
         is None
     )
+
+
+def test_the_component_proof_reads_the_label_part_and_records_where():
+    st = _confirmed(_structure(LINE), "TemporaryEquitySharesOutstanding", "21562500")
+    shown = prove.Shown(
+        company_id=1,
+        data_point_name="shares_outstanding_resolved",
+        period_grain="I",
+        period_start=END,
+        period_end=END,
+        value=Decimal("21562500"),
+        tags=(),
+        accession=st.adsh,
+        source_fact_ids=(),
+        claim=prove.Claim(
+            "component",
+            "BS",
+            parts=((1, "TemporaryEquitySharesFaceLabel"),),
+            part_stmts=("BS",),
+        ),
+    )
+    p = prove.prove_component(shown, st, prove.Proof(shown, "UNCHECKED"))
+    read = p.checks["face_label_count"]
+    assert (read["value"], read["report"], read["line"]) == ("21562500", 3, 27)
+    assert p.checks["component_parts"]["found"][0]["value"] == "21562500"
