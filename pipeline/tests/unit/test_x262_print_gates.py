@@ -226,7 +226,18 @@ class _Db:
 
 
 @pytest.mark.integration
-def test_4075_operating_expenses_are_never_served_as_revenue(isolated_database_url):
+@pytest.mark.parametrize(
+    "opex,accession,form",
+    [
+        # every HTML of the family prints total operating expenses 200,994 for FY2018
+        ("200994", "0001683168-20-003757", "10-K/A"),
+        # 217,227 is an XBRL-only figure of the FY2019 10-K for the same year
+        ("217227", "0001683168-20-003249", "10-K"),
+    ],
+)
+def test_4075_operating_expenses_are_never_served_as_revenue(
+    isolated_database_url, opex, accession, form
+):
     fx = _load("f4075.json")
     filing = fx["filing"]
     with psycopg.connect(isolated_database_url) as conn:
@@ -236,8 +247,8 @@ def test_4075_operating_expenses_are_never_served_as_revenue(isolated_database_u
             fid, filing, "IS", {"2018-05-31": {r[1]: r[3] for r in filing["lines"]}}, 4
         )
         db.fact(
-            "OperatingExpenses", "2017-06-01", "2018-05-31", "200994",
-            "0001683168-20-003751", "10-K/A", "2020-11-09",
+            "OperatingExpenses", "2017-06-01", "2018-05-31", opex,
+            accession, form, "2020-11-09",
         )  # fmt: skip
         # control: the same company's first revenue years are served (10-K 0001493152-23-034950)
         db.fact(
