@@ -351,7 +351,7 @@ def test_x243_what_a_tagged_zero_must_be():
     stranger = cell(TTC17, '2017-10-31', 1, 'Depreciation', cik='1')
     assert imp_held(guard(ttc(TTC16, '2016-10-31', 64097000), stranger, impairments={TTC16: [], TTC17: [fact('0')]}, reads={}))
     f, row = ttc(TTC15, '2015-10-31', 63143000)
-    assert guard((f, dict(row, value=D(61760000))))['value'] == 61760000            # not the line's figure
+    assert 'x243_impairment_unverified' in guard((f, dict(row, value=D(61760000))))['flags']   # another figure than the line's: cannot be told
 
 
 def test_x243_ttc_fy2015_holds_because_its_line_includes_a_write_down():
@@ -446,8 +446,8 @@ CG16_TAG, CG16_LB = 'DepreciationDepletionAmortizationAndImpairment', 'Depreciat
 
 
 def face_cell(acc, end, value, lb, tag, *extra, **row):
-    f = filing([OP, INV, FIN], a=acc)
-    f = dict(f, cik='9', p=end, lines='~'.join([f"CF|7|9|{tag}|1|0||{lb}|{value}", f['lines'].replace('CF|8|', 'CF|7|'), *extra]))
+    total = f'CF|7|20|NetCashProvidedByUsedInOperatingActivities|0|0||Net cash from operating activities|{100 * M}'   # below the D&A line
+    f = dict(filing([OP], a=acc), cik='9', p=end, lines='~'.join([f"CF|7|9|{tag}|1|0||{lb}|{value}", total, *extra]))
     kw = dict(dict(cik='9', end=end, accession=acc, flags='roles', tags=tag, nodes=f'{tag}={value} [R7.htm:9]'), **row)
     return f, da(value / D(M), **kw)
 
