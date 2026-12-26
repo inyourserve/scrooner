@@ -1,4 +1,4 @@
--- 0158: the certificate status view takes the restate judge's two sum rules (display_cert.restate_decisions), on top of 0156.
+-- 0157: the certificate status view takes the restate judge's two sum rules (display_cert.restate_decisions), on top of 0156.
 --   X256: an unprinted part of a sum that repeats a printed part's signed amount is not an addend (WMT FY2019 other income).
 --   X259: a later filing replaces a sum only when it prints the same line: every part keeps its calculation children
 --         (BIIB FY2015 other income). A filing that does not is passed over, the next later face filing decides.
@@ -6,8 +6,10 @@
 -- amendment order is X233 as ruled 2026-12-26 (every face-eligible filing, 10-K/A and 10-Q/A included, stands at its own
 -- filing date; acceptance time only breaks a tie) and print precision is X237, which both new sum comparisons use.
 -- If 0156's view text changes before it is applied, this file must be regenerated on the new text.
--- Depends on 0156 (apply 0152, 0156, 0158; on 0152's text alone this would silently bring 0156's changes with it).
+-- Depends on 0156 (apply 0152, 0156, 0157; on 0152's text alone this would silently bring 0156's changes with it).
 -- Needs the founder's typed words. View only, changes no rows.
+-- NOT READY TO APPLY: the amendment order was ruled again after 95061c15a (an amendment takes its original filing's
+-- place). This file is rebased on the new 0156 text, and this header rewritten, before any apply.
 -- ROLLBACK: re-apply the view statement of pending/0156_restate_prints_one_selector.sql.
 set lock_timeout = '10s';
 create or replace view analytics.display_cell_certificate_status as

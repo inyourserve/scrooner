@@ -1121,7 +1121,7 @@ def test_the_checkers_own_read_returns_quarter_facts_and_the_prior_year_to_date(
     assert sorted((f.ddate, f.qtrs) for f in facts) == [("2024-09-30", 3), ("2024-12-31", 1)]
 
 
-# ---- 0158: the view takes the judge's two sum rules, X256 (unprinted duplicate) and X259 (same line) ------------------------
+# ---- 0157: the view takes the judge's two sum rules, X256 (unprinted duplicate) and X259 (same line) ------------------------
 OTHER, IE, II = "OtherNonoperatingIncomeExpense", "InterestExpense", "InvestmentIncomeInterest"
 BAND, GL, NONOP = "NonoperatingIncomeExpense", "GainsLossesOnExtinguishmentOfDebt", "NonoperatingIncomeExpense"
 FACE_CALC = {OTHER: ((IE, -1), (II, 1), ("GainLossOnSaleOfInvestments", 1))}  # BIIB FY2015 10-K: the whole total
@@ -1178,7 +1178,7 @@ def _face_filing(c, cert, cell, tags, acc, accepted, values, printed, calc):
 
 def _both(c, cell):
     """(the view's verdict, the judge's) on the new view text."""
-    c.execute(_sql("0158"))
+    c.execute(_sql("0157"))
     c.commit()
     return _st(c, cell), ["FAIL" for _ in _py_fails(c, cell)]
 
@@ -1190,7 +1190,7 @@ def _both(c, cell):
         ("-100000000", ("stale_restated", ["FAIL"])),  # another amount is a real addend: still a restatement
     ],
 )
-def test_0158_x256_an_unprinted_duplicate_is_not_an_addend_in_the_view(db, gl_later, expected):
+def test_0157_x256_an_unprinted_duplicate_is_not_an_addend_in_the_view(db, gl_later, expected):
     cert, cell, tags = _sum_cell(db, {GL: (0, 1), NONOP: (-8368000000, 1)}, -8368000000)
     acc = "0000000000-27-000040"
     _face_filing(db, cert, cell, tags, acc, "2027-02-01", {GL: gl_later, NONOP: -8368000000}, (NONOP,), {})
@@ -1208,13 +1208,13 @@ BIIB_LATER = {OTHER: -13800000, IE: 95500000, II: 22100000}
         (FACE_CALC, ("stale_restated", ["FAIL"])),  # the same components with another value restate
     ],
 )
-def test_0158_x259_only_the_same_line_restates_in_the_view(db, later_calc, expected):
+def test_0157_x259_only_the_same_line_restates_in_the_view(db, later_calc, expected):
     cert, cell, tags = _sum_cell(db, BIIB_BASE, -50300000, base_calc=FACE_CALC)
     _face_filing(db, cert, cell, tags, "0000000000-27-000041", "2027-02-01", BIIB_LATER, tuple(BIIB_LATER), later_calc)
     assert _both(db, cell) == expected
 
 
-def test_0158_a_filing_printing_another_line_is_passed_over_for_the_next_one(db):
+def test_0157_a_filing_printing_another_line_is_passed_over_for_the_next_one(db):
     cert, cell, tags = _sum_cell(db, BIIB_BASE, -50300000, base_calc=FACE_CALC)
     restated = {**BIIB_LATER, OTHER: -130000000}  # same components, another value
     _face_filing(db, cert, cell, tags, "0000000000-27-000042", "2027-01-01", restated, tuple(restated), FACE_CALC)
