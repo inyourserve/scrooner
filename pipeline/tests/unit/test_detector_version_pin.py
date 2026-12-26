@@ -139,7 +139,12 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # v6 plus the FACE_LABEL_PART branch, which only face_label_count claims reach, so component_parts stays v6.
 # 2026-12-26 (merge of the temporary-equity branch with X244/X252): the combined tree; same floor. prove_component is main's
 # v6 plus the FACE_LABEL_PART branch, which only face_label_count claims reach, so component_parts stays v6.
-PINNED_HASH = "164ba8774bef0fdca137d7db07f52ac26df4abd792ce1a4ddf7d1133934be165"
+# 2026-12-26 (segment lines ruling): re-pinned at the same floor; prove.py gains the SEGMENT_AXES constant and the call site of
+# the new rule segment_parts_tie in _prove_cell. It changes only PROVEN business-segment sums with no printed total to tie to
+# (legacy_version 0: the rule-scoped re-prove selects exactly the segment claims).
+# 2026-12-26 (merge of main into the total_debt classes branch): main's tree (temporary equity, X244/X252, note_only_debt) plus
+# that branch's SEGMENT_AXES constant and segment_parts_tie call in _prove_cell; same floor, no rule version changed by the merge.
+PINNED_HASH = "a5fa9b14298d33bbd4ac0ee9d8758bdf88898164d297c40c9460590353d803e2"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "face_label_count": (
@@ -153,6 +158,10 @@ RULE_PINS = {
     "omitted_lines": (
         1,
         "1ed1e205a5746cca4b605a11bb87b6080b9f0f835a80dda44552367f16ed0413",
+    ),
+    "segment_parts_tie": (
+        1,
+        "c68607486bc9bfc2a1effa9cb23893fec50412e96f50b2388e5d5cf7654934b2",
     ),
     "filer_calc_omits_face_line": (
         1,
@@ -314,6 +323,7 @@ RULE_VERSIONS = {
     "derived_parts": 1,
     "omitted_lines": 1,
     "note_only_debt": 1,
+    "segment_parts_tie": 1,
 }
 
 
