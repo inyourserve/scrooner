@@ -740,7 +740,49 @@ def da_line_names_impairment(label: str | None, tag: str | None) -> bool:
     return bool(_DA_WORD.search(words) and _IMPAIRMENT_WORD.search(words))
 
 
+# X260 (Dhairya ruling 2026-12-26): amortization or write-off of debt-issuance costs and of debt discount is interest, never D&A.
+# Judged from the element the line is tagged with and from its printed label; a clause saying the line leaves it out is dropped.
+X260_HOLD = "x260_debt_cost_not_da"
+_DEBT_ELEMENT = re.compile(
+    r"DebtDiscount|DiscountOnDebt|DebtIssu|DebtPremium|DebtCost|DebtRelatedCost|DebtFinancingCost|DeferredDebt|"
+    r"FinancingCost|FinancingFee|DeferredFinanc|LoanCost|OriginalIssueDiscount|WriteOff\w*Debt|Debt\w*WriteOff|DiscountOn\w*Notes(?!Receivable)",
+    re.I,
+)
+_DEBT_LABEL = re.compile(
+    r"(?i)\bdebt\b[^,;]*?\b(discount|issu|cost|premium|fee)|\b(discount|premium|issuance cost|fee)s?\b[^,;]{0,40}?\b(debt|notes?|loans?|debentures?|borrowings?|"
+    r"credit (facility|agreement)|convertible)\b|financing (cost|fee|charge)|deferred (debt|financing)|loan (cost|fee|issuance)|original issue discount|"
+    r"\boid\b|\b(notes?|loan) discount|beneficial conversion|^\s*amorti[sz]ation of (the )?discounts?\s*$|debt amorti"
+)
+_DEBT_NOT = re.compile(
+    r"(?i)debt securit\w*|(discount|premium)s?( \w+)? (on|of) (\w+ )?(notes?|loans?) receivable|stock issuance costs?"
+)
+_LEFT_OUT = re.compile(r"(?i)\(?\b(excluding|exclusive of|except|other than)\b[^)]*\)?")
+_DA_CONTENT = re.compile(
+    r"(?i)depreciation|depletion|intangible|software|propert|equipment|right[- ]?of[- ]?use"
+)
+
+
+def da_debt_cost(label, tag=""):
+    """What a line says about debt cost: None (nothing), 'debt' (debt cost or debt discount only), 'mixed_da' (debt cost together
+    with depreciation, depletion or an asset's amortization) or 'mixed_other' (together with unnamed other items)."""
+    element = re.sub(r"(?i)excluding.*$", "", tag or "")
+    words = _DEBT_NOT.sub(" ", _LEFT_OUT.sub(" ", (label or "").replace("%2C", ",")))
+    if not (
+        _DEBT_LABEL.search(words)
+        or (_DEBT_ELEMENT.search(element) and "DebtSecurit" not in element)
+    ):
+        return None
+    if _DA_CONTENT.search(words) or _DA_CONTENT.search(element):
+        return "mixed_da"
+    return (
+        "mixed_other"
+        if re.search(r"(?i)\band other\b|\bother (amortization|non)", words)
+        else "debt"
+    )
+
+
 X243_REASONS = {
+    X260_HOLD: "this D&A figure holds, or cannot be completed without, amortization of debt cost or debt discount, which is interest",
     X243_HOLD: "the filing structure does not show that this D&A figure holds the separately reported intangible amortization",
     X243_IMPAIRMENT: "the filing's D&A line also names impairment or a write-down, and the filing does not show it was zero",
     X243_UNVERIFIED: "it cannot be told from the filing whether this D&A figure holds an impairment or write-down",
