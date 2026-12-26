@@ -120,12 +120,15 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # 2026-12-26 (temporary equity, Dhairya and Ritwik): re-pinned at the same floor and component_parts v3. prove_component
 # gains one branch for the part TemporaryEquitySharesFaceLabel (new rule face_label_count v1, legacy_version 0), which no
 # stored claim names yet, so no existing verdict changes.
-PINNED_HASH = "2c0367b089d958daa378a7c31ce8f66955c8e7d6f5953e208b30d4e181d116fc"
+# 2026-12-26 (face-label cross-check, Ritwik): same floor. face_label_count v2 reads a label count only when an
+# independent source says it; the one changed line in prove_component is inside the FACE_LABEL_PART branch, so component_parts
+# keeps v3 (only claims naming that part can differ, and face_label_count v2 re-proves them).
+PINNED_HASH = "ad8b92f62db638a45fa406e30be8feeecf444234c2f01273c42c0f7675eda727"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "face_label_count": (
-        1,
-        "799bd3fbaa118746780ab915b2713f95dff19f670b9fc4ccf75ef9cc69e8202a",
+        2,
+        "61641688c995c04e42346474158ddaf383e0c8573dcb6809607a95755725928b",
     ),
     "filer_calc_omits_face_line": (
         1,
@@ -181,7 +184,7 @@ RULE_PINS = {
     ),
     "component_parts": (
         3,
-        "853898dec44856ed84a0b4c10d285292f47b64a9431947ac46ef462aeb470b1b",
+        "1ab32bd706f6fcf15bc4d6fd7a77fdade0b5016c3c83ba7609a4eb26b6579f9d",
     ),
     "non_interest_band": (
         1,
@@ -245,7 +248,7 @@ RULE_PINS = {
 # So a bump is not done when this pin is re-set: it is done when the re-prove has run (the component_parts v1->v3 bumps
 # left ~460 PROVEN cells reported as missing proof, open shown 1,485 -> 1,648, values unchanged).
 RULE_VERSIONS = {
-    "face_label_count": 1,
+    "face_label_count": 2,
     "prior_quarter_vintage": 1,
     "equity_statement_column": 1,
     "quarter_from_ytd": 1,

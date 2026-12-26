@@ -179,7 +179,10 @@ def test_the_face_label_count_is_read_with_its_page_line_and_exact_label():
     assert r['value'] == D('55700000')
     assert 'TemporaryEquitySharesFaceLabel=41400000 [R3.htm:23]' in r['nodes'] and f'face label R3 "{CCXI_LINE}"' in r['why']
     lwac = _labelled(LWAC_LINE, '606250', '7906250', ['4|9|TemporaryEquitySharesAuthorized|x||21562500.0000'], value='220153125.0000')
-    r = resolve_bs.shares(lwac, {}, {})
+    # no other count of them anywhere in the filing: the label alone is not served (Ritwik 2026-12-26)
+    assert resolve_bs.shares(lwac, {}, {})['value'] == D('8512500')
+    # a count tagged in a note confirms it
+    r = resolve_bs.shares(dict(lwac, shn=f'TemporaryEquitySharesOutstanding|{SEG % "A"}|21562500.0000'), {}, {})
     assert r['value'] == D('30075000')
     parts = [(n.split(' [')[0].rsplit('=', 1)[0], D(n.split(' [')[0].rsplit('=', 1)[1])) for n in r['nodes'].split('; ')]
     assert rc.sum_includes_redeemable(rc.Signal('face'), r['value'], parts)
@@ -275,3 +278,46 @@ def test_the_structure_that_shows_exclusion_still_adds_and_holds():
     signal = rc.face_signals([('a', d, tag, bare)], facts)[('a', d)]
     assert rc.is_short(signal, D('5118750'), [('CommonStockSharesOutstanding', D('5118750'))])
     assert not rc.is_short(signal, D('22368750'), [('CommonStockSharesOutstanding', D('22368750'))])
+
+
+# FILING-CHECKED (Data Verifier 2026-12-26): RMNI 2015 (GP Investments Acquisition) 10-K 0001144204-16-090669. R2 temporary
+# equity label prints 16,250,688; the equity line's "excluding", CommonStockOtherSharesOutstanding, the note and the cover
+# print 16,242,250; 21,562,500 = 5,320,250 + 16,242,250
+RMNI_TEMP = 'Ordinary shares subject to possible redemption, 16,250,688 shares at redemption value'
+RMNI_EQUITY = ('Ordinary shares, $0.0001 par value; 400,000,000 shares authorized; 5,320,250 shares issued and outstanding '
+               '(excluding 16,242,250 shares subject to possible redemption)')
+
+
+def _rmni(equity=RMNI_EQUITY, shn='TemporaryEquitySharesOutstanding||16242250.0000~CommonStockOtherSharesOutstanding||16242250.0000'):
+    return dict(cik='1644406', shn=shn,
+                lines=f'BS|2|15|TemporaryEquityCarryingAmountAttributableToParent|0|0||{RMNI_TEMP}|162496183.0000'
+                      f'~BS|2|18|CommonStockValue|0|0||{equity}|532.0000')
+
+
+def test_a_contradicted_label_count_is_never_served_and_two_sources_give_the_count():
+    r = resolve_bs.shares(_rmni(), {'CommonStockSharesOutstanding': D('5320250')}, {})
+    assert r['value'] == D('21562500')
+    assert 'TemporaryEquitySharesFaceLabel=16242250 [R2.htm:18]' in r['nodes']   # cites the equity line that prints it
+
+
+@pytest.mark.parametrize('equity, shn', [
+    (RMNI_EQUITY, ''),                                                                  # the equity line alone
+    ('Ordinary shares, 5,320,250 shares issued and outstanding', 'CommonStockOtherSharesOutstanding||16242250.0000'),
+])
+def test_a_one_source_disagreement_holds(equity, shn):
+    f = _rmni(equity, shn)
+    assert resolve_bs.shares(f, {'CommonStockSharesOutstanding': D('5320250')}, {})['value'] == D('5320250')
+    d = date(2015, 12, 31)
+    face = [('a', d, x.split('|')[3], x.split('|')[7], 2) for x in f['lines'].split('~')]
+    facts = [('a', d, *(s.split('|')[0], s.split('|')[1], D(s.split('|')[2]))) for s in shn.split('~') if s]
+    signal = rc.face_signals(face, facts, [('a', equity)] if 'excluding' in equity else [])[('a', d)]
+    assert signal.disagrees
+    assert rc.is_short(signal, D('5320250'), [('CommonStockSharesOutstanding', D('5320250'))])
+
+
+def test_a_source_that_prints_the_total_of_all_shares_supports_the_label_count():
+    # 0001213900-22-015818: CommonStockOtherSharesOutstanding tags 21,562,500 = 4,312,500 permanent + 17,250,000 redeemable
+    f = _rmni(shn='CommonStockOtherSharesOutstanding||21562500')
+    f['lines'] = f['lines'].replace('16,250,688', '16,242,250')
+    r = resolve_bs.shares(f, {'CommonStockSharesOutstanding': D('5320250')}, {})
+    assert r['value'] == D('21562500') and 'TemporaryEquitySharesFaceLabel=16242250 [R2.htm:15]' in r['nodes']

@@ -37,6 +37,8 @@ from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.common.polarity import apply_polarity
 from scrooner_pipeline.common.redeemable_common import (
     FACE_LABEL_PART,
+    SOURCE_TAGS,
+    label_count_check,
     label_share_counts,
     redeemable_face_lines,
 )
@@ -1153,7 +1155,9 @@ def structure_face(structure: FilingStructure, stmt: str) -> set[str]:
 
 
 def face_label_value(
-    structure: FilingStructure, value: Decimal | None = None
+    structure: FilingStructure,
+    ddate: date | None = None,
+    permanent: Decimal | None = None,
 ) -> dict[str, Any] | None:
     """The one balance-sheet line of the filing that prints redeemable common shares on its own and exactly one share count
     in its label: {value, report, line, label}, else None (rule `face_label_count`). The label is the stored filing text."""
@@ -1164,11 +1168,30 @@ def face_label_value(
     counts = label_share_counts(hits[0].label)
     if len(counts) != 1:
         return None
+    at = ddate or (structure.period and fsn_ddate(structure.period))
+    facts = [
+        (tag, "", v.value)
+        for (tag, d, q), values in structure.num.items()
+        if tag in SOURCE_TAGS and d == at and q == 0
+        for v in values
+    ] + [
+        (tag, segs, v.value)
+        for (tag, d, q, segs), values in structure.dim_num.items()
+        if tag in SOURCE_TAGS and d == at and q == 0
+        for v in values
+    ]
+    status, count, pos = label_count_check(
+        counts[0], [ln.label for ln in face], facts, permanent
+    )
+    if count is None:
+        return None
+    cited = hits[0] if pos is None else face[pos]
     return {
-        "value": counts[0],
-        "report": hits[0].report,
-        "line": hits[0].line,
-        "label": hits[0].label,
+        "value": count,
+        "report": cited.report,
+        "line": cited.line,
+        "label": cited.label,
+        "status": status,
     }
 
 
@@ -1222,7 +1245,7 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
     all_face = {ln.tag for ln in structure.pre if ln.stmt not in NOTE_STMTS}
     for i, (sign, tag) in enumerate(claim.parts):
         if tag == FACE_LABEL_PART:  # read from the face line's own label, never a fact
-            read = face_label_value(structure)
+            read = face_label_value(structure, ddate, total)
             if read is None:
                 missing.append(tag)
                 continue

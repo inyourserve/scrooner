@@ -323,7 +323,7 @@ class Cell:
 
 
 _PART_RX = re.compile(
-    r"^(?P<neg>-?)(?P<tag>[A-Za-z0-9_]+)(?:\[(?P<dims>[^\]]*)\])?=(?P<val>-?[0-9.]+)@(?P<acc>[0-9-]+)#(?P<r>R?\d*)$"
+    r"^(?P<neg>-?)(?P<tag>[A-Za-z0-9_]+)(?:\[(?P<dims>[^\]]*)\])?=(?P<val>-?[0-9.]+)@(?P<acc>[0-9-]+)#(?P<r>R?\d*)(?::\d+)?$"
 )
 
 

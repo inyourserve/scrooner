@@ -106,6 +106,97 @@ _INCLUDES_THEM = re.compile(
 )
 
 
+# a label count serves only when an independent source says it at the same date (Ritwik 2026-12-26). RMNI
+# 0001144204-16-090669: the temporary-equity label prints 16,250,688; the equity line's 'excluding 16,242,250',
+# CommonStockOtherSharesOutstanding, the note and the cover say 16,242,250
+DISAGREE_REASON = "temp_equity_label_count_disagrees"
+DISAGREE_LABEL = "The redeemable share count in the balance sheet line's label disagrees with another count in the same filing, and no count has two independent sources; the count is not served"
+# share facts that can confirm or contradict a label count
+SOURCE_TAGS = (
+    SHARES_TAG,
+    "TemporaryEquitySharesIssued",
+    "CommonStockOtherSharesOutstanding",
+    "CommonStockSharesOutstanding",
+)
+_PLAIN_SEGMENTS = re.compile(r"(?:(?:\w*ClassOfStock|EquityComponents)=\w+;?)*")
+_EXCLUSION_CLAUSE = re.compile(
+    r"(?i)\b(?:excluding|exclusive of|net of)\b([^;()]*?redemption[^;()]*)"
+)
+
+
+def excluded_counts(label: str) -> list[Decimal]:
+    """The redeemable share count a face line says its own count leaves out ('(excluding 16,242,250 shares subject to
+    possible redemption)'): the first number of each such clause (a second one is the prior column). Pure."""
+    found = []
+    for clause in _EXCLUSION_CLAUSE.findall(label):
+        numbers = _LABEL_SHARES.findall(clause)
+        if numbers and Decimal(numbers[0].replace(",", "")) > 0:
+            found.append(Decimal(numbers[0].replace(",", "")))
+    return found
+
+
+def label_sources(
+    labels: Iterable[str], facts: Iterable[tuple[str, str, Decimal]]
+) -> dict[Decimal, dict[str, int | None]]:
+    """count -> {independent source: position of the face label that prints it, else None}. `labels`: the face's labels;
+    `facts`: (tag, segments, value) of the filing's share facts at the column date, face or note. A class count of
+    CommonStockSharesOutstanding is a source only under a member that says it is the redeemable class. Pure."""
+    out: dict[Decimal, dict[str, int | None]] = defaultdict(dict)
+    for i, label in enumerate(labels):
+        for n in excluded_counts(label):
+            out[n].setdefault("equity_line", i)
+    for tag, seg, value in facts:
+        if tag not in SOURCE_TAGS or not value or value <= 0:
+            continue
+        if not _PLAIN_SEGMENTS.fullmatch(seg) or NOT_COMMON.search(
+            seg.replace("ClassOfStock=", "")
+        ):
+            continue
+        if tag == "CommonStockSharesOutstanding" and (
+            not _REDEEMABLE_MEMBER.search(seg) or _NOT_REDEEMABLE_MEMBER.search(seg)
+        ):
+            continue
+        out[value].setdefault(tag, None)
+    return dict(out)
+
+
+def label_count_check(
+    count: Decimal,
+    labels: Iterable[str],
+    facts: Iterable[tuple[str, str, Decimal]],
+    permanent: Decimal | None = None,
+) -> tuple[str, Decimal | None, int | None]:
+    """(status, count to serve, position of the label that prints it; None: the redeemable line's own). Statuses:
+    'agrees' (the label count, said by an independent source or tying permanent + count to a tagged total, and
+    contradicted by none), 'other' (the label count is contradicted and exactly one other count has two independent
+    sources, one of them a face label to cite), 'disagrees', 'uncorroborated'. Pure."""
+    facts = list(facts)
+    sources = label_sources(labels, facts)
+    # a source that prints permanent + count is the total of all shares, not another count of the redeemable ones
+    # (0001213900-22-015818: CommonStockOtherSharesOutstanding 21,562,500 = 4,312,500 + 17,250,000)
+    whole = permanent + count if permanent else None
+    contradicting = [n for n in sources if n not in (count, whole)]
+    totals = {
+        v for t, _, v in facts if t == "CommonStockSharesOutstanding" and v and v > 0
+    }
+
+    if whole in sources:
+        totals.add(whole)
+
+    def tied(n: Decimal) -> bool:
+        return bool(permanent and permanent + n in totals)
+
+    if not contradicting:
+        if sources.get(count) or tied(count):
+            return "agrees", count, None
+        return "uncorroborated", None, None
+    strong = [n for n in contradicting if len(sources[n]) + (1 if tied(n) else 0) >= 2]
+    own = len(sources.get(count, ())) + (1 if tied(count) else 0)
+    if len(strong) == 1 and own < 2 and "equity_line" in sources[strong[0]]:
+        return "other", strong[0], sources[strong[0]]["equity_line"]
+    return "disagrees", None, None
+
+
 def redeemable_face_lines(
     items: Iterable[tuple[str, str]], statements: Iterable[str] = ()
 ) -> list[int]:
@@ -151,6 +242,8 @@ class Signal(str):
     shares: Decimal | None = None
     # 'R3 "<exact label>"' when the face label prints the count
     label_evidence: str = ""
+    # another count in the filing contradicts the label's
+    disagrees: bool = False
     # a 'redeemable' line alone: holds only a shown count that one of `totals` shows to be short by exactly the shares
     weak: bool = False
     totals: frozenset[Decimal] = frozenset()
@@ -344,6 +437,10 @@ def face_signals(
         said[f].append(label)
     counts: dict[tuple[Any, date], set[Decimal]] = defaultdict(set)
     totals: dict[tuple[Any, date], set[Decimal]] = defaultdict(set)
+    facts = list(facts)
+    at_date: dict[tuple[Any, date], list[tuple[str, str, Decimal]]] = defaultdict(list)
+    for f, d, tag, seg, val in facts:
+        at_date[(f, d)].append((tag, seg, val))
     for f, d, tag, seg, val in facts:
         if not val or val <= 0:
             continue
@@ -364,15 +461,19 @@ def face_signals(
         )  # the largest: two member names can carry one count
         if not own or (weak and (n is None or not totals.get(key))):
             continue
-        evidence = ""
+        evidence, disagrees = "", False
+        labels = [r[1] for r in rows] + said[key[0]]
         for i in own:
             _tag, label, *report = rows[i]
             if label_share_counts(label):
                 evidence = (f"R{report[0]} " if report else "") + f'"{label}"'
+                said_counts = label_sources(labels, at_date[key])
+                disagrees = any(n not in label_share_counts(label) for n in said_counts)
         text = f"redeemable common line on the face at {key[1]}" + (
             "" if n is None else f", {n:,} shares tagged"
         )
         sig = Signal(text, n, evidence)
+        sig.disagrees = disagrees
         sig.weak, sig.totals = weak, frozenset(totals.get(key, ()))
         out[key] = sig
     return out
@@ -416,7 +517,7 @@ def load_face_signals(
             continue
         facts = conn.execute(
             FACTS_SQL,
-            {"fids": hit, "tags": [SHARES_TAG, "CommonStockSharesOutstanding"]},
+            {"fids": hit, "tags": list(SOURCE_TAGS)},
         ).fetchall()
         said = conn.execute(SAID_SQL, {"fids": hit}).fetchall()
         for (fid, d), sig in face_signals(lines, facts, said).items():

@@ -174,7 +174,7 @@ RULES: dict[str, Rule] = {
         Rule("printed_zero", 1, check_keys=("printed_zero",)),
         Rule(
             "face_label_count",
-            1,
+            2,
             legacy_version=0,
             check_keys=("face_label_count",),
             owners=("proof/prove.py:face_label_value",),

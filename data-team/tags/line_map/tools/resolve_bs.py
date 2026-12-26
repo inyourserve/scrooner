@@ -210,7 +210,7 @@ def drop_combined_members(cls):
     return out
 
 
-from scrooner_pipeline.common.redeemable_common import FACE_LABEL_PART, NOT_COMMON, label_share_counts, redeemable_face_lines   # noqa: E402 (one copy of the face rule)
+from scrooner_pipeline.common.redeemable_common import FACE_LABEL_PART, NOT_COMMON, label_count_check, label_share_counts, redeemable_face_lines   # noqa: E402 (one copy of the face rule)
 
 
 def label_quote(f, temp):
@@ -262,12 +262,17 @@ def redeemable_parts(f, cls):
     element = 'TemporaryEquitySharesOutstanding'
     if not any(x[2] == element for x in facts):
         counts = label_share_counts(own[0]) if len(own_lines) == 1 else []
-        tagged = {D(x[5]) for x in facts if x[2] == 'TemporaryEquitySharesIssued'}
-        if len(counts) != 1 or (tagged and counts[0] not in tagged) or (implied and abs(implied - counts[0]) * 20 > counts[0]) \
-                or any(v >= counts[0] for v, _ in cls.values()):
+        if len(counts) != 1:
             return {}
-        line = own_lines[0]
-        return collections.OrderedDict({'': (counts[0], f"R{line[1]}.htm:{line[2]}", FACE_LABEL_PART)})
+        # the label count serves only when an independent source says it: a tagged count (face or note, `shn`) or the equity
+        # line's 'excluding N' (Ritwik 2026-12-26; RMNI 2015 prints 16,250,688 against 16,242,250 everywhere else)
+        tagged = [(x[2], x[4], D(x[5])) for x in facts] + [(x[0], x[1], D(x[2])) for x in (s.split('|') for s in (f.get('shn') or '').split('~'))
+                                                           if len(x) == 3 and x[2] not in ('', None)]
+        _status, count, pos = label_count_check(counts[0], [x[7] for x in lines], tagged, sum(v for v, _ in cls.values()))
+        if count is None or (implied and abs(implied - count) * 20 > count) or any(v >= count for v, _ in cls.values()):
+            return {}
+        line = own_lines[0] if pos is None else lines[pos]
+        return collections.OrderedDict({'': (count, f"R{line[1]}.htm:{line[2]}", FACE_LABEL_PART)})
     out = collections.OrderedDict()
     for x in facts:
         if x[2] != element: continue

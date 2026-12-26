@@ -1224,7 +1224,9 @@ def direct_cells(
                 rp, ln = c.locs[i] if i < len(c.locs) else (None, None)
                 label = face_label(conn, c.accession, rp, ln)
                 counts = rcom.label_share_counts(label)
-                if want is None or counts != [want]:
+                if want is None or (
+                    counts != [want] and want not in rcom.excluded_counts(label)
+                ):
                     bad = f"{tag}: R{rp}:{ln} of {c.accession} does not print {want} (label {label!r})"
                     break
                 member_cites[tag] = f'R{rp}:{ln} label "{label}"'

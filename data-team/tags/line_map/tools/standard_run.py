@@ -47,12 +47,15 @@ def _rows(path):
 
 def assemble(outdir):
     J = lambda k: _rows(os.path.join(outdir, k + '.jsonl'))
-    cpv = {r['a']: r.get('cpv') for r in J('bs')}
+    bs = J('bs')
+    cpv = {r['a']: r.get('cpv') for r in bs}
+    shn = {r['a']: r.get('shn') for r in bs}
     filings = []
     for r in J('lines'):
         f = dict(cik=r['cik'].zfill(10), a=r['a'], p=r['p'], fd=r.get('fd'), lines=r.get('lines') or '', calc=r.get('calc') or '')
         if r.get('fcik'): f['fcik'] = r['fcik'].zfill(10)   # the filer's cik (a predecessor's for a predecessor-window filing): the SEC path
         if cpv.get(r['a']): f['cpv'] = cpv[r['a']]
+        if shn.get(r['a']): f['shn'] = shn[r['a']]   # share facts at the balance-sheet date, face or note: what confirms a face-label count
         if r.get('ties'): f['ties'] = r['ties']   # X164: the column totals checks
         if 'dims' in r: f['dims'] = r['dims'] or ''   # single-member facts of value-less face lines; the key says the extract carries them (total_debt holds without it)
         if 'notes' in r: f['notes'] = r['notes'] or ''   # royalty liability member facts beside a face value (total_debt holds a royalty column without it)

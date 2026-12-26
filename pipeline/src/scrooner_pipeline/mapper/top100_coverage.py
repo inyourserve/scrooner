@@ -706,6 +706,11 @@ def parts_locator(
         if rep is None and fix_pages:
             rep = fix_pages.get(tag)
         page = "" if rep is None else f"R{rep}"
+        if tag == rcom.FACE_LABEL_PART:
+            # no fact carries this part: the proof re-read it from a face line, so it cites that line's page and line
+            read = checks.get("face_label_count") or {}
+            if read.get("accession") == acc and read.get("report"):
+                page = f"R{read['report']}:{read['line']}"
         if rep is None and instance_facts.is_instance_part(tag):
             # an instance-sourced part (Tag[Axis=Member]): the page of the committed instance-facts file, for THIS filing
             page = instance_part_page(acc, tag, inst_pages).replace(".htm", "")
@@ -1778,7 +1783,7 @@ def derived_input_parts(r: dict[str, Any], inputs: list[dict[str, Any] | None]) 
         if i.get("parts"):
             for raw in str(i["parts"]).split(";"):
                 m = re.match(
-                    r"^(-?)([A-Za-z0-9_]+(?:\[[^\]]*\])?)=(-?[0-9.]+)@([0-9-]+)#(R?\d+)$",
+                    r"^(-?)([A-Za-z0-9_]+(?:\[[^\]]*\])?)=(-?[0-9.]+)@([0-9-]+)#(R?\d+)(?::\d+)?$",
                     raw.strip(),
                 )
                 if not m or m.group(4) != acc:
@@ -3336,9 +3341,14 @@ def attach_temp_equity_short(
         if sig.shares is not None:
             r["_temp_equity_short"] = (rcom.REASON, f"{rcom.LABEL}: {sig}")
         elif sig.label_evidence:
+            code, text = (
+                (rcom.DISAGREE_REASON, rcom.DISAGREE_LABEL)
+                if sig.disagrees
+                else (rcom.LABEL_REASON, rcom.LABEL_LABEL)
+            )
             r["_temp_equity_short"] = (
-                rcom.LABEL_REASON,
-                f"{rcom.LABEL_LABEL}: {r.get('accession')} {sig.label_evidence}",
+                code,
+                f"{text}: {r.get('accession')} {sig.label_evidence}",
             )
         else:
             r["_temp_equity_short"] = (
