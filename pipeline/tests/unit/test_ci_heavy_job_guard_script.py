@@ -403,6 +403,7 @@ def _gate(tmp_path, runs, self_workflow, me=500):
         ([(SANITY, 900, _run_json("waiting"))], EXTRACT, True),  # later in the queue
         ([(SANITY, 100, None)], EXTRACT, False),  # API error: closed
         ([(EXTRACT, 100, _run_json("holds"))], EXTRACT, True),  # its own workflow has its own queue
+        ([("pipeline-recalc.yml", 900, _run_json("holds"))], NIGHTLY, False),  # the nightly waits for a recalculation
     ],
 )
 def test_one_gate_keeps_the_heavy_jobs_apart(tmp_path, runs, self_workflow, opens):
@@ -411,7 +412,7 @@ def test_one_gate_keeps_the_heavy_jobs_apart(tmp_path, runs, self_workflow, open
 
 def test_every_gated_workflow_runs_the_gate_before_its_work():
     gated = GUARD.read_text().split("GATED_WORKFLOWS=(", 1)[1].split(")", 1)[0].split()
-    assert sorted(gated) == sorted([ORCH, SANITY, EXTRACT, NIGHTLY])
+    assert sorted(gated) == sorted([ORCH, SANITY, EXTRACT, NIGHTLY, "pipeline-recalc.yml"])
     for name in gated:
         jobs = _jobs((ROOT / ".github" / "workflows" / name).read_text())
         first = jobs["wait-for-fsn-write"]

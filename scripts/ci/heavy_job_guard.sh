@@ -27,9 +27,14 @@
 #       first workflow exists.
 #   heavy_job_guard.sh last-planned-run [event]
 #       "<createdAt> <headSha>" of the newest successful orchestrator run that was not superseded.
+#   heavy_job_guard.sh recalc-admit slots [max_minutes]
+#       Admission of pipeline-recalc.yml: wait while any other database workflow is in progress (the nightly included), and
+#       while the slots of EARLIER recalc runs (run-name "slots=N") plus these exceed RECALC_SLOTS (4 database jobs).
+#       The reverse (the nightly waits for a recalc) is the gate below. Fails CLOSED; bounded.
 #   heavy_job_guard.sh gate [max_minutes]
 #       The one admission rule for the heavy database jobs that were killing each other (two Postgres restarts,
 #       2026-12-25): the orchestrator's plan, the refresh, the data sanity run and the standard extract run one at a time.
+#       A scoped recalculation (pipeline-recalc.yml) is gated the same way; recalc runs share the gate by slots (above).
 #       Every one of them runs it in a step named "Heavy database gate"; HEAVY_GUARD_SELF names the caller.
 #
 # Needs GH_TOKEN (the workflow's github.token with `actions: read`) and GITHUB_REPOSITORY.
@@ -50,6 +55,7 @@ HEAVY_WORKFLOWS=(
   onboard-company-filings.yml
   pipeline-orchestrator.yml
   resolver-rediff.yml
+  pipeline-recalc.yml
 )
 # FSN-write marker: wait-for-write waits on every workflow listed here. pipeline-fsn-load-filings.yml
 # (the filing loader, fsn.* only) is one, so the top-100 flow and the nightly jobs wait for it. A workflow
@@ -217,7 +223,7 @@ last_planned_run() {
     NF && !($1 in s) { print $2, $3; exit }' <<<"$runs"
 }
 
-GATED_WORKFLOWS=(pipeline-orchestrator.yml pipeline-refresh.yml pipeline-sanity.yml pipeline-standard-extract.yml)
+GATED_WORKFLOWS=(pipeline-orchestrator.yml pipeline-refresh.yml pipeline-sanity.yml pipeline-standard-extract.yml pipeline-recalc.yml)
 GATE_STEP="Heavy database gate"
 # the orchestrator holds the gate only until this job of it has ended (its shards are admission-controlled on connections)
 ORCHESTRATOR_PLAN_JOB="Events, planner, daily sweep"
@@ -259,6 +265,49 @@ gate() {
       echo "::error::after ${max_minutes} minutes the heavy database gate is still closed or unknown:$blockers"; exit 1
     fi
     echo "waiting at the heavy database gate (${waited}s so far):$blockers"
+    sleep "$POLL_SECONDS"
+  done
+}
+
+RECALC_WORKFLOW=pipeline-recalc.yml
+RECALC_SLOTS=4
+# database jobs outside HEAVY_WORKFLOWS and WRITE_WORKFLOWS that a recalc must not run beside either
+RECALC_ALSO_WAITS_FOR=(pipeline-orchestrator-reprove.yml top100-flow.yml pipeline-standard-extract.yml pipeline-tag-library-rebuild.yml)
+
+recalc_admit() {
+  local mine=$1 max_minutes=${2:-330} start=$SECONDS workflow status runs busy used ok waited id slots
+  : "${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}"
+  case "$mine" in [1-4]) ;; *) echo "::error::slots must be 1-$RECALC_SLOTS"; exit 1;; esac
+  while :; do
+    waited=$((SECONDS - start)); busy=""; used=0; ok=1
+    for workflow in "${HEAVY_WORKFLOWS[@]}" "${WRITE_WORKFLOWS[@]}" "${RECALC_ALSO_WAITS_FOR[@]}"; do
+      [ "$workflow" = "$RECALC_WORKFLOW" ] && continue
+      runs=$(active_runs_status "$workflow" in_progress) || { ok=0; break; }
+      [ -z "$runs" ] || busy+=" $workflow"
+    done
+    if [ "$ok" -eq 1 ]; then
+      runs=$(for status in "${ACTIVE_STATUSES[@]}"; do
+               gh run list --repo "$GITHUB_REPOSITORY" --workflow "$RECALC_WORKFLOW" --status "$status" --limit 50 \
+                 --json databaseId,displayTitle --jq '.[] | "\(.databaseId) \(.displayTitle)"' || exit 1
+             done) || ok=0
+    fi
+    if [ "$ok" -eq 1 ]; then
+      while read -r id slots; do
+        [ -n "$id" ] && [ "$id" -lt "$GITHUB_RUN_ID" ] || continue
+        # an unreadable title counts as the whole budget
+        slots=$(grep -oE 'slots=[1-4]( |$)' <<<"$slots" | head -1 | tr -dc '1-4' || true)
+        used=$((used + ${slots:-$RECALC_SLOTS}))
+      done <<<"$(sort -u <<<"$runs")"
+      if [ -z "$busy" ] && [ $((used + mine)) -le "$RECALC_SLOTS" ]; then
+        echo "recalc admitted: $mine slot(s), $used held by earlier recalc runs"; return 0
+      fi
+    else
+      echo "::warning::could not list runs; treating the database as busy"
+    fi
+    if [ "$waited" -ge $((max_minutes * 60)) ]; then
+      echo "::error::after ${max_minutes} minutes not admitted: busy:$busy, slots held $used, wanted $mine"; exit 1
+    fi
+    echo "waiting for admission (${waited}s so far): busy:${busy:- none}, slots held $used, wanted $mine"
     sleep "$POLL_SECONDS"
   done
 }
@@ -309,7 +358,8 @@ case "${1:-}" in
   wait-for-idle) shift; wait_for_idle "$@" ;;
   last-planned-run) shift; last_planned_run "$@" ;;
   gate) shift; gate "$@" ;;
+  recalc-admit) shift; recalc_admit "$@" ;;
   refuse-if-heavy) refuse_if_heavy ;;
   wait-for-write) shift; wait_for_write "$@" ;;
-  *) echo "usage: $0 refuse-if-heavy | wait-for-write [max_minutes] | wait-for-idle max_minutes workflow... | wait-for-turn workflow [max_minutes] [workflow...] | last-planned-run [event] | require-green [sha] | gate [max_minutes]" >&2; exit 2 ;;
+  *) echo "usage: $0 refuse-if-heavy | wait-for-write [max_minutes] | wait-for-idle max_minutes workflow... | wait-for-turn workflow [max_minutes] [workflow...] | last-planned-run [event] | require-green [sha] | gate [max_minutes] | recalc-admit slots [max_minutes]" >&2; exit 2 ;;
 esac
