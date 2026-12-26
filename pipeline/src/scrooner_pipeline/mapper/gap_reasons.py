@@ -42,6 +42,23 @@ DERIVED_NOT_LOADED = "gap_derived_value_not_loaded"
 COMBINED_NOT_LOADED = "gap_combined_line_not_loaded"
 ABSENCE_NOT_LOADED = "gap_absence_claim_not_loaded"
 VALUE_NOT_MAPPED = "gap_resolver_value_not_in_map"
+# total_debt holds: each class names its own cause (the resolver row's flag)
+DEBT_LINE_VALUE_MISSING = "gap_debt_line_value_missing"
+DEBT_MEMBER_ONLY_UNCLAIMED = "gap_debt_member_only_unclaimed"
+DEBT_TOTAL_INCOMPLETE = "gap_debt_total_incomplete"
+ROYALTY_UNCONFIRMED = "gap_royalty_liability_unconfirmed"
+CIP_UNSPLIT = "gap_cip_combined_line_unsplit"
+OVERDRAFT_UNKNOWN = "gap_overdraft_type_unknown"
+# resolver flag (its start) -> the code, for a row the resolver holds as `combined`
+HOLD_FLAGS: tuple[tuple[str, str], ...] = (
+    ("debt_line_without_value", DEBT_LINE_VALUE_MISSING),
+    ("unclaimed_debt_line_without_face_value", DEBT_MEMBER_ONLY_UNCLAIMED),
+    ("debt_incomplete_beside_royalty_sale", DEBT_TOTAL_INCOMPLETE),
+    ("royalty_named_line_not_claimed", ROYALTY_UNCONFIRMED),
+    ("royalty_note_total", ROYALTY_UNCONFIRMED),
+    ("cip_combined_line_unsplit", CIP_UNSPLIT),
+    ("overdraft_type_unknown", OVERDRAFT_UNKNOWN),
+)
 
 # code -> what the reason text says
 TEXT: dict[str, str] = {
@@ -59,6 +76,12 @@ TEXT: dict[str, str] = {
     COMBINED_NOT_LOADED: "the resolver reads a combined line that the line map does not hold",
     ABSENCE_NOT_LOADED: "the resolver says the line is absent but that claim is not in the line map",
     VALUE_NOT_MAPPED: "the resolver has a tag and value that the line map does not hold",
+    DEBT_LINE_VALUE_MISSING: "a debt line on the balance sheet has no consolidated figure in this column",
+    DEBT_MEMBER_ONLY_UNCLAIMED: "a debt line on the balance sheet is tagged only by member and is not placed",
+    DEBT_TOTAL_INCOMPLETE: "beside a sale-of-future-revenue liability, a debt line is left out of the total",
+    ROYALTY_UNCONFIRMED: "a royalty or future-revenue liability is not confirmed in full",
+    CIP_UNSPLIT: "debt of consolidated investment products is combined with other liabilities and not split",
+    OVERDRAFT_UNKNOWN: "the filing does not say whether the overdraft is a bank borrowing or outstanding checks",
 }
 GAP_CODES = frozenset(TEXT) | {ERA_UNMAPPED, NO_DOCMAP}
 
@@ -78,6 +101,7 @@ class Row:
     checks: str
     stmts: tuple[str, ...]
     path: str
+    flags: str = ""
 
 
 @dataclass(frozen=True)
@@ -119,6 +143,7 @@ def read_rows(path: Path, tickers_by_cik: dict[str, set[str]]) -> dict[str, list
                         checks=r.get("filing_checks", ""),
                         stmts=tuple((r.get("stmts") or r.get("stmt", "")).split("+")),
                         path=r.get("path", ""),
+                        flags=r.get("flags", ""),
                     )
                 )
     return out
@@ -212,7 +237,16 @@ def _from_rows(co: Company, mine: list[Row], home: str) -> str | None:
     if decisions & {"mapped", "component_sum"}:
         return VALUE_NOT_MAPPED
     if "combined" in decisions:
-        return COMBINED_NOT_LOADED
+        flags = [
+            f.strip()
+            for r in live
+            if r.decision == "combined"
+            for f in r.flags.split(";")
+        ]
+        return next(
+            (code for key, code in HOLD_FLAGS if any(f.startswith(key) for f in flags)),
+            COMBINED_NOT_LOADED,
+        )
     if decisions & {"derived", "derived_not_printed"}:
         return DERIVED_NOT_LOADED
     if decisions & {"not_presented", "not_in_template"}:

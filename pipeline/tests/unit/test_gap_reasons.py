@@ -8,6 +8,7 @@ from pathlib import Path
 import psycopg
 import pytest
 from scrooner_pipeline.mapper import company_tag_map_plan as plan
+from scrooner_pipeline.mapper import docmap_loader as dl
 from scrooner_pipeline.mapper import gap_reasons as gr
 from scrooner_pipeline.mapper import structural_direct as sd
 from scrooner_pipeline.mapper import top100_coverage as tc
@@ -120,3 +121,30 @@ def test_era_gap_blank_carries_the_cause_from_the_resolver_row(
     assert blank["reason_class"] == "era_unmapped"
     assert blank["reason_code"] == gr.VALUE_NOT_MAPPED
     assert blank["reason"].endswith(f"({gr.VALUE_NOT_MAPPED})")
+
+
+# Each total_debt hold class carries its own code from the resolver row to the served blank cell.
+HOLDS = [
+    ("debt_line_without_value_needs_dims_extract", gr.DEBT_LINE_VALUE_MISSING),
+    ("unclaimed_debt_line_without_face_value: Notes", gr.DEBT_MEMBER_ONLY_UNCLAIMED),
+    ("debt_incomplete_beside_royalty_sale: Term loan", gr.DEBT_TOTAL_INCOMPLETE),
+    ("royalty_named_line_not_claimed: Royalty", gr.ROYALTY_UNCONFIRMED),
+    ("royalty_note_total_exceeds_face: 5", gr.ROYALTY_UNCONFIRMED),
+    ("cip_combined_line_unsplit: Debt of CIP", gr.CIP_UNSPLIT),
+    ("overdraft_type_unknown", gr.OVERDRAFT_UNKNOWN),
+]
+
+
+@pytest.mark.parametrize(("flag", "code"), HOLDS)
+def test_a_held_total_debt_cell_is_served_with_its_own_code(tmp_path, flag, code):
+    path = tmp_path / "resolver.csv"
+    path.write_text(
+        "cik,data_point,grain,period_end,status,accession,flags\n"
+        f"0000000001,total_debt,I,2020-12-31,combined,a20,X160: x; {flag}\n"
+    )
+    rows = gr.read_rows(path, {"0000000001": {"AAA"}})["0000000001"]
+    co = gr.Company(tuple(rows), FILINGS)
+    name = "total_debt"
+    served = dl.served_concept("total_debt", {name, "total_debt_resolved"})
+    got = gr.gap_reason(co, served, {name, "total_debt_resolved"}, "balance_sheet", END, True)
+    assert got == code and code in gr.GAP_CODES and gr.TEXT[code]
