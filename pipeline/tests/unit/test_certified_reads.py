@@ -11,7 +11,15 @@ import pytest
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import draw_check as dck
 from scrooner_pipeline.certification import recheck as rc
-from tests.unit.test_cert_backbone import ACC, Src, _reg_row, fact, row, write
+from tests.unit.test_cert_backbone import (
+    ACC,
+    Src,
+    _reg_row,
+    certified_as,
+    fact,
+    row,
+    write,
+)
 
 LATER = "0000000002-25-000001"
 
@@ -27,6 +35,7 @@ def _setup(tmp_path, sha_for_file=None):
     reg = tmp_path / "registry.csv"
     dc.record_verdict(reg, _reg_row("T", "2026-11-22", "PASS"))
     exp = write(tmp_path / "export.csv", [row("revenue")])
+    certified_as(reg, exp)
     return reg, exp
 
 
@@ -171,6 +180,7 @@ def test_a_regression_entry_names_the_cause_of_every_open_cell(tmp_path):
     o[3], o[11], o[12] = "total_debt", dc.OPEN, "proof_stale"
     o[6] = o[7] = o[8] = o[9] = ""
     write(exp, [rows[1], o])
+    certified_as(reg, exp)
     res = rc.recheck(
         reg,
         exp,

@@ -74,6 +74,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import draw_check as dck
+from scrooner_pipeline.certification import recheck as rc
 
 REPO = Path(__file__).resolve().parents[2]
 DEFAULT_REGISTRY = REPO / "data-team/strategy/approvals/registry.csv"
@@ -206,9 +207,22 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--cik is required unless --live with --request")
     t = a.ticker.upper()
 
+    # a partly withdrawn company: census every changed cell on top of the standard draw (recheck condition C)
+    previous, census = None, frozenset()
+    if not a.mechanical and (
+        # the committed approvals, whatever --registry names (display-certify.yml writes its verdict to a copy)
+        again := rc.recertification(DEFAULT_REGISTRY.parent, a.coverage, t, REPO)
+    ):
+        previous, census = again
+        print(
+            f"re-certification of a partly withdrawn company: {len(census)} changed cell(s) censused, "
+            f"previous coverage {previous[:12]}",
+            file=sys.stderr,
+        )
+
     if a.emit_sql:
         n = 0 if a.mechanical else dc.DRAW_SIZE
-        print(dc.bundle_sql(a.cik, dc.plan(t, a.coverage, a.seed, n)))
+        print(dc.bundle_sql(a.cik, dc.plan(t, a.coverage, a.seed, n, census)))
         return 0
     if a.live:
         from scrooner_pipeline.db.connection import get_connection
@@ -226,6 +240,8 @@ def main(argv: list[str] | None = None) -> int:
                 reads=dck.load_reads(a.reads),
                 finding_reads=dck.load_finding_reads(a.reads),
                 store=store,
+                census=census,
+                previous_coverage_sha256=previous,
             )
     else:
         raw = json.loads(a.bundle.read_text())
@@ -240,6 +256,8 @@ def main(argv: list[str] | None = None) -> int:
             reads=dck.load_reads(a.reads),
             finding_reads=dck.load_finding_reads(a.reads),
             store=store,
+            census=census,
+            previous_coverage_sha256=previous,
         )
     if run.auto is not None:
         sample = dck.audit_sample(run.auto, run.seed)

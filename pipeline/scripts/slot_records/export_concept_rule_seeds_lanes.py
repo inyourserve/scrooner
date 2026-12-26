@@ -434,9 +434,9 @@ for a in cfv.assigns("is_amort"):
         if isinstance(n, ast.Compare) and isinstance(n.ops[0], ast.Eq) and isinstance(n.comparators[0], ast.Constant):
             skip(cfv, n.lineno, f"is_amort `{n.comparators[0].value}` (IS intangible amortization)", "tie-out input for a generic amortization line, no own canonical concept")
 skip_regexes(cfv, ["CAPEX_TAG", "CAPEX_LABEL", "CAPEX_EXCLUDE", "CAPEX_OTHER", "CAPEX_OG", "CAPEX_OG_LABEL", "CAPEX_WORD",
-                   "MIXED_JOIN", "ASSET_NAMED", "DA_TAG", "DA_TAG_EXCLUDE", "DA_EXCLUDED_LABEL", "DA_EXCLUDED_TAG",
+                   "MIXED_JOIN", "DA_TAG", "DA_TAG_EXCLUDE", "DA_EXCLUDED_LABEL", "DA_EXCLUDED_TAG",
                    "SOFT_TAG", "MIXED_TAG", "ASSET_DA_TAG", "IS_INTANGIBLE_AMORT"],
-             {n: "label regex, not a tag rule" for n in ("CAPEX_LABEL", "CAPEX_OG_LABEL", "CAPEX_WORD", "MIXED_JOIN", "ASSET_NAMED", "DA_EXCLUDED_LABEL", "IS_INTANGIBLE_AMORT")})
+             {n: "label regex, not a tag rule" for n in ("CAPEX_LABEL", "CAPEX_OG_LABEL", "CAPEX_WORD", "MIXED_JOIN", "DA_EXCLUDED_LABEL", "IS_INTANGIBLE_AMORT")})
 for n in ("OP_TOTAL", "INV_TOTAL", "INV_DISC"):
     skip(cfv, cfv.consts[n][2], f"`{n}` {cfv.consts[n][1]}", "section anchors used as positions above (cfo_resolved via the mapper); investing totals have no tag->concept mapping in the repo, discontinued-block boundary is a range rule")
 # family_config (imported) + assemble_family
