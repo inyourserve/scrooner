@@ -414,6 +414,10 @@ def test_face_reads_fx_and_investing_from_the_statement():
         ),
     )
     assert under.capex_split
+    apart = cp.face_from_rows(
+        lines("CashProvidedByUsedInInvestingActivitiesDiscontinuedOperations"), []
+    )
+    assert apart.capex_split
     own = cp.face_from_rows(
         lines(
             custom=[
