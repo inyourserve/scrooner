@@ -568,10 +568,14 @@ class FaceIndex:
         filings: dict[str, tuple[str | None, date | None, Any]] = dict(self.filings)
         for acc, (form, por, order, _value) in (given or {}).items():
             filings.setdefault(acc, (form, por, order))
-        if not any(original_form(m[0]) for m in filings.values()):
+        # only a report that has an amendment needs figures (statement_filing runs per cell: keep it cheap)
+        amended = {original_form(m[0]) for m in filings.values()} - {None}
+        if not amended:
             return filing_places(filings)
         figures = {}
-        for acc in filings:
+        for acc in (
+            a for a, m in filings.items() if (original_form(m[0]) or m[0]) in amended
+        ):
             fig = self.figure(acc, tags, start, end, period_type)
             if fig is None and given and acc in given and given[acc][3] is not None:
                 fig = Figure((("", given[acc][3], None),))

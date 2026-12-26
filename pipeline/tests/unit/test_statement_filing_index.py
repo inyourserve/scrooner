@@ -30,7 +30,7 @@ def index(seed: int, filings: int = 40) -> au.FaceIndex:
 
 def walk(face, stmt, start, end, ptype):
     best = None
-    places = face.places()  # the shared order: an amendment stands in its original's place
+    places = face.places(None, start, end, ptype)  # the shared order of the column
     for (acc, _tag), cols in face.prints.items():
         meta = face.filings.get(acc)
         if meta is None or not any(

@@ -26,7 +26,7 @@ class FakeConn:
                     return [("A", conn.sha), ("B", conn.sha)]
                 if "select company_id, accession, src_sha256" in sql:
                     return [(7, "A", conn.sha)]
-                if "from fsn.report" in sql:
+                if "from fsn.report" in sql and "from fsn.filing f" not in sql:
                     return [("A", 3, "Balance Sheets")]
                 if "from fsn.line l join fsn.filing" in sql:
                     rows = [

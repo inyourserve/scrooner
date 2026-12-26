@@ -169,7 +169,7 @@ def db(isolated_database_url):
         )
         fsn = _sql("0118") if False else (DB / "migrations" / "0118_fsn_store.sql").read_text()
         # line and calc_arc: the restate judge reads the filings' face lines and calc slots (display_cert._line_counterparts)
-        for name in ("filing", "tag", "dim", "value", "line", "calc_arc"):
+        for name in ("filing", "tag", "dim", "value", "line", "calc_arc", "report"):
             c.execute(re.search(rf"create table if not exists fsn\.{name} \(.*?\n\);", fsn, re.S).group(0)
                       .replace("references core.company (id)", ""))
         c.execute("insert into fsn.dim (id, dimh, segments, segt) overriding system value values (0, '0x00000000', '', false)")
