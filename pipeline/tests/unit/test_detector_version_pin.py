@@ -44,6 +44,7 @@ VERDICT_SOURCES = (
     "common/tag_aliases.py",
     "common/instance_facts.py",
     "common/polarity.py",
+    "proof/filing_signs.py",
 )
 
 PINNED_VERSION = "cell_proof_v21_2026-11-16"
@@ -117,7 +118,10 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # resolver_beats_combined v7 (load_shown reads source fact periods). Outside their owners only the call sites and the
 # Shown.computed_source field changed; no verdict a rule does not select.
 # 2026-12-26 (merge of the two re-pins above): the combined tree of both; same floor, no new rule.
-PINNED_HASH = "aa124126f707f8e1dfb44e56093eb71feef31e3fb23cf59dc99fe020fe153b39"
+# 2026-12-26 (X244): re-pinned at the same floor; new verdict source proof/filing_signs.py and prove.sign_judged_elsewhere,
+# both owned by rule component_parts v4 (the rule-scoped re-prove selects every cell judged as a component sum); outside
+# the owners only the Shown.own_filing field, the import and filing_signs' constant tables changed.
+PINNED_HASH = "277318fdc049bce64334537b9d3d4a7acdd04afd8d8f874c0f2636447ab40935"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "filer_calc_omits_face_line": (
@@ -173,8 +177,8 @@ RULE_PINS = {
         "80c19adb6ce597f70cc7d8e1eab8ab4f35fcce2a4da2c1ea6adf43a35ed69587",
     ),
     "component_parts": (
-        3,
-        "1fb6ae2f7a23f4ae3e8a3f005b2f09e454bbb4579e151d380e3fd40c891cb8c6",
+        4,
+        "44d5dcdff0fd2bab44524db9a5669f61bf95692dd626a25e805400c73dc3c65c",
     ),
     "non_interest_band": (
         1,
@@ -250,7 +254,7 @@ RULE_VERSIONS = {
     "identity_tie": 1,
     "components_sum": 1,
     "unit_scale": 1,
-    "component_parts": 3,
+    "component_parts": 4,
     "printed_zero": 1,
     "restated_history": 1,
     "pre_filing": 2,

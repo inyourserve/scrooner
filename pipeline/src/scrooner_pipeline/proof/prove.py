@@ -37,6 +37,7 @@ from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.common.polarity import apply_polarity
 from scrooner_pipeline.common.tag_aliases import with_aliases
 from scrooner_pipeline.proof.dims import find_value_dim, split_part
+from scrooner_pipeline.proof.filing_signs import filing_signs, printed_total
 from scrooner_pipeline.proof.fsn import FilingStructure, NumValue, PreLine, fsn_ddate
 from scrooner_pipeline.proof.rules import RULES_KEY, TEXT_NOT_STORED, rules_used
 
@@ -404,6 +405,9 @@ class Shown:
     authoritative_disagrees: tuple[tuple[str, str], ...] | None = None
     copies: int = 0
     claim: Claim | None = None
+    # the accession of the period's own periodic filing (proof/runner.py, component claims): judges a sum's signs when
+    # the shown value's filing states none
+    own_filing: str | None = None
     # tags of the company's 'combined' map rows spanning this data point in this era: one printed
     # line over several concepts is never the data point (audit R15)
     combined: tuple[str, ...] = ()
@@ -1149,11 +1153,12 @@ def structure_face(structure: FilingStructure, stmt: str) -> set[str]:
 
 def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof:
     """A component sum (total debt): the shown value is the signed sum of the parts the company's
-    map names, each part matched in the filing the shown value comes from (same accession), at the cell's column and
+    map names, each sign read from the filing (proof/filing_signs, never the map; X244), each part matched in the filing the shown value comes from (same accession), at the cell's column and
     on the claimed statement. Handed another filing's structure, the parts are read from the shown filing's own
     structure instead (FilingStructure.filing); only when that filing is not held or prints none of the parts is the
     cell UNCHECKED (parts_not_in_the_shown_filing). A part the filing does not carry leaves the cell UNCHECKED
-    (never a guessed zero)."""
+    (never a guessed zero), and so does a part the
+    filing gives no sign. A printed calc total of exactly these parts wins over their sum."""
     claim = shown.claim
     assert claim is not None
     cls = unit_class(shown.data_point_name)
@@ -1188,14 +1193,14 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
         )
         return p
     notes: list[str] = []
-    total = Decimal(0)
     found: list[dict[str, Any]] = []
     missing: list[str] = []
     zeroed: list[str] = []
     off_face: list[str] = []
     dcmls: list[int | None] = []
     all_face = {ln.tag for ln in structure.pre if ln.stmt not in NOTE_STMTS}
-    for i, (sign, tag) in enumerate(claim.parts):
+    values: list[tuple[str, str, Decimal]] = []  # (claimed tag, base tag read, value)
+    for i, (map_sign, tag) in enumerate(claim.parts):
         pstmt = claim.part_stmts[i] if i < len(claim.part_stmts) else claim.stmt
         try:
             base, segs = split_part(tag)
@@ -1236,12 +1241,12 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
                 notes.append(tag)
             elif pstmt in NOTE_STMTS:
                 notes.append(tag)
-        total += sign * nv.value
+        values.append((tag, base if segs else tag, nv.value))
         dcmls.append(nv.dcml)
         found.append(
             {
                 "tag": tag,
-                "sign": sign,
+                "map_sign": map_sign,  # what the mapper assumed; the proof never uses it
                 "value": str(nv.value),
                 **({"source": f"instance:{inst.instance}"} if inst is not None else {}),
             }
@@ -1286,6 +1291,42 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
             f"{claim.stmt} of {structure.adsh} at {shown.period_end}"
         )
         return p
+    read = tuple(b for _t, b, _v in values)
+    signs = filing_signs(structure, shown.data_point_name, read)
+    unsigned = sorted({t for t, b, v in values if v != 0 and b not in signs})
+    for f, (_t, b, v) in zip(found, values):
+        f["sign"] = signs.get(b, 1 if v == 0 else None)
+    total = sum((signs.get(b, 1) * v for _t, b, v in values), Decimal(0))
+    printed = None
+    named = printed_total(structure, shown.data_point_name, read)
+    if named is not None:
+        nv = find_value(structure, named[0], ddate, qtrs, cls)
+        if nv is not None:
+            printed = (named[0], named[1] * nv.value, nv.dcml)
+    if unsigned and printed is None:
+        other = sign_judged_elsewhere(shown, structure, values, ddate, qtrs, cls)
+        if other is None:
+            p.checks["component_signs"] = {"status": "n/a", "unsigned": unsigned}
+            p.reason_text = (
+                f"sign_not_established: {structure.adsh} gives {unsigned} no calculation weight or explicit "
+                "presentation, so the sum cannot be proven"
+            )
+            return p
+        adsh, total, signs = other
+        structure_read = adsh
+        p.checks["component_signs"] = {
+            "status": "pass",
+            "judged_in": adsh,
+            "unsigned_in_shown_filing": unsigned,
+            "signs": signs,
+        }
+    else:
+        structure_read = structure.adsh
+        p.checks["component_signs"] = {
+            "status": "n/a" if unsigned else "pass",
+            "signs": signs,
+            **({"unsigned": unsigned} if unsigned else {}),
+        }
     p.position_tag = "+".join(t for _s, t in claim.parts)
     p.checks["period_length"] = {"status": "pass", "qtrs": qtrs}
     p.checks["identity_tie"] = {"status": "n/a"}
@@ -1305,19 +1346,66 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
         ),
         Decimal(0),
     )
-    return _finish(
+    what = "the sum of " + ",".join(t for _s, t in claim.parts)
+    value, tol, checked_dcml = total, part_tol, dcml
+    if printed is not None:
+        tag, value, checked_dcml = printed
+        tol = slack_for(cls, checked_dcml, shown.presentation_scale)
+        what = f"the printed total {tag}"
+        p.position_tag = tag
+        agrees = unsigned or same(value, total, max(tol, part_tol))
+        p.checks["printed_total"] = {
+            "status": "pass" if agrees else "fail",
+            "tag": tag,
+            "value": str(value),
+            **({} if unsigned else {"component_sum": str(total)}),
+        }
+    p = _finish(
         p,
         shown,
         cls,
-        total,
+        value,
         "shares" if cls == "shares" else "USD",  # a share-count sum is in shares (R11)
-        dcml,
+        checked_dcml,
         claim.sign,
-        "the sum of " + ",".join(t for _s, t in claim.parts),
-        tol_override=part_tol,
+        what,
+        tol_override=tol,
         single_element=False,
         currency=structure.currency,
     )
+    if structure_read != structure.adsh and p.verdict == PROVEN:
+        # never PROVEN from another filing's signs: it only shows a wrong value
+        p.verdict = UNCHECKED
+        p.reason_text = f"sign_not_established in {structure.adsh}; {structure_read} signs the same figures and agrees"
+    return p
+
+
+def sign_judged_elsewhere(
+    shown: Shown,
+    structure: FilingStructure,
+    values: list[tuple[str, str, Decimal]],
+    ddate: date,
+    qtrs: int,
+    cls: str,
+) -> tuple[str, Decimal, dict[str, int]] | None:
+    """(accession, sum, signs) from the period's OWN filing when the shown filing cannot sign the parts: every part must
+    be there at the same column, be signed there, and print the same magnitude (only the sign may differ: a changed
+    magnitude is a restatement that filing cannot judge)."""
+    if not shown.own_filing or shown.own_filing == structure.adsh:
+        return None
+    own = structure.filing(shown.own_filing)
+    if own is None:
+        return None
+    signs = filing_signs(own, shown.data_point_name, tuple(b for _t, b, _v in values))
+    total = Decimal(0)
+    for tag, base, value in values:
+        if tag != base:  # a member claim is not re-read elsewhere
+            return None
+        nv = find_value(own, base, ddate, qtrs, cls)
+        if nv is None or abs(nv.value) != abs(value) or (value and base not in signs):
+            return None
+        total += signs.get(base, 1) * nv.value
+    return own.adsh, total, signs
 
 
 def stated_zero_problem(shown: Shown) -> str | None:

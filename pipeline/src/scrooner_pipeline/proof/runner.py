@@ -45,6 +45,7 @@ from scrooner_pipeline.proof.identities import (
 from scrooner_pipeline.proof.perimeter import apply_perimeter
 from scrooner_pipeline.proof.prove import (
     DETECTOR_VERSION,
+    Shown,
     PROVEN,
     RULE_ID,
     UNCHECKED,
@@ -283,6 +284,32 @@ def _other_prior(p: Proof, source: str, accession: str) -> Proof:
     return p
 
 
+def with_own_filing(
+    conn: psycopg.Connection, company_id: int, shown: list[Shown]
+) -> list[Shown]:
+    """Component claims learn their period's own periodic filing (the earliest filed one of that period of report):
+    prove_component reads signs there when the shown value's filing states none."""
+    if not any(s.claim is not None and s.claim.kind == "component" for s in shown):
+        return shown
+    periodic = conn.execute(
+        "select accession_number, period_of_report, filing_date from core.filing "
+        "where company_id = %s and form in ('10-K', '10-Q', '10-KT', '10-QT') and period_of_report is not null",
+        (company_id,),
+    ).fetchall()
+    out = []
+    for s in shown:
+        if s.claim is not None and s.claim.kind == "component":
+            own = [
+                (fdate, acc)
+                for acc, por, fdate in periodic
+                if abs((por - s.period_end).days) <= 10
+            ]
+            if own:
+                s = replace(s, own_filing=min(own)[1])
+        out.append(s)
+    return out
+
+
 def prove_company(
     conn: psycopg.Connection,
     company_id: int,
@@ -294,6 +321,7 @@ def prove_company(
         if floor
         else load_shown(conn, company_id)
     )
+    shown = with_own_filing(conn, company_id, shown)
     groups = group_by_accession(shown)
     accs = [a for a in groups if a]
     fdates = _filing_dates(conn, accs)
