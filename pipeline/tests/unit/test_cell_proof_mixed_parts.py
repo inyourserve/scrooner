@@ -56,6 +56,8 @@ def test_claim_for_keeps_the_note_part_of_a_mixed_statement_claim():
 
 def _world():
     s = structure()
+    # the one arc below is not the whole of total liabilities: no printed total to tie it to (guard A)
+    del s.num[("Liabilities", DDATE, 0)]
     s.calc_children["Liabilities"].append(("FinanceLeaseLiability", False))
     s.calc_parents["FinanceLeaseLiability"].add("Liabilities")
     s.pre.append(

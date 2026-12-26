@@ -56,7 +56,7 @@ def test_debt_on_the_balance_sheet_stays_proven():
 @pytest.mark.unit
 def test_a_note_amount_signed_by_a_note_calc_arc_is_not_proven():
     s = struct(
-        {"Liabilities": 20000},
+        {"Liabilities": 8946},
         {"LongTermDebt": 8946},
         arcs=[("Liabilities", "LongTermDebt")],
     )
