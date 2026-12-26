@@ -38,6 +38,10 @@ RULINGS_DIR = Path(__file__).resolve().parents[4] / "data-team" / "tags" / "line
 NOT_PRESENTED = "not_presented"
 COMBINED = "combined"
 STATEMENTS = ("IS", "BS", "CF", "CI", "EQ", "CP")
+INCOME_STATEMENTS = ("IS", "CI")
+# X250 reasons judge the income-statement face: the cited line is revenue, so the face prints no other-income line. A note
+# figure under the same element (GL: NonoperatingIncomeExpense in the segment reconciliation) does not contradict that
+FACE_REASON = "X250:"
 
 
 @dataclass(frozen=True)
@@ -201,6 +205,24 @@ def read_facts(
             if (acc, tag) in pairs:
                 out[(acc, tag)].append(Fact(dd, q, dim != 0, seg or "", Decimal(val)))
     return out
+
+
+def face_evidence(
+    conn: Any, ev: list[dict[str, Any]], accession: str, text: str
+) -> list[dict[str, Any]]:
+    """`ev` as it applies to the reason `text`: for a reason about the income-statement face (FACE_REASON) only the tags
+    the cited filing prints on an income-statement line count; every other reason keeps all its evidence."""
+    if not ev or FACE_REASON not in text:
+        return ev
+    with conn.cursor() as cur:
+        cur.execute(
+            """select distinct t.tag from fsn.line l
+               join fsn.filing f on f.id = l.filing_id join fsn.tag t on t.id = l.tag_id
+               where f.accession = %s and l.stmt = any(%s) and t.tag = any(%s)""",
+            (accession, list(INCOME_STATEMENTS), [e["tag"] for e in ev]),
+        )
+        on_face = {t for (t,) in cur.fetchall()}
+    return [e for e in ev if e["tag"] in on_face]
 
 
 def read_pages(conn: Any, pairs: set[tuple[str, str]]) -> dict[tuple[str, str], int]:

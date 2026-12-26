@@ -652,6 +652,9 @@ def refuted_map_reasons(
                 tags,
             ),
         )
+        ev = rg.face_evidence(
+            conn, ev, r.evidence_adsh, f"{r.reason or ''} {r.evidence_plabel or ''}"
+        )
         if ev:
             out.append(
                 {

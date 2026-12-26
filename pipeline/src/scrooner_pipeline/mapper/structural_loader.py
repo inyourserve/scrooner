@@ -942,6 +942,7 @@ def reason_evidence(
                 tagsets[c],
             ),
         )
+        ev = rg.face_evidence(conn, ev, c.accession, f"{c.path} {c.label}")
         if ev:
             found[c] = ev
     pages = rg.read_pages(

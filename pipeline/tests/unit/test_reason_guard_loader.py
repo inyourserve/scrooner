@@ -126,3 +126,53 @@ def test_serving_side_drops_the_refuted_map_reason(monkeypatch):
     }
     sd.apply_direct(None, [], stats, [], [{"canonical_concept_id": 7, "period_id": 11}])
     assert stats["blanks"] == [{"canonical_concept_id": 8, "period_id": 11}]
+
+
+class _FaceConn:
+    """A connection whose fsn.line query answers with the tags printed on the income statement."""
+
+    def __init__(self, on_face):
+        self.on_face = on_face
+
+    def cursor(self):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def execute(self, sql, args):
+        self.rows = [(t,) for t in args[2] if t in self.on_face]
+
+    def fetchall(self):
+        return self.rows
+
+
+def test_x250_reason_is_not_refused_by_a_note_only_figure(monkeypatch):
+    """GL FY2021 0000320335-22-000006: NonoperatingIncomeExpense 11,898,000 sits in the segment note only; the face's
+    'Other income' is revenue. A face line under the same element still refuses, and so does a note figure for any other
+    reason."""
+    tag = "NonoperatingIncomeExpense"
+    monkeypatch.setattr(rg, "concept_tags", lambda conn, names: {"other_income": {tag}})
+    monkeypatch.setattr(
+        rg,
+        "read_facts",
+        lambda conn, cid, pairs: {
+            (ACC, tag): [rg.Fact(END, 4, False, "", D("11898000"))]
+        },
+    )
+    monkeypatch.setattr(rg, "read_pages", lambda conn, pairs: {})
+    monkeypatch.setattr(rg, "ruled_true_reasons", lambda: {})
+
+    def run(path, on_face):
+        c = claim(data_point="other_income", decision="not_presented", path=path)
+        return sl.reason_evidence(
+            _FaceConn(on_face), 1, "0001413329", [c], [c], {"other_income"}
+        )
+
+    x250 = "X250: the cited line is revenue, never other income"
+    assert run(x250, set()) == {}
+    assert run(x250, {tag})
+    assert run("no such line", set())
