@@ -201,3 +201,12 @@ RECALC = "pipeline-recalc.yml.in_progress"
 )
 def test_recalc_admission(tmp_path, slots, runs, admitted):
     assert admit(tmp_path, slots, runs) is admitted
+
+
+def test_no_workflow_waits_for_idle_on_a_recalc():
+    """recalc-admit waits for other workflows to be idle; one of them waiting the same way for recalc is a mutual wait
+    (seen 2026-12-26 with a run under a path the orchestrator waits on). The nightly and the orchestrator use the gate."""
+    for path in (ROOT / ".github" / "workflows").glob("*.yml"):
+        for line in path.read_text().splitlines():
+            if "heavy_job_guard.sh wait-for-idle" in line:
+                assert "pipeline-recalc.yml" not in line.split(), path.name

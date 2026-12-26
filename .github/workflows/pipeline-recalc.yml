@@ -5,6 +5,8 @@ name: Scoped recalculation (resolver, proof, drain plan)
 # session; that session then passes mode=write and confirm_write=yes for that one run.
 #
 #   task=proof       scrooner-proof over the CIKs; artifact: report (JSONL), stored rows before, diff.csv
+#                    (diff status not_computed = a stored row the run did not compute, normally a kept DISAGREE or
+#                    NOT_PRESENTED reason of an unserved cell)
 #   task=resolve     the line-map resolver with code_ref's rules on a stored standard extract; artifact: diff.csv, resolver
 #                    files, gate result. Commits nothing (commits: resolver-data-refresh.yml). No covering extract: dispatch
 #                    pipeline-standard-extract.yml for the CIKs first.
