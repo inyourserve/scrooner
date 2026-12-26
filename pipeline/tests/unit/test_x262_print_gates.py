@@ -353,7 +353,12 @@ def test_expense_elements_and_branches():
     assert revenue_from_expense("CostsAndExpenses", {})
     assert revenue_from_expense("ProfessionalFees", arcs)
     assert not revenue_from_expense("ProfessionalFees", {})
-    for tag in ("Revenues", "InterestIncomeExpenseNet", "RevenueMineralSales"):
+    for tag in (
+        "Revenues",
+        "InterestIncomeExpenseNet",
+        "RevenueMineralSales",
+        "RecoveriesOfPreviouslyIncurredCosts",
+    ):
         assert not revenue_from_expense(tag, arcs)
 
 

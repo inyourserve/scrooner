@@ -17,7 +17,7 @@ NO_REVENUE_LINE = "no_revenue_line"
 TOTAL_FAILS_FOOTING = "printed_total_fails_own_footing"
 
 _EXPENSE_ELEMENT = re.compile(
-    r"^CostOf|^(?!.*(Revenue|Sales|Income|Gain))\w*(Expense|Expenses|Costs|Cost)$"
+    r"^CostOf|^(?!.*(Revenue|Sales|Income|Gain|Recover|Reimburs))\w*(Expense|Expenses|Costs|Cost)$"
 )
 _EXPENSE_TOTALS = frozenset(
     {
