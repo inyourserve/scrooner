@@ -322,6 +322,18 @@ def test_footing_fails_only_when_neither_the_calc_nor_the_face_adds_up():
         ("C", d(668000000)),
     ]
     assert not total_fails_footing(d(4556000000), amd, [[(d(1), v) for _, v in amd]])
+    # Hilton 0001585689-20-000013: the loyalty line's value is not held, so the face cannot be added up
+    hilton = [
+        ("A", d(1549000000)),
+        ("B", d(16000000)),
+        ("C", d(350000000)),
+        ("ContractWithCustomerLiabilityCurrent", None),
+    ]
+    parts = [[(d(1), v) for _, v in hilton[:3]]]
+    assert not total_fails_footing(d(2615000000), hilton, parts)
+    assert total_fails_footing(
+        d(2615000000), [("LiabilitiesCurrentAbstract", None), *hilton[:3]], parts
+    )
     # a second calc network (another role) is judged on its own, never added to the first
     assert not total_fails_footing(d(31510781), [], [kids, kids])
 

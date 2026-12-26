@@ -179,8 +179,8 @@ def _unfooted_totals(
             select t.tag, v.value
               from fsn.line x
               join fsn.tag t on t.id = x.tag_id
-              join fsn.value v on v.filing_id = x.filing_id and v.tag_id = x.tag_id and v.ddate = %s and v.qtrs = 0
-                   and v.dim_id = 0 and coalesce(v.coreg, '') = '' and v.iprx = 0 and v.value is not null
+              left join fsn.value v on v.filing_id = x.filing_id and v.tag_id = x.tag_id and v.ddate = %s and v.qtrs = 0
+                   and v.dim_id = 0 and coalesce(v.coreg, '') = '' and v.iprx = 0
              where x.filing_id = %s and x.stmt = 'BS' and not x.inpth and x.report = %s and x.line < %s
              order by x.line
             """,

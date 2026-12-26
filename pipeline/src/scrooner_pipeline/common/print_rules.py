@@ -29,6 +29,9 @@ _EXPENSE_TOTALS = frozenset(
     }
 )
 _NAMES_INCOME = re.compile(r"Revenue|Sales|Income")
+_HEADER = re.compile(
+    r"(Abstract|Axis|Domain|Member|Table|LineItems)$|^CommitmentsAndContingencies$"
+)
 _MEZZANINE = re.compile(
     r"^(TemporaryEquity\w*|RedeemableNoncontrollingInterest\w*(CarryingAmount|Value)\w*)$"
 )
@@ -86,17 +89,28 @@ def calc_fails(
 
 def total_fails_footing(
     total: Decimal,
-    lines_above: list[tuple[str, Decimal]],
+    lines_above: list[tuple[str, Decimal | None]],
     groups: list[list[tuple[Decimal, Decimal | None]]],
 ) -> bool:
     """A printed total FAILS only when both readings fail: the calc children (calc_fails), and every unbroken run of the
     face lines printed directly above it, (element, value), as printed or without one line: a wrong subtotal does not
     fail a grand total that adds its lines (5773 total liabilities 33,650,459), nor does an 'of which' line, or a fact of
-    another day that FSN rounds to the same month end (AMD's 2018-12-30 lease asset)."""
+    another day that FSN rounds to the same month end (AMD's 2018-12-30 lease asset). A line above without a held value (a
+    custom line) means the face cannot be added up, and nothing is failed."""
     if not calc_fails(total, groups):
         return False
+    block: list[
+        Decimal
+    ] = []  # the lines above the total, nearest first, back to the asset total
+    for tag, v in reversed(lines_above):
+        if tag == "Assets" and block:
+            break
+        if v is not None:
+            block.append(v)
+        elif not _HEADER.search(tag):
+            return False  # a printed line whose value is not held (a custom line): the face cannot be added up
     run: list[Decimal] = []
-    for _tag, v in reversed(lines_above):
+    for v in block:
         run.append(v)
         gap = sum(run, Decimal(0)) - total
         tol = _tol([total, *run])
