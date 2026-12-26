@@ -147,3 +147,14 @@ def test_a_quarter_whose_lines_cannot_be_read_is_held_unverified():
     r = _quarter("Q4", "2024-12-31", K, _checks=parts)
     t100.apply_quarter_display([r], [], {K: CLEAN, Q3: CLEAN})
     assert r.get("_x243_hold") is None
+
+
+def test_x260_a_quarter_whose_da_line_holds_debt_cost_is_held():
+    mixed = [("Depreciation and amortization, including debt cost", "DepreciationAndAmortization")]
+    r = _quarter("Q3", "2024-09-30", Q3)
+    t100.apply_quarter_display([r], [], {Q3: mixed})
+    assert r["display"] == t100.OPEN and r["reason_code"] == "x260_debt_cost_not_da"
+    # a debt-cost line of its own is not part of the quarter's D&A figure
+    r = _quarter("Q3", "2024-09-30", Q3)
+    t100.apply_quarter_display([r], [], {Q3: CLEAN + [("Amortization of debt discount", "AmortizationOfDebtDiscountPremium")]})
+    assert r.get("_x243_hold") is None

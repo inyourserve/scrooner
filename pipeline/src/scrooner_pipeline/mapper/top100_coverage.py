@@ -4370,6 +4370,13 @@ def attach_x243_quarter_holds(
                 for lb, tag in lines.get(a, ())
             ):
                 code = cr.X243_IMPAIRMENT
+            elif any(  # X260: the D&A line itself also holds debt cost
+                cr.da_debt_cost(lb, tag) == "mixed_da"
+                and re.search(r"(?i)depreciation|depletion", f"{lb} {tag}")
+                for a in accs
+                for lb, tag in lines.get(a, ())
+            ):
+                code = cr.X260_HOLD
             elif not accs or any(not lines.get(a) for a in accs):
                 code = cr.X243_UNVERIFIED
         if code:
