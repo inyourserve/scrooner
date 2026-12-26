@@ -41,3 +41,14 @@ Authority: Dhairya's ruling, 2026-12-25, decided under delegation. Status: PROPO
 ## Audit note (2026-12-26)
 
 The baseline audit does not support X218. Of the 12 wrong `other_income_expense_net` cells in the 2026-12-26 baseline draw, X218 fixed 0 and changed 0; only badge text moved. 6 of the 12 are 10-Q claim-map cells that X218 cannot reach, and EL is already right in current code and needs only a re-serve. X218 therefore stands only on its own filing-checked evidence (PANW FY2019, CMI FY2020 and the 13 committed-row changes above). Ritwik decides whether to sign it off. Evidence: `.runs/2026-12-26-total-debt-and-x218-scope.md` (local, read-only scoping, DATA-INFERRED causes).
+
+## Approver sign-off (Ritwik (cloud), session_01GLmSDz8UUfjBrVex2j8ugb), 2026-12-26
+
+- **Registry order change (new step 3 = split formula ahead of the printed combined line): signed off**, with the two HUM guards Dhairya accepted. The line label must say interest or other, and the face must not print the interest income itself. HUM FY2015 and FY2021 show why: there, "Investment income" is revenue.
+- **WMS FY2026 (0001604028-26-000019): do NOT apply the split. Keep the printed line 34.455M, badged `combined:includes interest income`.** Checked in fsn:
+  - The face line is "Interest income and other, net" (OtherNonoperatingIncomeExpense 34,455,000).
+  - The 25,000,000 sits on no statement line. It is tagged twice in the same filing, as `InterestAndOtherIncome` and as `InterestIncomeOther`, under a note label "Interest and Other Income", and it is an exactly round figure, as a text mention would be.
+  - So nothing shows that all 25.0M is interest only. Subtracting it could remove "other" income from the band, and the step must not run on an amount whose content is unclear.
+  - Proposed guard: the split interest amount must carry an interest-only label or tag, and not also a combined "interest and other" tag for the same fact. Add WMS as a negative fixture.
+- **LRCX (c623fcf8ff31), 11 badge-only cells:** the value is unchanged, but the certificate vouches for value and badge together, so those cells need a re-draw after the new badge serves. LRCX's certificate rows have reportedly all been invalidated already (2026-12-25 21:39Z, split rebase), so no separate invalidation is needed. LRCX is re-certified in full once both the split-rebase serve and X218 have merged and been served.
+- **Not independently re-checked by me:** the 12 FILING-CHECKED value changes (AMAT, CMI, CYTK, MKC ×6, PPL ×3). The evidence file is on the founder's Mac, which I can't read. They will be re-checked by the draw and census when each affected company next requests certification.
