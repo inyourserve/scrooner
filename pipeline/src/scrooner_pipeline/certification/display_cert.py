@@ -2562,6 +2562,8 @@ class Run:
     web: list | None = None
     # three-source agreement (draw_check.three_source) per drawn cell; None when not run (no source store)
     three: list[dck.SourceCheck] | None = None
+    # a re-certification of a partly withdrawn company: the coverage sha of the certificate it replaces
+    previous_coverage_sha256: str | None = None
 
     @property
     def pending_reads(self) -> list[dck.AutoCheck]:
@@ -2642,6 +2644,8 @@ class Plan:
     debt: list[Cell]
     family_tags: frozenset[str]
     strata: dict[str, tuple[int, int]] = field(default_factory=dict)
+    # changed cells of a partly withdrawn company, checked one by one on top of the draw
+    census: list[Cell] = field(default_factory=list)
 
     @property
     def debt_acc(self) -> set[str]:
@@ -2649,7 +2653,11 @@ class Plan:
 
 
 def plan(
-    ticker: str, coverage: Path, seed: str | None = None, n: int = DRAW_SIZE
+    ticker: str,
+    coverage: Path,
+    seed: str | None = None,
+    n: int = DRAW_SIZE,
+    census: frozenset[tuple[str, str]] = frozenset(),
 ) -> Plan:
     """Everything the checks will read, decided from the coverage file alone (so an offline bundle
     and a live run look at exactly the same cells). n = 0 plans a mechanical re-check (no draw)."""
@@ -2662,7 +2670,17 @@ def plan(
         for dp in {c.data_point for c in cells if c.display == HIDDEN_ROW}
         for t in HIDE_FAMILY.get(dp, ())
     )
-    return Plan(cells, sha, seed, draw(cells, seed, n), debt, fam, strata(cells, n))
+    sample = draw(cells, seed, n)
+    drawn = {c.key for c in sample}
+    must = [
+        c
+        for c in cells
+        if c.key in census
+        and c.key not in drawn
+        and c.display == SHOWN
+        and c.data_point != "total_debt"  # its own census
+    ]
+    return Plan(cells, sha, seed, sample, debt, fam, strata(cells, n), must)
 
 
 def auto_check(sample: list[Cell], source) -> list[dck.AutoCheck] | None:
@@ -2787,12 +2805,15 @@ def certify(
     sample: list[Cell] | None = None,
     finding_reads: dict[tuple[str, str, str], dck.Read] | None = None,
     strict_reads: bool = True,
+    census: frozenset[tuple[str, str]] = frozenset(),
+    previous_coverage_sha256: str | None = None,
 ) -> Run:
     """Run every check (_certify), then settle census REVIEW findings with the approver's finding reads
     (draw_check.load_finding_reads; apply_finding_reads)."""
     run = _certify(
-        ticker, cik, coverage, source, seed, mechanical, reads, store, sample
+        ticker, cik, coverage, source, seed, mechanical, reads, store, sample, census
     )
+    run.previous_coverage_sha256 = previous_coverage_sha256
     return apply_finding_reads(run, finding_reads or {}, strict_reads)
 
 
@@ -2933,6 +2954,7 @@ def _certify(
     reads: dict[tuple[str, str], dck.Read] | None = None,
     store: dck.SourceStore | None = None,
     sample: list[Cell] | None = None,
+    census: frozenset[tuple[str, str]] = frozenset(),
 ) -> Run:
     """mechanical=True: every census check, no draw (a re-check of a certified export or the flow
     gate). Its verdict says whether the mechanical checks pass; it is never a certificate.
@@ -2941,7 +2963,11 @@ def _certify(
     sample: this company's cells of a cohort draw (cohort_cert.draw_cohort) in place of the per-company draw; every
     census check runs as usual. Its Run is a cohort input, never a per-company certificate."""
     p = plan(
-        ticker, coverage, seed, 0 if mechanical or sample is not None else DRAW_SIZE
+        ticker,
+        coverage,
+        seed,
+        0 if mechanical or sample is not None else DRAW_SIZE,
+        census,
     )
     if sample is not None:
         own = {c.key: c for c in p.cells}
@@ -2984,13 +3010,14 @@ def _certify(
         | DEBT_FACE_TAGS
         | LEASE_TAGS
         | DERIVED_TAGS
+        | {t.tag for c in p.census for t in terms(c)}
     )
     sampled = {c.key for c in p.sample}
     derived_census = [
         c
         for c in p.cells
         if c.display == SHOWN
-        and (is_derived(c) or has_value_badge(c))
+        and (is_derived(c) or has_value_badge(c) or c.key in census)
         and c.key not in sampled
         and c.data_point != "total_debt"
     ]
@@ -3118,7 +3145,7 @@ def bundle_sql(cik: str, p: Plan, per_tag: int = 3) -> str:
     want = sorted(
         {
             (t.accession, t.tag, c.period_end)
-            for c in p.sample
+            for c in (*p.sample, *p.census)
             for t in terms(c)
             if c.period_end
         }
@@ -3742,6 +3769,11 @@ def certificate(
         "coverage_path": req.coverage if req else run.coverage_path,
         "coverage_sha256": run.coverage_sha256,
         "sample_hash": run.coverage_sha256,
+        **(
+            {"previous_coverage_sha256": run.previous_coverage_sha256}
+            if run.previous_coverage_sha256
+            else {}
+        ),
         "seed": run.seed,
         "detector_version": req.detector_version if req else None,
         "resolver": req.resolver if req else None,

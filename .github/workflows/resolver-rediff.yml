@@ -42,21 +42,26 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 345
+    outputs:
+      deferred: ${{ steps.wait.outputs.deferred }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
           sparse-checkout: scripts/ci
-      - env:
+      - id: wait
+        env:
           HEAVY_GUARD_SELF: resolver-rediff.yml
         run: |
           scripts/ci/heavy_job_guard.sh wait-for-turn pipeline-orchestrator.yml 330 resolver-data-refresh.yml
           scripts/ci/heavy_job_guard.sh wait-for-write 330
-          scripts/ci/heavy_job_guard.sh wait-for-idle 30 pipeline-refresh.yml pipeline-standard-extract.yml
+          # an extract waiting at the heavy database gate is in progress for hours: end green without work, do not fail
+          HEAVY_GUARD_DEFER=true scripts/ci/heavy_job_guard.sh wait-for-idle 30 pipeline-refresh.yml pipeline-standard-extract.yml
 
   plan:
     needs: wait-for-fsn-write
-    if: github.ref == 'refs/heads/main'
+    # deferred (see the wait step): nothing is done; dispatch this workflow again when the heavy run has ended
+    if: github.ref == 'refs/heads/main' && needs.wait-for-fsn-write.outputs.deferred != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
@@ -145,7 +150,7 @@ jobs:
   apply:
     needs: [plan, resolve]
     # a failed job's companies stay behind; what the others did is still committed
-    if: "!cancelled() && needs.plan.outputs.matrix != '[]'"
+    if: "!cancelled() && needs.plan.result == 'success' && needs.plan.outputs.matrix != '[]'"
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:

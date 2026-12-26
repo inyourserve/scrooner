@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+from contextlib import contextmanager
 from decimal import Decimal
 
 import psycopg
@@ -34,6 +35,19 @@ def _row(dp, fy, cls, val):
 CERT = [_row("revenue", 2024, "PROVEN", "100"), _row("cash", 2024, "REASON", ""), _row("x", 2024, "BLANK", "")]
 
 
+@pytest.fixture
+def all_held(monkeypatch):
+    """The pure comparison: every certified key still stands (the database rule is tested below)."""
+
+    @contextmanager
+    def no_db():
+        yield None
+
+    keys = frozenset((r["data_point"], str(r["fiscal_year"])) for r in CERT)
+    monkeypatch.setattr(map_job, "get_connection", no_db)
+    monkeypatch.setattr(cg, "held_cells", lambda conn, company_id: keys)
+
+
 def _run(tmp_path, new_rows):
     cert = _csv(tmp_path / "cert.csv", CERT)
     new = _csv(tmp_path / "new.csv", new_rows)
@@ -43,7 +57,7 @@ def _run(tmp_path, new_rows):
 
 
 @pytest.mark.unit
-def test_guard_passes_when_certified_cells_hold_and_numeric_equal_value(tmp_path):
+def test_guard_passes_when_certified_cells_hold_and_numeric_equal_value(tmp_path, all_held):
     res, rep = _run(tmp_path, [_row("revenue", 2024, "PROVEN", "100.0"), _row("cash", 2024, "REASON", ""), _row("x", 2024, "DISAGREE", "5"), _row("new_dp", 2024, "BLANK", "")])
     assert res.exit_code == 0, res.output
     assert not rep.exists()
@@ -55,7 +69,7 @@ def test_guard_passes_when_certified_cells_hold_and_numeric_equal_value(tmp_path
     ([dict(_row("revenue", 2024, "DISAGREE", "100"), reason_code="rc"), _row("cash", 2024, "REASON", "")], "class_left_ok"),
     ([_row("cash", 2024, "REASON", "")], "missing"),
 ])
-def test_guard_fails_and_reports_cause(tmp_path, new_rows, kind):
+def test_guard_fails_and_reports_cause(tmp_path, all_held, new_rows, kind):
     res, rep = _run(tmp_path, new_rows)
     assert res.exit_code == 1, res.output
     got = list(csv.DictReader(rep.open()))
@@ -65,7 +79,7 @@ def test_guard_fails_and_reports_cause(tmp_path, new_rows, kind):
 
 
 @pytest.mark.unit
-def test_guard_ignores_other_companies_rows(tmp_path):
+def test_guard_ignores_other_companies_rows(tmp_path, all_held):
     other = dict(_row("revenue", 2024, "PROVEN", "1"), company_id=8)
     res, _ = _run(tmp_path, [_row("revenue", 2024, "PROVEN", "100"), _row("cash", 2024, "REASON", ""), other])
     assert res.exit_code == 0
@@ -170,17 +184,112 @@ def test_restore_keeps_the_new_source_of_an_unchanged_value_only(isolated_databa
         assert family_value() == ("company_tag_map", Decimal("110"))
 
 
-def test_is_certified_only_when_the_latest_registry_verdict_is_pass(tmp_path):
+SHA = "a" * 64
+
+
+# the certificate rows as (data_point, fiscal_year, grain, sample_hash, invalidated)
+def _cert(invalid=(), sha=SHA):
+    return [(dp, 2024, "FY", sha, dp in invalid) for dp in ("revenue", "cash")]
+
+
+def _certified_db(url, tmp_path, monkeypatch, rows, registry_line):
+    """Company 7xxx with `rows` as certificate rows and one registry line; returns (company_id, run), run() -> the CLI
+    result of a coverage export where BOTH certified values moved."""
     reg = tmp_path / "registry.csv"
-    reg.write_text(
-        "ticker,date,verdict\n"
-        "MA,2026-11-22,PASS\nMA,2026-11-29,PASS\n"
-        "BA,2026-11-29,PASS\nBA,2026-11-30,FAIL\n"
-    )
-    assert cg.is_certified("MA", reg) is True
-    assert cg.is_certified("BA", reg) is False  # latest verdict FAIL
-    # MSFT: a pre-registry certificate md, no registry row -> not certified (canary 2026-12-05 false HELD_CERTIFIED)
-    assert cg.is_certified("MSFT", reg) is False
+    reg.write_text("ticker,date,verdict,coverage_sha256\n" + registry_line)
+    monkeypatch.setattr(cg, "CERT_REGISTRY", reg)
+    with psycopg.connect(url) as conn:
+        co = _seed(conn)["company"]("0000007001", True)[0]
+        conn.execute("update core.company set primary_ticker = 'AAA' where id = %s", (co,))
+        if any(r[2] == "Q" for r in rows):  # quarter grain is pending migration 0152
+            conn.execute("alter table analytics.display_cell_certificate drop constraint display_cell_certificate_grain_check")
+        for i, (dp, fy, grain, sha, invalid) in enumerate(rows):
+            conn.execute(
+                "insert into analytics.display_cell_certificate (company_id, data_point, period_end, grain, fiscal_year,"
+                " display, shown_value, accession, evidence, result, sample_hash, certificate_path, approver, certified_at,"
+                " invalidated_at, invalidated_reason) values (%s,%s,%s,%s,%s,'SHOWN_VALUE',100,'0000000000-24-000001',"
+                "'sampled','SAMPLED',%s,'c.json','approver','2026-12-21',case when %s then now() end,"
+                "case when %s then 'recheck_regression' end)",
+                (co, dp, f"2024-12-{i + 1:02d}", grain, fy, sha, invalid, invalid),
+            )
+        conn.commit()
+
+    @contextmanager
+    def connect():
+        with psycopg.connect(url) as conn:
+            yield conn
+
+    monkeypatch.setattr(map_job, "get_connection", connect)
+
+    def run(revenue="100", cash="50"):
+        cert = _csv(tmp_path / "cert.csv", [dict(_row("revenue", 2024, "PROVEN", "100"), company_id=co),
+                                            dict(_row("cash", 2024, "PROVEN", "50"), company_id=co)])
+        new = _csv(tmp_path / "new.csv", [dict(_row("revenue", 2024, "PROVEN", revenue), company_id=co),
+                                          dict(_row("cash", 2024, "PROVEN", cash), company_id=co)])
+        rep = tmp_path / "rep.csv"
+        rep.unlink(missing_ok=True)
+        res = CliRunner().invoke(map_job.app, ["certified-guard", "--company-id", str(co), "--certified-csv", str(cert),
+                                               "--coverage-csv", str(new), "--report", str(rep)])
+        regs = [r["data_point"] for r in csv.DictReader(rep.open())] if rep.exists() else []
+        return res, regs
+
+    return co, run
+
+
+def _certified(url, co):
+    with psycopg.connect(url) as conn:
+        return cg.is_certified(conn, co)
+
+
+PASS_LINE = f"AAA,2026-12-21,PASS,{SHA}\n"
+
+
+@pytest.mark.integration
+def test_partial_company_holds_its_valid_cell_and_lets_the_withdrawn_one_change(isolated_database_url, tmp_path, monkeypatch):
+    """Mutations: hold every certificate cell -> the cash move is reported; hold none -> the revenue move passes."""
+    co, run = _certified_db(isolated_database_url, tmp_path, monkeypatch, _cert(invalid=("cash",)), PASS_LINE)
+    res, regs = run(cash="51")
+    assert res.exit_code == 0 and regs == [] and "(1 held)" in res.output, res.output
+    res, regs = run(revenue="101", cash="51")
+    assert res.exit_code == 1 and regs == ["revenue"], res.output
+    assert _certified(isolated_database_url, co) is True
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("rows,line", [
+    (_cert(invalid=("revenue", "cash")), PASS_LINE),                     # every cell withdrawn
+    (_cert(sha="b" * 64), PASS_LINE),                                    # sha mismatch
+    (_cert(), "AAA,2026-12-21,PASS,\n"),                                 # PASS row without a sha
+    ([], PASS_LINE),                                                     # no certificate
+    ([], "AAA,2026-12-21,PASS,\n"),                                      # neither
+    (_cert(), PASS_LINE + f"AAA,2026-12-22,FAIL,{SHA}\n"),               # latest verdict FAIL
+    ([("revenue", 2024, "Q", SHA, False)], PASS_LINE),                   # only a quarter cell stands
+], ids=["all-withdrawn", "sha-mismatch", "empty-sha", "no-certificate", "nothing", "fail", "quarter-only"])
+def test_nothing_is_held_without_a_standing_certificate(isolated_database_url, tmp_path, monkeypatch, rows, line):
+    """Mutations: ignore invalidated_at; drop the sha match; hold the certified file when no certificate matches; take any
+    PASS row; hold an annual cell on its quarter row."""
+    co, run = _certified_db(isolated_database_url, tmp_path, monkeypatch, rows, line)
+    res, regs = run(revenue="101", cash="51")
+    assert res.exit_code == 0 and regs == [] and "(0 held)" in res.output, res.output
+    assert _certified(isolated_database_url, co) is False
+
+
+@pytest.mark.integration
+def test_a_replaced_certificate_does_not_hold(isolated_database_url, tmp_path, monkeypatch):
+    """The older certificate's valid rows are ignored: only the newest certificate's cells stand."""
+    old = [("cash", 2024, "FY", "c" * 64, False)]
+    co, run = _certified_db(isolated_database_url, tmp_path, monkeypatch, _cert(invalid=("cash",)), PASS_LINE)
+    with psycopg.connect(isolated_database_url) as conn:
+        for dp, fy, grain, sha, _ in old:
+            conn.execute(
+                "insert into analytics.display_cell_certificate (company_id, data_point, period_end, grain, fiscal_year,"
+                " display, shown_value, accession, evidence, result, sample_hash, certificate_path, approver, certified_at)"
+                " values (%s,%s,'2023-12-31',%s,%s,'SHOWN_VALUE',50,'0000000000-24-000001','sampled','SAMPLED',%s,'c.json',"
+                "'approver','2026-11-01')",
+                (co, dp, grain, fy, sha),
+            )
+    res, regs = run(cash="51")
+    assert res.exit_code == 0 and "(1 held)" in res.output, res.output
 
 
 def test_flow_guards_only_registry_certified_companies():
@@ -189,5 +298,5 @@ def test_flow_guards_only_registry_certified_companies():
 
     flow = (Path(__file__).resolve().parents[3] / "scripts/top100_flow.sh").read_text()
     guard_at = flow.index("certified-guard --company-id")
-    check_at = flow.find("is_certified(sys.argv[1])")
+    check_at = flow.find("is_certified(k, int(sys.argv[1]))")
     assert 0 <= check_at < guard_at

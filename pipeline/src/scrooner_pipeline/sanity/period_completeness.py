@@ -57,7 +57,7 @@ from scrooner_pipeline.common.derivation_policy import (
 from scrooner_pipeline.common.rule_flags import rule_enabled
 from scrooner_pipeline.common.sec_client import SECClient
 from scrooner_pipeline.mapper.ttm import RULE_PER_SHARE_TTM
-from scrooner_pipeline.db.connection import run_write_with_reconnect
+from scrooner_pipeline.db.connection import connect, run_write_with_reconnect
 
 logger = structlog.get_logger()
 
@@ -839,7 +839,9 @@ def main(
     ciks: str = typer.Option(None, help="Comma-separated CIKs (default: all active)."),
 ) -> None:
     target = {c.strip().zfill(10) for c in ciks.split(",")} if ciks else None
-    with psycopg.connect(settings.database_url) as conn:
+    # its statements run under 20 min; a server that stays silent longer is gone (the 2026-12-25 restart left it waiting
+    # until the 75 min step timeout)
+    with connect(deadline_s=1320) as conn:
         stats = run(conn, target)
     typer.echo(json.dumps(stats, indent=2))
 
