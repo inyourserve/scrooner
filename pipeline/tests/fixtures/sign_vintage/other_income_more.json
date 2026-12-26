@@ -120,6 +120,42 @@
    "wrong_served": "5528000",
    "correct": "-7158000",
    "note": "Not a sign vintage: the map filing tagged the escrow line as ForeignCurrencyTransactionGainLossBeforeTax; the later filing uses a custom escrow tag and reuses that element for another amount."
+  },
+  {
+   "name": "GBTG FY2021",
+   "cik": "0001820872",
+   "reason": "shell_filing_source",
+   "year": "2021",
+   "accessions": [
+    "0001104659-22-028779",
+    "0001820872-24-000005"
+   ],
+   "served_parts": {
+    "OtherNonoperatingIncomeExpense": [
+     1,
+     "8000000"
+    ],
+    "InterestExpense": [
+     1,
+     "53000000"
+    ],
+    "InvestmentIncomeInterest": [
+     -1,
+     "1000000"
+    ]
+   },
+   "correct_lines": {
+    "extinguishment": "-49000000",
+    "other": "8000000"
+   },
+   "tie": {
+    "pretax": "-653000000",
+    "operating_loss": "-560000000",
+    "interest": "-52000000"
+   },
+   "wrong_served": "60000000",
+   "correct": "-41000000",
+   "note": "Not a sign vintage: the claim is the pre-merger shell's own 10-K (X264)."
   }
  ]
 }

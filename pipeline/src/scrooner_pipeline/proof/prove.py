@@ -1602,6 +1602,8 @@ def segment_parts_tie(shown: Shown, p: Proof, structure: FilingStructure) -> Pro
                 sums[tag] = sums.get(tag, Decimal(0)) + sign * nv.value
     ties: dict[str, str] = {}
     for tag in split:
+        if qtrs is None:
+            continue
         for parent in sorted(st.calc_parents.get(tag, ())):
             total = find_value(st, parent, ddate, qtrs, "money")
             if total is None:

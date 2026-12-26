@@ -45,7 +45,7 @@ from functools import lru_cache
 from itertools import islice, product
 from pathlib import Path
 from typing import Any
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 
 from scrooner_pipeline.certification.display_cert import (
     HIDE_FAMILY,
@@ -2834,6 +2834,11 @@ def attach_restated_columns(
     lines: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(list))
     for acc, tag, stmt, report, line, label, parents in source.face_lines(accs, names):
         lines[acc][tag].append((stmt, report, line, label, frozenset(parents)))
+    components: dict[str, dict[str, set]] = defaultdict(lambda: defaultdict(set))
+    # a fake or bundle source without calculation links compares nothing
+    calc_of: Callable[..., list] = getattr(source, "calc_children", lambda a, t: [])
+    for acc, parent, child, sign in calc_of(accs, names):
+        components[acc][parent].add((child, int(sign)))
     for r, end, hit, shown_acc, base_acc, claim_nodes in todo:
         was, now = accepted.get(base_acc), accepted.get(shown_acc)
         if was is None or now is None or now <= was:
@@ -2855,6 +2860,8 @@ def attach_restated_columns(
             lines.get(base_acc, {}),
             lines.get(shown_acc, {}),
             Decimal(total) if total else None,
+            components.get(base_acc, {}),
+            components.get(shown_acc, {}),
         ):
             r["_restated_column"] = True
 

@@ -117,6 +117,8 @@ def restated_column(
     base_lines: dict[str, list[teq.FaceLine]],
     later_lines: dict[str, list[teq.FaceLine]],
     base_total: Decimal | None = None,
+    base_components: dict[str, set] | None = None,
+    later_components: dict[str, set] | None = None,
 ) -> bool:
     """True when `shown` is the later filing's restated column of the resolver's line. `claim`: the resolver row's (element,
     printed value) nodes in its own filing; `base` / `later`: that filing's and the serving filing's prints.
@@ -146,6 +148,13 @@ def restated_column(
             {t: (s * later[t][0], later[t][1]) for t, s in parts}, later_lines
         )
         counted = [(t, s) for t, s in parts if t not in gone]
+        # X259, the restate's own rule: a part that no longer sums the same elements is another line
+        if len(parts) > 1 and not dc.same_components(
+            base_components or {},
+            later_components or {},
+            [(t, t) for t, _ in counted],
+        ):
+            return False
         value = sum((s * later[t][0] for t, s in counted), Decimal(0))
         return dc._same_at_precision(shown, value, min(later[t][1] for t, _ in counted))
     if len(parts) != 1 or shown_tag not in later:

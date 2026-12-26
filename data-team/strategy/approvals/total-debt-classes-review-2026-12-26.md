@@ -36,3 +36,11 @@ CI 51983317058 green. New proof rule `segment_parts_tie` v1 (prove.segment_parts
 - "DERIVED" in the ruling is UNCHECKED plus the derived badge, the same as temp-equity.
 - No floor bump and no rule-scoped re-prove yet: the orchestrator is off, and the re-prove waits for the X244/X252 full census review.
 - X265 short cells for the next draws: `.runs/2026-12-26-x265-short-cells.csv` (6 cells, 5 companies), received.
+
+## Merge with main: 4bceb38db (approver, 2026-12-26). PASS carries over
+
+A merge of main aba5cff1b into cc62c81bf, CI green (the advisory job only). The approver redid the merge locally.
+- The conflicts were exactly the 6 files the preparer named (extract.sql, standard_run.py, CHANGELOG.md, feedback-inbox.md, proof/rules.py, test_detector_version_pin.py). None has conflict markers.
+- The code resolutions keep both sides: extract.sql's segments column with the debt keys, standard_run.py's dims/notes/facts lines, and one segment_parts_tie rule in rules.py.
+- The only other file differing from the automatic merge is the test_proof_segment_parts_tie.py helper (calc_children populated, as fsn.py loads it), which the preparer named. The mutation check still bites (3 of 4 tests fail with the gate removed).
+- The detector pin changed only because main's verdict code now holds SEGMENT_AXES and segment_parts_tie; the floor is the same.
