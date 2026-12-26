@@ -900,6 +900,10 @@ def interest_income_held_by_band(
 PARTIAL_SUM_RULE = "mapper.partial_sum_complete@1"  # X240
 # concepts whose parts are an element family rather than the children of one printed subtotal
 PARTIAL_SUM_FAMILIES = {"total_debt": DEBT_LINE}
+# balance-sheet money sums that reconcile to a printed subtotal. No other concept is held: on the income and cash-flow
+# statements the siblings under a part's calc parent are unrelated lines (capex 20/20 and D&A 8/8 replayed cells would
+# be held), and a share count has no calc parent at all
+PARTIAL_SUM_SUBTOTAL = frozenset({"accounts_payable", "accounts_receivable"})
 # family elements that are a disclosure of a figure, never a further part of it
 FAMILY_NOT_A_PART = {"DebtInstrumentCarryingAmount", "LongTermDebtFairValue"}
 
@@ -917,9 +921,13 @@ def partial_sum_gap(
 
     A family concept (total_debt): no element of the family is printed beside the parts, their subtotals and their
     breakdowns. CVX 2018-03-31: 'Long-term debt' 31,054 printed under an element the claim set does not hold.
-    Any other concept: every part sits under a printed calc parent, and every printed child of those parents is a part
-    or accounted for, so the parts reconcile to that printed subtotal. MA Q1 2024: 'Gains (losses) on equity
-    investments' printed under an element the claim set does not hold. Not seen: a part printed only with a member."""
+    PARTIAL_SUM_SUBTOTAL: every part sits under a printed calc parent, and every printed child of those parents is a part
+    or accounted for, so the parts reconcile to that printed subtotal.
+    Any other concept: not judged. Not seen: a part printed only with a member; a lease or financing line outside
+    the family (ILMN 2017-01-01: a resolver perimeter case, not a partial sum)."""
+    family = PARTIAL_SUM_FAMILIES.get(concept)
+    if family is None and concept not in PARTIAL_SUM_SUBTOTAL:
+        return None
     above: set[str] = set()
     below: set[str] = set()
     for seen, edges in ((above, [(c, p) for p, c in arcs]), (below, list(arcs))):
@@ -927,7 +935,6 @@ def partial_sum_gap(
         while todo:
             todo = {y for x, y in edges if x in todo} - seen
             seen |= todo
-    family = PARTIAL_SUM_FAMILIES.get(concept)
     if family is not None:
         extra = {
             t

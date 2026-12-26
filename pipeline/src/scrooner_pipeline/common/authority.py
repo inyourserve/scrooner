@@ -137,6 +137,9 @@ class FaceIndex:
         default_factory=dict
     )
     note_tags: frozenset[str] = frozenset()
+    zeros: set[tuple[str, str, date, int]] = field(
+        default_factory=set
+    )  # (accession, tag, ddate, qtrs) printed as 0; load_face_zeros
     _columns: dict[str, dict[tuple[date, int], set[str]]] | None = field(
         default=None, repr=False, compare=False
     )
@@ -178,15 +181,19 @@ class FaceIndex:
         end: date,
         period_type: str,
     ) -> set[str]:
-        """Every tag `accession` prints with a value in the column on the statement(s) that print `tags`."""
+        """Every tag `accession` prints with a non-zero value in the column on the statement(s) that print `tags`
+        (a line printed as 0 takes nothing out of a sum: ADI 2016-04-30 DebtCurrent)."""
         columns: dict[str, set[str]] = {}
+        nonzero: set[str] = set()
         for (acc, tag), cols in self.prints.items():
             if acc != accession:
                 continue
             for s, d, q in cols:
                 if column_matches(d, q, start, end, period_type):
                     columns.setdefault(_STMT_FOLD.get(s, s), set()).add(tag)
-        return set().union(*(c for c in columns.values() if c & tags))
+                    if (acc, tag, d, q) not in self.zeros:
+                        nonzero.add(tag)
+        return nonzero & set().union(*(c for c in columns.values() if c & tags))
 
     def printed_ok(
         self,
@@ -292,6 +299,26 @@ def _face_rows(conn: Any, company_ids: list[int]) -> list[tuple]:
                 rc.put("face", f"{cid}|{key_tail}", shas[cid], rws)
         per.update(fetched)
     return [r for cid in company_ids for r in per.get(cid, [])]
+
+
+def load_face_zeros(conn: Any, company_id: int, face: FaceIndex) -> None:
+    """The zero-valued non-dimensional prints of one company. A separate small read: only the partial-sum hold needs
+    them, so the cached face rows every proof run reads stay unchanged."""
+    if not face.filings:
+        return
+    face.zeros.update(
+        (acc, tag, ddate, qtrs)
+        for acc, tag, ddate, qtrs in conn.execute(
+            """
+            select f.accession, t.tag, v.ddate, v.qtrs
+            from fsn.filing f
+            join fsn.value v on v.filing_id = f.id and v.dim_id = 0 and v.coreg = '' and v.iprx = 0 and v.value = 0
+            join fsn.tag t on t.id = v.tag_id
+            where f.company_id = %s
+            """,
+            (company_id,),
+        ).fetchall()
+    )
 
 
 def load_face_indexes(conn: Any, company_ids: list[int]) -> dict[int, FaceIndex]:
