@@ -3,7 +3,7 @@
 Real filings: BKH FY2015 2,781 (interest income 1,621 has its own cell); KNTK FY2020 0001784031-21-000004: -36,080 + 58,739
 equity-method - 2,306 = 20,353; PNW FY2018/FY2023 face 'Total' 109,040 / 102,376 (borrowed-funds AFUDC on
 ...ConstructionAdditions is a calc child of InterestExpense); FE FY2014 'Investment income' 72 is mixed (not interest
-income) and equity AFUDC 49 stays: 113."""
+income); FE FY2014 serves from its latest print, 121M (test_x253_served_column.py)."""
 import csv
 import glob
 import json
@@ -45,9 +45,9 @@ def note_ii(value):
 def cells(k, extra=()):
     f = FIX[k]
     got = resolve_is.resolve_band(*resolve_is.parse(f), {}, f['a'])
-    rows = [dict(v, accession=f['a'], period_end=k, column='own', flags=v.get('flags', ''))
+    rows = [dict(v, accession=f['a'], period_end='2000-12-31', column='own', flags=v.get('flags', ''))
             for dp, v in got.items() if dp == 'other_income_expense_net' or (dp == 'interest_income' and v['status'] != 'combined')]
-    rows += [dict(x, accession=f['a'], period_end=k, column='own') for x in extra]
+    rows += [dict(x, accession=f['a'], period_end='2000-12-31', column='own') for x in extra]
     notes = {f['a']: f.get('notefacts')}
     resolve_all.apply_equity_afudc_step(rows, [f], notes)
     resolve_all.apply_interest_basis_step(rows, [f], notes)
@@ -65,9 +65,7 @@ def cells(k, extra=()):
     ('PNW2024', note_ii(24322000), 77646000, EXCLUDES),
     # no interest_income cell of its own: the combined figure stays
     ('PNW2015', (), 18013000, MIXED),
-    # mixed 'Investment income' stays in other income; equity AFUDC 49M / 56M stays, capitalized interest goes out
-    ('FE2014', (FE_II,), 113000000, MIXED),
-    ('FE2014', (), 113000000, MIXED),
+    # equity AFUDC 56M stays, capitalized interest goes out (FE FY2014: test_x253_served_column.py, latest print)
     ('FE2022', (), 540000000, EQUITY),
 ])
 def test_other_income_beside_interest_income(k, extra, value, badge):

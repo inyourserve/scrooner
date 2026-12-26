@@ -1561,18 +1561,62 @@ def _unplaced_interest(face, parts, filing):
     return not elsewhere
 
 
-def apply_equity_afudc_step(rows, filings, notefacts=None):
+def _column(r, F, notefacts, compfacts):
+    """X253 (decision 12): the filing and note facts AS OF the column a cell is served from. A cell X198 moved to a later
+    10-K's comparative column is judged on that column's own figures (face values, note facts, calculation-group values);
+    the filing's own-year values are another period and are never read for it."""
+    f = F.get(r['accession'])
+    if f is None or (r.get('column') or 'own') == 'own': return f, (notefacts or {}).get(r['accession'])
+    d = str(r.get('period_end'))
+    raw = '~'.join(f'{t}|{q}|{v}' for t, q, v, dd in standard_inputs._facts((compfacts or {}).get(r['accession']), 4) if dd == d and int(q) == 4)
+    nf = note_facts(raw)
+    val = lambda tag: '' if nf.get((tag, 4)) is None else str(nf[(tag, 4)])
+    lines = [x.split('|') for x in (f.get('lines') or '').split('~') if x]
+    col = '~'.join('|'.join(x[:8] + [val(x[3]) if x[0] == 'IS' else '']) for x in lines)
+    arcs = [x.split('|') for x in (f.get('iicalc') or '').split('~') if x.count('|') == 5]
+    iicalc = '~'.join('|'.join(x[:4] + [val(x[1]), val(x[2])]) for x in arcs)
+    return dict(f, lines=col, iicalc=iicalc), raw
+
+
+def _equity_inside_line(r, parts, F, compfacts):
+    """X253 (FE FY2020: 'Miscellaneous income, net' 432 holds 2 of equity-method earnings the FY2022 10-K prints on their
+    own line, 430 + 2): the own statement prints no equity-method line, the later 10-K's column of the same period prints a
+    nonzero one inside its other-income total, and the own line less that column's line is exactly it."""
+    f = F.get(r['accession'])
+    if f is None or not f.get('p') or (r.get('column') or 'own') != 'own': return False
+    mine = {(str(l['rep']), str(l['ln'])): l for l in resolve_is.face(parse(f)[0], 'IS')}
+    if any('EquityMethod' in l['tag'] for l in mine.values()): return False
+    name = lambda x: re.sub(r'\W+', ' ', re.sub(r'\([^)]*\)', ' ', x or '')).strip().lower()
+    pe = date.fromisoformat(str(r['period_end']))
+    for k in (2, 1):
+        b = next((x for x in F.values() if x.get('p') and x.get('cik') == f.get('cik') and abs((date.fromisoformat(str(x['p'])) - pe).days - 365 * k) <= 45), None)
+        if b is None: continue
+        view, _ = _column(dict(accession=b['a'], column='comparative', period_end=r['period_end']), F, None, compfacts)
+        L, arcs = parse(view)
+        column = [l for l in resolve_is.face(L, 'IS') if l['val'] is not None]
+        face = {l['tag']: l['val'] for l in column}
+        total = {c for g in arcs.get('NonoperatingIncomeExpense', {}).values() for c, _ in g}
+        equity = [v for t, v in face.items() if 'EquityMethod' in t and t in total and v != 0]
+        if len(equity) != 1: continue
+        # the same line by element or printed label (FE re-tagged 'Miscellaneous income, net' between the two filings)
+        return any(D(m.group(2)) - l['val'] == equity[0] for _, m in parts for l in column if (m.group(3), m.group(4)) in mine
+                   and (l['tag'] == m.group(1) or name(l['lb']) == name(mine[(m.group(3), m.group(4))]['lb'])))
+    return False
+
+
+def apply_equity_afudc_step(rows, filings, notefacts=None, compfacts=None):
     """X253 (FE FY2014 118M = 49M equity AFUDC + 69M capitalized interest; FY2022 84M = 56M + 28M): a capitalized-financing line
     left out of other_income_expense_net that the filing's own note facts split into equity AFUDC and capitalized interest
     gives its equity part back. The two facts present but not adding up to the line: the cell is held."""
     F, notefacts = {f['a']: f for f in filings}, notefacts or {}
     for r in rows:
         if r['data_point'] != 'other_income_expense_net' or r['status'] not in ('mapped', 'component_sum') or r['accession'] not in F: continue
-        if 'filing_read' in (r.get('flags') or '') or (r.get('column') or 'own') != 'own': continue
-        face = resolve_is.face(parse(F[r['accession']])[0], 'IS')
+        if 'filing_read' in (r.get('flags') or ''): continue
+        view, raw = _column(r, F, notefacts, compfacts)
+        face = resolve_is.face(parse(view)[0], 'IS')
         if any(l['tag'] in EQUITY_AFUDC for l in face): continue   # the equity part has its own line
         cap = [l for l in face if l['val'] is not None and resolve_is.interest_cost_element(l['tag']) == 'IEcap']
-        nf = note_facts(notefacts.get(r['accession']))
+        nf = note_facts(raw)
         eq = next((D(str(nf[(t, 4)])) for t in EQUITY_AFUDC if nf.get((t, 4)) is not None), None)
         br = next((D(str(nf[(t, 4)])) for t in BORROWED_CAP if nf.get((t, 4)) is not None), None)
         if len(cap) != 1 or eq is None or br is None or eq == 0: continue
@@ -1581,12 +1625,13 @@ def apply_equity_afudc_step(rows, filings, notefacts=None):
             if abs(br) == line: continue   # the line is the capitalized interest alone
             r.update(status='no_role', value=None, why=f"X253: '{cap[0]['lb']}' {line} holds equity AFUDC {eq} and the filing's figures do not split it; was: {r.get('why') or ''}")
             continue
-        r.update(value=D(str(r['value'])) + abs(eq), status='component_sum', nodes='; '.join(_cited(r) + [f"{EQUITY_AFUDC[0]}={abs(eq)} [NOTE]"]),
+        at = '' if (r.get('column') or 'own') == 'own' else f"@{r['accession']}"
+        r.update(value=D(str(r['value'])) + abs(eq), status='component_sum', nodes='; '.join(_cited(r) + [f"{EQUITY_AFUDC[0]}={abs(eq)} [NOTE{at}]"]),
                  why=f"X253: the equity AFUDC part {abs(eq)} of '{cap[0]['lb']}' {line} is other income; was: {r.get('why') or ''}")
     return rows
 
 
-def apply_interest_basis_step(rows, filings=(), notefacts=None):
+def apply_interest_basis_step(rows, filings=(), notefacts=None, compfacts=None):
     """X253 (Dhairya 2026-12-26, one interest rule). When interest_income serves as its own cell from the same filing and column,
     other_income_expense_net excludes it (BKH FY2015 2,781; KNTK FY2020 20,353), whether the interest is a line of its own or one
     part of a printed other line whose calculation breakdown reconciles (PNW FY2024 101,968 - 24,322). A mixed 'Investment income'
@@ -1602,7 +1647,12 @@ def apply_interest_basis_step(rows, filings=(), notefacts=None):
         flags = [x for x in (r.get('flags') or '').split(';') if x]
         if 'interest_split' in flags: continue
         ii = served.get(key(r))
-        f = F.get(r['accession'])
+        f, raw = _column(r, F, notefacts, compfacts)
+        if ii is None and (r.get('column') or 'own') != 'own':
+            # a later print moved this cell alone: the served interest_income is the same period's when the column prints its figure
+            printed = {v for (t, q), v in note_facts(raw).items() if t in resolve_is.II_NOTE}
+            ii = next((x for x in served.values() if x.get('cik') == r.get('cik') and str(x.get('period_end')) == str(r.get('period_end'))
+                       and D(str(x['value'])) in printed), None)
         parsed = parse(f) if f else ([], {})
         face = {(str(l['rep']), str(l['ln'])): l for l in parsed[0] if l['st'] == 'IS'}
         parts = [(p, m) for p, m in ((p, _PART_KEY.match(p.strip())) for p in _cited(r)) if m]
@@ -1630,7 +1680,7 @@ def apply_interest_basis_step(rows, filings=(), notefacts=None):
             for tag in (resolve_is.II_NOTE + ('InterestIncomeOperating',)):
                 amount = D(str(ii['value'])) if ii else None
                 if amount is None:
-                    nf = note_facts((notefacts or {}).get(r['accession']))
+                    nf = note_facts(raw)
                     amount = D(str(nf[(tag, 4)])) if nf.get((tag, 4)) is not None else None
                 if not amount or not (cell_rules.reconciling_breakdown(f.get('iicalc'), D(m.group(2)), tag, amount, tol, resolve_is.NCI_TAG.search)
                                       or _calc_part(f.get('iicalc'), m.group(1), D(m.group(2)), tag, amount)): continue
@@ -1655,7 +1705,7 @@ def apply_interest_basis_step(rows, filings=(), notefacts=None):
         # equity-method income the filer adds into its own printed other-income total (Dhairya ruling a)
         arcs = parsed[1]
         total = {c for g in arcs.get('NonoperatingIncomeExpense', {}).values() for c, _ in g} if any(l['tag'] == 'NonoperatingIncomeExpense' for l in face.values()) else set()
-        equity = any('EquityMethod' in m.group(1) and m.group(1) in total for _, m in parts)
+        equity = any('EquityMethod' in m.group(1) and m.group(1) in total and D(m.group(2)) for _, m in parts) or _equity_inside_line(r, parts, F, compfacts)
         badge = None
         if includes or (equity and not excluded and cell_rules.COMBINED_INTEREST_BADGE in flags):
             badge = cell_rules.COMBINED_INTEREST_EQUITY_BADGE if equity else cell_rules.COMBINED_INTEREST_BADGE
@@ -4518,8 +4568,8 @@ if __name__ == '__main__':
     rows = flag_bridge_mixed_vintage(rows)   # X199
     rows = apply_interest_split_step(rows, filings, notefacts)   # X218: last, over the served cells
     rows = apply_revenue_line_step(rows, filings)   # X250: a revenue line is never other income, whichever pass chose it
-    rows = apply_equity_afudc_step(rows, filings, notefacts)   # X253: equity AFUDC stays in other income
-    rows = apply_interest_basis_step(rows, filings, notefacts)   # X253: one interest rule, over the served interest_income cells
+    rows = apply_equity_afudc_step(rows, filings, notefacts, compfacts)   # X253: equity AFUDC stays in other income
+    rows = apply_interest_basis_step(rows, filings, notefacts, compfacts)   # X253: one interest rule, over the served interest_income cells
     rows = apply_non_trade_ar_change(rows, filings)   # X242: after every fill and combined step
     rows = apply_da_note_check(rows, filings, notefacts, compfacts)   # X243: the same, over the served D&A note cells
     for r in rows:
