@@ -1253,8 +1253,9 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
     values: list[tuple[str, str, Decimal]] = []  # (claimed tag, base tag read, value)
     for i, (map_sign, tag) in enumerate(claim.parts):
         if tag == FACE_LABEL_PART:  # read from the face line's own label, never a fact
-            read = face_label_value(structure, ddate, sum(v for _t, _b, v in values))
-            if read is None:
+            permanent = sum((v for _t, _b, v in values), Decimal(0))
+            label_read = face_label_value(structure, ddate, permanent)
+            if label_read is None:
                 missing.append(tag)
                 continue
             p.checks["face_label_count"] = {

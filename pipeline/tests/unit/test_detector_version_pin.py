@@ -135,6 +135,8 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # rule note_only_debt v1 (legacy_version 0); it only lowers PROVEN.
 # 2026-12-26 (merge of the temporary-equity branch with X244/X252): the combined tree; same floor. prove_component is main's
 # v6 plus the FACE_LABEL_PART branch, which only face_label_count claims reach, so component_parts stays v6.
+# 2026-12-26 (merge of the temporary-equity branch with X244/X252): the combined tree; same floor. prove_component is main's
+# v6 plus the FACE_LABEL_PART branch, which only face_label_count claims reach, so component_parts stays v6.
 PINNED_HASH = "164ba8774bef0fdca137d7db07f52ac26df4abd792ce1a4ddf7d1133934be165"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
@@ -204,7 +206,7 @@ RULE_PINS = {
     ),
     "component_parts": (
         6,
-        "d1c72be6dfadd9802d9f8e550ca6a3e396e0a4d3bcb2af194668b70cef5cb8b5",
+        "861bc6e65578baf0e097c8e76c3d691fb8be3df972195023bd0b1a0b3f10ee19",
     ),
     "non_interest_band": (
         1,
