@@ -4,6 +4,13 @@ Owner of this page: scrooner-25 (core engine lane), with lane B/C lines supplied
 
 States: **done** = verified and on main or applied; **wip** = being built, evidence named; **blocked** = waiting on a named thing; **not started**.
 
+## X258 note-only debt PROVEN from the note column (queued, 2026-12-26)
+
+- Rule id X258 (Dhairya). Owner: Current project status session, fresh engineer, after X244/X252 merge.
+- Scope: loader loads note debt lines with printed column, accession and R page so note-only debt can be PROVEN from the same 10-K's note column (Ritwik ruling on X244/X252 at 7012700f1; until then note-only debt is UNCHECKED and counts as unproven).
+- Backfill through the pipeline only (next orchestrator pass, or scoped recalc with dry run + confirm_write); no side script.
+- Gates: fixtures, population diff, mutation check, verifier sample 0 wrong; no PROVEN unless the calc parent ties (calc_does_not_tie -> REVIEW).
+
 ## Certification follow-ups, 2026-12-26 (Ritwik rulings on the certified_guard review)
 
 - **not started**: canary and coverage-summary "certified" move to the shared `certification/cert_state.py` rule (latest certificate present, sha12 matches registry coverage_sha256, cells not invalidated). Must land before any "certified" number appears in the product or a public report; until then the only valid source is the orchestrator headline (certified / partially certified / withdrawn / PASS without a loaded certificate). Owner: the certified-guard engineer agent (Current project status session); reviewer Ritwik.
