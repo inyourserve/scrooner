@@ -120,6 +120,45 @@ def test_x260_cprt_fy2017_the_note_total_without_debt_cost_is_served():
     assert held(run(CPRT, notes='DepreciationDepletionAndAmortization|4|57440000~Depreciation|4|39600000'))   # rounding takes no debt cost out
 
 
+AVGO = [('Amortizationofintangibleandrightofuseassets', 'Amortization of intangible and right-of-use assets', 6335000000),   # 0001730168-20-000226 R6
+        ('Depreciation', 'Depreciation', 570000000), ('AmortizationOfFinancingCostsAndDiscounts', 'Non-cash interest expense', 108000000)]
+DRIO = [('Depreciation', 'Depreciation and impairment', 1327000),   # 0001558370-25-002527 R6
+        ('AmortizationOfAcquiredIntangibleAssets', 'Amortization of acquired intangible assets', 6100000),
+        ('AmortizationOfFinancingCosts', 'Non-Cash financial expenses', 516000)]
+
+
+def only_depreciation(lines, notes=''):
+    i = next(n for n, (t, _, _) in enumerate(lines) if t == 'Depreciation')
+    r = row([lines[i]], tags='Depreciation', nodes=f"Depreciation={lines[i][2]} [R6.htm:{14 + i}]")
+    return ra.apply_debt_cost_not_da([r], [filing(lines)], {'a': notes} if notes else {}, {})[0]
+
+
+def incomplete(r):
+    return r['status'] == 'no_role' and r['value'] is None and CR.DA_INCOMPLETE in r['flags'].split(';')
+
+
+def test_x260_avgo_fy2020_depreciation_alone_is_held_incomplete():
+    assert incomplete(only_depreciation(AVGO))
+    assert CR.DA_INCOMPLETE in CR.X243_REASONS
+    r = only_depreciation(AVGO[1:])   # no amortization outside it: nothing to hold
+    assert r['value'] == D(570000000) and r['flags'] == '', r
+
+
+def test_x260_drio_fy2024_depreciation_alone_is_held_incomplete():
+    assert incomplete(only_depreciation(DRIO, 'AmortizationOfIntangibleAssets|4|6100000'))
+    assert incomplete(only_depreciation(DRIO))
+
+
+def test_x260_an_adjacent_year_classifies_but_never_gives_an_amount():
+    other = filing([('Depreciation', 'Depreciation', 999), ('AmortizationOfFinancingCostsAndDiscounts', 'Amortization', 888),
+                    ('PaymentsOfDebtIssuanceCosts', 'Debt issuance costs paid', 777)], a='b', end='2023-12-31')
+    r = ra.apply_debt_cost_not_da([row(CACC)], [filing(CACC), other], {'b': 'DepreciationDepletionAndAmortization|4|555'}, {})[0]
+    assert r['value'] == D(3600000) and r['nodes'] == 'Depreciation=3600000 [R6.htm:14]', r   # the cited filing's own figure
+    total = 'DepreciationDepletionAndAmortization|4|57000000~Depreciation|4|39600000~AmortizationOfIntangibleAssets|4|6800000'
+    r = ra.apply_debt_cost_not_da([row(CPRT)], [filing(CPRT), dict(other, a='b')], {'b': total}, {})[0]
+    assert held(r), r   # another year's D&A total is never served
+
+
 def test_x260_labels():
     for lb in ('Amortization of debt discount', 'Amortization of deferred financing fees', 'Write-off of debt issuance costs',
                'Amortization of discount on notes payable', 'Amortization of original issue discount'):

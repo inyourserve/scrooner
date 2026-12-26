@@ -2482,7 +2482,7 @@ def apply_debt_cost_not_da(rows, filings, notefacts, compfacts=None):
         total = lambda p: bool(resolve_is.DA_TOT_LB.search(p['label'] or '') or (resolve_is.DA_TOT.match(p['tag']) and 'Excluding' not in p['tag']))
         debt = [p for p in parts if p['kind']]
         kept = [p for p in parts if not p['kind']]
-        why = None
+        why, code = None, cr.X260_HOLD
         if any(p['kind'] != 'debt' for p in debt):
             why = 'its line mixes debt cost with other amortization and cannot be split'
         elif debt and not kept:
@@ -2491,6 +2491,19 @@ def apply_debt_cost_not_da(rows, filings, notefacts, compfacts=None):
                 year(l) == value and value and kind(l['lb'], l['tag'], year(l), (l['rep'], l['ln'])) for l in cfo):
             why = 'it equals the cash-flow line of debt cost'
         removed = sum((p['val'] for p in debt), D(0))
+        # never release a figure known to be short: depreciation alone, in a filing with a financing-cost line (cited, its own
+        # column), that reports amortization outside it
+        if not why and value is not None and kept and all(resolve_is.DEP_TAG.match(p['tag']) and not re.search(r'(?i)amorti[sz]', p['label']) for p in kept) and any(
+                year(l) and not resolve_is.NOT_DA.search(l['lb'] or '') and cr.da_debt_cost(l['lb'], l['tag']) == 'debt' for l in cfo):
+            used = {(p['ln'], p['tag']) for p in parts}
+            rest = sum((p['val'] for p in kept), D(0))
+            if (any(facts.get(t) for t in resolve_is.NOTE_AMORT)
+                    or any(facts.get(t) and facts[t] - rest > max(D(1000), rest * D('0.005')) for t in resolve_is.NOTE_DA)
+                    or any(year(l) and ((l['rep'], l['ln']), l['tag']) not in used and not cr.da_debt_cost(l['lb'], l['tag'])
+                           and (resolve_is.INT_LB.search(l['lb'] or '') or 'Amortizationofintangible' in l['tag']
+                                or 'AmortizationOfIntangible' in l['tag'] or 'AmortizationOfAcquiredIntangible' in l['tag'])
+                           and not re.search(r'(?i)impair|gain|loss|payment|purchas', l['lb'] or '') for l in cfo)):
+                why, code = 'it is depreciation only and the filing reports amortization outside it', cr.DA_INCOMPLETE
         if not why:
             if debt and not removed: continue
             # lines the label test alone would not have refused: a sum made without one of them was made by this rule too
@@ -2527,7 +2540,7 @@ def apply_debt_cost_not_da(rows, filings, notefacts, compfacts=None):
         elif why:
             shown = '' if value is None else f' {standard_inputs._plain(value)}'
             r.update(status='no_role', value=None, why=f"D&A{shown} not served: {why} (X260)")
-            r['flags'] = ';'.join(x for x in ((r.get('flags') or ''), cr.X260_HOLD) if x)
+            r['flags'] = ';'.join(x for x in ((r.get('flags') or ''), code) if x)
         elif debt and value is not None:
             rest = value - removed
             r.update(status='mapped' if len(kept) == 1 else 'component_sum', value=rest, tags='+'.join(p['tag'] for p in kept),
