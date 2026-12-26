@@ -53,3 +53,12 @@ def test_only_a_consolidated_single_member_figure_hides_a_line():
            '~E|2020-12-31|||DebtInstrument=X;LongtermDebtType=Y;|7~F|2020-12-31|||DebtInstrument=X;|0')
     hidden, values, taken, _ = total_debt.all_facts_of(raw)
     assert {t for t, _ in hidden} == {'B'} and not values and {t: v for (t, _), v in taken.items()} == {'E': D(7)}
+
+
+def test_a_line_printed_by_segment_only_is_held_never_served_short():
+    raw = ('D|2021-12-31|||BusinessSegments=CompanyExcludingFordCredit;ConsolidationItems=OperatingSegments;|3175'
+           '~D|2021-12-31|||BusinessSegments=FordCredit;ConsolidationItems=OperatingSegments;|46517'
+           '~V|2021-12-31|||ConsolidatedEntities=VariableInterestEntityPrimaryBeneficiary;|9'
+           '~T|2021-12-31|||DebtInstrument=X;LongtermDebtType=Y;|1~T|2021-12-31|||DebtInstrument=Z;LongtermDebtType=Y;|2')
+    hidden, _, taken, _ = total_debt.all_facts_of(raw)
+    assert {t for t, _ in hidden} == {'D', 'V', 'T'} and not taken

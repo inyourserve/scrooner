@@ -754,13 +754,16 @@ def member_facts_of(raw):
     return out
 
 
+PARTIAL_AXIS = re.compile(r'BusinessSegments=|ConsolidationItems=|ConsolidatedEntities=')
+
+
 def all_facts_of(raw):
     """extract.sql `facts` -> (hidden, plain, taken, dimensioned). The gate judges only the primary registrant's own consolidated
     facts (Dhairya ruling 2026-12-26):
     - plain {(tag, ddate): the most precise consolidated value with no dimension};
-    - hidden: the (tag, ddate) pairs with a non-zero consolidated single-member fact and no plain value: a printed line may carry
-      that figure and it cannot be placed. A co-registrant subsidiary, an entity-tagged context and a two-dimension breakdown are not
-      evidence; zero facts behind a dash are a dash;
+    - hidden: the (tag, ddate) pairs with a non-zero figure of the registrant and no plain value that cannot be placed (one
+      dimension, a segment split, or several different figures). A co-registrant subsidiary's facts are not evidence; zero facts
+      behind a dash are a dash;
     - taken {(tag, ddate): value}: the figure of a printed line with no plain value, tagged once under two dimensions (RE FY2014
       senior notes 400,000K), or identically for ParentCompany and PartnershipInterest (a combined REIT filing: REG FY2016);
     - dimensioned {(tag, ddate): [(coreg, segments, value)]}.
@@ -782,10 +785,13 @@ def all_facts_of(raw):
         entity = {coreg: v for coreg, seg, v in facts if coreg and seg == f'LegalEntity={coreg};'}
         if entity.get('ParentCompany') and entity.get('ParentCompany') == entity.get('PartnershipInterest'):
             taken[k] = entity['ParentCompany']; continue
-        own = [(seg, v) for coreg, seg, v in facts if not coreg and not re.search(r'LegalEntity=|ConsolidatedEntities=', seg) and v]
-        if any(seg.count(';') == 1 for seg, _ in own):
+        own = [(seg, v) for coreg, seg, v in facts if not coreg and 'LegalEntity=' not in seg and v]
+        if not own: continue
+        # several different figures, a single member, or a segment / consolidation split: the printed line cannot be placed (Ford
+        # prints its debt by segment only), so the column is held rather than served short
+        if any(seg.count(';') == 1 or PARTIAL_AXIS.search(seg) for seg, _ in own) or len({v for _, v in own}) != 1:
             hidden.add(k)
-        elif len({v for _, v in own}) == 1:
+        else:
             taken[k] = own[0][1]
     return hidden | set(values), values, taken, dimensioned
 
