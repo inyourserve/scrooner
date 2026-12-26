@@ -408,7 +408,7 @@ def _cash_facts(conn: psycopg.Connection, company_id: int) -> list[tuple]:
             """
             select c.tag, p.start_date, p.end_date, f.value, f.filing_id, f.is_authoritative,
                    fl.accession_number, fl.form = any(%s), fl.filing_date, fl.form, fl.period_of_report,
-                   upper(u.unit_name) = %s
+                   upper(u.unit_name) = any(%s)
             from core.fact f
             join core.concept c on c.id = f.concept_id
             join core.period p on p.id = f.period_id
@@ -419,7 +419,7 @@ def _cash_facts(conn: psycopg.Connection, company_id: int) -> list[tuple]:
             """,
             (
                 list(ANNUAL_FORMS_ALL),
-                currency,
+                list(usd_guard.USD_UNITS) if currency == "USD" else [currency],
                 company_id,
                 list(
                     derived_vintage.NET_CHANGE_TAGS

@@ -114,7 +114,7 @@ def test_cash_facts_reads_every_copy_and_flags_the_authoritative_ones(monkeypatc
     select, where = sql.split("where f.company_id")
     assert "f.is_authoritative" in select and "is_authoritative" not in where
     assert "10-Q" not in params[0] and "10-K" in params[0]
-    assert params[4] == "EffectOfExchangeRateOn%" and params[1] == "USD"
+    assert params[4] == "EffectOfExchangeRateOn%" and params[1] == ["USD", "USN"]
 
     tag = "CashAndCashEquivalentsPeriodIncreaseDecrease"
 
@@ -136,7 +136,7 @@ def test_cash_facts_reads_every_copy_and_flags_the_authoritative_ones(monkeypatc
     seen.clear()
     cur = Spy([], [[]])
     calculate._cash_facts(type("Conn", (), {"cursor": lambda self: cur})(), 1)
-    assert seen[0][1][1] == "CNY" and "u.unit_name" in seen[0][0]
+    assert seen[0][1][1] == ["CNY"] and "u.unit_name" in seen[0][0]
 
 
 def test_quality_flags_holds_fcf_gt_net_income(monkeypatch):

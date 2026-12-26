@@ -10,6 +10,8 @@ Until the USD layer supplies converted inputs there is no exception.
 A company read as a USD reporter can still have a period whose figure is only in another currency (a convenience
 translation beside a CNY statement: MLGO FY2021, SJ FY2019). A stored value computed from such a fact is held too: an
 amount with any input in another currency, a ratio whose inputs mix currencies (MLGO fcf: CNY cfo less USD capex).
+Not another currency: a fact with an equal USD copy in the same filing (a filer's unit-tag slip, UNM EPS "AUD"), and
+the unit "USN" (next-day US dollar, SMTK).
 
 `enforce` is called by every writer of analytics.metric_value inside its own transaction, so a withheld value is never
 committed; it covers every stored row of the company, including rows a calculator keeps or does not rewrite. The screener applies
@@ -32,17 +34,26 @@ logger = structlog.get_logger()
 
 FOREIGN_INPUT_REASON = "not yet verified: printed_currency_mismatch"
 
-# the currencies behind each stored value of one company (source_fact_ids are core.fact ids)
+# one row per source fact of each stored value of one company (source_fact_ids are core.fact ids): its unit, and whether
+# the same filing states the same figure for the same element and period in US dollars
 SOURCE_UNITS_SQL = """
-select v.id, d.metric_name, array_agg(distinct u.unit_name)
+select v.id, d.metric_name, u.unit_name, exists (
+    select 1 from core.fact t
+    join core.unit tu on tu.id = t.unit_id
+    where t.company_id = f.company_id and t.filing_id = f.filing_id and t.concept_id = f.concept_id
+      and t.period_id = f.period_id and t.value = f.value
+      and lower(tu.unit_name) = 'usd' || substr(lower(u.unit_name), length(split_part(u.unit_name, '/', 1)) + 1)
+)
 from analytics.metric_value v
 join analytics.metric_definition d on d.id = v.metric_definition_id
 cross join lateral unnest(v.source_fact_ids) s(fact_id)
 join core.fact f on f.id = s.fact_id
 join core.unit u on u.id = f.unit_id
 where v.company_id = %s and v.value is not null
-group by v.id, d.metric_name
 """
+
+# units that are the US dollar under another code
+USD_UNITS = ("USD", "USN")
 
 # USD although price-based: share count x USD price, no amount from the filing.
 USD_WITHOUT_FILING_AMOUNT = frozenset({"market_cap"})
@@ -139,11 +150,18 @@ def _hold_foreign_inputs(conn: Any, company_id: int) -> int:
     neutral = currency_neutral_metrics()
     with conn.cursor() as cur:
         cur.execute(SOURCE_UNITS_SQL, (company_id,))
-        held = []
-        for value_id, metric, units in cur.fetchall():
-            found = {rcur.currency_of_uom(u.split("/")[0]) for u in units} - {None}
-            if len(found) > 1 if metric in neutral else found - {"USD"}:
-                held.append(value_id)
+        inputs: dict[tuple[int, str], set[str]] = {}
+        for value_id, metric, unit, usd_twin in cur.fetchall():
+            code = rcur.currency_of_uom(unit.split("/")[0])
+            if code is not None:
+                inputs.setdefault((value_id, metric), set()).add(
+                    "USD" if usd_twin or code in USD_UNITS else code
+                )
+        held = [
+            value_id
+            for (value_id, metric), found in inputs.items()
+            if (len(found) > 1 if metric in neutral else found - {"USD"})
+        ]
         if not held:
             return 0
         cur.execute(

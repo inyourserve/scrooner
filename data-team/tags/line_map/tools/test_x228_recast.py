@@ -912,5 +912,90 @@ def test_post_an_excluding_fx_line_that_equals_the_cash_roll_is_the_whole_change
         assert derived_vintage.net_change(end, y, total, none, facts, 'FY') == (line, None)
     # a line that ties neither with nor without FX is held
     odd = [fact(_EXCL_R, y, end, D(500 * m)), fact(_FX_R, y, end, fx)]
-    assert derived_vintage.net_change(end, y, summed, none, odd + balances + sections, 'FY') == (None, 'printed_fx_untied')
+    assert derived_vintage.net_change(end, y, summed, none, odd + balances + sections, 'FY') == (None, 'net_change_does_not_tie_cash_roll')
     assert cell_rules.printed_net_change({**values, _EXCL_R: D(500 * m)}, _face_of(*values)) is None
+
+
+# ---- the gate: a figure is served only when it equals ending less beginning cash (verify-3) ----
+_FXC = 'EffectOfExchangeRateOnCash'   # an FX element outside FX_TAGS
+_UNTIED = (None, 'net_change_does_not_tie_cash_roll')
+
+
+def _gate(lines, begin, end_cash, summed, start=date(2016, 1, 1), end=date(2016, 12, 31), older=()):
+    """lines: (tag, value) of the latest column (filing 2); older: (tag, value) of filing 1, with balances ob/oe."""
+    opening = date.fromordinal(start.toordinal() - 1)
+    facts = []
+    for f, column, ob, oe in [(2, lines, begin, end_cash), *[(1, *o) for o in older]]:
+        facts += [(t, start, end, D(v), f, True, True, True, f) for t, v in column]
+        facts += [(_BAL, opening, opening, D(ob), f, True, True, True, f), (_BAL, end, end, D(oe), f, True, True, True, f)]
+    return derived_vintage.net_change(end, start, D(summed), derived_vintage.Source(), facts, 'FY')
+
+
+def test_vate_an_older_figure_that_does_not_round_to_the_latest_print_never_replaces_it():
+    """VATE FY2017: latest 10-K 0001006837-19-000018 R7 (17.0)M, cash 115.9 to 98.9; the 0001006837-18-000023 figure
+    (17,486)K is cash only and ties its own column."""
+    older = [([(CHG, -17486000)], 115371000, 97885000)]
+    assert _gate([(_INCL_R, -17000000)], 115900000, 98900000, -17000000, older=older) == (D(-17000000), None)
+    fine = [([(CHG, -17032000)], 115917000, 98885000)]   # a finer print of the same figure does replace it
+    assert _gate([(_INCL_R, -17000000)], 115900000, 98900000, -17000000, older=fine) == (D(-17032000), None)
+
+
+def test_mpt_an_fx_element_outside_the_usual_names_is_added_when_the_cash_roll_says_so():
+    """MPT FY2015, 0001193125-18-067584 R8: 62,065 before FX (11,065); cash 144,541 to 195,541."""
+    assert _gate([(CHG, 62065000), (_FXC, -11065000)], 144541000, 195541000, 62065000) == (D(51000000), None)
+
+
+def test_sobr_a_zero_on_the_including_element_never_beats_the_printed_line():
+    """SOBR FY2025, 0001477932-26-002117 R6: (3,624,672), cash 8,384,042 to 4,759,370; a 0 fact on the including element."""
+    got = _gate([(_INCL_R, 0), (_EXCL_R, -3624672)], 8384042, 4759370, -3624672)
+    assert got == (D(-3624672), None)
+
+
+@pytest.mark.parametrize('lines,begin,end_cash,summed,want', [
+    # FMBM FY2022: the FX element holds year-end cash, no FX row; the sections add to the line too
+    ([(_EXCL_R, -53168000), (_FX_R, 34953000), *zip([TOT[d] for d in SEC3], (17571000, -125566000, 54827000))], 88121000, 34953000, -53168000, -53168000),
+    # CEIN FY2024: FX printed inside the operating block, so line, sections and roll are one figure
+    ([(_EXCL_R, -791412), (_FX_R, 113898), *zip([TOT[d] for d in SEC3], (-1468439, 0, 677027))], 906060, 114648, -791412, -791412),
+    # POST FY2017: FX already inside the "excluding" figure
+    ([(_EXCL_R, 378100000), (_FX_R, 33300000)], 1152000000, 1530100000, 344800000, 378100000),
+], ids=['FMBM', 'CEIN', 'POST'])
+def test_the_line_that_equals_the_cash_roll_serves(lines, begin, end_cash, summed, want):
+    assert _gate(lines, begin, end_cash, summed) == (D(want), None)
+
+
+def test_brt_a_tying_line_without_an_authoritative_copy_serves_when_the_authoritative_sections_add_to_it():
+    """BRT FY2022: the 10-K 0000014846-24-000019 R9 prints (13,747), only the older (17,768) has an authoritative copy;
+    the authoritative sections 15,450, (15,775), (13,422) add to (13,747); cash 41,468 to 27,721."""
+    y, end = date(2022, 1, 1), date(2022, 12, 31)
+    opening = date(2021, 12, 31)
+    facts = [(CHG, y, end, D(-17768000), 1, True, True, True, 1), (CHG, y, end, D(-13747000), 2, False, True, True, 2),
+             (_BAL, opening, opening, D(41468000), 2, False, True, True, 2), (_BAL, end, end, D(27721000), 2, False, True, True, 2)]
+    none = derived_vintage.Source()
+    assert derived_vintage.net_change(end, y, D(-13747000), none, facts, 'FY') == (D(-13747000), None)
+    assert derived_vintage.net_change(end, y, D(-13000000), none, facts, 'FY') == (None, 'printed_line_not_authoritative')
+    # a face line the resolver cites serves the tying figure the same way
+    source = derived_vintage.Source(printed={end: (D(-13747000), D(-13000000), 'R9.htm:30@a')})
+    assert derived_vintage.net_change(end, y, D(-13000000), source, facts, 'FY') == (D(-13747000), derived_vintage.CITED_BADGE + 'R9.htm:30@a')
+
+
+def test_a_figure_that_ties_no_reading_is_held_and_without_balances_the_old_rules_apply():
+    assert _gate([(CHG, 500000000), (_FX_R, 33300000)], 1152000000, 1530100000, 500000000) == _UNTIED
+    # no printed line: the sum of the sections passes the same gate
+    y, end = date(2016, 1, 1), date(2016, 12, 31)
+    balances = [(_BAL, date(2015, 12, 31), date(2015, 12, 31), D(100), 1, True, True, True, 1), (_BAL, end, end, D(150000), 1, True, True, True, 1)]
+    none = derived_vintage.Source()
+    assert derived_vintage.net_change(end, y, D(149900), none, balances, 'FY') == (D(149900), None)
+    assert derived_vintage.net_change(end, y, D(70000), none, balances, 'FY') == _UNTIED
+    assert derived_vintage.net_change(end, y, D(70000), none, [], 'FY') == (D(70000), None)
+    # the resolver's face line does not pass either
+    source = derived_vintage.Source(printed={end: (D(70000), D(70000), 'R4.htm:9@x')})
+    assert derived_vintage.net_change(end, y, D(70000), source, balances, 'FY') == _UNTIED
+
+
+def test_a_cited_face_line_of_another_currency_is_never_served():
+    """SJ, SSM: the latest column states the year only in CNY or EUR (no value here); the resolver's face line is that
+    figure and its row would carry no source fact for the writer's currency guard."""
+    y, end = date(2022, 1, 1), date(2022, 12, 31)
+    facts = [(CHG, y, end, None, 1, False, True, True, 1)]
+    source = derived_vintage.Source(printed={end: (D(-65655000), D(-9740000), 'R7.htm:9@x')})
+    assert derived_vintage.net_change(end, y, D(-9740000), source, facts, 'FY') == (None, 'printed_currency_mismatch')
