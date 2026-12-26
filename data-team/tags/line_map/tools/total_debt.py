@@ -268,15 +268,13 @@ def royalty_lines_left_out(lines, value_of, has_dims):
     return out
 
 
-# Overdrafts (doc 02, Dhairya ruling 2026-12-26). A BANK overdraft is a drawn facility owed to the bank: short-term borrowing, IN, no
-# badge (BankOverdrafts; 'bank overdraft'; 'short-term borrowings and overdrafts'). A BOOK overdraft is checks outstanding in excess of
-# book cash: a payable, OUT (BookOverdraft*; 'book overdraft', 'checks issued in excess of', 'outstanding checks'). The caption beats the
-# element (filers print 'Book overdraft' under BankOverdrafts). 'Overdraft' with neither the caption nor the element saying which kind is
-# held as overdraft_type_unknown, never guessed. A payables line that mentions an overdraft stays a payables line. A cash flow that adds
-# an overdraft to accounts payable makes an otherwise untyped line a payable; it never overrides a BankOverdrafts element on the balance
-# sheet (ruling 2026-12-26).
+# Overdrafts (doc 02, Dhairya ruling 2026-12-26; US Foods filing check .runs/2026-12-26-usfd-overdraft.md). The BankOverdrafts element is
+# NOT proof of bank borrowing (US Foods tags outstanding checks with it). OUT, a payable: the line's caption or element names a book or
+# cash overdraft or checks outstanding, or the filing's cash flow statement groups it with accounts payable. IN, no badge: the filing names a
+# bank facility or borrowing for the line ('bank overdraft', 'revolving credit facility and overdrafts'). Anything else is held
+# overdraft_type_unknown, never guessed. A payables line that mentions an overdraft stays a payables line. Note text is not in the extract.
 OVERDRAFT = re.compile(r'(?i)overdraft|outstanding checks|checks ?outstanding|checks (issued|written|drawn)[^,;]*in excess')
-BOOK_OVERDRAFT = re.compile(r'(?i)book ?overdraft|outstanding checks|checks ?outstanding|checks (issued|written|drawn)[^,;]*in excess')
+BOOK_OVERDRAFT = re.compile(r'(?i)(book|cash) ?overdraft|outstanding checks|checks ?outstanding|checks (issued|written|drawn)[^,;]*in excess')
 BANK_OVERDRAFT_LB = re.compile(r'(?i)\bbank overdrafts?\b')
 BORROWING_WORD_LB = re.compile(r'(?i)\b(borrowings?|loans?|debt|notes? payable|credit (facility|line))\b')
 
@@ -319,12 +317,11 @@ def overdraft_kind(l, in_payables=False):
     """'bank', 'book' or 'unknown' for a balance-sheet overdraft line, None for a line that is not one."""
     lb = PARENS.sub(' ', l['lb'])
     if not OVERDRAFT.search(l['tag'] + ' ' + lb) or re.search(r'AccountsPayable', l['tag']) or re.search(r'(?i)\b(accounts|trade) payables?\b', lb): return None
-    borrowing, bank_lb = BORROWING_WORD_LB.search(lb), BANK_OVERDRAFT_LB.search(lb)
-    if BOOK_OVERDRAFT.search(l['tag'] + ' ' + lb):
-        return 'unknown' if bank_lb else 'bank' if borrowing else 'book'   # a borrowing line that also holds checks cannot be split
-    if bank_lb or borrowing or 'BankOverdraft' in l['tag']: return 'bank'
+    bank_lb = BANK_OVERDRAFT_LB.search(lb)
+    if BORROWING_WORD_LB.search(lb): return 'bank'   # the line names a facility or borrowing; one that also holds checks cannot be split
+    if BOOK_OVERDRAFT.search(l['tag'] + ' ' + lb): return 'unknown' if bank_lb else 'book'
     if in_payables: return 'book'
-    return 'bank' if DEBT.match(l['tag']) else 'unknown'
+    return 'bank' if bank_lb else 'unknown'
 
 
 def current_by_label(nodes):
