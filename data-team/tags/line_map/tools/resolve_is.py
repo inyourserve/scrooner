@@ -82,6 +82,8 @@ CONT_SUBTOTAL_TAG = re.compile(r'^IncomeLossFromContinuingOperations(IncludingPo
 
 
 REV_END_TAG = re.compile(r'^(CostsAndExpenses|CostOf(Revenue|GoodsAndService|GoodsSold)|OperatingExpenses|OperatingCostsAndExpenses|BenefitsLossesAndExpenses|NoninterestExpense|OperatingIncomeLoss|IncomeLossFromContinuingOperationsBeforeIncomeTaxes)')
+# a profit or expense element is no revenue total whatever its label says (NXDT FY2024 labels ProfitLoss -56,573 'Total Revenues')
+NOT_REV_TOTAL_TAG = re.compile(r'ProfitLoss|NetIncome|IncomeLoss|CostsAndExpenses|OperatingExpenses')
 PURE_REV_LB = re.compile(r'(?i)^total (operating |net )?revenues?(, net)?$')
 
 
@@ -92,6 +94,7 @@ def revenue_lines(L, arcs):
     fl = face(L, 'IS')
     totals = [l for l in fl if l['val'] is not None and (PURE_REV_LB.match((l['lb'] or '').strip())
               or (l['tag'] == 'Revenues' and re.match(r'(?i)^total\b', l['lb'] or '') and not re.search(r'(?i)\bother\b', l['lb'])))]
+    totals = [t for t in totals if not NOT_REV_TOTAL_TAG.search(t['tag'])]
     if not totals: return set()
     onf = {l['tag']: l for l in fl if l['val'] is not None}
     under, todo = set(), [t['tag'] for t in totals]

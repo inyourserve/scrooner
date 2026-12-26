@@ -85,3 +85,16 @@ def test_band_of_only_interest_lines_derives_zero_once_the_revenue_line_is_gone(
     rows = [end('operating_income', 'OperatingIncomeLoss', 79800000, 11), end('income_before_tax', pt_tag, 23100000, 13), other]
     o = resolve_all.apply_revenue_line_step(rows, [_filing(sxc)])[2]
     assert o['status'] == 'component_sum' and o['value'] == 0 and 'revenue_line' in o['flags'], o
+
+
+def test_a_profit_element_labelled_total_revenues_is_not_a_revenue_total():
+    """NXDT FY2024 10-K 0001356115-25-000003 R5 (FILING-CHECKED): the filer labels ProfitLoss -56,573 'Total Revenues'; the
+    gains and losses its calc adds into pretax income are not revenue."""
+    nxdt = [(1, 'RevenuesAbstract', 'Revenues', ''), (12, 'Revenues', 'Total revenues', 83222000),
+            (24, 'CostsAndExpenses', 'Total expenses', 87373000), (25, 'OperatingIncomeLoss', 'Operating income (loss)', -4151000),
+            (29, 'RealizedInvestmentGainsLosses', 'Realized gains (losses)', -21479000),
+            (30, 'IncomeLossAttributableToParent', 'Net income (loss) before income taxes', -55201000),
+            (32, 'ProfitLoss', 'Total Revenues', -56573000)]
+    calc = '5|ProfitLoss|IncomeLossAttributableToParent|1~5|IncomeLossAttributableToParent|RealizedInvestmentGainsLosses|1'
+    revenue = resolve_is.revenue_lines(*resolve_all.parse(_filing(nxdt, calc)))
+    assert (4, 29) not in revenue and (4, 30) not in revenue, revenue
