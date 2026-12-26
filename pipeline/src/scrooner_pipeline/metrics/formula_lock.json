@@ -124,8 +124,8 @@
   "version": 1
  },
  "fcf": {
-  "fingerprint": "930ffafbb732",
-  "version": 1
+  "fingerprint": "a4b32aaa3273",
+  "version": 2
  },
  "fcf_growth_3y_cagr": {
   "fingerprint": "b72e9c9855ce",
@@ -140,20 +140,20 @@
   "version": 1
  },
  "fcf_gt_net_income": {
-  "fingerprint": "a2ffae4f784c",
-  "version": 1
+  "fingerprint": "2afd5ae8bbae",
+  "version": 2
  },
  "fcf_margin": {
-  "fingerprint": "a54d9ba75930",
-  "version": 1
+  "fingerprint": "e8376cd91723",
+  "version": 2
  },
  "fcf_per_share": {
   "fingerprint": "40933f0bd2ea",
   "version": 1
  },
  "fcf_yield": {
-  "fingerprint": "b02aec13354d",
-  "version": 1
+  "fingerprint": "4526376844ba",
+  "version": 2
  },
  "goodwill_pct_assets": {
   "fingerprint": "3a5d42008e57",
@@ -196,8 +196,8 @@
   "version": 1
  },
  "net_change_in_cash": {
-  "fingerprint": "6bdc4ff95d3e",
-  "version": 1
+  "fingerprint": "2db84ca0ac72",
+  "version": 2
  },
  "net_debt_ebitda": {
   "fingerprint": "96d643f543ec",
@@ -224,12 +224,12 @@
   "version": 1
  },
  "net_margin": {
-  "fingerprint": "3ce72fbd0aad",
-  "version": 1
+  "fingerprint": "7384a862f737",
+  "version": 2
  },
  "ocf_to_net_income": {
-  "fingerprint": "99bb38f4291d",
-  "version": 2
+  "fingerprint": "a3492e52c635",
+  "version": 3
  },
  "operating_margin": {
   "fingerprint": "2943f3988bff",

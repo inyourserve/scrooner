@@ -69,9 +69,10 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.common import usd_guard
+from scrooner_pipeline.common.cell_contract import base_name
 from scrooner_pipeline.common.errors import log_error, safe_rollback
 from scrooner_pipeline.mapper.served_inputs import metrics_to_keep
-from scrooner_pipeline.mapper import bs_anchor, rule_flags
+from scrooner_pipeline.mapper import bs_anchor, perimeter, rule_flags
 from scrooner_pipeline.mapper.rule_flags import DECISIONS, GuardDecision
 from scrooner_pipeline.common.rule_flags import rule_enabled
 from scrooner_pipeline.mapper import quick_ratio_evidence, shown_inputs, shown_source
@@ -239,6 +240,18 @@ FORMULA_SHAPES = formula_shapes()
 # explicitly left out here too -- flagged as "ambiguous, needs its own
 # verification" in that same finding, not assumed safe by analogy.
 SHOWN_CELL_PATH_RULE = "serve.shown_cell_path@1"
+# metrics whose inputs must be on one perimeter (mapper/perimeter.py, doc 02 2026-12-26 items 6 and 7)
+PERIMETER_METRICS = frozenset(
+    {
+        "fcf",
+        "fcf_margin",
+        "ocf_to_net_income",
+        "net_change_in_cash",
+        "net_margin",
+        "roe",
+        "roa",
+    }
+)
 
 
 ZERO_WHEN_ABSENT_CONCEPTS: dict[str, frozenset[str]] = (
@@ -386,8 +399,69 @@ def _record_w10_dry_run(
     )
 
 
+def _on_one_perimeter(
+    metric_name: str,
+    facts: perimeter.Facts,
+    start,
+    end,
+    values_by_role: dict[str, list[Decimal]],
+    by_concept: dict[str, Decimal],
+    ids_by_concept: dict[str, list[int]],
+) -> perimeter.Choice | None:
+    """The figures this metric uses on this period, or None to leave the served inputs alone (an input is missing)."""
+    if metric_name == "net_change_in_cash":
+        return perimeter.net_change_in_cash(
+            facts,
+            start,
+            end,
+            by_concept.get("cfo"),
+            by_concept.get("cash_flow_investing"),
+            by_concept.get("cash_flow_financing"),
+        )
+    first, second = (values_by_role.get(r) for r in _roles(metric_name))
+    if not first or not second:
+        return None
+    if metric_name == "ocf_to_net_income":
+        return perimeter.ocf_to_net_income(facts, start, end, sum(first), sum(second))
+    revenue_ids = ids_by_concept.get("revenue") or ids_by_concept.get(
+        "revenue_sanity", []
+    )
+    if metric_name == "net_margin":
+        return perimeter.net_income_over_revenue(
+            facts, [(start, end, sum(first))], revenue_ids
+        )
+    if metric_name in ("roe", "roa"):
+        return perimeter.total_net_income(facts, start, end, sum(first))
+    choice = perimeter.fcf(
+        facts, start, end, sum(first), sum(second), ids_by_concept.get("capex", ())
+    )
+    revenue = values_by_role.get("denominator")
+    if metric_name == "fcf_margin" and revenue and not choice.reason:
+        reason = perimeter.fcf_margin_revenue(facts, choice, revenue_ids)
+        if reason:
+            return perimeter.Choice(reason=reason)
+    return choice
+
+
+def _roles(metric_name: str) -> tuple[str, str]:
+    if metric_name in ("fcf", "fcf_margin"):
+        return ("add", "subtract")
+    return ("numerator", "denominator")
+
+
+def _apply_choice(
+    metric_name: str,
+    choice: perimeter.Choice,
+    values_by_role: dict[str, list[Decimal]],
+) -> None:
+    for role, value in zip(_roles(metric_name), choice.values):
+        values_by_role[role] = [value]
+
+
 def calculate_for_company(
-    conn: psycopg.Connection, company_id: int, targets: list[dict]
+    conn: psycopg.Connection,
+    company_id: int,
+    targets: list[dict],
 ) -> dict:
     shown_path = rule_enabled(SHOWN_CELL_PATH_RULE)
     facts = _load_facts(conn, company_id)
@@ -403,6 +477,7 @@ def calculate_for_company(
     rows: list[dict] = []
     inventory_rule_on = rule_enabled(quick_ratio_evidence.RULE_ID)
     inventory_ctx: quick_ratio_evidence.Context | None = None
+    cash_facts: perimeter.Facts | None = None
 
     for target in targets:
         metric_id, metric_name, inputs = target["id"], target["name"], target["inputs"]
@@ -479,11 +554,15 @@ def calculate_for_company(
             values_by_role: dict[str, list[Decimal]] = {}
             found_concepts_by_role: dict[str, set[int]] = {}
             source_fact_ids: list[int] = []
+            by_concept: dict[str, Decimal] = {}
+            ids_by_concept: dict[str, list[int]] = {}
 
             for _concept_name, concept_id, role, is_instant in duration_inputs:
                 hit = by_period_id.get(concept_id, {}).get(period_id)
                 if hit is not None:
                     value, fact_ids = hit
+                    by_concept[base_name(_concept_name)] = value
+                    ids_by_concept[base_name(_concept_name)] = fact_ids or []
                     values_by_role.setdefault(role, []).append(value)
                     found_concepts_by_role.setdefault(role, set()).add(concept_id)
                     source_fact_ids.extend(fact_ids or [])
@@ -494,6 +573,8 @@ def calculate_for_company(
                 hit = by_end_date.get(concept_id, {}).get(end)
                 if hit is not None:
                     value, fact_ids = hit
+                    by_concept[base_name(_concept_name)] = value
+                    ids_by_concept[base_name(_concept_name)] = fact_ids or []
                     values_by_role.setdefault(role, []).append(value)
                     found_concepts_by_role.setdefault(role, set()).add(concept_id)
                     source_fact_ids.extend(fact_ids or [])
@@ -555,12 +636,47 @@ def calculate_for_company(
                 if missing:
                     values_by_role.setdefault(role, [])
 
-            if incomplete_role is not None:
+            badge = None
+            choice = None
+            if metric_name in PERIMETER_METRICS:
+                if cash_facts is None:
+                    cash_facts = perimeter.load(conn, company_id)
+                choice = _on_one_perimeter(
+                    metric_name,
+                    cash_facts,
+                    start,
+                    end,
+                    values_by_role,
+                    by_concept,
+                    ids_by_concept,
+                )
+                if choice is not None and choice.reason is None:
+                    served = [v for vs in values_by_role.values() for v in vs]
+                    if shown_path and any(v not in served for v in choice.values):
+                        # the other perimeter's figure is not a shown-and-proven cell
+                        choice = perimeter.Choice(reason="input_not_served:perimeter")
+                    else:
+                        badge = choice.badge
+                        source_fact_ids.extend(
+                            i for i in choice.fact_ids if i not in source_fact_ids
+                        )
+
+            if metric_name == "net_change_in_cash":
+                assert choice is not None  # always a Choice for this metric
+                value = choice.values[0] if choice.values else None
+                null_reason = choice.reason
+                if null_reason == "incomplete:add":
+                    null_reason = evidence_reason or null_reason
+            elif choice is not None and choice.reason is not None:
+                value, null_reason = None, choice.reason
+            elif incomplete_role is not None:
                 value, null_reason = (
                     None,
                     evidence_reason or f"incomplete:{incomplete_role}",
                 )
             else:
+                if choice is not None:
+                    _apply_choice(metric_name, choice, values_by_role)
                 value, null_reason = _compute(
                     shape, values_by_role, denominator_concept_names
                 )
@@ -587,6 +703,7 @@ def calculate_for_company(
                     "value": value,
                     "is_null_reason": null_reason,
                     "source_fact_ids": source_fact_ids or None,
+                    "badge": badge if value is not None else None,
                 }
             )
             metric_period_ids.append(period_id)
@@ -627,10 +744,10 @@ def calculate_for_company(
                 """
                 insert into analytics.metric_value
                     (company_id, metric_definition_id, period_start, period_end, period_label,
-                     value, is_null_reason, source_fact_ids)
+                     value, is_null_reason, source_fact_ids, badge)
                 values
                     (%(company_id)s, %(metric_definition_id)s, %(period_start)s, %(period_end)s, %(period_label)s,
-                     %(value)s, %(is_null_reason)s, %(source_fact_ids)s)
+                     %(value)s, %(is_null_reason)s, %(source_fact_ids)s, %(badge)s)
                 """,
                 rows,
             )

@@ -38,7 +38,7 @@ import structlog
 from scrooner_pipeline.common import usd_guard
 from scrooner_pipeline.common.config import settings
 from scrooner_pipeline.common.errors import log_error, safe_rollback
-from scrooner_pipeline.mapper import rule_flags, shown_source, ttm_guards
+from scrooner_pipeline.mapper import perimeter, rule_flags, shown_source, ttm_guards
 from scrooner_pipeline.mapper.reason_store import (
     BlankReason,
     NullReasonSink,
@@ -148,6 +148,31 @@ def _latest_metric_value(
         )
         row = cur.fetchone()
         return row[0] if row else None
+
+
+def _metric_window_reason(
+    conn: psycopg.Connection,
+    company_id: int,
+    metric_definition_id: int,
+    facts: perimeter.Facts,
+) -> str | None:
+    """Why the four quarter rows behind a metric TTM may not be added up (mapper/perimeter.py), or None."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select mv.source_fact_ids, mv.badge
+            from analytics.metric_value mv
+            where mv.company_id = %s and mv.metric_definition_id = %s
+              and mv.period_label in ('Q1', 'Q2', 'Q3', 'Q4') and mv.value is not null
+            order by mv.period_end desc
+            limit 4
+            """,
+            (company_id, metric_definition_id),
+        )
+        rows = cur.fetchall()
+    if len({badge for _ids, badge in rows if badge}) > 1:
+        return perimeter.MIXED_WINDOW
+    return facts.window_reason([i for ids, _badge in rows for i in ids or ()])
 
 
 def _ebitda_ttm(
@@ -627,10 +652,23 @@ def calculate_expanded_metrics_for_company(
         else None
     )
     ebitda_ttm = _ebitda_ttm(conn, company_id, metric_ids["ebitda"])
+    # no sum over quarters on different perimeters (doc 02, 2026-12-26 item 6)
+    facts = perimeter.load(conn, company_id)
+    ebitda_mixed, fcf_mixed = None, None
+    if facts.has_discontinued():
+        ebitda_mixed = _metric_window_reason(
+            conn, company_id, metric_ids["ebitda"], facts
+        )
+        if "fcf" in metric_ids:
+            fcf_mixed = _metric_window_reason(
+                conn, company_id, metric_ids["fcf"], facts
+            )
+    if ebitda_mixed:
+        ebitda_ttm = None
     # RF-01: when the window guard (mode "on") hid the sum, say so instead of
     # the legacy "missing" wording; dependents inherit the same reason.
     _ebitda_guard = DECISIONS.reason_for(company_id, "ebitda")
-    no_ebitda = (
+    no_ebitda = ebitda_mixed or (
         _guard_reason(_ebitda_guard, "ebitda")
         if _ebitda_guard
         else "missing:ebitda_ttm"
@@ -647,7 +685,8 @@ def calculate_expanded_metrics_for_company(
             ebitda_ttm,
             None
             if ebitda_ttm is not None
-            else (
+            else ebitda_mixed
+            or (
                 _guard_reason(_ebitda_guard, "ebitda")
                 if _ebitda_guard
                 else "missing:4_consecutive_quarters"
@@ -686,11 +725,17 @@ def calculate_expanded_metrics_for_company(
     revenue_ttm, _revenue_fids = (
         _ttm_sum(revenue_q, *revenue_anchor) if revenue_anchor else (None, [])
     )
+    revenue_mixed = facts.window_reason(_revenue_fids)
+    if revenue_mixed:
+        revenue_ttm = None
+    no_revenue = revenue_mixed or "missing:revenue_ttm"
     fcf_ttm = (
         _fcf_ttm(conn, company_id, metric_ids["fcf"]) if "fcf" in metric_ids else None
     )
     _fcf_guard = DECISIONS.reason_for(company_id, "fcf")
     no_fcf = _guard_reason(_fcf_guard, "fcf") if _fcf_guard else "missing:fcf_ttm"
+    if fcf_mixed:
+        fcf_ttm, no_fcf = None, fcf_mixed
     buybacks_q = (
         _load_quarterly_facts(conn, company_id, concept_ids["share_buybacks"])
         if "share_buybacks" in concept_ids
@@ -832,7 +877,7 @@ def calculate_expanded_metrics_for_company(
     if ebitda_ttm is None:
         rows.append(_row("ebitda_margin", None, no_ebitda))
     elif revenue_ttm is None:
-        rows.append(_row("ebitda_margin", None, "missing:revenue_ttm"))
+        rows.append(_row("ebitda_margin", None, no_revenue))
     elif revenue_ttm == 0:
         rows.append(_row("ebitda_margin", None, "zero_denominator"))
     elif abs(revenue_ttm) < REVENUE_TTM_MATERIALITY_FLOOR:
@@ -1044,7 +1089,7 @@ def calculate_expanded_metrics_for_company(
         if enterprise_value is None:
             rows.append(_row("ev_sales", None, "missing:total_debt_or_cash"))
         elif revenue_ttm is None:
-            rows.append(_row("ev_sales", None, "missing:revenue_ttm"))
+            rows.append(_row("ev_sales", None, no_revenue))
         elif revenue_ttm == 0:
             rows.append(_row("ev_sales", None, "zero_denominator"))
         else:

@@ -56,7 +56,7 @@ import structlog
 from scrooner_pipeline.common.derivation_policy import PER_SHARE_NOT_DERIVED_REASON
 from scrooner_pipeline.common.rule_flags import rule_enabled
 from scrooner_pipeline.common.errors import log_error, safe_rollback
-from scrooner_pipeline.mapper import shown_source
+from scrooner_pipeline.mapper import perimeter, shown_source
 from scrooner_pipeline.mapper.ttm import _trailing_quarters
 from scrooner_pipeline.common import fx_convert, usd_guard
 from scrooner_pipeline.common import reporting_currency as rcur
@@ -106,10 +106,11 @@ ANCHOR_FY_END_SLACK_DAYS = 7
 
 class QuarterFacts(dict):
     """(fiscal_year, fiscal_period) -> (value, fact_ids) for Q1-Q4, plus
-    `end_dates` ((fy, fp) -> period end) and `derived_keys` (quarters whose
+    `start_dates`, `end_dates` ((fy, fp) -> period end) and `derived_keys` (quarters whose
     canonical value has a derived core.fact source). Plain dicts (tests,
     older callers) behave as "no dates, nothing derived"."""
 
+    start_dates: dict
     end_dates: dict
     derived_keys: set
 
@@ -123,7 +124,8 @@ def _load_quarterly_facts(
             f"""
             select p.fiscal_year, p.fiscal_period, cf.value, cf.source_fact_ids, p.end_date,
                    exists (select 1 from core.fact f
-                           where f.id = any(cf.source_fact_ids) and f.is_derived) as any_derived
+                           where f.id = any(cf.source_fact_ids) and f.is_derived) as any_derived,
+                   p.start_date
             from {shown_source.fact_relation()} cf
             join core.period p on p.id = cf.period_id
             where cf.company_id = %s and cf.canonical_concept_id = %s{shown_source.value_filter()}
@@ -132,9 +134,10 @@ def _load_quarterly_facts(
             (company_id, concept_id),
         )
         rows = cur.fetchall()
-    out = QuarterFacts(((fy, fp), (val, fids)) for fy, fp, val, fids, _e, _d in rows)
-    out.end_dates = {(fy, fp): end for fy, fp, _v, _f, end, _d in rows}
-    out.derived_keys = {(fy, fp) for fy, fp, _v, _f, _e, derived in rows if derived}
+    out = QuarterFacts(((fy, fp), (val, fids)) for fy, fp, val, fids, *_ in rows)
+    out.end_dates = {(fy, fp): end for fy, fp, _v, _f, end, *_ in rows}
+    out.start_dates = {(r[0], r[1]): r[6] for r in rows if len(r) > 6}
+    out.derived_keys = {(fy, fp) for fy, fp, _v, _f, _e, derived, *_ in rows if derived}
     return out
 
 
@@ -236,6 +239,42 @@ def _load_concept_ids(conn: psycopg.Connection, names: set[str]) -> dict[str, in
             (sorted(names),),
         )
         return dict(cur.fetchall())
+
+
+def _fcf_window(
+    cfo: dict,
+    capex: dict,
+    anchor: tuple[int, str],
+    facts: "perimeter.Facts",
+) -> tuple[dict, str | None, str | None]:
+    """The trailing window's cfo put on the same perimeter as its capex (mapper/perimeter.py), quarter by quarter:
+    (cfo quarters, badge, why fcf is blank). Native currency; the caller converts."""
+    window = _trailing_quarters(*anchor)
+    starts, ends = getattr(cfo, "start_dates", {}), getattr(cfo, "end_dates", {})
+    if not all(k in cfo and k in capex and k in starts and k in ends for k in window):
+        return cfo, None, None  # an incomplete window is already a missing input
+    out = QuarterFacts(cfo)
+    out.__dict__.update(cfo.__dict__)
+    badges = set()
+    mixed = facts.window_reason(
+        [i for k in window for series in (cfo, capex) for i in series[k][1]]
+    )
+    if mixed:
+        return cfo, None, mixed
+    for key in window:
+        value, fids = cfo[key]
+        choice = perimeter.fcf(facts, starts[key], ends[key], value, *capex[key])
+        if choice.reason:
+            return cfo, None, choice.reason
+        if choice.badge:
+            badges.add(choice.badge)
+            out[key] = (choice.values[0], list(choice.fact_ids))
+            if choice.values[1] != capex[key][0]:
+                # the window's capex is summed apart; a printed discontinued amount is not added there
+                return cfo, None, "perimeter_unproven:discontinued_capex_in_window"
+    if len(badges) > 1:
+        return cfo, None, perimeter.MIXED_WINDOW
+    return out, next(iter(badges), None), None
 
 
 def _latest_instant_fact(
@@ -454,12 +493,18 @@ def calculate_price_metrics_for_company(
         return hit if usd_ctx is None else usd_layer.instant_to_usd(hit, *usd_ctx)
 
     never_derive = rule_enabled(RULE_PER_SHARE_TTM)
+    native: dict[str, dict] = {}
+
+    def _load_q(name: str):
+        native[name] = _load_quarterly_facts(conn, company_id, concept_ids[name])
+        return _q(name, native[name])
+
     per_share_original: dict[str, dict] = {}
     if never_derive:
         # Quarterly diluted EPS is not loaded at all: it is never summed and
         # never sets the anchor (TTM EPS comes from the filed FY, below).
         quarterly = {
-            name: _q(name, _load_quarterly_facts(conn, company_id, concept_ids[name]))
+            name: _load_q(name)
             for name in TTM_CONCEPTS
             if name in concept_ids and name != "diluted_eps"
         }
@@ -478,9 +523,7 @@ def calculate_price_metrics_for_company(
         anchor = _current_quarter(revenue_q, net_income_q)
     else:
         quarterly = {
-            name: _q(name, _load_quarterly_facts(conn, company_id, concept_ids[name]))
-            for name in TTM_CONCEPTS
-            if name in concept_ids
+            name: _load_q(name) for name in TTM_CONCEPTS if name in concept_ids
         }
         diluted_eps_q = quarterly.get("diluted_eps", {})
         revenue_q = quarterly.get("revenue", {})
@@ -523,6 +566,17 @@ def calculate_price_metrics_for_company(
                 ),
             )
 
+    fcf_badge, fcf_reason, revenue_reason = None, None, None
+    if anchor is not None:
+        facts = perimeter.load(conn, company_id)
+        revenue_reason = facts.window_reason(ttm["revenue"][1])
+        if "cfo" in native and "capex" in native:
+            on_perimeter, fcf_badge, fcf_reason = _fcf_window(
+                native["cfo"], native["capex"], anchor, facts
+            )
+            if fcf_badge:
+                ttm["cfo"] = _ttm_sum(_q("cfo", on_perimeter), *anchor)
+
     primary_shares = (
         _latest_instant_fact(conn, company_id, concept_ids["shares_outstanding"])
         if "shares_outstanding" in concept_ids
@@ -553,7 +607,11 @@ def calculate_price_metrics_for_company(
     )
 
     def _row(
-        metric_name: str, value: Decimal | None, reason: str | None, fact_ids: list[int]
+        metric_name: str,
+        value: Decimal | None,
+        reason: str | None,
+        fact_ids: list[int],
+        badge: str | None = None,
     ) -> dict:
         return {
             "company_id": company_id,
@@ -564,6 +622,7 @@ def calculate_price_metrics_for_company(
             "value": value,
             "is_null_reason": reason,
             "source_fact_ids": fact_ids or None,
+            "badge": badge,
         }
 
     rows: list[dict] = []
@@ -642,6 +701,8 @@ def calculate_price_metrics_for_company(
             rows.append(_row("price_to_sales", None, mc_reason, []))
         elif rev_ttm is None:
             rows.append(_row("price_to_sales", None, "missing:revenue_ttm", []))
+        elif revenue_reason:
+            rows.append(_row("price_to_sales", None, revenue_reason, []))
         elif rev_ttm == 0:
             rows.append(_row("price_to_sales", None, "zero_denominator", []))
         else:
@@ -691,6 +752,8 @@ def calculate_price_metrics_for_company(
             rows.append(_row("fcf_yield", None, "missing:cfo_ttm", []))
         elif capex_ttm is None:
             rows.append(_row("fcf_yield", None, "missing:capex_ttm", []))
+        elif fcf_reason:
+            rows.append(_row("fcf_yield", None, fcf_reason, []))
         elif market_cap == 0:
             rows.append(_row("fcf_yield", None, "zero_denominator", []))
         else:
@@ -701,6 +764,7 @@ def calculate_price_metrics_for_company(
                     fcf_ttm / market_cap,
                     None,
                     mc_fids + cfo_fids + capex_fids,
+                    fcf_badge,
                 )
             )
 
@@ -719,10 +783,10 @@ def calculate_price_metrics_for_company(
             """
             insert into analytics.metric_value
                 (company_id, metric_definition_id, period_start, period_end, period_label,
-                 value, is_null_reason, source_fact_ids)
+                 value, is_null_reason, source_fact_ids, badge)
             values
                 (%(company_id)s, %(metric_definition_id)s, %(period_start)s, %(period_end)s, %(period_label)s,
-                 %(value)s, %(is_null_reason)s, %(source_fact_ids)s)
+                 %(value)s, %(is_null_reason)s, %(source_fact_ids)s, %(badge)s)
             """,
             rows,
         )

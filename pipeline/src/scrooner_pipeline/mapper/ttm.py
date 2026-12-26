@@ -42,7 +42,7 @@ from scrooner_pipeline.common.derivation_policy import (
 )
 from scrooner_pipeline.common.errors import log_error, safe_rollback
 from scrooner_pipeline.common.rule_flags import rule_enabled
-from scrooner_pipeline.mapper import shown_source
+from scrooner_pipeline.mapper import perimeter, shown_source
 
 RULE_PER_SHARE_TTM = "pershare.never_derive_ttm@1"
 
@@ -222,12 +222,12 @@ def _replace_metric_rows(
                 """
                     insert into analytics.metric_value
                         (company_id, metric_definition_id, period_start, period_end, period_label,
-                         value, is_null_reason, source_fact_ids)
+                         value, is_null_reason, source_fact_ids, badge)
                     values
                         (%(company_id)s, %(metric_definition_id)s, %(period_start)s, %(period_end)s, %(period_label)s,
-                         %(value)s, %(is_null_reason)s, %(source_fact_ids)s)
+                         %(value)s, %(is_null_reason)s, %(source_fact_ids)s, %(badge)s)
                     """,
-                written,
+                [{"badge": None, **r} for r in written],
             )
         usd_guard.enforce(conn, company_id)
         conn.commit()
@@ -703,6 +703,36 @@ MARGIN_CONCEPTS: dict[str, tuple[str, str]] = {
 }
 
 
+def _ttm_margin_perimeter(
+    facts: perimeter.Facts,
+    numerator_name: str,
+    net_income_by_period: dict,
+    key: tuple[int, str],
+    numerator: Decimal,
+    numerator_ids: list[int],
+    revenue_ids: list[int],
+) -> tuple[Decimal | None, str | None, str | None]:
+    """(numerator, blank reason, badge) for one TTM margin (mapper/perimeter.py): no window spanning two bases, and net
+    income on the revenue's perimeter."""
+    if not numerator_name.startswith("net_income"):
+        return numerator, facts.window_reason(numerator_ids + revenue_ids), None
+    if len(facts.basis(revenue_ids)) > 1:
+        return None, perimeter.MIXED_WINDOW, None
+    if facts.basis(revenue_ids) != {"continuing"}:
+        return numerator, None, None
+    hits = _chain_hits(net_income_by_period, _trailing_quarters(*key))
+    if (
+        hits is None
+    ):  # the year-to-date route has no quarters to restate on the continuing basis
+        return None, "perimeter_unproven:no_continuing_income", None
+    choice = perimeter.net_income_over_revenue(
+        facts, [(start, end, value) for value, _f, start, end in hits], revenue_ids
+    )
+    if choice.reason:
+        return None, choice.reason, None
+    return choice.values[0], None, choice.badge
+
+
 def _compute_ttm_margins_for_company(
     conn: psycopg.Connection,
     company_id: int,
@@ -714,6 +744,7 @@ def _compute_ttm_margins_for_company(
         for name, cid in concept_ids.items()
     }
     revenue_by_period = by_concept["revenue_sanity_resolved"]
+    facts = perimeter.load(conn, company_id)
 
     quarter_keys: set[tuple[int, str]] = set()
     for numerator_name, _ in MARGIN_CONCEPTS.values():
@@ -755,7 +786,20 @@ def _compute_ttm_margins_for_company(
 
             ttm_numerator, fids_num = _ttm_sum(by_concept[numerator_name], fy, fp)
             ttm_revenue, fids_rev = _ttm_sum(revenue_by_period, fy, fp)
-            if ttm_numerator is None or ttm_revenue is None:
+            off_perimeter, badge = None, None
+            if ttm_numerator is not None and ttm_revenue is not None:
+                ttm_numerator, off_perimeter, badge = _ttm_margin_perimeter(
+                    facts,
+                    numerator_name,
+                    by_concept[numerator_name],
+                    (fy, fp),
+                    ttm_numerator,
+                    fids_num,
+                    fids_rev,
+                )
+            if off_perimeter:
+                value, reason, fids = None, off_perimeter, None
+            elif ttm_numerator is None or ttm_revenue is None:
                 missing = (
                     numerator_name
                     if ttm_numerator is None
@@ -777,6 +821,7 @@ def _compute_ttm_margins_for_company(
                     "value": value,
                     "is_null_reason": reason,
                     "source_fact_ids": fids,
+                    "badge": badge if value is not None else None,
                 }
             )
 
@@ -877,6 +922,7 @@ def _compute_ttm_returns_for_company(
     quarter_keys = {
         k for k in by_concept["operating_income"] if k[1] in QUARTER_ORDER
     } | {k for k in by_concept["net_income"] if k[1] in QUARTER_ORDER}
+    facts = perimeter.load(conn, company_id)
 
     rows: list[dict] = []
     for fy, fp in sorted(quarter_keys):
@@ -947,6 +993,11 @@ def _compute_ttm_returns_for_company(
                         + list(equity_hit[1])
                         + list(cash_hit[1])
                     )
+
+        if roic_value is not None:
+            mixed = facts.window_reason(fids_op + fids_tax_num + fids_tax_denom)
+            if mixed:
+                roic_value, roic_reason, roic_fids = None, mixed, None
 
         rows.append(
             {

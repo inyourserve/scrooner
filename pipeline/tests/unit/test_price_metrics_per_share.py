@@ -20,6 +20,12 @@ def _per_share_rule_on(monkeypatch):
     monkeypatch.setenv(rule_flags.ENV_ENABLED, price_metrics.RULE_PER_SHARE_TTM)
 
 
+@pytest.fixture(autouse=True)
+def _no_discontinued_operations(monkeypatch):
+    """The perimeter facts are a database read; these companies have no discontinued operations."""
+    monkeypatch.setattr(price_metrics.perimeter, "load", lambda *_: price_metrics.perimeter.Facts())
+
+
 class PriceCursor:
     def __init__(self, conn):
         self.conn = conn

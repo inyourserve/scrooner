@@ -44,6 +44,12 @@ CONCEPT_IDS = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _no_discontinued_operations(monkeypatch):
+    """The perimeter facts are a database read; these companies have no discontinued operations."""
+    monkeypatch.setattr(expanded_metrics.perimeter, "load", lambda *_: expanded_metrics.perimeter.Facts())
+
+
 @pytest.mark.unit
 def test_all_expanded_composite_metrics_compute_with_expected_semantics(monkeypatch):
     instant = {

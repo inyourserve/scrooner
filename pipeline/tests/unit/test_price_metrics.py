@@ -13,6 +13,12 @@ def _usd_reporter(monkeypatch):
     monkeypatch.setattr(usd_guard, "enforce", lambda conn, company_id: 0)
 
 
+@pytest.fixture(autouse=True)
+def _no_discontinued_operations(monkeypatch):
+    """The perimeter facts are a database read; these companies have no discontinued operations."""
+    monkeypatch.setattr(price_metrics.perimeter, "load", lambda *_: price_metrics.perimeter.Facts())
+
+
 class PriceCursor:
     def __init__(self, conn):
         self.conn = conn

@@ -461,7 +461,7 @@
   ],
   [
    "net_change_in_cash",
-   "Cash from Operations + Cash from Investing + Cash from Financing -- the period's own bottom-line cash movement, distinct from net_cash (a balance-sheet POSITION: Cash - Total Debt).",
+   "The filing's printed net change in cash, cash equivalents and restricted cash, including the exchange-rate effect; without a printed line, Cash from Operations + Investing + Financing + that effect.",
    false,
    [
     [

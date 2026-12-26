@@ -34,7 +34,7 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.common import usd_guard
-from scrooner_pipeline.mapper import shown_source
+from scrooner_pipeline.mapper import perimeter, shown_source
 from scrooner_pipeline.common.errors import log_error, safe_rollback
 from scrooner_pipeline.mapper.served_inputs import metrics_to_keep
 
@@ -100,6 +100,27 @@ def _fy_period_dates(
         return cur.fetchone()
 
 
+def _fcf_beats_net_income(
+    facts: "perimeter.Facts",
+    start,
+    end,
+    cfo: Decimal,
+    capex: Decimal,
+    net_income: Decimal,
+) -> tuple[Decimal | None, str | None]:
+    """fcf against net income on the same perimeter: continuing fcf is compared with continuing income."""
+    choice = perimeter.fcf(facts, start, end, cfo, capex)
+    if choice.reason:
+        return None, choice.reason
+    if choice.badge == perimeter.CONTINUING_BADGE:
+        continuing = facts.continuing_income(start, end)
+        if continuing is None:
+            return None, "perimeter_unproven:no_continuing_income"
+        net_income = continuing.value
+    cfo, capex = choice.values
+    return Decimal(1) if cfo - capex > net_income else Decimal(0), None
+
+
 def _row(
     company_id: int,
     metric_id: int,
@@ -131,6 +152,7 @@ def calculate_quality_flags_for_company(
     metric_ids: dict[str, int],
     concept_ids: dict[str, int],
 ) -> dict:
+    cash_facts: perimeter.Facts | None = None
     facts = _load_fy_facts(conn, company_id, concept_ids)
     all_years = sorted(set().union(*(facts[name].keys() for name in facts)))
 
@@ -173,15 +195,24 @@ def calculate_quality_flags_for_company(
                     )
                 )
             else:
-                fcf = facts["cfo"][fy] - facts["capex"][fy]
+                if cash_facts is None:
+                    cash_facts = perimeter.load(conn, company_id)
+                flag, reason = _fcf_beats_net_income(
+                    cash_facts,
+                    start,
+                    end,
+                    facts["cfo"][fy],
+                    facts["capex"][fy],
+                    facts["net_income"][fy],
+                )
                 rows.append(
                     _row(
                         company_id,
                         metric_ids["fcf_gt_net_income"],
                         start,
                         end,
-                        Decimal(1) if fcf > facts["net_income"][fy] else Decimal(0),
-                        None,
+                        flag,
+                        reason,
                     )
                 )
 
