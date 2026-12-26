@@ -2084,8 +2084,9 @@ def apply_cell_holds(
         start, end, ptype = periods[c["period_id"]]
         grain = _grain(start, end, ptype)
         name = concept_info[c["canonical_concept_id"]][0]
-        checked = holds.get((name, grain, end))
-        if checked is None or c["value"] == checked:
+        cell = (name, grain, end)
+        checked = holds.get(cell)
+        if cell not in holds or (checked is not None and c["value"] == checked):
             keep.append(c)
             continue
         key = (c["canonical_concept_id"], c["period_id"])
@@ -2109,7 +2110,13 @@ def apply_cell_holds(
                 "defect_class": "guard_hidden",
                 "owner": "data_engineer_l1",
                 "reason_code": row["reason"],
-                "reason": f"value {c['value']} differs from the filing-checked {checked}: held. {row['evidence']}",
+                "reason": f"value {c['value']} "
+                + (
+                    "is not a value the filing prints for this cell"
+                    if checked is None
+                    else f"differs from the filing-checked {checked}"
+                )
+                + f": held. {row['evidence']}",
                 "rule_id": RULE_ID,
                 "period_start": start,
                 "period_end": end,

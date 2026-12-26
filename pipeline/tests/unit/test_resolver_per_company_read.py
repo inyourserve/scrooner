@@ -107,7 +107,7 @@ def test_the_loader_reads_only_the_requested_companies(resolver, monkeypatch):
 
     got: list = []
 
-    def fake(path, files=None):
+    def fake(path, files=None, no_line=None):
         got.append(files)
         raise Stop
 

@@ -33,7 +33,7 @@ class _Cur:
         return self
 
     def fetchall(self):
-        return [("0001341439", 5203)]
+        return [("0001341439", 5203, "3571")]
 
 
 class _Conn:

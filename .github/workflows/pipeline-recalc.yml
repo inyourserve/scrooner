@@ -1,7 +1,7 @@
 name: Scoped recalculation (resolver, proof, drain plan)
 
 # Fix-and-check recalculations for a list of companies on GitHub instead of the shared Mac (founder 2026-12-26).
-# DRY RUN IS THE DEFAULT. A write (task=proof only) is allowed ONLY after the founder's typed approval in the dispatching
+# DRY RUN IS THE DEFAULT. A write (task=proof or usd-guard only) is allowed ONLY after the founder's typed approval in the dispatching
 # session; that session then passes mode=write and confirm_write=yes for that one run.
 # A re-run is refused in every mode (it would skip admission): dispatch a new run.
 #
@@ -13,6 +13,9 @@ name: Scoped recalculation (resolver, proof, drain plan)
 #                    pipeline-standard-extract.yml for the CIKs first.
 #   task=drain-plan  `scrooner-map tagmap-plan` without --apply (each company rolled back) over the claims now stored in the
 #                    database; artifact: plan.txt (counts per company, not a value diff)
+#   task=usd-guard   common/usd_guard.enforce per company: blanks the money and price-based analytics.metric_value rows of a
+#                    non-USD reporter, nothing else (no recalculation). Only CIKs of scripts/ci/usd_guard_ciks.txt. Dry run
+#                    rolls each company back. Artifact: usd-guard.csv (counts), usd-guard-before.csv (the rows as they were)
 #
 # Dispatch and read (the workflow file must be on the ref given to --ref):
 #   gh workflow run pipeline-recalc.yml --ref main -f task=proof -f ciks=0000789019,0000354950 -f shards=2
@@ -32,7 +35,7 @@ on:
       task:
         description: "What to recalculate"
         type: choice
-        options: [proof, resolve, drain-plan]
+        options: [proof, resolve, drain-plan, usd-guard]
         default: proof
       ciks:
         description: "Comma-separated CIKs (give this or cohort_file)"
@@ -41,7 +44,7 @@ on:
         description: "Repo file at code_ref: a CSV with a cik column, or a list of CIKs"
         default: ""
       mode:
-        description: "write (proof only) needs the founder's typed approval in the dispatching session"
+        description: "write (proof or usd-guard) needs the founder's typed approval in the dispatching session"
         type: choice
         options: [dry-run, write]
         default: dry-run
@@ -227,6 +230,20 @@ jobs:
           grep -m1 "cell-proof:" out/proof.log >> "$GITHUB_STEP_SUMMARY"
           [ "$refresh" = 0 ] || { echo "::error::filing-check refresh failed (exit $refresh): those companies were not proved"; exit 1; }
           if grep -q '"errored": [1-9]' out/proof.log; then echo "::error::some companies errored (see the log)"; exit 1; fi
+
+      - name: USD guard
+        if: inputs.task == 'usd-guard'
+        run: |
+          set -euo pipefail
+          w=""
+          if [ "$IN_MODE" = write ]; then
+            # once more in the shell that writes: no write even if the validate step above is skipped or softened
+            python3 .ci-run/scripts/ci/recalc.py validate
+            w="--write"
+          fi
+          uv run --project pipeline python .ci-run/scripts/ci/recalc.py usd-guard --ciks "$CIKS" --out out $w \
+            | tee out/usd-guard.log
+          { echo '```'; grep -E '^([0-9]{10}|usd-guard) ' out/usd-guard.log || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Drain plan (tagmap-plan, rolled back)
         if: inputs.task == 'drain-plan'
