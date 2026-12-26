@@ -1,4 +1,4 @@
-"""The extract carries two additive columns, `dims` and `notes` (single-member facts for total_debt). The resolver on this code does not
+"""The extract carries three additive columns, `dims`, `notes` and `facts` (facts for total_debt). The resolver on this code does not
 read them: its output is the same with the columns present, and assemble carries them into filings.json without touching anything else."""
 import json, os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -12,7 +12,8 @@ LINES = '~'.join('|'.join(['BS', '2', str(n), tag, '0', '0', '', label, str(val)
     (30, 'StockholdersEquity', 'Total equity', 500000)))
 VALS = 'LongTermDebtCurrent|0|2025-12-31|100~LongTermDebtNoncurrent|0|2025-12-31|900'
 EXTRA = dict(dims='LongTermDebtNoncurrent|2025-12-31|5000|DebtInstrumentAxis=NotesMember',
-             notes='LongTermDebtNoncurrent|2025-12-31|7000|DebtInstrumentAxis=NotesMember')
+             notes='LongTermDebtNoncurrent|2025-12-31|7000|DebtInstrumentAxis=NotesMember',
+             facts='LongTermDebtNoncurrent|2025-12-31|8000')
 ROW = dict(cik='1', a='0000000001-26-000001', p='2025-12-31', lines=LINES, calc='')
 
 
@@ -24,7 +25,7 @@ def _assemble(tmp_path, name, **extra):
     return {p.name: json.loads(p.read_text()) for p in d.glob('*.json')}
 
 
-def test_assemble_adds_only_the_two_keys(tmp_path):
+def test_assemble_adds_only_the_new_keys(tmp_path):
     plain, extra = _assemble(tmp_path, 'plain'), _assemble(tmp_path, 'extra', **EXTRA)
     assert {k: extra['filings.json'][0].pop(k) for k in EXTRA} == EXTRA
     assert extra == plain
@@ -39,6 +40,6 @@ def test_total_debt_output_is_unchanged_with_the_extra_columns(tmp_path):
     assert [r['value'] for r in plain if r['column'] == 'own'] == ['1000']
 
 
-def test_extract_sql_returns_both_columns_after_the_existing_ones():
+def test_extract_sql_returns_the_new_columns_after_the_existing_ones():
     sql = open(os.path.join(HERE, 'extract.sql')).read()
-    assert "k.check_id='cf_parts_eq_change') ties,\n" in sql and ' dims,\n' in sql and sql.rstrip().endswith(' notes\nfrom fl;')
+    assert "k.check_id='cf_parts_eq_change') ties,\n" in sql and ' dims,\n' in sql and ' notes,\n' in sql and sql.rstrip().endswith(' facts\nfrom fl;')
