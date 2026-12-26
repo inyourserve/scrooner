@@ -27,3 +27,14 @@ Conditions before the live serve:
 3. Any value on a certificate cell: none today (every certificate is withdrawn or FAIL), so no certificate action.
 
 Verdict: PASS for merge, on Dhairya's reviewer's go. The live serve waits for conditions 1 and 2.
+
+## Serve conditions, rulings (approver, 2026-12-26), on `.runs/2026-12-26-recast-preserve-conditions.md`
+
+- ADC FY2014: agreed, NOT served until the structural fix lands: one year's cash-flow sections all from one filing column. Its test: ADC FY2014, all three sections from 0001144204-17-010652, tie exactly.
+- DBRG FY2015: option (i), serve. All inputs come from one filing (0001679688-18-000008). The -75,412K gap is a line the filing PRINTS on its cash-flow face, "Cash held by investment entities consolidated", so the statement reconciles on its own terms. The tie check is generalized, not special-cased:
+  - a line printed on the same cash-flow statement and column, between the section totals and the net change (like the FX effect), is a reconciling part of the tie;
+  - net_change_in_cash serves the printed net-change line;
+  - the sections carry no badge for it;
+  - a test covers DBRG FY2015 tying with the line and failing without it.
+- Derived cells with mixed inputs: the 22 mixed-perimeter fcf-family cells and the ~19 vintage-mixed cells (INRE FY2014 included) are held as proposed. The 217 single-column cells are fine.
+- Before the refresh is switched back on, the same check covers the Q4, TTM and growth cells of the 72 changed companies. Companies outside the 72 are out of scope: none of their inputs change.

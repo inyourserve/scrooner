@@ -173,17 +173,19 @@ def recertification(
     ticker: str,
     root: Path = eq.ROOT,
 ) -> tuple[str, frozenset[tuple[str, str]]] | None:
-    """Condition C: (previous coverage sha, the keys of `coverage` to census) when the company stands partly withdrawn
-    (the latest regression file is per cell or lists uncovered cells, and no later PASS of another sha replaced it); else None. The census is
-    every withdrawn cell and every cell of the new coverage that differs from the certified one."""
+    """Condition C: (previous coverage sha, the keys of `coverage` to census) when the company has a regression file and
+    no later PASS of another sha replaced that certificate; else None. The census is every withdrawn cell and every cell
+    of the new coverage that differs from the certified one; after a whole-company withdrawal whose certified file
+    cannot be read, every cell."""
     files = sorted((approvals / "regressions").glob(f"{ticker}-????-??-??.md"))
     if not files:
         return None
     f = files[-1]
     text = f.read_text(encoding="utf-8")
-    plan = eq.parse_withdrawal(text)
-    if plan is None or plan[0] == "company":
-        return None
+    plan = eq.parse_withdrawal(
+        text
+    )  # None: written before per-cell withdrawal (whole company)
+    scope, listed_cells = (plan[0], plan[2]) if plan else ("company", [])
     sha, day = eq.certified_sha(f, text), f.stem[len(ticker) + 1 :]
     history = dc._read_rows(dc.history_path(approvals / "registry.csv"))
     if any(
@@ -195,15 +197,17 @@ def recertification(
     ):
         return None
     certified = certified_cells(approvals / "certificates", root, ticker, sha)
+    current = dc.read_coverage(coverage)
+    if certified is None and scope == "company":
+        return sha, frozenset(c.key for c in current)
     if certified is None:
         raise ValueError(
             f"{ticker}: partly withdrawn, but the certified coverage {sha[:12]} cannot be read"
         )
-    current = dc.read_coverage(coverage)
     keys = {c.key for c in changed_cells(certified, current)}
     before = {c.key for c in certified}
     keys |= {c.key for c in current if c.key not in before}  # a new cell is changed
-    listed = {tuple(x) for x in plan[2]}
+    listed = {tuple(x) for x in listed_cells}
     keys |= {
         c.key for c in current if (c.data_point, c.period_end, c.db_grain) in listed
     }
@@ -216,6 +220,9 @@ class Result:
     status: str  # PASS | REGRESSION | ERROR
     detail: str
     entry: Path | None = None  # regression file written
+    mechanical_pass: bool = (
+        False  # every mechanical check passes, whether or not certified cells moved
+    )
 
 
 def company_ids(summary_csv: Path, tickers: list[str]) -> dict[str, int]:
@@ -350,6 +357,7 @@ def recheck(
             if t not in files:
                 body = "**FAIL**: the certified company has no rows in the current coverage export."
                 status, cur, detail = "REGRESSION", None, "missing from the export"
+                passes = False
                 plan = Withdrawal(
                     "company", "certified_cell_wrong", "missing from the export"
                 )
@@ -380,9 +388,14 @@ def recheck(
                     continue
                 found = plan_withdrawal(certified, run)
                 if found is None:
-                    out.append(Result(t, "PASS", "mechanical checks pass"))
+                    out.append(
+                        Result(
+                            t, "PASS", "mechanical checks pass", mechanical_pass=True
+                        )
+                    )
                     continue
                 plan = found
+                passes = run.verdict == "PASS"
                 status = "REGRESSION"
                 detail = f"mechanical {run.verdict}; withdraw {plan.scope}: {plan.why}"
                 body = dc.render(run, today, "weekly certified re-check")
@@ -394,7 +407,7 @@ def recheck(
         regressions_dir.mkdir(parents=True, exist_ok=True)
         p = regressions_dir / f"{t}-{today}.md"
         p.write_text(_entry(t, today, body, sha, cur, plan))
-        out.append(Result(t, status, detail, p))
+        out.append(Result(t, status, detail, p, passes))
     return out
 
 
