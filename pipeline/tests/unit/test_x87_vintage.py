@@ -8,10 +8,9 @@ import pytest
 
 from scrooner_pipeline.common.authority import (
     FaceIndex,
-    Figure,
     precise_print,
-    rounding_tolerance,
     filing_places,
+    rounding_tolerance,
 )
 from scrooner_pipeline.mapper import company_tag_map as ctm
 from scrooner_pipeline.proof.rules import rules_used
@@ -39,9 +38,9 @@ AIFC = [
 AIFC_VALUES = {"Q": 16291000, "K17": 1119000, "QA": 16291000}
 
 
-def test_an_unchanged_repeat_in_an_amendment_keeps_the_originals_place_aifc():
+def test_an_unchanged_repeat_in_a_later_amendment_is_the_latest_print_aifc():
     ix, end = _index(AIFC, AIFC_VALUES)
-    assert ix.statement_filing("BS", None, end, "instant") == "K17"
+    assert ix.statement_filing("BS", None, end, "instant") == "QA"
 
 
 def test_a_changed_figure_counts_at_the_amendments_own_place():
@@ -64,16 +63,9 @@ def test_hp_equity_the_corrected_number_wins():
     values = {acc: old for acc, *_ in HP} | {"0000047217-23-000075": new}
     ix, end = _index(HP, values, "StockholdersEquity", date(2022, 10, 31))
     assert ix.statement_filing("BS", None, end, "instant") == "0000047217-23-000075"
-    # the same amendment repeating the old figure would not: the latest 10-Q is the later print
+    # the same amendment repeating the old figure is still the latest print
     ix, end = _index(HP, {a: old for a, *_ in HP}, "StockholdersEquity", end)
-    assert ix.statement_filing("BS", None, end, "instant") == "0000047217-23-000038"
-
-
-def test_a_column_labelled_restated_is_never_an_unchanged_repeat():
-    ix, end = _index(AIFC, AIFC_VALUES)
-    value, dcml, n, _ = ix.values[("QA", "InventoryNet")][(end, 0)]
-    ix.values[("QA", "InventoryNet")][(end, 0)] = (value, dcml, n, True)
-    assert ix.statement_filing("BS", None, end, "instant") == "QA"
+    assert ix.statement_filing("BS", None, end, "instant") == "0000047217-23-000075"
 
 
 # Lument Finance Trust (2819) FY2015 investing cash flow. Both 10-K/As were filed 2018-11-13: the FY2016 one (09:33)
@@ -146,96 +138,70 @@ def test_acceptance_does_not_reorder_different_filing_dates():
 
 
 # AIFC's amendment is a 10-Q/A: it follows the same rule as a 10-K/A
-@pytest.mark.parametrize("form", ["10-Q/A", "10-K/A"])
-def test_both_amendment_forms_follow_one_rule(form):
-    base = form.removesuffix("/A")
-    end = date(2016, 12, 31)
-    por = date(2017, 9, 30) if base == "10-Q" else end
-    rows = [
-        ("O", base, por, date(2017, 4, 1)),
-        ("K17", "10-K", date(2017, 12, 31), date(2018, 6, 12)),
-        ("A", form, por, date(2018, 11, 13)),
-    ]
-    repeat, _ = _index(rows, {"O": 16, "K17": 1, "A": 16})
-    assert repeat.statement_filing("BS", None, end, "instant") == "K17"
-    changed, _ = _index(rows, {"O": 16, "K17": 1, "A": 15})
-    assert changed.statement_filing("BS", None, end, "instant") == "A"
+# The data verifier's filing-checked cells (2026-12-26): the value the latest filing prints. (accession, form, period of
+# report, filed, printed value)
+PRINTS = {
+    "2243 shares 2023-12-31": (date(2023, 12, 31), 63242173, [
+        ("0001814287-24-000028", "10-K", date(2023, 12, 31), date(2024, 3, 21), 63242173),
+        ("0001814287-24-000034", "10-Q", date(2024, 3, 31), date(2024, 5, 13), 63388823),
+        ("0001814287-24-000035", "10-K/A", date(2023, 12, 31), date(2024, 5, 30), 63242173),
+        ("0001814287-25-000006", "10-K", date(2024, 12, 31), date(2025, 3, 28), 63242173),
+    ]),
+    "1768 current liabilities 2016-12-31": (date(2016, 12, 31), 304000, [
+        ("0001171843-17-001524", "10-K", date(2016, 12, 31), date(2017, 3, 15), 304000),
+        ("0001171843-17-005009", "10-Q", date(2017, 6, 30), date(2017, 8, 14), 1304000),
+        ("0001171843-17-006393", "10-K/A", date(2016, 12, 31), date(2017, 10, 30), 304000),
+        ("0001171843-18-001546", "10-K", date(2017, 12, 31), date(2018, 2, 28), 304000),
+    ]),
+    "4518 current liabilities 2024-04-30": (date(2024, 4, 30), 167597, [
+        ("0001640334-24-001128", "10-K", date(2024, 4, 30), date(2024, 7, 17), 167597),
+        ("0001640334-24-001413", "10-Q", date(2024, 7, 31), date(2024, 9, 13), 174570),
+        ("0001640334-24-001453", "10-K/A", date(2024, 4, 30), date(2024, 9, 26), 167597),
+        ("0001640334-25-001165", "10-K", date(2025, 4, 30), date(2025, 7, 11), 167597),
+    ]),
+    "3335 current assets 2022-12-31": (date(2022, 12, 31), 1148249, [
+        ("0001213900-23-019613", "10-K", date(2022, 12, 31), date(2023, 3, 13), 1148249),
+        ("0001213900-23-066121", "10-Q", date(2023, 6, 30), date(2023, 8, 11), 207504476),
+        ("0001213900-23-069844", "10-K/A", date(2022, 12, 31), date(2023, 8, 22), 1148249),
+        ("0001213900-24-027570", "10-K", date(2023, 12, 31), date(2024, 3, 29), 1148249),
+    ]),
+    # the FY2022 10-K's parenthetical 2,847,410 is a typo; the later 10-Q/A prints 2,827,410
+    "1664 shares 2022-01-01": (date(2022, 1, 1), 2827410, [
+        ("0000950170-22-005290", "10-K", date(2021, 12, 31), date(2022, 4, 1), 2827410),
+        ("0000950123-22-012401", "10-Q", date(2022, 9, 30), date(2022, 11, 14), 2827410),
+        ("0000950170-23-013095", "10-K", date(2022, 12, 31), date(2023, 4, 17), 2847410),
+        ("0000950170-23-014500", "10-Q/A", date(2022, 9, 30), date(2023, 4, 25), 2827410),
+    ]),
+    # the FY2025 10-K carries FY2024's loss in a mis-dated context; 10-K/A No. 2 is later
+    "1754 net income FY2023": (date(2023, 12, 31), -61795279, [
+        ("0001193805-24-001184", "10-K", date(2023, 12, 31), date(2024, 9, 27), -61795279),
+        ("0001193805-25-000461", "10-K", date(2024, 12, 31), date(2025, 4, 11), -61795279),
+        ("0001193805-26-001105", "10-K", date(2025, 12, 31), date(2026, 8, 17), -59900372),
+        ("0001193805-26-001126", "10-K/A", date(2024, 12, 31), date(2026, 8, 24), -61795279),
+    ]),
+    "2430 receivables change FY2023": (date(2023, 12, 31), 143587, [
+        ("0001493152-24-014702", "10-K", date(2023, 12, 31), date(2024, 4, 16), 143587),
+        ("0001493152-24-050056", "10-Q", date(2024, 9, 30), date(2024, 12, 16), -377101),
+        ("0001493152-24-050075", "10-K/A", date(2023, 12, 31), date(2024, 12, 16), 143587),
+        ("0001641172-25-009550", "10-K", date(2024, 12, 31), date(2025, 5, 12), 143587),
+    ]),
+}  # fmt: skip
 
 
-def test_a_restated_print_counts_at_its_own_date_and_loses_to_a_later_filing():
-    later = AIFC + [("LATER", "10-Q", date(2018, 1, 31), date(2019, 3, 1))]
-    ix, end = _index(later, AIFC_VALUES | {"LATER": 1200000})
-    value, dcml, n, _ = ix.values[("QA", "InventoryNet")][(end, 0)]
-    ix.values[("QA", "InventoryNet")][(end, 0)] = (value, dcml, n, True)
-    assert ix.statement_filing("BS", None, end, "instant") == "LATER"
-    # without that later filing the restated amendment wins at its own date over the FY2017 10-K
-    ix, end = _index(AIFC, AIFC_VALUES)
-    cols = ix.values[("QA", "InventoryNet")]
-    cols[(end, 0)] = (*cols[(end, 0)][:3], True)
-    assert ix.statement_filing("BS", None, end, "instant") == "QA"
-
-
-def test_a_column_the_original_never_printed_is_no_correction_2216():
-    # company 2216 receivables 2021-10-31: the 10-K/A repeats 9,299,978; a Q2 10-Q/A of the same day prints 7,408,905
-    # (the October 2020 balance) under an October 2021 column its original 10-Q never had
-    end = date(2021, 10, 31)
-    rows = [
-        ("0001493152-22-002765", "10-K", end, date(2022, 1, 31), 9299978),
-        ("Q2", "10-Q", date(2021, 4, 30), date(2021, 6, 14), None),
-        ("0001493152-23-007986", "10-Q/A", date(2021, 4, 30), date(2023, 3, 17), 7408905),
-        ("0001493152-23-007990", "10-K/A", end, date(2023, 3, 17), 9299978),
-    ]  # fmt: skip
+@pytest.mark.parametrize("cell", PRINTS)
+def test_the_latest_filing_that_prints_the_period_is_served(cell):
+    end, expected, rows = PRINTS[cell]
+    # "FY" cells are annual flows, the rest instants: the eligibility window differs
+    flow = "FY" in cell
+    q, start = (4, date(end.year, 1, 1)) if flow else (0, None)
+    stmt, ptype = ("CF", "duration") if flow else ("BS", "instant")
     ix = FaceIndex(
-        filings={a: (f, por, (d, 0.0)) for a, f, por, d, _v in rows},
-        prints={(a, "AR"): [("BS", end, 0)] for a, _f, _p, _d, v in rows if v},
-        values={
-            (a, "AR"): {(end, 0): (Decimal(v), 0, 0, False)}
-            for a, _f, _p, _d, v in rows
-            if v
-        },
+        filings={a: (f, por, (filed, 0.0)) for a, f, por, filed, _v in rows},
+        prints={(a, "X"): [(stmt, end, q)] for a, *_ in rows},
+        values={(a, "X"): {(end, q): (Decimal(v), 0, 0, False)} for a, *_, v in rows},
     )
-    assert ix.statement_filing("BS", None, end, "instant") == "0001493152-23-007990"
-    # labelled restated or not, it never displaces the 10-K's print
-    cols = ix.values[("0001493152-23-007986", "AR")]
-    cols[(end, 0)] = (*cols[(end, 0)][:3], True)
-    ix._by_acc = None
-    assert ix.statement_filing("BS", None, end, "instant") == "0001493152-23-007990"
-
-
-def test_places_count_a_changed_figure_from_the_version_that_changed_it():
-    d = date
-    filings = {
-        "K": ("10-K", d(2017, 12, 31), d(2018, 3, 1)),
-        "KA1": ("10-K/A", d(2017, 12, 31), d(2018, 6, 1)),
-        "KA2": ("10-K/A", d(2017, 12, 31), d(2018, 9, 1)),
-        "LONE": ("10-K/A", d(2016, 12, 31), d(2019, 1, 1)),
-    }
-    one = lambda v: Figure((("Assets", Decimal(v), 0),))
-    p = filing_places(
-        filings, {"K": one(5), "KA1": one(7), "KA2": one(7), "LONE": one(5)}
-    )
-    assert p["KA1"][0] == p["KA2"][0] == p["KA1"][1]  # repeats the changed one
-    assert p["LONE"][0] == p["LONE"][1]  # no original to compare with: its own time
-    back = filing_places(filings, {"K": one(5), "KA1": one(7), "KA2": one(5)})
-    assert back["KA2"][0] == back["KA2"][1]  # reverting is a change too
-
-
-def test_the_rule_is_recorded_only_on_cells_it_changes():
-    ix, end = _index(AIFC, AIFC_VALUES)
-    assert ix.amendment_superseded("BS", None, end, "instant")
-    plain, _ = _index(
-        [
-            ("K17", "10-K", date(2017, 12, 31), date(2018, 6, 12)),
-            ("Q", "10-Q", date(2018, 9, 30), date(2018, 11, 13)),
-        ]
-    )
-    assert not plain.amendment_superseded("BS", None, end, "instant")
-    assert rules_used(SimpleNamespace(amendment_reordered=True), {}).get(
-        "amendment_place"
-    )
-    assert "amendment_place" not in rules_used(
-        SimpleNamespace(data_point_name="inventory"), {}
-    )
+    picked = ix.statement_filing(stmt, start, end, ptype)
+    assert ix.values[(picked, "X")][(end, q)][0] == expected
 
 
 def _bs(prints):

@@ -201,10 +201,10 @@ def test_rewrite_returns_the_old_rows_for_base_face_and_non_face_filings(
 
 
 @pytest.mark.integration
-def test_a_10qa_accepted_after_a_later_periods_10k_is_no_later_face_print(
+def test_a_10qa_filed_after_a_later_periods_10k_is_the_latest_print(
     isolated_database_url,
 ):
-    """X233, AIFC: Dec 2016 as recast by the FY2017 10-K stands; the Q3-2017 10-Q/A filed later repeats the old figure."""
+    """X233: a value is dated by the latest filing that prints it; AIFC's Q3-2017 10-Q/A is later than the FY2017 10-K."""
     with psycopg.connect(isolated_database_url) as conn:
         f = Fsn(conn)
         d = "2016-12-31"
@@ -241,9 +241,8 @@ def test_a_10qa_accepted_after_a_later_periods_10k_is_no_later_face_print(
         )
         conn.commit()
         rows = dc.SqlFactSource(conn).restate_prints([("K16", "InventoryNet", d, 0)])
-        # the 10-Q/A takes the Q3 10-Q's place, before the FY2017 10-K, which therefore is the latest print
         assert [r[4] for r in sorted(rows, key=dc._print_order) if r[4] != "K16"] == [
             "Q3",
-            "QA",
             "K17",
+            "QA",
         ]

@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from typing import Any, TypeVar
 
@@ -71,13 +71,9 @@ def face_column_eligible(
     return days <= QUARTERLY_DURATION_WINDOW_DAYS
 
 
-# X233 ruling as refined (Dhairya 2026-12-26, replaces "every amendment takes its original's place"): the order is per
-# FIGURE. A figure an amendment (10-K/A, 10-Q/A) repeats unchanged keeps the place of the version that first printed it
-# (the original filing: AIFC (ARCA) 10-Q/A for Q3 2017 repeats the Dec 2016 inventory the FY2017 10-K had recast); a
-# changed figure counts at the amendment's own place (HP equity 2022-10-31, 10-K/A); a column labelled restated is
-# never an unchanged repeat. "Unchanged" is against the version before it: the same element, or, when that version does
-# not print the element, any figure of its column (LFT FY2015 investing cash flow moved between two elements). A place
-# is the filing date; the acceptance time only breaks a tie of equal filing dates (LFT: two 10-K/As of 2018-11-13).
+# X233 (Dhairya 2026-12-26, replaces "an amendment takes its original's place" and the per-figure refinement of it): a
+# value is dated by the LATEST filing that prints it, never its first print. Every face-eligible filing counts at its own
+# filing date, amendments included; the acceptance time only breaks a tie of equal filing dates.
 CUTOFF = time(17, 30)  # EDGAR's: a filing date without its acceptance time stands here
 
 
@@ -135,117 +131,25 @@ class Figure:
     others: frozenset[Decimal] = frozenset()
 
 
-def repeats(prev: Figure, cur: Figure) -> bool:
-    """`cur` is an unchanged repeat of `prev` (same_print at cur's decimals)."""
-    if cur.labelled:
-        return False
-    had = {t: v for t, v, _d in prev.values}
-    every = set(had.values()) | prev.others
-    for tag, value, dcml in cur.values:
-        if tag in had:
-            if not same_print(had[tag], value, dcml):
-                return False
-        elif not value or not any(same_print(o, value, dcml) for o in every):
-            return False  # a zero proves nothing across elements
-    return True
-
-
 def filing_places(
     filings: dict[K, tuple[str | None, date | None, Any]],
     figures: dict[K, Figure | None] | None = None,
 ) -> dict[K, Place]:
-    """key -> Place, from key -> (form, period_of_report, own order) and key -> Figure of the cell. An amendment's
-    versions are the original (the earliest filing of the base form with the same period of report) and the amendments
-    before it that print the figure. No figure or no original to compare with: the amendment counts at its own time."""
-
-    def group(form: str | None, por: date | None) -> tuple:
-        # fsn.filing.period is rounded to a month end, core.filing.period_of_report is exact: one key for both
-        near = por + timedelta(days=15) if por else None
-        return (original_form(form) or form, (near.year, near.month) if near else None)
-
-    figures = figures or {}
+    """key -> Place, from key -> (form, period_of_report, own order). Dhairya 2026-12-26: a value is dated by the latest
+    filing that prints it, never its first print, so every filing (amendments included) stands at its own filing date;
+    acceptance time only breaks a tie of equal filing dates. `figures` no longer moves a filing."""
     own = {k: stamp(o) for k, (_f, _p, o) in filings.items() if o is not None}
-    originals: dict[tuple, K] = {}
-    amendments: dict[tuple, list[K]] = {}
-    for key in sorted(own, key=lambda k: own[k]):
-        form, por, _o = filings[key]
-        if original_form(form) is None:
-            originals.setdefault(group(form, por), key)
-        else:
-            amendments.setdefault(group(form, por), []).append(key)
-    out = {key: Place((at, at)) for key, at in own.items()}
-    for g, keys in amendments.items():
-        if g not in originals:
-            continue
-        # a column the original never printed is no correction of it: whatever an amendment prints or labels there
-        # stands in the original's place and never displaces a later report's print of that period (Dhairya
-        # 2026-12-26; company 2216: a Q2 10-Q/A printing an October column)
-        prev = figures.get(originals[g])
-        at = own[originals[g]]
-        for key in keys:
-            cur = figures.get(key)
-            if cur is None:
-                continue
-            if prev is not None and not repeats(prev, cur):
-                at = own[key]
-            out[key] = Place((at, own[key]))
-            prev = cur
-    return out
+    return {key: Place((at, at)) for key, at in own.items()}
 
 
 def place_sql(alias: str, tag_ids: str, ddate: str, qtrs: str, dim: str = "0") -> str:
-    """The first element of a fsn.filing row's Place as SQL (the same rule as filing_places over one cell's figure:
-    elements `tag_ids` (a bigint[] expression), column `ddate`/`qtrs`, dimension `dim`). NULL for an amendment that
-    does not print the figure: the caller orders it at its own acceptance time."""
-    column = f"x.ddate = {ddate} and x.qtrs = {qtrs} and coalesce(x.coreg, '') = '' and x.value is not null"
-    mine = f"x.tag_id = any({tag_ids}) and x.dim_id = {dim} and {column}"
-    prints = (
-        "select distinct on (xt.tag) xt.tag, x.tag_id, x.value, x.dcml from fsn.value x "
-        "join fsn.tag xt on xt.id = x.tag_id where x.filing_id = {fid} and "
-        + mine
-        + " order by xt.tag, x.dcml desc nulls last, x.iprx"
-    )
-    cur, before = prints.format(fid="s.id"), prints.format(fid="s.prev")
-    same = same_print_sql("pre_.value", "mine_.value", "mine_.dcml")
-    anywhere = same_print_sql("x.value", "mine_.value", "mine_.dcml")
-    changed = (
-        restated_label_sql("s.id", f"in (select mine_.tag_id from ({cur}) mine_)")
-        + f" or s.prev is not null and exists (select 1 from ({cur}) mine_ left join ({before}) pre_ on pre_.tag = mine_.tag where not (case "
-        + f"when pre_.tag is not null then {same} else mine_.value <> 0 and exists (select 1 from fsn.value x "
-        + "join fsn.line xl on xl.filing_id = x.filing_id and xl.tag_id = x.tag_id "
-        + f"where x.filing_id = s.prev and x.dim_id = {dim} and {column} and {anywhere}) end))"
-    )
-    original = (
-        f"select o.id from fsn.filing o where o.company_id = {alias}.company_id and o.form = left({alias}.form, -2) "
-        f"and o.period = {alias}.period order by {order_sql('o')} limit 1"
-    )
-    versions = (
-        f"select v.id, {order_sql('v')} as at, right(v.form, 2) <> '/A' as original, "
-        f"lag(v.id) over (order by right(v.form, 2) = '/A', {order_sql('v')}) as prev from fsn.filing v "
-        f"where (v.id = ({original}) or (v.company_id = {alias}.company_id and v.form = {alias}.form "
-        f"and v.period = {alias}.period and {order_sql('v')} <= {order_sql(alias)})) "
-        "and (right(v.form, 2) <> '/A' and exists (select 1 from fsn.value x join fsn.line xl "
-        f"on xl.filing_id = x.filing_id and xl.tag_id = x.tag_id where x.filing_id = v.id and x.dim_id = {dim} "
-        f"and {column}) or exists (select 1 from fsn.value x where x.filing_id = v.id and {mine}))"
-    )
-    return (
-        f"(case when right({alias}.form, 2) <> '/A' then {order_sql(alias)} else (select case "
-        f"when not coalesce(bool_or(w.id = {alias}.id), false) then null "
-        "when not bool_or(w.original) then coalesce("
-        f"(select {order_sql('o2')} from fsn.filing o2 where o2.id = ({original})), {order_sql(alias)}) "
-        "else coalesce(max(w.at) filter (where w.changed), min(w.at) filter (where w.original)) end "
-        f"from (select s.*, not s.original and ({changed}) as changed from ({versions}) s) w) end)"
-    )
+    """filing_places as SQL: the filing's own stamp (the column arguments no longer move it)."""
+    return order_sql(alias)
 
 
 def original_order_bound_sql(alias: str) -> str:
-    """The earliest stamp a fsn.filing row's Place can take (its original's, else its own): the tag-free bound a
-    query prefilters later filings with before place_sql judges them per figure."""
-    return (
-        f"coalesce((select min({order_sql('o')}) from fsn.filing o where right({alias}.form, 2) = '/A' "
-        f"and o.company_id = {alias}.company_id and o.form = left({alias}.form, -2) "
-        f"and o.period = {alias}.period), {order_sql(alias)})"
-    )
+    """The stamp a query prefilters later filings with: the filing's own."""
+    return order_sql(alias)
 
 
 def place_row_sql(
@@ -574,26 +478,7 @@ class FaceIndex:
         filings: dict[str, tuple[str | None, date | None, Any]] = dict(self.filings)
         for acc, (form, por, order, _value) in (given or {}).items():
             filings.setdefault(acc, (form, por, order))
-        # only a report that has an amendment needs figures (statement_filing runs per cell: keep it cheap)
-        amended = {original_form(m[0]) for m in filings.values()} - {None}
-        if not amended:
-            return filing_places(filings)
-        figures = {}
-        for acc in (
-            a for a, m in filings.items() if (original_form(m[0]) or m[0]) in amended
-        ):
-            fig = self.figure(acc, tags, start, end, period_type)
-            if fig is None and given and acc in given and given[acc][3] is not None:
-                fig = Figure((("", given[acc][3], None),))
-            elif (
-                fig is None
-                and tags is not None
-                and original_form(filings[acc][0]) is None
-            ):
-                # none of the cell's elements printed: the column itself is what a later version is compared with
-                fig = self.figure(acc, None, start, end, period_type)
-            figures[acc] = fig
-        return filing_places(filings, figures)
+        return filing_places(filings)
 
     def order_of(self) -> dict[str, tuple[str, date | None, tuple[date, datetime]]]:
         """accession -> (form, period_of_report, stamp): the originals a caller's own copies need."""

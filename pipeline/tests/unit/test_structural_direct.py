@@ -1087,20 +1087,20 @@ class _MetaConn(_FiledConn):
 @pytest.mark.parametrize(
     "form, por, original_filed, repeat, served",
     [
-        # AIFC: the Q3-2017 10-Q/A filed 2018-11 repeats the 2017-11 10-Q, so the 10-K that recast stays the later print
-        ("10-Q/A", date(2017, 9, 30), date(2017, 11, 14), 16291000, 1119000),
-        # the same amendment printing a changed figure counts at its own acceptance
+        # AIFC: the Q3-2017 10-Q/A filed 2018-11 is later than the 10-K that recast, repeat or not
+        ("10-Q/A", date(2017, 9, 30), date(2017, 11, 14), 16291000, 16291000),
+        # the same amendment printing a changed figure
         ("10-Q/A", date(2017, 9, 30), date(2017, 11, 14), 15000000, 15000000),
         # the same for a 10-K/A of the year before, filed after the later 10-K
-        ("10-K/A", date(2016, 12, 31), date(2017, 4, 14), 16291000, 1119000),
+        ("10-K/A", date(2016, 12, 31), date(2017, 4, 14), 16291000, 16291000),
         ("10-Q", date(2018, 9, 30), None, 16291000, 16291000),  # an original filed later does win
         ("10-Q/A", date(2018, 9, 30), date(2018, 11, 1), 16291000, 16291000),  # its original is the later one too
     ],
 )  # fmt: skip
-def test_an_unchanged_repeat_takes_its_originals_place_aifc_2016(
+def test_a_later_amendment_is_the_latest_print_aifc_2016(
     monkeypatch, form, por, original_filed, repeat, served
 ):
-    """X233: the tag-era cell reads a filing accepted after the FY2017 10-K that recast 16,291K to 1,119K."""
+    """X233: the tag-era cell reads a filing filed after the FY2017 10-K that recast 16,291K to 1,119K."""
     k17, qa, q = "0001683168-18-001663", "0001683168-18-003377", "original"
     end = date(2016, 12, 31)
     key = {"canonical_concept_id": 1, "period_id": 2}
