@@ -1620,9 +1620,10 @@ def apply_x253_steps(rows, filings, notefacts=None, compfacts=None):
     mine = [r for r in rows if r['data_point'] in ('other_income_expense_net', 'interest_income')]
     before = {id(r): (r.get('status'), str(r.get('value')), r.get('flags') or '', r.get('column') or 'own') for r in mine}
     own = {id(r): dict(r) for r in mine}
+    F = {f['a']: f for f in filings}
+    _withdraw_dividend_note_interest(mine, F, notefacts, compfacts)   # before the interest rule: such a figure splits nothing
     rows = apply_equity_afudc_step(rows, filings, notefacts, compfacts)   # X253: equity AFUDC stays in other income
     rows = apply_interest_basis_step(rows, filings, notefacts, compfacts)   # X253: one interest rule, over the served interest_income cells
-    F = {f['a']: f for f in filings}
     _withdraw_mixed_investment_income(mine, own, F, notefacts, compfacts)
     acted = [r for r in mine if (r.get('status'), str(r.get('value')), r.get('flags') or '', r.get('column') or 'own') != before[id(r)]]
     year = lambda r: (r['accession'], str(r.get('period_end')))
@@ -1657,7 +1658,7 @@ def _withdraw_mixed_investment_income(mine, own, F, notefacts, compfacts):
         if r['data_point'] != 'interest_income' or r.get('value') in (None, '') or 'filing_read' in (r.get('flags') or ''): continue
         hit = next((lb for v, lb in mixed.get((r.get('cik'), str(r.get('period_end'))), ()) if v == abs(D(str(r['value'])))), None)
         if hit is None: continue
-        r.update(status='combined', value=None, why=f"X253: the figure is '{hit}', mixed investment income that other_income_expense_net holds; was: {r.get('why') or ''}")
+        _drop_combined_interest(r, f"the figure is '{hit}', mixed investment income that other_income_expense_net holds")
 
 
 def _latest_print_differs(r, row, ii, F, compfacts):
@@ -1704,6 +1705,45 @@ def _latest_print_differs(r, row, ii, F, compfacts):
     apply_equity_afudc_step(cand, list(F.values()), None, compfacts)
     apply_interest_basis_step(cand, list(F.values()), None, compfacts)
     return cand[0]['value'] is None or differs(r['value'], cand[0]['value'])
+
+
+# X253 (VHI FY2019): elements whose amount holds interest income, alone or with dividends; a net interest line is not one
+HOLDS_INTEREST = re.compile(r'^(InterestIncome(?!Expense)|InterestAndDividendIncome|InvestmentIncomeInterest|InvestmentIncomeNet$|DividendsAndInterest|InterestAndOtherIncome)')
+
+
+def _interest_below(iicalc, element):
+    """True when the filing's calculation linkbase adds (weight +1, through any subtotal) a nonzero interest or
+    interest-and-dividend element into `element` (VHI 'Other income' <- securities earnings <- dividends and interest)."""
+    kids = collections.defaultdict(list)
+    for item in (iicalc or '').split('~'):
+        x = item.split('|')
+        if len(x) == 6 and D(x[3]) == 1: kids[x[1]].append((x[2], x[5]))
+    seen, todo = set(), [element]
+    while todo:
+        for child, value in kids.get(todo.pop(), ()):
+            if HOLDS_INTEREST.match(child) and value and D(value): return True
+            if child not in seen: seen.add(child); todo.append(child)
+    return False
+
+
+def _withdraw_dividend_note_interest(mine, F, notefacts, compfacts):
+    """Dhairya 2026-12-27: dividends follow interest, so a note figure holding dividends and interest together is never
+    interest_income; only a pure-interest figure is. A printed interest line of the same amount keeps the cell."""
+    from scrooner_pipeline.mapper import cell_rules
+    for r in mine:
+        if r['data_point'] != 'interest_income' or r.get('value') in (None, '') or 'filing_read' in (r.get('flags') or ''): continue
+        nodes = (r.get('nodes') or '').split(' | why')[0]
+        tag = nodes.split('=')[0].strip()
+        if '[NOTE' not in nodes or 'Dividend' not in tag or r.get('accession') not in F: continue
+        view, _ = _column(r, F, notefacts, compfacts)
+        if any(l['val'] is not None and abs(l['val']) == abs(D(str(r['value']))) and cell_rules.names_interest(l['lb']) and not re.search(r'(?i)dividend', l['lb'])
+               for l in resolve_is.face(parse(view)[0], 'IS')): continue
+        _drop_combined_interest(r, f"{tag} holds dividends and interest together; only a pure-interest figure is interest_income")
+
+
+def _drop_combined_interest(r, why):
+    r['flags'] = ';'.join(x for x in (r.get('flags') or '').split(';') if x and not x.startswith('combined:'))
+    r.update(status='combined', value=None, why=f"X253: {why}; was: {r.get('why') or ''}")
 
 
 def apply_equity_afudc_step(rows, filings, notefacts=None, compfacts=None):
@@ -1791,6 +1831,8 @@ def apply_interest_basis_step(rows, filings=(), notefacts=None, compfacts=None):
                 else:
                     includes = not ii
                 break
+        if not excluded and not includes and 'band_identity' not in flags and f:
+            includes = any(_interest_below(f.get('iicalc'), m.group(1)) for _, m in parts)
         if ii and not lines and not excluded and not includes and 'band_identity' not in flags and _unplaced_interest(face.values(), parts, f):
             # interest_income serves a note figure and nothing places it inside or outside the other-income line: hold
             _x253_hold(r, 'X253_INTEREST_NOT_PLACED', f"interest income {ii['value']} serves from a note and neither the calculation linkbase nor a reconciling breakdown says whether this line holds it")

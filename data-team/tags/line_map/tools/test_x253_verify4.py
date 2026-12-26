@@ -30,8 +30,9 @@ def test_interest_on_its_own_line_is_not_inside_the_other_income_line():
 def fe(served_interest=None):
     x = FIX['FE2014']
     rows = [dict(r, value=None if r['value'] in (None, 'None') else D(r['value'])) for r in x['rows']]
-    if served_interest is not None:
-        next(r for r in rows if r['data_point'] == 'interest_income')['value'] = D(served_interest)
+    if served_interest is not None:   # a pure-interest figure of its own, not the dividends-and-interest one
+        ii = next(r for r in rows if r['data_point'] == 'interest_income')
+        ii.update(value=D(served_interest), nodes=f'InvestmentIncomeInterest={served_interest}.0000 [NOTE]')
     out = resolve_all.apply_x253_steps(rows, x['filings'], {f['a']: f['notefacts'] for f in x['filings']},
                                        {f['a']: f['compfacts'] for f in x['filings']})
     return {r['data_point']: r for r in out}
