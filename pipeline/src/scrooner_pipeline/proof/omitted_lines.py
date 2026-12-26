@@ -65,11 +65,24 @@ EXCLUSIONS: dict[str, tuple[tuple[str, re.Pattern], ...]] = {
             ),
         ),
         ("royalty_sale", re.compile(r"(?i)sale ?of (future )?royalt")),
+        ("trade_payable", re.compile(r"^AccountsPayable(?!.*NotesPayable)")),
+        (
+            "equity_not_a_liability",
+            re.compile(
+                r"^(TemporaryEquity|PreferredStock|CommonStock|AdditionalPaidInCapital)"
+            ),
+        ),
     ),
     "operating_expenses": (
         (
             "cost_of_revenue_not_operating_expense",
-            re.compile(r"^CostOf(Revenue|GoodsAndServicesSold|GoodsSold|Services)\b"),
+            re.compile(r"^CostOf\w*(Revenue|Sold|Sales|Services|Goods)"),
+        ),
+        (
+            "not_an_operating_expense",
+            re.compile(
+                r"^(Other)?Nonoperating|^InterestExpense|^InterestAndDebt|^IncomeTax"
+            ),
         ),
     ),
 }
@@ -136,7 +149,7 @@ def _above(st: FilingStructure, tag: str) -> set[str]:
 
 def _liability_line(st: FilingStructure, line: PreLine, face: list[PreLine]) -> bool:
     """A balance sheet line of the liability side: by its calc ancestors, else (no arcs) after the total assets line."""
-    above = _above(st, line.tag)
+    above = _above(st, line.tag) - {"LiabilitiesAndStockholdersEquity"}
     if above:
         if any(a.startswith("StockholdersEquity") for a in above):
             return False
@@ -193,7 +206,11 @@ def omitted_lines(
     for total in CAPTION_TOTALS[name]:
         if total in claimed:
             continue
-        kids = [c for c, _n in st.calc_children.get(total, ())]
+        # a PRINTED total and its printed lines only: a note's calc tree (maturities, discounts, gross to net) is no
+        # caption of the statement
+        stmts = {ln.stmt for ln in st.pre if ln.tag == total}
+        printed = {ln.tag for ln in st.pre if ln.stmt in stmts}
+        kids = [c for c, _n in st.calc_children.get(total, ()) if c in printed]
         if not any(k in claimed for k in kids):
             continue
         looked = True
@@ -227,6 +244,8 @@ def omitted_lines(
             continue
         value = str(_value(st, tag, ddate, qtrs))
         why = _why_left_out(st, name, tag, labels.get(tag, ""), claimed)
+        if why is None and _value(st, tag, ddate, qtrs) == shown.value:
+            why = "equals_shown_value"
         if why is None and ties and where == "face_line":
             why = "face_lines_tie_to_shown"
         row = {"tag": tag, "value": value, "where": where}

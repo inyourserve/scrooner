@@ -110,11 +110,14 @@ def test_a_calc_child_of_the_printed_total_left_out_keeps_it_open():
         "SellingGeneralAndAdministrativeExpense",
         "CostOfRevenue",
     ):
+        st.pre.append(PreLine(3, 1, "IS", child, "v", child, False))
         st.calc_children["CostsAndExpenses"].append((child, False))
         st.calc_parents[child].add("CostsAndExpenses")
         st.num[(child, end, 4)].append(
             NumValue(child, "v", end, 4, "USD", Decimal(10), 0)
         )
+
+    st.pre.append(PreLine(3, 9, "IS", "CostsAndExpenses", "v", "Total costs", False))
 
     def proof(tags):
         shown = Shown(
@@ -146,3 +149,48 @@ def test_a_calc_child_of_the_printed_total_left_out_keeps_it_open():
         full.checks["omitted_lines"]["excluded"][0]["reason"]
         == "cost_of_revenue_not_operating_expense"
     )
+
+
+def test_a_note_total_and_an_equity_line_are_no_omission():
+    end = date(2023, 12, 31)
+    st = FilingStructure("a", "1", "10-K", None, end)
+    st.pre.append(PreLine(2, 1, "BS", "LineOfCredit", "v", "Line of credit", False))
+    st.pre.append(
+        PreLine(
+            2,
+            2,
+            "BS",
+            "TemporaryEquityCarryingAmountAttributableToParent",
+            "v",
+            "Convertible notes equity",
+            False,
+        )
+    )
+    for child in ("LineOfCredit", "DebtInstrumentUnamortizedDiscount"):
+        st.calc_children["LongTermDebt"].append((child, False))
+        st.calc_parents[child].add("LongTermDebt")
+    for tag in (
+        "LineOfCredit",
+        "DebtInstrumentUnamortizedDiscount",
+        "TemporaryEquityCarryingAmountAttributableToParent",
+    ):
+        st.num[(tag, end, 0)].append(NumValue(tag, "v", end, 0, "USD", Decimal(10), 0))
+    for tag in ("LineOfCredit", "TemporaryEquityCarryingAmountAttributableToParent"):
+        st.calc_children["LiabilitiesAndStockholdersEquity"].append((tag, False))
+        st.calc_parents[tag].add("LiabilitiesAndStockholdersEquity")
+    st.pre.insert(0, PreLine(2, 0, "BS", "Assets", "v", "Total assets", False))
+    shown = Shown(
+        1,
+        "total_debt_resolved",
+        "I",
+        end,
+        end,
+        Decimal(10),
+        ("LineOfCredit",),
+        "a",
+        (),
+        claim=Claim("component", "BS", parts=((1, "LineOfCredit"),)),
+    )
+    p = Proof(shown=shown, verdict=PROVEN, position_accession="a")
+    apply_omitted_lines([p], {"a": st})
+    assert p.verdict == PROVEN, p.reason_text

@@ -124,12 +124,12 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # the owners only the Shown.own_filing field, the import and filing_signs' constant tables changed.
 # 2026-12-26 (X252): re-pinned at the same floor; new verdict source proof/omitted_lines.py, its functions owned by rule
 # omitted_lines v1 (legacy_version 0); outside them only its constant tables.
-PINNED_HASH = "361c863f9001cabffb94dc0eecfa36ccbd2b8561f713c23c530570044b26bf4d"
+PINNED_HASH = "ff6608618d8945434c8028fbbc8d020a4fe036ecda0e8142d4235d0c26430714"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "omitted_lines": (
         1,
-        "af1846ec3d899710e7c56f277fe85036456e8a82080394b34cc73530562cb662",
+        "86235da28581943c28b0c5802d02d28be6bebc2282e87031362bd54157d42d3c",
     ),
     "filer_calc_omits_face_line": (
         1,
