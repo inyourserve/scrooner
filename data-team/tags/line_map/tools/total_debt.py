@@ -40,10 +40,13 @@ def _printed_dashes():
 
 
 PRINTED_DASH = _printed_dashes()
-# a liability for notes the company issued and owes their holders ('Payable to holders of structured notes', CIK 1848275)
+# a liability for notes the company issued and owes their holders ('Payable to holders of structured notes', CIK 1848275). Dhairya
+# 2026-12-27: follow the filer's own classification, never the label alone. It is debt only when a borrowings caption, a debt
+# calculation or the filer's own debt total includes it; otherwise (there the holders bear the portfolio losses) it is held
 HOLDERS_OF_NOTES_LB = re.compile(r'(?i)\bpayable to holders of [\w ]{0,30}notes\b')
 # any borrowing word on a liability line: beside one that prints a figure, a printed dash elsewhere is not zero debt
 BORROWING_WORD_LB = re.compile(r'(?i)\b(debt|borrow\w*|loans?|notes?|credit (facility|line)|lines? of credit|advances from|bonds?|debentures?)\b')
+DEBT_PARENT = re.compile(r'Debt|Borrowing|NotesPayable|NotesAndLoans')
 MISUSED_DEBT_TAG = {'PrincipalAmountOutstandingOnLoansSecuritized'}   # X161: CPSS 'Securitization trust debt' 2,080,900 (filing 0001683168-17-000507, population audit 2026-12-21): the filer tags a face liability line with the securitized-loan principal element; the label states debt
 NOTDEBT = re.compile(r'(?i)interest payable|accrued interest|operating lease|FairValue|DebtInstrumentCarryingAmount')
 AFFIL = re.compile(r'^(DueToAffiliate\w*|DueToRelatedParties\w*|NotesPayableRelatedParties\w*|DueToOfficersOrStockholders\w*)$')
@@ -549,7 +552,7 @@ def run(filings, vals, flloc):
         # utilities print a CAPITALIZATION section (equity, then long-term debt) before current liabilities (NEE): a standard
         # debt-role element after the first equity line is still debt; custom lines there are not taken (equity labels)
         region += [l for l in lines if l['ln'] >= e_ln and DEBT.match(l['tag']) and (not l['custom'] or LOANS_PAYABLE_LB.search(l['lb']))]
-        cand = []; cip_lines = []; header = ''; vie_section = set(); unknown_od = []; od_payable = overdraft_in_payables(face(L, 'CF'))
+        cand = []; cip_lines = []; holder_lines = []; header = ''; vie_section = set(); unknown_od = []; od_payable = overdraft_in_payables(face(L, 'CF'))
         for l in region:
             if l['tag'].endswith('Abstract'): header = l['lb']
             elif l['val'] is None and not l['custom']: pass
@@ -580,7 +583,10 @@ def run(filings, vals, flloc):
             elif l['custom'] and (LABEL_DEBT.search(l['lb']) or LABEL_DEBT.search(header)) and not re.search(r'(?i)interest|operating', noted + ' ' + l['tag']):
                 cand.append((l, 'custom line, debt label' + ('' if LABEL_DEBT.search(l['lb']) else f" (under header '{header}')")))
             elif l['custom'] and HOLDERS_OF_NOTES_LB.search(l['lb']):
-                cand.append((l, f"custom line, payable to holders of notes ('{l['lb']}')"))
+                if any(c == l['tag'] and DEBT_PARENT.search(p) for p, g in arcs.items() for grp in g.values() for c, _ in grp):
+                    cand.append((l, f"custom line, payable to holders of notes, inside the filer's debt calculation ('{l['lb']}')"))
+                else:
+                    holder_lines.append(l)
             elif l['custom'] and custom_convertible(l):
                 cand.append((l, 'custom line, convertible notes'))
             elif related_note(l):
@@ -897,6 +903,20 @@ def run(filings, vals, flloc):
                                 tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
                                 flags='; '.join(flags + ['cip_combined_line_unsplit: ' + ' | '.join(cip_held)]), fl_loc=loc or ''))
                 continue
+            held_notes = []
+            for l in holder_lines:
+                v = value_at(l)
+                if v == 0 or (v is None and not hidden(l)): continue
+                noted = v is not None and debt_note_total(vv[col], sum((x for _, x, *_ in nodes), D(0)) + v)
+                if noted:
+                    nodes.append((l['tag'], v, f"BS R{l['rep']}:{l['ln']}", f"payable to holders of notes the filer's debt total includes ({noted})"))
+                else:
+                    held_notes.append(l['lb'])
+            if held_notes:
+                out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
+                                tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
+                                flags='; '.join(flags + ['structured_note_unclassified: ' + ' | '.join(held_notes)]), fl_loc=loc or ''))
+                continue
             if not nodes and dashes:
                 # an absent fact is not a printed dash (Dhairya 2026-12-27): without a zero fact, zero is served only when the 10-K
                 # face literally prints a dash on every claimed line, no member carries a figure, and no repo line beside it has one
@@ -909,7 +929,9 @@ def run(filings, vals, flloc):
                                                 for l, _ in dashes)
                 if printed_dash:
                     l, why = dashes[0]
-                    nodes = [(l['tag'], D(0), f"BS R{l['rep']}:{l['ln']}", why + ', printed dash on the 10-K face')]
+                    # every dashed line is cited; one zero part is served, so the others are named beside it
+                    also = ', '.join(f"{x['tag']} at R{x['rep']} line {x['ln']}" for x, _ in dashes[1:])
+                    nodes = [(l['tag'], D(0), f"BS R{l['rep']}:{l['ln']}", why + ', printed dash on the 10-K face' + (f', also dashed {also}' if also else ''))]
                 elif (repo and (liab := next((l for l in lines if l['ln'] > a_ln and l['tag'] == 'Liabilities'), None))
                       and not any(v for l, _ in dashes for _, _, v in dimensioned.get((l['tag'], col), ()))
                       and not any(v and DEBT.match(t) and not NOTDEBT.search(t) and not REPO.match(t) for t, v in vv[col].items())

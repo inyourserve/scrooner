@@ -2,6 +2,7 @@
 serves it only with no member figure, no repo line and no unclaimed borrowing line beside it. Dhairya ruling 2026-12-27."""
 import json, os, sys
 from decimal import Decimal as D
+import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -59,6 +60,22 @@ def test_a_dash_beside_an_unclaimed_borrowing_line_stays_held():
     assert _row(f)['value'] == ''
 
 
-def test_payable_to_holders_of_notes_is_debt():
-    r = _row(FX['NOTES24'], 'comparative')   # CIK 1848275: 6,139,179 at 2024-03-31
+# Dhairya 2026-12-27: a payable to note holders follows the filer's own classification, never its label. CIK 1848275 has no
+# debt note or borrowings caption and the holders bear the portfolio losses: 6,139,179 at 2024-03-31 is held.
+def test_holders_of_notes_outside_borrowings_is_held():
+    r = _row(FX['NOTES24'], 'comparative')
+    assert r['value'] == '' and 'structured_note_unclassified: Payable to holders of structured notes' in r['flags'], (r['value'], r['flags'])
+    assert 'PayableToHoldersOfStructureNotes' not in r['tags']
+
+
+@pytest.mark.parametrize('how', ['debt_calculation', 'debt_total', 'borrowings_caption'])
+def test_holders_of_notes_the_filer_classifies_as_debt_is_served(how):
+    f = dict(FX['NOTES24'])
+    if how == 'debt_calculation':
+        f['calc'] += '~3|DebtAndCapitalLeaseObligations|PayableToHoldersOfStructureNotes|1'
+    elif how == 'debt_total':
+        f['vals'] += '~LongTermDebt|0|2024-03-31|6139179.0000'
+    else:
+        f['lines'] = f['lines'].replace('BS|3|31|', 'BS|3|30|BorrowingsAbstract|0|0|terseLabel|Borrowings|~BS|3|31|')
+    r = _row(f, 'comparative')
     assert r['value'] and D(r['value']) == D('6139179'), (r['value'], r['flags'], r['parts'])
