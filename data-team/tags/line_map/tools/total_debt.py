@@ -367,6 +367,28 @@ def operating_lease_line(lb, facts):
     debt includes finance and capital leases only), whatever debt-role tag the filer put on it (OtherShortTermBorrowings,
     LongTermDebtAndCapitalLeaseObligations). A finance/capital lease fact in the column keeps the line (it may hold them)."""
     return bool(OP_LEASE_LB.search(lb)) and not FIN_LEASE_LB.search(lb) and not bts_slb_debt(lb) and not DEBT_WORD_LB.search(NOTE_REF_LB.sub(' ', lb)) and not any(FIN_LEASE_FACT.match(t) for t in facts)
+# Other secured financings are IN: Comcast FY2019 face 'Collateralized obligation' 5,166M is a bank term loan secured by collateral
+# (Dhairya ruling 2026-12-26). The caption alone is the line; no debt word stands in it.
+SECURED_OBLIGATION_LB = re.compile(r'(?i)^\W*collaterali[sz]ed obligations?\W*(\([^)]*\)\W*)?$')
+# a custom debt-element 'Loans payable' line is a borrowing even below the equity captions of a capitalization-first utility sheet
+# (WTRG FY2019/FY2024: the 364-day revolving credit agreements)
+LOANS_PAYABLE_LB = re.compile(r'(?i)\bloans? payable\b')
+# 'Debt and other liabilities of CIP' (IVZ FY2024/25): only the debt part is IN, from the note's split for the same filing and date;
+# the whole line is never claimed; unsplit is held cip_combined_line_unsplit (doc 02, Dhairya ruling 2026-12-26).
+CIP_COMBINED_LB = re.compile(r'(?i)\bdebt\b[^,;]*\band other liabilit\w*[^,;]*\b(CIPs?\b|consolidated investment|consolidated variable|VIEs?\b|variable[- ]interest)')
+CIP_SPLIT_SEGMENTS = re.compile(r'^ConsolidatedEntities=\w*VariableInterestEntit\w*PrimaryBeneficiary;$')
+
+
+def cip_debt_part(dimensioned, col):
+    """The debt elements the filing reports at `col` for its consolidated VIEs alone: [(part tag, value)] when they state one figure."""
+    hit = sorted((t, seg, v) for (t, d), facts in dimensioned.items() if d == col and DEBT.match(t) and not NOTDEBT.search(t)
+                 for coreg, seg, v in facts if not coreg and CIP_SPLIT_SEGMENTS.match(seg))
+    if not hit or len({v for _, _, v in hit}) != 1:
+        return []
+    t, seg, v = hit[0]
+    return [(f'{t}[{seg[:-1]}]', v)]
+
+
 def run(filings, vals, flloc):
     V = {r['a']: r for r in vals}
     out = []
@@ -385,8 +407,8 @@ def run(filings, vals, flloc):
         region = [l for l in lines if a_ln < l['ln'] < e_ln]
         # utilities print a CAPITALIZATION section (equity, then long-term debt) before current liabilities (NEE): a standard
         # debt-role element after the first equity line is still debt; custom lines there are not taken (equity labels)
-        region += [l for l in lines if l['ln'] >= e_ln and DEBT.match(l['tag']) and not l['custom']]
-        cand = []; header = ''; unknown_od = []; od_payable = overdraft_in_payables(face(L, 'CF'))
+        region += [l for l in lines if l['ln'] >= e_ln and DEBT.match(l['tag']) and (not l['custom'] or LOANS_PAYABLE_LB.search(l['lb']))]
+        cand = []; cip_lines = []; header = ''; unknown_od = []; od_payable = overdraft_in_payables(face(L, 'CF'))
         for l in region:
             if l['tag'].endswith('Abstract'): header = l['lb']
             elif l['val'] is None and not l['custom']: pass
@@ -396,6 +418,8 @@ def run(filings, vals, flloc):
                 if od == 'bank': cand.append((l, f"bank overdraft, a short-term borrowing ('{l['lb']}')"))
                 elif od == 'unknown': unknown_od.append(l)
                 continue
+            if not l['tag'].endswith(('Abstract', 'Member')) and a_ln < l['ln'] < e_ln and CIP_COMBINED_LB.search(l['lb']):
+                cip_lines.append(l); continue
             if not l['tag'].endswith(('Abstract', 'Member')) and a_ln < l['ln'] < e_ln and royalty_sale_debt(l['lb'], l['tag']) and not REPO.match(l['tag']):
                 cand.append((l, f"{SALE_WHY}: a liability for a sale of future royalties or revenue ('{l['lb']}')")); continue
             if l['tag'].endswith('Abstract') or NOTDEBT.search(l['tag'] + ' ' + l['lb']): continue
@@ -406,6 +430,8 @@ def run(filings, vals, flloc):
                 cand.append((l, f"X161: face liability line labelled as debt under the asset-side element {l['tag']}"))
             elif AFFIL.match(l['tag']) and LABEL_DEBT.search(l['lb']):
                 cand.append((l, 'debt from affiliates/related parties: the own label names debt'))   # TMUS 'Long-term debt to affiliates'
+            elif a_ln < l['ln'] < e_ln and SECURED_OBLIGATION_LB.match(l['lb']):
+                cand.append((l, f"collateralized obligation: an other secured financing ('{l['lb']}', ruling 2026-12-26)"))
             elif l['custom'] and (LABEL_DEBT.search(l['lb']) or LABEL_DEBT.search(header)) and not re.search(r'(?i)interest|operating', l['lb'] + ' ' + l['tag']):
                 cand.append((l, 'custom line, debt label' + ('' if LABEL_DEBT.search(l['lb']) else f" (under header '{header}')")))
             elif related_note(l):
@@ -420,9 +446,9 @@ def run(filings, vals, flloc):
         liab_ln = next((l['ln'] for l in lines if l['ln'] > a_ln and l['tag'] == 'Liabilities'), e_ln)
         for l in region:
             if (a_ln < l['ln'] < liab_ln and not l['tag'].endswith(('Abstract', 'Member')) and vie_debt(l['lb'])
-                    and not REPO.match(l['tag']) and l['tag'] not in {x['tag'] for x, _ in cand}):
+                    and l not in cip_lines and not REPO.match(l['tag']) and l['tag'] not in {x['tag'] for x, _ in cand}):
                 cand.append((l, f"X238: consolidated VIE or securitization borrowing ('{l['lb']}')"))
-        considered = {l['ln'] for l, _ in cand}
+        considered = {l['ln'] for l, _ in cand} | {l['ln'] for l in cip_lines}
         # a debt total whose calc children include fed funds purchased / repos (COF 'Total other debt'): its other children
         # replace it when every child is printed on the face; when the repo part is not printed separately, the line is combined
         onbs0 = {l['tag']: l for l in lines if l['val'] is not None}
@@ -457,7 +483,7 @@ def run(filings, vals, flloc):
                 # several facts under one tag and date (face line + rounded note figure): keep the most precise
                 if cur is None or (unit(v) < unit(cur)): vv[x[2]][x[0]] = v
         per = date.fromisoformat(f['p'])
-        seen_facts, face_values = all_facts_of(f.get('facts'))
+        seen_facts, face_values, taken, dimensioned = all_facts_of(f.get('facts'))
         for (t, d), v in face_values.items():
             if d in vv: vv[d].setdefault(t, v)   # a face line's own value in an earlier column, whatever element family it is
         dims = member_facts_of(f.get('dims'))
@@ -472,12 +498,14 @@ def run(filings, vals, flloc):
             nodes = []; flags = []; lines_of = []; by_member = set(); dashes = []
             # no value: a printed dash (no fact of any kind at the date: zero, doc 02 line-level absence) or a hidden one (member-only
             # facts, or an extract that cannot tell)
-            hidden = lambda l: 'facts' not in f or (l['tag'], col) in seen_facts
+            hidden = lambda l: 'facts' not in f or (l['tag'], col) in seen_facts or (l['tag'], col) in taken
             for l, why in cand:
                 v = l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
                 parts = []
                 if v is None and l['ln'] < e_ln and l['tag'] not in by_member and (DEBT.match(l['tag']) or LABEL_DEBT.search(NET_OF_DEBT_COSTS.sub('', l['lb'])) or vie_debt(l['lb']) or related_note(l) or royalty_sale_debt(l['lb'], l['tag']) or secured_securitization(l) or overdraft_kind(l, od_payable) == 'bank'):
                     parts = member_parts(dims, presented, l['tag'], col)
+                if v is None and not parts:   # a printed line whose figure the filing tags under two dimensions, or for parent and partnership
+                    v = taken.get((l['tag'], col))
                 if operating_lease_line(l['lb'], vv[col]):
                     flags.append(f"X160: '{l['lb']}' ({l['tag']}) is an operating lease liability, not debt"); continue
                 if v is None and not parts:
@@ -500,7 +528,9 @@ def run(filings, vals, flloc):
                     flags.append('member-only debt lines exceed total liabilities: not added')
                     nodes = [n for n in nodes if '[' not in n[0]]
             # a face debt line whose tag or label names leases already contains them (e.g. LongTermDebtAndCapitalLeaseObligations)
-            on_face_lease = any(re.search(r'CapitalLease|FinanceLease|LeaseObligation', t) for t, *_ in nodes) or any(re.search(r'(?i)lease', l['lb']) for l, _ in cand)
+            # a dashed lease caption holds no lease: the note's lease is still debt (doc 02 item 5; AVAV FY2018 161K)
+            dashed = {l['ln'] for l, _ in dashes}
+            on_face_lease = any(re.search(r'CapitalLease|FinanceLease|LeaseObligation', t) for t, *_ in nodes) or any(re.search(r'(?i)lease', l['lb']) for l, _ in cand if l['ln'] not in dashed)
             # a face lease line that is one part only (VRTX 2019-24, ANET 2018: FinanceLeaseLiabilityNoncurrent): the other part is added
             # (total minus the face part when the note total exists, else the note part), unless the filing places it inside a debt line
             # (Dhairya 2026-11-14: one figure per location member, Current + Noncurrent)
@@ -630,6 +660,22 @@ def run(filings, vals, flloc):
             if not any(t.startswith('FinanceLeaseLiability') for t in nt) and not fl and not on_face_lease:
                 for t in ('FinanceLeaseObligationsCurrent', 'FinanceLeaseObligationsNoncurrent'):
                     if vv[col].get(t): nodes.append((t, vv[col][t], 'NOTE', 'pre-842 build-to-suit finance lease obligation: a financing obligation (ruling 2026-11-16)'))
+            cip_badge, cip_held = [], []
+            for l in cip_lines:
+                v = l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
+                if v is None: v = taken.get((l['tag'], col))
+                if v == 0 or (v is None and not hidden(l)): continue
+                part = cip_debt_part(dimensioned, col)
+                if part and (v is None or part[0][1] <= v):
+                    nodes.append((part[0][0], part[0][1], 'NOTE', f"the debt part of '{l['lb']}', from the filing's split for consolidated variable interest entities"))
+                    cip_badge.append(f"debt part of {l['lb']}")
+                else:
+                    cip_held.append(l['lb'])
+            if cip_held:
+                out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
+                                tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
+                                flags='; '.join(flags + ['cip_combined_line_unsplit: ' + ' | '.join(cip_held)]), fl_loc=loc or ''))
+                continue
             if not nodes and dashes:   # every claimed line is a printed dash: the debt is zero, not missing
                 nodes = [(l['tag'], D(0), f"BS R{l['rep']}:{l['ln']}", why + ', printed dash') for l, why in dashes[:1]]
             royal = [(t.split('[')[0], v) for t, v, _, why in nodes if SALE_WHY in why]
@@ -650,7 +696,7 @@ def run(filings, vals, flloc):
             total = sum((v for _, v, *_ in nodes), D(0))
             face_lb = {f"BS R{l['rep']}:{l['ln']}": l['lb'] for l, _ in cand}
             badged = [n for t, _, loc_, _ in nodes if loc_ in face_lb and (n := badge_name(face_lb[loc_], t, kind))]
-            if badged: flags.append(vie_badge(badged))
+            if badged or cip_badge: flags.append(vie_badge(badged + cip_badge))
             inside = descendants(arcs, {t.split('[')[0] for t, *_ in nodes}, onbs)
             left_lines = [l for l in region if a_ln < l['ln'] < liab_ln and l['ln'] not in considered and l['tag'] not in inside]
             value_of = lambda l: l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
@@ -661,7 +707,7 @@ def run(filings, vals, flloc):
                     for c, _ in grp: parents[c].add(p)
             if not left:   # any column: an unclaimed debt line whose value the face does not carry but facts do (member-only) holds
                 left = [l['lb'] for l in left_lines if not l['tag'].endswith(('Abstract', 'Member')) and value_of(l) is None
-                        and (l['tag'], col) in seen_facts and debt_captioned(l, parents)]
+                        and hidden(l) and debt_captioned(l, parents)]
                 why_left = 'unclaimed_debt_line_without_face_value'
             if not left and any(SALE_WHY in why for _, _, _, why in nodes):
                 left, why_left = debt_lines_left_out(left_lines, value_of, nodes, hidden, parents), 'debt_incomplete_beside_royalty_sale'
@@ -709,17 +755,39 @@ def member_facts_of(raw):
 
 
 def all_facts_of(raw):
-    """extract.sql `facts` -> (the (tag, ddate) pairs with any fact, {(tag, ddate): the most precise undimensioned value})."""
+    """extract.sql `facts` -> (hidden, plain, taken, dimensioned). The gate judges only the primary registrant's own consolidated
+    facts (Dhairya ruling 2026-12-26):
+    - plain {(tag, ddate): the most precise consolidated value with no dimension};
+    - hidden: the (tag, ddate) pairs with a non-zero consolidated single-member fact and no plain value: a printed line may carry
+      that figure and it cannot be placed. A co-registrant subsidiary, an entity-tagged context and a two-dimension breakdown are not
+      evidence; zero facts behind a dash are a dash;
+    - taken {(tag, ddate): value}: the figure of a printed line with no plain value, tagged once under two dimensions (RE FY2014
+      senior notes 400,000K), or identically for ParentCompany and PartnershipInterest (a combined REIT filing: REG FY2016);
+    - dimensioned {(tag, ddate): [(coreg, segments, value)]}.
+    A three-field record with an empty value (an extract without segments) cannot be judged and stays hidden."""
     from resolve import unit
-    seen, values = set(), {}
+    hidden, values, taken, dimensioned = set(), {}, {}, {}
     for s in (raw or '').split('~'):
         x = s.split('|')
         if len(x) == 3:
-            seen.add((x[0], x[1]))
             if x[2]:
                 v, cur = D(x[2]), values.get((x[0], x[1]))
                 if cur is None or unit(v) < unit(cur): values[(x[0], x[1])] = v
-    return seen, values
+            else:
+                hidden.add((x[0], x[1]))
+        elif len(x) == 6:
+            dimensioned.setdefault((x[0], x[1]), []).append((x[3], x[4], D(x[5])))
+    for k, facts in dimensioned.items():
+        if k in values: continue
+        entity = {coreg: v for coreg, seg, v in facts if coreg and seg == f'LegalEntity={coreg};'}
+        if entity.get('ParentCompany') and entity.get('ParentCompany') == entity.get('PartnershipInterest'):
+            taken[k] = entity['ParentCompany']; continue
+        own = [(seg, v) for coreg, seg, v in facts if not coreg and not re.search(r'LegalEntity=|ConsolidatedEntities=', seg) and v]
+        if any(seg.count(';') == 1 for seg, _ in own):
+            hidden.add(k)
+        elif len({v for _, v in own}) == 1:
+            taken[k] = own[0][1]
+    return hidden | set(values), values, taken, dimensioned
 
 
 def member_parts(facts, presented, tag, col):

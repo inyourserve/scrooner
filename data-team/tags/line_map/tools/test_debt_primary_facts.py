@@ -1,0 +1,55 @@
+"""The debt gate judges only the registrant's own consolidated facts (Dhairya ruling 2026-12-26). Fixtures are the filers' own
+balance sheets with their instant facts in extract.sql's `facts` format (dimensioned records carry the segments)."""
+import json, os, sys
+from decimal import Decimal as D
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import total_debt
+
+FX = json.load(open(os.path.join(HERE, 'fixture_debt_primary_facts.json')))
+
+
+def _own(f):
+    rows = total_debt.run([f], [dict(cik=f['cik'], a=f['a'], p=f['p'], vals=f['vals'])], {})
+    return next(r for r in rows if r['column'] == 'own')
+
+
+@pytest.mark.parametrize(('name', 'total'), [
+    ('CMCSA', '107383000000'),   # co-registrant-only NBCUniversal line; collateralized obligation 5,166 is IN
+    ('ETR', '14030109000'),      # subsidiaries' short-term borrowings
+    ('REG', '1642420000'),       # face figures tagged for ParentCompany and PartnershipInterest alike
+    ('RE', '638364000'),         # senior notes tagged under two dimensions
+    ('PPL', '14228000000'),      # zero and subsidiary facts
+    ('LW', '2737400000'),        # zero two-dimension facts behind a printed dash
+    ('AVAV', '161000'),          # dashed face lease caption, capital lease in the note
+    ('WTRG_2024', '7697730000'),   # revolver 'Loans payable' below the capitalization captions
+    ('WTRG_2019', '3074102000'),
+    ('IVZ_2024', '7091500000'),  # debt 890.6 + the CIP debt part 6,200.9 of 6,853.1
+    ('IVZ_2025', '9377800000'),  # debt 1,825.1 + the CIP debt part 7,552.7 of 8,967.6
+])
+def test_filing_total(name, total):
+    r = _own(FX[name])
+    assert r['value'] and D(r['value']) == D(total), (r['value'], r['flags'], r['parts'])
+
+
+def test_ivz_cip_debt_part_is_badged_and_the_combined_line_is_never_claimed():
+    r = _own(FX['IVZ_2024'])
+    assert 'perimeter:includes debt part of Debt and other liabilities of CIP' in r['flags']
+    assert '6853100000' not in r['parts']
+
+
+def test_ivz_cip_line_without_a_split_is_held():
+    f = dict(FX['IVZ_2024'])
+    f['facts'] = '~'.join(x for x in f['facts'].split('~') if 'ConsolidatedEntities=' not in x)
+    r = _own(f)
+    assert not r['value'] and 'cip_combined_line_unsplit' in r['flags']
+
+
+def test_only_a_consolidated_single_member_figure_hides_a_line():
+    raw = ('A|2020-12-31||Sub|LegalEntity=Sub;|5~B|2020-12-31|||DebtInstrument=X;|5~C|2020-12-31|||DebtInstrument=X;LongtermDebtType=Y;|0'
+           '~E|2020-12-31|||DebtInstrument=X;LongtermDebtType=Y;|7~F|2020-12-31|||DebtInstrument=X;|0')
+    hidden, values, taken, _ = total_debt.all_facts_of(raw)
+    assert {t for t, _ in hidden} == {'B'} and not values and {t: v for (t, _), v in taken.items()} == {'E': D(7)}
