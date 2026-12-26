@@ -30,7 +30,7 @@ def test_x141_band_line_and_dividends_line_are_served_with_the_badge():
     oi, div = resolve_all.apply_combined_band_and_dividends([dict(AMAT_OI), dict(SCHW_DIV)])
     assert (oi['status'], oi['value'], oi['nodes']) == ('mapped', D(300000000), 'OtherNonoperatingIncomeExpense=300000000 [R3.htm:13]')
     fl = oi['flags'].split(';')
-    assert 'combined:interest income' in fl and not {'only_combined', 'only_combined_row'} & set(fl)
+    assert 'combined:includes interest income' in fl and not {'only_combined', 'only_combined_row'} & set(fl)
     assert (div['status'], div['value'], div['nodes']) == ('mapped', D(1060000000), 'PaymentsOfDividends=1060000000 [R6.htm:37]')
     assert 'combined:Dividends paid' in div['flags'].split(';')
 
