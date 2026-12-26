@@ -170,6 +170,24 @@ class FaceIndex:
             for _s, d, q in self.prints.get((accession, tag), ())
         )
 
+    def printed_beside(
+        self,
+        accession: str,
+        tags: set[str],
+        start: date | None,
+        end: date,
+        period_type: str,
+    ) -> set[str]:
+        """Every tag `accession` prints with a value in the column on the statement(s) that print `tags`."""
+        columns: dict[str, set[str]] = {}
+        for (acc, tag), cols in self.prints.items():
+            if acc != accession:
+                continue
+            for s, d, q in cols:
+                if column_matches(d, q, start, end, period_type):
+                    columns.setdefault(_STMT_FOLD.get(s, s), set()).add(tag)
+        return set().union(*(c for c in columns.values() if c & tags))
+
     def printed_ok(
         self,
         accession: str,

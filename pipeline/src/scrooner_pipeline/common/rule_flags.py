@@ -148,6 +148,14 @@ RULES: dict[str, Rule] = {
             "through that map (no concept_mapping, no preference, no fallback); others keep the old path "
             "(mapper/company_tag_map.py)",
         ),
+        _r(
+            "mapper.partial_sum_complete@1",
+            "-",
+            "mapper",
+            "X240: a component sum that counts an absent part as 0 is held when the filing's column prints a line the sum "
+            "does not hold (mapper/cell_rules.partial_sum_gap); dry_run records stats partial_sum_gaps",
+            dry_run=True,
+        ),
         # ---- lane 2: metric-stage guards
         _r(
             "ttm.consecutive_window@1",
