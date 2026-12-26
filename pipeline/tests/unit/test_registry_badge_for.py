@@ -233,7 +233,12 @@ def test_every_badge_from_the_live_resolver_output_is_a_step_of_its_data_point()
                 "derived_not_printed",
             ) or "DERIVED" in reg.resolver_flags(r):
                 # an award-type sum of the note's stated expense is that printed note figure (X127, as_printed:note)
-                assert b.startswith(("derived:", "as_printed:")), (
+                # X253: a sum that holds or leaves out interest income is badged for it (perimeter, or the registry's
+                # 'includes interest income' step)
+                assert b.startswith(("derived:", "as_printed:", "perimeter:")) or (
+                    r["data_point"] == "other_income_expense_net"
+                    and b == reg.COMBINED_INTEREST_BADGE
+                ), (
                     r["ticker"],
                     r["data_point"],
                     b,

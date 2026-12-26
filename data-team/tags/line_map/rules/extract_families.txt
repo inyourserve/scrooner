@@ -73,5 +73,6 @@ StockOptionPlanExpense
 CompensationExpenseFor\w*
 PremiumsReceivable\w*
 # X253: the equity part of AFUDC and the capitalized interest that split a filer's capitalized-financing line
-(PublicUtilities)?AllowanceForFunds\w*
+AllowanceForFunds\w*
+PublicUtilitiesAllowanceForFunds\w*
 InterestCostsCapitalized\w*

@@ -780,17 +780,19 @@ def badge_for(
     for badge in PERIMETER_FLAG_BADGES:
         if badge in flags and badge in d.badges:
             return badge
+    stepped = [
+        f for f in flags if f.startswith(("derived:", "as_printed:")) and f in d.badges
+    ]
     # X253: interest inside other income is named on a summed row too, never only on a single printed line
     if (
         dp == "other_income_expense_net"
         and decision in ("component_sum", "mapped")
-        and COMBINED_INTEREST_BADGE in flags
+        # the resolver's own badge flag, not the legacy 'combined:interest income' alias, which also sits on split rows
+        and COMBINED_INTEREST_BADGE in resolver_flags(resolver_row)
+        and not stepped
         and COMBINED_INTEREST_BADGE in d.badges
     ):
         return COMBINED_INTEREST_BADGE
-    stepped = [
-        f for f in flags if f.startswith(("derived:", "as_printed:")) and f in d.badges
-    ]
     if (
         decision in ("component_sum", "derived_not_printed", "mapped")
         and len(stepped) == 1
