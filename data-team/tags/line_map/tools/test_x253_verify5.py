@@ -2,8 +2,8 @@
 
 VHI FY2019 (0001564590-20-010472): the calculation linkbase adds 'dividends and interest' 10.9M
 (InterestAndDividendIncomeSecurities) through securities earnings into the face 'Other income' 40.9M: other income serves
-40.9M badged includes interest income; interest_income stays not_presented. A figure holding dividends and interest together
-never serves interest_income; FE FY2014's withdrawn cell carries no stale combined badge."""
+40.9M badged includes interest income; interest_income stays not_presented. A dividends-and-interest figure inside a broader
+other-income line never serves interest_income, on its own line it does (narrow ruling); FE FY2014's withdrawn cell carries no stale combined badge."""
 import json
 import os
 import sys
@@ -48,12 +48,29 @@ def test_no_calculation_arc_no_badge():
     assert BADGE not in run([other()], iicalc='')['other_income_expense_net']['flags'].split(';')
 
 
-@pytest.mark.parametrize('tag', ['InvestmentIncomeInterestAndDividend', 'InterestAndDividendIncomeOperating'])
-def test_a_combined_dividends_and_interest_note_fact_never_serves_interest_income(tag):
-    got = run([other(), row('interest_income', 10900000, NOTE.replace('InvestmentIncomeInterestAndDividend', tag))])
+VHI_NOTE = 'InterestAndDividendIncomeSecurities=10900000.0000 [NOTE]'
+
+
+def test_a_dividends_and_interest_component_of_a_broader_line_is_not_interest_income():
+    got = run([other(), row('interest_income', 10900000, VHI_NOTE)])
     ii = got['interest_income']
     assert ii['value'] is None and ii['status'] == 'combined', ii
     assert D(str(got['other_income_expense_net']['value'])) == 40900000   # nothing is split out of other income
+
+
+@pytest.mark.parametrize('nodes', [
+    'InterestAndDividendIncomeOperating=10900000.0000 [NOTE]',      # a bank's own interest and dividend income total
+    'InvestmentIncomeInterestAndDividend=10900000.0000 [NOTE]',     # a non-bank's own line, not a part of 'Other income'
+    VHI_NOTE.replace('[NOTE]', '[R4.htm:2]'),                       # printed on the face as its own line
+])
+def test_interest_and_dividend_income_presented_on_its_own_stays(nodes):
+    ii = run([other(), row('interest_income', 10900000, nodes)])['interest_income']
+    assert ii['value'] == D(10900000), ii
+
+
+def test_the_line_that_is_only_that_figure_is_not_broader():
+    alone = row('other_income_expense_net', 10900000, 'SecuritiesEarnings=10900000.0000 [R4.htm:3]')
+    assert run([alone, row('interest_income', 10900000, VHI_NOTE)])['interest_income']['value'] == D(10900000)
 
 
 def test_a_pure_interest_note_fact_stays():

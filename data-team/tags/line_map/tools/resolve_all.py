@@ -1621,7 +1621,7 @@ def apply_x253_steps(rows, filings, notefacts=None, compfacts=None):
     before = {id(r): (r.get('status'), str(r.get('value')), r.get('flags') or '', r.get('column') or 'own') for r in mine}
     own = {id(r): dict(r) for r in mine}
     F = {f['a']: f for f in filings}
-    _withdraw_dividend_note_interest(mine, F, notefacts, compfacts)   # before the interest rule: such a figure splits nothing
+    _withdraw_dividend_component_interest(mine, F, notefacts, compfacts)   # before the interest rule: it splits nothing
     rows = apply_equity_afudc_step(rows, filings, notefacts, compfacts)   # X253: equity AFUDC stays in other income
     rows = apply_interest_basis_step(rows, filings, notefacts, compfacts)   # X253: one interest rule, over the served interest_income cells
     _withdraw_mixed_investment_income(mine, own, F, notefacts, compfacts)
@@ -1711,9 +1711,8 @@ def _latest_print_differs(r, row, ii, F, compfacts):
 HOLDS_INTEREST = re.compile(r'^(InterestIncome(?!Expense)|InterestAndDividendIncome|InvestmentIncomeInterest|InvestmentIncomeNet$|DividendsAndInterest|InterestAndOtherIncome)')
 
 
-def _interest_below(iicalc, element):
-    """True when the filing's calculation linkbase adds (weight +1, through any subtotal) a nonzero interest or
-    interest-and-dividend element into `element` (VHI 'Other income' <- securities earnings <- dividends and interest)."""
+def _calc_below(iicalc, element):
+    """(child, value) of every element the filing's calculation linkbase adds (weight +1, through any subtotal) into `element`."""
     kids = collections.defaultdict(list)
     for item in (iicalc or '').split('~'):
         x = item.split('|')
@@ -1721,24 +1720,35 @@ def _interest_below(iicalc, element):
     seen, todo = set(), [element]
     while todo:
         for child, value in kids.get(todo.pop(), ()):
-            if HOLDS_INTEREST.match(child) and value and D(value): return True
+            yield child, value
             if child not in seen: seen.add(child); todo.append(child)
-    return False
 
 
-def _withdraw_dividend_note_interest(mine, F, notefacts, compfacts):
-    """Dhairya 2026-12-27: dividends follow interest, so a note figure holding dividends and interest together is never
-    interest_income; only a pure-interest figure is. A printed interest line of the same amount keeps the cell."""
-    from scrooner_pipeline.mapper import cell_rules
+def _interest_below(iicalc, element):
+    """True when the calculation linkbase adds a nonzero interest or interest-and-dividend element into `element`
+    (VHI 'Other income' <- securities earnings <- dividends and interest)."""
+    return any(HOLDS_INTEREST.match(c) and v and D(v) for c, v in _calc_below(iicalc, element))
+
+
+def _withdraw_dividend_component_interest(mine, F, notefacts, compfacts):
+    """Dhairya 2026-12-27 (narrow ruling): a dividends-and-interest figure that is one component of a broader other-income line
+    (VHI FY2019 10.9M inside 'Other income' 40.9M, by the filing's calculation linkbase) is not interest_income. Presented
+    as its own line or note total it is interest_income: the perimeter includes dividends."""
+    parts = collections.defaultdict(list)   # (cik, period) -> the other-income row's cited (element, value)
+    for r in mine:
+        if r['data_point'] != 'other_income_expense_net': continue
+        for m in (re.match(r'-?(\w+)(?:\[[^\]]*\])?=(-?[\d.]+)', p.strip()) for p in _cited(r)):
+            if m: parts[(r.get('cik'), str(r.get('period_end')))].append((r, m.group(1), abs(D(m.group(2)))))
     for r in mine:
         if r['data_point'] != 'interest_income' or r.get('value') in (None, '') or 'filing_read' in (r.get('flags') or ''): continue
         nodes = (r.get('nodes') or '').split(' | why')[0]
-        tag = nodes.split('=')[0].strip()
-        if '[NOTE' not in nodes or 'Dividend' not in tag or r.get('accession') not in F: continue
-        view, _ = _column(r, F, notefacts, compfacts)
-        if any(l['val'] is not None and abs(l['val']) == abs(D(str(r['value']))) and cell_rules.names_interest(l['lb']) and not re.search(r'(?i)dividend', l['lb'])
-               for l in resolve_is.face(parse(view)[0], 'IS')): continue
-        _drop_combined_interest(r, f"{tag} holds dividends and interest together; only a pure-interest figure is interest_income")
+        tag, value = nodes.split('=')[0].strip(), abs(D(str(r['value'])))
+        if '[NOTE' not in nodes or 'Dividend' not in tag: continue
+        for other, element, line in parts.get((r.get('cik'), str(r.get('period_end'))), ()):
+            view, _ = _column(other, F, notefacts, compfacts)
+            if element != tag and line != value and view and any(c == tag and v and abs(D(v)) == value for c, v in _calc_below(view.get('iicalc'), element)):
+                _drop_combined_interest(r, f"{tag} holds dividends and interest and is one component of the other-income line {element}")
+                break
 
 
 def _drop_combined_interest(r, why):
