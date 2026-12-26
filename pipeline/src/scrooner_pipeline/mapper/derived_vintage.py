@@ -29,6 +29,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 from scrooner_pipeline.mapper import cell_rules
 from scrooner_pipeline.mapper import resolver_files as rf
@@ -78,7 +79,9 @@ class Source:
     holds: dict = field(default_factory=dict)  # (metric, period_end) -> code
     printed: dict = field(default_factory=dict)  # period_end -> (value, sum, line)
     printed_hold: dict = field(default_factory=dict)  # period_end -> code
-    restated: dict = field(default_factory=dict)  # (data point, period_end) -> own print
+    restated: dict = field(
+        default_factory=dict
+    )  # (data point, period_end) -> own print
     missing: bool = False
 
 
@@ -181,9 +184,7 @@ def apply(
 
 # ---- net change in cash ----
 _CASH = "CashAndCashEquivalentsPeriodIncreaseDecrease"
-_RESTRICTED = (
-    "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecrease"
-)
+_RESTRICTED = "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecrease"
 INCLUDING_FX_TAGS = (
     f"{_RESTRICTED}IncludingExchangeRateEffect",
     _CASH,
@@ -203,34 +204,60 @@ FX_PREFIX = "EffectOfExchangeRateOn"  # every element of the FX line starts so
 NET_CHANGE_TAGS = INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS + FX_TAGS
 
 
-def _column_print(
-    column: dict[str, tuple[Decimal, bool, bool | None]],
-) -> tuple[str, Decimal | None, bool, tuple[Decimal, bool] | None] | None:
-    """What one filing's column prints for a period: (line tag, net change including FX, backed by authoritative facts,
-    (its FX figure, authoritative)). column: tag -> (value, authoritative, on_face); value None: printed in another
-    currency than the served one. None: no net-change line. Value None: the column's figure cannot be read (another
-    currency; or an FX fact beside an excluding-FX line and the face is not loaded to say whether it is printed)."""
+# tag -> (value, authoritative, on_face) of one filing's column; value None: another currency than the served one
+Column = dict[str, tuple[Decimal | None, bool, bool | None]]
+
+
+class ColumnPrint(NamedTuple):
+    line: str
+    value: (
+        Decimal | None
+    )  # net change including FX; None: the column's figure cannot be read
+    backed: bool  # every fact used is authoritative
+    fx: tuple[Decimal, bool] | None  # its FX figure, authoritative
+
+
+class Printed(NamedTuple):
+    value: Decimal | None
+    code: str | None
+    line: str | None
+    fx: tuple[Decimal, bool] | None
+
+
+def _column_print(column: Column) -> ColumnPrint | None:
+    """What one filing's column prints for a period. None: no net-change line. Value None: another currency; or an FX
+    fact beside an excluding-FX line and the face is not loaded to say whether it is printed."""
     line = next((t for t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS if t in column), None)
     if line is None:
         return None
     value, ok, _ = column[line]
     if value is None:
-        return line, None, False, None
-    fx_tags = sorted(
-        (t for t in column if t.startswith(FX_PREFIX) and column[t][0]),
+        return ColumnPrint(line, None, False, None)
+    found = {
+        t: (v, auth, face)
+        for t, (v, auth, face) in column.items()
+        if t.startswith(FX_PREFIX) and v
+    }
+    fx_tag = min(
+        found,
         key=lambda t: (FX_TAGS.index(t) if t in FX_TAGS else len(FX_TAGS), t),
+        default=None,
     )
-    fx = column[fx_tags[0]] if fx_tags else None
+    fx: tuple[Decimal, bool] | None = None
+    unverified = False
+    if fx_tag is not None:
+        amount, authoritative, face = found[fx_tag]
+        fx, unverified = (amount, authoritative), face is None
     if line in INCLUDING_FX_TAGS:
-        return line, value, ok, None if fx is None or fx[2] is None else fx[:2]
-    if fx is not None and fx[2] is None:
-        return line, None, False, None
+        return ColumnPrint(line, value, ok, None if unverified else fx)
+    if unverified:
+        return ColumnPrint(line, None, False, None)
     total = cell_rules.full_net_change(
-        value, fx is not None, fx[0] if fx and fx_tags[0] in FX_TAGS else None
+        value, fx is not None, fx[0] if fx and fx_tag in FX_TAGS else None
     )
     if total is None:  # a printed FX line of a continuing or discontinued part only
-        return line, value, False, fx[:2]
-    return line, total, ok and (fx is None or fx[1]), None if fx is None else fx[:2]
+        return ColumnPrint(line, value, False, fx)
+    return ColumnPrint(line, total, ok and (fx is None or fx[1]), fx)
 
 
 def net_change_from_facts(
@@ -242,8 +269,8 @@ def net_change_from_facts(
     is the difference of two printed year-to-date figures."""
     facts = [row for row in facts if row[6] is not False]
     annual = {row[:4] for row in facts if row[7]}
-    columns: dict[tuple[date, date], dict] = {}
-    filed: dict = {}
+    columns: dict[tuple[date, date], dict[int, Column]] = {}
+    filed: dict[int, tuple] = {}
     for tag, s, e, v, f, ok, face, is_annual, when in facts:
         if (e - s).days >= FULL_YEAR_DAYS and not is_annual:
             if (tag, s, e, v) not in annual:
@@ -251,31 +278,37 @@ def net_change_from_facts(
         columns.setdefault((s, e), {}).setdefault(f, {})[tag] = (v, ok, face)
         filed[f] = (when, f)
 
-    def printed(s: date, e: date) -> tuple[Decimal | None, str | None, str | None, tuple | None] | None:
-        """(value, hold code, line tag, (FX figure, authoritative)) of the latest print of s..e; None: no filing prints a line."""
-        prints = []
+    def printed(s: date, e: date) -> Printed | None:
+        """The latest print of s..e; None: no filing prints a line."""
+        prints: list[tuple[Decimal | None, ColumnPrint, list[Decimal]]] = []
         for f, column in sorted(
             columns.get((s, e), {}).items(), key=lambda kv: filed[kv[0]], reverse=True
         ):
             hit = _column_print(column)
             if hit is not None:
-                prints.append((hit[1], hit, [v for v, _, _ in column.values() if v is not None]))
+                values = [v for v, _, _ in column.values() if v is not None]
+                prints.append((hit.value, hit, values))
         if not prints:
             return None
         if prints[0][0] is None:
-            line = prints[0][1][0]
             latest = max(columns[(s, e)], key=lambda f: filed[f])
-            code = CURRENCY_CODE if columns[(s, e)][latest].get(line, (0,))[0] is None else FX_UNVERIFIED_CODE
-            return None, code, None, None
+            cell = columns[(s, e)][latest].get(prints[0][1].line)
+            code = (
+                CURRENCY_CODE
+                if cell is not None and cell[0] is None
+                else FX_UNVERIFIED_CODE
+            )
+            return Printed(None, code, None, None)
         best = cell_rules.latest_finest_print([p for p in prints if p[0] is not None])
-        value, (line, _, _, fx), _ = best
-        if not any(p[0] == value and p[1][2] for p in prints):
-            if line not in EXCLUDING_FX_TAGS or fx is None:
-                return None, NOT_AUTHORITATIVE_CODE, None, None
+        assert best is not None
+        value, chosen, _ = best
+        if not any(p[0] == value and p[1].backed for p in prints):
+            if chosen.line not in EXCLUDING_FX_TAGS or chosen.fx is None:
+                return Printed(None, NOT_AUTHORITATIVE_CODE, None, None)
             if any(t in c for t in INCLUDING_FX_TAGS for c in columns[(s, e)].values()):
-                return None, FX_NOT_AUTHORITATIVE_CODE, None, None
+                return Printed(None, FX_NOT_AUTHORITATIVE_CODE, None, None)
             return None  # an FX line is printed and cannot be added, and no line includes it: the badged sum
-        return value, None, line, fx
+        return Printed(value, None, chosen.line, chosen.fx)
 
     hit = printed(start, end)
     if hit is None:
@@ -285,17 +318,28 @@ def net_change_from_facts(
                 year, nine = printed(s, end), printed(*prior)
                 if year is None or nine is None:
                     continue
-                code = year[1] or nine[1]
-                both_generic = year[2] == nine[2] == _CASH
-                fx = None if year[3] is None or nine[3] is None else (year[3][0] - nine[3][0], year[3][1] and nine[3][1])
-                hit = (None if code else year[0] - nine[0]), code, _CASH if both_generic else None, fx
+                if year.value is None or nine.value is None:
+                    hit = Printed(None, year.code or nine.code, None, None)
+                else:
+                    fx = None
+                    if year.fx is not None and nine.fx is not None:
+                        fx = (year.fx[0] - nine.fx[0], year.fx[1] and nine.fx[1])
+                    both_generic = year.line == nine.line == _CASH
+                    line = _CASH if both_generic else None
+                    hit = Printed(year.value - nine.value, None, line, fx)
                 break
     if hit is not None:
-        value, code, line, fx = hit
-        if code:
-            return None, code
+        if hit.value is None:
+            return None, hit.code
+        value, fx = hit.value, hit.fx
         # a filer's subtotal before FX under the generic element: it equals the sections, not sections plus FX
-        if line == _CASH and fx and fx[0] and abs(value - summed) <= 10**6 and abs(value - summed) < abs(value - summed - fx[0]):
+        if (
+            hit.line == _CASH
+            and fx
+            and fx[0]
+            and abs(value - summed) <= 10**6
+            and abs(value - summed) < abs(value - summed - fx[0])
+        ):
             return (value + fx[0], None) if fx[1] else (None, FX_NOT_AUTHORITATIVE_CODE)
         return value, None
     shown = any(

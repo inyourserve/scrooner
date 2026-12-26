@@ -185,4 +185,6 @@ def test_a_held_free_cash_flow_stays_in_the_statement_with_its_reason_code(conn)
 
     line = {x["label"]: x for x in page["cashFlow"]["lines"]}["Free Cash Flow"]
     assert line["values"] == [None]
-    assert line["cells"][0]["display"] == "OPEN" and line["cells"][0]["reason"] == reason
+    assert (
+        line["cells"][0]["display"] == "OPEN" and line["cells"][0]["reason"] == reason
+    )

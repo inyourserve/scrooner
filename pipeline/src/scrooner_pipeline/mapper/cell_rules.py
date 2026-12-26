@@ -11,6 +11,8 @@ Pure apart from the source's reads; Decimal end to end.
 
 from __future__ import annotations
 
+from collections.abc import Set as AbstractSet
+
 import re
 from dataclasses import dataclass
 from decimal import Decimal
@@ -1075,9 +1077,7 @@ def _fx_lines(
     values: dict[str, Decimal], face_lines: dict[str, tuple[int, int]]
 ) -> list[str]:
     fx = [
-        t
-        for t in face_lines
-        if t.startswith("EffectOfExchangeRateOn") and t in values
+        t for t in face_lines if t.startswith("EffectOfExchangeRateOn") and t in values
     ]
     whole = [
         t
@@ -1090,7 +1090,7 @@ def _fx_lines(
 def net_change_line(
     values: dict[str, Decimal],
     face_lines: dict[str, tuple[int, int]],
-    calc_children: set[tuple[str, str]] = frozenset(),
+    calc_children: AbstractSet[tuple[str, str]] = frozenset(),
 ) -> tuple[str, bool] | None:
     """(the statement's net-change-in-cash line, whether it includes FX). Chosen by structure: not an
     excluding-FX subtotal, then the calc parent, then the last such line before the cash roll. A line is
@@ -1107,7 +1107,11 @@ def net_change_line(
     candidates = [t for t in named if not any(p in t for p in parts)] or named
     if not candidates:
         return None
-    parents = {p for p, c in calc_children if c in candidates or c.startswith("EffectOfExchangeRateOn")}
+    parents = {
+        p
+        for p, c in calc_children
+        if c in candidates or c.startswith("EffectOfExchangeRateOn")
+    }
 
     def rank(t: str):
         return (
@@ -1150,7 +1154,7 @@ def full_net_change(
 def printed_net_change(
     values: dict[str, Decimal],
     face_lines: dict[str, tuple[int, int]],
-    calc_children: set[tuple[str, str]] = frozenset(),
+    calc_children: AbstractSet[tuple[str, str]] = frozenset(),
 ) -> Decimal | None:
     """The net change including FX that one column prints: its including-FX line, else its excluding-FX line, plus
     its FX line when the column prints one. None when it has no net-change line or its FX line cannot be added."""
@@ -1163,14 +1167,14 @@ def printed_net_change(
     fx = _fx_lines(values, face_lines)
     printed = any(values.get(t) for t in face_lines if _FX_LINE.match(t))
     return full_net_change(
-        values[line], printed, sum(values[t] for t in fx) if fx else None
+        values[line], printed, sum((values[t] for t in fx), Decimal(0)) if fx else None
     )
 
 
 def cash_tie(
     values: dict[str, Decimal],
     face_lines: dict[str, tuple[int, int]],
-    calc_children: set[tuple[str, str]] = frozenset(),
+    calc_children: AbstractSet[tuple[str, str]] = frozenset(),
 ) -> Decimal | None:
     """The printed net change in cash of one column, when that column ties to it: the three section totals, FX, and any
     other line printed on the same cash-flow statement between the last section total and the net-change line (ruling

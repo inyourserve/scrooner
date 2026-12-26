@@ -388,9 +388,7 @@ def _record_w10_dry_run(
     )
 
 
-def _source_holds(
-    conn: psycopg.Connection, company_id: int
-) -> derived_vintage.Source:
+def _source_holds(conn: psycopg.Connection, company_id: int) -> derived_vintage.Source:
     with conn.cursor() as cur:
         cur.execute("select cik from core.company where id = %s", (company_id,))
         row = cur.fetchone()
@@ -463,7 +461,9 @@ def _year_values(facts: dict, inputs: list, end) -> dict[str, Decimal]:
     """data point -> the served FY figure of the year ending `end`."""
     out = {}
     for name, concept_id, _role, _is_instant in inputs:
-        for period_id, (value, _ids) in facts["by_period_id"].get(concept_id, {}).items():
+        for period_id, (value, _ids) in (
+            facts["by_period_id"].get(concept_id, {}).items()
+        ):
             start, stop, label = facts["periods"][period_id]
             if label == "FY" and stop == end:
                 out[derived_vintage.base_name(name)] = value
@@ -674,7 +674,10 @@ def calculate_for_company(
                         end, start, value, source_holds, cash_facts, fiscal_period
                     )
                     if value is None:
-                        null_reason, badge = f"{derived_vintage.NOT_VERIFIED}: {badge}", None
+                        null_reason, badge = (
+                            f"{derived_vintage.NOT_VERIFIED}: {badge}",
+                            None,
+                        )
                     elif badge and badge.startswith(derived_vintage.CITED_BADGE):
                         source_fact_ids = []  # the badge cites the FSN face line; no core.fact row is behind the figure
                 value, null_reason = derived_vintage.apply(
