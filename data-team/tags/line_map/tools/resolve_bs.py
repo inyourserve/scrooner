@@ -210,6 +210,37 @@ def drop_combined_members(cls):
     return out
 
 
+# a face line of its own for the redeemable class: 'Class A ordinary shares subject to possible redemption, 17,250,000 shares ...'
+REDEEMABLE_LINE = re.compile(r'(?i)^(?!.*\bpreferred\b)(?=.*\b(?:class a|ordinary shares?|common stock|common shares?)\b).*\bsubject to (?:possible )?redemption\b')
+COMBINED_LINE = re.compile(r'(?i)\b(?:and|including)\b[^,;]*\b(?:deficit|equity|liabilit|preferred)|\bnot subject\b|\btotal\b')
+
+
+def redeemable_parts(f, cls):
+    """Ruling 2026-12-26 (temporary equity as printed, ASC 480-10-S99): when the face prints the redeemable common shares on a
+    line of their own, their count (TemporaryEquitySharesOutstanding by class, balance-sheet parenthetical) is part of the shares
+    outstanding of all economic classes. A class whose permanent count is not below it already holds them; nothing is added for
+    a face that combines the line, or a filing that tags no share count (the redeemable-common hold then stays)."""
+    lines = [s.split('|') for s in (f.get('lines') or '').split('~')]
+    if not any(len(x) > 7 and x[0] == 'BS' and not x[3].endswith('Abstract') and REDEEMABLE_LINE.search(x[7]) and not COMBINED_LINE.search(x[7]) for x in lines):
+        return {}
+    out = collections.OrderedDict()
+    for s in (f.get('cpv') or '').split('~'):
+        x = s.split('|')
+        if len(x) != 6 or x[2] != 'TemporaryEquitySharesOutstanding' or x[5] in ('', None): continue
+        m = CLASS_SEG.findall(x[4]); other = re.sub(r'ClassOfStock=[A-Za-z0-9_]+;?', '', x[4]).strip()
+        if len(m) > 1 or other or (m and EQ_STOP.search(m[0])) or D(x[5]) <= 0: continue
+        ax = re.search(r'(\w*ClassOfStock)=', x[4])
+        k = f'{ax.group(1)}={m[0]}' if m else ''   # '' : the line's undimensioned count
+        # a permanent class at least as large may already hold the redeemable shares (5030: OrdinaryShares 31,266,667 includes the
+        # 23,000,000; 3445: CommonClassA 21,620,559 includes 15,870,561): nothing is added and the hold stays
+        if any(v >= D(x[5]) for v, _ in cls.values()): continue
+        # one count filed under two members of the same class (HVMC: CommonClassA and OrdinarySharesSubjectToPossibleRedemption...) is one count
+        if any(v == D(x[5]) for v, _ in out.values()): continue
+        out.setdefault(k, (D(x[5]), f"R{x[0]}.htm:{x[1]}"))
+    if '' in out and len(out) > 1: del out['']   # an undimensioned total beside its classes is not a further class
+    return out
+
+
 def shares(f, notes, bsby):
     und = notes.get('CommonStockSharesOutstanding')
     if und is not None:
@@ -262,9 +293,14 @@ def shares(f, notes, bsby):
     cls = collections.OrderedDict((k, v) for k, v in cls.items() if k.split('=', 1)[1] not in noneco)
     cls = drop_combined_members(cls)
     if cls:
-        return dict(status='component_sum' if len(cls) > 1 else 'mapped', value=sum(v for v, _ in cls.values()),
-                    nodes='; '.join(f"CommonStockSharesOutstanding[{k}]={v} [{r}]" for k, (v, r) in cls.items()),
-                    why=f"class sum over ClassOfStock members of the balance-sheet parenthetical ({len(cls)} classes)", rule='class_sum')
+        temp = redeemable_parts(f, cls)
+        parts = [(f"CommonStockSharesOutstanding[{k}]", v, r) for k, (v, r) in cls.items()] \
+            + [(f"TemporaryEquitySharesOutstanding[{k}]" if k else 'TemporaryEquitySharesOutstanding', v, r) for k, (v, r) in temp.items()]
+        return dict(status='component_sum' if len(parts) > 1 else 'mapped', value=sum(v for _, v, _ in parts),
+                    nodes='; '.join(f"{n}={v} [{r}]" for n, v, r in parts),
+                    why=f"class sum over ClassOfStock members of the balance-sheet parenthetical ({len(cls)} classes)"
+                        + (f", plus {len(temp)} redeemable class(es) the face prints on their own temporary-equity line" if temp else ''),
+                    rule='class_sum')
     # open-shown queue 2026-11-16 (ABT, COP, CVX, WFC, LIN): the parenthetical prints shares ISSUED and TREASURY shares, not outstanding:
     # outstanding = issued - treasury, same parenthetical and column (ruling C2, derived_not_printed). CVX FY2022 2,442,676,580 -
     # 527,460,237 = 1,915,216,343 = CVX's own equity-statement outstanding fact; LIN FY2022 552,012,862 - 59,555,235 = 492,457,627 likewise

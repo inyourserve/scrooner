@@ -84,10 +84,12 @@ def sum_includes_redeemable(
         return False
     count = getattr(signal, "shares", None)
     for name, value in parts:
-        member = name.partition("[")[2]
+        element, _, member = name.partition("[")
         if (
-            member
-            and _REDEEMABLE_MEMBER.search(member)
+            (
+                element == SHARES_TAG  # the temporary-equity line's own count
+                or (member and _REDEEMABLE_MEMBER.search(member))
+            )
             and not _NOT_REDEEMABLE_MEMBER.search(member)
             and value > 0
             and (count is None or value == count)
@@ -122,7 +124,7 @@ def signal_at(facts: Iterable[Fact], sic: str | None, d: date) -> str | None:
             once[(tag, seg)] = max(once.get((tag, seg), val), val)
     shares_undim = Decimal(0)
     shares_pref = Decimal(0)
-    shares_common = Decimal(0)
+    common: set[Decimal] = set()  # one count filed under two member names is one count (HVMC 23,000,000)
     amount = Decimal(0)
     for (tag, seg), val in once.items():
         if tag == SHARES_TAG:
@@ -131,11 +133,12 @@ def signal_at(facts: Iterable[Fact], sic: str | None, d: date) -> str | None:
             elif _PREFERRED.search(seg):
                 shares_pref += val
             elif _COMMON_MEMBER.search(seg) and not _NOT_COMMON_MEMBER.search(seg):
-                shares_common += val
+                common.add(val)
         elif tag in AMOUNT_TAGS and not seg:
             amount = max(amount, val)
     if not blank_check:
         return None
+    shares_common = sum(common, Decimal(0))
     if shares_common > 0:
         return Signal(
             f"{SHARES_TAG} {shares_common:,} (common class member) at {d}",
