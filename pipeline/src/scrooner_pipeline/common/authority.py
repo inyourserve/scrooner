@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal
 from typing import Any, TypeVar
 
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
@@ -421,3 +422,76 @@ def statement_filing(
     return load_face_indexes(conn, [company_id])[company_id].statement_filing(
         stmt, start, end, period_type
     )
+
+
+def load_interim_face(
+    conn: Any, accessions: set[str]
+) -> dict[
+    str, tuple[dict[str, str], set[tuple[str, str]], dict[tuple[str, date], Decimal]]
+]:
+    """accession of a 10-Q -> ({tag: label} of its balance-sheet lines, parentheticals excluded; its ADDING calc arcs;
+    {(tag, ddate): undimensioned USD value of those lines}), the evidence of X251. Other forms and filings the FSN store
+    does not hold are absent. Empty before the FSN store exists."""
+    if (
+        not accessions
+        or conn.execute("select to_regclass('fsn.line')").fetchone()[0] is None
+    ):
+        return {}
+    ids = dict(
+        conn.execute(
+            "select id, accession from fsn.filing where accession = any(%s) and form like '10-Q%%'",
+            (sorted(accessions),),
+        ).fetchall()
+    )
+    out: dict[str, Any] = {}
+    tag_ids: set[int] = set()
+    for fid, tag_id, tag, label in conn.execute(
+        """
+        select l.filing_id, t.id, t.tag, l.plabel from fsn.line l join fsn.tag t on t.id = l.tag_id
+        where l.filing_id = any(%s) and l.stmt = 'BS' and not l.inpth
+        """,
+        (list(ids),),
+    ).fetchall():
+        out.setdefault(ids[fid], ({}, set(), {}))[0][tag] = label or ""
+        tag_ids.add(tag_id)
+    for fid, parent, child in conn.execute(
+        """
+        select a.filing_id, p.tag, c.tag from fsn.calc_arc a
+        join fsn.tag p on p.id = a.parent_tag_id join fsn.tag c on c.id = a.child_tag_id
+        where a.filing_id = any(%s) and a.weight > 0
+        """,
+        (list(ids),),
+    ).fetchall():
+        if ids[fid] in out:
+            out[ids[fid]][1].add((parent, child))
+    for fid, tag, ddate, value in conn.execute(
+        """
+        select v.filing_id, t.tag, v.ddate, v.value from fsn.value v join fsn.tag t on t.id = v.tag_id
+        where v.filing_id = any(%s) and v.tag_id = any(%s) and v.dim_id = 0 and v.qtrs = 0 and v.iprx = 0
+          and v.uom = 'USD' and coalesce(v.coreg, '') = '' and v.value is not null
+        """,
+        (list(ids), list(tag_ids)),
+    ).fetchall():
+        if ids[fid] in out and tag in out[ids[fid]][0]:
+            out[ids[fid]][2][(tag, ddate)] = Decimal(value)
+    return out
+
+
+def load_instant_fact_ids(
+    conn: Any, accessions: set[str], tags: set[str]
+) -> dict[tuple[str, str, date], tuple[int, Decimal]]:
+    """(accession, tag, instant date) -> (core.fact id, value) of the authoritative facts (lineage of an X251 part)."""
+    if not accessions or not tags:
+        return {}
+    return {
+        (acc, tag, end): (fid, Decimal(value))
+        for acc, tag, end, fid, value in conn.execute(
+            """
+            select fl.accession_number, c.tag, p.end_date, f.id, f.value
+            from core.filing fl join core.fact f on f.filing_id = fl.id
+            join core.concept c on c.id = f.concept_id join core.period p on p.id = f.period_id
+            where fl.accession_number = any(%s) and c.tag = any(%s) and f.is_authoritative and p.period_type = 'instant'
+            """,
+            (sorted(accessions), sorted(tags)),
+        ).fetchall()
+    }

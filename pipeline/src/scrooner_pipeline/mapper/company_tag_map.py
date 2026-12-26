@@ -55,10 +55,13 @@ from scrooner_pipeline.common.authority import (
     face_column_eligible,
     absent_part_is_zero,
     load_calc_parents,
+    load_instant_fact_ids,
+    load_interim_face,
     load_calc_ties,
     load_face_indexes,
     latest_complete_filing,
 )
+from scrooner_pipeline.common import debt_perimeter as dp
 from scrooner_pipeline.common import instance_facts
 from scrooner_pipeline.mapper.per_share_scale import scale_error_cell_indexes
 from scrooner_pipeline.common.polarity import apply_polarity, flip_note
@@ -68,6 +71,7 @@ from scrooner_pipeline.common.company_rules import parse_cell_holds
 from scrooner_pipeline.common.fsn_dates import era_holds, fsn_end_matches
 from scrooner_pipeline.common.rule_flags import ON, rule_mode
 from scrooner_pipeline.fsn_store.checks import tol_of
+from scrooner_pipeline.proof.fsn import fsn_ddate
 from scrooner_pipeline.proof.prove import DETECTOR_VERSION
 from scrooner_pipeline.proof.rules import row_holds_disagree
 
@@ -950,6 +954,60 @@ def _check_components(
     return None
 
 
+def _interim_face_parts(
+    comps: list[tuple[MapRow, Fact]],
+    concept_id: int,
+    end: date,
+    interim_face: dict[str, tuple],
+    interim_facts: dict[tuple[str, str, date], tuple[int, Decimal]],
+) -> list[tuple[MapRow, Fact]] | None:
+    """X251: the debt lines the 10-Q's own balance sheet prints in the cell's column that the map's parts miss
+    (common/debt_perimeter.face_debt_lines_outside_claim). [] when the sum is not read from a 10-Q; None when a printed
+    line has no authoritative fact (the total would be known to be short)."""
+    first = comps[0][1]
+    if first.accession not in interim_face or any(
+        f.source != "sec_api" for _, f in comps
+    ):
+        return []
+    labels, arcs, values = interim_face[first.accession]
+    ddate = fsn_ddate(end)
+    column = {t: v for (t, d), v in values.items() if d == ddate}
+    out = []
+    for tag in dp.face_debt_lines_outside_claim(
+        [str(r.tag) for r, _ in comps], labels, arcs, column
+    ):
+        fact = interim_facts.get((first.accession, tag, end))
+        if fact is None:
+            return None
+        row = MapRow(
+            "us-gaap",
+            tag,
+            "BS",
+            "component",
+            None,
+            concept_id,
+            1,
+            date.min,
+            None,
+            serve_note=f"X251: '{labels[tag]}' ({tag}) printed on the 10-Q balance sheet",
+        )
+        out.append(
+            (
+                row,
+                Fact(
+                    fact[1],
+                    fact[0],
+                    end,
+                    False,
+                    first.filing_id,
+                    first.accession,
+                    first.filed,
+                ),
+            )
+        )
+    return out
+
+
 def _face_lines_of_one_filing(
     comps: list[tuple[MapRow, Fact]], arcs: dict[str, set[tuple[str, str]]]
 ) -> bool:
@@ -1277,6 +1335,8 @@ def build_cells(
     face: FaceIndex | None = None,
     ties: dict[tuple[str, str], list[tuple[date, int, bool]]] | None = None,
     calc_parents: dict[str, set[str]] | None = None,
+    interim_face: dict[str, tuple] | None = None,
+    interim_facts: dict[tuple[str, str, date], tuple[int, Decimal]] | None = None,
 ) -> tuple[list[dict], dict]:
     """Pure core: map rows + facts + calc evidence -> canonical cells. concept_info: id -> (name, statement).
     vintages: every authoritative filing's print of the component tags (sec_api), so a sum whose parts' latest
@@ -1496,6 +1556,14 @@ def build_cells(
         if reason and not needs_tie:
             hold(key, reason)
             continue
+        if _base(pname) == "total_debt" and key[1] in periods:
+            added = _interim_face_parts(
+                c, key[0], periods[key[1]][1], interim_face or {}, interim_facts or {}
+            )
+            if added is None:
+                hold(key, "component_without_authoritative_fact")
+                continue
+            c = c + added
         cells.append(
             {
                 "canonical_concept_id": key[0],
@@ -2220,6 +2288,17 @@ def resolve_for_company(
         for f in fs
     }
     arcs, dcml = load_calc_evidence(conn, accessions)
+    # X251: the 10-Q balance sheets, only when the map sums total_debt from parts
+    interim_face: dict[str, tuple] = {}
+    if any(
+        r.decision == "component"
+        and _base(concept_info.get(r.parent_concept_id or -1, ("",))[0]) == "total_debt"
+        for r in rows
+    ):
+        interim_face = load_interim_face(conn, accessions)
+    interim_facts = load_instant_fact_ids(
+        conn, set(interim_face), {t for ev in interim_face.values() for t in ev[0]}
+    )
     no_auth = _load_no_authoritative(conn, company_id, used)
     cells, stats = build_cells(
         rows,
@@ -2240,6 +2319,8 @@ def resolve_for_company(
             company_id,
             [str(r.tag) for r in rows if r.decision == "component" and r.tag],
         ),
+        interim_face=interim_face,
+        interim_facts=interim_facts,
     )
     from scrooner_pipeline.mapper import structural_direct as sd
 

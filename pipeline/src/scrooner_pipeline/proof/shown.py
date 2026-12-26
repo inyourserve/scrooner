@@ -11,6 +11,7 @@ structure (proof/fsn.py), so a and b are tied to the same document.
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -23,11 +24,13 @@ from scrooner_pipeline.common.authority import (
     face_column_eligible,
     load_face_indexes,
     absent_part_is_zero,
+    load_interim_face,
     latest_complete_filing,
     latest_eligible,
     load_calc_parents,
     load_calc_ties,
 )
+from scrooner_pipeline.common import debt_perimeter as dp
 from scrooner_pipeline.common import filer_xbrl_errors as fxe
 from scrooner_pipeline.common import fsn_dropped_facts as fdf
 from scrooner_pipeline.common.fsn_dates import era_holds, fsn_end_matches
@@ -863,6 +866,44 @@ def derived_and_source(
     return derived, accession, derived != before or accession != was
 
 
+def claim_with_interim_face_debt(
+    claim: Claim | None,
+    name: str,
+    accession: str | None,
+    end: date,
+    evidence: dict[str, tuple],
+) -> tuple[Claim | None, tuple[str, ...]]:
+    """Rule interim_face_debt (X251): a total_debt component claim read from a 10-Q also holds the debt lines that
+    balance sheet prints in the cell's column (common/debt_perimeter.face_debt_lines_outside_claim, the mapper's
+    decision), and the tags added."""
+    if (
+        claim is None
+        or claim.kind != "component"
+        or name.removesuffix("_resolved") != "total_debt"
+        or accession not in evidence
+    ):
+        return claim, ()
+    labels, arcs, values = evidence[accession]
+    ddate = fsn_ddate(end)
+    added = tuple(
+        dp.face_debt_lines_outside_claim(
+            [t for _s, t in claim.parts],
+            labels,
+            arcs,
+            {t: v for (t, d), v in values.items() if d == ddate},
+        )
+    )
+    if not added:
+        return claim, ()
+    stmts = claim.part_stmts + ("BS",) * len(added) if claim.part_stmts else ()
+    return (
+        replace(
+            claim, parts=claim.parts + tuple((1, t) for t in added), part_stmts=stmts
+        ),
+        added,
+    )
+
+
 def load_shown(
     conn: psycopg.Connection, company_id: int, *, floor: date = HISTORY_FLOOR
 ) -> list[Shown]:
@@ -927,6 +968,23 @@ def load_shown(
             for fid, tag, acc, fdate, der, fval, pstart, pend in cur.fetchall():
                 facts[fid] = (tag, acc, fdate, bool(der), Decimal(fval))
                 fact_period[fid] = (pstart, pend)
+    # rule interim_face_debt (X251): balance sheets of the 10-Qs total_debt cells are read from, one read
+    interim_face = (
+        load_interim_face(
+            conn,
+            {
+                a
+                for r in rows
+                if r[0].removesuffix("_resolved") == "total_debt"
+                for a in [facts[f][1] for f in (r[6] or []) if f in facts]
+                + [fsn_facts[v][1] for v in (r[8] or []) if v in fsn_facts]
+                if a
+            },
+        )
+        if any(r[1] == "component" and r[5] == "total_debt_resolved" for r in map_rows)
+        or any(r[1] == "component" and r[5] == "total_debt" for r in map_rows)
+        else {}
+    )
     out: list[Shown] = []
     filing_checks = load_filing_checks(conn, company_id)
     face = load_face_indexes(conn, [company_id])[company_id]
@@ -1028,6 +1086,10 @@ def load_shown(
             auth_accs = {only} if only else set()
         claim = claim_for(
             map_rows, name, end, por_by.get(accession) if accession else None
+        )
+        # rule interim_face_debt (X251): the 10-Q's own face debt lines are parts of its total_debt
+        claim, face_debt_added = claim_with_interim_face_debt(
+            claim, name, accession, end, interim_face
         )
         # rule 1: the parts of a component claim the cell's own filing omits on its face while its calc parent ties
         zero_parts = tuple(
@@ -1159,6 +1221,7 @@ def load_shown(
                 text_stated=ts,
                 text_stated_evidence=ts_ev,
                 authority_skips=skips,
+                face_debt_added=face_debt_added,
             )
         )
     return out

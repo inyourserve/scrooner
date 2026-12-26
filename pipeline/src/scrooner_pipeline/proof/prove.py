@@ -432,6 +432,8 @@ class Shown:
     # value, why) with why coarser_print (ruling 15: the finer figure wins), filer_scale (a per-share copy 10^3/10^6 too
     # large) or sub_line (the copy's tag is a calc child of another copy of the cell in that filing: PFE 'Product revenues')
     authority_skips: tuple[tuple[str, str, str], ...] = ()
+    # rule interim_face_debt (X251): 10-Q balance-sheet debt lines added to the claim
+    face_debt_added: tuple[str, ...] = ()
 
 
 @dataclass

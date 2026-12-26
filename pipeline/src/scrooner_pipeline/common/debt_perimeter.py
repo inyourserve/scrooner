@@ -19,7 +19,7 @@ current line plus a face noncurrent line add up to it (VST FY2022: 38 + 11,933 =
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from decimal import Decimal
 
 # evidence kind -> flag text the resolver writes (and the proof matches)
@@ -99,3 +99,84 @@ def current_inside_total(
     """The face current line is inside `total` (a figure including current maturities): current plus one face
     noncurrent line equals it within `tol`."""
     return any(abs(current + n - total) <= tol for n in noncurrent)
+
+
+_LEASE_PART = re.compile(r"^(FinanceLeaseLiability|CapitalLeaseObligations)")
+# X251: a debt line printed on an interim filing's own balance sheet is a total_debt component of that period, whether or
+# not the year-end 10-K (where a revolver is often zero and has no line) put its element in the company's map.
+_LIABILITY_TOTALS = frozenset(
+    {
+        "Liabilities",
+        "LiabilitiesCurrent",
+        "LiabilitiesNoncurrent",
+        "LiabilitiesAndStockholdersEquity",
+    }
+)
+_DEBT_CAPTION = re.compile(
+    r"(?i)\b(debt|borrowings?|revolving|lines? of credit|credit (facility|facilities|agreement)|notes? payable|term loans?"
+    r"|commercial paper|(senior|convertible|subordinated)( \w+){0,2} (notes?|debentures)|debentures|bonds payable"
+    r"|mortgage (notes?|loans?)|loans? payable|secured financings?)\b"
+)
+_NOT_A_DEBT_LINE = re.compile(
+    r"(?i)interest payable|accrued|accounts payable|operating lease|receivable|deposit|derivative|warrant|royalt"
+    r"|securities (sold|loaned|lending)|repurchase|federal funds|^\W*total\b|deferred (revenue|income|tax|rent|compensation)"
+    r"|income tax"
+)
+
+
+def face_debt_lines_outside_claim(
+    claimed: Iterable[str],
+    bs_labels: Mapping[str, str],
+    arcs: Iterable[tuple[str, str]],
+    values: Mapping[str, Decimal],
+) -> list[str]:
+    """Tags of the balance-sheet debt lines a component sum misses, read from the filing's structure, not a tag list.
+    `bs_labels` {tag: label} of the balance sheet, `arcs` its ADDING calc arcs, `values` {tag: value in the cell's
+    column}. A line counts when it carries a positive value, its caption names debt, it is a leaf line under a
+    liabilities total of the calc tree, and it is neither above nor below a claimed part. Nothing is added when the
+    claim holds a figure the balance sheet does not print (a note total may already hold the line); note finance
+    leases are the one note part a face line never repeats."""
+    claim = set(claimed)
+    if not claim & set(bs_labels) or any(
+        t not in bs_labels and not _LEASE_PART.match(t) for t in claim
+    ):
+        return []
+    kids: dict[str, set[str]] = {}
+    for p, c in arcs:
+        kids.setdefault(p, set()).add(c)
+
+    def below(tag: str) -> set[str]:
+        seen: set[str] = set()
+        stack = [tag]
+        while stack:
+            for c in kids.get(stack.pop(), ()):
+                if c not in seen:
+                    seen.add(c)
+                    stack.append(c)
+        return seen
+
+    liabilities = set().union(*(below(t) for t in _LIABILITY_TOTALS))
+    under_claim = set().union(*(below(t) for t in claim))
+    noted_lease = any(t not in bs_labels for t in claim)
+    out = []
+    for tag, label in sorted(bs_labels.items()):
+        if (
+            tag in claim
+            or tag in _LIABILITY_TOTALS
+            or tag in under_claim
+            or tag not in liabilities
+        ):
+            continue
+        if (
+            values.get(tag, Decimal(0)) <= 0
+            or not _DEBT_CAPTION.search(label)
+            or _NOT_A_DEBT_LINE.search(label)
+        ):
+            continue
+        children = below(tag)
+        if children & (set(bs_labels) | claim):
+            continue
+        if noted_lease and re.search(r"(?i)\blease", label):
+            continue
+        out.append(tag)
+    return out

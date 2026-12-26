@@ -117,9 +117,17 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # resolver_beats_combined v7 (load_shown reads source fact periods). Outside their owners only the call sites and the
 # Shown.computed_source field changed; no verdict a rule does not select.
 # 2026-12-26 (merge of the two re-pins above): the combined tree of both; same floor, no new rule.
-PINNED_HASH = "aa124126f707f8e1dfb44e56093eb71feef31e3fb23cf59dc99fe020fe153b39"
+# 2026-12-26 (X251): re-pinned at the same floor and reviewed rule versions. New rule interim_face_debt v1 (legacy_version 0;
+# owns face_debt_lines_outside_claim, load_interim_face and claim_with_interim_face_debt) and resolver_beats_combined v8
+# (load_shown calls them). Outside the owners: constants, load_instant_fact_ids (mapper lineage, no verdict), the
+# Shown.face_debt_added field. Only a total_debt component claim of a 10-Q missing a printed debt line changes verdict.
+PINNED_HASH = "347ba13d46ccd53b86eefdb36e9a0ccd6261c67d3794531c10a8b0e979b26239"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "interim_face_debt": (
+        1,
+        "4d17be2695446f6e1361520225414a31d03f566cf0a2e4d508cdd6599ba57a81",
+    ),
     "filer_calc_omits_face_line": (
         1,
         "ee71d801e8893272f9f05556654ffba49978c9acc25942080131d5aaaea0b725",
@@ -185,8 +193,8 @@ RULE_PINS = {
         "749f4d585ca3f87988255c6e2fc9720f404403f8192015a983e7480ea6eef2f7",
     ),
     "resolver_beats_combined": (
-        7,
-        "0b7b97499dad3fbbc5b4e8bbef277ac703b058b6a02c37ad3e7fff23b5846afd",
+        8,
+        "0cfe5a2a62c5742d5feee1b03e0a0df5e4f04540644cf4b94af835992b632b30",
     ),
     "authority_tag_sum": (
         2,
@@ -238,6 +246,7 @@ RULE_PINS = {
 # So a bump is not done when this pin is re-set: it is done when the re-prove has run (the component_parts v1->v3 bumps
 # left ~460 PROVEN cells reported as missing proof, open shown 1,485 -> 1,648, values unchanged).
 RULE_VERSIONS = {
+    "interim_face_debt": 1,
     "prior_quarter_vintage": 1,
     "equity_statement_column": 1,
     "quarter_from_ytd": 1,
@@ -263,7 +272,7 @@ RULE_VERSIONS = {
     "perimeter": 3,
     "identities": 1,
     "component_sum_authority": 3,
-    "resolver_beats_combined": 7,
+    "resolver_beats_combined": 8,
     "authority_tag_sum": 2,
     "authority_copy_role": 3,
     "printed_zero_note": 1,
