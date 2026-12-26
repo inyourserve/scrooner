@@ -13,7 +13,7 @@ Per canary the state is four numbers, read the same way before and after:
                        no file = 0; after: publish_c<id>/open-shown.csv of the canary flow run's artifact flow-<id>)
   self_check_fail      of those rows, the ones with work = verifier_check (cells the verifier self-check opened)
   draw_check_mismatch  of those, the ones whose reason is the draw checker's ("verifier self-check draw_check:")
-  certified            before: verifier_certified = yes in data-team/strategy/top100-coverage-summary.csv on main;
+  certified            before: verifier_certified = yes (or stale) in data-team/strategy/top100-coverage-summary.csv on main;
                        after: VERIFIER_CERTIFIED on the company's line of the run's flow_results.tsv. Both come from the
                        coverage export, which applies certification/cert_state.py; no rule of its own here
 A canary regresses when a number goes up, when it loses certified, when its flow line carries a certified-guard
@@ -114,7 +114,8 @@ def snapshot(canaries: list[dict], repo: Path, base: str, head: str) -> dict:
     summ = repo / SUMMARY
     if summ.exists():
         for r in read_csv_rows(summ):
-            certified[r.get("company_id", "")] = (r.get("verifier_certified") or "") == "yes"
+            # "stale" = a yes the last full export did not refresh (top100_coverage_merge): still certified before
+            certified[r.get("company_id", "")] = (r.get("verifier_certified") or "") in ("yes", "stale")
     comp = {}
     for c in canaries:
         f = repo / OPEN_SHOWN / f"{c['ticker']}.csv"
