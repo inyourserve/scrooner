@@ -2231,22 +2231,22 @@ def cf_da_impairment(f, period, claim, column_facts):
     return 'equal' if claim in figures else 'unverified'
 
 
-_FACE_NODE_REF = re.compile(r'(\w+)=-?[\d.]+ \[R(\d+)\.htm:(\d+)')
+_FACE_NODE_REF = re.compile(r'(\w+)=-?[\d.]+ \[R(\d+)\.htm(?::(\d+))?')
 
 
 def face_da_impairment(r, f, value, period, column_facts):
     """The same for a D&A cell read off a statement line: its own line (by node, else by tag) names impairment, or its figure is
     that of a cash-flow line that does. 'unverified' when neither the filing nor the line is there to read."""
     names = resolve_cf._cell_rules().da_line_names_impairment
-    nodes = r.get('nodes') or ''
-    refs = _FACE_NODE_REF.findall(nodes) or [(t, '0', '0') for t in (r.get('tags') or '').split('+') if t]
+    bare = lambda x: re.sub(r'\[[A-Za-z]+=\w+\]', '', x or '')   # a member qualifier (KHC '[Scenario=Successor]')
+    refs = _FACE_NODE_REF.findall(bare(r.get('nodes'))) or [(t, '0', '0') for t in bare(r.get('tags')).split('+') if t]
     combined = [x.replace('%2C', ',') for x in re.findall(r'combined:([^;]*)', r.get('flags') or '')]
     if any(names('', t) for t, _, _ in refs) or any(names(x, '') for x in combined): return 'equal'
     if not f: return 'unverified'
     L = resolve_cf.parse(f)[0]
     found = False
     for tag, rep, ln in refs:
-        own = [l for l in L if l['tag'] == tag and (l['rep'], l['ln']) == (int(rep), int(ln))] or [l for l in L if l['tag'] == tag]
+        own = [l for l in L if l['tag'] == tag and (l['rep'], l['ln']) == (int(rep), int(ln or 0))] or [l for l in L if l['tag'] == tag]
         found = found or bool(own)
         if any(names(l['lb'], l['tag']) for l in own): return 'equal'
     if not found: return 'unverified'

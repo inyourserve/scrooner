@@ -467,6 +467,10 @@ def test_x243_a_statement_line_is_judged_by_its_own_label():
     f, row = face_cell('a', '2024-12-31', 5 * M, 'Depreciation and amortization', DDA)
     assert guard((f, row), impairments={})['value'] == 5 * M
     assert 'x243_impairment_unverified' in ra.apply_da_note_check([row], [], {}, {}, {}, {}, {}, {})[0]['flags']
+    # a node without a line number, and a member qualifier, still find the line (GM, KHC)
+    for nodes in (f'{DDA}={5 * M} [R7.htm]', f'{DDA}[Scenario=Successor]={5 * M} [R7.htm:9]'):
+        f, row = face_cell('a', '2024-12-31', 5 * M, 'Depreciation and amortization', DDA, nodes=nodes, tags='')
+        assert guard((f, row), impairments={})['value'] == 5 * M, nodes
 
 
 # ---- X242 combined and other-receivables filters
