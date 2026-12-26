@@ -204,7 +204,7 @@ def registry_rows(root: Path = ROOT) -> list[Row]:
     return out
 
 
-_SCOPE = re.compile(r"^- withdrawal scope: `(cells|company)`$", re.MULTILINE)
+_SCOPE = re.compile(r"^- withdrawal scope: `(cells|company|none)`$", re.MULTILINE)
 _REASON = re.compile(r"^- withdrawal reason: `([a-z_]+)`", re.MULTILINE)
 _CELL = re.compile(
     r"^- withdraw cell: `([a-z0-9_]+)\|(\d{4}-\d{2}-\d{2})\|([A-Z]+)`$", re.MULTILINE
@@ -261,12 +261,17 @@ def regression_rows(root: Path = ROOT) -> list[Row]:
             or day < reg["date"]
         ):
             continue
-        reason = "RECHECK_REGRESSION"
-        cells: list[tuple[str, str, str]] = []
+        reason, affected = "RECHECK_REGRESSION", 1
+        done = "the whole certificate withdrawn"
         if (t, sha) in legacy:
             f = legacy[(t, sha)]
         elif plan is not None:
-            _scope, reason, cells = plan
+            scope, reason, cells = plan
+            if scope == "cells":
+                affected, done = len(cells), f"{len(cells)} cell(s) withdrawn"
+            elif scope == "none":
+                affected = len(registry_check.UNCOVERED_CELL.findall(text))
+                done = f"{affected} shown cell(s) without a certificate, none withdrawn"
         rel = f"{REGRESSIONS}/{f.name}"
         out.append(
             Row(
@@ -274,15 +279,10 @@ def regression_rows(root: Path = ROOT) -> list[Row]:
                 kind="CENSUS_FAIL",
                 cell_key=f"{t}|{reason}",
                 root_cause_family=f"cert_withdrawal:{reason}",
-                cells_affected=len(cells) or 1,
+                cells_affected=affected,
                 owner_lane="approver",
                 ticker=t,
-                detail=f"weekly certified re-check {day}: {reason}, "
-                + (
-                    f"{len(cells)} cell(s) withdrawn"
-                    if cells
-                    else "the whole certificate withdrawn"
-                ),
+                detail=f"weekly certified re-check {day}: {reason}, {done}",
                 source_sha=sha,
                 source_path=rel,
                 evidence_locator=rel,

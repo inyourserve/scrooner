@@ -1004,6 +1004,28 @@ def test_a_changed_cell_withdraws_exactly_one_certificate_and_leaves_the_company
     db.rollback()
 
 
+def test_a_regression_of_uncovered_cells_only_queues_and_withdraws_nothing(db, tmp_path):
+    cert = dl.parse(GILD, ROOT)
+    _seed(db, cert)
+    db.execute("alter table core.company add column primary_ticker text")
+    db.execute("update core.company set primary_ticker = 'GILD'")
+    db.execute("create schema if not exists ops")
+    db.execute(_sql("0135"))
+    db.commit()
+    dl.load(db, cert, apply=True)
+    root = _regression_root(tmp_path, "GILD", cert.sample_hash)
+    f = next((root / "data-team/strategy/approvals/regressions").glob("*.md"))
+    f.write_text(
+        f.read_text() + "- withdrawal scope: `none`\n- withdrawal reason: `uncovered_cells` (1)\n"
+        "- uncovered cell: `revenue|2026-12-31|FY`\n"
+    )
+    assert rc.withdraw_certificates(db, ["GILD"], True, root) == {"GILD": 0}
+    assert _statuses(db) == {"valid": 506}
+    assert db.execute("select idempotency_key from ops.exception_queue").fetchall() == [
+        (f"CERT_WITHDRAWAL|GILD|uncovered_cells|{cert.sample_hash}",)
+    ]
+
+
 def test_withdrawal_needs_a_standing_regression(tmp_path):
     with pytest.raises(ValueError, match="no standing regression"):
         rc.withdraw_certificates(None, ["GILD"], True, tmp_path)

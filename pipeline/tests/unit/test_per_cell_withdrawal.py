@@ -10,8 +10,10 @@ from pathlib import Path
 import pytest
 
 from scrooner_pipeline.certification import display_cert as dc
+from scrooner_pipeline.certification import draw_check as dck
 from scrooner_pipeline.certification import exception_queue as eq
 from scrooner_pipeline.certification import recheck as rc
+from scrooner_pipeline.certification import registry_check
 from tests.unit.test_cert_backbone import ACC, Src, _reg_row, fact, row, write
 
 PAGE, DISPLAY = 8, 11  # columns of the shared coverage header
@@ -141,8 +143,6 @@ def _fail(dp, fy):
 @pytest.mark.parametrize(
     ("certified", "current", "gate"),
     [
-        # no certified coverage to compare with
-        (None, [_cell(0)], [_fail("dp0", "2023")]),
         # a finding on no one cell
         (
             [_cell(i) for i in range(20)],
@@ -162,19 +162,81 @@ def _fail(dp, fy):
             [],
         ),
     ],
-    ids=["no_certified_file", "wildcard_finding", "new_cell", "duplicate_key"],
+    ids=["wildcard_finding", "new_cell", "duplicate_key"],
 )
 def test_an_ambiguous_kind_withdraws_the_company(certified, current, gate):
     plan = rc.plan_withdrawal(certified, _run(current, gate))
     assert (plan.scope, plan.reason) == ("company", "certified_cell_wrong")
 
 
-def test_a_certificate_whose_coverage_file_does_not_match_is_ambiguous(tmp_path):
-    reg, exp, _ = _company(tmp_path, _rows(), _rows(dp5={PAGE: ""}, dp3={VALUE: "101"}))
-    # no longer the certified bytes: read as certified, both failing cells would look merely changed
-    write(tmp_path / "certified.csv", _rows(dp5={VALUE: "999"}))
+@pytest.mark.parametrize(
+    "damage", ["hash_differs", "coverage_missing", "certificate_missing"]
+)
+@pytest.mark.parametrize("fails", [False, True])
+def test_certified_cells_that_cannot_be_read_are_an_error_and_withdraw_nothing(
+    tmp_path, damage, fails
+):
+    reg, exp, _ = _company(
+        tmp_path, _rows(), _rows(dp5={PAGE: ""} if fails else {}, dp3={VALUE: "101"})
+    )
+    if damage == "hash_differs":
+        # read as certified, the failing cells would look merely changed
+        write(tmp_path / "certified.csv", _rows(dp5={VALUE: "999"}))
+    elif damage == "coverage_missing":
+        (tmp_path / "certified.csv").unlink()
+    else:
+        next((tmp_path / "certificates").iterdir()).unlink()
+    res, plan = _recheck(tmp_path, reg, exp)
+    assert (
+        res.status == "ERROR"
+        and "nothing withdrawn" in res.detail
+        and res.entry is None
+    )
+    assert plan is None and rc.exit_code([res]) == 2
+
+
+def test_a_verdict_that_is_not_pass_with_no_failing_cell_and_nothing_changed_withdraws_the_company():
+    cells = [_cell(i) for i in range(20)]
+    run = _run(cells)
+    run.auto = [dck.AutoCheck("dp0", "2023", dck.NEEDS_READ, "m", None, "pending")]
+    assert run.verdict == "REVIEW" and not rc._failing_keys(run)
+    plan = rc.plan_withdrawal(cells, run)
+    assert plan is not None and (plan.scope, plan.reason) == (
+        "company",
+        "certified_cell_wrong",
+    )
+
+
+def test_a_shown_cell_without_a_certificate_is_reported_and_withdraws_nothing(tmp_path):
+    reg, exp, sha = _company(tmp_path, _rows(), _rows(21))
+    res, plan = _recheck(tmp_path, reg, exp)
+    assert res.status == "REGRESSION" and plan == ("none", "uncovered_cells", [])
+    regressions = tmp_path / "regressions"
+    assert registry_check.uncovered_cells(regressions, "T", sha) == [
+        "dp20|2023-12-31|FY"
+    ]
+    assert registry_check.uncovered_cells(regressions, "T", "0" * 64) == []
+    (r,) = eq.regression_rows(_as_repo(tmp_path))
+    assert (r.root_cause_family, r.cells_affected) == (
+        "cert_withdrawal:uncovered_cells",
+        1,
+    )
+    assert "none withdrawn" in r.detail
+    # and it is censused by the re-certification
+    assert rc.recertification(tmp_path, exp, "T", tmp_path) == (
+        sha,
+        frozenset({("dp20", "2023")}),
+    )
+
+
+def test_uncovered_cells_are_listed_beside_a_withdrawal(tmp_path):
+    cur = _rows(21, dp3={VALUE: "101"})
+    reg, exp, sha = _company(tmp_path, _rows(), cur)
     _res, plan = _recheck(tmp_path, reg, exp)
-    assert plan == ("company", "certified_cell_wrong", [])
+    assert plan == ("cells", "cells_changed", [KEY])
+    assert registry_check.uncovered_cells(tmp_path / "regressions", "T", sha) == [
+        "dp20|2023-12-31|FY"
+    ]
 
 
 @pytest.mark.parametrize(

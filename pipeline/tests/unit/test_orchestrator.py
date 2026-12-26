@@ -3866,6 +3866,15 @@ def test_certification_count_is_certified_over_the_launch_denominator(
         "awaiting_first_annual": 1,
         "excluded": 1,
     }
+    # a shown cell the weekly re-check found uncovered makes the whole certificate partial, for its own sha only
+    regressions = reg.parent / "regressions"
+    regressions.mkdir()
+    for sample, expected in (("0" * 64, (1, 1)), (sha["AAA"], (0, 2))):
+        (regressions / "AAA-2026-12-28.md").write_text(
+            f"- certified coverage sha256: `{sample}`\n- uncovered cell: `revenue|2026-12-31|FY`\n"
+        )
+        again = cohort.certification_count(lake, tmp_path)
+        assert (again["certified"], again["partial"]) == expected
     # four different numbers, so a line printing another line's count fails
     shown = {**got, "certified": 1, "partial": 2, "withdrawn": 3, "unloaded": 5}
     monkeypatch.setattr(cohort, "certification_count", lambda conn: shown)
@@ -3873,7 +3882,8 @@ def test_certification_count_is_certified_over_the_launch_denominator(
     assert orchestrator_cli.cmd_report(None, lake) == 0
     assert (
         "certified companies: 1 / 9 (launch denominator; awaiting first annual 1, excluded 1)\n"
-        "partially certified companies: 2 (some cell certificates withdrawn, not counted as certified)\n"
+        "partially certified companies: 2 (some cell certificates withdrawn or shown cells uncovered, "
+        "not counted as certified)\n"
         "withdrawn companies: 3 (every cell certificate withdrawn; awaiting re-certification)\n"
         "PASS without a loaded certificate: 5\n" in capsys.readouterr().out
     )

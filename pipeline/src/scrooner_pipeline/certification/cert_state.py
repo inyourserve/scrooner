@@ -5,7 +5,8 @@ A company's certificate stands when its latest approvals/registry.csv verdict is
 analytics.display_cell_certificate (newest certified_at, as registry_check reads it) exists, and the first 12 characters
 of that certificate's sample hash equal those of the registry row's coverage_sha256. Older sample hashes are left out: a
 re-certification leaves the replaced certificate's rows invalidated for good. Withdrawal is per cell: only a cell of the
-standing certificate that is not invalidated is still certified.
+standing certificate that is not invalidated is still certified. A company with a shown cell its certificate does not
+cover (registry_check.uncovered_cells) is partial too; the cells it does cover stay held.
 """
 
 from __future__ import annotations
@@ -50,8 +51,11 @@ def pass_coverage(registry: Path) -> dict[str, str]:
     }
 
 
-def certificate_states(conn, coverage: dict[int, str]) -> dict[int, CertState]:
-    """coverage: company_id -> coverage_sha256 of its latest PASS row. One CertState per company asked for."""
+def certificate_states(
+    conn, coverage: dict[int, str], uncovered: frozenset[int] = frozenset()
+) -> dict[int, CertState]:
+    """coverage: company_id -> coverage_sha256 of its latest PASS row. One CertState per company asked for. uncovered:
+    the company ids with a shown cell the certificate does not cover."""
     cells: dict[int, list[tuple]] = {}
     for company_id, *cell in conn.execute(
         _LATEST_CERTIFICATE_SQL, (list(coverage),)
@@ -73,7 +77,7 @@ def certificate_states(conn, coverage: dict[int, str]) -> dict[int, CertState]:
             "withdrawn"
             if not valid
             else "certified"
-            if len(valid) == len(rows)
+            if len(valid) == len(rows) and company_id not in uncovered
             else "partial"
         )
         # a quarter row (grain Q) shares (data_point, fiscal_year) with the annual cell and does not hold it

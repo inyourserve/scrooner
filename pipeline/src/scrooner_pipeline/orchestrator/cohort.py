@@ -160,12 +160,13 @@ def launch_members(conn, members: list[Member]) -> list[Member]:
 def certification_count(conn, root: Path = ROOT) -> dict[str, int]:
     """THE headline, over the launch denominator. A launch member whose latest registry.csv verdict is PASS falls in
     exactly one CertState (certification/cert_state.py, the rule the certified guard holds cells by): certified, partial,
-    withdrawn or unloaded. A PASS stays in the file after the certificate is withdrawn (31 PASS but 8 certified,
+    withdrawn or unloaded; a shown cell the weekly re-check lists as uncovered makes it partial. A PASS stays in the file after the certificate is withdrawn (31 PASS but 8 certified,
     2026-12-26). Read-only."""
     from scrooner_pipeline.certification.cert_state import (
         certificate_states,
         pass_coverage,
     )
+    from scrooner_pipeline.certification.registry_check import uncovered_cells
 
     from .certify_status import REGISTRY
 
@@ -175,13 +176,20 @@ def certification_count(conn, root: Path = ROOT) -> dict[str, int]:
     members = resolve(conn, f"1-{top}", root)
     launch = launch_members(conn, members)
     coverage = pass_coverage(root / REGISTRY)
+    passed = {
+        m.company_id: ticker
+        for m in launch
+        if (ticker := (m.ticker or "").upper()) in coverage
+    }
+    regressions = (root / REGISTRY).parent / "regressions"
     states = certificate_states(
         conn,
-        {
-            m.company_id: coverage[ticker]
-            for m in launch
-            if (ticker := (m.ticker or "").upper()) in coverage
-        },
+        {cid: coverage[t] for cid, t in passed.items()},
+        frozenset(
+            cid
+            for cid, t in passed.items()
+            if uncovered_cells(regressions, t, coverage[t])
+        ),
     )
     out = {"certified": 0, "partial": 0, "withdrawn": 0, "unloaded": 0}
     for state in states.values():
