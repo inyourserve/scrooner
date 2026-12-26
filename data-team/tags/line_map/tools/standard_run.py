@@ -54,6 +54,7 @@ def assemble(outdir):
         if r.get('fcik'): f['fcik'] = r['fcik'].zfill(10)   # the filer's cik (a predecessor's for a predecessor-window filing): the SEC path
         if cpv.get(r['a']): f['cpv'] = cpv[r['a']]
         if r.get('ties'): f['ties'] = r['ties']   # X164: the column totals checks
+        if r.get('iicalc'): f['iicalc'] = r['iicalc']   # X245
         filings.append(f)
     main = [(r['a'], r.get('vals'), r.get('mvals'), r.get('cvals'), r.get('zlines')) for r in J('notes')]
     face = [(r['a'], r.get('vals'), r.get('cvals'), r.get('clines')) for r in J('face')]

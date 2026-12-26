@@ -1390,13 +1390,6 @@ _II_ELEMENT = lambda t: bool(t) and ((PURE_II.match(t) and not NET_II.match(t)) 
 COMBINED_II_ELEMENTS = ('InterestAndOtherIncome', 'InterestAndOtherNet', 'InterestAndOtherIncomeExpenseNet', 'InterestAndDividendIncomeOperating')   # an element that names interest AND other: never proof of interest only
 
 
-def partial_interest_facts(path=None):
-    """{(accession, element)} read in the filing as only part of the interest (X245; rules/partial_interest_facts.csv)."""
-    path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'partial_interest_facts.csv')
-    with open(path, newline='') as h:
-        return {(r['accession'], r['element']) for r in csv.DictReader(h)}
-
-
 def apply_interest_split_step(rows, filings=(), notefacts=None):
     """X218 (Dhairya ruling 2026-12-25; consistent with X214, a pure source replaces a combined line, and the TKR ruling, other
     income is the non-interest lines between OI and pretax): registry order for other_income_expense_net. When the filing splits
@@ -1407,13 +1400,12 @@ def apply_interest_split_step(rows, filings=(), notefacts=None):
     served ex-interest (never over a reviewed filing read; never when interest expense is only a note fact, which would sit
     inside the line unsplit). For (b) the interest income must be inside the line: the line's label says interest or other (never
     'Gain on sale of business', HUM FY2015), and the face prints neither that element nor that amount (HUM FY2015/FY2021 'Investment
-    income' is a revenue line); without the filing's face only a label naming interest is enough. Runs last: the badge is judged on
+    income' is a revenue line; noncontrolling-interest lines aside); the filing's calculation linkbase reconciles it (X245); without the filing's face only a label naming interest is enough. Runs last: the badge is judged on
     the cells as served."""
     from scrooner_pipeline.mapper import cell_rules
+    import resolve_is
     F = {f['a']: f for f in filings}
     by = {(r.get('ticker'), str(r.get('cik')), str(r['period_end']), r['data_point']): r for r in rows if (r.get('column') or 'own') == 'own'}
-    reviewed, own_filings = partial_interest_facts(), collections.defaultdict(list)
-    for f in filings: own_filings[str(f.get('cik', '')).zfill(10)].append(f)
     for r in rows:
         if r['data_point'] != 'other_income_expense_net': continue
         flags = [x for x in (r.get('flags') or '').split(';') if x]
@@ -1451,21 +1443,14 @@ def apply_interest_split_step(rows, filings=(), notefacts=None):
                 nf = note_facts(notefacts.get(r['accession']))
                 if any(nf.get((t, 4)) is not None and abs(D(str(nf[(t, 4)]))) == abs(val(ii)) for t in COMBINED_II_ELEMENTS): continue
             if not (cell_rules.names_interest(label) or re.search(r'(?i)\bother\b', label)): continue
-            # X245: the interest part itself must be this period's and the line's interest (notes and cash-flow face)
-            el, acc = ii_nodes[0].group(1), r['accession']
-            cf = {l['tag']: l['val'] for l in face(parse(F[acc])[0], 'CF') if l['val'] is not None} if acc in F else {}
-            mine = note_facts((notefacts or {}).get(acc))
-            others = [v for (t, q), v in mine.items() if q == 4 and t != el and _II_ELEMENT(t) and t not in COMBINED_II_ELEMENTS]
-            others += [v for t, v in cf.items() if t != el and _II_ELEMENT(t) and t not in COMBINED_II_ELEMENTS]
-            end = F.get(acc, {}).get('p')
-            earlier = [note_facts((notefacts or {}).get(f['a'])).get((el, 4)) for f in own_filings[str(r.get('cik', '')).zfill(10)]
-                       if f['a'] != acc and f.get('p') != end]
-            no = cell_rules.interest_part_rejected(el, val(ii), set(cf), others, [v for v in earlier if v is not None], (acc, el) in reviewed)
-            if no:
-                r['why'] = f"{r.get('why') or ''}; X245: interest income {el} is not split out: {no}"
+            # X245: the same filing must print a breakdown that reconciles to the line, with this interest fact as one part
+            el = ii_nodes[0].group(1)
+            if not cell_rules.reconciling_breakdown(F.get(r['accession'], {}).get('iicalc'), fact, el, val(ii), tol, resolve_is.NCI_TAG.search):
+                r['why'] = f"{r.get('why') or ''}; X245: interest income {el} is not split out: the filing has no breakdown reconciling it to the printed line"
                 continue
             if r['accession'] in F:
-                if any(l['tag'] == ii_nodes[0].group(1) or (l['val'] is not None and abs(l['val']) == abs(val(ii))) for l in face(parse(F[r['accession']])[0], 'IS')): continue
+                if any(l['tag'] == ii_nodes[0].group(1) or (l['val'] is not None and abs(l['val']) == abs(val(ii)) and not resolve_is.NCI_TAG.search(l['tag']))
+                       for l in face(parse(F[r['accession']])[0], 'IS')): continue   # a noncontrolling-interest line is never that line (BCO FY2021)
             elif not cell_rules.names_interest(label): continue
             served = val(r)
             shown = served if served is not None else fact
@@ -1480,6 +1465,30 @@ def apply_interest_split_step(rows, filings=(), notefacts=None):
                      nodes=f"{sg}{line.group(2)}={line.group(3)} [{line.group(4)}]; -{ii_tag}={standard_inputs._plain(amt)} [NOTE]",
                      why=f"X218: '{label}' holds interest income, which this filing splits out ({ii_tag}); pretax - OI + IE - II ties to the line less that part (ruling 2026-12-25)")
         r['flags'] = ';'.join([x for x in flags if x != cell_rules.COMBINED_INTEREST_BADGE and not x.startswith('derived:')] + [cell_rules.INTEREST_SPLIT_BADGE])
+    return rows
+
+
+def apply_revenue_line_step(rows, filings):
+    """X250 (2026-12-26, CACC FY2015 'Other Income' 46.6 inside 'Total revenue' 825.3): a line in the revenue section or added
+    into total revenue by the filer's calc is revenue and never serves other_income_expense_net, whichever pass chose it. Every
+    cited part revenue: not_presented. Only some: the sum is not the data point, held (no_role). A cited note fact is not judged."""
+    import resolve_is
+    F, seen = {f['a']: f for f in filings}, {}
+
+    def rev(acc):
+        if acc not in seen: seen[acc] = resolve_is.revenue_lines(*parse(F[acc])) if acc in F else set()
+        return seen[acc]
+
+    for r in rows:
+        if r['data_point'] != 'other_income_expense_net' or r['status'] not in ('mapped', 'component_sum', 'combined'): continue
+        if 'filing_read' in (r.get('flags') or ''): continue   # a reviewed read is never overwritten
+        cited = re.findall(r'\[R(\d+)(?:\.htm)?:(\d+)(?:@([\d-]+))?\]', (r.get('nodes') or '').split(' | why')[0])
+        hit = [(int(rep), int(ln)) in rev(acc or r['accession']) for rep, ln, acc in cited]
+        if not any(hit): continue
+        whole = all(hit) and len(hit) == len(_split_parts((r.get('nodes') or '').split(' | why')[0].strip()))
+        r.update(status='not_presented' if whole else 'no_role', value=None,
+                 why=f"X250: the cited line is revenue (in the revenue section or added into total revenue), never other income; was: {r.get('why') or ''}")
+        r['flags'] = ';'.join(x for x in ((r.get('flags') or '').split(';') + ['revenue_line']) if x and not x.startswith('combined:'))
     return rows
 
 
@@ -4037,6 +4046,7 @@ if __name__ == '__main__':
     rows = apply_bridge_vintage(rows, filings, compfacts)   # X198 (.113): after every pass that changes a bridge cell
     rows = flag_bridge_mixed_vintage(rows)   # X199
     rows = apply_interest_split_step(rows, filings, notefacts)   # X218: last, over the served cells
+    rows = apply_revenue_line_step(rows, filings)   # X250: a revenue line is never other income, whichever pass chose it
     for r in rows:
         if str(r.get('accession', '')).startswith('BEFORE:'): r['accession'] = ''   # a year no 10-K covers and no later column printed
     keys = ['ticker', 'cik', 'accession', 'period_end', 'data_point', 'status', 'tags', 'value', 'r_page', 'nodes', 'why', 'source', 'calc_check', 'flags']

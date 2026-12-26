@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import tag_equivalence as teq
@@ -788,38 +788,66 @@ def split_from_combined_line(
     return hits[0] if len(hits) == 1 else None
 
 
-# ---- X245 (Dhairya 2026-12-26): which interest-income fact may be taken out of a combined other-income line. Only an
-# income-statement or note fact of the SAME period that is the line's interest: never a cash-flow add-back (SSII FY2024), never
-# an amount of another period (LOPE FY2014/15: a March 2013 gain tagged again with later contexts), never a part such as
-# lease-only (SSII FY2025) or securities-only interest (SHAK). A rejected cell keeps the printed line, badged combined.
-PART_ONLY_ELEMENT = re.compile(r"(?i)lease|lessor|salestype")
-
-
-def interest_part_rejected(
+# ---- X245 (Dhairya 2026-12-26): interest income is taken out of a combined other-income line ONLY when the SAME filing prints a
+# breakdown that reconciles to that line (interest + the other part(s) = the printed amount, one note table or the face). The
+# table is read from the filing's own calculation linkbase; a tagged interest-income fact alone proves nothing about what part
+# of the line it is (LOPE, SSII, SHAK: 5 wrong values, filing check 2026-12-26). No breakdown: the printed line, badged combined.
+def reconciling_breakdown(
+    arcs: str | None,
+    line: Decimal,
     element: str,
     amount: Decimal,
-    cash_flow_elements: set[str],
-    other_interest_amounts: list[Decimal],
-    other_period_amounts: list[Decimal],
-    reviewed_partial: bool,
-) -> str | None:
-    """Why this interest-income fact may not be split out of the printed line, or None. `other_interest_amounts`: the same
-    filing's other interest-income elements for the period (notes and cash-flow face). `other_period_amounts`: this element's
-    own-period amounts in the company's filings for other periods. `reviewed_partial`: a filing read found the fact covers
-    only part of the interest (rules/partial_interest_facts.csv)."""
-    if reviewed_partial:
-        return (
-            "a filing read shows the fact covers only part of the interest in the line"
-        )
-    if PART_ONLY_ELEMENT.search(element):
-        return "the element is lease-only interest"
-    if element in cash_flow_elements:
-        return "the element is a cash-flow statement add-back"
-    if abs(amount) in {abs(v) for v in other_period_amounts}:
-        return "the same amount is reported for another period, so it is not shown to be this period's"
-    if any(abs(v) > abs(amount) for v in other_interest_amounts):
-        return "the filing reports a larger interest income for the period, so the fact is only a part"
-    return None
+    tolerance: Callable[..., Decimal],
+    never_a_part: Callable[[str], object],
+) -> bool:
+    """`arcs`: 'grp|parent|child|weight|parent value|child value~...' for the calculation groups holding an interest-income
+    child (values of this filing and period; empty when none). True when, in one group, a total equal to `line` is the sum of
+    its parts (nested subtotals each summing too), one part is `element` with `amount`, and another part is nonzero. A group
+    with a `never_a_part` element (a noncontrolling-interest line) inside that total never counts."""
+    groups: dict[str, dict[str, list[tuple[str, Decimal, Decimal | None]]]] = {}
+    values: dict[tuple[str, str], Decimal] = {}
+    for item in (arcs or "").split("~"):
+        x = item.split("|")
+        if len(x) != 6:
+            continue
+        grp, parent, child, weight, pv, cv = x
+        kids = groups.setdefault(grp, {}).setdefault(parent, [])
+        kids.append((child, Decimal(weight), Decimal(cv) if cv else None))
+        if pv:
+            values[(grp, parent)] = Decimal(pv)
+
+    def walk(grp: str, node: str, seen: frozenset[str]) -> tuple[bool, int] | None:
+        """(element found, other nonzero parts) under a node whose parts sum to it, else None."""
+        kids = groups[grp][node]
+        total = sum((w * v for _, w, v in kids if v is not None), Decimal(0))
+        if abs(total - values[(grp, node)]) > tolerance(values[(grp, node)], total):
+            return None
+        found, others = False, 0
+        for child, _, v in kids:
+            if never_a_part(child):
+                return None
+            if v is None:
+                continue
+            if child == element and abs(v) == abs(amount):
+                found = True
+                continue
+            if child in groups[grp] and child not in seen and (grp, child) in values:
+                below = walk(grp, child, seen | {child})
+                if below and below[0]:
+                    found, others = True, others + below[1]
+                    continue
+            others += 1 if v else 0
+        return found, others
+
+    for grp, tree in groups.items():
+        for node in tree:
+            v = values.get((grp, node))
+            if v is None or abs(v) != abs(line):
+                continue
+            got = walk(grp, node, frozenset({node}))
+            if got and got[0] and got[1]:
+                return True
+    return False
 
 
 # ---- X228 recast rule (X87 vs X140): X87 picks the FILING (the latest 10-K column that prints the year, decision 12); X140 asks

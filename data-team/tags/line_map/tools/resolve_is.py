@@ -84,6 +84,23 @@ CONT_SUBTOTAL_TAG = re.compile(r'^IncomeLossFromContinuingOperations(IncludingPo
 PURE_REV_LB = re.compile(r'(?i)^total (operating |net )?revenues?(, net)?$')
 
 
+def revenue_lines(L, arcs):
+    """X250: {(report, line)} of income-statement lines that are revenue: printed above a pure total-revenue line (the revenue
+    section), or added into one by the filer's calc (at any depth). A total that says it holds other income (CVX 'Total revenues
+    and other income') is no revenue total."""
+    fl = face(L, 'IS')
+    totals = [l for l in fl if l['val'] is not None and (PURE_REV_LB.match((l['lb'] or '').strip())
+              or (l['tag'] == 'Revenues' and re.match(r'(?i)^total\b', l['lb'] or '') and not re.search(r'(?i)\bother\b', l['lb'])))]
+    if not totals: return set()
+    onf = {l['tag']: l for l in fl if l['val'] is not None}
+    under, todo = set(), [t['tag'] for t in totals]
+    while todo:
+        for c, w in (children(arcs, todo.pop(), onf) or []):
+            if w > 0 and c not in under: under.add(c); todo.append(c)
+    names = {t['tag'] for t in totals}
+    return {(l['rep'], l['ln']) for l in fl if l['tag'] not in names and (l['tag'] in under or any(l['ln'] < t['ln'] for t in totals))}
+
+
 def is_discontinued(l):
     """X169: a discontinued-operations line (element or label) is never other income (CUEN FY2017 'Loss from discontinued operations')."""
     if re.search(r'PerBasic|PerDiluted|PerShare|Shares', l['tag']): return False   # per-share and share-count lines of the continuing/discontinued split are no amounts of the band
