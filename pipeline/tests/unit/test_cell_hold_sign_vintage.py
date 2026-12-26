@@ -4,6 +4,7 @@ and whose value came from a later one that tags a part with the opposite sign is
 from __future__ import annotations
 
 import json
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import psycopg
 import pytest
 
 from scrooner_pipeline.common import company_rules
-from scrooner_pipeline.mapper import structural_direct
+from scrooner_pipeline.mapper import company_tag_map, structural_direct
 from scrooner_pipeline.mapper.resolve import resolve
 
 DP = "other_income_expense_net"
@@ -46,6 +47,27 @@ def test_more_fixtures_and_hold_rows_agree(case):
         (n, g, e.isoformat(), v)
         for n, g, e, v in company_rules.parse_cell_holds(row["value"])
     ] == [(DP, "FY", f"{case['year']}-12-31", Decimal(case["correct"]))]
+
+
+@pytest.mark.parametrize("value", ["60000000", "18698777"])
+def test_the_gbtg_hold_row_holds_both_wrong_values_and_releases_the_filing_checked_one(
+    value,
+):
+    """X264: 60M is served today, 18.7M (the shell filing's claim) once X259 refuses the re-read; neither is shown.
+    Mutation: drop the GBTG cell.hold row -> both are kept."""
+    row = company_rules.rows("cell.hold")["0001820872"]
+    periods = {1: (date(2021, 1, 1), date(2021, 12, 31), "duration")}
+    info = {7: (DP, "income_statement")}
+
+    def held(v: str) -> list[str]:
+        cells = [{"canonical_concept_id": 7, "period_id": 1, "value": Decimal(v)}]
+        stats = {"held": [], "blanks": []}
+        company_tag_map.apply_cell_holds(cells, stats, row, periods, info)
+        assert len(cells) == 1 - len(stats["held"])
+        return [b["reason_code"] for b in stats["blanks"]]
+
+    assert held(value) == ["shell_filing_source"]
+    assert held("-41000000") == []
 
 
 def _sum(year: str, pick: int) -> Decimal:
@@ -255,7 +277,7 @@ def test_resolve_holds_only_the_listed_cells_and_releases_the_checked_value(
 def test_resolve_holds_the_other_filing_checked_cells(
     isolated_database_url, monkeypatch
 ):
-    """DAVE, SNYR (sign vintage) and INSG (tag reuse): the wrong sum is served without a hold row, never with one.
+    """DAVE, SNYR (sign vintage), INSG (tag reuse) and GBTG (shell filing): the wrong sum is served without a hold row, never with one.
     Mutation: drop a case's cell.hold row or both apply_cell_holds calls -> the wrong value is served."""
     monkeypatch.setenv("SCROONER_RULES_ENABLED", "company_tag_map.select@1")
     monkeypatch.setenv(structural_direct.ENV_OFF, "off")

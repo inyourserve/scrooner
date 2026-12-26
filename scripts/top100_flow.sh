@@ -120,9 +120,10 @@ plan a; proof a
 PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map era-guard --company-ids $IDS --apply > $O/guard.txt 2>&1 || { tail -3 $O/guard.txt; exit 41; }
 plan b; proof b
 # The rows as this run left them: a certified restore below puts back only what the run changed and nobody has changed
-# since. Without the snapshot the restore falls back to replacing the company's rows with the before image.
+# since. Without the snapshot a restore replaces the rows it covers with the before image; when that is the company restore,
+# the flow line says restore=whole_company_fallback company=<cik>.
 AFTER=(--after-dir $O/ai)
-PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map rows-image --company-ids $IDS --dir $O/ai > $O/ai.txt 2>&1 || { tail -3 $O/ai.txt; echo "rows-image failed: a certified restore replaces the company's rows"; AFTER=(); }
+PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map rows-image --company-ids $IDS --dir $O/ai > $O/ai.txt 2>&1 || { tail -3 $O/ai.txt; echo "rows-image failed: a certified restore overwrites rows written since the before image"; AFTER=(); }
 # The export reads inside `set transaction read only` (mapper/top100_coverage.py main), so the process is no longer forced
 # read-only by PGOPTIONS: --write-display-state upserts analytics.cell_display_state (0130) on its own connection, one
 # transaction per exported company. The held re-export below writes it again so the table matches the final state.
@@ -138,7 +139,7 @@ rm -f $DIRTY
 # Approver re-cert token (CERT-REGISTRY rulings 2026-11-21 item 15): approvals/recert/<TICKER>-<date>.md newer than the latest
 # certificate lets the company through the guard once (scripts/ci/recert_token.py; consumed when a newer certificate exists).
 # The guard is skipped, the new state stays, the gate runs, and the flow line carries RECERT_TOKEN=<path> for the request.
-typeset -A HELD
+typeset -A HELD FALLBACK
 # restore_hold <company_id> <cik> [--cells-from report]: before-image rows back, proof and export re-run; 1 = HELD says why
 restore_hold() {
   : > $DIRTY
@@ -181,6 +182,7 @@ with get_connection() as k:
       HELD[$c]=HELD_CERTIFIED
     else
       echo "certified $tk: restoring the regressed cells was not enough (guard exit $g), restoring the company's rows"
+      [ ${#AFTER} -gt 0 ] || FALLBACK[$c]="restore=whole_company_fallback company=$ck"
       restore_hold $c $ck || continue
       guard_again $c $ccsv ${rp%.csv}-company.csv; g=$?
       if [ $g -eq 0 ]; then HELD[$c]=HELD_CERTIFIED_COMPANY
@@ -208,7 +210,7 @@ import csv
 for r in csv.DictReader(open('$CV/top100-coverage-summary.csv')):
     if r['company_id']=='$c':
         print(r['ticker'], 'shown %s/%s %s open=%s' % (r['shown_values'], r['shown_cells'], r['pct_shown_values'] or '-', r['open_shown']), ('GATE_READY' if r['gate_ready']=='yes' else 'NOT_GATE_READY') + (' VERIFIER_CERTIFIED' if r['verifier_certified']=='yes' else ''))") || { echo "result line failed for company $c"; exit 54; }
-  echo "$(date -u +%H:%MZ)\t$c\t$line${HELD[$c]:+ ${HELD[$c]}}${PLAN_ERR[$c]:+ ${PLAN_ERR[$c]}}" | tee -a $S/flow_results.tsv
+  echo "$(date -u +%H:%MZ)\t$c\t$line${HELD[$c]:+ ${HELD[$c]}}${FALLBACK[$c]:+ ${FALLBACK[$c]}}${PLAN_ERR[$c]:+ ${PLAN_ERR[$c]}}" | tee -a $S/flow_results.tsv
 done
 rebuild_display  # a failed re-proof after a certified restore leaves the marker; rebuild while the worktree exists
 # a company whose last tagmap-plan pass errored fails the flow: its error lines go last (the orchestrator reads the tail)

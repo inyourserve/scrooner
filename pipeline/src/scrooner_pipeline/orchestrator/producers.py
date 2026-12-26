@@ -30,7 +30,7 @@ import psycopg
 from scrooner_pipeline.common import handoff
 from scrooner_pipeline.fsn_store import expectation
 
-from . import cohort, ownership, refusals
+from . import cohort, ownership, planner, refusals
 from .store import ANNUAL_SINCE, annual_ciks, emit_event, versions_hash
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -375,10 +375,13 @@ def proof_rule_versions(
     from scrooner_pipeline.proof import rules
 
     cur = {rid: r.version for rid, r in sorted(rules.RULES.items())}
+    hold = planner.reprove_hold()
     selectorless = {rid for rid, r in rules.RULES.items() if r.applies is None}
     new = 0
     with conn.transaction():
         for rid, v in cur.items():
+            if planner.is_held(rid, v, hold):
+                continue
             new += emit_event(
                 conn,
                 cik="*",

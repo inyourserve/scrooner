@@ -24,11 +24,12 @@ case "$*" in
   *fsn_store.checks*) ;;
   *tagmap-plan*) [ "$FAIL" = plan ] && exit 1; echo rewritten > "$W/facts"; [ "$FAIL" = kill ] && kill -TERM $PPID;;
   *era-guard*) [ "$FAIL" = era ] && exit 1;;
+  *rows-image*) case "$FAIL" in no_image*) exit 1;; esac;;
   *certified-guard*)
     case "$FAIL" in
       reproof_after_restore|still_regressed) exit 1;;
-      cells_enough) n=$(cat "$W/guarded" 2>/dev/null || echo 0); echo $((n+1)) > "$W/guarded"; [ $n -ge 1 ] || exit 1;;
-      company_enough) n=$(cat "$W/guarded" 2>/dev/null || echo 0); echo $((n+1)) > "$W/guarded"; [ $n -ge 2 ] || exit 1;;
+      cells_enough|no_image_cells) n=$(cat "$W/guarded" 2>/dev/null || echo 0); echo $((n+1)) > "$W/guarded"; [ $n -ge 1 ] || exit 1;;
+      company_enough|no_image_company) n=$(cat "$W/guarded" 2>/dev/null || echo 0); echo $((n+1)) > "$W/guarded"; [ $n -ge 2 ] || exit 1;;
     esac;;
   *restore-before-image*) echo restored > "$W/facts";;
   *proof_held*) [ "$FAIL" = reproof_after_restore ] && exit 1;;
@@ -122,6 +123,19 @@ def test_a_certified_regression_is_rechecked_after_each_restore(tmp_path, fail, 
     # the after image is the run's own last write, taken before any guard
     order = [i for i, c in enumerate(calls) if "rows-image" in c or "certified-guard" in c]
     assert "rows-image" in calls[order[0]]
+
+
+@pytest.mark.parametrize(
+    ("fail", "marked"), [("no_image_company", True), ("no_image_cells", False), ("company_enough", False)]
+)
+def test_the_flow_line_says_when_the_whole_company_was_replaced_without_a_snapshot(tmp_path, fail, marked):
+    """Mutations: drop the marker from the result line; set it without the snapshot check; never set it."""
+    r, state, calls = _flow(tmp_path, fail, certified=True)
+    assert r.returncode == 0 and state == ("restored", "restored"), r.stdout + r.stderr
+    line = next(x for x in r.stdout.splitlines() if "\t1\t" in x)
+    assert ("restore=whole_company_fallback company=0000000001" in line) is marked, r.stdout
+    done = [c for c in calls if "restore-before-image" in c]
+    assert done and all(("--after-dir" in c) is not fail.startswith("no_image") for c in done), calls
 
 
 def test_a_clean_run_exports_once(tmp_path):

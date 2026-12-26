@@ -210,9 +210,139 @@ def drop_combined_members(cls):
     return out
 
 
+from scrooner_pipeline.common.redeemable_common import FACE_LABEL_PART, NOT_COMMON, label_count_check, label_share_counts, redeemable_face_lines   # noqa: E402 (one copy of the face rule)
+
+
+def label_quote(f, temp):
+    """'; face label R3 "<exact label>"' when a part is read from the label, else ''."""
+    for _v, ref, element in temp.values():
+        if element != FACE_LABEL_PART: continue
+        report, line = ref[1:].split('.htm:')
+        label = next(x[7] for x in (s.split('|') for s in (f.get('lines') or '').split('~')) if len(x) > 7 and x[0] == 'BS' and x[1] == report and x[2] == line)
+        return f'; face label R{report} "{label}"'
+    return ''
+
+
+def redeemable_parts(f, cls):
+    """Ruling 2026-12-26 (temporary equity as printed, ASC 480-10-S99). Gated by the filing's own structure, never by SIC:
+    the face prints the redeemable COMMON shares on a temporary-equity / "subject to possible redemption" line of their own
+    and the filing tags their count (TemporaryEquitySharesOutstanding, balance-sheet parenthetical). That count is then part
+    of the shares outstanding of all economic classes. Nothing is added for redeemable preferred or noncontrolling
+    interests, for a face that combines the line, or when a permanent count is not below it (it may already hold them).
+
+    Where the filing tags no TemporaryEquitySharesOutstanding at all, the face line's own label is the source (Dhairya and
+    Ritwik 2026-12-26: CCXI 0001213900-26-034863 R3 '41,400,000 shares'; LWAC 0001213900-26-036692 tags the count as
+    SharesAuthorized and NWAX 0001493152-26-014178 as a USD amount, both wrong). One redeemable line printing exactly one
+    count; the part carries its R page and line, and the exact label is kept as evidence. A tagged
+    TemporaryEquitySharesIssued corroborates it; one that disagrees adds nothing."""
+    lines = [x for x in (s.split('|') for s in (f.get('lines') or '').split('~')) if len(x) > 7 and x[0] == 'BS' and not x[3].endswith('Abstract')]
+    own_lines = [lines[i] for i in redeemable_face_lines([(x[3], x[7]) for x in lines])]
+    # never on a zero line: a redeemable line the face carries at 0 holds no shares, whatever its label or an old tag says
+    own_lines = [x for x in own_lines if len(x) <= 8 or x[8] in ('', None) or D(x[8]) != 0]
+    own = [x[7] for x in own_lines]
+    if not own:
+        return {}
+    # a count the line itself prints is the check on the tag (1,893,113 printed against 5,733,920 tagged; a second member 258,933,000)
+    printed = {D(n.replace(',', '')) for lb in own for n in re.findall(r'(?<![$\d.,])\d{1,3}(?:,\d{3})+(?![\d,])', lb)}
+    # the line's own carrying amount over the redemption price it prints: a count more than 5% from it is stale (0001829126-26-002021
+    # prints 6,900,000 shares beside 23,827,149 at $11.22, about 2.1 million). A hold trigger, never a tolerance for a value
+    implied = None
+    if len(own_lines) == 1 and len(own_lines[0]) > 8 and own_lines[0][8] not in ('', None):
+        price = next((p for p in (D(m) for m in re.findall(r'\$\s?(\d{1,2}\.\d{1,4})', own_lines[0][7])) if 5 <= p <= 50), None)
+        if price: implied = D(own_lines[0][8]) / price
+    # an undimensioned count cannot be told from a preferred one when the face also prints a preferred line outside equity
+    preferred_line = any(re.search(r'(?i)preferred|preference', x[7]) and (x[3].startswith('TemporaryEquity') or re.search(r'(?i)redeemable|convertible', x[7])) for x in lines)
+    # the parenthetical's issued count of the same member and column: a disagreement is a mis-tag, and nothing is added
+    issued = {}
+    for s in (f.get('cpv') or '').split('~'):
+        x = s.split('|')
+        if len(x) == 6 and x[2] == 'TemporaryEquitySharesIssued' and x[5] not in ('', None): issued.setdefault(x[4].strip(';'), set()).add(D(x[5]))
+    facts = [s.split('|') for s in (f.get('cpv') or '').split('~')]
+    facts = [x for x in facts if len(x) == 6 and x[5] not in ('', None)]
+    element = 'TemporaryEquitySharesOutstanding'
+    if not any(x[2] == element for x in facts):
+        counts = label_share_counts(own[0]) if len(own_lines) == 1 else []
+        if len(counts) != 1:
+            return {}
+        # the label count serves only when an independent source says it: a tagged count (face or note, `shn`) or the equity
+        # line's 'excluding N' (Ritwik 2026-12-26; RMNI 2015 prints 16,250,688 against 16,242,250 everywhere else)
+        tagged = [(x[2], x[4], D(x[5])) for x in facts] + [(x[0], x[1], D(x[2])) for x in (s.split('|') for s in (f.get('shn') or '').split('~'))
+                                                           if len(x) == 3 and x[2] not in ('', None)]
+        _status, count, pos = label_count_check(counts[0], [x[7] for x in lines], tagged, sum(v for v, _ in cls.values()))
+        if count is None or (implied and abs(implied - count) * 20 > count) or any(v >= count for v, _ in cls.values()):
+            return {}
+        line = own_lines[0] if pos is None else lines[pos]
+        return collections.OrderedDict({'': (count, f"R{line[1]}.htm:{line[2]}", FACE_LABEL_PART)})
+    out = collections.OrderedDict()
+    for x in facts:
+        if x[2] != element: continue
+        m = CLASS_SEG.findall(x[4]); other = re.sub(r'ClassOfStock=[A-Za-z0-9_]+;?', '', x[4]).strip()
+        if len(m) > 1 or other or (m and (EQ_STOP.search(m[0]) or NOT_COMMON.search(m[0]))) or (not m and preferred_line) or D(x[5]) <= 0: continue
+        ax = re.search(r'(\w*ClassOfStock)=', x[4])
+        k = f'{ax.group(1)}={m[0]}' if m else ''   # '' : the line's undimensioned count
+        if printed and D(x[5]) not in printed: continue
+        if implied and abs(implied - D(x[5])) * 20 > D(x[5]): continue
+        if x[4].strip(';') in issued and D(x[5]) not in issued[x[4].strip(';')]: continue
+        # a permanent class at least as large may already hold the redeemable shares (5030: OrdinaryShares 31,266,667 includes the
+        # 23,000,000; 3445: CommonClassA 21,620,559 includes 15,870,561): nothing is added and the hold stays
+        if any(v >= D(x[5]) for v, _ in cls.values()): continue
+        # one count filed under two members of the same class (HVMC: CommonClassA and OrdinarySharesSubjectToPossibleRedemption...) is one count
+        if any(v == D(x[5]) for v, *_ in out.values()): continue
+        out.setdefault(k, (D(x[5]), f"R{x[0]}.htm:{x[1]}", element))
+    if '' in out and len(out) > 1: del out['']   # an undimensioned total beside its classes is not a further class
+    return out
+
+
+EQUITY_COLUMN = re.compile(r'EquityComponents=CommonStock(?:;|$)')
+
+
+def plain_class_cpv(cpv):
+    """Some filings file EVERY class count under its ClassOfStock member AND the equity statement's 'common stock' column
+    (AEXA 0001193125-26-130528 R3, RNGT 0001193125-26-122347 R3): read plainly they have no class count at all, and only then is
+    the column axis dropped. A filing with plain member facts is left as it is: there the column facts repeat or total them
+    (PTON 0001639825-26-000038 'CommonClassAAndCommonClassB' 438,600,000 beside the two classes; GLXY 0001859392-26-000016 class B
+    under a second member name)."""
+    rows = [s.split('|') for s in (cpv or '').split('~')]
+    if any(len(x) == 6 and x[2] == 'CommonStockSharesOutstanding' and re.fullmatch(r'\w*ClassOfStock=\w+;?', x[4]) for x in rows):
+        return cpv or ''
+    return '~'.join('|'.join(x[:4] + [EQUITY_COLUMN.sub('', x[4])] + x[5:]) if len(x) == 6 and 'ClassOfStock=' in x[4] else '|'.join(x) for x in rows)
+
+
+def drop_redeemable_totals(cls, f):
+    """A class member that already holds another class is never added on top of its parts (Ritwik 2026-12-26). MKLY 0001213900-26-021733:
+    'ClassAOrdinarySharesIncludingSubjectToPossibleRedemption' 17,801,250 = CommonClassA 551,250 + 17,250,000 redeemable. Such a total stands
+    and its parts are left out; with no tagged redeemable count, the member whose NAME says it includes the redeemable shares of class X
+    stands and class X is left out."""
+    temps = {D(x[5]) for x in (s.split('|') for s in (f.get('cpv') or '').split('~'))
+             if len(x) == 6 and x[2] == 'TemporaryEquitySharesOutstanding' and x[5] not in ('', None) and D(x[5]) > 0}
+    out = collections.OrderedDict(cls)
+    for k, (v, _) in list(cls.items()):
+        if k not in out: continue
+        for o, t in [(o, t) for o, (ov, _r) in out.items() for t in temps if o != k and ov + t == v]:
+            out.pop(o, None)   # the permanent part, and the redeemable member beside it: both are inside the total
+            for r in [r for r, (rv, _r) in out.items() if r != k and rv == t]:
+                out.pop(r)
+    for k, (v, _) in list(out.items()):
+        m = re.search(r'=\w*?Class([A-Z])\w*Including\w*SubjectTo\w*Redemption', k)
+        if not m: continue
+        for o in [o for o, (ov, _r) in out.items() if o != k and o.endswith('=CommonClass' + m.group(1)) and ov < v]:
+            out.pop(o)
+    return out
+
+
 def shares(f, notes, bsby):
+    f = dict(f, cpv=plain_class_cpv(f.get('cpv')))
     und = notes.get('CommonStockSharesOutstanding')
     if und is not None:
+        # per-class counts that do not add up to the undimensioned one: it is not the permanent count (0001410578-23-000698
+        # 2,383,053 beside classes of 1,450,000 and 11,983,333), so nothing is added to it
+        per_class = {x[4]: D(x[5]) for x in (s.split('|') for s in (f.get('cpv') or '').split('~'))
+                     if len(x) == 6 and x[2] == 'CommonStockSharesOutstanding' and x[5] not in ('', None) and re.fullmatch(r'\w*ClassOfStock=\w+;?', x[4])}
+        temp = {} if per_class and sum(per_class.values()) != D(und) else redeemable_parts(f, {'': (D(und), 'BSP')})
+        if temp:   # the same face structure with an undimensioned permanent count (MMTX 1,928,100 beside 6,900,000 redeemable)
+            parts = [('CommonStockSharesOutstanding', D(und), 'BSP')] + [(f'{e}[{k}]' if k else e, v, r) for k, (v, r, e) in temp.items()]
+            return dict(status='component_sum', value=sum(v for _, v, _ in parts), nodes='; '.join(f"{n}={v} [{r}]" for n, v, r in parts),
+                        why='the permanent count plus the redeemable common shares the face prints on their own temporary-equity line' + label_quote(f, temp), rule='class_sum')
         return dict(status='mapped', value=und, nodes=f"CommonStockSharesOutstanding={und} [BSP]", why='undimensioned CommonStockSharesOutstanding at the balance-sheet date (never dei)', rule='note')
     cls = collections.OrderedDict()
     for s in (f.get('cpv') or '').split('~'):
@@ -222,6 +352,7 @@ def shares(f, notes, bsby):
         if len(m) != 1 or other or EQ_STOP.search(m[0] + ' ' + x[3]): continue
         ax = re.search(r'(\w*ClassOfStock)=', x[4]).group(1)
         cls.setdefault(f'{ax}={m[0]}', (D(x[5]), f"R{x[0]}.htm:{x[1]}"))   # the FSN segment verbatim: StatementClassOfStock=CommonClassA
+    cls = drop_redeemable_totals(cls, f)
     # a printed all-class total in the parenthetical (Google Inc FY2014: 'Common and Capital Stock, Shares, Outstanding' 680,172,000, Class C
     # filed as capital stock outside CommonStockSharesOutstanding) wins over an incomplete class sum
     tot = [s.split('|') for s in (f.get('cpv') or '').split('~')]
@@ -262,9 +393,15 @@ def shares(f, notes, bsby):
     cls = collections.OrderedDict((k, v) for k, v in cls.items() if k.split('=', 1)[1] not in noneco)
     cls = drop_combined_members(cls)
     if cls:
-        return dict(status='component_sum' if len(cls) > 1 else 'mapped', value=sum(v for v, _ in cls.values()),
-                    nodes='; '.join(f"CommonStockSharesOutstanding[{k}]={v} [{r}]" for k, (v, r) in cls.items()),
-                    why=f"class sum over ClassOfStock members of the balance-sheet parenthetical ({len(cls)} classes)", rule='class_sum')
+        temp = redeemable_parts(f, cls)
+        parts = [(f"CommonStockSharesOutstanding[{k}]", v, r) for k, (v, r) in cls.items()] \
+            + [(f"{e}[{k}]" if k else e, v, r) for k, (v, r, e) in temp.items()]
+        return dict(status='component_sum' if len(parts) > 1 else 'mapped', value=sum(v for _, v, _ in parts),
+                    nodes='; '.join(f"{n}={v} [{r}]" for n, v, r in parts),
+                    why=f"class sum over ClassOfStock members of the balance-sheet parenthetical ({len(cls)} classes)"
+                        + (f", plus {len(temp)} redeemable class(es) the face prints on their own temporary-equity line" if temp else '')
+                    + label_quote(f, temp),
+                    rule='class_sum')
     # open-shown queue 2026-11-16 (ABT, COP, CVX, WFC, LIN): the parenthetical prints shares ISSUED and TREASURY shares, not outstanding:
     # outstanding = issued - treasury, same parenthetical and column (ruling C2, derived_not_printed). CVX FY2022 2,442,676,580 -
     # 527,460,237 = 1,915,216,343 = CVX's own equity-statement outstanding fact; LIN FY2022 552,012,862 - 59,555,235 = 492,457,627 likewise
