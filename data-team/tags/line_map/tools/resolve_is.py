@@ -79,6 +79,9 @@ def kind(l):
     # mixed line; the element name alone never makes it mixed (it would pull the band down to the labelled other line, dropping
     # 'Loss on extinguishment of debt')
     if t in ('InterestAndOtherIncome', 'InterestAndOtherNet') and re.match(r'(?i)^(total )?interest income\s*$', lb.strip()): return 'II'
+    # X253 (KNTK FY2020 'Income from equity method interests, net' 58,739 read as net interest by its label and dropped): an
+    # equity-method line is other income; 'interests' there are ownership interests
+    if (t.startswith('IncomeLossFromEquityMethodInvestments') or re.search(r'(?i)equity[- ]method (interests|investments|investees)', lb)) and not re.search(r'(?i)interest (income|expense)', lb): return 'other'
     if MIXED_LB.search(lb) or t in ('InterestAndOtherIncome', 'InterestAndOtherNet', 'InterestAndOtherFinancialCharges', 'InterestAndOtherIncomeExpenseNet'): return 'mixed'
     if DEBT_NET_LB.search(lb.strip()) or NETINT_LB.search(lb) or (NET_TAG.match(t) and not IE_LB.search(lb) and not II_LB.search(lb)): return 'netint'
     # X147 (approver FAIL ETS FY2025, b742be713): a NET interest element whose label names both income and expense ('Interest
@@ -219,7 +222,13 @@ def resolve_band(L, arcs, notes, acc=None):
     b = band(L, arcs)
     if b is None: return out
     oi, pt, keep, dropped = b
-    ks = [(kind(l), l) for l in keep]
+    # X253 (PNW: borrowed-funds AFUDC on ...ConstructionAdditions, a calc child of InterestExpense): what the filer's calc adds
+    # into an interest-expense line is part of interest expense, whatever its element is named
+    under, todo = set(), [l['tag'] for l in keep + dropped if IE_TAG.match(l['tag']) and kind(l) == 'IE']
+    while todo:
+        for c, _ in (c for grp in arcs.get(todo.pop(), {}).values() for c in grp):
+            if c not in under: under.add(c); todo.append(c)
+    ks = [('IEcost' if kind(l) == 'other' and l['tag'] in under else kind(l), l) for l in keep]
     ie = [l for k, l in ks if k == 'IE']; ii = [l for k, l in ks if k == 'II']; mx = [l for k, l in ks if k == 'mixed']
     nt = [l for k, l in ks if k == 'netint']; ot = [l for k, l in ks if k == 'other']
     inv = [l for k, l in ks if k == 'other' and (II_LB.search(l['lb'] or '') or II_TAG.match(l['tag']))]   # investment income without 'interest' (ruling 2026-12-25)

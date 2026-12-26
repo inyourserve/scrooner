@@ -1525,6 +1525,40 @@ def apply_revenue_line_step(rows, filings):
     return rows
 
 
+_PART_KEY = re.compile(r'^-?(\w+)(?:\[[^\]]*\])?=(-?[\d.]+) \[R(\d+)(?:\.htm)?:(\d+)')
+
+
+def apply_interest_basis_step(rows, filings=()):
+    """X253 (Dhairya 2026-12-26, one interest rule): when interest_income serves as its own cell from the same filing and
+    column, other_income_expense_net excludes it, badged perimeter:excludes interest income (BKH FY2015 2,781; KNTK FY2020
+    20,353). A line both cells cite is taken out of the other-income sum (FE FY2014 'Investment income' 72: 64 -> -8). Where
+    interest_income has no cell of its own, the combined value and its badge stay."""
+    from scrooner_pipeline.mapper import cell_rules
+    key = lambda r: (r['accession'], str(r.get('period_end')), r.get('column') or 'own')
+    served = {key(r): r for r in rows if r['data_point'] == 'interest_income' and r['status'] in ('mapped', 'component_sum') and r.get('value') not in (None, '')}
+    cite = lambda r: _split_parts((r.get('nodes') or '').split(' | why')[0].strip())
+    for r in rows:
+        if r['data_point'] != 'other_income_expense_net' or r['status'] not in ('mapped', 'component_sum') or 'filing_read' in (r.get('flags') or ''): continue
+        ii = served.get(key(r))
+        flags = (r.get('flags') or '').split(';')
+        if ii is None or cell_rules.COMBINED_INTEREST_BADGE in flags or 'interest_split' in flags: continue
+        lines = {(m.group(1), m.group(3), m.group(4)) for m in (_PART_KEY.match(p.strip()) for p in cite(ii)) if m}
+        parts = cite(r)
+        hit = [(p, m) for p, m in ((p, _PART_KEY.match(p.strip())) for p in parts) if m and (m.group(1), m.group(3), m.group(4)) in lines]
+        if hit and 'band_identity' not in flags:   # the identity's parts already subtract the interest lines
+            rest = [p for p in parts if p not in {p for p, _ in hit}]
+            if not rest:
+                r.update(status='no_role', value=None, why=f"X253: the only other-income line is the one interest_income serves; was: {r.get('why') or ''}")
+                continue
+            took = sum((D(m.group(2)) * (-1 if p.strip().startswith('-') else 1) for p, m in hit), D(0))
+            r.update(value=D(r['value']) - took, nodes='; '.join(x.strip() for x in rest), status='component_sum' if len(rest) > 1 else 'mapped',
+                     why=f"X253: less the line interest_income serves ({took}); was: {r.get('why') or ''}")
+        elif not ({'band', 'band_identity'} & set(flags) and 'band' in (ii.get('flags') or '').split(';')):
+            continue
+        r['flags'] = ';'.join([x for x in flags if x and not x.startswith('derived:')] + [cell_rules.EXCLUDES_INTEREST_BADGE])
+    return rows
+
+
 FY_W = re.compile(r"first 10-K \((\d{10}-\d{2}-\d{6})\), and that 10-K's FY-(\d) column")
 VALUED = ('mapped', 'component_sum', 'derived', 'combined')
 
@@ -4375,6 +4409,7 @@ if __name__ == '__main__':
     rows = flag_bridge_mixed_vintage(rows)   # X199
     rows = apply_interest_split_step(rows, filings, notefacts)   # X218: last, over the served cells
     rows = apply_revenue_line_step(rows, filings)   # X250: a revenue line is never other income, whichever pass chose it
+    rows = apply_interest_basis_step(rows, filings)   # X253: one interest rule, over the served interest_income cells
     rows = apply_non_trade_ar_change(rows, filings)   # X242: after every fill and combined step
     rows = apply_da_note_check(rows, filings, notefacts, compfacts)   # X243: the same, over the served D&A note cells
     for r in rows:

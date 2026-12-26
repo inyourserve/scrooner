@@ -569,6 +569,8 @@ class BadgeUndecided(RegistryError):
 # combined step's earlier label, which committed resolver rows and reviewed filing reads still carry.
 INTEREST_SPLIT_BADGE = "derived:pretax−OI+IE−II (interest income split per note)"
 COMBINED_INTEREST_BADGE = "combined:includes interest income"
+# X253 (Dhairya 2026-12-26): other income beside an interest_income cell of its own
+EXCLUDES_INTEREST_BADGE = "perimeter:excludes interest income"
 BADGE_ALIASES = {"combined:interest income": COMBINED_INTEREST_BADGE}
 # Resolver flags that name the derivation of a derived_not_printed row (RESOLVER-OUTPUT-FORMAT.md, "Derived pairs
 # served directly") -> the data_points.csv badge of that step.
@@ -764,6 +766,9 @@ def badge_for(
                 f"{where}: split-rebased count has no {SPLIT_STEP_PREFIX}...) step or names no ratio and split filing"
             )
         return b
+    # a perimeter badge is never inferred: only the resolver's own flag names it (X253)
+    if EXCLUDES_INTEREST_BADGE in flags and EXCLUDES_INTEREST_BADGE in d.badges:
+        return EXCLUDES_INTEREST_BADGE
     stepped = [
         f for f in flags if f.startswith(("derived:", "as_printed:")) and f in d.badges
     ]
