@@ -327,8 +327,28 @@ def test_x243_dcoy_fy2022_and_ttc_fy2016_are_released():
     assert r['value'] == 6677, r
     assert guard(ttc(TTC16, '2016-10-31', 64097000))['value'] == 64097000          # the filing's nil statement, read
     assert imp_held(guard(ttc(TTC16, '2016-10-31', 64097000), reads={}))           # no read and no tagged zero: held
-    # the company's FY2017 10-K tags the FY2016 zero
-    assert guard(ttc(TTC16, '2016-10-31', 64097000), ttc(TTC17, '2017-10-31', 64986000), reads={})['value'] == 64097000
+    # the company's FY2017 10-K tags the FY2016 zero: another filing's zero releases nothing
+    assert imp_held(guard(ttc(TTC16, '2016-10-31', 64097000), ttc(TTC17, '2017-10-31', 64986000), reads={}))
+
+
+def test_x243_a_zero_releases_only_from_the_cited_loaded_filing():
+    zero = ['ImpairmentOfLongLivedAssetsHeldForUse', '2016-10-31', '0', 0]
+    pair = lambda: ttc(TTC16, '2016-10-31', 64097000)
+    sibling = ttc(TTC17, '2017-10-31', 64986000)
+    assert guard(pair(), sibling, impairments={TTC16: [zero]}, reads={})['value'] == 64097000
+    assert imp_held(guard(pair(), sibling, impairments={TTC16: [], TTC17: [zero]}, reads={}))    # a sibling's zero
+    assert imp_held(guard(pair(), sibling, impairments={TTC17: [zero]}, reads={}))               # cited filing not loaded
+
+
+def test_x243_optu_a_zero_printed_on_another_line_releases_nothing():
+    # OPTU FY2018: 'Impairment of assets included in restructuring charges' 0 is that line's zero, not the D&A line's
+    zero = {'o': [['AssetImpairmentCharges', '2018-12-31', '0', 0]]}
+    args = ('o', '2018-12-31', 2382339000, 'Depreciation and amortization (including impairments)')
+    assert guard(cell(*args), impairments=zero)['value'] == 2382339000
+    for st in ('CF', 'IS'):
+        f, row = cell(*args)
+        f['lines'] += f'~{st}|7|0|AssetImpairmentCharges|0|0||Impairment of assets included in restructuring charges|0'
+        assert imp_held(guard((f, row), impairments=zero)), st
 
 
 def test_x243_the_same_figure_on_the_income_statement_releases_nothing():

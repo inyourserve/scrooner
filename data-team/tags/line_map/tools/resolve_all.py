@@ -2180,19 +2180,20 @@ def da_impairment_reads(path=None):
 
 
 def impairment_zero_tagged(impairments, f, period, F):
-    """True when the company's filings (the cited one `f` and its others in F) tag a zero long-lived impairment for `period` and
-    no non-zero one. impairments = rules/cf_line_impairment.jsonl, [tag, end, value, dim]. A goodwill impairment does not count
+    """True when the cited filing `f` tags a zero long-lived impairment for `period` and no filing of the company (`f` and its
+    others in F) a non-zero one. Only the cited filing's own loaded facts can show the zero, and not one whose element a statement
+    line of that filing prints: that line is another component than the D&A line's (OPTU FY2018: 'Impairment of assets included in
+    restructuring charges' is zero). impairments = rules/cf_line_impairment.jsonl, [tag, end, value, dim]. A goodwill impairment does not count
     when the cash-flow statement prints it on a line of its own. The tagged amounts are never used as figures: they are wrong in
     size and year too often (.runs/2026-12-26-da-impairment-verify.md)."""
     own_goodwill = any(re.search(r'(?i)goodwill', l['lb'] or '') and not _CF_DA_WORD.search(l['lb'] or '') for l in _cf_operating(f)[0] or ())
     facts = [x for a, g in F.items() if a == f['a'] or g.get('cik') == f.get('cik') for x in impairments.get(a) or ()]
-    zero = False
     for tag, end, v, dim in facts:
         if str(end) != period or not _IMPAIR_ASSET.search(tag): continue
-        if D(v):
-            if not (own_goodwill and _GOODWILL_ONLY.match(tag)): return False
-        elif not int(dim) and _IMPAIR_ZERO.match(tag): zero = True
-    return zero
+        if D(v) and not (own_goodwill and _GOODWILL_ONLY.match(tag)): return False
+    printed = {l['tag'] for l in resolve_cf.parse(f)[0] if l['st'] in ('CF', 'IS')}
+    return any(str(end) == period and not D(v) and not int(dim) and _IMPAIR_ZERO.match(tag) and tag not in printed
+               for tag, end, v, dim in impairments.get(f['a']) or ())
 
 
 def face_total_without_impairment(f, claim, year):
