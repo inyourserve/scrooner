@@ -79,6 +79,30 @@ def test_x242_negative_trade_receivables_are_unchanged():
         assert ra.apply_non_trade_ar_change([row], [f])[0]['value'] == D(7), label
 
 
+def test_x242_negative_a_line_led_by_trade_receivables_stays_served():
+    for label in ('Accounts and interest receivable',   # CQP
+                  '(Increase) decrease in accounts receivable and income taxes receivable',   # BCO
+                  'Change in accrued interest and fees receivable, net',   # STT
+                  'Accounts receivable and interest receivable from university partners'):
+        f = filing([(AR, 7, label), OP, INV, FIN])
+        r = resolve_cf(f, {})['cf_ar_change']
+        assert r['status'] == 'mapped' and r['value'] == D(7), label
+        row = dict(data_point='cf_ar_change', status='mapped', value=D(7), nodes=f'{AR}=7 [R8.htm:1]', accession=f['a'], flags='', why='')
+        assert ra.apply_non_trade_ar_change([row], [f])[0]['value'] == D(7), label
+
+
+def test_x242_non_trade_receivables_are_still_held():
+    for label in (RJF, 'Accrued interest receivable and other assets', 'Accrued interest and other receivables', 'Interest receivable',
+                  'Change in Refundable Income Taxes', 'Accounts receivable from brokers'):
+        assert resolve_cf(filing([(AR, 7, label), OP, INV, FIN]), {})['cf_ar_change']['value'] is None, label
+
+
+def test_x241_chtr_cable_system_acquisitions_are_not_capex():
+    # 0001091667-17-000030 R7: PP&E 5,325 printed beside 'Sales (purchases) of cable systems, net' 28,810
+    r = capex((PPE, 5325, 'Purchases of property, plant and equipment'), (NET, 28810, 'Sales (purchases) of cable systems, net'))
+    assert r['value'] == D(5325)
+
+
 DDA, AM = 'DepreciationDepletionAndAmortization', 'AmortizationOfIntangibleAssets'
 
 

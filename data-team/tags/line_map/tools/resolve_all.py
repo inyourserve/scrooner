@@ -2108,7 +2108,7 @@ def apply_non_trade_ar_change(rows, filings):
     """X242: the last guard for cf_ar_change. resolve_cf drops a line labelled as a non-trade receivable, but the combined-line
     steps (X133/X137/X143) and the later-filing fills can serve its element again: a cell whose element every CF line of the
     cited filing labels non-trade (brokerage, income tax ...) is held, with the label as the reason."""
-    barred = resolve_cf._cell_rules().non_trade_receivable
+    barred = resolve_cf._cell_rules().non_trade_ar_change
     F = {f['a']: f for f in filings}
     for r in rows:
         if r['data_point'] != 'cf_ar_change' or r.get('value') in (None, '') or r.get('accession') not in F: continue

@@ -422,11 +422,11 @@ def resolve_cf(f, notes):
     for dp, spec in WC.items():
         # X242 (RJF FY2026 'Brokerage client receivables and other receivables, net' on IncreaseDecreaseInReceivables): a line whose
         # own label names a non-trade receivable never serves cf_ar_change, on a standard element too (ruling 2026-12-22)
-        barred = [l for l in op if dp == 'cf_ar_change' and _cell_rules().non_trade_receivable(l['lb'])]
+        barred = [l for l in op if dp == 'cf_ar_change' and _cell_rules().non_trade_ar_change(l['lb'])]
         ln = [l for l in op if l['tag'] in spec['fam'] and l not in barred]
         ln = sorted(ln, key=lambda l: spec['fam'].index(l['tag']))[:1]
         if not ln:
-            cl = [l for l in op if l['custom'] and re.search(spec['label'], l['lb']) and l not in barred]   # CG consolidated funds, OSBC accrued interest (population audit 2026-12-21)
+            cl = [l for l in op if l['custom'] and re.search(spec['label'], l['lb']) and not (dp == 'cf_ar_change' and _cell_rules().non_trade_receivable(l['lb']))]   # CG consolidated funds, OSBC accrued interest (population audit 2026-12-21)
             ln = cl if len(cl) == 1 else []
         if not ln and dp == 'cf_ar_change':   # the receivables line filed under the other-receivables element (GEV 'current receivables'), never a vendor/other line beside a trade line
             orl = [l for l in op if l['tag'] == 'IncreaseDecreaseInOtherReceivables' and l not in barred and re.search(r'(?i)receivable', l['lb']) and not re.search(r'(?i)other|vendor|non-?trade|related', l['lb'])]
