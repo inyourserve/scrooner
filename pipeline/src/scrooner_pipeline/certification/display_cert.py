@@ -1126,6 +1126,7 @@ def restate_decisions(
                 for la, (_, got) in order
             ]
         )
+    groups = _drop_unprinted_parts(groups, source)
     renamed = _renamed_parts([p for g in groups for p in g], source)
     counterparts = _line_counterparts(groups, renamed, source)
     out = []
@@ -1151,6 +1152,50 @@ def restate_decisions(
                 out.append(d)
             break
     return out
+
+
+def unprinted_parts(parts, base_printed, later_printed) -> set[str]:
+    """The parts of a SUM that a later filing does not print: the base filing prints the part on a statement line, the later
+    one has no line for it while it prints another part. Whatever the later filing tags under that element is not a print
+    of it (decision 12: only a face column supersedes). WMT FY2019 other income: the FY2021 10-K prints 'Other (gains)
+    and losses' 8,368 and no extinguishment line, yet tags GainsLossesOnExtinguishmentOfDebt -8,368 too; the sum of the
+    two served -16,736. `*_printed`: element names on the filing's stored lines. Pure."""
+    if len(parts) < 2:
+        return set()
+    return {
+        t
+        for t in parts
+        if t in base_printed
+        and t not in later_printed
+        and any(o in later_printed for o in parts if o != t)
+    }
+
+
+def _drop_unprinted_parts(groups: list[list[tuple]], source) -> list[list[tuple]]:
+    """restate_decisions' inputs without the values of unprinted_parts, so the later filing says nothing about those
+    parts. A source without face_lines (an older bundle) drops nothing."""
+    sums = [p for g in groups for p in g if len(p[5]) > 1]
+    if not sums or not hasattr(source, "face_lines"):
+        return groups
+    printed: dict[str, set[str]] = defaultdict(set)
+    for r in source.face_lines(
+        sorted({a for p in sums for a in (p[4], p[7])}),
+        sorted({t for p in sums for t, _, _ in p[5]}),
+    ):
+        printed[r[0]].add(r[1])
+
+    def cut(p: tuple) -> tuple:
+        acc, ks, later_acc, got = p[4], p[5], p[7], p[8]
+        gone = unprinted_parts(
+            [t for t, _, _ in ks],
+            printed.get(acc, set()),
+            printed.get(later_acc, set()),
+        )
+        if not gone:
+            return p
+        return (*p[:8], {t: r for t, r in got.items() if t not in gone}, *p[9:])
+
+    return [[cut(p) for p in g] for g in groups]
 
 
 def _has(got: dict[str, tuple], t: str) -> bool:

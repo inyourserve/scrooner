@@ -1731,6 +1731,35 @@ def test_restate_multi_part_cell_is_rebuilt_as_a_signed_sum_at_its_own_value():
     assert i.severity == "REVIEW"
 
 
+@pytest.mark.parametrize(
+    "later_prints,findings",
+    [
+        (("NonoperatingIncomeExpense",), 0),  # no extinguishment line: the later filing says nothing about that part
+        (("GainsLossesOnExtinguishmentOfDebt", "NonoperatingIncomeExpense"), 1),  # printed: the later column supersedes
+        ((), 1),  # no stored lines for the later filing: unknown, unchanged
+    ],
+)
+def test_a_sum_part_the_later_filing_does_not_print_is_not_its_restated_column(later_prints, findings):
+    """WMT FY2019 other income (FILING-CHECKED 2026-12-26): 8,368 on both income statements; the FY2021 10-K also tags
+    GainsLossesOnExtinguishmentOfDebt -8,368 with no line, and the sum of the two served -16,736."""
+    gl, non = "GainsLossesOnExtinguishmentOfDebt", "NonoperatingIncomeExpense"
+    rows = [
+        _rp(gl, "-8368000000"),
+        _rp(non, "-8368000000"),
+        _rp(gl, "0", "B0"),
+        _rp(non, "-8368000000", "B0"),
+    ]
+    line = lambda acc, tag: (acc, tag, "IS", 2, 14, "x", [])
+    src = dc.BundleFactSource(
+        {
+            "restate_prints": rows,
+            "face_lines": [line("B0", gl), line("B0", non)] + [line("L1", t) for t in later_prints],
+        }
+    )
+    cell = ("other_income_expense_net", "2019", "2019-12-31", 0, "B0", [(gl, "", 1), (non, "", 1)], D("-8368000000"))
+    assert len(dc.restate_findings([cell], src)) == findings
+
+
 def _opex(rows, shown, parts):
     src = dc.BundleFactSource({"restate_prints": rows})
     return dc.restate_findings(

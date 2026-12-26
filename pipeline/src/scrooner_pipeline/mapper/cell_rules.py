@@ -141,8 +141,11 @@ def restated_column(
             ):
                 return False
     if all(t in later for t, _ in parts):
-        value = sum((s * later[t][0] for t, s in parts), Decimal(0))
-        return dc._same_at_precision(shown, value, min(later[t][1] for t, _ in parts))
+        # only the printed lines of the sum (display_cert.unprinted_parts, the rule of the restate itself)
+        gone = dc.unprinted_parts([t for t, _ in parts], base_lines, later_lines)
+        printed = [(t, s) for t, s in parts if t not in gone]
+        value = sum((s * later[t][0] for t, s in printed), Decimal(0))
+        return dc._same_at_precision(shown, value, min(later[t][1] for t, _ in printed))
     if len(parts) != 1 or shown_tag not in later:
         return False
     old, sign = parts[0]
