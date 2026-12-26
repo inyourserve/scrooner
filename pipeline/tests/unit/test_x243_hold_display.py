@@ -33,7 +33,9 @@ def _resolver(root):
 def test_a_held_cell_is_open_with_the_reason_whatever_it_held(tmp_path):
     holds = t100.load_x243_holds(_resolver(tmp_path))
     assert holds == {
-        ("TST", "depreciation_and_amortization"): [(date(2024, 12, 31), "x243_no_structural_evidence")]
+        ("TST", "depreciation_and_amortization"): [
+            (date(2024, 12, 31), "x243_no_structural_evidence")
+        ]
     }
     for cls in ("PROVEN", "BLANK"):
         r = _cell(cls)
