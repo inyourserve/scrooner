@@ -93,3 +93,10 @@ Evidence:
 Condition: CIK 1848275 "Payable to customers – a related party" (880,336 ×2; 646,325) is a KNOWN-WRONG served value, the same as main. A displayed cell must be correct or carry a visible reason, so hold it now (one cell.hold, reason not_debt_pending_x270) rather than leave it served until X270. Likewise hold MannKind FY2022 if its served value is known wrong. The Dominion and Ameriprise missed totals (blank, not wrong) wait for X270.
 
 Verdict: PASS for merge once the hold is in. The hold is safe side and needs no re-review beyond the diff.
+
+### X265 head 523889fe3: hold condition MET, PASS (approver, 2026-12-27)
+
+Diff vs b1fba1206, read by the approver: 3 files, +39 -1.
+- Two cell.hold rows with reason `not_debt_pending_x270`: CIK 1848275 total_debt 2025-03-31 and 2026-03-31 (a customer payable, not debt; doc 02 l.235), and MannKind total_debt FY2022 (short of the 39,264K Midcap facility).
+- The hold-reason regex now allows digits.
+- A mutation-checked test asserts the holds. CI green.
