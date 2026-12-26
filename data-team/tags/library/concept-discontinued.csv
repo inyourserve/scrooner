@@ -1,0 +1,4 @@
+data_point,element,sign,evidence_class,evidence
+cfo_resolved,CashProvidedByUsedInOperatingActivitiesDiscontinuedOperations,1,FILING-CHECKED,"MRK FY2019 10-K recast 0000310158-22-000003 R9: operating activities continuing 8,884 plus discontinued 4,556 = 13,440, the original FY2019 10-K 0000310158-20-000005 total (.runs/2026-12-26-ma-mrk-reprove-dryrun-v2.md); the residual of an original-basis quarter's FY against the served continuing FY"
+cash_flow_investing_resolved,CashProvidedByUsedInInvestingActivitiesDiscontinuedOperations,1,FILING-CHECKED,"MRK FY2019 0000310158-22-000003 R9: investing continuing (2,529) plus discontinued (100) = (2,629); FY2020 (9,193) + (250) = (9,443) (same file)"
+cash_flow_financing_resolved,CashProvidedByUsedInFinancingActivitiesDiscontinuedOperations,1,FILING-CHECKED,"MRK FY2021 0000310158-22-000003 R9: financing continuing 3,097 plus discontinued (504) = 2,593 (same file)"

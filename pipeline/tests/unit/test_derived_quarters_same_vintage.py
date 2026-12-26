@@ -192,6 +192,13 @@ def _run(cells, rows=None, stats=None, own=()):
     }, stats
 
 
+def _derive(cells, rows=None, own=()):
+    """derive_quarters alone (pure): the pair and badge BEFORE the residual-verified quarter-sum check."""
+    refused: list[dict] = []
+    new = dq.derive_quarters(cells, {"held": [], "blanks": []}, INFO, PERIODS, _copies(cells, rows, own), refused)
+    return {c["period_id"]: c for c in new}, refused
+
+
 def _quarters_sum_to_fy(cells, cid, fy_pid, quarter_pids):
     by = {c["period_id"]: c["value"] for c in cells if c["canonical_concept_id"] == cid}
     return sum(by[p] for p in quarter_pids) == by[fy_pid]
@@ -208,7 +215,7 @@ def test_mktx_q4_2016_cfo_is_served_on_the_original_basis_with_the_badge():
     23,974 (0001564590-16-026433)."""
     for served in (SERVED_CFO, SERVED_CFO_RESTATED):
         cells = _served(CFO, served)
-        got, stats = _run(cells, own=_own(CFO))
+        got, _refused = _derive(cells, own=_own(CFO))
         q4 = got[P_Q4]
         assert q4["value"] == Decimal(56315000)
         assert q4["_vintage_basis"] == "original_pair"
@@ -217,14 +224,18 @@ def test_mktx_q4_2016_cfo_is_served_on_the_original_basis_with_the_badge():
         assert 48950453 not in q4["source_fact_ids"]
         assert q4["_vintage_accessions"] == (F["k_16"][0], F["m9_16"][0])
         assert f"original_basis: FY restated in {F['ka_17'][0]}" in q4["serve_note"]
-        assert stats["derived_quarters_original_basis"][-1] == {
-            "canonical_concept_id": CFO, "period_id": P_Q4, "restated": "FY", "restated_in": F["ka_17"][0]
-        }
         assert all(v != Decimal(47149000) for v in (c["value"] for c in got.values()))
+        # the residual-verified quarter-sum check (founder 2026-12-26): MKTX's recast is no discontinued operation, so
+        # the residual (FY 80,289 vs 89,747 served, or 9M 23,974 vs 33,140 served) equals no stated amount: held
+        got, stats = _run(_served(CFO, served), own=_own(CFO))
+        assert P_Q4 not in got and (P_Q4, dq.RESIDUAL_REASON) in _held(stats)
+        blank = [b for b in stats["blanks"] if b["period_id"] == P_Q4][0]
+        assert blank["reason_code"] == dq.RESIDUAL_REASON and "not yet verified" in blank["reason"]
+        assert not stats["derived_quarters_original_basis"] and not stats["derived_quarters_residual"]
 
 
 def test_mktx_q4_2016_financing_original_basis():
-    got, _ = _run(_served(CFF, SERVED_CFF), own=_own(CFF))
+    got, _ = _derive(_served(CFF, SERVED_CFF), own=_own(CFF))
     assert got[P_Q4]["value"] == Decimal(-18457000)  # -55,836 - (-37,379)
     assert got[P_Q4]["_original_basis"] == ("FY", F["ka_17"][0])
 
@@ -233,12 +244,12 @@ def test_mktx_interim_quarters_are_the_original_pairs_badged_with_the_restating_
     """Q2 = 6M (-28,669K) - Q1 (-57,383K) and Q3 = 9M 23,974K - 6M, each from its own 2016 10-Q; the 2017 10-Qs
     restate the 6M and 9M columns. The 10-Qs print the total element and the served inputs the continuing element:
     both are the concept's map rows, so this is not a line mismatch."""
-    got, stats = _run(_served(CFO, SERVED_CFO_RESTATED), own=_own(CFO))
+    got, refused = _derive(_served(CFO, SERVED_CFO_RESTATED), own=_own(CFO))
     assert got[P_Q2]["value"] == Decimal(28714000)
     assert got[P_Q2]["_original_basis"] == ("6M", F["h1_17"][0])
     assert got[P_Q3]["value"] == Decimal(52643000)
     assert got[P_Q3]["_original_basis"] == ("9M", F["m9_17"][0])
-    assert "derived_quarters_refused" in stats and not stats["derived_quarters_refused"]
+    assert not refused
 
 
 def test_mktx_q4_without_the_own_print_is_the_next_year_pair_when_the_restated_fy_is_served():
@@ -620,7 +631,7 @@ def _afp(f):
 PGR_OWN = Copy(PGR_F["k_18"][0], D(2019, 2, 27), "10-K", D(2018, 12, 31), Decimal(846700000), (), (7400145,), own_print=True, tag=PGR_T)
 
 
-def _pgr(facts, served_fy_fact, own=()):
+def _pgr(facts, served_fy_fact, own=(), pure=False):
     rows = [
         (US, PGR_T, pid, Decimal(v), fid, *_afp(PGR_F[fk]), PGR_PERIODS[pid][1], auth)
         for pid, v, fid, fk, auth in facts
@@ -636,6 +647,9 @@ def _pgr(facts, served_fy_fact, own=()):
         for fid in (7300111, 7300137, 7300141, served_fy_fact)
     ]
     stats = {"held": [], "blanks": []}
+    if pure:  # the pair alone, before the residual-verified quarter-sum check
+        new = dq.derive_quarters(cells, stats, INFO, PGR_PERIODS, copies, [])
+        return cells + new, {c["period_id"]: c for c in new}, stats
     add_derived_quarters(cells, stats, INFO, PGR_PERIODS, copies)
     return cells, {c["period_id"]: c for c in cells if c.get("_derived_quarter")}, stats
 
@@ -645,13 +659,20 @@ def test_pgr_q4_2018_is_the_original_pair_badged_fy_restated():
     9M 302.5M = 544.2M, badged FY restated in the FY2020 10-K (the earliest AUTHORITATIVE print of the recast 549.8M;
     the FY2019 10-K's 549.8M row is not authoritative). Never 247.3M (549.8 - 302.5, the mixed pair)."""
     for served_fy in (7300149, 7300145):
-        cells, got, _ = _pgr(PGR_FACTS, served_fy, own=[PGR_OWN])
+        cells, got, _ = _pgr(PGR_FACTS, served_fy, own=[PGR_OWN], pure=True)
         q4 = got[P_Q4]
         assert q4["value"] == Decimal(544200000)
         assert q4["_original_basis"] == ("FY", PGR_F["k_20"][0])
         assert 7300145 not in q4["source_fact_ids"] and q4["source_value_ids"] == [7400145]
         quarters = sum(c["value"] for c in cells if c["period_id"] in (P_Q1, P_Q2, P_Q3, P_Q4))
         assert quarters == PGR_OWN.value  # on the original basis the four quarters add up to the original FY
+    # the residual-verified quarter-sum check: served FY 846.7M (the original) leaves a zero residual, served with the
+    # note; served FY 549.8M (the recast, no discontinued operation) leaves 296.9M, stated nowhere: held
+    cells, got, stats = _pgr(PGR_FACTS, 7300145, own=[PGR_OWN])
+    assert got[P_Q4]["value"] == Decimal(544200000) and got[P_Q4]["_residual_note"].startswith("quarters sum 846700000")
+    assert "; residual: " in got[P_Q4]["serve_note"]
+    cells, got, stats = _pgr(PGR_FACTS, 7300149, own=[PGR_OWN])
+    assert P_Q4 not in got and (P_Q4, dq.RESIDUAL_REASON) in _held(stats)
 
 
 def test_pgr_q4_2018_without_the_own_print_is_held():
@@ -699,7 +720,7 @@ OXY_INFO = {**INFO, PRETAX: ("income_before_tax_resolved", "income_statement")}
 OXY_OWN = Copy(OXY_F["k_23"][0], D(2024, 2, 14), "10-K", D(2023, 12, 31), Decimal(6429000000), (), (7500642,), own_print=True, tag=OXY_T)
 
 
-def _oxy(fy_fact, own=()):
+def _oxy(fy_fact, own=(), pure=False):
     """The served pretax cells of 2023: the YTD columns, the printed Q2/Q3 3-month columns, and the FY."""
     facts = [
         (P_Q1, 1734000000, 26531606, "q1_23", True),
@@ -727,6 +748,9 @@ def _oxy(fy_fact, own=()):
          "source_fact_ids": [26531638], "source_value_ids": []},
     ]
     stats = {"held": [], "blanks": []}
+    if pure:  # the pair alone, before the residual-verified quarter-sum check
+        new = dq.derive_quarters(cells, stats, OXY_INFO, OXY_PERIODS, copies, [])
+        return cells + new, {c["period_id"]: c for c in new}, stats
     add_derived_quarters(cells, stats, OXY_INFO, OXY_PERIODS, copies)
     return cells, {c["period_id"]: c for c in cells if c.get("_derived_quarter")}, stats
 
@@ -745,10 +769,14 @@ def test_oxy_q4_2023_with_the_fy2025_recast_served_is_the_original_pair_badged()
     quarter is the original pair 1,559M, badged FY restated in 0001628280-26-009059 (never 4,662 - 4,870 = -208M);
     without it no common basis exists: held recast_basis_unavailable."""
     recast = (P_FY, 4662000000, 26531646, "k_25", True)
-    cells, got, _ = _oxy(recast, own=[OXY_OWN])
+    cells, got, _ = _oxy(recast, own=[OXY_OWN], pure=True)
     assert got[P_Q4]["value"] == Decimal(1559000000)
     assert got[P_Q4]["_original_basis"] == ("FY", OXY_F["k_25"][0])
     assert sum(c["value"] for c in cells if c["period_id"] in (P_Q1, P_Q2, P_Q3, P_Q4)) == OXY_OWN.value
+    # residual 6,429 - 4,662 = 1,767M; no stated discontinued pretax amount is read (OXY's FY2023 discontinued rows
+    # are not authoritative, and pretax has no library element): held "not yet verified", never shown
+    cells, got, stats = _oxy(recast, own=[OXY_OWN])
+    assert P_Q4 not in got and (P_Q4, dq.RESIDUAL_REASON) in _held(stats)
     cells, got, stats = _oxy(recast)
     assert P_Q4 not in got
     assert (P_Q4, "recast_basis_unavailable") in _held(stats)
@@ -877,7 +905,7 @@ def test_the_one_switch_turns_the_original_basis_path_off(monkeypatch):
     assert not stats["derived_quarters_original_basis"]
     assert all(not c.get("_original_basis") for c in got.values())
     monkeypatch.setattr(dq, "ORIGINAL_BASIS_SERVES", True)
-    got, _ = _run(_served(CFO, SERVED_CFO), own=_own(CFO))
+    got, _ = _derive(_served(CFO, SERVED_CFO), own=_own(CFO))
     assert got[P_Q4]["value"] == Decimal(56315000) and got[P_Q4]["_original_basis"]
 
 

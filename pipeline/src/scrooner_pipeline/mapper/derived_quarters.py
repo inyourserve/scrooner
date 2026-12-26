@@ -36,6 +36,12 @@ quarter path) takes, in the ruled order:
        tag the concept's map does not share with the served line: Jefferies 1096 D&A, FY served from the custom total
        line, the 10-K's OtherDepreciationAndAmortization component picked as the FY copy).
 The serve note names both accessions. Invariant: when the four quarters and the FY share a basis, Q1 + Q2 + Q3 + Q4 = FY.
+
+Residual-verified quarter-sum check (@4, founder ruling 2026-12-26, option (2)): an original-basis quarter is served with a
+residual note only when (1) each input's original print minus the served figure of that period, and (2) when the served
+quarters tile a served fiscal year, their sum minus the served FY, is zero or equals a discontinued amount the filings
+state (an authoritative core.fact print of the data point's tag-library element, concept-discontinued.csv). Badged
+quarters are never skipped. Otherwise the quarter is held "not yet verified" (original_basis_residual_unverified).
 """
 
 from __future__ import annotations
@@ -57,7 +63,7 @@ from scrooner_pipeline.proof.prove import (
 )
 
 LABEL = "derived_quarter"
-RULE_ID = "derived_quarter.same_vintage@3"
+RULE_ID = "derived_quarter.same_vintage@4"
 HOLD_REASON = "mixed_vintage_inputs"
 RECAST_REASON = "recast_basis_unavailable"
 NO_AUTH_REASON = "no_authoritative_input"
@@ -76,6 +82,186 @@ OWN_PERIOD_DAYS = 10
 # NetCashProvidedByUsedInOperatingActivities, the FY2016 10-K ...ContinuingOperations): the same one-year slack as
 # company_tag_map.TENQ_ERA_SLACK (rule 2, _tenq_in_era)
 TENQ_ERA_SLACK = timedelta(days=370)
+# residual-verified quarter-sum check (founder ruling 2026-12-26, option (2)): an original-basis quarter is served with a
+# residual note only when the residual is zero or equals a stated discontinued amount; else held "not yet verified"
+RESIDUAL_REASON = "original_basis_residual_unverified"
+RESIDUAL_NOTE = "residual"
+# a quarter tiles its fiscal year when its window lies inside the year's, give or take this (52/53-week years)
+TILE_GAP_DAYS = 7
+# rounding: a print's unit is read from its trailing zeros, capped at a million (statements print in thousands/millions)
+_MAX_ROUND_EXP = 6
+
+
+@dataclass(frozen=True)
+class Stated:
+    """A discontinued-operations amount a filing states for an input period: an authoritative core.fact print of the
+    data point's tag-library element (concept-discontinued.csv), in the data point's served sign."""
+
+    value: Decimal
+    tag: str
+    accession: str
+
+
+def _unit(v: Decimal) -> Decimal | None:
+    if v == 0:
+        return None
+    exp = int(v.normalize().as_tuple().exponent)
+    return Decimal(10) ** min(exp, _MAX_ROUND_EXP)
+
+
+def residual_tolerance(operands: list[Decimal]) -> Decimal:
+    """Half the finest rounding unit among the operands: the residual must equal the stated amount to the unit the
+    filings print in (a one-unit gap from independent rounding holds the quarter, it is never waved through). Pure."""
+    units = [u for u in (_unit(Decimal(v)) for v in operands) if u is not None]
+    return min(units) / 2 if units else Decimal(0)
+
+
+def residual_verdict(
+    original: Decimal,
+    served: Decimal,
+    stated: list[Stated] | tuple[Stated, ...] = (),
+    operands: list[Decimal] | tuple[Decimal, ...] = (),
+) -> tuple[bool, Decimal, Stated | None]:
+    """(verified, residual, the stated amount it equals). residual = original - served: zero (within rounding) or equal to
+    a stated discontinued amount verifies it; anything else does not. Pure."""
+    residual = Decimal(original) - Decimal(served)
+    ops = [Decimal(original), Decimal(served), *(Decimal(v) for v in operands)]
+    if abs(residual) <= residual_tolerance(ops):
+        return True, residual, None
+    for s in stated:
+        if abs(residual - s.value) <= residual_tolerance([*ops, s.value]):
+            return True, residual, s
+    return False, residual, None
+
+
+def quarter_tile(
+    fy: tuple[date, date], quarters: list[tuple[date, date]]
+) -> list[tuple[date, date]] | None:
+    """The four 3-month windows that tile the fiscal year (start, end), sorted by end, or None. Pure."""
+    lo, hi = (
+        fy[0] - timedelta(days=TILE_GAP_DAYS),
+        fy[1] + timedelta(days=TILE_GAP_DAYS),
+    )
+    inside = sorted(
+        {q for q in quarters if q[0] >= lo and q[1] <= hi}, key=lambda q: q[1]
+    )
+    if len(inside) != 4:
+        return None
+    for prev, nxt in zip(inside, inside[1:]):
+        if abs((nxt[0] - prev[1]).days - 1) > TILE_GAP_DAYS:
+            return None
+    return inside
+
+
+def residual_check(
+    new: list[dict],
+    cells: list[dict],
+    periods: dict[int, tuple[date, date, str]],
+    stated: dict[tuple[int, int], list[Stated]] | None = None,
+) -> tuple[list[dict], list[dict]]:
+    """The residual-verified quarter-sum check of the original-basis quarters among `new` (pure; `cells` untouched).
+    Returns (kept, refused). Every quarter carrying `_original_basis` is checked; none is skipped:
+      1. per input: the original-basis print of each input minus the served figure of that period is zero or a stated
+         discontinued amount of that period (stated: (concept, period id) -> [Stated]);
+      2. the quarter sum: when the served quarters (served cells and `new`) tile a served fiscal year, their sum minus the
+         served FY is zero or a stated discontinued amount of the year.
+    A failure in either holds the quarter (reason RESIDUAL_REASON, "not yet verified"); a pass appends the residual
+    note to its serve_note (`_residual_note`)."""
+    stated = stated or {}
+    bad: dict[tuple[int, int], str] = {}
+    notes: dict[tuple[int, int], list[str]] = defaultdict(list)
+
+    def span_of(pid: int) -> str:
+        s, e, _ = periods[pid]
+        return (_span(s, e) or "?").replace("M9", "9M").replace("H1", "6M")
+
+    def disc(s: Stated | None) -> str:
+        return f" = discontinued {s.value} ({s.tag} in {s.accession})" if s else ""
+
+    badged = [c for c in new if c.get("_original_basis")]
+    for c in badged:
+        key = (c["canonical_concept_id"], c["period_id"])
+        for pid, served_v, orig_v in c.get("_inputs", ()):
+            ok, res, s = residual_verdict(
+                orig_v, served_v, stated.get((key[0], pid), [])
+            )
+            sp = span_of(pid)
+            if not ok:
+                bad.setdefault(
+                    key,
+                    f"the original-basis {sp} {orig_v} minus the served {sp} {served_v} leaves {res}, which is not"
+                    f" zero and equals no stated discontinued amount of the {sp}",
+                )
+            elif res:
+                notes[key].append(
+                    f"{sp} original {orig_v} - served {served_v} = {res}{disc(s)}"
+                )
+    if badged:
+        by_concept: dict[int, dict[tuple[date, date], dict]] = defaultdict(dict)
+        fys: dict[int, list[dict]] = defaultdict(list)
+        for c in [*cells, *new]:
+            pid = c["period_id"]
+            if (
+                pid not in periods
+                or periods[pid][2] == "instant"
+                or c.get("value") is None
+            ):
+                continue
+            s, e, _ = periods[pid]
+            sp = _span(s, e)
+            if sp == "Q1":
+                by_concept[c["canonical_concept_id"]].setdefault((s, e), c)
+            elif sp == "FY" and not c.get("_derived_quarter"):
+                fys[c["canonical_concept_id"]].append(c)
+        for cid in {c["canonical_concept_id"] for c in badged}:
+            qs = by_concept.get(cid, {})
+            for fy in fys.get(cid, []):
+                fs, fe, _ = periods[fy["period_id"]]
+                tile = quarter_tile((fs, fe), list(qs))
+                if tile is None:
+                    continue
+                tq = [qs[w] for w in tile]
+                marked = [q for q in tq if q.get("_original_basis")]
+                if not marked:
+                    continue
+                vals = [Decimal(str(q["value"])) for q in tq]
+                total, fyv = sum(vals, Decimal(0)), Decimal(str(fy["value"]))
+                ok, res, s = residual_verdict(
+                    total, fyv, stated.get((cid, fy["period_id"]), []), vals
+                )
+                for q in marked:
+                    key = (cid, q["period_id"])
+                    if not ok:
+                        bad.setdefault(
+                            key,
+                            f"the quarters {' + '.join(str(v) for v in vals)} = {total} minus the served FY {fyv}"
+                            f" leaves {res}, which is not zero and equals no stated discontinued amount of the year",
+                        )
+                    else:
+                        notes[key].append(
+                            f"quarters sum {total}, FY {fyv}, residual {res}{disc(s)}"
+                        )
+    kept: list[dict] = []
+    refused: list[dict] = []
+    for c in new:
+        key = (c["canonical_concept_id"], c["period_id"])
+        if key in bad:
+            refused.append(
+                {
+                    "canonical_concept_id": key[0],
+                    "period_id": key[1],
+                    "reason": RESIDUAL_REASON,
+                    "detail": bad[key],
+                    "inputs": tuple(i[0] for i in c.get("_inputs", ())),
+                }
+            )
+            continue
+        if c.get("_original_basis"):
+            note = "; ".join(notes.get(key) or ["0"])
+            c["_residual_note"] = note
+            c["serve_note"] += f"; {RESIDUAL_NOTE}: {note}"
+        kept.append(c)
+    return kept, refused
 
 
 @dataclass(frozen=True)
@@ -125,6 +311,8 @@ class YtdCopies(dict):
         self.filings: tuple[Filing, ...] = ()
         self.line_tags: dict[int, frozenset[str]] = {}
         self.served_tags: dict[tuple[int, int], str] = {}
+        # (concept, period id) -> the stated discontinued amounts of that input period (residual_check)
+        self.stated: dict[tuple[int, int], list[Stated]] = {}
 
 
 def _latest(copies: list[Copy]) -> Copy:
@@ -500,6 +688,11 @@ def derive_quarters(
                 "_derived_quarter": True,
                 "_vintage_basis": basis,
                 "_vintage_accessions": (ca.accession, cb.accession),
+                # (input period id, served value, the print used): the residual check's inputs
+                "_inputs": (
+                    (a["period_id"], Decimal(str(a["value"])), ca.value),
+                    (b["period_id"], Decimal(str(b["value"])), cb.value),
+                ),
             }
             if pick.restated_in:
                 cell["_original_basis"] = (what, pick.restated_in)
@@ -539,6 +732,10 @@ def add_derived_quarters(
     (stats["held"], and its blank row is replaced by a reasoned defect blank), never served from mixed inputs."""
     refused: list[dict] = []
     new = derive_quarters(cells, stats, concept_info, periods, copies, refused)
+    new, unverified = residual_check(
+        new, cells, periods, getattr(copies, "stated", None)
+    )
+    refused.extend(unverified)
     by_reason: dict[str, int] = defaultdict(int)
     for r in refused:
         by_reason[r["reason"]] += 1
@@ -568,6 +765,15 @@ def add_derived_quarters(
         for c in new
         if c.get("_original_basis")
     ]
+    stats["derived_quarters_residual"] = [
+        {
+            "canonical_concept_id": c["canonical_concept_id"],
+            "period_id": c["period_id"],
+            "note": c["_residual_note"],
+        }
+        for c in new
+        if c.get("_residual_note")
+    ]
     keys = {(c["canonical_concept_id"], c["period_id"]) for c in new} | {
         (r["canonical_concept_id"], r["period_id"]) for r in refused
     }
@@ -582,6 +788,7 @@ def add_derived_quarters(
         HOLD_REASON: "the next year's comparatives are the only common basis and a recast lies between them",
         RECAST_REASON: "the inputs are printed on no common basis",
         LINE_REASON: "the chosen print of an input is another line than the served input",
+        RESIDUAL_REASON: "not yet verified: the original-basis residual is not a stated discontinued amount",
     }
     for r in refused:
         start, end, _ = periods[r["period_id"]]
@@ -881,6 +1088,70 @@ def own_print_copies(
     return dict(out)
 
 
+STATED_SQL = """
+select f.period_id, c.tag, f.value, fl.accession_number, u.unit_name
+from core.fact f
+join core.concept c on c.id = f.concept_id
+join core.filing fl on fl.id = f.filing_id
+join core.unit u on u.id = f.unit_id
+where f.company_id = %s and c.tag = any(%s) and f.period_id = any(%s) and f.filing_id = any(%s)
+  and f.is_authoritative and not f.is_derived
+  and not exists (
+      select 1 from core.filing_registrant r
+      where r.accession_number = fl.accession_number and r.company_id = f.company_id
+        and r.role in ('co_registrant', 'quarantined'))
+"""
+
+
+def stated_from_rows(
+    rows: list[tuple],
+    wanted: dict[tuple[int, int], tuple[dict[str, int], frozenset[str]]],
+) -> dict[tuple[int, int], list[Stated]]:
+    """Group STATED_SQL rows (period_id, tag, value, accession, unit) into the stated discontinued amounts of each
+    wanted input: (concept, period id) -> (element -> sign, the units of the input's authoritative copies, lower case). A
+    row in another unit is never read. Pure."""
+    out: dict[tuple[int, int], list[Stated]] = defaultdict(list)
+    for pid, tag, value, acc, unit in rows:
+        for (cid, wpid), (els, units) in wanted.items():
+            if wpid != pid or tag not in els or (unit or "").lower() not in units:
+                continue
+            out[(cid, pid)].append(Stated(Decimal(els[tag]) * Decimal(value), tag, acc))
+    return dict(out)
+
+
+def load_stated(
+    cur, company_id, inputs, concept_info, filing_ids, copies, units_by_fact
+) -> dict[tuple[int, int], list[Stated]]:
+    """The stated discontinued amounts of the inputs' periods (one indexed read): authoritative core.fact prints of the
+    data point's tag-library element (concept_discontinued), in a unit of the input's own authoritative copies."""
+    from scrooner_pipeline.mapper import concept_discontinued
+
+    wanted: dict[tuple[int, int], tuple[dict[str, int], frozenset[str]]] = {}
+    for c in inputs:
+        key = (c["canonical_concept_id"], c["period_id"])
+        els = concept_discontinued.elements((concept_info.get(key[0]) or ("",))[0])
+        units = frozenset(
+            units_by_fact[i].lower()
+            for cp in copies.get(key, [])
+            for i in cp.fact_ids
+            if i in units_by_fact and units_by_fact[i]
+        )
+        if els and units:
+            wanted[key] = (els, units)
+    if not wanted or not filing_ids:
+        return {}
+    cur.execute(
+        STATED_SQL,
+        (
+            company_id,
+            sorted({t for els, _ in wanted.values() for t in els}),
+            sorted({k[1] for k in wanted}),
+            filing_ids,
+        ),
+    )
+    return stated_from_rows(cur.fetchall(), wanted)
+
+
 def load_ytd_copies(
     conn, company_id: int, map_rows, cells: list[dict], concept_info, periods
 ) -> dict[tuple[int, int], list[Copy]]:
@@ -1154,8 +1425,12 @@ def load_ytd_copies(
             )
             for key, cs in own_print_copies(cur.fetchall(), wanted).items():
                 copies.setdefault(key, []).extend(cs)
+        stated = load_stated(
+            cur, company_id, inputs, concept_info, filing_ids, copies, units_by_fact
+        )
     out = YtdCopies(merge_served_copies(copies, served))
     out.filings = filings
+    out.stated = stated
     out.line_tags = {}
     for (_tx, tag), rows_ in tag_rows.items():
         for cid, *_r in rows_:

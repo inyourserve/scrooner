@@ -170,16 +170,17 @@ def test_original_basis_quarter_has_the_suffixed_badge_and_names_the_restating_f
     badged derived:<ytd>-<prior>:original_basis and its evidence says '<input> restated in <accession>'."""
     r = _q(_checks=_derived_checks(), _restated_in=("FY", REST))
     assert t100.derived_quarter_parts(r)[0] == "derived:fy-9m:original_basis"
-    q4 = _q(_checks=_derived_checks(), _restated_in=("FY", REST))
+    note = f"FY original 93,736 - restated 93,000 = 736 = discontinued 736 (Disc in {REST})"
+    q4 = _q(_checks=_derived_checks(), _restated_in=("FY", REST), _residual=(True, note))
     plain = _q(_checks=_derived_checks())
     t100.apply_quarter_display([q4, plain], [])
     assert (q4["display"], q4["badge"]) == (t100.SHOWN_VALUE, "derived:fy-9m:original_basis")
-    assert q4["_shown_evidence"] == f"parts: {q4['parts']}; original basis: FY restated in {REST}"
+    assert q4["_shown_evidence"] == f"parts: {q4['parts']}; original basis: FY restated in {REST}; residual: {note}"
     assert plain["badge"] == "derived:fy-9m" and "restated" not in plain["_shown_evidence"]
     rows = cds.state_rows([q4], [], "run", "v")
     i = {c: k for k, c in enumerate(cds.COLUMNS + cds.BADGE_COLUMNS)}
     assert rows[0][i["badge"]] == "derived:fy-9m:original_basis"
-    assert rows[0][i["evidence"]].endswith(f"FY restated in {REST}")
+    assert rows[0][i["evidence"]].endswith(f"FY restated in {REST}; residual: {note}")
     r6 = _q(end="2024-06-29", period_start="2024-03-31", value="3",
             _checks=_derived_checks(ytd="5", prior="2", yq=3, pq=2), _restated_in=("9M", REST))
     assert t100.derived_quarter_parts(r6)[0] == "derived:9m-6m:original_basis"
@@ -194,7 +195,7 @@ def test_a_sibling_prior_line_is_stated_and_badged_and_the_switch_holds_original
     badge, parts, problem = t100.derived_quarter_parts(r)
     assert (badge, problem) == ("derived:fy-9m:sibling_element", "")
     assert parts.endswith(f"-NetIncomeLossAvailableToCommonStockholdersBasic[3q]=79000@{Q3}")
-    q4 = _q(_checks=checks, _restated_in=("FY", REST))
+    q4 = _q(_checks=checks, _restated_in=("FY", REST), _residual=(True, "FY original 93,736 - restated 93,736 = 0"))
     t100.apply_quarter_display([q4], [])
     assert q4["badge"] == "derived:fy-9m:original_basis:sibling_element"
     assert q4["_shown_evidence"].endswith(f"9M printed as NetIncomeLossAvailableToCommonStockholdersBasic in {Q3}")
@@ -206,6 +207,36 @@ def test_a_sibling_prior_line_is_stated_and_badged_and_the_switch_holds_original
     t100.apply_quarter_display([off, plain], [])
     assert off["display"] == t100.OPEN and off["reason_code"] == t100.Q_ORIGINAL_BASIS_OFF
     assert plain["badge"] == "derived:fy-9m"
+
+
+def test_an_original_basis_quarter_with_an_unverified_residual_is_open_not_yet_verified():
+    """Founder ruling 2026-12-26 (option 2): the residual of an original-basis quarter is checked, never skipped. An
+    unverified residual (or one never computed) is OPEN 'not yet verified' with reason original_basis_residual_unverified."""
+    bad = _q(_checks=_derived_checks(), _restated_in=("FY", REST),
+             _residual=(False, "FY original 93,736 minus FY restated 93,000 leaves 736"))
+    never = _q(_checks=_derived_checks(), _restated_in=("FY", REST))
+    t100.apply_quarter_display([bad, never], [])
+    for r in (bad, never):
+        assert r["display"] == t100.OPEN and r["reason_code"] == t100.Q_RESIDUAL_UNVERIFIED and not r["badge"]
+    assert "leaves 736" in bad["reason"] and "not computed" in never["reason"]
+
+
+def test_residual_of_verifies_against_the_stated_discontinued_amount():
+    """MRK FY2019 CFO (FILING-CHECKED, 0000310158-22-000003 R9): original 13,440 (0000310158-20-000005) - restated
+    continuing 8,884 = 4,556, the stated discontinued operating cash flow. Capex has no library element: unverified."""
+    acc = "0000310158-22-000003"
+    start, end = date(2019, 1, 1), date(2019, 12, 31)
+    d = ("FY", acc, Decimal("13440000000"), Decimal("8884000000"), start, end)
+    stated = {(7, "CashProvidedByUsedInOperatingActivitiesDiscontinuedOperations", start, end): [(Decimal("4556000000"), acc)]}
+    ok, note = t100.residual_of(_q(dp="cfo"), d, stated)
+    assert ok and note.endswith(f"= discontinued 4556000000 (CashProvidedByUsedInOperatingActivitiesDiscontinuedOperations in {acc})")
+    assert not t100.residual_of(_q(dp="cfo"), d, {})[0]  # no stated amount
+    off = {k: [(Decimal("4555000000"), acc)] for k in stated}  # a stated amount that is not the residual
+    assert not t100.residual_of(_q(dp="cfo"), d, off)[0]
+    cap = ("FY", acc, Decimal("3473000000"), Decimal("3369000000"), start, end)
+    assert not t100.residual_of(_q(dp="capex"), cap, stated)[0]  # capex: no stated element in the library
+    same = ("FY", acc, Decimal("2011000000"), Decimal("2011000000"), start, end)
+    assert t100.residual_of(_q(dp="capex"), same, {})[0]  # a zero residual needs no stated amount
 
 
 def test_restated_input_finds_the_earliest_later_print_of_another_value():

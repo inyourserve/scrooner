@@ -369,3 +369,64 @@ def test_a_library_sibling_own_print_is_read_only_when_listed(isolated_database_
         copies = load_ytd_copies(conn, co, rows, cells, {cfo: ("cfo_resolved", "cash_flow")}, periods)
         got = sorted((c.accession, c.sibling, c.tag, c.value_ids) for c in copies[(cfo, m9p)])
         assert ("0000078128-17-000010", True, co_t, (sib,)) in got
+
+
+@pytest.mark.integration
+def test_the_stated_discontinued_amount_is_read_authoritative_in_the_inputs_unit(isolated_database_url):
+    """The residual check's stated amounts (copies.stated): MRK-shaped FY2019, the FY2021 10-K's authoritative
+    CashProvidedByUsedInOperatingActivitiesDiscontinuedOperations 4,556M. Never a non-authoritative row (the superseded
+    4,000M), a derived row, another unit (EUR), a co-registrant's filing or an element the tag library does not list.
+    Mutations: drop `f.is_authoritative` / `not f.is_derived` / the unit check / the co-registrant exclusion from
+    STATED_SQL or stated_from_rows -> a second stated amount appears."""
+    from scrooner_pipeline.mapper.derived_quarters import Stated
+
+    with psycopg.connect(isolated_database_url) as conn:
+        cfo = _one(conn, "insert into analytics.canonical_concept (name, statement, combination_mode) values ('tq_cfo_disc','cash_flow','first_match') returning id")
+        raw = _one(conn, "insert into raw.sec_companyfacts (cik, source_url, sha256, storage_path, http_status) values ('0000310158','u','s','p',200) returning id")
+        usd = _one(conn, "insert into core.unit (unit_name) values ('USD') on conflict (unit_name) do update set unit_name = excluded.unit_name returning id")
+        eur = _one(conn, "insert into core.unit (unit_name) values ('EUR') on conflict (unit_name) do update set unit_name = excluded.unit_name returning id")
+        tot = _one(conn, "insert into core.concept (taxonomy, tag) values ('us-gaap','NetCashProvidedByUsedInOperatingActivities') on conflict (taxonomy, tag) do update set tag = excluded.tag returning id")
+        disc = _one(conn, "insert into core.concept (taxonomy, tag) values ('us-gaap','CashProvidedByUsedInOperatingActivitiesDiscontinuedOperations') returning id")
+        other = _one(conn, "insert into core.concept (taxonomy, tag) values ('us-gaap','DiscontinuedOperationIncomeLossFromDiscontinuedOperationBeforeIncomeTax') returning id")
+        co = _one(conn, "insert into core.company (cik, company_name) values ('0000310158','MRK') returning id")
+        per = {
+            k: _one(conn, "insert into core.period (company_id, start_date, end_date, period_type) values (%s,'2019-01-01',%s,'duration') returning id", co, end)
+            for k, end in (("m9", "2019-09-30"), ("fy", "2019-12-31"))
+        }
+        fil = {
+            k: _one(conn, "insert into core.filing (company_id, accession_number, form, filing_date, period_of_report) values (%s,%s,%s,%s,%s) returning id", co, acc, form, filed, por)
+            for k, acc, form, filed, por in (
+                ("m9_19", "0000310158-19-000042", "10-Q", "2019-11-05", "2019-09-30"),
+                ("k_19", "0000310158-20-000005", "10-K", "2020-02-26", "2019-12-31"),
+                ("k_21", "0000310158-22-000003", "10-K", "2022-02-25", "2021-12-31"),
+                ("coreg", "0009999999-22-000001", "10-K", "2022-03-01", "2021-12-31"),
+            )
+        }
+        conn.execute("insert into core.filing_registrant (accession_number, registrant_cik, company_id, role, filer_count) values ('0009999999-22-000001','0000310158',%s,'co_registrant',2)", (co,))
+
+        def fact(concept, p, f, v, auth=True, derived=False, unit=usd):
+            return _one(conn, "insert into core.fact (company_id, concept_id, unit_id, period_id, filing_id, value, is_authoritative, is_derived, raw_object_id) values (%s,%s,%s,%s,%s,%s,%s,%s,%s) returning id",
+                        co, concept, unit, per[p], fil[f], Decimal(v), auth, derived, raw)
+
+        m9 = fact(tot, "m9", "m9_19", 8646000000)
+        fy = fact(tot, "fy", "k_21", 13440000000)
+        fact(disc, "fy", "k_21", 4556000000)  # the stated amount
+        fact(disc, "fy", "k_19", 4000000000, auth=False)  # not authoritative: never read
+        fact(disc, "fy", "m9_19", 4100000000, derived=True)  # derived: never
+        fact(disc, "fy", "coreg", 4200000000)  # a co-registrant's filing: never
+        fact(disc, "fy", "k_19", 4300000000, unit=eur)  # another unit than the input's: never
+        fact(other, "fy", "k_21", 4293000000)  # an element the library does not list for CFO: never
+        conn.commit()
+        rows = [MapRow("us-gaap", "NetCashProvidedByUsedInOperatingActivities", "CF", "concept", cfo, None, 1, date(2015, 1, 1), None)]
+        cells = [
+            {"canonical_concept_id": cfo, "period_id": per["fy"], "value": Decimal(13440000000), "source_fact_ids": [fy], "source_value_ids": []},
+            {"canonical_concept_id": cfo, "period_id": per["m9"], "value": Decimal(8646000000), "source_fact_ids": [m9], "source_value_ids": []},
+        ]
+        periods = {per["m9"]: (date(2019, 1, 1), date(2019, 9, 30), "duration"), per["fy"]: (date(2019, 1, 1), date(2019, 12, 31), "duration")}
+        copies = load_ytd_copies(conn, co, rows, cells, {cfo: ("cfo_resolved", "cash_flow")}, periods)
+        assert copies.stated == {
+            (cfo, per["fy"]): [Stated(Decimal(4556000000), "CashProvidedByUsedInOperatingActivitiesDiscontinuedOperations", "0000310158-22-000003")]
+        }
+        # a data point the library lists no element for reads nothing
+        copies = load_ytd_copies(conn, co, rows, cells, {cfo: ("capex_resolved", "cash_flow")}, periods)
+        assert copies.stated == {}

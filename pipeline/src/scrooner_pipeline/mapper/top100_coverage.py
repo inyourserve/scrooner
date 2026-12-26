@@ -3917,13 +3917,15 @@ Q_PARTS_MISMATCH = "derived_quarter_parts_mismatch"
 # derived_quarters.ORIGINAL_BASIS_SERVES is off: a quarter on its original pair whose input a later filing restates is held
 Q_ORIGINAL_BASIS_OFF = "derived_quarter_original_basis_not_served"
 SIBLING_ELEMENT_SUFFIX = ":sibling_element"
+# an original-basis quarter whose residual (original minus restated input) is neither zero nor a stated discontinued amount
+Q_RESIDUAL_UNVERIFIED = "original_basis_residual_unverified"
 Q_ROW_FROM_FY = "annual_row_hidden"
 # quarter-end balance-sheet instants (grain I at a quarter end that is not a fiscal year end): printed only, never derived
 Q_INSTANT_DERIVED = "quarter_instant_never_derived"
 DERIVED_QUARTER_FAMILY = "company_tag_map:derived_quarter"
 # year-to-date length in quarters -> its name in a derived badge (Q4 = derived:fy-9m)
 Q_SPAN_NAME = {1: "q1", 2: "6m", 3: "9m", 4: "fy"}
-# option (2) (Dhairya 2026-12-26, rule derived_quarter.same_vintage@3): a quarter derived from its ORIGINAL pair whose input
+# option (2) (Dhairya 2026-12-26, rule derived_quarter.same_vintage@4): a quarter derived from its ORIGINAL pair whose input
 # a later filing restates is badged derived:<ytd>-<prior>:original_basis; the evidence names the restating filing
 ORIGINAL_BASIS_SUFFIX = ":original_basis"
 # a year-to-date print a later filing restates: (ticker-less) authoritative core.fact prints of the inputs' elements
@@ -4118,6 +4120,19 @@ def restated_input(
     differs from the print the proof subtracted (the quarter is on the ORIGINAL basis), else None. The minuend first
     ("FY" for a Q4), then the subtrahend. prints: (company, element, period end) -> [(start, value, accession, filed)] of
     RESTATED_PRINTS_SQL; filed: accession -> filing date. Pure."""
+    got = restated_input_detail(r, prints, filed)
+    return (got[0], got[1]) if got else None
+
+
+def restated_input_detail(
+    r: dict[str, Any],
+    prints: Mapping[
+        tuple[int, str, date], list[tuple[date, Decimal, str, date | None]]
+    ],
+    filed: Mapping[str, date | None],
+) -> tuple[str, str, Decimal, Decimal, date, date] | None:
+    """restated_input with the residual's operands: (input name, restating accession, the original print the proof
+    subtracted, the restating print, the input's start, end). Pure."""
     checks = r.get("_checks") or {}
     cs = checks.get("components_sum") if isinstance(checks, dict) else None
     pl = checks.get("period_length") if isinstance(checks, dict) else None
@@ -4149,7 +4164,7 @@ def restated_input(
         if after is None:
             return None
         later = [
-            (f, a)
+            (f, a, v, start)
             for start, v, a, f in prints.get((r["company_id"], tag, end), ())
             if f is not None
             and f > after
@@ -4157,8 +4172,52 @@ def restated_input(
             and max(1, round(((end - start).days + 1) / 91.31)) == qtrs
         ]
         if later:
-            return Q_SPAN_NAME[qtrs].upper(), min(later)[1]
+            _f, a, v, start = min(later)
+            return Q_SPAN_NAME[qtrs].upper(), a, value, v, start, end
     return None
+
+
+# the stated discontinued amounts of a restated input (the residual-verified quarter-sum check, derived_quarters):
+# authoritative core.fact prints of the data point's tag-library element (concept-discontinued.csv) for one window
+STATED_PRINTS_SQL = """
+select f.company_id, c.tag, p.start_date, p.end_date, f.value, fl.accession_number
+from core.fact f
+join core.concept c on c.id = f.concept_id
+join core.period p on p.id = f.period_id
+join core.filing fl on fl.id = f.filing_id
+where f.company_id = any(%(ids)s) and c.tag = any(%(tags)s) and p.end_date = any(%(ends)s)
+  and f.is_authoritative and not f.is_derived and p.period_type = 'duration'
+"""
+
+
+def residual_of(
+    r: dict[str, Any],
+    detail: tuple[str, str, Decimal, Decimal, date, date],
+    stated: Mapping[tuple[int, str, date, date], list[tuple[Decimal, str]]],
+) -> tuple[bool, str]:
+    """(verified, note) of an original-basis quarter's restated input: the original print minus the restating print is
+    zero or a stated discontinued amount of the same window (derived_quarters.residual_verdict, one rule). stated:
+    (company, element, start, end) -> [(value, accession)]. Pure."""
+    from scrooner_pipeline.mapper import concept_discontinued
+    from scrooner_pipeline.mapper import derived_quarters as dq
+
+    what, acc, original, restated, start, end = detail
+    cands = [
+        dq.Stated(Decimal(sign) * v, tag, a)
+        for tag, sign in concept_discontinued.elements(r["data_point"]).items()
+        for v, a in stated.get((r["company_id"], tag, start, end), ())
+    ]
+    ok, res, s = dq.residual_verdict(original, restated, cands)
+    if not ok:
+        return False, (
+            f"{what} original {_num(original)} minus {what} restated {_num(restated)} in {acc} leaves {_num(res)},"
+            " which is not zero and equals no stated discontinued amount"
+        )
+    tail = f" = discontinued {_num(s.value)} ({s.tag} in {s.accession})" if s else ""
+    return (
+        True,
+        f"{what} original {_num(original)} - restated {_num(restated)} = {_num(res)}{tail}",
+    )
 
 
 def attach_restated_inputs(conn: Any, rows: list[dict[str, Any]]) -> int:
@@ -4198,12 +4257,39 @@ def attach_restated_inputs(conn: Any, rows: list[dict[str, Any]]) -> int:
             (sorted(a for a in accs if a),),
         ).fetchall()
     }
+    from scrooner_pipeline.mapper import concept_discontinued
+
     n = 0
+    details: list[tuple[dict[str, Any], tuple]] = []
     for r in want:
-        got = restated_input(r, prints, filed)
+        got = restated_input_detail(r, prints, filed)
         if got:
-            r["_restated_in"] = got
+            r["_restated_in"] = (got[0], got[1])
+            details.append((r, got))
             n += 1
+    if details:
+        stated: dict[tuple[int, str, date, date], list[tuple[Decimal, str]]] = (
+            defaultdict(list)
+        )
+        dtags = sorted(
+            {
+                t
+                for r, _ in details
+                for t in concept_discontinued.elements(r["data_point"])
+            }
+        )
+        if dtags:
+            for cid, tag, start, end, value, acc in conn.execute(
+                STATED_PRINTS_SQL,
+                {
+                    "ids": sorted({r["company_id"] for r, _ in details}),
+                    "tags": dtags,
+                    "ends": sorted({d[5] for _, d in details}),
+                },
+            ).fetchall():
+                stated[(cid, tag, start, end)].append((Decimal(value), acc))
+        for r, d in details:
+            r["_residual"] = residual_of(r, d, stated)
     return n
 
 
@@ -4226,11 +4312,17 @@ def quarter_badge(
         badge, parts, problem = derived_quarter_parts(r)
         if problem:
             return None, problem
+        if r.get("_restated_in") and not (r.get("_residual") or (False,))[0]:
+            # the residual-verified quarter-sum check (derived_quarters.RESIDUAL_REASON): never shown unverified
+            why = (r.get("_residual") or (False, "the residual was not computed"))[1]
+            return None, f"{Q_RESIDUAL_UNVERIFIED}: {why}"
         r["parts"] = parts
         r["_shown_evidence"] = f"parts: {parts}"
         if r.get("_restated_in"):
             what, acc = r["_restated_in"]
-            r["_shown_evidence"] += f"; original basis: {what} restated in {acc}"
+            r["_shown_evidence"] += (
+                f"; original basis: {what} restated in {acc}; residual: {r['_residual'][1]}"
+            )
         if badge.endswith(SIBLING_ELEMENT_SUFFIX):
             inp = r["_checks"]["components_sum"]["inputs"]
             pq = r["_checks"]["period_length"]["prior_qtrs"]
