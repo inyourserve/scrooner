@@ -41,3 +41,13 @@ Open, not blocking: 4 cells (DFNS, COCH, PFSA, EONR) are held although one sourc
 Ruling, class sums after X244/X252:
 - (a) is accepted now. Class sums come out UNCHECKED (sign_not_established). They are served with the `derived:sum(class shares outstanding)` badge and parts, and counted as unproven in the audit rate.
 - (b) is a follow-up: the proof treats a share-class sum as all-positive, landing DERIVED, only when its parts are disjoint classes. No part may be a member or line that includes another part ("including ... subject to redemption", the MKLY pattern). All-positive alone does not rule out a double count. Its test uses MKLY as the negative fixture.
+
+## Follow-ups 3257f4ca0 (approver, 2026-12-26): PASS; merge after the X252 census review
+
+work/fsn/temp-equity-followups, CI 51990876277 green. The approver read the proof delta and tests. It matches the ruling now recorded in doc 02 (428dfa9de):
+- A disjoint class sum with no printed all-class total is UNCHECKED, with reason "derived: sum of disjoint share classes, no printed all-class total" and the `derived:sum(class shares outstanding)` badge (coverage label DERIVED).
+- PROVEN only on a tie to an all-class total printed at the period date. A cover count, a later date or another number proves nothing (tested).
+- MKLY stays unsigned. Preparer mutants caught.
+- Offline, 3,639 class-sum cells: 3,031 UNCHECKED-derived, 6 PROVEN by a printed total, 602 unsigned.
+- Item 1 is unchanged: DFNS, PFSA and EONR serve; COCH is held.
+- Sequencing: component_parts v7 merges after the approver's review of the X252 full census and before the single re-prove. No REPROVE_HOLD extension.
