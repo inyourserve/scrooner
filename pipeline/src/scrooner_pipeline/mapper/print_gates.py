@@ -176,19 +176,17 @@ def _unfooted_totals(
         children = list(per_grp.values())
         if not calc_fails(total, children):
             continue
-        # a line the store holds only under a dimension member is a figure printed on the face by member (AMD's
-        # payables to related parties): the face cannot be added up from the undimensioned values
+        # the missing amount is printed on the face under a dimension member (AMD's payables to related parties):
+        # the undimensioned values cannot add up, and that is no evidence against the print
+        gaps = [
+            total - sum(w * v for w, v in g)
+            for g in children
+            if all(v is not None for _, v in g)
+        ]
         if conn.execute(
-            """
-            select 1 from fsn.line x join fsn.tag t on t.id = x.tag_id
-             where x.filing_id = %(f)s and x.stmt = 'BS' and not x.inpth and x.report = %(r)s
-               and exists (select 1 from fsn.value v where v.filing_id = x.filing_id and v.tag_id = x.tag_id
-                           and v.ddate = %(d)s and v.qtrs = 0 and v.dim_id <> 0 and v.value is not null)
-               and not exists (select 1 from fsn.value u where u.filing_id = x.filing_id and u.tag_id = x.tag_id
-                               and u.ddate = %(d)s and u.qtrs = 0 and u.dim_id = 0 and u.value is not null)
-             limit 1
-            """,
-            {"f": filing_id, "r": report, "d": ddate},
+            "select 1 from fsn.value where filing_id = %s and ddate = %s and qtrs = 0 and dim_id <> 0 "
+            "and value = any(%s) limit 1",
+            (filing_id, ddate, gaps),
         ).fetchone():
             continue
         above = conn.execute(

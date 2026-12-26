@@ -300,7 +300,7 @@ def test_5773_a_total_that_does_not_foot_is_held(isolated_database_url, cited):
 
 
 @pytest.mark.integration
-def test_a_face_with_a_member_only_line_is_not_judged(isolated_database_url):
+def test_an_amount_printed_by_member_is_no_footing_evidence(isolated_database_url):
     """AMD 10-Q 0000002488-23-000139: total current liabilities 7,572 includes payables to related parties 313 that the
     store holds only under a member; the undimensioned lines add to 7,259."""
     lines = [
@@ -311,8 +311,7 @@ def test_a_face_with_a_member_only_line_is_not_judged(isolated_database_url):
         ("LiabilitiesCurrent", "7572000000"),
     ]
     filing = {
-        "lines": [[4, n, tag, v, tag] for n, (tag, v) in enumerate(lines, 20)]
-        + [[4, 47, "OtherReceivablesNetCurrent", None, "from related parties"]],
+        "lines": [[4, n, tag, v, tag] for n, (tag, v) in enumerate(lines, 20)],
         "calc": [
             [3, n, "LiabilitiesCurrent", tag, 1]
             for n, (tag, _) in enumerate(lines[:-1])
@@ -325,7 +324,7 @@ def test_a_face_with_a_member_only_line_is_not_judged(isolated_database_url):
         db.face(
             fid, filing, "BS", {"2023-06-30": {r[1]: r[3] for r in filing["lines"]}}, 0
         )
-        db.member_value(fid, "OtherReceivablesNetCurrent", "2023-06-30", "5000000")
+        db.member_value(fid, "AccountsPayableCurrent", "2023-06-30", "313000000")
         db.fact(
             "LiabilitiesCurrent",
             "2023-07-01",
