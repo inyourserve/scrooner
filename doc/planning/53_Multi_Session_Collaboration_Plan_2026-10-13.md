@@ -41,7 +41,7 @@ Weakest sector in the top 1,000: Financials (71.4%), then Real Estate (77.3%). B
 
 ### Migration claims
 
-**Next free number: 0158.** (2026-12-26: numbers follow merge order; the planner cell_proof index was dropped as unneeded and its number released.) 0102-0110 and 0112 are permanently skipped (decision of scrooner-0f, 2026-11-01): they are listed with a reason in `pipeline/db/migrations/SKIPPED.txt`, `scripts/check_migrations.py` accepts exactly those gaps, and any other gap still fails CI. Claims on those numbers are released: anyone writing that work takes the next free number above 0113. 0111 (applied in production) and 0113 (NOT applied) are now files on main. Claim a number here BEFORE writing the file.
+**Next free number: 0159.** (2026-12-26: numbers follow merge order; the planner cell_proof index was dropped as unneeded and its number released.) 0102-0110 and 0112 are permanently skipped (decision of scrooner-0f, 2026-11-01): they are listed with a reason in `pipeline/db/migrations/SKIPPED.txt`, `scripts/check_migrations.py` accepts exactly those gaps, and any other gap still fails CI. Claims on those numbers are released: anyone writing that work takes the next free number above 0113. 0111 (applied in production) and 0113 (NOT applied) are now files on main. Claim a number here BEFORE writing the file.
 
 | Number | Owner | Purpose | State |
 |---|---|---|---|
@@ -111,6 +111,7 @@ Weakest sector in the top 1,000: Financials (71.4%), then Real Estate (77.3%). B
 | 0155 | Data Engineer (orchestrator dead items, 2026-12-25) | `ops.work_item.status` admits `refused` and `superseded`; existing `dead` rows of cohort_excluded, cohort_no_ticker and superseded move to them (about 70); file `pipeline/db/pending/0155_work_item_refused_superseded_status.sql`; depends on 0136; rollback in its header | written, NOT applied |
 | 0156 | Data Engineer (X233, 2026-12-26: the 0152 display view takes the superseded-amendment guard via the shared selector, X237 precision included) | every amendment (10-K/A, 10-Q/A) takes its original filing's place in the order, not its own filing date (AIFC); view change only, its SQL generated from or parity-tested against the shared Python selector; branch work/de/x87-serve-yearend (renumbers its file from 0158 to 0156) | claimed, written on branch, NOT applied | Renumbered by merge order (Dhairya, 2026-12-26). Apply needs the founder's typed words. Without it the view can take a superseded amendment's print |
 | 0157 | Data Engineer (metric input from shown cells + USD layer, 2026-12-26; absorbs USD draft d57dd51ca) | metric-input-from-shown schema for calculators (native + USD behind a flag, default off); design `.runs/2026-12-26-metric-input-from-shown.md`; branch work/data-engineer/split-rebase-serve | claimed, NOT written | Renumbered from 0156 by merge order (Dhairya, 2026-12-26). Gated on the 88k->36k quarterly-input design. Apply needs the founder's typed words |
+| 0158 | Pipeline system launch readiness (X256+X259 restate view parity, Dhairya 2026-12-26) | analytics.display_cell_certificate_status matches Python restate_findings for X256 and X259 (same-line replacement); one migration on top of 0156's text; parity cases must fail on the old view | claimed, NOT written | Apply needs the founder's typed words |
 
 ### Applying a migration (ledger rule, 0131)
 

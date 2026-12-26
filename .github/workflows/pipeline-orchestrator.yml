@@ -170,6 +170,7 @@ jobs:
       # classify_expectations reads the stored SEC submissions payloads (Storage, no SEC request); settings needs all three
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      REPROVE_HOLD: ${{ vars.REPROVE_HOLD }}  # rule or rule@version list: no re-prove events (planner.py)
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
