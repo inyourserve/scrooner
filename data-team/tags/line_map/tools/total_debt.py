@@ -44,6 +44,14 @@ ROYALTY_SALE = re.compile(r'(?i)SaleOfFuture(Royalt|Revenue)|sales? of (the )?(f
 NOT_ROYALTY_SALE_LB = re.compile(r'(?i)\b(receivables?|assets?|accrued|royalties payable|interest (payable|expense)|expense)\b|^\W*((current|non-?current) (portion of )?)?deferred (\w+ )?(revenue|income)|deferred (\w+ )?gain|gain on (the )?sale')
 ASC470_LB = re.compile(r'(?i)liabilit|financ|obligation|debt|borrow|payable')
 SALE_WHY = 'sale of future revenue'
+# A securitization the filer presents under the secured-borrowing element (KNX FY2020 'Accounts receivable securitization, current
+# portion' 213,918): a secured borrowing in the filing's own words (other secured financings are IN). The element alone is not enough:
+# banks also put repurchase-like secured borrowings under it.
+SECURED_TRANSFER = re.compile(r'^TransfersAccountedForAsSecuredBorrowingsAssociatedLiabilit')
+
+
+def secured_securitization(l):
+    return bool(SECURED_TRANSFER.match(l['tag']) and re.search(r'(?i)securiti[sz]', l['lb']))
 
 
 def royalty_sale_debt(lb, tag):
@@ -135,7 +143,8 @@ def rollup_borrowing(l):
 # naming the line. The line's own label (parentheticals dropped: '(includes VIE $x)' is not a VIE line) names a VIE, securitization,
 # CLO, consolidated fund or non-recourse AND a borrowing; it is claimed even where the element says fair value (NREF 'Bonds payable
 # held in variable interest entities, at fair value') or the custom line reads 'interest' ('variable interest entities').
-VIE_LB = re.compile(r'(?i)(variable[- ]interest entit|\bVIEs?\b|non-?recourse|securiti[sz]|collaterali[sz]\w+ (loan|debt) obligation|\bCLOs?\b|consolidated funds?\b)')
+VIE_LB = re.compile(r'(?i)(variable[- ]interest entit|\bVIEs?\b|non-?recourse|securiti[sz]|collaterali[sz]\w+ (loan|debt) obligation|\bCLOs?\b|consolidated funds?\b|consolidated investment (products?|entit)|'
+                    r'\b(debt|notes|borrowings) of (consolidated )?CIPs?\b|\bCIPs? (debt|notes|borrowings)\b)')
 VIE_NOUN_LB = re.compile(r'(?i)\b(debt|bonds?|notes|notes? payable|borrowings?|financing|facilit(y|ies)|(loan|debt|securiti[sz]ation|senior) obligations?)\b')
 NOT_VIE_DEBT_LB = re.compile(r'(?i)\b(total|equity|accrued|accounts payable|deferred|derivatives?|swaps?|hedg\w*|receivables?|assets|interest (payable|expense)|servic\w*|regulatory|'
                              r'held for sale|other (current |non-?current |long-term )?liabilit\w*|of which|included (in|above)|fair value of|commitments?|guarantee\w*|warrants?|allowance|reserves?|deposits?)\b')
@@ -153,13 +162,30 @@ def vie_debt(lb):
 VIE_PART = re.compile(r'=(?!\w*(?:Excluding|Non(?:Variable|Consolidated)))\w*(?:VariableInterestEntit|ConsolidatedInvestmentEntit)\w*\]')
 
 
-def badge_name(lb, part_tag):
+VIE_WORD = re.compile(r'(?i)variable[- ]interest entit|\bVIEs?\b')
+PAREN_NIL = re.compile(r'(?i)^(nil|zero|none|[-\u2013\u2014]+|\$ ?0(\.0+)?|0(\.0+)?)$')
+
+
+def vie_parenthetical(lb, kind):
+    """The line's parenthetical discloses the VIE part of it ('($624 and $396 related to Altus VIE)', APA): True unless the amount it states
+    for this column (own first, comparative second) is nil."""
+    for text in re.findall(r'\(([^()]*)\)', lb):
+        if not VIE_WORD.search(text) or re.search(r'(?i)exclud|other than', text): continue
+        amounts = re.findall(r'(?i)\$ ?[\d,.]+|\bnil\b|\bzero\b|\bnone\b|[\u2013\u2014]', text)
+        i = 0 if kind == 'own' else 1
+        if len(amounts) <= i or not PAREN_NIL.match(amounts[i]): return True
+    return False
+
+
+def badge_name(lb, part_tag, kind='own'):
     """The name a claimed node carries in the badge, else None: its line is VIE, build-to-suit / sale-leaseback, sale-of-future-revenue or
     related-party debt by its label, or the part of the line sits under a variable-interest-entity or related-party member."""
     if vie_debt(lb) or bts_slb_debt(lb) or royalty_sale_debt(lb, part_tag.split('[')[0]):
         return lb
     if VIE_PART.search(part_tag):
         return lb.rstrip(' :,') + ' of consolidated variable interest entities'
+    if vie_parenthetical(lb, kind):
+        return 'VIE portion of ' + PARENS.sub(' ', lb).strip(' :,')
     return lb if related_party_debt(lb, part_tag) else None
 
 
@@ -374,6 +400,8 @@ def run(filings, vals, flloc):
                 cand.append((l, f"{SALE_WHY}: a liability for a sale of future royalties or revenue ('{l['lb']}')")); continue
             if l['tag'].endswith('Abstract') or NOTDEBT.search(l['tag'] + ' ' + l['lb']): continue
             if DEBT.match(l['tag']): cand.append((l, 'debt-role tag'))
+            elif secured_securitization(l):
+                cand.append((l, f"securitization accounted for as a secured borrowing ('{l['lb']}')"))
             elif l['tag'] in MISUSED_DEBT_TAG and LABEL_DEBT.search(l['lb']):
                 cand.append((l, f"X161: face liability line labelled as debt under the asset-side element {l['tag']}"))
             elif AFFIL.match(l['tag']) and LABEL_DEBT.search(l['lb']):
@@ -448,7 +476,7 @@ def run(filings, vals, flloc):
             for l, why in cand:
                 v = l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
                 parts = []
-                if v is None and l['ln'] < e_ln and l['tag'] not in by_member and (DEBT.match(l['tag']) or LABEL_DEBT.search(NET_OF_DEBT_COSTS.sub('', l['lb'])) or vie_debt(l['lb']) or related_note(l) or royalty_sale_debt(l['lb'], l['tag']) or overdraft_kind(l, od_payable) == 'bank'):
+                if v is None and l['ln'] < e_ln and l['tag'] not in by_member and (DEBT.match(l['tag']) or LABEL_DEBT.search(NET_OF_DEBT_COSTS.sub('', l['lb'])) or vie_debt(l['lb']) or related_note(l) or royalty_sale_debt(l['lb'], l['tag']) or secured_securitization(l) or overdraft_kind(l, od_payable) == 'bank'):
                     parts = member_parts(dims, presented, l['tag'], col)
                 if operating_lease_line(l['lb'], vv[col]):
                     flags.append(f"X160: '{l['lb']}' ({l['tag']}) is an operating lease liability, not debt"); continue
@@ -621,7 +649,7 @@ def run(filings, vals, flloc):
                     continue
             total = sum((v for _, v, *_ in nodes), D(0))
             face_lb = {f"BS R{l['rep']}:{l['ln']}": l['lb'] for l, _ in cand}
-            badged = [n for t, _, loc_, _ in nodes if loc_ in face_lb and (n := badge_name(face_lb[loc_], t))]
+            badged = [n for t, _, loc_, _ in nodes if loc_ in face_lb and (n := badge_name(face_lb[loc_], t, kind))]
             if badged: flags.append(vie_badge(badged))
             inside = descendants(arcs, {t.split('[')[0] for t, *_ in nodes}, onbs)
             left_lines = [l for l in region if a_ln < l['ln'] < liab_ln and l['ln'] not in considered and l['tag'] not in inside]
