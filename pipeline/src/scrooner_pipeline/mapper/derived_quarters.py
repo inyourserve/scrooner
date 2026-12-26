@@ -207,11 +207,11 @@ def residual_check(
                 or c.get("value") is None
             ):
                 continue
-            s, e, _ = periods[pid]
-            sp = _span(s, e)
-            if sp == "Q1":
-                by_concept[c["canonical_concept_id"]].setdefault((s, e), c)
-            elif sp == "FY" and not c.get("_derived_quarter"):
+            ps, pe, _ = periods[pid]
+            spn = _span(ps, pe)
+            if spn == "Q1":
+                by_concept[c["canonical_concept_id"]].setdefault((ps, pe), c)
+            elif spn == "FY" and not c.get("_derived_quarter"):
                 fys[c["canonical_concept_id"]].append(c)
         for cid in {c["canonical_concept_id"] for c in badged}:
             qs = by_concept.get(cid, {})
@@ -437,8 +437,8 @@ def pick_pair(
     by_acc = {c.accession: c for c in ps if not c.own_print}
     common = [c for c in full_b if c.accession in by_acc]
     if common:
-        a = _latest(common)
-        return Pick(a, by_acc[a.accession], "same_filing")
+        la = _latest(common)
+        return Pick(la, by_acc[la.accession], "same_filing")
     a, b = _own_period(pb, big_end), _own_period(ps, small_end)
     if a is not None and b is not None:
         after = (
@@ -643,6 +643,9 @@ def derive_quarters(
                 refuse(cid, target, pick.reason, pick.detail, a, b)
                 continue
             ca, cb, basis = pick.big, pick.small, pick.basis
+            assert (
+                ca is not None and cb is not None
+            )  # a pick without a reason is a pair
 
             def span_name(sp: str) -> str:
                 return sp.replace("M9", "9M").replace("H1", "6M")
@@ -676,7 +679,7 @@ def derive_quarters(
                 f"{LABEL}: {big} {ca.value} ({ca.accession}) - {small} {cb.value} ({cb.accession}),"
                 f" one vintage: {basis} ({RULE_ID}; accessions {ca.accession}, {cb.accession})"
             )
-            cell = {
+            cell: dict[str, Any] = {
                 "canonical_concept_id": cid,
                 "period_id": target,
                 "value": ca.value - cb.value,
@@ -1227,8 +1230,8 @@ def load_ytd_copies(
         fsn_tags: dict[tuple[int, str], list[tuple[int, int, int]]] = defaultdict(list)
         for c in inputs:
             key = (c["canonical_concept_id"], c["period_id"])
-            fs = [fmeta.get(f) for f in c.get("source_fact_ids") or ()]
-            vs = [vmeta.get(v) for v in c.get("source_value_ids") or ()]
+            fs: list[Any] = [fmeta.get(f) for f in c.get("source_fact_ids") or ()]
+            vs: list[Any] = [vmeta.get(v) for v in c.get("source_value_ids") or ()]
             if None in fs or None in vs:
                 continue  # a cited fact that is not authoritative (unread) or missing: neither a copy nor an element
             accs = {m[3] for m in fs} | {m[3] for m in vs}
@@ -1347,7 +1350,7 @@ def load_ytd_copies(
         for c in inputs:
             key = (c["canonical_concept_id"], c["period_id"])
             start, end, _ = periods[c["period_id"]]
-            q = _QTRS[_span(start, end)]
+            q = _QTRS[str(_span(start, end))]
             own = {
                 f.accession: f
                 for f in filings
@@ -1431,10 +1434,10 @@ def load_ytd_copies(
     out = YtdCopies(merge_served_copies(copies, served))
     out.filings = filings
     out.stated = stated
-    out.line_tags = {}
+    line_tags: dict[int, set[str]] = {}
     for (_tx, tag), rows_ in tag_rows.items():
         for cid, *_r in rows_:
-            out.line_tags.setdefault(cid, set()).add(tag)
-    out.line_tags = {k: frozenset(v) for k, v in out.line_tags.items()}
+            line_tags.setdefault(cid, set()).add(tag)
+    out.line_tags = {k: frozenset(v) for k, v in line_tags.items()}
     out.served_tags = served_line
     return out

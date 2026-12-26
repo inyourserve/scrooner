@@ -117,9 +117,13 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # resolver_beats_combined v7 (load_shown reads source fact periods). Outside their owners only the call sites and the
 # Shown.computed_source field changed; no verdict a rule does not select.
 # 2026-12-26 (merge of the two re-pins above): the combined tree of both; same floor, no new rule.
-PINNED_HASH = "aa124126f707f8e1dfb44e56093eb71feef31e3fb23cf59dc99fe020fe153b39"
+PINNED_HASH = "b5eb43c4f8d4811235c8573bd0e87a50b280bccbfd5572dd9f5a397bd20a9bee"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "derived_prior_sibling": (
+        1,
+        "c29d1d0375469aea81ba4ee7e5076039b7a6799b0fb9a4bd48270efd476e7657",
+    ),
     "filer_calc_omits_face_line": (
         1,
         "ee71d801e8893272f9f05556654ffba49978c9acc25942080131d5aaaea0b725",
@@ -277,6 +281,7 @@ RULE_VERSIONS = {
     "identity_face_operating_items": 1,
     "component_part_not_presented": 1,
     "derived_parts": 1,
+    "derived_prior_sibling": 1,
 }
 
 

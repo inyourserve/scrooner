@@ -195,6 +195,17 @@ RULES: dict[str, Rule] = {
         ),
         Rule("derivation", 1, check_keys=("derivation", "derivation_attempt")),
         Rule(
+            "derived_prior_sibling",
+            1,
+            legacy_version=0,
+            check_keys=("derived_prior_sibling",),
+            owners=("proof/prove.py:_prior_sibling_ytd",),
+            data_points=("cfo", "cash_flow_financing", "cash_flow_investing"),
+            note="v1 (2026-12-26, derived quarters option (2)): the prior year-to-date of a derived quarter may be the "
+            "prior filing's print under a tag-library sibling element (concept-siblings.csv), only when it reproduces "
+            "the shown value",
+        ),
+        Rule(
             "non_interest_band",
             1,
             check_keys=("non_interest_band",),

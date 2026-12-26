@@ -1809,6 +1809,30 @@ def prove_quarter_from_ytd(
     return d
 
 
+def _prior_sibling_ytd(shown, tag, prior_structure, prior_dd, ytd_n, sign):
+    """Rule derived_prior_sibling: (element, print) of the prior quarter's year-to-date line printed under a SIBLING
+    element the tag library lists for the data point (data-team/tags/library/concept-siblings.csv; MKTX: 10-K
+    ...ContinuingOperations, 10-Qs the total element), else None. Exactly one sibling must print the value, and, as in
+    the mapper, it is used only when the subtraction reproduces the shown value (else UNCHECKED as before, and the
+    caller may try another prior filing)."""
+    from scrooner_pipeline.mapper.concept_siblings import siblings
+
+    found = [
+        (sib, v)
+        for sib in sorted(siblings(shown.data_point_name, tag))
+        if (v := prior_structure.value(sib, prior_dd, ytd_n.qtrs - 1, "USD"))
+        is not None
+    ]
+    if len(found) != 1:
+        return None
+    q = apply_polarity(shown.data_point_name, sign * (ytd_n.value - found[0][1].value))[
+        0
+    ]
+    if not same(shown.value, q, slack(ytd_n.dcml, shown.presentation_scale)):
+        return None
+    return found[0]
+
+
 def prove_derived(
     shown: Shown,
     structure: FilingStructure | None,
@@ -1896,20 +1920,17 @@ def prove_derived(
             prev_src = s
             break
     if ytd_prev is None and prior_structure is not None:
-        # the prior quarter's filing prints the line under a SIBLING element the tag library lists for the data point
-        # (data-team/tags/library/concept-siblings.csv; MKTX: 10-K ...ContinuingOperations, 10-Qs the total element).
-        # Exactly one sibling must print the value; the inputs record the element (display badge :sibling_element)
-        from scrooner_pipeline.mapper.concept_siblings import siblings
-
-        found = [
-            (sib, v)
-            for sib in sorted(siblings(shown.data_point_name, line.tag))
-            if (v := prior_structure.value(sib, prior_dd, ytd_n.qtrs - 1, "USD"))
-            is not None
-        ]
-        if len(found) == 1:
-            prev_tag, ytd_prev = found[0]
+        got = _prior_sibling_ytd(
+            shown, line.tag, prior_structure, prior_dd, ytd_n, sign
+        )
+        if got is not None:
+            prev_tag, ytd_prev = got
             prev_adsh, prev_src = prior_structure.adsh, prior_structure
+            p.checks["derived_prior_sibling"] = {
+                "status": "pass",
+                "element": prev_tag,
+                "accession": prev_adsh,
+            }
     if ytd_prev is None:
         p.reason_text = (
             f"no {ytd_n.qtrs - 1}-quarter year-to-date value of {line.tag} ending {prior_end} "
