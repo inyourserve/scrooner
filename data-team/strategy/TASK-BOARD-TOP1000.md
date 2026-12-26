@@ -4,6 +4,11 @@ Owner of this page: scrooner-25 (core engine lane), with lane B/C lines supplied
 
 States: **done** = verified and on main or applied; **wip** = being built, evidence named; **blocked** = waiting on a named thing; **not started**.
 
+## X243 follow-up: impairment facts for statement-line accessions (after the drain, 2026-12-26)
+
+- X243 (work/fsn/x243-structural 1e41429f9) loads impairment facts only for note-cell accessions, so statement-line D&A cells on impairment-named lines stay held (da_impairment_in_line) even where the filing tags a zero long-lived impairment. Dhairya: over-hold accepted as safe.
+- After the drain: load impairment facts for statement accessions through the pipeline, re-run, report released count, verifier sample 0 wrong. Owner: Current project status session.
+
 ## X258 note-only debt PROVEN from the note column (queued, 2026-12-26)
 
 - Rule id X258 (Dhairya). Owner: Current project status session, fresh engineer, after X244/X252 merge.
