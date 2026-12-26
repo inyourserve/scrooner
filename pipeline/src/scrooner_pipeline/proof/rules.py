@@ -161,7 +161,7 @@ RULES: dict[str, Rule] = {
         Rule("unit_scale", 1, check_keys=("unit_scale",)),
         Rule(
             "component_parts",
-            6,  # 6: guard A reason split, calc_child_missing / calc_does_not_tie (Ritwik 2026-12-26)
+            7,  # 7: a share sum of disjoint classes is all-positive (Ritwik 2026-12-26); 6: guard A reason split
             check_keys=("component_parts",),
             owners=(
                 "proof/prove.py:prove_component",
@@ -176,6 +176,7 @@ RULES: dict[str, Rule] = {
                 "proof/filing_signs.py:_unrelated_totals",
                 "proof/filing_signs.py:filing_signs",
                 "proof/filing_signs.py:printed_total",
+                "proof/filing_signs.py:share_class_signs",
             ),
             note="v2 (2026-11-22): every part is read from the filing the shown value comes from; a structure of "
             "another accession leaves the cell UNCHECKED (parts_not_in_the_shown_filing), never a cross-vintage "

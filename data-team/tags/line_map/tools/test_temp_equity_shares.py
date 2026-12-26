@@ -321,3 +321,34 @@ def test_a_source_that_prints_the_total_of_all_shares_supports_the_label_count()
     f['lines'] = f['lines'].replace('16,250,688', '16,242,250')
     r = resolve_bs.shares(f, {'CommonStockSharesOutstanding': D('5320250')}, {})
     assert r['value'] == D('21562500') and 'TemporaryEquitySharesFaceLabel=16242250 [R2.htm:15]' in r['nodes']
+
+
+# Each FILING-CHECKED 2026-12-26 on R2/R3: the label count, the equity line says it, and one unrelated number beside it
+@pytest.mark.parametrize('label_count, permanent, other', [
+    ('18,975,000', '5193750', 'TemporaryEquitySharesIssued||450000'),      # PFSA 0001213900-22-013308
+    ('4,600,000', '1511000', 'TemporaryEquitySharesIssued||4145444'),      # DFNS 0001213900-21-052513
+    ('8,625,000', '3006250', 'CommonStockOtherSharesOutstanding||2000000'),  # EONR 0001213900-23-025590
+])
+def test_one_agreeing_source_serves_the_label_beside_a_lone_other_number(label_count, permanent, other):
+    f = _rmni(f'Common stock, {int(permanent):,} shares issued and outstanding (excluding {label_count} shares subject to possible redemption)', other)
+    f['lines'] = f['lines'].replace('16,250,688', label_count).replace('162496183.0000', '10.0')
+    total = D(permanent) + D(label_count.replace(',', ''))
+    assert resolve_bs.shares(f, {'CommonStockSharesOutstanding': D(permanent)}, {})['value'] == total
+
+
+def test_two_sources_on_another_count_still_beat_one_on_the_label():
+    # CTOR 0001493152-24-014850: the equity line still says 6,600,000; two tags say 2,341,000 are left
+    f = _rmni('Common stock (excluding 6,600,000 shares subject to possible redemption)',
+              'TemporaryEquitySharesIssued||2341000~TemporaryEquitySharesOutstanding||2341000')
+    f['lines'] = f['lines'].replace('16,250,688', '6,600,000')
+    assert resolve_bs.shares(f, {'CommonStockSharesOutstanding': D('2341000')}, {})['value'] == D('2341000')
+
+
+def test_nothing_is_added_beside_a_permanent_member_named_redeemable():
+    # COCH 0001104659-22-041094 R3: class B 10,625,000; an extra 'CommonStockSubjectToRedemption' 7,187,500 member
+    cpv = ('3|9|CommonStockSharesOutstanding|x|ClassOfStock=CommonClassB;|10625000~'
+           '3|9|CommonStockSharesOutstanding|x|ClassOfStock=CommonStockSubjectToRedemption;|7187500')
+    f = dict(cik='1', cpv=cpv, shn='TemporaryEquitySharesOutstanding||42500000',
+             lines='BS|2|9|TemporaryEquityCarryingAmountAttributableToParent|0|0||Class A common stock, 42,500,000 shares '
+                   'subject to possible redemption|425000000')
+    assert resolve_bs.shares(f, {}, {})['value'] == D('17812500')   # short of the tagged 42,500,000, so the display hold stands

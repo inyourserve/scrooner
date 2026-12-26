@@ -17,6 +17,10 @@ prove.untied_parents catches that where the part's parent total is printed and n
 
 from __future__ import annotations
 
+import re
+from decimal import Decimal
+from itertools import combinations
+
 from scrooner_pipeline.proof.fsn import FilingStructure
 
 # data point -> {family: +1 the data point rises with the family's total, -1 it falls}. Families: income (credit
@@ -271,3 +275,61 @@ def printed_total(
         if len(signs) == 1:
             found.append((parent, next(iter(signs))))
     return found[0] if len(found) == 1 else None
+
+
+_CLASS_PART = re.compile(
+    r"CommonStockSharesOutstanding\[(?:Statement)?ClassOfStock=(?P<member>[A-Za-z0-9]+);?\]"
+)
+# a member that names ONE class and nothing else: no 'Including', 'SubjectTo', 'And', 'Total'
+_ONE_CLASS = re.compile(
+    r"(?:Common|Capital|Ordinary)?(?:Stock|Shares)?Class(?P<letter>[A-Z])(?:Common|Capital|Ordinary)?(?:Stock|Shares)?"
+)
+_TEMP_PARTS = ("TemporaryEquitySharesOutstanding", "TemporaryEquitySharesFaceLabel")
+
+
+def share_class_signs(
+    data_point: str, values: list[tuple[str, str, Decimal]]
+) -> dict[str, int]:
+    """base tag -> +1 for a share count that is the sum of DISJOINT share classes, else {} (the sum stays unsigned, so
+    UNCHECKED). A share count has no calc arc: it is additive because no part holds another. `values`: (claimed tag, base
+    tag, value). Allowed: one class count per class letter, or one undimensioned permanent count; plus at most one
+    temporary-equity count, larger than every permanent part (a class that is not below it may hold it already). Never a
+    member that says it includes others (MKLY 'ClassAOrdinarySharesIncludingSubjectToPossibleRedemption'), never a part
+    equal to the sum of other parts."""
+    if base_name(data_point) != "shares_outstanding" or len(values) < 2:
+        return {}
+    letters: list[str] = []
+    plain, temp, permanent = 0, [], []
+    for tag, base, value in values:
+        if value < 0:
+            return {}
+        if base in _TEMP_PARTS:
+            temp.append(value)
+            continue
+        if base != "CommonStockSharesOutstanding":
+            return {}
+        permanent.append(value)
+        if tag == base:
+            plain += 1
+            continue
+        part = _CLASS_PART.fullmatch(tag)
+        member = _ONE_CLASS.fullmatch(part["member"]) if part else None
+        if member is None:
+            return {}
+        letters.append(member["letter"])
+    if len(set(letters)) != len(letters) or len(temp) > 1 or plain > 1:
+        return {}
+    if plain and (letters or not temp):
+        return {}
+    if temp and any(v >= temp[0] for v in permanent):
+        return {}
+    counts = [v for _t, _b, v in values]
+    for i, whole in enumerate(counts):
+        others = counts[:i] + counts[i + 1 :]
+        if whole and any(
+            sum(c) == whole
+            for n in range(2, len(others) + 1)
+            for c in combinations(others, n)
+        ):
+            return {}
+    return {base: 1 for _t, base, _v in values}

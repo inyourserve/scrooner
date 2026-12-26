@@ -139,7 +139,8 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # v6 plus the FACE_LABEL_PART branch, which only face_label_count claims reach, so component_parts stays v6.
 # 2026-12-26 (merge of the temporary-equity branch with X244/X252): the combined tree; same floor. prove_component is main's
 # v6 plus the FACE_LABEL_PART branch, which only face_label_count claims reach, so component_parts stays v6.
-PINNED_HASH = "164ba8774bef0fdca137d7db07f52ac26df4abd792ce1a4ddf7d1133934be165"
+# 2026-12-26 (Ritwik: share class sums): same floor; new filing_signs.share_class_signs, owned by rule component_parts v7.
+PINNED_HASH = "290a9123bfc50f743144ba9f07e797e6ee7c16a6e384a36a120952798d708042"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "face_label_count": (
@@ -207,8 +208,8 @@ RULE_PINS = {
         "80c19adb6ce597f70cc7d8e1eab8ab4f35fcce2a4da2c1ea6adf43a35ed69587",
     ),
     "component_parts": (
-        6,
-        "04cb74811d10b455aff13092c4fd44531b491a29e4c88ea9e7673572b297738b",
+        7,
+        "4bf465bb9bf33b7849a14419c502bfadae603cc856627a2459a42c995683e609",
     ),
     "non_interest_band": (
         1,
@@ -285,7 +286,7 @@ RULE_VERSIONS = {
     "identity_tie": 1,
     "components_sum": 1,
     "unit_scale": 1,
-    "component_parts": 6,
+    "component_parts": 7,
     "printed_zero": 1,
     "restated_history": 1,
     "pre_filing": 2,

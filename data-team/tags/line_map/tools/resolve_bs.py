@@ -269,7 +269,10 @@ def redeemable_parts(f, cls):
         tagged = [(x[2], x[4], D(x[5])) for x in facts] + [(x[0], x[1], D(x[2])) for x in (s.split('|') for s in (f.get('shn') or '').split('~'))
                                                            if len(x) == 3 and x[2] not in ('', None)]
         _status, count, pos = label_count_check(counts[0], [x[7] for x in lines], tagged, sum(v for v, _ in cls.values()))
-        if count is None or (implied and abs(implied - count) * 20 > count) or any(v >= count for v, _ in cls.values()):
+        # a permanent member named as redeemable already counts some of them, or is a mis-tag (COCH 0001104659-22-041094:
+        # 'CommonStockSubjectToRedemption' 7,187,500 beside class B 10,625,000 and 42,500,000 redeemable): nothing is added
+        named = any(re.search(r'(?i)(?<!not)subjectto\w*redemption|=redeemable', k) and 'notsubject' not in k.lower() for k in cls)
+        if count is None or named or (implied and abs(implied - count) * 20 > count) or any(v >= count for v, _ in cls.values()):
             return {}
         line = own_lines[0] if pos is None else lines[pos]
         return collections.OrderedDict({'': (count, f"R{line[1]}.htm:{line[2]}", FACE_LABEL_PART)})

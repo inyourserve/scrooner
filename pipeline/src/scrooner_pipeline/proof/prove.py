@@ -44,7 +44,11 @@ from scrooner_pipeline.common.redeemable_common import (
 )
 from scrooner_pipeline.common.tag_aliases import with_aliases
 from scrooner_pipeline.proof.dims import find_value_dim, split_part
-from scrooner_pipeline.proof.filing_signs import filing_signs, printed_total
+from scrooner_pipeline.proof.filing_signs import (
+    filing_signs,
+    printed_total,
+    share_class_signs,
+)
 from scrooner_pipeline.proof.fsn import FilingStructure, NumValue, PreLine, fsn_ddate
 from scrooner_pipeline.proof.rules import RULES_KEY, TEXT_NOT_STORED, rules_used
 
@@ -1363,7 +1367,10 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
         )
         return p
     read = tuple(b for _t, b, _v in values)
-    signs = filing_signs(structure, shown.data_point_name, read)
+    # a share count has no calc arc: a sum of disjoint classes is all-positive (share_class_signs), anything else unsigned
+    signs = filing_signs(structure, shown.data_point_name, read) or share_class_signs(
+        shown.data_point_name, values
+    )
     unsigned = sorted({t for t, b, v in values if v != 0 and b not in signs})
     for f, (_t, b, v) in zip(found, values):
         f["sign"] = signs.get(b, 1 if v == 0 else None)

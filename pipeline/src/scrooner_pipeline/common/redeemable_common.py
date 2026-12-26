@@ -167,9 +167,10 @@ def label_count_check(
     permanent: Decimal | None = None,
 ) -> tuple[str, Decimal | None, int | None]:
     """(status, count to serve, position of the label that prints it; None: the redeemable line's own). Statuses:
-    'agrees' (the label count, said by an independent source or tying permanent + count to a tagged total, and
-    contradicted by none), 'other' (the label count is contradicted and exactly one other count has two independent
-    sources, one of them a face label to cite), 'disagrees', 'uncorroborated'. Pure."""
+    'agrees' (the label count: one independent source says it, or permanent + count ties a tagged total, and no other
+    count has two sources; a lone different number is something else: PFSA TemporaryEquitySharesIssued 450,000 beside the
+    equity line's own 'excluding 18,975,000'), 'other' (no: exactly one other count has two independent sources, the label
+    count has fewer, and a face label prints the other to cite), 'disagrees', 'uncorroborated'. Pure."""
     facts = list(facts)
     sources = label_sources(labels, facts)
     # a source that prints permanent + count is the total of all shares, not another count of the redeemable ones
@@ -186,12 +187,12 @@ def label_count_check(
     def tied(n: Decimal) -> bool:
         return bool(permanent and permanent + n in totals)
 
-    if not contradicting:
-        if sources.get(count) or tied(count):
-            return "agrees", count, None
-        return "uncorroborated", None, None
     strong = [n for n in contradicting if len(sources[n]) + (1 if tied(n) else 0) >= 2]
     own = len(sources.get(count, ())) + (1 if tied(count) else 0)
+    if not strong:
+        if own:
+            return "agrees", count, None
+        return "disagrees" if contradicting else "uncorroborated", None, None
     if len(strong) == 1 and own < 2 and "equity_line" in sources[strong[0]]:
         return "other", strong[0], sources[strong[0]]["equity_line"]
     return "disagrees", None, None
