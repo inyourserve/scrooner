@@ -49,13 +49,6 @@ def test_a_member_figure_on_the_line_beats_the_dash():
     assert _row(f)['value'] == ''
 
 
-def test_a_dash_beside_repurchase_agreements_stays_held(monkeypatch):
-    a = FX['NBHC20']['a']
-    monkeypatch.setattr(total_debt, 'PRINTED_DASH', frozenset({(a, '2020-12-31', 'AdvancesFromFederalHomeLoanBanks')}))
-    r = _row(FX['NBHC20'])   # FHLB dash beside repos 22.9M
-    assert r['value'] == '' and r['flags'].endswith('debt_line_without_value'), (r['value'], r['flags'])
-
-
 def test_a_dash_beside_an_unclaimed_borrowing_line_stays_held():
     f = dict(FX['TTD18'])   # the same balance sheet with every line number doubled, and a borrowing line between two of them
     rows = [x.split('|') for x in f['lines'].split('~')]

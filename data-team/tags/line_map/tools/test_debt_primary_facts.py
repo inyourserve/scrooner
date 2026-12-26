@@ -124,3 +124,32 @@ def test_group_columns_that_do_not_add_up_to_total_liabilities_are_held_not_zero
     f['facts'] = f['facts'].replace('LegalEntity=SegmentFinanceGroup;|1123000000', 'LegalEntity=SegmentFinanceGroup;|5000000000')
     r = _own(f)
     assert r['value'] == '' and r['flags'].endswith('debt_line_without_value'), (r['value'], r['flags'])
+
+
+# Dhairya 2026-12-27: repos are never debt; 0 beside them is served only when the face liabilities are fully enumerated
+# and no other line with a figure borrows (NBHC FY2020: deposits, repos 22,897, a blank FHLB line, other liabilities).
+def _nbhc(old='', new=''):
+    f = dict(FX['NBHC20'])
+    assert old in f['lines']
+    f['lines'] = f['lines'].replace(old, new)
+    return _own(f)
+
+
+def test_nbhc_zero_beside_repos_is_derived_and_badged():
+    r = _nbhc()
+    assert (r['value'], r['status']) == ('0', 'mapped'), (r['value'], r['flags'])
+    assert badge_for('total_debt', 'bank', {'decision': r['status'], 'flags': r['flags']}) \
+        == 'derived:zero_balance:excludes repurchase agreements'
+
+
+@pytest.mark.parametrize(('old', 'new'), [
+    # a liability of the total is not on the face: the lines no longer tie to total liabilities
+    ('BS|2|27|OtherLiabilities|0|0|terseLabel|Other liabilities|140130000.0000~', ''),
+    # the lines tie but one more of them borrows
+    ('|Other liabilities|', '|Other borrowings|'),
+    # the repo line also holds borrowings
+    ('|Securities sold under agreements to repurchase|', '|Securities sold under agreements to repurchase and other borrowings|'),
+])
+def test_nbhc_shape_without_structural_proof_stays_held(old, new):
+    r = _nbhc(old, new)
+    assert r['value'] == '' and r['flags'].endswith('debt_line_without_value'), (r['value'], r['flags'])

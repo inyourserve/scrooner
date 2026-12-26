@@ -910,6 +910,15 @@ def run(filings, vals, flloc):
                 if printed_dash:
                     l, why = dashes[0]
                     nodes = [(l['tag'], D(0), f"BS R{l['rep']}:{l['ln']}", why + ', printed dash on the 10-K face')]
+                elif (repo and (liab := next((l for l in lines if l['ln'] > a_ln and l['tag'] == 'Liabilities'), None))
+                      and not any(v for l, _ in dashes for _, _, v in dimensioned.get((l['tag'], col), ()))
+                      and not any(v and DEBT.match(t) and not NOTDEBT.search(t) and not REPO.match(t) for t, v in vv[col].items())
+                      and repo_only_zero([l for l in region if a_ln < l['ln'] < liab['ln'] and not l['tag'].endswith(('Abstract', 'Member'))],
+                                         value_at, hidden, value_at(liab))):
+                    l, why = dashes[0]
+                    nodes = [(l['tag'], D(0), f"BS R{l['rep']}:{l['ln']}",
+                              why + ', the liabilities section ties to total liabilities and its only borrowing lines with a figure are repos')]
+                    flags.append(REPO_ZERO_BADGE)
                 else:
                     flags += [f"{l['tag']} has no value in this column" for l, _ in dashes]
             royal = [(t.split('[')[0], v) for t, v, _, why in nodes if SALE_WHY in why]
@@ -998,6 +1007,34 @@ def run(filings, vals, flloc):
     return out
 # 'Liabilities from inventory not owned, net of debt issuance costs' (HOV): the debt word names what was netted off, not the line
 NET_OF_DEBT_COSTS = re.compile(r'(?i)\bnet of[^,;()]*\b(issuance|financing) costs?\b')
+
+
+# Dhairya 2026-12-27 (NBHC): 0 beside repos is served only on structural proof that the face carries no other borrowing
+REPO_ZERO_BADGE = 'derived:zero_balance:excludes repurchase agreements'
+BORROWING_ANY = re.compile(r'(?i)debt|borrow|\bloans?\b|\bnotes?\b|advance|\bbonds?\b|debenture|subordinat|credit|financ|lease|securiti[sz]|'
+                           r'commercial paper|overdraft|obligation|home loan|fhlb|preferred')
+
+
+def repo_only_zero(section, value_of, hidden, total):
+    """True when the face liabilities `section` (its lines before the 'Liabilities' total) is fully enumerated, its printed
+    lines adding to `total` with every printed subtotal standing for the run it sums, holds a repo line, and no other line
+    with a figure is a borrowing by element or wording. A line that may hide a figure fails it."""
+    items, repo = [], False
+    for l in section:
+        v = value_of(l)
+        if v is None:
+            if hidden(l): return False
+            continue
+        if REPO.match(l['tag']):
+            if re.search(r'(?i)borrow|debt|\bloans?\b|\bnotes?\b|advance', l['lb']): return False   # repos printed with other borrowings
+            repo = repo or v != 0
+        elif v and (DEBT.match(l['tag']) or BORROWING_ANY.search(re.sub(r'(?i)operating lease', '', l['lb']))):
+            return False
+        if 'total' in (l.get('prole') or '').lower():
+            k = next((k for k in range(1, len(items) + 1) if sum(items[-k:]) == v), 0)
+            if k: del items[-k:]
+        items.append(v)
+    return bool(repo and total and sum(items) == total)
 
 
 def member_facts_of(raw):
