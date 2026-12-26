@@ -2416,6 +2416,7 @@ def test_a_concurrent_planner_that_wins_the_insert_race_makes_the_loser_merge(co
                 )
             return r
 
+    links: list[tuple[int, int]] = []
     out = planner._plan_one(
         Racing(conn),
         ids[0],
@@ -2423,8 +2424,9 @@ def test_a_concurrent_planner_that_wins_the_insert_race_makes_the_loser_merge(co
         "rule_version",
         {"reprove": "a", "proof_only": True, "from_stage": 4},
         False,
+        links,
     )
-    assert out == "merged"
+    assert out == "merged" and [e for _, e in links] == [ids[0]]
     assert (
         conn.execute(
             "select count(*) from ops.work_item where cik = '5' and status = 'pending'"
