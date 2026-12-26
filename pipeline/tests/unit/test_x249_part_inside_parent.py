@@ -270,3 +270,23 @@ def test_wst_resolver_total_debt_counts_the_current_portion_once():
     own = next(r for r in total_debt.run([filing], vals, {}) if r["column"] == "own")
     assert Decimal(own["value"]) == Decimal(208900000)
     assert "X249: LongTermDebtCurrent" in own["flags"]
+
+
+def test_amp_without_a_statement_in_the_stored_filing_the_lease_is_not_dropped():
+    """AMP 2021-12-31 (0000820027-22-000016, filing reads R117/R132): correct 5,196; the 40 finance lease is inside
+    long-term debt 2,832. The FSN store holds NO statement of that (no calc arc, no lease word on 'Long-term debt', no
+    note rows); only the instance's FinanceLeaseLiability...ExtensibleList says it. So X249 changes nothing here: the
+    cell needs that instance evidence (note_lease_inside 'extensible_list'), to be tested with the debt-classes branch."""
+    line = "LongTermDebt[ConsolidatedEntities=ConsolidatedEntityExcludingVariableInterestEntitiesVIE]"
+    labels = {"LongTermDebt": "Long-term debt", line: "Long-term debt"}
+    parts = [
+        dp.Part(line, Decimal(2832), True),
+        dp.Part("FinanceLeaseLiability", Decimal(40), False),
+    ]
+    assert dp.parts_inside_parents(parts, labels, set()) == {}
+    assert (
+        dp.note_lease_inside(
+            extensible_list="in", calc_parents=set(), debt_lines={line}
+        )
+        == "extensible_list"
+    )
