@@ -247,3 +247,10 @@ def test_two_totals_the_arcs_do_not_relate_get_no_sign():
         "GrossProfit": 1,
         "OperatingIncomeLoss": -1,
     }
+
+
+def test_interest_with_no_total_to_take_it_from_is_no_part_of_other_income():
+    pretax = "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"
+    tags = ("OtherNonoperatingIncomeExpense", "InterestExpense")
+    st = _bare({pretax: {tags[0]: 1, tags[1]: -1}})
+    assert filing_signs(st, "other_income_expense_net", tags) == {tags[0]: 1}

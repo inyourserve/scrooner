@@ -235,8 +235,13 @@ def filing_signs(
         totals = [t for t in tags if t in INTEREST_INCLUSIVE_TOTALS]
         for tag in [t for t in out if _is_interest(t)]:
             inside = {a for a, _w in _paths(st, tag)}
-            if not totals or inside & set(totals):
-                continue  # no total to take it from, or the arcs already did
+            if inside & set(tags):
+                continue  # inside a claimed line: the arcs already took it out
+            if not totals:
+                del out[
+                    tag
+                ]  # interest is not other income, and no claimed total holds it: no proof
+                continue
             mine = st.calc_parents.get(tag, set())
             if any(mine & st.calc_parents.get(t, set()) for t in totals):
                 del out[tag]  # printed beside the total, so not inside it: no proof
