@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import tag_equivalence as teq
@@ -117,6 +117,8 @@ def restated_column(
     base_lines: dict[str, list[teq.FaceLine]],
     later_lines: dict[str, list[teq.FaceLine]],
     base_total: Decimal | None = None,
+    base_components: dict[str, set] | None = None,
+    later_components: dict[str, set] | None = None,
 ) -> bool:
     """True when `shown` is the later filing's restated column of the resolver's line. `claim`: the resolver row's (element,
     printed value) nodes in its own filing; `base` / `later`: that filing's and the serving filing's prints.
@@ -146,6 +148,13 @@ def restated_column(
             {t: (s * later[t][0], later[t][1]) for t, s in parts}, later_lines
         )
         counted = [(t, s) for t, s in parts if t not in gone]
+        # X259, the restate's own rule: a part that no longer sums the same elements is another line
+        if len(parts) > 1 and not dc.same_components(
+            base_components or {},
+            later_components or {},
+            [(t, t) for t, _ in counted],
+        ):
+            return False
         value = sum((s * later[t][0] for t, s in counted), Decimal(0))
         return dc._same_at_precision(shown, value, min(later[t][1] for t, _ in counted))
     if len(parts) != 1 or shown_tag not in later:
@@ -740,7 +749,83 @@ def da_line_names_impairment(label: str | None, tag: str | None) -> bool:
     return bool(_DA_WORD.search(words) and _IMPAIRMENT_WORD.search(words))
 
 
+# X260 (Dhairya ruling 2026-12-26): amortization or write-off of debt-issuance costs and of debt discount is interest, never D&A.
+# Judged from the element the line is tagged with and from its printed label; a clause saying the line leaves it out is dropped.
+X260_HOLD = "x260_debt_cost_not_da"
+_DEBT_ELEMENT = re.compile(
+    r"DebtDiscount|DiscountOnDebt|DebtIssu|DebtPremium|DebtCost|DebtRelatedCost|DebtFinancingCost|DeferredDebt|"
+    r"FinancingCost|FinancingFee|DeferredFinanc|LoanCost|OriginalIssueDiscount|WriteOff\w*Debt|Debt\w*WriteOff|DiscountOn\w*Notes(?!Receivable)",
+    re.I,
+)
+_DEBT_LABEL = re.compile(
+    r"(?i)\bdebt\b[^,;]*?\b(discount|issu|cost|premium|fee)|\b(discount|premium|issuance cost|fee)s?\b[^,;]{0,40}?\b(debt|notes?|loans?|debentures?|borrowings?|"
+    r"credit (facility|agreement)|convertible)\b|financing (cost|fee|charge)|deferred (debt|financing)|loan (cost|fee|issuance)|original issue discount|"
+    r"\boid\b|\b(notes?|loan) discount|beneficial conversion|^\s*amorti[sz]ation of (the )?discounts?\s*$|debt amorti"
+)
+_DEBT_NOT = re.compile(
+    r"(?i)debt securit\w*|(discount|premium)s?( \w+)? (on|of) (\w+ )?(notes?|loans?) receivable|stock issuance costs?|loan origination \w+"
+)
+_LEFT_OUT = re.compile(
+    r"(?i)\(?\b(excluding|exclusive of|except|other than|net of(?= amorti)|less(?= amorti))\b[^)]*\)?"
+)
+# the same in an element name (BSRR '...OtherThanAmortizationOfIntangibleAssetsDebtIssuanceCostsAndDiscounts', TSQ '...LessAmortizationof...')
+_LEFT_OUT_ELEMENT = re.compile(
+    r"(?i)(excluding|exclusiveof|otherthan|except|(netof|less)(?=amorti|debt|deferred)).*$"
+)
+_DA_CONTENT = re.compile(
+    r"(?i)depreciation|depletion|intangible|software|propert|equipment|right[- ]?of[- ]?use"
+)
+
+
+def _debt_words(label):
+    return _DEBT_NOT.sub(" ", _LEFT_OUT.sub(" ", (label or "").replace("%2C", ",")))
+
+
+def da_debt_cost_label(label):
+    """True when the printed label itself names debt cost or debt discount. An element alone is not proof: filers misuse the
+    financing-cost elements (LOOP tags patent amortization AmortizationOfFinancingCosts)."""
+    return bool(_DEBT_LABEL.search(_debt_words(label)))
+
+
+def da_debt_cost(label, tag=""):
+    """What a line says about debt cost: None (nothing), 'debt' (debt cost or debt discount only), 'mixed_da' (debt cost together
+    with depreciation, depletion or an asset's amortization) or 'mixed_other' (together with unnamed other items)."""
+    element = _LEFT_OUT_ELEMENT.sub("", tag or "")
+    words = _debt_words(label)
+    named = _DEBT_LABEL.search(words)
+    if not (named or (_DEBT_ELEMENT.search(element) and "DebtSecurit" not in element)):
+        return None
+    # a label that itself names the debt cost says what else is in the line; the filer's D&A element then adds nothing
+    # (ZDPY 'Amortization of debt discount' tagged OtherDepreciationAndAmortization is debt cost only)
+    if _DA_CONTENT.search(words) or (
+        "Intangible" in element if named else _DA_CONTENT.search(element)
+    ):
+        return "mixed_da"
+    return (
+        "mixed_other"
+        if re.search(r"(?i)\band other\b|\bother (amortization|non)", words)
+        else "debt"
+    )
+
+
+# a depreciation-only figure released by X260 while the same filing reports amortization outside it (AVGO FY2020); X266 corrects it
+DA_INCOMPLETE = "da_incomplete"
+# amortization of prepaid expenses (insurance, R&D, licences) is neither D&A nor debt cost (CDT FY2025)
+DA_PREPAID = "da_prepaid_amortization"
+
+
+def da_prepaid(label, tag=""):
+    """True when a D&A addend's label or element names a prepaid expense; a clause saying the line leaves it out is dropped."""
+    return bool(
+        re.search(r"(?i)prepaid", _LEFT_OUT.sub(" ", label or ""))
+        or "Prepaid" in _LEFT_OUT_ELEMENT.sub("", tag or "")
+    )
+
+
 X243_REASONS = {
+    DA_PREPAID: "this D&A figure holds amortization of prepaid expenses, which is not D&A",
+    DA_INCOMPLETE: "this D&A figure is depreciation only and the filing reports amortization outside it",
+    X260_HOLD: "this D&A figure holds, or cannot be completed without, amortization of debt cost or debt discount, which is interest",
     X243_HOLD: "the filing structure does not show that this D&A figure holds the separately reported intangible amortization",
     X243_IMPAIRMENT: "the filing's D&A line also names impairment or a write-down, and the filing does not show it was zero",
     X243_UNVERIFIED: "it cannot be told from the filing whether this D&A figure holds an impairment or write-down",
@@ -861,6 +946,68 @@ def split_from_combined_line(
         if abs(formula - (s * line - abs(interest_income))) <= tolerance
     ]
     return hits[0] if len(hits) == 1 else None
+
+
+# ---- X245 (Dhairya 2026-12-26): interest income is taken out of a combined other-income line ONLY when the SAME filing prints a
+# breakdown that reconciles to that line (interest + the other part(s) = the printed amount, one note table or the face). The
+# table is read from the filing's own calculation linkbase; a tagged interest-income fact alone proves nothing about what part
+# of the line it is (LOPE, SSII, SHAK: 5 wrong values, filing check 2026-12-26). No breakdown: the printed line, badged combined.
+def reconciling_breakdown(
+    arcs: str | None,
+    line: Decimal,
+    element: str,
+    amount: Decimal,
+    tolerance: Callable[..., Decimal],
+    never_a_part: Callable[[str], object],
+) -> bool:
+    """`arcs`: 'grp|parent|child|weight|parent value|child value~...' for the calculation groups holding an interest-income
+    child (values of this filing and period; empty when none). True when, in one group, a total equal to `line` is the sum of
+    its parts (nested subtotals each summing too), one part is `element` with `amount`, and another part is nonzero. A group
+    with a `never_a_part` element (a noncontrolling-interest line) inside that total never counts."""
+    groups: dict[str, dict[str, list[tuple[str, Decimal, Decimal | None]]]] = {}
+    values: dict[tuple[str, str], Decimal] = {}
+    for item in (arcs or "").split("~"):
+        x = item.split("|")
+        if len(x) != 6:
+            continue
+        grp, parent, child, weight, pv, cv = x
+        kids = groups.setdefault(grp, {}).setdefault(parent, [])
+        kids.append((child, Decimal(weight), Decimal(cv) if cv else None))
+        if pv:
+            values[(grp, parent)] = Decimal(pv)
+
+    def walk(grp: str, node: str, seen: frozenset[str]) -> tuple[bool, int] | None:
+        """(element found, other nonzero parts) under a node whose parts sum to it, else None."""
+        kids = groups[grp][node]
+        total = sum((w * v for _, w, v in kids if v is not None), Decimal(0))
+        if abs(total - values[(grp, node)]) > tolerance(values[(grp, node)], total):
+            return None
+        found, others = False, 0
+        for child, _, v in kids:
+            if never_a_part(child):
+                return None
+            if v is None:
+                continue
+            if child == element and abs(v) == abs(amount):
+                found = True
+                continue
+            if child in groups[grp] and child not in seen and (grp, child) in values:
+                below = walk(grp, child, seen | {child})
+                if below and below[0]:
+                    found, others = True, others + below[1]
+                    continue
+            others += 1 if v else 0
+        return found, others
+
+    for grp, tree in groups.items():
+        for node in tree:
+            v = values.get((grp, node))
+            if v is None or abs(v) != abs(line):
+                continue
+            got = walk(grp, node, frozenset({node}))
+            if got and got[0] and got[1]:
+                return True
+    return False
 
 
 # ---- X228 recast rule (X87 vs X140): X87 picks the FILING (the latest 10-K column that prints the year, decision 12); X140 asks

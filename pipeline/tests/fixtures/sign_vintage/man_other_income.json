@@ -53,5 +53,35 @@
  "correct": {
   "2022": "4400000",
   "2023": "-4400000"
+ },
+ "calc": {
+  "0000950170-24-016399": {
+   "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest": {
+    "InterestAndOtherNonOperatingExpenses": -1
+   },
+   "InterestAndOtherNonOperatingIncomeExpenses": {
+    "InterestExpense": -1,
+    "InterestIncome": 1
+   }
+  },
+  "0000950170-23-003214": {
+   "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest": {
+    "InterestAndOtherNonOperatingExpenses": -1
+   },
+   "InterestAndOtherNonOperatingIncomeExpenses": {
+    "InterestExpense": -1,
+    "InterestIncome": 1
+   }
+  },
+  "0001193125-26-064113": {
+   "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest": {
+    "InterestAndOtherNonOperatingExpenses": -1
+   }
+  },
+  "0000950170-25-023186": {
+   "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest": {
+    "InterestAndOtherNonOperatingExpenses": -1
+   }
+  }
  }
 }

@@ -27,6 +27,9 @@ jobs:
     name: Detect changed areas
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read  # the last green run on main
     outputs:
       python: ${{ steps.c.outputs.python }}
       app: ${{ steps.c.outputs.app }}
@@ -39,7 +42,13 @@ jobs:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: python3 scripts/ci/changed_areas.py >> "$GITHUB_OUTPUT"
+          GH_TOKEN: ${{ github.token }}
+        # an unreadable run list leaves LAST_GREEN empty, and then every suite runs
+        run: |
+          LAST_GREEN=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push \
+            --status success --limit 1 --json headSha --jq '.[0].headSha // ""') || LAST_GREEN=""
+          export LAST_GREEN
+          python3 scripts/ci/changed_areas.py >> "$GITHUB_OUTPUT"
 
   python:
     name: Python tests and correctness lint

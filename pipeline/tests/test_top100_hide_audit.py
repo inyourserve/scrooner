@@ -464,9 +464,9 @@ class _Conn:
 def test_the_period_read_covers_10q_forms_and_the_annual_guard_does_not():
     c = _Conn()
     ha.read_presenting_columns(c, [BA])
-    assert "10-Q" in c.params[2] and "10-K" in c.params[2]
+    assert "10-Q" in c.params["forms"] and "10-K" in c.params["forms"]
     cg.read_columns(c, [BA])
-    assert "10-Q" not in c.params[2]
+    assert "10-Q" not in c.params["forms"]
 
 
 # --- rule 4: a line-tested hidden year whose presenting filing prints the row's line is open ---------------------------

@@ -81,7 +81,7 @@ def structure(tmp_path: Path) -> fsn.FilingStructure:
     _zst(
         d / "2025q1_cal.tsv.zst",
         ["adsh", "grp", "arc", "negative", "ptag", "pversion", "ctag", "cversion"],
-        [],
+        [[ADSH, "1", "1", "-1", "GrossProfit", "us-gaap/2024", COST, "us-gaap/2024"]],
     )
     _zst(
         d / "2025q1_dim.tsv.zst",
@@ -177,16 +177,15 @@ def test_without_the_dim_rows_a_member_claim_is_unchecked(tmp_path, structure):
     assert prove_cell(s, no_dims, "2025q1").verdict == UNCHECKED
 
 
-def test_multi_class_shares_are_the_sum_of_the_class_members(structure):
+def test_multi_class_shares_have_no_filing_sign_so_are_not_proven(structure):
+    # X244: a sum is PROVEN only with a calc weight or an explicit presentation; share classes have neither
     parts = [
         (1, SHARES + "[ClassOfStock=ClassA]"),
         (1, SHARES + "[ClassOfStock=ClassB]"),
     ]
     s = _shown("shares_outstanding_resolved", "2500", parts, "I")
     p = prove_cell(s, structure, "2025q1")
-    assert p.verdict == PROVEN and p.position_value == Decimal(2500)
-    one_class = _shown("shares_outstanding_resolved", "2500", parts[:1], "I")
-    assert prove_cell(one_class, structure, "2025q1").verdict != PROVEN
+    assert p.verdict == UNCHECKED and p.checks["component_signs"]["status"] == "n/a"
 
 
 def test_member_syntax_is_parsed_and_a_bad_bracket_is_unchecked(structure):

@@ -305,6 +305,82 @@ def test_cli_runs_isolated(tmp_path):
     assert "replaced 1 company(ies) ['3']" in r.stdout
 
 
+YH = ["rank", "ticker", "company_id", "gate_ready", "verifier_certified", "as_of", "disagree_grid"]
+NEW = "2026-12-26T16:00Z"
+OLD = "2026-12-12T21:30Z"
+
+
+def _yn(cid, gate, cert, as_of):
+    return {
+        "rank": cid,
+        "ticker": "T" + cid,
+        "company_id": cid,
+        "gate_ready": gate,
+        "verifier_certified": cert,
+        "as_of": as_of,
+        "disagree_grid": "",
+    }
+
+
+def _stale_case(tmp_path):
+    into, src = tmp_path / "strategy", tmp_path / "export"
+    _write(
+        into / merge.SUMMARY,
+        YH,
+        [
+            _yn("1", "no", "no", OLD),  # refreshed
+            _yn("2", "yes", "yes", OLD),  # outside the export
+            _yn("3", "yes", "no", OLD),  # in flight
+            _yn("4", "no", "no", OLD),  # nothing to withdraw
+            _yn("5", "yes", "yes", "2026-12-26T16:30Z"),  # a flow publish newer than the run
+            _yn("6", "yes", "no", ""),  # no date
+        ],
+    )
+    _write(src / merge.SUMMARY, YH, [_yn("1", "yes", "yes", NEW), _yn("3", "yes", "yes", NEW)])
+    return into, src
+
+
+def _run(src, into, *extra):
+    r = subprocess.run(
+        [sys.executable, "-I", str(ROOT / "scripts/ci/top100_coverage_merge.py"), "--from", str(src),
+         "--into", str(into), "--summary-only", *extra],
+        capture_output=True,
+        text=True,
+        check=False,
+    )  # fmt: skip
+    assert r.returncode == 0, r.stderr
+    return {
+        x["company_id"]: (x["gate_ready"], x["verifier_certified"], x.get("yes_as_of") or "")
+        for x in _read(into / merge.SUMMARY)
+    }
+
+
+def test_a_yes_the_run_did_not_refresh_becomes_stale_with_its_date(tmp_path):
+    into, src = _stale_case(tmp_path)
+    got = _run(src, into, "--keep-ids", "3")
+    assert got == {
+        "1": ("yes", "yes", ""),
+        "2": ("stale", "stale", OLD),
+        "3": ("stale", "no", OLD),
+        "4": ("no", "no", ""),
+        "5": ("yes", "yes", ""),
+        "6": ("stale", "no", ""),
+    }
+    # the next run keeps the old date, and a company it does refresh drops it
+    _write(src / merge.SUMMARY, YH, [_yn("2", "yes", "no", "2026-12-27T01:00Z")])
+    got = _run(src, into)
+    assert got["2"] == ("yes", "no", "")
+    assert got["3"] == ("stale", "no", OLD)
+    assert got["1"] == ("stale", "stale", NEW)
+
+
+def test_a_per_company_publish_does_not_stale_the_other_companies(tmp_path):
+    into, src = _stale_case(tmp_path)
+    got = _run(src, into, "--company-ids", "1")
+    assert got["1"] == ("yes", "yes", "")
+    assert got["2"] == ("yes", "yes", "")
+
+
 # ---- in-flight detector --------------------------------------------------------------------------------------------
 
 

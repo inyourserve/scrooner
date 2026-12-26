@@ -40,6 +40,9 @@ class _Struct:
         self.adsh = adsh
         self.currency = "USD"
         self.pre: list = []
+        parts = ("SellingAndMarketingExpense", "GeneralAndAdministrativeExpense")
+        self.calc_children = {"OperatingExpenses": [(t, False) for t in parts]}
+        self.calc_parents = {t: {"OperatingExpenses"} for t in parts}
         self.store = store  # accession -> _Struct, the runner's loader; None = no other filing held
 
     def lines_on(self, stmt):
