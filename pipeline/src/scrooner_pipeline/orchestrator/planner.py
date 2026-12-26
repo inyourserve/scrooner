@@ -18,6 +18,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
+import time
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -68,6 +70,16 @@ def hold_report(current: dict[str, int]) -> dict[str, list[str]]:
         "skipped_rules": sorted(f"{r}@{v}" for r, v in held.items()),
         "unmatched": sorted(hold - used),
     }
+
+
+def log_phase(name: str, started: float, rows: Any, **extra: Any) -> None:
+    """One timing line per planner phase, on stderr (the plan job reads the last stdout line as JSON)."""
+    more = "".join(f" {k}={v}" for k, v in extra.items())
+    print(
+        f"plan phase={name} seconds={time.monotonic() - started:.1f} rows={rows}{more}",
+        file=sys.stderr,
+        flush=True,
+    )
 
 
 class RuleUsage(Protocol):
@@ -187,6 +199,44 @@ class ProofRuleUsage:
         self._stale: dict[str, list[str]] | None = None
         self._open: list[str] | None = None
         self._ids: list[int] | None = None
+        # the scoped scan (among): companies already read this run, and what they held
+        self._seen: set[str] = set()
+        self._seen_stale: dict[str, set[str]] = {}
+        self._seen_open: set[str] = set()
+
+    def scan(self, ciks: Collection[str]) -> None:
+        """Read the proof rows of these companies only, each company once per run (all rules at once). The full pass over
+        analytics.cell_proof (10 GB on 2026-12-26) is 190 statements of 10 to 150 s each."""
+        new = sorted(set(ciks) - self._seen)
+        if not new:
+            return
+        started = time.monotonic()
+        self.conn.execute(f"set statement_timeout = '{self.timeout}'")
+        ids = [
+            r[0]
+            for r in self.conn.execute(
+                "select id from core.company where cik = any(%s) order by id", (new,)
+            ).fetchall()
+        ]
+        cur = json.dumps(self.current)
+        stale = _by_company(self.conn, STALE_SQL, ids, cur, cur)
+        for cik, rid in stale:
+            self._seen_stale.setdefault(rid, set()).add(cik)
+        if self.selectorless:
+            self._seen_open |= {
+                r[0] for r in _by_company(self.conn, OPEN_VERDICT_SQL, ids)
+            }
+        self._seen |= set(new)
+        log_phase("proof_scan", started, len(stale), companies=len(new))
+
+    def among(self, rule_id: str, ciks: Collection[str]) -> list[str]:
+        """Which of `ciks` a proof rule's bump affects: companies() restricted to them."""
+        self.scan(ciks)
+        rid = rule_id.removeprefix("proof:")
+        hit = set(self._seen_stale.get(rid, ()))
+        if rid in self.selectorless:
+            hit |= self._seen_open
+        return sorted(hit & set(ciks))
 
     def _over_companies(self, sql: str, *params) -> list:
         """`sql` over every company with proof rows, a chunk per statement."""
@@ -349,36 +399,50 @@ def plan_events(
     """Plan every unplanned event in one transaction. Safe to run concurrently (rows are locked skip-locked)."""
     global _FSN_CIKS
     report = PlanReport()
-    unblock_ingested(conn)
+    started = time.monotonic()
+    log_phase("unblock_ingested", started, unblock_ingested(conn))
+    started = time.monotonic()
     if conn.execute("select to_regclass('fsn.filing')").fetchone()[0] is not None:
         _FSN_CIKS = annual_ciks(conn)
+    log_phase("annual_ciks", started, len(_FSN_CIKS or ()))
+    checked: set[str] = set()  # fanned-out proof companies this run (FAN_OUT_CAP)
     try:
         remaining = limit
         while remaining > 0:
+            started = time.monotonic()
             with conn.transaction():
                 # an event of a company outside the cohort stays unplanned: another rank set's run will take it.
                 # An all-company ('*') rule event is planned only by a run that can scope it (usage given, the full plan):
                 # the tickers and reprove plans pass no usage and used to consume it as 'unscoped' with no work item, so
                 # all 9 proof-rule bumps from 2026-12-04 to 2026-12-25 re-proved nothing.
+                # a re-prove of a company with a queued full flow cannot be planned (_plan_one defers it): it is not
+                # read at all until that item is done, so a long queue costs nothing and starves no later event
                 events = conn.execute(
-                    """select id, cik, cause, versions from ops.pipeline_event
+                    f"""select id, cik, cause, versions, source from ops.pipeline_event e
                        where planned_at is null and (%s::text[] is null or cik = '*' or cik = any(%s::text[]))
-                         and (cik <> '*' or %s)
+                         and (cik <> '*' or %s) and (source <> '{FAN_OUT}' or %s)
                          and id > %s
+                         and not (cik <> '*' and versions @> '{{"proof_only": true}}' and exists (
+                               select 1 from ops.work_item w where w.cik = e.cik and w.dry_run = %s and {QUEUED_FULL}))
                        order by id limit %s for update skip locked""",
                     (
                         sorted(cohort) if cohort is not None else None,
                         sorted(cohort) if cohort is not None else None,
                         usage is not None,
+                        usage is not None,
                         _last_id.get(id(conn), 0),
+                        dry_run,
                         min(CHUNK, remaining),
                     ),
                 ).fetchall()
                 if not events:
                     break
-                _plan_chunk(conn, events, usage, cohort, dry_run, report)
+                left = _plan_chunk(
+                    conn, events, usage, cohort, dry_run, report, checked
+                )
                 _last_id[id(conn)] = events[-1][0]
-            remaining -= len(events)
+            log_phase("plan_chunk", started, len(events), left_unplanned=left)
+            remaining -= len(events) - left  # an event left for later is no work done
     finally:
         _FSN_CIKS = None
         _last_id.pop(id(conn), None)
@@ -402,21 +466,60 @@ def _write_links(conn: psycopg.Connection, links: list[tuple[int, int]]) -> None
         conn.execute(LINK_SQL, (list(wids), list(ev_ids)))
 
 
-def _plan_chunk(conn, events, usage, cohort, dry_run, report) -> None:
+# A proof-rule bump ('*') becomes one event per cohort company (FAN_OUT), with no scan. Each is then checked against that
+# company's stored proof rows only, once, and retired: not stale means no work. Before (runs 51961182695 and earlier) the
+# '*' event scanned every company on every plan run and stayed unplanned while any one of them had a full flow queued.
+FAN_OUT = "proof_fan_out"
+FAN_OUT_CAP = 1000  # companies checked per plan run (25 per statement); the rest wait for the next run
+QUEUED_FULL = """w.status in ('pending', 'retry_wait', 'blocked_on_ingest', 'blocked_on_resolver')
+   and not jsonb_path_exists(w.versions, '$.** ? (@.proof_only == true)')"""
+FAN_OUT_SQL = f"""insert into ops.pipeline_event (cik, cause, versions, versions_hash, source)
+   select c, %s, %s::jsonb, %s, '{FAN_OUT}' from unnest(%s::text[]) as c
+   on conflict (cik, cause, versions_hash) do nothing"""
+
+
+def _plan_chunk(conn, events, usage, cohort, dry_run, report, checked) -> int:
+    """Plan these events; returns how many were left unplanned."""
     hold = reprove_hold()
     links: list[tuple[int, int]] = []  # written once, before the chunk commits
-    for ev_id, cik, cause, versions in events:
+    left = 0
+    among = getattr(usage, "among", None)
+    fanned: list[str] = []
+    for _, cik, _, _, source in events:
+        if source == FAN_OUT and cik not in checked and len(checked) < FAN_OUT_CAP:
+            checked.add(cik)
+            fanned.append(cik)
+    if fanned and among is not None:
+        usage.scan(fanned)  # one scan for the chunk, not one per event
+    for ev_id, cik, cause, versions, source in events:
         rule = str(versions.get("rule", ""))
+        proof = rule.startswith("proof:")
         if (
-            cik == "*"
-            and rule.startswith("proof:")
+            (cik == "*" or source == FAN_OUT)
+            and proof
             and is_held(rule.removeprefix("proof:"), versions.get("version"), hold)
         ):
             report.held += 1  # stays unplanned until the hold is lifted
+            left += 1
+            continue
+        if source == FAN_OUT and among is not None and cik not in checked:
+            left += 1  # over FAN_OUT_CAP
             continue
         report.events += 1
         unscoped = False
-        if cik == "*":
+        fan_out = cik == "*" and proof and among is not None and cohort is not None
+        if fan_out:
+            conn.execute(
+                FAN_OUT_SQL,
+                (
+                    cause,
+                    json.dumps(versions, sort_keys=True),
+                    versions_hash(versions),
+                    sorted(cohort),
+                ),
+            )
+            ciks = []
+        elif cik == "*":
             rule_id = versions.get("rule") or versions.get("template")
             ciks = (
                 usage.companies(str(rule_id))
@@ -425,6 +528,8 @@ def _plan_chunk(conn, events, usage, cohort, dry_run, report) -> None:
             )
             if ciks is None:
                 unscoped, ciks = True, []
+        elif source == FAN_OUT and among is not None:
+            ciks = among(rule, [cik])
         else:
             ciks = [cik]
         if cohort is not None:
@@ -434,9 +539,12 @@ def _plan_chunk(conn, events, usage, cohort, dry_run, report) -> None:
             for c in sorted(set(ciks))
         ]
         if "deferred" in results:
+            left += 1
             continue  # leave the event unplanned (planned_at stays null): the next plan run retries it
         if unscoped:
             outcome = "unscoped"
+        elif fan_out:
+            outcome = "queued"
         elif not results:
             outcome = "no_companies"
         elif "queued" in results or "blocked_on_ingest" in results:
@@ -450,6 +558,7 @@ def _plan_chunk(conn, events, usage, cohort, dry_run, report) -> None:
         report.outcomes[ev_id] = outcome
         setattr(report, outcome, getattr(report, outcome) + 1)
     _write_links(conn, links)
+    return left
 
 
 def _plan_one(
@@ -679,10 +788,16 @@ def sweep(
     audit trail and the dedupe are the same as for any other event. Running it twice plans nothing the second time.
     """
     report = PlanReport()
+    started = time.monotonic()
     report.requeued = requeue_transient_dead(conn, current_versions, dry_run=dry_run)
+    log_phase("sweep.requeue_transient_dead", started, report.requeued)
+    started = time.monotonic()
     # rows left open by any other resolver of a dead letter (and before 2026-12-25)
     if not dry_run:
-        close_resolved_dead_letters(conn)
+        log_phase(
+            "sweep.close_dead_letters", started, close_resolved_dead_letters(conn)
+        )
+    started = time.monotonic()
     served = dict(
         conn.execute(
             "select cik, versions_hash from ops.company_served_version"
@@ -696,6 +811,8 @@ def sweep(
             (dry_run,),
         ).fetchall()
     }
+    log_phase("sweep.read_served_blocked", started, len(served) + len(blocked))
+    started = time.monotonic()
     links: list[tuple[int, int]] = []
     with conn.transaction():
         for cik in sorted(current_versions):
@@ -722,4 +839,5 @@ def sweep(
             )
             setattr(report, outcome, getattr(report, outcome) + 1)
         _write_links(conn, links)
+    log_phase("sweep.plan_lagging", started, report.events)
     return report

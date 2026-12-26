@@ -2194,7 +2194,7 @@ def test_planning_is_chunked_and_committed_per_chunk(lake, monkeypatch):
         source="t",
     )
     rep = planner.plan_events(lake)
-    assert rep.events == 24 and rep.blocked_on_ingest + rep.queued == 23
+    assert rep.events == 23 and rep.blocked_on_ingest + rep.queued == 23  # 399's re-prove is not read at all
     assert (
         lake.execute(
             "select count(*) from ops.pipeline_event where planned_at is null"
@@ -4587,3 +4587,112 @@ def test_stale_proof_is_a_no_op_without_the_analytics_tables(lake, tmp_path):
     lake.execute("drop schema if exists analytics cascade")
     ms = [cohort.Member(1, "AAA", 1, "111")]
     assert producers.stale_proofs(lake, ms, tmp_path)["events"] == 0
+
+
+# ---- a '*' proof bump in the full (cohort) plan: fanned out per company, never one scan of everyone per run ------------
+def _bump(lake, rid="resolver_beats_combined"):
+    """Companies 111 (stale rows), 222 (stale rows, full flow queued), 333 (current rows); one '*' bump of `rid`."""
+    from scrooner_pipeline.proof import rules
+
+    _cell_proof_table(lake)
+    lake.execute("insert into core.company values (3,'333','CCC')")
+    cur = {r: x.version for r, x in rules.RULES.items()}
+    for cid, v in ((1, cur[rid] - 1), (2, cur[rid] - 1), (3, cur[rid])):
+        lake.execute(
+            "insert into analytics.cell_proof (company_id, checks, verdict) values (%s, %s::jsonb, 'PROVEN')",
+            (cid, json.dumps({"rules": {rid: v}})),
+        )
+    queue(lake, "222")
+    store.emit_event(
+        lake,
+        cik="*",
+        cause="rule_version",
+        versions={
+            "rule": f"proof:{rid}",
+            "version": cur[rid],
+            "from_stage": 4,
+            "proof_only": True,
+        },
+        source="proof_rules",
+    )
+    return planner.ProofRuleUsage(lake, cur)
+
+
+def _events(lake):
+    return dict(
+        (r[0], r[1])
+        for r in lake.execute(
+            "select cik, plan_outcome from ops.pipeline_event"
+        ).fetchall()
+    )
+
+
+def test_a_proof_bump_does_not_stay_unplanned_behind_a_queued_full_flow(
+    lake, capsys, monkeypatch
+):
+    """Run 51961182695 (2026-12-26): 6 '*' bumps were deferred on every plan run because some company had a full flow
+    queued, so each run read all of analytics.cell_proof again (about 67 of 86 minutes). The '*' event is now planned once,
+    and a company with a queued full flow is not read until that item is done. Mutations: defer the '*' event again, or
+    scan the company with the queued flow -> fails."""
+    usage = _bump(lake)
+    scanned: list[list[int]] = []
+    by_company = planner._by_company
+    monkeypatch.setattr(
+        planner,
+        "_by_company",
+        lambda conn, sql, ids, *p: (
+            scanned.append(ids) or by_company(conn, sql, ids, *p)
+        ),
+    )
+    cohort_ = {"111", "222", "333"}
+    planner.plan_events(lake, usage, cohort=cohort_)
+    assert _events(lake) == {
+        "*": "queued",
+        "111": "queued",
+        "222": None,  # waits, unread, behind its flow
+        "333": "no_companies",  # current: nothing to re-prove
+    }
+    assert {i for ids in scanned for i in ids} == {1, 3}
+    assert [(r[0], r[1]) for r in items(lake)] == [("222", 3), ("111", 4)]
+    assert "plan phase=plan_chunk seconds=" in capsys.readouterr().err
+    # only a queued FULL flow holds an event back: 111's queued re-prove takes a later bump at once
+    store.emit_event(
+        lake,
+        cik="111",
+        cause="rule_version",
+        versions={"rule": "proof:other", "proof_only": True, "from_stage": 4},
+        source="reprove",
+    )
+    assert planner.plan_events(lake, usage, cohort=cohort_).merged == 1
+    scanned.clear()
+    assert planner.plan_events(lake, usage, cohort=cohort_).events == 0
+    assert scanned == []
+    # the flow finished and left 222's rows current: its event retires with no re-prove
+    lake.execute(
+        "update ops.work_item set status = 'done', finished_at = now() where cik = '222'"
+    )
+    lake.execute(
+        "update analytics.cell_proof set checks = (select checks from analytics.cell_proof where company_id = 3) "
+        "where company_id = 2"
+    )
+    planner.plan_events(
+        lake, planner.ProofRuleUsage(lake, usage.current), cohort=cohort_
+    )
+    assert _events(lake)["222"] == "no_companies"
+    assert [r[0] for r in items(lake, "status = 'pending'")] == ["111"]
+
+
+def test_a_fanned_out_bump_is_capped_held_and_left_to_the_full_plan(lake, monkeypatch):
+    usage = _bump(lake)
+    cohort_ = {"111", "222", "333"}
+    monkeypatch.setattr(planner, "FAN_OUT_CAP", 1)
+    planner.plan_events(lake, usage, cohort=cohort_)
+    assert _events(lake) == {"*": "queued", "111": "queued", "222": None, "333": None}
+    # a plan without the rule index (tickers, reprove) must not queue a fanned event unchecked
+    assert planner.plan_events(lake, None, cohort=cohort_).events == 0
+    monkeypatch.setenv(planner.ENV_HOLD, "resolver_beats_combined")
+    rep = planner.plan_events(lake, usage, cohort=cohort_)
+    assert rep.held == 1 and _events(lake)["333"] is None
+    monkeypatch.delenv(planner.ENV_HOLD)
+    planner.plan_events(lake, usage, cohort=cohort_)
+    assert _events(lake)["333"] == "no_companies"

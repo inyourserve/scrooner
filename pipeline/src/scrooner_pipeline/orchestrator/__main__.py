@@ -246,6 +246,10 @@ def sync_exception_queue(conn) -> dict:
 
 
 def guarded_producer(name: str, run, conn):
+    return timed(name, lambda: _guarded(name, run, conn))
+
+
+def _guarded(name: str, run, conn):
     """A producer that READS for events (new_filings) is retried by the next plan run; a statement timeout in it must not stop
     the plan, the unblock and the sweep. Loud: stderr and {"error": ...} in the plan JSON, never a silent 0. EVERY exception is
     guarded, not only the database's: a settings ValidationError raised by an import inside stale_resolves killed every full
@@ -278,10 +282,40 @@ def guarded_producer(name: str, run, conn):
         return {"error": f"{type(e).__name__}: {e}"[:300]}
 
 
+def _rows(result) -> str:
+    """The row count of a phase's result, for its timing line."""
+    if isinstance(result, bool) or result is None:
+        return "-"
+    if isinstance(result, int):
+        return str(result)
+    if isinstance(result, (list, set, frozenset)):
+        return str(len(result))
+    if isinstance(result, dict):
+        if "error" in result:
+            return "error"
+        return ",".join(
+            f"{k}:{v}" for k, v in result.items() if isinstance(v, int)
+        ) or str(len(result))
+    return "-"
+
+
+def timed(name: str, run):
+    """`run()` with a timing line, also when it raises."""
+    started, rows = time.monotonic(), "error"
+    try:
+        result = run()
+        rows = _rows(result)
+        return result
+    finally:
+        planner.log_phase(name, started, rows)
+
+
 def cmd_plan(a, conn) -> int:
-    members = cohort.resolve(conn, a.ranks)
+    members = timed("cohort", lambda: cohort.resolve(conn, a.ranks))
     queue_sync = (
-        None if a.dry_run else sync_exception_queue(conn)
+        None
+        if a.dry_run
+        else timed("exception_queue", lambda: sync_exception_queue(conn))
     )  # every plan run, tickers runs included
     if getattr(a, "tickers", ""):
         return cmd_plan_tickers(a, conn, members)
@@ -299,16 +333,24 @@ def cmd_plan(a, conn) -> int:
     }
     # first, from repo files only: a later producer failing must never keep resolved companies blocked (run 47646221452
     # stopped in new_filings and 1,638 items stayed blocked_on_resolver while main held 856 resolver files)
-    out["unblocked_resolver"] = planner.unblock_resolved(
-        conn, producers.resolver_ready(members)
+    out["unblocked_resolver"] = timed(
+        "unblock_resolved",
+        lambda: planner.unblock_resolved(conn, producers.resolver_ready(members)),
     )
     # never planned again (excluded or no ticker): close their queued items and dead letters instead of letting them wait
-    out["retired_excluded"] = planner.retire_excluded(conn, cohort.retired())
+    out["retired_excluded"] = timed(
+        "retire_excluded", lambda: planner.retire_excluded(conn, cohort.retired())
+    )
     # only-10-Q companies wait for their first annual filing, not for a resolver batch that can never write their file
-    out["reblocked_no_annual"] = planner.reblock_without_annual(conn)
-    out["templates"] = producers.seed_templates(conn, members, write=not a.dry_run)
-    out["proof_rule_events"], cur_rules, selectorless = producers.proof_rule_versions(
-        conn
+    out["reblocked_no_annual"] = timed(
+        "reblock_without_annual", lambda: planner.reblock_without_annual(conn)
+    )
+    out["templates"] = timed(
+        "seed_templates",
+        lambda: producers.seed_templates(conn, members, write=not a.dry_run),
+    )
+    out["proof_rule_events"], cur_rules, selectorless = timed(
+        "proof_rule_versions", lambda: producers.proof_rule_versions(conn)
     )
     hold = planner.hold_report(cur_rules)
     out["reprove_hold"] = hold
@@ -319,7 +361,10 @@ def cmd_plan(a, conn) -> int:
             file=sys.stderr,
         )
     if getattr(a, "canary_label", ""):
-        out["canary"] = producers.canary_events(conn, members, a.canary_label)
+        out["canary"] = timed(
+            "canary_events",
+            lambda: producers.canary_events(conn, members, a.canary_label),
+        )
     # first record the missing filings that have no XBRL; a company not classified this run gets no ingest event yet
     expected = guarded_producer(
         "classify_expectations",
@@ -338,7 +383,9 @@ def cmd_plan(a, conn) -> int:
         out["first_load_events"] = guarded_producer(
             "first_loads", lambda: producers.first_loads(conn, askable), conn
         )
-    out["rank_change_events"] = producers.rank_changes(conn, members, a.ranks)
+    out["rank_change_events"] = timed(
+        "rank_changes", lambda: producers.rank_changes(conn, members, a.ranks)
+    )
     out["display_contract_events"] = guarded_producer(
         "display_contract",
         lambda: producers.display_contract_lag(conn, members),
@@ -366,14 +413,17 @@ def cmd_plan(a, conn) -> int:
         conn,
     )
     if a.base and a.head:
-        out["rule_changes"] = producers.rule_changes(conn, members, a.base, a.head)
+        out["rule_changes"] = timed(
+            "rule_changes",
+            lambda: producers.rule_changes(conn, members, a.base, a.head),
+        )
     ciks = {m.cik for m in members}
     out["awaiting_first_annual"] = guarded_producer(
         "awaiting_first_annual",
         lambda: len(cohort.awaiting_first_annual(conn, members)),
         conn,
     )
-    miss = producers.resolver_missing(conn, members)
+    miss = timed("resolver_missing", lambda: producers.resolver_missing(conn, members))
     out["resolver_missing"] = len(miss)
     # then every company resolved under an older rules release (guarded: its failure must not drop the missing ones)
     behind = guarded_producer(
@@ -396,6 +446,7 @@ def cmd_plan(a, conn) -> int:
     # re-queue below. Its events stay unplanned and the job still fails, after the sweep
     plan_failure: Exception | None = None
     try:
+        started = time.monotonic()
         rep = planner.plan_events(
             conn,
             planner.ProofRuleUsage(
@@ -404,6 +455,7 @@ def cmd_plan(a, conn) -> int:
             cohort=ciks,
             dry_run=a.dry_run,
         )
+        planner.log_phase("plan_events", started, rep.events)
         out["planned"] = {
             k: getattr(rep, k)
             for k in (
@@ -427,7 +479,10 @@ def cmd_plan(a, conn) -> int:
             f"::error title=plan_events failed::{type(e).__name__}; its events stay unplanned, the sweep still runs",
             file=sys.stderr,
         )
-    sw = planner.sweep(conn, versions.current(conn, members), dry_run=a.dry_run)
+    current = timed("versions_current", lambda: versions.current(conn, members))
+    started = time.monotonic()
+    sw = planner.sweep(conn, current, dry_run=a.dry_run)
+    planner.log_phase("sweep", started, sw.events)
     out["sweep"] = {
         "queued": sw.queued,
         "merged": sw.merged,
