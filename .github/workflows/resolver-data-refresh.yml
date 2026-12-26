@@ -35,9 +35,13 @@ name: Resolver data refresh (new fix files or new extract -> resolver with curre
 #   refusals under one rules release they leave the queue for ops.exception_queue (orchestrator/refusals.py); 5 refusals in a
 #   row stop the chain. A failed extract stops it; the next orchestrator run starts it again from a fresh list.
 #   no covering extract: dispatch pipeline-standard-extract (up to 4 company-disjoint shards, one read-only connection each,
-#   statement_timeout 15 min, pause while pg_stat_activity > 80) and WAIT for it in this run (cap 150 min), so the queue is never
+#   statement_timeout 15 min, pause while pg_stat_activity > 80) and WAIT for it in this run, so the queue is never
 #   lost on a workflow_run hop; the hop's own refresh later is a no-op or is replaced by the chained dispatch (one pending run
-#   per group). While a run fetches SEC evidence it also dispatches the NEXT batch's extract (prefetch), so the next link finds
+#   per group).
+#   deferral: the extract can sit at the heavy database gate for hours (heavy_job_guard.sh gate), longer than this job may
+#   last. All waits here share ONE budget of 150 min (job timeout 300). When it is spent and the extract is still unfinished,
+#   the run ends GREEN and dispatches itself again with the same scope and queue (`deferrals` + 1), which waits afresh. After
+#   4 deferrals in a row it stops, still green: the next orchestrator run or the extract's own completion picks the work up. While a run fetches SEC evidence it also dispatches the NEXT batch's extract (prefetch), so the next link finds
 #   it done. SEC: this runner takes 1 request/second (SCROONER_SEC_RUNNER_RPS, common/sec_rate.py), the orchestrator's ingest
 #   the other 1: 2/s in total. Pace: ~10 annual filings x 2 requests per new company = ~20 s each, ~150 companies an hour.
 on:
@@ -64,6 +68,9 @@ on:
         default: "150"
       refusals:
         description: "Backlog drain: refused batches in a row so far (the chain stops at 5)"
+        default: "0"
+      deferrals:
+        description: "Times in a row this work was handed on because the extract was still unfinished (stops at 4)"
         default: "0"
 
 permissions:
@@ -114,6 +121,7 @@ jobs:
       IN_QUEUE: ${{ inputs.queue }}
       BATCH: ${{ inputs.batch || '150' }}
       IN_REFUSALS: ${{ inputs.refusals || '0' }}
+      IN_DEFERRALS: ${{ inputs.deferrals || '0' }}
       # no database secret: a fixed share of the reserve for such jobs (common/sec_rate.py CI_STATIC_RESERVE_RPS)
       SCROONER_SEC_RUNNER_RPS: "0.25"
       # the writer switch of common/handoff.py (rule handoff.storage@1): the same value in every writer job
@@ -143,6 +151,7 @@ jobs:
           mkdir -p "$W"
           case "$BATCH" in ''|*[!0-9]*) echo "::error::batch must be a number"; exit 1;; esac
           [ "$BATCH" -ge 1 ] && [ "$BATCH" -le 300 ] || { echo "::error::batch must be 1..300"; exit 1; }
+          case "$IN_DEFERRALS" in ''|*[!0-9]*) echo "::error::deferrals must be a number"; exit 1;; esac
           case "$IN_REFUSALS" in ''|*[!0-9]*) echo "::error::refusals must be a number"; exit 1;; esac
           [ -z "$IN_QUEUE" ] || printf '%s' "$IN_QUEUE" | grep -Eq '^[A-Za-z0-9.,-]+$' || { echo "::error::bad queue"; exit 1; }
           [ -z "$IN_TICKERS" ] || printf '%s' "$IN_TICKERS" | grep -Eq '^[A-Za-z0-9., -]+$' || { echo "::error::bad tickers"; exit 1; }
@@ -170,12 +179,29 @@ jobs:
         if: steps.s.outputs.scope != ''
         env:
           SCIKS: ${{ steps.s.outputs.sciks }}
+          SCOPE: ${{ steps.s.outputs.scope }}
+          # one budget for every wait of this step; the rest of the 300 min job timeout is for the refresh itself
+          WAIT_BUDGET_MIN: "150"
           MODE: ${{ steps.s.outputs.mode }}
           # this step only: a REUSED extract is checked against today's filing ownership (one read-only query)
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
           set -eu
           EXW=pipeline-standard-extract.yml
+          GUARD=scripts/ci/heavy_job_guard.sh
+          DEADLINE=$(($(date +%s) + WAIT_BUDGET_MIN * 60))
+          defer() {  # end green without the extract and hand the same work to a later run
+            echo "deferred=true" >> "$GITHUB_OUTPUT"
+            if [ "$IN_DEFERRALS" -ge 4 ]; then
+              echo "::warning::deferred $IN_DEFERRALS times in a row: stopping; the next orchestrator run takes this work up" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            T_NEXT=$IN_TICKERS; [ "$MODE" = dispatch ] || T_NEXT=$SCOPE
+            gh workflow run resolver-data-refresh.yml --repo "$REPO" --ref main -f tickers="$T_NEXT" -f queue="$IN_QUEUE" \
+              -f batch="$BATCH" -f refusals="$IN_REFUSALS" -f deferrals="$((IN_DEFERRALS + 1))"
+            echo "deferred: $1 is still unfinished after ${WAIT_BUDGET_MIN} min; dispatched deferral $((IN_DEFERRALS + 1)) of 4" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
           busy() {  # an extract run that is not finished yet (a prefetch, or one another lane dispatched)
             for st in in_progress queued waiting pending requested; do
               n=$(gh run list --repo "$REPO" --workflow "$EXW" --status "$st" --limit 5 --json databaseId --jq length)
@@ -191,8 +217,9 @@ jobs:
               && python3 "$T" fresh --extract "$W/ext-$IN_EXTRACT" --ciks "$SCIKS" --made-at "$(made_at "$IN_EXTRACT")" && RUN=$IN_EXTRACT
             if [ -z "$RUN" ]; then echo "::error::extract run $IN_EXTRACT does not hold every scope CIK ($SCIKS), or is stale"; exit 1; fi
           else
-            # wait (cap 120 min) for an unfinished extract first: it is usually this batch's prefetch
-            for i in $(seq 1 120); do busy || break; [ "$i" = 1 ] && echo "an extract run is unfinished: waiting for it"; sleep 60; done
+            # wait for an unfinished extract first: it is usually this batch's prefetch
+            rc=0; "$GUARD" wait-until "$DEADLINE" idle "$EXW" || rc=$?
+            [ "$rc" = 0 ] || [ "$rc" = 3 ] || exit "$rc"
             for id in $(gh run list --repo "$REPO" --workflow "$EXW" --branch main --status success --limit 8 --json databaseId --jq '.[].databaseId'); do
               gh run download "$id" --repo "$REPO" -n "standard-extract-$id" -D "$W/ext-$id" 2>/dev/null || { echo "run $id: artifact gone"; continue; }
               if python3 "$T" covers "$W/ext-$id/manifest.json" "$SCIKS" \
@@ -201,6 +228,8 @@ jobs:
             done
           fi
           if [ -z "$RUN" ]; then
+            # never dispatch beside an unfinished extract: a second pending run would replace the first and drop its list
+            if busy; then defer "an earlier extract run"; fi
             # dispatch the extract and WAIT for it here (the queue of a backlog drain lives only in this run's inputs)
             N=$(echo "$SCIKS" | tr ',' '\n' | wc -l); SHARDS=$(( N < 4 ? N : 4 ))
             OUT=$(gh workflow run "$EXW" --repo "$REPO" --ref main -f ciks="$SCIKS" -f shards="$SHARDS" 2>&1); echo "$OUT"
@@ -209,15 +238,10 @@ jobs:
               sleep 15
               XID=$(gh run list --repo "$REPO" --workflow "$EXW" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')
             fi
-            echo "dispatched $EXW run $XID for ${N} companies, ${SHARDS} shards; waiting (cap 150 min)" | tee -a "$GITHUB_STEP_SUMMARY"
-            ST=""
-            for i in $(seq 1 150); do
-              # tolerated: a failed poll reads unknown; the capped loop polls again and fails the step if it never completes
-              ST=$(gh run view "$XID" --repo "$REPO" --json status,conclusion --jq '.status + "/" + .conclusion' || echo "unknown/")
-              case "$ST" in completed/*) break;; esac
-              sleep 60
-            done
-            [ "$ST" = completed/success ] || { echo "::error::extract run $XID ended $ST (cap 150 min)"; exit 1; }
+            echo "dispatched $EXW run $XID for ${N} companies, ${SHARDS} shards; waiting" | tee -a "$GITHUB_STEP_SUMMARY"
+            rc=0; "$GUARD" wait-until "$DEADLINE" run "$XID" || rc=$?
+            if [ "$rc" = 3 ]; then defer "extract run $XID"; fi
+            [ "$rc" = 0 ] || { echo "::error::extract run $XID did not succeed"; exit 1; }
             gh run download "$XID" --repo "$REPO" -n "standard-extract-$XID" -D "$W/ext-$XID"
             python3 "$T" covers "$W/ext-$XID/manifest.json" "$SCIKS" || { echo "::error::extract run $XID does not hold every scope CIK"; exit 1; }
             RUN=$XID
@@ -327,7 +351,7 @@ jobs:
           echo "dispatched top100-auto-trigger and tag-library-auto-rebuild" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Backlog drain, next batch (after a clean run, or after a refused batch that was recorded; a failed extract stops the chain)
         if: >-
-          !cancelled() && steps.s.outputs.mode == 'dispatch' &&
+          !cancelled() && steps.s.outputs.mode == 'dispatch' && steps.x.outputs.deferred != 'true' &&
           ((success() && inputs.queue != '') || steps.r.outputs.refused == 'true')
         env:
           REFUSED: ${{ steps.r.outputs.refused }}

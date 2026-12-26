@@ -17,6 +17,8 @@ GUARD = ROOT / "scripts" / "ci" / "heavy_job_guard.sh"
 STUB = r"""#!/usr/bin/env bash
 # gh run list --repo R --workflow W --status S --limit N --json ... --jq ...
 if [ "$1" = api ]; then cat "$STATE/api" 2>/dev/null; exit 0; fi
+if [ "$1 $2" = "workflow run" ]; then echo "$*" >> "$STATE/dispatched"; echo "https://github.com/o/r/actions/runs/777"; exit 0; fi
+if [ "$2" = view ]; then cat "$STATE/view.$3" 2>/dev/null || exit 1; exit 0; fi
 wf=""; st=""; ev=""
 while [ $# -gt 0 ]; do
   case "$1" in --workflow) wf=$2; shift;; --status) st=$2; shift;; --event) ev=$2; shift;; esac; shift
@@ -419,3 +421,126 @@ def test_every_gated_workflow_runs_the_gate_before_its_work():
         assert f"HEAVY_GUARD_SELF: {name}\n" in first and "heavy_job_guard.sh gate 330" in first, name
     orch = (ROOT / ".github" / "workflows" / ORCH).read_text()
     assert "name: Events, planner, daily sweep\n" in orch  # the job name gate_state reads
+
+
+# -- waiting never fails the resolver chain (release review 2026-12-26) ----------------------------------------------------
+PAST, FUTURE = "0", "9999999999"
+EXW = "pipeline-standard-extract.yml"
+
+
+@pytest.mark.parametrize("view,deadline,code", [
+    ("completed/success", PAST, 0),  # finished: taken even when the budget is spent
+    ("completed/failure", FUTURE, 1),  # a real failure stays a failure
+    ("in_progress/", PAST, 3),  # still unfinished at the deadline: defer
+    (None, PAST, 3),  # unreadable run: defer, never "success"
+])
+def test_wait_until_run(tmp_path, view, deadline, code):
+    (tmp_path / "state").mkdir()
+    if view:
+        (tmp_path / "state" / "view.5").write_text(view + "\n")
+    r = guard(tmp_path, "wait-until", deadline, "run", "5")
+    assert r.returncode == code, r.stdout + r.stderr
+
+
+def test_wait_until_idle_counts_a_pending_run_and_stops_at_the_deadline(tmp_path):
+    assert guard(tmp_path / "a", "wait-until", PAST, "idle", EXW).returncode == 0
+    assert guard(tmp_path / "b", "wait-until", PAST, "idle", EXW, seqs={(EXW, "pending"): [RUN]}).returncode == 3
+    assert guard(tmp_path / "c", "wait-until", PAST, "idle", EXW, seqs={(EXW, "queued"): ["FAIL"]}).returncode == 3
+    r = guard(tmp_path / "d", "wait-until", FUTURE, "idle", EXW, seqs={(EXW, "in_progress"): [RUN, "NONE"]})
+    assert r.returncode == 0 and r.stdout.count("waiting for idle") == 1, r.stdout
+
+
+def test_wait_for_idle_defers_green_only_for_a_run_really_in_progress(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    monkeypatch.setenv("HEAVY_GUARD_DEFER", "true")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    r = guard(tmp_path / "a", "wait-for-idle", "0", EXW, seqs={(EXW, "in_progress"): [RUN]})
+    assert r.returncode == 0 and out.read_text() == "deferred=true\n", r.stdout + r.stderr
+    out.write_text("")
+    r = guard(tmp_path / "b", "wait-for-idle", "0", EXW, seqs={(EXW, "in_progress"): ["FAIL"]})
+    assert r.returncode == 1 and out.read_text() == ""
+
+
+def _step_script(workflow: str, name: str) -> str:
+    """The `run: |` block of one named step."""
+    text = (ROOT / ".github" / "workflows" / workflow).read_text()
+    body = text.split(f"- name: {name}", 1)[1].split("        run: |\n", 1)[1]
+    lines = []
+    for line in body.splitlines():
+        if line.strip() and not line.startswith(" " * 10):
+            break
+        lines.append(line[10:])
+    return "\n".join(lines) + "\n"
+
+
+# busy() asks `--jq length`: answer a count, as gh does
+COUNTING_STUB = """#!/usr/bin/env bash
+case "$*" in *"--jq length"*) "$STATE/plain" "$@" | grep -c . || true; exit 0;; esac
+exec "$STATE/plain" "$@"
+"""
+
+
+def _extract_step(tmp_path, *, mode="dispatch", deferrals="0", budget="0", view=None, seqs=None):
+    state, bindir, out = tmp_path / "state", tmp_path / "bin", tmp_path / "out"
+    state.mkdir(parents=True)
+    bindir.mkdir()
+    if view:
+        (state / "view.777").write_text(view + "\n")
+    for (wf, status), lines in (seqs or {}).items():
+        (state / f"{wf}.{status}.seq").write_text("\n".join(lines) + "\n")
+    for path, body in ((state / "plain", STUB), (bindir / "gh", COUNTING_STUB), (bindir / "sleep", "#!/bin/sh\n")):
+        path.write_text(body)
+        path.chmod(0o755)
+    env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", STATE=str(state), GITHUB_REPOSITORY="o/r", REPO="o/r",
+               HEAVY_GUARD_POLL_SECONDS="0", GITHUB_OUTPUT=str(out), GITHUB_STEP_SUMMARY=str(tmp_path / "summary"),
+               W=str(tmp_path / "w"), T="unused.py", IN_EXTRACT="", SCIKS="1,2", SCOPE="AAA,BBB", MODE=mode,
+               IN_TICKERS="AAA,BBB" if mode == "dispatch" else "", IN_QUEUE="CCC,DDD", BATCH="150", IN_REFUSALS="1",
+               IN_DEFERRALS=deferrals, WAIT_BUDGET_MIN=budget)
+    script = _step_script(REFRESH, "Extract covering the scope")
+    r = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=ROOT, capture_output=True, text=True, env=env, timeout=60)
+    calls = (state / "dispatched").read_text().splitlines() if (state / "dispatched").exists() else []
+    return r, out.read_text() if out.exists() else "", calls
+
+
+def _again(calls):
+    return [c for c in calls if "resolver-data-refresh.yml" in c]
+
+
+@pytest.mark.parametrize("mode", ["dispatch", "push"])
+def test_refresh_defers_green_and_keeps_its_queue_when_the_extract_outlasts_the_budget(tmp_path, mode):
+    r, out, calls = _extract_step(tmp_path, mode=mode, view="in_progress/")
+    assert r.returncode == 0 and out == "deferred=true\n", r.stdout + r.stderr
+    assert [c for c in calls if EXW in c], calls  # it did dispatch the extract before waiting
+    (again,) = _again(calls)
+    for part in ("tickers=AAA,BBB", "queue=CCC,DDD", "batch=150", "refusals=1", "deferrals=1"):
+        assert f"-f {part}" in again, again
+
+
+def test_refresh_never_dispatches_a_second_extract_beside_an_unfinished_one(tmp_path):
+    r, out, calls = _extract_step(tmp_path, seqs={(EXW, "in_progress"): [RUN]})
+    assert r.returncode == 0 and out == "deferred=true\n", r.stdout + r.stderr
+    assert calls == _again(calls) and len(calls) == 1, calls
+
+
+def test_refresh_stops_green_after_four_deferrals(tmp_path):
+    r, out, calls = _extract_step(tmp_path, deferrals="4", view="in_progress/")
+    assert "stopping" in r.stdout and r.returncode == 0 and out == "deferred=true\n" and not _again(calls), r.stdout + r.stderr
+
+
+def test_refresh_still_fails_when_the_extract_fails(tmp_path):
+    r, out, calls = _extract_step(tmp_path, view="completed/failure", budget="150")
+    assert r.returncode == 1 and "deferred" not in out and not _again(calls), r.stdout + r.stderr
+    assert "extract run 777 did not succeed" in r.stdout  # stopped there, not at a later command
+
+
+def test_the_resolver_waits_fit_their_job_timeouts():
+    jobs = _jobs((ROOT / ".github" / "workflows" / REFRESH).read_text())
+    budget = int(jobs["refresh"].split('WAIT_BUDGET_MIN: "', 1)[1].split('"', 1)[0])
+    timeout = int(jobs["refresh"].split("timeout-minutes: ", 1)[1].split()[0])
+    assert (budget, timeout) == (150, 300)  # half the job stays for the refresh itself
+    assert "seq 1 " not in _step_script(REFRESH, "Extract covering the scope")  # no wait outside the shared budget
+    assert "steps.x.outputs.deferred != 'true'" in jobs["refresh"]  # a deferred run never advances the queue
+    rediff = _jobs((ROOT / ".github" / "workflows" / REDIFF).read_text())
+    assert "HEAVY_GUARD_DEFER=true scripts/ci/heavy_job_guard.sh wait-for-idle 30 " in rediff["wait-for-fsn-write"]
+    assert "needs.wait-for-fsn-write.outputs.deferred != 'true'" in rediff["plan"]
+    assert "needs.plan.result == 'success'" in rediff["apply"]  # !cancelled() would otherwise run it after a skipped plan

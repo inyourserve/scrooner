@@ -32,6 +32,11 @@
 #       2026-12-25): the orchestrator's plan, the refresh, the data sanity run and the standard extract run one at a time.
 #       Every one of them runs it in a step named "Heavy database gate"; HEAVY_GUARD_SELF names the caller.
 #
+#   heavy_job_guard.sh wait-until <deadline_epoch> idle <workflow> | run <run_id>
+#       Wait for a workflow to have no unfinished run, or for one run to succeed, never past the deadline. Exit 0 = done,
+#       1 = that run finished without success, 3 = the deadline passed and it is still unfinished (the caller defers: ends
+#       green and hands the work to a later run). One deadline shared by several waits keeps their SUM inside the job timeout.
+#
 # Needs GH_TOKEN (the workflow's github.token with `actions: read`) and GITHUB_REPOSITORY.
 set -euo pipefail
 
@@ -143,6 +148,8 @@ wait_for_idle() {
   # wait-for-idle max_minutes workflow...: wait while any listed workflow (other than HEAVY_GUARD_SELF) has a run IN PROGRESS.
   # Only in_progress counts (a queued run waits behind us, so two waiting guards can never block each other). Fails CLOSED on an
   # API error, bounded like wait_for_write. The orchestrator uses it so it never runs beside top100-flow or the refresh.
+  # HEAVY_GUARD_DEFER=true: when the time is spent and a run really is in progress, write deferred=true to GITHUB_OUTPUT and
+  # exit 0 (the caller skips its work). An unreadable run list still fails.
   local max_minutes=$1 start=$SECONDS workflow runs out waited; shift
   while :; do
     waited=$((SECONDS - start)); out=""; local ok=1
@@ -155,9 +162,38 @@ wait_for_idle() {
     if [ "$ok" -eq 1 ] && [ -z "$out" ]; then echo "none of $* is in progress"; return 0; fi
     [ "$ok" -eq 1 ] || echo "::warning::could not list runs; treating a heavy run as possibly in progress"
     if [ "$waited" -ge $((max_minutes * 60)) ]; then
+      if [ "$ok" -eq 1 ] && [ "${HEAVY_GUARD_DEFER:-}" = true ]; then
+        echo "::warning::deferred: after ${max_minutes} minutes a heavy run is still in progress; nothing done: $out"
+        echo "deferred=true" >>"${GITHUB_OUTPUT:-/dev/null}"
+        return 0
+      fi
       echo "::error::after ${max_minutes} minutes a heavy run is still in progress or unknown: $out"; exit 1
     fi
     echo "waiting for idle (${waited}s so far): $out"
+    sleep "$POLL_SECONDS"
+  done
+}
+
+wait_until() {
+  local deadline=$1 kind=$2 target=$3 st out state
+  while :; do
+    if [ "$kind" = run ]; then
+      state=$(gh run view "$target" --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + "/" + .conclusion') \
+        || state="unknown/"
+      case "$state" in
+        completed/success) return 0;;
+        completed/*) echo "::error::run $target ended $state"; return 1;;
+      esac
+    else
+      state=idle
+      for st in "${ACTIVE_STATUSES[@]}"; do
+        if ! out=$(active_runs_status "$target" "$st"); then state="unknown"; break; fi
+        [ -z "$out" ] || { state="busy"; break; }
+      done
+      [ "$state" != idle ] || return 0
+    fi
+    if [ "$(date +%s)" -ge "$deadline" ]; then echo "wait budget spent: $kind $target is $state"; return 3; fi
+    echo "waiting for $kind $target ($state)"
     sleep "$POLL_SECONDS"
   done
 }
@@ -309,7 +345,8 @@ case "${1:-}" in
   wait-for-idle) shift; wait_for_idle "$@" ;;
   last-planned-run) shift; last_planned_run "$@" ;;
   gate) shift; gate "$@" ;;
+  wait-until) shift; wait_until "$@" ;;
   refuse-if-heavy) refuse_if_heavy ;;
   wait-for-write) shift; wait_for_write "$@" ;;
-  *) echo "usage: $0 refuse-if-heavy | wait-for-write [max_minutes] | wait-for-idle max_minutes workflow... | wait-for-turn workflow [max_minutes] [workflow...] | last-planned-run [event] | require-green [sha] | gate [max_minutes]" >&2; exit 2 ;;
+  *) echo "usage: $0 refuse-if-heavy | wait-for-write [max_minutes] | wait-for-idle max_minutes workflow... | wait-for-turn workflow [max_minutes] [workflow...] | last-planned-run [event] | require-green [sha] | gate [max_minutes] | wait-until deadline_epoch idle|run target" >&2; exit 2 ;;
 esac
