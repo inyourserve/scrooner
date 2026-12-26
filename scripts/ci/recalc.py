@@ -56,6 +56,9 @@ def validate(env) -> None:
         raise ValueError("bad code_ref")
     if not re.fullmatch(r"[0-9]{0,20}", env.get("IN_EXTRACT_RUN_ID", "")):
         raise ValueError("extract_run_id must be a run id")
+    # any re-run is refused: "re-run failed jobs" skips admission and the gate, and would carry a write confirmation over
+    if env.get("GITHUB_RUN_ATTEMPT") != "1":
+        raise ValueError("a re-run is refused: dispatch a new run")
     confirm = env.get("IN_CONFIRM_WRITE", "")
     if mode == "dry-run":
         if confirm:
@@ -64,10 +67,6 @@ def validate(env) -> None:
     if confirm != "yes":
         raise ValueError(
             "write mode needs confirm_write=yes, set for this run after the founder's typed approval"
-        )
-    if env.get("GITHUB_RUN_ATTEMPT") != "1":
-        raise ValueError(
-            "a re-run never writes (the confirmation is not carried over): dispatch a new run"
         )
     if task != "proof":
         raise ValueError(

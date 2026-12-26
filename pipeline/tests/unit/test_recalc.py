@@ -5,6 +5,7 @@ import os
 import re
 import stat
 import subprocess
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -53,6 +54,7 @@ def test_a_dry_run_and_a_confirmed_write_are_accepted():
         WRITE | dict(IN_TASK="drain-plan"),
         WRITE | dict(IN_TASK="resolve"),
         DRY | dict(IN_CONFIRM_WRITE="yes"),
+        DRY | dict(GITHUB_RUN_ATTEMPT="2"),
         DRY | dict(IN_SHARDS="5"),
         DRY | dict(IN_STATEMENT_TIMEOUT="0s"),
         DRY | dict(IN_STATEMENT_TIMEOUT="2h"),
@@ -210,3 +212,80 @@ def test_no_workflow_waits_for_idle_on_a_recalc():
         for line in path.read_text().splitlines():
             if "heavy_job_guard.sh wait-for-idle" in line:
                 assert "pipeline-recalc.yml" not in line.split(), path.name
+
+
+WORK = WORKFLOW.split("\n  work:\n", 1)[1]
+
+
+def test_the_write_gate_steps_cannot_be_softened():
+    step = re.search(
+        r"(?ms)^      - name: Validate inputs again \(fail closed\)\n(.*?)(?=^      (?:- |#))",
+        WORK,
+    )[1]
+    assert step.strip() == "run: python3 .ci-run/scripts/ci/recalc.py validate"
+    assert re.findall(r"(?m)^\s+if: (.*always\(\).*)$", WORK) == ["always()"]
+    assert "continue-on-error" not in WORKFLOW
+    mode = re.search(r"(?ms)^      mode:\n(.*?)^      confirm_write:", WORKFLOW)[1]
+    assert "default: dry-run" in mode
+    assert 'ciks="$CIKS"; w=""; refresh=0' in WORK
+    assert WORK.count('w="--write"') == 1
+    assert re.search(
+        r'if \[ "\$IN_MODE" = write \]; then\n(\s+#.*\n)*\s+python3 \S+recalc\.py validate\n\s+w="--write"',
+        WORK,
+    )
+
+
+def proof_step(tmp_path, env):
+    """The workflow's own Proof script with a stub `uv`: (exit code, the uv command lines it ran)."""
+    block = re.search(
+        r"(?ms)^      - name: Proof\n.*?^        run: \|\n(.*?)(?=^      - )", WORK
+    )[1]
+    bindir = tmp_path / "bin"
+    bindir.mkdir(parents=True)
+    (tmp_path / "out").mkdir()
+    (tmp_path / ".ci-run").symlink_to(ROOT)
+    stubs = {
+        "zstd": "exit 0",
+        "uv": 'echo "$*" >> calls\n'
+        'case "$*" in *fsn_store.checks*) echo 0000789019 > out/checked-ciks.txt;; '
+        '*"scrooner-proof run"*) echo \'cell-proof: {"errored": 0}\';; esac',
+    }
+    for name, body in stubs.items():
+        (bindir / name).write_text(f"#!/usr/bin/env bash\n{body}\n")
+        (bindir / name).chmod(0o755)
+    full = dict(
+        os.environ,
+        PATH=f"{bindir}:{os.environ['PATH']}",
+        CIKS="0000789019",
+        GITHUB_STEP_SUMMARY=str(tmp_path / "summary"),
+        **env,
+    )
+    r = subprocess.run(
+        ["bash", "-e", "-c", textwrap.dedent(block)],
+        check=False,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        env=full,
+        timeout=60,
+    )
+    calls = tmp_path / "calls"
+    return r.returncode, calls.read_text() if calls.exists() else ""
+
+
+def test_the_proof_step_writes_only_a_confirmed_write(tmp_path):
+    code, calls = proof_step(tmp_path / "dry", DRY)
+    assert code == 0 and "scrooner-proof run" in calls
+    assert "--write" not in calls and "--apply" not in calls
+    code, calls = proof_step(tmp_path / "write", WRITE)
+    assert code == 0 and "--write" in calls and "--apply" in calls
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"IN_CONFIRM_WRITE": ""}, {"GITHUB_RUN_ATTEMPT": "2"}, {"IN_CODE_REF": "work/x"}],
+)
+def test_the_proof_step_itself_refuses_an_unconfirmed_write(tmp_path, bad):
+    """Holds with the validate steps removed: the script alone never writes."""
+    code, calls = proof_step(tmp_path / "run", WRITE | bad)
+    assert code != 0 and "--write" not in calls and "--apply" not in calls
