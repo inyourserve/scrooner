@@ -2156,6 +2156,40 @@ def da_note_covers(evidence, facts):
     return dep is not None and abs(dep + facts[AM] - facts[DDA]) <= max(D(1000000), abs(facts[DDA]) * D('0.005'))   # each figure is rounded, and a small other amortization may sit in the total (CE FY2023 706 = 540 + 164 + 2)
 
 
+_CF_DA_WORD = re.compile(r'(?i)depreciation|depletion|amorti[sz]ation')
+_CF_DA_REFUSED = re.compile(r'(?i)and other|accretion|debt (discount and )?issu|deferred (financing|debt)|right[- ]of[- ]use')
+_CF_DA_PART = re.compile(r'^Depreciation(?!.*(Accretion|Impairment))|AmortizationOf(Acquired)?IntangibleAssets')
+
+
+def cf_da_line_covers(f, period, claim, column_facts):
+    """X243 third route (Dhairya 2026-12-26): the cited filing's own cash-flow statement prints ONE depreciation and
+    amortization line in the operating section, its label names nothing else refused (_CF_DA_REFUSED), any calc children are
+    depreciation or intangible amortization, and its figure in the cell's year is the claimed value. Equality is exact:
+    X237's rounding allowance needs XBRL decimals, which this extract does not carry."""
+    L, arcs = resolve_cf.parse(f)
+    cf = resolve_cf.face(L, 'CF')
+    # the operating section ends at its total; the section's abstract heading carries the same name
+    end = next((l['ln'] for l in cf if re.match(r'^NetCashProvidedByUsedInOperatingActivities(ContinuingOperations)?$', l['tag'])), None)
+    if end is None: return False
+    da = {}   # one printed line can come once per stored value of it
+    for l in cf:
+        lb = l['lb'] or ''
+        words = lb + ' ' + l['tag']
+        if l['ln'] >= end or not _CF_DA_WORD.search(words): continue
+        # an amortization of debt costs, premiums and the like is not a D&A line; one that names intangibles always is
+        if not re.search(r'(?i)depreciation|depletion|intangible', words) and resolve_is.NOT_DA.search(lb): continue
+        da.setdefault((l['ln'], l['tag']), []).append(l)
+    if len(da) != 1: return False
+    rows = next(iter(da.values()))
+    if len({l['val'] for l in rows}) != 1: return False
+    line = rows[0]
+    lb = line['lb'] or ''
+    if not (re.search(r'(?i)depreciation|depletion', lb) and re.search(r'(?i)amorti[sz]ation', lb)) or _CF_DA_REFUSED.search(lb): return False
+    if not all(_CF_DA_PART.search(c) for kids in arcs.get(line['tag'], {}).values() for c, _ in kids): return False
+    value = line['val'] if str(f['p']) == period else column_facts.get(line['tag'])
+    return value == claim
+
+
 def apply_da_note_check(rows, filings, notefacts, compfacts=None, evidence=None, reads=None):
     """X243 (Dhairya rulings 2026-12-26, doc 02 'D&A split across two notes' and 'Which amortization is D&A'), over the served D&A
     cells where the DepreciationDepletionAndAmortization note fact replaced a combined line (2-4; a filing read applies to any):
@@ -2163,7 +2197,8 @@ def apply_da_note_check(rows, filings, notefacts, compfacts=None, evidence=None,
     2. a total D&A printed on the income-statement face of the cited filing, in the cell's year, wins (EVR FY2019 31,023, not the note's 22,946);
        a face line smaller than the note fact is a part and does not;
     3. with no separate intangible amortization the fact stands; smaller than that amortization it cannot hold it: the sum;
-    4. otherwise it stands only when the filing shows it covers intangibles (da_note_covers), else the cell is held."""
+    4. otherwise it stands only when the filing shows it covers intangibles (da_note_covers, or its single cash-flow D&A
+    line, cf_da_line_covers), else the cell is held as not yet verified (cell_rules.X243_HOLD)."""
     reads = da_coverage_reads() if reads is None else reads
     if evidence is None:
         import da_note_evidence
@@ -2200,9 +2235,10 @@ def apply_da_note_check(rows, filings, notefacts, compfacts=None, evidence=None,
         if am is None or am <= 0: continue
         if am > dda:
             _da_sum(r, dda, am, 'the fact is smaller than the intangible amortization, so it cannot hold it')
-        elif not da_note_covers(evidence.get(r.get('accession')), dict(facts, **{DDA: dda})):
+        elif not (da_note_covers(evidence.get(r.get('accession')), dict(facts, **{DDA: dda}))
+                  or f and cf_da_line_covers(f, period, dda, _year_facts(f['a'], period, F, notefacts, compfacts))):
             r.update(status='no_role', value=None, why=f"D&A note fact {standard_inputs._plain(dda)} beside intangible amortization {standard_inputs._plain(am)}: the filing does not show the fact covers it (X243)")
-            r['flags'] = ';'.join(x for x in ((r.get('flags') or ''), 'da_note_coverage_unproven') if x)
+            r['flags'] = ';'.join(x for x in ((r.get('flags') or ''), resolve_cf._cell_rules().X243_HOLD) if x)
     return rows
 
 

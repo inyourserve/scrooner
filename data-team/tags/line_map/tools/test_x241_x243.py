@@ -128,7 +128,7 @@ def check(value, am, dep=None, is_lines=(), evidence=None, reads=None, **row):
 
 
 def held(r):
-    return r['status'] == 'no_role' and r['value'] is None and 'da_note_coverage_unproven' in r['flags'].split(';')
+    return r['status'] == 'no_role' and r['value'] is None and 'x243_no_structural_evidence' in r['flags'].split(';')
 
 
 def test_x243_amp_fy2024_is_summed_from_the_filing_read():
@@ -236,6 +236,66 @@ def test_x243_linkbase_reader():
     assert ev.read_linkbases([doc]) == (['Depreciation and amortization of intangibles'], [AM, 'Mid'])
 
 
+# ---- X243 third route: the single cash-flow D&A line
+def cf_check(value, am, label, *more, tag='DepreciationDepletionAndAmortization', calc='', line=None, end='2024-12-31', comp=None, **row):
+    head = ('NetCashProvidedByUsedInOperatingActivitiesAbstract', '', 'Cash flows from operating activities')   # the real shape
+    rows = [head, (tag, (value if line is None else line) * M, label), *[(t, v * M, lb) for t, v, lb in more], OP, INV, FIN]
+    f = dict(filing(rows, a='a'), cik='9', calc=calc, p=end)
+    return ra.apply_da_note_check([da(value, **row)], [f], facts(value, am) if end == '2024-12-31' else {}, comp or {}, {}, {})[0]
+
+
+def test_x243_cg_fy2018_and_ttc_fy2016_pass_on_their_cash_flow_line():
+    # CG: a later 10-K's comparative column (0001527166-20-000006 R8, 46.9; intangible amortization 10.0)
+    comp = {'a': f'{DDA}|4|46900000|2018-12-31~{AM}|4|10000000|2018-12-31'}
+    r = cf_check(D('46.9'), 10, 'Depreciation and amortization', line=D('41.1'), end='2020-12-31', comp=comp,
+                 period_end='2018-12-31', column='comparative')
+    assert r['status'] == 'mapped' and r['value'] == D('46.9') * M
+    # TTC 0001047469-16-017295 R8: 64,097; intangibles 9,550
+    r = cf_check(D('64.097'), D('9.55'), 'Provision for depreciation, amortization, and impairment loss',
+                 tag='DepreciationDepletionAndAmortizationAndAssetImpairment')
+    assert r['status'] == 'mapped' and r['value'] == D('64.097') * M
+
+
+def test_x243_an_impure_cash_flow_label_holds():
+    for label in ('Depreciation, amortization and accretion', 'Depreciation, amortization and other',
+                  'Depreciation and amortization, including debt issuance costs', 'Depreciation and amortization of deferred financing costs',
+                  'Depreciation and amortization of right-of-use assets', 'Depreciation', 'Amortization'):
+        assert held(cf_check(100, 30, label)), label
+
+
+def test_x243_the_route_needs_one_line_and_the_same_figure():
+    label = 'Depreciation and amortization'
+    assert not held(cf_check(100, 30, label))
+    assert held(cf_check(100, 30, label, line=111))   # LPX FY2020
+    assert held(cf_check(100, 30, label, ('AmortizationOfIntangibleAssets', 30, 'Amortization of intangibles')))
+    assert held(cf_check(100, 30, label, ('Depreciation', 5, 'Depreciation of leased equipment')))
+    assert held(cf_check(100, 30, label, ('xx_Contract', 5, 'Amortization of lease intangibles')))   # names intangibles
+    assert not held(cf_check(100, 30, label, ('AmortizationOfFinancingCosts', 5, 'Amortization of debt issuance costs')))
+
+
+def test_x243_a_line_stored_more_than_once_is_one_line():
+    # CG 0001527166-20-000006 R8: the extract repeats a printed line once per stored value of it
+    f = dict(filing([OP, INV, FIN], a='a'), cik='9')
+    line = lambda v: f'CF|8|0|{DDA}|0|0||Depreciation and amortization|{v * M}'
+    check = lambda *vals: ra.apply_da_note_check([da(100)], [dict(f, lines='~'.join([*map(line, vals), f['lines']]))], facts(100, 30), {}, {}, {})[0]
+    assert not held(check(100, 100))
+    assert held(check(100, 90))
+
+
+def test_x243_calc_children_of_the_line_must_be_depreciation_or_intangibles():
+    arcs = lambda *c: '~'.join(f'8|{DDA}|{x}|1' for x in c)
+    label = 'Depreciation and amortization'
+    assert not held(cf_check(100, 30, label, calc=arcs('Depreciation', AM)))
+    for other in ('AccretionExpense', 'AmortizationOfFinancingCosts', 'DepreciationAndAccretion'):
+        assert held(cf_check(100, 30, label, calc=arcs('Depreciation', other))), other
+
+
+def test_x243_the_route_reads_the_cited_filing_only():
+    cited = dict(filing([OP, INV, FIN], a='a'), cik='9')
+    other = dict(filing([('DepreciationAndAmortization', 100 * M, 'Depreciation and amortization'), OP, INV, FIN], a='other'), cik='9')
+    assert held(ra.apply_da_note_check([da(100)], [cited, other], facts(100, 30), {}, {}, {})[0])
+
+
 # ---- X242 combined and other-receivables filters
 def test_x242_a_non_trade_combined_line_is_never_the_combined_ar_line():
     f = filing([('IncreaseDecreaseInReceivablesAndOtherAssets', 7, 'Accrued interest receivable and other assets'), OP, INV, FIN])
@@ -281,4 +341,4 @@ def test_x243_the_pipeline_runs_the_da_note_check(tmp_path):
     a = '0000000001-25-000001'
     f = filing([('NetIncomeLoss', 500, 'Net income'), ('DepreciationAmortizationAndAccretionNet', 150 * M, 'Depreciation, amortization and accretion'), OP, INV, FIN])
     r = pipeline(tmp_path, [f], {a: f'{DDA}|4|{100 * M}~{AM}|4|{30 * M}'})['depreciation_and_amortization']
-    assert r['value'] == '' and 'da_note_coverage_unproven' in r['flags']
+    assert r['value'] == '' and 'x243_no_structural_evidence' in r['flags']

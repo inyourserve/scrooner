@@ -1650,6 +1650,7 @@ def build_rows(
         rows, rcom.load_signals(conn, {r["company_id"] for r in rows}), steps
     )
     attach_filing_read_hides(rows, load_filing_read_hides(tickers=tickers))
+    attach_x243_holds(rows, load_x243_holds(tickers=tickers))
     attach_presence(rows, load_presence(conn, ids))
     ha.attach_period_presence(rows, periodic_columns, INSTANT_DPS)
     vocab = ha.build_vocab(resolver_dir=RESOLVER_DIR, tickers=tickers)
@@ -2664,6 +2665,37 @@ def load_resolver_steps(
     return out
 
 
+def load_x243_holds(
+    resolver_dir: Path = RESOLVER_DIR,
+    tickers: Collection[str] | None = None,
+) -> dict[tuple[str, str], list[date]]:
+    """(ticker, data_point) -> the period ends whose current resolver row is held as x243_no_structural_evidence. Such a row
+    carries no value, so load_resolver_steps never sees it."""
+    out: dict[tuple[str, str], list[date]] = defaultdict(list)
+    if not rf.resolver_files(resolver_dir):
+        return out
+    with rf.open_rows(resolver_dir, tickers) as rows:
+        for r in rows:
+            if cr.X243_HOLD in (r.get("flags") or "").split(";"):
+                out[(r["ticker"], r["data_point"])].append(
+                    date.fromisoformat(r["period_end"])
+                )
+    return out
+
+
+def attach_x243_holds(
+    rows: list[dict[str, Any]], holds: Mapping[tuple[str, str], list[date]]
+) -> None:
+    """Set `_x243_hold` on each cell of a held resolver row (exact end, else the FSN month-end rounding). Pure, in place."""
+    for r in rows:
+        ends = holds.get((r["ticker"], r["data_point"]))
+        if not ends:
+            continue
+        end = date.fromisoformat(r["period_end"])
+        if any(e == end or fsn_end_matches(e, end) for e in ends):
+            r["_x243_hold"] = True
+
+
 def split_value_served(shown: Any, rebased: Any) -> bool:
     """True when the shown value is the resolver row's re-based (X142) value. Unparseable or missing -> False."""
     try:
@@ -3269,6 +3301,19 @@ def hold_redeemable_common(r: dict[str, Any]) -> None:
         r["_stated_zero"] = False
 
 
+def hold_x243(r: dict[str, Any]) -> None:
+    """HOLD a cell flagged `_x243_hold`, whatever it holds: OPEN ("not yet verified") with the reason, never a number and never
+    a bare blank. In place."""
+    if r.get("_x243_hold"):
+        r["class"] = "HELD"
+        r["reason_code"] = cr.X243_HOLD
+        r["reason"] = (
+            "not yet verified: the filing structure does not show that this D&A figure holds the separately reported "
+            f"intangible amortization ({cr.X243_HOLD})"
+        )
+        r["_stated_zero"] = False
+
+
 def name_unverifiable_search_claims(rows: list[dict[str, Any]]) -> None:
     """An OPEN cell whose year hide rested on a search sentence says so (founder 2026-12-25). Pure."""
     for r in rows:
@@ -3321,6 +3366,7 @@ def apply_display(rows: list[dict[str, Any]]) -> None:
             r["_stated_zero"] = False
     for r in rows:
         hold_redeemable_common(r)
+        hold_x243(r)
     for r in rows:
         code = r.get("reason_code")
         is_reason = r["class"] == "REASON"

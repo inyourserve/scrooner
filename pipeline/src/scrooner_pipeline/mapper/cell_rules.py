@@ -710,6 +710,11 @@ def non_trade_receivable(label: str | None) -> bool:
     return bool(NON_TRADE_RECEIVABLE.search(label or ""))
 
 
+# X243: the reason of a D&A cell whose note fact nothing structural shows to cover the intangible amortization. The resolver
+# flags the row with it and the display gate (top100_coverage) shows the cell as not yet verified, never a number or a blank.
+X243_HOLD = "x243_no_structural_evidence"
+
+
 # X242: a cash-flow change line led by trade receivables stays the cf_ar_change line when the only other thing it names is
 # interest or income tax (CQP 'Accounts and interest receivable', BCO '... accounts receivable and income taxes receivable',
 # STT '... accrued interest and fees receivable'). Brokerage and every other non-trade term still bar it.
