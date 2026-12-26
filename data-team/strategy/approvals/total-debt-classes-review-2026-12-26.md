@@ -25,3 +25,14 @@ Ruling, balance-sheet-presented segment lines (PACCAR, Lennar):
 Follow-up: the 5 false holds that showed main serving SHORT are X265 (a separate branch). Those short cells are listed for the next draw of each company.
 
 Verdict: PASS for merge.
+
+## Delta cc62c81bf (approver, 2026-12-26): the segment ruling applied, PASS covers it
+
+CI 51983317058 green. New proof rule `segment_parts_tie` v1 (prove.segment_parts_tie, read by the approver).
+- A PROVEN sum whose parts are business-segment members becomes UNCHECKED, with the derived:sum badge and cited parts, unless every segmented element ties to a printed calc parent in the same filing, within half a unit per figure.
+- Ford (ties to a printed total) stays PROVEN.
+- Before this delta the branch would have marked face segment sums PROVEN.
+- Preparer: 4 mutants caught (test_proof_segment_parts_tie.py).
+- "DERIVED" in the ruling is UNCHECKED plus the derived badge, the same as temp-equity.
+- No floor bump and no rule-scoped re-prove yet: the orchestrator is off, and the re-prove waits for the X244/X252 full census review.
+- X265 short cells for the next draws: `.runs/2026-12-26-x265-short-cells.csv` (6 cells, 5 companies), received.
