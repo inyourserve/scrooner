@@ -40,6 +40,9 @@ from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+from scrooner_pipeline.mapper.cell_rules import names_capex_asset  # noqa: E402  (one label test for both paths, X241)
+
 
 OP_TOTAL = ("NetCashProvidedByUsedInOperatingActivities", "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations")
 INV_TOTAL = ("NetCashProvidedByUsedInInvestingActivities", "NetCashProvidedByUsedInInvestingActivitiesContinuingOperations")
@@ -67,15 +70,6 @@ CAPEX_OG_LABEL = re.compile(r"drilling|completion|(un)?proved (oil|gas|propertie
 
 CAPEX_WORD = re.compile(r"capital expenditure|property|plant|equipment|premises|fixed assets", re.I)
 MIXED_JOIN = re.compile(r"(\band\b|&|,)\s*(other )?(investments?|acquisitions?|other (long.term |non.?current )?assets)", re.I)
-
-
-# a counted capex member's LABEL must name a PP&E-type asset (Verifier v18: BAM "Other assets" 127M is not capex)
-ASSET_NAMED = re.compile(
-    r"propert|plant|equipment|premises|capital|construction|building|land\b|vessel|aircraft|fleet|\brigs?\b|tower|software|"
-    r"leas|rental|drilling|completion|\bwells?\b|gathering|water|facilit|infrastructure|network|fixed asset|instrument|tooling|"
-    r"\bstores?\b|restaurant|productive asset|capex|field service|midstream|pipeline|terminal|\bmines?\b|mineral|furniture|"
-    r"computer|technology|improvement|development|machinery|vehicle|truck|railcar|satellite|data center|\boil\b|\bgas\b|"
-    r"containers|revenue equipment|operating assets|renewals and replacements|turnaround|maintenance|catalyst|dry.?dock", re.I)
 
 
 def capex_mixed(label):
@@ -403,7 +397,7 @@ def evaluate(cik, ddate, q, f):
         unclear = [x for x in lines if x["nature"] == "lease_unclear"]
         net_sibling = bool(n_ppe and n_net) or bool(unclear)
         unnamed = [x for x in lines if x["nature"] in ("ppe", "ppe_with_intangibles", "net", "leased", "software")
-                   and not ASSET_NAMED.search(x["label"])]
+                   and not names_capex_asset(x["label"])]
         # FOUNDER RULINGS 2026-11-04 (relayed by Dhairya): leased fleet, capitalized software, the
         # discontinued-operations block (same perimeter as the CFO), turnarounds/major maintenance, tenant
         # improvements and construction in progress ARE capex; oil and gas property and acreage
