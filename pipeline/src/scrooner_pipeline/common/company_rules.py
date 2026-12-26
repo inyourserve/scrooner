@@ -27,14 +27,19 @@ RULES = frozenset(
 )
 
 
-def parse_cell_holds(value: str) -> list[tuple[str, str, date, Decimal]]:
-    """'data_point|grain|period_end|value[;...]' -> [(data_point, grain, period_end, filing-checked value)]."""
+NO_VALUE = "none"  # cell.hold: the filing prints no value for the cell, so no number is ever served
+
+
+def parse_cell_holds(value: str) -> list[tuple[str, str, date, Decimal | None]]:
+    """'data_point|grain|period_end|value[;...]' -> [(data_point, grain, period_end, filing-checked value)]; a value of
+    `none` -> None."""
     out = []
     for item in value.split(";"):
         name, grain, end, checked = item.split("|")
         if not name or grain not in ("FY", "Q", "I"):
             raise ValueError(f"bad cell hold {item!r}")
-        out.append((name, grain, date.fromisoformat(end), Decimal(checked)))
+        value_ = None if checked == NO_VALUE else Decimal(checked)
+        out.append((name, grain, date.fromisoformat(end), value_))
     return out
 
 
