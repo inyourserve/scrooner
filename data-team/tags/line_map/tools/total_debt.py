@@ -126,8 +126,7 @@ TAXONOMY_DEBT = _taxonomy_debt()
 
 def rollup_borrowing(l):
     """A us-gaap liability line the taxonomy sums into a debt total, whatever its caption; the same exclusions as face_borrowing.
-    Overdrafts stay out: the taxonomy sums BankOverdrafts into short-term borrowings, but filers print book and cash overdrafts
-    (outstanding checks) under it; whether an overdraft is debt is not ruled."""
+    Overdraft lines are not decided here: overdraft_kind takes them first (ruling 2026-12-26)."""
     return bool(not l['custom'] and l['tag'] in TAXONOMY_DEBT and not re.search(r'(?i)overdraft', l['tag'] + ' ' + l['lb']) and not NOT_BORROWING_LB.search(LABEL_NOISE.sub(' ', l['lb']))
                 and not NOT_BORROWING_TAG.search(l['tag']) and not AFFIL.match(l['tag']) and not REPO.match(l['tag']))
 
@@ -241,6 +240,36 @@ def debt_lines_left_out(lines, value_of, nodes, has_dims):
     return out
 
 
+# Overdrafts (doc 02, Dhairya ruling 2026-12-26). A BANK overdraft is a drawn facility owed to the bank: short-term borrowing, IN, no
+# badge (BankOverdrafts; 'bank overdraft'; 'short-term borrowings and overdrafts'). A BOOK overdraft is checks outstanding in excess of
+# book cash: a payable, OUT (BookOverdraft*; 'book overdraft', 'checks issued in excess of', 'outstanding checks'). The caption beats the
+# element (filers print 'Book overdraft' under BankOverdrafts). 'Overdraft' with neither the caption nor the element saying which kind is
+# held as overdraft_type_unknown, never guessed. A payables line that mentions an overdraft stays a payables line, and so does an
+# overdraft line the filing's own cash flow statement adds to accounts payable (US Foods 'Cash overdraft liability' tagged
+# BankOverdrafts; CF 'accounts payable and cash overdraft liability'): only a caption naming a bank or a borrowing overrides that.
+OVERDRAFT = re.compile(r'(?i)overdraft|outstanding checks|checks ?outstanding|checks (issued|written|drawn)[^,;]*in excess')
+BOOK_OVERDRAFT = re.compile(r'(?i)book ?overdraft|outstanding checks|checks ?outstanding|checks (issued|written|drawn)[^,;]*in excess')
+BANK_OVERDRAFT_LB = re.compile(r'(?i)\bbank overdrafts?\b')
+BORROWING_WORD_LB = re.compile(r'(?i)\b(borrowings?|loans?|debt|notes? payable|credit (facility|line))\b')
+
+
+def overdraft_in_payables(cf_lines):
+    """The filing's cash flow statement moves its overdraft / outstanding checks together with accounts payable."""
+    return any(OVERDRAFT.search(x['tag'] + ' ' + x['lb']) and re.search(r'(?i)accounts ?payable', x['tag'] + ' ' + x['lb']) for x in cf_lines)
+
+
+def overdraft_kind(l, in_payables=False):
+    """'bank', 'book' or 'unknown' for a balance-sheet overdraft line, None for a line that is not one."""
+    lb = PARENS.sub(' ', l['lb'])
+    if not OVERDRAFT.search(l['tag'] + ' ' + lb) or re.search(r'AccountsPayable', l['tag']) or re.search(r'(?i)\b(accounts|trade) payables?\b', lb): return None
+    borrowing, bank_lb = BORROWING_WORD_LB.search(lb), BANK_OVERDRAFT_LB.search(lb)
+    if BOOK_OVERDRAFT.search(l['tag'] + ' ' + lb):
+        return 'unknown' if bank_lb else 'bank' if borrowing else 'book'   # a borrowing line that also holds checks cannot be split
+    if bank_lb or borrowing: return 'bank'
+    if in_payables: return 'book'
+    return 'bank' if 'BankOverdraft' in l['tag'] or DEBT.match(l['tag']) else 'unknown'
+
+
 def current_by_label(nodes):
     """A node claimed by its label (face_borrowing) that is a current debt line, by its element or its own words."""
     return any(why.startswith((BY_LABEL, BY_TAXONOMY)) and (re.search(r'Current(?!And)', t) and 'Noncurrent' not in t
@@ -273,11 +302,16 @@ def run(filings, vals, flloc):
         # utilities print a CAPITALIZATION section (equity, then long-term debt) before current liabilities (NEE): a standard
         # debt-role element after the first equity line is still debt; custom lines there are not taken (equity labels)
         region += [l for l in lines if l['ln'] >= e_ln and DEBT.match(l['tag']) and not l['custom']]
-        cand = []; header = ''
+        cand = []; header = ''; unknown_od = []; od_payable = overdraft_in_payables(face(L, 'CF'))
         for l in region:
             if l['tag'].endswith('Abstract'): header = l['lb']
             elif l['val'] is None and not l['custom']: pass
             if l['val'] is None and l['tag'].endswith('Abstract'): continue
+            od = None if l['tag'].endswith(('Abstract', 'Member')) or not a_ln < l['ln'] < e_ln else overdraft_kind(l, od_payable)
+            if od:
+                if od == 'bank': cand.append((l, f"bank overdraft, a short-term borrowing ('{l['lb']}')"))
+                elif od == 'unknown': unknown_od.append(l)
+                continue
             if not l['tag'].endswith(('Abstract', 'Member')) and a_ln < l['ln'] < e_ln and royalty_sale_debt(l['lb'], l['tag']) and not REPO.match(l['tag']):
                 cand.append((l, f"{SALE_WHY}: a liability for a sale of future royalties or revenue ('{l['lb']}')")); continue
             if l['tag'].endswith('Abstract') or NOTDEBT.search(l['tag'] + ' ' + l['lb']): continue
@@ -350,7 +384,7 @@ def run(filings, vals, flloc):
             for l, why in cand:
                 v = l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
                 parts = []
-                if v is None and l['ln'] < e_ln and l['tag'] not in by_member and (DEBT.match(l['tag']) or LABEL_DEBT.search(NET_OF_DEBT_COSTS.sub('', l['lb'])) or vie_debt(l['lb']) or related_note(l) or royalty_sale_debt(l['lb'], l['tag'])):
+                if v is None and l['ln'] < e_ln and l['tag'] not in by_member and (DEBT.match(l['tag']) or LABEL_DEBT.search(NET_OF_DEBT_COSTS.sub('', l['lb'])) or vie_debt(l['lb']) or related_note(l) or royalty_sale_debt(l['lb'], l['tag']) or overdraft_kind(l, od_payable) == 'bank'):
                     parts = member_parts(dims, presented, l['tag'], col)
                 if v is None and not parts:
                     if l['tag'] not in by_member: flags.append(f"{l['tag']} has no value in this column")
@@ -521,6 +555,12 @@ def run(filings, vals, flloc):
                 out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
                                 tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
                                 flags='; '.join(flags + ['debt_line_without_value_needs_dims_extract']), fl_loc=loc or ''))
+                continue
+            unsure = [l for l in unknown_od if (l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag']))]
+            if unsure:
+                out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
+                                tags='+'.join(l['tag'] for l in unsure), parts='; '.join(f"{l['tag']} [BS R{l['rep']}:{l['ln']} '{l['lb']}': bank or book overdraft not stated]" for l in unsure),
+                                r_pages='', value='', flags='overdraft_type_unknown', fl_loc=loc or ''))
                 continue
             if repo_comb:
                 out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
