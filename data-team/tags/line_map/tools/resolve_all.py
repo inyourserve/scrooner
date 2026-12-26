@@ -2166,7 +2166,8 @@ _CF_DA_PART = re.compile(r'^Depreciation(?!.*(Accretion|Impairment))|Amortizatio
 _CF_IMPAIR = re.compile(r'(?i)impair|write[- ]?(down|off)')
 # a long-lived asset impairment or write-down element (not inventory, receivables, investments, securities or debt costs)
 _IMPAIR_ASSET = re.compile(r'(?i)^(?!.*(Inventory|Receivable|Investment|Securit|Allowance|Debt|DoubtfulAccounts)).*(Impair|Write-?Down)')
-_IMPAIR_ZERO = re.compile(r'^(AssetImpairmentCharges|TangibleAssetImpairmentCharges|ImpairmentOfLongLivedAssets\w*)$')   # a zero of one intangible class shows nothing about plant
+# the zero of a narrower class (intangibles, assets to be disposed of) shows nothing about plant in use
+_IMPAIR_ZERO = re.compile(r'^(AssetImpairmentCharges|TangibleAssetImpairmentCharges|ImpairmentOfLongLivedAssetsHeldForUse)$')
 _GOODWILL_ONLY = re.compile(r'^GoodwillImpairmentLoss$')
 DA_IMPAIRMENT_READS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'da_impairment_reads.csv')
 
@@ -2295,7 +2296,10 @@ def apply_da_note_check(rows, filings, notefacts, compfacts=None, evidence=None,
         line = is_face_da_total(f) if f else None
         # the line's figure in the column the cell is read from: the cell's own filing, never another vintage (EXC FY2020 restated)
         total = None if not (split and line) else line['val'] if str(f['p']) == period else _year_facts(f['a'], period, F, notefacts, compfacts).get(line['tag'])
-        if total is not None and total >= dda * D('0.999'):
+        column_facts = _year_facts(f['a'], period, F, notefacts, compfacts) if f else {}
+        on_impairment = bool(f) and cf_da_impairment_line(f, period, dda, column_facts)
+        # the same figure printed on the income statement is no proof that the impairment the cash-flow label names is outside it
+        if total is not None and total >= dda * D('0.999') and (total > dda * D('1.001') or not on_impairment):
             if total > dda * D('1.001'):
                 node = f"R{line['rep']}.htm:{line['ln']}" if str(f['p']) == period else f"R{line['rep']}.htm:{line['ln']}, {period} column"
                 r.update(status='mapped', value=total, tags=line['tag'], r_page=f"R{line['rep']}.htm",
@@ -2303,8 +2307,7 @@ def apply_da_note_check(rows, filings, notefacts, compfacts=None, evidence=None,
                          why=f"IS face: the printed D&A total '{line['lb']}' wins over the note fact {standard_inputs._plain(dda)} (X243)")
                 r['flags'] = ';'.join([x for x in (r.get('flags') or '').split(';') if x and x not in ('note_split', 'note_only', 'latest_print')] + ['face', 'da_is_total'])
             continue
-        column_facts = _year_facts(f['a'], period, F, notefacts, compfacts) if f else {}
-        if f and cf_da_impairment_line(f, period, dda, column_facts):
+        if on_impairment:
             read = impairment_reads.get((cik, period))
             if read and D(read['claim']) != dda: read = None   # the read holds only for the figure it read
             year = lambda l: l['val'] if str(f['p']) == period else column_facts.get(l['tag'])

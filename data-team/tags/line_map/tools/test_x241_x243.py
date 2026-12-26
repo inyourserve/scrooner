@@ -330,11 +330,18 @@ def test_x243_dcoy_fy2022_and_ttc_fy2016_are_released():
     assert guard(ttc(TTC16, '2016-10-31', 64097000), ttc(TTC17, '2017-10-31', 64986000), reads={})['value'] == 64097000
 
 
+def test_x243_the_same_figure_on_the_income_statement_releases_nothing():
+    # IMO: the income statement prints the cash-flow figure again; a split row used to stop there, before the impairment check
+    f, row = cell(*XOM, (DDA, XOM[2], 'Depreciation and depletion'))
+    assert imp_held(guard((f, dict(row, flags='roles;note_split'))))
+
+
 def test_x243_what_a_tagged_zero_must_be():
     fact = lambda v, tag='AssetImpairmentCharges', dim=0, end='2016-10-31': [tag, end, v, dim]
     check = lambda *facts_: guard(ttc(TTC16, '2016-10-31', 64097000), impairments={TTC16: list(facts_)}, reads={})
     assert not imp_held(check(fact('0')))
     assert imp_held(check(fact('0', 'ImpairmentOfIntangibleAssetsFinitelived')))    # one intangible class shows nothing about plant
+    assert imp_held(check(fact('0', 'ImpairmentOfLongLivedAssetsToBeDisposedOf')))   # FLEX FY2015: held-for-sale assets only
     assert imp_held(check(fact('0', dim=7)))                                        # a segment's zero is not the company's
     assert imp_held(check(fact('0', end='2015-10-31')))
     assert imp_held(check(fact('0'), fact('5', 'ImpairmentOfIntangibleAssetsFinitelived', dim=7)))
