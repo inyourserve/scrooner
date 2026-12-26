@@ -11,6 +11,8 @@ and scripts/ci/top100_coverage_merge.py merges them into the committed files. An
 ids must fall inside the ranks.
 --rank-source is any CSV with rank, ticker, company_id columns (default orchestrator/cohort.rank_source_path: the one
 rank source, universe_5000.csv, or TOP100_RANK_SOURCE).
+--preflight writes nothing and opens no database: it checks every file input the export can refuse (rank set, lookup, fix
+pages, verifier verdicts, templates) and exits non-zero on a refusal. top100_flow.sh runs it before its first production write.
 --no-quarters skips the quarter cells (grain Q, build_quarter_rows); by default they are built, counted on stdout and handed
 to the display-state writer with the FY and I cells (written once pending 0144 admits grain Q).
 Logic and class definitions: scrooner_pipeline/mapper/top100_coverage.py."""
@@ -22,6 +24,7 @@ from scrooner_pipeline.mapper.top100_coverage import (
     load_company_ids_csv,
     main,
     parse_ranks,
+    preflight,
 )
 from scrooner_pipeline.orchestrator.cohort import rank_source_path
 
@@ -71,9 +74,14 @@ def parse_args(
 if __name__ == "__main__":
     argv = sys.argv[1:]
     quarters = "--no-quarters" not in argv
+    check_only = "--preflight" in argv
     out, write, ids, ranks, source = parse_args(
-        [a for a in argv if a != "--no-quarters"]
+        [a for a in argv if a not in ("--no-quarters", "--preflight")]
     )
+    if check_only:
+        sys.exit(
+            preflight(out, source, Path("data-team/companies/reads"), ids, ranks)
+        )
     sys.exit(
         main(
             out,

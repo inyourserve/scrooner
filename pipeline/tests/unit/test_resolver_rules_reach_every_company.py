@@ -120,6 +120,7 @@ def test_the_plan_puts_behind_companies_in_the_resolver_batch(monkeypatch, capsy
         "rank_changes",
         "display_contract_lag",
         "stale_resolves",
+        "stale_proofs",
     ):
         monkeypatch.setattr(producers, name, zero)
     monkeypatch.setattr(
