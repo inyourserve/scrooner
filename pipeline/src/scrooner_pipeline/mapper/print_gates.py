@@ -14,8 +14,10 @@ from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.common.print_rules import (
     NO_REVENUE_LINE,
     TOTAL_FAILS_FOOTING,
+    INCOME_ELEMENTS,
     authoritative_print,
     calc_fails,
+    income_citation,
     revenue_from_expense,
     ties_balance_identity,
     total_fails_footing,
@@ -91,6 +93,66 @@ def _expense_revenue(conn, cells: list[dict]) -> dict[int, str]:
                 "is printed for this period"
             )
     return out
+
+
+def _cite_income(conn, cells: list[dict]) -> set[int]:
+    """X262 carve-out: where a revenue or investment-income element of the same filing and period states the value, the
+    cell cites THAT element (in place) instead of the expense element. Returns the indexes re-cited."""
+    done: set[int] = set()
+    for column, sql in (
+        (
+            "source_fact_ids",
+            """
+            select f.id, f.value, c.tag, g.id, g.value
+              from core.fact f
+              left join core.fact g
+                on g.company_id = f.company_id and g.period_id = f.period_id and g.filing_id = f.filing_id
+               and g.unit_id = f.unit_id and g.is_authoritative
+               and g.concept_id = any(array(select id from core.concept
+                                             where taxonomy = 'us-gaap' and tag = any(%s)))
+              left join core.concept c on c.id = g.concept_id
+             where f.id = any(%s)
+            """,
+        ),
+        (
+            "source_value_ids",
+            """
+            select f.id, f.value, t.tag, g.id, g.value
+              from fsn.value f
+              left join fsn.value g
+                on g.filing_id = f.filing_id and g.ddate = f.ddate and g.qtrs = f.qtrs and g.uom = f.uom
+               and g.dim_id = 0 and coalesce(g.coreg, '') = '' and g.value is not null
+               and g.tag_id = any(array(select id from fsn.tag where tag = any(%s)))
+              left join fsn.tag t on t.id = g.tag_id
+             where f.id = any(%s)
+            """,
+        ),
+    ):
+        # a cell cites one store; one that mixes both is left held
+        other = {"source_fact_ids", "source_value_ids"} - {column}
+        mine = {
+            i: c[column]
+            for i, c in enumerate(cells)
+            if c.get(column) and not c.get(next(iter(other)))
+        }
+        if not mine:
+            continue
+        legs: dict[int, tuple[Decimal, dict]] = {}
+        for fid, value, tag, gid, stated in conn.execute(
+            sql,
+            (list(INCOME_ELEMENTS), sorted({x for ids in mine.values() for x in ids})),
+        ).fetchall():
+            found = legs.setdefault(fid, (value, {}))[1]
+            if tag:
+                found[tag] = (gid, stated)
+        for i, ids in mine.items():
+            cited = income_citation(
+                cells[i]["value"], [legs[x] for x in ids if x in legs]
+            )
+            if cited and all(x in legs for x in ids):
+                cells[i][column] = cited
+                done.add(i)
+    return done
 
 
 def _unfooted_totals(
@@ -249,10 +311,11 @@ def apply_print_gates(
         for c in cells
     ]
     revenue = [i for i, n in enumerate(base) if n in REVENUE_CONCEPTS]
-    refused = {
-        revenue[j]: (NO_REVENUE_LINE, why)
-        for j, why in _expense_revenue(conn, [cells[i] for i in revenue]).items()
-    }
+    expense = _expense_revenue(conn, [cells[i] for i in revenue])
+    cited = sorted(expense)
+    for k in _cite_income(conn, [cells[revenue[j]] for j in cited]):
+        del expense[cited[k]]
+    refused = {revenue[j]: (NO_REVENUE_LINE, why) for j, why in expense.items()}
     wanted = {
         i: (TOTAL_TAGS[n], periods[cells[i]["period_id"]][1])
         for i, n in enumerate(base)

@@ -12,6 +12,7 @@ import re
 from collections.abc import Iterable, Mapping
 from datetime import date
 from decimal import Decimal
+from itertools import product
 
 NO_REVENUE_LINE = "no_revenue_line"
 TOTAL_FAILS_FOOTING = "printed_total_fails_own_footing"
@@ -55,6 +56,53 @@ def revenue_from_expense(tag: str, arcs: Mapping[tuple[str, str], Decimal]) -> b
             seen.add(parent)
             todo.append(parent)
     return False
+
+
+# X262 carve-out: elements that state income the company earned (a disposal group's revenue is not one). The first four
+# are its total revenue: a filed total that says something else blocks the carve-out.
+INCOME_ELEMENTS = (
+    "Revenues",
+    "RevenueFromContractWithCustomerExcludingAssessedTax",
+    "RevenueFromContractWithCustomerIncludingAssessedTax",
+    "SalesRevenueNet",
+    "SalesRevenueGoodsNet",
+    "SalesRevenueServicesNet",
+    "NetInvestmentIncome",
+    "InvestmentIncomeNet",
+    "InvestmentIncomeInterest",
+    "InvestmentIncomeInterestAndDividend",
+    "InvestmentIncomeDividend",
+    "InterestAndDividendIncomeOperating",
+)
+_TOTAL_REVENUE = INCOME_ELEMENTS[:4]
+
+
+def income_citation(
+    value: Decimal,
+    legs: list[tuple[Decimal, Mapping[str, tuple[int, Decimal]]]],
+) -> list[int] | None:
+    """Fact ids of an income element that states `value` in the same filing and period as every expense fact the cell
+    cited, or None. legs: per cited expense fact, (its value, {income element: (fact id, value)} there). A derived
+    quarter is the same difference (or sum) of the income element as of the expense facts."""
+    if not legs or len(legs) > 4:
+        return None
+    options = [(1,)] if len(legs) == 1 else list(product((1, -1), repeat=len(legs)))
+    signs = next(
+        (s for s in options if sum(k * v for k, (v, _) in zip(s, legs)) == value), None
+    )
+    if signs is None:
+        return None
+    stated = {
+        tag: sum(k * found[tag][1] for k, (_, found) in zip(signs, legs))
+        for tag in INCOME_ELEMENTS
+        if all(tag in found for _, found in legs)
+    }
+    equal = [tag for tag, v in stated.items() if v == value]
+    if not equal or (
+        equal[0] not in _TOTAL_REVENUE and any(t in stated for t in _TOTAL_REVENUE)
+    ):
+        return None
+    return sorted({found[equal[0]][0] for _, found in legs})
 
 
 def _unit(v: Decimal) -> Decimal:

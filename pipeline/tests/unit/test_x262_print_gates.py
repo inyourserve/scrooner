@@ -17,7 +17,9 @@ import psycopg
 import pytest
 
 from scrooner_pipeline.common.print_rules import (
+    INCOME_ELEMENTS,
     authoritative_print,
+    income_citation,
     revenue_from_expense,
     ties_balance_identity,
     total_fails_footing,
@@ -135,14 +137,22 @@ class _Db:
 
     def fact(self, tag, start, end, value, accession, form, filed):
         ptype = "instant" if start == end else "duration"
-        period = _one(
-            self.conn,
-            "insert into core.period (company_id, start_date, end_date, period_type) "
-            "values (%s,%s,%s,%s) returning id",
-            self.co,
-            start,
-            end,
-            ptype,
+        found = self.conn.execute(
+            "select id from core.period where company_id=%s and start_date=%s and end_date=%s and period_type=%s",
+            (self.co, start, end, ptype),
+        ).fetchone()
+        period = (
+            found[0]
+            if found
+            else _one(
+                self.conn,
+                "insert into core.period (company_id, start_date, end_date, period_type) "
+                "values (%s,%s,%s,%s) returning id",
+                self.co,
+                start,
+                end,
+                ptype,
+            )
         )
         filing = self.conn.execute(
             "select id from core.filing where accession_number=%s", (accession,)
@@ -183,6 +193,19 @@ class _Db:
             ),
         )
         return period
+
+    def cited(self, concept, end):
+        """(element, accession) of the facts the served cell cites."""
+        return set(
+            self.conn.execute(
+                "select c.tag, fi.accession_number from analytics.canonical_fact cf "
+                "join core.period p on p.id = cf.period_id join core.fact f on f.id = any(cf.source_fact_ids) "
+                "join core.concept c on c.id = f.concept_id join core.filing fi on fi.id = f.filing_id "
+                "where cf.company_id=%s and cf.canonical_concept_id=%s and p.end_date=%s "
+                "and p.end_date - p.start_date > 300",
+                (self.co, concept, end),
+            ).fetchall()
+        )
 
     def concept(self, name, statement):
         self.conn.execute(
@@ -392,6 +415,67 @@ def test_two_figures_of_one_element_in_a_column_are_no_footing_evidence(
         served, reasons = db.resolve(ca)
     assert served == {date(2017, 12, 30): Decimal("2119300000")}
     assert not reasons
+
+
+def _trust_5358(db):
+    """CIK 5358's two year-to-date columns: 'operating expenses' and NetInvestmentIncome state one figure."""
+    for tag in ("OperatingExpenses", "NetInvestmentIncome"):
+        db.fact(
+            tag, "2020-08-01", "2021-07-31", "46053", "0001753391-21-000010", "10-K", "2021-10-01"
+        )  # fmt: skip
+        db.fact(
+            tag, "2020-08-01", "2021-04-30", "32439", "0001753391-22-000008", "10-Q", "2022-06-01"
+        )  # fmt: skip
+
+
+@pytest.mark.integration
+def test_an_income_element_with_the_same_figure_is_served_and_cited(
+    isolated_database_url,
+):
+    with psycopg.connect(isolated_database_url) as conn:
+        db = _Db(conn, "0005358000")
+        _trust_5358(db)
+        rev = db.concept("revenue_sanity_resolved", "income_statement")
+        db.map_row("OperatingExpenses", "IS", rev)
+        served, reasons = db.resolve(rev)
+        cited = db.cited(rev, date(2021, 7, 31))
+    assert served[date(2021, 7, 31)] == Decimal("46053")
+    assert served[date(2021, 4, 30)] == Decimal("32439")
+    assert cited == {("NetInvestmentIncome", "0001753391-21-000010")}
+    assert not reasons
+
+
+@pytest.mark.integration
+def test_a_filed_total_revenue_that_differs_blocks_the_income_citation(
+    isolated_database_url,
+):
+    with psycopg.connect(isolated_database_url) as conn:
+        db = _Db(conn, "0005358000")
+        _trust_5358(db)
+        db.fact(
+            "Revenues", "2020-08-01", "2021-07-31", "0", "0001753391-21-000010", "10-K", "2021-10-01"
+        )  # fmt: skip
+        rev = db.concept("revenue_sanity_resolved", "income_statement")
+        db.map_row("OperatingExpenses", "IS", rev)
+        served, reasons = db.resolve(rev)
+    assert date(2021, 7, 31) not in served
+    assert served[date(2021, 4, 30)] == Decimal("32439")
+    assert reasons[date(2021, 7, 31)] == "no_revenue_line"
+
+
+def test_income_citation_of_derived_quarters_and_other_elements():
+    d = Decimal
+    year = (d(46053), {"NetInvestmentIncome": (1, d(46053))})
+    nine = (d(32439), {"NetInvestmentIncome": (2, d(32439))})
+    assert income_citation(d(13614), [year, nine]) == [1, 2]
+    # the income element must state the same difference, in every leg
+    assert income_citation(d(13614), [year, (d(32439), {})]) is None
+    other = (d(32439), {"NetInvestmentIncome": (2, d(32000))})
+    assert income_citation(d(13614), [year, other]) is None
+    # a disposal group's revenue is not the company's (CIK 3791)
+    gone = (d(0), {})
+    assert income_citation(d(0), [gone]) is None
+    assert "DisposalGroupIncludingDiscontinuedOperationRevenue" not in INCOME_ELEMENTS
 
 
 def test_footing_fails_only_when_neither_the_calc_nor_the_face_adds_up():
