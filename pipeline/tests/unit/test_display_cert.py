@@ -1732,14 +1732,16 @@ def test_restate_multi_part_cell_is_rebuilt_as_a_signed_sum_at_its_own_value():
 
 
 @pytest.mark.parametrize(
-    "later_prints,findings",
+    "later_prints,severities",
     [
-        (("NonoperatingIncomeExpense",), 0),  # no extinguishment line: the later filing says nothing about that part
-        (("GainsLossesOnExtinguishmentOfDebt", "NonoperatingIncomeExpense"), 1),  # printed: the later column supersedes
-        ((), 1),  # no stored lines for the later filing: unknown, unchanged
+        # no extinguishment line: the later filing says nothing about that part; only the record of the drop remains
+        (("NonoperatingIncomeExpense",), ["INFO"]),
+        # printed: the later column supersedes
+        (("GainsLossesOnExtinguishmentOfDebt", "NonoperatingIncomeExpense"), ["FAIL"]),
+        ((), ["FAIL"]),  # no stored lines for the later filing: unknown, unchanged
     ],
 )
-def test_x256_an_unprinted_duplicate_of_a_printed_part_is_not_added(later_prints, findings):
+def test_x256_an_unprinted_duplicate_of_a_printed_part_is_not_added(later_prints, severities):
     """WMT FY2019 other income (FILING-CHECKED 2026-12-26): 8,368 on both income statements; the FY2021 10-K also tags
     GainsLossesOnExtinguishmentOfDebt -8,368 with no line, and the sum of the two served -16,736."""
     gl, non = "GainsLossesOnExtinguishmentOfDebt", "NonoperatingIncomeExpense"
@@ -1757,7 +1759,85 @@ def test_x256_an_unprinted_duplicate_of_a_printed_part_is_not_added(later_prints
         }
     )
     cell = ("other_income_expense_net", "2019", "2019-12-31", 0, "B0", [(gl, "", 1), (non, "", 1)], D("-8368000000"))
-    assert len(dc.restate_findings([cell], src)) == findings
+    assert [f.severity for f in dc.restate_findings([cell], src)] == severities
+
+
+def test_x256_a_dropped_part_is_named_in_the_certificate_and_judges_nothing(tmp_path):
+    """The INFO record of a drop reaches the report and the cell's certificate detail; a gate finding of any severity marks
+    its cell MISMATCH, so it is kept out of the gate."""
+    gl, non = "GainsLossesOnExtinguishmentOfDebt", "NonoperatingIncomeExpense"
+    line = lambda acc, tag: (acc, tag, "IS", 2, 14, "x", [])
+    big, at = "-8368000000", {"acc": ACC, "pe": "2023-12-31", "q": 4}
+    restate = dc.BundleFactSource(
+        {
+            "restate_prints": [
+                _rp(gl, big, **at),
+                _rp(non, big, **at),
+                _rp(gl, "0", ACC, **at),
+                _rp(non, big, ACC, **at),
+            ],
+            "face_lines": [line(ACC, gl), line(ACC, non), line("L1", non)],
+        }
+    )
+
+    class Restating(Src):
+        def restate_prints(self, keys):
+            return restate.restate_prints(keys)
+
+        def face_lines(self, accessions, tags):
+            return restate.face_lines(accessions, tags)
+
+    parts = f"{gl}=0@{ACC}#R4;{non}={big}@{ACC}#R4"
+    cov = write_cov(
+        tmp_path,
+        [
+            [
+                "other_income_expense_net",
+                "2023",
+                "2023-12-31",
+                big,
+                ACC,
+                "R4",
+                "",
+                parts,
+                dc.SHOWN,
+            ]
+        ],
+    )
+    facts = [fact(gl, "0"), fact(non, big)]
+    run = dc.certify("T", "1", cov, Restating(facts))
+    plain = dc.certify("T", "1", cov, Src(facts))
+    note = f"X256 dropped {gl} -8,368,000,000 (duplicates printed {non}) in L1"
+    assert [f.detail for f in run.notes] == [note]
+    assert not [f for f in run.gate if f.check == "restate"]
+    assert run.verdict == plain.verdict
+    (c,) = dc.certificate(run, None, "d", "a")["cells"]
+    (was,) = dc.certificate(plain, None, "d", "a")["cells"]
+    assert c["result"] == was["result"] != "MISMATCH" and note in c["detail"]
+    assert note in dc.render(run, "2026-12-26", "a")
+
+
+def test_x256_a_cell_that_does_not_settle_names_the_dropped_part_on_its_finding():
+    gl, non, other = "GainsLossesOnExtinguishmentOfDebt", "NonoperatingIncomeExpense", "Other"
+    line = lambda acc, tag: (acc, tag, "IS", 2, 14, "x", [])
+    src = dc.BundleFactSource(
+        {
+            "restate_prints": [
+                _rp(gl, "-8368000000"),
+                _rp(non, "-8368000000"),
+                _rp(other, "200000000"),
+                _rp(gl, "0", "B0"),
+                _rp(non, "-8368000000", "B0"),
+                _rp(other, "100000000", "B0"),
+            ],
+            "face_lines": [line("L1", non), line("L1", other)],
+        }
+    )
+    parts = [(gl, "", 1), (non, "", 1), (other, "", 1)]
+    cell = ("other_income_expense_net", "2019", "2019-12-31", 0, "B0", parts, D("-8268000000"))
+    (f,) = dc.restate_findings([cell], src)
+    assert f.severity == "REVIEW"
+    assert f.detail.endswith(f"; X256 dropped {gl} -8,368,000,000 (duplicates printed {non}) in L1")
 
 
 def _opex(rows, shown, parts):
