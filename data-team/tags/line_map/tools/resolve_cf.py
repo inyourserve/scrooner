@@ -228,6 +228,10 @@ def resolve_cf(f, notes):
     # turnarounds, REIT improvements and construction in progress, never intangible-asset purchases. A capex-element line whose label names
     # intangibles and no property, plant, equipment, software or improvements is not capex, whatever its element.
     mem = [l for l in mem if not (INTANGIBLE_ONLY.search(l['lb'] or '') and not INTANGIBLE_OK.search(l['lb'] or ''))]
+    # X241 (WMB FY2017 'Dispositions - net' 41, DKS FY2017 'Deposits and purchases of other assets' 2.3 summed into capex): the net
+    # element PaymentsForProceedsFromProductiveAssets counts only when its label names an asset: cell_rules, the quarter path's test
+    unnamed = [l for l in mem if l['tag'] == 'PaymentsForProceedsFromProductiveAssets' and not _cell_rules().names_capex_asset(l['lb'])]
+    mem = [l for l in mem if l not in unnamed]
     have = {l['tag'] for l in mem}
     buys = []
     for l in inv:   # X185
@@ -284,6 +288,8 @@ def resolve_cf(f, notes):
         put('capex', 'mapped' if len(mem) == 1 else 'component_sum', '+'.join(l['tag'] for l in mem), sum(amt),
             '; '.join(('-' if a == -l['val'] and a != l['val'] else '') + fmt([l]) for l, a in zip(mem, amt)),
             "CF investing section: capital-purchase line(s) (register 2026-11-04 item 3)" + ('; sum of ' + str(len(mem)) if len(mem) > 1 else ''))
+    elif unnamed:
+        put('capex', 'no_role', '', None, fmt(unnamed), f"CF investing prints '{unnamed[0]['lb']}': it names no property, plant or equipment asset (X241)", flags='capex_line_names_no_asset')
     else:
         # VLO 2019-25: the investing section prints 'Capital expenditures' / 'Deferred turnaround and catalyst cost expenditures' whose facts
         # carry members only; the filing's undimensioned capex-class fact is the figure (a false 'no line' reason otherwise, ruling 2026-11-14)
@@ -414,27 +420,31 @@ def resolve_cf(f, notes):
         else: put('sbc', 'not_presented', '', None, '', 'no share-based compensation line on the CF nor an undimensioned note fact')
     # ---- working-capital lines: operating section, else the undimensioned note fact; only a combined line on the face is a reason
     for dp, spec in WC.items():
-        ln = [l for l in op if l['tag'] in spec['fam']]
+        # X242 (RJF FY2026 'Brokerage client receivables and other receivables, net' on IncreaseDecreaseInReceivables): a line whose
+        # own label names a non-trade receivable never serves cf_ar_change, on a standard element too (ruling 2026-12-22)
+        barred = [l for l in op if dp == 'cf_ar_change' and _cell_rules().non_trade_receivable(l['lb'])]
+        ln = [l for l in op if l['tag'] in spec['fam'] and l not in barred]
         ln = sorted(ln, key=lambda l: spec['fam'].index(l['tag']))[:1]
         if not ln:
-            cl = [l for l in op if l['custom'] and re.search(spec['label'], l['lb'])
-                  and not (dp == 'cf_ar_change' and _cell_rules().non_trade_receivable(l['lb']))]   # CG consolidated funds, OSBC accrued interest (population audit 2026-12-21)
+            cl = [l for l in op if l['custom'] and re.search(spec['label'], l['lb']) and l not in barred]   # CG consolidated funds, OSBC accrued interest (population audit 2026-12-21)
             ln = cl if len(cl) == 1 else []
         if not ln and dp == 'cf_ar_change':   # the receivables line filed under the other-receivables element (GEV 'current receivables'), never a vendor/other line beside a trade line
-            orl = [l for l in op if l['tag'] == 'IncreaseDecreaseInOtherReceivables' and re.search(r'(?i)receivable', l['lb']) and not re.search(r'(?i)other|vendor|non-?trade|related', l['lb'])]
+            orl = [l for l in op if l['tag'] == 'IncreaseDecreaseInOtherReceivables' and l not in barred and re.search(r'(?i)receivable', l['lb']) and not re.search(r'(?i)other|vendor|non-?trade|related', l['lb'])]
             ln = orl if len(orl) == 1 else []
         if ln:
             put(dp, 'mapped', ln[0]['tag'], ln[0]['val'], fmt(ln), 'CF operating section: working-capital line')
             continue
-        n = note(spec['fam'])
+        n = note([t for t in spec['fam'] if t not in {l['tag'] for l in barred}])   # the barred line's own fact is not a note figure
         if len({v for _, v in n}) > 1:
             put(dp, 'no_role', '', None, '; '.join(f'{t}={v} [NOTE]' for t, v in n), 'two undimensioned note facts of this role disagree: reader check', 'READER CHECK ambiguous note facts'); continue
         if n: put(dp, 'mapped', n[0][0], n[0][1], f'{n[0][0]}={n[0][1]} [NOTE]', 'undimensioned consolidated note fact at the filing own column (par. AG); the face prints only aggregates')
         else:
-            cm = [l for l in op if l['tag'] in spec['comb']]
+            cm = [l for l in op if l['tag'] in spec['comb'] and l not in barred]
             if not cm:   # a line under another element whose label starts with the item and names more (ADI FY2015-16 'Accounts payable, deferred income and accrued liabilities')
                 cm = [l for l in op if l['tag'] not in spec['fam'] and (m := re.match(WC_HEAD[dp], l['lb'] or '')) and re.search(r'(?i)\band\b|,(?!\s*net\b)', l['lb'][m.end():]) and not re.search(r'(?i)broker|clients|clearing|write-?downs?|reserves?|obsolesc|provision|impairment|allowance|credit loss|bad debt|doubtful', l['lb'])][:1]
+            cm = [l for l in cm if l not in barred]
             if cm: put(dp, 'combined', cm[0]['tag'], cm[0]['val'], fmt(cm[:1]), f"CF face prints only the combined line {cm[0]['tag']} '{cm[0]['lb']}'")
+            elif held := [l for l in barred if l['tag'] in spec['fam'] + spec['comb']]: put(dp, 'no_role', '', None, fmt(held[:1]), f"CF operating section prints '{held[0]['lb']}': a non-trade receivable never serves {dp} (X242)", flags='non_trade_receivable')
             else: put(dp, 'not_presented', '', None, '', f'no {dp} line in the operating section nor an undimensioned note fact')
     return out
 
