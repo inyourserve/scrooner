@@ -16,6 +16,7 @@ current versions and plans them; running it twice with the same current versions
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Collection
 from dataclasses import dataclass, field
@@ -37,6 +38,36 @@ from .store import (
     stage_index,
     versions_hash,
 )
+
+
+# REPROVE_HOLD (repo variable, 2026-12-26): proof rules whose bump must not start a re-prove yet (e.g. a census gates it).
+# Comma list of `rule` or `rule@version`. A held rule's event is not emitted (producers.proof_rule_versions) and one already
+# on file stays unplanned, so removing the entry releases it on the next plan run. It holds rule EVENTS only: any other
+# proof run of a company (a stage 3+ flow, a manual re-prove) still judges with the current code.
+ENV_HOLD = "REPROVE_HOLD"
+
+
+def reprove_hold() -> set[str]:
+    return {
+        e.removeprefix("proof:")
+        for e in re.split(r"[,\s]+", os.environ.get(ENV_HOLD, ""))
+        if e
+    }
+
+
+def is_held(rule_id: str, version: Any, hold: set[str]) -> bool:
+    return rule_id in hold or f"{rule_id}@{version}" in hold
+
+
+def hold_report(current: dict[str, int]) -> dict[str, list[str]]:
+    """What REPROVE_HOLD held back of the registered rules; `unmatched` entries (a typo, an old version) hold nothing."""
+    hold = reprove_hold()
+    held = {r: v for r, v in current.items() if is_held(r, v, hold)}
+    used = set(held) | {f"{r}@{v}" for r, v in held.items()}
+    return {
+        "skipped_rules": sorted(f"{r}@{v}" for r, v in held.items()),
+        "unmatched": sorted(hold - used),
+    }
 
 
 class RuleUsage(Protocol):
@@ -199,6 +230,7 @@ class PlanReport:
     blocked_on_ingest: int = 0
     requeued: int = 0
     deferred: int = 0
+    held: int = 0
     outcomes: dict[int, str] = field(default_factory=dict)
 
 
@@ -359,7 +391,16 @@ _last_id: dict[
 
 
 def _plan_chunk(conn, events, usage, cohort, dry_run, report) -> None:
+    hold = reprove_hold()
     for ev_id, cik, cause, versions in events:
+        rule = str(versions.get("rule", ""))
+        if (
+            cik == "*"
+            and rule.startswith("proof:")
+            and is_held(rule.removeprefix("proof:"), versions.get("version"), hold)
+        ):
+            report.held += 1  # stays unplanned until the hold is lifted
+            continue
         report.events += 1
         unscoped = False
         if cik == "*":

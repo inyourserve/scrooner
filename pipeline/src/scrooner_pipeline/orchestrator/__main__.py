@@ -134,6 +134,13 @@ def cmd_reprove(a, conn) -> int:
             source="reprove",
         )
     ciks = {m.cik for m in members}
+    if planner.reprove_hold():
+        # an explicit dispatch names companies, not rules: nothing to skip, so say what it will still do
+        print(
+            f"::warning title=REPROVE_HOLD::{sorted(planner.reprove_hold())} is set, but this manual re-prove is not "
+            "rule-scoped and still judges these companies' cells with every current rule",
+            file=sys.stderr,
+        )
     rep = planner.plan_events(conn, None, cohort=ciks, dry_run=a.dry_run)
     pending = conn.execute(
         "select count(*) from ops.work_item where status in ('pending','retry_wait') and dry_run = %s "
@@ -303,6 +310,14 @@ def cmd_plan(a, conn) -> int:
     out["proof_rule_events"], cur_rules, selectorless = producers.proof_rule_versions(
         conn
     )
+    hold = planner.hold_report(cur_rules)
+    out["reprove_hold"] = hold
+    if planner.reprove_hold():
+        print(
+            f"REPROVE_HOLD: skipped {len(hold['skipped_rules'])} rule re-prove events {hold['skipped_rules']}; "
+            f"entries matching no registered rule: {hold['unmatched']}",
+            file=sys.stderr,
+        )
     if getattr(a, "canary_label", ""):
         out["canary"] = producers.canary_events(conn, members, a.canary_label)
     # first record the missing filings that have no XBRL; a company not classified this run gets no ingest event yet
@@ -399,6 +414,7 @@ def cmd_plan(a, conn) -> int:
                 "unscoped",
                 "no_companies",
                 "blocked_on_ingest",
+                "held",
             )
         }
     except Exception as e:  # noqa: BLE001 -- raised again after the sweep
