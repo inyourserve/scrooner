@@ -40,6 +40,8 @@ class _Cursor:
             in sql
         ):
             self.rows = [(i, c.fsn[i]) for i in params["ids"] if i in c.fsn]
+        elif "unnest(v.source_fact_ids)" in sql:
+            self.rows = c.sources.get(params[0], [])
         elif "from core.fact" in sql:
             self.rows = [(i, u) for i in params["ids"] for u in c.core.get(i, ())]
         elif "update analytics.metric_value" in sql:
@@ -55,8 +57,9 @@ class _Cursor:
 
 
 class _Conn:
-    def __init__(self, fsn=None, core=None):
+    def __init__(self, fsn=None, core=None, sources=None):
         self.fsn, self.core, self.log = fsn or {}, core or {}, []
+        self.sources = sources or {}
 
     def cursor(self):
         return _Cursor(self)
@@ -92,6 +95,24 @@ def test_enforce_blanks_a_cad_company_and_leaves_usd_alone():
     ((reason, company_id, neutral),) = conn.updates()
     assert (reason, company_id) == ("non_usd_reporting", CAD_CO)
     assert "ebitda" not in neutral and "gross_margin" in neutral
+
+
+def test_a_usd_reporters_value_from_another_currency_is_held():
+    """MLGO FY2021: cfo/cfi/cff only in CNY, capex in USD, the company read as a USD reporter."""
+    rows = [
+        (1, "ebitda", ["cny"]),  # an amount in another currency
+        (2, "ev_ebitda", ["cny", "usd"]),
+        (3, "gross_margin", ["cny"]),  # one currency over itself: a ratio stands
+        (4, "gross_margin", ["cny", "usd"]),  # a ratio that mixes two
+        (5, "ebitda", ["usd"]),
+        (6, "gross_margin", ["cny/shares", "cny"]),
+        (7, "ebitda", ["usd", "shares"]),
+    ]
+    conn = _Conn(fsn={USD_CO: "USD"}, sources={USD_CO: rows})
+    assert usd_guard.enforce(conn, USD_CO) == 3
+    ((reason, held),) = conn.updates()
+    assert reason == "not yet verified: printed_currency_mismatch"
+    assert held == [1, 2, 4]
 
 
 @pytest.mark.parametrize(

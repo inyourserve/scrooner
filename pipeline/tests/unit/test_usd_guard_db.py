@@ -110,6 +110,25 @@ def test_cad_company_has_no_money_metric(isolated_database_url):
         conn.rollback()
 
 
+def test_a_usd_reporters_value_from_a_cny_fact_is_held(isolated_database_url):
+    with psycopg.connect(isolated_database_url) as conn:
+        ids, _, usd = _build(conn)
+        cny = _company(conn, "0990100004", "cny")
+        fact = conn.execute(
+            "select id from core.fact where company_id = %s", (cny,)
+        ).fetchone()[0]
+        conn.execute(
+            "update analytics.metric_value set source_fact_ids = %s where company_id = %s",
+            ([fact], usd),
+        )
+        assert usd_guard.enforce(conn, usd) == 2
+        got = _values(conn, usd)
+        for name in ("ebitda", "ev_ebitda"):
+            assert got[name] == (None, usd_guard.FOREIGN_INPUT_REASON), name
+        assert got["gross_margin"][0] == Decimal(7909000000)
+        conn.rollback()
+
+
 def test_recalc_usd_guard_rolls_back_a_dry_run_and_writes_only_the_listed_company(
     isolated_database_url, tmp_path, monkeypatch
 ):

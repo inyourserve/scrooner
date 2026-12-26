@@ -1225,15 +1225,41 @@ _FX_LINE = re.compile(
 )
 
 
+def ties(a: Decimal, b: Decimal) -> bool:
+    unit = Decimal(10) ** min(min((_unit(v) for v in (a, b) if v), default=0), 6)
+    return abs(a - b) * 2 <= 3 * unit
+
+
 def full_net_change(
-    excluding_fx: Decimal, fx_printed: bool, fx: Decimal | None
+    excluding_fx: Decimal,
+    fx_printed: bool,
+    fx: Decimal | None,
+    rolls: Iterable[Decimal] = (),
+    section_sums: Iterable[Decimal] = (),
 ) -> Decimal | None:
     """One column's net change including FX, from its excluding-FX line. No FX line printed in the column: that line is
-    the whole change (filers tag it with the excluding element all the same). An FX line printed: the two added; None
-    when it cannot be added from the same column."""
+    the whole change (filers tag it with the excluding element all the same). An FX line printed: the column's own
+    figures say whether the line already holds it (POST FY2017). rolls: ending less beginning cash; section_sums: what
+    the three sections (with any other line above the net change) add to. The line ties a roll, or sections plus FX:
+    it is the whole change. Line plus FX ties a roll, or the line ties the sections: FX is added. None when FX cannot
+    be added from the column, or neither or both readings tie."""
     if not fx_printed:
         return excluding_fx
-    return None if fx is None else excluding_fx + fx
+    if fx is None:
+        return None
+    full = excluding_fx + fx
+    if ties(excluding_fx, full):
+        return full
+    rolls, sums = list(rolls), list(section_sums)
+    holds_fx = any(ties(r, excluding_fx) for r in rolls) or any(
+        ties(s + fx, excluding_fx) for s in sums
+    )
+    before_fx = any(ties(r, full) for r in rolls) or any(
+        ties(s, excluding_fx) for s in sums
+    )
+    if holds_fx == before_fx:
+        return None
+    return excluding_fx if holds_fx else full
 
 
 def printed_net_change(
@@ -1251,9 +1277,50 @@ def printed_net_change(
         return values[line]
     fx = _fx_lines(values, face_lines)
     printed = any(values.get(t) for t in face_lines if _FX_LINE.match(t))
+    parts = section_parts(values, face_lines, line)
     return full_net_change(
-        values[line], printed, sum((values[t] for t in fx), Decimal(0)) if fx else None
+        values[line],
+        printed,
+        sum((values[t] for t in fx), Decimal(0)) if fx else None,
+        section_sums=[]
+        if parts is None
+        else [sum(parts[0], Decimal(0)), sum(parts[0] + parts[1], Decimal(0))],
     )
+
+
+def section_parts(
+    values: dict[str, Decimal], face_lines: dict[str, tuple[int, int]], change: str
+) -> tuple[list[Decimal], list[Decimal]] | None:
+    """(the three section totals of one column, the other lines printed on the same statement between the last section
+    total and the net-change line). None: a section is missing."""
+    parts, used = [], []
+    for t, c, d in SECTION_TOTALS.values():
+        if t in face_lines and t in values:
+            parts.append(values[t])
+            used.append(t)
+        elif c in face_lines and c in values:
+            parts.append(values[c])
+            used.append(c)
+            if d in face_lines and d in values:
+                parts.append(values[d])
+                used.append(d)
+        else:
+            return None
+    report = face_lines[change][0]
+    last = max(
+        (face_lines[t][1] for t in used if face_lines[t][0] == report), default=None
+    )
+    between = [
+        values[t]
+        for t, (rep, line) in face_lines.items()
+        if last is not None
+        and rep == report
+        and last < line < face_lines[change][1]
+        and t in values
+        and t not in used
+        and not t.startswith("EffectOfExchangeRateOn")
+    ]
+    return parts, between
 
 
 def cash_tie(
@@ -1269,35 +1336,12 @@ def cash_tie(
     if found is None:
         return None
     change, includes_fx = found
-    parts, used = [], []
-    for t, c, d in SECTION_TOTALS.values():
-        if t in face_lines and t in values:
-            parts.append(values[t])
-            used.append(t)
-        elif c in face_lines and c in values:
-            parts.append(values[c])
-            used.append(c)
-            if d in face_lines and d in values:
-                parts.append(values[d])
-                used.append(d)
-        else:
-            return None
+    found_parts = section_parts(values, face_lines, change)
+    if found_parts is None:
+        return None
+    parts, between = found_parts
     if includes_fx:
         parts += [values[t] for t in _fx_lines(values, face_lines)]
-    report = face_lines[change][0]
-    last = max(
-        (face_lines[t][1] for t in used if face_lines[t][0] == report), default=None
-    )
-    between = [
-        values[t]
-        for t, (rep, line) in face_lines.items()
-        if last is not None
-        and rep == report
-        and last < line < face_lines[change][1]
-        and t in values
-        and t not in used
-        and not t.startswith("EffectOfExchangeRateOn")
-    ]
     for extra in ([], between) if between else ([],):
         printed = [v for v in [*parts, *extra, values[change]] if v]
         unit = Decimal(10) ** min((_unit(v) for v in printed), default=0)

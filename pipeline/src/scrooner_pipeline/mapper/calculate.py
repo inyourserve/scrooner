@@ -421,14 +421,20 @@ def _cash_facts(conn: psycopg.Connection, company_id: int) -> list[tuple]:
                 list(ANNUAL_FORMS_ALL),
                 currency,
                 company_id,
-                list(derived_vintage.NET_CHANGE_TAGS),
+                list(
+                    derived_vintage.NET_CHANGE_TAGS
+                    + derived_vintage.SECTION_TAGS
+                    + derived_vintage.CASH_BALANCE_TAGS
+                ),
                 f"{derived_vintage.FX_PREFIX}%",
             ),
         )
         found = [
             row
             for row in cur.fetchall()
-            if face_column_eligible(row[9], row[10], row[2], "duration")
+            # a balance is only the column's own evidence: an older column's opening balance falls outside the window
+            if row[0] in derived_vintage.CASH_BALANCE_TAGS
+            or face_column_eligible(row[9], row[10], row[2], "duration")
         ]
         if not found:
             return []

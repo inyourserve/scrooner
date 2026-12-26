@@ -865,3 +865,52 @@ def test_sj_a_later_print_in_another_currency_holds_and_is_never_served_as_usd()
     cny = (_INCL_R, y, end, None, 2, False, True, True, 2)
     got = derived_vintage.net_change(end, y, D(-41327), derived_vintage.Source(), [usd, cny], 'FY')
     assert got == (None, 'printed_currency_mismatch')
+
+
+def test_plag_the_fx_amount_is_authoritative_when_any_filing_holds_an_authoritative_copy():
+    """PLAG FY2016: the later 10-K 0001062993-18-001699 R6 prints (17,836,545) then FX 1,120,365; the original 10-K
+    0001062993-17-004593 R5 prints the same two figures and holds the authoritative copy of the FX amount."""
+    y, end, sections, served = date(2016, 1, 1), date(2016, 12, 31), D(-17836545), D(-16716180)   # sections: before FX
+    line = lambda n: (CHG, y, end, D(-17836545), n, True, True, True, n)
+    fx = lambda n, ok: (_FX, y, end, D(1120365), n, ok, True, True, n)
+    none = derived_vintage.Source()
+    facts = [line(1), fx(1, True), line(2), fx(2, False)]
+    assert derived_vintage.net_change(end, y, sections, none, facts, 'FY') == (served, None)
+    no_copy = [line(1), fx(1, False), line(2), fx(2, False)]
+    assert derived_vintage.net_change(end, y, sections, none, no_copy, 'FY') == (None, 'printed_fx_not_authoritative')
+    other = [line(1), (_FX, y, end, D(999), 1, True, True, True, 1), line(2), fx(2, False)]   # another amount is no copy
+    assert derived_vintage.net_change(end, y, sections, none, other, 'FY') == (None, 'printed_fx_not_authoritative')
+
+
+# ---- an excluding-FX element on a line that already holds FX (POST FY2017) ----
+_BAL = 'CashAndCashEquivalentsAtCarryingValue'
+
+
+def test_post_an_excluding_fx_line_that_equals_the_cash_roll_is_the_whole_change():
+    """POST FY2017, 10-K 0001530950-19-000262 R6: sections 386.7, -2,095.0, 2,053.1, FX 33.3, then the change 378.1 tagged
+    "ExcludingExchangeRateEffect"; cash 1,152.0 to 1,530.1. FX is inside 378.1."""
+    y, end, m = date(2016, 10, 1), date(2017, 9, 30), 1000000
+    cfo, cfi, cff = D(386700000), D(-2095000000), D(2053100000)
+    line, fx = D(378100000), D(33300000)
+    values = dict(zip([TOT[d] for d in SEC3], (cfo, cfi, cff)))
+    values[_EXCL_R], values[_FX_R] = line, fx
+    assert cell_rules.printed_net_change(values, _face_of(*values)) == line
+    fact = lambda tag, s, e, v: (tag, s, e, v, 1, True, True, True, 1)
+    opening, closing = date(2016, 9, 30), end
+    balances = [fact(_BAL, opening, opening, D(1152000000)), fact(_BAL, closing, closing, D(1530100000))]
+    flows = [fact(_EXCL_R, y, end, line), fact(_FX_R, y, end, fx)]
+    sections = [fact(TOT[d], y, end, v) for d, v in zip(SEC3, (cfo, cfi, cff))]
+    none, summed = derived_vintage.Source(), cfo + cfi + cff
+    for facts in (flows + balances, flows + sections, flows + sections + balances, flows):   # flows: the served sections
+        assert derived_vintage.net_change(end, y, summed, none, facts, 'FY') == (line, None)
+    # the cash roll alone decides when the sections leave a line out
+    assert derived_vintage.net_change(end, y, D(300 * m), none, flows + balances, 'FY') == (line, None)
+    # the line before FX is still added: by the cash roll, and by the sections
+    before = D(344800000)
+    plain = [fact(_EXCL_R, y, end, before), fact(_FX_R, y, end, fx)]
+    for facts, total in ((plain + balances, summed), (plain + sections, summed), (plain, summed)):
+        assert derived_vintage.net_change(end, y, total, none, facts, 'FY') == (line, None)
+    # a line that ties neither with nor without FX is held
+    odd = [fact(_EXCL_R, y, end, D(500 * m)), fact(_FX_R, y, end, fx)]
+    assert derived_vintage.net_change(end, y, summed, none, odd + balances + sections, 'FY') == (None, 'printed_fx_untied')
+    assert cell_rules.printed_net_change({**values, _EXCL_R: D(500 * m)}, _face_of(*values)) is None
