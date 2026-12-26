@@ -1544,7 +1544,7 @@ def _clean_factor(q):
     inv = q < 1
     x = 1 / q if inv else q
     n = x.to_integral_value()
-    # X228: above 100 it is a filer units error (WRB 1,000x / 1.5 = 667), not a split
+    # X236: above 100 it is a filer units error (WRB 1,000x / 1.5 = 667), not a split
     if n > 100: return None
     if n >= 2 and abs(x - n) <= n * D('0.02'): f = n
     elif abs(x - D('1.5')) <= D('0.03'): f = D('1.5')

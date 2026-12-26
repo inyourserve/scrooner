@@ -1,4 +1,4 @@
-"""X220: shown share counts on the latest split basis; EPS / DPS unchanged and badged (mapper/split_basis.py)."""
+"""X232: shown share counts on the latest split basis; EPS / DPS unchanged and badged (mapper/split_basis.py)."""
 
 from datetime import date
 from decimal import Decimal
@@ -465,7 +465,7 @@ def _face_row(dp, end, shown, accession="0001564590-20-006422", ticker="DDOG"):
     )
 
 
-def test_x228_a_note_fact_of_the_same_filing_serves_a_mis_scaled_face_count():
+def test_x236_a_note_fact_of_the_same_filing_serves_a_mis_scaled_face_count():
     faces = sb.load_faces()
     rows = [
         _face_row("weighted_basic_shares", "2017-12-31", "61000"),

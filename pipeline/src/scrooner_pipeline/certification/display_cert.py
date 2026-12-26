@@ -1884,7 +1884,7 @@ def check_cell(
         )
     same = total == shown if c.parts else abs(total) == abs(shown)
     if not same and dck.split_ratio(c.badge):
-        same = dck.prints_as(total, c)  # X228: compared at the filing's precision
+        same = dck.prints_as(total, c)  # X236: compared at the filing's precision
     if not part_ok or not same:
         return CellCheck(c, "MISMATCH", total, "; ".join(ev))
     return CellCheck(c, "MATCH" if locator_ok else "LOCATOR", total, "; ".join(ev))

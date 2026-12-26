@@ -1,4 +1,4 @@
-"""X220: every shown share count is on the company's LATEST split basis; per-share values stay as printed.
+"""X232: every shown share count is on the company's LATEST split basis; per-share values stay as printed.
 
 Why this is a serving step: the resolver re-bases share counts (X142), but the value a cell serves is what
 canonical_fact holds, which is the count as the filing printed it until the company is re-written. So NVDA FY2022
@@ -93,7 +93,7 @@ _PART = re.compile(
     r"^\s*(-?).*=(-?[0-9]+(?:\.[0-9]+)?)@(\d{10}-\d{2}-\d{6})(?:#\S*)?\s*$"
 )
 
-# X228 (Dhairya 2026-12-26): a share count whose XBRL value is not the number the filing's face prints
+# X236 (Dhairya 2026-12-26): a share count whose XBRL value is not the number the filing's face prints
 NOMINAL = "pre_spin_nominal_shares"
 FACE_DIFFERS = "filer_xbrl_value_differs"
 SCALE_PREFIX = "as_printed:filer XBRL scale corrected x"
@@ -135,7 +135,7 @@ def apply_faces(
     faces: Mapping[tuple[str, str, str], Face],
     companies: Mapping[int, Company],
 ) -> dict[str, int]:
-    """X228, in place, before the split step. Only a shown cell still holding the XBRL value of the table row: face =
+    """X236, in place, before the split step. Only a shown cell still holding the XBRL value of the table row: face =
     XBRL x exactly 10^3 or 10^6 (or its inverse) -> the face value with a badge naming the correction; face = XBRL and
     nominal -> OPEN pre_spin_nominal_shares; any other difference -> OPEN. A corrected row is marked so the split
     step leaves it."""
