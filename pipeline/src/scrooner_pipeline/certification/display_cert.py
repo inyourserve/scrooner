@@ -1055,8 +1055,8 @@ def _identity_total(
 @dataclass(frozen=True)
 class RestateDecision:
     """One cell's restate verdict. FAIL: the latest face-column filing `later_acc` gives `later` (signed like the shown value),
-    rebuilt from `used` = (tag, sign) parts or identity parts. REVIEW: nothing rebuilds it (later is None). key = (data_point,
-    fiscal_year, period_end, qtrs, base accession)."""
+    rebuilt from `used` = (tag, sign) parts or identity parts. REVIEW: nothing rebuilds it (later is None). INFO: the cell
+    settles; detail names the parts X256 did not add. key = (data_point, fiscal_year, period_end, qtrs, base accession)."""
 
     key: tuple
     severity: str
@@ -1078,7 +1078,9 @@ def restate_decisions(
     signed sum of the same parts (a single tag: its magnitude) against the shown value at the coarser precision. FAIL
     (shown_is_not_the_authoritative_copy) when it differs. A filing lacking one of the parts rebuilds the cell's TOTAL by the
     data point's identity (RESTATE_IDENTITIES); with none possible: REVIEW (an approver reads), never INFO.
-    Cells with a dimensioned key are not this check's (the SQL view still checks those)."""
+    Cells with a dimensioned key are not this check's (the SQL view still checks those).
+    Every part X256 drops is named with its amount: on the cell's decision, or as an INFO decision when the cell settles, so
+    a real addend that merely equals a printed part is visible."""
     todo = []
     for dp, fy, pe, q, acc, keys, shown in cells:
         if shown is None or not keys or any(d for _, d, _ in keys):
@@ -1126,12 +1128,18 @@ def restate_decisions(
                 for la, (_, got) in order
             ]
         )
-    groups = _drop_unprinted_duplicates(groups, source)
+    groups, dropped = _drop_unprinted_duplicates(groups, source)
     renamed = _renamed_parts([p for g in groups for p in g], source)
     counterparts = _line_counterparts(groups, renamed, source)
     out = []
     for g in groups:
+        notes: list[str] = []  # X256's drops in the filings consulted for this cell
+        noted_acc, decided = "", None
         for dp, fy, pe, q, acc, ks, shown, later_acc, got, base_got in g:
+            note = dropped.get((dp, fy, pe, q, acc, later_acc))
+            if note:
+                notes.append(note)
+                noted_acc = later_acc
             d = _decide_one(
                 dp,
                 fy,
@@ -1148,37 +1156,47 @@ def restate_decisions(
             )
             if d == "skip":
                 continue
-            if d is not None:
-                out.append(d)
+            decided = d
             break
+        if decided is not None:
+            out.append(replace(decided, detail="; ".join([decided.detail, *notes])))
+        elif notes:  # settled (the later print agrees, or no filing prints the line)
+            key, detail, shown = g[0][:5], "; ".join(notes), g[0][6]
+            out.append(RestateDecision(key, "INFO", noted_acc, None, shown, detail, ()))
     return out
 
 
-def unprinted_duplicates(parts: dict[str, tuple[Decimal, int]], printed) -> set[str]:
+def unprinted_duplicates(
+    parts: dict[str, tuple[Decimal, int]], printed
+) -> dict[str, str]:
     """X256 (decision-12 restate): a part of a SUM that the tying column does not print AND whose amount duplicates a part
     that column does print is one print tagged twice, not an addend. WMT FY2019 other income: the FY2021 10-K prints
     'Other (gains) and losses' 8,368 and no extinguishment line, yet tags GainsLossesOnExtinguishmentOfDebt -8,368 too; the
     sum of the two served -16,736. An unprinted part with any other amount stays (GD D&A, JEF operating expenses: real
     restatements). `parts`: element -> (signed contribution to the sum, XBRL decimals) as the filing tags it; `printed`:
-    element names on the filing's stored lines. A zero duplicates nothing. Pure."""
-    return {
-        t
-        for t, (v, d) in parts.items()
-        if t not in printed
-        and v
-        and any(
-            o != t and o in printed and _same_at_precision(v, w, min(d, e))
-            for o, (w, e) in parts.items()
-        )
-    }
+    element names on the filing's stored lines. A zero duplicates nothing. Returns {dropped element: printed element it
+    duplicates}. Pure."""
+    out = {}
+    for t, (v, d) in parts.items():
+        if t in printed or not v:
+            continue
+        for o, (w, e) in sorted(parts.items()):
+            if o != t and o in printed and _same_at_precision(v, w, min(d, e)):
+                out[t] = o
+                break
+    return out
 
 
-def _drop_unprinted_duplicates(groups: list[list[tuple]], source) -> list[list[tuple]]:
+def _drop_unprinted_duplicates(
+    groups: list[list[tuple]], source
+) -> tuple[list[list[tuple]], dict[tuple, str]]:
     """X256: restate_decisions' inputs without the later filing's values of unprinted_duplicates, so that filing says
-    nothing about those parts. A source without face_lines (an older bundle) drops nothing."""
+    nothing about those parts; and, per (cell key, later accession), the text naming what was dropped. A source without
+    face_lines (an older bundle) drops nothing."""
+    notes: dict[tuple, str] = {}
     sums = [p for g in groups for p in g if len(p[5]) > 1]
     if not sums or not hasattr(source, "face_lines"):
-        return groups
+        return groups, notes
     printed: dict[str, set[str]] = defaultdict(set)
     for r in source.face_lines(
         sorted({p[7] for p in sums}), sorted({t for p in sums for t, _, _ in p[5]})
@@ -1200,9 +1218,14 @@ def _drop_unprinted_duplicates(groups: list[list[tuple]], source) -> list[list[t
         )
         if not gone:
             return p
+        notes[(*p[:5], later_acc)] = "; ".join(
+            f"X256 dropped {t} {Decimal(got[t][6]).normalize():,f} "
+            f"(duplicates printed {o}) in {later_acc}"
+            for t, o in sorted(gone.items())
+        )
         return (*p[:8], {t: r for t, r in got.items() if t not in gone}, *p[9:])
 
-    return [[cut(p) for p in g] for g in groups]
+    return [[cut(p) for p in g] for g in groups], notes
 
 
 def _has(got: dict[str, tuple], t: str) -> bool:
@@ -2598,6 +2621,8 @@ class Run:
     shown: list[CellCheck] = field(default_factory=list)
     debt: list[DebtCheck] = field(default_factory=list)
     hides: list[Finding] = field(default_factory=list)
+    # INFO records that never judge a cell or the verdict (X256's dropped parts); printed in the report and the cell detail
+    notes: list[Finding] = field(default_factory=list)
     cells: list[Cell] = field(default_factory=list)  # every cell of the coverage file
     derived: list[CellCheck] = field(
         default_factory=list
@@ -3041,7 +3066,7 @@ def _certify(
     annual = [c for c in p.cells if not c.grain]
     run.hides += check_hide_reasons(annual)
     if hasattr(source, "restate_prints"):
-        run.gate += restate_findings(
+        restated = restate_findings(
             [
                 (
                     c.data_point,
@@ -3058,6 +3083,8 @@ def _certify(
             ],
             source,
         )
+        run.gate += [f for f in restated if f.severity != "INFO"]
+        run.notes += [f for f in restated if f.severity == "INFO"]
     run.gate += check_badges(p.cells)
     need_tags = (
         {t.tag for c in p.sample for t in terms(c)}
@@ -3356,6 +3383,12 @@ def render(run: Run, today: str, approver: str) -> str:
                     else " -- pending read"
                 )
             )
+        lines.append("")
+    if run.notes:
+        lines += ["## Restate notes (not findings; parts a rule did not add)", ""]
+        lines += [
+            f"- {f.check} {f.data_point} {f.fiscal_year}: {f.detail}" for f in run.notes
+        ]
         lines.append("")
     if bad or fails:
         lines += ["## Findings", ""]
@@ -3712,6 +3745,7 @@ def certificate(
         for f in run.gate
         if f.severity == "REVIEW" and f.settled is not None
     }
+    noted = {(f.data_point, f.fiscal_year): f.detail for f in run.notes}
     auto = {a.key: a for a in run.auto or ()}
     three = {s.key: s for s in run.three or ()}
     cells = []
@@ -3764,6 +3798,8 @@ def certificate(
             gr = g.settled
             assert gr is not None  # gate_settled holds only read-settled findings
             why = f"{why}; {g.check} finding read-settled: {_read_note(gr)} (finding: {g.detail})"
+        if c.key in noted:
+            why = f"{why}; {noted[c.key]}"
         cells.append(
             {
                 "data_point": c.data_point,
