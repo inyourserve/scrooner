@@ -253,6 +253,35 @@ BANK_OVERDRAFT_LB = re.compile(r'(?i)\bbank overdrafts?\b')
 BORROWING_WORD_LB = re.compile(r'(?i)\b(borrowings?|loans?|debt|notes? payable|credit (facility|line))\b')
 
 
+# Note total beside the face (uniQure FY2025: face 'Liability from royalty financing agreement' 473,199; the note's balance 478,722
+# 'includes $5.5 million presented as Accrued expenses'). The royalty liability's own total comes from the same filing and date: a
+# single-member fact of the claimed line's element (or its Current/Noncurrent family), or the family total. Only an element that names the
+# royalty / future revenue is read, never a generic one (ContractWithCustomerLiability holds real deferred revenue).
+ROYALTY_ELEMENT = re.compile(r'(?i)royalt|future(revenue|sales)|revenue(interest|participation)|salesoffuture|saleoffuture')
+ACCRUED_ELEMENT = re.compile(r'Accrued|OtherLiabilit|OtherAccountsPayable|AccountsPayable')
+NOT_NOTE_AXIS = re.compile(r'FairValue|Measurement|Restatement|Adjustment|Scenario|Range')
+FAMILY = re.compile(r'(Noncurrent|NonCurrent|Current)$')
+
+
+def royalty_note_excess(tags, face_total, vals, members, col):
+    """(note total above the face, the accrued/other element that carries the difference or None) for the claimed royalty line elements
+    `tags` whose face values sum to `face_total`; None when the filing states nothing larger."""
+    family = {FAMILY.sub('', t) for t in tags if ROYALTY_ELEMENT.search(t)}
+    if not family: return None
+    seen = [v for t, v in vals.items() if t in family and t not in tags]   # the family total, printed in the note
+    for (t, d), axes in members.items():
+        if d != col or FAMILY.sub('', t) not in family: continue
+        for axis, ms in axes.items():
+            if NOT_NOTE_AXIS.search(axis): continue
+            seen += list(ms.values()) + [sum(ms.values())]
+    bigger = sorted({v for v in seen if v > face_total})
+    for total in bigger:
+        rest = total - face_total
+        where = next((t for t, v in sorted(vals.items()) if ACCRUED_ELEMENT.search(t) and v == rest), None)
+        if where: return total, where
+    return (bigger[0], None) if bigger else None
+
+
 def overdraft_in_payables(cf_lines):
     """The filing's cash flow statement moves its overdraft / outstanding checks together with accounts payable."""
     return any(OVERDRAFT.search(x['tag'] + ' ' + x['lb']) and re.search(r'(?i)accounts ?payable', x['tag'] + ' ' + x['lb']) for x in cf_lines)
@@ -536,6 +565,21 @@ def run(filings, vals, flloc):
             if not any(t.startswith('FinanceLeaseLiability') for t in nt) and not fl and not on_face_lease:
                 for t in ('FinanceLeaseObligationsCurrent', 'FinanceLeaseObligationsNoncurrent'):
                     if vv[col].get(t): nodes.append((t, vv[col][t], 'NOTE', 'pre-842 build-to-suit finance lease obligation: a financing obligation (ruling 2026-11-16)'))
+            royal = [(t.split('[')[0], v) for t, v, _, why in nodes if SALE_WHY in why]
+            if royal:
+                why_not = None
+                if 'notes' not in f: why_not = 'royalty_note_total_needs_notes_extract'
+                else:
+                    more = royalty_note_excess({t for t, _ in royal}, sum((v for _, v in royal), D(0)), vv[col], member_facts_of(f['notes']), col)
+                    if more and more[1]:
+                        nodes.append((f'{royal[0][0]}[note total]', more[0] - sum((v for _, v in royal), D(0)), 'NOTE',
+                                      f"{SALE_WHY}: the note's total of the royalty liability is {more[0]}; the part not on the claimed line is {more[1]}"))
+                    elif more: why_not = f'royalty_note_total_exceeds_face: {more[0]}'
+                if why_not:
+                    out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
+                                    tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
+                                    flags='; '.join(flags + [why_not]), fl_loc=loc or ''))
+                    continue
             total = sum((v for _, v, *_ in nodes), D(0))
             face_lb = {f"BS R{l['rep']}:{l['ln']}": l['lb'] for l, _ in cand}
             badged = [n for t, _, loc_, _ in nodes if loc_ in face_lb and (n := badge_name(face_lb[loc_], t))]

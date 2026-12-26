@@ -157,6 +157,7 @@ def test_x208_debt_beside_a_royalty_sale_liability_includes_it():   # ruled debt
                       (25, 'ConvertibleLongTermNotesPayable', False, False, 'Convertible notes, net', 4165000),
                       (26, 'NonRecourseDebtSaleOfFutureRoyaltiesNoncurrent', True, False, 'Non-recourse liability related to sale of future royalties, long term', 27289000),
                       (36, 'LiabilitiesAndStockholdersEquity', False, False, 'Total liabilities and stockholders equity', 309568000)], p='2016-12-31')
+    f['notes'] = ''   # extracted: no royalty member facts (a royalty column without the notes extract is held)
     own = next(r for r in total_debt.run([f], [], {}) if r['column'] == 'own')
     assert own['status'] == 'component_sum' and D(own['value']) == D(3101000 + 4165000 + 27289000), own
     assert own['flags'].startswith('perimeter:includes Non-recourse liability related to sale of future royalties'), own

@@ -55,6 +55,7 @@ def assemble(outdir):
         if cpv.get(r['a']): f['cpv'] = cpv[r['a']]
         if r.get('ties'): f['ties'] = r['ties']   # X164: the column totals checks
         if 'dims' in r: f['dims'] = r['dims'] or ''   # single-member facts of value-less face lines; the key says the extract carries them (total_debt holds without it)
+        if 'notes' in r: f['notes'] = r['notes'] or ''   # royalty liability member facts beside a face value (total_debt holds a royalty column without it)
         filings.append(f)
     main = [(r['a'], r.get('vals'), r.get('mvals'), r.get('cvals'), r.get('zlines')) for r in J('notes')]
     face = [(r['a'], r.get('vals'), r.get('cvals'), r.get('clines')) for r in J('face')]

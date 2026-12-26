@@ -87,5 +87,14 @@ select fl.cik::text cik, fl.filer_cik::text fcik, fl.accession a, fl.period::tex
     and d.segments ~ '^[A-Za-z0-9_]+=[^;=|~]+;$'
     and (t.custom or t.tag ~* '(debt|borrow|notes|loan|credit|lease|financ|bond|advance|obligation|warehouse)')
     and not exists (select 1 from fsn.value u where u.filing_id=v.filing_id and u.tag_id=v.tag_id and u.ddate=v.ddate and u.qtrs=0
-                    and u.dim_id=0 and coalesce(u.coreg,'')='' and u.value is not null)) dims
+                    and u.dim_id=0 and coalesce(u.coreg,'')='' and u.value is not null)) dims,
+ -- the royalty / future-revenue liability's own single-member facts BESIDE a face value (total_debt.royalty_note_excess: the note's
+ -- total can exceed the face line when part of the liability sits in accrued or other liabilities). 'tag|ddate|value|Axis=Member'
+ (select string_agg(concat_ws('|',t.tag,v.ddate::text,v.value::text,rtrim(d.segments,';')),'~')
+   from (select distinct tag_id from ln where ln.filing_id=fl.id and ln.stmt='BS') g
+   join fsn.value v on v.filing_id=fl.id and v.tag_id=g.tag_id join fsn.dim d on d.id=v.dim_id join fsn.tag t on t.id=v.tag_id
+  where v.dim_id<>0 and coalesce(v.coreg,'')='' and v.iprx=0 and v.qtrs=0 and v.value is not null
+    and v.ddate between fl.period - interval '400 days' and fl.period + interval '20 days'
+    and d.segments ~ '^[A-Za-z0-9_]+=[^;=|~]+;$'
+    and t.tag ~* '(royalt|futurerevenue|revenueinterest|revenueparticipation|saleoffuture|salesoffuture)') notes
 from fl;

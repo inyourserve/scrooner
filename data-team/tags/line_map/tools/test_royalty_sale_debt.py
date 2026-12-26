@@ -113,3 +113,30 @@ def test_assemble_keeps_an_empty_dims_column_and_no_key_for_an_old_extract(tmp_p
         (tmp_path / 'lines.jsonl').write_text(json.dumps(dict(row, **extra)) + '\n')
         standard_run.assemble(str(tmp_path))
         assert json.load(open(tmp_path / 'filings.json'))[0].get('dims') == want
+
+
+def test_uniqure_royalty_note_total_includes_the_part_in_accrued_expenses():
+    r = _own('QURE')   # 0001104659-26-021898: face 473,199; note balance 478,722 includes 5,523 in accrued; long-term debt 49,699
+    assert D(r['value']) == D('528421000') and '[note total]=5523000' in r['parts']
+    assert r['flags'].startswith('perimeter:includes Liability from royalty financing agreement')
+
+
+def test_uniqure_note_total_with_no_matching_accrued_amount_is_held_never_served_face_only():
+    fx = json.load(open(os.path.join(HERE, 'fixture_royalty_sale_debt.json')))['QURE']
+    vals = '~'.join(x for x in fx['vals'].split('~') if not x.startswith('OtherAccountsPayableAndAccruedLiabilities|'))
+    rows = total_debt.run([dict(fx, vals=vals)], [dict(cik=fx['cik'], a=fx['a'], p=fx['p'], vals=vals)], {})
+    r = next(r for r in rows if r['column'] == 'own')
+    assert r['value'] == '' and 'royalty_note_total_exceeds_face: 478722000' in r['flags']
+
+
+def test_a_royalty_column_without_the_notes_extract_is_held():
+    fx = dict(json.load(open(os.path.join(HERE, 'fixture_royalty_sale_debt.json')))['QURE'])
+    del fx['notes']
+    rows = total_debt.run([fx], [dict(cik=fx['cik'], a=fx['a'], p=fx['p'], vals=fx['vals'])], {})
+    r = next(r for r in rows if r['column'] == 'own')
+    assert r['value'] == '' and 'royalty_note_total_needs_notes_extract' in r['flags']
+
+
+def test_phathom_revenue_interest_financing_tagged_as_contract_liability_is_debt_not_deferred_revenue():
+    r = _own('PHAT')   # 0000950170-25-034183: 19,777 + 333,261 royalty financing + 201,409 debt; 11,500 end-of-term fee stays out
+    assert D(r['value']) == D('554447000') and 'ContractWithCustomerLiability' in r['tags']
