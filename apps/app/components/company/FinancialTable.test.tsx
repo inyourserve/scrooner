@@ -46,6 +46,16 @@ describe("FinancialTable display state (launch rule: only verified values)", () 
     expect(screen.getByText(/combined line: only expense total printed; Not yet verified against the filing/)).toBeTruthy();
   });
 
+  it("words the interest-split badge as what it excludes, not as its formula", () => {
+    const statement: Statement = {
+      periods: periods.slice(0, 1),
+      lines: [{ label: "Other Income", values: ["-87000000"], cells: [{ display: "SHOWN_VALUE", badge: "derived:pretax−OI+IE−II (interest income split per note)", reason: null }] }],
+    };
+    render(<FinancialTable title="Income statement" companyName="Test Co" statement={statement} periods={10} />);
+    expect(screen.getByLabelText("Definition differs: excludes interest income")).toBeTruthy();
+    expect(screen.queryByTitle(/pretax/)).toBeNull();
+  });
+
   it("shows the statement-level reason when no period is verified (quarterly)", () => {
     render(<FinancialTable title="Quarterly results" companyName="Test Co" statement={{ periods: [], lines: [], unverified_reason: "Quarterly figures are not yet verified against the filings." }} periods={8} />);
     expect(screen.getByText("Quarterly figures are not yet verified against the filings.")).toBeTruthy();

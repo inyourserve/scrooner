@@ -44,5 +44,6 @@ def test_mixed_investment_income_never_serves_interest_income_beside_other_incom
     assert D(str(got['other_income_expense_net']['value'])) == 121000000
 
 
-def test_a_smaller_interest_note_figure_of_its_own_stays():
-    assert fe(40000000)['interest_income']['value'] == D(40000000)
+def test_a_figure_nothing_splits_out_of_a_line_badged_includes_interest_is_withdrawn():
+    """Verify 7 invariant: a served interest_income never sits beside other income badged includes interest income."""
+    assert fe(40000000)['interest_income']['value'] is None

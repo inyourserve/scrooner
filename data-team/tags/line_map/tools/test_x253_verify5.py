@@ -32,7 +32,46 @@ def run(name, withdraw=False):
         for r in rows:
             if r['data_point'] == 'interest_income': r.update(status='combined', value=None)
     out = resolve_all.apply_x253_steps(rows, case['filings'], case['notefacts'], case['compfacts'])
+    one_side(out)
     return {r['data_point']: r for r in out}
+
+
+def one_side(rows):
+    """The invariant, over every output row: a served interest_income never sits beside an other-income cell of the same
+    period badged includes interest income."""
+    served = {(r.get('cik'), r['period_end']) for r in rows if r['data_point'] == 'interest_income' and r['value'] is not None}
+    bad = [r for r in rows if r['data_point'] == 'other_income_expense_net' and r['value'] is not None and (r.get('cik'), r['period_end']) in served
+           and 'includes interest income' in r['flags']]
+    assert not bad, bad
+
+
+@pytest.mark.parametrize('name', sorted(CASES))
+def test_one_side_of_interest_on_every_row(name):
+    run(name)
+
+
+@pytest.mark.parametrize('name,interest,other', [
+    ('XYL2015', 2, 7),                 # printed 'Other non-operating income' total 0: interest 2 + equity 3 - other 5
+    ('VHI2020', D('4.8'), D('23.6')),  # 4.7 subtotal mixed securities losses: the itemized 4.8 serves
+    ('VHI2021', 4, 35),
+    ('VHI2022', D('10.9'), D('32.8')),
+    ('BKNG2022', 219, -1007),          # interest is its own printed line: never subtracted from other income again
+    ('SUPN2018', 13843, 0),            # own filing prints 'Interest income' alone; the later print's one line is it
+])
+def test_verify7_pairs(name, interest, other):
+    got = run(name)
+    unit = D(1000) if name == 'SUPN2018' else D(M)
+    ii, oi = got['interest_income'], got['other_income_expense_net']
+    assert D(str(ii['value'])) == interest * unit, ii
+    assert D(str(oi['value'])) == other * unit, (oi['value'], oi['flags'])
+    assert registry.badge_for('other_income_expense_net', 'general', dict(oi, decision=oi['status'])) == cell_rules.EXCLUDES_INTEREST_BADGE, oi['flags']
+
+
+def test_interest_that_cannot_be_split_from_a_bundled_line_is_withdrawn():
+    """SUPN FY2020: one printed line 'Interest and other income, net' 18.704M, the same figure tagged as interest."""
+    got = run('SUPN2020')
+    assert got['interest_income']['value'] is None, got['interest_income']
+    assert D(str(got['other_income_expense_net']['value'])) == 18704 * D(1000)
 
 
 @pytest.mark.parametrize('name,interest,other', [
