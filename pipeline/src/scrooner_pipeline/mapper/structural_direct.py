@@ -634,6 +634,14 @@ def refuted_map_reasons(
         conn, company_id, {(t[0].evidence_adsh, g) for t in todo for g in t[6]}
     )
     ruled = rg.ruled_true_reasons()
+    face = rg.read_face_tags(
+        conn,
+        {
+            t[0].evidence_adsh
+            for t in todo
+            if rg.FACE_REASON in f"{t[0].reason or ''} {t[0].evidence_plabel or ''}"
+        },
+    )
     out = []
     for r, kind, cid, pid, end, instant, tags in todo:
         ev = rg.evidence_for(
@@ -651,6 +659,9 @@ def refuted_map_reasons(
                 kind,
                 tags,
             ),
+        )
+        ev = rg.face_evidence(
+            ev, r.evidence_adsh, f"{r.reason or ''} {r.evidence_plabel or ''}", face
         )
         if ev:
             out.append(

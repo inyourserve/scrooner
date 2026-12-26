@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import tag_equivalence as teq
@@ -861,6 +861,68 @@ def split_from_combined_line(
         if abs(formula - (s * line - abs(interest_income))) <= tolerance
     ]
     return hits[0] if len(hits) == 1 else None
+
+
+# ---- X245 (Dhairya 2026-12-26): interest income is taken out of a combined other-income line ONLY when the SAME filing prints a
+# breakdown that reconciles to that line (interest + the other part(s) = the printed amount, one note table or the face). The
+# table is read from the filing's own calculation linkbase; a tagged interest-income fact alone proves nothing about what part
+# of the line it is (LOPE, SSII, SHAK: 5 wrong values, filing check 2026-12-26). No breakdown: the printed line, badged combined.
+def reconciling_breakdown(
+    arcs: str | None,
+    line: Decimal,
+    element: str,
+    amount: Decimal,
+    tolerance: Callable[..., Decimal],
+    never_a_part: Callable[[str], object],
+) -> bool:
+    """`arcs`: 'grp|parent|child|weight|parent value|child value~...' for the calculation groups holding an interest-income
+    child (values of this filing and period; empty when none). True when, in one group, a total equal to `line` is the sum of
+    its parts (nested subtotals each summing too), one part is `element` with `amount`, and another part is nonzero. A group
+    with a `never_a_part` element (a noncontrolling-interest line) inside that total never counts."""
+    groups: dict[str, dict[str, list[tuple[str, Decimal, Decimal | None]]]] = {}
+    values: dict[tuple[str, str], Decimal] = {}
+    for item in (arcs or "").split("~"):
+        x = item.split("|")
+        if len(x) != 6:
+            continue
+        grp, parent, child, weight, pv, cv = x
+        kids = groups.setdefault(grp, {}).setdefault(parent, [])
+        kids.append((child, Decimal(weight), Decimal(cv) if cv else None))
+        if pv:
+            values[(grp, parent)] = Decimal(pv)
+
+    def walk(grp: str, node: str, seen: frozenset[str]) -> tuple[bool, int] | None:
+        """(element found, other nonzero parts) under a node whose parts sum to it, else None."""
+        kids = groups[grp][node]
+        total = sum((w * v for _, w, v in kids if v is not None), Decimal(0))
+        if abs(total - values[(grp, node)]) > tolerance(values[(grp, node)], total):
+            return None
+        found, others = False, 0
+        for child, _, v in kids:
+            if never_a_part(child):
+                return None
+            if v is None:
+                continue
+            if child == element and abs(v) == abs(amount):
+                found = True
+                continue
+            if child in groups[grp] and child not in seen and (grp, child) in values:
+                below = walk(grp, child, seen | {child})
+                if below and below[0]:
+                    found, others = True, others + below[1]
+                    continue
+            others += 1 if v else 0
+        return found, others
+
+    for grp, tree in groups.items():
+        for node in tree:
+            v = values.get((grp, node))
+            if v is None or abs(v) != abs(line):
+                continue
+            got = walk(grp, node, frozenset({node}))
+            if got and got[0] and got[1]:
+                return True
+    return False
 
 
 # ---- X228 recast rule (X87 vs X140): X87 picks the FILING (the latest 10-K column that prints the year, decision 12); X140 asks

@@ -1425,9 +1425,10 @@ def apply_interest_split_step(rows, filings=(), notefacts=None):
     served ex-interest (never over a reviewed filing read; never when interest expense is only a note fact, which would sit
     inside the line unsplit). For (b) the interest income must be inside the line: the line's label says interest or other (never
     'Gain on sale of business', HUM FY2015), and the face prints neither that element nor that amount (HUM FY2015/FY2021 'Investment
-    income' is a revenue line); without the filing's face only a label naming interest is enough. Runs last: the badge is judged on
+    income' is a revenue line; noncontrolling-interest lines aside); the filing's calculation linkbase reconciles it (X245); without the filing's face only a label naming interest is enough. Runs last: the badge is judged on
     the cells as served."""
     from scrooner_pipeline.mapper import cell_rules
+    import resolve_is
     F = {f['a']: f for f in filings}
     by = {(r.get('ticker'), str(r.get('cik')), str(r['period_end']), r['data_point']): r for r in rows if (r.get('column') or 'own') == 'own'}
     for r in rows:
@@ -1467,8 +1468,14 @@ def apply_interest_split_step(rows, filings=(), notefacts=None):
                 nf = note_facts(notefacts.get(r['accession']))
                 if any(nf.get((t, 4)) is not None and abs(D(str(nf[(t, 4)]))) == abs(val(ii)) for t in COMBINED_II_ELEMENTS): continue
             if not (cell_rules.names_interest(label) or re.search(r'(?i)\bother\b', label)): continue
+            # X245: the same filing must print a breakdown that reconciles to the line, with this interest fact as one part
+            el = ii_nodes[0].group(1)
+            if not cell_rules.reconciling_breakdown(F.get(r['accession'], {}).get('iicalc'), fact, el, val(ii), tol, resolve_is.NCI_TAG.search):
+                r['why'] = f"{r.get('why') or ''}; X245: interest income {el} is not split out: the filing has no breakdown reconciling it to the printed line"
+                continue
             if r['accession'] in F:
-                if any(l['tag'] == ii_nodes[0].group(1) or (l['val'] is not None and abs(l['val']) == abs(val(ii))) for l in face(parse(F[r['accession']])[0], 'IS')): continue
+                if any(l['tag'] == ii_nodes[0].group(1) or (l['val'] is not None and abs(l['val']) == abs(val(ii)) and not resolve_is.NCI_TAG.search(l['tag']))
+                       for l in face(parse(F[r['accession']])[0], 'IS')): continue   # a noncontrolling-interest line is never that line (BCO FY2021)
             elif not cell_rules.names_interest(label): continue
             served = val(r)
             shown = served if served is not None else fact
@@ -1483,6 +1490,38 @@ def apply_interest_split_step(rows, filings=(), notefacts=None):
                      nodes=f"{sg}{line.group(2)}={line.group(3)} [{line.group(4)}]; -{ii_tag}={standard_inputs._plain(amt)} [NOTE]",
                      why=f"X218: '{label}' holds interest income, which this filing splits out ({ii_tag}); pretax - OI + IE - II ties to the line less that part (ruling 2026-12-25)")
         r['flags'] = ';'.join([x for x in flags if x != cell_rules.COMBINED_INTEREST_BADGE and not x.startswith('derived:')] + [cell_rules.INTEREST_SPLIT_BADGE])
+    return rows
+
+
+def apply_revenue_line_step(rows, filings):
+    """X250 (2026-12-26, CACC FY2015 'Other Income' 46.6 inside 'Total revenue' 825.3): a line in the revenue section or added
+    into total revenue by the filer's calc is revenue and never serves other_income_expense_net, whichever pass chose it. Every
+    cited part revenue: not_presented. Only some: the sum is not the data point, held (no_role). A cited note fact is not judged."""
+    import resolve_is
+    F, seen = {f['a']: f for f in filings}, {}
+
+    def rev(acc):
+        if acc not in seen: seen[acc] = resolve_is.revenue_lines(*parse(F[acc])) if acc in F else set()
+        return seen[acc]
+
+    blanked = []
+    for r in rows:
+        if r['data_point'] != 'other_income_expense_net' or r['status'] not in ('mapped', 'component_sum', 'combined'): continue
+        if 'filing_read' in (r.get('flags') or ''): continue   # a reviewed read is never overwritten
+        cited = re.findall(r'\[R(\d+)(?:\.htm)?:(\d+)(?:@([\d-]+))?\]', (r.get('nodes') or '').split(' | why')[0])
+        hit = [(int(rep), int(ln)) in rev(acc or r['accession']) for rep, ln, acc in cited]
+        if not any(hit): continue
+        whole = all(hit) and len(hit) == len(_split_parts((r.get('nodes') or '').split(' | why')[0].strip()))
+        r.update(status='not_presented' if whole else 'no_role', value=None,
+                 why=f"X250: the cited line is revenue (in the revenue section or added into total revenue), never other income; was: {r.get('why') or ''}")
+        r['flags'] = ';'.join(x for x in ((r.get('flags') or '').split(';') + ['revenue_line']) if x and not x.startswith('combined:'))
+        if whole: blanked.append(r)
+    # SXC FY2015 (operating income 79.8, interest expense net 56.7, pretax 23.1): with the revenue line gone, a band that holds
+    # only interest lines derives 0 (registry, income_before_tax-operating_income). Run the band identity again for those rows only
+    if blanked:
+        accs = {r['accession'] for r in blanked}
+        ends = [r for r in rows if r['accession'] in accs and r['data_point'] in ('operating_income', 'income_before_tax')]
+        apply_other_income_band(ends + blanked, filings, zero_ok={id(r) for r in blanked})
     return rows
 
 
@@ -3788,7 +3827,7 @@ def _net_line_totals_the_lines_above(net, above):
     return abs(t - ne) <= tol(t, ne, *[l['val'] for l in above], net['val'])
 
 
-def apply_other_income_band(rows, filings):
+def apply_other_income_band(rows, filings, zero_ok=()):
     F = {f['a']: f for f in filings}
     by = {(r['accession'], r['data_point']): r for r in rows if (r.get('column') or 'own') == 'own'}
     for r in rows:
@@ -3822,7 +3861,7 @@ def apply_other_income_band(rows, filings):
         # the filer's own rounding: a band that misses the printed lines by less than their rounding keeps the printed figure
         # (GILD FY2024 691 vs pretax 690, MCD FY2025)
         if cur is not None and abs(cur - val) <= tol(D(mp.group(2)), D(mo.group(2)), cur, *[l['val'] for l in band]): continue
-        if val == 0 and cur != 0: continue   # a band of interest lines only: the line the earlier steps placed (MDT 'presented within expenses') or the reason stands
+        if val == 0 and cur != 0 and id(r) not in zero_ok: continue   # a band of interest lines only: the line the earlier steps placed (MDT 'presented within expenses') or the reason stands
         nodes = '; '.join([f"{mp.group(1)}={mp.group(2)} [R{rep}.htm:{hi}]", f"-{mo.group(1)}={mo.group(2)} [R{rep}.htm:{lo}]"] + parts)
         was = (r.get('why') or '')[:100]
         r.update(status='component_sum', value=val, tags='printed band', nodes=nodes, r_page=f"R{rep}.htm",
@@ -4331,6 +4370,7 @@ if __name__ == '__main__':
     rows = apply_bridge_vintage(rows, filings, compfacts)   # X198 (.113): after every pass that changes a bridge cell
     rows = flag_bridge_mixed_vintage(rows)   # X199
     rows = apply_interest_split_step(rows, filings, notefacts)   # X218: last, over the served cells
+    rows = apply_revenue_line_step(rows, filings)   # X250: a revenue line is never other income, whichever pass chose it
     rows = apply_non_trade_ar_change(rows, filings)   # X242: after every fill and combined step
     rows = apply_da_note_check(rows, filings, notefacts, compfacts)   # X243: the same, over the served D&A note cells
     for r in rows:
