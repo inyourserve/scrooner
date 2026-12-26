@@ -38,14 +38,24 @@ AIFC = [
 AIFC_VALUES = {"Q": 16291000, "K17": 1119000, "QA": 16291000}
 
 
-def test_an_unchanged_repeat_in_a_later_amendment_is_the_latest_print_aifc():
+def test_an_amendment_takes_its_originals_place_aifc_recast_stands():
     ix, end = _index(AIFC, AIFC_VALUES)
-    assert ix.statement_filing("BS", None, end, "instant") == "QA"
+    assert ix.statement_filing("BS", None, end, "instant") == "K17"
 
 
-def test_a_changed_figure_counts_at_the_amendments_own_place():
+def test_a_later_filing_beats_the_original_and_its_amendment_restated_or_not():
     ix, end = _index(AIFC, AIFC_VALUES | {"QA": 1200000})
-    assert ix.statement_filing("BS", None, end, "instant") == "QA"
+    cols = ix.values[("QA", "InventoryNet")]
+    cols[(end, 0)] = (*cols[(end, 0)][:3], True)
+    assert ix.statement_filing("BS", None, end, "instant") == "K17"
+
+
+def test_an_amendment_beats_its_own_original_when_nothing_later_reprints():
+    # on a tie the lower accession wins, so the amendment's sorts after the original's
+    ix, end = _index(
+        [("A", *AIFC[0][1:]), ("B", *AIFC[2][1:])], {"A": 16291000, "B": 15000000}
+    )
+    assert ix.statement_filing("BS", None, end, "instant") == "B"
 
 
 # HP (47217) stockholders' equity 2022-10-31: the 10-K/A corrects (2,918)M to (3,025)M after two 10-Qs repeated the old
@@ -62,10 +72,11 @@ def test_hp_equity_the_corrected_number_wins():
     old, new = -2918000000, -3025000000
     values = {acc: old for acc, *_ in HP} | {"0000047217-23-000075": new}
     ix, end = _index(HP, values, "StockholdersEquity", date(2022, 10, 31))
-    assert ix.statement_filing("BS", None, end, "instant") == "0000047217-23-000075"
-    # the same amendment repeating the old figure is still the latest print
-    ix, end = _index(HP, {a: old for a, *_ in HP}, "StockholdersEquity", end)
-    assert ix.statement_filing("BS", None, end, "instant") == "0000047217-23-000075"
+    assert ix.statement_filing("BS", None, end, "instant") == "0000047217-23-000038"
+    # the 10-K/A takes the 10-K's place: the 10-Qs filed after it are later prints
+    assert ix.places(None, None, end, "instant")["0000047217-23-000075"][0][0] == date(
+        2022, 12, 6
+    )
 
 
 # Lument Finance Trust (2819) FY2015 investing cash flow. Both 10-K/As were filed 2018-11-13: the FY2016 one (09:33)
@@ -165,20 +176,6 @@ PRINTS = {
         ("0001213900-23-069844", "10-K/A", date(2022, 12, 31), date(2023, 8, 22), 1148249),
         ("0001213900-24-027570", "10-K", date(2023, 12, 31), date(2024, 3, 29), 1148249),
     ]),
-    # the FY2022 10-K's parenthetical 2,847,410 is a typo; the later 10-Q/A prints 2,827,410
-    "1664 shares 2022-01-01": (date(2022, 1, 1), 2827410, [
-        ("0000950170-22-005290", "10-K", date(2021, 12, 31), date(2022, 4, 1), 2827410),
-        ("0000950123-22-012401", "10-Q", date(2022, 9, 30), date(2022, 11, 14), 2827410),
-        ("0000950170-23-013095", "10-K", date(2022, 12, 31), date(2023, 4, 17), 2847410),
-        ("0000950170-23-014500", "10-Q/A", date(2022, 9, 30), date(2023, 4, 25), 2827410),
-    ]),
-    # the FY2025 10-K carries FY2024's loss in a mis-dated context; 10-K/A No. 2 is later
-    "1754 net income FY2023": (date(2023, 12, 31), -61795279, [
-        ("0001193805-24-001184", "10-K", date(2023, 12, 31), date(2024, 9, 27), -61795279),
-        ("0001193805-25-000461", "10-K", date(2024, 12, 31), date(2025, 4, 11), -61795279),
-        ("0001193805-26-001105", "10-K", date(2025, 12, 31), date(2026, 8, 17), -59900372),
-        ("0001193805-26-001126", "10-K/A", date(2024, 12, 31), date(2026, 8, 24), -61795279),
-    ]),
     "2430 receivables change FY2023": (date(2023, 12, 31), 143587, [
         ("0001493152-24-014702", "10-K", date(2023, 12, 31), date(2024, 4, 16), 143587),
         ("0001493152-24-050056", "10-Q", date(2024, 9, 30), date(2024, 12, 16), -377101),
@@ -202,6 +199,98 @@ def test_the_latest_filing_that_prints_the_period_is_served(cell):
     )
     picked = ix.statement_filing(stmt, start, end, ptype)
     assert ix.values[(picked, "X")][(end, q)][0] == expected
+
+
+def _f2(tag, filings, values, q, end, stmt, equity=None):
+    """filings: (accession, form, period, filed); values: accession -> {(end, qtrs): value}."""
+    return FaceIndex(
+        filings={a: (f, por, (filed, 0.0)) for a, f, por, filed in filings},
+        prints={
+            (a, t): [(stmt, d, n) for d, n in cols] for (a, t), cols in values.items()
+        },
+        values={
+            k: {c: (Decimal(v), 0, 0, False) for c, v in cols.items()}
+            for k, cols in values.items()
+        },
+        equity_shares={a: {end: Decimal(v)} for a, v in (equity or {}).items()},
+    )
+
+
+def _served(ix, tag, stmt, start, end, ptype):
+    acc = ix.statement_filing(stmt, start, end, ptype, [tag])
+    return acc, next(v[0] for (d, _q), v in ix.values[(acc, tag)].items() if d == end)
+
+
+def test_an_eps_off_the_filings_own_share_count_does_not_tie_brown_and_brown():
+    # company 1036, Q3 2016 basic EPS: both 10-Ks tag the quarter's EPS 0.0051 (net income 71.5M); their annual columns
+    # imply about 140M shares
+    q3, fy16 = date(2016, 9, 30), date(2016, 12, 31)
+    filings = [
+        ("Q16", "10-Q", q3, date(2016, 11, 8)),
+        ("K16", "10-K", fy16, date(2017, 2, 24)),
+        ("K17", "10-K", date(2017, 12, 31), date(2018, 2, 28)),
+    ]
+    values = {("Q16", "EarningsPerShareBasic"): {(q3, 1): "0.51"}}
+    for acc in ("K16", "K17"):
+        values[(acc, "EarningsPerShareBasic")] = {(q3, 1): "0.0051", (fy16, 4): "1.84"}
+        values[(acc, "NetIncomeLoss")] = {(q3, 1): 71545000, (fy16, 4): 257491000}
+    ix = _f2("EarningsPerShareBasic", filings, values, 1, q3, "IS")
+    tag, start = "EarningsPerShareBasic", date(2016, 7, 1)
+    assert _served(ix, tag, "IS", start, q3, "duration") == ("Q16", Decimal("0.51"))
+    assert set(ix.does_not_tie([tag], start, q3, "duration")) == {"K16", "K17"}
+
+
+def test_a_share_count_its_own_equity_statement_contradicts_does_not_tie_1664():
+    end = date(2021, 12, 31)
+    filings = [
+        ("K21", "10-K", end, date(2022, 4, 1)),
+        ("K22", "10-K", date(2022, 12, 31), date(2023, 4, 17)),
+    ]
+    tag = "CommonStockSharesOutstanding"
+    values = {("K21", tag): {(end, 0): 2827410}, ("K22", tag): {(end, 0): 2847410}}
+    ix = _f2(tag, filings, values, 0, end, "BS", equity={"K22": 2827410})
+    assert _served(ix, tag, "BS", None, end, "instant")[1] == 2827410
+    # an equity balance no other filing agrees with is a presentation, not a contradiction
+    ix = _f2(tag, filings, values, 0, end, "BS", equity={"K22": 2900000})
+    assert _served(ix, tag, "BS", None, end, "instant")[1] == 2847410
+
+
+def test_one_flow_figure_under_two_years_does_not_tie_1754():
+    y23, y24 = date(2023, 12, 31), date(2024, 12, 31)
+    filings = [
+        ("K23", "10-K", y23, date(2024, 9, 27)),
+        ("K25", "10-K", date(2025, 12, 31), date(2026, 8, 17)),
+    ]
+    tag = "NetIncomeLoss"
+    values = {
+        ("K23", tag): {(y23, 4): -61795279},
+        ("K25", tag): {(y23, 4): -59900372, (y24, 4): -59900372},
+    }
+    ix = _f2(tag, filings, values, 4, y23, "IS")
+    got = _served(ix, tag, "IS", date(2023, 1, 1), y23, "duration")
+    assert got == ("K23", Decimal(-61795279))
+
+
+def test_an_issued_count_is_not_served_where_a_filing_prints_the_outstanding_one_3841():
+    # Travelzoo 2021-12-31: the Q1 10-Q tags "issued and outstanding" 12,056K as issued; later reports print 12,551K
+    # issued with 495K in treasury
+    end = date(2021, 12, 31)
+    filings = [
+        ("Q1", "10-Q", date(2022, 3, 31), date(2022, 5, 12)),
+        ("Q3", "10-Q", date(2022, 9, 30), date(2022, 11, 14)),
+    ]
+    issued, treasury = "CommonStockSharesIssued", "TreasuryStockShares"
+    values = {
+        ("Q1", issued): {(end, 0): 12056000},
+        ("Q3", issued): {(end, 0): 12551000},
+        ("Q3", treasury): {(end, 0): 495000},
+    }
+    ix = _f2(issued, filings, values, 0, end, "BS")
+    assert _served(ix, issued, "BS", None, end, "instant") == ("Q1", 12056000)
+    # no filing prints the outstanding count under the element: issued is what was asked for
+    values[("Q1", issued)] = {(end, 0): 12500000}
+    ix = _f2(issued, filings, values, 0, end, "BS")
+    assert _served(ix, issued, "BS", None, end, "instant") == ("Q3", 12551000)
 
 
 def _bs(prints):

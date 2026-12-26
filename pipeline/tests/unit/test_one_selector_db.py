@@ -291,9 +291,9 @@ def test_without_the_footing_allowance_all_three_read_a_restatement(db139):
     assert face.rounding_kept(tag, None, cell.period_end, "instant") is None
 
 
-def test_the_view_and_the_certification_date_an_amendment_at_its_own_filing(db139):
-    """A later 10-K prints the value; a 10-Q/A filed after it prints an older figure: the latest print, so a restatement
-    for the view and the certification alike."""
+def test_the_view_and_the_certification_give_an_amendment_its_originals_place(db139):
+    """AIFC: a later 10-K prints the value; the 10-Q/A of a quarter whose original preceded that 10-K repeats an older
+    figure. Under the 0152 view it is a restatement."""
     db = db139
     cert = dl.parse(GILD, ROOT)
     tags = _seed(db, cert)
@@ -320,7 +320,7 @@ def test_the_view_and_the_certification_date_an_amendment_at_its_own_filing(db13
         _later(db, cert, acc, accepted, period, form=form, fye=end.strftime("%m%d"))
         _val(db, cert, tags, acc, "Assets", end, 0, 1)
         _val(db, cert, tags, acc, tag, end, 0, value)
-    assert _st(db, cell) == "stale_restated"
+    assert _st(db, cell) == "valid"
     judged = (
         cell.data_point,
         "2025",
@@ -331,7 +331,10 @@ def test_the_view_and_the_certification_date_an_amendment_at_its_own_filing(db13
         cell.shown_value,
     )
     assert [
-        d.later_acc
+        d
         for d in dc.restate_decisions([judged], dc.SqlFactSource(db))
         if d.severity == "FAIL"
-    ] == ["0000000000-27-000052"]
+    ] == []
+    db.execute(_sql("0152"))
+    db.commit()
+    assert _st(db, cell) == "stale_restated"

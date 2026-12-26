@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any, TypeVar
 
@@ -71,9 +71,10 @@ def face_column_eligible(
     return days <= QUARTERLY_DURATION_WINDOW_DAYS
 
 
-# X233 (Dhairya 2026-12-26, replaces "an amendment takes its original's place" and the per-figure refinement of it): a
-# value is dated by the LATEST filing that prints it, never its first print. Every face-eligible filing counts at its own
-# filing date, amendments included; the acceptance time only breaks a tie of equal filing dates.
+# X233 (Dhairya 2026-12-26, final): every amendment (10-K/A, 10-Q/A), restated or not, takes its ORIGINAL filing's
+# place in the order. Within that place it beats its own original (a later amendment an earlier one), so a correction no
+# later report re-prints still serves; any later filing beats both. A place is the filing date; the acceptance time only
+# breaks a tie of equal filing dates.
 CUTOFF = time(17, 30)  # EDGAR's: a filing date without its acceptance time stands here
 
 
@@ -135,21 +136,44 @@ def filing_places(
     filings: dict[K, tuple[str | None, date | None, Any]],
     figures: dict[K, Figure | None] | None = None,
 ) -> dict[K, Place]:
-    """key -> Place, from key -> (form, period_of_report, own order). Dhairya 2026-12-26: a value is dated by the latest
-    filing that prints it, never its first print, so every filing (amendments included) stands at its own filing date;
-    acceptance time only breaks a tie of equal filing dates. `figures` no longer moves a filing."""
+    """key -> Place (place in the order, own stamp), from key -> (form, period_of_report, own order). The place of an
+    amendment is that of its original: the earliest filing of the base form with the same period of report; none: its
+    own. `figures` moves nothing."""
+
+    def group(form: str | None, por: date | None) -> tuple:
+        # fsn.filing.period is rounded to a month end, core.filing.period_of_report is exact: one key for both
+        near = por + timedelta(days=15) if por else None
+        return (original_form(form) or form, (near.year, near.month) if near else None)
+
     own = {k: stamp(o) for k, (_f, _p, o) in filings.items() if o is not None}
-    return {key: Place((at, at)) for key, at in own.items()}
+    originals: dict[tuple, tuple] = {}
+    for key, at in own.items():
+        form, por, _o = filings[key]
+        if original_form(form) is None:
+            g = group(form, por)
+            originals[g] = min(at, originals.get(g, at))
+    out = {}
+    for key, at in own.items():
+        form, por, _o = filings[key]
+        place = (
+            at if original_form(form) is None else originals.get(group(form, por), at)
+        )
+        out[key] = Place((place, at))
+    return out
 
 
 def place_sql(alias: str, tag_ids: str, ddate: str, qtrs: str, dim: str = "0") -> str:
-    """filing_places as SQL: the filing's own stamp (the column arguments no longer move it)."""
-    return order_sql(alias)
+    """The place filing_places gives a fsn.filing row, as SQL (the column arguments move nothing)."""
+    return original_order_bound_sql(alias)
 
 
 def original_order_bound_sql(alias: str) -> str:
-    """The stamp a query prefilters later filings with: the filing's own."""
-    return order_sql(alias)
+    """An amendment's original's stamp, any other row's own."""
+    return (
+        f"coalesce((select min({order_sql('o')}) from fsn.filing o where right({alias}.form, 2) = '/A' "
+        f"and o.company_id = {alias}.company_id and o.form = left({alias}.form, -2) "
+        f"and o.period = {alias}.period), {order_sql(alias)})"
+    )
 
 
 def place_row_sql(
@@ -242,6 +266,20 @@ def precise_print(prints: list[tuple[Decimal, int | None, int, bool]]) -> int:
     return cur
 
 
+# F2 (Dhairya 2026-12-26): a print that fails its own statement's arithmetic or contradicts the same filing holds as
+# amendment_does_not_tie and the earlier value stays. Each check also needs another filing's print of the column that
+# disagrees, so a filer's consistent presentation is never refused.
+DOES_NOT_TIE = "amendment_does_not_tie"
+NEVER = (
+    date.min,
+    datetime.min,
+)  # the place of a print that does not tie: behind every other
+SCALE_BAND = Decimal(
+    10
+)  # EPS against the same filing's annual share count: 100x and 1000x scale slips, nothing near
+PROFIT_TAGS = ("NetIncomeLoss", "ProfitLoss")
+
+
 def order_key(order: Any) -> tuple:
     """An acceptance time, filing date or Place as a sort key; None (unknown) sorts first."""
     return (False,) if order is None else (True, as_place(order))
@@ -326,6 +364,8 @@ class FaceIndex:
     _columns: dict[str, dict[tuple[date, int], set[str]]] | None = field(
         default=None, repr=False, compare=False
     )
+    # accession -> column date -> the equity statement's common-stock share balance (a dimensioned fact)
+    equity_shares: dict[str, dict[date, Decimal]] = field(default_factory=dict)
 
     def columns_of(self, stmt: str) -> dict[tuple[date, int], set[str]]:
         """(ddate, qtrs) -> the accessions that print it on `stmt`. Built once, on first use, from the loaded prints:
@@ -478,7 +518,94 @@ class FaceIndex:
         filings: dict[str, tuple[str | None, date | None, Any]] = dict(self.filings)
         for acc, (form, por, order, _value) in (given or {}).items():
             filings.setdefault(acc, (form, por, order))
-        return filing_places(filings)
+        out = filing_places(filings)
+        for acc in self.does_not_tie(tags, start, end, period_type, out):
+            out[acc] = Place((NEVER, out[acc][1]))
+        return out
+
+    def does_not_tie(
+        self,
+        tags: list[str] | None,
+        start: date | None,
+        end: date,
+        period_type: str,
+        accessions: Any = None,
+    ) -> dict[str, str]:
+        """accession -> why its print of the column does not tie (DOES_NOT_TIE). Empty when every print fails: there is
+        no earlier value to stay."""
+        if not tags or len(tags) != 1:
+            return {}
+        tag = tags[0]
+        prints = {
+            acc: hit
+            for acc in (self.filings if accessions is None else accessions)
+            if (hit := self._column_value(acc, tag, start, end, period_type))
+        }
+        out = {}
+        for acc, (ddate, qtrs, value) in prints.items():
+            others = {v for a, (_d, _q, v) in prints.items() if a != acc}
+            if not others - {value}:
+                continue
+            why = self._contradiction(acc, tag, ddate, qtrs, value, others)
+            if why:
+                out[acc] = why
+        return {} if len(out) == len(prints) else out
+
+    def _column_value(self, accession, tag, start, end, period_type):
+        for (d, q), print_ in self.values.get((accession, tag), {}).items():
+            if column_matches(d, q, start, end, period_type):
+                return d, q, print_[0]
+        return None
+
+    def _contradiction(self, acc, tag, ddate, qtrs, value, others) -> str | None:
+        columns = self.values.get((acc, tag), {})
+        if tag.startswith("EarningsPerShare") and value:
+            profit = next(
+                (p for t in PROFIT_TAGS if (p := self.values.get((acc, t)))), {}
+            )
+            mine = profit.get((ddate, qtrs))
+            years = sorted(
+                abs(profit[c][0] / v[0])
+                for c, v in columns.items()
+                if c[1] == 4 and c != (ddate, qtrs) and v[0] and c in profit
+            )
+            if mine and mine[0] and years:
+                ratio = abs(mine[0] / value) / years[len(years) // 2]
+                if not 1 / SCALE_BAND < ratio < SCALE_BAND:
+                    return "net income over EPS is off the filing's annual share count"
+        if tag == "CommonStockSharesOutstanding":
+            equity = self.equity_shares.get(acc, {}).get(ddate)
+            if equity is not None and equity != value and equity in others:
+                return "the filing's equity statement prints another share balance"
+        if tag == "CommonStockSharesIssued":
+            # another filing prints the outstanding count under this element: the issued count is not it
+            held = self.values.get((acc, "CommonStockSharesOutstanding"), {})
+            treasury = self.values.get((acc, "TreasuryStockShares")) or self.values.get(
+                (acc, "TreasuryStockCommonShares"), {}
+            )
+            column = (ddate, qtrs)
+            outstanding = (
+                held[column][0]
+                if column in held
+                else value - treasury[column][0]
+                if column in treasury
+                else value
+            )
+            if outstanding != value and outstanding in others:
+                return (
+                    "the filing prints this as issued, more than the shares outstanding"
+                )
+        # one non-round flow figure under two periods is a mis-dated copy
+        if (
+            qtrs
+            and value % 1000
+            and any(
+                q == qtrs and d != ddate and v[0] == value
+                for (d, q), v in columns.items()
+            )
+        ):
+            return "the filing prints the same figure for another period"
+        return None
 
     def order_of(self) -> dict[str, tuple[str, date | None, tuple[date, datetime]]]:
         """accession -> (form, period_of_report, stamp): the originals a caller's own copies need."""
@@ -545,7 +672,7 @@ class FaceIndex:
 
 
 def _latest_accession(metas: dict[str, tuple], order: dict) -> str | None:
-    """The last in order (Place: accepted; an unchanged repeat in the original's place; filing date, then acceptance); ties to the lower accession."""
+    """The last in order (Place: an amendment in its original's place; filing date, then acceptance); ties to the lower accession."""
     if not metas:
         return None
     return max(metas, key=lambda a: (order[a], _neg(a)))
@@ -599,6 +726,40 @@ def _face_rows(conn: Any, company_ids: list[int]) -> list[tuple]:
     return [r for cid in company_ids for r in per.get(cid, [])]
 
 
+def _equity_rows(conn: Any, company_ids: list[int]) -> list[tuple]:
+    """(company_id, accession, column date, value) of the equity statement's common-stock share balances, cached like
+    the face rows."""
+    from scrooner_pipeline.common import fsn_read_cache as rc
+
+    shas = rc.company_shas(conn, company_ids) if rc.enabled() else {}
+    out: list[tuple] = []
+    miss: list[int] = []
+    for cid in company_ids:
+        got = rc.get("equity", str(cid), shas[cid]) if shas.get(cid) else None
+        if got is None:
+            miss.append(cid)
+        else:
+            out.extend(got)
+    if miss:
+        # by filing (offset 0): reading fsn.value by company or tag runs past a minute
+        rows = conn.execute(
+            """
+            select o.company_id, o.accession, v.ddate, v.value
+            from (select * from fsn.filing x where x.company_id = any(%s) offset 0) o
+            cross join lateral (select * from fsn.value y where y.filing_id = o.id offset 0) v
+            join fsn.dim d on d.id = v.dim_id and d.segments = 'EquityComponents=CommonStock;'
+            where v.qtrs = 0 and v.iprx = 0 and v.coreg = '' and v.value is not null
+              and v.tag_id in (select id from fsn.tag where tag = 'SharesOutstanding')
+            """,
+            (miss,),
+        ).fetchall()
+        for cid in miss:
+            if shas.get(cid):
+                rc.put("equity", str(cid), shas[cid], [r for r in rows if r[0] == cid])
+        out.extend(rows)
+    return out
+
+
 def load_face_indexes(conn: Any, company_ids: list[int]) -> dict[int, FaceIndex]:
     """company_id -> FaceIndex, two indexed reads (fsn.line/fsn.value of the companies; the map's NOTE claims).
     A company with no FSN filing has an empty index (nothing is judged)."""
@@ -635,6 +796,9 @@ def load_face_indexes(conn: Any, company_ids: list[int]) -> dict[int, FaceIndex]
                 continue
             seen.add(k)
             ix.prints.setdefault((acc, tag), []).append((stmt, ddate, qtrs))
+    if conn.execute("select to_regclass('fsn.dim')").fetchone()[0] is not None:
+        for cid, acc, ddate, value in _equity_rows(conn, company_ids):
+            out[cid].equity_shares.setdefault(acc, {})[ddate] = value
     if conn.execute("select to_regclass('analytics.company_tag_map')").fetchone()[0]:
         notes: dict[int, set[str]] = {}
         for cid, tag in conn.execute(

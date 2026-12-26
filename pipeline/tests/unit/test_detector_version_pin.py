@@ -129,7 +129,8 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # now owns the per-figure places; outside it, the proof's per-cell order (shown.py filed_cell) and the tags it passes to
 # FaceIndex, which change verdicts only on cells an amendment prints.
 # 2026-12-26 (later, same branch): every filing is dated by its own filing date (X233); amendment_place no longer applies.
-PINNED_HASH = "ad6d5f82f347e02ffee8605be3616088c94be020902b9710e649933890e0192d"
+# 2026-12-26 (later, same branch): final X233 (original's place) and amendment_does_not_tie.
+PINNED_HASH = "ba239dbb5bb00ec627dcf9f6e4c752ef151a487f6297bbfefe1e6fc9225b8d3d"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "rounding_reprint": (
@@ -138,7 +139,7 @@ RULE_PINS = {
     ),
     "amendment_place": (
         1,
-        "a11a5cd79e54e29b205d6b9701023cee6812eb1932c9cdffc87327a807a71c39",
+        "3108dbc72d1f9903afe118a34ac2d917f61633917a9abf863dcb80653502982d",
     ),
     "filer_calc_omits_face_line": (
         1,

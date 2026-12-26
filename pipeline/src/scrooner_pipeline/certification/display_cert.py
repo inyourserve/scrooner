@@ -859,17 +859,18 @@ FACE_ANCHOR_SQL = """exists (select 1 from fsn.value a join fsn.tag at on at.id 
           where a.filing_id = lf.id and a.ddate = {d} and a.qtrs = {q} and a.dim_id = 0
             and coalesce(a.coreg, '') = '' and a.value is not null
             and at.tag = any(case when {q} = 0 then {inst} else {flow} end))"""
-# "Later" and the order of later filings are the shared selector's (common/authority.place_sql: per figure, an unchanged
-# repeat in an amendment keeps the original's place, a changed one counts at its own filing date, acceptance breaking ties). FACE_FILING_SQL is the
-# face test of a later filing `lf`; the status view (pending migration 0156) and RESTATE_PRINTS_SQL add the order.
+# "Later" and the order of later filings are the shared selector's (common/authority.place_sql: an amendment takes its
+# original filing's place and beats only that original; acceptance breaks ties of equal filing dates). FACE_FILING_SQL
+# is the face test of a later filing `lf`; the status view (pending migration 0156) and RESTATE_PRINTS_SQL add the order.
 FACE_FILING_SQL = (
     "lf.form ~ '^(10-K|10-Q|20-F|40-F)'\n  and "
     + FACE_WINDOW_SQL
     + "\n  and "
     + FACE_ANCHOR_SQL
 )
-STATUS_VIEW_0156_HEADER = """-- 0156: the certificate status view reads the shared selector (common/authority, rules X233 and X237): a figure an
--- amendment repeats unchanged keeps the original's place, a changed one counts at the amendment's own filing date (acceptance breaks ties), and a later print that differs only within its own XBRL decimals is the
+STATUS_VIEW_0156_HEADER = """-- 0156: the certificate status view reads the shared selector (common/authority, rules X233 and X237): every
+-- amendment takes its original filing's place in the order and beats only that original (acceptance breaks ties of
+-- equal filing dates), and a later print that differs only within its own XBRL decimals is the
 -- same value, not a restatement. The view is the 0152 text with authority.place_sql / same_print_sql in place (parity
 -- tests test_one_selector_db). Generated, not hand-edited. View only, changes no rows. Depends on 0152.
 -- ROLLBACK: re-apply the view statement of pending/0152_display_certificate_quarter_grain.sql.
