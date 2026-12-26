@@ -1046,7 +1046,7 @@ def run(filings, vals, flloc):
             if not left and any(FACILITY_WHY in why for _, _, _, why in nodes):
                 # a claimed facility balance never stands alone for a column that prints another borrowing no rule claimed (MannKind
                 # FY2020 'Paycheck Protection Program loan', FY2021 'Promissory notes'): the sum would be short, so it is held
-                left = [l['lb'] for l in left_lines if value_of(l) and UNCLAIMED_BORROWING_LB.search(l['lb']) and not NOT_BORROWING_LB.search(l['lb'])
+                left = [l['lb'] for l in left_lines if value_of(l) and UNCLAIMED_BORROWING_LB.search(NOTE_REF_LB.sub(' ', l['lb'])) and not NOT_BORROWING_LB.search(l['lb'])
                         and not NOT_BORROWING_TAG.search(l['tag']) and not l['tag'].endswith(('Abstract', 'Member'))]
                 why_left = 'unclaimed_borrowing_beside_credit_facility'
             if not left and any(SALE_WHY in why for _, _, _, why in nodes):
