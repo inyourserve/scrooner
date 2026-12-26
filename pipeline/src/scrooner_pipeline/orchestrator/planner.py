@@ -106,6 +106,8 @@ class DbRuleUsage:
         return self._tag_map
 
     def companies(self, rule_id: str) -> list[str] | None:
+        if RULE_FILE.search(rule_id):
+            return None
         self.conn.execute(f"set statement_timeout = '{self.timeout}'")
         rows = _by_company(
             self.conn, USAGE_PROOF_SQL, _proof_company_ids(self.conn), rule_id
