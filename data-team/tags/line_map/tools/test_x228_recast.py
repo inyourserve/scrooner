@@ -331,3 +331,16 @@ def _latest_column(rows, column):
     comp = {'LATER': '~'.join(f'{t}|4|{v}|2015-12-31' for t, v in column.items())}
     face = [_cf('LATER', [(t, i, 1) for i, t in enumerate(column)])]
     return resolve_all.apply_latest_print(rows, comp, face)[0]
+
+
+def test_mchp_a_rounded_later_copy_of_the_continuing_total_never_replaces_the_precise_figure():
+    """MCHP FY2017 operating cash flow: 1,059,452,000 printed; the FY2019 10-K (0000827054-19-000143) prints 1,059.5 million."""
+    r = _latest('cfo', CFO, '1059452000', {CONT: 1059500000, DISC: -1000000}, [(DISC, 30), (CONT, 32)], f'9|{CONT}|{DISC}|1')
+    assert r['value'] == '1059452000' and r['accession'] == 'OWN'
+
+
+def test_a_rounded_later_complete_total_never_replaces_the_precise_figure():
+    """TRMB FY2014 (0000864749-17-000007): 407,083,000 printed; the FY2016 10-K column prints 407.1 million."""
+    column = {CONT: 407100000, _I: -100000000, _F: -300000000, _DSGR_CHANGE: 7100000}
+    rows = _summed_own_row(('407000000', '83000'))
+    assert _latest_column(rows, column)['value'] == D(407083000)

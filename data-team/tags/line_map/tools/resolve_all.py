@@ -484,7 +484,7 @@ def apply_latest_print(rows, compfacts, filings=(), only=None):
             stmts_ = {s_ for _, t, _, l in parts if l.startswith('R') for s_ in face_stmts.get(b['accession'], {}).get(t.split('[')[0], ())}
             restated = (all(l.startswith('R') for _, _, _, l in parts) and r['accession'] != b['accession'] and cell_rules.printed_at_statement_scale(
                 [v for t, vs in facts.items() if stmts_ & face_stmts.get(b['accession'], {}).get(t, set()) and 'Shares' not in t for v in vs], old))
-            if u_new > u_old and abs(new - old) <= u_new / 2 * len(parts) and not total_of_parts and not restated and not recast: continue   # a total of other lines is not a rounded copy (AVGO FY2016 2,640 vs 763 + 1,873)   # a rounded later copy (each rounded part) never replaces a precise figure
+            if u_new > u_old and abs(new - old) <= u_new / 2 * len(parts) and not total_of_parts and not restated and not (recast and not (holds or completes)): continue   # a total of other lines is not a rounded copy (AVGO FY2016 2,640 vs 763 + 1,873)   # a rounded later copy (each rounded part) never replaces a precise figure
             fl = face_loc.get(b['accession'], {})
             loc = lambda t, l: f"{fl[t.split('[')[0]]}@{b['accession']}" if t.split('[')[0] in fl and l.startswith('R') else f"NOTE@{b['accession']}"   # the later filing's own line
             status_ = r['status'] if own_parts else 'component_sum' if recast and len(parts) > 1 else 'mapped' if recast else b['status']
