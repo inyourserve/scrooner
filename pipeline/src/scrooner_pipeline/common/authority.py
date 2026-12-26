@@ -188,12 +188,12 @@ def place_sql(alias: str, tag_ids: str, ddate: str, qtrs: str, dim: str = "0") -
         + " order by xt.tag, x.dcml desc nulls last, x.iprx"
     )
     cur, before = prints.format(fid="s.id"), prints.format(fid="s.prev")
-    same = same_print_sql("p.value", "c.value", "c.dcml")
-    anywhere = same_print_sql("x.value", "c.value", "c.dcml")
+    same = same_print_sql("pre_.value", "mine_.value", "mine_.dcml")
+    anywhere = same_print_sql("x.value", "mine_.value", "mine_.dcml")
     changed = (
-        restated_label_sql("s.id", f"in (select c.tag_id from ({cur}) c)")
-        + f" or exists (select 1 from ({cur}) c left join ({before}) p on p.tag = c.tag where not (case "
-        + f"when p.tag is not null then {same} else c.value <> 0 and exists (select 1 from fsn.value x "
+        restated_label_sql("s.id", f"in (select mine_.tag_id from ({cur}) mine_)")
+        + f" or exists (select 1 from ({cur}) mine_ left join ({before}) pre_ on pre_.tag = mine_.tag where not (case "
+        + f"when pre_.tag is not null then {same} else mine_.value <> 0 and exists (select 1 from fsn.value x "
         + "join fsn.line xl on xl.filing_id = x.filing_id and xl.tag_id = x.tag_id "
         + f"where x.filing_id = s.prev and x.dim_id = {dim} and {column} and {anywhere}) end))"
     )
