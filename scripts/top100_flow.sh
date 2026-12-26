@@ -119,6 +119,10 @@ grep "filing-check refresh" $O/checks_refresh.txt | cut -c1-220
 plan a; proof a
 PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map era-guard --company-ids $IDS --apply > $O/guard.txt 2>&1 || { tail -3 $O/guard.txt; exit 41; }
 plan b; proof b
+# The rows as this run left them: a certified restore below puts back only what the run changed and nobody has changed
+# since. Without the snapshot the restore falls back to replacing the company's rows with the before image.
+AFTER=(--after-dir $O/ai)
+PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map rows-image --company-ids $IDS --dir $O/ai > $O/ai.txt 2>&1 || { tail -3 $O/ai.txt; echo "rows-image failed: a certified restore replaces the company's rows"; AFTER=(); }
 # The export reads inside `set transaction read only` (mapper/top100_coverage.py main), so the process is no longer forced
 # read-only by PGOPTIONS: --write-display-state upserts analytics.cell_display_state (0130) on its own connection, one
 # transaction per exported company. The held re-export below writes it again so the table matches the final state.
@@ -129,7 +133,8 @@ rm -f $DIRTY
 # Certified-company regression guard: a certified company (approvals/<TICKER>-certificate-*.md on main) must keep every
 # certified cell (PROVEN/REASON/DERIVED, same shown_value) that is not withdrawn. On a regression the rows of the regressed cells are
 # restored from the first rewrite's before-image (bi_a), the proof is re-run so verdicts match, and the guard is asked again; a cell
-# that still regresses (its value comes from other rows) restores the whole company's rows. The flow line says HELD_CERTIFIED.
+# that still regresses (its value comes from other rows) restores every row the run changed for the company, and the guard is asked a
+# third time. The flow line says HELD_CERTIFIED (cells), HELD_CERTIFIED_COMPANY (company) or GUARD_ERROR (still regressed: fail closed).
 # Approver re-cert token (CERT-REGISTRY rulings 2026-11-21 item 15): approvals/recert/<TICKER>-<date>.md newer than the latest
 # certificate lets the company through the guard once (scripts/ci/recert_token.py; consumed when a newer certificate exists).
 # The guard is skipped, the new state stays, the gate runs, and the flow line carries RECERT_TOKEN=<path> for the request.
@@ -137,11 +142,15 @@ typeset -A HELD
 # restore_hold <company_id> <cik> [--cells-from report]: before-image rows back, proof and export re-run; 1 = HELD says why
 restore_hold() {
   : > $DIRTY
-  PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map restore-before-image --company-id $1 --dir $O/bi_a --apply --keep-source-kind "${@:3}" > $O/restore_$1.txt 2>&1 || { tail -3 $O/restore_$1.txt; HELD[$1]=RESTORE_FAILED; return 1; }
+  PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map restore-before-image --company-id $1 --dir $O/bi_a ${AFTER[@]} --apply --keep-source-kind "${@:3}" > $O/restore_$1.txt 2>&1 || { tail -3 $O/restore_$1.txt; HELD[$1]=RESTORE_FAILED; return 1; }
   cut -c1-220 $O/restore_$1.txt
   PGOPTIONS=$PG $PY -c "import sys; from scrooner_pipeline.jobs.proof import app; sys.argv=['p','run','--ciks','$2','--report','$O/proof_held_$2.jsonl','--write']; app()" > $O/proof_held_$2.log 2>&1 || { tail -2 $O/proof_held_$2.log; HELD[$1]=REPROOF_FAILED; return 1; }
   mkdir -p $O/coverage_held; PYTHONPATH=pipeline/src $PY pipeline/scripts/top100_coverage.py $O/coverage_held --write-display-state --company-ids $IDS ${RANK_SRC[@]} > $O/coverage_held.txt 2>&1 || { tail -3 $O/coverage_held.txt; exit 52; }
   rm -f $DIRTY
+}
+# guard_again <company_id> <certified_csv> <report>: the guard over the held re-export; its exit code
+guard_again() {
+  $PY -m scrooner_pipeline.jobs.map certified-guard --company-id $1 --certified-csv $2 --coverage-csv $O/coverage_held/top100-coverage.csv --report $3 > $O/guard_again_$1.txt 2>&1
 }
 for c in ${(s:,:)IDS}; do
   # a failed lookup is GUARD_ERROR (fail closed): an empty ticker matched no certificate and skipped the guard
@@ -167,12 +176,16 @@ with get_connection() as k:
   head -3 $O/guard_$c.txt | cut -c1-220
   if [ $g -eq 1 ]; then
     restore_hold $c $ck --cells-from $rp || continue
-    $PY -m scrooner_pipeline.jobs.map certified-guard --company-id $c --certified-csv $ccsv --coverage-csv $O/coverage_held/top100-coverage.csv --report ${rp%.csv}-after.csv > $O/guard_after_$c.txt 2>&1; g=$?
-    if [ $g -ne 0 ]; then
+    guard_again $c $ccsv ${rp%.csv}-after.csv; g=$?
+    if [ $g -eq 0 ]; then
+      HELD[$c]=HELD_CERTIFIED
+    else
       echo "certified $tk: restoring the regressed cells was not enough (guard exit $g), restoring the company's rows"
       restore_hold $c $ck || continue
+      guard_again $c $ccsv ${rp%.csv}-company.csv; g=$?
+      if [ $g -eq 0 ]; then HELD[$c]=HELD_CERTIFIED_COMPANY
+      else head -5 $O/guard_again_$c.txt | cut -c1-220; echo "certified $tk: still regressed after the company restore (guard exit $g)"; HELD[$c]=GUARD_ERROR; fi
     fi
-    HELD[$c]=HELD_CERTIFIED
   elif [ $g -ne 0 ]; then HELD[$c]=GUARD_ERROR; fi
 done
 CV=$O/coverage; [ -f $O/coverage_held/top100-coverage-summary.csv ] && CV=$O/coverage_held
