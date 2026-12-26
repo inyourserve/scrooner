@@ -142,9 +142,9 @@ def test_x231_an_investment_income_line_in_the_other_income_band_is_not_also_int
     assert resolve_all.apply_combined_badged_lines([ii()], [f])[0]['status'] == 'mapped'   # no band holds it: served as before
 
 
-def _cf(a, lines, calc=''):
+def _cf(a, lines, calc='', p='2015-12-31', cik='1', fd=''):
     """A filing's cash-flow face: lines = (tag, line, own value)."""
-    return dict(a=a, calc=calc, lines='~'.join(f'CF|9|{n}|{t}|0|0|role|label|{v}' for t, n, v in lines))
+    return dict(a=a, calc=calc, p=p, cik=cik, fd=fd, lines='~'.join(f'CF|9|{n}|{t}|0|0|role|label|{v}' for t, n, v in lines))
 
 
 def _section(dp, own, later_disc_line=48):
@@ -539,10 +539,10 @@ def test_dbrg_net_change_in_cash_serves_the_printed_line():
     rows = [_cell(d, 'LATER', DBRG[TOT[d]], TOT[d], end='2015-12-31') for d in SEC3]
     face = [_cf('LATER', [(t, i, 1) for i, t in enumerate(DBRG)])]
     flags = _flags(_derived(rows, {'LATER': DBRG}, face))
-    assert 'printed_net_change=43918000|-25014000' in flags and not any(f.startswith('derived_hold:net_change') for f in flags)
+    assert 'printed_net_change=43918000|-25014000|R9.htm:5@LATER' in flags and not any(f.startswith('derived_hold:net_change') for f in flags)
     source = derived_vintage.from_rows(rows)
     end, start = date(2015, 12, 31), date(2015, 1, 1)
-    assert derived_vintage.net_change(end, start, D(-25014000), source, [], 'FY') == (D(43918000), None)
+    assert derived_vintage.net_change(end, start, D(-25014000), source, [], 'FY')[0] == D(43918000)
     assert derived_vintage.net_change(end, start, D(1), source, [], 'FY') == (D(1), None)   # other inputs: not this column, and no FX line anywhere
 
 
@@ -609,7 +609,7 @@ def test_a_column_that_does_not_tie_still_serves_its_including_fx_line():
     column = {TOT['cfo']: 100, TOT['cash_flow_investing']: -30, TOT['cash_flow_financing']: -20, CHG: 999}
     rows = [_cell(d, 'LATER', column[TOT[d]], TOT[d], end='2015-12-31') for d in SEC3]
     flags = _flags(_derived(rows, {'LATER': column}, [_cf('LATER', [(t, i, 1) for i, t in enumerate(column)])]))
-    assert 'printed_net_change=999|50' in flags
+    assert 'printed_net_change=999|50|R9.htm:3@LATER' in flags
 
 
 def _fact(tag, start, end, value, filing=1, ok=True):
@@ -635,10 +635,10 @@ def test_net_change_from_the_printed_facts_for_quarters_and_uncovered_years():
     assert derived_vintage.net_change(end, y, D(50), none, [excl, unused], 'FY') == (D(50), 'perimeter:excludes FX effect')
     assert derived_vintage.net_change(end, y, D(50), none, [unused], 'FY') == (D(50), 'perimeter:excludes FX effect')
     for bad in (_fact(CHG, (2015, 1, 1), (2015, 12, 31), 43, ok=False), _fact('CashPeriodIncreaseDecrease', (2015, 1, 1), (2015, 12, 31), 43, ok=False)):
-        assert derived_vintage.net_change(end, y, D(50), none, [bad], 'FY') == (None, None)   # a printed line that cannot be used
+        assert derived_vintage.net_change(end, y, D(50), none, [bad], 'FY') == (None, 'printed_line_not_authoritative')   # a printed line that cannot be used
     assert derived_vintage.net_change(end, y, D(50), none, [_fact('CashPeriodIncreaseDecrease', (2015, 1, 1), (2015, 12, 31), 43)], 'FY') == (D(43), None)
     sub = _fact(CHG, (2015, 1, 1), (2015, 12, 31), 50000000)   # generic subtotal before FX, the FX figure unusable: held
-    assert derived_vintage.net_change(end, y, D(50000000), none, [sub, _fact(_FX, (2015, 1, 1), (2015, 12, 31), -7000000, ok=False)], 'FY') == (None, None)
+    assert derived_vintage.net_change(end, y, D(50000000), none, [sub, _fact(_FX, (2015, 1, 1), (2015, 12, 31), -7000000, ok=False)], 'FY') == (None, 'printed_fx_not_authoritative')
 
 
 # ---- the four badged cells the verifier found wrong, and ROG FY2021 ----
@@ -662,22 +662,75 @@ def test_an_excluding_fx_line_with_no_fx_line_is_the_net_change_without_a_badge(
     assert derived_vintage.net_change(end, start, summed, derived_vintage.Source(), facts, 'FY') == (D(change), None)
 
 
-def test_rog_fy2021_serves_the_filings_printed_line_and_is_held_without_it():
-    """ROG 10-K 0000084748-22-000019 R8: operating 124,363, investing (238,615), financing 159,057, FX (4,294), net 40,511.
-    core.fact holds no authoritative copy of the printed line; canonical sections are a later rounded note (sum 44.8M)."""
-    end, start = date(2021, 12, 31), date(2021, 1, 1)
-    values = {TOT['cfo']: D(124363000), TOT['cash_flow_investing']: D(-238615000), TOT['cash_flow_financing']: D(159057000),
-              _FX_R: D(-4294000), _INCL_R: D(40511000)}
-    lines = '~'.join(f'CF|8|{i}|{t}|0|0|role|label|{v}' for i, (t, v) in enumerate(values.items()))
-    rows = [_cell(d, 'OWN', values[TOT[d]], TOT[d], end='2021-12-31') for d in SEC3]
-    flags = _flags(resolve_all.apply_derived_holds(rows, {}, [dict(a='OWN', p='2021-12-31', lines=lines)]))   # the filing's own column
-    assert 'printed_net_change=40511000|44805000' in flags
-    facts = [(_INCL_R, start, end, D(40511000), 1, False), (_FX_R, start, end, D(-4294000), 1, False),
-             (_INCL_R, start, end, D(40500000), 3, False)]
-    source = derived_vintage.from_rows(rows)
-    assert derived_vintage.net_change(end, start, D(44800000), source, facts, 'FY') == (D(40511000), None)
-    assert derived_vintage.net_change(end, start, D(44800000), derived_vintage.Source(), facts, 'FY') == (None, None)
-    assert derived_vintage.net_change(end, start, D(45300000), source, facts, 'FY') == (None, None)   # other sections: not this column
+_ROG = {TOT['cfo']: 124363000, TOT['cash_flow_investing']: -238615000, TOT['cash_flow_financing']: 159057000,
+        _FX_R: -4294000, _INCL_R: 40511000}
+_ROG_M = {TOT['cfo']: 124400000, TOT['cash_flow_investing']: -238600000, TOT['cash_flow_financing']: 159000000,
+          _FX_R: -4300000, _INCL_R: 40500000}   # the FY2023 10-K prints in millions
+_OWN, _MID, _LATE = '0000084748-22-000019', '0000084748-23-000019', '0000084748-24-000018'
+_ROG_END = date(2021, 12, 31)
+
+
+def _rog(later, face_tags=None, late_p='2023-12-31', late_column=None):
+    """The FY2021 cells served from the own 10-K, then the latest print's derived holds. later: the FY2023 10-K's column."""
+    faces = [_cf(a, [(t, n, v if a == _OWN else 1) for n, (t, v) in zip((25, 33, 38, 40, 41), _ROG.items())], p=p, fd=fd)
+             for a, p, fd in ((_OWN, '2021-12-31', '2022-02-22'), (_MID, '2022-12-31', '2023-03-01'))]
+    faces.append(_cf(_LATE, [(t, n, 1) for n, (t, v) in zip((22, 30, 35, 38, 39), _ROG.items()) if t in (face_tags or _ROG)],
+                     p=late_p, fd='2024-02-27'))
+    comp = {a: '~'.join(f'{t}|4|{v}|2021-12-31' for t, v in c.items()) for a, c in ((_MID, _ROG), (_LATE, later))}
+    rows = [_cell(d, _OWN, _ROG[TOT[d]], TOT[d], end='2021-12-31') for d in SEC3]
+    return _flags(resolve_all.apply_derived_holds(rows, comp, faces)), derived_vintage.from_rows(rows)
+
+
+def _rog_facts(*values):
+    return [(_INCL_R, date(2021, 1, 1), _ROG_END, D(v), n, False) for n, v in enumerate(values)]
+
+
+def test_rog_fy2021_serves_the_latest_finest_face_print_and_cites_its_fsn_line():
+    """A later eligible rounded reprint (40.5M) never replaces 40,511K (ruling 15); the latest filing printing 40,511K is
+    cited. core.fact holds no authoritative copy; canonical sections are the rounded ones (sum 44.8M)."""
+    flags, source = _rog(_ROG_M)
+    cite = f'R9.htm:41@{_MID}'
+    assert f'printed_net_change=40511000|44805000|{cite}' in flags
+    facts = _rog_facts(40511000, 40511000, 40500000)
+    y = date(2021, 1, 1)
+    got = derived_vintage.net_change(_ROG_END, y, D(44800000), source, facts, 'FY')
+    assert got == (D(40511000), derived_vintage.CITED_BADGE + cite)
+    for empty in (derived_vintage.Source(), source):
+        sums = D(44800000) if empty.printed == {} else D(45300000)   # no resolver row, or other sections: not this column
+        assert derived_vintage.net_change(_ROG_END, y, sums, empty, facts, 'FY') == (None, 'printed_line_not_authoritative')
+
+
+def test_a_later_eligible_face_print_of_another_figure_holds_the_cell():
+    flags, source = _rog({**_ROG_M, _INCL_R: 44800000})
+    assert 'printed_net_change_hold=printed_line_superseded' in flags and not any(f.startswith('printed_net_change=') for f in flags)
+    assert derived_vintage.net_change(_ROG_END, date(2021, 1, 1), D(44800000), source, [], 'FY') == (None, 'printed_line_superseded')
+    # X230: a figure ending in a zero on a statement printed as finely as ours is a restatement, not a rounded copy
+    flags, _ = _rog({**_ROG, _INCL_R: 40510000})
+    assert 'printed_net_change_hold=printed_line_superseded' in flags
+
+
+@pytest.mark.parametrize('kw', [dict(late_p='2024-12-31'),                             # out of the window
+                                dict(face_tags=[t for t in _ROG if t != _INCL_R])],     # a note print only
+                         ids=['out-of-window', 'note-only'])
+def test_a_print_outside_the_window_or_in_a_note_never_counts(kw):
+    flags, _ = _rog({**_ROG_M, _INCL_R: 44800000}, **kw)
+    assert f'printed_net_change=40511000|44805000|R9.htm:41@{_MID}' in flags
+
+
+def test_with_no_eligible_face_print_nothing_is_cited_and_the_cell_is_held():
+    """The net change stands only in a note of the own filing: no face line to cite."""
+    column = {t: v for t, v in _ROG.items() if t != _INCL_R}
+    rows = [_cell(d, _OWN, _ROG[TOT[d]], TOT[d], end='2021-12-31') for d in SEC3]
+    comp = {_OWN: f'{_INCL_R}|4|40511000|2021-12-31'}
+    flags = _flags(resolve_all.apply_derived_holds(rows, comp, [_cf(_OWN, [(t, n, v) for n, (t, v) in enumerate(column.items())], p='2021-12-31')]))
+    assert not any(f.startswith('printed_net_change') for f in flags)
+    got = derived_vintage.net_change(_ROG_END, date(2021, 1, 1), D(44800000), derived_vintage.from_rows(rows), _rog_facts(40511000), 'FY')
+    assert got == (None, 'printed_line_not_authoritative')
+
+
+def test_the_in_window_print_two_years_after_counts():
+    flags, _ = _rog({**_ROG_M, _INCL_R: 44800000}, late_p='2023-12-31')
+    assert 'printed_net_change_hold=printed_line_superseded' in flags
 
 
 # ---- fail closed, the loader, the fourth quarter ----

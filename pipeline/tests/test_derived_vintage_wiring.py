@@ -45,10 +45,10 @@ def _conn(written, results=()):
     )()
 
 
-def _calculate(monkeypatch, name, source, label="FY", facts_extra=()):
+def _calculate(monkeypatch, name, source, label="FY", facts_extra=(), rows=False):
     start = date(2015, 1, 1) if label == "FY" else date(2015, 10, 1)
     periods = {1: (start, END, label), 2: (date(2015, 1, 1), END, "FY")}
-    by_period = {10: {1: (D(120) * MIL, []), 2: (D(121) * MIL, [])}, 11: {1: (D(40) * MIL, []), 2: (D(40) * MIL, [])}}
+    by_period = {10: {1: (D(120) * MIL, [7]), 2: (D(121) * MIL, [8])}, 11: {1: (D(40) * MIL, [9]), 2: (D(40) * MIL, [9])}}
     facts = dict(periods=periods, by_end_date={}, by_period_id=by_period)
     written = []
     monkeypatch.setattr(calculate, "_load_facts", lambda *a: facts)
@@ -59,6 +59,8 @@ def _calculate(monkeypatch, name, source, label="FY", facts_extra=()):
     role = "add" if name == "net_change_in_cash" else "subtract"
     target = {"id": 1, "name": name, "inputs": [("cfo", 10, "add", False), ("capex", 11, role, False)]}
     calculate.calculate_for_company(_conn(written), 1, [target])
+    if rows:
+        return {r["period_label"]: r for r in written}
     return {r["period_label"]: (r["value"], r["is_null_reason"], r["badge"]) for r in written}
 
 
@@ -82,7 +84,19 @@ def test_the_metric_stage_never_serves_net_change_silently_without_fx(monkeypatc
     assert got["FY"] == (D(150) * MIL, None, None)
     unusable = line[:5] + (False,)
     got = _calculate(monkeypatch, "net_change_in_cash", derived_vintage.Source(), facts_extra=[unusable])
-    assert got["FY"] == (None, "not yet verified: printed_net_change_unusable", None)
+    assert got["FY"] == (None, "not yet verified: printed_line_not_authoritative", None)
+
+
+def test_the_served_printed_line_cites_the_fsn_face_line_and_no_core_fact(monkeypatch):
+    line = "R8.htm:41@0000084748-23-000019"
+    source = derived_vintage.Source(printed={END: (D(40511000), D(161) * MIL, line)})
+    got = _calculate(monkeypatch, "net_change_in_cash", source, rows=True)["FY"]
+    assert got["value"] == D(40511000)
+    assert got["badge"] == "as_printed:net change as printed, " + line
+    assert got["source_fact_ids"] is None
+    # served from core.fact sections instead: their fact ids stay, no FSN citation
+    got = _calculate(monkeypatch, "net_change_in_cash", derived_vintage.Source(), rows=True)["FY"]
+    assert got["source_fact_ids"] and got["badge"] is None
 
 
 def test_cash_facts_reads_every_copy_and_flags_the_authoritative_ones():

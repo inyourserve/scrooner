@@ -660,10 +660,46 @@ def _prints_all(column, inputs, accession):
     return True
 
 
+def _rounded_copy(of, value, values):
+    """value is `of` printed coarser (ruling 15 precision; X230: not when that statement prints as finely as `of`)."""
+    from scrooner_pipeline.mapper import cell_rules
+    return value == of or (cell_rules.finest_print([of, value]) == of and not cell_rules.printed_at_statement_scale(values, of))
+
+
+def latest_face_print(cik, end, filings, faces, column):
+    """(value, citation) of the net change the latest authority-eligible FACE column prints for the year ending `end`
+    (doc 02 authority eligibility: a 10-K up to two years and 10 days after; decision 12). Only a line on the filing's own
+    cash-flow statement counts, never a note. A later rounded reprint never replaces the finer figure (ruling 15): the
+    latest filing printing that figure is cited. None when no eligible face column prints it."""
+    from scrooner_pipeline.common.authority import face_column_eligible
+    from scrooner_pipeline.mapper import cell_rules
+    year_end = date.fromisoformat(end)
+    prints = []
+    for f in sorted((f for f in filings if f.get('cik') == cik and f.get('p')), key=lambda f: (str(f.get('fd') or ''), str(f.get('acc') or ''), f['a']), reverse=True):
+        period = date.fromisoformat(str(f['p']))
+        if period < year_end or not face_column_eligible('10-K', period, year_end, 'duration'): continue
+        pos, _, arcs = faces[f['a']]
+        col = {t: v for t, v in column(f['a'], end).items() if t in pos}
+        value = cell_rules.printed_net_change(col, pos, arcs)
+        if value is None: continue
+        line, includes_fx = cell_rules.net_change_line(col, pos, arcs)
+        used = [line] + ([] if includes_fx else [t for t in cell_rules._fx_lines(col, pos) if col[t]])
+        cite = f"R{pos[line][0]}.htm:{'+'.join(str(pos[t][1]) for t in used)}@{f['a']}"
+        prints.append((value, cite, list(col.values())))
+    if not prints: return None
+    best = prints[0]
+    for p in prints[1:]:
+        if p[0] != best[0] and _rounded_copy(p[0], best[0], best[2]): best = p   # an older, finer print of the same figure
+        elif not _rounded_copy(best[0], p[0], p[2]): break   # the figure was different before: a restatement since
+    return best[0], best[1]
+
+
 def apply_derived_holds(rows, compfacts, filings):
     """Ritwik 2026-12-26 condition 2: a derived cell whose inputs mix vintages (no one filing column prints all of them) or
     perimeters (doc 02 ruling 6) is not verified: flag derived_hold:<metric>:<code> on its first input. net_change_in_cash
-    with all three sections in one column that ties serves that column's printed net change: flag printed_net_change."""
+    with all three sections in one column that ties serves the printed net change of that year's latest eligible face column
+    (latest_face_print): flag printed_net_change=<value>|<sum>|<citation>; printed_net_change_hold when that column states
+    another figure than the sections' column."""
     from scrooner_pipeline.mapper import cell_rules
     faces = {f['a']: _cf_face(f) for f in filings}
     periods = {f['a']: str(f.get('p') or '') for f in filings}
@@ -677,7 +713,7 @@ def apply_derived_holds(rows, compfacts, filings):
     for r in rows:
         if r['data_point'] in {d for v in DERIVED_INPUTS.values() for d in v} and r.get('value') not in (None, '') and r.get('status') in VALUED:
             years[(r['cik'], str(r['period_end']))][r['data_point']] = r
-    for (_, end), cells in years.items():
+    for (cik, end), cells in years.items():
         for metric, names in DERIVED_INPUTS.items():
             if not all(n in cells for n in names): continue
             inputs = [cells[n] for n in names]
@@ -693,8 +729,12 @@ def apply_derived_holds(rows, compfacts, filings):
                         printed = cell_rules.printed_net_change(col, pos, faces.get(a, ({}, {}, set()))[2])
                     if printed is not None: break
                 if printed is not None:   # the printed line is served: nothing is derived from the inputs
-                    inputs[0]['flags'] = ';'.join(x for x in (inputs[0].get('flags', ''), f'printed_net_change={printed}|{served}') if x)
-                    continue
+                    latest = latest_face_print(cik, end, filings, faces, printed_column)
+                    if latest is not None:
+                        same = latest[0] == printed or cell_rules.finest_print([latest[0], printed]) == latest[0]
+                        flag = f'printed_net_change={latest[0]}|{served}|{latest[1]}' if same else 'printed_net_change_hold=printed_line_superseded'
+                        inputs[0]['flags'] = ';'.join(x for x in (inputs[0].get('flags', ''), flag) if x)
+                        continue
             codes = [] if one else ['mixed_vintage_inputs']
             disc = {t for a in accs for t, v in column(a, end).items() if 'DiscontinuedOperation' in t and v and _DISC_CASH.search(t) and not re.match(r'(Income|Gain|Loss)', t)}
             if disc:

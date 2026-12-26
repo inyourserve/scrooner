@@ -628,7 +628,9 @@ def calculate_for_company(
                         end, start, value, source_holds, cash_facts, fiscal_period
                     )
                     if value is None:
-                        null_reason = f"{derived_vintage.NOT_VERIFIED}: {derived_vintage.UNUSABLE_CODE}"
+                        null_reason, badge = f"{derived_vintage.NOT_VERIFIED}: {badge}", None
+                    elif badge and badge.startswith(derived_vintage.CITED_BADGE):
+                        source_fact_ids = []  # the badge cites the FSN face line; no core.fact row is behind the figure
                 value, null_reason = derived_vintage.apply(
                     metric_name,
                     end,

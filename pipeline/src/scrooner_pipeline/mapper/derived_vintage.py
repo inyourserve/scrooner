@@ -4,7 +4,10 @@ quarter rules:
   derived_hold:<metric>:<code>          the metric is not verified for that year: no value, with the reason
   restated_year=<own print>             the year's figure is not the own filing's print (empty: no own print), so a Q4
                                         cut from it and the own-year 9M mixes vintages
-  printed_net_change=<value>|<sum>      net_change_in_cash is the column's printed line, given the sections sum to <sum>
+  printed_net_change=<value>|<sum>|<R page:line@accession>
+                                        net_change_in_cash is the figure on that FSN face line, given the sections sum
+                                        to <sum>; the served row cites the line and no core.fact row
+  printed_net_change_hold=<code>        the year's latest eligible face print states another figure: held
 Without resolver files nothing can be checked: every such cell is held (fail closed).
 
 net_change_in_cash always includes the FX effect: the column's printed line, else the authoritative printed line in
@@ -29,10 +32,13 @@ from scrooner_pipeline.mapper import resolver_files as rf
 NOT_VERIFIED = "not yet verified"
 HOLD_FLAG = "derived_hold:"
 PRINTED_FLAG = "printed_net_change="
+PRINTED_HOLD_FLAG = "printed_net_change_hold="
+CITED_BADGE = "as_printed:net change as printed, "  # + R<page>.htm:<line>@<accession>
+NOT_AUTHORITATIVE_CODE = "printed_line_not_authoritative"
+FX_NOT_AUTHORITATIVE_CODE = "printed_fx_not_authoritative"
 RESTATED_FLAG = "restated_year="
 MISSING_CODE = "resolver_files_missing"
 MIXED_CODE = "mixed_vintage_inputs"
-UNUSABLE_CODE = "printed_net_change_unusable"
 EXCLUDES_FX_BADGE = "perimeter:excludes FX effect"
 RULE_ID = "serve.source_vintage@1"
 # the metrics and the data points these rules cover (resolve_all.DERIVED_INPUTS)
@@ -63,7 +69,8 @@ class Source:
     """One company's resolver flags. missing: the resolver files could not be found."""
 
     holds: dict = field(default_factory=dict)  # (metric, period_end) -> code
-    printed: dict = field(default_factory=dict)  # period_end -> (value, sum)
+    printed: dict = field(default_factory=dict)  # period_end -> (value, sum, line)
+    printed_hold: dict = field(default_factory=dict)  # period_end -> code
     restated: dict = field(default_factory=dict)  # (data point, period_end) -> own print
     missing: bool = False
 
@@ -84,7 +91,10 @@ def from_rows(rows: Iterable[dict]) -> Source:
     out = Source()
     for r in rows:
         flags = r.get("flags") or ""
-        if not any(f in flags for f in (HOLD_FLAG, PRINTED_FLAG, RESTATED_FLAG)):
+        if not any(
+            f in flags
+            for f in (HOLD_FLAG, PRINTED_FLAG, PRINTED_HOLD_FLAG, RESTATED_FLAG)
+        ):
             continue
         end = date.fromisoformat(r["period_end"])
         for f in flags.split(";"):
@@ -92,8 +102,10 @@ def from_rows(rows: Iterable[dict]) -> Source:
                 _, metric, code = f.split(":")
                 out.holds[(metric, end)] = code
             elif f.startswith(PRINTED_FLAG):
-                value, total = f[len(PRINTED_FLAG) :].split("|")
-                out.printed[end] = (Decimal(value), Decimal(total))
+                value, total, line = f[len(PRINTED_FLAG) :].split("|")
+                out.printed[end] = (Decimal(value), Decimal(total), line)
+            elif f.startswith(PRINTED_HOLD_FLAG):
+                out.printed_hold[end] = f[len(PRINTED_HOLD_FLAG) :]
             elif f.startswith(RESTATED_FLAG):
                 own = f[len(RESTATED_FLAG) :]
                 out.restated[(r["data_point"], end)] = Decimal(own) if own else None
@@ -187,7 +199,8 @@ NET_CHANGE_TAGS = INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS + FX_TAGS
 def net_change_from_facts(
     facts: list[tuple], start: date, end: date, summed: Decimal
 ) -> tuple[Decimal | None, str | None]:
-    """(value, badge) for start..end from the filings' facts; value None: a printed line exists that cannot be used.
+    """(value, badge) for start..end from the filings' facts. value None: a printed line exists that cannot be used,
+    and the second element is the hold code.
     facts: (tag, start, end, value, filing, is_authoritative). A period that is not printed is the difference of two
     printed year-to-date figures of the same tag."""
     every = {(t, s, e, f): v for t, s, e, v, f, _ in facts}
@@ -242,7 +255,9 @@ def net_change_from_facts(
             and abs(hit[0] - summed) < abs(hit[0] - summed - line[1])
         ):
             fx = fx_of(hit[1])
-            return (None, None) if fx is None else (hit[0] + fx, None)
+            if fx is None:
+                return None, FX_NOT_AUTHORITATIVE_CODE
+            return hit[0] + fx, None
         return hit[0], None
     for tag in EXCLUDING_FX_TAGS:
         hit = span(by_key, tag)
@@ -255,7 +270,7 @@ def net_change_from_facts(
             return value, None
         break
     if any(span(seen, t) is not None for t in INCLUDING_FX_TAGS):
-        return None, None
+        return None, NOT_AUTHORITATIVE_CODE
     printed = any(v and t in fx_tags and e == end for (t, _, e, _), v in every.items())
     return summed, EXCLUDES_FX_BADGE if printed else None
 
@@ -268,15 +283,18 @@ def net_change(
     facts: list[tuple],
     fiscal_period: str,
 ) -> tuple[Decimal | None, str | None]:
-    """(value, badge) of a net_change_in_cash cell whose three sections sum to `summed`; value None: held. The
-    resolver's printed line is the filing's own face figure; it stands when its sections are the served ones, each
-    rounded at most to the unit of the served sum."""
+    """(value, badge) of a net_change_in_cash cell whose three sections sum to `summed`; value None: held, the second
+    element the hold code. The resolver's printed line is the filing's own face figure; it stands when its sections are
+    the served ones, each rounded at most to the unit of the served sum. Its badge cites the FSN face line."""
     if fiscal_period == "FY":
-        for year_end, (value, sections) in source.printed.items():
+        for year_end, code in source.printed_hold.items():
+            if _near(year_end, end):
+                return None, code
+        for year_end, (value, sections, line) in source.printed.items():
             if _near(year_end, end) and abs(sections - summed) * 2 <= 3 * _rounding(
                 summed
             ):
-                return value, None
+                return value, CITED_BADGE + line
     return net_change_from_facts(facts, start, end, summed)
 
 
