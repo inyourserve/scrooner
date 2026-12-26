@@ -559,10 +559,13 @@ def certified_guard_cmd(
         None, "--report", help="Regression report csv (written only on a regression)."
     ),
 ) -> None:
-    """Exit 1 when a certified cell (PROVEN/REASON/DERIVED) left those classes or changed its shown_value."""
+    """Exit 1 when a certified cell (PROVEN/REASON/DERIVED) whose certificate still stands left those classes or changed
+    its shown_value. Reads the database for the standing cells."""
     from scrooner_pipeline.mapper import certified_guard as cg
 
-    regs = cg.guard(company_id, certified_csv, coverage_csv, report)
+    with get_connection() as conn:
+        held = cg.held_cells(conn, company_id)
+    regs = cg.guard(company_id, certified_csv, coverage_csv, report, held)
     if regs:
         typer.echo(
             f"certified-guard: REGRESSED {len(regs)} cells of company {company_id}"
@@ -575,7 +578,9 @@ def certified_guard_cmd(
                 f"reason_code={r['reason_code']} checks={r['proof_verdict']}/{r['verdict']}"
             )
         raise typer.Exit(1)
-    typer.echo(f"certified-guard: company {company_id} holds every certified cell")
+    typer.echo(
+        f"certified-guard: company {company_id} holds every certified cell ({len(held)} held)"
+    )
 
 
 @app.command("restore-before-image")

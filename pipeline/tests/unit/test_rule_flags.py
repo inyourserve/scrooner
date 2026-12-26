@@ -139,6 +139,14 @@ def test_recompute_workflow_has_the_rules_input_and_validates_it_in_every_job():
                 other.name
             )
             text = text.replace(READING_DRY_RUN, "")
+            if other.name == "pipeline-recalc.yml":
+                # founder 2026-12-26: the drain PLAN runs the selector as top100_flow.sh does; its step has no --apply,
+                # so every company is rolled back. Exactly one such line, inside that step, plus the hand-off switch.
+                drain = text.split("- name: Drain plan", 1)[1].split("- name: Resolver", 1)[0]
+                flag = '          SCROONER_RULES_ENABLED: "company_tag_map.select@1"\n'
+                assert text.count(flag) == 1 and flag in drain
+                assert not re.search(r"(?m)^[^#]*\s--apply", drain)
+                text = switch.sub("", text.replace(flag, ""))
             if other.name in writers:
                 text = switch.sub("", text)
             assert "SCROONER_RULES" not in text, other.name

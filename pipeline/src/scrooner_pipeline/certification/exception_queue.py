@@ -206,14 +206,45 @@ def registry_rows(root: Path = ROOT) -> list[Row]:
     return out
 
 
+_SCOPE = re.compile(r"^- withdrawal scope: `(cells|company|none)`$", re.MULTILINE)
+_REASON = re.compile(r"^- withdrawal reason: `([a-z_]+)`", re.MULTILINE)
+_CELL = re.compile(
+    r"^- withdraw cell: `([a-z0-9_]+)\|(\d{4}-\d{2}-\d{2})\|([A-Z]+)`$", re.MULTILINE
+)
+
+
+def certified_sha(path: Path, text: str) -> str:
+    hit = _CERTIFIED_SHA.search(text)
+    if hit is None:
+        raise ValueError(f"{path}: no certified coverage sha256 line")
+    return hit[1]
+
+
+def parse_withdrawal(text: str) -> tuple[str, str, list[tuple[str, str, str]]] | None:
+    """(scope, reason, cells) of a regression file; None for one written before per-cell withdrawal (whole company)."""
+    scope = _SCOPE.search(text)
+    if scope is None:
+        return None
+    reason, cells = _REASON.search(text), _CELL.findall(text)
+    if reason is None or (scope[1] == "cells") != bool(cells):
+        raise ValueError(f"regression file: scope {scope[1]} with {len(cells)} cells")
+    return scope[1], reason[1], cells
+
+
 def regression_rows(root: Path = ROOT) -> list[Row]:
     """One CERT_WITHDRAWAL row per ticker whose weekly re-check regression still stands: the registry's latest row is a
-    PASS on the certified sha the file names, dated no later than the file. A new verdict or a new certificate ends it."""
+    PASS on the certified sha the file names, dated no later than the file. A new verdict or a new certificate ends it.
+    A certificate withdrawn whole before per-cell withdrawal (a file of this sha with no scope line) keeps that row:
+    it is not restored and gets no second one."""
     latest_file: dict[str, tuple[str, Path]] = {}
+    legacy: dict[tuple[str, str], Path] = {}
     for f in sorted((root / REGRESSIONS).glob("*.md")):
         m = _REGRESSION_FILE.fullmatch(f.name)
         if m:
             latest_file[m[1]] = (m[2], f)  # sorted by name: the later date wins
+            text = f.read_text(encoding="utf-8")
+            if parse_withdrawal(text) is None:
+                legacy[(m[1], certified_sha(f, text))] = f
     if not latest_file:
         return []
     registry = registry_check.latest_registry(
@@ -221,28 +252,40 @@ def regression_rows(root: Path = ROOT) -> list[Row]:
     )
     out = []
     for t, (day, f) in sorted(latest_file.items()):
-        hit = _CERTIFIED_SHA.search(f.read_text(encoding="utf-8"))
-        if hit is None:
-            raise ValueError(f"{f}: no certified coverage sha256 line")
+        text = f.read_text(encoding="utf-8")
+        sha = certified_sha(f, text)
+        plan = parse_withdrawal(text)
         reg = registry.get(t)
         if (
             reg is None
             or reg["verdict"].strip().upper() != "PASS"
-            or reg["coverage_sha256"].strip() != hit[1]
+            or reg["coverage_sha256"].strip() != sha
             or day < reg["date"]
         ):
             continue
+        reason, affected = "RECHECK_REGRESSION", 1
+        done = "the whole certificate withdrawn"
+        if (t, sha) in legacy:
+            f = legacy[(t, sha)]
+        elif plan is not None:
+            scope, reason, cells = plan
+            if scope == "cells":
+                affected, done = len(cells), f"{len(cells)} cell(s) withdrawn"
+            elif scope == "none":
+                affected = len(registry_check.UNCOVERED_CELL.findall(text))
+                done = f"{affected} shown cell(s) without a certificate, none withdrawn"
         rel = f"{REGRESSIONS}/{f.name}"
         out.append(
             Row(
-                idempotency_key=f"CERT_WITHDRAWAL|{t}|RECHECK_REGRESSION|{hit[1]}",
+                idempotency_key=f"CERT_WITHDRAWAL|{t}|{reason}|{sha}",
                 kind="CENSUS_FAIL",
-                cell_key=f"{t}|RECHECK_REGRESSION",
-                root_cause_family="cert_withdrawal:RECHECK_REGRESSION",
+                cell_key=f"{t}|{reason}",
+                root_cause_family=f"cert_withdrawal:{reason}",
+                cells_affected=affected,
                 owner_lane="approver",
                 ticker=t,
-                detail=f"weekly certified re-check {day}: the certified company no longer passes",
-                source_sha=hit[1],
+                detail=f"weekly certified re-check {day}: {reason}, {done}",
+                source_sha=sha,
                 source_path=rel,
                 evidence_locator=rel,
                 judge_version=RECHECK_JUDGE,

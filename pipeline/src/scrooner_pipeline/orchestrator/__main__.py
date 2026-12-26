@@ -574,7 +574,7 @@ def cmd_report(a, conn) -> int:
         f"awaiting first annual {c['awaiting_first_annual']}, excluded {c['excluded']})"
     )
     print(
-        f"partially certified companies: {c['partial']} (some cell certificates withdrawn, not counted as certified)"
+        f"partially certified companies: {c['partial']} (some cell certificates withdrawn or shown cells uncovered, not counted as certified)"
     )
     print(
         f"withdrawn companies: {c['withdrawn']} (every cell certificate withdrawn; awaiting re-certification)"

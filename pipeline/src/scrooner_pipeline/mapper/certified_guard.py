@@ -1,7 +1,8 @@
 """Regression guard for CERTIFIED companies and the before-image restore the flow uses to hold them.
 
 certified-guard: the new coverage rows of a company are compared with its certified coverage file, keyed
-(data_point, fiscal_year). A certified cell (class PROVEN / REASON / DERIVED) regresses when it is missing from the
+(data_point, fiscal_year), for the cells whose certificate still stands (certification/cert_state.py): a withdrawn cell
+may change. A held cell (class PROVEN / REASON / DERIVED) regresses when it is missing from the
 new rows, leaves those classes, or its shown_value changes. The regression report carries the cause (class,
 reason_code, reason, proof checks).
 
@@ -21,7 +22,12 @@ from typing import Any
 
 import psycopg
 
+from scrooner_pipeline.certification.cert_state import (
+    certificate_states,
+    pass_coverage,
+)
 from scrooner_pipeline.certification.display_cert import quarter_grain_of
+from scrooner_pipeline.common.verifier_verdicts import CERT_REGISTRY
 
 OK_CLASSES = ("PROVEN", "REASON", "DERIVED")
 REPORT_COLUMNS = [
@@ -45,18 +51,28 @@ BEFORE_TABLES = (
 )
 
 
-def is_certified(ticker: str, registry: Path | None = None) -> bool:
-    """The guard's one test of "certified": the company's LATEST approvals/registry.csv verdict is PASS, the same rule
-    as the coverage summary's verifier_certified (top100_coverage.load_verifier_verdicts) and the canary's "certified".
-    A certificate md alone is not enough: a superseded pre-registry certificate (MSFT-certificate-2026-11-14) or one
-    whose latest registry verdict is FAIL (BA, MO) must not hold the company and restore its rows (canary 2026-12-05
-    8a42f6a88e90: MSFT HELD_CERTIFIED while certified no -> no)."""
-    from scrooner_pipeline.mapper.top100_coverage import (
-        CERT_REGISTRY,
-        load_verifier_verdicts,
-    )
+def held_cells(
+    conn: psycopg.Connection, company_id: int, registry: Path | None = None
+) -> frozenset[tuple[str, str]]:
+    """(data_point, fiscal_year) of the company's cells the guard holds: those of its standing certificate that are not
+    withdrawn (cert_state, the rule of the report headline). Empty without a latest PASS, without a certificate matching
+    it, or with every cell withdrawn. A certificate md alone is not enough (MSFT canary false hold 2026-12-05)."""
+    row = conn.execute(
+        "select primary_ticker from core.company where id = %s", (company_id,)
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"no company {company_id}")  # the flow fails closed
+    coverage = pass_coverage(registry or CERT_REGISTRY).get((row[0] or "").upper())
+    if coverage is None:
+        return frozenset()
+    return certificate_states(conn, {company_id: coverage})[company_id].held
 
-    return load_verifier_verdicts(registry or CERT_REGISTRY).get(ticker) == "PASS"
+
+def is_certified(
+    conn: psycopg.Connection, company_id: int, registry: Path | None = None
+) -> bool:
+    """True when the guard holds at least one cell of the company."""
+    return bool(held_cells(conn, company_id, registry))
 
 
 class _Rollback(Exception):
@@ -121,9 +137,18 @@ def compare(certified: dict, new: dict) -> list[dict[str, str]]:
 
 
 def guard(
-    company_id: int, certified_csv: Path, coverage_csv: Path, report: Path | None
+    company_id: int,
+    certified_csv: Path,
+    coverage_csv: Path,
+    report: Path | None,
+    held: frozenset[tuple[str, str]],
 ) -> list[dict[str, str]]:
-    regs = compare(_read(certified_csv, company_id), _read(coverage_csv, company_id))
+    """held: held_cells(); only those keys of the certified file are compared."""
+    certified = _read(certified_csv, company_id)
+    regs = compare(
+        {k: v for k, v in certified.items() if k in held},
+        _read(coverage_csv, company_id),
+    )
     if regs and report is not None:
         report.parent.mkdir(parents=True, exist_ok=True)
         with report.open("w", newline="") as fh:
