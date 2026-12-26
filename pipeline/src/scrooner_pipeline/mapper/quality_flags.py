@@ -60,7 +60,10 @@ def _load_concept_ids(conn: psycopg.Connection) -> dict[str, int]:
 
 
 def _load_fy_facts(
-    conn: psycopg.Connection, company_id: int, concept_ids: dict[str, int]
+    conn: psycopg.Connection,
+    company_id: int,
+    concept_ids: dict[str, int],
+    source_ids: dict[tuple[str, int], list[int]] | None = None,
 ) -> dict[str, dict[int, Decimal]]:
     """concept_name -> {fiscal_year: value}, FY periods only -- same
     shape as quality_score.py's own loader, kept separate here rather
@@ -69,7 +72,7 @@ def _load_fy_facts(
     with conn.cursor() as cur:
         cur.execute(
             f"""
-            select cf.canonical_concept_id, p.fiscal_year, cf.value
+            select cf.canonical_concept_id, p.fiscal_year, cf.value, cf.source_fact_ids
             from {shown_source.fact_relation()} cf
             join core.period p on p.id = cf.period_id
             where cf.company_id = %s{shown_source.value_filter()} and cf.canonical_concept_id = any(%s) and p.fiscal_period = 'FY'
@@ -77,9 +80,11 @@ def _load_fy_facts(
             (company_id, list(concept_ids.values())),
         )
         result: dict[str, dict[int, Decimal]] = {name: {} for name in concept_ids}
-        for concept_id, fiscal_year, value in cur.fetchall():
+        for concept_id, fiscal_year, value, *lineage in cur.fetchall():
             if fiscal_year is not None and value is not None:
                 result[id_to_name[concept_id]][fiscal_year] = value
+                if source_ids is not None and lineage:
+                    source_ids[(id_to_name[concept_id], fiscal_year)] = lineage[0] or []
     return result
 
 
@@ -107,15 +112,18 @@ def _fcf_beats_net_income(
     cfo: Decimal,
     capex: Decimal,
     net_income: Decimal,
+    capex_fact_ids: list[int] | None = None,
 ) -> tuple[Decimal | None, str | None]:
     """fcf against net income on the same perimeter: continuing fcf is compared with continuing income."""
-    choice = perimeter.fcf(facts, start, end, cfo, capex)
+    choice = perimeter.fcf(facts, start, end, cfo, capex, capex_fact_ids or ())
     if choice.reason:
         return None, choice.reason
     if choice.badge == perimeter.CONTINUING_BADGE:
-        continuing = facts.continuing_income(start, end)
+        continuing = facts.continuing_income(
+            start, end
+        ) or facts.derived_continuing_income(start, end)
         if continuing is None:
-            return None, "perimeter_unproven:no_continuing_income"
+            return None, perimeter.NO_CONTINUING_INCOME
         net_income = continuing.value
     cfo, capex = choice.values
     return Decimal(1) if cfo - capex > net_income else Decimal(0), None
@@ -153,7 +161,8 @@ def calculate_quality_flags_for_company(
     concept_ids: dict[str, int],
 ) -> dict:
     cash_facts: perimeter.Facts | None = None
-    facts = _load_fy_facts(conn, company_id, concept_ids)
+    source_ids: dict[tuple[str, int], list[int]] = {}
+    facts = _load_fy_facts(conn, company_id, concept_ids, source_ids)
     all_years = sorted(set().union(*(facts[name].keys() for name in facts)))
 
     rows: list[dict] = []
@@ -204,6 +213,7 @@ def calculate_quality_flags_for_company(
                     facts["cfo"][fy],
                     facts["capex"][fy],
                     facts["net_income"][fy],
+                    source_ids.get(("capex", fy)),
                 )
                 rows.append(
                     _row(

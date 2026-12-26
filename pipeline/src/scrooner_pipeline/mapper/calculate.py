@@ -654,7 +654,9 @@ def calculate_for_company(
                     served = [v for vs in values_by_role.values() for v in vs]
                     if shown_path and any(v not in served for v in choice.values):
                         # the other perimeter's figure is not a shown-and-proven cell
-                        choice = perimeter.Choice(reason="input_not_served:perimeter")
+                        choice = perimeter.Choice(
+                            reason=perimeter.unverified("perimeter_input_not_served")
+                        )
                     else:
                         badge = choice.badge
                         source_fact_ids.extend(

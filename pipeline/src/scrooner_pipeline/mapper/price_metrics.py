@@ -271,7 +271,7 @@ def _fcf_window(
             out[key] = (choice.values[0], list(choice.fact_ids))
             if choice.values[1] != capex[key][0]:
                 # the window's capex is summed apart; a printed discontinued amount is not added there
-                return cfo, None, "perimeter_unproven:discontinued_capex_in_window"
+                return cfo, None, perimeter.unverified("discontinued_capex_in_window")
     if len(badges) > 1:
         return cfo, None, perimeter.MIXED_WINDOW
     return out, next(iter(badges), None), None

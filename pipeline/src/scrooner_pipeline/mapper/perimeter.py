@@ -6,7 +6,7 @@ which figures go together; none of them picks its own. Python only: there is no 
 Item 6, no mixed perimeters. A company with discontinued operations prints cash from operations for continuing operations
 and, apart, for discontinued operations. When it prints capex only for continuing operations, fcf is continuing cfo minus
 that capex (badge CONTINUING_BADGE). ocf_to_net_income pairs total cfo with total net income. Where the filings do not let us say which perimeter a figure is on, the metric is
-blank with a `perimeter_unproven:` reason, never a guess.
+blank with a `not_verified:` reason code, never a guess.
 
 Item 7: net change in cash is the filing's printed line, exchange-rate effect included, when it reconciles; without it,
 cfo + cfi + cff + that effect. Whether there is an exchange-rate line, and whether capex sits under continuing
