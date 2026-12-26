@@ -4102,27 +4102,45 @@ def test_stale_rule_companies_read_in_chunks_equal_the_one_statement_scan(
     assert usage.open_verdict_companies() == opened and len(opened) > 2
 
 
-def test_db_rule_usage_reads_cell_proof_in_chunks_and_not_at_all_for_a_rules_file(
-    lake, monkeypatch
-):
-    """A '*' rules-file event scanned all of cell_proof in one statement under 120 s. Mutations: drop the RULE_FILE skip;
-    stop after the first chunk; drop the company_tag_map read."""
+def _rule_usage_tables(lake):
+    """cell_proof for companies 101-106, company_tag_map naming 'perimeter' on 107 (and a file name, never recorded live)."""
     lake.execute("create schema if not exists analytics")
     lake.execute(
         "create table analytics.cell_proof (id bigserial primary key, company_id bigint, checks jsonb);"
         "create table analytics.company_tag_map (company_id bigint, rule_id text);"
     )
     lake.execute(
-        "insert into core.company (id, cik) select n, 'c' || n from generate_series(101, 107) n"
+        "insert into core.company (id, cik) select n, '900' || n from generate_series(101, 107) n"
     )
     for n in range(101, 107):
         lake.execute(
             "insert into analytics.cell_proof (company_id, checks) values (%s, %s::jsonb)",
             (n, json.dumps({"rules": {"perimeter": 1} if n % 2 else {"other": 1}})),
         )
-    lake.execute(
-        "insert into analytics.company_tag_map values (107, 'perimeter'), (102, 'roles.csv')"
-    )
+    lake.execute("insert into analytics.company_tag_map values (107, 'perimeter')")
+
+
+class _Spy:
+    """The connection, recording every statement."""
+
+    def __init__(self, conn, seen):
+        self.conn, self.seen = conn, seen
+
+    def execute(self, sql, params=None):
+        self.seen.append(sql)
+        return self.conn.execute(sql, params)
+
+    def __getattr__(self, name):
+        return getattr(self.conn, name)
+
+
+def test_db_rule_usage_reads_cell_proof_in_chunks_and_nothing_for_a_rules_file(
+    lake, monkeypatch
+):
+    """A '*' rules-file event scanned cell_proof, then company_tag_map (no rule_id index), once per file and both ran
+    into the statement_timeout. Mutations: drop the RULE_FILE return; stop after the first chunk; drop the
+    company_tag_map read."""
+    _rule_usage_tables(lake)
     old = """select distinct c.cik from analytics.cell_proof p join core.company c on c.id = p.company_id
              where p.checks->'rules' ? %s
              union
@@ -4130,21 +4148,43 @@ def test_db_rule_usage_reads_cell_proof_in_chunks_and_not_at_all_for_a_rules_fil
              where m.rule_id = %s"""
     monkeypatch.setattr(planner, "PROOF_CHUNK", 2)
     seen: list[str] = []
-
-    class Spy:
-        def execute(self, sql, params=None):
-            seen.append(sql)
-            return lake.execute(sql, params)
-
-    usage = planner.DbRuleUsage(Spy())
-    for rule in ("perimeter", "other", "roles.csv", "nobody@1"):
+    usage = planner.DbRuleUsage(_Spy(lake, seen))
+    for rule in ("perimeter", "other", "nobody@1"):
         same = sorted(r[0] for r in lake.execute(old, (rule, rule)).fetchall()) or None
         assert usage.companies(rule) == same
-    assert usage.companies("perimeter") == ["c101", "c103", "c105", "c107"]
+    assert usage.companies("perimeter") == ["900101", "900103", "900105", "900107"]
     seen.clear()
-    assert usage.companies("roles.csv") == ["c102"]
+    assert usage.companies("roles.csv") is None
     assert usage.companies("extract_families.txt") is None
-    assert not [q for q in seen if "cell_proof" in q]
+    assert not seen
+
+
+def test_a_plan_reads_company_tag_map_at_most_once(lake):
+    """Mutations: drop the cache; query per rule. A plan of rules-file events only reads it not at all."""
+    _rule_usage_tables(lake)
+    seen: list[str] = []
+    usage = planner.DbRuleUsage(_Spy(lake, seen))
+    for n, rule in enumerate(("roles.csv", "filing_read_cells.csv")):
+        store.emit_event(
+            lake,
+            cik="*",
+            cause="rule_version",
+            versions={"rule": rule, "range": str(n)},
+            source="git",
+        )
+    assert planner.plan_events(lake, usage).unscoped == 2
+    assert not [q for q in seen if "company_tag_map" in q]
+    for rule in ("perimeter", "other", "nobody@1"):
+        store.emit_event(
+            lake,
+            cik="*",
+            cause="rule_version",
+            versions={"rule": rule},
+            source="git",
+        )
+    report = planner.plan_events(lake, usage)
+    assert (report.events, report.unscoped) == (3, 1)
+    assert len([q for q in seen if "company_tag_map" in q]) == 1
 
 
 def test_a_failing_plan_events_still_sweeps_and_then_fails_the_plan(
