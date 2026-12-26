@@ -63,6 +63,8 @@ from scrooner_pipeline.common import instance_facts
 from scrooner_pipeline.mapper.per_share_scale import scale_error_cell_indexes
 from scrooner_pipeline.common.polarity import apply_polarity, flip_note
 from scrooner_pipeline.common.tag_aliases import with_aliases
+from scrooner_pipeline.common import company_rules
+from scrooner_pipeline.common.company_rules import parse_cell_holds
 from scrooner_pipeline.common.fsn_dates import era_holds, fsn_end_matches
 from scrooner_pipeline.common.rule_flags import ON, rule_mode
 from scrooner_pipeline.fsn_store.checks import tol_of
@@ -2064,6 +2066,59 @@ def one_cell_per_key(
     return [c for i, c in enumerate(cells) if i not in drop]
 
 
+def apply_cell_holds(
+    cells: list[dict],
+    stats: dict,
+    row: dict[str, str] | None,
+    periods: dict[int, tuple[date, date, str]],
+    concept_info: dict[int, tuple[str, str]],
+) -> None:
+    """The narrow per-cell holds of one company (company_rules.csv rule cell.hold): a listed cell whose value is not the
+    filing-checked one is not served; it gets a defect blank with the row's reason code, so it stays OPEN. A cell that
+    already equals the filing-checked value is served (the hold releases itself once the mapper is right). Pure."""
+    if row is None:
+        return
+    holds = {(n, g, e): v for n, g, e, v in parse_cell_holds(row["value"])}
+    keep: list[dict] = []
+    for c in cells:
+        start, end, ptype = periods[c["period_id"]]
+        grain = _grain(start, end, ptype)
+        name = concept_info[c["canonical_concept_id"]][0]
+        checked = holds.get((name, grain, end))
+        if checked is None or c["value"] == checked:
+            keep.append(c)
+            continue
+        key = (c["canonical_concept_id"], c["period_id"])
+        stats["held"].append(
+            {
+                "canonical_concept_id": key[0],
+                "period_id": key[1],
+                "reason": row["reason"],
+            }
+        )
+        stats["blanks"] = [
+            b
+            for b in stats["blanks"]
+            if (b.get("canonical_concept_id"), b.get("period_id")) != key
+        ] + [
+            {
+                "canonical_concept_id": key[0],
+                "concept_name": name,
+                "period_id": key[1],
+                "state": "defect",
+                "defect_class": "guard_hidden",
+                "owner": "data_engineer_l1",
+                "reason_code": row["reason"],
+                "reason": f"value {c['value']} differs from the filing-checked {checked}: held. {row['evidence']}",
+                "rule_id": RULE_ID,
+                "period_start": start,
+                "period_end": end,
+                "grain": grain,
+            }
+        ]
+    cells[:] = keep
+
+
 def resolve_for_company(
     conn: psycopg.Connection,
     company_id: int,
@@ -2200,6 +2255,9 @@ def resolve_for_company(
     stats["structural_direct_rejected"] = dstats["rejected"]
     stats["structural_direct_no_claim_row"] = dstats["no_claim_row"]
     sd.apply_direct(conn, cells, stats, direct, dstats.get("refuted_reasons"))
+    # before the derived steps, so no quarter or derived cell is computed from a held value (and again after them)
+    cell_hold = company_rules.rows("cell.hold").get((crow[0] or "") if crow else "")
+    apply_cell_holds(cells, stats, cell_hold, periods, concept_info)
 
     from scrooner_pipeline.mapper.derived_cells import (
         add_derived_cells,
@@ -2267,6 +2325,7 @@ def resolve_for_company(
     from scrooner_pipeline.mapper import cell_rules as _cr
 
     cells = _cr.authority_gate(conn, cells, stats)
+    apply_cell_holds(cells, stats, cell_hold, periods, concept_info)
     _blank_keys = {
         (b.get("canonical_concept_id"), b.get("period_id")) for b in stats["blanks"]
     }

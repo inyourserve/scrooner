@@ -15,7 +15,7 @@
 `dry_run` items run no stage that writes: stages 1 and 3 are skipped with the reason, nothing is filed.
 Exit codes of top100_flow.sh: 11 docmap-load, 12 structural-load, 21 tagmap-plan, 22 tagmap-plan rolled back a company
 (its "<cid>: ERROR" line: nothing written; stage 3); 31 proof, 41 era-guard
-(stage 4); 2 no worktree, 13 no-filing check, 90 zstd missing (permanent).
+(stage 4); 2 no worktree, 13 no-filing check, 17 coverage preflight refused (nothing written), 90 zstd missing (permanent).
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from scrooner_pipeline.common.rule_flags import rule_enabled
 from scrooner_pipeline.fsn_store import expectation
 from scrooner_pipeline.mapper.shown_source import SHOWN_CELL_PATH_RULE
 
-from . import cohort
+from . import cohort, display_rebuild
 from .store import NO_ANNUAL, annual_ciks
 from .versions import detector_version
 from .worker import (
@@ -78,7 +78,12 @@ def _accessions(versions) -> set[str]:
 FLOW_STAGE = {11: 3, 12: 3, 21: 3, 22: 3, 31: 4, 41: 4}
 # a flow exit whose permanent error class is named (not exit_<n>): the exception queue groups by it
 FLOW_ERROR_CLASS = {16: "check_refresh_error", 22: "tagmap_plan_error"}
-FLOW_PERMANENT = {2: "no_worktree", 13: "no_filing_check_failed", 90: "zstd_missing"}
+FLOW_PERMANENT = {
+    2: "no_worktree",
+    13: "no_filing_check_failed",
+    17: "coverage_preflight_refused",
+    90: "zstd_missing",
+}
 
 
 def classify(code: int, tail: str, stage: int) -> Exception:
@@ -570,8 +575,26 @@ class FlowRunner:
             cwd=self.root,
         )
         if code != 0:
+            self._rebuild_after_flow(m)
             raise classify(code, tail, FLOW_STAGE.get(code, 3))
         return StageResult("done", {"log": str(log)})
+
+    def _rebuild_after_flow(self, m: cohort.Member) -> None:
+        """The flow rebuilds the display state itself on any exit; a flow killed on the stage timeout (or whose rebuild
+        failed) leaves its facts_dirty marker. Then rebuild here, else queue a proof_only re-run. Never replaces the flow's
+        own error."""
+        marker = self.root / f".runs/top100_flow/run_c{m.company_id}/facts_dirty"
+        if not marker.is_file():
+            return
+        try:
+            self.refresh_display(m)
+            marker.unlink()
+        except Exception as e:  # noqa: BLE001 - the flow's error is the one raised
+            print(
+                f"display rebuild after a failed flow failed for {m.company_id}: {e}",
+                flush=True,
+            )
+            display_rebuild.request(self.conn, [m.company_id])
 
     def _flow_line(self, company_id: int) -> str:
         f = self.root / ".runs/top100_flow/flow_results.tsv"

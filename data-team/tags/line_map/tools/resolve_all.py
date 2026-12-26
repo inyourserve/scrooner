@@ -277,7 +277,7 @@ def _total_tie(dp, facts, parts):
     return False
 
 
-def apply_latest_print(rows, compfacts, filings=()):
+def apply_latest_print(rows, compfacts, filings=(), only=None):
     """One vintage per year (Dhairya rulings 2026-11-17: IS 'one vintage per year, latest print' (Group B); CF 'flow_latest_print' (wave 2B/3A);
     BS 'bs_latest_print' (wave 2A); 'authoritative_copy_follows_line_role' (Group A 3); rounding (Group B): a served own cell takes the
     figure of the LATEST later 10-K that presents its period (flows: FY+2, else FY+1; instants: FY+1), recomputed the way THAT filing
@@ -287,6 +287,7 @@ def apply_latest_print(rows, compfacts, filings=()):
     X164 (AMD FY2021 cash flow: the FY2023 10-K column prints investing +686 and financing +1,895 with flipped signs): a later column
     whose sign error alone breaks its own printed totals yields to the latest earlier column that passes (common/column_tie); flag
     latest_column_fails_own_tie."""
+    from scrooner_pipeline.mapper import cell_rules
     served = ('mapped', 'component_sum', 'derived')
     face_loc = {}
     for f in filings:   # element -> its first face line in THAT filing (the locator cited for a later print)
@@ -295,6 +296,7 @@ def apply_latest_print(rows, compfacts, filings=()):
             q = x.split('|')
             if len(q) >= 9 and q[0] in ('IS', 'BS', 'CF', 'EQ', 'SE') and q[3] not in d: d[q[3]] = f"R{q[1]}.htm:{q[2]}"
     face_tags = face_loc
+    cf_faces = {f['a']: _cf_face(f) for f in filings}
     ties = {f['a']: parse_ties(f.get('ties')) for f in filings}   # X164: filing -> its cash-flow column checks
     face_stmts, rep_stmt, face_line = {}, {}, {}   # X163: accession -> element -> face statements; accession -> report -> statement; (acc, element, stmt) -> first line
     for f in filings:
@@ -322,6 +324,7 @@ def apply_latest_print(rows, compfacts, filings=()):
         q = 0 if dp in INSTANT_DPS else 4
         for r in [x for x in cand[(cik, dp)] if (x.get('column') or 'own') == 'own' or 'comparative_fill' in (x.get('flags') or '')]:
             if r['status'] not in served or r.get('value') in (None, '') or not parse(r): continue
+            if only is not None and id(r) not in only: continue
             pe = date.fromisoformat(str(r['period_end']))
             later = []
             for k in ((1,) if q == 0 else (2, 1)):
@@ -343,6 +346,9 @@ def apply_latest_print(rows, compfacts, filings=()):
             facts = collections.defaultdict(set)
             for t, qq, v, dd in standard_inputs._facts(compfacts.get(b['accession']), 4):
                 if dd == str(r['period_end']) and int(qq) == q: facts[t].add(D(v))
+            for t, vs in facts.items():   # X229: a narrative's rounded copy beside the precise figure is one value
+                fine = cell_rules.finest_print(vs) if len(vs) > 1 else None
+                if fine is not None: facts[t] = {fine}
             mine = parse(r)
             how = 'its own elements'; total_of_parts = line_renamed = False
             # 1. the same parts set (Group B): the own cell's elements and weights, read from the latest filing's column for the year
@@ -381,7 +387,19 @@ def apply_latest_print(rows, compfacts, filings=()):
             # 81,288 total became a part under a new Revenues total in the FY2023 10-K; same element, another line)
             # X173: an own equity cell read through a StockholdersEquity node that is total equity (equity_total_tag_misuse) never re-reads its
             # parts from a later column: the later filing may tag the same element as the parent line (XPO FY2015: 2,717.1 is already parent)
-            if c1full and mix_ok and 'equity_total_tag_misuse' not in (r.get('flags') or ''):
+            # X228: the later column's element that is our definition (recast, re-tag, section total as two lines)
+            recast = None
+            section = dp in cell_rules.SECTION_TOTALS and all(w == 1 for w, _, _, _ in mine)
+            if section or (len(mine) == 1 and r['status'] == 'mapped' and mine[0][0] == 1):
+                column_tags = {t for t, vs in facts.items() if len(vs) == 1}
+                if section:   # two parts are summed only when that filing's cash-flow statement prints them as two parts
+                    pos, _, arcs = cf_faces.get(b['accession'], ({}, {}, set()))
+                    if not cell_rules.section_parts_printed(dp, pos, arcs): column_tags.discard(cell_rules.SECTION_TOTALS[dp][2])
+                recast = cell_rules.recast_parts(dp, mine[0][1], {t for _, t, _, _ in (bparts or ())}, column_tags)
+            if recast:
+                parts = [(1, t, next(iter(facts[t])), 'R' if t in face_tags.get(b['accession'], {}) else 'NOTE') for t in recast[0]]
+                sgn, how = 1, f"the lines that are {dp} by our definition ({' + '.join(recast[0])})"
+            elif c1full and mix_ok and 'equity_total_tag_misuse' not in (r.get('flags') or ''):
                 parts, sgn = mine, 1
             elif tied is not None:
                 parts, sgn, how = tied, 1, 'the parts it prints on the same statement, tied to its own gross profit - operating income'
@@ -442,7 +460,7 @@ def apply_latest_print(rows, compfacts, filings=()):
             pol = POLARITY.get(dp)
             flip = bool(pol and pol['normalise'] == 'Y' and pol['sign'] == '+' and (r['status'] if own_parts else b['status']) == 'mapped' and new < 0)
             if flip: new = -new
-            if new == old: continue
+            if new == old and not (recast and recast[1]): continue   # a section total as two lines moves to that column even when it ties
             if line_renamed and (old == 0 or not D('0.5') <= new / old <= 2): continue   # another line's role, not a rename (PLD FY2017 development spend 1,606 vs capex 111)
             if not LP_PER_SHARE.search(dp) and (new != new.to_integral() or old != old.to_integral()): continue   # money only: a ratio fact under the element (LOW 0.0593) is not the figure
             split = None
@@ -453,13 +471,21 @@ def apply_latest_print(rows, compfacts, filings=()):
                 if (q_ >= D('1.4') and abs(q_ - n_) <= n_ * D('0.02')) or abs(q_ - D('1.5')) <= D('0.03'):
                     split = n_ if abs(q_ - n_) <= n_ * D('0.02') else D('1.5')
             u_new, u_old = _unit(new), _unit(old)
-            if u_new > u_old and abs(new - old) <= u_new / 2 * len(parts) and not total_of_parts: continue   # a total of other lines is not a rounded copy (AVGO FY2016 2,640 vs 763 + 1,873)   # a rounded later copy (each rounded part) never replaces a precise figure
+            # X230: a face figure at the statement's own scale is a restatement, not a rounded copy (PFE CFI 4,741 -> 4,740)
+            stmts_ = {s_ for _, t, _, l in parts if l.startswith('R') for s_ in face_stmts.get(b['accession'], {}).get(t.split('[')[0], ())}
+            restated = (all(l.startswith('R') for _, _, _, l in parts) and r['accession'] != b['accession'] and cell_rules.printed_at_statement_scale(
+                [v for t, vs in facts.items() if stmts_ & face_stmts.get(b['accession'], {}).get(t, set()) and 'Shares' not in t for v in vs], old))
+            if u_new > u_old and abs(new - old) <= u_new / 2 * len(parts) and not total_of_parts and not restated and not recast: continue   # a total of other lines is not a rounded copy (AVGO FY2016 2,640 vs 763 + 1,873)   # a rounded later copy (each rounded part) never replaces a precise figure
             fl = face_loc.get(b['accession'], {})
             loc = lambda t, l: f"{fl[t.split('[')[0]]}@{b['accession']}" if t.split('[')[0] in fl and l.startswith('R') else f"NOTE@{b['accession']}"   # the later filing's own line
-            r.update(status=r['status'] if own_parts else b['status'], value=new, tags=r.get('tags', '') if own_parts else b.get('tags', ''), accession=b['accession'], column='comparative',
+            status_ = r['status'] if own_parts else 'component_sum' if recast and len(parts) > 1 else 'mapped' if recast else b['status']
+            tags_ = r.get('tags', '') if own_parts else '+'.join(t for _, t, _, _ in parts) if recast else b.get('tags', '')
+            r.update(status=status_, value=new, tags=tags_, accession=b['accession'], column='comparative',
                      nodes='; '.join(f"{'-' if w < 0 else ''}{t}={next(iter(facts[t]))} [{loc(t, l)}]" for w, t, _, l in parts),
                      why=f"latest print: the FY+{k} 10-K {b['accession']} re-presents the year as {new} (own filing {old}), recomputed from {how}; one vintage per year (rulings 2026-11-17)" + (f"; {why_}" if rejected else ''))
             r['flags'] = ';'.join(x for x in (r.get('flags', ''), 'latest_print', 'split_adjusted' if split else '', 'polarity_flip' if flip else '') if x)
+            if recast:   # the badge is the recast's own: a sum moved to a column that prints the total is no longer a sum
+                r['flags'] = ';'.join([x for x in r['flags'].split(';') if x != cell_rules.SECTION_SUM_BADGE] + ([recast[1]] if recast[1] else []))
             if flip: r['why'] += f"; polarity: the later filing reports {-new} on an element of the opposite sign; {dp} is positive (rules/polarity.csv), value normalised"
             if split: r['why'] += f"; split_adjusted: the later print differs from the own print {old} by a {split}-for-1 split ratio"
     # Dhairya wave 4A (RTX FY2016-19, recast for the Otis / Carrier spin): a year whose latest-print revenue differs from its own print by
@@ -472,6 +498,44 @@ def apply_latest_print(rows, compfacts, filings=()):
             if (x['cik'], str(x['period_end'])) == k and 'latest_print' in (x.get('flags') or '') and 'definition_change' not in x['flags']:
                 x['flags'] += ';definition_change'
     return rows
+
+
+def _cf_face(f):
+    """(element -> (report, line), element -> own-column value, calc (parent, child) arcs) of one filing's cash-flow statement."""
+    pos, val = {}, {}
+    for x in (f.get('lines') or '').split('~'):
+        q = x.split('|')
+        if len(q) >= 9 and q[0] == 'CF' and q[3] not in pos:
+            pos[q[3]] = (int(q[1]), int(q[2]))
+            if q[8] not in ('', None): val[q[3]] = D(q[8])
+    arcs = {(q[1], q[2]) for q in (x.split('|') for x in (f.get('calc') or '').split('~')) if len(q) >= 4}
+    return pos, val, arcs
+
+
+def apply_own_section_totals(rows, filings):
+    """X228, the filing's own column: it prints continuing and discontinued and no total line (MRK FY2021 10-K R9: 13,122 and
+    987), so the section total is their sum. Runs before the latest print, which moves the cell to a later column that
+    prints both parts and keeps this sum when a later column lacks one."""
+    from scrooner_pipeline.mapper import cell_rules
+    faces = {f['a']: _cf_face(f) for f in filings}
+    for r in rows:
+        dp = r['data_point']
+        if dp not in cell_rules.SECTION_TOTALS or r.get('status') != 'mapped' or (r.get('column') or 'own') != 'own' or r['accession'] not in faces: continue
+        pos, val, arcs = faces[r['accession']]
+        total, cont, disc = cell_rules.SECTION_TOTALS[dp]
+        if not cell_rules.section_parts_printed(dp, pos, arcs) or cont not in val or disc not in val: continue
+        if not (r.get('nodes') or '').startswith(cont + '='): continue   # the served node is the continuing line: nothing else is widened
+        r.update(status='component_sum', value=val[cont] + val[disc], tags=f'{cont}+{disc}',
+                 nodes='; '.join(f"{t}={val[t]} [R{pos[t][0]}.htm:{pos[t][1]}]" for t in (cont, disc)),
+                 why=f"the cash-flow statement prints no total: continuing {val[cont]} plus discontinued {val[disc]} (X228)")
+        r['flags'] = ';'.join(x for x in (r.get('flags', ''), cell_rules.SECTION_SUM_BADGE) if x)
+    return rows
+
+
+def apply_badged_latest_print(rows, compfacts, filings, served_late):
+    """X87 for the lines served badged after the latest print ran (X133, X137, X143; `served_late` = id() of the rows that were
+    still `combined` then): JNJ FY2015 cf_ap_change -3 -> 287."""
+    return apply_latest_print(rows, compfacts, filings, only={id(r) for r in rows if id(r) in served_late and r.get('status') == 'mapped'})
 
 
 BRIDGE_DPS = ('gross_profit', 'operating_income', 'operating_expenses', 'other_income_expense_net', 'interest_expense', 'interest_income', 'income_before_tax')
@@ -1317,6 +1381,83 @@ def apply_other_income_split(rows, filings, notefacts):
                 x.update(status='mapped', value=abs(v), tags=c, nodes=f"{c}={v} [NOTE]",
                          why=f"the interest part of '{tag}' as its calc breakdown in the filing names it (ruling 2026-11-16: the combined line split)")
                 x['flags'] = ';'.join(y for y in (x.get('flags', ''), 'interest_split') if y)
+    return rows
+
+
+_II_ELEMENT = lambda t: bool(t) and ((PURE_II.match(t) and not NET_II.match(t)) or t == 'InvestmentIncomeInterestAndDividend')
+
+
+COMBINED_II_ELEMENTS = ('InterestAndOtherIncome', 'InterestAndOtherNet', 'InterestAndOtherIncomeExpenseNet', 'InterestAndDividendIncomeOperating')   # an element that names interest AND other: never proof of interest only
+
+
+def apply_interest_split_step(rows, filings=(), notefacts=None):
+    """X218 (Dhairya ruling 2026-12-25; consistent with X214, a pure source replaces a combined line, and the TKR ruling, other
+    income is the non-interest lines between OI and pretax): registry order for other_income_expense_net. When the filing splits
+    interest income out of the printed combined line (note or face) and pretax - OI + IE - II ties to that split, the formula
+    step goes ahead of the printed combined line, badged INTEREST_SPLIT_BADGE; with no split the printed line stays, badged
+    COMBINED_INTEREST_BADGE. Two inputs: (a) a line already split (flag interest_split): value unchanged, the badge names the
+    step; (b) a line served or held whole as combined beside an interest_income cell the same filing serves from another element:
+    served ex-interest (never over a reviewed filing read; never when interest expense is only a note fact, which would sit
+    inside the line unsplit). For (b) the interest income must be inside the line: the line's label says interest or other (never
+    'Gain on sale of business', HUM FY2015), and the face prints neither that element nor that amount (HUM FY2015/FY2021 'Investment
+    income' is a revenue line); without the filing's face only a label naming interest is enough. Runs last: the badge is judged on
+    the cells as served."""
+    from scrooner_pipeline.mapper import cell_rules
+    F = {f['a']: f for f in filings}
+    by = {(r.get('ticker'), str(r.get('cik')), str(r['period_end']), r['data_point']): r for r in rows if (r.get('column') or 'own') == 'own'}
+    for r in rows:
+        if r['data_point'] != 'other_income_expense_net': continue
+        flags = [x for x in (r.get('flags') or '').split(';') if x]
+        # the earlier label of the combined step (reviewed reads carry it)
+        flags = [cell_rules.COMBINED_INTEREST_BADGE if x == 'combined:interest income' else x for x in flags]
+        r['flags'] = ';'.join(flags)
+        if (r.get('column') or 'own') != 'own' or r['status'] not in ('mapped', 'component_sum', 'combined'): continue
+        key = (r.get('ticker'), str(r.get('cik')), str(r['period_end']))
+        pt, oi, ie, ii = (by.get(key + (k,)) for k in ('income_before_tax', 'operating_income', 'interest_expense', 'interest_income'))
+        val = lambda x: D(x['value']) if x is not None and x.get('status') in ('mapped', 'component_sum') and x.get('value') not in (None, '') else None
+        if val(pt) is None or val(oi) is None: continue
+        iev = val(ie) if val(ie) is not None else (D(0) if ie is None or ie.get('status') == 'not_presented' else None)
+        if iev is None: continue
+        parts = _split_parts((r.get('nodes') or '').split(' | why')[0].strip())
+        m = [re.match(r'^(-?)(\w+)=(-?[\d.]+) \[([^\]]+)\]$', p.strip()) for p in parts]
+        if not m or not all(m): continue
+        if 'interest_split' in flags:
+            inc = [D(x.group(3)) for x in m[1:] if x.group(1) and _II_ELEMENT(x.group(2))]
+            v = val(r)
+            if len(inc) != 1 or not inc[0] or v is None: continue
+            if abs(val(pt) - val(oi) + abs(iev) - abs(inc[0]) - v) > tol(val(pt), val(oi), iev, inc[0], v): continue
+        else:
+            label = _combined_line_label(r)
+            if not (cell_rules.COMBINED_INTEREST_BADGE in flags or (r['status'] == 'combined' and cell_rules.names_interest(label))): continue
+            if len(m) != 1 or 'filing_read' in flags or val(ii) is None or not val(ii): continue
+            if ii.get('accession') != r['accession'] or pt.get('accession') != r['accession'] or oi.get('accession') != r['accession']: continue
+            if val(ie) is not None and '[NOTE]' in (ie.get('nodes') or ''): continue
+            line, ii_nodes = m[0], [re.match(r'^-?(\w+)(?:\[[^\]]*\])?=', p.strip()) for p in _split_parts((ii.get('nodes') or '').split(' | why')[0].strip())]
+            if len(ii_nodes) != 1 or not ii_nodes[0] or not _II_ELEMENT(ii_nodes[0].group(1)) or ii_nodes[0].group(1) == line.group(2): continue
+            fact = D(line.group(3))
+            if notefacts:
+                # Ritwik 2026-12-26 (WMS FY2026): the interest amount must be interest only. The same amount also tagged with a combined
+                # 'interest and other' element (WMS 25,000,000 = InterestIncomeOther and InterestAndOtherIncome, a round note figure) is not shown
+                # to be interest only: the printed line stays, badged combined
+                nf = note_facts(notefacts.get(r['accession']))
+                if any(nf.get((t, 4)) is not None and abs(D(str(nf[(t, 4)]))) == abs(val(ii)) for t in COMBINED_II_ELEMENTS): continue
+            if not (cell_rules.names_interest(label) or re.search(r'(?i)\bother\b', label)): continue
+            if r['accession'] in F:
+                if any(l['tag'] == ii_nodes[0].group(1) or (l['val'] is not None and abs(l['val']) == abs(val(ii))) for l in face(parse(F[r['accession']])[0], 'IS')): continue
+            elif not cell_rules.names_interest(label): continue
+            served = val(r)
+            shown = served if served is not None else fact
+            got = cell_rules.split_from_combined_line(val(pt), val(oi), iev, val(ii), shown, tol(val(pt), val(oi), iev, val(ii), shown))
+            if got is None or (served is not None and got[1] != 1): continue   # a served line's sign is proven; the split never flips it
+            v, sign = got
+            signed = got[1] * shown
+            sg = '' if signed == fact else '-'
+            amt = abs(val(ii))
+            ii_tag = ii_nodes[0].group(1)
+            r.update(status='component_sum', value=v, tags=f"{line.group(2)}+{ii_tag}",
+                     nodes=f"{sg}{line.group(2)}={line.group(3)} [{line.group(4)}]; -{ii_tag}={standard_inputs._plain(amt)} [NOTE]",
+                     why=f"X218: '{label}' holds interest income, which this filing splits out ({ii_tag}); pretax - OI + IE - II ties to the line less that part (ruling 2026-12-25)")
+        r['flags'] = ';'.join([x for x in flags if x != cell_rules.COMBINED_INTEREST_BADGE and not x.startswith('derived:')] + [cell_rules.INTEREST_SPLIT_BADGE])
     return rows
 
 
@@ -2861,7 +3002,7 @@ def apply_combined_working_capital_change(rows):
 #     (X130): never when the same filing's interest_income row serves that element.
 #   dividends_paid: a combined row flagged dividends_incl_preferred whose first node is the printed PaymentsOfDividends financing
 #     line is served as that line (the preferred node is evidence only).
-# The only_combined flags are dropped and the registry's combined step is the flag (other income: 'combined:interest income';
+# The only_combined flags are dropped and the registry's combined step is the flag (other income: 'combined:includes interest income';
 # dividends: combined:<printed label>).
 _OI_BAND_LB = re.compile(r'\binterest\b.*\bother\b|\bother\b.*\binterest\b', re.I)
 _ONE_LINE = re.compile(r'^(-?)(\w+)=(-?[\d.]+) \[(R\d+\.htm(?::\d+)?)\]$')
@@ -3226,6 +3367,9 @@ def apply_combined_badged_lines(rows, filings):
     F = {f['a']: f for f in filings}
     taken = {(r['accession'], r.get('column') or 'own', t): r['data_point'] for r in rows if r.get('status') in ('mapped', 'component_sum')
              for t in _whole_line_tags(r)}
+    from scrooner_pipeline.mapper import cell_rules
+    band = {(r.get('cik'), str(r.get('period_end'))): set(_NODE_TAGS.findall((r.get('nodes') or '').split(' | why')[0])) for r in rows
+            if r['data_point'] == 'other_income_expense_net' and r.get('status') in ('mapped', 'component_sum')}
     for r in rows:
         dp = r['data_point']
         if r.get('status') != 'combined' or dp not in eligible or (r.get('column') or 'own') != 'own' or r['accession'] not in F: continue
@@ -3239,6 +3383,9 @@ def apply_combined_badged_lines(rows, filings):
         if not label: continue
         v = -num if neg else num
         if not dp.endswith('_change') and v <= 0: continue
+        if dp == 'interest_income' and cell_rules.interest_income_held_by_band(label, tag, band.get((r.get('cik'), str(r.get('period_end'))), ())):
+            r['why'] = (r.get('why') or '') + f" | X231: '{label}' does not say interest and other_income_expense_net counts it; it is not served twice"
+            continue
         if expense_line_for_income_role(dp, label):   # X146: 'Interest expense - net' is no interest income (LIN FY2014-18)
             r['why'] = (r.get('why') or '') + f" | X146: '{label}' names an expense only; it never serves {dp}"
             r['flags'] = ';'.join(x for x in ((r.get('flags') or ''), 'label_direction') if x)
@@ -3839,12 +3986,14 @@ if __name__ == '__main__':
     rows = apply_opex_combined_total_less_cor(rows, filings)   # X117
     rows = apply_bank_cash(rows, notefacts, compfacts, filings)
     rows = apply_lease_latest_print(rows, compfacts, filings)
+    rows = apply_own_section_totals(rows, filings)   # X228
     rows = apply_latest_print(rows, compfacts, filings)
     SPLITS = split_events(rows, filings, notefacts, compfacts)   # X142: from the latest-print pairs, before any later pass rewrites them
     rows = apply_amort_finer_print(rows, compfacts)   # X116
     rows = apply_rounded_share_count(rows, memberfacts)   # X111
     rows = apply_per_share_scale_guard(rows)   # X128
     rows = apply_one_line_one_data_point(rows, filings)   # X130 (P07)
+    still_combined = {id(r) for r in rows if r.get('status') == 'combined' and r['data_point'] in CF_WC}
     rows = apply_combined_ap_change(rows)   # X133 (.92)
     rows = apply_combined_working_capital_change(rows)   # X137 (.94)
     rows = apply_other_income_band(rows, filings)   # X134 (.93)
@@ -3853,6 +4002,8 @@ if __name__ == '__main__':
     rows = apply_cor_face_structure(rows, filings)   # X162 (.104): before X151, so the guard sees the corrected cost of revenue
     rows = apply_opex_structure_guard(rows, filings)   # X151 (.100): before X143 and the reads
     rows = apply_combined_badged_lines(rows, filings)   # X143 (.96): before the reads, so a read's old 'HIDE line_presented_combined' is reversed (filing_reads)
+    # X87 for the working-capital lines served badged above (X133, X137, X143): still `combined` when the latest print ran (JNJ FY2015 cf_ap_change -3 -> 287)
+    rows = apply_badged_latest_print(rows, compfacts, filings, still_combined)
     import filing_reads   # reviewed full-10-K reads (rules/filing_read_cells.csv): last, the resolver's own agreeing XBRL node always stays (X109)
     _frl = []
     rows = filing_reads.apply(rows, log=_frl, memberfacts=memberfacts, notefacts=notefacts)
@@ -3863,6 +4014,7 @@ if __name__ == '__main__':
     rows = apply_interest_incurred_hold(rows, filings)   # X213 (.113)
     rows = apply_bridge_vintage(rows, filings, compfacts)   # X198 (.113): after every pass that changes a bridge cell
     rows = flag_bridge_mixed_vintage(rows)   # X199
+    rows = apply_interest_split_step(rows, filings, notefacts)   # X218: last, over the served cells
     for r in rows:
         if str(r.get('accession', '')).startswith('BEFORE:'): r['accession'] = ''   # a year no 10-K covers and no later column printed
     keys = ['ticker', 'cik', 'accession', 'period_end', 'data_point', 'status', 'tags', 'value', 'r_page', 'nodes', 'why', 'source', 'calc_check', 'flags']
