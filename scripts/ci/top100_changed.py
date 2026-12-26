@@ -9,7 +9,8 @@ cik,ticker,data_point,period_end,grain) was added, removed or has a different va
 resolver_version (a pure version bump with identical rows reruns nothing); or when a per-ticker rules file
 data-team/tags/line_map/<TICKER>.csv changed. Tickers map to company_id through the summary CSV (ticker, company_id).
 A ticker not in the summary is reported on stderr and skipped (never guessed). Shared rules (line_map/rules/*) carry
-no company key and are NOT fanned out. More than --max (default 256, the flow's limit) companies is an error (exit 3),
+no company key and are NOT fanned out. A change made only by resolver-rediff commits is not fanned out either (the whole
+population at once; its one orchestrator pass is dispatched by hand). More than --max (default 256, the flow's limit) companies is an error (exit 3),
 never a silent truncation. Empty BASE or an all-zero SHA means no diff is possible: exit 2.
 Reads git, and Supabase Storage for a company whose resolver file is held there; no database."""
 
@@ -60,6 +61,20 @@ def changed_paths(base, head, filt="ACDMR"):
     return [p for p in out.splitlines() if p]
 
 
+# resolver-rediff.yml's commit subject
+REDIFF_MARK = "resolver-rediff run "
+
+
+def rediff_only(base, head):
+    """Paths that only resolver-rediff commits of base..head touched."""
+    out = git("log", "--format=%x00%s", "--name-only", f"{base}..{head}").stdout
+    rediff, other = set(), set()
+    for commit in out.split("\x00")[1:]:
+        subject, *paths = commit.splitlines()
+        (rediff if REDIFF_MARK in subject else other).update(p for p in paths if p)
+    return rediff - other
+
+
 def rows(text):
     d = {}
     if text is None:
@@ -79,7 +94,10 @@ def changed_tickers(base, head):
             if old.get(k) != new.get(k):
                 tickers.add(k[1])
 
+    skip = rediff_only(base, head)
     for p in changed_paths(base, head):
+        if p in skip:
+            continue
         if RESOLVER.match(p):
             differ(show(base, p), show(head, p))
         elif m := SPLIT.match(p) or POINTER.match(p):

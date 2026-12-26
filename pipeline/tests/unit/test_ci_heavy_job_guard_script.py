@@ -8,16 +8,21 @@ import stat
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[3]
 GUARD = ROOT / "scripts" / "ci" / "heavy_job_guard.sh"
 
 STUB = r"""#!/usr/bin/env bash
 # gh run list --repo R --workflow W --status S --limit N --json ... --jq ...
-wf=""; st=""
+if [ "$1" = api ]; then cat "$STATE/api" 2>/dev/null; exit 0; fi
+wf=""; st=""; ev=""
 while [ $# -gt 0 ]; do
-  case "$1" in --workflow) wf=$2; shift;; --status) st=$2; shift;; esac; shift
+  case "$1" in --workflow) wf=$2; shift;; --status) st=$2; shift;; --event) ev=$2; shift;; esac; shift
 done
+[ -z "$ev" ] || wf="$wf.$ev"
 echo "$wf $st" >> "$STATE/calls"
+[ "$st" = success ] && [ -f "$STATE/list" ] && { cat "$STATE/list"; exit 0; }
 seq_file="$STATE/$wf.$st.seq"
 if [ -f "$seq_file" ]; then
   n=$(cat "$STATE/$wf.$st.n" 2>/dev/null || echo 0)
@@ -139,7 +144,8 @@ def test_every_heavy_workflow_waits_for_the_write_before_any_other_job():
         text = (wf_dir / name).read_text()
         if "\n  workflow_call:" in text and "\n  workflow_dispatch:" not in text and "\n  schedule:" not in text:
             continue  # a reusable stage runs inside its caller, which waits
-        assert "\n  actions: read\n" in text.split("\njobs:\n", 1)[0], name
+        head = text.split("\njobs:\n", 1)[0]
+        assert "\n  actions: read\n" in head or "\n  actions: write\n" in head, name
         jobs = _jobs(text)
         assert "wait-for-fsn-write" in jobs, name
         roots = [j for j, b in jobs.items() if j != "wait-for-fsn-write" and "\n    needs:" not in "\n" + b]
@@ -243,3 +249,91 @@ def test_shards_do_not_wait_for_the_ingest_job():
     for name in ("work", "canary-work"):
         needs = next(ln for ln in jobs[name].splitlines() if ln.strip().startswith("needs:"))
         assert "ingest" not in needs, (name, needs)  # 616 stage-1 companies once held every shard for hours
+
+
+# -- the orchestrator, resolver-data-refresh and resolver-rediff exclude each other ---------------------------------------
+ORC, REFRESH, REDIFF = "pipeline-orchestrator.yml", "resolver-data-refresh.yml", "resolver-rediff.yml"
+
+
+def _turn_calls(workflow: str) -> list[list[str]]:
+    """The wait-for-turn arguments a workflow really passes."""
+    text = (ROOT / ".github" / "workflows" / workflow).read_text()
+    return [ln.split("heavy_job_guard.sh ", 1)[1].split() for ln in text.splitlines()
+            if "heavy_job_guard.sh wait-for-turn" in ln and not ln.lstrip().startswith("#")]
+
+
+def _start(tmp_path, workflow, run_id, active: dict[str, int], max_minutes="0"):
+    """Run that workflow's own wait as run <run_id> while the runs in `active` (workflow -> id) are in progress."""
+    (args,) = _turn_calls(workflow)
+    args[2] = max_minutes
+    os.environ["GITHUB_RUN_ID"] = str(run_id)
+    try:
+        seqs = {(wf, "in_progress"): [f"{i} in_progress https://x"] for wf, i in active.items()}
+        return guard(tmp_path, *args, seqs=seqs, self_workflow=workflow)
+    finally:
+        del os.environ["GITHUB_RUN_ID"]
+
+
+@pytest.mark.parametrize("first,second", [(ORC, REFRESH), (REFRESH, ORC), (ORC, REDIFF), (REDIFF, ORC),
+                                          (REFRESH, REDIFF), (REDIFF, REFRESH)])
+def test_the_later_run_waits_and_the_earlier_one_never_does(tmp_path, first, second):
+    both = {first: 100, second: 200}  # a waiting run is in progress for GitHub, so each side sees the other
+    later = _start(tmp_path / "later", second, 200, both)
+    assert later.returncode == 1 and "100" in later.stdout, later.stdout + later.stderr
+    earlier = _start(tmp_path / "earlier", first, 100, both)
+    assert earlier.returncode == 0, earlier.stdout + earlier.stderr  # no mutual wait
+
+
+def test_no_resolver_writer_uses_wait_for_idle_on_another():
+    """wait-for-idle counts a run that is itself waiting, so two of these waiting on each other would deadlock."""
+    for name in (ORC, REFRESH, REDIFF):
+        for line in (ROOT / ".github" / "workflows" / name).read_text().splitlines():
+            if "heavy_job_guard.sh wait-for-idle" in line:
+                assert not {ORC, REFRESH, REDIFF} & set(line.split()), (name, line)
+
+
+def test_the_refresh_job_starts_only_after_its_turn():
+    jobs = _jobs((ROOT / ".github" / "workflows" / REFRESH).read_text())
+    assert "\n    needs: wait-for-turn\n" in "\n" + jobs["refresh"]
+
+
+def _push_run(tmp_path, newer: list[str], event="push"):
+    out = tmp_path / "out"
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    out.write_text("")
+    os.environ.update(GITHUB_RUN_ID="500", GITHUB_OUTPUT=str(out), HEAVY_GUARD_SUPERSEDE_EVENT=event)
+    try:
+        earlier = ["400 in_progress https://x"]
+        r = guard(tmp_path, "wait-for-turn", ORC, "0", seqs={(ORC, "in_progress"): earlier, (f"{ORC}.push", "queued"): newer})
+    finally:
+        for k in ("GITHUB_RUN_ID", "GITHUB_OUTPUT", "HEAVY_GUARD_SUPERSEDE_EVENT"):
+            del os.environ[k]
+    return r, out.read_text()
+
+
+def test_a_push_run_gives_way_to_a_newer_push_run(tmp_path):
+    r, out = _push_run(tmp_path / "a", ["900"])
+    assert r.returncode == 0 and "superseded=true" in out, r.stdout + r.stderr
+    r, out = _push_run(tmp_path / "b", ["450"])  # older than this run: not a successor
+    assert r.returncode == 1 and out == ""
+    r, out = _push_run(tmp_path / "c", ["FAIL"])  # unreadable: keeps its place
+    assert r.returncode == 1 and out == ""
+
+
+def test_a_dispatched_or_scheduled_run_is_never_superseded(tmp_path):
+    r, out = _push_run(tmp_path, ["900"], event="")
+    assert r.returncode == 1 and out == ""
+    text = (ROOT / ".github" / "workflows" / ORC).read_text()
+    assert "HEAVY_GUARD_SUPERSEDE_EVENT: ${{ github.event_name == 'push' && 'push' || '' }}" in text
+    assert "if: needs.wait-for-fsn-write.outputs.superseded != 'true'" in _jobs(text)["plan"]
+
+
+def test_a_superseded_run_never_becomes_the_diff_base(tmp_path):
+    (tmp_path / "state").mkdir(parents=True)
+    (tmp_path / "state" / "api").write_text("900\n")  # the run ids that uploaded orchestrator-superseded
+    bindir_runs = "900 2026-12-26T10:00:00Z skipped-head\n800 2026-12-26T09:00:00Z planned-head\n"
+    (tmp_path / "state" / "list").write_text(bindir_runs)
+    r = guard(tmp_path, "last-planned-run")
+    assert r.returncode == 0 and r.stdout.strip() == "2026-12-26T09:00:00Z planned-head", r.stdout + r.stderr
+    text = (ROOT / ".github" / "workflows" / ORC).read_text()
+    assert text.count("heavy_job_guard.sh last-planned-run") == 2 and "name: orchestrator-superseded" in text
