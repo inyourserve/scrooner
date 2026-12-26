@@ -1052,6 +1052,14 @@ def load_shown(
         amended = cstmt in ("BS", "IS", "CF") and face.amendment_superseded(
             cstmt, start, end, ptype
         )
+        # decision 12 precision: a later print that only re-rounds is neither the authority nor a disagreement
+        reprinted = False
+        for tag in tags:
+            kept = face.rounding_kept(tag, start, end, ptype)
+            if kept and any(a == kept[1] for a, _v, _t in auth_triples):
+                auth_accs = {kept[1]}
+                disagreeing = [d for d in disagreeing if d[0] not in kept[0]]
+                reprinted = True
         if claim is not None and claim.kind == "component" and len(claim.parts) > 1:
             # a component sum is judged as a sum, never part against total
             comp_copies = copies_by.get((_base_name(name), period_id), [])
@@ -1145,6 +1153,7 @@ def load_shown(
                 is_derived=derived,
                 computed_source=source_moved,
                 amendment_superseded=amended,
+                rounding_reprint=reprinted,
                 presentation_scale=scale,
                 copies_disagree=tuple(disagreeing) or None,
                 authoritative_disagrees=tuple(auth_differs) or None,

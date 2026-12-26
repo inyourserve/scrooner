@@ -1078,7 +1078,7 @@ class _MetaConn(_FiledConn):
 
 
 def test_a_10qa_filed_after_the_later_10k_does_not_keep_its_stale_year_end_aifc_2016():
-    """X228, AIFC: the tag-era cell reads 16,291K from the Q3-2017 10-Q/A filed after the FY2017 10-K that recast it."""
+    """X233, AIFC: the tag-era cell reads 16,291K from the Q3-2017 10-Q/A filed after the FY2017 10-K that recast it."""
     k17, qa = "0001683168-18-001663", "0001683168-18-003377"
     key = {"canonical_concept_id": 1, "period_id": 2}
     direct = {

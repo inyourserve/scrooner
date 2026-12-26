@@ -528,6 +528,36 @@ def _load_fsn_vintages(
     return out
 
 
+def _keep_precise_prints(
+    conn: psycopg.Connection,
+    company_id: int,
+    facts: dict,
+    face: FaceIndex,
+    periods: dict[int, tuple[date, date, str]],
+) -> int:
+    """Decision 12 precision (common/authority.precise_print): a served fact read from a later, coarser re-print of an
+    earlier figure is replaced by that filing's precise print. Returns the facts replaced."""
+    wanted: dict[tuple, str] = {}
+    for key, by_period in facts.items():
+        for pid, fact in by_period.items():
+            if pid not in periods or fact.instance:
+                continue
+            kept = face.rounding_kept(key[1], *periods[pid])
+            if kept and fact.accession in kept[0]:
+                wanted[(key, pid)] = kept[1]
+    if not wanted:
+        return 0
+    prints = _load_fsn_vintages(conn, company_id, {k for k, _p in wanted}, periods)
+    n = 0
+    for (key, pid), accession in wanted.items():
+        for p in prints.get(key, {}).get(pid, []):
+            if p.accession == accession and not p.ambiguous:
+                facts[key] = {**facts[key], pid: p}
+                n += 1
+                break
+    return n
+
+
 def _load_instance_vintages(
     conn: psycopg.Connection,
     tags: set[tuple[str | None, str | None]],
@@ -2094,6 +2124,7 @@ def resolve_for_company(
     custom_used = {k for k in used if is_custom(k[0]) and not _is_instance_key(k)}
     for k, by_period in _load_fsn_facts(conn, company_id, custom_used, periods).items():
         facts[k] = by_period
+    _keep_precise_prints(conn, company_id, facts, face, periods)
     inst_vintages = _load_instance_vintages(
         conn, {k for k in used if _is_instance_key(k)}, periods
     )

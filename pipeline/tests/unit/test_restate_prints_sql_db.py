@@ -204,7 +204,7 @@ def test_rewrite_returns_the_old_rows_for_base_face_and_non_face_filings(
 def test_a_10qa_accepted_after_a_later_periods_10k_is_no_later_face_print(
     isolated_database_url,
 ):
-    """X228, AIFC: Dec 2016 as recast by the FY2017 10-K stands; the Q3-2017 10-Q/A filed later repeats the old figure."""
+    """X233, AIFC: Dec 2016 as recast by the FY2017 10-K stands; the Q3-2017 10-Q/A filed later repeats the old figure."""
     with psycopg.connect(isolated_database_url) as conn:
         f = Fsn(conn)
         d = "2016-12-31"

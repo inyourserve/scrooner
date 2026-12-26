@@ -1542,7 +1542,7 @@ def apply_direct(
             of, nf = filed.get(old["_accession"]), d.get("_filed")
             oform, opor = meta.get(old["_accession"], (None, None))
             dform, dpor = meta.get(d.get("_accession"), (None, None))
-            # X228: a 10-Q/A filed after a later period's annual report is no later print of the year-end
+            # X233: a 10-Q/A filed after a later period's annual report is no later print of the year-end
             stale = dform in ANNUAL_FORMS_ALL and superseded_amendment(
                 oform, opor, of, [(dpor, nf)]
             )

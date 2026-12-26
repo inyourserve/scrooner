@@ -1048,3 +1048,53 @@ def test_the_checkers_own_read_returns_quarter_facts_and_the_prior_year_to_date(
         )
     facts, _lines = dck.sql_filing_facts(lambda sql, p: db.execute(sql, p).fetchall(), [acc], ["2024-12-31"])
     assert sorted((f.ddate, f.qtrs) for f in facts) == [("2024-09-30", 3), ("2024-12-31", 1)]
+
+
+def test_restate_sql_in_0158_is_this_template():
+    from scrooner_pipeline.certification import display_cert as dc
+
+    q = "(case c.grain when 'I' then 0 when 'Q' then 1 else 4 end)"
+    guard = dc.SUPERSEDED_AMENDMENT_SQL.format(d="c.period_end", q=q)
+    assert guard in _sql("0158") and guard not in _sql("0152")
+
+
+def test_the_view_ignores_a_10qa_filed_after_a_later_periods_annual_report(db139):
+    """0158: a later 10-K prints the value; a 10-Q/A filed after it repeats an older figure. Fails on the 0152 view."""
+    db = db139
+    cert = dl.parse(GILD, ROOT)
+    tags = _seed(db, cert)
+    cell = next(
+        x
+        for x in cert.cells
+        if x.grain == "I"
+        and x.display == "SHOWN_VALUE"
+        and len(x.restate_keys) == 1
+        and not x.restate_keys[0][1]
+        and x.restate_keys[0][0] not in ("Assets", "LiabilitiesAndStockholdersEquity")
+    )
+    dl.load(db, cert, apply=True)
+    for num in ("0152", "0158"):
+        db.execute(_sql(num))
+    db.commit()
+    tag = cell.restate_keys[0][0]
+    end = cell.period_end
+    _later(db, cert, "0000000000-27-000050", "2027-02-01", _y(cell, 1))
+    _later(
+        db,
+        cert,
+        "0000000000-27-000051",
+        "2027-06-01",
+        end.replace(year=end.year + 1, month=9, day=30),
+        form="10-Q/A",
+        fye=end.strftime("%m%d"),
+    )
+    for acc, value in (
+        ("0000000000-27-000050", cell.shown_value),
+        ("0000000000-27-000051", cell.shown_value + 10**10),
+    ):
+        _anchor(db, cert, tags, acc, cell)
+        _val(db, cert, tags, acc, tag, end, 0, value)
+    assert _st(db, cell) == "valid"
+    db.execute(_sql("0152"))
+    db.commit()
+    assert _st(db, cell) == "stale_restated"

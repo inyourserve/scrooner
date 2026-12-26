@@ -117,15 +117,22 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # resolver_beats_combined v7 (load_shown reads source fact periods). Outside their owners only the call sites and the
 # Shown.computed_source field changed; no verdict a rule does not select.
 # 2026-12-26 (merge of the two re-pins above): the combined tree of both; same floor, no new rule.
-# 2026-12-26 (X228, rule superseded_amendment): re-pinned at the same floor. The changed verdicts are the new rule's
+# 2026-12-26 (X233, rule superseded_amendment): re-pinned at the same floor. The changed verdicts are the new rule's
 # (legacy_version 0; it owns superseded_amendment); outside the owner, only the FaceIndex.statement_filing refactor that
 # calls it, Shown.amendment_superseded and its one assignment in shown.py.
-PINNED_HASH = "7073208cf8cfb1d3eca6962095337e0eb5bd926613972211f924af53893aa400"
+# 2026-12-26 (rule rounding_reprint, same branch): re-pinned at the same floor. The changed verdicts are the new rule's
+# (legacy_version 0; it owns precise_print and rounding_tolerance); outside the owners, the value/decimals the FaceIndex
+# loads, FaceIndex.rounding_kept, and the Shown flag with its assignment in shown.py.
+PINNED_HASH = "c2ba5f5e696d2b3000a96244b2a98f8721e348e27bf6b6ee2d4196b574ad3b3d"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "rounding_reprint": (
+        1,
+        "3db6eb3064ea5f2e3dcc1e8681d391e127beb5e23d13d50ecac8791e41d66f4d",
+    ),
     "superseded_amendment": (
         1,
-        "7b2461a24e53ec1bf6604811f2060a95c988dc44d1d1a00a7195d511f7ef44e6",
+        "13dac1d6464367877c461da4d1294837231532c0c588e0fcfae3e867410df765",
     ),
     "filer_calc_omits_face_line": (
         1,
@@ -193,7 +200,7 @@ RULE_PINS = {
     ),
     "resolver_beats_combined": (
         8,
-        "899c134cb8d8c5c4a5eaeee2bf796babe5ed9bfa1621882ee87c94498ef94cb8",
+        "1c129e841f723423b03e6cc9930a05ab935f0c52e784067057612df4c9315027",
     ),
     "authority_tag_sum": (
         2,
@@ -245,6 +252,7 @@ RULE_PINS = {
 # So a bump is not done when this pin is re-set: it is done when the re-prove has run (the component_parts v1->v3 bumps
 # left ~460 PROVEN cells reported as missing proof, open shown 1,485 -> 1,648, values unchanged).
 RULE_VERSIONS = {
+    "rounding_reprint": 1,
     "superseded_amendment": 1,
     "prior_quarter_vintage": 1,
     "equity_statement_column": 1,

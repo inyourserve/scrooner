@@ -855,9 +855,9 @@ FACE_FILING_SQL = (
     + "\n  and "
     + FACE_ANCHOR_SQL
 )
-# X228 (common/authority.superseded_amendment, the same rule): a 10-Q/A accepted after the annual report of a later period
+# X233 (common/authority.superseded_amendment, the same rule): a 10-Q/A accepted after the annual report of a later period
 # that prints the date is no later face-column print. Appended to RESTATE_PRINTS_SQL only: FACE_FILING_SQL is also the text of
-# the 0152 view, which needs a migration to follow (not part of this change).
+# the 0152 view; the view takes this guard in pending migration 0158.
 SUPERSEDED_AMENDMENT_SQL = (
     """not (lf.form in ('10-Q/A', '10-QT/A') and exists (select 1 from fsn.filing ar
       where ar.company_id = lf.company_id and ar.form ~ '^(10-K|20-F|40-F)' and ar.period > lf.period

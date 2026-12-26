@@ -2663,7 +2663,7 @@ def fallback_label_misfit(R, L, r):
 
 
 def net_of_allowance(fl, line):
-    """X230 (HBCP FY2019): a custom 'Loans, net of unearned income' line followed by the loan allowance line is loans BEFORE
+    """X235 (HBCP FY2019): a custom 'Loans, net of unearned income' line followed by the loan allowance line is loans BEFORE
     the allowance. loans_net is the printed total that equals line less allowance (within the next two lines); none: no pick."""
     i = next(k for k, x in enumerate(fl) if x is line)
     nxt = fl[i + 1] if i + 1 < len(fl) else None

@@ -30,8 +30,10 @@ assets came from a summary table of the next year's 10-Q):
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal
 from typing import Any, TypeVar
 
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
@@ -78,7 +80,8 @@ def superseded_amendment(
     order: Any,
     annuals: Any,
 ) -> bool:
-    """X228 (decision 12: "latest" means the latest annual-or-later print). A 10-Q/A restates its own quarter, on that
+    """X233 (decision 12: "latest" means the latest annual-or-later print; an amendment takes its original filing's
+    place in the order, not its own filing date). A 10-Q/A restates its own quarter, on that
     quarter's basis. Filed after the annual report of a LATER period, its year-end column is not a later print of it: AIFC
     (ARCA) 10-Q/A for Q3 2017, filed 2018-11, repeats Dec 2016 inventory 16,291K, which the FY2017 10-K (2018-06) had
     recast to 1,119K. annuals: (period_of_report, order) of the annual reports that print the column; order compares like
@@ -89,6 +92,41 @@ def superseded_amendment(
         por is not None and por > period_of_report and o is not None and o < order
         for por, o in annuals
     )
+
+
+# X237 ruling (Dhairya 2026-12-26, decision 12 precision): a later print that differs only within its own rounding
+# is the same value, not a restatement. A restatement or reclassification label on the later print's line always wins.
+RESTATEMENT_LABEL = re.compile(r"(?i)restat|reclassif|recast|\brevised\b|as adjusted")
+INF_DECIMALS = 32767
+
+
+def rounding_tolerance(dcml: int | None, calc_children: int) -> Decimal | None:
+    """How far a print at XBRL `decimals` may sit from the exact figure: half a unit; a total its own calc linkbase
+    foots from n rounded lines 0.5 x (n + 1), at most 1.5 units. None (the rule does not apply): decimals absent, INF
+    or nil. Never read from trailing zeros."""
+    if dcml is None or not -INF_DECIMALS < dcml < INF_DECIMALS:
+        return None
+    half = Decimal("0.5")
+    return min(half * (calc_children + 1), Decimal("1.5")) * Decimal(1).scaleb(-dcml)
+
+
+def precise_print(prints: list[tuple[Decimal, int | None, int, bool]]) -> int:
+    """Index of the print to serve among one line's prints of one column, latest first, each (value, decimals, calc
+    children, restatement label). The latest wins unless an earlier, finer print differs from it only by the later
+    print's rounding (XXI total liabilities: 486,809 thousands re-prints the 10-K's 486,808,272). The walk stops at the
+    first real difference, so no restated or reclassified value (VNME current liabilities) is ever jumped."""
+    cur = 0
+    for i in range(1, len(prints)):
+        value, dcml, children, restated = prints[cur]
+        old, old_dcml = prints[i][0], prints[i][1]
+        if old == value:
+            continue
+        tol = rounding_tolerance(dcml, children)
+        if tol is None or restated or abs(value - old) > tol:
+            break
+        if old_dcml is not None and old_dcml > dcml:
+            cur = i
+    return cur
 
 
 def latest_complete_filing(
@@ -159,6 +197,10 @@ class FaceIndex:
         default_factory=dict
     )
     note_tags: frozenset[str] = frozenset()
+    # (accession, tag) -> (ddate, qtrs) -> (value, decimals, calc children, restatement label) of the face print
+    values: dict[
+        tuple[str, str], dict[tuple[date, int], tuple[Decimal, int | None, int, bool]]
+    ] = field(default_factory=dict)
     _columns: dict[str, dict[tuple[date, int], set[str]]] | None = field(
         default=None, repr=False, compare=False
     )
@@ -248,10 +290,43 @@ class FaceIndex:
             }
         )
 
+    def rounding_kept(
+        self, tag: str, start: date | None, end: date, period_type: str
+    ) -> tuple[frozenset[str], str] | None:
+        """(the later filings that only re-round, the filing whose print is served) for `tag` in the column; None when
+        the latest face print is served as it stands (precise_print)."""
+        found = []
+        for (acc, t), cols in self.values.items():
+            if t != tag or (meta := self.filings.get(acc)) is None:
+                continue
+            if not face_column_eligible(meta[0], meta[1], end, period_type):
+                continue
+            for (d, q), print_ in cols.items():
+                if column_matches(d, q, start, end, period_type):
+                    found.append((meta, acc, print_))
+                    break
+        annuals = [(m[1], m[2]) for m, _a, _p in found if m[0] in ANNUAL_FORMS_ALL]
+        found = sorted(
+            (
+                x
+                for x in found
+                if not superseded_amendment(x[0][0], x[0][1], x[0][2], annuals)
+            ),
+            key=lambda x: (x[0][2], _neg(x[1])),
+            reverse=True,
+        )
+        keep = precise_print([p for _m, _a, p in found])
+        if not keep:
+            return None
+        value = found[keep][2][0]
+        return frozenset(a for _m, a, p in found[:keep] if p[0] != value), found[keep][
+            1
+        ]
+
     def amendment_superseded(
         self, stmt: str, start: date | None, end: date, period_type: str
     ) -> bool:
-        """X228 changed the choice for this column: the latest filed print is a superseded 10-Q/A."""
+        """X233 changed the choice for this column: the latest filed print is a superseded 10-Q/A."""
         metas = self._column_filings(stmt, start, end, period_type)
         return _latest_accession(metas) != self.statement_filing(
             stmt, start, end, period_type
@@ -292,7 +367,7 @@ def _face_rows(conn: Any, company_ids: list[int]) -> list[tuple]:
 
     company_ids = list(dict.fromkeys(company_ids))
     shas = rc.company_shas(conn, company_ids) if rc.enabled() else {}
-    key_tail = "|".join(FACE_STMTS)
+    key_tail = "|".join(FACE_STMTS) + "|precision"
     per: dict[int, list[tuple]] = {}
     miss: list[int] = []
     for cid in company_ids:
@@ -306,7 +381,9 @@ def _face_rows(conn: Any, company_ids: list[int]) -> list[tuple]:
         for row in conn.execute(
             """
             select f.company_id, f.accession, f.form, f.period, f.filed, f.accepted, t.tag, l.stmt,
-                   v.ddate, v.qtrs
+                   v.ddate, v.qtrs, v.value, v.dcml, l.plabel,
+                   (select max(n) from (select count(*) n from fsn.calc_arc a
+                     where a.filing_id = f.id and a.parent_tag_id = l.tag_id group by a.grp) per_role)
             from fsn.filing f
             join fsn.line l on l.filing_id = f.id and l.stmt = any(%s)
             join fsn.tag t on t.id = l.tag_id
@@ -333,7 +410,7 @@ def load_face_indexes(conn: Any, company_ids: list[int]) -> dict[int, FaceIndex]
     if conn.execute("select to_regclass('fsn.line')").fetchone()[0] is not None:
         rows = _face_rows(conn, company_ids)
         seen: set[tuple[int, str, str, str, date, int]] = set()
-        for cid, acc, form, por, filed, accepted, tag, stmt, ddate, qtrs in rows:
+        for cid, acc, form, por, filed, accepted, tag, stmt, ddate, qtrs, *more in rows:
             ix = out[cid]
             ix.filings.setdefault(
                 acc,
@@ -345,6 +422,16 @@ def load_face_indexes(conn: Any, company_ids: list[int]) -> dict[int, FaceIndex]
             )
             if ddate is None:
                 continue
+            if more:
+                value, dcml, plabel, children = more
+                cols = ix.values.setdefault((acc, tag), {})
+                seen_label = cols.get((ddate, qtrs), (0, 0, 0, False))[3]
+                cols[(ddate, qtrs)] = (
+                    value,
+                    dcml,
+                    int(children or 0),
+                    seen_label or bool(RESTATEMENT_LABEL.search(plabel or "")),
+                )
             k = (cid, acc, tag, stmt, ddate, qtrs)
             if k in seen:
                 continue

@@ -697,7 +697,7 @@ NON_TRADE_RECEIVABLE = re.compile(
     r"|accrued interest|\binterest receivable|consolidated funds|income tax|\bbrokerage\b|\bbrokers?\b|clearing"
     # PFLT 2022-09-30 (BDC): 'Distribution receivable' is investment income due from portfolio companies, never a trade receivable
     r"|^\s*(dividends? (and )?)?distributions? receivable|^\s*dividends? receivable"
-    # CAHO FY2024 (X229): 'Convertible note receivable' 5,000 served as trade AR beside 'Other receivable' 9
+    # CAHO FY2024 (X234): 'Convertible note receivable' 5,000 served as trade AR beside 'Other receivable' 9
     r"|^\s*(convertible|promissory)\b(?!.*\b(accounts?|trade)\b).*\breceivable"
 )
 

@@ -110,6 +110,10 @@ def _amendment_superseded(shown: Any) -> bool:
     return bool(getattr(shown, "amendment_superseded", False))
 
 
+def _rounding_reprint(shown: Any) -> bool:
+    return bool(getattr(shown, "rounding_reprint", False))
+
+
 def _tag_sum(shown: Any) -> bool:
     return len(getattr(shown, "tags", ()) or ()) > 1 and not _component_sum(shown)
 
@@ -355,8 +359,20 @@ RULES: dict[str, Rule] = {
             legacy_version=0,
             applies=_amendment_superseded,
             owners=("common/authority.py:superseded_amendment",),
-            note="v1 (X228, AIFC inventory and PPE 2016): a 10-Q/A filed after the annual report of a later period is "
+            note="v1 (X233, AIFC inventory and PPE 2016): a 10-Q/A filed after the annual report of a later period is "
             "not a later print of the year-end column",
+        ),
+        Rule(
+            "rounding_reprint",
+            1,
+            legacy_version=0,
+            applies=_rounding_reprint,
+            owners=(
+                "common/authority.py:precise_print",
+                "common/authority.py:rounding_tolerance",
+            ),
+            note="v1 (decision 12 precision, XXI total_liabilities 2025-12-31): a later print that differs only within "
+            "its own XBRL decimals (footed total: up to 1.5 units) does not replace the finer earlier print",
         ),
         Rule(
             "quarter_from_ytd",
@@ -406,7 +422,7 @@ RULES: dict[str, Rule] = {
             "whose verdict can change are selected by those two rules. v4 (2026-11-28): load_shown applies rule "
             "authority_tag_sum only when the source tags sum to the shown value (authority_tag_sum v2 selects the cells). v5 (2026-11-29): load_shown vetoes an absent-part zero when the "
             "column prints the part's line under a renamed component tag (component_sum_authority v3 selects the cells). v6 (2026-12-05): load_shown passes the period's NCI parts to authority_skips (authority_copy_role v3 selects the cells). v7 (2026-12-25): load_shown reads source fact periods and takes derived / accession from derived_and_source (computed_quarter_source v1 selects the cells). v8 (2026-12-26): load_shown sets Shown.amendment_superseded "
-            "(superseded_amendment v1 selects the cells)",
+            "(superseded_amendment v1 selects the cells) and Shown.rounding_reprint (rounding_reprint v1)",
         ),
         # close-out 2026-11-23 (resolver .90): cells decided by a filing read but left open by the proof
         Rule(
