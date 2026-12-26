@@ -746,6 +746,10 @@ class FactSource(Protocol):
         self, accessions: Iterable[str], tags: Iterable[str]
     ) -> list[tuple]: ...
 
+    def calc_children(
+        self, accessions: Iterable[str], tags: Iterable[str]
+    ) -> list[tuple]: ...
+
 
 FACT_SQL = """
 select f.accession, t.tag, v.ddate::text, v.qtrs, coalesce(d.segments, '') as segments, v.value,
@@ -909,6 +913,17 @@ left join fsn.calc_arc ca on ca.filing_id = f.id and ca.child_tag_id = l.tag_id
 left join fsn.tag pt on pt.id = ca.parent_tag_id
 where f.accession = any(%(acc)s) and t.tag = any(%(tags)s)
 group by 1, 2, 3, 4, 5, 6
+"""
+
+
+# X259: the elements each asked element sums in the filing's calculation links: (accession, parent, child, weight sign).
+CALC_CHILDREN_SQL = """
+select distinct f.accession, p.tag, c.tag, sign(ca.weight)::int
+from fsn.filing f
+join fsn.calc_arc ca on ca.filing_id = f.id
+join fsn.tag p on p.id = ca.parent_tag_id
+join fsn.tag c on c.id = ca.child_tag_id
+where f.accession = any(%(acc)s) and p.tag = any(%(tags)s)
 """
 
 
@@ -1079,8 +1094,9 @@ def restate_decisions(
     (shown_is_not_the_authoritative_copy) when it differs. A filing lacking one of the parts rebuilds the cell's TOTAL by the
     data point's identity (RESTATE_IDENTITIES); with none possible: REVIEW (an approver reads), never INFO.
     Cells with a dimensioned key are not this check's (the SQL view still checks those).
-    Every part X256 drops is named with its amount: on the cell's decision, or as an INFO decision when the cell settles, so
-    a real addend that merely equals a printed part is visible."""
+    Every part X256 drops is named with its amount, and every filing X259 passes over with its value and the part whose
+    calculation children differ: on the cell's decision, or as an INFO decision when the cell settles, so a real addend that
+    merely equals a printed part, or a restatement that also redrew its calculation links, is visible."""
     todo = []
     for dp, fy, pe, q, acc, keys, shown in cells:
         if shown is None or not keys or any(d for _, d, _ in keys):
@@ -1131,15 +1147,19 @@ def restate_decisions(
     groups, dropped = _drop_unprinted_duplicates(groups, source)
     renamed = _renamed_parts([p for g in groups for p in g], source)
     counterparts = _line_counterparts(groups, renamed, source)
+    components = _calc_components(groups, renamed, source)
     out = []
     for g in groups:
-        notes: list[str] = []  # X256's drops in the filings consulted for this cell
+        notes: list[
+            str
+        ] = []  # X256's drops and X259's pass-overs in the filings consulted for this cell
         noted_acc, decided = "", None
         for dp, fy, pe, q, acc, ks, shown, later_acc, got, base_got in g:
             note = dropped.get((dp, fy, pe, q, acc, later_acc))
             if note:
                 notes.append(note)
                 noted_acc = later_acc
+            passed: list[str] = []
             d = _decide_one(
                 dp,
                 fy,
@@ -1153,16 +1173,50 @@ def restate_decisions(
                 base_got,
                 renamed.get((acc, later_acc), {}),
                 counterparts,
+                components,
+                passed,
             )
+            if passed:
+                notes += passed
+                noted_acc = later_acc
             if d == "skip":
                 continue
             decided = d
             break
         if decided is not None:
             out.append(replace(decided, detail="; ".join([decided.detail, *notes])))
-        elif notes:  # settled (the later print agrees, or no filing prints the line)
+        elif (
+            notes
+        ):  # settled (the later print agrees, or no filing prints the same line)
             key, detail, shown = g[0][:5], "; ".join(notes), g[0][6]
             out.append(RestateDecision(key, "INFO", noted_acc, None, shown, detail, ()))
+    return out
+
+
+def same_components(base: dict, later: dict, parts: list[tuple[str, str]]) -> bool:
+    """X259: every part of a sum sums the same elements (with the same weight signs) in the later filing's calculation links as
+    in the claim's own filing. BIIB FY2015: OtherNonoperatingIncomeExpense totals interest, FX and investment gains in the
+    FY2015 10-K and is the narrow 'other' leaf in the FY2017 10-K, so re-summing the claim's signs on it is not a restatement.
+    base / later: element -> {(child, sign)} of one filing; parts: (element in the claim, element read in the later filing).
+    Pure."""
+    return all(base.get(t, set()) == later.get(n, set()) for t, n in parts)
+
+
+def _calc_components(
+    groups: list[list[tuple]], renamed: dict, source
+) -> dict[str, dict[str, set]]:
+    """accession -> element -> {(child, sign)}, for the filings and elements of the sums. A source without calc_children (an
+    older bundle) holds nothing, so every part compares equal and the decision is the one without X259."""
+    sums = [p for g in groups for p in g if len(p[5]) > 1]
+    if not sums or not hasattr(source, "calc_children"):
+        return {}
+    tags = {t for p in sums for t, _, _ in p[5]}
+    tags |= {n for ren in renamed.values() for n in ren.values()}
+    out: dict[str, dict[str, set]] = defaultdict(lambda: defaultdict(set))
+    for acc, parent, child, sign in source.calc_children(
+        sorted({a for p in sums for a in (p[4], p[7])}), sorted(tags)
+    ):
+        out[acc][parent].add((child, int(sign)))
     return out
 
 
@@ -1244,10 +1298,24 @@ def _swap(ks, got, ren) -> dict[str, str]:
 
 
 def _decide_one(
-    dp, fy, pe, q, acc, ks, shown, later_acc, got, base_got, ren, counterparts
+    dp,
+    fy,
+    pe,
+    q,
+    acc,
+    ks,
+    shown,
+    later_acc,
+    got,
+    base_got,
+    ren,
+    counterparts,
+    components,
+    passed,
 ):
     """One (cell, later face-column filing) pair: a RestateDecision, None (the later print agrees: the cell is settled) or
     'skip' (this filing does not print the cell's line: the next later filing decides)."""
+    parts_as_filed = ks
     swap = _swap(ks, got, ren)
     if swap:
         got = {**got, **{t: got[e] for t, e in swap.items()}}
@@ -1299,6 +1367,23 @@ def _decide_one(
     if not _same_at_precision(
         *((abs(want), abs(later)) if len(ks) == 1 else (want, later)), d
     ):
+        # X259: a sum replaces the claim only when the later filing prints the SAME line. The identity path rebuilds the same
+        # total; the same parts re-summed are another line when a part no longer sums the same elements.
+        other = [
+            t
+            for t, _, _ in parts_as_filed
+            if not same_components(
+                components.get(acc, {}),
+                components.get(later_acc, {}),
+                [(t, swap.get(t, t))],
+            )
+        ]
+        if other and not missing and len(parts_as_filed) > 1:
+            passed.append(
+                f"X259 passed over {later_acc}: it gives {later:f} (shown {want:f}), but "
+                f"{', '.join(other)} has other calculation children there than in {acc}"
+            )
+            return "skip"
         return RestateDecision(
             (dp, fy, pe, q, acc),
             "FAIL",
@@ -1644,6 +1729,12 @@ class SqlFactSource:
             FACE_LINES_SQL, {"acc": sorted(set(accessions)), "tags": sorted(set(tags))}
         )
 
+    def calc_children(self, accessions, tags):
+        return self._q(
+            CALC_CHILDREN_SQL,
+            {"acc": sorted(set(accessions)), "tags": sorted(set(tags))},
+        )
+
     def statement_prints(self, keys):
         """keys: (accession, statement, date, qtrs) -> STATEMENT_PRINTS_SQL rows."""
         ks = sorted(set(keys))
@@ -1759,6 +1850,11 @@ class BundleFactSource:
     def face_lines(self, accessions, tags):
         acc, tg = set(accessions), set(tags)
         return [r for r in self.b.get("face_lines", []) if r[0] in acc and r[1] in tg]
+
+    def calc_children(self, accessions, tags):
+        acc, tg = set(accessions), set(tags)
+        rows = self.b.get("calc_children", [])
+        return [r for r in rows if r[0] in acc and r[1] in tg]
 
     def statement_prints(self, keys):
         ks = set(keys)
