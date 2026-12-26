@@ -1,5 +1,5 @@
 """A balance-sheet liability line the filer labels a borrowing is debt even when its us-gaap element is outside the DEBT list
-(filing-checked sample 2026-12-26, class A, .runs/2026-12-26-allowlist-memberonly-sample.csv: 10 of 15 wrong). The five sampled
+(filing-checked sample 2026-12-26, X239, class A, .runs/2026-12-26-allowlist-memberonly-sample.csv: 10 of 15 wrong). The five sampled
 cells that were right (two capitalization totals, three related-party lines already served) must not move. Fixtures are the
 balance sheets of the sampled filings, trimmed."""
 import json, os, sys

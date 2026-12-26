@@ -484,6 +484,8 @@ def apply_latest_print(rows, compfacts, filings=(), only=None):
                      nodes='; '.join(f"{'-' if w < 0 else ''}{t}={next(iter(facts[t]))} [{loc(t, l)}]" for w, t, _, l in parts),
                      why=f"latest print: the FY+{k} 10-K {b['accession']} re-presents the year as {new} (own filing {old}), recomputed from {how}; one vintage per year (rulings 2026-11-17)" + (f"; {why_}" if rejected else ''))
             r['flags'] = ';'.join(x for x in (r.get('flags', ''), 'latest_print', 'split_adjusted' if split else '', 'polarity_flip' if flip else '') if x)
+            if dp == 'total_debt' and not own_parts:   # X238: the VIE badge describes the print the value now comes from
+                r['flags'] = ';'.join([x for x in r['flags'].split(';') if not x.strip().startswith('perimeter:')] + total_debt.perimeter_flags(b.get('flags')))
             if recast:   # the badge is the recast's own: a sum moved to a column that prints the total is no longer a sum
                 r['flags'] = ';'.join([x for x in r['flags'].split(';') if x != cell_rules.SECTION_SUM_BADGE] + ([recast[1]] if recast[1] else []))
             if flip: r['why'] += f"; polarity: the later filing reports {-new} on an element of the opposite sign; {dp} is positive (rules/polarity.csv), value normalised"
@@ -891,7 +893,7 @@ def fill_printed_zero_and_comparative(rows, td):
             if t:
                 r.update(status=t['status'], value=D(t['value']), tags=t['tags'], accession=t['accession'], column='comparative', nodes=t['parts'] + f" [comparative column of {t['accession']}]",
                          why='total_debt rule on the next 10-K comparative column (the own filing presents no debt line; ruling 2026-11-14)')
-                r['flags'] = ';'.join(x for x in (r.get('flags', ''), 'comparative_fill', 'printed_zero' if D(t['value']) == 0 else '') if x)
+                r['flags'] = ';'.join(x for x in (r.get('flags', ''), 'comparative_fill', 'printed_zero' if D(t['value']) == 0 else '', *total_debt.perimeter_flags(t.get('flags'))) if x)
     return rows
 COR_MX_LB = re.compile(r'(?i)^(total )?costs? of (revenues?|sales|goods sold|goods and services sold)$')
 COR_ANY_LB = re.compile(r'(?i)\bcosts? of (revenues?|sales|goods)')

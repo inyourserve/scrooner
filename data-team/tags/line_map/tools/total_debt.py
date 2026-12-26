@@ -71,7 +71,7 @@ def d23_tie(arcs, col_vals, claimed):
             if sum((col_vals[c] * w for c, w in ch), D(0)) == tv:
                 return f"D23 tie: {t} {tv} = " + ' + '.join(f'{c} {col_vals[c]}' for c, _ in ch) + ' (calc group ' + str(grp) + ', no lease component)'
     return None
-# class A of the 2026-12-26 sample (10 of 15 wrong): a us-gaap element outside DEBT on a liability line the filer itself labels a borrowing
+# X239, class A of the 2026-12-26 sample (10 of 15 wrong): a us-gaap element outside DEBT on a liability line the filer itself labels a borrowing
 # ('Senior Notes, net' SeniorLongTermNotes, 'Term loans, net' MediumtermNotesNoncurrent, 'Loans and notes payable' NotesAndLoansPayable,
 # 'Non-recourse debt' NonRecourseDebt, 'Securitized debt obligations' BeneficialInterest). The statement's own label decides, not the
 # element. Totals, capitalization captions, interest, derivatives and netted-off issuance costs are not borrowings.
@@ -91,6 +91,40 @@ def face_borrowing(l):
 
 
 BY_LABEL = 'face liability line the filing labels a borrowing'
+
+
+# X238 (doc 02, Dhairya ruling 2026-12-26): consolidated VIE and securitization non-recourse debt is IN total_debt, with a badge
+# naming the line. The line's own label (parentheticals dropped: '(includes VIE $x)' is not a VIE line) names a VIE, securitization,
+# CLO, consolidated fund or non-recourse AND a borrowing; it is claimed even where the element says fair value (NREF 'Bonds payable
+# held in variable interest entities, at fair value') or the custom line reads 'interest' ('variable interest entities').
+VIE_LB = re.compile(r'(?i)(variable[- ]interest entit|\bVIEs?\b|non-?recourse|securiti[sz]|collaterali[sz]\w+ (loan|debt) obligation|\bCLOs?\b|consolidated funds?\b)')
+VIE_NOUN_LB = re.compile(r'(?i)\b(debt|bonds?|notes|notes? payable|borrowings?|financing|facilit(y|ies)|(loan|debt|securiti[sz]ation|senior) obligations?)\b')
+NOT_VIE_DEBT_LB = re.compile(r'(?i)\b(total|equity|accrued|accounts payable|deferred|derivatives?|swaps?|hedg\w*|receivables?|assets|interest (payable|expense)|servic\w*|regulatory|'
+                             r'held for sale|other (current |non-?current |long-term )?liabilit\w*|of which|included (in|above)|fair value of|commitments?|guarantee\w*|warrants?|allowance|reserves?|deposits?)\b')
+PARENS = re.compile(r'\([^)]*\)')
+
+
+def vie_debt(lb):
+    """The label of a balance-sheet line that is consolidated VIE or securitization non-recourse borrowing."""
+    lb = NET_OF_DEBT_COSTS.sub(' ', PARENS.sub(' ', lb))
+    return bool(VIE_LB.search(lb) and VIE_NOUN_LB.search(lb) and not NOT_VIE_DEBT_LB.search(lb))
+
+
+def vie_badge(labels):
+    """The resolver flag that badges a total holding VIE / securitization lines (metrics/registry.badge_for reads it)."""
+    names = list(dict.fromkeys(' '.join(PARENS.sub(' ', x).split()).rstrip(' :,') for x in labels))
+    return 'perimeter:includes ' + ' + '.join(names).replace('%', '%25').replace(';', '%3B').replace(',', '%2C')
+
+
+# X239: a custom liability line 'note payable' / 'loan payable' (singular, outside LABEL_DEBT) to a related party is a borrowing
+# (0000721748-17-000095: secured note to an affiliate at 8% 1,146,860 and unsecured related-party note 20,000, both in its Total Debt)
+RELATED_NOTE_LB = re.compile(r'(?i)\b(note|loan) payable\b')
+RELATED_PARTY_LB = re.compile(r'(?i)related[- ]part(y|ies)|affiliates?\b|stockholders?\b|shareholders?\b|officers?\b|directors?\b')
+
+
+def perimeter_flags(flags):
+    """The perimeter badge flags of a row: they travel with the column a later step takes the value from (resolve_all)."""
+    return [x.strip() for x in (flags or '').split(';') if x.strip().startswith('perimeter:')]
 
 
 def current_by_label(nodes):
@@ -138,10 +172,18 @@ def run(filings, vals, flloc):
                 cand.append((l, 'debt from affiliates/related parties: the own label names debt'))   # TMUS 'Long-term debt to affiliates'
             elif l['custom'] and (LABEL_DEBT.search(l['lb']) or LABEL_DEBT.search(header)) and not re.search(r'(?i)interest|operating', l['lb'] + ' ' + l['tag']):
                 cand.append((l, 'custom line, debt label' + ('' if LABEL_DEBT.search(l['lb']) else f" (under header '{header}')")))
+            elif l['custom'] and RELATED_NOTE_LB.search(l['lb']) and RELATED_PARTY_LB.search(l['lb']) and not re.search(r'(?i)interest|operating|receivable', l['lb'] + ' ' + l['tag']):
+                cand.append((l, 'custom line, note or loan payable to a related party'))
             elif FIN_OBL_LB.search(NOTE_REF_LB.sub(' ', l['lb'])) and not NOT_FIN_OBL_LB.search(l['lb']) and l['val'] is not None:
                 cand.append((l, f"D24: face liability line labelled as a finance/capital lease or financing obligation ('{l['lb']}')"))
             elif a_ln < l['ln'] < e_ln and l['val'] is not None and face_borrowing(l):
                 cand.append((l, f"{BY_LABEL} ('{l['lb']}')"))
+        # X238: VIE / securitization lines the branches above do not take, before the 'Liabilities' total
+        liab_ln = next((l['ln'] for l in lines if l['ln'] > a_ln and l['tag'] == 'Liabilities'), e_ln)
+        for l in region:
+            if (a_ln < l['ln'] < liab_ln and not l['tag'].endswith(('Abstract', 'Member')) and vie_debt(l['lb'])
+                    and not REPO.match(l['tag']) and l['tag'] not in {x['tag'] for x, _ in cand}):
+                cand.append((l, f"X238: consolidated VIE or securitization borrowing ('{l['lb']}')"))
         # a debt total whose calc children include fed funds purchased / repos (COF 'Total other debt'): its other children
         # replace it when every child is printed on the face; when the repo part is not printed separately, the line is combined
         onbs0 = {l['tag']: l for l in lines if l['val'] is not None}
@@ -189,7 +231,7 @@ def run(filings, vals, flloc):
             for l, why in cand:
                 v = l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
                 parts = []
-                if v is None and l['ln'] < e_ln and l['tag'] not in by_member and (DEBT.match(l['tag']) or LABEL_DEBT.search(NET_OF_DEBT_COSTS.sub('', l['lb']))):
+                if v is None and l['ln'] < e_ln and l['tag'] not in by_member and (DEBT.match(l['tag']) or LABEL_DEBT.search(NET_OF_DEBT_COSTS.sub('', l['lb'])) or vie_debt(l['lb'])):
                     parts = member_parts(dims, presented, l['tag'], col)
                 if v is None and not parts:
                     if l['tag'] not in by_member: flags.append(f"{l['tag']} has no value in this column")
@@ -342,6 +384,9 @@ def run(filings, vals, flloc):
                 for t in ('FinanceLeaseObligationsCurrent', 'FinanceLeaseObligationsNoncurrent'):
                     if vv[col].get(t): nodes.append((t, vv[col][t], 'NOTE', 'pre-842 build-to-suit finance lease obligation: a financing obligation (ruling 2026-11-16)'))
             total = sum((v for _, v, *_ in nodes), D(0))
+            face_lb = {f"BS R{l['rep']}:{l['ln']}": l['lb'] for l, _ in cand}
+            vie = [face_lb[loc_] for _, _, loc_, _ in nodes if loc_ in face_lb and vie_debt(face_lb[loc_])]
+            if vie: flags.append(vie_badge(vie))
             # X208 (population audit 2026-12-21, SUPN FY2015: convertible notes 7,085 served beside 'Non-recourse liability related to
             # sale of future royalties' 497 + 30,031): whether a sale of future royalties is debt is not decided (ASC 470-10-25 books
             # it as debt, the registry total_debt perimeter does not name it), so a sum without it is never served: combined (open)
@@ -367,7 +412,7 @@ NET_OF_DEBT_COSTS = re.compile(r'(?i)\bnet of[^,;()]*\b(issuance|financing) cost
 
 
 def member_facts_of(raw):
-    """extract.sql `dims` -> {(tag, ddate): {axis: {member: value}}}."""
+    """X238 (member-only debt lines): extract.sql `dims` -> {(tag, ddate): {axis: {member: value}}}."""
     out = {}
     for s in (raw or '').split('~'):
         x = s.split('|')

@@ -1,4 +1,4 @@
-"""A debt line the balance sheet tags only with a member is claimed by its line role (filing-checked sample 2026-12-26, class B,
+"""A debt line the balance sheet tags only with a member is claimed by its line role (filing-checked sample 2026-12-26, X238, class B,
 .runs/2026-12-26-allowlist-memberonly-sample.csv: 14 of 15 wrong). The members are the ones the statement itself presents, never a
 list. SYF is the double-count guard: its printed 'Long-term Debt' already contains the member-only securitization line. Fixtures are
 the balance sheets of the sampled filings, trimmed."""
