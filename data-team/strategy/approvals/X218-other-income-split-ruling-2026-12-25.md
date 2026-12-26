@@ -37,3 +37,7 @@ Authority: Dhairya's ruling, 2026-12-25, decided under delegation. Status: PROPO
 - Latest verdict PASS in registry.csv: 31 tickers. No value changes in them.
 - LRCX: 11 cells carry the old combined badge beside a split and would take the split badge (definition_change). Proposed: the approver invalidates or re-certifies LRCX other_income_expense_net rows, as done for MA d982.
 - Registry change for sign-off: `pipeline/src/scrooner_pipeline/metrics/registry/data_points.csv`, other_income_expense_net, all 8 sectors, now 5 steps (new step 3 = split formula, step 4 = printed combined line).
+
+## Audit note (2026-12-26)
+
+The baseline audit does not support X218. Of the 12 wrong `other_income_expense_net` cells in the 2026-12-26 baseline draw, X218 fixed 0 and changed 0; only badge text moved. 6 of the 12 are 10-Q claim-map cells that X218 cannot reach, and EL is already right in current code and needs only a re-serve. X218 therefore stands only on its own filing-checked evidence (PANW FY2019, CMI FY2020 and the 13 committed-row changes above). Ritwik decides whether to sign it off. Evidence: `.runs/2026-12-26-total-debt-and-x218-scope.md` (local, read-only scoping, DATA-INFERRED causes).
