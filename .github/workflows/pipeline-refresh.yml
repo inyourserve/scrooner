@@ -76,6 +76,12 @@ jobs:
       ALPACA_API_SECRET: ${{ secrets.ALPACA_API_SECRET }}
     steps:
       - uses: actions/checkout@v4
+      # the reprocess's metric stages read the resolver files (mapper/derived_vintage): without them they hold
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          sets: resolver
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
