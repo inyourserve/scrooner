@@ -81,6 +81,7 @@
     "flags": "",
     "nodes": "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=1439000000.0000 [R3.htm:29]"
    }
-  }
+  },
+  "notefacts": "InterestCostsCapitalized|4|28000000.0000~InterestCostsCapitalizedAdjustment|4|84000000.0000~PublicUtilitiesAllowanceForFundsUsedDuringConstructionCapitalizedCostOfEquity|4|56000000.0000"
  }
 }

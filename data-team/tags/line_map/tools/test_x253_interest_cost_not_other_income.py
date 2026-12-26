@@ -2,7 +2,8 @@
 
 Real filings: WMB FY2021 (0000107263-22-000007 R3: 608 + 0 + 7 + 6 = 621; interest incurred 1,190 and capitalized 11 are
 interest), PNW FY2014 (borrowed-funds AFUDC -15,457 sits under interest expense; the printed 'Total other income' is 18,652),
-FE FY2022 (0001031296-23-000014: -171 + 168 + 415 + 72 = 484; 'Capitalized financing costs' 84 is interest)."""
+FE FY2022 (0001031296-23-000014: -171 + 168 + 415 + 72 = 484, plus the 56 equity AFUDC inside 'Capitalized
+financing costs' 84 = 540; the 28 capitalized interest stays out)."""
 import json
 import os
 import sys
@@ -24,22 +25,25 @@ def band_row(k):
     return resolve_is.resolve_band(L, arcs, {}, FIX[k]['a'])
 
 
-@pytest.mark.parametrize('k,expected', [('WMB2021', 621000000), ('PNW2014', 18652000), ('FE2022', 484000000)])
+@pytest.mark.parametrize('k,expected', [('WMB2021', 621000000), ('PNW2014', 18652000), ('FE2022', 540000000)])
 def test_band_leaves_borrowing_cost_out(k, expected):
     r = band_row(k)['other_income_expense_net']
+    r.update(data_point='other_income_expense_net', accession=FIX[k]['a'])
+    resolve_all.apply_equity_afudc_step([r], [FIX[k]], {FIX[k]['a']: FIX[k].get('notefacts')})
     assert D(str(r['value'])) == expected
     assert not any(resolve_is.interest_cost_element(n.lstrip('-').split('=')[0]) for n in r['nodes'].split('; '))
 
 
 # `served` is the committed value of the cell before this rule
 @pytest.mark.parametrize('k,served,expected', [('WMB2021', -569000000, 621000000),
-                                                ('FE2022', 568000000, 484000000)])
+                                                ('FE2022', 568000000, 540000000)])
 def test_derived_band_identity_leaves_borrowing_cost_out(k, served, expected):
     f = FIX[k]
     other = dict(data_point='other_income_expense_net', accession=f['a'], column='own', flags='', nodes='',
                  status='component_sum', value=str(served))
     rows = [dict(f['rows']['operating_income']), dict(f['rows']['income_before_tax']), other]
     out = resolve_all.apply_other_income_band(rows, [f])[2]
+    resolve_all.apply_equity_afudc_step([out], [f], {f['a']: f.get('notefacts')})
     assert D(str(out['value'])) == expected
 
 

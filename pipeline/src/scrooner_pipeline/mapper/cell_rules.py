@@ -20,7 +20,9 @@ from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import tag_equivalence as teq
 from scrooner_pipeline.metrics.registry import (  # noqa: F401 (the resolver reads them here)
     COMBINED_INTEREST_BADGE,
+    EQUITY_METHOD_BADGE as EQUITY_METHOD_BADGE,
     EXCLUDES_INTEREST_BADGE as EXCLUDES_INTEREST_BADGE,
+    EXCLUDES_INTEREST_EQUITY_BADGE as EXCLUDES_INTEREST_EQUITY_BADGE,
     INTEREST_SPLIT_BADGE,
 )
 

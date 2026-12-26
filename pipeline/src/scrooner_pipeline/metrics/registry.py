@@ -571,6 +571,16 @@ INTEREST_SPLIT_BADGE = "derived:pretax−OI+IE−II (interest income split per n
 COMBINED_INTEREST_BADGE = "combined:includes interest income"
 # X253 (Dhairya 2026-12-26): other income beside an interest_income cell of its own
 EXCLUDES_INTEREST_BADGE = "perimeter:excludes interest income"
+EQUITY_METHOD_BADGE = "perimeter:includes equity-method income"
+# a cell carries one badge: the two perimeter facts together are one badge
+EXCLUDES_INTEREST_EQUITY_BADGE = (
+    "perimeter:excludes interest income, includes equity-method income"
+)
+PERIMETER_FLAG_BADGES = (
+    EXCLUDES_INTEREST_EQUITY_BADGE,
+    EXCLUDES_INTEREST_BADGE,
+    EQUITY_METHOD_BADGE,
+)
 BADGE_ALIASES = {"combined:interest income": COMBINED_INTEREST_BADGE}
 # Resolver flags that name the derivation of a derived_not_printed row (RESOLVER-OUTPUT-FORMAT.md, "Derived pairs
 # served directly") -> the data_points.csv badge of that step.
@@ -767,8 +777,17 @@ def badge_for(
             )
         return b
     # a perimeter badge is never inferred: only the resolver's own flag names it (X253)
-    if EXCLUDES_INTEREST_BADGE in flags and EXCLUDES_INTEREST_BADGE in d.badges:
-        return EXCLUDES_INTEREST_BADGE
+    for badge in PERIMETER_FLAG_BADGES:
+        if badge in flags and badge in d.badges:
+            return badge
+    # X253: interest inside other income is named on a summed row too, never only on a single printed line
+    if (
+        dp == "other_income_expense_net"
+        and decision in ("component_sum", "mapped")
+        and COMBINED_INTEREST_BADGE in flags
+        and COMBINED_INTEREST_BADGE in d.badges
+    ):
+        return COMBINED_INTEREST_BADGE
     stepped = [
         f for f in flags if f.startswith(("derived:", "as_printed:")) and f in d.badges
     ]

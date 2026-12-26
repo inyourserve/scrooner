@@ -1526,36 +1526,126 @@ def apply_revenue_line_step(rows, filings):
 
 
 _PART_KEY = re.compile(r'^-?(\w+)(?:\[[^\]]*\])?=(-?[\d.]+) \[R(\d+)(?:\.htm)?:(\d+)')
+# X253: the equity part of AFUDC is other income; the borrowed part and capitalized interest are not (FE 'Capitalized financing costs')
+EQUITY_AFUDC = ('PublicUtilitiesAllowanceForFundsUsedDuringConstructionCapitalizedCostOfEquity', 'AllowanceForFundsUsedDuringConstructionCapitalizedCostOfEquity')
+BORROWED_CAP = ('InterestCostsCapitalized', 'PublicUtilitiesAllowanceForFundsUsedDuringConstructionCapitalizedInterest')
 
 
-def apply_interest_basis_step(rows, filings=()):
-    """X253 (Dhairya 2026-12-26, one interest rule): when interest_income serves as its own cell from the same filing and
-    column, other_income_expense_net excludes it, badged perimeter:excludes interest income (BKH FY2015 2,781; KNTK FY2020
-    20,353). A line both cells cite is taken out of the other-income sum (FE FY2014 'Investment income' 72: 64 -> -8). Where
-    interest_income has no cell of its own, the combined value and its badge stay."""
+def _cited(r):
+    return _split_parts((r.get('nodes') or '').split(' | why')[0].strip())
+
+
+def _calc_part(iicalc, element, line, child, amount):
+    """X253 (PNW 'Other income' 621 = interest income 493 + untagged rest): the filing's calculation linkbase adds the
+    interest element into the printed line's own element (weight +1), the line's value is the parent's and the positive part
+    fits inside it. A partly tagged breakdown still places the interest in the line."""
+    for item in (iicalc or '').split('~'):
+        x = item.split('|')
+        if len(x) == 6 and x[1] == element and x[2] == child and D(x[3]) == 1 and x[4] and x[5] and not resolve_is.NCI_TAG.search(element):
+            if D(x[4]) == line and D(x[5]) == amount and 0 < amount <= line: return True
+    return False
+
+
+def apply_equity_afudc_step(rows, filings, notefacts=None):
+    """X253 (FE FY2014 118M = 49M equity AFUDC + 69M capitalized interest; FY2022 84M = 56M + 28M): a capitalized-financing line
+    left out of other_income_expense_net that the filing's own note facts split into equity AFUDC and capitalized interest
+    gives its equity part back. The two facts present but not adding up to the line: the cell is held."""
+    F, notefacts = {f['a']: f for f in filings}, notefacts or {}
+    for r in rows:
+        if r['data_point'] != 'other_income_expense_net' or r['status'] not in ('mapped', 'component_sum') or r['accession'] not in F: continue
+        if 'filing_read' in (r.get('flags') or '') or (r.get('column') or 'own') != 'own': continue
+        face = resolve_is.face(parse(F[r['accession']])[0], 'IS')
+        if any(l['tag'] in EQUITY_AFUDC for l in face): continue   # the equity part has its own line
+        cap = [l for l in face if l['val'] is not None and resolve_is.interest_cost_element(l['tag']) == 'IEcap']
+        nf = note_facts(notefacts.get(r['accession']))
+        eq = next((D(str(nf[(t, 4)])) for t in EQUITY_AFUDC if nf.get((t, 4)) is not None), None)
+        br = next((D(str(nf[(t, 4)])) for t in BORROWED_CAP if nf.get((t, 4)) is not None), None)
+        if len(cap) != 1 or eq is None or br is None or eq == 0: continue
+        line = abs(cap[0]['val'])
+        if abs(abs(eq) + abs(br) - line) > tol(line, eq, br):
+            if abs(br) == line: continue   # the line is the capitalized interest alone
+            r.update(status='no_role', value=None, why=f"X253: '{cap[0]['lb']}' {line} holds equity AFUDC {eq} and the filing's figures do not split it; was: {r.get('why') or ''}")
+            continue
+        r.update(value=D(str(r['value'])) + abs(eq), status='component_sum', nodes='; '.join(_cited(r) + [f"{EQUITY_AFUDC[0]}={abs(eq)} [NOTE]"]),
+                 why=f"X253: the equity AFUDC part {abs(eq)} of '{cap[0]['lb']}' {line} is other income; was: {r.get('why') or ''}")
+    return rows
+
+
+def apply_interest_basis_step(rows, filings=(), notefacts=None):
+    """X253 (Dhairya 2026-12-26, one interest rule). When interest_income serves as its own cell from the same filing and column,
+    other_income_expense_net excludes it (BKH FY2015 2,781; KNTK FY2020 20,353), whether the interest is a line of its own or one
+    part of a printed other line whose calculation breakdown reconciles (PNW FY2024 101,968 - 24,322). A mixed 'Investment income'
+    line (no 'interest' in its label) is not interest_income: other income keeps it, badged includes interest income (FE FY2014).
+    Interest inside with no cell of its own: the combined value, badged. Also badges equity-method income printed inside the
+    filer's own other-income total (KNTK)."""
     from scrooner_pipeline.mapper import cell_rules
+    F = {f['a']: f for f in filings}
     key = lambda r: (r['accession'], str(r.get('period_end')), r.get('column') or 'own')
     served = {key(r): r for r in rows if r['data_point'] == 'interest_income' and r['status'] in ('mapped', 'component_sum') and r.get('value') not in (None, '')}
-    cite = lambda r: _split_parts((r.get('nodes') or '').split(' | why')[0].strip())
     for r in rows:
         if r['data_point'] != 'other_income_expense_net' or r['status'] not in ('mapped', 'component_sum') or 'filing_read' in (r.get('flags') or ''): continue
+        flags = [x for x in (r.get('flags') or '').split(';') if x]
+        if 'interest_split' in flags: continue
         ii = served.get(key(r))
-        flags = (r.get('flags') or '').split(';')
-        if ii is None or cell_rules.COMBINED_INTEREST_BADGE in flags or 'interest_split' in flags: continue
-        lines = {(m.group(1), m.group(3), m.group(4)) for m in (_PART_KEY.match(p.strip()) for p in cite(ii)) if m}
-        parts = cite(r)
-        hit = [(p, m) for p, m in ((p, _PART_KEY.match(p.strip())) for p in parts) if m and (m.group(1), m.group(3), m.group(4)) in lines]
-        if hit and 'band_identity' not in flags:   # the identity's parts already subtract the interest lines
-            rest = [p for p in parts if p not in {p for p, _ in hit}]
-            if not rest:
-                r.update(status='no_role', value=None, why=f"X253: the only other-income line is the one interest_income serves; was: {r.get('why') or ''}")
+        f = F.get(r['accession'])
+        parsed = parse(f) if f else ([], {})
+        face = {(str(l['rep']), str(l['ln'])): l for l in parsed[0] if l['st'] == 'IS'}
+        parts = [(p, m) for p, m in ((p, _PART_KEY.match(p.strip())) for p in _cited(r)) if m]
+        lines = {(m.group(1), m.group(3), m.group(4)) for m in (_PART_KEY.match(p.strip()) for p in (_cited(ii) if ii else [])) if m}
+        label = lambda m: (face.get((m.group(3), m.group(4))) or {}).get('lb') or ''
+        value, excluded, includes, drop = D(str(r['value'])), False, False, []
+        for p, m in parts:
+            sign = D(-1) if p.strip().startswith('-') else D(1)
+            own = (m.group(1), m.group(3), m.group(4)) in lines
+            investment = bool(resolve_is.II_TAG.match(m.group(1))) and label(m) and not cell_rules.names_interest(label(m))
+            if investment and 'band_identity' not in flags:
+                includes = True   # mixed investment income: it stays in other income and is no interest_income cell
+                if own:
+                    ii.update(status='combined', value=None, why=f"X253: '{label(m)}' is mixed investment income, not interest income; other_income_expense_net holds it")
+                    served.pop(key(r), None)
+                    ii = None
                 continue
-            took = sum((D(m.group(2)) * (-1 if p.strip().startswith('-') else 1) for p, m in hit), D(0))
-            r.update(value=D(r['value']) - took, nodes='; '.join(x.strip() for x in rest), status='component_sum' if len(rest) > 1 else 'mapped',
-                     why=f"X253: less the line interest_income serves ({took}); was: {r.get('why') or ''}")
-        elif not ({'band', 'band_identity'} & set(flags) and 'band' in (ii.get('flags') or '').split(';')):
+            if own:
+                if 'band_identity' in flags:   # the identity's parts already subtract the interest lines
+                    excluded = True
+                elif cell_rules.names_interest(label(m)) and not re.search(r'(?i)\bother\b', label(m)):
+                    value -= sign * D(m.group(2)); drop.append(p); excluded = True
+                continue
+            if not f: continue
+            for tag in (resolve_is.II_NOTE + ('InterestIncomeOperating',)):
+                amount = D(str(ii['value'])) if ii else None
+                if amount is None:
+                    nf = note_facts((notefacts or {}).get(r['accession']))
+                    amount = D(str(nf[(tag, 4)])) if nf.get((tag, 4)) is not None else None
+                if not amount or not (cell_rules.reconciling_breakdown(f.get('iicalc'), D(m.group(2)), tag, amount, tol, resolve_is.NCI_TAG.search)
+                                      or _calc_part(f.get('iicalc'), m.group(1), D(m.group(2)), tag, amount)): continue
+                if ii and 'band_identity' not in flags:
+                    value -= sign * amount; excluded = True
+                else:
+                    includes = not ii
+                break
+        rest = [p for p in _cited(r) if p not in drop]
+        if drop and not rest:
+            r.update(status='no_role', value=None, why=f"X253: the only other-income line is the one interest_income serves; was: {r.get('why') or ''}")
             continue
-        r['flags'] = ';'.join([x for x in flags if x and not x.startswith('derived:')] + [cell_rules.EXCLUDES_INTEREST_BADGE])
+        if not excluded and not includes and ii and ({'band', 'band_identity'} & set(flags)) and 'band' in (ii.get('flags') or '').split(';'):
+            excluded = True   # the interest income line is between operating income and pretax and was never added
+        if value != D(str(r['value'])):
+            r.update(value=value, nodes='; '.join(x.strip() for x in rest), status='component_sum' if len(rest) > 1 or len(drop) == 0 else 'mapped',
+                     why=f"X253: less the interest income served as its own cell ({D(str(r['value'])) - value}); was: {r.get('why') or ''}")
+        # equity-method income the filer adds into its own printed other-income total (Dhairya ruling a)
+        arcs = parsed[1]
+        total = {c for g in arcs.get('NonoperatingIncomeExpense', {}).values() for c, _ in g} if any(l['tag'] == 'NonoperatingIncomeExpense' for l in face.values()) else set()
+        equity = any('EquityMethod' in m.group(1) and m.group(1) in total for _, m in parts)
+        badge = None
+        if includes:
+            badge = cell_rules.COMBINED_INTEREST_BADGE
+        elif excluded:
+            badge = cell_rules.EXCLUDES_INTEREST_EQUITY_BADGE if equity else cell_rules.EXCLUDES_INTEREST_BADGE
+        elif equity and cell_rules.COMBINED_INTEREST_BADGE not in flags:
+            badge = cell_rules.EQUITY_METHOD_BADGE
+        if badge:
+            r['flags'] = ';'.join([x for x in flags if x != cell_rules.COMBINED_INTEREST_BADGE and not x.startswith('derived:')] + [badge])
     return rows
 
 
@@ -4409,7 +4499,8 @@ if __name__ == '__main__':
     rows = flag_bridge_mixed_vintage(rows)   # X199
     rows = apply_interest_split_step(rows, filings, notefacts)   # X218: last, over the served cells
     rows = apply_revenue_line_step(rows, filings)   # X250: a revenue line is never other income, whichever pass chose it
-    rows = apply_interest_basis_step(rows, filings)   # X253: one interest rule, over the served interest_income cells
+    rows = apply_equity_afudc_step(rows, filings, notefacts)   # X253: equity AFUDC stays in other income
+    rows = apply_interest_basis_step(rows, filings, notefacts)   # X253: one interest rule, over the served interest_income cells
     rows = apply_non_trade_ar_change(rows, filings)   # X242: after every fill and combined step
     rows = apply_da_note_check(rows, filings, notefacts, compfacts)   # X243: the same, over the served D&A note cells
     for r in rows:
