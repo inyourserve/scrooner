@@ -1579,7 +1579,8 @@ def test_a_new_rule_reaches_cells_judged_before_it_existed(lake, monkeypatch, tm
     _cell_proof_table(lake)
     lake.execute("insert into core.company values (3,'333','CCC'),(4,'444','DDD')")
     lake.execute("insert into fsn.filing values (91,'333','c-1')")
-    rec = json.dumps({"rules": {"component_sum_authority": 3}})
+    current = rules.RULES["component_sum_authority"].version
+    rec = json.dumps({"rules": {"component_sum_authority": current}})
     for cid, verdict in (
         (1, "DISAGREE"),
         (2, "PROVEN"),
