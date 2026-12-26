@@ -8,7 +8,7 @@ keeping the resolve_all row when the family has no decisive evidence. Rulings (D
   comprehensive_income: parent ComprehensiveIncomeNetOfTax; a figure including NCI is a point reason (ci_incl_nci).
   D&A including accretion or impairment is combined. Amortization = intangible amortization only (capitalized software out, S5/TXN).
   interest_expense gross; a net line is combined, note-only InterestExpenseDebt takes the NOTE role."""
-import re, sys, os, collections
+import csv, re, sys, os, collections
 from decimal import Decimal as D
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from resolve import parse, face, children, tol, note_facts
@@ -42,6 +42,33 @@ def _cr():
     return cell_rules
 
 
+# X253: the cost of interest as incurred, and the part of it capitalized, are components of interest expense and never other income
+INTEREST_COST_NAME = re.compile(r'(Interest(Costs?|Expense)?\w*?(Incurred|Capitali[sz])|Capitali[sz]ed\w*?Interest|BorrowedFunds\w*Construction)')
+NOT_BORROWING = re.compile(r'(Noncontrolling|Minority|Equity|Mineral)Interest|Interest\w{0,12}Income')
+_ELEMENTS = None
+
+
+def element_shape(tag):
+    """(balance, period_type) of a us-gaap element (taxonomy/elements.csv), or None for a filer extension."""
+    global _ELEMENTS
+    if _ELEMENTS is None:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'taxonomy', 'elements.csv')) as fh:
+            _ELEMENTS = {r['name']: (r['balance'], r['period_type']) for r in csv.DictReader(fh)}
+    return _ELEMENTS.get(tag)
+
+
+def interest_cost_element(tag):
+    """'IE' (interest incurred), 'IEcap' (capitalized interest) or None, from the element: a monetary duration element
+    (debit or credit) named for borrowing cost. The balance does not tell incurred from capitalized (the taxonomy marks
+    InterestCostsCapitalized debit), so the element's own name does."""
+    t = tag.split('[')[0]
+    if not INTEREST_COST_NAME.search(t) or NOT_BORROWING.search(t): return None
+    shape = element_shape(t)
+    if shape is not None and (shape[1] != 'duration' or not shape[0]): return None
+    if re.search(r'NetOf\w*Capitali|Incurred(?!Capitali)', t) and 'IncurredCapitali' not in t: return 'IE'
+    return 'IEcap' if re.search(r'Capitali|BorrowedFunds', t) else 'IE'
+
+
 def kind(l):
     t, lb = l['tag'], l['lb'] or ''
     if t.startswith('InterestCostsCapitalized') or re.search(r'(?i)^(less:? )?(capitalized interest|interest capitalized)', lb): return 'IEcap'  # SCCO: an offset to gross interest; neither other income nor gross IE
@@ -58,6 +85,9 @@ def kind(l):
     if re.search(r'(?i)\b(and|&)\s+other', lb) or t in ('OtherNonoperatingIncomeExpense', 'NonoperatingIncomeExpense', 'OtherNonoperatingIncome'): return 'other'
     if IE_LB.search(lb) or IE_TAG.match(t): return 'IE'
     if re.search(r'(?i)\b(and|&)\s+other', lb) or t in ('OtherNonoperatingIncomeExpense', 'NonoperatingIncomeExpense', 'OtherNonoperatingIncome'): return 'other'
+    # X253 (WMB FY2021 'Interest incurred' served inside other income, -569 where the face prints 621): a line on a borrowing-cost
+    # element that no label test claimed is never other income. It is not fed to interest_expense either (gross vs net of capitalization)
+    if interest_cost_element(t): return 'IEcost'
     if II_LB.search(lb) or II_TAG.match(t):
         # Dhairya ruling 2026-12-25 (doc 02; AP FY2016, GCMG): only a line whose label says interest is interest; 'Investment-related
         # income' stays inside the other-income band (cell_rules.names_interest)
