@@ -666,10 +666,13 @@ def apply_derived_holds(rows, compfacts, filings):
     with all three sections in one column that ties serves that column's printed net change: flag printed_net_change."""
     from scrooner_pipeline.mapper import cell_rules
     faces = {f['a']: _cf_face(f) for f in filings}
+    periods = {f['a']: str(f.get('p') or '') for f in filings}
     columns = {}
     def column(a, end):
         if (a, end) not in columns: columns[(a, end)] = _column(compfacts, a, end)
         return columns[(a, end)]
+    def printed_column(a, end):   # compfacts has the earlier columns only: the filing's own year is its face values
+        return {**faces[a][1], **column(a, end)} if periods.get(a, '').replace('-', '') == end.replace('-', '') else column(a, end)
     years = collections.defaultdict(dict)
     for r in rows:
         if r['data_point'] in {d for v in DERIVED_INPUTS.values() for d in v} and r.get('value') not in (None, '') and r.get('status') in VALUED:
@@ -684,7 +687,7 @@ def apply_derived_holds(rows, compfacts, filings):
                 served = sum(D(r['value']) for r in inputs)
                 printed = None
                 for a in reversed(one):
-                    col, pos = column(a, end), faces.get(a, ({},))[0]
+                    col, pos = printed_column(a, end), faces.get(a, ({},))[0]
                     sections = [col.get(t, col.get(c, 0) + col.get(d, 0)) for t, c, d in cell_rules.SECTION_TOTALS.values()]
                     if all(abs(D(r['value']) - s) <= min(_unit(r['value']), D(10 ** 6)) / 2 for r, s in zip(inputs, sections)):
                         printed = cell_rules.printed_net_change(col, pos, faces.get(a, ({}, {}, set()))[2])

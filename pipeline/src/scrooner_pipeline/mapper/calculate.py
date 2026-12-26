@@ -396,18 +396,19 @@ def _source_holds(
 
 
 def _cash_facts(conn: psycopg.Connection, company_id: int) -> list[tuple]:
-    """The printed net-change and FX facts: (tag, start, end, value, filing)."""
+    """Every printed net-change and FX fact: (tag, start, end, value, filing, is_authoritative). The non-authoritative
+    ones are never a value (derived_vintage): they show that a line was printed."""
     with conn.cursor() as cur:
         cur.execute(
             """
-            select c.tag, p.start_date, p.end_date, f.value, f.filing_id
+            select c.tag, p.start_date, p.end_date, f.value, f.filing_id, f.is_authoritative
             from core.fact f
             join core.concept c on c.id = f.concept_id
             join core.period p on p.id = f.period_id
-            where f.company_id = %s and f.is_authoritative and c.taxonomy = 'us-gaap' and c.tag = any(%s)
+            where f.company_id = %s and c.taxonomy = 'us-gaap' and (c.tag = any(%s) or c.tag like %s)
               and p.start_date is not null and f.value is not null
             """,
-            (company_id, list(derived_vintage.NET_CHANGE_TAGS)),
+            (company_id, list(derived_vintage.NET_CHANGE_TAGS), f"{derived_vintage.FX_PREFIX}%"),
         )
         return cur.fetchall()
 
@@ -626,6 +627,8 @@ def calculate_for_company(
                     value, badge = derived_vintage.net_change(
                         end, start, value, source_holds, cash_facts, fiscal_period
                     )
+                    if value is None:
+                        null_reason = f"{derived_vintage.NOT_VERIFIED}: {derived_vintage.UNUSABLE_CODE}"
                 value, null_reason = derived_vintage.apply(
                     metric_name,
                     end,

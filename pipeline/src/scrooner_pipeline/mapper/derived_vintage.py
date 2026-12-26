@@ -7,8 +7,10 @@ quarter rules:
   printed_net_change=<value>|<sum>      net_change_in_cash is the column's printed line, given the sections sum to <sum>
 Without resolver files nothing can be checked: every such cell is held (fail closed).
 
-net_change_in_cash always includes the FX effect: the column's printed line, else the printed including-FX line in
-core.fact, else excluding-FX plus FX from one filing, else the sum of the sections badged as excluding FX.
+net_change_in_cash always includes the FX effect: the column's printed line, else the authoritative printed line in
+core.fact (including-FX; or excluding-FX, plus FX when that filing prints an FX line). A printed line that cannot be
+used holds the cell. The sum of the sections is served only without one, badged when an FX line is printed.
+Non-authoritative facts are never a value: they only show that a line was printed.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 
+from scrooner_pipeline.mapper import cell_rules
 from scrooner_pipeline.mapper import resolver_files as rf
 
 NOT_VERIFIED = "not yet verified"
@@ -29,6 +32,7 @@ PRINTED_FLAG = "printed_net_change="
 RESTATED_FLAG = "restated_year="
 MISSING_CODE = "resolver_files_missing"
 MIXED_CODE = "mixed_vintage_inputs"
+UNUSABLE_CODE = "printed_net_change_unusable"
 EXCLUDES_FX_BADGE = "perimeter:excludes FX effect"
 RULE_ID = "serve.source_vintage@1"
 # the metrics and the data points these rules cover (resolve_all.DERIVED_INPUTS)
@@ -66,6 +70,14 @@ class Source:
 
 def _near(end: date, other: date) -> bool:
     return abs((other - end).days) <= 7
+
+
+def _rounding(value: Decimal) -> Decimal:
+    """The coarsest unit (up to millions) the figure can have been rounded to."""
+    unit = Decimal(1)
+    while value and unit < 10**6 and value % (unit * 10) == 0:
+        unit *= 10
+    return unit
 
 
 def from_rows(rows: Iterable[dict]) -> Source:
@@ -117,10 +129,7 @@ def year_is_restated(
             continue
         if own is None or fy_value is None:
             return True
-        unit = Decimal(1)
-        while own and unit < 10**6 and own % (unit * 10) == 0:
-            unit *= 10
-        return abs(fy_value - own) * 2 > unit
+        return abs(fy_value - own) * 2 > _rounding(own)
     return False
 
 
@@ -156,7 +165,11 @@ _CASH = "CashAndCashEquivalentsPeriodIncreaseDecrease"
 _RESTRICTED = (
     "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecrease"
 )
-INCLUDING_FX_TAGS = (f"{_RESTRICTED}IncludingExchangeRateEffect", _CASH)
+INCLUDING_FX_TAGS = (
+    f"{_RESTRICTED}IncludingExchangeRateEffect",
+    _CASH,
+    "CashPeriodIncreaseDecrease",
+)
 EXCLUDING_FX_TAGS = (
     f"{_RESTRICTED}ExcludingExchangeRateEffect",
     f"{_CASH}BeforeEffectOfExchangeRate",
@@ -167,53 +180,84 @@ FX_TAGS = (
     "EffectOfExchangeRateOnCashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsIncludingDisposalGroupAndDiscontinuedOperations",
     "EffectOfExchangeRateOnCashAndCashEquivalents",
 )
+FX_PREFIX = "EffectOfExchangeRateOn"  # every element of the FX line starts so
 NET_CHANGE_TAGS = INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS + FX_TAGS
 
 
-def printed_from_facts(
-    facts: list[tuple[str, date, date, Decimal, int]],
-    start: date,
-    end: date,
-    summed: Decimal | None = None,
-) -> Decimal | None:
-    """The net change including FX that the filings print for start..end. facts: (tag, start, end, value, filing).
-    A period that is not printed is the difference of two printed year-to-date figures of the same tag."""
-    by_key = {(t, s, e): (v, f) for t, s, e, v, f in facts}
+def net_change_from_facts(
+    facts: list[tuple], start: date, end: date, summed: Decimal
+) -> tuple[Decimal | None, str | None]:
+    """(value, badge) for start..end from the filings' facts; value None: a printed line exists that cannot be used.
+    facts: (tag, start, end, value, filing, is_authoritative). A period that is not printed is the difference of two
+    printed year-to-date figures of the same tag."""
+    every = {(t, s, e, f): v for t, s, e, v, f, _ in facts}
+    by_key = {(t, s, e): (v, f) for t, s, e, v, f, ok in facts if ok}
+    allowed = {(t, s, e, f) for t, s, e, _, f, ok in facts if ok}
 
-    def span(tag: str) -> tuple[Decimal, int | None] | None:
-        if (tag, start, end) in by_key:
-            return by_key[(tag, start, end)]
-        for (t, s, e), (v, _) in by_key.items():
-            prior = by_key.get((tag, s, start - timedelta(days=1)))
+    def span(table: dict, tag: str) -> tuple[Decimal, int | None] | None:
+        if (tag, start, end) in table:
+            return table[(tag, start, end)]
+        for (t, s, e), (v, _) in table.items():
+            prior = table.get((tag, s, start - timedelta(days=1)))
             if t == tag and e == end and s < start and prior is not None:
                 return v - prior[0], None
         return None
 
+    seen = {(t, s, e): (v, f) for (t, s, e, f), v in every.items()}
+    fx_tags = sorted(
+        {t for t, *_ in every if t.startswith(FX_PREFIX)},
+        key=lambda t: (t not in FX_TAGS, FX_TAGS.index(t) if t in FX_TAGS else 0, t),
+    )
+
+    def column_fx(filing: int | None) -> tuple[str, Decimal] | None:
+        """The FX line printed in that filing's column, any copy (a difference of two prints: in either of them)."""
+        for t in fx_tags:
+            if filing is None:
+                hit = span(seen, t)
+                if hit is not None and hit[0]:
+                    return t, hit[0]
+            elif every.get((t, start, end, filing)):
+                return t, every[(t, start, end, filing)]
+        return None
+
+    def fx_of(filing: int | None) -> Decimal | None:
+        """The authoritative FX figure of that column."""
+        for t in FX_TAGS:
+            hit = span(by_key, t) if filing is None else None
+            if hit is not None and hit[1] is None:
+                return hit[0]
+            if filing is not None and (t, start, end, filing) in allowed:
+                return every[(t, start, end, filing)]
+        return None
+
     for tag in INCLUDING_FX_TAGS:
-        hit = span(tag)
+        hit = span(by_key, tag)
         if hit is None:
             continue
-        if tag == _CASH and summed is not None:
-            # a filer's subtotal before FX under the generic element: it equals the sections, not sections plus FX
-            for fx_tag in FX_TAGS:
-                fx = span(fx_tag)
-                if (
-                    fx is not None
-                    and fx[1] == hit[1]
-                    and abs(hit[0] - summed) <= 10**6
-                    and abs(hit[0] - summed) < abs(hit[0] - summed - fx[0])
-                ):
-                    return hit[0] + fx[0]
-        return hit[0]
+        line = column_fx(hit[1]) if tag == _CASH else None
+        # a filer's subtotal before FX under the generic element: it equals the sections, not sections plus FX
+        if (
+            line is not None
+            and abs(hit[0] - summed) <= 10**6
+            and abs(hit[0] - summed) < abs(hit[0] - summed - line[1])
+        ):
+            fx = fx_of(hit[1])
+            return (None, None) if fx is None else (hit[0] + fx, None)
+        return hit[0], None
     for tag in EXCLUDING_FX_TAGS:
-        hit = span(tag)
+        hit = span(by_key, tag)
         if hit is None:
             continue
-        for fx_tag in FX_TAGS:
-            fx = span(fx_tag)
-            if fx is not None and fx[1] == hit[1]:  # the same filing's column
-                return hit[0] + fx[0]
-    return None
+        value = cell_rules.full_net_change(
+            hit[0], column_fx(hit[1]) is not None, fx_of(hit[1])
+        )
+        if value is not None:
+            return value, None
+        break
+    if any(span(seen, t) is not None for t in INCLUDING_FX_TAGS):
+        return None, None
+    printed = any(v and t in fx_tags and e == end for (t, _, e, _), v in every.items())
+    return summed, EXCLUDES_FX_BADGE if printed else None
 
 
 def net_change(
@@ -221,18 +265,19 @@ def net_change(
     start: date,
     summed: Decimal,
     source: Source,
-    facts: list[tuple[str, date, date, Decimal, int]],
+    facts: list[tuple],
     fiscal_period: str,
-) -> tuple[Decimal, str | None]:
-    """(value, badge) of a net_change_in_cash cell whose three sections sum to `summed`."""
+) -> tuple[Decimal | None, str | None]:
+    """(value, badge) of a net_change_in_cash cell whose three sections sum to `summed`; value None: held. The
+    resolver's printed line is the filing's own face figure; it stands when its sections are the served ones, each
+    rounded at most to the unit of the served sum."""
     if fiscal_period == "FY":
         for year_end, (value, sections) in source.printed.items():
-            if _near(year_end, end) and sections == summed:
+            if _near(year_end, end) and abs(sections - summed) * 2 <= 3 * _rounding(
+                summed
+            ):
                 return value, None
-    printed = printed_from_facts(facts, start, end, summed)
-    if printed is not None:
-        return printed, None
-    return summed, EXCLUDES_FX_BADGE
+    return net_change_from_facts(facts, start, end, summed)
 
 
 # ---- quarters ----

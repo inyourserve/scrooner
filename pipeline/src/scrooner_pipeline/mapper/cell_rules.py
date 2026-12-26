@@ -1130,13 +1130,30 @@ def net_change_line(
     return line, not later
 
 
+# a face line naming the exchange-rate effect, us-gaap or the filer's own element
+_FX_LINE = re.compile(
+    r"^(Effect|Impact)[A-Za-z]*?(ExchangeRate|ForeignExchange|ForeignCurrency|CurrencyExchange|CurrencyTranslation)"
+)
+
+
+def full_net_change(
+    excluding_fx: Decimal, fx_printed: bool, fx: Decimal | None
+) -> Decimal | None:
+    """One column's net change including FX, from its excluding-FX line. No FX line printed in the column: that line is
+    the whole change (filers tag it with the excluding element all the same). An FX line printed: the two added; None
+    when it cannot be added from the same column."""
+    if not fx_printed:
+        return excluding_fx
+    return None if fx is None else excluding_fx + fx
+
+
 def printed_net_change(
     values: dict[str, Decimal],
     face_lines: dict[str, tuple[int, int]],
     calc_children: set[tuple[str, str]] = frozenset(),
 ) -> Decimal | None:
-    """The net change including FX that one column prints: its including-FX line, else its excluding-FX line plus
-    its FX line. None when the column prints neither."""
+    """The net change including FX that one column prints: its including-FX line, else its excluding-FX line, plus
+    its FX line when the column prints one. None when it has no net-change line or its FX line cannot be added."""
     found = net_change_line(values, face_lines, calc_children)
     if found is None:
         return None
@@ -1144,7 +1161,10 @@ def printed_net_change(
     if includes_fx:
         return values[line]
     fx = _fx_lines(values, face_lines)
-    return values[line] + sum(values[t] for t in fx) if fx else None
+    printed = any(values.get(t) for t in face_lines if _FX_LINE.match(t))
+    return full_net_change(
+        values[line], printed, sum(values[t] for t in fx) if fx else None
+    )
 
 
 def cash_tie(

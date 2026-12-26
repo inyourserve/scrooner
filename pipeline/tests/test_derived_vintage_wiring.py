@@ -73,10 +73,32 @@ def test_the_metric_stage_applies_the_hold_to_fy_and_q4(monkeypatch):
 
 def test_the_metric_stage_never_serves_net_change_silently_without_fx(monkeypatch):
     got = _calculate(monkeypatch, "net_change_in_cash", derived_vintage.Source())
+    assert got["FY"] == (D(161) * MIL, None, None)
+    fx = ("EffectOfExchangeRateOnCashAndCashEquivalents", date(2015, 1, 1), END, D(-1) * MIL, 1, False)
+    got = _calculate(monkeypatch, "net_change_in_cash", derived_vintage.Source(), facts_extra=[fx])
     assert got["FY"] == (D(161) * MIL, None, "perimeter:excludes FX effect")
-    line = ("CashAndCashEquivalentsPeriodIncreaseDecrease", date(2015, 1, 1), END, D(150) * MIL, 1)
+    line = ("CashAndCashEquivalentsPeriodIncreaseDecrease", date(2015, 1, 1), END, D(150) * MIL, 1, True)
     got = _calculate(monkeypatch, "net_change_in_cash", derived_vintage.Source(), facts_extra=[line])
     assert got["FY"] == (D(150) * MIL, None, None)
+    unusable = line[:5] + (False,)
+    got = _calculate(monkeypatch, "net_change_in_cash", derived_vintage.Source(), facts_extra=[unusable])
+    assert got["FY"] == (None, "not yet verified: printed_net_change_unusable", None)
+
+
+def test_cash_facts_reads_every_copy_and_flags_the_authoritative_ones():
+    seen = []
+
+    class Spy(Cur):
+        def execute(self, sql, params=()):
+            seen.append((sql, params))
+
+    cur = Spy([], [[]])
+    conn = type("Conn", (), {"cursor": lambda self: cur})()
+    assert calculate._cash_facts(conn, 1) == []
+    sql, params = seen[0]
+    select, where = sql.split(" where ")
+    assert "f.is_authoritative" in select and "is_authoritative" not in where
+    assert params[2] == "EffectOfExchangeRateOn%"
 
 
 def test_quality_flags_holds_fcf_gt_net_income(monkeypatch):
