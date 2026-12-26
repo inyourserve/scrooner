@@ -31,8 +31,16 @@ def _rows(oi_row, ii_status='mapped', pretax=-74600000, ie_nodes='InterestExpens
             _r('interest_expense', 83900000, ie_nodes), ii, oi_row]
 
 
+# X245: the calculation group reconciling the printed line (interest income 69.8, FX -3.5, other -2.9 = 63.4)
+def _breakdown(line, ii, rest, tag='OtherNonoperatingIncomeExpenseNet', el='InterestIncomeOther'):
+    return '~'.join(f'1|{tag}|{child}|1|{line}|{v}' for child, v in ((el, ii), ('OtherNonoperatingIncomeMiscellaneous', rest)))
+
+
+FILED = [dict(a=ACC, cik='0001327567', p='2019-07-31', lines='', calc='', iicalc=_breakdown(63400000, 69800000, -6400000))]
+
+
 def _run(rows):
-    o = [r for r in resolve_all.apply_interest_split_step(rows) if r['data_point'] == 'other_income_expense_net'][0]
+    o = [r for r in resolve_all.apply_interest_split_step(rows, FILED) if r['data_point'] == 'other_income_expense_net'][0]
     badge = registry.badge_for('other_income_expense_net', 'general', dict(decision=o['status'], flags=o['flags'], nodes=o['nodes']))
     return o, badge
 
@@ -76,7 +84,7 @@ def test_interest_expense_only_in_a_note_and_a_reviewed_read_keep_the_line():
 
 def _filing(extra=()):
     lines = [('IS', 'Revenues', 'Total revenue', 2899600000), *extra, ('IS', 'OtherNonoperatingIncomeExpenseNet', 'Other income, net', 63400000)]
-    return dict(a=ACC, cik='0001327567', p='2019-07-31', face=lines)
+    return dict(a=ACC, cik='0001327567', p='2019-07-31', face=lines, iicalc=FILED[0]['iicalc'])
 
 
 def test_without_interest_in_the_label_the_face_must_not_print_the_interest_income(monkeypatch):
@@ -117,9 +125,10 @@ def test_wms_fy2026_amount_also_tagged_interest_and_other_is_not_split(monkeypat
             mk('other_income_expense_net', 34455000, line, flags="roles;combined:interest income")]
     rows[-1]['why'] = "the only printed line is the combined line 'Interest income and other, net'"
     import copy
+    filed = [dict(a=acc, cik='0001604028', p='2026-03-31', lines='', calc='', iicalc=_breakdown(34455000, 25000000, 9455000, 'OtherNonoperatingIncomeExpense'))]
     # without the combined-element fact the split goes ahead (control: the ordinary case)
-    o = resolve_all.apply_interest_split_step(copy.deepcopy(rows), (), {acc: 'InterestIncomeOther|4|25000000.0000'})[-1]
+    o = resolve_all.apply_interest_split_step(copy.deepcopy(rows), filed, {acc: 'InterestIncomeOther|4|25000000.0000'})[-1]
     assert o['value'] == D(9455000) and o['status'] == 'component_sum', o
     nf = {acc: 'InterestIncomeOther|4|25000000.0000~InterestAndOtherIncome|4|25000000.0000'}
-    o = resolve_all.apply_interest_split_step(copy.deepcopy(rows), (), nf)[-1]
+    o = resolve_all.apply_interest_split_step(copy.deepcopy(rows), filed, nf)[-1]
     assert o['value'] == D(34455000) and o['status'] == 'mapped' and COMBINED in o['flags'], o

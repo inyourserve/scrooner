@@ -298,7 +298,7 @@ def test_flow_guards_only_registry_certified_companies():
     from pathlib import Path
 
     flow = (Path(__file__).resolve().parents[3] / "scripts/top100_flow.sh").read_text()
-    guard_at = flow.index("certified-guard --company-id")
+    guard_at = flow.index("certified-guard --company-id $c")  # the first call; guard_again() is only defined above
     check_at = flow.find("is_certified(k, int(sys.argv[1]))")
     assert 0 <= check_at < guard_at
 
@@ -359,3 +359,37 @@ def test_the_regression_report_carries_the_period_end_the_restore_needs(tmp_path
         w.writeheader()
         w.writerows(cg.compare(cert, {}))
     assert cg.report_cells(rep) == [("revenue", date(2024, 12, 31))]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("scoped", [False, True])
+def test_a_restore_keeps_what_another_writer_wrote_after_the_run(isolated_database_url, tmp_path, scoped):
+    """Before image, the run's writes, the after image, then another writer: only the run's untouched writes go back.
+    Mutations: ignore after_dir; drop `k.ours` (the newer rows are rolled back)."""
+    with psycopg.connect(isolated_database_url) as conn:
+        x, co, _co2, per, run = _seed_state(conn)
+        conn.execute("update core.period set fiscal_period = 'FY' where company_id = %s", (co,))
+        conn.commit()
+        before = _state(conn, co)
+        plan.write_before_image(conn, [co], tmp_path / "bi")
+        _damage(conn, x, co, per)  # the run: revenue 999, a new opex row, reason and protection rows deleted
+        plan.write_before_image(conn, [co], tmp_path / "ai")
+        conn.execute("set local scrooner.writer = 'company_tag_map'")
+        conn.execute("set local scrooner.slot_writer = 'on'")
+        conn.execute("update analytics.canonical_fact set value = 123 where company_id = %s and canonical_concept_id = %s",
+                     (co, x["opex"]))  # another writer on the run's new row
+        conn.execute("insert into analytics.cell_blank_reason (run_id, company_id, data_point_name, period_grain, period_start,"
+                     " period_end, state, rule_id, reason_code) values (%s,%s,'tm_rev','FY','2018-01-01','2018-12-31',"
+                     "'not_presented','t.r@1','new')", (run, co))
+        conn.commit()
+        newer = _state(conn, co)
+        cells = [("tm_rev", date(2018, 12, 31)), ("tm_opex", date(2020, 12, 31))] if scoped else None
+        rep = cg.restore_before_image(conn, co, tmp_path / "bi", apply=True, after_dir=tmp_path / "ai", cells=cells)
+        after = _state(conn, co)
+        values = {(r[2], r[3]): r[4] for r in after["canonical_fact"]}
+        assert values == {(x["rev"], per["in"]): Decimal("110"), (x["opex"], per["out"]): Decimal("123")}
+        assert rep["counts"]["canonical_fact.kept_newer"] == 1 and rep["counts"]["cell_blank_reason.kept_newer"] == 0
+        assert [r for r in newer["cell_blank_reason"] if r not in after["cell_blank_reason"]] == []
+        if not scoped:  # the run's deletions are undone; 'tm_opex' is not the data point of the other reason row
+            assert after["slot_protected_cell"] == before["slot_protected_cell"]
+            assert [r for r in before["cell_blank_reason"] if r not in after["cell_blank_reason"]] == []

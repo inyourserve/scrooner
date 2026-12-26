@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import tag_equivalence as teq
@@ -715,6 +715,38 @@ def non_trade_receivable(label: str | None) -> bool:
     return bool(NON_TRADE_RECEIVABLE.search(label or ""))
 
 
+# X243: the reason of a D&A cell whose note fact nothing structural shows to cover the intangible amortization. The resolver
+# flags the row with it and the display gate (top100_coverage) shows the cell as not yet verified, never a number or a blank.
+X243_HOLD = "x243_no_structural_evidence"
+# X243 / D1: the D&A figure is a cash-flow line that names impairment or a write-down, and nothing in the filings shows the
+# long-lived impairment of that year was zero (a tagged zero or a filing read of the nil statement) or prints the D&A total
+# without it.
+X243_IMPAIRMENT = "da_impairment_in_line"
+# fail closed: whether the figure holds an impairment cannot be told (no cited filing or line, no operating cash-flow total, no
+# figure for the year, or another figure than the impairment-named line's).
+X243_UNVERIFIED = "x243_impairment_unverified"
+_DA_WORD = re.compile(r"(?i)depreciation|depletion|amorti[sz]ation")
+_IMPAIRMENT_WORD = re.compile(r"(?i)impair|write[- ]?(down|off)")
+_ASSET_WORD = re.compile(r"(?i)depreciation|depletion|intangible")
+_DEBT_WORD = re.compile(r"(?i)debt|financing|loan")
+
+
+def da_line_names_impairment(label: str | None, tag: str | None) -> bool:
+    """True for a D&A line whose printed label or element name also names impairment or a write-down."""
+    words = f"{label or ''} {tag or ''}"
+    # the amortization and write-off of debt costs is not a D&A line (WTI); one naming depreciation or intangibles always is
+    if _DEBT_WORD.search(words) and not _ASSET_WORD.search(words):
+        return False
+    return bool(_DA_WORD.search(words) and _IMPAIRMENT_WORD.search(words))
+
+
+X243_REASONS = {
+    X243_HOLD: "the filing structure does not show that this D&A figure holds the separately reported intangible amortization",
+    X243_IMPAIRMENT: "the filing's D&A line also names impairment or a write-down, and the filing does not show it was zero",
+    X243_UNVERIFIED: "it cannot be told from the filing whether this D&A figure holds an impairment or write-down",
+}
+
+
 # X242: a cash-flow change line led by trade receivables stays the cf_ar_change line when the only other thing it names is
 # interest or income tax (CQP 'Accounts and interest receivable', BCO '... accounts receivable and income taxes receivable',
 # STT '... accrued interest and fees receivable'). Brokerage and every other non-trade term still bar it.
@@ -829,6 +861,68 @@ def split_from_combined_line(
         if abs(formula - (s * line - abs(interest_income))) <= tolerance
     ]
     return hits[0] if len(hits) == 1 else None
+
+
+# ---- X245 (Dhairya 2026-12-26): interest income is taken out of a combined other-income line ONLY when the SAME filing prints a
+# breakdown that reconciles to that line (interest + the other part(s) = the printed amount, one note table or the face). The
+# table is read from the filing's own calculation linkbase; a tagged interest-income fact alone proves nothing about what part
+# of the line it is (LOPE, SSII, SHAK: 5 wrong values, filing check 2026-12-26). No breakdown: the printed line, badged combined.
+def reconciling_breakdown(
+    arcs: str | None,
+    line: Decimal,
+    element: str,
+    amount: Decimal,
+    tolerance: Callable[..., Decimal],
+    never_a_part: Callable[[str], object],
+) -> bool:
+    """`arcs`: 'grp|parent|child|weight|parent value|child value~...' for the calculation groups holding an interest-income
+    child (values of this filing and period; empty when none). True when, in one group, a total equal to `line` is the sum of
+    its parts (nested subtotals each summing too), one part is `element` with `amount`, and another part is nonzero. A group
+    with a `never_a_part` element (a noncontrolling-interest line) inside that total never counts."""
+    groups: dict[str, dict[str, list[tuple[str, Decimal, Decimal | None]]]] = {}
+    values: dict[tuple[str, str], Decimal] = {}
+    for item in (arcs or "").split("~"):
+        x = item.split("|")
+        if len(x) != 6:
+            continue
+        grp, parent, child, weight, pv, cv = x
+        kids = groups.setdefault(grp, {}).setdefault(parent, [])
+        kids.append((child, Decimal(weight), Decimal(cv) if cv else None))
+        if pv:
+            values[(grp, parent)] = Decimal(pv)
+
+    def walk(grp: str, node: str, seen: frozenset[str]) -> tuple[bool, int] | None:
+        """(element found, other nonzero parts) under a node whose parts sum to it, else None."""
+        kids = groups[grp][node]
+        total = sum((w * v for _, w, v in kids if v is not None), Decimal(0))
+        if abs(total - values[(grp, node)]) > tolerance(values[(grp, node)], total):
+            return None
+        found, others = False, 0
+        for child, _, v in kids:
+            if never_a_part(child):
+                return None
+            if v is None:
+                continue
+            if child == element and abs(v) == abs(amount):
+                found = True
+                continue
+            if child in groups[grp] and child not in seen and (grp, child) in values:
+                below = walk(grp, child, seen | {child})
+                if below and below[0]:
+                    found, others = True, others + below[1]
+                    continue
+            others += 1 if v else 0
+        return found, others
+
+    for grp, tree in groups.items():
+        for node in tree:
+            v = values.get((grp, node))
+            if v is None or abs(v) != abs(line):
+                continue
+            got = walk(grp, node, frozenset({node}))
+            if got and got[0] and got[1]:
+                return True
+    return False
 
 
 # ---- X228 recast rule (X87 vs X140): X87 picks the FILING (the latest 10-K column that prints the year, decision 12); X140 asks

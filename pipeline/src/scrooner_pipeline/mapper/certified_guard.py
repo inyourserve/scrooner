@@ -11,7 +11,9 @@ restore_before_image: puts exactly one company's rows back from a tagmap-plan be
 rows of the three tables and insert the image rows (original ids), batched through a temp table. Dry run (rolled
 back) unless apply. company_value_owner is not part of the image and is left as is. Idempotent. With `cells` only the
 rows of those annual cells are replaced (the guard's hold of the regressed held cells: a withdrawn cell keeps its new
-value). This restores data rows only; nothing here touches a certificate.
+value). This restores data rows only; nothing here touches a certificate. With `after_dir` (the company's rows as the
+run left them) only the rows the run changed and nobody has changed since are put back: a row another writer wrote after
+that snapshot is kept and counted as `kept_newer`.
 """
 
 from __future__ import annotations
@@ -201,28 +203,34 @@ _SCOPE_REASON = """ and exists (select 1 from _scope s where s.name = {t}.data_p
    and s.end_date = {t}.period_end and {t}.period_grain in ('FY', 'I'))"""
 
 
-def restore_before_image(
-    conn: psycopg.Connection,
-    company_id: int,
-    image_dir: Path,
-    *,
-    apply: bool,
-    keep_source_kind: bool = False,
-    cells: Collection[tuple[str, date]] | None = None,
-) -> dict[str, Any]:
-    """One transaction: the company's rows of the three tables are replaced by the image's rows of that company.
+# the identity of a row when the before image, the run's after image and the current table are compared
+_ROW_KEYS = {
+    "canonical_fact": ("canonical_concept_id", "period_id"),
+    "cell_blank_reason": ("id",),
+    "slot_protected_cell": ("canonical_concept_id", "period_id"),
+}
+# per key the run changed (before and after differ): is the current row still the run's (`ours`), and does it differ
+# from the before row
+_CHANGED_SQL = """create temp table _changed_{table} on commit drop as
+with b as (select {keys}, to_jsonb(t) as j from _bi_{table} t where company_id = %(co)s{scope}),
+     a as (select {keys}, to_jsonb(t) as j from _ai_{table} t where company_id = %(co)s{scope}),
+     c as (select {keys}, to_jsonb(t) as j from analytics.{table} t where company_id = %(co)s{scope}),
+     d as (select {keys}, b.j as bj, a.j as aj from b full join a using ({keys}) where b.j is distinct from a.j)
+select {keys}, c.j is not distinct from d.aj as ours, c.j is distinct from d.bj as differs
+from d left join c using ({keys})"""
+_OURS = """ and exists (select 1 from _changed_{table} k where k.ours and {match})"""
 
-    `keep_source_kind` (the certified guard's hold, scripts/top100_flow.sh): the guard holds certified VALUES, not the way
-    an unchanged value is sourced. A cell the image stores under a stated family and the replaced rows hold with the SAME
-    value under another source keeps the new source (family and citations); otherwise the restored row asks the proof
-    for a stated quote the resolver no longer has and the certified cell goes OPEN (BMY accounts_receivable). A plain
-    rollback leaves this off: exact rows."""
+
+def _stage(
+    conn: psycopg.Connection, image_dir: Path, prefix: str
+) -> dict[str, tuple[str, str]]:
+    """The image's three tables copied into temp tables `<prefix><table>`: table -> (temp table, column list)."""
     staged: dict[str, tuple[str, str]] = {}
     for table, fname in BEFORE_TABLES:
         path = image_dir / fname
         with gzip.open(path, "rt") as fh:
             header = fh.readline().strip()
-        tmp = "_bi_" + table
+        tmp = prefix + table
         conn.execute(f"create temp table if not exists {tmp} (like analytics.{table})")
         conn.execute(f"truncate {tmp}")
         with (
@@ -234,6 +242,29 @@ def restore_before_image(
             while chunk := fh.read(1 << 20):
                 cp.write(chunk)
         staged[table] = (tmp, header)
+    return staged
+
+
+def restore_before_image(
+    conn: psycopg.Connection,
+    company_id: int,
+    image_dir: Path,
+    *,
+    apply: bool,
+    keep_source_kind: bool = False,
+    cells: Collection[tuple[str, date]] | None = None,
+    after_dir: Path | None = None,
+) -> dict[str, Any]:
+    """One transaction: the company's rows of the three tables are replaced by the image's rows of that company.
+
+    `keep_source_kind` (the certified guard's hold, scripts/top100_flow.sh): the guard holds certified VALUES, not the way
+    an unchanged value is sourced. A cell the image stores under a stated family and the replaced rows hold with the SAME
+    value under another source keeps the new source (family and citations); otherwise the restored row asks the proof
+    for a stated quote the resolver no longer has and the certified cell goes OPEN (BMY accounts_receivable). A plain
+    rollback leaves this off: exact rows."""
+    staged = _stage(conn, image_dir, "_bi_")
+    if after_dir is not None:
+        _stage(conn, after_dir, "_ai_")
     conn.commit()
     counts: dict[str, int] = {}
     try:
@@ -260,6 +291,24 @@ def restore_before_image(
                     t: _SCOPE_REASON if t == "cell_blank_reason" else _SCOPE_FACT
                     for t, _ in BEFORE_TABLES
                 }
+            if after_dir is not None:
+                for table, _ in BEFORE_TABLES:
+                    keys = _ROW_KEYS[table]
+                    conn.execute(
+                        _CHANGED_SQL.format(
+                            table=table,
+                            keys=", ".join(keys),
+                            scope=scope[table].format(t="t"),
+                        ),
+                        {"co": company_id},
+                    )
+                    counts[f"{table}.kept_newer"] = conn.execute(
+                        f"select count(*) from _changed_{table} where not ours and differs"
+                    ).fetchone()[0]
+                    scope[table] += _OURS.format(
+                        table=table,
+                        match=" and ".join(f"k.{c} = {{t}}.{c}" for c in keys),
+                    )
             for table, _ in BEFORE_TABLES:
                 counts[f"{table}.deleted"] = conn.execute(
                     f"delete from analytics.{table} t where company_id = %s"

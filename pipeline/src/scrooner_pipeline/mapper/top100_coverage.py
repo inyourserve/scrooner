@@ -1659,6 +1659,7 @@ def build_rows(
         rows, rcom.load_face_signals(conn, {r["company_id"] for r in rows}), steps
     )
     attach_filing_read_hides(rows, load_filing_read_hides(tickers=tickers))
+    attach_x243_holds(rows, load_x243_holds(tickers=tickers))
     attach_presence(rows, load_presence(conn, ids))
     ha.attach_period_presence(rows, periodic_columns, INSTANT_DPS)
     vocab = ha.build_vocab(resolver_dir=RESOLVER_DIR, tickers=tickers)
@@ -2689,6 +2690,39 @@ def load_resolver_steps(
     return out
 
 
+def load_x243_holds(
+    resolver_dir: Path = RESOLVER_DIR,
+    tickers: Collection[str] | None = None,
+) -> dict[tuple[str, str], list[tuple[date, str]]]:
+    """(ticker, data_point) -> (period end, hold code) of each current resolver row under an X243 hold (cell_rules.X243_REASONS).
+    Such a row carries no value, so load_resolver_steps never sees it."""
+    out: dict[tuple[str, str], list[tuple[date, str]]] = defaultdict(list)
+    if not rf.resolver_files(resolver_dir):
+        return out
+    with rf.open_rows(resolver_dir, tickers) as rows:
+        for r in rows:
+            for code in cr.X243_REASONS.keys() & set((r.get("flags") or "").split(";")):
+                out[(r["ticker"], r["data_point"])].append(
+                    (date.fromisoformat(r["period_end"]), code)
+                )
+    return out
+
+
+def attach_x243_holds(
+    rows: list[dict[str, Any]],
+    holds: Mapping[tuple[str, str], list[tuple[date, str]]],
+) -> None:
+    """Set `_x243_hold` on each cell of a held resolver row (exact end, else the FSN month-end rounding). Pure, in place."""
+    for r in rows:
+        held = holds.get((r["ticker"], r["data_point"]))
+        if not held:
+            continue
+        end = date.fromisoformat(r["period_end"])
+        for e, code in held:
+            if e == end or fsn_end_matches(e, end):
+                r["_x243_hold"] = code
+
+
 def split_value_served(shown: Any, rebased: Any) -> bool:
     """True when the shown value is the resolver row's re-based (X142) value. Unparseable or missing -> False."""
     try:
@@ -3375,6 +3409,17 @@ def hold_redeemable_common(r: dict[str, Any]) -> None:
         r["_stated_zero"] = False
 
 
+def hold_x243(r: dict[str, Any]) -> None:
+    """HOLD a cell flagged `_x243_hold`, whatever it holds: OPEN ("not yet verified") with the reason, never a number and never
+    a bare blank. In place."""
+    code = r.get("_x243_hold")
+    if code:
+        r["class"] = "HELD"
+        r["reason_code"] = code
+        r["reason"] = f"not yet verified: {cr.X243_REASONS[code]} ({code})"
+        r["_stated_zero"] = False
+
+
 def name_unverifiable_search_claims(rows: list[dict[str, Any]]) -> None:
     """An OPEN cell whose year hide rested on a search sentence says so (founder 2026-12-25). Pure."""
     for r in rows:
@@ -3427,6 +3472,7 @@ def apply_display(rows: list[dict[str, Any]]) -> None:
             r["_stated_zero"] = False
     for r in rows:
         hold_redeemable_common(r)
+        hold_x243(r)
     for r in rows:
         code = r.get("reason_code")
         is_reason = r["class"] == "REASON"
@@ -4209,10 +4255,14 @@ def quarter_badge(
 
 
 def apply_quarter_display(
-    rows: list[dict[str, Any]], fy_rows: list[dict[str, Any]]
+    rows: list[dict[str, Any]],
+    fy_rows: list[dict[str, Any]],
+    da_lines: Mapping[str, list[tuple[str, str]]] | None = None,
 ) -> None:
     """Set display, hide_class, badge and evidence on every quarter cell (rules: the Quarter grain comment above). Pure,
-    in place. `fy_rows`: the same companies' FY export rows after apply_display and attach_badges."""
+    in place. `fy_rows`: the same companies' FY export rows after apply_display and attach_badges. `da_lines`: load_quarter_da_lines (without it every valued D&A quarter
+    is held as unverified)."""
+    attach_x243_quarter_holds(rows, fy_rows, da_lines or {})
     fy_badges: dict[tuple[int, str], list[tuple[date, frozenset[str], str]]] = (
         defaultdict(list)
     )
@@ -4277,6 +4327,7 @@ def apply_quarter_display(
             r["reason"] = f"{rcur.NON_USD_LABEL}: {cur}"
             continue
         hold_redeemable_common(r)
+        hold_x243(r)
         if r["class"] in _Q_VALUE_CLASSES and filer_scale_error(
             r["data_point"],
             r.get("shown_value"),
@@ -4342,6 +4393,71 @@ def apply_quarter_display(
                     f"{Q_ROW_FROM_FY} ({hc}): the annual row is hidden: {ev}"
                 )
                 c["accession"] = acc or c.get("accession") or ""
+
+
+_DA_DP = "depreciation_and_amortization"
+_ACCESSION = re.compile(r"\d{10}-\d{2}-\d{6}")
+
+
+def quarter_source_filings(r: Mapping[str, Any]) -> set[str]:
+    """The filings a quarter D&A value was read from: the cited one and those its proof's parts name."""
+    found = set(_ACCESSION.findall(str(r.get("_checks") or "")))
+    return found | ({str(r["accession"])} if r.get("accession") else set())
+
+
+def load_quarter_da_lines(
+    conn: Any, rows: list[dict[str, Any]]
+) -> dict[str, list[tuple[str, str]]]:
+    """accession -> (label, tag) of each cash-flow line of the filings behind the valued quarter D&A cells."""
+    accs: set[str] = set()
+    for r in rows:
+        if r["data_point"] == _DA_DP and r.get("shown_value"):
+            accs |= quarter_source_filings(r)
+    out: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    if not accs:
+        return out
+    for acc, label, tag in conn.execute(
+        """select f.accession, l.plabel, t.tag from fsn.filing f join fsn.line l on l.filing_id = f.id
+           join fsn.tag t on t.id = l.tag_id where f.accession = any(%s) and l.stmt = 'CF' and not l.inpth""",
+        (sorted(accs),),
+    ).fetchall():
+        out[acc].append((label or "", tag))
+    return out
+
+
+def attach_x243_quarter_holds(
+    rows: list[dict[str, Any]],
+    fy_rows: list[dict[str, Any]],
+    lines: Mapping[str, list[tuple[str, str]]],
+) -> None:
+    """The X243 / D1 guard on quarter D&A. A Q4 of a year whose FY cell is held is held with it. A valued quarter is held when
+    a filing behind it names impairment on a D&A cash-flow line (no quarterly zero is stored, so nothing releases it), and held
+    as unverified when such a filing's cash-flow lines cannot be read. Pure, in place."""
+    held = {
+        (f["company_id"], str(f["period_end"])): f["_x243_hold"]
+        for f in fy_rows
+        if f["data_point"] == _DA_DP and f.get("_x243_hold")
+    }
+    for r in rows:
+        if r["data_point"] != _DA_DP:
+            continue
+        code = (
+            held.get((r["company_id"], str(r["period_end"])))
+            if r.get("fiscal_period") == "Q4"
+            else None
+        )
+        if not code and r.get("shown_value"):
+            accs = quarter_source_filings(r)
+            if any(
+                cr.da_line_names_impairment(lb, tag)
+                for a in accs
+                for lb, tag in lines.get(a, ())
+            ):
+                code = cr.X243_IMPAIRMENT
+            elif not accs or any(not lines.get(a) for a in accs):
+                code = cr.X243_UNVERIFIED
+        if code:
+            r["_x243_hold"] = code
 
 
 def quarter_instant_cell(q: QuarterPeriod, fy_instant_ends: set[str]) -> bool:
@@ -4573,7 +4689,7 @@ def build_quarter_rows(
     attach_temp_equity_short(
         rows, rcom.load_face_signals(conn, {r["company_id"] for r in rows})
     )
-    apply_quarter_display(rows, fy_rows)
+    apply_quarter_display(rows, fy_rows, load_quarter_da_lines(conn, rows))
     _apply_split_basis(conn, rows)
     demote_untied_class_sums(rows)
     return rows

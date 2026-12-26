@@ -44,6 +44,7 @@ from scrooner_pipeline.common.redeemable_common import (
 )
 from scrooner_pipeline.common.tag_aliases import with_aliases
 from scrooner_pipeline.proof.dims import find_value_dim, split_part
+from scrooner_pipeline.proof.filing_signs import filing_signs, printed_total
 from scrooner_pipeline.proof.fsn import FilingStructure, NumValue, PreLine, fsn_ddate
 from scrooner_pipeline.proof.rules import RULES_KEY, TEXT_NOT_STORED, rules_used
 
@@ -226,6 +227,9 @@ SHARE_COUNTS = {
 }
 # claim statements with no printed face statement: a note (UN) or the cover/parenthetical (CP)
 NOTE_STMTS = frozenset({"UN", "CP", "NOTE"})
+# guard A (Ritwik 2026-12-26): the two reasons a part's calc parent does not confirm it; neither is PROVEN
+CALC_DOES_NOT_TIE = "calc_does_not_tie"
+CALC_CHILD_MISSING = "calc_child_missing"
 # dei cover facts: dated after the balance sheet, never the balance-sheet-date shares outstanding
 # (Dhairya shares ruling 2026-11-12; audit R12)
 DEI_COVER_TAGS = frozenset({"EntityCommonStockSharesOutstanding"})
@@ -411,6 +415,9 @@ class Shown:
     authoritative_disagrees: tuple[tuple[str, str], ...] | None = None
     copies: int = 0
     claim: Claim | None = None
+    # the accession of the period's own periodic filing (proof/runner.py, component claims): judges a sum's signs when
+    # the shown value's filing states none
+    own_filing: str | None = None
     # tags of the company's 'combined' map rows spanning this data point in this era: one printed
     # line over several concepts is never the data point (audit R15)
     combined: tuple[str, ...] = ()
@@ -1197,11 +1204,12 @@ def face_label_value(
 
 def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof:
     """A component sum (total debt): the shown value is the signed sum of the parts the company's
-    map names, each part matched in the filing the shown value comes from (same accession), at the cell's column and
+    map names, each sign read from the filing (proof/filing_signs, never the map; X244), each part matched in the filing the shown value comes from (same accession), at the cell's column and
     on the claimed statement. Handed another filing's structure, the parts are read from the shown filing's own
     structure instead (FilingStructure.filing); only when that filing is not held or prints none of the parts is the
     cell UNCHECKED (parts_not_in_the_shown_filing). A part the filing does not carry leaves the cell UNCHECKED
-    (never a guessed zero)."""
+    (never a guessed zero), and so does a part the
+    filing gives no sign. A printed calc total of exactly these parts wins over their sum."""
     claim = shown.claim
     assert claim is not None
     cls = unit_class(shown.data_point_name)
@@ -1236,20 +1244,19 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
         )
         return p
     notes: list[str] = []
-    total = Decimal(0)
     found: list[dict[str, Any]] = []
     missing: list[str] = []
     zeroed: list[str] = []
     off_face: list[str] = []
     dcmls: list[int | None] = []
     all_face = {ln.tag for ln in structure.pre if ln.stmt not in NOTE_STMTS}
-    for i, (sign, tag) in enumerate(claim.parts):
+    values: list[tuple[str, str, Decimal]] = []  # (claimed tag, base tag read, value)
+    for i, (map_sign, tag) in enumerate(claim.parts):
         if tag == FACE_LABEL_PART:  # read from the face line's own label, never a fact
-            read = face_label_value(structure, ddate, total)
+            read = face_label_value(structure, ddate, sum(v for _t, _b, v in values))
             if read is None:
                 missing.append(tag)
                 continue
-            total += sign * read["value"]
             p.checks["face_label_count"] = {
                 "status": "pass",
                 "accession": structure.adsh,
@@ -1258,7 +1265,10 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
                 "label": read["label"],
                 "value": str(read["value"]),
             }
-            found.append({"tag": tag, "sign": sign, "value": str(read["value"])})
+            values.append((tag, tag, read["value"]))
+            found.append(
+                {"tag": tag, "map_sign": map_sign, "value": str(read["value"])}
+            )
             dcmls.append(0)  # a printed whole share count
             continue
         pstmt = claim.part_stmts[i] if i < len(claim.part_stmts) else claim.stmt
@@ -1301,12 +1311,12 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
                 notes.append(tag)
             elif pstmt in NOTE_STMTS:
                 notes.append(tag)
-        total += sign * nv.value
+        values.append((tag, base if segs else tag, nv.value))
         dcmls.append(nv.dcml)
         found.append(
             {
                 "tag": tag,
-                "sign": sign,
+                "map_sign": map_sign,  # what the mapper assumed; the proof never uses it
                 "value": str(nv.value),
                 **({"source": f"instance:{inst.instance}"} if inst is not None else {}),
             }
@@ -1351,6 +1361,42 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
             f"{claim.stmt} of {structure.adsh} at {shown.period_end}"
         )
         return p
+    read = tuple(b for _t, b, _v in values)
+    signs = filing_signs(structure, shown.data_point_name, read)
+    unsigned = sorted({t for t, b, v in values if v != 0 and b not in signs})
+    for f, (_t, b, v) in zip(found, values):
+        f["sign"] = signs.get(b, 1 if v == 0 else None)
+    total = sum((signs.get(b, 1) * v for _t, b, v in values), Decimal(0))
+    printed = None
+    named = printed_total(structure, shown.data_point_name, read)
+    if named is not None:
+        nv = find_value(structure, named[0], ddate, qtrs, cls)
+        if nv is not None:
+            printed = (named[0], named[1] * nv.value, nv.dcml)
+    if unsigned and printed is None:
+        other = sign_judged_elsewhere(shown, structure, values, ddate, qtrs, cls)
+        if other is None:
+            p.checks["component_signs"] = {"status": "n/a", "unsigned": unsigned}
+            p.reason_text = (
+                f"sign_not_established: {structure.adsh} gives {unsigned} no calculation weight or explicit "
+                "presentation, so the sum cannot be proven"
+            )
+            return p
+        adsh, total, signs = other
+        structure_read = adsh
+        p.checks["component_signs"] = {
+            "status": "pass",
+            "judged_in": adsh,
+            "unsigned_in_shown_filing": unsigned,
+            "signs": signs,
+        }
+    else:
+        structure_read = structure.adsh
+        p.checks["component_signs"] = {
+            "status": "n/a" if unsigned else "pass",
+            "signs": signs,
+            **({"unsigned": unsigned} if unsigned else {}),
+        }
     p.position_tag = "+".join(t for _s, t in claim.parts)
     p.checks["period_length"] = {"status": "pass", "qtrs": qtrs}
     p.checks["identity_tie"] = {"status": "n/a"}
@@ -1370,19 +1416,160 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
         ),
         Decimal(0),
     )
-    return _finish(
+    what = "the sum of " + ",".join(t for _s, t in claim.parts)
+    value, tol, checked_dcml = total, part_tol, dcml
+    if printed is not None:
+        tag, value, checked_dcml = printed
+        tol = slack_for(cls, checked_dcml, shown.presentation_scale)
+        what = f"the printed total {tag}"
+        p.position_tag = tag
+        agrees = unsigned or same(value, total, max(tol, part_tol))
+        p.checks["printed_total"] = {
+            "status": "pass" if agrees else "fail",
+            "tag": tag,
+            "value": str(value),
+            **({} if unsigned else {"component_sum": str(total)}),
+        }
+    p = _finish(
         p,
         shown,
         cls,
-        total,
+        value,
         "shares" if cls == "shares" else "USD",  # a share-count sum is in shares (R11)
-        dcml,
+        checked_dcml,
         claim.sign,
-        "the sum of " + ",".join(t for _s, t in claim.parts),
-        tol_override=part_tol,
+        what,
+        tol_override=tol,
         single_element=False,
         currency=structure.currency,
     )
+    if structure_read != structure.adsh and p.verdict == PROVEN:
+        # never PROVEN from another filing's signs: it only shows a wrong value
+        p.verdict = UNCHECKED
+        p.reason_text = f"sign_not_established in {structure.adsh}; {structure_read} signs the same figures and agrees"
+    if p.verdict == PROVEN:
+        signed = [  # plain face or note facts with a sign; a member or instance amount has no calc parent to tie
+            b for t, b, v in values if v != 0 and t == b and b in signs
+        ]
+        untied = untied_parents(
+            structure, signed, ddate, qtrs, cls, shown.presentation_scale
+        )
+        if untied:
+            # a failing sum with every child present goes to sign review, whatever else is only missing a value
+            why = (
+                CALC_DOES_NOT_TIE
+                if CALC_DOES_NOT_TIE in untied.values()
+                else CALC_CHILD_MISSING
+            )
+            parents = sorted(k for k, v in untied.items() if v == why)
+            p.verdict = UNCHECKED
+            p.checks["calc_tie"] = {"status": "n/a", "why": why, "parents": parents}
+            p.reason_text = f"{why}: " + (
+                f"the calculation of {parents} in {structure.adsh} does not add up to its printed value with every "
+                "child present, so a part may be tagged with the wrong sign"
+                if why == CALC_DOES_NOT_TIE
+                else f"a calculation child of {parents} in {structure.adsh} has no stored value for the column, so the "
+                "tie cannot be judged"
+            )
+    return p
+
+
+def untied_parents(
+    structure: FilingStructure,
+    tags: list[str],
+    ddate: date,
+    qtrs: int,
+    cls: str,
+    scale: int,
+) -> dict[str, str]:
+    """Calc parents of the signed parts that the filing prints a value for but whose own arcs do not add up to it,
+    within half a unit of each figure's printed precision, each with why. CALC_CHILD_MISSING: every such role has a
+    child with no stored value, so the tie cannot be judged (a data gap: extract/loader backlog). CALC_DOES_NOT_TIE:
+    a role has every child and still fails (a filer may tag an expense negative under a -1 weight, which flips the
+    part: sign review). A parent with no value for the column ties nothing. With several roles, one role that holds the
+    part and adds up is enough. Pure."""
+    bad: dict[str, str] = {}
+    for tag in tags:
+        for parent in structure.calc_parents.get(tag, ()):
+            total = find_value(structure, parent, ddate, qtrs, cls)
+            if total is None:
+                continue
+            roles = [
+                arcs
+                for arcs in structure.calc_groups.get(parent, {}).values()
+                if any(child == tag for child, _neg in arcs)
+            ] or [structure.calc_children.get(parent, [])]
+            if any(
+                _arcs_add_up(structure, total, arcs, ddate, qtrs, cls, scale)
+                for arcs in roles
+            ):
+                continue
+            complete = any(
+                all(
+                    find_value(structure, child, ddate, qtrs, cls) is not None
+                    for child, _neg in arcs
+                )
+                for arcs in roles
+            )
+            if complete or bad.get(parent) == CALC_DOES_NOT_TIE:
+                bad[parent] = CALC_DOES_NOT_TIE
+            else:
+                bad[parent] = CALC_CHILD_MISSING
+    return bad
+
+
+def _arcs_add_up(
+    structure: FilingStructure,
+    total: NumValue,
+    arcs: list[tuple[str, bool]],
+    ddate: date,
+    qtrs: int,
+    cls: str,
+    scale: int,
+) -> bool:
+    figures = [total]
+    added = Decimal(0)
+    for child, negative in arcs:
+        nv = find_value(structure, child, ddate, qtrs, cls)
+        if nv is not None:  # a child with no value adds nothing
+            figures.append(nv)
+            added += -nv.value if negative else nv.value
+    tol = sum(
+        (
+            Decimal("0.5") * Decimal(10) ** (-f.dcml if f.dcml is not None else scale)
+            for f in figures
+        ),
+        Decimal(0),
+    )
+    return same(total.value, added, tol)
+
+
+def sign_judged_elsewhere(
+    shown: Shown,
+    structure: FilingStructure,
+    values: list[tuple[str, str, Decimal]],
+    ddate: date,
+    qtrs: int,
+    cls: str,
+) -> tuple[str, Decimal, dict[str, int]] | None:
+    """(accession, sum, signs) from the period's OWN filing when the shown filing cannot sign the parts: every part must
+    be there at the same column, be signed there, and print the same magnitude (only the sign may differ: a changed
+    magnitude is a restatement that filing cannot judge)."""
+    if not shown.own_filing or shown.own_filing == structure.adsh:
+        return None
+    own = structure.filing(shown.own_filing)
+    if own is None:
+        return None
+    signs = filing_signs(own, shown.data_point_name, tuple(b for _t, b, _v in values))
+    total = Decimal(0)
+    for tag, base, value in values:
+        if tag != base:  # a member claim is not re-read elsewhere
+            return None
+        nv = find_value(own, base, ddate, qtrs, cls)
+        if nv is None or abs(nv.value) != abs(value) or (value and base not in signs):
+            return None
+        total += signs.get(base, 1) * nv.value
+    return own.adsh, total, signs
 
 
 def stated_zero_problem(shown: Shown) -> str | None:

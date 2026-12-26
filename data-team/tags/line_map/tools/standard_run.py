@@ -57,6 +57,7 @@ def assemble(outdir):
         if cpv.get(r['a']): f['cpv'] = cpv[r['a']]
         if shn.get(r['a']): f['shn'] = shn[r['a']]   # share facts at the balance-sheet date, face or note: what confirms a face-label count
         if r.get('ties'): f['ties'] = r['ties']   # X164: the column totals checks
+        if r.get('iicalc'): f['iicalc'] = r['iicalc']   # X245
         if 'dims' in r: f['dims'] = r['dims'] or ''   # single-member facts of value-less face lines; the key says the extract carries them (total_debt holds without it)
         if 'notes' in r: f['notes'] = r['notes'] or ''   # royalty liability member facts beside a face value (total_debt holds a royalty column without it)
         if 'facts' in r: f['facts'] = r['facts'] or ''   # every instant fact of a BS line tag: tells a printed dash from a hidden (member-only) value

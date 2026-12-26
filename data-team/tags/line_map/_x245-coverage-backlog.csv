@@ -1,0 +1,12 @@
+class,ticker,cik,period_end,accession,served_combined_value,split_value_if_recovered,interest_income,why_not_split
+x245_no_calc_breakdown,AMAT,0000006951,2025-10-31,0001628280-25-056742,1251000000,845000000,InvestmentIncomeInterest=406000000,no calculation-linkbase breakdown reconciles the printed line in FSN
+x245_no_calc_breakdown,CMI,0000026172,2020-12-31,0000026172-21-000012,169000000,148000000,InvestmentIncomeInterest=21000000,no calculation-linkbase breakdown reconciles the printed line in FSN
+x245_no_calc_breakdown,CYTK,0001061983,2016-12-31,0001193125-17-071866,464000,15000,InvestmentIncomeInterest=449000,no calculation-linkbase breakdown reconciles the printed line in FSN
+x245_no_calc_breakdown,MKC,0000063754,2020-11-30,0000063754-21-000020,17600000,9800000,InterestIncomeOther=7800000,no calculation-linkbase breakdown reconciles the printed line in FSN
+x245_no_calc_breakdown,MKC,0000063754,2021-11-30,0000063754-22-000005,17300000,8000000,InterestIncomeOther=9300000,no calculation-linkbase breakdown reconciles the printed line in FSN
+x245_no_calc_breakdown,MKC,0000063754,2022-11-30,0000063754-23-000005,98300000,80500000,InterestIncomeOther=17800000,no calculation-linkbase breakdown reconciles the printed line in FSN
+x245_no_calc_breakdown,MKC,0000063754,2023-11-30,0000063754-24-000027,43900000,7300000,InterestIncomeOther=36600000,no calculation-linkbase breakdown reconciles the printed line in FSN
+x245_no_calc_breakdown,MKC,0000063754,2024-11-30,0000063754-25-000005,47400000,1500000,InterestIncomeOther=45900000,no calculation-linkbase breakdown reconciles the printed line in FSN
+x245_no_calc_breakdown,MKC,0000063754,2025-11-30,0000063754-26-000037,38400000,-1700000,InterestIncomeOther=40100000,no calculation-linkbase breakdown reconciles the printed line in FSN
+x245_no_calc_breakdown,PDFS,0001120914,2025-12-31,0001437749-26-005366,1309000,-191000,InvestmentIncomeInterest=1500000,interest income in prose only
+x245_no_calc_breakdown,PPL,0000922224,2022-12-31,0000922224-23-000010,54000000,50000000,InterestIncomeOther=4000000,no calculation-linkbase breakdown reconciles the printed line in FSN

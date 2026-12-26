@@ -15,3 +15,22 @@ Approver: Ritwik (cloud), session_01GLmSDz8UUfjBrVex2j8ugb. Reviewed head 128950
 Evidence: CI green (the advisory job fails only on the npm audit); preparer mutation check of 10 planted mutants and 13 failing tests, which also caught a missing pipefail, now fixed. The approver read the flow, guard and drill diffs.
 
 Verdict: PASS for merge. Condition 2(a-c) lands before the first re-certified company is guarded.
+
+## Follow-ups 2: d2ef307e0 (approver, 2026-12-26): condition 2(a-c) MET, PASS
+
+Branch work/cert/cert-state-followups-2, CI run 51966874110 green. No migration, DB write or dispatch.
+- (a) A third guard run after the company-wide restore. If the cell still regresses, the result is GUARD_ERROR (fail closed).
+- (b) A distinct flow status, HELD_CERTIFIED_COMPANY.
+- (c) Tests for all three paths. Preparer: 10 of 10 mutants killed (5 census, 5 flow).
+- Also in this commit: hide_class and listed-census tests; a union re-census, where any whole-company withdrawal censuses every current cell; and a restore that puts back only rows this run changed and nobody changed since (a read-only rows-image snapshot).
+- Approver run on local PG16 (bootstrap plus every migration), test_certified_guard.py: 22 passed. The two Postgres-only mutants the preparer had not run were both caught: ignore after_dir (2 failed) and drop `k.ours` (2 failed).
+- Known limits, accepted:
+  - another writer's row written inside the run's own write window cannot be told apart;
+  - if the snapshot fails, the restore falls back to replacing the company's rows, and logs it.
+  - The fallback must show in the flow line (as HELD_CERTIFIED_COMPANY, or a note on it), not only in the log.
+
+## Flow-line ask: f35008985 (approver, 2026-12-26): PASS
+
+work/cert/cert-state-flowline on d2ef307e0, CI 51969779935 green. When the rows-image snapshot failed and the company restore ran, the flow line now carries `restore=whole_company_fallback company=<cik>` (FALLBACK, printed beside HELD). The approver read the diff. The preparer reports 3 of 3 mutants in test_flow_never_blank.py caught.
+
+Note, not blocking: without the snapshot the cell-scoped restore also overwrites newer rows for its own cells, and only the company restore is flagged. That is acceptable, because the "rows-image failed" message is printed once per run.
