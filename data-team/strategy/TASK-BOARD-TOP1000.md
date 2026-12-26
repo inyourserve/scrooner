@@ -14,6 +14,10 @@ States: **done** = verified and on main or applied; **wip** = being built, evide
 
 - **not started**: fold into the one decision-12 selector (`common/authority`, branch `work/de/x87-serve-yearend`): offline `resolve_all`; proof `rounding_equal`; `fsn_store` `tol_of`; normalizer ordering. Until then those four paths can pick a different column or vintage than the resolver.
 
+## Ingest evidence fetch for X243, 2026-12-26 (Dhairya; owner after the drain: the Pipeline system launch readiness session's Ingest stage)
+
+- **not started**: an Ingest-stage step (not a side script) that fetches note labels and calc trees for new filings so the X243 D&A intangible-coverage check runs by machine. Until it exists, new combined-line D&A cells without a face total, a depreciation + amortization tie or a pure cash-flow D&A line hold as "not yet verified", reason `x243_no_structural_evidence`, never a bare blank.
+
 ## Latest state, 2026-11-08 (manager session; supersedes older headline lines below where they disagree)
 
 - Operating model since 2026-11-04 (doc 02): the FSN hybrid build replaces old values in `canonical_fact` for the 1,000; no release packages, no fallback. Rows below written before that date describe the old patch-release route.

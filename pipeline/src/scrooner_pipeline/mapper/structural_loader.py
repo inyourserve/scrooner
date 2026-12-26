@@ -44,6 +44,7 @@ import itertools
 import re
 from collections import defaultdict
 from collections.abc import Iterable
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import Decimal
@@ -75,6 +76,10 @@ RULE_ID = "company_tag_map.structural@1"
 # since SINCE is no_role never replaced the loader's OWN rows of an earlier resolver release: the old line kept being
 # served (PDSB revenue = 'Total operating expenses'). Such a row now withdraws them (rename the rule here only).
 NO_LINE_RULE = "X248"
+# a 52/53-week year can start a day or two before the previous year ends: the cut starts after that end, and what
+# is left of a row that began with the withdrawn year (a few days, holding no period end) is dropped
+PRIOR_END_SLACK = timedelta(days=2)
+SLIVER = timedelta(days=14)
 DECIDED_BY = "structural_resolver"
 HAND_FIX_RULE_ID = dl.FIX_RULE_ID
 # rows structural overrides outright (machine reads): docmap@1, era_extend@1 (and its predictor/guard rows)
@@ -666,7 +671,7 @@ def read_claims(
                     counts["quarterly_sum_loaded_as_not_presented"] += 1
                 if decision == "no_role" and resolver and no_line is not None:
                     pe = _date(r.get("period_end", ""))
-                    if pe is not None and pe >= SINCE:
+                    if pe is not None and pe >= SINCE and r.get("grain") != "Q":
                         cik = r["cik"].zfill(10) if r.get("cik") else None
                         no_line.append((cik, ticker, dp, pe))
                 if decision in NOT_A_DECISION:
@@ -1192,9 +1197,7 @@ def _tags_of(rows: list[dict]) -> str:
 @dataclass
 class Plan:
     own_delete: list[int] = field(default_factory=list)
-    withdrawn: list[int] = field(
-        default_factory=list
-    )  # NO_LINE_RULE, also in own_delete
+    withdrawn: list[int] = field(default_factory=list)  # NO_LINE_RULE: rows cut
     updates: list[tuple[int, date, date | None]] = field(default_factory=list)
     deletes: list[int] = field(default_factory=list)
     inserts: list[dict] = field(
@@ -1271,7 +1274,7 @@ def plan_company(
     existing: list[dict],
     cells: list[tuple[Claim, date, date | None, list[dict]]],
     names_by_id: dict[int, str],
-    no_line: set[tuple[int, date]] = frozenset(),
+    no_line: AbstractSet[tuple[int, date]] = frozenset(),
 ) -> Plan:
     """existing: every analytics.company_tag_map row of the company. cells: (claim, era_from, era_to, normalized rows).
     no_line: (concept id, period_end) the resolver read and found no line for. Pure: returns the rows to
@@ -1280,20 +1283,37 @@ def plan_company(
     keys = {_key(rows[0]) for _, _, _, rows in cells}
     own = [r for r in existing if r["rule_id"] == RULE_ID]
     plan.own_delete = [r["id"] for r in own if _key(r) in keys]
-    # NO_LINE_RULE: a key with no claim at all, only `no_role` rows: the loader's own value rows holding such a period
-    # are withdrawn. Only its own rows, only value rows, only eras the resolver decided on (never other years).
-    plan.withdrawn = [
-        r["id"]
-        for r in own
-        if _key(r) not in keys
-        and r["decision"] in VALUE_DECISIONS
-        and any(
-            k == _key(r) and r["era_from"] <= pe <= (r["era_to"] or date.max)
-            for k, pe in no_line
-        )
+    # NO_LINE_RULE: a key with no accepted claim (a claim load() rejects is not in `cells`, so it protects nothing),
+    # only `no_role` rows: the fiscal year of each such period is cut out of the loader's own value rows. The other
+    # years of a multi-year or open-ended row stay. Only own rows, only value rows, only years the resolver decided on.
+    cuts = [
+        (k, dl._fy_start(pe) + PRIOR_END_SLACK, pe)
+        for k, pe in sorted(no_line)
+        if k not in keys
     ]
-    plan.own_delete += plan.withdrawn
-    gone = set(plan.own_delete)
+    mine = [r for r in own if _key(r) not in keys and r["decision"] in VALUE_DECISIONS]
+    trimmed: list[dict] = []  # the rows of `mine` as they stand after the cut
+    for r in mine:
+        kept = dl.clip_rows([{**r, "id": None}], cuts)[0]
+        left = [
+            p
+            for p in kept
+            if p["era_to"] is None or p["era_to"] - p["era_from"] >= SLIVER
+        ]
+        if [(p["era_from"], p["era_to"]) for p in kept] == [
+            (r["era_from"], r["era_to"])
+        ]:
+            trimmed.append(r)
+            continue
+        plan.withdrawn.append(r["id"])
+        if not left:
+            plan.own_delete.append(r["id"])
+            continue
+        plan.updates.append((r["id"], left[0]["era_from"], left[0]["era_to"]))
+        plan.inserts += left[1:]
+        trimmed.append({**left[0], "id": r["id"]})
+        trimmed += left[1:]
+    gone = set(plan.own_delete) | {r["id"] for r in mine}
     rest = [r for r in existing if r["id"] not in gone]
     fixes = [r for r in rest if is_hand_fix(r)]
     machine = [r for r in rest if r["rule_id"] in MACHINE_RULES]
@@ -1527,7 +1547,7 @@ def plan_company(
         plan.inserts += extras
         out_rows += ks + extras
     plan.inserts += new_rows
-    plan.merged = kept_other + out_rows + new_rows
+    plan.merged = trimmed + kept_other + out_rows + new_rows
     plan.merged = [r for r in plan.merged if r.get("id") not in set(plan.deletes)]
     return plan
 
@@ -1974,18 +1994,20 @@ def load(
         stats["decisions"][c.decision] += 1
         by_company.setdefault(cid, (cik, []))[1].append((c, a, b, rows))
     withdraw: dict[int, set[tuple[int, date]]] = defaultdict(set)
-    for cik, ticker, dp, pe in no_line:
-        cid = by_cik.get(cik) if cik else None
+    for nl_cik, ticker, dp, pe in no_line:
+        cid = by_cik.get(nl_cik) if nl_cik else None
         if cid is None:
             hits = by_ticker.get(ticker, set())
             if len(hits) != 1:
                 continue
-            ((cid, cik),) = hits
+            ((cid, nl_cik),) = hits
         k = concept_ids.get(dl.served_concept(dp, set(concept_ids)))
         if k is None or (company_ids is not None and cid not in company_ids):
             continue
         withdraw[cid].add((k, pe))
-        by_company.setdefault(cid, (cik, []))  # a company may have no claim at all
+        by_company.setdefault(
+            cid, (nl_cik or "", [])
+        )  # a company may have no claim at all
     with conn.cursor() as cur:
         cur.execute(
             "select * from analytics.company_tag_map where company_id = any(%s)",
@@ -2014,7 +2036,9 @@ def load(
             "inserted": len([r for r in plan.inserts if r.get("rule_id") == RULE_ID]),
             "previously_structural": len(plan.own_delete),
             "withdrawn_no_line": len(plan.withdrawn),
-            "library_clipped": len(plan.updates),
+            "library_clipped": len(
+                [u for u in plan.updates if u[0] not in plan.withdrawn]
+            ),
             "library_deleted": len(plan.deletes),
             "agree": plan.agree,
             "value_cells": plan.value_cells,

@@ -40,6 +40,20 @@ def _stale(rid: int, year: int, **kw) -> dict:
     }
 
 
+def _concept(conn) -> int:
+    got = conn.execute(
+        "select id from analytics.canonical_concept where name = %s", (REVENUE,)
+    ).fetchone()
+    return (
+        got
+        or conn.execute(
+            "insert into analytics.canonical_concept (name, statement, combination_mode)"
+            " values (%s,'income_statement','first_match') returning id",
+            (REVENUE,),
+        ).fetchone()
+    )[0]
+
+
 def test_no_role_rows_are_read_since_2015_only():
     got = _no_line("PDSB")
     assert sorted(pe.year for _, _, _, pe in got) == list(range(2015, 2026))
@@ -80,6 +94,76 @@ def test_only_own_value_rows_of_a_decided_period_are_withdrawn():
     assert sorted(r["id"] for r in plan.merged) == [2, 3, 4, 5]
 
 
+@pytest.mark.parametrize(
+    "era_to", [date(2018, 12, 31), None], ids=["multi_year", "open"]
+)
+def test_one_no_role_year_is_cut_out_of_a_longer_row(era_to):
+    """Mutation: delete the whole row when any no_role period falls inside it -> the other years are lost."""
+    row = _stale(1, 2015, era_to=era_to)
+    plan = sl.plan_company([row], [], {7: REVENUE}, {(7, date(2017, 12, 31))})
+    assert plan.own_delete == [] and plan.withdrawn == [1]
+    assert plan.updates == [(1, date(2015, 1, 1), date(2017, 1, 2))]
+    assert [(r["era_from"], r["era_to"]) for r in plan.inserts] == [
+        (date(2018, 1, 1), era_to)
+    ]
+    assert len(plan.merged) == 2
+    # the cut year's quarters and year end are gone, the neighbouring year ends still hold
+    held = [
+        any(r["era_from"] <= d <= (r["era_to"] or date.max) for r in plan.merged)
+        for d in (date(2016, 12, 31), date(2017, 3, 31), date(2017, 12, 31))
+    ]
+    assert held == [True, False, False]
+
+
+def test_a_53_week_year_keeps_the_previous_year_end():
+    """FY ends 2018-12-29 and 2019-12-28: a plain one-year cut would start on the previous year's last day."""
+    row = _stale(1, 2018, era_from=date(2017, 12, 31), era_to=date(2019, 12, 28))
+    plan = sl.plan_company([row], [], {7: REVENUE}, {(7, date(2019, 12, 28))})
+    (only,) = plan.merged
+    assert only["era_from"] <= date(2018, 12, 29) <= only["era_to"] < date(2019, 3, 30)
+
+
+def test_a_rejected_claim_protects_nothing_and_its_own_year_is_not_cut():
+    """load() passes only accepted claims as `cells`: with none, the no_role year is cut although another year of the
+    data point had a claim that was rejected, and that other year's row stays."""
+    existing = [_stale(1, 2016), _stale(2, 2017)]  # 2016: the claim load() rejected
+    plan = sl.plan_company(existing, [], {7: REVENUE}, {(7, date(2017, 12, 31))})
+    assert plan.own_delete == plan.withdrawn == [2]
+    assert [r["id"] for r in plan.merged] == [1]
+
+
+@pytest.mark.integration
+def test_load_keeps_the_other_years_of_a_multi_year_row(
+    isolated_database_url, tmp_path: Path
+):
+    head, *rows = (FIXTURES / "PDSB.csv").read_text().splitlines()
+    one = next(r for r in rows if ",2017-12-31," in r)
+    (tmp_path / "PDSB.csv").write_text(f"{head}\n{one}\n")
+    with psycopg.connect(isolated_database_url) as conn:
+        concept = _concept(conn)
+        cid = conn.execute(
+            "insert into core.company (cik, company_name, primary_ticker) values (%s,'P','PDSB') returning id",
+            (_no_line("PDSB")[0][0],),
+        ).fetchone()[0]
+        conn.execute(
+            "insert into analytics.company_tag_map (company_id, taxonomy, tag, stmt, decision, canonical_concept_id,"
+            " sign, era_from, decided_by, rule_id)"
+            " values (%s,'us-gaap','Revenues','IS','concept',%s,1,'2015-01-01','structural_resolver',%s)",
+            (cid, concept, sl.RULE_ID),
+        )
+        conn.commit()
+        for _ in range(2):  # a second load changes nothing
+            stats = sl.load(
+                conn, tmp_path, apply=True, company_ids={cid}, check_values=False
+            )
+            assert stats["blocked"] == {}
+            assert conn.execute(
+                "select era_from::text, era_to::text from analytics.company_tag_map"
+                " where company_id = %s order by era_from",
+                (cid,),
+            ).fetchall() == [("2015-01-01", "2017-01-02"), ("2018-01-01", None)]
+
+
 @pytest.mark.integration
 def test_load_withdraws_operating_expenses_served_as_revenue(isolated_database_url):
     """PDSB's only revenue claim is before 2015 (dropped), so before X248 its eleven stale rows survived every load;
@@ -87,17 +171,7 @@ def test_load_withdraws_operating_expenses_served_as_revenue(isolated_database_u
     Mutation: drop the `withdraw` argument of plan_company in load() -> PDSB keeps its rows."""
     stale: dict[str, tuple[int, list[int]]] = {}
     with psycopg.connect(isolated_database_url) as conn:
-        concept = conn.execute(
-            "select id from analytics.canonical_concept where name = %s", (REVENUE,)
-        ).fetchone()
-        concept = (
-            concept
-            or conn.execute(
-                "insert into analytics.canonical_concept (name, statement, combination_mode)"
-                " values (%s,'income_statement','first_match') returning id",
-                (REVENUE,),
-            ).fetchone()
-        )[0]
+        concept = _concept(conn)
         # the taxonomy of the mapped claims' tags, so OMER's and ETON's claims load as they do in production
         for tag in ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax"):
             conn.execute(
