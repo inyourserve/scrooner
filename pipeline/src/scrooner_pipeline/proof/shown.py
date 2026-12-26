@@ -32,7 +32,9 @@ from scrooner_pipeline.common import filer_xbrl_errors as fxe
 from scrooner_pipeline.common import fsn_dropped_facts as fdf
 from scrooner_pipeline.common.fsn_dates import era_holds, fsn_end_matches
 from scrooner_pipeline.common.presentation_scale import company_presentation_scale
-from scrooner_pipeline.proof.fsn import fsn_ddate
+from scrooner_pipeline.proof.filing_signs import filing_signs, printed_total
+from scrooner_pipeline.proof.fsn import FilingStructure, fsn_ddate
+from scrooner_pipeline.proof.fsn_db import load_filings
 from scrooner_pipeline.proof.identities import failing_unlifted, load_filing_checks
 from scrooner_pipeline.proof.prove import EXPECTED, Claim, Shown
 
@@ -359,6 +361,93 @@ def renamed_part_printed(
     )
 
 
+# X255: component_sum_authority's total_of answers this when a part moved in a filing that gives it no sign
+UNSIGNED = "unsigned"
+
+
+def filing_structures(conn: psycopg.Connection):
+    """accession -> FilingStructure of the FSN store (None when not held), each read once, on first use."""
+    cache: dict[str, FilingStructure | None] = {}
+    held: list[bool] = []
+
+    def get(accession: str) -> FilingStructure | None:
+        if not held:
+            row = conn.execute("select to_regclass('fsn.line')").fetchone()
+            held.append(row is not None and row[0] is not None)
+        if not held[0]:
+            return None
+        if accession not in cache:
+            cache[accession] = load_filings(conn, {accession}).get(accession)
+        return cache[accession]
+
+    return get
+
+
+def filing_total_of(
+    structure_of,
+    data_point: str,
+    ddate: date,
+    qtrs: int,
+    ref: str | None,
+    ref_values: dict[str, Decimal],
+    scales: dict[str, int],
+):
+    """The `total_of` of one cell's component sum (X255): each part's sign is the authoritative filing's own (calc weights
+    and printed presentation, proof/filing_signs, the reader the proof uses), never company_tag_map's and never one fitted
+    to the shown value; a printed calc total of exactly these parts wins. A filing that does not sign a nonzero part:
+    None when it prints every part at the magnitude of the filing the value was taken from (`ref`: it restates nothing),
+    else UNSIGNED (a part moved and no signed sum exists). Never a guessed sign. Pure."""
+
+    def total_of(accession: str, values: dict[str, Decimal]):
+        st = structure_of(accession)
+        if st is not None:
+            tags = tuple(values)
+            named = printed_total(st, data_point, tags)
+            if named is not None:
+                nv = st.value(named[0], ddate, qtrs)
+                if nv is not None:
+                    return named[1] * nv.value
+            signs = filing_signs(st, data_point, tags)
+            if all(v == 0 or t in signs for t, v in values.items()):
+                return sum((signs.get(t, 1) * v for t, v in values.items()), Decimal(0))
+        for t, v in values.items():
+            a, b = abs(v), abs(ref_values.get(t, Decimal(0)))
+            if a != b and not rounding_equal(
+                a, b, scales.get(accession), scales.get(ref or "")
+            ):
+                return UNSIGNED
+        return None
+
+    return total_of
+
+
+def judge_sum(
+    win: tuple[str, Decimal | str | None] | None,
+    shown_value: Decimal,
+    scale: int,
+    scale_by: dict[str, int],
+    accession: str | None,
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]], set[str]]:
+    """(disagreeing sums, unsigned disagreements, authoritative accessions) of a component-sum authority. Pure."""
+    if win is None:
+        return [], [], set()
+    acc_w, total_w = win
+    if total_w == UNSIGNED:
+        return [], [(acc_w, "parts that moved and carry no filing sign")], {acc_w}
+    if (
+        total_w is None
+        or _same_number(total_w, shown_value, scale)
+        or rounding_equal(
+            total_w,
+            shown_value,
+            scale_by.get(acc_w),
+            scale_by.get(accession or ""),
+        )
+    ):
+        return [], [], {acc_w}
+    return [(acc_w, str(total_w))], [], {acc_w}
+
+
 def component_sum_authority_by_era(
     copies: list[tuple[str, Decimal, str]],
     own_parts: tuple[tuple[int, str], ...],
@@ -366,7 +455,9 @@ def component_sum_authority_by_era(
     filed: dict[str, date | None],
     prefer: str | None = None,
     zero_ok=None,
-) -> tuple[str, Decimal] | None:
+    *,
+    total_of,
+) -> tuple[str, Decimal | str | None] | None:
     """Every part is judged from ONE filing's own column, and each filing is read with the parts ITS era names
     (`era_parts_of`: accession -> parts, None = the cell's own claim). The latest filing that prints every part of its
     own era wins (the statement filing first). A part absent from the later filing's era is never counted as 0 there."""
@@ -391,6 +482,7 @@ def component_sum_authority_by_era(
             filed,
             prefer if prefer in accs else None,
             zero_ok,
+            total_of=total_of,
         )
         if w is not None:
             wins.append(w)
@@ -523,10 +615,13 @@ def component_sum_authority(
     filed: dict[str, date | None],
     prefer: str | None = None,
     zero_ok=None,
-) -> tuple[str, Decimal] | None:
+    *,
+    total_of,
+) -> tuple[str, Decimal | str | None] | None:
     """(accession, sum) a component-sum cell is authoritatively read from: the latest face-column-eligible filing
     that prints EVERY part (common/authority.latest_complete_filing, the function the mapper picks its parts with).
-    `copies` are the eligible per-part facts, `parts` the claim's (sign, tag). A part's own per-tag authoritative
+    `copies` are the eligible per-part facts, `parts` the claim's (sign, tag). The map's sign is NEVER used (X255):
+    `total_of(accession, {tag: value})` signs the parts from the winning filing itself (filing_total_of). A part's own per-tag authoritative
     flag says nothing about the sum: SG&A parts live in different filings (MSFT FY2016: G&A kept its original copy,
     S&M restated in the FY2018 10-K), and comparing one part with the total is a category error. None when no
     filing prints every part or a part is printed twice with different values in that filing."""
@@ -552,8 +647,8 @@ def component_sum_authority(
     )
     if best is None:
         return None
-    total = sum((s * p[best] for (s, _t), p in zip(parts, by_part)), Decimal(0))
-    return str(best), total
+    values = {t: p[best] for (_s, t), p in zip(parts, by_part)}
+    return str(best), total_of(str(best), values)
 
 
 def matching_copies(
@@ -946,6 +1041,7 @@ def load_shown(
         conn, company_id, sorted({t for cs in copies_by.values() for _a, _v, t in cs})
     )
     nci_all = load_nci_parts(conn, company_id, floor)
+    structure_of = filing_structures(conn)
     for name, ptype, fp, start, end, value, src, period_id, src_vals, family in rows:
         if name not in names:
             continue
@@ -1049,6 +1145,17 @@ def load_shown(
         )
         if sf is not None and any(a == sf for a, _v, _t in auth_triples):
             auth_accs = {sf}
+        # X255: a sum's signs come from the authoritative filing
+        total_of = filing_total_of(
+            structure_of,
+            name,
+            fsn_ddate(end),
+            {"I": 0, "FY": 4}.get(grain, 1),
+            accession,
+            {t: v for a, v, t in all_copies if a == accession},
+            scale_by,
+        )
+        unsigned: list[tuple[str, str]] = []
         if claim is not None and claim.kind == "component" and len(claim.parts) > 1:
             # a component sum is judged as a sum, never part against total
             comp_copies = copies_by.get((_base_name(name), period_id), [])
@@ -1076,42 +1183,26 @@ def load_shown(
                         face, map_rows, _n, {pt for _sg, pt in _parts}, a, _s, _e, _p
                     )
                 ),
+                total_of=total_of,
             )
-            disagreeing = []
-            auth_accs = set()
-            if win is not None:
-                acc_w, total_w = win
-                auth_accs = {acc_w}
-                if not _same_number(total_w, shown_value, scale) and not rounding_equal(
-                    total_w,
-                    shown_value,
-                    scale_by.get(acc_w),
-                    scale_by.get(accession or ""),
-                ):
-                    disagreeing = [(acc_w, str(total_w))]
+            disagreeing, unsigned, auth_accs = judge_sum(
+                win, shown_value, scale, scale_by, accession
+            )
         elif len(tags) > 1 and (parts := tag_sum_parts(srcs, shown_value)) is not None:
             # rule authority_tag_sum: several source tags and no component claim: judged as a sum of the cell's own
             # signed source tags, never one tag's copy against the total (TMO total_debt Dec-2018: DebtCurrent 1,271).
             # v2: only when the source tags DO sum to the shown value; a cell whose tags are alternatives (MSFT SG&A,
             # shown = one tag's value) is no sum and keeps the per-copy judgement and its disagreement history
-            disagreeing = []
-            auth_accs = set()
             win = component_sum_authority(
                 authority_pool([c for c in all_copies if c[2] in tags], check_failed),
                 parts,
                 filed_by,
                 sf,
+                total_of=total_of,
             )
-            if win is not None:
-                acc_w, total_w = win
-                auth_accs = {acc_w}
-                if not _same_number(total_w, shown_value, scale) and not rounding_equal(
-                    total_w,
-                    shown_value,
-                    scale_by.get(acc_w),
-                    scale_by.get(accession or ""),
-                ):
-                    disagreeing = [(acc_w, str(total_w))]
+            disagreeing, unsigned, auth_accs = judge_sum(
+                win, shown_value, scale, scale_by, accession
+            )
         # rule authority_copy_role: a coarser print, a filer-scale per-share copy or a part line is no authority
         disagreeing, skips = authority_skips(
             disagreeing,
@@ -1121,6 +1212,8 @@ def load_shown(
             copy_parents,
             {a: tv for (a, pid), tv in nci_all.items() if pid == period_id},
         )
+        # no number for authority_skips to test: a moved part with no filing sign disagrees as it stands
+        disagreeing += unsigned
         # the authoritative (latest accepted periodic filing) copy is what the cell must show; an
         # earlier copy that differs is restated history (audit R13)
         # a differing fact of the SAME filing the value was taken from is no other vintage: the

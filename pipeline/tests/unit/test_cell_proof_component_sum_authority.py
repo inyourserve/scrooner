@@ -22,6 +22,11 @@ from tests.unit.test_cell_proof_claims_db import ADSH, FY_END, _world
 LATER = "0000000031-27-000001"
 
 
+def _all_added(accession, values):
+    """The filings of these fixtures add every part (X255: the sum is signed by the filing)."""
+    return sum(values.values())
+
+
 def test_latest_complete_filing_picks_the_newest_filing_printing_every_part():
     a = {"f16": date(2016, 7, 28), "f17": date(2017, 8, 2), "f18": date(2018, 8, 3)}
     b = {"f18": date(2018, 8, 3)}  # S&M only has the restated print
@@ -42,10 +47,10 @@ def test_component_sum_authority_is_the_sum_of_the_latest_complete_filing():
         ("f18", Decimal(14635), "SM"),
     ]
     filed = {"f16": date(2016, 7, 28), "f18": date(2018, 8, 3)}
-    got = component_sum_authority(copies, ((1, "GA"), (1, "SM")), filed)
+    got = component_sum_authority(copies, ((1, "GA"), (1, "SM")), filed, total_of=_all_added)
     assert got == ("f18", Decimal(19198))
     # a part never printed together with the other: no sum authority
-    assert component_sum_authority(copies[:2], ((1, "GA"), (1, "SM")), filed) is None
+    assert component_sum_authority(copies[:2], ((1, "GA"), (1, "SM")), filed, total_of=_all_added) is None
 
 
 def test_mapper_picks_the_filing_the_authority_picks():
@@ -180,12 +185,12 @@ def test_component_sum_is_judged_with_the_parts_of_each_filings_own_era():
         for a, p in (("f18", date(2018, 12, 31)), ("f20", date(2020, 12, 31)))
     }
     # with the era parts the later filing is complete and its sum is the whole 13,110
-    assert component_sum_authority_by_era(copies, own, era, filed) == (
+    assert component_sum_authority_by_era(copies, own, era, filed, total_of=_all_added) == (
         "f20",
         Decimal(13110),
     )
     # without them the later filing's COGS alone is read as the sum (Excise absent counted from the cell's claim)
-    assert component_sum_authority_by_era(copies, own, {}, filed) == (
+    assert component_sum_authority_by_era(copies, own, {}, filed, total_of=_all_added) == (
         "f18",
         Decimal(13110),
     )

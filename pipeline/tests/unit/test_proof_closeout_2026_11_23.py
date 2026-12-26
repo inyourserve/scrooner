@@ -13,6 +13,11 @@ from scrooner_pipeline.proof.fsn import FilingStructure, NumValue, PreLine
 D = Decimal
 
 
+def _all_added(accession, values):
+    """The filings of these fixtures add every part (X255: the sum is signed by the filing)."""
+    return sum(values.values())
+
+
 @pytest.mark.unit
 def test_a_cell_of_several_source_tags_is_judged_as_their_signed_sum():
     # TMO total_debt Dec-2018: DebtCurrent 1,271 + LongTermDebtAndCapitalLeaseObligations 17,719 = 18,990
@@ -37,7 +42,7 @@ def test_a_cell_of_several_source_tags_is_judged_as_their_signed_sum():
         ("B", D("17719000000"), "LongTermDebtAndCapitalLeaseObligations"),
     ]
     filed = {"A": date(2019, 2, 27), "B": date(2020, 2, 26)}
-    assert sh.component_sum_authority(copies, sh.tag_sum_parts(srcs, D("18990000000")), filed) == (
+    assert sh.component_sum_authority(copies, sh.tag_sum_parts(srcs, D("18990000000")), filed, total_of=_all_added) == (
         "B",
         D("18990000000"),
     )

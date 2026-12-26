@@ -25,6 +25,11 @@ class _Struct:
         return []
 
 
+def _all_added(accession, values):
+    """The filings of these fixtures add every part (X255: the sum is signed by the filing)."""
+    return sum(values.values())
+
+
 def _shown(zero_parts):
     return Shown(
         company_id=1,
@@ -76,8 +81,9 @@ def test_sum_authority_counts_the_evidenced_zero_part():
     ]
     filed = {"f17": date(2017, 1, 1), "f18": date(2018, 1, 1)}
     parts = ((1, "DC"), (1, "LT"))
-    assert component_sum_authority(copies, parts, filed) == ("f17", Decimal(95))
+    assert component_sum_authority(copies, parts, filed, total_of=_all_added) == ("f17", Decimal(95))
     got = component_sum_authority(
-        copies, parts, filed, zero_ok=lambda a, t: a == "f18" and t == "LT"
+        copies, parts, filed, zero_ok=lambda a, t: a == "f18" and t == "LT",
+        total_of=_all_added,
     )
     assert got == ("f18", Decimal(100))

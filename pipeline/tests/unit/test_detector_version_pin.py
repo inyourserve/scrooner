@@ -121,7 +121,9 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # 2026-12-26 (X244): re-pinned at the same floor; new verdict source proof/filing_signs.py and prove.sign_judged_elsewhere,
 # both owned by rule component_parts v4 (the rule-scoped re-prove selects every cell judged as a component sum); outside
 # the owners only the Shown.own_filing field, the import and filing_signs' constant tables changed.
-PINNED_HASH = "277318fdc049bce64334537b9d3d4a7acdd04afd8d8f874c0f2636447ab40935"
+# 2026-12-26 (X255): re-pinned at the same floor; rules component_sum_authority v4 / authority_tag_sum v3 own the change (the
+# authority sum is signed by its filing); outside the owners only imports and the UNSIGNED constant.
+PINNED_HASH = "728d4d7f0353ae876326803ef1d21c8772363bf110b05da598362ca5122a7fe4"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "filer_calc_omits_face_line": (
@@ -185,15 +187,15 @@ RULE_PINS = {
         "4ac1940ff6c942d8b4227374b56001d624883f5dc3a62704a2b9da9ee5fed0e0",
     ),
     "component_sum_authority": (
-        3,
-        "749f4d585ca3f87988255c6e2fc9720f404403f8192015a983e7480ea6eef2f7",
+        4,
+        "5f73f229370a792fa184d4d23d0f7143802d885b112e6b5c037c76ffb8bf11b4",
     ),
     "resolver_beats_combined": (
-        7,
-        "0b7b97499dad3fbbc5b4e8bbef277ac703b058b6a02c37ad3e7fff23b5846afd",
+        8,
+        "a6c5c0c571ffd2463f84e1c556e8616105c35571aa3c618faa3511af56ef22e9",
     ),
     "authority_tag_sum": (
-        2,
+        3,
         "ef75b7c7fa50f6417eca3ad6d71c4a319188d1e8caaeb91b26a9e0c5ded4a1ba",
     ),
     "authority_copy_role": (
@@ -266,9 +268,9 @@ RULE_VERSIONS = {
     "filer_calc_omits_face_line": 1,
     "perimeter": 3,
     "identities": 1,
-    "component_sum_authority": 3,
-    "resolver_beats_combined": 7,
-    "authority_tag_sum": 2,
+    "component_sum_authority": 4,
+    "resolver_beats_combined": 8,
+    "authority_tag_sum": 3,
     "authority_copy_role": 3,
     "printed_zero_note": 1,
     "element_family": 1,

@@ -13,6 +13,11 @@ OWN = ((1, "DebtCurrent"), (1, "LongTermDebtNoncurrent"))
 ERA2021 = ((1, "DebtCurrent"), (1, "LongTermDebtAndCapitalLeaseObligations"))
 
 
+def _all_added(accession, values):
+    """The filings of these fixtures add every part (X255: the sum is signed by the filing)."""
+    return sum(values.values())
+
+
 def test_a_later_filings_era_part_it_does_not_print_never_counts_as_zero():
     # TMO Dec-2020: the FY2020 10-K prints both parts; the Q2-2021 10-Q (era 2021 names LTD&CL) prints the Dec-2020
     # column under LongTermDebtNoncurrent, so its era part is absent. zero_ok would make it 0 and the sum 2,628M.
@@ -30,6 +35,7 @@ def test_a_later_filings_era_part_it_does_not_print_never_counts_as_zero():
         filed,
         None,
         zero_ok=lambda a, t: True,
+        total_of=_all_added,
     )
     assert win == (
         "Q221",
@@ -117,7 +123,7 @@ def test_a_later_filing_that_prints_its_era_parts_keeps_them():
         ("B", D("3"), "OtherCost"),
     ]
     filed = {"A": date(2019, 1, 1), "B": date(2021, 1, 1)}
-    win = component_sum_authority_by_era(copies, own, {"A": own, "B": era}, filed)
+    win = component_sum_authority_by_era(copies, own, {"A": own, "B": era}, filed, total_of=_all_added)
     assert win == ("B", D("13"))
 
 

@@ -335,18 +335,23 @@ RULES: dict[str, Rule] = {
         # v22 (2026-11-16): the FIRST rule-scoped changes
         Rule(
             "component_sum_authority",
-            3,
+            4,
             legacy_version=1,
             applies=_component_sum,
             owners=(
                 "proof/shown.py:component_sum_authority_by_era",
                 "proof/shown.py:component_sum_authority",
                 "proof/shown.py:renamed_part_printed",
+                "proof/shown.py:filing_structures",
+                "proof/shown.py:filing_total_of",
+                "proof/shown.py:judge_sum",
             ),
             note="v2: a filing's column is read with the cell's own parts when the filing's era part is not printed "
             "there (TMO total_debt Dec-2020). v3 (2026-11-29): a part absent from a filing's column is no zero when the "
             "column prints the line under another tag the map names a component of the concept in some era (IBM Q3-2020 "
-            "10-Q prints Dec-2019 long-term debt as LongTermDebtNoncurrent; its 8,797M ST borrowings was judged the total)",
+            "10-Q prints Dec-2019 long-term debt as LongTermDebtNoncurrent; its 8,797M ST borrowings was judged the total). "
+            "v4 (2026-12-26, X255): each part's sign is read from the winning filing (proof/filing_signs.py), never from the "
+            "map; a part moved in a filing that signs nothing disagrees, one unchanged in magnitude does not",
         ),
         # 2026-12-25 (AES / MKTX quarter cells, floor unchanged): four new rules own the new verdict paths
         Rule(
@@ -390,7 +395,7 @@ RULES: dict[str, Rule] = {
         ),
         Rule(
             "resolver_beats_combined",
-            7,
+            8,
             legacy_version=0,
             applies=_has_splits,
             owners=(
@@ -405,12 +410,12 @@ RULES: dict[str, Rule] = {
             "(2026-11-23, resolver .90): load_shown calls the authority_tag_sum and authority_copy_role helpers; the cells "
             "whose verdict can change are selected by those two rules. v4 (2026-11-28): load_shown applies rule "
             "authority_tag_sum only when the source tags sum to the shown value (authority_tag_sum v2 selects the cells). v5 (2026-11-29): load_shown vetoes an absent-part zero when the "
-            "column prints the part's line under a renamed component tag (component_sum_authority v3 selects the cells). v6 (2026-12-05): load_shown passes the period's NCI parts to authority_skips (authority_copy_role v3 selects the cells). v7 (2026-12-25): load_shown reads source fact periods and takes derived / accession from derived_and_source (computed_quarter_source v1 selects the cells)",
+            "column prints the part's line under a renamed component tag (component_sum_authority v3 selects the cells). v6 (2026-12-05): load_shown passes the period's NCI parts to authority_skips (authority_copy_role v3 selects the cells). v7 (2026-12-25): load_shown reads source fact periods and takes derived / accession from derived_and_source (computed_quarter_source v1 selects the cells). v8 (2026-12-26): load_shown signs a sum from its filing (component_sum_authority v4 and authority_tag_sum v3 select the cells)",
         ),
         # close-out 2026-11-23 (resolver .90): cells decided by a filing read but left open by the proof
         Rule(
             "authority_tag_sum",
-            2,
+            3,
             legacy_version=0,
             applies=_tag_sum,
             owners=("proof/shown.py:tag_sum_parts",),
@@ -418,7 +423,8 @@ RULES: dict[str, Rule] = {
             "source tags in the latest filing printing every part, never one tag's copy against the total (TMO total_debt "
             "FY2018/2020 judged against DebtCurrent alone, IBM FY2019-21 against ShortTermBorrowings). v2 (2026-11-28): only when the "
             "source tags DO sum to the shown value; tags that are alternatives (shown = one tag's value, MSFT SG&A) are no "
-            "sum and keep the per-copy authority and disagreement history (v1 dropped both: test_cell_proof_same_filing_db)",
+            "sum and keep the per-copy authority and disagreement history (v1 dropped both: test_cell_proof_same_filing_db). "
+            "v3 (2026-12-26, X255): the fitted signs only say the cell IS a sum; the authority sum is signed by its filing",
         ),
         Rule(
             "authority_copy_role",

@@ -27,6 +27,11 @@ class _Face:
         return (acc, tag) in self.printed
 
 
+def _all_added(accession, values):
+    """The filings of these fixtures add every part (X255: the sum is signed by the filing)."""
+    return sum(values.values())
+
+
 @pytest.mark.unit
 def test_renamed_line_printed_vetoes_the_zero():
     face = _Face({("Q3", "ShortTermBorrowings"), ("Q3", "LongTermDebtNoncurrent")})
@@ -57,7 +62,7 @@ def test_complete_filing_wins_over_the_renamed_later_filing():
     def prod_zero_ok(a, t):
         return True and not sh.renamed_part_printed(face, ROWS, NAME, OWN, a, END, END, "instant")
 
-    assert sh.component_sum_authority(copies, parts, filed, None, prod_zero_ok) == ("K", D("1200"))
+    assert sh.component_sum_authority(copies, parts, filed, None, prod_zero_ok, total_of=_all_added) == ("K", D("1200"))
     # without the veto the later 10-Q (ST 200, LTD "zero") wins with 200
-    assert sh.component_sum_authority(copies, parts, filed, None, lambda a, t: True) == ("Q3", D("200"))
+    assert sh.component_sum_authority(copies, parts, filed, None, lambda a, t: True, total_of=_all_added) == ("Q3", D("200"))
     assert zero_ok  # kept for readability
