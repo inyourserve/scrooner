@@ -278,3 +278,67 @@ def test_the_library_lists_the_cash_flow_totals_discontinued_elements_only():
         "CashProvidedByUsedInFinancingActivitiesDiscontinuedOperations": 1
     }
     assert cd.elements("capex_resolved") == {} and cd.elements("revenue_sanity_resolved") == {}
+
+
+# Gogo (GOGO, CIK 0001537054) FY2018 cash flow: the FY2020 10-K 0001564590-21-012575 (R6, FILING-CHECKED on sec.gov
+# 2026-12-26) recasts 2018 after the commercial-aviation sale: continuing CFO 1,892K, CFI 162,820K, CFF 29,654K and
+# discontinued CFO (84,203)K, CFI (121,014)K, CFF (2,340)K. The original FY2018 10-K (0001193125-19-046812) and Q3 2018
+# 10-Q (0001193125-18-319287) print the undivided totals (core.fact, DATA-INFERRED; FY = continuing + discontinued).
+G_ACC = {"m9": "0001193125-18-319287", "k18": "0001193125-19-046812", "k20": "0001564590-21-012575"}
+G_FILED = {"m9": D(2018, 11, 6), "k18": D(2019, 2, 21), "k20": D(2021, 3, 16)}
+G_POR = {"m9": D(2018, 9, 30), "k18": D(2018, 12, 31), "k20": D(2020, 12, 31)}
+G = {  # concept: (9M original, FY original, FY continuing (served), stated discontinued), $K
+    CFO: (-91896, -82311, 1892, -84203),
+    CFI: (-195, 41806, 162820, -121014),
+    CFF: (-1545, 27314, 29654, -2340),
+}
+G_P = {"M9": 301, "FY": 302, "Q4": 303}
+G_PERIODS = {
+    301: (D(2018, 1, 1), D(2018, 9, 30), "duration"),
+    302: (D(2018, 1, 1), D(2018, 12, 31), "duration"),
+    303: (D(2018, 10, 1), D(2018, 12, 31), "duration"),
+}
+G_EL = {
+    CFO: "CashProvidedByUsedInOperatingActivitiesDiscontinuedOperations",
+    CFI: "CashProvidedByUsedInInvestingActivitiesDiscontinuedOperations",
+    CFF: "CashProvidedByUsedInFinancingActivitiesDiscontinuedOperations",
+}
+
+
+def _gogo(with_stated=True):
+    K = Decimal(1000)
+    m9, fy = G_P["M9"], G_P["FY"]
+    copies = dq.YtdCopies()
+    cells = []
+    for n, (cid, (v9, vfy, vcont, _d)) in enumerate(G.items()):
+        copies[(cid, m9)] = [Copy(G_ACC["m9"], G_FILED["m9"], "10-Q", G_POR["m9"], Decimal(v9) * K, (10 * n + 1,))]
+        copies[(cid, fy)] = [
+            Copy(G_ACC["k18"], G_FILED["k18"], "10-K", G_POR["k18"], Decimal(vfy) * K, (10 * n + 2,)),
+            Copy(G_ACC["k20"], G_FILED["k20"], "10-K", G_POR["k20"], Decimal(vcont) * K, (10 * n + 3,)),
+        ]
+        for pid, v, f in ((m9, v9, 10 * n + 1), (fy, vcont, 10 * n + 3)):
+            cells.append({"canonical_concept_id": cid, "period_id": pid, "value": Decimal(v) * K,
+                          "value_source": "sec_api", "source_fact_ids": [f], "source_value_ids": []})  # fmt: skip
+    copies.stated = (
+        {(cid, fy): [Stated(Decimal(d) * K, G_EL[cid], G_ACC["k20"])] for cid, (*_r, d) in G.items()}
+        if with_stated
+        else {}
+    )
+    stats: dict = {"held": [], "blanks": []}
+    add_derived_quarters(cells, stats, INFO, G_PERIODS, copies)
+    got = {c["canonical_concept_id"]: c for c in cells if c.get("_derived_quarter")}
+    return got, {h["canonical_concept_id"]: h["reason"] for h in stats["held"]}
+
+
+def test_gogo_q4_2018_cash_flow_on_the_original_basis_is_served_with_the_stated_discontinued_residual():
+    """Q4 2018 = original FY - original 9M: CFO 9,585K, CFI 42,001K, CFF 28,859K, each badged FY restated in the FY2020
+    10-K; the residual (original FY - served continuing FY) equals the stated discontinued amount of R6."""
+    got, held = _gogo()
+    assert not held
+    for cid, q4 in ((CFO, 9585), (CFI, 42001), (CFF, 28859)):
+        c = got[cid]
+        assert c["value"] == Decimal(q4) * 1000 and c["_original_basis"] == ("FY", G_ACC["k20"])
+        d = G[cid][3] * 1000
+        assert c["_residual_note"].endswith(f"= discontinued {d} ({G_EL[cid]} in {G_ACC['k20']})")
+    got, held = _gogo(with_stated=False)  # without the stated amounts: none is shown
+    assert not got and set(held.values()) == {dq.RESIDUAL_REASON}
