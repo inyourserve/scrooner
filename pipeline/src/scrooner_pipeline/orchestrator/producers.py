@@ -30,7 +30,7 @@ import psycopg
 from scrooner_pipeline.common import handoff
 from scrooner_pipeline.fsn_store import expectation
 
-from . import ownership, refusals
+from . import cohort, ownership, refusals
 from .store import annual_ciks, emit_event, versions_hash
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -84,9 +84,15 @@ def _expected(conn: psycopg.Connection) -> str:
 
 
 def classify_expectations(
-    conn: psycopg.Connection, members, *, write: bool = True, load=None
+    conn: psycopg.Connection,
+    members,
+    *,
+    write: bool = True,
+    load=None,
+    not_planned: dict[str, str] | None = None,
 ) -> dict:
-    """Record the cohort's missing filings that have no XBRL, before any event asks stage 1 for them."""
+    """Record why missing filings will not land, before any event asks stage 1 for them. `not_planned` (default: the rank
+    source's retired companies) are covered too: no producer ever asks for theirs."""
     return expectation.classify(
         conn,
         [m.cik for m in members],
@@ -94,6 +100,7 @@ def classify_expectations(
         since=SINCE,
         write=write,
         load=load,
+        not_planned=cohort.retired() if not_planned is None else not_planned,
     )
 
 
