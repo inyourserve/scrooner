@@ -214,23 +214,41 @@ def drop_combined_members(cls):
 REDEEMABLE_LINE = re.compile(r'(?i)^(?!.*\bpreferred\b)(?=.*\b(?:class a|ordinary shares?|common stock|common shares?)\b).*\bsubject to (?:possible )?redemption\b')
 COMBINED_LINE = re.compile(r'(?i)\b(?:and|including)\b[^,;]*\b(?:deficit|equity|liabilit|preferred)|\bnot subject\b|\btotal\b')
 
+COMMON_LABEL = re.compile(r'(?i)\b(?:class [a-z]|ordinary shares?|common stock|common shares?)\b')
+NOT_COMMON = re.compile(r'(?i)preferred|preference|convertible|series|warrant|noncontrolling|non-controlling|debt|\bnotes?\b|\bunits?\b|mezzanine')
+
 
 def redeemable_parts(f, cls):
-    """Ruling 2026-12-26 (temporary equity as printed, ASC 480-10-S99): when the face prints the redeemable common shares on a
-    line of their own, their count (TemporaryEquitySharesOutstanding by class, balance-sheet parenthetical) is part of the shares
-    outstanding of all economic classes. A class whose permanent count is not below it already holds them; nothing is added for
-    a face that combines the line, or a filing that tags no share count (the redeemable-common hold then stays)."""
-    lines = [s.split('|') for s in (f.get('lines') or '').split('~')]
-    if not any(len(x) > 7 and x[0] == 'BS' and not x[3].endswith('Abstract') and REDEEMABLE_LINE.search(x[7]) and not COMBINED_LINE.search(x[7]) for x in lines):
+    """Ruling 2026-12-26 (temporary equity as printed, ASC 480-10-S99). Gated by the filing's own structure, never by SIC:
+    the face prints the redeemable COMMON shares on a temporary-equity / "subject to possible redemption" line of their own
+    and the filing tags their count (TemporaryEquitySharesOutstanding, balance-sheet parenthetical). That count is then part
+    of the shares outstanding of all economic classes. Nothing is added for redeemable preferred or noncontrolling
+    interests, for a face that combines the line, for a filing that tags no outstanding count, or when a permanent count is
+    not below it (it may already hold them)."""
+    lines = [x for x in (s.split('|') for s in (f.get('lines') or '').split('~')) if len(x) > 7 and x[0] == 'BS' and not x[3].endswith('Abstract')]
+    own = [x[7] for x in lines if not COMBINED_LINE.search(x[7])
+           and (REDEEMABLE_LINE.search(x[7]) or (x[3].startswith('TemporaryEquity') and COMMON_LABEL.search(x[7]) and not NOT_COMMON.search(x[7])))]
+    if not own:
         return {}
+    # a count the line itself prints is the check on the tag (1,893,113 printed against 5,733,920 tagged; a second member 258,933,000)
+    printed = {D(n.replace(',', '')) for lb in own for n in re.findall(r'(?<![$\d.,])\d{1,3}(?:,\d{3})+(?![\d,])', lb)}
+    # an undimensioned count cannot be told from a preferred one when the face also prints a preferred line outside equity
+    preferred_line = any(re.search(r'(?i)preferred|preference', x[7]) and (x[3].startswith('TemporaryEquity') or re.search(r'(?i)redeemable|convertible', x[7])) for x in lines)
+    # the parenthetical's issued count of the same member and column: a disagreement is a mis-tag, and nothing is added
+    issued = {}
+    for s in (f.get('cpv') or '').split('~'):
+        x = s.split('|')
+        if len(x) == 6 and x[2] == 'TemporaryEquitySharesIssued' and x[5] not in ('', None): issued.setdefault(x[4].strip(';'), set()).add(D(x[5]))
     out = collections.OrderedDict()
     for s in (f.get('cpv') or '').split('~'):
         x = s.split('|')
         if len(x) != 6 or x[2] != 'TemporaryEquitySharesOutstanding' or x[5] in ('', None): continue
         m = CLASS_SEG.findall(x[4]); other = re.sub(r'ClassOfStock=[A-Za-z0-9_]+;?', '', x[4]).strip()
-        if len(m) > 1 or other or (m and EQ_STOP.search(m[0])) or D(x[5]) <= 0: continue
+        if len(m) > 1 or other or (m and (EQ_STOP.search(m[0]) or NOT_COMMON.search(m[0]))) or (not m and preferred_line) or D(x[5]) <= 0: continue
         ax = re.search(r'(\w*ClassOfStock)=', x[4])
         k = f'{ax.group(1)}={m[0]}' if m else ''   # '' : the line's undimensioned count
+        if printed and D(x[5]) not in printed: continue
+        if x[4].strip(';') in issued and D(x[5]) not in issued[x[4].strip(';')]: continue
         # a permanent class at least as large may already hold the redeemable shares (5030: OrdinaryShares 31,266,667 includes the
         # 23,000,000; 3445: CommonClassA 21,620,559 includes 15,870,561): nothing is added and the hold stays
         if any(v >= D(x[5]) for v, _ in cls.values()): continue
@@ -244,6 +262,11 @@ def redeemable_parts(f, cls):
 def shares(f, notes, bsby):
     und = notes.get('CommonStockSharesOutstanding')
     if und is not None:
+        temp = redeemable_parts(f, {'': (D(und), 'BSP')})
+        if temp:   # the same face structure with an undimensioned permanent count (MMTX 1,928,100 beside 6,900,000 redeemable)
+            parts = [('CommonStockSharesOutstanding', D(und), 'BSP')] + [(f'TemporaryEquitySharesOutstanding[{k}]' if k else 'TemporaryEquitySharesOutstanding', v, r) for k, (v, r) in temp.items()]
+            return dict(status='component_sum', value=sum(v for _, v, _ in parts), nodes='; '.join(f"{n}={v} [{r}]" for n, v, r in parts),
+                        why='the permanent count plus the redeemable common shares the face prints on their own temporary-equity line', rule='class_sum')
         return dict(status='mapped', value=und, nodes=f"CommonStockSharesOutstanding={und} [BSP]", why='undimensioned CommonStockSharesOutstanding at the balance-sheet date (never dei)', rule='note')
     cls = collections.OrderedDict()
     for s in (f.get('cpv') or '').split('~'):

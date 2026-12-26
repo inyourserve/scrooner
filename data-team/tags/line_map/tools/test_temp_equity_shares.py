@@ -68,3 +68,44 @@ def test_one_count_under_two_members_is_one_count_and_a_semicolon_face_label_is_
     whole = _cpv('22000000')
     assert resolve_bs.shares(_filing(cpv=whole.replace(SEG % 'A', 'ClassOfStock=OrdinaryShares;', 2).replace(
         'ClassOfStock=OrdinaryShares;|17250000', (SEG % 'A') + '|17250000')), {}, {})['value'] == D('26312500')
+
+
+def test_redeemable_preferred_and_noncontrolling_interest_are_never_added():
+    # no blank-check signal is involved: the face structure alone decides
+    for label, tag, member in (
+            ('Redeemable convertible preferred stock, subject to possible redemption', 'TemporaryEquityCarryingAmountAttributableToParent', 'SeriesAPreferredStock'),
+            ('Redeemable noncontrolling interests', 'RedeemableNoncontrollingInterestEquityCarryingAmount', 'NoncontrollingInterest'),
+            ('Series A redeemable preferred stock', 'TemporaryEquityCarryingAmountAttributableToParent', None)):
+        seg = f'ClassOfStock={member};' if member else ''
+        f = dict(cik='1', cpv=f'3|9|TemporaryEquitySharesOutstanding|x|{seg}|900~3|12|CommonStockSharesOutstanding|x|ClassOfStock=CommonClassA;|5000',
+                 lines=f'BS|2|10|{tag}|0|0||{label}|1000')
+        assert resolve_bs.shares(f, {}, {})['value'] == D('5000'), label
+        assert resolve_bs.shares(f, {'CommonStockSharesOutstanding': D('5000')}, {})['value'] == D('5000'), label
+
+
+def test_an_undimensioned_count_beside_a_preferred_line_is_not_read_as_common():
+    f = _filing(cpv=_cpv().replace(f'|{SEG % "A"}|17250000.0000', '||17250000.0000'))
+    f['lines'] += '~BS|3|15|TemporaryEquityCarryingAmountAttributableToParent|0|0||Redeemable convertible preferred stock|5.0000'
+    assert resolve_bs.shares(f, {}, {})['value'] == D('5118750')
+
+
+def test_an_undimensioned_permanent_count_takes_the_redeemable_line_too():
+    # FILING-CHECKED 2026-12-26: MMTX 10-K 0001493152-26-006447 R2/R3: 'Ordinary share subject to possible redemption ...
+    # 6,900,000 shares issued and outstanding' above 'Ordinary Shares ... 1,928,100 issued and outstanding'; SIC 7371
+    f = dict(cik='2077033', cpv='3|8|TemporaryEquitySharesOutstanding|Temporary stock, shares outstanding||6900000.0000',
+             lines='BS|2|11|TemporaryEquityCarryingAmountAttributableToParent|0|0||Ordinary share subject to possible redemption, $0.0001 par value; 550,000,000 shares authorized; 6,900,000 shares issued and outstanding, at redemption value of $10.07|69471486.0000')
+    r = resolve_bs.shares(f, {'CommonStockSharesOutstanding': D('1928100')}, {})
+    assert r['value'] == D('8828100')
+    assert resolve_bs.shares(f, {'CommonStockSharesOutstanding': D('8828100')}, {})['value'] == D('8828100')
+
+
+def test_a_tagged_count_the_face_line_does_not_print_is_not_added():
+    # 0001493152-23-010393: the line prints '1,893,113 and 11,500,000 shares'; the undimensioned fact says 5,733,920
+    f = _filing(cpv=_cpv().replace('17250000.0000', '5733920.0000'))
+    assert resolve_bs.shares(f, {}, {})['value'] == D('5118750')
+    # a second member with a count of its own that the line does not print is left out; the printed one stays
+    extra = _cpv() + '~4|20|TemporaryEquitySharesOutstanding|x|ClassOfStock=OrdinaryShares;|258933000.0000'
+    assert resolve_bs.shares(_filing(cpv=extra), {}, {})['value'] == D('22368750')
+    # issued and outstanding disagree in the same column (0001493152-23-010393: 1,893,113 issued, 5,733,920 outstanding)
+    both = _cpv() + f'~4|19|TemporaryEquitySharesIssued|x|{SEG % "A"}|1893113.0000'
+    assert resolve_bs.shares(_filing(cpv=both), {}, {})['value'] == D('5118750')
