@@ -224,6 +224,7 @@ Pure-EDGAR metrics are computable as soon as Mapper/Metrics (Part 3) lands. Pric
   4. *Finance leases in total debt.* `total_debt`: (a) finance leases disclosed with an amount, face or note, are included; (b) where no finance leases are disclosed, debt without them is correct (PFE, SMTC); (c) where the filing shows that finance leases exist but gives no total, and they are material, the cell is held (2026-11-13). This row scopes item 5 of the founder data decisions of 2026-11-04 and the 2026-11-13 finance-lease hold.
      - *Other secured financings in total debt.* `OtherSecuredFinancings` of the NLY type are IN `total_debt`: they are interest-bearing borrowing secured by collateral, and the collateral does not change that. Dhairya ruling, 2026-12-26.
      - *Royalty-sale liabilities in total debt.* Liabilities from sales of future revenue (IONS type; ASC 470-10) are IN `total_debt`, with a badge naming the line: GAAP records them as debt with imputed interest, and the company owes the financier a stream of cash. Dhairya ruling, 2026-12-26.
+     - *VIE and securitization non-recourse debt in total debt.* Consolidated VIE and securitization non-recourse debt is IN `total_debt`, with a badge naming the line. It sits on the consolidated balance sheet and it is borrowing; non-recourse only limits who the lender can claim against. Dhairya ruling, 2026-12-26.
   5. *Interest income.* `interest_income` is non-operating only. It excludes "interest on funds held for clients" and similar revenue lines (PAYX).
 
 ## Rejected or deferred directions
