@@ -1390,6 +1390,13 @@ _II_ELEMENT = lambda t: bool(t) and ((PURE_II.match(t) and not NET_II.match(t)) 
 COMBINED_II_ELEMENTS = ('InterestAndOtherIncome', 'InterestAndOtherNet', 'InterestAndOtherIncomeExpenseNet', 'InterestAndDividendIncomeOperating')   # an element that names interest AND other: never proof of interest only
 
 
+def partial_interest_facts(path=None):
+    """{(accession, element)} read in the filing as only part of the interest (X245; rules/partial_interest_facts.csv)."""
+    path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'partial_interest_facts.csv')
+    with open(path, newline='') as h:
+        return {(r['accession'], r['element']) for r in csv.DictReader(h)}
+
+
 def apply_interest_split_step(rows, filings=(), notefacts=None):
     """X218 (Dhairya ruling 2026-12-25; consistent with X214, a pure source replaces a combined line, and the TKR ruling, other
     income is the non-interest lines between OI and pretax): registry order for other_income_expense_net. When the filing splits
@@ -1405,6 +1412,8 @@ def apply_interest_split_step(rows, filings=(), notefacts=None):
     from scrooner_pipeline.mapper import cell_rules
     F = {f['a']: f for f in filings}
     by = {(r.get('ticker'), str(r.get('cik')), str(r['period_end']), r['data_point']): r for r in rows if (r.get('column') or 'own') == 'own'}
+    reviewed, own_filings = partial_interest_facts(), collections.defaultdict(list)
+    for f in filings: own_filings[str(f.get('cik', '')).zfill(10)].append(f)
     for r in rows:
         if r['data_point'] != 'other_income_expense_net': continue
         flags = [x for x in (r.get('flags') or '').split(';') if x]
@@ -1442,6 +1451,19 @@ def apply_interest_split_step(rows, filings=(), notefacts=None):
                 nf = note_facts(notefacts.get(r['accession']))
                 if any(nf.get((t, 4)) is not None and abs(D(str(nf[(t, 4)]))) == abs(val(ii)) for t in COMBINED_II_ELEMENTS): continue
             if not (cell_rules.names_interest(label) or re.search(r'(?i)\bother\b', label)): continue
+            # X245: the interest part itself must be this period's and the line's interest (notes and cash-flow face)
+            el, acc = ii_nodes[0].group(1), r['accession']
+            cf = {l['tag']: l['val'] for l in face(parse(F[acc])[0], 'CF') if l['val'] is not None} if acc in F else {}
+            mine = note_facts((notefacts or {}).get(acc))
+            others = [v for (t, q), v in mine.items() if q == 4 and t != el and _II_ELEMENT(t) and t not in COMBINED_II_ELEMENTS]
+            others += [v for t, v in cf.items() if t != el and _II_ELEMENT(t) and t not in COMBINED_II_ELEMENTS]
+            end = F.get(acc, {}).get('p')
+            earlier = [note_facts((notefacts or {}).get(f['a'])).get((el, 4)) for f in own_filings[str(r.get('cik', '')).zfill(10)]
+                       if f['a'] != acc and f.get('p') != end]
+            no = cell_rules.interest_part_rejected(el, val(ii), set(cf), others, [v for v in earlier if v is not None], (acc, el) in reviewed)
+            if no:
+                r['why'] = f"{r.get('why') or ''}; X245: interest income {el} is not split out: {no}"
+                continue
             if r['accession'] in F:
                 if any(l['tag'] == ii_nodes[0].group(1) or (l['val'] is not None and abs(l['val']) == abs(val(ii))) for l in face(parse(F[r['accession']])[0], 'IS')): continue
             elif not cell_rules.names_interest(label): continue

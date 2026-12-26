@@ -788,6 +788,38 @@ def split_from_combined_line(
     return hits[0] if len(hits) == 1 else None
 
 
+# ---- X245 (Dhairya 2026-12-26): which interest-income fact may be taken out of a combined other-income line. Only an
+# income-statement or note fact of the SAME period that is the line's interest: never a cash-flow add-back (SSII FY2024), never
+# an amount of another period (LOPE FY2014/15: a March 2013 gain tagged again with later contexts), never a part such as
+# lease-only (SSII FY2025) or securities-only interest (SHAK). A rejected cell keeps the printed line, badged combined.
+PART_ONLY_ELEMENT = re.compile(r"(?i)lease|lessor|salestype")
+
+
+def interest_part_rejected(
+    element: str,
+    amount: Decimal,
+    cash_flow_elements: set[str],
+    other_interest_amounts: list[Decimal],
+    other_period_amounts: list[Decimal],
+    reviewed_partial: bool,
+) -> str | None:
+    """Why this interest-income fact may not be split out of the printed line, or None. `other_interest_amounts`: the same
+    filing's other interest-income elements for the period (notes and cash-flow face). `other_period_amounts`: this element's
+    own-period amounts in the company's filings for other periods. `reviewed_partial`: a filing read found the fact covers
+    only part of the interest (rules/partial_interest_facts.csv)."""
+    if reviewed_partial:
+        return "a filing read shows the fact covers only part of the interest in the line"
+    if PART_ONLY_ELEMENT.search(element):
+        return "the element is lease-only interest"
+    if element in cash_flow_elements:
+        return "the element is a cash-flow statement add-back"
+    if abs(amount) in {abs(v) for v in other_period_amounts}:
+        return "the same amount is reported for another period, so it is not shown to be this period's"
+    if any(abs(v) > abs(amount) for v in other_interest_amounts):
+        return "the filing reports a larger interest income for the period, so the fact is only a part"
+    return None
+
+
 # ---- X228 recast rule (X87 vs X140): X87 picks the FILING (the latest 10-K column that prints the year, decision 12); X140 asks
 # whether that column's line is the same concept as OUR definition of the data point - not whether it carries the same element.
 # Only the filing-checked element pairs are listed (resolver freeze D1); any other element change keeps the original print (X140).
