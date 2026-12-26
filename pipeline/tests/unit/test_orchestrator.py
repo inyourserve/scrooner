@@ -6,11 +6,14 @@ import itertools
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import psycopg
 import pytest
+from scrooner_pipeline.orchestrator import __main__ as orchestrator_cli
 from scrooner_pipeline.orchestrator import (
+    certify_status,
     cohort,
     planner,
     producers,
@@ -3178,10 +3181,14 @@ def test_stale_resolve_replans_a_cell_whose_stated_source_kind_the_resolver_drop
     head = "cik,ticker,data_point,period_end,grain,decision,value,flags\n"
     d = tmp_path / "data-team/tags/line_map/resolver"
     d.mkdir(parents=True)
-    for cid, tk, flags in ((1, "AAA", "note_split;filing_read"), (2, "BBB", "text_stated")):
+    for cid, tk, flags in (
+        (1, "AAA", "note_split;filing_read"),
+        (2, "BBB", "text_stated"),
+    ):
         cik = str(cid) * 3
         (d / f"{tk}.csv").write_text(
-            head + f"{cid},{tk},accounts_receivable,2015-12-31,I,mapped,2948000000,{flags}\n"
+            head
+            + f"{cid},{tk},accounts_receivable,2015-12-31,I,mapped,2948000000,{flags}\n"
         )
         lake.execute(
             "insert into analytics.company_data_point_template values (%s,'accounts_receivable',true,'catalog-x')",
@@ -3762,11 +3769,13 @@ def test_awaiting_first_annual_leaves_the_denominator_until_the_first_xbrl_annua
     lake,
 ):
     """A planned company with only 10-Qs in fsn.filing is not in the certification denominator, stays planned, and comes
-    back with no rank-source edit once an annual loads. AAA's annual sits under a predecessor cik (same company_id).
+    back with no rank-source edit once an annual loads. AAA's ONLY annual sits under a predecessor cik (same company_id).
     Mutations: match on cik -> AAA is awaiting; count any form -> 555 is in from the start; have launch_members return
     every member -> the same; nobody re-enters -> the last assert fails."""
     ms = [cohort.Member(1, "AAA", 1, "111"), cohort.Member(2, "EEE", 5, "555")]
     lake.execute("alter table fsn.filing add column company_id bigint")
+    # the fixture's own annual rows are filed under the members' ciks and would hide a cik match
+    lake.execute("delete from fsn.filing")
     lake.execute("insert into core.company values (5,'555','EEE')")
     lake.execute(
         "insert into fsn.filing (id, company_id, cik, accession, form, period) values"
@@ -3779,6 +3788,72 @@ def test_awaiting_first_annual_leaves_the_denominator_until_the_first_xbrl_annua
     )
     assert cohort.awaiting_first_annual(lake, ms) == []
     assert [m.ticker for m in cohort.launch_members(lake, ms)] == ["AAA", "EEE"]
+
+
+def test_certification_count_is_certified_over_the_launch_denominator(
+    lake, tmp_path, monkeypatch, capsys
+):
+    """certified / launch: latest verdict PASS, among launch members only. Mutations: divide by the planned members ->
+    3; count every PASS -> the awaiting EEE counts; take any PASS rather than the latest -> BBB counts; drop the report
+    line -> the report assert fails."""
+    src = tmp_path / "u.csv"
+    src.write_text(
+        "rank,company_id,cik,ticker,excluded\n"
+        "1,1,111,AAA,\n2,2,222,BBB,\n3,5,555,EEE,\n4,6,666,GONE,excluded:dormant: x\n"
+    )
+    monkeypatch.setenv("TOP100_RANK_SOURCE", str(src))
+    reg = tmp_path / certify_status.REGISTRY
+    reg.parent.mkdir(parents=True)
+    reg.write_text(
+        "ticker,date,verdict,coverage_sha256\n"
+        "AAA,2026-12-01,PASS,a\nBBB,2026-12-01,PASS,b\nBBB,2026-12-02,FAIL,c\nEEE,2026-12-01,PASS,d\n"
+        "GONE,2026-12-01,PASS,e\n"
+    )
+    lake.execute("insert into core.company values (5,'555','EEE')")
+    lake.execute("alter table fsn.filing add column company_id bigint")
+    lake.execute("delete from fsn.filing")
+    lake.execute(
+        "insert into fsn.filing (id, company_id, cik, accession) values (900,1,'111','a'),(901,2,'222','b')"
+    )
+    got = cohort.certification_count(lake, tmp_path)
+    assert got == {
+        "certified": 1,
+        "launch": 2,
+        "awaiting_first_annual": 1,
+        "excluded": 1,
+    }
+    monkeypatch.setattr(cohort, "certification_count", lambda conn: got)
+    monkeypatch.setattr(certify_status, "sync", lambda *a: {})
+    assert orchestrator_cli.cmd_report(None, lake) == 0
+    assert (
+        "certified companies: 1 / 2 (launch denominator; awaiting first annual 1, excluded 1)"
+        in capsys.readouterr().out
+    )
+
+
+def test_orchestrator_report_runs_with_only_database_url(
+    conn, isolated_database_url, tmp_path
+):
+    """The report job sets DATABASE_URL and nothing else: no import on its path may build Settings. A subprocess with an
+    empty environment and no .env in its cwd (conftest's placeholder settings hid this). Mutation: import
+    load_verifier_verdicts from mapper.top100_coverage -> pydantic ValidationError, exit 1."""
+    conn.execute(
+        (DB / "migrations/0138_certify_request_status.sql").read_text()
+    )  # certify_status.sync writes it
+    conn.execute("create schema core")
+    conn.execute("create table core.company (id bigint primary key, cik text)")
+    conn.execute("alter table fsn.filing add column company_id bigint")
+    src = Path(__file__).parents[2] / "src"
+    r = subprocess.run(
+        [sys.executable, "-m", "scrooner_pipeline.orchestrator", "report"],
+        cwd=tmp_path,
+        env={"DATABASE_URL": isolated_database_url, "PYTHONPATH": str(src)},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert r.returncode == 0, r.stderr[-3000:]
+    assert "certified companies: 0 / 0 (launch denominator" in r.stdout
 
 
 def test_excluded_by_reason_groups_the_rank_source_and_skips_keep(

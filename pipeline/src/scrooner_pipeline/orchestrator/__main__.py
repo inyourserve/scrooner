@@ -503,6 +503,11 @@ def cmd_report(a, conn) -> int:
     reg = repo / certify_status.REGISTRY
     if reg.is_file():  # mirror the approver's verdicts into ops.certify_request.status (migration 0138)
         print("certify_request status:", certify_status.sync(conn, reg, repo))
+    c = cohort.certification_count(conn)
+    print(
+        f"certified companies: {c['certified']} / {c['launch']} (launch denominator; "
+        f"awaiting first annual {c['awaiting_first_annual']}, excluded {c['excluded']})"
+    )
     print(
         "served companies:", q("select count(*) from ops.company_served_version")[0][0]
     )

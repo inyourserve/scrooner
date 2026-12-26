@@ -157,6 +157,27 @@ def launch_members(conn, members: list[Member]) -> list[Member]:
     return [m for m in members if m.cik not in waiting]
 
 
+def certification_count(conn, root: Path = ROOT) -> dict[str, int]:
+    """THE headline: certified companies over the launch denominator. Certified = the company's latest registry.csv
+    verdict is PASS (the rule of certified_guard and the coverage summary), counted among launch members only."""
+    from scrooner_pipeline.common.verifier_verdicts import load_verifier_verdicts
+
+    from .certify_status import REGISTRY
+
+    # the rank source only: a range past its last planned rank is filled from the screening snapshot, which would
+    # bring excluded companies back into the count
+    top = max((m[0] for m in summary_members(root)), default=1)
+    members = resolve(conn, f"1-{top}", root)
+    launch = launch_members(conn, members)
+    verdicts = load_verifier_verdicts(root / REGISTRY)
+    return {
+        "certified": sum(verdicts.get(m.ticker) == "PASS" for m in launch),
+        "launch": len(launch),
+        "awaiting_first_annual": len(members) - len(launch),
+        "excluded": sum(excluded_by_reason(root).values()),
+    }
+
+
 def excluded_by_reason(root: Path = ROOT) -> dict[str, int]:
     """Count of rank-source rows left out by `excluded`, keyed by the reason up to its first ':' or '('."""
     out: dict[str, int] = {}
