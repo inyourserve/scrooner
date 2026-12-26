@@ -194,3 +194,26 @@ def test_a_line_about_a_facility_is_not_a_drawn_balance(lb):
 def test_a_facility_beside_an_unclaimed_borrowing_is_held_not_short():
     for r in _columns('MNKD21').values():
         assert r['value'] == '' and 'unclaimed_borrowing_beside_credit_facility' in r['flags'], (r['period_end'], r['value'], r['flags'])
+
+
+# X270: printed consolidated totals that were held. Dominion FY2018 'Long-Term Debt' is blank beside co-registrant columns, its
+# block's claimed total ties; Ameriprise FY2017 prints member columns that complete total liabilities exactly.
+@pytest.mark.parametrize(('name', 'total'), [('D18', '35175000000'), ('AMP17', '5299000000')])
+def test_the_printed_consolidated_total_is_served(name, total):
+    r = _own(FX[name])
+    assert r['value'] and D(r['value']) == D(total), (r['value'], r['flags'], r['parts'])
+
+
+def test_a_blank_line_stays_held_when_its_block_does_not_tie():
+    f = dict(FX['D18'])
+    f['lines'] = f['lines'].replace('|Junior subordinated notes|3430000000', '|Junior subordinated notes|3429000000')
+    assert f['lines'] != FX['D18']['lines']
+    assert _own(f)['value'] == ''
+
+
+def test_member_columns_stay_held_when_they_do_not_complete_liabilities():
+    f = dict(FX['AMP17'])
+    key = 'Deposits|2017-12-31|||ConsolidatedEntities=ConsolidatedEntityExcludingVariableInterestEntitiesVIE;|10303000000'
+    assert key in f['facts']
+    f['facts'] = f['facts'].replace(key, key[:-11] + '10302000000')
+    assert _own(f)['value'] == ''

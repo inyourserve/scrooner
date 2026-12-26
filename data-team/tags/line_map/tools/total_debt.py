@@ -708,6 +708,7 @@ def run(filings, vals, flloc):
                 if l in sect: continue
                 v = l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
                 parts = []
+                if v is None and closed_by_tied_total(region, tags, l, value_at): continue
                 if v is None and l['ln'] < e_ln and l['tag'] not in by_member and (DEBT.match(l['tag']) or LABEL_DEBT.search(NET_OF_DEBT_COSTS.sub('', l['lb'])) or vie_debt(l['lb']) or related_note(l) or royalty_sale_debt(l['lb'], l['tag']) or secured_securitization(l) or overdraft_kind(l, od_payable) == 'bank'):
                     parts = member_parts(dims, presented, l['tag'], col) or member_parts(single_member_facts(dimensioned, col), presented, l['tag'], col)
                     across = [] if parts else cross_axis_members(dims, presented, l['tag'], col)
@@ -717,6 +718,11 @@ def run(filings, vals, flloc):
                         union = lambda t: (cross_axis_members(dims, presented, t, col) or [(None, p, x) for p, x in member_parts(dims, presented, t, col)]
                                            or segment_splits(dimensioned, t, col))
                         total_of = segment_tie(arcs, l['tag'], printed, union, lambda t: (t, col) in seen_facts)
+                        liab = next((x for x in lines if x['ln'] > a_ln and x['tag'] == 'Liabilities'), None)
+                        if not total_of and liab and members_complete_liabilities(
+                                [x for x in region if a_ln < x['ln'] < liab['ln'] and x['prole'] != 'totalLabel' and not x['tag'].endswith(('Abstract', 'Member'))],
+                                value_at, single_member_facts(dimensioned, col), presented, value_at(liab), col):
+                            total_of = 'Liabilities (the face member columns)'
                         if total_of:
                             parts = [(f"{l['tag']}[{a}={m}]", x) for a, m, x in across]
                             flags.append(f"members of '{l['lb']}' on two axes tie to {total_of}")
@@ -1103,6 +1109,36 @@ def repo_only_zero(section, value_of, hidden, total):
             if k: del items[-k:]
         items.append(v)
     return bool(repo and total and sum(items) == total)
+
+
+# X270 (Dominion FY2018): 'Long-Term Debt' is blank in the consolidated column (only the co-registrants print it) while the
+# claimed 'Total long-term debt' under the same caption ties to the other lines it closes: the blank line holds nothing.
+def closed_by_tied_total(region, claimed, line, value_of):
+    """The claimed debt total that closes `line`'s captioned block, when the printed lines of the block add exactly to it."""
+    after = [x for x in region if x['ln'] > line['ln']]
+    total = next((x for x in after if x['prole'] == 'totalLabel' or x['tag'].endswith('Abstract')), None)
+    if total is None or total['tag'] not in claimed or total['tag'].endswith('Abstract') or not SECTION_HEADER_LB.search(total['lb']): return None
+    head = max((x['ln'] for x in region if x['ln'] < line['ln'] and x['tag'].endswith('Abstract')), default=None)
+    if head is None: return None
+    block = [value_of(x) for x in region if head < x['ln'] < total['ln']]
+    printed = [v for v in block if v is not None]
+    return total if printed and sum(printed, D(0)) == value_of(total) else None
+
+
+# X270 (Ameriprise FY2017): a face with member columns leaves lines blank in the consolidated column. When total liabilities is
+# exactly the printed lines plus the presented members' figures of the blank ones, those figures are the lines' values.
+def members_complete_liabilities(section, value_of, facts, presented, total, col):
+    """True when `section` (the face liability lines before the 'Liabilities' total, subtotals left out) adds to `total`, a blank
+    line counting the figures its tag carries under the members the statement presents."""
+    s, used = D(0), False
+    for l in section:
+        v = value_of(l)
+        if v is None:
+            hit = [(m, x) for by in (facts.get((l['tag'], col)) or {}).values() for m, x in by.items() if m in presented]
+            if len({m for m, _ in hit}) != len(hit): return False
+            v = sum((x for _, x in hit), D(0)); used = used or bool(hit)
+        s += v
+    return bool(used and total and s == total)
 
 
 def member_facts_of(raw):
