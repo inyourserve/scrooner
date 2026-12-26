@@ -1,0 +1,2 @@
+data_point,fiscal_year,period_end,decision,tags,stmt,accession,r_page,printed_value,note
+sbc,2016,2016-12-31,mapped,us-gaap:ShareBasedCompensation,CF,0001141391-18-000009,R8.htm,149000000,"Cash-flow line 'Share-based compensation': the FY2017 and FY2018 10-Ks print 149 for FY2016; the FY2016 10-K's note expense was 148 (R81). Latest print wins (decision 12, ruling 2026-12-26). FILING-CHECKED"

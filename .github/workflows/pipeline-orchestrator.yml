@@ -122,7 +122,7 @@ jobs:
             exit 0
           fi
           scripts/ci/heavy_job_guard.sh wait-for-write 330
-          scripts/ci/heavy_job_guard.sh wait-for-idle 330 top100-flow.yml pipeline-refresh.yml pipeline-recompute.yml pipeline-cells-load.yml pipeline-cells-proof.yml
+          scripts/ci/heavy_job_guard.sh wait-for-idle 330 top100-flow.yml pipeline-refresh.yml pipeline-recompute.yml pipeline-cells-proof.yml
       # marks a green run that planned nothing, so no later plan takes its head as a diff base (last-planned-run)
       - uses: actions/upload-artifact@v4
         if: steps.wait.outputs.superseded == 'true'
