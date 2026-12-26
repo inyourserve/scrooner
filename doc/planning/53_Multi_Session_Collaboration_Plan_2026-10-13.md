@@ -41,7 +41,7 @@ Weakest sector in the top 1,000: Financials (71.4%), then Real Estate (77.3%). B
 
 ### Migration claims
 
-**Next free number: 0158.** 0102-0110 and 0112 are permanently skipped (decision of scrooner-0f, 2026-11-01): they are listed with a reason in `pipeline/db/migrations/SKIPPED.txt`, `scripts/check_migrations.py` accepts exactly those gaps, and any other gap still fails CI. Claims on those numbers are released: anyone writing that work takes the next free number above 0113. 0111 (applied in production) and 0113 (NOT applied) are now files on main. Claim a number here BEFORE writing the file.
+**Next free number: 0159.** 0102-0110 and 0112 are permanently skipped (decision of scrooner-0f, 2026-11-01): they are listed with a reason in `pipeline/db/migrations/SKIPPED.txt`, `scripts/check_migrations.py` accepts exactly those gaps, and any other gap still fails CI. Claims on those numbers are released: anyone writing that work takes the next free number above 0113. 0111 (applied in production) and 0113 (NOT applied) are now files on main. Claim a number here BEFORE writing the file.
 
 | Number | Owner | Purpose | State |
 |---|---|---|---|
@@ -111,6 +111,7 @@ Weakest sector in the top 1,000: Financials (71.4%), then Real Estate (77.3%). B
 | 0155 | Data Engineer (orchestrator dead items, 2026-12-25) | `ops.work_item.status` admits `refused` and `superseded`; existing `dead` rows of cohort_excluded, cohort_no_ticker and superseded move to them (about 70); file `pipeline/db/pending/0155_work_item_refused_superseded_status.sql`; depends on 0136; rollback in its header | written, NOT applied |
 | 0156 | Data Engineer (metric input from shown cells + USD layer, 2026-12-26; absorbs USD draft d57dd51ca) | metric-input-from-shown schema for calculators (native + USD behind a flag, default off); design `.runs/2026-12-26-metric-input-from-shown.md`; branch work/data-engineer/split-rebase-serve (claim branch claim/0155-metric-input-from-shown renumbers to 0156) | claimed, NOT written | Dhairya confirmed 0156 2026-12-26; apply needs founder's typed words |
 | 0157 | Data Engineer (planner stale_proofs, 2026-12-26) | `cell_proof` index for the planner's bounded stale_proofs step, CONCURRENTLY; branch work/planner-stale-proof (renumbers its file from 0156 to 0157) | written on branch, NOT applied | Branch works without it; apply needs founder's typed words |
+| 0158 | Data Engineer (X233, 2026-12-26: the 0152 display view takes the superseded-amendment guard of `display_cert.RESTATE_PRINTS_SQL`) | a 10-Q/A filed after the annual report of a later period is not a later print of the year-end column (AIFC); view change only; file `pipeline/db/pending/0158_restate_prints_superseded_amendment.sql`, branch work/de/x87-serve-yearend | claimed, file not yet written, NOT applied | Apply needs the founder's typed words. Without it the view can take the superseded 10-Q/A print; the certification load already excludes it |
 
 ### Applying a migration (ledger rule, 0131)
 
