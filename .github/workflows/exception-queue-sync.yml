@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       full:
-        description: "Every company, not only the changed ones (hours on a loaded database; waits for the heavy jobs first)"
+        description: "Every company, not only the changed ones (waits for the nightly refresh and sanity runs; if it stops early, run it again)"
         type: boolean
         default: false
 
@@ -32,8 +32,9 @@ concurrency:
   cancel-in-progress: ${{ !inputs.full }}  # idempotent and always reads main's latest files, so a newer run supersedes an older one
 
 jobs:
-  # a full pass reads every company: it starts only once no heavy database job is in progress (its own job, so the wait
-  # does not use up the time limit of the pass)
+  # a full pass reads every company, on one connection and committed 100 companies at a time: it stays out of the nightly
+  # refresh and sanity runs only. Waiting for every heavy job never ended (2026-12-26, run 51959321634: 340 minutes, nothing
+  # done). Its own job, so the wait does not use up the time limit of the pass.
   quiet:
     if: inputs.full && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -44,11 +45,7 @@ jobs:
           ref: main
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: >-
-          scripts/ci/heavy_job_guard.sh wait-for-idle 340 pipeline-orchestrator.yml pipeline-orchestrator-reprove.yml
-          pipeline-refresh.yml pipeline-sanity.yml pipeline-standard-extract.yml pipeline-recalc.yml pipeline-recompute.yml
-          pipeline-cells-proof.yml pipeline-tag-library.yml pipeline-fsn-load-filings.yml pipeline-fsn-load-bulk.yml
-          onboard-company-filings.yml top100-flow.yml top100-coverage-hourly.yml resolver-data-refresh.yml resolver-rediff.yml
+        run: scripts/ci/heavy_job_guard.sh wait-for-idle 340 pipeline-refresh.yml pipeline-sanity.yml
 
   sync:
     needs: quiet

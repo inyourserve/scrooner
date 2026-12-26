@@ -1089,8 +1089,78 @@ def test_incremental_sync_reads_and_closes_only_the_changed_companies(db, tmp_pa
     assert out["closed"]["OPEN"] == 1 and _queued(db) == {102}
     # a full run reads everything and also moves the watermark
     out = eq.sync(db, root, full=True)
-    assert out["scope"] == {"mode": "full"} and _queued(db) == {103}
+    assert (out["scope"]["mode"], out["scope"]["remaining"]) == ("full", 0)
+    assert out["scope"]["failed"] == []
+    assert out["closed"]["OPEN"] == 1 and _queued(db) == {103}
     assert len(_marks(db)) == 3
+
+
+def _stale_three(db, tmp_path, monkeypatch):
+    """Three companies queued OPEN and since resolved without a trace an incremental run would see; one company a slice."""
+    _incremental(db)
+    for cid in (101, 102, 103):
+        _company(db, cid)
+    root = _tree(tmp_path, [])
+    eq.sync(db, root)
+    _show(db, 101, age="1 day")
+    _show(db, 102, age="1 day")
+    _show(db, 103, age="1 day")
+    monkeypatch.setattr(eq, "FULL_SLICE", 1)
+    return root
+
+
+def test_full_pass_keeps_the_slices_done_before_a_stop_and_resumes_with_the_rest(
+    db, tmp_path, monkeypatch
+):
+    """2026-12-26: a full pass was one transaction that waited 340 minutes for a quiet database and never started."""
+    root = _stale_three(db, tmp_path, monkeypatch)
+    # 102 was seen longest ago: it goes first
+    db.execute(
+        "update ops.exception_queue set last_seen_at = now() - interval '2 days' where company_id = 102"
+    )
+    db.commit()
+    real = eq._sync_closed
+
+    def stops_after_one_company(conn, rows, ids=None):
+        if ids and 102 not in ids:
+            raise RuntimeError("job killed")
+        return real(conn, rows, ids)
+
+    monkeypatch.setattr(eq, "_sync_closed", stops_after_one_company)
+    with pytest.raises(RuntimeError):
+        eq.sync(db, root, full=True)
+    db.rollback()
+    assert _queued(db) == {101, 103} and len(_marks(db)) == 1  # no new watermark
+    monkeypatch.setattr(eq, "_sync_closed", real)
+    eq.sync(db, root, full=True)
+    assert _queued(db) == set() and len(_marks(db)) == 2
+
+
+def test_full_pass_retries_a_cancelled_slice_and_reports_one_that_never_works(
+    db, tmp_path, monkeypatch
+):
+    root = _stale_three(db, tmp_path, monkeypatch)
+    real, tries = eq._sync_closed, []
+
+    def cancelled(conn, rows, ids=None):
+        if ids in ([101], [102]):
+            tries.append(ids[0])
+            if ids == [102] or tries.count(101) == 1:
+                raise psycopg.errors.QueryCanceled("statement timeout")
+        return real(conn, rows, ids)
+
+    monkeypatch.setattr(eq, "_sync_closed", cancelled)
+    out = eq.sync(db, root, full=True)
+    assert (tries.count(101), tries.count(102)) == (2, eq.FULL_TRIES)
+    assert out["scope"]["failed"] == [102] and _queued(db) == {102}
+    assert len(_marks(db)) == 1
+
+
+def test_full_pass_starts_no_slice_after_its_budget(db, tmp_path, monkeypatch):
+    root = _stale_three(db, tmp_path, monkeypatch)
+    out = eq.sync(db, root, full=True, budget_s=0)
+    assert out["scope"]["remaining"] == out["scope"]["companies"] >= 3 and _queued(db) == {101, 102, 103}
+    assert len(_marks(db)) == 1
 
 
 def test_incremental_sync_rereads_a_write_that_committed_behind_the_watermark(

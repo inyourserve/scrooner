@@ -76,6 +76,13 @@ def _component_sum(shown: Any) -> bool:
     return c is not None and c.kind == "component" and len(c.parts) > 1
 
 
+def _segment_parts(shown: Any) -> bool:
+    c = getattr(shown, "claim", None)
+    return c is not None and any(
+        "[BusinessSegments=" in t or "[BusinessSectors=" in t for _s, t in c.parts
+    )
+
+
 def _has_splits(shown: Any) -> bool:
     return bool(getattr(shown, "combined_splits", ()))
 
@@ -385,6 +392,19 @@ RULES: dict[str, Rule] = {
             note="v1 (X252; CACC total_debt 2017-12-31 without the face senior notes, DKS 2018-05-05 without the "
             "revolver, both PROVEN): a balance sheet debt line, or a calc child of the data point's printed total, "
             "outside the claim without an exclusion reason leaves the cell UNCHECKED",
+        ),
+        Rule(
+            "segment_parts_tie",
+            1,
+            legacy_version=0,
+            applies=_segment_parts,
+            owners=(
+                "proof/prove.py:segment_parts_tie",
+                "proof/prove.py:_half_unit",
+            ),
+            data_points=("total_debt",),
+            note="v1 (2026-12-26): a sum of business-segment lines is PROVEN only when it ties to a printed total "
+            "(PACCAR, Lennar face sections are served as derived, UNCHECKED)",
         ),
         # v22 (2026-11-16): the FIRST rule-scoped changes
         Rule(

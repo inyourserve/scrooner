@@ -749,7 +749,8 @@ def badge_for(
     flag names (DERIVED_FLAG_BADGES), else the data point's only derived step that is not a sum of printed lines;
     component_sum -> the data point's only additive derived step (sum(...) or a+b, no minus). Anything else, an
     ambiguous step, or a step the data point does not have raises BadgeUndecided. A perimeter badge is never inferred:
-    the resolver output carries no perimeter signal yet."""
+    it is taken only from the resolver's own total_debt `perimeter:includes <line>` flag (X238 VIE / securitization lines, build-to-suit
+    and failed sale-leaseback obligations, X239 related-party notes and loans); a reader's free-text `perimeter:` note is not a badge."""
     defs = data_points if data_points is not None else _data_points()
     d = defs.get((dp, sector))
     if d is None:
@@ -778,6 +779,21 @@ def badge_for(
     # a reader's badge label may carry a trailing note ('derived:<formula> (registry fallback 4; ...' cut at its first ';'): the
     # flag names the registry step it starts with (PM other_income_expense_net FY2015)
     flags = {_step_of(BADGE_ALIASES.get(f, f), d.badges) for f in flags}
+    perimeter = [
+        "perimeter:"
+        + f[len("perimeter:") :]
+        .replace("%3B", ";")
+        .replace("%2C", ",")
+        .replace("%25", "%")
+        for f in sorted(flags)
+        if dp == "total_debt" and f.startswith("perimeter:includes ")
+    ]
+    if perimeter and decision in ("component_sum", "mapped"):
+        if len(perimeter) != 1 or not badge_matches(perimeter[0], d.badges):
+            raise BadgeUndecided(
+                f"{where}: the perimeter flag names no step of the data point"
+            )
+        return perimeter[0]
     if SPLIT_FLAG in flags:
         # X142: the count is the printed one times the split ratio, never a class sum or a printed line
         b = split_rebased_badge(resolver_row)
