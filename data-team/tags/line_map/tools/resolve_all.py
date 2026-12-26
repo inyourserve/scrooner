@@ -306,9 +306,12 @@ def apply_latest_print(rows, compfacts, filings=(), only=None):
             if len(q) >= 9 and q[0] in ('IS', 'BS', 'CF', 'EQ', 'SE'):
                 d.setdefault(q[3], set()).add(q[0]); rs.setdefault(q[1], q[0]); face_line.setdefault((f['a'], q[3], q[0]), f"R{q[1]}.htm:{q[2]}")
     by, cand = collections.defaultdict(list), collections.defaultdict(list)
+    own_print = {}   # X254: each own row as its 10-K printed it, before this pass moves it to a later print
     for r in rows:
         cand[(r['cik'], r['data_point'])].append(r)   # own cells and cells already filled from a comparative column
-        if (r.get('column') or 'own') == 'own': by[(r['cik'], r['data_point'])].append(r)
+        if (r.get('column') or 'own') == 'own':
+            by[(r['cik'], r['data_point'])].append(r)
+            if r['data_point'] not in cell_rules.SECTION_TOTALS: own_print[id(r)] = dict(r)
     dates = {}
     def presents(a, d, q):
         if a not in dates:
@@ -326,10 +329,15 @@ def apply_latest_print(rows, compfacts, filings=(), only=None):
             if r['status'] not in served or r.get('value') in (None, '') or not parse(r): continue
             if only is not None and id(r) not in only: continue
             pe = date.fromisoformat(str(r['period_end']))
-            later = []
+            later, own_lookup = [], set()
             for k in ((1,) if q == 0 else (2, 1)):
                 b = next((x for x in lst if abs((date.fromisoformat(str(x['period_end'])) - pe).days - 365 * k) <= 45), None)
-                if b is not None and presents(b['accession'], str(r['period_end']), q): later.append((k, b))   # latest first
+                if b is None: continue
+                if presents(b['accession'], str(r['period_end']), q): later.append((k, b))   # latest first
+                # X254: that year's row already moved to a later filing that does not print this period: its own 10-K still does
+                # (HMMR: FY2025 had taken the FY2026 10-K, so FY2024 never saw the FY2025 10-K)
+                elif id(b) in own_print and presents(own_print[id(b)]['accession'], str(r['period_end']), q):
+                    later.append((k, own_print[id(b)])); own_lookup.add(id(own_print[id(b)]))
             if not later: continue
             def check_of(x):
                 return next((c for d_, q_, c in ties.get(x['accession'], ()) if q_ == q and fsn_end_matches(date.fromisoformat(d_), pe)), None)
@@ -460,6 +468,7 @@ def apply_latest_print(rows, compfacts, filings=(), only=None):
             pol = POLARITY.get(dp)
             flip = bool(pol and pol['normalise'] == 'Y' and pol['sign'] == '+' and (r['status'] if own_parts else b['status']) == 'mapped' and new < 0)
             if flip: new = -new
+            if id(b) in own_lookup and new == 0 and old != 0: continue   # X254: a dash or zero column found this way is no restatement
             if new == old and not (recast and recast[1]): continue   # a section total as two lines moves to that column even when it ties
             if line_renamed and (old == 0 or not D('0.5') <= new / old <= 2): continue   # another line's role, not a rename (PLD FY2017 development spend 1,606 vs capex 111)
             if not LP_PER_SHARE.search(dp) and (new != new.to_integral() or old != old.to_integral()): continue   # money only: a ratio fact under the element (LOW 0.0593) is not the figure
