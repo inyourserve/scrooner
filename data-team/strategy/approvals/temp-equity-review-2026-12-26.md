@@ -26,3 +26,18 @@ Serve conditions:
 Certification: shares_outstanding and total_debt of a shell remain mandatory filing reads at every draw (approver rule after the 8 shell FAILs).
 
 Verdict: PASS for merge. Serve after conditions 1-4.
+
+## Delta b55db3a48 (approver, 2026-12-26): PASS for merge and serve
+
+CI green.
+- The label cross-check is in, per the approver's rule. A face-label count serves only when an independent source at the period date agrees. On disagreement it serves the other count only when two independent sources agree (RMNI 2015 now 21,562,500), else it holds with temp_equity_label_count_disagrees.
+- Face-label parts cite the R page and line, so gate_ready is kept.
+- All years, offline: 390 changed (8 down), 26 newly valued, 19,221 served, 167 held.
+- Label cells (254): 169 serve the label, 1 serves the other count, 6 are held as disagreeing, 78 are held with no independent source.
+- The pre-serve conditions 1-4 are met (3 downs read RIGHT; 19 of 20 ups, with RMNI fixed by this delta; class sums never PROVEN; holds carry reasons).
+
+Open, not blocking: 4 cells (DFNS, COCH, PFSA, EONR) are held although one source agrees. That is an over-hold on the safe side; explain it and fix it as a follow-up.
+
+Ruling, class sums after X244/X252:
+- (a) is accepted now. Class sums come out UNCHECKED (sign_not_established). They are served with the `derived:sum(class shares outstanding)` badge and parts, and counted as unproven in the audit rate.
+- (b) is a follow-up: the proof treats a share-class sum as all-positive, landing DERIVED, only when its parts are disjoint classes. No part may be a member or line that includes another part ("including ... subject to redemption", the MKLY pattern). All-positive alone does not rule out a double count. Its test uses MKLY as the negative fixture.
