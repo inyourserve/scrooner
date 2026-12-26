@@ -2664,6 +2664,156 @@ def _da_sum(r, dda, am, cite):
     r['flags'] = ';'.join([x for x in (r.get('flags') or '').split(';') if x and x not in ('only_combined', 'only_combined_years', 'only_combined_row')] + ['derived:depreciation+amortization'])
 
 
+_DA_NODE = re.compile(r'(-?)(\w+)(?:\[[\w;=-]+\])?=(-?[\d.]+) \[(R(\d+)\.htm(?::(\d+))?|NOTE)(?:@(\d{10}-\d{2}-\d{6}))?\]')
+
+
+_DEBT_BALANCE = ('UnamortizedDebtIssuanceExpense', 'DeferredFinanceCostsNet', 'DeferredFinanceCostsGross', 'DebtInstrumentUnamortizedDiscount',
+                 'PaymentsOfDebtIssuanceCosts', 'PaymentsOfFinancingCosts')
+
+
+def apply_debt_cost_not_da(rows, filings, notefacts, compfacts=None):
+    """X260 (Dhairya ruling 2026-12-26): amortization of debt-issuance cost and of debt discount is interest, never D&A. Over every
+    D&A cell, whichever path built it (resolve_da, roles, badged lines, fills, latest print, note): an addend that is debt cost
+    (cell_rules.da_debt_cost of its element and printed label) is taken out. The cell is held, never served short, when an addend
+    mixes debt cost with anything else, when nothing is left, when the remainder does not hold what the filing reports as D&A or
+    intangible amortization, when a line mixing debt cost with D&A is left outside a sum of parts, or when the figure is a note
+    fact equal to a debt-cost line. An element alone removes nothing: where the label does not name the debt cost, the filing
+    must disclose debt cost elsewhere, and a D&A line beside a debt-cost line of its own is clean (DLHC FY2017). Before a hold,
+    a D&A total note fact of another element that leaves the debt cost out is served (CPRT FY2017 57,000 of 57,441)."""
+    cr = resolve_cf._cell_rules()
+    F = {f['a']: f for f in filings}
+    parsed = {}
+    def lines(acc):
+        if acc not in parsed: parsed[acc] = resolve_cf.parse(F[acc])[0] if acc in F else []
+        return parsed[acc]
+    def states_debt_cost(acc, but=None):
+        """The filing itself shows debt cost: a cash-flow line whose label names it, or a debt-cost balance or payment fact."""
+        return any(v and t in _DEBT_BALANCE for (t, _q), v in note_facts(notefacts.get(acc)).items()) or any(
+            l['st'] == 'CF' and l['val'] and (l['rep'], l['ln']) != but and (cr.da_debt_cost_label(l['lb']) or l['tag'] in _DEBT_BALANCE) for l in lines(acc))
+    def company_shows_debt_cost(f, at):
+        """The company has debt with its cost disclosed, in the cited 10-K or the one a year before or after it (a filing may
+        tag none in one year: CSW FY2024). Years further off say nothing about this one."""
+        if not f: return False
+        day = lambda x: date.fromisoformat(str(x)[:10])
+        return states_debt_cost(f['a'], at) or any(states_debt_cost(a) for a, g in F.items()
+                                                   if a != f['a'] and g.get('cik') == f.get('cik') and abs((day(g['p']) - day(f['p'])).days) <= 400)
+    for r in rows:
+        if r['data_point'] != 'depreciation_and_amortization': continue
+        value = None if r.get('value') in (None, '') else D(r['value'])
+        if value is None and r['status'] != 'combined': continue
+        acc, period = r.get('accession'), str(r['period_end'])
+        f = F.get(acc)
+        facts = _year_facts(acc, period, F, notefacts, compfacts) if f else {}
+        cfo = (_cf_operating(f)[0] or []) if f else []
+        flow = [l for l in lines(acc) if l['st'] == 'CF']
+        def beside(label, val, at):
+            """A D&A line whose debt cost the cash-flow statement prints on a line of its own."""
+            return bool(val and re.search(r'(?i)depreciation|depletion', label) and any(
+                (l['rep'], l['ln']) != at and cr.da_debt_cost_label(l['lb']) and re.search(r'(?i)amorti[sz]', l['lb']) for l in flow))
+        def kind(label, tag, val, at):
+            k = cr.da_debt_cost(label, tag)
+            if not k or cr.da_debt_cost_label(label): return k
+            if beside(label, val, at): return None
+            return k if company_shows_debt_cost(f, at) else None
+        parts = []
+        for m in _DA_NODE.finditer((r.get('nodes') or '').split(' | ')[0]):
+            neg, tag, fig, loc, rep, ln, other = m.groups()
+            own = [l for l in lines(other or acc) if l['tag'] == tag and rep and (l['rep'], l['ln']) == (int(rep), int(ln or 0))] if rep else []
+            label = own[0]['lb'] if own else ''
+            parts.append(dict(tag=tag, val=-D(fig) if neg else D(fig), label=label, kind=kind(label, tag, D(fig), (int(rep), int(ln or 0)) if rep else None), ln=(int(rep), int(ln or 0)) if rep else None, text=m.group(0)))
+        if not parts:   # a cell with no printed node: its elements
+            parts = [dict(tag=t, val=value, label='', kind=kind('', t, value, None), ln=None, text='') for t in (r.get('tags') or '').split('+') if t]
+        year = lambda l: l['val'] if str(f['p']) == period else facts.get(l['tag'])
+        total = lambda p: bool(resolve_is.DA_TOT_LB.search(p['label'] or '') or (resolve_is.DA_TOT.match(p['tag']) and 'Excluding' not in p['tag']))
+        debt = [p for p in parts if p['kind']]
+        kept = [p for p in parts if not p['kind']]
+        why, code = None, cr.X260_HOLD
+        if any(p['kind'] != 'debt' for p in debt):
+            why = 'its line mixes debt cost with other amortization and cannot be split'
+        elif debt and not kept:
+            why = 'its only line is debt cost'
+        elif any(p['ln'] is None and not p['label'] for p in parts) and value is not None and any(
+                year(l) == value and value and kind(l['lb'], l['tag'], year(l), (l['rep'], l['ln'])) for l in cfo):
+            why = 'it equals the cash-flow line of debt cost'
+        removed = sum((p['val'] for p in debt), D(0))
+        if value is not None and any(cr.da_prepaid(p['label'], p['tag']) and p['val'] for p in parts):   # never serve the remainder: it may be short
+            why, code = 'it holds amortization of prepaid expenses', cr.DA_PREPAID
+        # never release a figure known to be short: depreciation alone, in a filing with a financing-cost line (cited, its own
+        # column), that reports amortization outside it
+        if not why and value is not None and kept and all(resolve_is.DEP_TAG.match(p['tag']) and not re.search(r'(?i)amorti[sz]', p['label']) for p in kept) and any(
+                year(l) and not resolve_is.NOT_DA.search(l['lb'] or '') and cr.da_debt_cost(l['lb'], l['tag']) == 'debt' for l in cfo):
+            used = {(p['ln'], p['tag']) for p in parts}
+            rest = sum((p['val'] for p in kept), D(0))
+            if (any(facts.get(t) for t in resolve_is.NOTE_AMORT)
+                    or any(facts.get(t) and facts[t] - rest > max(D(1000), rest * D('0.005')) for t in resolve_is.NOTE_DA)
+                    or any(year(l) and ((l['rep'], l['ln']), l['tag']) not in used and not cr.da_debt_cost(l['lb'], l['tag'])
+                           and (resolve_is.INT_LB.search(l['lb'] or '') or 'Amortizationofintangible' in l['tag']
+                                or 'AmortizationOfIntangible' in l['tag'] or 'AmortizationOfAcquiredIntangible' in l['tag'])
+                           and not re.search(r'(?i)impair|gain|loss|payment|purchas', l['lb'] or '') for l in cfo)):
+                why, code = 'it is depreciation only and the filing reports amortization outside it', cr.DA_INCOMPLETE
+        # no release without proof: a figure the debt-cost test names (element or label) and the rules above let stand is kept only
+        # when the filing proves it: the debt cost on its own line, or the filing's D&A total under another element equals it
+        if not why and value is not None:
+            let = [p for p in parts if not p['kind'] and cr.da_debt_cost(p['label'], p['tag'])]
+            tags = {p['tag'] for p in parts}
+            if let and not all(beside(p['label'], p['val'], p['ln']) for p in let) and not (
+                    value and any(facts.get(t) == value for t in resolve_is.NOTE_DA if t not in tags)):
+                why = 'the filing does not prove that it holds no debt cost'
+        if not why:
+            if debt and not removed: continue
+            # lines the label test alone would not have refused: a sum made without one of them was made by this rule too
+            newly = any(year(l) and not resolve_is.NOT_DA.search(l['lb'] or '') and kind(l['lb'], l['tag'], year(l), (l['rep'], l['ln'])) == 'debt' for l in cfo)
+            sum_of_parts = bool(kept) and not any(total(p) for p in kept)
+            have = {(p['ln'], p['tag']) for p in parts} | {(None, p['tag']) for p in parts}
+            left = [l for l in cfo if (( l['rep'], l['ln']), l['tag']) not in have and (None, l['tag']) not in have and year(l)]
+            if sum_of_parts and any(kind(l['lb'], l['tag'], year(l), (l['rep'], l['ln'])) == 'mixed_da' for l in left):
+                why = 'a line mixing debt cost with D&A is left outside the sum'
+            elif (debt or newly) and sum_of_parts:
+                rest = sum((p['val'] for p in kept), D(0))
+                amort = any(re.search(r'(?i)amorti[sz]', p['label'] + ' ' + p['tag']) for p in kept)
+                noted = [facts.get(t) for t in resolve_is.NOTE_DA if facts.get(t)]
+                if any(v - rest > max(D(1000), v * D('0.005')) and not resolve_is.note_close(rest, v) and v != value for v in noted):
+                    why = 'the filing reports a larger D&A total than what is left'
+                elif not amort and (any(facts.get(t) for t in resolve_is.NOTE_AMORT) or any(
+                        (resolve_is.INT_LB.search(l['lb'] or '') or 'IntangibleAssets' in l['tag']) and not kind(l['lb'], l['tag'], year(l), (l['rep'], l['ln']))
+                        and not re.search(r'(?i)impair|gain|loss|payment|purchas|acqui[rs]\w* of', l['lb'] or '') for l in left)):
+                    why = 'the filing reports intangible amortization that what is left does not hold'
+        # the filing's own D&A total without the debt cost, under another element, before a hold
+        pure = None
+        dep, am = facts.get('Depreciation'), facts.get('AmortizationOfIntangibleAssets') or D(0)
+        # only for a line that names no other content: an 'and other assets' line may hold non-D&A the total repeats (CSW FY2022 step-up)
+        if why and value and code != cr.DA_INCOMPLETE and not any(re.search(r'(?i)\bother\b', p['label']) for p in parts):
+            # a difference of a rounding unit or two takes nothing out (CSW FY2020 14,844 beside 14,845)
+            unit = D(1000000 if value % 1000000 == 0 else 1000 if value % 1000 == 0 else 1)
+            printed = {(l['tag'], year(l)) for l in resolve_cf.face(resolve_cf.parse(f)[0], 'IS')} if f else set()
+            # not below depreciation plus intangible amortization; without a depreciation fact the income statement must print it
+            fits = {(t, facts[t]) for t in resolve_is.NOTE_DA if facts.get(t) and t not in {p['tag'] for p in parts}
+                    and value * D('0.9') <= facts[t] < value - 2 * unit and (facts[t] >= (dep + am) * D('0.995') if dep else (t, facts[t]) in printed)}
+            if len({v for _, v in fits}) == 1: pure = min(fits)
+        # a zero D&A line beside a nonzero D&A total fact is a mis-rendered row, not a zero: the fact stands when the statement
+        # prints the debt cost on a line of its own (CORT FY2019: the R page is shifted, the instance says 703)
+        if why and value == 0 and len(parts) == 1 and re.search(r'(?i)depreciation', parts[0]['label']) and any(
+                (l['rep'], l['ln']) != parts[0]['ln'] and cr.da_debt_cost_label(l['lb']) and re.search(r'(?i)amorti[sz]', l['lb']) for l in flow):
+            said = {(t, facts[t]) for t in resolve_is.NOTE_DA if facts.get(t)}
+            if len({v for _, v in said}) == 1 and min(said)[1] >= (facts.get('Depreciation') or 0): pure = min(said)
+        if pure:
+            t, v = pure
+            r.update(status='mapped', value=v, tags=t, nodes=f'{t}={standard_inputs._plain(v)} [NOTE]',
+                     why=f"the filing's own D&A total without debt cost; the line figure {standard_inputs._plain(value)} holds debt cost, which is interest (X260)")
+            r['flags'] = ';'.join(x for x in ((r.get('flags') or ''), 'x260_debt_cost_removed') if x)
+        elif why:
+            shown = '' if value is None else f' {standard_inputs._plain(value)}'
+            r.update(status='no_role', value=None, why=f"D&A{shown} not served: {why} (X260)")
+            r['flags'] = ';'.join(x for x in ((r.get('flags') or ''), code) if x)
+        elif debt and value is not None:
+            rest = value - removed
+            r.update(status='mapped' if len(kept) == 1 else 'component_sum', value=rest, tags='+'.join(p['tag'] for p in kept),
+                     nodes='; '.join(p['text'] for p in kept),
+                     why=f"D&A without the debt-cost amortization {', '.join(p['tag'] + ' ' + standard_inputs._plain(p['val']) for p in debt)}, which is interest (X260)")
+            r['flags'] = ';'.join(x for x in ((r.get('flags') or ''), 'x260_debt_cost_removed') if x)
+    return rows
+
+
 MEZZ = re.compile(r'^(TemporaryEquity\w*|RedeemableNoncontrollingInterest\w*|MinorityInterest)$')
 
 
@@ -3725,7 +3875,9 @@ def da_amort_addbacks(f, tag, rep, ln, label):
     inside = {c for g in arcs.get(tag, {}).values() for c, _ in g}
     return [l for l in cf if l['ln'] < top and l['ln'] != ln and l['val'] is not None and l['val'] > 0 and l['tag'] not in inside
             and (_DA_ADDBACK_LB.match((l['lb'] or '').strip()) or re.match(r'^(AmortizationOfIntangibleAssets|AdjustmentForAmortization|Amortization)$', l['tag']))
-            and not resolve_is.NOT_DA.search(l['lb'] or '') and not resolve_is.CAPSW.search((l['lb'] or '') + l['tag'])]
+            and not resolve_is.NOT_DA.search(l['lb'] or '') and not resolve_cf._cell_rules().da_debt_cost_label(l['lb'])
+            and not resolve_cf._cell_rules().da_prepaid(l['lb'], l['tag'])
+            and not resolve_is.CAPSW.search((l['lb'] or '') + l['tag'])]
 
 
 _COMBINED_SERVE_SKIP = {'other_income_expense_net', 'dividends_paid', 'operating_expenses', 'comprehensive_income'}
@@ -4582,6 +4734,7 @@ if __name__ == '__main__':
     rows = apply_revenue_line_step(rows, filings)   # X250: a revenue line is never other income, whichever pass chose it
     rows = apply_non_trade_ar_change(rows, filings)   # X242: after every fill and combined step
     rows = apply_da_note_check(rows, filings, notefacts, compfacts)   # X243: the same, over the served D&A note cells
+    rows = apply_debt_cost_not_da(rows, filings, notefacts, compfacts)   # X260: the same, over every D&A cell
     rows = apply_derived_holds(rows, compfacts, filings)   # over the served cells
     rows = mark_restated_years(rows, own)
     for r in rows:

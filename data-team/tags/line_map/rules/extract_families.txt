@@ -72,3 +72,9 @@ TradeReceivable\w*
 StockOptionPlanExpense
 CompensationExpenseFor\w*
 PremiumsReceivable\w*
+# X260: the disclosed debt cost that lets a financing-cost element count as debt cost
+UnamortizedDebtIssuanceExpense
+DeferredFinanceCosts\w*
+DebtInstrumentUnamortizedDiscount\w*
+PaymentsOfDebtIssuanceCosts
+PaymentsOfFinancingCosts
