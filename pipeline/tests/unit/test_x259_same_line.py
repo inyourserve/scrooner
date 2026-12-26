@@ -1,5 +1,5 @@
 """X259: a later filing replaces a claim's sum only when it prints the SAME line. Stored facts and calculation links of
-BIIB, GBTG (2026-12-26); GD and JEF are the real restatements that must stay restatements."""
+BIIB and GBTG (2026-12-26); GD and JEF are the real restatements that must stay restatements."""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ def _cell(parts, shown):
     return ("other_income_expense_net", "2015", "2015-12-31", 4, "B0", keys, D(shown))
 
 
-@pytest.mark.parametrize("parts,base_calc,later_calc,claim", [BIIB, GBTG])
+@pytest.mark.parametrize("parts,base_calc,later_calc,claim", [BIIB])
 def test_the_claim_stands_when_the_later_filing_prints_a_narrower_line(
     parts, base_calc, later_calc, claim
 ):
@@ -100,12 +100,19 @@ def test_the_claim_stands_when_the_later_filing_prints_a_narrower_line(
     assert cr.restated_column(*args, None, base_calc, base_calc)
 
 
-@pytest.mark.parametrize("parts,base_calc,later_calc,claim", [BIIB, GBTG])
+@pytest.mark.parametrize("parts,base_calc,later_calc,claim", [BIIB])
 def test_the_same_components_still_restate(parts, base_calc, later_calc, claim):
     (f,) = dc.restate_findings(
         [_cell(parts, claim)], _source(parts, base_calc, base_calc)
     )
     assert f.severity == "FAIL"
+
+
+def test_gbtg_fy2021_is_not_the_same_line():
+    """Only this is asserted for GBTG: neither value of the cell is verified. The claim's filing is the pre-merger shell's
+    10-K, a separate source defect (X264)."""
+    parts, base_calc, later_calc, _ = GBTG
+    assert not dc.same_components(base_calc, later_calc, [(t, t) for t in parts])
 
 
 def test_a_leaf_part_that_changed_value_is_a_restatement():
