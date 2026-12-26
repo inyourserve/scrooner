@@ -50,3 +50,28 @@ A merge of main aba5cff1b into cc62c81bf, CI green (the advisory job only). The 
 Since 4bceb38db, the only branch-only commit is fd0c4b06e. Everything else in 4bceb38db..c0f25f69a is already on main (the main merge d1abd8d73).
 - fd0c4b06e adds `if qtrs is None: continue` before the calc-parent tie lookup in prove.segment_parts_tie. find_value reads structure.num[(tag, ddate, qtrs)], which has no None-qtrs keys, so it already returned None there and the tag stayed untied (UNCHECKED). No behaviour change, type-only.
 - segment_parts_tie@1 is re-pinned with no version bump. All CI jobs are green, advisory included.
+
+## HOTFIX fb25be88c (work/de/debt-member-zero-hotfix), approver 2026-12-27: PASS, plus a lesson
+
+The defect: main 436406c1f (debt-classes merged) served total_debt = 0 for 93 cells at 54 companies, because it read an ABSENT consolidated fact as a printed dash (Textron FY2016 0 vs 3,680M). This review's PASS missed it. The tests had no case of a line whose value exists only in member (group) columns, and the round-1/0f9d0a165 verifies did not sample zero-served cells.
+
+The fix (Dhairya's rule):
+- zero only from a zero fact (an R page printing a dash or 0 in the consolidated column);
+- an absent fact adds a "has no value in this column" flag and holds;
+- a face that prints debt only in group columns (LegalEntityAxis), whose group liabilities add up to the consolidated total, sums those columns as derived:sum with cited parts, never PROVEN;
+- dimension-only lines tie or hold.
+
+Result for the 93: 4 Textron derived sums, 85 holds (debt_line_without_value), and 4 printed zeros quoted from R pages.
+
+Verifier (`.runs/2026-12-27-debt-zero-hotfix-verify.md`): 0 served-wrong. Textron 3,680M = 2,777 + 903 (0001104659-17-010809 R4); the group liabilities tie to the consolidated. All 4 zeros are right, and 6 sampled holds are right (NBHC and CIK 1848275 would have been wrong at 0).
+
+Approver run of test_debt_completeness_gate.py and test_debt_primary_facts.py: 36 passed. Mutations:
+- an absent fact read as a dash again: caught (2);
+- group columns not required to add up: caught (1).
+
+Conditions:
+1. Find out whether 436406c1f's zeros were SERVED live, and when, and record it. If any reached the site, the 93 cells go in the incident note with their exposure window.
+2. Every future data-changing review samples the cells whose served value becomes 0 or blank, as its own stratum. (Lesson recorded in mind.)
+3. On X265: the 4 "—" printed in the 10-K but empty on the R page, and structured notes payable counted as debt, as said.
+
+Verdict: PASS. Merge first.
