@@ -6,7 +6,7 @@ finance/capital lease nodes the filing locates outside those debt lines:
     places it outside the debt lines (fl_loc 'out'), skipped when 'in' (already inside a debt line), flagged when unknown;
   - a pre-842 CapitalLeaseObligations* note fact is added when its calc parent on the face is not a debt node, skipped when it is.
 Per filing, both BS columns: own (period) and comparative (prior year end). Founder perimeter: total_debt includes finance and capital leases."""
-import json, re, csv, sys, collections
+import json, os, re, csv, sys, collections
 from decimal import Decimal as D
 from datetime import date
 sys.path.insert(0, '.')
@@ -17,7 +17,7 @@ DEBT = re.compile(r'^(ShortTermBorrowings|OtherShortTermBorrowings|CommercialPap
                   r'LongTermDebtAndCapitalLeaseObligations\w*|DebtAndCapitalLeaseObligations|DebtCurrentAndFinanceLease\w*|LongTermDebtAndFinanceLease\w*|'
                   r'ShortTermBankLoansAndNotesPayable|NotesPayable\w*|LongTermNotesPayable\w*|LinesOfCreditCurrent|LineOfCredit|LongTermLineOfCredit\w*|LoansPayable\w*|'
                   r'SeniorNotes\w*|ConvertibleNotesPayable\w*|ConvertibleDebt\w*|ConvertibleLongTermNotesPayable|SecuredDebt\w*|UnsecuredDebt\w*|OtherLongTermDebt\w*|'
-                  r'SubordinatedDebt\w*|OtherSecuredFinancings|JuniorSubordinated\w*|DebtLongtermAndShorttermCombinedAmount|UnsecuredLongTermDebt|SecuredLongTermDebt|LongTermNotesAndLoans|LongTermLoansPayable|LongTermLoansFromBank|ShortTermNonBankLoansAndNotesPayable|OtherBorrowings|BankBorrowings|FederalHomeLoanBankAdvances\w*|AdvancesFromFederalHomeLoanBanks|AdvancesFederalHomeLoanBank|LongTermFederalHomeLoanBankAdvances\w*|WarehouseAgreementBorrowings|'
+                  r'SubordinatedDebt\w*|OtherSecuredFinancings|JuniorSubordinated\w*|DebtLongtermAndShorttermCombinedAmount|UnsecuredLongTermDebt|SecuredLongTermDebt|LongTermNotesAndLoans|LongTermLoansPayable|ShortTermNonBankLoansAndNotesPayable|OtherBorrowings|BankBorrowings|FederalHomeLoanBankAdvances\w*|AdvancesFromFederalHomeLoanBanks|AdvancesFederalHomeLoanBank|LongTermFederalHomeLoanBankAdvances\w*|WarehouseAgreementBorrowings|'
                   r'FinanceLeaseLiability\w*|CapitalLeaseObligations\w*|DebtInstrumentCarryingAmount|LongTermDebtFairValue|'
                   r'SaleLeasebackTransactionAmountDueUnderFinancingArrangement)$')   # population audit 2026-12-21: FDBC 'FHLB advances' (AdvancesFederalHomeLoanBank), CPSS 'Warehouse lines of credit'; ASC 840 failed sale-leaseback financing (TMUS 'Tower obligations'; perimeter definition 2026-11-17)
 CURRENT_DEBT = {'ShortTermBorrowings', 'OtherShortTermBorrowings', 'CommercialPaper', 'DebtCurrent', 'LongTermDebtCurrent', 'LongTermDebtAndCapitalLeaseObligationsCurrent',
@@ -100,6 +100,32 @@ def face_borrowing(l):
 
 
 BY_LABEL = 'face liability line the filing labels a borrowing'
+BY_TAXONOMY = 'face liability line whose element the FASB calculation linkbase sums into a debt total'
+
+
+def _taxonomy_debt():
+    """X239, the calc-tree half: us-gaap elements that roll up into a debt element (DEBT) on a balance sheet in the FASB calculation
+    linkbases (data-team/tags/taxonomy/calc.csv, built from the taxonomy files). The filer's caption may name no debt word and its own
+    calc only 'Liabilities' (IONS 'Long-term obligations' LongTermLoansFromBank -> LongTermLoansPayable)."""
+    up = collections.defaultdict(set)
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'taxonomy', 'calc.csv')
+    with open(path) as fh:
+        for r in csv.DictReader(fh):
+            if r['role'].startswith('StatementOfFinancialPosition') and r['weight'] == '1': up[r['child']].add(r['parent'])
+    def debt(c, seen):
+        return any(DEBT.match(p) or (p not in seen and debt(p, seen | {p})) for p in up.get(c, ()))
+    return frozenset(c for c in up if debt(c, {c}))
+
+
+TAXONOMY_DEBT = _taxonomy_debt()
+
+
+def rollup_borrowing(l):
+    """A us-gaap liability line the taxonomy sums into a debt total, whatever its caption; the same exclusions as face_borrowing.
+    Overdrafts stay out: the taxonomy sums BankOverdrafts into short-term borrowings, but filers print book and cash overdrafts
+    (outstanding checks) under it; whether an overdraft is debt is not ruled."""
+    return bool(not l['custom'] and l['tag'] in TAXONOMY_DEBT and not re.search(r'(?i)overdraft', l['tag'] + ' ' + l['lb']) and not NOT_BORROWING_LB.search(LABEL_NOISE.sub(' ', l['lb']))
+                and not NOT_BORROWING_TAG.search(l['tag']) and not AFFIL.match(l['tag']) and not REPO.match(l['tag']))
 
 
 # X238 (doc 02, Dhairya ruling 2026-12-26): consolidated VIE and securitization non-recourse debt is IN total_debt, with a badge
@@ -180,7 +206,7 @@ def perimeter_flags(flags):
 
 def current_by_label(nodes):
     """A node claimed by its label (face_borrowing) that is a current debt line, by its element or its own words."""
-    return any(why.startswith(BY_LABEL) and (re.search(r'Current(?!And)', t) and 'Noncurrent' not in t
+    return any(why.startswith((BY_LABEL, BY_TAXONOMY)) and (re.search(r'Current(?!And)', t) and 'Noncurrent' not in t
                or re.search(r'(?i)(?<!non)(?<!non-)\bcurrent\b|short.term', why) and not re.search(r'(?i)non-?current|(net of|less|excluding) current', why))
                for t, _, _, why in nodes)
 
@@ -231,6 +257,8 @@ def run(filings, vals, flloc):
                 cand.append((l, f"D24: face liability line labelled as a finance/capital lease or financing obligation ('{l['lb']}')"))
             elif a_ln < l['ln'] < e_ln and l['val'] is not None and face_borrowing(l):
                 cand.append((l, f"{BY_LABEL} ('{l['lb']}')"))
+            elif a_ln < l['ln'] < e_ln and l['val'] is not None and rollup_borrowing(l):
+                cand.append((l, f"{BY_TAXONOMY} ('{l['lb']}')"))
         # X238: VIE / securitization lines the branches above do not take, before the 'Liabilities' total
         liab_ln = next((l['ln'] for l in lines if l['ln'] > a_ln and l['tag'] == 'Liabilities'), e_ln)
         for l in region:

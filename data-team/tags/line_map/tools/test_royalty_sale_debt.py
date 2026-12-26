@@ -53,3 +53,17 @@ def test_alny_2023_royalty_liability_beside_convertible_debt():
 def test_supn_2016_non_recourse_royalty_liability():
     r = _own('SUPN')   # 0001047469-17-001684 R2 (FILING-CHECKED): 3,101 + 27,289 + convertible notes 4,165 thousand
     assert D(r['value']) == D('34555000') and 'NonRecourseDebtSaleOfFutureRoyalties' in r['tags']
+
+
+def test_ions_bank_loan_line_is_taken_from_the_taxonomy_calc_tree_not_the_list():
+    # 'Long-term obligations' names no debt word and the filer's calc parent is Liabilities; the element is not in DEBT
+    assert not total_debt.DEBT.match('LongTermLoansFromBank') and 'LongTermLoansFromBank' in total_debt.TAXONOMY_DEBT
+    assert f"LongTermLoansFromBank=28118000.0000 [BS R3:34 {total_debt.BY_TAXONOMY} ('Long-term obligations')]" in _col()['parts']
+
+
+def test_the_taxonomy_path_keeps_the_borrowing_exclusions():
+    line = dict(custom=False, tag='LongTermLoansFromBank', lb='Long-term obligations')
+    assert total_debt.rollup_borrowing(line)
+    for change in (dict(custom=True), dict(lb='Accrued interest and other'), dict(tag='OperatingLeaseLiabilityNoncurrent'),
+                   dict(tag='SecuritiesSoldUnderAgreementsToRepurchase'), dict(tag='OtherLiabilitiesNoncurrent'), dict(tag='BankOverdrafts', lb='Book overdraft')):
+        assert not total_debt.rollup_borrowing(dict(line, **change)), change
