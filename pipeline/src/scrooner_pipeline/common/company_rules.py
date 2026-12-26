@@ -60,7 +60,7 @@ def load(path: Path = RULES_FILE) -> dict[str, dict[str, dict[str, str]]]:
             if cik in out[rule]:
                 raise ValueError(f"{path.name}: {rule} {cik}: duplicate row")
             if rule == "cell.hold":
-                if not re.fullmatch(r"[a-z_]+", row["reason"]):
+                if not re.fullmatch(r"[a-z][a-z0-9_]*", row["reason"]):
                     raise ValueError(
                         f"{path.name}: {rule} {cik}: reason must be a reason code"
                     )
