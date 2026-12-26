@@ -73,6 +73,14 @@ def test_the_line_that_is_only_that_figure_is_not_broader():
     assert run([alone, row('interest_income', 10900000, VHI_NOTE)])['interest_income']['value'] == D(10900000)
 
 
+def test_the_pretax_term_of_an_identity_is_not_an_other_income_line():
+    pretax = 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest'
+    identity = row('other_income_expense_net', 40900000, f'{pretax}=900000000.0000 [R4.htm:14]', 'band_identity')
+    arc = f'1|{pretax}|InterestAndDividendIncomeSecurities|1|900000000.0000|10900000.0000'
+    got = run([identity, row('interest_income', 10900000, VHI_NOTE)], iicalc=arc)
+    assert got['interest_income']['value'] == D(10900000)
+
+
 def test_a_pure_interest_note_fact_stays():
     ii = run([row('interest_income', 10900000, 'InvestmentIncomeInterest=10900000.0000 [NOTE]')])['interest_income']
     assert ii['value'] == D(10900000)

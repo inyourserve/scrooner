@@ -1746,7 +1746,8 @@ def _withdraw_dividend_component_interest(mine, F, notefacts, compfacts):
         if '[NOTE' not in nodes or 'Dividend' not in tag: continue
         for other, element, line in parts.get((r.get('cik'), str(r.get('period_end'))), ()):
             view, _ = _column(other, F, notefacts, compfacts)
-            if element != tag and line != value and view and any(c == tag and v and abs(D(v)) == value for c, v in _calc_below(view.get('iicalc'), element)):
+            # an identity's pretax term holds every line of the statement: it is not an other-income line
+            if element != tag and line != value and view and not resolve_is.PRETAX.search(element) and any(c == tag and v and abs(D(v)) == value for c, v in _calc_below(view.get('iicalc'), element)):
                 _drop_combined_interest(r, f"{tag} holds dividends and interest and is one component of the other-income line {element}")
                 break
 
