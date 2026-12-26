@@ -117,6 +117,7 @@ WRITERS = {
     "pipeline-fsn-write.yml": ["seed", "write", "proof_blank"],
     "pipeline-orchestrator-reprove.yml": ["plan", "work"],
     "pipeline-orchestrator.yml": ["wait-for-fsn-write"],
+    "pipeline-recalc.yml": ["wait-for-fsn-write", "work"],
     "pipeline-recompute.yml": ["wait-for-fsn-write"],
     "pipeline-refresh.yml": ["wait-for-fsn-write"],
     "pipeline-sanity.yml": ["wait-for-fsn-write"],

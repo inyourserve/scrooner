@@ -70,6 +70,17 @@ These are the lessons from the full archived journal that are still true and sti
 - Several Claude sessions share this working tree and its git index — a bare `git commit` also commits whatever another session has staged. Use `git commit -- <your paths>` or check `git diff --cached --stat` first.
 - `uv run <service>` does not auto-load `.env` — source it explicitly (`set -a; source .env; set +a`) before running `apps/backend`'s `uvicorn` directly.
 
+## Scoped recalculations run on GitHub, not on the shared Mac
+
+`.github/workflows/pipeline-recalc.yml` (task = `proof`, `resolve` or `drain-plan`; dry run by default; the header has the queue rules). A write (`proof` only) needs the founder's typed approval in the dispatching session, then `-f mode=write -f confirm_write=yes` for that one run.
+
+```
+gh workflow run pipeline-recalc.yml --ref main -f task=proof -f ciks=0000789019,0000354950 -f shards=2   # add -f code_ref=work/... to dry-run a branch
+gh run list --workflow pipeline-recalc.yml --limit 5
+gh run watch <run-id> --exit-status
+gh run download <run-id> -D "$(mktemp -d)"   # diff.csv, proof.jsonl or plan.txt per shard
+```
+
 ## Architecture additions (what exists, in brief)
 
 - **Parsers/calculators are registries, not one-file-per-concept sprawl**: `parsers/main_parser.py`'s `PARSER_REGISTRY` (concept → dedicated rendered-report parser, e.g. `revenue_parser.py`, `cost_of_revenue_parser.py`), backed by `analytics.concept_parser_result`/`concept_parser_attempt` (kept separate from `canonical_fact`, which stays `resolve()`'s exclusive output). `mapper/main_calculator.py`'s `METRIC_CALCULATOR_REGISTRY` maps every metric to whichever of `calculate.py`'s generic engine or a specialized module computes it. `calculate.py`'s own internal formula-shape dispatch is further split into `calculate_shapes/` (one file per shape: ratio/sum_diff/sum_diff_ratio/additive/days/roic). New shapes/parsers/calculators are added only once a real, *sized* gap justifies it — never preemptively.
