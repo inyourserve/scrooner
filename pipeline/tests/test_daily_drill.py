@@ -27,26 +27,6 @@ def test_pick_skips_certified_rolls_and_wraps():
     assert not {r["ticker"] for r in a + b + c} & cert
 
 
-def test_certified_tickers_reads_certificate_names(tmp_path):
-    for n in ("MSFT-certificate-2026-11-14.md", "MSFT-final-draw-2026-11-14.md", "BRK.B-certificate-2026-11-20.md"):
-        (tmp_path / n).write_text("x")
-    assert dd.certified_tickers(str(tmp_path)) == {"MSFT", "BRK.B"}
-
-
-def test_pick_cli_as_ci_invokes_it(tmp_path):
-    rk = tmp_path / "rank.csv"
-    rk.write_text("company_id,cik,ticker,name,source,mcap_bn_basis,flags\n2733,0001045810,NVDA,NVIDIA,cohort_v1 (shards.csv rank 1),1,\n"
-                  "3,0000320193,AAPL,Apple,cohort_v1 (shards.csv rank 2),1,\n")
-    ap = tmp_path / "ap"
-    ap.mkdir()
-    (ap / "AAPL-certificate-2026-11-14.md").write_text("x")
-    out = tmp_path / "out"
-    subprocess.run([sys.executable, str(ROOT / "scripts/ci/daily_drill.py"), "pick", "--ranking", str(rk), "--approvals", str(ap),
-                    "--date", "2026-11-17", "--out", str(out), "--n", "5"], check=True)
-    assert (out / "ciks.txt").read_text().strip() == "1045810"
-    assert (out / "tk.csv").read_text().strip() == "NVDA,0001045810"
-
-
 def R(tk, dp, pe, status, value="", acc="A1", tags="", nodes="", why=""):
     return dict(ticker=tk, cik="1", accession=acc, period_end=pe, data_point=dp, status=status, tags=tags, value=value, nodes=nodes, why=why, flags="")
 

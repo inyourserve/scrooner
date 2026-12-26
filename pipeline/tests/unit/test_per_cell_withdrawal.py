@@ -360,3 +360,13 @@ def test_certify_display_passes_the_census_of_a_partly_withdrawn_company(
     assert (
         plans[0].census and f"previous coverage {sha[:12]}" in capsys.readouterr().err
     )
+
+
+@pytest.mark.parametrize(("moved", "passes"), [(True, True), (False, True)])
+def test_a_company_passing_the_mechanical_checks_is_listed_for_a_request(tmp_path, moved, passes):
+    """Moved certified cells are a regression and still a mechanical pass: the new draw is the way back."""
+    cur = _rows(20, dp3={VALUE: "101"}) if moved else _rows()
+    reg, exp, _ = _company(tmp_path, _rows(), cur)
+    result, _plan = _recheck(tmp_path, reg, exp)
+    assert result.status == ("REGRESSION" if moved else "PASS")
+    assert result.mechanical_pass is passes

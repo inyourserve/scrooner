@@ -24,7 +24,11 @@ case "$*" in
   *fsn_store.checks*) ;;
   *tagmap-plan*) [ "$FAIL" = plan ] && exit 1; echo rewritten > "$W/facts"; [ "$FAIL" = kill ] && kill -TERM $PPID;;
   *era-guard*) [ "$FAIL" = era ] && exit 1;;
-  *certified-guard*) [ "$FAIL" = reproof_after_restore ] && exit 1;;
+  *certified-guard*)
+    case "$FAIL" in
+      reproof_after_restore|cells_not_enough) exit 1;;
+      cells_enough) [ -f "$W/guarded" ] || { : > "$W/guarded"; exit 1; };;
+    esac;;
   *restore-before-image*) echo restored > "$W/facts";;
   *proof_held*) [ "$FAIL" = reproof_after_restore ] && exit 1;;
   *--preflight*) [ "$FAIL" = preflight ] && { echo "company ids not in the rank set"; exit 1; };;
@@ -95,6 +99,14 @@ def test_a_failed_reproof_after_a_certified_restore_rebuilds_the_display_state(t
     r, state, _ = _flow(tmp_path, "reproof_after_restore", certified=True)
     assert r.returncode == 0 and state == ("restored", "restored"), r.stdout + r.stderr
     assert "REPROOF_FAILED" in r.stdout
+
+
+@pytest.mark.parametrize(("fail", "restores"), [("cells_enough", [True]), ("cells_not_enough", [True, False])])
+def test_a_certified_regression_restores_the_cells_and_the_company_only_if_that_is_not_enough(tmp_path, fail, restores):
+    r, state, calls = _flow(tmp_path, fail, certified=True)
+    assert r.returncode == 0 and state == ("restored", "restored"), r.stdout + r.stderr
+    assert ["--cells-from" in c for c in calls if "restore-before-image" in c] == restores, calls
+    assert "HELD_CERTIFIED" in r.stdout and ("was not enough" in r.stdout) is (fail == "cells_not_enough")
 
 
 def test_a_clean_run_exports_once(tmp_path):

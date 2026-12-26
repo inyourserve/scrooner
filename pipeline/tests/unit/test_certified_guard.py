@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 from contextlib import contextmanager
+from datetime import date
 from decimal import Decimal
 
 import psycopg
@@ -300,3 +301,61 @@ def test_flow_guards_only_registry_certified_companies():
     guard_at = flow.index("certified-guard --company-id")
     check_at = flow.find("is_certified(k, int(sys.argv[1]))")
     assert 0 <= check_at < guard_at
+
+
+@pytest.mark.integration
+def test_a_cell_restore_leaves_every_other_cell_as_rewritten(isolated_database_url, tmp_path):
+    """Only the listed annual cells go back: another data point (a withdrawn cell) and a quarter ending the same day keep
+    the new rows. Mutations: ignore `cells` in the delete or the insert; drop the fiscal_period = 'FY' or the end date."""
+    with psycopg.connect(isolated_database_url) as conn:
+        x, co, _co2, per, run = _seed_state(conn)
+        conn.execute("update core.period set fiscal_period = 'FY' where company_id = %s", (co,))
+        q4 = _one(conn, "insert into core.period (company_id, start_date, end_date, period_type, fiscal_period) "
+                        "values (%s,'2018-10-01','2018-12-31','duration','Q4') returning id", co)
+        conn.execute("set local scrooner.writer = 'company_tag_map'")
+        conn.execute("set local scrooner.slot_writer = 'on'")
+        for concept, period, value in ((x["opex"], per["in"], 7), (x["rev"], q4, 30), (x["rev"], per["out"], 40)):
+            conn.execute("insert into analytics.canonical_fact (company_id, canonical_concept_id, period_id, value, source_fact_ids, rule_run_id) values (%s,%s,%s,%s,'{}',%s)", (co, concept, period, value, run))
+        conn.execute("insert into analytics.cell_blank_reason (run_id, company_id, data_point_name, period_grain, period_start, period_end, state, rule_id, reason_code) values (%s,%s,'tm_rev','FY','2018-01-01','2018-12-31','not_presented','t.r@1','np')", (run, co))
+        conn.commit()
+        before = _state(conn, co)
+        plan.write_before_image(conn, [co], tmp_path / "bi")
+        _damage(conn, x, co, per)
+
+        def values():
+            return {
+                (r[0], r[1]): r[2] for r in conn.execute(
+                    "select canonical_concept_id, period_id, value from analytics.canonical_fact where company_id = %s", (co,))
+            }
+
+        damaged = values()
+        report = tmp_path / "rep.csv"
+        report.write_text("data_point,fiscal_year,period_end\ntm_rev,2018,2018-12-31\n")
+        rep = cg.restore_before_image(conn, co, tmp_path / "bi", apply=True, cells=cg.report_cells(report))
+        assert rep["counts"]["canonical_fact.restored"] == 1 and rep["counts"]["canonical_fact.deleted"] == 1
+        assert values() == {**damaged, (x["rev"], per["in"]): Decimal("110")}
+        after = _state(conn, co)
+        assert [r for r in after["cell_blank_reason"]] == [r for r in before["cell_blank_reason"] if "tm_rev" in r]
+        assert after["slot_protected_cell"] == before["slot_protected_cell"]
+
+
+@pytest.mark.unit
+def test_report_cells_refuses_a_report_it_cannot_scope(tmp_path):
+    report = tmp_path / "rep.csv"
+    report.write_text("data_point,fiscal_year,period_end\n")
+    with pytest.raises(ValueError):
+        cg.report_cells(report)
+    report.write_text("data_point,fiscal_year,period_end\nrevenue,2024,\n")
+    with pytest.raises(ValueError):
+        cg.report_cells(report)
+
+
+@pytest.mark.unit
+def test_the_regression_report_carries_the_period_end_the_restore_needs(tmp_path):
+    cert = {("revenue", "2024"): {"class": "PROVEN", "shown_value": "1", "period_end": "2024-12-31"}}
+    rep = tmp_path / "r.csv"
+    with rep.open("w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=cg.REPORT_COLUMNS)
+        w.writeheader()
+        w.writerows(cg.compare(cert, {}))
+    assert cg.report_cells(rep) == [("revenue", date(2024, 12, 31))]

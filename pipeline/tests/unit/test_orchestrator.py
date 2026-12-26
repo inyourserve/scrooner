@@ -3896,7 +3896,7 @@ def test_orchestrator_report_runs_with_only_database_url(
 ):
     """The report job sets DATABASE_URL and nothing else: no import on its path may build Settings. A subprocess with an
     empty environment and no .env in its cwd (conftest's placeholder settings hid this). Mutation: import
-    load_verifier_verdicts from mapper.top100_coverage -> pydantic ValidationError, exit 1."""
+    mapper.top100_coverage on the report path -> pydantic ValidationError, exit 1."""
     conn.execute(
         (DB / "migrations/0138_certify_request_status.sql").read_text()
     )  # certify_status.sync writes it
