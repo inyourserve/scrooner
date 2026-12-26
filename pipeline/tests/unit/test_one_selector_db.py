@@ -8,6 +8,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from itertools import product
 
+import pytest
+
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import display_cert_load as dl
 from scrooner_pipeline.common import authority as au
@@ -338,3 +340,112 @@ def test_the_view_and_the_certification_give_an_amendment_its_originals_place(db
     db.execute(_sql("0152"))
     db.commit()
     assert _st(db, cell) == "stale_restated"
+
+
+# The three X233 fixtures, run through both: the Python selector picks a filing, and the 0156 view and the certification
+# call a certificate "valid" exactly when that pick prints the certified value. Each row: (accession, form, period of
+# report as "base" / "quarter" / "next", filed, value as "shown" / "other").
+ONE_PICK = {
+    # AIFC Dec 2016 inventory: a later 10-K recast; the 10-Q/A filed after it repeats the older figure
+    "aifc_recast_stands": (
+        [
+            ("0000000000-27-000050", "10-Q", "quarter", "2026-11-01", "other"),
+            ("0000000000-27-000051", "10-K", "next", "2027-02-01", "shown"),
+            ("0000000000-27-000052", "10-Q/A", "quarter", "2027-06-01", "other"),
+        ],
+        "0000000000-27-000051",
+    ),
+    "amendment_beats_its_original": (
+        [("0000000000-27-000060", "10-K/A", "base", "2027-06-01", "other")],
+        "0000000000-27-000060",
+    ),
+    "a_later_filing_beats_both": (
+        [
+            ("0000000000-27-000070", "10-K", "next", "2027-02-01", "shown"),
+            ("0000000000-27-000071", "10-K/A", "base", "2027-06-01", "other"),
+        ],
+        "0000000000-27-000070",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", ONE_PICK)
+def test_the_view_and_the_python_selector_pick_the_same_filing(db139, name):
+    db = db139
+    rows, pick = ONE_PICK[name]
+    cert = dl.parse(GILD, ROOT)
+    tags = _seed(db, cert)
+    cell = next(
+        x
+        for x in cert.cells
+        if x.grain == "I"
+        and x.display == "SHOWN_VALUE"
+        and len(x.restate_keys) == 1
+        and not x.restate_keys[0][1]
+        and x.restate_keys[0][0] not in ("Assets", "LiabilitiesAndStockholdersEquity")
+    )
+    dl.load(db, cert, apply=True)
+    for num in ("0152", "0156"):
+        db.execute(_sql(num))
+    tag, end, base = cell.restate_keys[0][0], cell.period_end, cell.accession
+    values = {"shown": cell.shown_value, "other": cell.shown_value + 10**10}
+    periods = {
+        "base": end,
+        "quarter": end.replace(year=end.year + 1, month=9, day=30),
+        "next": _y(cell, 1),
+    }
+    db.execute(
+        "update fsn.filing set period = %s, filed = '2026-02-01', form = '10-K' where accession = %s",
+        (end, base),
+    )
+    _val(db, cert, tags, base, tag, end, 0, cell.shown_value)
+    for acc, form, period, filed, value in rows:
+        _later(
+            db, cert, acc, filed, periods[period], form=form, fye=end.strftime("%m%d")
+        )
+        db.execute(
+            "update fsn.filing set filed = %s where accession = %s", (filed, acc)
+        )
+        _val(db, cert, tags, acc, "Assets", end, 0, 1)
+        _val(db, cert, tags, acc, tag, end, 0, values[value])
+    for acc in (base, *(r[0] for r in rows)):
+        db.execute(
+            "insert into fsn.line (filing_id, report, line, stmt, inpth, tag_id, plabel, negating) "
+            "select id, 2, 1, 'BS', false, %s, 'Line', false from fsn.filing where accession = %s",
+            (tags[tag], acc),
+        )
+    db.commit()
+
+    face = au.load_face_indexes(db, [cert.company_id])[cert.company_id]
+    assert face.statement_filing("BS", None, end, "instant", [tag]) == pick
+    printed = dict(
+        (r[0], values[r[4]]) for r in rows
+    ) | {base: cell.shown_value}  # fmt: skip
+    stands = printed[pick] == cell.shown_value
+    assert _st(db, cell) == ("valid" if stands else "stale_restated")
+    judged = (
+        cell.data_point,
+        "2025",
+        end.isoformat(),
+        0,
+        base,
+        [(tag, "", 1)],
+        cell.shown_value,
+    )
+    failed = [
+        d.later_acc
+        for d in dc.restate_decisions([judged], dc.SqlFactSource(db))
+        if d.severity == "FAIL"
+    ]
+    assert failed == ([] if stands else [pick])
+    # the SQL order itself: the row that orders last among the filings that print the column is the Python pick
+    order = au.place_row_sql(
+        "x", "array[%s]::bigint[]" % tags[tag], f"'{end}'::date", "0"
+    )
+    assert (
+        db.execute(
+            f"select x.accession from fsn.filing x where x.accession = any(%s) order by {order} desc limit 1",
+            ([base, *(r[0] for r in rows)],),
+        ).fetchone()[0]
+        == pick
+    )
