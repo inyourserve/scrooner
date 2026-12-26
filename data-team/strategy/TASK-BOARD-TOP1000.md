@@ -4,6 +4,11 @@ Owner of this page: scrooner-25 (core engine lane), with lane B/C lines supplied
 
 States: **done** = verified and on main or applied; **wip** = being built, evidence named; **blocked** = waiting on a named thing; **not started**.
 
+## X245 split needs the iicalc extract column (backlog, 2026-12-26)
+
+- X245 (work/fsn/x218-lstr) splits other income into interest / non-interest only on a calc-linkbase reconciliation, read from a standard-extract column (iicalc) that does not exist yet; until it does, X245 splits nothing and the combined value serves badged "includes interest income" (Dhairya accepted).
+- Backlog class: 11 cells at 6 companies (AMAT, CMI, CYTK, MKC, PPL, PDFS) lost a split that was right or near; recover through the iicalc extract or note disclosures. Then the X146 / net-interest-expense split gets the same reconciliation gate (follow-up branch).
+
 ## X261: impairment facts for statement-line accessions (X243 follow-up, after the drain, 2026-12-26)
 
 - X243 (work/fsn/x243-structural 1e41429f9) loads impairment facts only for note-cell accessions, so statement-line D&A cells on impairment-named lines stay held (da_impairment_in_line) even where the filing tags a zero long-lived impairment. Dhairya: over-hold accepted as safe; rule id X261. Ritwik PASS on X243 (approvals/X243-impairment-guard-review-2026-12-26.md) notes it.

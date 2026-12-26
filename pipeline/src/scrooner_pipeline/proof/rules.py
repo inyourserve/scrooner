@@ -161,15 +161,30 @@ RULES: dict[str, Rule] = {
         Rule("unit_scale", 1, check_keys=("unit_scale",)),
         Rule(
             "component_parts",
-            3,
+            6,  # 6: guard A reason split, calc_child_missing / calc_does_not_tie (Ritwik 2026-12-26)
             check_keys=("component_parts",),
-            owners=("proof/prove.py:prove_component",),
+            owners=(
+                "proof/prove.py:prove_component",
+                "proof/prove.py:sign_judged_elsewhere",
+                "proof/prove.py:untied_parents",
+                "proof/prove.py:_arcs_add_up",
+                "proof/filing_signs.py:base_name",
+                "proof/filing_signs.py:_is_interest",
+                "proof/filing_signs.py:_paths",
+                "proof/filing_signs.py:_nearest_anchor_signs",
+                "proof/filing_signs.py:_face_signs",
+                "proof/filing_signs.py:_unrelated_totals",
+                "proof/filing_signs.py:filing_signs",
+                "proof/filing_signs.py:printed_total",
+            ),
             note="v2 (2026-11-22): every part is read from the filing the shown value comes from; a structure of "
             "another accession leaves the cell UNCHECKED (parts_not_in_the_shown_filing), never a cross-vintage "
             "mismatch (GOOG G&A FY2017 6,872 own-year vs 6,840 latest print). v3 (2026-11-22): handed another "
             "accession's structure, the parts are fetched from the shown filing's own structure (same accession) and "
             "proved there; UNCHECKED parts_not_in_the_shown_filing only when that filing is not held or prints none "
-            "of the parts",
+            "of the parts. v4 (X244, 2026-12-26, MAN other_income_expense_net -163.8M for -4.4M): a part's sign is read "
+            "from the filing (calc weight, else explicit face presentation; proof/filing_signs.py), never from the map; a "
+            "part without one leaves the sum UNCHECKED, and a printed calc total of exactly these parts wins",
         ),
         Rule("printed_zero", 1, check_keys=("printed_zero",)),
         Rule("restated_history", 1, check_keys=("restated_history",)),
@@ -318,6 +333,48 @@ RULES: dict[str, Rule] = {
             data_points=("total_debt",),
             note="v1 (CRM total_debt FY2018): a text_stated cell is judged on the elements its locator names, and a "
             "claim naming a lease family's total carries the parts printed beside it",
+        ),
+        # Ritwik 2026-12-26: debt printed in no balance sheet line is not PROVEN while the note's print is not read
+        Rule(
+            "note_only_debt",
+            1,
+            legacy_version=0,
+            check_keys=("note_only_debt",),
+            owners=(
+                "proof/note_debt.py:_member_line_is_the_face_line",
+                "proof/note_debt.py:note_only_amounts",
+                "proof/note_debt.py:apply_note_only_debt",
+            ),
+            data_points=("total_debt",),
+        ),
+        # X252 (2026-12-26): a total is never PROVEN while a line of it is left out without a recorded reason
+        Rule(
+            "omitted_lines",
+            1,
+            legacy_version=0,
+            check_keys=("omitted_lines",),
+            owners=(
+                "proof/omitted_lines.py:claimed_tags",
+                "proof/omitted_lines.py:_value",
+                "proof/omitted_lines.py:_below",
+                "proof/omitted_lines.py:_above",
+                "proof/omitted_lines.py:_liability_line",
+                "proof/omitted_lines.py:_why_left_out",
+                "proof/omitted_lines.py:omitted_lines",
+                "proof/omitted_lines.py:apply_omitted_lines",
+            ),
+            data_points=(
+                "total_debt",
+                "operating_expenses",
+                "cost_of_revenue",
+                "sga_expense",
+                "depreciation_and_amortization",
+                "accounts_payable",
+                "revenue",
+            ),
+            note="v1 (X252; CACC total_debt 2017-12-31 without the face senior notes, DKS 2018-05-05 without the "
+            "revolver, both PROVEN): a balance sheet debt line, or a calc child of the data point's printed total, "
+            "outside the claim without an exclusion reason leaves the cell UNCHECKED",
         ),
         # v22 (2026-11-16): the FIRST rule-scoped changes
         Rule(

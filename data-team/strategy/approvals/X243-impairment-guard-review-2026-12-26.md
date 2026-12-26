@@ -26,3 +26,16 @@ Conditions:
 3. Held cells display as "not yet verified" with the reason, never a number or a blank (as tested in test_x243_hold_display). At a certification draw they count as OPEN shown-cell reasons, not as errors.
 
 Verdict: PASS for merge before the drain, on Dhairya's reviewer's go.
+
+## Addendum: narrowing commit 1810d7011 (approver, 2026-12-26)
+
+- Condition 1 is met: the 6 released cells still being read were read, 6 of 6 RIGHT (`.runs/2026-12-26-x243-released-verify.md`).
+- 1810d7011, one commit on 1e41429f9, CI run 51963331077 green. The approver read the diff (resolve_all.impairment_zero_tagged). It only narrows release:
+  - a zero now counts only from the cited filing's own loaded facts;
+  - a zero no longer counts when its element is printed on a CF or IS line of that filing (OPTU FY2018, "Impairment of assets included in restructuring charges");
+  - the non-zero block still reads all of the company's filings;
+  - nothing new is served and no hold is loosened.
+- The test that expected a sibling filing's zero to release now expects a hold. Preparer mutants: 4 of 4 killed, baseline 52 pass.
+- Result: OPTU FY2018 now holds; 9 releases stand (TTC FY2016 by the nil read; CCO, DCOY ×6 and TTC FY2017 by a zero in the cited filing).
+
+Verdict: PASS stands for head 1810d7011.

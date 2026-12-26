@@ -17,7 +17,7 @@ Per canary the state is four numbers, read the same way before and after:
                        after: VERIFIER_CERTIFIED on the company's line of the run's flow_results.tsv. Both come from the
                        coverage export, which applies certification/cert_state.py; no rule of its own here
 A canary regresses when a number goes up, when it loses certified, when its flow line carries a certified-guard
-marker (HELD_CERTIFIED, RESTORE_FAILED, REPROOF_FAILED, GUARD_ERROR: the guard had to restore or could not run), or
+marker (HELD_CERTIFIED or HELD_CERTIFIED_COMPANY, RESTORE_FAILED, REPROOF_FAILED, GUARD_ERROR: the guard had to restore or could not run), or
 when the run left no open-shown file or no flow line for it (no evidence is never a pass).
 
 Expected regressions: a resolver CHANGELOG row (data-team/tags/line_map/CHANGELOG.md) added in BASE..HEAD may carry

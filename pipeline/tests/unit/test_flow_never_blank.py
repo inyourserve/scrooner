@@ -24,10 +24,12 @@ case "$*" in
   *fsn_store.checks*) ;;
   *tagmap-plan*) [ "$FAIL" = plan ] && exit 1; echo rewritten > "$W/facts"; [ "$FAIL" = kill ] && kill -TERM $PPID;;
   *era-guard*) [ "$FAIL" = era ] && exit 1;;
+  *rows-image*) case "$FAIL" in no_image*) exit 1;; esac;;
   *certified-guard*)
     case "$FAIL" in
-      reproof_after_restore|cells_not_enough) exit 1;;
-      cells_enough) [ -f "$W/guarded" ] || { : > "$W/guarded"; exit 1; };;
+      reproof_after_restore|still_regressed) exit 1;;
+      cells_enough|no_image_cells) n=$(cat "$W/guarded" 2>/dev/null || echo 0); echo $((n+1)) > "$W/guarded"; [ $n -ge 1 ] || exit 1;;
+      company_enough|no_image_company) n=$(cat "$W/guarded" 2>/dev/null || echo 0); echo $((n+1)) > "$W/guarded"; [ $n -ge 2 ] || exit 1;;
     esac;;
   *restore-before-image*) echo restored > "$W/facts";;
   *proof_held*) [ "$FAIL" = reproof_after_restore ] && exit 1;;
@@ -101,12 +103,39 @@ def test_a_failed_reproof_after_a_certified_restore_rebuilds_the_display_state(t
     assert "REPROOF_FAILED" in r.stdout
 
 
-@pytest.mark.parametrize(("fail", "restores"), [("cells_enough", [True]), ("cells_not_enough", [True, False])])
-def test_a_certified_regression_restores_the_cells_and_the_company_only_if_that_is_not_enough(tmp_path, fail, restores):
+@pytest.mark.parametrize(
+    ("fail", "guards", "restores", "status"),
+    [
+        ("cells_enough", 2, [True], "HELD_CERTIFIED"),
+        ("company_enough", 3, [True, False], "HELD_CERTIFIED_COMPANY"),
+        ("still_regressed", 3, [True, False], "GUARD_ERROR"),
+    ],
+)
+def test_a_certified_regression_is_rechecked_after_each_restore(tmp_path, fail, guards, restores, status):
+    """Mutations: drop the third guard; report the company restore as HELD_CERTIFIED; hold a still-regressed company."""
     r, state, calls = _flow(tmp_path, fail, certified=True)
     assert r.returncode == 0 and state == ("restored", "restored"), r.stdout + r.stderr
-    assert ["--cells-from" in c for c in calls if "restore-before-image" in c] == restores, calls
-    assert "HELD_CERTIFIED" in r.stdout and ("was not enough" in r.stdout) is (fail == "cells_not_enough")
+    assert len([c for c in calls if "certified-guard" in c]) == guards, calls
+    done = [c for c in calls if "restore-before-image" in c]
+    assert ["--cells-from" in c for c in done] == restores and all("--after-dir" in c for c in done), calls
+    line = next(x for x in r.stdout.splitlines() if "\t1\t" in x)
+    assert [w for w in line.split() if w.startswith(("HELD", "GUARD"))] == [status], r.stdout
+    # the after image is the run's own last write, taken before any guard
+    order = [i for i, c in enumerate(calls) if "rows-image" in c or "certified-guard" in c]
+    assert "rows-image" in calls[order[0]]
+
+
+@pytest.mark.parametrize(
+    ("fail", "marked"), [("no_image_company", True), ("no_image_cells", False), ("company_enough", False)]
+)
+def test_the_flow_line_says_when_the_whole_company_was_replaced_without_a_snapshot(tmp_path, fail, marked):
+    """Mutations: drop the marker from the result line; set it without the snapshot check; never set it."""
+    r, state, calls = _flow(tmp_path, fail, certified=True)
+    assert r.returncode == 0 and state == ("restored", "restored"), r.stdout + r.stderr
+    line = next(x for x in r.stdout.splitlines() if "\t1\t" in x)
+    assert ("restore=whole_company_fallback company=0000000001" in line) is marked, r.stdout
+    done = [c for c in calls if "restore-before-image" in c]
+    assert done and all(("--after-dir" in c) is not fail.startswith("no_image") for c in done), calls
 
 
 def test_a_clean_run_exports_once(tmp_path):
