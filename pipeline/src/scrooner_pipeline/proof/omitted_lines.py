@@ -65,6 +65,7 @@ EXCLUSIONS: dict[str, tuple[tuple[str, re.Pattern], ...]] = {
             ),
         ),
         ("royalty_sale", re.compile(r"(?i)sale ?of (future )?royalt")),
+        ("other_than_debt", re.compile(r"OtherThanLongterm\w*Debt")),
         ("trade_payable", re.compile(r"^AccountsPayable(?!.*NotesPayable)")),
         (
             "equity_not_a_liability",
@@ -244,8 +245,6 @@ def omitted_lines(
             continue
         value = str(_value(st, tag, ddate, qtrs))
         why = _why_left_out(st, name, tag, labels.get(tag, ""), claimed)
-        if why is None and _value(st, tag, ddate, qtrs) == shown.value:
-            why = "equals_shown_value"
         if why is None and ties and where == "face_line":
             why = "face_lines_tie_to_shown"
         row = {"tag": tag, "value": value, "where": where}
