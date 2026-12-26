@@ -10,6 +10,10 @@ States: **done** = verified and on main or applied; **wip** = being built, evide
 - **not started**: restore only the held cells when a held cell regresses (today the restore is whole-company, which also rolls back changes to withdrawn cells for one cycle). Owner: same; reviewer Ritwik.
 - **blocked on Ritwik's review of items b-d**: per-cell withdrawal (`work/cert/per-cell-withdrawal`, 46a998f2b plus b-d fixes on top of a1e95325d). Target before Sunday 2026-12-27 20:00Z; if it misses, Monday's run withdraws company-wide.
 
+## One selector follow-ups, 2026-12-26 (Dhairya; owner: the X87 one-path engineer agent, Current project status session)
+
+- **not started**: fold into the one decision-12 selector (`common/authority`, branch `work/de/x87-serve-yearend`): offline `resolve_all`; proof `rounding_equal`; `fsn_store` `tol_of`; normalizer ordering. Until then those four paths can pick a different column or vintage than the resolver.
+
 ## Latest state, 2026-11-08 (manager session; supersedes older headline lines below where they disagree)
 
 - Operating model since 2026-11-04 (doc 02): the FSN hybrid build replaces old values in `canonical_fact` for the 1,000; no release packages, no fallback. Rows below written before that date describe the old patch-release route.
