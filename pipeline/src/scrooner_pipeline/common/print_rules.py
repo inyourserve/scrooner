@@ -58,51 +58,86 @@ def revenue_from_expense(tag: str, arcs: Mapping[tuple[str, str], Decimal]) -> b
     return False
 
 
-# X262 carve-out: elements that state income the company earned (a disposal group's revenue is not one). The first four
-# are its total revenue: a filed total that says something else blocks the carve-out.
-INCOME_ELEMENTS = (
+# X262: a cell that cited an expense serves the revenue the filing PRINTS instead. Revenue elements only, never
+# investment income (VanEck Merk Gold's NetInvestmentIncome is its net investment LOSS). "Revenues" is the total.
+REVENUE_ELEMENTS = (
     "Revenues",
     "RevenueFromContractWithCustomerExcludingAssessedTax",
     "RevenueFromContractWithCustomerIncludingAssessedTax",
     "SalesRevenueNet",
     "SalesRevenueGoodsNet",
     "SalesRevenueServicesNet",
-    "NetInvestmentIncome",
-    "InvestmentIncomeNet",
-    "InvestmentIncomeInterest",
-    "InvestmentIncomeInterestAndDividend",
-    "InvestmentIncomeDividend",
-    "InterestAndDividendIncomeOperating",
+    "RevenuesNetOfInterestExpense",
+    "OperatingLeaseLeaseIncome",
+    "RealEstateRevenueNet",
+    "RegulatedAndUnregulatedOperatingRevenue",
+    "OilAndGasRevenue",
+    "HealthCareOrganizationRevenue",
 )
-_TOTAL_REVENUE = INCOME_ELEMENTS[:4]
+_BANK_PARTS = ("InterestIncomeExpenseNet", "NoninterestIncome")
+_NAMED_REVENUE = re.compile(
+    r"^(?!CostOf)(?!.*(Cost|Expense|Deferred|Abstract))\w*(Revenue|Sales)"
+)
+NOT_RESOLVED = "revenue_printed_not_resolved"
 
 
-def income_citation(
-    value: Decimal,
-    legs: list[tuple[Decimal, Mapping[str, tuple[int, Decimal]]]],
-) -> list[int] | None:
-    """Fact ids of an income element that states `value` in the same filing and period as every expense fact the cell
-    cited, or None. legs: per cited expense fact, (its value, {income element: (fact id, value)} there). A derived
-    quarter is the same difference (or sum) of the income element as of the expense facts."""
+def printed_revenue(
+    face: list[str],
+    values: list[tuple[str, bool, str, Decimal, int]],
+) -> tuple[str, tuple, Decimal | None, list[int]]:
+    """The revenue one period of an income statement prints -> (reason or "", basis, value, fsn.value ids).
+
+    face: the elements of the statement's lines (member headers included). values: (element, dimensioned, segments,
+    value, id) of those elements in the period. A 0 counts only as a filed 0 on a face element; a missing value is
+    never one. A value held only under members serves only where the member is the statement's whole-company column;
+    face segment lines cannot be told from note splits in the store, so they are never summed (tie or hold)."""
+    whole = {t: (v, i) for t, dim, _, v, i in values if not dim}
+    printed = [t for t in REVENUE_ELEMENTS if t in face and t in whole]
+    named = {t for t, _, _, v, _ in values if v and _NAMED_REVENUE.search(t)}
+    if printed:
+        tag = printed[0]
+        value = whole[tag][0]
+        other = {t for t in named if t in whole and whole[t][0] != value}
+        if tag == "Revenues" or (
+            len({whole[t][0] for t in printed}) == 1 and not other
+        ):
+            return "", ((tag, ""),), value, [whole[tag][1]]
+        return NOT_RESOLVED, (), None, []
+    members = [t[: -len("Member")] for t in face if t.endswith("Member")]
+    for tag in REVENUE_ELEMENTS:
+        if tag not in face:
+            continue
+        for t, _, segments, v, i in values:
+            if t != tag or segments.count(";") != 1:
+                continue
+            axis, member = segments[:-1].split("=", 1)
+            column = (axis, member) == (
+                "OperatingActivitiesSegment",
+                "SegmentContinuingOperations",
+            ) or members == [member]
+            if column:
+                return "", ((tag, segments),), v, [i]
+    if not named and all(t in face and t in whole for t in _BANK_PARTS):
+        parts = [whole[t] for t in _BANK_PARTS]
+        return (
+            "",
+            tuple((t, "") for t in _BANK_PARTS),
+            sum((v for v, _ in parts), Decimal(0)),
+            [i for _, i in parts],
+        )
+    if named:
+        return NOT_RESOLVED, (), None, []
+    return NO_REVENUE_LINE, (), None, []
+
+
+def leg_signs(value: Decimal, legs: list[Decimal]) -> tuple[int, ...] | None:
+    """How a cell's value comes from the facts it cited: one fact as is, a derived quarter as a difference or sum."""
     if not legs or len(legs) > 4:
         return None
     options = [(1,)] if len(legs) == 1 else list(product((1, -1), repeat=len(legs)))
-    signs = next(
-        (s for s in options if sum(k * v for k, (v, _) in zip(s, legs)) == value), None
+    return next(
+        (s for s in options if sum(k * v for k, v in zip(s, legs)) == value), None
     )
-    if signs is None:
-        return None
-    stated = {
-        tag: sum(k * found[tag][1] for k, (_, found) in zip(signs, legs))
-        for tag in INCOME_ELEMENTS
-        if all(tag in found for _, found in legs)
-    }
-    equal = [tag for tag, v in stated.items() if v == value]
-    if not equal or (
-        equal[0] not in _TOTAL_REVENUE and any(t in stated for t in _TOTAL_REVENUE)
-    ):
-        return None
-    return sorted({found[equal[0]][0] for _, found in legs})
 
 
 def _unit(v: Decimal) -> Decimal:
@@ -174,6 +209,15 @@ def ties_balance_identity(
 ) -> bool:
     """A grand total that the rest of the same column confirms: assets = liabilities and equity; liabilities =
     liabilities and equity less equity (with noncontrolling interest) and temporary equity."""
+    if tag in ("AssetsCurrent", "LiabilitiesCurrent"):
+        # all of it is current: the confirmed grand total is the same figure (Good Gaming's 10-Q/A, whose XBRL leaves
+        # out a printed line, so its current lines cannot be added up)
+        grand = values.get(tag.removesuffix("Current"))
+        return (
+            grand is not None
+            and abs(grand - total) <= _tol([grand, total])
+            and ties_balance_identity(tag.removesuffix("Current"), grand, values)
+        )
     lse = values.get("LiabilitiesAndStockholdersEquity")
     if lse is None:
         return False

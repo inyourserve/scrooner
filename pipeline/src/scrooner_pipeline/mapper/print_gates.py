@@ -13,11 +13,12 @@ import psycopg
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.common.print_rules import (
     NO_REVENUE_LINE,
+    NOT_RESOLVED,
     TOTAL_FAILS_FOOTING,
-    INCOME_ELEMENTS,
     authoritative_print,
     calc_fails,
-    income_citation,
+    leg_signs,
+    printed_revenue,
     revenue_from_expense,
     ties_balance_identity,
     total_fails_footing,
@@ -29,6 +30,14 @@ TOTAL_TAGS = {
     "current_assets": "AssetsCurrent",
     "total_liabilities": "Liabilities",
     "current_liabilities": "LiabilitiesCurrent",
+}
+
+
+NO_FACE_HELD = "revenue_face_not_held"
+_HOLD_TEXT = {
+    NO_REVENUE_LINE: "no revenue line is printed for this period",
+    NOT_RESOLVED: "the income statement prints revenue that is not one total line (member columns or several lines)",
+    NO_FACE_HELD: "the income statement of the cited filing is not held, so its revenue line is not known",
 }
 
 
@@ -88,71 +97,108 @@ def _expense_revenue(conn, cells: list[dict]) -> dict[int, str]:
         got = [cited[k] for k in keys if k in cited]
         if got and all(revenue_from_expense(tag, arcs[acc]) for tag, acc in got):
             names = ", ".join(sorted({f"{tag} ({acc})" for tag, acc in got}))
-            out[i] = (
-                f"value {c['value']} is read from {names}, an expense element: no revenue line "
-                "is printed for this period"
-            )
+            out[i] = f"value {c['value']} is read from {names}, an expense element"
     return out
 
 
-def _cite_income(conn, cells: list[dict]) -> set[int]:
-    """X262 carve-out: where a revenue or investment-income element of the same filing and period states the value, the
-    cell cites THAT element (in place) instead of the expense element. Returns the indexes re-cited."""
-    done: set[int] = set()
-    for column, sql in (
-        (
-            "source_fact_ids",
-            """
-            select f.id, f.value, c.tag, g.id, g.value
+def _cited_periods(conn, column: str, ids: list[int]) -> dict[int, tuple]:
+    """fact id -> (value, fsn filing id, period end, quarters) of each cited fact whose filing the FSN store holds."""
+    if column == "source_value_ids":
+        sql = "select v.id, v.value, v.filing_id, v.ddate, v.qtrs from fsn.value v where v.id = any(%s)"
+    else:
+        sql = """
+            select f.id, f.value, x.id, p.end_date,
+                   case when p.period_type = 'instant' then 0 else round((p.end_date - p.start_date) / 91.31)::int end
               from core.fact f
-              left join core.fact g
-                on g.company_id = f.company_id and g.period_id = f.period_id and g.filing_id = f.filing_id
-               and g.unit_id = f.unit_id and g.is_authoritative
-               and g.concept_id = any(array(select id from core.concept
-                                             where taxonomy = 'us-gaap' and tag = any(%s)))
-              left join core.concept c on c.id = g.concept_id
+              join core.filing fi on fi.id = f.filing_id
+              join fsn.filing x on x.accession = fi.accession_number
+              join core.period p on p.id = f.period_id
              where f.id = any(%s)
-            """,
-        ),
-        (
-            "source_value_ids",
-            """
-            select f.id, f.value, t.tag, g.id, g.value
-              from fsn.value f
-              left join fsn.value g
-                on g.filing_id = f.filing_id and g.ddate = f.ddate and g.qtrs = f.qtrs and g.uom = f.uom
-               and g.dim_id = 0 and coalesce(g.coreg, '') = '' and g.value is not null
-               and g.tag_id = any(array(select id from fsn.tag where tag = any(%s)))
-              left join fsn.tag t on t.id = g.tag_id
-             where f.id = any(%s)
-            """,
-        ),
-    ):
-        # a cell cites one store; one that mixes both is left held
-        other = {"source_fact_ids", "source_value_ids"} - {column}
-        mine = {
-            i: c[column]
-            for i, c in enumerate(cells)
-            if c.get(column) and not c.get(next(iter(other)))
-        }
-        if not mine:
+        """
+    return {r[0]: r[1:] for r in conn.execute(sql, (ids,)).fetchall()}
+
+
+def _face_revenue(conn, filing_id: int, end: date, quarters: int) -> tuple:
+    """printed_revenue of the filing's first income-statement report for one period."""
+    rows = conn.execute(
+        """
+        select t.tag, v.dim_id, d.segments, v.value, v.id, v.ddate
+          from fsn.line l
+          join fsn.tag t on t.id = l.tag_id
+          left join fsn.value v
+            on v.filing_id = l.filing_id and v.tag_id = l.tag_id and v.qtrs = %s and v.iprx = 0
+           and v.ddate between %s::date - 16 and %s::date + 16 and coalesce(v.coreg, '') = '' and v.value is not null
+          left join fsn.dim d on d.id = v.dim_id
+         where l.filing_id = %s and l.stmt = 'IS' and not l.inpth
+           and l.report = (select min(report) from fsn.line where filing_id = %s and stmt = 'IS' and not inpth)
+         order by l.line
+        """,
+        (quarters, end, end, filing_id, filing_id),
+    ).fetchall()
+    return printed_revenue(
+        [r[0] for r in rows],
+        [
+            (tag, dim != 0, segments or "", value, vid)
+            for tag, dim, segments, value, vid, ddate in rows
+            if vid and fsn_end_matches(ddate, end)
+        ],
+    )
+
+
+def _printed_revenues(
+    conn, cells: list[dict]
+) -> dict[int, tuple[str, Decimal | None, list[int]]]:
+    """For revenue cells that cited an expense: index -> (hold reason or "", printed value, fsn.value ids). A derived
+    quarter takes the same lines, with the same signs, from each filing it subtracted."""
+    facts: dict[str, dict] = {}
+    for column in ("source_fact_ids", "source_value_ids"):
+        ids = sorted({x for c in cells for x in c.get(column) or []})
+        facts[column] = _cited_periods(conn, column, ids) if ids else {}
+    out: dict[int, tuple[str, Decimal | None, list[int]]] = {}
+    seen: dict[tuple, tuple] = {}
+    for i, c in enumerate(cells):
+        keys = [
+            (col, x)
+            for col in ("source_fact_ids", "source_value_ids")
+            for x in c.get(col) or []
+        ]
+        legs = [facts[col][x] for col, x in keys if x in facts[col]]
+        if not legs or len(legs) != len(keys):
+            out[i] = (NO_FACE_HELD, None, [])
             continue
-        legs: dict[int, tuple[Decimal, dict]] = {}
-        for fid, value, tag, gid, stated in conn.execute(
-            sql,
-            (list(INCOME_ELEMENTS), sorted({x for ids in mine.values() for x in ids})),
-        ).fetchall():
-            found = legs.setdefault(fid, (value, {}))[1]
-            if tag:
-                found[tag] = (gid, stated)
-        for i, ids in mine.items():
-            cited = income_citation(
-                cells[i]["value"], [legs[x] for x in ids if x in legs]
-            )
-            if cited and all(x in legs for x in ids):
-                cells[i][column] = cited
-                done.add(i)
-    return done
+        found = []
+        for _value, filing_id, end, quarters in legs:
+            key = (filing_id, end, quarters)
+            if key not in seen:
+                seen[key] = _face_revenue(conn, *key)
+            found.append(seen[key])
+        reasons = [f[0] for f in found if f[0]]
+        signs = leg_signs(c["value"], [leg[0] for leg in legs])
+        if reasons or signs is None or len({f[1] for f in found}) != 1:
+            why = NO_REVENUE_LINE if set(reasons) == {NO_REVENUE_LINE} else NOT_RESOLVED
+            out[i] = (why, None, [])
+            continue
+        value = sum((k * f[2] for k, f in zip(signs, found)), Decimal(0))
+        out[i] = ("", value, sorted({x for f in found for x in f[3]}))
+    return out
+
+
+def _lines_above(conn, filing_id: int, ddate: date, report: int, line: int) -> list:
+    """(element, value) of the balance-sheet lines printed above one line."""
+    return conn.execute(
+        """
+        select t.tag, v.value
+          from fsn.line x
+          join fsn.tag t on t.id = x.tag_id
+          cross join lateral (
+                 select case when count(distinct y.value) = 1 then min(y.value) end as value from fsn.value y
+                  where y.filing_id = x.filing_id and y.tag_id = x.tag_id and y.ddate = %s and y.qtrs = 0
+                    and y.dim_id = 0 and coalesce(y.coreg, '') = '') v
+         where x.filing_id = %s and x.stmt = 'BS' and not x.inpth and x.report = %s and x.line < %s
+         order by x.line
+        """,
+        (ddate, filing_id, report, line),
+    ).fetchall()
 
 
 def _unfooted_totals(
@@ -254,20 +300,7 @@ def _unfooted_totals(
             (filing_id, ddate, gaps),
         ).fetchone():
             continue
-        above = conn.execute(
-            """
-            select t.tag, v.value
-              from fsn.line x
-              join fsn.tag t on t.id = x.tag_id
-              cross join lateral (
-                     select case when count(distinct y.value) = 1 then min(y.value) end as value from fsn.value y
-                      where y.filing_id = x.filing_id and y.tag_id = x.tag_id and y.ddate = %s and y.qtrs = 0
-                        and y.dim_id = 0 and coalesce(y.coreg, '') = '') v
-             where x.filing_id = %s and x.stmt = 'BS' and not x.inpth and x.report = %s and x.line < %s
-             order by x.line
-            """,
-            (ddate, filing_id, report, line),
-        ).fetchall()
+        above = _lines_above(conn, filing_id, ddate, report, line)
         column = dict(
             conn.execute(
                 """
@@ -313,9 +346,19 @@ def apply_print_gates(
     revenue = [i for i, n in enumerate(base) if n in REVENUE_CONCEPTS]
     expense = _expense_revenue(conn, [cells[i] for i in revenue])
     cited = sorted(expense)
-    for k in _cite_income(conn, [cells[revenue[j]] for j in cited]):
-        del expense[cited[k]]
-    refused = {revenue[j]: (NO_REVENUE_LINE, why) for j, why in expense.items()}
+    printed = _printed_revenues(conn, [cells[revenue[j]] for j in cited])
+    refused = {}
+    for k, (reason, value, ids) in printed.items():
+        i = revenue[cited[k]]
+        if reason:
+            refused[i] = (reason, f"{expense[cited[k]]}; {_HOLD_TEXT[reason]}")
+        else:  # the filing prints revenue: serve that line, never the expense
+            cells[i].update(
+                value=value,
+                value_source="fsn_xbrl",
+                source_fact_ids=[],
+                source_value_ids=ids,
+            )
     wanted = {
         i: (TOTAL_TAGS[n], periods[cells[i]["period_id"]][1])
         for i, n in enumerate(base)

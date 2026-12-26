@@ -17,9 +17,10 @@ import psycopg
 import pytest
 
 from scrooner_pipeline.common.print_rules import (
-    INCOME_ELEMENTS,
+    REVENUE_ELEMENTS,
     authoritative_print,
-    income_citation,
+    leg_signs,
+    printed_revenue,
     revenue_from_expense,
     ties_balance_identity,
     total_fails_footing,
@@ -269,6 +270,13 @@ def test_4075_operating_expenses_are_never_served_as_revenue(
         db.face(
             fid, filing, "IS", {"2018-05-31": {r[1]: r[3] for r in filing["lines"]}}, 4
         )
+        if accession != filing["accession"]:
+            cited = db.fsn_filing(accession, form, "2020-11-09")
+            db.conn.execute(
+                "insert into fsn.line (filing_id, report, line, stmt, tag_id) values (%s,4,10,'IS',%s)",
+                (cited, db.tag("OperatingExpenses")),
+            )
+            db.value(cited, "OperatingExpenses", "2018-05-31", 4, opex)
         db.fact(
             "OperatingExpenses", "2017-06-01", "2018-05-31", opex,
             accession, form, "2020-11-09",
@@ -331,6 +339,54 @@ def test_5773_a_total_that_does_not_foot_is_held(isolated_database_url, cited):
         served, reasons = db.resolve(cl)
     assert served == {date(2020, 12, 31): Decimal("28987520")}
     assert reasons[date(2019, 12, 31)] == "printed_total_fails_own_footing"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("liabilities,held", [("1436402", False), ("1555425", True)])
+def test_a_current_total_that_is_all_the_liabilities_of_a_balanced_column_is_confirmed(
+    isolated_database_url, liabilities, held
+):
+    """Good Gaming, XBRL-only 10-Q/A 0001493152-18-007323 at 2018-03-31: its R2 leaves out 'Notes Payable Related
+    Party - ViaOne Services 740,351', yet current liabilities 1,436,402 = liabilities = 947,381 - (489,021) equity.
+    The second case (liabilities another figure, as in its June 10-Q) stays held."""
+    lines = [
+        ("AccountsPayableAndAccruedLiabilitiesCurrent", "120508"),
+        ("DerivativeLiabilitiesCurrent", "325693"),
+        ("NotesPayableCurrent", "13440"),
+        ("ConvertibleNotesPayableCurrent", "117910"),
+        ("DueToRelatedPartiesCurrent", "118500"),
+        ("LiabilitiesCurrent", "1436402"),
+        ("Liabilities", liabilities),
+    ]
+    rows = [[2, n, tag, v, tag] for n, (tag, v) in enumerate(lines, 23)]
+    accession = "0001493152-18-007323"
+    with psycopg.connect(isolated_database_url) as conn:
+        db = _Db(conn, "0001454742")
+        fid = db.fsn_filing(accession, "10-Q/A", "2018-05-16")
+        calc = [
+            [3, n, "LiabilitiesCurrent", tag, 1] for n, (tag, _) in enumerate(lines[:4])
+        ]
+        db.face(
+            fid,
+            {"lines": rows, "calc": calc},
+            "BS",
+            {"2018-03-31": {r[1]: r[3] for r in rows}},
+            0,
+        )
+        db.value(fid, "LiabilitiesAndStockholdersEquity", "2018-03-31", 0, "947381")
+        db.value(fid, "StockholdersEquity", "2018-03-31", 0, "-489021")
+        db.fact(
+            "LiabilitiesCurrent", "2018-03-31", "2018-03-31", "1436402", accession, "10-Q/A", "2018-05-16"
+        )  # fmt: skip
+        cl = db.concept("current_liabilities_resolved", "balance_sheet")
+        db.map_row("LiabilitiesCurrent", "BS", cl)
+        served, reasons = db.resolve(cl)
+    if held:
+        assert not served
+        assert reasons[date(2018, 3, 31)] == "printed_total_fails_own_footing"
+    else:
+        assert served == {date(2018, 3, 31): Decimal("1436402")}
+        assert not reasons
 
 
 @pytest.mark.integration
@@ -417,65 +473,180 @@ def test_two_figures_of_one_element_in_a_column_are_no_footing_evidence(
     assert not reasons
 
 
-def _trust_5358(db):
-    """CIK 5358's two year-to-date columns: 'operating expenses' and NetInvestmentIncome state one figure."""
-    for tag in ("OperatingExpenses", "NetInvestmentIncome"):
-        db.fact(
-            tag, "2020-08-01", "2021-07-31", "46053", "0001753391-21-000010", "10-K", "2021-10-01"
-        )  # fmt: skip
-        db.fact(
-            tag, "2020-08-01", "2021-04-30", "32439", "0001753391-22-000008", "10-Q", "2022-06-01"
-        )  # fmt: skip
+def _year(db, accession, element, expense, face, values=(), total=None):
+    """One filing's year: `element` states `expense` in core.fact; `face` are the elements of its income statement;
+    `values` are the FSN values (tag, segments, value), segments '' for the face column."""
+    fid = db.fsn_filing(accession, "10-K", "2020-06-01")
+    for n, tag in enumerate(face, 10):
+        db.conn.execute(
+            "insert into fsn.line (filing_id, report, line, stmt, tag_id) values (%s,4,%s,'IS',%s)",
+            (fid, n, db.tag(tag)),
+        )
+    # the filing holds the expense element too, as every real one does
+    for n, (tag, segments, stated) in enumerate([(element, "", expense), *values]):
+        dim = 0
+        if segments:
+            dim = _one(
+                db.conn,
+                "insert into fsn.dim (dimh, segments) values (%s,%s) returning id",
+                f"0x{n + 1}{db.co}",
+                segments,
+            )
+        db.conn.execute(
+            "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) "
+            "values (%s,%s,%s,'2020-02-29',4,'USD',%s,%s)",
+            (fid, db.co, db.tag(tag), dim, Decimal(stated)),
+        )
+    if total:  # the filer's calc adds the element into this expense total
+        db.conn.execute(
+            "insert into fsn.calc_arc (filing_id, grp, arc, parent_tag_id, child_tag_id, weight) "
+            "values (%s,1,1,%s,%s,1)",
+            (fid, db.tag(total), db.tag(element)),
+        )
+    db.fact(
+        element, "2019-03-01", "2020-02-29", expense, accession, "10-K", "2020-06-01"
+    )
+
+
+def _serve_from(db, expense):
+    rev = db.concept("revenue_sanity_resolved", "income_statement")
+    db.map_row(expense, "IS", rev)
+    served, reasons = db.resolve(rev)
+    return served, reasons, rev
+
+
+def _cited_values(db, rev):
+    """(element, segments, accession) of the fsn values the served cell cites."""
+    return set(
+        db.conn.execute(
+            "select t.tag, coalesce(d.segments,''), x.accession from analytics.canonical_fact cf "
+            "join fsn.value v on v.id = any(cf.source_value_ids) join fsn.tag t on t.id = v.tag_id "
+            "join fsn.filing x on x.id = v.filing_id left join fsn.dim d on d.id = v.dim_id and v.dim_id <> 0 "
+            "where cf.company_id=%s and cf.canonical_concept_id=%s",
+            (db.co, rev),
+        ).fetchall()
+    )
+
+
+_RFCC = "RevenueFromContractWithCustomerExcludingAssessedTax"
+_SUBS = "ConsolidatedEntities=Subsidiaries;"
+_CONT = "OperatingActivitiesSegment=SegmentContinuingOperations;"
+# real filings, read 2026-12-27 (.runs/2026-12-26-x262-verify.md and the FSN store):
+# (name, accession, expense element, expense, face, FSN values, served, cited)
+_CASES = [
+    # 10-K R4 'Total sales 36,997' (Revenues), also on the goods line (FILING-CHECKED)
+    ("jubilant", "0001477932-20-002534", "CostOfGoodsAndServicesSold", "36997",
+     ["CostOfGoodsAndServicesSold", "Revenues"], [("Revenues", "", "36997")], "36997", ("Revenues", "")),
+    # R4 'Revenues $ 0', total operating expense (2,105) (FILING-CHECKED)
+    ("vista_gold", "0000783324-19-000016", "OperatingExpenses", "2105000",
+     [_RFCC, "CostOfGoodsAndServicesSold", "OperatingExpenses"], [(_RFCC, "", "0")], "0", (_RFCC, "")),
+    # 'Net sales 1,553.5', cost of sales 942.3
+    ("crane", "0001628280-23-035994", "CostOfGoodsAndServicesSold", "942300000",
+     ["Revenues", "CostOfGoodsAndServicesSold"], [("Revenues", "", "1553500000")], "1553500000", ("Revenues", "")),
+    # 'Rents and other single-family property revenues 339,563', total expenses 300,773
+    ("amh", "0001562401-21-000139", "OperatingExpenses", "300773000",
+     ["OperatingLeaseLeaseIncome", "OperatingExpenses"], [("OperatingLeaseLeaseIncome", "", "339563000")],
+     "339563000", ("OperatingLeaseLeaseIncome", "")),
+    # the whole face column sits under the one member the statement names
+    ("vivid_seats", "0000950170-25-037612", "DepreciationAndAmortization", "44238000",
+     ["SubsidiariesMember", "Revenues", "DepreciationAndAmortization"],
+     [("Revenues", _SUBS, "775586000"), ("Revenues", "BusinessSegments=MarketPlace;" + _SUBS, "647891000")],
+     "775586000", ("Revenues", _SUBS)),
+    # 'Total revenues 4,997' in the continuing-operations column
+    ("precigen", "0001356090-23-000017", "OperatingExpenses", "66000000",
+     ["SegmentContinuingOperationsMember", "ProductMember", "ServiceMember", _RFCC, "OperatingExpenses"],
+     [(_RFCC, _CONT, "4997000"), (_RFCC, "ProductOrService=Service;", "4261000")], "4997000", (_RFCC, _CONT)),
+]  # fmt: skip
 
 
 @pytest.mark.integration
-def test_an_income_element_with_the_same_figure_is_served_and_cited(
+@pytest.mark.parametrize(
+    "name,accession,element,expense,face,values,served_value,cited",
+    _CASES,
+    ids=[c[0] for c in _CASES],
+)
+def test_the_printed_revenue_line_serves_instead_of_the_expense(
     isolated_database_url,
+    name,
+    accession,
+    element,
+    expense,
+    face,
+    values,
+    served_value,
+    cited,
 ):
     with psycopg.connect(isolated_database_url) as conn:
-        db = _Db(conn, "0005358000")
-        _trust_5358(db)
-        rev = db.concept("revenue_sanity_resolved", "income_statement")
-        db.map_row("OperatingExpenses", "IS", rev)
-        served, reasons = db.resolve(rev)
-        cited = db.cited(rev, date(2021, 7, 31))
-    assert served[date(2021, 7, 31)] == Decimal("46053")
-    assert served[date(2021, 4, 30)] == Decimal("32439")
-    assert cited == {("NetInvestmentIncome", "0001753391-21-000010")}
+        db = _Db(conn, "0000000001")
+        total = "OperatingCostsAndExpenses" if name == "vivid_seats" else None
+        _year(db, accession, element, expense, face, values, total)
+        served, reasons, rev = _serve_from(db, element)
+        got = _cited_values(db, rev)
+    assert served == {date(2020, 2, 29): Decimal(served_value)}, reasons
+    assert got == {(*cited, accession)}
     assert not reasons
 
 
+_HELD = [
+    # VanEck Merk Gold: a grantor trust prints no revenue; NetInvestmentIncome is its net investment LOSS
+    ("vaneck", "OperatingExpenses", "572240", ["OperatingExpenses", "NetInvestmentIncome"],
+     [("NetInvestmentIncome", "", "572240")], "no_revenue_line"),
+    # CIK 1753391: an empty REVENUE caption is not a printed 0
+    ("empty_caption", "OperatingExpenses", "46053", ["Revenues", "OperatingExpenses"], [], "no_revenue_line"),
+    # Meritage: homebuilding and financial services only under members, no printed total
+    ("meritage", "OperatingExpenses", "104665000", ["RealEstateMember", "FinancialServiceMember", _RFCC, "OperatingExpenses"],
+     [(_RFCC, "ProductOrService=RealEstate;", "1693738000"),
+      (_RFCC, "ProductOrService=FinancialService;", "8311000")], "revenue_printed_not_resolved"),
+    # NVR: homebuilding revenue is a company element under a member
+    ("nvr", "InterestExpense", "5918000", ["HomebuildingMember", "HomeBuildingRevenue", "InterestExpense"],
+     [("HomeBuildingRevenue", "BusinessSegments=Homebuilding;", "941538000")], "revenue_printed_not_resolved"),
+]  # fmt: skip
+
+
 @pytest.mark.integration
-def test_a_filed_total_revenue_that_differs_blocks_the_income_citation(
-    isolated_database_url,
+@pytest.mark.parametrize(
+    "name,element,expense,face,values,reason", _HELD, ids=[c[0] for c in _HELD]
+)
+def test_no_line_to_serve_holds_with_its_reason(
+    isolated_database_url, name, element, expense, face, values, reason
 ):
     with psycopg.connect(isolated_database_url) as conn:
-        db = _Db(conn, "0005358000")
-        _trust_5358(db)
-        db.fact(
-            "Revenues", "2020-08-01", "2021-07-31", "0", "0001753391-21-000010", "10-K", "2021-10-01"
-        )  # fmt: skip
-        rev = db.concept("revenue_sanity_resolved", "income_statement")
-        db.map_row("OperatingExpenses", "IS", rev)
-        served, reasons = db.resolve(rev)
-    assert date(2021, 7, 31) not in served
-    assert served[date(2021, 4, 30)] == Decimal("32439")
-    assert reasons[date(2021, 7, 31)] == "no_revenue_line"
+        db = _Db(conn, "0000000001")
+        _year(db, "0000000001-20-000001", element, expense, face, values)
+        served, reasons, _ = _serve_from(db, element)
+    assert not served
+    assert reasons[date(2020, 2, 29)] == reason
 
 
-def test_income_citation_of_derived_quarters_and_other_elements():
+def test_printed_revenue_of_a_bank_and_of_several_lines():
     d = Decimal
-    year = (d(46053), {"NetInvestmentIncome": (1, d(46053))})
-    nine = (d(32439), {"NetInvestmentIncome": (2, d(32439))})
-    assert income_citation(d(13614), [year, nine]) == [1, 2]
-    # the income element must state the same difference, in every leg
-    assert income_citation(d(13614), [year, (d(32439), {})]) is None
-    other = (d(32439), {"NetInvestmentIncome": (2, d(32000))})
-    assert income_citation(d(13614), [year, other]) is None
-    # a disposal group's revenue is not the company's (CIK 3791)
-    gone = (d(0), {})
-    assert income_citation(d(0), [gone]) is None
-    assert "DisposalGroupIncludingDiscontinuedOperationRevenue" not in INCOME_ELEMENTS
+
+    def read(face, *values):
+        return printed_revenue(face, [(t, False, "", d(v), i) for t, v, i in values])
+
+    # Banner: no revenue element on the face -> net interest income plus noninterest income
+    got = read(
+        ["InvestmentIncomeInterest", "InterestIncomeExpenseNet", "NoninterestIncome"],
+        ("InvestmentIncomeInterest", 525679, 1),
+        ("InterestIncomeExpenseNet", 468911, 2),
+        ("NoninterestIncome", 81949, 3),
+    )
+    assert got[0] == "" and got[2:] == (d(550860), [2, 3])
+    # two different revenue lines and no total: not resolved; with a total, the total
+    goods = ("SalesRevenueGoodsNet", 70, 1)
+    services = ("SalesRevenueServicesNet", 30, 2)
+    two = ["SalesRevenueGoodsNet", "SalesRevenueServicesNet", "Revenues"]
+    assert read(two, goods, services)[0] == "revenue_printed_not_resolved"
+    assert read(two, goods, services, ("Revenues", 100, 3))[2] == d(100)
+    # a zero beside a company revenue element that says otherwise is not the revenue
+    zero = ("RevenueFromContractWithCustomerExcludingAssessedTax", 0, 1)
+    face = [zero[0], "RentalRevenue"]
+    assert (
+        read(face, zero, ("RentalRevenue", 500, 2))[0] == "revenue_printed_not_resolved"
+    )
+    assert not {"NetInvestmentIncome", "InvestmentIncomeInterest"} & set(
+        REVENUE_ELEMENTS
+    )
 
 
 def test_footing_fails_only_when_neither_the_calc_nor_the_face_adds_up():
@@ -574,3 +745,10 @@ def test_the_resolver_never_takes_an_expense_line_on_any_path():
     calc = "1|OperatingIncomeLoss|OperatingExpenses|1~1|NetIncomeLoss|OperatingIncomeLoss|1"
     out, _ = resolve.resolve(dict(lines=lines, calc=calc))
     assert "revenue" not in out
+
+
+def test_a_derived_quarter_keeps_the_signs_of_the_facts_it_subtracted():
+    d = Decimal
+    assert leg_signs(d(13614), [d(46053), d(32439)]) == (1, -1)
+    assert leg_signs(d(46053), [d(46053)]) == (1,)
+    assert leg_signs(d(1), [d(46053), d(32439)]) is None
