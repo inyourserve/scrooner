@@ -19,13 +19,14 @@ import pytest
 from scrooner_pipeline.common.print_rules import (
     REVENUE_ELEMENTS,
     authoritative_print,
-    leg_signs,
+    period_signs,
     printed_revenue,
     revenue_from_expense,
     ties_balance_identity,
     total_fails_footing,
 )
 from scrooner_pipeline.mapper import company_tag_map as ctm
+from scrooner_pipeline.mapper.print_gates import apply_print_gates
 
 FIXTURES = Path(__file__).parents[1] / "fixtures/x262"
 sys.path.insert(0, str(Path(__file__).parents[3] / "data-team/tags/line_map/tools"))
@@ -549,13 +550,17 @@ _CASES = [
      "339563000", ("OperatingLeaseLeaseIncome", "")),
     # the whole face column sits under the one member the statement names
     ("vivid_seats", "0000950170-25-037612", "DepreciationAndAmortization", "44238000",
-     ["SubsidiariesMember", "Revenues", "DepreciationAndAmortization"],
-     [("Revenues", _SUBS, "775586000"), ("Revenues", "BusinessSegments=MarketPlace;" + _SUBS, "647891000")],
+     ["SubsidiariesMember", "Revenues", "DepreciationAndAmortization", "OperatingCostsAndExpenses",
+      "OperatingIncomeLoss"],
+     [("OperatingCostsAndExpenses", _SUBS, "700000000"), ("OperatingIncomeLoss", _SUBS, "75586000"),
+      ("Revenues", _SUBS, "775586000"), ("Revenues", "BusinessSegments=MarketPlace;" + _SUBS, "647891000")],
      "775586000", ("Revenues", _SUBS)),
     # 'Total revenues 4,997' in the continuing-operations column
     ("precigen", "0001356090-23-000017", "OperatingExpenses", "66000000",
-     ["SegmentContinuingOperationsMember", "ProductMember", "ServiceMember", _RFCC, "OperatingExpenses"],
-     [(_RFCC, _CONT, "4997000"), (_RFCC, "ProductOrService=Service;", "4261000")], "4997000", (_RFCC, _CONT)),
+     ["SegmentContinuingOperationsMember", "ProductMember", "ServiceMember", _RFCC, "OperatingExpenses",
+      "OperatingIncomeLoss"],
+     [(_RFCC, _CONT, "4997000"), (_RFCC, "ProductOrService=Service;", "4261000"),
+      ("OperatingIncomeLoss", _CONT, "-61003000")], "4997000", (_RFCC, _CONT)),
 ]  # fmt: skip
 
 
@@ -597,6 +602,14 @@ _HELD = [
     ("meritage", "OperatingExpenses", "104665000", ["RealEstateMember", "FinancialServiceMember", _RFCC, "OperatingExpenses"],
      [(_RFCC, "ProductOrService=RealEstate;", "1693738000"),
       (_RFCC, "ProductOrService=FinancialService;", "8311000")], "revenue_printed_not_resolved"),
+    # AMH FY2021 10-K 0001562401-22-000039: revenue 1,303,882 printed only under a product member, three members
+    ("amh_fy2021", "OperatingExpenses", "1147004000",
+     ["RealEstateMember", "PropertyManagementMember", "OtherMember", "OperatingLeaseLeaseIncome", "OperatingExpenses"],
+     [("OperatingLeaseLeaseIncome", "ProductOrService=RealEstate;", "1303882000")], "revenue_printed_not_resolved"),
+    # Banner: one line of non-interest income under the only member on the face is not the statement total
+    ("banner_line", "NoninterestExpense", "341371000",
+     ["MortgageBankingMember", _RFCC, "NoninterestExpense"],
+     [(_RFCC, "ProductOrService=MortgageBanking;", "21343000")], "revenue_printed_not_resolved"),
     # NVR: homebuilding revenue is a company element under a member
     ("nvr", "InterestExpense", "5918000", ["HomebuildingMember", "HomeBuildingRevenue", "InterestExpense"],
      [("HomeBuildingRevenue", "BusinessSegments=Homebuilding;", "941538000")], "revenue_printed_not_resolved"),
@@ -622,16 +635,10 @@ def test_printed_revenue_of_a_bank_and_of_several_lines():
     d = Decimal
 
     def read(face, *values):
-        return printed_revenue(face, [(t, False, "", d(v), i) for t, v, i in values])
+        return printed_revenue(
+            [(t, "") for t in face], [(t, False, "", d(v), i) for t, v, i in values]
+        )
 
-    # Banner: no revenue element on the face -> net interest income plus noninterest income
-    got = read(
-        ["InvestmentIncomeInterest", "InterestIncomeExpenseNet", "NoninterestIncome"],
-        ("InvestmentIncomeInterest", 525679, 1),
-        ("InterestIncomeExpenseNet", 468911, 2),
-        ("NoninterestIncome", 81949, 3),
-    )
-    assert got[0] == "" and got[2:] == (d(550860), [2, 3])
     # two different revenue lines and no total: not resolved; with a total, the total
     goods = ("SalesRevenueGoodsNet", 70, 1)
     services = ("SalesRevenueServicesNet", 30, 2)
@@ -747,8 +754,131 @@ def test_the_resolver_never_takes_an_expense_line_on_any_path():
     assert "revenue" not in out
 
 
-def test_a_derived_quarter_keeps_the_signs_of_the_facts_it_subtracted():
+def test_a_derived_quarter_takes_its_signs_from_the_periods():
+    year, nine, six = (
+        (date(2024, 12, 31), 4),
+        (date(2024, 9, 30), 3),
+        (date(2024, 6, 30), 2),
+    )
+    assert period_signs(1, [nine, year]) == [-1, 1]
+    assert period_signs(1, [nine, six]) == [1, -1]
+    assert period_signs(4, [year]) == [1]
+    assert period_signs(1, [year, six]) is None  # two quarters are left, not one
+
+
+# Banner 10-K 0000946673-19-000006 R4 (FILING-CHECKED by the verifier): net interest income 430,973, total non-interest
+# income 84,008 (tagged OperatingIncomeLoss); 'Mortgage banking operations 21,343' under the one member on the face
+_BANNER_FACE = [
+    ("MortgageBankingMember", "Mortgage Banking [Member]"),
+    ("InvestmentIncomeInterest", "Total interest income"),
+    ("InterestIncomeExpenseNet", "Net interest income before provision for loan losses"),
+    ("RevenueFromContractWithCustomerIncludingAssessedTax", "Mortgage banking operations"),
+    ("OperatingIncomeLoss", "Total non-interest income"),
+    ("NoninterestExpense", "Total non-interest expense"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "label,expected",
+    [
+        ("Total non-interest income", "514981000"),
+        ("Total other operating income", "514981000"),
+        ("Other", None),
+    ],
+)
+def test_a_banks_revenue_is_found_by_the_place_and_name_of_its_lines(label, expected):
     d = Decimal
-    assert leg_signs(d(13614), [d(46053), d(32439)]) == (1, -1)
-    assert leg_signs(d(46053), [d(46053)]) == (1,)
-    assert leg_signs(d(1), [d(46053), d(32439)]) is None
+    face = [(t, label if t == "OperatingIncomeLoss" else n) for t, n in _BANNER_FACE]
+    mortgage = "RevenueFromContractWithCustomerIncludingAssessedTax"
+    values = [
+        ("InterestIncomeExpenseNet", False, "", d("430973000"), 1),
+        ("OperatingIncomeLoss", False, "", d("84008000"), 2),
+        ("NoninterestExpense", False, "", d("341371000"), 3),
+        (mortgage, True, "ProductOrService=MortgageBanking;", d("21343000"), 4),
+    ]
+    reason, _, value, ids = printed_revenue(face, values)
+    if expected:
+        assert (reason, value, ids) == ("", d(expected), [1, 2])
+    else:  # the line is not identified: held, and not as "no revenue printed"
+        assert reason == "revenue_printed_not_resolved"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "nine,year,cell,served",
+    [
+        # Precigen 0001356090-24-000026: total revenues 953 in Q3, 2,735 in the nine months (here as two YTD columns)
+        ("2735000", "3688000", "0", "953000"),
+        # a later column smaller than the earlier one is a restatement, never negative revenue
+        ("3688000", "2735000", "0", None),
+    ],
+)
+def test_a_derived_quarter_never_takes_its_sign_from_the_expense(
+    isolated_database_url, nine, year, cell, served
+):
+    """Both expense legs are equal (goodwill impairment 1,630 less 1,630 = 0), so the value says nothing of the signs."""
+    with psycopg.connect(isolated_database_url) as conn:
+        db = _Db(conn, "0001356090")
+        ids = []
+        for n, (end, quarters, revenue) in enumerate(
+            [("2024-06-30", 2, nine), ("2024-09-30", 3, year)]
+        ):
+            accession = f"0001356090-24-00000{n}"
+            fid = db.fsn_filing(accession, "10-Q", end)
+            db.conn.execute(
+                "insert into fsn.line (filing_id, report, line, stmt, tag_id) values (%s,4,10,'IS',%s)",
+                (fid, db.tag("Revenues")),
+            )
+            db.value(fid, "Revenues", end, quarters, revenue)
+            db.conn.execute(
+                "insert into fsn.calc_arc (filing_id, grp, arc, parent_tag_id, child_tag_id, weight) "
+                "values (%s,1,1,%s,%s,1)",
+                (fid, db.tag("OperatingExpenses"), db.tag("GoodwillImpairmentLoss")),
+            )
+            period = db.fact(
+                "GoodwillImpairmentLoss",
+                "2024-01-01",
+                end,
+                "1630000",
+                accession,
+                "10-Q",
+                end,
+            )
+            ids.append(
+                _one(
+                    conn,
+                    "select id from core.fact where period_id=%s and company_id=%s",
+                    period,
+                    db.co,
+                )
+            )
+        rev = db.concept("revenue_sanity_resolved", "income_statement")
+        cells = [
+            dict(
+                canonical_concept_id=rev,
+                period_id=0,
+                value=Decimal(cell),
+                source_fact_ids=ids,
+            )
+        ]
+        stats = {"held": [], "blanks": []}
+        apply_print_gates(
+            conn, db.co, cells, stats,
+            {0: (date(2024, 7, 1), date(2024, 9, 30), "duration")},
+            {rev: ("revenue_sanity_resolved", "income_statement")}, lambda *a: None, "r",
+        )  # fmt: skip
+    assert [c["value"] for c in cells] == ([Decimal(served)] if served else [])
+
+
+def test_a_segment_column_that_adds_up_is_still_not_the_companys_revenue():
+    """A segment's revenue less its cost equals its own gross profit; with two members on the face it is not the total."""
+    seg = "BusinessSegments=Homebuilding;"
+    face = [("HomebuildingMember", ""), ("FinancialServiceMember", ""), ("Revenues", "Revenues"),
+            ("CostOfRevenue", ""), ("GrossProfit", "")]  # fmt: skip
+    values = [
+        ("Revenues", True, seg, Decimal(900), 1),
+        ("CostOfRevenue", True, seg, Decimal(700), 2),
+        ("GrossProfit", True, seg, Decimal(200), 3),
+    ]
+    assert printed_revenue(face, values)[0] == "revenue_printed_not_resolved"
+    assert printed_revenue(face[:1] + face[2:], values)[2] == Decimal(900)

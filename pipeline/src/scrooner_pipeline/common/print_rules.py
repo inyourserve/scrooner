@@ -12,7 +12,6 @@ import re
 from collections.abc import Iterable, Mapping
 from datetime import date
 from decimal import Decimal
-from itertools import product
 
 NO_REVENUE_LINE = "no_revenue_line"
 TOTAL_FAILS_FOOTING = "printed_total_fails_own_footing"
@@ -81,16 +80,63 @@ _NAMED_REVENUE = re.compile(
 NOT_RESOLVED = "revenue_printed_not_resolved"
 
 
+# a printed result that a whole-company revenue less a printed expense line must equal
+_RESULTS = (
+    "GrossProfit",
+    "OperatingIncomeLoss",
+    "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+    "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
+)
+_NII_LABEL = re.compile(r"net interest (and dividend )?income", re.I)
+_NONINTEREST_TOTAL_LABEL = re.compile(
+    r"^\s*total\s+(non[\s-]?interest|other\s+operating)\s+(income|revenues?)\b", re.I
+)
+
+
+def _is_statement_total(
+    value: Decimal, segments: str, values: list[tuple[str, bool, str, Decimal, int]]
+) -> bool:
+    """A member value is the statement's revenue only when the statement's own arithmetic uses it: value less a printed
+    expense line equals a printed result (Banner's 21,343 'Mortgage banking operations' under the one member on its
+    face is one line of non-interest income and ties to nothing)."""
+    column = [(t, v) for t, dim, seg, v, _ in values if not dim or seg == segments]
+    expenses = [
+        v for t, v in column if t in _EXPENSE_TOTALS or _EXPENSE_ELEMENT.search(t)
+    ]
+    results = [v for t, v in column if t in _RESULTS]
+    return bool(value) and any(
+        abs(value - e - r) <= _tol([value, e, r]) for e in expenses for r in results
+    )
+
+
+def _bank_parts(
+    lines: list[tuple[str, str]], whole: Mapping[str, tuple[Decimal, int]]
+) -> tuple[str, str] | None:
+    """(net interest income element, non-interest income total element) of a bank's face, found by where the lines sit
+    and what they are called: Banner tags 'Total non-interest income' as OperatingIncomeLoss."""
+    nii = None
+    for tag, label in lines:
+        if tag == "InterestIncomeExpenseNet" and _NII_LABEL.search(label):
+            nii = tag
+        elif nii and (
+            tag == "NoninterestIncome" or _NONINTEREST_TOTAL_LABEL.search(label)
+        ):
+            return (nii, tag) if nii in whole and tag in whole else None
+    return None
+
+
 def printed_revenue(
-    face: list[str],
+    lines: list[tuple[str, str]],
     values: list[tuple[str, bool, str, Decimal, int]],
 ) -> tuple[str, tuple, Decimal | None, list[int]]:
     """The revenue one period of an income statement prints -> (reason or "", basis, value, fsn.value ids).
 
-    face: the elements of the statement's lines (member headers included). values: (element, dimensioned, segments,
-    value, id) of those elements in the period. A 0 counts only as a filed 0 on a face element; a missing value is
-    never one. A value held only under members serves only where the member is the statement's whole-company column;
-    face segment lines cannot be told from note splits in the store, so they are never summed (tie or hold)."""
+    lines: (element, label) of the statement's lines in order, member headers included. values: (element, dimensioned,
+    segments, value, id) of those elements in the period. A 0 counts only as a filed 0 on a face element; a missing
+    value is never one. A value held only under members serves only where the member is the statement's whole-company
+    column AND the statement's arithmetic uses it; face segment lines cannot be told from note splits in the store, so
+    they are never summed (tie or hold)."""
+    face = [t for t, _ in lines]
     whole = {t: (v, i) for t, dim, _, v, i in values if not dim}
     printed = [t for t in REVENUE_ELEMENTS if t in face and t in whole]
     named = {t for t, _, _, v, _ in values if v and _NAMED_REVENUE.search(t)}
@@ -115,29 +161,38 @@ def printed_revenue(
                 "OperatingActivitiesSegment",
                 "SegmentContinuingOperations",
             ) or members == [member]
-            if column:
+            if column and _is_statement_total(v, segments, values):
                 return "", ((tag, segments),), v, [i]
-    if not named and all(t in face and t in whole for t in _BANK_PARTS):
-        parts = [whole[t] for t in _BANK_PARTS]
+    bank = _bank_parts(lines, whole)
+    if bank and not any(t in whole for t in named):
         return (
             "",
-            tuple((t, "") for t in _BANK_PARTS),
-            sum((v for v, _ in parts), Decimal(0)),
-            [i for _, i in parts],
+            tuple((t, "") for t in ("InterestIncomeExpenseNet", "NoninterestIncome")),
+            sum((whole[t][0] for t in bank), Decimal(0)),
+            [whole[t][1] for t in bank],
         )
-    if named:
+    # revenue is printed somewhere on the face but no one line of it is the total: say that, not "none printed"
+    if (
+        named
+        or any(t in REVENUE_ELEMENTS for t, *_ in values if t in face)
+        or any(
+            t == "InterestIncomeExpenseNet" and _NII_LABEL.search(n) for t, n in lines
+        )
+    ):
         return NOT_RESOLVED, (), None, []
     return NO_REVENUE_LINE, (), None, []
 
 
-def leg_signs(value: Decimal, legs: list[Decimal]) -> tuple[int, ...] | None:
-    """How a cell's value comes from the facts it cited: one fact as is, a derived quarter as a difference or sum."""
-    if not legs or len(legs) > 4:
+def period_signs(quarters: int, legs: list[tuple[date, int]]) -> list[int] | None:
+    """The sign of each cited period, from the periods alone: one period is the cell itself; a derived quarter is the
+    longest period ending latest less the others, and the quarters must add up. legs: (end, quarters), distinct."""
+    if len(legs) == 1:
+        return [1] if legs[0][1] == quarters else None
+    top = max(range(len(legs)), key=lambda i: legs[i])
+    rest = [q for i, (_, q) in enumerate(legs) if i != top]
+    if legs[top][1] - sum(rest) != quarters:
         return None
-    options = [(1,)] if len(legs) == 1 else list(product((1, -1), repeat=len(legs)))
-    return next(
-        (s for s in options if sum(k * v for k, v in zip(s, legs)) == value), None
-    )
+    return [1 if i == top else -1 for i in range(len(legs))]
 
 
 def _unit(v: Decimal) -> Decimal:

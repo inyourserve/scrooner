@@ -17,7 +17,7 @@ from scrooner_pipeline.common.print_rules import (
     TOTAL_FAILS_FOOTING,
     authoritative_print,
     calc_fails,
-    leg_signs,
+    period_signs,
     printed_revenue,
     revenue_from_expense,
     ties_balance_identity,
@@ -122,7 +122,7 @@ def _face_revenue(conn, filing_id: int, end: date, quarters: int) -> tuple:
     """printed_revenue of the filing's first income-statement report for one period."""
     rows = conn.execute(
         """
-        select t.tag, v.dim_id, d.segments, v.value, v.id, v.ddate
+        select t.tag, v.dim_id, d.segments, v.value, v.id, v.ddate, l.plabel
           from fsn.line l
           join fsn.tag t on t.id = l.tag_id
           left join fsn.value v
@@ -136,20 +136,24 @@ def _face_revenue(conn, filing_id: int, end: date, quarters: int) -> tuple:
         (quarters, end, end, filing_id, filing_id),
     ).fetchall()
     return printed_revenue(
-        [r[0] for r in rows],
+        list(dict.fromkeys((r[0], r[6] or "") for r in rows)),
         [
             (tag, dim != 0, segments or "", value, vid)
-            for tag, dim, segments, value, vid, ddate in rows
+            for tag, dim, segments, value, vid, ddate, _label in rows
             if vid and fsn_end_matches(ddate, end)
         ],
     )
 
 
+def _quarters(start: date, end: date, period_type: str) -> int:
+    return 0 if period_type == "instant" else round((end - start).days / 91.31)
+
+
 def _printed_revenues(
-    conn, cells: list[dict]
+    conn, cells: list[dict], quarters_of: list[int]
 ) -> dict[int, tuple[str, Decimal | None, list[int]]]:
     """For revenue cells that cited an expense: index -> (hold reason or "", printed value, fsn.value ids). A derived
-    quarter takes the same lines, with the same signs, from each filing it subtracted."""
+    quarter takes the same line from each period it cited, signed by the periods (never by the expense's value)."""
     facts: dict[str, dict] = {}
     for column in ("source_fact_ids", "source_value_ids"):
         ids = sorted({x for c in cells for x in c.get(column) or []})
@@ -166,19 +170,26 @@ def _printed_revenues(
         if not legs or len(legs) != len(keys):
             out[i] = (NO_FACE_HELD, None, [])
             continue
+        # one read per period: several expense facts of one period are one leg; of two filings, the later one
+        periods = {
+            (end, q): filing for _v, filing, end, q in sorted(legs, key=lambda x: x[1])
+        }
         found = []
-        for _value, filing_id, end, quarters in legs:
-            key = (filing_id, end, quarters)
+        for (end, q), filing_id in periods.items():
+            key = (filing_id, end, q)
             if key not in seen:
                 seen[key] = _face_revenue(conn, *key)
             found.append(seen[key])
         reasons = [f[0] for f in found if f[0]]
-        signs = leg_signs(c["value"], [leg[0] for leg in legs])
+        signs = period_signs(quarters_of[i], list(periods))
         if reasons or signs is None or len({f[1] for f in found}) != 1:
             why = NO_REVENUE_LINE if set(reasons) == {NO_REVENUE_LINE} else NOT_RESOLVED
             out[i] = (why, None, [])
             continue
         value = sum((k * f[2] for k, f in zip(signs, found)), Decimal(0))
+        if len(found) > 1 and value < 0:  # a later period restated the earlier one
+            out[i] = (NOT_RESOLVED, None, [])
+            continue
         out[i] = ("", value, sorted({x for f in found for x in f[3]}))
     return out
 
@@ -346,7 +357,11 @@ def apply_print_gates(
     revenue = [i for i, n in enumerate(base) if n in REVENUE_CONCEPTS]
     expense = _expense_revenue(conn, [cells[i] for i in revenue])
     cited = sorted(expense)
-    printed = _printed_revenues(conn, [cells[revenue[j]] for j in cited])
+    printed = _printed_revenues(
+        conn,
+        [cells[revenue[j]] for j in cited],
+        [_quarters(*periods[cells[revenue[j]]["period_id"]]) for j in cited],
+    )
     refused = {}
     for k, (reason, value, ids) in printed.items():
         i = revenue[cited[k]]
