@@ -3841,7 +3841,7 @@ def apply_other_income_band(rows, filings, zero_ok=()):
         rep, lo, hi = int(mo.group(3)), int(mo.group(4)), int(mp.group(4))
         L, _ = parse(F[r['accession']])
         tax_ln = min((l['ln'] for l in L if l['st'] == 'IS' and l['rep'] == rep and lo < l['ln'] < hi and re.match(r'^IncomeTaxExpenseBenefit', l['tag'])), default=hi)   # X169: a line printed after the income-tax line is below pretax
-        band = sorted((l for l in L if l['st'] == 'IS' and l['rep'] == rep and lo < l['ln'] < min(hi, tax_ln) and not l['tag'].endswith('Abstract') and (_BAND_INT_LB.search(_band_label(l['lb'])) or _BAND_INT_EL.match(l['tag']) or resolve_is.is_discontinued(l))), key=lambda l: l['ln'])
+        band = sorted((l for l in L if l['st'] == 'IS' and l['rep'] == rep and lo < l['ln'] < min(hi, tax_ln) and not l['tag'].endswith('Abstract') and (_BAND_INT_LB.search(_band_label(l['lb'])) or _BAND_INT_EL.match(l['tag']) or resolve_is.interest_cost_element(l['tag']) or resolve_is.is_discontinued(l))), key=lambda l: l['ln'])
         nets = [l for i, l in enumerate(band) if i > 0 and _NET_INT_LB.search(_band_label(l['lb']))]
         if nets and _net_line_totals_the_lines_above(nets[0], [l for l in band if l['ln'] < nets[0]['ln']]):
             band = [l for l in band if l['ln'] >= nets[0]['ln']]   # X169: only a net line that IS the total of the interest lines above it replaces them
@@ -3852,6 +3852,10 @@ def apply_other_income_band(rows, filings, zero_ok=()):
                 # X169: a discontinued-operations line printed between operating income and pretax is part of pretax - OI, never other income
                 val -= l['val']; parts.append(f"{'-' if l['val'] > 0 else ''}{l['tag']}={l['val']} [R{l['rep']}.htm:{l['ln']}]"); continue
             eff = None if l['val'] is None or not (_BAND_INT_EL.match(l['tag']) or _PURE_INT_LB.match(_band_label(l['lb']))) else _band_interest_effect(l['lb'], l['val'], l['tag'])
+            # X253: a borrowing-cost element (interest incurred, capitalized interest) is an interest line whatever its label says
+            cost = resolve_is.interest_cost_element(l['tag'])
+            if eff is None and cost and l['val'] is not None and not re.search(r'\b(other|investment|gains?|losses?)\b', _band_label(l['lb'])):
+                eff = abs(l['val']) if cost == 'IEcap' else -abs(l['val'])
             if eff is None: ok = False; break
             val -= eff
             parts.append(f"{'' if eff < 0 else '-'}{l['tag']}={l['val']} [R{l['rep']}.htm:{l['ln']}]")

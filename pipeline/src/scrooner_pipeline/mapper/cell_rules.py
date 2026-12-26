@@ -608,7 +608,7 @@ def authority_gate(conn, cells: list[dict], stats: dict) -> list[dict]:
 @dataclass(frozen=True)
 class BandLine:
     tag: str
-    kind: str  # IE, II, netint, mixed, other, IEcap (resolve_is.kind)
+    kind: str  # IE, II, netint, mixed, other, IEcap, IEcost (resolve_is.kind)
     value: Decimal  # the fact as filed
     weight: (
         Decimal | None
