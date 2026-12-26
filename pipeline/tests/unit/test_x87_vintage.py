@@ -143,6 +143,28 @@ def test_acceptance_does_not_reorder_different_filing_dates():
     assert p["early"] < p["late"]
 
 
+def test_a_column_the_original_never_printed_is_no_correction_2216():
+    # company 2216 receivables 2021-10-31: the 10-K/A repeats 9,299,978; a Q2 10-Q/A of the same day prints 7,408,905
+    # (the October 2020 balance) under an October 2021 column its original 10-Q never had
+    end = date(2021, 10, 31)
+    rows = [
+        ("0001493152-22-002765", "10-K", end, date(2022, 1, 31), 9299978),
+        ("Q2", "10-Q", date(2021, 4, 30), date(2021, 6, 14), None),
+        ("0001493152-23-007986", "10-Q/A", date(2021, 4, 30), date(2023, 3, 17), 7408905),
+        ("0001493152-23-007990", "10-K/A", end, date(2023, 3, 17), 9299978),
+    ]  # fmt: skip
+    ix = FaceIndex(
+        filings={a: (f, por, (d, 0.0)) for a, f, por, d, _v in rows},
+        prints={(a, "AR"): [("BS", end, 0)] for a, _f, _p, _d, v in rows if v},
+        values={
+            (a, "AR"): {(end, 0): (Decimal(v), 0, 0, False)}
+            for a, _f, _p, _d, v in rows
+            if v
+        },
+    )
+    assert ix.statement_filing("BS", None, end, "instant") == "0001493152-23-007990"
+
+
 def test_places_count_a_changed_figure_from_the_version_that_changed_it():
     d = date
     filings = {

@@ -175,15 +175,17 @@ def filing_places(
             amendments.setdefault(group(form, por), []).append(key)
     out = {key: Place((at, at)) for key, at in own.items()}
     for g, keys in amendments.items():
-        prev = figures.get(originals[g]) if g in originals else None
-        if prev is None:
+        if g not in originals:
             continue
+        # a column the original never printed is no correction of it: the amendment stands in the original's place
+        # (company 2216: a Q2 10-Q/A printing an October column)
+        prev = figures.get(originals[g])
         at = own[originals[g]]
         for key in keys:
             cur = figures.get(key)
             if cur is None:
                 continue
-            if not repeats(prev, cur):
+            if cur.labelled or (prev is not None and not repeats(prev, cur)):
                 at = own[key]
             out[key] = Place((at, own[key]))
             prev = cur
@@ -207,7 +209,7 @@ def place_sql(alias: str, tag_ids: str, ddate: str, qtrs: str, dim: str = "0") -
     anywhere = same_print_sql("x.value", "mine_.value", "mine_.dcml")
     changed = (
         restated_label_sql("s.id", f"in (select mine_.tag_id from ({cur}) mine_)")
-        + f" or exists (select 1 from ({cur}) mine_ left join ({before}) pre_ on pre_.tag = mine_.tag where not (case "
+        + f" or s.prev is not null and exists (select 1 from ({cur}) mine_ left join ({before}) pre_ on pre_.tag = mine_.tag where not (case "
         + f"when pre_.tag is not null then {same} else mine_.value <> 0 and exists (select 1 from fsn.value x "
         + "join fsn.line xl on xl.filing_id = x.filing_id and xl.tag_id = x.tag_id "
         + f"where x.filing_id = s.prev and x.dim_id = {dim} and {column} and {anywhere}) end))"
@@ -228,8 +230,8 @@ def place_sql(alias: str, tag_ids: str, ddate: str, qtrs: str, dim: str = "0") -
     return (
         f"(case when right({alias}.form, 2) <> '/A' then {order_sql(alias)} else (select case "
         f"when not coalesce(bool_or(w.id = {alias}.id), false) then null "
-        f"when not bool_or(w.original) then {order_sql(alias)} "
-        "else coalesce(max(w.at) filter (where w.changed), min(w.at) filter (where w.original)) end "
+        "else coalesce(max(w.at) filter (where w.changed), min(w.at) filter (where w.original), "
+        f"(select {order_sql('o2')} from fsn.filing o2 where o2.id = ({original})), {order_sql(alias)}) end "
         f"from (select s.*, not s.original and ({changed}) as changed from ({versions}) s) w) end)"
     )
 

@@ -87,6 +87,11 @@ PLACE_CASES = {
         ("K2", "10-K/A", (2017, 12, 31), (2018, 9, 1), "A", 7, ""),
         ("K3", "10-K/A", (2017, 12, 31), (2018, 12, 1), "A", 5, ""),
     ],
+    # the original prints no such column (its row is inserted without a value below)
+    "column_the_original_never_printed": [
+        ("Q", "10-Q", (2021, 4, 30), (2021, 6, 14), "A", None, ""),
+        ("QA", "10-Q/A", (2021, 4, 30), (2023, 3, 17), "A", 7, ""),
+    ],
     "no_original": [("KA", "10-K/A", (2015, 12, 31), (2019, 2, 1), "A", 5, "")],
 }
 
@@ -108,21 +113,26 @@ def test_place_sql_places_amendments_as_the_python_selector(db):
                 "values (%s, %s, 'x', %s, 's', %s, %s) returning id",
                 (key, company, form, datetime(*accepted), date(*period)),
             ).fetchone()[0]
-            db.execute(
-                "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, iprx, coreg, value, dcml) "
-                "values (%s, %s, %s, %s, 0, 'USD', 0, 0, '', %s, 0)",
-                (fid, company, tags[element], column, value),
-            )
-            db.execute(
-                "insert into fsn.line (filing_id, report, line, stmt, inpth, tag_id, plabel, negating) "
-                "values (%s, 2, 1, 'BS', false, %s, %s, false)",
-                (fid, tags[element], label),
-            )
+            if value is not None:
+                db.execute(
+                    "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, iprx, coreg, value, dcml) "
+                    "values (%s, %s, %s, %s, 0, 'USD', 0, 0, '', %s, 0)",
+                    (fid, company, tags[element], column, value),
+                )
+                db.execute(
+                    "insert into fsn.line (filing_id, report, line, stmt, inpth, tag_id, plabel, negating) "
+                    "values (%s, 2, 1, 'BS', false, %s, %s, false)",
+                    (fid, tags[element], label),
+                )
             filings[key] = (form, date(*period), datetime(*accepted))
-            figures[key] = au.Figure(
-                ((f"Place{element}", Decimal(value), 0),),
-                bool(au.RESTATEMENT_LABEL.search(label)),
-                frozenset({Decimal(value)}),
+            figures[key] = (
+                None
+                if value is None
+                else au.Figure(
+                    ((f"Place{element}", Decimal(value), 0),),
+                    bool(au.RESTATEMENT_LABEL.search(label)),
+                    frozenset({Decimal(value or 0)}),
+                )
             )
         place = au.filing_places(filings, figures)
         expr = au.place_sql(
