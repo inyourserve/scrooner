@@ -30,6 +30,20 @@ def _lease_text():
     p = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'lease_location_text.csv')
     return {(r['accession'], r['family']): r for r in csv.DictReader(open(p)) if r['location'] == 'outside_debt'} if os.path.exists(p) else {}
 LEASE_TEXT = _lease_text()   # location stated in the filing's own words (COST 'included in other current liabilities and other liabilities')
+def _printed_dashes():
+    """(accession, period_end, tag) whose 10-K face literally prints a dash (rules/face_dash.csv, written by face_dash.py; the
+    R viewer shows an untagged dash as an empty cell, so the extract alone cannot tell)."""
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'face_dash.csv')
+    if not os.path.exists(p): return frozenset()
+    with open(p) as fh:
+        return frozenset((r['accession'], r['period_end'], r['tag']) for r in csv.DictReader(fh))
+
+
+PRINTED_DASH = _printed_dashes()
+# a liability for notes the company issued and owes their holders ('Payable to holders of structured notes', CIK 1848275)
+HOLDERS_OF_NOTES_LB = re.compile(r'(?i)\bpayable to holders of [\w ]{0,30}notes\b')
+# any borrowing word on a liability line: beside one that prints a figure, a printed dash elsewhere is not zero debt
+BORROWING_WORD_LB = re.compile(r'(?i)\b(debt|borrow\w*|loans?|notes?|credit (facility|line)|lines? of credit|advances from|bonds?|debentures?)\b')
 MISUSED_DEBT_TAG = {'PrincipalAmountOutstandingOnLoansSecuritized'}   # X161: CPSS 'Securitization trust debt' 2,080,900 (filing 0001683168-17-000507, population audit 2026-12-21): the filer tags a face liability line with the securitized-loan principal element; the label states debt
 NOTDEBT = re.compile(r'(?i)interest payable|accrued interest|operating lease|FairValue|DebtInstrumentCarryingAmount')
 AFFIL = re.compile(r'^(DueToAffiliate\w*|DueToRelatedParties\w*|NotesPayableRelatedParties\w*|DueToOfficersOrStockholders\w*)$')
@@ -565,6 +579,8 @@ def run(filings, vals, flloc):
                 cand.append((l, f"collateralized obligation: an other secured financing ('{l['lb']}', ruling 2026-12-26)"))
             elif l['custom'] and (LABEL_DEBT.search(l['lb']) or LABEL_DEBT.search(header)) and not re.search(r'(?i)interest|operating', noted + ' ' + l['tag']):
                 cand.append((l, 'custom line, debt label' + ('' if LABEL_DEBT.search(l['lb']) else f" (under header '{header}')")))
+            elif l['custom'] and HOLDERS_OF_NOTES_LB.search(l['lb']):
+                cand.append((l, f"custom line, payable to holders of notes ('{l['lb']}')"))
             elif l['custom'] and custom_convertible(l):
                 cand.append((l, 'custom line, convertible notes'))
             elif related_note(l):
@@ -881,8 +897,21 @@ def run(filings, vals, flloc):
                                 tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
                                 flags='; '.join(flags + ['cip_combined_line_unsplit: ' + ' | '.join(cip_held)]), fl_loc=loc or ''))
                 continue
-            if not nodes:   # an absent fact is not a printed dash (Dhairya 2026-12-27): zero is served only from a zero fact
-                flags += [f"{l['tag']} has no value in this column" for l, _ in dashes]
+            if not nodes and dashes:
+                # an absent fact is not a printed dash (Dhairya 2026-12-27): without a zero fact, zero is served only when the 10-K
+                # face literally prints a dash on every claimed line, no member carries a figure, and no repo line beside it has one
+                # (repos are never debt, D05, but a zero next to secured funding stays held: NBHC)
+                repo = any(REPO.match(l['tag']) and value_at(l) for l in region)
+                # nor beside a liability line that names borrowing and prints a figure no rule claimed (MannKind 'Midcap credit facility')
+                unclaimed = any(value_at(l) and BORROWING_WORD_LB.search(l['lb']) for l in region
+                                if a_ln < l['ln'] < liab_ln and l['ln'] not in considered and not l['tag'].endswith(('Abstract', 'Member')))
+                printed_dash = not repo and not unclaimed and all((f['a'], col, l['tag']) in PRINTED_DASH and not any(v for _, _, v in dimensioned.get((l['tag'], col), ()))
+                                                for l, _ in dashes)
+                if printed_dash:
+                    l, why = dashes[0]
+                    nodes = [(l['tag'], D(0), f"BS R{l['rep']}:{l['ln']}", why + ', printed dash on the 10-K face')]
+                else:
+                    flags += [f"{l['tag']} has no value in this column" for l, _ in dashes]
             royal = [(t.split('[')[0], v) for t, v, _, why in nodes if SALE_WHY in why]
             if royal:
                 why_not = None

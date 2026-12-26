@@ -1,0 +1,71 @@
+"""A printed '—' on the 10-K face is a zero the extract cannot see (the R viewer renders it blank): face_dash.py reads it, total_debt
+serves it only with no member figure, no repo line and no unclaimed borrowing line beside it. Dhairya ruling 2026-12-27."""
+import json, os, sys
+from decimal import Decimal as D
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import face_dash
+import total_debt
+
+FX = json.load(open(os.path.join(HERE, 'fixture_debt_primary_facts.json')))
+
+
+def _row(f, column='own'):
+    rows = total_debt.run([f], [dict(cik=f['cik'], a=f['a'], p=f['p'], vals=f['vals'])], {})
+    return next(r for r in rows if r['column'] == column)
+
+
+def _page(row, total='Total liabilities'):
+    return f'<table><tr>{row}</tr><tr><td>{total}</td><td>500</td><td>400</td></tr></table>'
+
+
+def _cells(*cells):
+    return ''.join(f'<td>{c}</td>' for c in cells)
+
+
+def test_a_dash_is_read_only_when_the_other_column_matches_the_filing():
+    line = dict(tag='LongTermLineOfCredit', lb='Debt, net', other=['27000000'])
+    assert face_dash.evidence(_page(_cells('Debt, net', '\u200b', '$', '—', '', '27,000')), line)
+    assert not face_dash.evidence(_page(_cells('Debt, net', '—', '99,999')), line)        # not this filing's other column
+    assert not face_dash.evidence(_page(_cells('Debt, net', '', '27,000')), line)          # nothing printed
+    assert not face_dash.evidence(_page(_cells('Debt, net', '27,000', '27,000')), line)    # no dash
+    assert not face_dash.evidence(_page(_cells('Debt, net', '6', '—', '27,000')), line)    # a note column: not two value cells
+    assert not face_dash.evidence(_page(_cells('Debt, net', '—', '27,000'), 'Total equity'), line)   # not a balance sheet table
+    assert not face_dash.evidence(_page(_cells('Debt, net', '—', '—')), line)              # the other column has a figure
+
+
+def test_a_recorded_face_dash_serves_zero_and_without_it_the_cell_is_held(monkeypatch):
+    r = _row(FX['TTD18'])   # 0001564590-19-003906: 'Debt, net — / 27,000'
+    assert r['value'] and D(r['value']) == 0 and 'printed dash on the 10-K face' in r['parts'], (r['value'], r['flags'])
+    monkeypatch.setattr(total_debt, 'PRINTED_DASH', frozenset())
+    r = _row(FX['TTD18'])
+    assert r['value'] == '' and r['flags'].endswith('debt_line_without_value')
+
+
+def test_a_member_figure_on_the_line_beats_the_dash():
+    f = dict(FX['TTD18'])
+    f['facts'] += '~LongTermLineOfCredit|2018-12-31||SubCo|LegalEntity=SubCo;|5000000'   # a co-registrant figure: not evidence of a value, but no dash-zero either
+    assert _row(f)['value'] == ''
+
+
+def test_a_dash_beside_repurchase_agreements_stays_held(monkeypatch):
+    a = FX['NBHC20']['a']
+    monkeypatch.setattr(total_debt, 'PRINTED_DASH', frozenset({(a, '2020-12-31', 'AdvancesFromFederalHomeLoanBanks')}))
+    r = _row(FX['NBHC20'])   # FHLB dash beside repos 22.9M
+    assert r['value'] == '' and r['flags'].endswith('debt_line_without_value'), (r['value'], r['flags'])
+
+
+def test_a_dash_beside_an_unclaimed_borrowing_line_stays_held():
+    f = dict(FX['TTD18'])   # the same balance sheet with every line number doubled, and a borrowing line between two of them
+    rows = [x.split('|') for x in f['lines'].split('~')]
+    for x in rows: x[2] = str(int(x[2]) * 2)
+    n = next(int(x[2]) for x in rows if x[3] == 'LongTermLineOfCredit')
+    rows.append(['BS', '2', str(n + 1), 'CustomMidcap', '1', '0', 'terseLabel', 'Midcap credit facility', '39264000'])
+    f['lines'] = '~'.join('|'.join(x) for x in rows)
+    assert _row(f)['value'] == ''
+
+
+def test_payable_to_holders_of_notes_is_debt():
+    r = _row(FX['NOTES24'], 'comparative')   # CIK 1848275: 6,139,179 at 2024-03-31
+    assert r['value'] and D(r['value']) == D('6139179'), (r['value'], r['flags'], r['parts'])
