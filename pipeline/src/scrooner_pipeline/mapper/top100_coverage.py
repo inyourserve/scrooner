@@ -1689,7 +1689,7 @@ def build_rows(
         )
     attach_restated_columns(conn, rows, steps)
     attach_badges(rows, steps)
-    demote_untied_class_sums(rows)
+    demote_untied_class_sums(rows, load_cover_totals(conn, rows))
     hold_inconsistent_totals(rows)
     _apply_split_basis(conn, rows)
     note: dict[int, str] = {}
@@ -2909,13 +2909,47 @@ def attach_badges(
 CLASS_SUM_BADGE = "derived:sum(class shares outstanding)"
 
 
-def demote_untied_class_sums(rows: list[dict[str, Any]]) -> None:
+_COVER_TOTAL_SQL = """
+select f.accession, max(v.value) filter (where v.dim_id = 0) total, count(*) filter (where v.dim_id <> 0) per_class
+from fsn.filing f join fsn.value v on v.filing_id = f.id
+join fsn.tag t on t.id = v.tag_id and t.tag = 'EntityCommonStockSharesOutstanding'
+where f.accession = any(%s) and coalesce(v.coreg, '') = ''
+group by f.accession
+"""
+
+
+def load_cover_totals(conn: Any, rows: list[dict[str, Any]]) -> dict[str, Decimal]:
+    """accession -> the cover page's one all-class share count, for the filings of class-sum cells. A filing whose cover
+    counts by class prints no total (YCY 0001213900-26-024163: its undimensioned cover count is Class A only and does not
+    tie, so it promotes nothing). Read-only."""
+    accs = sorted(
+        {
+            r["accession"]
+            for r in rows
+            if r.get("_badge") == CLASS_SUM_BADGE and r.get("accession")
+        }
+    )
+    if not accs:
+        return {}
+    return {
+        a: Decimal(str(total))
+        for a, total, per_class in conn.execute(_COVER_TOTAL_SQL, (accs,)).fetchall()
+        if total is not None and not per_class
+    }
+
+
+def demote_untied_class_sums(
+    rows: list[dict[str, Any]], totals: Mapping[str, Decimal] | None = None
+) -> None:
     """Ritwik 2026-12-26: a share count summed across classes is PROVEN only when it ties to a printed all-class total. A cell
-    badged CLASS_SUM_BADGE was served as a sum because the resolver read no such total (with one it serves the total, not a
-    sum), so it is DERIVED, never PROVEN. Still shown, with the badge. Cover-page and equity-statement totals are not read,
-    so this can only understate. Pure, in place."""
+    badged CLASS_SUM_BADGE is a sum because the resolver read no balance-sheet-date total (with one it serves the total
+    itself); `totals` holds the cover's all-class count where there is one. No tie: DERIVED, still shown, with the badge.
+    The cover is dated after the balance sheet, so a cover count that differs is not held. Pure, in place."""
     for r in rows:
         if r.get("class") == "PROVEN" and r.get("_badge") == CLASS_SUM_BADGE:
+            total = (totals or {}).get(str(r.get("accession") or ""))
+            if total is not None and total == Decimal(str(r.get("shown_value") or 0)):
+                continue
             r["class"], r["reason_code"] = "DERIVED", DERIVED_CODE
             r["reason"] = (
                 "sum of the printed class counts; no printed all-class total to tie it to"
@@ -3328,17 +3362,23 @@ def attach_temp_equity_short(
             d = date.fromisoformat(str(r["period_end"]))
         except ValueError:
             continue
-        sig = by.get((r.get("accession"), d))
+        sig = by.get((str(r.get("accession") or ""), d))
         if sig is None or not rcom.is_short(
             sig, Decimal(r["shown_value"]), _claim_parts(r, steps or {})
         ):
             continue
-        reason, label = (
-            (rcom.UNTAGGED_REASON, rcom.UNTAGGED_LABEL)
-            if sig.shares is None
-            else (rcom.REASON, rcom.LABEL)
-        )
-        r["_temp_equity_short"] = (reason, f"{label}: {sig}")
+        if sig.shares is not None:
+            r["_temp_equity_short"] = (rcom.REASON, f"{rcom.LABEL}: {sig}")
+        elif sig.label_evidence:
+            r["_temp_equity_short"] = (
+                rcom.LABEL_REASON,
+                f"{rcom.LABEL_LABEL}: {r.get('accession')} {sig.label_evidence}",
+            )
+        else:
+            r["_temp_equity_short"] = (
+                rcom.UNTAGGED_REASON,
+                f"{rcom.UNTAGGED_LABEL}: {sig}",
+            )
 
 
 def hold_redeemable_common(r: dict[str, Any]) -> None:
@@ -4561,7 +4601,7 @@ def build_quarter_rows(
     )
     apply_quarter_display(rows, fy_rows)
     _apply_split_basis(conn, rows)
-    demote_untied_class_sums(rows)
+    demote_untied_class_sums(rows, load_cover_totals(conn, rows))
     return rows
 
 

@@ -32,7 +32,7 @@ def _held(lines, facts=(), row=None):
 
 def test_an_untagged_redeemable_line_holds_the_short_count():
     r = _held([(ACC, END, TAG, LINE)])
-    assert (r["class"], r["reason_code"]) == ("HELD", "temp_equity_shares_untagged")
+    assert (r["class"], r["reason_code"]) == ("HELD", "temp_equity_count_in_label_unproven")
 
 
 def test_a_preferred_or_combined_line_and_a_count_that_holds_the_shares_are_left_alone():
@@ -50,3 +50,10 @@ def test_a_tagged_count_larger_than_the_served_one_holds_it():
     tagged = [(ACC, END, rc.SHARES_TAG, "ClassOfStock=CommonClassA;", D("41400000"))]
     r = _held([(ACC, END, TAG, LINE)], tagged)
     assert (r["class"], r["reason_code"]) == ("HELD", rc.REASON)
+
+
+def test_a_line_that_prints_no_count_stays_untagged_and_the_label_count_is_cited():
+    bare = "Class A ordinary shares subject to possible redemption"
+    assert _held([(ACC, END, TAG, bare, 3)])["reason_code"] == "temp_equity_shares_untagged"
+    r = _held([(ACC, END, TAG, LINE, 3)])
+    assert ACC in r["reason"] and f'R3 "{LINE}"' in r["reason"]

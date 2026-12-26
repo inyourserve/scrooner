@@ -79,6 +79,21 @@ UNTAGGED_REASON = "temp_equity_shares_untagged"
 UNTAGGED_LABEL = "The balance sheet prints redeemable common shares in temporary equity and tags no count of them; the count without them is not served"
 
 
+LABEL_REASON = "temp_equity_count_in_label_unproven"
+LABEL_LABEL = "The balance sheet line prints the redeemable common share count in its label and no tagged fact carries it; a label count is not yet proven, so the count without those shares is not served"
+ISSUED_TAG = "TemporaryEquitySharesIssued"
+_LABEL_SHARES = re.compile(
+    r"(?<![$\d.,])(\d{1,3}(?:,\d{3})+)\s+(?:[A-Za-z]+\s+){0,4}?shares\b(?!\s+(?:are\s+)?authorized)",
+    re.IGNORECASE,
+)
+
+
+def label_share_counts(label: str) -> list[Decimal]:
+    """The share counts a face line's label prints ('41,400,000 shares at redemption value'), never an authorized count.
+    Pure."""
+    return [Decimal(n.replace(",", "")) for n in _LABEL_SHARES.findall(label)]
+
+
 def is_redeemable_common_line(tag: str, label: str) -> bool:
     """A face line of its own for redeemable common shares (never redeemable preferred, noncontrolling interest, a header
     or a total that combines it with something else). Pure."""
@@ -98,10 +113,15 @@ class Signal(str):
     """The signal text, plus the redeemable share count when the filing tags one (None: only the amount is tagged)."""
 
     shares: Decimal | None = None
+    # 'R3 "<exact label>"' when the face label prints the count
+    label_evidence: str = ""
 
-    def __new__(cls, text: str, shares: Decimal | None = None) -> Signal:
+    def __new__(
+        cls, text: str, shares: Decimal | None = None, label_evidence: str = ""
+    ) -> Signal:
         s = super().__new__(cls, text)
         s.shares = shares
+        s.label_evidence = label_evidence
         return s
 
 
@@ -120,7 +140,8 @@ def sum_includes_redeemable(
         element, _, member = name.partition("[")
         if (
             (
-                element == SHARES_TAG  # the temporary-equity line's own count
+                # the temporary-equity line's own count (ISSUED_TAG: only as the resolver adds it, label-confirmed)
+                element in (SHARES_TAG, ISSUED_TAG)
                 or (member and _REDEEMABLE_MEMBER.search(member))
             )
             and not _NOT_REDEEMABLE_MEMBER.search(member)
@@ -250,7 +271,7 @@ def load_signals(
 
 
 FACE_SQL = """
-select distinct l.filing_id, v.ddate, t.tag, coalesce(l.plabel, '')
+select distinct l.filing_id, v.ddate, t.tag, coalesce(l.plabel, ''), l.report
 from fsn.line l
 join fsn.tag t on t.id = l.tag_id
 join fsn.value v on v.filing_id = l.filing_id and v.tag_id = l.tag_id and v.qtrs = 0 and v.value > 0
@@ -259,16 +280,21 @@ where l.filing_id = any(%(fids)s) and l.stmt = 'BS' and not l.inpth and l.plabel
 
 
 def face_signals(
-    lines: Iterable[tuple[Any, date, str, str]],
+    lines: Iterable[tuple[Any, ...]],
     facts: Iterable[tuple[Any, date, str, str, Decimal]],
 ) -> dict[tuple[Any, date], Signal]:
     """(filing, column date) -> Signal for every column whose face prints redeemable common on a line of its own with an
     amount; `.shares` is the filing's tagged common TemporaryEquitySharesOutstanding there, None when it tags none. No SIC
-    and no cover count (its date differs). `lines`: (filing, date, tag, label); `facts`: (filing, date, tag, segments,
-    value). Pure."""
-    own = {
-        (f, d) for f, d, tag, label in lines if is_redeemable_common_line(tag, label)
-    }
+    and no cover count (its date differs). `lines`: (filing, date, tag, label[, R page number]); `facts`: (filing, date,
+    tag, segments, value). Pure."""
+    own = set()
+    evidence: dict[tuple[Any, date], str] = {}
+    for f, d, tag, label, *report in lines:
+        if not is_redeemable_common_line(tag, label):
+            continue
+        own.add((f, d))
+        if label_share_counts(label):
+            evidence[(f, d)] = (f"R{report[0]} " if report else "") + f'"{label}"'
     counts: dict[tuple[Any, date], set[Decimal]] = defaultdict(set)
     for f, d, tag, seg, val in facts:
         if (
@@ -286,7 +312,7 @@ def face_signals(
         text = f"redeemable common line on the face at {key[1]}" + (
             "" if n is None else f", {n:,} shares tagged"
         )
-        out[key] = Signal(text, n)
+        out[key] = Signal(text, n, evidence.get(key, ""))
     return out
 
 

@@ -156,3 +156,27 @@ def test_a_member_that_already_includes_a_class_is_never_added_on_top_of_it():
     r = resolve_bs.shares(_mkly(), {}, {})
     assert r['value'] == D('24344353')   # 24,895,603 counted Class A's 551,250 twice
     assert resolve_bs.shares(_mkly(temp=False), {}, {})['value'] == D('24344353')
+
+
+def _issued(label, tag='TemporaryEquitySharesIssued'):
+    # FILING-CHECKED 2026-12-26: CCXI 10-K 0001213900-26-034863 R3/R4: 'Class A Ordinary Shares subject to possible
+    # redemption, 41,400,000 shares at redemption value of $10.00 per share'; the count is tagged as ISSUED only
+    cpv = [f'4|20|CommonStockSharesOutstanding|x|{SEG % "B"}|13800000.0000', f'4|20|CommonStockSharesOutstanding|x|{SEG % "A"}|500000.0000',
+           f'4|8|{tag}|x|{SEG % "A"}|41400000.0000']
+    return dict(cik='2074973', cpv='~'.join(cpv), lines=f'BS|3|23|TemporaryEquityCarryingAmountAttributableToParent|0|0||{label}|414000000.0000')
+
+
+CCXI_LINE = 'Class A Ordinary Shares subject to possible redemption, 41,400,000 shares at redemption value of $10.00 per share'
+
+
+def test_an_issued_count_the_face_label_prints_is_added_when_no_outstanding_count_is_tagged():
+    r = resolve_bs.shares(_issued(CCXI_LINE), {}, {})
+    assert r['value'] == D('55700000')
+    assert 'TemporaryEquitySharesIssued[ClassOfStock=CommonClassA]=41400000.0000' in r['nodes']
+    parts = [(n.split(' [')[0].rsplit('=', 1)[0], D(n.split(' [')[0].rsplit('=', 1)[1])) for n in r['nodes'].split('; ')]
+    assert rc.sum_includes_redeemable(rc.Signal('face'), r['value'], parts)
+
+
+def test_an_issued_count_the_label_does_not_print_is_not_added():
+    assert resolve_bs.shares(_issued('Class A Ordinary Shares subject to possible redemption'), {}, {})['value'] == D('14300000')
+    assert resolve_bs.shares(_issued('Class A shares subject to possible redemption, 41,400,000 shares authorized'), {}, {})['value'] == D('14300000')
