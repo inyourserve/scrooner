@@ -84,3 +84,66 @@ def test_build_rows_loads_and_attaches_the_holds(tmp_path, monkeypatch):
     monkeypatch.setattr(t100.ha, "load_line_hits", lambda *a: [])
     t100.build_rows(conn, [], tmp_path, date(2026, 1, 1))
     assert seen == [holds]
+
+
+# ---- quarters
+K, Q3 = "0000000001-24-000010", "0000000001-24-000008"
+CLEAN = [("Depreciation and amortization", "DepreciationAndAmortization")]
+NAMED = [
+    (
+        "Depreciation, amortization and impairment",
+        "DepreciationDepletionAndAmortization",
+    )
+]
+
+
+def _quarter(fp: str, end: str, acc: str, **kw) -> dict:
+    return dict(
+        {
+            "company_id": 1,
+            "ticker": "TST",
+            "data_point": "depreciation_and_amortization",
+            "fiscal_period": fp,
+            "period_end": end,
+            "class": "PROVEN",
+            "reason_code": "",
+            "reason": "",
+            "shown_value": "100",
+            "accession": acc,
+            "tag": "DepreciationAndAmortization",
+            "_grain": "Q",
+            "_checks": {},
+            "_family": "",
+        },
+        **kw,
+    )
+
+
+def test_a_quarter_on_an_impairment_named_line_is_held():
+    r = _quarter("Q3", "2024-09-30", Q3)
+    t100.apply_quarter_display([r], [], {Q3: NAMED})
+    assert r["display"] == t100.OPEN and r["reason_code"] == "da_impairment_in_line"
+
+
+def test_a_q4_of_a_held_year_is_held_with_it():
+    fy = _cell("PROVEN", "2024-12-31")
+    fy["_x243_hold"] = "da_impairment_in_line"
+    q4 = _quarter("Q4", "2024-12-31", K)
+    other = _quarter("Q3", "2024-09-30", Q3)
+    t100.apply_quarter_display([q4, other], [fy], {K: CLEAN, Q3: CLEAN})
+    assert q4["display"] == t100.OPEN and q4["reason_code"] == "da_impairment_in_line"
+    assert other.get("_x243_hold") is None
+
+
+def test_a_quarter_whose_lines_cannot_be_read_is_held_unverified():
+    parts = {"components_sum": {"inputs": {"ytd_accession": K, "prior_accession": Q3}}}
+    for lines in ({}, {K: CLEAN}):
+        r = _quarter("Q4", "2024-12-31", K, _checks=parts)
+        t100.apply_quarter_display([r], [], lines)
+        assert r["reason_code"] == "x243_impairment_unverified", lines
+    r = _quarter("Q4", "2024-12-31", K, _checks=parts)
+    t100.apply_quarter_display([r], [], {K: CLEAN, Q3: NAMED})
+    assert r["reason_code"] == "da_impairment_in_line"
+    r = _quarter("Q4", "2024-12-31", K, _checks=parts)
+    t100.apply_quarter_display([r], [], {K: CLEAN, Q3: CLEAN})
+    assert r.get("_x243_hold") is None

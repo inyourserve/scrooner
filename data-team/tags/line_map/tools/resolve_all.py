@@ -2219,13 +2219,61 @@ def _cf_operating(f):
     return (None if end is None else [l for l in cf if l['ln'] < end]), arcs
 
 
-def cf_da_impairment_line(f, period, claim, column_facts):
-    """True when the claimed D&A equals, in the cell's year, a cash-flow line that names D&A and impairment or a write-down."""
-    for l in _cf_operating(f)[0] or ():
-        words = (l['lb'] or '') + ' ' + l['tag']
-        if _CF_DA_WORD.search(words) and _CF_IMPAIR.search(words):
-            if (l['val'] if str(f['p']) == period else column_facts.get(l['tag'])) == claim: return True
-    return False
+def cf_da_impairment(f, period, claim, column_facts):
+    """The cited filing's cash-flow statement against a D&A figure. None: it names impairment on no D&A line. 'equal': the claim is
+    such a line's figure in the cell's year. 'unverified': it cannot be told (no cited filing, no operating cash-flow total, no
+    figure for the year, or another figure than the line's)."""
+    lines = _cf_operating(f)[0] if f else None
+    if lines is None: return 'unverified'
+    hits = [l for l in lines if resolve_cf._cell_rules().da_line_names_impairment(l['lb'], l['tag'])]
+    if not hits: return None
+    figures = [l['val'] if str(f['p']) == period else column_facts.get(l['tag']) for l in hits]
+    return 'equal' if claim in figures else 'unverified'
+
+
+_FACE_NODE_REF = re.compile(r'(\w+)=-?[\d.]+ \[R(\d+)\.htm:(\d+)')
+
+
+def face_da_impairment(r, f, value, period, column_facts):
+    """The same for a D&A cell read off a statement line: its own line (by node, else by tag) names impairment, or its figure is
+    that of a cash-flow line that does. 'unverified' when neither the filing nor the line is there to read."""
+    names = resolve_cf._cell_rules().da_line_names_impairment
+    nodes = r.get('nodes') or ''
+    refs = _FACE_NODE_REF.findall(nodes) or [(t, '0', '0') for t in (r.get('tags') or '').split('+') if t]
+    combined = [x.replace('%2C', ',') for x in re.findall(r'combined:([^;]*)', r.get('flags') or '')]
+    if any(names('', t) for t, _, _ in refs) or any(names(x, '') for x in combined): return 'equal'
+    if not f: return 'unverified'
+    L = resolve_cf.parse(f)[0]
+    found = False
+    for tag, rep, ln in refs:
+        own = [l for l in L if l['tag'] == tag and (l['rep'], l['ln']) == (int(rep), int(ln))] or [l for l in L if l['tag'] == tag]
+        found = found or bool(own)
+        if any(names(l['lb'], l['tag']) for l in own): return 'equal'
+    if not found: return 'unverified'
+    return 'equal' if cf_da_impairment(f, period, value, column_facts) == 'equal' else None
+
+
+def _guard_impairment(r, value, state, f, period, column_facts, impairments, F, read):
+    """Settle a D&A cell that may hold an impairment (state from cf_da_impairment / face_da_impairment): serve the printed D&A
+    total without it, keep the cell on a shown zero, else hold it. True when the cell is settled (served total or held)."""
+    if read and D(read['claim']) != value: read = None   # the read holds only for the figure it read
+    if read and read['kind'] == 'total':
+        _da_total(r, D(read['total']), DDA, '[NOTE]', f"filing read {read['accession']}: {read['quote']}")
+        return True
+    year = lambda l: l['val'] if str(f['p']) == period else column_facts.get(l['tag'])
+    total = face_total_without_impairment(f, value, year) if f and state == 'equal' and not read else None
+    if total:
+        line, figure = total
+        _da_total(r, figure, line['tag'], f"[R{line['rep']}.htm:{line['ln']}]", f"IS face: '{line['lb']}' plus the impairment line makes the cash-flow figure {standard_inputs._plain(value)}")
+        return True
+    if read and read['kind'] == 'nil': return False
+    C = resolve_cf._cell_rules()
+    if state == 'unverified':
+        _x243_hold(r, value, C.X243_UNVERIFIED, 'it cannot be told whether the figure holds an impairment or write-down')
+        return True
+    if impairment_zero_tagged(impairments, f, period, F): return False
+    _x243_hold(r, value, C.X243_IMPAIRMENT, 'the D&A line names impairment or a write-down and no filing shows it was zero')
+    return True
 
 
 def cf_da_line_covers(f, period, claim, column_facts):
@@ -2261,9 +2309,10 @@ def apply_da_note_check(rows, filings, notefacts, compfacts=None, evidence=None,
     1. a filing read that says the fact leaves intangibles out: the derived sum (AMP FY2024 = 142 + 56);
     2. a total D&A printed on the income-statement face of the cited filing, in the cell's year, wins (EVR FY2019 31,023, not the note's 22,946);
        a face line smaller than the note fact is a part and does not;
-    2b. any served D&A note cell, split or not, that equals a cash-flow line naming impairment or a write-down is held
-       (cell_rules.X243_IMPAIRMENT) unless a filing shows the D&A without it: a filing read of the printed total or of the nil
-       statement (rules/da_impairment_reads.csv), an income-statement total that reconciles to the line, or a tagged zero;
+    2b. any valued D&A cell, note or statement line, whose figure may hold an impairment the label names is held
+       (cell_rules.X243_IMPAIRMENT, or X243_UNVERIFIED when that cannot be told) unless a filing shows the D&A without it: a
+       filing read of the printed total or of the nil statement (rules/da_impairment_reads.csv), an income-statement total that
+       reconciles to the line, or a tagged zero;
     3. with no separate intangible amortization the fact stands; smaller than that amortization it cannot hold it: the sum;
     4. otherwise it stands only when the filing shows it covers intangibles (da_note_covers, or its single cash-flow D&A
     line, cf_da_line_covers), else the cell is held as not yet verified (cell_rules.X243_HOLD)."""
@@ -2279,27 +2328,34 @@ def apply_da_note_check(rows, filings, notefacts, compfacts=None, evidence=None,
     for r in rows:
         if r['data_point'] != 'depreciation_and_amortization': continue
         served = (r.get('nodes') or '').startswith(DDA + '=') and '[NOTE' in r['nodes'] and r.get('value') not in (None, '')
-        if not served and r['status'] != 'combined': continue
+        shown = r.get('value') not in (None, '')
+        if not shown and r['status'] != 'combined': continue
         cik, period = str(r.get('cik') or '').zfill(10), str(r['period_end'])
         read = reads.get((cik, period))
-        if read:
+        if read and (served or r['status'] == 'combined'):
             dda, am = D(read['dda']), D(read['intangibles'])
             # the read holds only for the figure it read: a restated fact goes back to the reader
             if (D(r['value']) if served else note_facts(notefacts.get(r.get('accession'))).get((DDA, 4))) == dda:
                 _da_sum(r, dda, am, f"filing read {read['accession']}: {read['evidence']}")
                 continue
-        if not served: continue
+        if not shown: continue
+        f = F.get(r.get('accession'))
+        column_facts = _year_facts(f['a'], period, F, notefacts, compfacts) if f else {}
+        if not served:   # a statement line, or a note fact under another element
+            value = D(r['value'])
+            noted = '[NOTE' in (r.get('nodes') or '')
+            state = cf_da_impairment(f, period, value, column_facts) if noted else face_da_impairment(r, f, value, period, column_facts)
+            if state: _guard_impairment(r, value, state, f, period, column_facts, impairments, F, impairment_reads.get((cik, period)))
+            continue
         split = bool({'note_split', 'da_split_from_combined'} & set((r.get('flags') or '').split(';')))
         dda = D(r['value'])
         facts = _year_facts(r.get('accession'), period, F, notefacts, compfacts)
-        f = F.get(r.get('accession'))
         line = is_face_da_total(f) if f else None
         # the line's figure in the column the cell is read from: the cell's own filing, never another vintage (EXC FY2020 restated)
-        total = None if not (split and line) else line['val'] if str(f['p']) == period else _year_facts(f['a'], period, F, notefacts, compfacts).get(line['tag'])
-        column_facts = _year_facts(f['a'], period, F, notefacts, compfacts) if f else {}
-        on_impairment = bool(f) and cf_da_impairment_line(f, period, dda, column_facts)
+        total = None if not (split and line) else line['val'] if str(f['p']) == period else column_facts.get(line['tag'])
+        state = cf_da_impairment(f, period, dda, column_facts)
         # the same figure printed on the income statement is no proof that the impairment the cash-flow label names is outside it
-        if total is not None and total >= dda * D('0.999') and (total > dda * D('1.001') or not on_impairment):
+        if total is not None and total >= dda * D('0.999') and (total > dda * D('1.001') or not state):
             if total > dda * D('1.001'):
                 node = f"R{line['rep']}.htm:{line['ln']}" if str(f['p']) == period else f"R{line['rep']}.htm:{line['ln']}, {period} column"
                 r.update(status='mapped', value=total, tags=line['tag'], r_page=f"R{line['rep']}.htm",
@@ -2307,22 +2363,7 @@ def apply_da_note_check(rows, filings, notefacts, compfacts=None, evidence=None,
                          why=f"IS face: the printed D&A total '{line['lb']}' wins over the note fact {standard_inputs._plain(dda)} (X243)")
                 r['flags'] = ';'.join([x for x in (r.get('flags') or '').split(';') if x and x not in ('note_split', 'note_only', 'latest_print')] + ['face', 'da_is_total'])
             continue
-        if on_impairment:
-            read = impairment_reads.get((cik, period))
-            if read and D(read['claim']) != dda: read = None   # the read holds only for the figure it read
-            year = lambda l: l['val'] if str(f['p']) == period else column_facts.get(l['tag'])
-            total = None if read else face_total_without_impairment(f, dda, year)
-            if read and read['kind'] == 'total':
-                _da_total(r, D(read['total']), DDA, '[NOTE]', f"filing read {read['accession']}: {read['quote']}")
-                continue
-            if total:
-                line, value = total
-                _da_total(r, value, line['tag'], f"[R{line['rep']}.htm:{line['ln']}]", f"IS face: '{line['lb']}' plus the impairment line makes the cash-flow figure {standard_inputs._plain(dda)}")
-                continue
-            if not (read and read['kind'] == 'nil') and not impairment_zero_tagged(impairments, f, period, F):
-                _x243_hold(r, dda, resolve_cf._cell_rules().X243_IMPAIRMENT,
-                           'the cash-flow D&A line names impairment or a write-down and no filing shows it was zero')
-                continue
+        if state and _guard_impairment(r, dda, state, f, period, column_facts, impairments, F, impairment_reads.get((cik, period))): continue
         if not split: continue   # what follows judges the combined-line split only
         am = facts.get(AM)
         if am is None or am <= 0: continue
@@ -2342,7 +2383,7 @@ def _da_total(r, value, tag, node, cite):
 
 
 def _x243_hold(r, dda, code, why):
-    r.update(status='no_role', value=None, why=f"D&A note fact {standard_inputs._plain(dda)}: {why} (X243)")
+    r.update(status='no_role', value=None, why=f"D&A {standard_inputs._plain(dda)}: {why} (X243)")
     r['flags'] = ';'.join(x for x in ((r.get('flags') or ''), code) if x)
 
 

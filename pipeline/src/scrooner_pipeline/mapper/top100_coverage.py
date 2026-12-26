@@ -4173,10 +4173,14 @@ def quarter_badge(
 
 
 def apply_quarter_display(
-    rows: list[dict[str, Any]], fy_rows: list[dict[str, Any]]
+    rows: list[dict[str, Any]],
+    fy_rows: list[dict[str, Any]],
+    da_lines: Mapping[str, list[tuple[str, str]]] | None = None,
 ) -> None:
     """Set display, hide_class, badge and evidence on every quarter cell (rules: the Quarter grain comment above). Pure,
-    in place. `fy_rows`: the same companies' FY export rows after apply_display and attach_badges."""
+    in place. `fy_rows`: the same companies' FY export rows after apply_display and attach_badges. `da_lines`: load_quarter_da_lines (without it every valued D&A quarter
+    is held as unverified)."""
+    attach_x243_quarter_holds(rows, fy_rows, da_lines or {})
     fy_badges: dict[tuple[int, str], list[tuple[date, frozenset[str], str]]] = (
         defaultdict(list)
     )
@@ -4241,6 +4245,7 @@ def apply_quarter_display(
             r["reason"] = f"{rcur.NON_USD_LABEL}: {cur}"
             continue
         hold_redeemable_common(r)
+        hold_x243(r)
         if r["class"] in _Q_VALUE_CLASSES and filer_scale_error(
             r["data_point"],
             r.get("shown_value"),
@@ -4306,6 +4311,71 @@ def apply_quarter_display(
                     f"{Q_ROW_FROM_FY} ({hc}): the annual row is hidden: {ev}"
                 )
                 c["accession"] = acc or c.get("accession") or ""
+
+
+_DA_DP = "depreciation_and_amortization"
+_ACCESSION = re.compile(r"\d{10}-\d{2}-\d{6}")
+
+
+def quarter_source_filings(r: Mapping[str, Any]) -> set[str]:
+    """The filings a quarter D&A value was read from: the cited one and those its proof's parts name."""
+    found = set(_ACCESSION.findall(str(r.get("_checks") or "")))
+    return found | ({str(r["accession"])} if r.get("accession") else set())
+
+
+def load_quarter_da_lines(
+    conn: Any, rows: list[dict[str, Any]]
+) -> dict[str, list[tuple[str, str]]]:
+    """accession -> (label, tag) of each cash-flow line of the filings behind the valued quarter D&A cells."""
+    accs: set[str] = set()
+    for r in rows:
+        if r["data_point"] == _DA_DP and r.get("shown_value"):
+            accs |= quarter_source_filings(r)
+    out: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    if not accs:
+        return out
+    for acc, label, tag in conn.execute(
+        """select f.accession, l.plabel, t.tag from fsn.filing f join fsn.line l on l.filing_id = f.id
+           join fsn.tag t on t.id = l.tag_id where f.accession = any(%s) and l.stmt = 'CF' and not l.inpth""",
+        (sorted(accs),),
+    ).fetchall():
+        out[acc].append((label or "", tag))
+    return out
+
+
+def attach_x243_quarter_holds(
+    rows: list[dict[str, Any]],
+    fy_rows: list[dict[str, Any]],
+    lines: Mapping[str, list[tuple[str, str]]],
+) -> None:
+    """The X243 / D1 guard on quarter D&A. A Q4 of a year whose FY cell is held is held with it. A valued quarter is held when
+    a filing behind it names impairment on a D&A cash-flow line (no quarterly zero is stored, so nothing releases it), and held
+    as unverified when such a filing's cash-flow lines cannot be read. Pure, in place."""
+    held = {
+        (f["company_id"], str(f["period_end"])): f["_x243_hold"]
+        for f in fy_rows
+        if f["data_point"] == _DA_DP and f.get("_x243_hold")
+    }
+    for r in rows:
+        if r["data_point"] != _DA_DP:
+            continue
+        code = (
+            held.get((r["company_id"], str(r["period_end"])))
+            if r.get("fiscal_period") == "Q4"
+            else None
+        )
+        if not code and r.get("shown_value"):
+            accs = quarter_source_filings(r)
+            if any(
+                cr.da_line_names_impairment(lb, tag)
+                for a in accs
+                for lb, tag in lines.get(a, ())
+            ):
+                code = cr.X243_IMPAIRMENT
+            elif not accs or any(not lines.get(a) for a in accs):
+                code = cr.X243_UNVERIFIED
+        if code:
+            r["_x243_hold"] = code
 
 
 def quarter_instant_cell(q: QuarterPeriod, fy_instant_ends: set[str]) -> bool:
@@ -4534,7 +4604,7 @@ def build_quarter_rows(
     attach_redeemable_common(
         rows, rcom.load_signals(conn, {r["company_id"] for r in rows})
     )
-    apply_quarter_display(rows, fy_rows)
+    apply_quarter_display(rows, fy_rows, load_quarter_da_lines(conn, rows))
     _apply_split_basis(conn, rows)
     return rows
 

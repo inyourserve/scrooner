@@ -114,7 +114,8 @@ def da(value, cik='9', end='2024-12-31', **kw):
 
 def da_filing(*is_lines, cik='9', end='2024-12-31', a='a'):
     lines = '~'.join(f"IS|2|{i + 1}|{t}|0|0||{lb}|{v * M}" for i, (t, v, lb) in enumerate(is_lines))
-    return dict(cik=cik, a=a, p=end, fd='2025-02-01', lines=lines, calc='')
+    total = 'CF|8|1|NetCashProvidedByUsedInOperatingActivities|0|0||Net cash from operating activities|1'   # a filing prints one
+    return dict(cik=cik, a=a, p=end, fd='2025-02-01', lines='~'.join(x for x in (lines, total) if x), calc='')
 
 
 def facts(dda, am, dep=None, a='a'):
@@ -199,7 +200,7 @@ def test_x243_the_tie_allows_rounding_and_no_more():
 
 def test_x243_a_comparative_column_is_checked_against_its_own_year():
     comp = {'a': f'{AM}|4|{31 * M}|2020-12-31'}
-    later = dict(cik='9', a='a', p='2022-12-31', fd='2023-02-01', lines='', calc='')
+    later = da_filing(end='2022-12-31')
     r = ra.apply_da_note_check([da(153, end='2020-12-31', column='comparative')], [later], {}, comp, {}, {})[0]
     assert held(r)
 
@@ -420,6 +421,52 @@ def test_x243_the_route_reads_the_cited_filing_only():
     cited = dict(filing([OP, INV, FIN], a='a'), cik='9')
     other = dict(filing([('DepreciationAndAmortization', 100 * M, 'Depreciation and amortization'), OP, INV, FIN], a='other'), cik='9')
     assert held(ra.apply_da_note_check([da(100)], [cited, other], facts(100, 30), {}, {}, {})[0])
+
+
+def test_x243_what_cannot_be_told_is_held():
+    unverified = lambda r: r['status'] == 'no_role' and r['value'] is None and 'x243_impairment_unverified' in r['flags'].split(';')
+    run = lambda f, row: ra.apply_da_note_check([row], [f] if f else [], {}, {}, {}, {}, {}, {})[0]
+    f, row = cell(*XOM)
+    assert unverified(run(None, row))                                                  # no cited filing
+    assert unverified(run(dict(f, lines=f['lines'].split('~')[0]), row))               # no operating cash-flow total
+    assert unverified(run(dict(f, p='2025-12-31'), row))                               # no figure for the cell's year
+    assert unverified(run(f, dict(row, value=D(19000000000))))                         # another figure than the line's
+    g, plain = cell('p', '2024-12-31', 100 * M, 'Depreciation and amortization')       # no impairment named: left alone
+    assert run(g, plain)['value'] == D(100 * M)
+
+
+# ---- the same guard on a statement-line cell
+CG16_TAG, CG16_LB = 'DepreciationDepletionAmortizationAndImpairment', 'Depreciation, amortization, and impairment'
+
+
+def face_cell(acc, end, value, lb, tag, *extra, **row):
+    f = filing([OP, INV, FIN], a=acc)
+    f = dict(f, cik='9', p=end, lines='~'.join([f"CF|7|9|{tag}|1|0||{lb}|{value}", f['lines'].replace('CF|8|', 'CF|7|'), *extra]))
+    kw = dict(dict(cik='9', end=end, accession=acc, flags='roles', tags=tag, nodes=f'{tag}={value} [R7.htm:9]'), **row)
+    return f, da(value / D(M), **kw)
+
+
+def test_x243_cg_fy2016_a_combined_statement_line_is_held_not_badged():
+    pair = lambda: face_cell('0001527166-17-000008', '2016-12-31', 72000000, CG16_LB, CG16_TAG,
+                             flags='roles;combined:Depreciation%2C amortization%2C and impairment')
+    assert imp_held(guard(pair()))
+    zero = lambda tag: {'0001527166-17-000008': [[tag, '2016-12-31', '0', 0]]}
+    assert imp_held(guard(pair(), impairments=zero('ImpairmentOfIntangibleAssetsFinitelived')))
+    assert guard(pair(), impairments=zero('AssetImpairmentCharges'))['value'] == 72000000
+
+
+def test_x243_a_statement_line_is_judged_by_its_own_label():
+    # a plain line that equals an impairment-named cash-flow line holds; a plain pure total beside it is served
+    is_line = 'IS|2|1|DepreciationAndAmortization|0|0||Depreciation and amortization|{}'
+    pick = lambda v: face_cell('a', '2024-12-31', 72000000, CG16_LB, CG16_TAG, is_line.format(v),
+                               tags='DepreciationAndAmortization', nodes=f'DepreciationAndAmortization={v} [R2.htm:1]')
+    f, row = pick(72000000)
+    assert imp_held(guard((f, dict(row, value=D(72000000))), impairments={}))
+    f, row = pick(60000000)
+    assert guard((f, dict(row, value=D(60000000))), impairments={})['value'] == 60000000
+    f, row = face_cell('a', '2024-12-31', 5 * M, 'Depreciation and amortization', DDA)
+    assert guard((f, row), impairments={})['value'] == 5 * M
+    assert 'x243_impairment_unverified' in ra.apply_da_note_check([row], [], {}, {}, {}, {}, {}, {})[0]['flags']
 
 
 # ---- X242 combined and other-receivables filters
