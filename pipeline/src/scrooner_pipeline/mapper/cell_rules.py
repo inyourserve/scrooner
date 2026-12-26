@@ -17,6 +17,7 @@ from decimal import Decimal
 from typing import Any, Iterable
 
 from scrooner_pipeline.certification import display_cert as dc
+from scrooner_pipeline.certification import tag_equivalence as teq
 
 RESTATED = "restated"
 BADGE_FLAG = "restated"  # serve_note marker; the stored display badge needs a registry kind plus a migration (not in this change)
@@ -69,6 +70,92 @@ join fsn.tag t on t.id = v.tag_id
 where f.accession = %(acc)s and t.tag = any(%(tags)s)
 order by v.dcml desc nulls last, v.iprx
 """
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# The same basis for a comparison with the resolver row (decision 12): a resolver row names the value of ITS OWN filing's column;
+# the cell shows the latest filing's column. A shown value taken from a STRICTLY LATER filing is therefore not judged against the
+# resolver's number but against what that later filing prints for the resolver's line.
+# ---------------------------------------------------------------------------------------------------------------------------------
+
+# data point of a current subtotal -> (the balance-sheet total's element, the total's data point)
+_SUBTOTAL_TOTAL = {
+    "current_liabilities": ("Liabilities", "total_liabilities"),
+    "current_assets": ("Assets", "total_assets"),
+}
+_PERIMETER = ("ContinuingOperations", "DiscontinuedOperations")
+_MAX_SIGNED_PARTS = 8
+
+Prints = dict  # element -> (value, dcml): one filing's undimensioned facts at the cell's date and duration
+
+
+def _signed_parts(
+    claim: list[tuple[str, Decimal]], total: Decimal
+) -> list[tuple[str, int]] | None:
+    """The signs with which the resolver's printed nodes add up to its value, else None. Pure."""
+    if not claim or len(claim) > _MAX_SIGNED_PARTS:
+        return None
+    for mask in range(1 << len(claim)):
+        signs = [-1 if mask >> i & 1 else 1 for i in range(len(claim))]
+        if sum((s * v for s, (_t, v) in zip(signs, claim)), Decimal(0)) == total:
+            return [(t, s) for s, (t, _v) in zip(signs, claim)]
+    return None
+
+
+def restated_column(
+    data_point: str,
+    shown: Decimal,
+    shown_tag: str,
+    claim: list[tuple[str, Decimal]],
+    resolver_value: Decimal,
+    base: Prints,
+    later: Prints,
+    base_lines: dict[str, list[teq.FaceLine]],
+    later_lines: dict[str, list[teq.FaceLine]],
+    base_total: Decimal | None = None,
+) -> bool:
+    """True when `shown` is the later filing's restated column of the resolver's line. `claim`: the resolver row's (element,
+    printed value) nodes in its own filing; `base` / `later`: that filing's and the serving filing's prints.
+    - the serving filing prints every resolver element: their sum, signed as the resolver signed them, is the shown value;
+    - it prints none of a one-element claim's element: the shown element is the same printed face line under another name
+      (tag_equivalence.face_successor), never a narrower perimeter (a continuing-operations element replacing the total is
+      not ruled);
+    - never a current subtotal that moved while the balance-sheet total stands (a current / non-current reclassification is
+      read in the filing before it is accepted).
+    Anything else: False, the cell stays judged against the resolver row. Pure."""
+    parts = _signed_parts(claim, resolver_value)
+    if parts is None:
+        return False
+    total_tag = _SUBTOTAL_TOTAL.get(data_point, ("",))[0]
+    if total_tag in later:
+        was = base[total_tag][0] if total_tag in base else base_total
+        now, d = later[total_tag]
+        if was is not None and dc._same_at_precision(now, was, d):
+            mine = [later[t] for t, _ in parts if t in later]
+            if len(mine) != 1 or not dc._same_at_precision(
+                mine[0][0], resolver_value, mine[0][1]
+            ):
+                return False
+    if all(t in later for t, _ in parts):
+        value = sum((s * later[t][0] for t, s in parts), Decimal(0))
+        return dc._same_at_precision(shown, value, min(later[t][1] for t, _ in parts))
+    if len(parts) != 1 or shown_tag not in later:
+        return False
+    old, sign = parts[0]
+    if any(x in shown_tag and x not in old for x in _PERIMETER):
+        return False
+    if teq.face_successor(old, [shown_tag], base_lines, later_lines) != shown_tag:
+        return False
+    value, d = later[shown_tag]
+    return dc._same_at_precision(shown, sign * value, d)
+
+
+def subtotal_total_data_point(data_point: str) -> str:
+    return _SUBTOTAL_TOTAL.get(data_point, ("", ""))[1]
+
+
+def subtotal_total_tag(data_point: str) -> str:
+    return _SUBTOTAL_TOTAL.get(data_point, ("", ""))[0]
 
 
 def fsn_value_ids(conn, copy: AuthoritativeCopy) -> list[int]:

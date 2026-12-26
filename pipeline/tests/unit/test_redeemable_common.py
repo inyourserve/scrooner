@@ -133,3 +133,48 @@ def test_operating_company_with_a_common_member_in_temporary_equity_does_not_fir
     f = [(d, rc.SHARES_TAG, "ClassOfStock=RedeemableClassACommonStock;", D(29874000))]
     assert rc.signal_at(f, "7372", d) is None
     assert rc.signal_at(f, "6770", d)
+
+
+# real ADAC facts, 10-K 0001104659-26-037084, balance-sheet date 2025-12-31: the resolver sums four classes, one of them the
+# redeemable 23,000,000, so the 28,750,000 shown omits nothing (certificate withdrawn 2026-12-25 over this hold)
+D25 = date(2025, 12, 31)
+ADAC_NODES = (
+    "CommonStockSharesOutstanding[ClassOfStock=ClassCommonStockNotSubjectToPossibleRedemption]=0 [R3.htm:30]; "
+    "CommonStockSharesOutstanding[ClassOfStock=ClassCommonStockSubjectToPossibleRedemption]=23000000 [R3.htm:30]; "
+    "CommonStockSharesOutstanding[ClassOfStock=CommonClassB]=5750000 [R3.htm:30] | why: class sum"
+)
+CSTAF_NODES = (
+    "CommonStockSharesOutstanding[ClassOfStock=CommonClassA]=7600000 [R3.htm:1]; "
+    "CommonStockSharesOutstanding[ClassOfStock=CommonClassB]=150000 [R3.htm:2] | why: class sum"
+)
+
+
+def _held(dp, nodes, shown, redeemable, period="2025-12-31"):
+    facts = [(D25, rc.SHARES_TAG, "ClassOfStock=CommonClassA;", D(redeemable))]
+    signals = rc.company_signals({2652: facts}, {2652: "6770"})
+    steps = {
+        ("CSTAF", "shares_outstanding"): [
+            (D25, {"nodes": nodes, "flags": "class_sum", "decision": "component_sum"})
+        ]
+    }
+    row = _cell(dp, period_end=period, shown_value=shown)
+    t100.attach_redeemable_common([row], signals, steps)
+    return "_redeemable_common" in row
+
+
+def test_a_share_count_that_already_adds_the_redeemable_class_is_not_held():
+    assert not _held("shares_outstanding", ADAC_NODES, "28750000.0000", 23000000)
+
+
+def test_the_hold_stays_where_the_sum_omits_the_redeemable_shares():
+    assert _held("shares_outstanding", CSTAF_NODES, "7750000.0000", 2367684)
+    # the redeemable part must be the tagged count, and the parts must add to the number shown
+    assert _held("shares_outstanding", ADAC_NODES, "28750000", 24000000)
+    assert _held("shares_outstanding", ADAC_NODES, "5750000", 23000000)
+    # a class of the same size that is not the redeemable one proves nothing
+    plain = ADAC_NODES.replace(
+        "ClassCommonStockSubjectToPossibleRedemption]", "CommonClassA]"
+    )
+    assert _held("shares_outstanding", plain, "28750000", 23000000)
+    # a per-share figure built on the count stays held (the card's default)
+    assert _held("book_value_per_share", ADAC_NODES, "28750000", 23000000)

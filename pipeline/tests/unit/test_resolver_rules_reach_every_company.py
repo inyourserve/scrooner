@@ -112,6 +112,7 @@ def test_the_plan_puts_behind_companies_in_the_resolver_batch(monkeypatch, capsy
     zero = lambda *a, **k: 0  # noqa: E731
     monkeypatch.setattr(cli.cohort, "resolve", lambda *a: members())
     monkeypatch.setattr(cli.cohort, "retired", dict)
+    monkeypatch.setattr(cli.cohort, "awaiting_first_annual", lambda *a: [])
     for name in (
         "seed_templates",
         "new_filings",
