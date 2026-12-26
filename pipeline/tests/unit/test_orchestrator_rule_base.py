@@ -20,13 +20,14 @@ opt = lambda k: a[a.index(k) + 1] if k in a else None
 def jq(data):
     subprocess.run(["jq", "-r", opt("--jq")], input=json.dumps(data), text=True, check=True)
 if a[0] == "api":
-    jq({"artifacts": state["artifacts"]})
+    skipped = "name=orchestrator-superseded" in a[1]
+    jq({"artifacts": [{"workflow_run": {"id": i}} for i in state["superseded"]] if skipped else state["artifacts"]})
 elif a[:2] == ["run", "download"]:
     os.makedirs(opt("-D"), exist_ok=True)
     open(opt("-D") + "/rules-base.txt", "w").write(state["files"][a[2]] + "\\n")
 elif a[:2] == ["run", "list"]:
     ev = opt("--event")
-    jq([r for r in state["runs"] if ev is None or r["event"] == ev][:1])
+    jq([r for r in state["runs"] if ev is None or r["event"] == ev][: int(opt("--limit"))])
 """
 FAKE_UV = """#!/bin/sh
 echo "$@" > "$UV_ARGS"
@@ -55,6 +56,8 @@ def run(tmp_path):
     g("init", "-q")
     g("config", "user.email", "t@t")
     g("config", "user.name", "t")
+    (repo / "scripts/ci").mkdir(parents=True)
+    shutil.copy(ROOT / "scripts/ci/heavy_job_guard.sh", repo / "scripts/ci")
     shas = []
     for n in range(3):
         g("commit", "-q", "--allow-empty", "-m", str(n))
@@ -65,10 +68,15 @@ def run(tmp_path):
         p.write_text(body)
         p.chmod(0o755)
 
-    def _run(*, artifacts=(), files=None, runs=(), **env):
+    def _run(*, artifacts=(), files=None, runs=(), superseded=(), **env):
         (tmp_path / "state.json").write_text(
             json.dumps(
-                {"artifacts": list(artifacts), "files": files or {}, "runs": list(runs)}
+                {
+                    "artifacts": list(artifacts),
+                    "files": files or {},
+                    "runs": list(runs),
+                    "superseded": list(superseded),
+                }
             )
         )
         (repo / "rules-base.txt").unlink(missing_ok=True)
@@ -88,6 +96,7 @@ def run(tmp_path):
                 "GITHUB_OUTPUT": str(out),
                 "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
                 "REPO": "o/r",
+                "GITHUB_REPOSITORY": "o/r",
                 "RANKS": "1-5000",
                 "SHARDS_IN": "1",
                 "RESOLVER_BATCH": "1",
@@ -112,7 +121,12 @@ def run(tmp_path):
 
 
 def _run_row(sha, event, n):
-    return {"headSha": sha, "event": event, "createdAt": f"2026-12-25T{n:02d}:00:00Z"}
+    return {
+        "databaseId": n,
+        "headSha": sha,
+        "event": event,
+        "createdAt": f"2026-12-25T{n:02d}:00:00Z",
+    }
 
 
 def test_a_later_tickers_run_does_not_move_the_base(run):
@@ -144,3 +158,12 @@ def test_without_an_artifact_only_push_and_scheduled_runs_count(run):
 )
 def test_a_partial_or_dry_run_leaves_no_base_behind(run, env):
     assert run(**env)[1] is None
+
+
+def test_a_superseded_push_run_is_never_the_base(run):
+    full, superseded, _ = run.shas
+    base, _ = run(
+        runs=[_run_row(superseded, "push", 9), _run_row(full, "push", 7)],
+        superseded=[9],
+    )
+    assert base == full

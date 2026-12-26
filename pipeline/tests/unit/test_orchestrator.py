@@ -3,13 +3,17 @@
 
 import itertools
 import json
+import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import psycopg
 import pytest
+from scrooner_pipeline.orchestrator import __main__ as orchestrator_cli
 from scrooner_pipeline.orchestrator import (
+    certify_status,
     cohort,
     planner,
     producers,
@@ -1574,7 +1578,14 @@ def test_a_new_rule_reaches_cells_judged_before_it_existed(lake, monkeypatch, tm
     _cell_proof_table(lake)
     lake.execute("insert into core.company values (3,'333','CCC'),(4,'444','DDD')")
     lake.execute("insert into fsn.filing values (91,'333','c-1')")
-    rec = json.dumps({"rules": {"component_sum_authority": 3}})
+    # recorded at the rule's current version: only the NEW rule may select these cells
+    rec = json.dumps(
+        {
+            "rules": {
+                "component_sum_authority": rules.RULES["component_sum_authority"].version
+            }
+        }
+    )
     for cid, verdict in (
         (1, "DISAGREE"),
         (2, "PROVEN"),
@@ -3177,10 +3188,14 @@ def test_stale_resolve_replans_a_cell_whose_stated_source_kind_the_resolver_drop
     head = "cik,ticker,data_point,period_end,grain,decision,value,flags\n"
     d = tmp_path / "data-team/tags/line_map/resolver"
     d.mkdir(parents=True)
-    for cid, tk, flags in ((1, "AAA", "note_split;filing_read"), (2, "BBB", "text_stated")):
+    for cid, tk, flags in (
+        (1, "AAA", "note_split;filing_read"),
+        (2, "BBB", "text_stated"),
+    ):
         cik = str(cid) * 3
         (d / f"{tk}.csv").write_text(
-            head + f"{cid},{tk},accounts_receivable,2015-12-31,I,mapped,2948000000,{flags}\n"
+            head
+            + f"{cid},{tk},accounts_receivable,2015-12-31,I,mapped,2948000000,{flags}\n"
         )
         lake.execute(
             "insert into analytics.company_data_point_template values (%s,'accounts_receivable',true,'catalog-x')",
@@ -3761,11 +3776,13 @@ def test_awaiting_first_annual_leaves_the_denominator_until_the_first_xbrl_annua
     lake,
 ):
     """A planned company with only 10-Qs in fsn.filing is not in the certification denominator, stays planned, and comes
-    back with no rank-source edit once an annual loads. AAA's annual sits under a predecessor cik (same company_id).
+    back with no rank-source edit once an annual loads. AAA's ONLY annual sits under a predecessor cik (same company_id).
     Mutations: match on cik -> AAA is awaiting; count any form -> 555 is in from the start; have launch_members return
     every member -> the same; nobody re-enters -> the last assert fails."""
     ms = [cohort.Member(1, "AAA", 1, "111"), cohort.Member(2, "EEE", 5, "555")]
     lake.execute("alter table fsn.filing add column company_id bigint")
+    # the fixture's own annual rows are filed under the members' ciks and would hide a cik match
+    lake.execute("delete from fsn.filing")
     lake.execute("insert into core.company values (5,'555','EEE')")
     lake.execute(
         "insert into fsn.filing (id, company_id, cik, accession, form, period) values"
@@ -3778,6 +3795,72 @@ def test_awaiting_first_annual_leaves_the_denominator_until_the_first_xbrl_annua
     )
     assert cohort.awaiting_first_annual(lake, ms) == []
     assert [m.ticker for m in cohort.launch_members(lake, ms)] == ["AAA", "EEE"]
+
+
+def test_certification_count_is_certified_over_the_launch_denominator(
+    lake, tmp_path, monkeypatch, capsys
+):
+    """certified / launch: latest verdict PASS, among launch members only. Mutations: divide by the planned members ->
+    3; count every PASS -> the awaiting EEE counts; take any PASS rather than the latest -> BBB counts; drop the report
+    line -> the report assert fails."""
+    src = tmp_path / "u.csv"
+    src.write_text(
+        "rank,company_id,cik,ticker,excluded\n"
+        "1,1,111,AAA,\n2,2,222,BBB,\n3,5,555,EEE,\n4,6,666,GONE,excluded:dormant: x\n"
+    )
+    monkeypatch.setenv("TOP100_RANK_SOURCE", str(src))
+    reg = tmp_path / certify_status.REGISTRY
+    reg.parent.mkdir(parents=True)
+    reg.write_text(
+        "ticker,date,verdict,coverage_sha256\n"
+        "AAA,2026-12-01,PASS,a\nBBB,2026-12-01,PASS,b\nBBB,2026-12-02,FAIL,c\nEEE,2026-12-01,PASS,d\n"
+        "GONE,2026-12-01,PASS,e\n"
+    )
+    lake.execute("insert into core.company values (5,'555','EEE')")
+    lake.execute("alter table fsn.filing add column company_id bigint")
+    lake.execute("delete from fsn.filing")
+    lake.execute(
+        "insert into fsn.filing (id, company_id, cik, accession) values (900,1,'111','a'),(901,2,'222','b')"
+    )
+    got = cohort.certification_count(lake, tmp_path)
+    assert got == {
+        "certified": 1,
+        "launch": 2,
+        "awaiting_first_annual": 1,
+        "excluded": 1,
+    }
+    monkeypatch.setattr(cohort, "certification_count", lambda conn: got)
+    monkeypatch.setattr(certify_status, "sync", lambda *a: {})
+    assert orchestrator_cli.cmd_report(None, lake) == 0
+    assert (
+        "certified companies: 1 / 2 (launch denominator; awaiting first annual 1, excluded 1)"
+        in capsys.readouterr().out
+    )
+
+
+def test_orchestrator_report_runs_with_only_database_url(
+    conn, isolated_database_url, tmp_path
+):
+    """The report job sets DATABASE_URL and nothing else: no import on its path may build Settings. A subprocess with an
+    empty environment and no .env in its cwd (conftest's placeholder settings hid this). Mutation: import
+    load_verifier_verdicts from mapper.top100_coverage -> pydantic ValidationError, exit 1."""
+    conn.execute(
+        (DB / "migrations/0138_certify_request_status.sql").read_text()
+    )  # certify_status.sync writes it
+    conn.execute("create schema core")
+    conn.execute("create table core.company (id bigint primary key, cik text)")
+    conn.execute("alter table fsn.filing add column company_id bigint")
+    src = Path(__file__).parents[2] / "src"
+    r = subprocess.run(
+        [sys.executable, "-m", "scrooner_pipeline.orchestrator", "report"],
+        cwd=tmp_path,
+        env={"DATABASE_URL": isolated_database_url, "PYTHONPATH": str(src)},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert r.returncode == 0, r.stderr[-3000:]
+    assert "certified companies: 0 / 0 (launch denominator" in r.stdout
 
 
 def test_excluded_by_reason_groups_the_rank_source_and_skips_keep(
@@ -3849,3 +3932,282 @@ def test_failed_first_load_is_retried_a_bounded_number_of_times_then_dead_letter
     assert lake.execute(letter).fetchall() == [(1, 3, False)]
     planner.plan_events(lake)
     assert items(lake, "status='pending'")[0][1] == 1
+
+
+def _plan_on(monkeypatch, url, fake_plan):
+    from scrooner_pipeline.orchestrator import __main__ as cli
+
+    opened = []
+
+    def connect():
+        opened.append(psycopg.connect(url, autocommit=True))
+        return opened[-1]
+
+    monkeypatch.setattr(cli, "connect", connect)
+    monkeypatch.setattr(cli, "cmd_plan", fake_plan)
+    return cli, opened
+
+
+@pytest.mark.parametrize("where", ["planner", "producer", "queue_sync"])
+def test_a_plan_whose_backend_is_terminated_runs_once_more_on_a_new_connection(
+    where, lake, isolated_database_url, monkeypatch, capsys
+):
+    """Run 51834589105: Postgres restarted under the planner (AdminShutdown) and the plan job failed. Mutations: no retry in
+    run_plan -> the planner case raises; let guarded_producer or sync_exception_queue swallow it -> one connection only."""
+    from scrooner_pipeline.certification import exception_queue as eq
+
+    calls = []
+
+    def die(conn):
+        calls.append(1)
+        if len(calls) == 1:
+            lake.execute("select pg_terminate_backend(%s)", (conn.info.backend_pid,))
+        conn.execute("select 1")
+        return {}
+
+    def fake_plan(a, conn):
+        if where == "producer":
+            cli.guarded_producer("p", lambda: die(conn), conn)
+        elif where == "queue_sync":
+            monkeypatch.setattr(eq, "sync", die)
+            cli.sync_exception_queue(conn)
+        else:
+            die(conn)
+        return 0
+
+    cli, opened = _plan_on(monkeypatch, isolated_database_url, fake_plan)
+    assert cli.main(["plan"]) == 0
+    assert len(opened) == 2 and len(calls) == 2
+    assert "::warning title=plan connection lost::" in capsys.readouterr().err
+
+
+def test_a_plan_that_loses_two_connections_fails(
+    lake, isolated_database_url, monkeypatch
+):
+    def fake_plan(a, conn):
+        lake.execute("select pg_terminate_backend(%s)", (conn.info.backend_pid,))
+        conn.execute("select 1")
+
+    cli, opened = _plan_on(monkeypatch, isolated_database_url, fake_plan)
+    with pytest.raises(psycopg.OperationalError):
+        cli.main(["plan"])
+    assert len(opened) == 2
+
+
+def test_a_failed_statement_on_a_live_connection_is_not_retried(
+    lake, isolated_database_url, monkeypatch
+):
+    def fake_plan(a, conn):
+        conn.execute("set statement_timeout = 10")
+        conn.execute("select pg_sleep(1)")
+
+    cli, opened = _plan_on(monkeypatch, isolated_database_url, fake_plan)
+    with pytest.raises(psycopg.errors.QueryCanceled):
+        cli.main(["plan"])
+    assert len(opened) == 1
+
+
+def _plan_job_env() -> str:
+    text = (
+        Path(__file__).parents[3] / ".github/workflows/pipeline-orchestrator.yml"
+    ).read_text()
+    job = text.split("\n  plan:\n", 1)[1].split("\n  resolver:\n", 1)[0]
+    return job.split("\n    env:\n", 1)[1].split("\n    steps:\n", 1)[0]
+
+
+def test_a_settings_error_in_a_producer_fails_the_plan(monkeypatch):
+    """Run 51834589105: the plan job lacked three settings, classify_expectations warned and the plan went on without it."""
+    from pydantic import BaseModel, ValidationError
+
+    from scrooner_pipeline.orchestrator.__main__ import guarded_producer
+
+    class Settings(BaseModel):
+        sec_user_agent: str
+
+    class _Conn:
+        def rollback(self):
+            pass
+
+    with pytest.raises(ValidationError):
+        guarded_producer("classify_expectations", lambda: Settings(), _Conn())
+
+
+def test_the_plan_job_env_declares_every_required_setting(monkeypatch):
+    for name in (
+        "DATABASE_URL",
+        "SUPABASE_URL",
+        "SUPABASE_SERVICE_ROLE_KEY",
+        "SEC_USER_AGENT",
+    ):
+        monkeypatch.setenv(name, os.environ.get(name) or "postgresql://x@localhost/x")
+    from scrooner_pipeline.common.config import Settings
+
+    env = _plan_job_env()
+    missing = [
+        name.upper()
+        for name, f in Settings.model_fields.items()
+        if f.is_required() and f"\n      {name.upper()}: " not in f"\n{env}"
+    ]
+    assert missing == []
+
+
+def test_stale_rule_companies_read_in_chunks_equal_the_one_statement_scan(
+    lake, monkeypatch
+):
+    """Run 51836371897: the single scan of cell_proof hit its 300 s timeout. The chunked reads must give the same sets.
+    Mutations: stop after the first chunk; replace a company set per chunk instead of adding to it; `@>` for `<@`."""
+    lake.execute("create schema if not exists analytics")
+    lake.execute(
+        "create table analytics.cell_proof (id bigserial primary key, company_id bigint, checks jsonb, verdict text)"
+    )
+    lake.execute(
+        "insert into core.company (id, cik) select n, 'c' || n from generate_series(101, 112) n"
+    )
+    current = {"a": 2, "b": 3}
+    records = [
+        {"a": 2, "b": 3},  # current
+        {"a": 2},  # current, a subset
+        {"a": 1, "b": 3},  # a stale
+        {"b": 4},  # b newer than the code
+        {"gone": 1},  # a rule no longer registered
+        {"a": 1, "b": 1},
+        {"a": 2, "b": 3, "old": 1},  # holds every current rule AND a removed one
+        {},
+        ["a"],  # not an object
+        None,
+    ]
+    for n, rec in enumerate(records):
+        for company in (101 + n, 112 - n):
+            lake.execute(
+                "insert into analytics.cell_proof (company_id, checks, verdict) values (%s, %s::jsonb, %s)",
+                (
+                    company,
+                    None if rec is None else json.dumps({"rules": rec}),
+                    "DISAGREE" if n % 3 == 0 else "PROVEN",
+                ),
+            )
+    whole: dict[str, set[str]] = {}
+    for cik, rid in lake.execute(
+        """select distinct c.cik, r.key from analytics.cell_proof p join core.company c on c.id = p.company_id,
+                  jsonb_each_text(p.checks -> 'rules') r
+           where jsonb_typeof(p.checks -> 'rules') = 'object'
+             and r.value::int is distinct from (%s::jsonb ->> r.key)::int""",
+        (json.dumps(current),),
+    ).fetchall():
+        whole.setdefault(rid, set()).add(cik)
+    opened = sorted(
+        r[0]
+        for r in lake.execute(
+            "select distinct c.cik from analytics.cell_proof p join core.company c on c.id = p.company_id "
+            "where p.verdict in ('DISAGREE', 'UNCHECKED')"
+        ).fetchall()
+    )
+    monkeypatch.setattr(planner, "PROOF_CHUNK", 2)
+    usage = planner.ProofRuleUsage(lake, current)
+    assert set(whole) == {"a", "b", "gone", "old"}
+    assert usage.stale() == {k: sorted(v) for k, v in whole.items()}
+    assert usage.open_verdict_companies() == opened and len(opened) > 2
+
+
+def test_db_rule_usage_reads_cell_proof_in_chunks_and_not_at_all_for_a_rules_file(
+    lake, monkeypatch
+):
+    """A '*' rules-file event scanned all of cell_proof in one statement under 120 s. Mutations: drop the RULE_FILE skip;
+    stop after the first chunk; drop the company_tag_map read."""
+    lake.execute("create schema if not exists analytics")
+    lake.execute(
+        "create table analytics.cell_proof (id bigserial primary key, company_id bigint, checks jsonb);"
+        "create table analytics.company_tag_map (company_id bigint, rule_id text);"
+    )
+    lake.execute(
+        "insert into core.company (id, cik) select n, 'c' || n from generate_series(101, 107) n"
+    )
+    for n in range(101, 107):
+        lake.execute(
+            "insert into analytics.cell_proof (company_id, checks) values (%s, %s::jsonb)",
+            (n, json.dumps({"rules": {"perimeter": 1} if n % 2 else {"other": 1}})),
+        )
+    lake.execute(
+        "insert into analytics.company_tag_map values (107, 'perimeter'), (102, 'roles.csv')"
+    )
+    old = """select distinct c.cik from analytics.cell_proof p join core.company c on c.id = p.company_id
+             where p.checks->'rules' ? %s
+             union
+             select distinct c.cik from analytics.company_tag_map m join core.company c on c.id = m.company_id
+             where m.rule_id = %s"""
+    monkeypatch.setattr(planner, "PROOF_CHUNK", 2)
+    seen: list[str] = []
+
+    class Spy:
+        def execute(self, sql, params=None):
+            seen.append(sql)
+            return lake.execute(sql, params)
+
+    usage = planner.DbRuleUsage(Spy())
+    for rule in ("perimeter", "other", "roles.csv", "nobody@1"):
+        same = sorted(r[0] for r in lake.execute(old, (rule, rule)).fetchall()) or None
+        assert usage.companies(rule) == same
+    assert usage.companies("perimeter") == ["c101", "c103", "c105", "c107"]
+    seen.clear()
+    assert usage.companies("roles.csv") == ["c102"]
+    assert usage.companies("extract_families.txt") is None
+    assert not [q for q in seen if "cell_proof" in q]
+
+
+def test_a_failing_plan_events_still_sweeps_and_then_fails_the_plan(
+    lake, monkeypatch, capsys
+):
+    """Mutation: leave plan_events unguarded -> the sweep never runs and no item is queued."""
+    import argparse
+
+    from scrooner_pipeline.orchestrator import __main__ as cli
+
+    monkeypatch.setattr(
+        cohort,
+        "resolve",
+        lambda conn, ranks, root=None: [cohort.Member(1, "AAA", 1, "111")],
+    )
+    monkeypatch.setattr(cli, "sync_exception_queue", lambda conn: {})
+    monkeypatch.setattr(
+        producers, "classify_expectations", lambda *a, **k: {"held": set()}
+    )
+    for name, value in (
+        ("resolver_ready", set()),
+        ("seed_templates", {}),
+        ("proof_rule_versions", (0, {}, set())),
+        ("new_filings", 0),
+        ("first_loads", 0),
+        ("rank_changes", 0),
+        ("display_contract_lag", {}),
+        ("stale_resolves", {}),
+        ("resolver_missing", []),
+        ("resolver_behind", []),
+        ("resolver_waiting", frozenset()),
+        ("resolver_dispatch", ("", "")),
+    ):
+        monkeypatch.setattr(producers, name, lambda *a, _v=value, **k: _v)
+    monkeypatch.setattr(versions, "current", lambda conn, ms: {"111": {"r": 1}})
+
+    def timed_out(conn, *a, **k):
+        conn.execute("set statement_timeout = 10")
+        try:
+            conn.execute("select pg_sleep(1)")
+        finally:
+            conn.execute("set statement_timeout = 0")
+
+    monkeypatch.setattr(planner, "plan_events", timed_out)
+    a = argparse.Namespace(
+        ranks="1-100",
+        tickers="",
+        dry_run=False,
+        shards=8,
+        base=None,
+        head=None,
+        resolver_batch=25,
+    )
+    with pytest.raises(psycopg.errors.QueryCanceled):
+        cli.cmd_plan(a, lake)
+    out = capsys.readouterr()
+    assert json.loads(out.out)["sweep"]["queued"] == 1
+    assert [r[0] for r in items(lake)] == ["111"]
+    assert "::error title=plan_events failed::" in out.err

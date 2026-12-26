@@ -90,6 +90,7 @@ jobs:
     timeout-minutes: 340
     outputs:
       sha: ${{ steps.sha.outputs.sha }}
+      superseded: ${{ steps.wait.outputs.superseded }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -105,17 +106,33 @@ jobs:
           [ -z "$TICKERS" ] || printf '%s' "$TICKERS" | grep -Eq '^[A-Za-z0-9.,-]+$' || { echo "::error::bad tickers"; exit 1; }
           printf '%s' "$LABEL" | grep -Eq '^[A-Za-z0-9@+._-]{1,60}$' || { echo "::error::bad label"; exit 1; }
           [ "$WALL" -le 330 ] || { echo "::error::wall_clock_minutes at most 330"; exit 1; }
-      - env:
+      - id: wait
+        env:
           GH_TOKEN: ${{ github.token }}
           HEAVY_GUARD_SELF: pipeline-orchestrator.yml
           HEAVY_GUARD_IGNORE: ${{ env.IGNORE_BULK }}
+          # only a push run gives way to a newer push run; dispatched (tickers) and scheduled runs never do
+          HEAVY_GUARD_SUPERSEDE_EVENT: ${{ github.event_name == 'push' && 'push' || '' }}
         run: |
-          scripts/ci/heavy_job_guard.sh wait-for-turn pipeline-orchestrator.yml 330
+          # also behind every earlier resolver refresh or re-diff: stage 3 never loads a half-written resolver file
+          scripts/ci/heavy_job_guard.sh wait-for-turn pipeline-orchestrator.yml 330 resolver-data-refresh.yml resolver-rediff.yml
+          if grep -qx 'superseded=true' "$GITHUB_OUTPUT"; then
+            echo "superseded by a newer push run: no work" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "$GITHUB_SHA" > superseded.txt
+            exit 0
+          fi
           scripts/ci/heavy_job_guard.sh wait-for-write 330
           scripts/ci/heavy_job_guard.sh wait-for-idle 330 top100-flow.yml pipeline-refresh.yml pipeline-recompute.yml pipeline-cells-load.yml pipeline-cells-proof.yml
+      # marks a green run that planned nothing, so no later plan takes its head as a diff base (last-planned-run)
+      - uses: actions/upload-artifact@v4
+        if: steps.wait.outputs.superseded == 'true'
+        with:
+          name: orchestrator-superseded
+          path: superseded.txt
       # resolved after the waits, then used by every job below: the run's jobs cannot run different code
       - name: Resolve the one sha this run uses
         id: sha
+        if: steps.wait.outputs.superseded != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -124,7 +141,7 @@ jobs:
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "code for every job of this run: $SHA" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: CI is green for this code (before any production write)
-        if: inputs.dry_run != true
+        if: inputs.dry_run != true && steps.wait.outputs.superseded != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci/heavy_job_guard.sh require-green "${{ steps.sha.outputs.sha }}"
@@ -132,6 +149,7 @@ jobs:
   plan:
     name: Events, planner, daily sweep
     needs: wait-for-fsn-write
+    if: needs.wait-for-fsn-write.outputs.superseded != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     outputs:
@@ -172,7 +190,7 @@ jobs:
         run: |
           set -euo pipefail  # a crashed plan must fail the job: `OUT=$(plan | tail -1)` hid a traceback and the run went on with pending=""
           # diff base for rule events: the head of the last successful run of this workflow (a replaced run is covered by the next)
-          BASE=$(gh run list --repo "$REPO" --workflow pipeline-orchestrator.yml --status success --limit 1 --json headSha --jq '.[0].headSha // ""')
+          BASE=$(scripts/ci/heavy_job_guard.sh last-planned-run | cut -d' ' -f2)
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then BASE="${BEFORE_SHA:-}"; fi
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then BASE=""; fi
           HEAD=$(git rev-parse HEAD)
@@ -184,7 +202,7 @@ jobs:
             gh run download "$PREV" --repo "$REPO" -n orchestrator-rules-base -D "$RUNNER_TEMP/rules-base-prev"
             RULE_BASE=$(cat "$RUNNER_TEMP/rules-base-prev/rules-base.txt")
           else
-            RULE_BASE=$(for e in push schedule; do gh run list --repo "$REPO" --workflow pipeline-orchestrator.yml --status success --event "$e" --limit 1 --json headSha,createdAt --jq '.[] | .createdAt + " " + .headSha'; done | sort | tail -1 | cut -d' ' -f2)
+            RULE_BASE=$(for e in push schedule; do scripts/ci/heavy_job_guard.sh last-planned-run "$e"; done | sort | tail -1 | cut -d' ' -f2)
           fi
           if [ -z "$RULE_BASE" ] || ! git cat-file -e "$RULE_BASE^{commit}" 2>/dev/null; then RULE_BASE="$BASE"; fi
           # canary gate (SYSTEMS.md #20, ported from top100-auto-trigger): snapshot the 10 canaries' state on main BEFORE any work

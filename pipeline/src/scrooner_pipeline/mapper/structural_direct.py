@@ -1530,7 +1530,13 @@ def keep_precise_cells(
             "select t.tag, v.id, v.value, f.id, f.filed from fsn.value v join fsn.tag t on t.id = v.tag_id "
             "join fsn.filing f on f.id = v.filing_id where f.accession = %s and t.tag = any(%s) and v.dim_id = 0 "
             "and v.coreg = '' and v.iprx = 0 and v.value is not null and v.qtrs = %s and v.ddate between %s and %s",
-            (fine, tags, c["_restate"][3], end - timedelta(days=16), end + timedelta(days=16)),
+            (
+                fine,
+                tags,
+                c["_restate"][3],
+                end - timedelta(days=16),
+                end + timedelta(days=16),
+            ),
         ).fetchall()
         by_tag = {t: (vid, val, fid, fd) for t, vid, val, fid, fd in got}
         if set(by_tag) != set(tags):
@@ -1544,7 +1550,10 @@ def keep_precise_cells(
         _vid, _val, fid, fd = by_tag[tags[0]]
         meta.setdefault(fine, (-fid, fd, None, None))
         for r in stats.get("resolver_values", []):
-            if (r["canonical_concept_id"], r["period_id"]) == (c["canonical_concept_id"], c["period_id"]):
+            if (r["canonical_concept_id"], r["period_id"]) == (
+                c["canonical_concept_id"],
+                c["period_id"],
+            ):
                 r.update(value=value, accession=fine, filed=meta[fine][1])
         c.update(
             value=value,

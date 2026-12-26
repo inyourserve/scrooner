@@ -94,6 +94,7 @@ def filing_places(
 ) -> dict[K, Place]:
     """key -> Place, from key -> (form, period_of_report, own order). The original of an amendment is the earliest
     filing of the base form with the same period of report; none known: the amendment keeps its own order."""
+
     def month(por: date | None) -> tuple | None:
         # fsn.filing.period is rounded to a month end, core.filing.period_of_report is exact: one key for both
         near = por + timedelta(days=15) if por else None
@@ -114,9 +115,7 @@ def filing_places(
     return out
 
 
-def original_order_sql(
-    alias: str, table: str, order_col: str, period_col: str
-) -> str:
+def original_order_sql(alias: str, table: str, order_col: str, period_col: str) -> str:
     """SQL for the first element of a Place (the same rule as filing_places): `alias` is the filing's row of `table`."""
     return (
         f"coalesce((select min(o.{order_col}) from {table} o where right({alias}.form, 2) = '/A' "
