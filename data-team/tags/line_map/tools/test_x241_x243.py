@@ -435,6 +435,12 @@ def test_x243_what_cannot_be_told_is_held():
     assert run(g, plain)['value'] == D(100 * M)
 
 
+def test_x243_a_debt_cost_line_is_no_da_line():
+    names = ra.resolve_cf._cell_rules().da_line_names_impairment
+    assert not names('Amortization and write-off of debt issuance costs', 'AmortizationOfFinancingCosts')   # WTI
+    assert names('Depreciation, amortization of debt costs and impairment', 'x') and names('Impairment and amortization of intangible assets', 'x')
+
+
 # ---- the same guard on a statement-line cell
 CG16_TAG, CG16_LB = 'DepreciationDepletionAmortizationAndImpairment', 'Depreciation, amortization, and impairment'
 

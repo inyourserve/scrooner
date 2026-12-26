@@ -722,11 +722,16 @@ X243_IMPAIRMENT = "da_impairment_in_line"
 X243_UNVERIFIED = "x243_impairment_unverified"
 _DA_WORD = re.compile(r"(?i)depreciation|depletion|amorti[sz]ation")
 _IMPAIRMENT_WORD = re.compile(r"(?i)impair|write[- ]?(down|off)")
+_ASSET_WORD = re.compile(r"(?i)depreciation|depletion|intangible")
+_DEBT_WORD = re.compile(r"(?i)debt|financing|loan")
 
 
 def da_line_names_impairment(label: str | None, tag: str | None) -> bool:
     """True for a D&A line whose printed label or element name also names impairment or a write-down."""
     words = f"{label or ''} {tag or ''}"
+    # the amortization and write-off of debt costs is not a D&A line (WTI); one naming depreciation or intangibles always is
+    if _DEBT_WORD.search(words) and not _ASSET_WORD.search(words):
+        return False
     return bool(_DA_WORD.search(words) and _IMPAIRMENT_WORD.search(words))
 
 
