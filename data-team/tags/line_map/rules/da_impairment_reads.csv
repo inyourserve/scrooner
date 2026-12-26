@@ -1,0 +1,3 @@
+cik,period_end,claim,kind,total,accession,quote
+0001748790,2020-06-30,651600000,total,607200000,0001748790-20-000025,"selected data 'Depreciation and amortization 607.2'; segment note 'Total depreciation and amortization 607.2' (402.8 + 204.4); .runs/2026-12-26-da-impairment-verify.md"
+0000737758,2016-10-31,64097000,nil,,0001047469-16-017295,"Note 1: 'the company did not have any impairment losses of other long-lived assets' for fiscal 2016; .runs/2026-12-26-x243-verifier-2cells.md"
