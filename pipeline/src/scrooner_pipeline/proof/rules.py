@@ -161,12 +161,12 @@ RULES: dict[str, Rule] = {
         Rule("unit_scale", 1, check_keys=("unit_scale",)),
         Rule(
             "component_parts",
-            5,  # 5: guard A, calc_does_not_tie (Ritwik 2026-12-26)
+            6,  # 6: guard A reason split, calc_child_missing / calc_does_not_tie (Ritwik 2026-12-26)
             check_keys=("component_parts",),
             owners=(
                 "proof/prove.py:prove_component",
                 "proof/prove.py:sign_judged_elsewhere",
-                "proof/prove.py:calc_does_not_tie",
+                "proof/prove.py:untied_parents",
                 "proof/prove.py:_arcs_add_up",
                 "proof/filing_signs.py:base_name",
                 "proof/filing_signs.py:_is_interest",

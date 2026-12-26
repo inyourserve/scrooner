@@ -12,7 +12,7 @@ part is unsigned and the cell cannot be PROVEN.
 
 The sum is the coefficient times the value AS TAGGED: the coefficient never comes from the fact's sign, but the sum
 does rest on it. A filer that tags an expense negative and also gives it a -1 weight flips the part;
-prove.calc_does_not_tie catches that where the part's parent total is printed and no longer adds up. Pure.
+prove.untied_parents catches that where the part's parent total is printed and no longer adds up. Pure.
 """
 
 from __future__ import annotations

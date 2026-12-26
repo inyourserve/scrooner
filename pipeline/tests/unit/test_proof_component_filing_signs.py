@@ -303,4 +303,19 @@ def test_a_part_tagged_with_the_wrong_sign_is_not_proven_where_the_calc_does_not
     p = _prove(cell, _sga_under_operating_income(ga, operating_income))
     assert p.verdict == verdict, p.reason_text
     if verdict == UNCHECKED:
-        assert p.reason_text.startswith("calc_does_not_tie")
+        assert p.reason_text.startswith("calc_does_not_tie:")
+        assert p.checks["calc_tie"]["why"] == "calc_does_not_tie"
+
+
+def test_a_total_whose_calc_child_has_no_value_is_a_data_gap_not_a_sign_error():
+    st = _sga_under_operating_income(50, 350)
+    del st.num[("GrossProfit", date(2023, 12, 31), 4)]
+    cell = _shown("2023", 150, "a", None, tuple((1, t) for t in SGA), "sga_expense")
+    p = _prove(cell, st)
+    assert p.verdict == UNCHECKED
+    assert p.reason_text.startswith("calc_child_missing:")
+    assert p.checks["calc_tie"] == {
+        "status": "n/a",
+        "why": "calc_child_missing",
+        "parents": ["OperatingIncomeLoss"],
+    }

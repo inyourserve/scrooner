@@ -220,6 +220,9 @@ SHARE_COUNTS = {
 }
 # claim statements with no printed face statement: a note (UN) or the cover/parenthetical (CP)
 NOTE_STMTS = frozenset({"UN", "CP", "NOTE"})
+# guard A (Ritwik 2026-12-26): the two reasons a part's calc parent does not confirm it; neither is PROVEN
+CALC_DOES_NOT_TIE = "calc_does_not_tie"
+CALC_CHILD_MISSING = "calc_child_missing"
 # dei cover facts: dated after the balance sheet, never the balance-sheet-date shares outstanding
 # (Dhairya shares ruling 2026-11-12; audit R12)
 DEI_COVER_TAGS = frozenset({"EntityCommonStockSharesOutstanding"})
@@ -1381,32 +1384,44 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
         signed = [  # plain face or note facts with a sign; a member or instance amount has no calc parent to tie
             b for t, b, v in values if v != 0 and t == b and b in signs
         ]
-        untied = calc_does_not_tie(
+        untied = untied_parents(
             structure, signed, ddate, qtrs, cls, shown.presentation_scale
         )
         if untied:
+            # a failing sum with every child present goes to sign review, whatever else is only missing a value
+            why = (
+                CALC_DOES_NOT_TIE
+                if CALC_DOES_NOT_TIE in untied.values()
+                else CALC_CHILD_MISSING
+            )
+            parents = sorted(k for k, v in untied.items() if v == why)
             p.verdict = UNCHECKED
-            p.checks["calc_tie"] = {"status": "n/a", "does_not_tie": untied}
-            p.reason_text = (
-                f"calc_does_not_tie: the calculation of {untied} in {structure.adsh} does not add up to its printed "
-                "value, so a part may be tagged with the wrong sign"
+            p.checks["calc_tie"] = {"status": "n/a", "why": why, "parents": parents}
+            p.reason_text = f"{why}: " + (
+                f"the calculation of {parents} in {structure.adsh} does not add up to its printed value with every "
+                "child present, so a part may be tagged with the wrong sign"
+                if why == CALC_DOES_NOT_TIE
+                else f"a calculation child of {parents} in {structure.adsh} has no stored value for the column, so the "
+                "tie cannot be judged"
             )
     return p
 
 
-def calc_does_not_tie(
+def untied_parents(
     structure: FilingStructure,
     tags: list[str],
     ddate: date,
     qtrs: int,
     cls: str,
     scale: int,
-) -> list[str]:
+) -> dict[str, str]:
     """Calc parents of the signed parts that the filing prints a value for but whose own arcs do not add up to it,
-    within half a unit of each figure's printed precision. A filer that tags an expense negative under a -1 weight
-    flips the part, and only its parent's total shows it. A parent with no value for the column ties nothing. With
-    several roles, one role that holds the part and adds up is enough. Pure."""
-    bad: set[str] = set()
+    within half a unit of each figure's printed precision, each with why. CALC_CHILD_MISSING: every such role has a
+    child with no stored value, so the tie cannot be judged (a data gap: extract/loader backlog). CALC_DOES_NOT_TIE:
+    a role has every child and still fails (a filer may tag an expense negative under a -1 weight, which flips the
+    part: sign review). A parent with no value for the column ties nothing. With several roles, one role that holds the
+    part and adds up is enough. Pure."""
+    bad: dict[str, str] = {}
     for tag in tags:
         for parent in structure.calc_parents.get(tag, ()):
             total = find_value(structure, parent, ddate, qtrs, cls)
@@ -1417,12 +1432,23 @@ def calc_does_not_tie(
                 for arcs in structure.calc_groups.get(parent, {}).values()
                 if any(child == tag for child, _neg in arcs)
             ] or [structure.calc_children.get(parent, [])]
-            if not any(
+            if any(
                 _arcs_add_up(structure, total, arcs, ddate, qtrs, cls, scale)
                 for arcs in roles
             ):
-                bad.add(parent)
-    return sorted(bad)
+                continue
+            complete = any(
+                all(
+                    find_value(structure, child, ddate, qtrs, cls) is not None
+                    for child, _neg in arcs
+                )
+                for arcs in roles
+            )
+            if complete or bad.get(parent) == CALC_DOES_NOT_TIE:
+                bad[parent] = CALC_DOES_NOT_TIE
+            else:
+                bad[parent] = CALC_CHILD_MISSING
+    return bad
 
 
 def _arcs_add_up(
