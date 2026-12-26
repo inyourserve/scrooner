@@ -2917,7 +2917,9 @@ def demote_untied_class_sums(rows: list[dict[str, Any]]) -> None:
     for r in rows:
         if r.get("class") == "PROVEN" and r.get("_badge") == CLASS_SUM_BADGE:
             r["class"], r["reason_code"] = "DERIVED", DERIVED_CODE
-            r["reason"] = "sum of the printed class counts; no printed all-class total to tie it to"
+            r["reason"] = (
+                "sum of the printed class counts; no printed all-class total to tie it to"
+            )
 
 
 # A derived badge carries its parts (approver FAIL LLY 2026-11-29: 11 shares_outstanding cells badged
@@ -3316,17 +3318,25 @@ def attach_temp_equity_short(
     temporary equity and whose shown count does not hold those shares (gated by the face, never by SIC). Pure, in place."""
     for r in rows:
         by = face.get(r["company_id"])
-        if not by or rcom.base_name(r.get("data_point")) != "shares_outstanding" or not r.get("shown_value"):
+        if (
+            not by
+            or rcom.base_name(r.get("data_point")) != "shares_outstanding"
+            or not r.get("shown_value")
+        ):
             continue
         try:
             d = date.fromisoformat(str(r["period_end"]))
         except ValueError:
             continue
         sig = by.get((r.get("accession"), d))
-        if sig is None or not rcom.is_short(sig, Decimal(r["shown_value"]), _claim_parts(r, steps or {})):
+        if sig is None or not rcom.is_short(
+            sig, Decimal(r["shown_value"]), _claim_parts(r, steps or {})
+        ):
             continue
         reason, label = (
-            (rcom.UNTAGGED_REASON, rcom.UNTAGGED_LABEL) if sig.shares is None else (rcom.REASON, rcom.LABEL)
+            (rcom.UNTAGGED_REASON, rcom.UNTAGGED_LABEL)
+            if sig.shares is None
+            else (rcom.REASON, rcom.LABEL)
         )
         r["_temp_equity_short"] = (reason, f"{label}: {sig}")
 
@@ -3342,7 +3352,10 @@ def hold_redeemable_common(r: dict[str, Any]) -> None:
         or r.get("_stated_zero")
     ):
         r["class"] = "HELD"
-        r["reason_code"], r["reason"] = short or (rcom.REASON, f"{rcom.LABEL}: {r['_redeemable_common']}")
+        r["reason_code"], r["reason"] = short or (
+            rcom.REASON,
+            f"{rcom.LABEL}: {r['_redeemable_common']}",
+        )
         r["_stated_zero"] = False
 
 

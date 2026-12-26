@@ -63,10 +63,18 @@ _NOT_REDEEMABLE_MEMBER = re.compile(r"notsubject|nonredeem", re.IGNORECASE)
 
 # The balance-sheet face line of the redeemable common shares (one copy: the resolver's share sum and the display hold).
 # 'Class A ordinary shares subject to possible redemption, 17,250,000 shares ...'
-REDEEMABLE_LINE = re.compile(r'(?i)^(?!.*\bpreferred\b)(?=.*\b(?:class a|ordinary shares?|common stock|common shares?)\b).*\bsubject to (?:possible )?redemption\b')
-COMBINED_LINE = re.compile(r'(?i)\b(?:and|including)\b[^,;]*\b(?:deficit|equity|liabilit|preferred)|\bnot subject\b|\btotal\b')
-COMMON_LABEL = re.compile(r'(?i)\b(?:class [a-z]|ordinary shares?|common stock|common shares?)\b')
-NOT_COMMON = re.compile(r'(?i)preferred|preference|convertible|series|warrant|noncontrolling|non-controlling|debt|\bnotes?\b|\bunits?\b|mezzanine')
+REDEEMABLE_LINE = re.compile(
+    r"(?i)^(?!.*\bpreferred\b)(?=.*\b(?:class a|ordinary shares?|common stock|common shares?)\b).*\bsubject to (?:possible )?redemption\b"
+)
+COMBINED_LINE = re.compile(
+    r"(?i)\b(?:and|including)\b[^,;]*\b(?:deficit|equity|liabilit|preferred)|\bnot subject\b|\btotal\b"
+)
+COMMON_LABEL = re.compile(
+    r"(?i)\b(?:class [a-z]|ordinary shares?|common stock|common shares?)\b"
+)
+NOT_COMMON = re.compile(
+    r"(?i)preferred|preference|convertible|series|warrant|noncontrolling|non-controlling|debt|\bnotes?\b|\bunits?\b|mezzanine"
+)
 UNTAGGED_REASON = "temp_equity_shares_untagged"
 UNTAGGED_LABEL = "The balance sheet prints redeemable common shares in temporary equity and tags no count of them; the count without them is not served"
 
@@ -78,7 +86,11 @@ def is_redeemable_common_line(tag: str, label: str) -> bool:
         return False
     return bool(
         REDEEMABLE_LINE.search(label)
-        or (tag.startswith("TemporaryEquity") and COMMON_LABEL.search(label) and not NOT_COMMON.search(label))
+        or (
+            tag.startswith("TemporaryEquity")
+            and COMMON_LABEL.search(label)
+            and not NOT_COMMON.search(label)
+        )
     )
 
 
@@ -145,7 +157,9 @@ def signal_at(facts: Iterable[Fact], sic: str | None, d: date) -> str | None:
             once[(tag, seg)] = max(once.get((tag, seg), val), val)
     shares_undim = Decimal(0)
     shares_pref = Decimal(0)
-    common: set[Decimal] = set()  # one count filed under two member names is one count (HVMC 23,000,000)
+    common: set[Decimal] = (
+        set()
+    )  # one count filed under two member names is one count (HVMC 23,000,000)
     amount = Decimal(0)
     for (tag, seg), val in once.items():
         if tag == SHARES_TAG:
@@ -245,21 +259,33 @@ where l.filing_id = any(%(fids)s) and l.stmt = 'BS' and not l.inpth and l.plabel
 
 
 def face_signals(
-    lines: Iterable[tuple[Any, date, str, str]], facts: Iterable[tuple[Any, date, str, str, Decimal]]
+    lines: Iterable[tuple[Any, date, str, str]],
+    facts: Iterable[tuple[Any, date, str, str, Decimal]],
 ) -> dict[tuple[Any, date], Signal]:
     """(filing, column date) -> Signal for every column whose face prints redeemable common on a line of its own with an
     amount; `.shares` is the filing's tagged common TemporaryEquitySharesOutstanding there, None when it tags none. No SIC
     and no cover count (its date differs). `lines`: (filing, date, tag, label); `facts`: (filing, date, tag, segments,
     value). Pure."""
-    own = {(f, d) for f, d, tag, label in lines if is_redeemable_common_line(tag, label)}
+    own = {
+        (f, d) for f, d, tag, label in lines if is_redeemable_common_line(tag, label)
+    }
     counts: dict[tuple[Any, date], set[Decimal]] = defaultdict(set)
     for f, d, tag, seg, val in facts:
-        if tag == SHARES_TAG and val and val > 0 and not NOT_COMMON.search(seg.replace("ClassOfStock=", "")):
+        if (
+            tag == SHARES_TAG
+            and val
+            and val > 0
+            and not NOT_COMMON.search(seg.replace("ClassOfStock=", ""))
+        ):
             counts[(f, d)].add(val)
     out = {}
     for key in own:
-        n = max(counts[key]) if counts.get(key) else None  # the largest: two member names can carry one count
-        text = f"redeemable common line on the face at {key[1]}" + ("" if n is None else f", {n:,} shares tagged")
+        n = (
+            max(counts[key]) if counts.get(key) else None
+        )  # the largest: two member names can carry one count
+        text = f"redeemable common line on the face at {key[1]}" + (
+            "" if n is None else f", {n:,} shares tagged"
+        )
         out[key] = Signal(text, n)
     return out
 
@@ -283,12 +309,20 @@ def load_face_signals(
     for i in range(0, len(ids), chunk):
         owner = {
             f.id: (f.company_id, f.accession)
-            for f in company_filings(conn, ids[i : i + chunk], source="fsn", forms=PERIODIC_FORMS, min_period=FIRST_DATE)
+            for f in company_filings(
+                conn,
+                ids[i : i + chunk],
+                source="fsn",
+                forms=PERIODIC_FORMS,
+                min_period=FIRST_DATE,
+            )
         }
         if not owner:
             continue
         lines = conn.execute(FACE_SQL, {"fids": list(owner)}).fetchall()
-        hit = sorted({row[0] for row in lines if is_redeemable_common_line(row[2], row[3])})
+        hit = sorted(
+            {row[0] for row in lines if is_redeemable_common_line(row[2], row[3])}
+        )
         if not hit:
             continue
         facts = conn.execute(FACTS_SQL, {"fids": hit, "tags": [SHARES_TAG]}).fetchall()
