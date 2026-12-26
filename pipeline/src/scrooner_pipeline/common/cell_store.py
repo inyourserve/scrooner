@@ -525,7 +525,9 @@ def sync_held_prints(
         for k, acc, why in held
     }
 
-    def record(key: CellKey, acc: str, why: str, rule_id: str, state: str) -> int:
+    def record(
+        key: CellKey, acc: str, why: str, rule_id: str, state: str
+    ) -> int | None:
         return append_evidence(
             conn,
             EvidenceRecord(

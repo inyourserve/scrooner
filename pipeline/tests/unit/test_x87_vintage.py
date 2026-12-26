@@ -10,6 +10,7 @@ from scrooner_pipeline.common.authority import (
     FaceIndex,
     precise_print,
     filing_places,
+    line_label,
     rounding_tolerance,
 )
 from scrooner_pipeline.mapper import company_tag_map as ctm
@@ -486,3 +487,106 @@ def test_a_total_that_does_not_foot_its_parts_is_held_5773():
     ix.values.pop(("K20", b))
     ix._by_acc = None
     assert _served(ix, total, "BS", None, end, "instant") == ("K20", 31560781)
+
+
+def test_a_tag_moved_to_the_total_line_is_not_a_later_print_of_the_line_639():
+    # IEH FY ended 2022-03: all three filings print "Other income" 2,214,030 and the total 2,214,421; the FY2023 10-K
+    # moved OtherNonoperatingIncomeExpense onto the total
+    end = date(2022, 3, 31)
+    filings = [
+        ("K22", "10-K", end, date(2023, 6, 22)),
+        ("K23", "10-K", date(2023, 3, 31), date(2023, 10, 6)),
+    ]
+    moved, old = "OtherNonoperatingIncomeExpense", "OtherNonoperatingIncome"
+    values = {
+        ("K22", moved): {(end, 4): 2214030},
+        ("K23", moved): {(end, 4): 2214421},
+        ("K23", old): {(end, 4): 2214030},
+    }
+    ix = _f2(moved, filings, values, 4, end, "IS")
+    ix.labels = {
+        ("K22", moved): {line_label("Other income (a)")},
+        ("K23", old): {line_label("Other income")},
+        ("K23", moved): {line_label("Total other income (expense), net")},
+    }
+    start = date(2021, 4, 1)
+    assert _served(ix, moved, "IS", start, end, "duration") == ("K22", 2214030)
+    # the same label on the same line is a restatement and stands
+    ix.labels[("K23", moved)] = {line_label("Other income")}
+    assert _served(ix, moved, "IS", start, end, "duration") == ("K23", 2214421)
+
+
+def test_footing_ignores_a_single_child_role_5374():
+    end = date(2021, 12, 31)
+    filings = [
+        ("K21", "10-K", end, date(2022, 3, 30)),
+        ("K22", "10-K", date(2022, 12, 31), date(2023, 3, 8)),
+    ]
+    total, parts = "LiabilitiesCurrent", [f"Part{n}" for n in range(3)]
+    lease = "OperatingLeaseLiabilityCurrent"
+    values = {
+        ("K21", total): {(end, 0): 168936},
+        ("K22", total): {(end, 0): 169448},
+        ("K21", lease): {(end, 0): 9},
+    }
+    for p, v in zip(parts, (100000, 60000, 8936)):
+        values[("K21", p)] = {(end, 0): v}
+    ix = _f2(total, filings[:1] + filings[1:], values, 0, end, "BS")
+    roles = {1: [(p, Decimal(1)) for p in parts], 2: [(lease, Decimal(1))]}
+    # the face role foots; the revision table's one-child role does not count
+    roles_without_a_part = {1: [(p, Decimal(1)) for p in [*parts, "Unprinted"]]}
+    # Trulieve's own shape: the face role has a part the column leaves blank, and a note table rolls up fewer parts
+    values[("K21", "Blank")] = {(date(2020, 12, 31), 0): 5}
+    ix = _f2(total, filings, values, 0, end, "BS")
+    blank = {1: [(p, Decimal(1)) for p in [*parts, "Blank"]]}
+    note = {3: [(p, Decimal(1)) for p in parts[:2]]}
+    for calc in (roles, roles_without_a_part | {2: roles[2]}, blank | note):
+        ix.calc = {("K21", total): calc}
+        assert ix.does_not_tie([total], None, end, "instant") == {}
+    # a face role that cannot be judged (a blank part, the rest short) is not overruled by a narrower note role
+    ix.values[("K21", parts[-1])].pop((end, 0))
+    ix._by_acc = None
+    ix.calc = {("K21", total): blank | note}
+    assert ix.does_not_tie([total], None, end, "instant") == {}
+
+
+def _cash(filings):
+    """accession, form, period, filed, value at 2021-12-31, the balance-sheet columns the filing presents."""
+    end, tag = date(2021, 12, 31), "CashAndCashEquivalentsAtCarryingValue"
+    values, prints = {}, {}
+    for acc, _f, por, _d, value, columns in filings:
+        values[(acc, tag)] = {(end, 0): (Decimal(value), 0, 0, False)}
+        values[(acc, "Assets")] = {(d, 0): (Decimal(1), 0, 0, False) for d in columns}
+        prints[(acc, tag)] = [("BS", end, 0), ("BS", por, 0)]
+        prints[(acc, "Assets")] = [("BS", d, 0) for d in columns]
+    return FaceIndex(
+        filings={a: (f, p, (d, 0.0)) for a, f, p, d, _v, _c in filings},
+        prints=prints,
+        values=values,
+    ), (end, tag)
+
+
+def test_the_latest_balance_sheet_print_of_cash_is_served_5374():
+    y21, y22 = date(2021, 12, 31), date(2022, 12, 31)
+    ix, (end, tag) = _cash(
+        [
+            ("K21", "10-K", y21, date(2022, 3, 30), 230646000, [y21]),
+            ("K22", "10-K", y22, date(2023, 3, 8), 230085000, [y22, y21]),
+        ]
+    )
+    assert ix.statement_filing("BS", None, end, "instant", [tag]) == "K22"
+
+
+def test_a_reconciliation_print_never_displaces_the_face_print():
+    y21, q2 = date(2021, 12, 31), date(2022, 6, 30)
+    # the later report's balance sheet presents only its quarter end; its cash-flow reconciliation gives 2021-12-31
+    rows = [
+        ("K21", "10-K", y21, date(2022, 3, 30), 230646000, [y21]),
+        ("Q2", "10-Q", q2, date(2022, 8, 10), 226631000, [q2]),
+    ]
+    ix, (end, tag) = _cash(rows)
+    assert ix.statement_filing("BS", None, end, "instant", [tag]) == "K21"
+    assert ix.figure("Q2", [tag], None, end, "instant") is None
+    # the same report presenting the column is a face print and wins as usual
+    ix, _ = _cash([rows[0], (*rows[1][:5], [q2, y21])])
+    assert ix.statement_filing("BS", None, end, "instant", [tag]) == "Q2"

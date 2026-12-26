@@ -266,6 +266,17 @@ def face_value_dim_sql(alias: str) -> str:
     )
 
 
+# The totals that show which columns a filing's balance sheet presents (the status view's anchor, display_cert).
+BALANCE_ANCHORS = ("Assets", "LiabilitiesAndStockholdersEquity")
+
+
+def line_label(label: str | None) -> str:
+    """A face label for comparing one line across filings: no footnote marks, parentheticals, punctuation or case."""
+    return " ".join(
+        re.findall(r"[a-z]+", re.sub(r"\([^)]*\)", " ", (label or "").lower()))
+    )
+
+
 def precise_print(prints: list[tuple[Decimal, int | None, int, bool]]) -> int:
     """Index of the print to serve among one line's prints of one column, latest first, each (value, decimals, calc
     children, restatement label). The latest wins unless an earlier, finer print differs from it only by the later
@@ -402,6 +413,8 @@ class FaceIndex:
     _columns: dict[str, dict[tuple[date, int], set[str]]] | None = field(
         default=None, repr=False, compare=False
     )
+    # (accession, tag) -> the normalised labels of the tag's face lines (line_label)
+    labels: dict[tuple[str, str], set[str]] = field(default_factory=dict)
     # accession -> column date -> the equity statement's common-stock share balance (a dimensioned fact)
     equity_shares: dict[str, dict[date, Decimal]] = field(default_factory=dict)
     # (accession, total tag) -> calc role -> [(part tag, weight)], the filing's own calculation linkbase
@@ -603,7 +616,7 @@ class FaceIndex:
             if tag in tags:
                 for column, print_ in cols.items():
                     columns.setdefault(tag, {}).setdefault(column, {})[acc] = print_[0]
-        out = []
+        out: list[tuple[str, Any, str, str]] = []
         for tag, by_column in columns.items():
             for (ddate, qtrs), prints in by_column.items():
                 if len(set(prints.values())) < 2:
@@ -624,6 +637,8 @@ class FaceIndex:
         columns = self.values.get((acc, tag), {})
         if not self._foots(acc, tag, ddate, qtrs):
             return "the column does not foot: the total differs from the parts the filing's calc linkbase gives it"
+        if self._tag_moved(acc, tag, ddate, qtrs, others):
+            return "the tag sits on another line here; the line it named still prints the earlier figure"
         if tag.startswith("EarningsPerShare") and value:
             profit = next(
                 (p for t in PROFIT_TAGS if (p := self.values.get((acc, t)))), {}
@@ -704,26 +719,82 @@ class FaceIndex:
     def _column_print(self, accession, tag, start, end, period_type):
         for (d, q), print_ in self.values.get((accession, tag), {}).items():
             if column_matches(d, q, start, end, period_type):
-                return print_
+                return None if self._off_balance_sheet(accession, tag, d, q) else print_
         return None
 
+    def _balance_columns(self, accession: str) -> set[date]:
+        """The instants the filing's balance sheet presents (empty: unknown, no anchor total is indexed)."""
+        return {
+            d
+            for tag in BALANCE_ANCHORS
+            for (d, q) in self.values.get((accession, tag), {})
+            if q == 0
+        }
+
+    def _off_balance_sheet(
+        self, accession: str, tag: str, ddate: date, qtrs: int
+    ) -> bool:
+        """A balance-sheet line's figure at an instant the filing's balance sheet does not present (a cash-flow
+        reconciliation table, an equity-statement or note balance): another line, never a print of the face line
+        (Dhairya 2026-12-26, X259; Trulieve cash 2021-12-31)."""
+        if qtrs != 0 or not any(
+            stmt == "BS" for stmt, _d, _q in self.prints.get((accession, tag), ())
+        ):
+            return False
+        presented = self._balance_columns(accession)
+        return bool(presented) and ddate not in presented
+
+    def _tag_moved(
+        self, acc: str, tag: str, ddate: date, qtrs: int, others: set
+    ) -> bool:
+        """Decision 12 is about the same LINE, not the same element (X259; IEH other income): here the tag's label is
+        none of those the other filings give it, and another element of this filing carries one of those labels with a
+        figure another filing prints for the tag."""
+        mine = self.labels.get((acc, tag), set())
+        known = set().union(
+            *(
+                labels
+                for (a, t), labels in self.labels.items()
+                if t == tag
+                and a != acc
+                and (ddate, qtrs) in self.values.get((a, t), {})
+            )
+        )
+        if not mine or not known or mine & known:
+            return False
+        return any(
+            t != tag
+            and self.labels.get((acc, t), set()) & known
+            and cols.get((ddate, qtrs), (None,))[0] in others
+            for t, cols in self._values_of(acc).items()
+        )
+
     def _foots(self, acc: str, tag: str, ddate: date, qtrs: int) -> bool:
-        """False when every calc role of the total whose parts are all printed in the column sums to another figure."""
+        """False when the statement's own roll-up of the total sums to another figure: the calc role with the most parts
+        that are face lines (a note or revision table gives the total fewer). A part the column leaves blank counts as
+        zero when that foots; otherwise nothing is judged."""
         total = self.values[(acc, tag)][(ddate, qtrs)]
-        results = []
-        for parts in self.calc.get((acc, tag), {}).values():
+        roles = [
+            parts
+            for parts in self.calc.get((acc, tag), {}).values()
+            if len(parts) > 1 and all(self.prints.get((acc, t)) for t, _w in parts)
+        ]
+        widest = max((len(parts) for parts in roles), default=0)
+        failed = False
+        for parts in (p for p in roles if len(p) == widest):
             prints = [
                 (self.values.get((acc, t), {}).get((ddate, qtrs)), w) for t, w in parts
             ]
-            if any(p is None for p, _w in prints):
-                continue
+            known = [(p, w) for p, w in prints if p is not None]
             coarsest = min(
-                (p[1] for p in (total, *(p for p, _w in prints)) if p[1] is not None),
+                (p[1] for p in (total, *(p for p, _w in known)) if p[1] is not None),
                 default=None,
             )
-            gap = abs(total[0] - sum(w * p[0] for p, w in prints))
-            results.append(gap <= (rounding_tolerance(coarsest, len(parts)) or 0))
-        return not results or any(results)
+            gap = abs(total[0] - sum(w * p[0] for p, w in known))
+            if gap <= (rounding_tolerance(coarsest, len(parts)) or 0):
+                return True
+            failed = failed or len(known) == len(prints)
+        return not failed
 
     def amendment_superseded(
         self,
@@ -746,6 +817,13 @@ class FaceIndex:
         for (d, q), printed in self.columns_of(stmt).items():
             if column_matches(d, q, start, end, period_type):
                 accs |= printed
+        if stmt == "BS" and period_type == "instant":
+            accs = {
+                a
+                for a in accs
+                if not (cols := self._balance_columns(a))
+                or any(column_matches(d, 0, start, end, period_type) for d in cols)
+            }
         return {
             acc: meta
             for acc in accs
@@ -884,6 +962,8 @@ def load_face_indexes(conn: Any, company_ids: list[int]) -> dict[int, FaceIndex]
                     int(children or 0),
                     seen_label or bool(RESTATEMENT_LABEL.search(plabel or "")),
                 )
+                if label := line_label(plabel):
+                    ix.labels.setdefault((acc, tag), set()).add(label)
             k = (cid, acc, tag, stmt, ddate, qtrs)
             if k in seen:
                 continue
