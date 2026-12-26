@@ -1,0 +1,47 @@
+name: Standard extract, commit only (from an earlier run's artifact)
+
+# Re-runs only the commit job of pipeline-standard-extract.yml when the extract itself succeeded but the data branch was not
+# written (run 51986916414: filings.json too large). No database, no SEC access, so no heavy database gate. A separate
+# workflow on purpose: the workflow_run listeners of the extract (resolver-data-refresh, tag-library-learn) would otherwise
+# fire for a run that has no standard-extract artifact of its own, and the heavy guard would count it as a running extract.
+on:
+  workflow_dispatch:
+    inputs:
+      from_run_id:
+        description: "Run id of a pipeline-standard-extract run whose merge job succeeded (its artifact is committed)"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  commit:
+    name: Commit the 7 files of an earlier run to data/extract-<date> (never main)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FROM: ${{ inputs.from_run_id }}
+    steps:
+      - name: Main only; the source must be a main extract run with a successful merge job
+        run: |
+          set -eu
+          [ "$GITHUB_REF" = "refs/heads/main" ] || { echo "::error::main only"; exit 1; }
+          printf '%s' "$FROM" | grep -Eq '^[0-9]{1,20}$' || { echo "::error::from_run_id must be a number"; exit 1; }
+          src=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FROM" --jq '"\(.path) \(.head_branch)"')
+          [ "$src" = ".github/workflows/pipeline-standard-extract.yml main" ] || { echo "::error::run $FROM is not an extract run on main ($src)"; exit 1; }
+          merged=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$FROM/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name == "Merge shards, assemble once, manifest, upload") | .conclusion')
+          [ "$merged" = success ] || { echo "::error::the merge job of run $FROM did not succeed ($merged)"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/download-artifact@v4
+        with:
+          name: standard-extract-${{ inputs.from_run_id }}
+          run-id: ${{ inputs.from_run_id }}
+          github-token: ${{ github.token }}
+          path: dl
+      - name: Commit to the data branch
+        run: scripts/ci/commit_extract.sh dl "$FROM"
