@@ -1,6 +1,6 @@
 """X241 capex label test, X242 non-trade receivable on a standard element, X243 D&A note fact without intangibles.
 Fixtures are the printed lines of the filings read 2026-12-26 (USD millions)."""
-import os, sys
+import csv, json, os, subprocess, sys
 from decimal import Decimal as D
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import resolve_all as ra
@@ -104,42 +104,181 @@ def test_x241_chtr_cable_system_acquisitions_are_not_capex():
 
 
 DDA, AM = 'DepreciationDepletionAndAmortization', 'AmortizationOfIntangibleAssets'
+M = 1000000
 
 
-def da(value, cik='820027', end='2024-12-31', **kw):
-    return dict(dict(cik=cik, data_point='depreciation_and_amortization', period_end=end, status='mapped', value=D(value), tags=DDA,
-                     nodes=f'{DDA}={value} [NOTE]', accession='a', column='own', flags='da_incl_accretion;note_split', why=''), **kw)
+def da(value, cik='9', end='2024-12-31', **kw):
+    return dict(dict(cik=cik, data_point='depreciation_and_amortization', period_end=end, status='mapped', value=D(value) * M, tags=DDA,
+                     nodes=f'{DDA}={value * M} [NOTE]', accession='a', column='own', flags='da_incl_accretion;note_split', why=''), **kw)
 
 
-def facts(dda, am):
-    return {'a': f'{DDA}|4|{dda}~{AM}|4|{am}'}
+def da_filing(*is_lines, cik='9', end='2024-12-31', a='a'):
+    lines = '~'.join(f"IS|2|{i + 1}|{t}|0|0||{lb}|{v * M}" for i, (t, v, lb) in enumerate(is_lines))
+    return dict(cik=cik, a=a, p=end, fd='2025-02-01', lines=lines, calc='')
 
 
-def test_x243_amp_note_fact_without_intangibles_is_summed_from_the_filing_read():
-    # 0000820027-26-000016 R64 142, R99 56; the R8 line 159 nets accretion
-    r = ra.apply_da_note_intangibles([da(142000000, cik='0000820027')], facts(142000000, 56000000))[0]
-    assert r['value'] == D(198000000) and r['status'] == 'component_sum'
+def facts(dda, am, dep=None, a='a'):
+    f = f'{DDA}|4|{dda * M}~{AM}|4|{am * M}'
+    return {a: f + (f'~Depreciation|4|{dep * M}' if dep is not None else '')}
+
+
+def check(value, am, dep=None, is_lines=(), evidence=None, reads=None, **row):
+    f = da_filing(*is_lines)
+    return ra.apply_da_note_check([da(value, **row)], [f], facts(value, am, dep), {}, evidence or {}, reads or {})[0]
+
+
+def held(r):
+    return r['status'] == 'no_role' and r['value'] is None and 'da_note_coverage_unproven' in r['flags'].split(';')
+
+
+def test_x243_amp_fy2024_is_summed_from_the_filing_read():
+    # 0000820027-26-000016 R64 142, R99 56; the R8 line 159 nets accretion. The committed read file
+    r = ra.apply_da_note_check([da(142, cik='0000820027')], [], facts(142, 56), {}, {})[0]
+    assert r['value'] == D(198 * M) and r['status'] == 'component_sum'
     assert 'derived:depreciation+amortization' in r['flags'].split(';') and 'R64' in r['why'] and 'R99' in r['why']
-    assert DDA in r['nodes'] and AM in r['nodes']
 
 
-def test_x243_negative_a_fact_that_covers_intangibles_is_unchanged():
-    # RSG: the note fact holds the intangible amortization; no read says otherwise
-    r = ra.apply_da_note_intangibles([da(1677, cik='1060391')], facts(1677, 79))[0]
-    assert r['value'] == D(1677) and r['status'] == 'mapped'
+# the known-wrong cells of the seeded sample (.runs/2026-12-26-x243-da-sample-15.md), USD millions
+def test_x243_amp_fy2020_is_held():
+    assert held(check(153, 31))   # R69 153 (PP&E), R105 31; correct 184
+
+
+def test_x243_cwen_fy2022_and_fy2025_are_held():
+    impure = 'Depreciation, amortization and accretion'
+    assert held(check(512, 174, dep=502, is_lines=[('DepreciationAmortizationAndAccretionNet', 512, impure)]))
+    assert held(check(682, 189, dep=662, is_lines=[('DepreciationAmortizationAndAccretionNet', 682, impure)]))
+
+
+def test_x243_evr_takes_the_income_statement_total():
+    for note, am, total in ((23, 8, 31), (27, 1, 28)):   # FY2019 22,946 vs 31,023; FY2021 27,737 vs 28,099
+        r = check(note, am, is_lines=[('DepreciationAndAmortization', total, 'Depreciation and Amortization')])
+        assert r['value'] == D(total * M) and r['status'] == 'mapped' and '[R2.htm:1]' in r['nodes'] and 'da_is_total' in r['flags']
+
+
+def test_x243_lpx_fy2020_and_tds_fy2023_are_held():
+    assert held(check(106, 5))
+    assert held(check(865, 22, is_lines=[('DepreciationAmortizationAndAccretionNet', 915, 'Depreciation, amortization and accretion')]))
+
+
+def test_x243_a_face_total_equal_to_the_fact_leaves_the_cell():
+    r = check(303, 71, is_lines=[('DepreciationAndAmortization', 303, 'Depreciation and amortization')])
+    assert r['value'] == D(303 * M) and r['status'] == 'mapped' and '[NOTE]' in r['nodes']
+
+
+def test_x243_a_partial_or_impure_face_line_is_no_total():
+    for tag, v, lb in (('DepreciationAndAmortization', 90, 'Depreciation and amortization'),   # smaller: a part
+                       ('DepreciationAndAmortization', 200, 'Depreciation and amortization, excluding cost of sales'),
+                       ('DepreciationAndAmortization', 200, 'Depreciation, amortization and impairment')):
+        assert held(check(100, 30, is_lines=[(tag, v, lb)])), lb
+    assert held(check(100, 30, is_lines=[('DepreciationAndAmortization', 120, 'Depreciation and amortization'),
+                                         ('DepreciationAndAmortization', 130, 'Depreciation and amortization')]))
+
+
+def test_x243_no_separate_amortization_leaves_the_fact():
+    f = {'a': f'{DDA}|4|{100 * M}'}
+    assert ra.apply_da_note_check([da(100)], [da_filing()], f, {}, {}, {})[0]['value'] == D(100 * M)
+
+
+def test_x243_a_note_cell_that_split_no_combined_line_is_not_touched():
+    assert check(100, 30, flags='note_only')['value'] == D(100 * M)
+
+
+def test_x243_coverage_shown_by_calc_label_or_tie_leaves_the_fact():
+    for kw in (dict(evidence={'a': {'dda_calc': [AM], 'dda_labels': []}}),
+               dict(evidence={'a': {'dda_calc': [], 'dda_labels': ['Depreciation and amortization of intangible assets']}}),
+               dict(dep=70)):
+        r = check(100, 30, **kw)
+        assert r['value'] == D(100 * M) and r['status'] == 'mapped', kw
+    assert held(check(100, 30, evidence={'a': {'dda_calc': ['Depreciation'], 'dda_labels': ['Depreciation and amortization expense']}}))
+
+
+def test_x243_the_tie_allows_rounding_and_no_more():
+    assert check(706, 164, dep=540)['value'] == D(706 * M)   # CE FY2023
+    assert held(check(706, 164, dep=530))
+
+
+def test_x243_a_comparative_column_is_checked_against_its_own_year():
+    comp = {'a': f'{AM}|4|{31 * M}|2020-12-31'}
+    later = dict(cik='9', a='a', p='2022-12-31', fd='2023-02-01', lines='', calc='')
+    r = ra.apply_da_note_check([da(153, end='2020-12-31', column='comparative')], [later], {}, comp, {}, {})[0]
+    assert held(r)
+
+
+def test_x243_the_face_total_is_read_in_the_cited_filings_own_column_for_the_year():
+    # EXC FY2020: the FY2020 10-K prints 5,014, the FY2022 10-K restates the year without the spun-off business (note fact 2,891)
+    original = da_filing(('DepreciationAndAmortization', 5014, 'Depreciation and amortization'), end='2020-12-31', a='old')
+    later = da_filing(('DepreciationAndAmortization', 3325, 'Depreciation and amortization'), end='2022-12-31')
+    row = da(2891, end='2020-12-31', column='comparative')
+    comp = {'a': f'DepreciationAndAmortization|4|{2891 * M}|2020-12-31'}
+    r = ra.apply_da_note_check([row], [original, later], {}, comp, {}, {})[0]
+    assert r['value'] == D(2891 * M) and r['status'] == 'mapped'
+    r = ra.apply_da_note_check([da(100, end='2020-12-31', column='comparative')], [later], {}, {'a': f'DepreciationAndAmortization|4|{130 * M}|2020-12-31'}, {}, {})[0]
+    assert r['value'] == D(130 * M) and '2020-12-31 column' in r['nodes']
 
 
 def test_x243_a_fact_smaller_than_the_intangible_amortization_cannot_hold_it():
-    r = ra.apply_da_note_intangibles([da(40, cik='9')], facts(40, 55), reads={})[0]
-    assert r['value'] == D(95)
+    assert check(40, 55)['value'] == D(95 * M)
 
 
 def test_x243_a_read_does_not_apply_to_a_restated_fact():
-    r = ra.apply_da_note_intangibles([da(150000000)], facts(150000000, 56000000))[0]
-    assert r['value'] == D(150000000)
+    r = ra.apply_da_note_check([da(150, cik='0000820027')], [da_filing(cik='0000820027')], facts(150, 56), {}, {})[0]
+    assert held(r)
 
 
-def test_x242_a_brokerage_line_outside_the_ar_elements_stays_no_line():
-    # SCHW: IncreaseDecreaseInBrokerageReceivables was never a candidate, so there is no held line to name
-    f = filing([('IncreaseDecreaseInBrokerageReceivables', -44, 'Receivables from brokerage clients'), OP, INV, FIN])
-    assert resolve_cf(f, {})['cf_ar_change']['status'] == 'not_presented'
+def test_x243_linkbase_reader():
+    import da_note_evidence as ev
+    ns = 'xmlns:link="http://www.xbrl.org/2003/linkbase" xmlns:xlink="http://www.w3.org/1999/xlink"'
+    loc = lambda lb, el: f'<link:loc xlink:label="{lb}" xlink:href="x.xsd#us-gaap_{el}"/>'
+    terse = 'http://www.xbrl.org/2003/role/terseLabel'
+    doc = (f'<link:linkbase {ns}><link:presentationLink>{loc("p", "Root")}{loc("d", DDA)}<link:presentationArc xlink:from="p" xlink:to="d" preferredLabel="{terse}"/></link:presentationLink>'
+           f'<link:calculationLink>{loc("d", DDA)}{loc("x", "Mid")}{loc("am", AM)}<link:calculationArc xlink:from="d" xlink:to="x"/><link:calculationArc xlink:from="x" xlink:to="am"/></link:calculationLink>'
+           f'<link:labelLink>{loc("d", DDA)}<link:label xlink:label="l" xlink:role="{terse}">Depreciation and amortization of intangibles</link:label><link:labelArc xlink:from="d" xlink:to="l"/></link:labelLink></link:linkbase>')
+    assert ev.read_linkbases([doc]) == (['Depreciation and amortization of intangibles'], [AM, 'Mid'])
+
+
+# ---- X242 combined and other-receivables filters
+def test_x242_a_non_trade_combined_line_is_never_the_combined_ar_line():
+    f = filing([('IncreaseDecreaseInReceivablesAndOtherAssets', 7, 'Accrued interest receivable and other assets'), OP, INV, FIN])
+    r = resolve_cf(f, {})['cf_ar_change']
+    assert r['status'] == 'no_role' and r['value'] is None and 'X242' in r['why']
+
+
+def test_x242_a_non_trade_other_receivables_line_is_not_the_ar_change():
+    f = filing([('IncreaseDecreaseInOtherReceivables', 7, 'Interest receivable'), OP, INV, FIN])
+    assert resolve_cf(f, {})['cf_ar_change']['value'] is None
+    f = filing([('IncreaseDecreaseInOtherReceivables', 7, 'Current receivables'), OP, INV, FIN])
+    assert resolve_cf(f, {})['cf_ar_change']['value'] == D(7)
+
+
+# ---- the two guards are called by the pipeline itself (resolve_all as a program)
+TOOLS = os.path.dirname(os.path.abspath(__file__))
+
+
+def pipeline(tmp_path, filings, notefacts, setup=''):
+    (tmp_path / 'filings.json').write_text(json.dumps(filings))
+    (tmp_path / 'notefacts.json').write_text(json.dumps(notefacts))
+    (tmp_path / 'tk.csv').write_text('TST,0000000001\n')
+    code = f"import sys, runpy; sys.path.insert(0, {TOOLS!r}); import resolve_cf\n{setup}\nsys.argv = ['resolve_all.py', 'test', 'out.csv']; runpy.run_path({os.path.join(TOOLS, 'resolve_all.py')!r}, run_name='__main__')"
+    env = dict(os.environ, PYTHONPATH=os.path.join(TOOLS, '..', '..', '..', '..', 'pipeline', 'src'))
+    p = subprocess.run([sys.executable, '-c', code], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr[-2000:]
+    return {r['data_point']: r for r in csv.DictReader(open(tmp_path / 'resolved_all.csv'))}
+
+
+def test_x242_the_pipeline_holds_a_non_trade_line_an_earlier_step_served(tmp_path):
+    # the family resolver is made to serve the barred line, as a combined step or a later fill would
+    setup = f"""real = resolve_cf.resolve_cf
+def served(f, notes):
+    out = real(f, notes)
+    out['cf_ar_change'] = dict(status='mapped', tags='{AR}', value=579, nodes='{AR}=579 [R8.htm:1]', why='', flags='', alt=None)
+    return out
+resolve_cf.resolve_cf = served"""
+    r = pipeline(tmp_path, [filing([(AR, 579, RJF), OP, INV, FIN])], {}, setup)['cf_ar_change']
+    assert r['value'] == '' and 'non_trade_receivable' in r['flags']
+
+
+def test_x243_the_pipeline_runs_the_da_note_check(tmp_path):
+    a = '0000000001-25-000001'
+    f = filing([('NetIncomeLoss', 500, 'Net income'), ('DepreciationAmortizationAndAccretionNet', 150 * M, 'Depreciation, amortization and accretion'), OP, INV, FIN])
+    r = pipeline(tmp_path, [f], {a: f'{DDA}|4|{100 * M}~{AM}|4|{30 * M}'})['depreciation_and_amortization']
+    assert r['value'] == '' and 'da_note_coverage_unproven' in r['flags']

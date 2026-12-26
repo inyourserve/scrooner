@@ -2128,33 +2128,89 @@ def da_coverage_reads(path=None):
     return {(r['cik'].zfill(10), r['period_end']): r for r in csv.DictReader(open(p, newline=''))}
 
 
-def apply_da_note_intangibles(rows, notefacts, reads=None):
-    """X243 (Dhairya ruling 2026-12-26, doc 02 'D&A split across two notes'; AMP FY2024 = 142 + 56): an undimensioned
-    DepreciationDepletionAndAmortization fact that leaves intangibles out is not D&A alone: the cell is the derived sum with the
-    intangibles amortization, citing both. It leaves them out when a filing read says so, or when the fact is smaller than the
-    filing's own intangible amortization. Otherwise the fact stands."""
+DDA, AM = 'DepreciationDepletionAndAmortization', 'AmortizationOfIntangibleAssets'
+
+
+def is_face_da_total(f):
+    """The one D&A total printed on the income-statement face (the line's (tag, value, report, line)), or None. Impure lines
+    (accretion, impairment and the other resolve_is.NOT_DA words) and two different figures are no total."""
+    hit = [l for l in resolve_cf.face(resolve_cf.parse(f)[0], 'IS') if l['val'] is not None and not l['custom']
+           and (resolve_is.DA_TOT.match(l['tag']) or resolve_is.DA_TOT_LB.search(l['lb'] or ''))
+           and not resolve_is.NOT_DA.search(l['lb'] or '') and not resolve_is.ACC.search(l['tag'])
+           and not re.search(r'(?i)excluding', l['tag'] + ' ' + (l['lb'] or ''))]
+    return hit[0] if len({l['val'] for l in hit}) == 1 else None
+
+
+def _year_facts(acc, period, F, notefacts, compfacts):
+    """{tag: value} of a filing's undimensioned annual facts for `period`: its own note facts, else its comparative columns."""
+    if acc in F and str(F[acc]['p']) == period: return {t: v for (t, q), v in note_facts(notefacts.get(acc)).items() if q == 4}
+    return {t: D(v) for t, q, v, d in standard_inputs._facts((compfacts or {}).get(acc), 4) if int(q) == 4 and d == period}
+
+
+def da_note_covers(evidence, facts):
+    """True when the filing shows its D&A note fact holds the intangible amortization: a calculation tree puts it under the fact,
+    the filer's label of the fact names intangibles, or the depreciation and intangible-amortization facts add up to it."""
+    e = evidence or {}
+    if AM in e.get('dda_calc', ()) or any(re.search(r'(?i)intangible', x) for x in e.get('dda_labels', ())): return True
+    dep = facts.get('Depreciation')
+    return dep is not None and abs(dep + facts[AM] - facts[DDA]) <= max(D(1000000), abs(facts[DDA]) * D('0.005'))   # each figure is rounded, and a small other amortization may sit in the total (CE FY2023 706 = 540 + 164 + 2)
+
+
+def apply_da_note_check(rows, filings, notefacts, compfacts=None, evidence=None, reads=None):
+    """X243 (Dhairya rulings 2026-12-26, doc 02 'D&A split across two notes' and 'Which amortization is D&A'), over the served D&A
+    cells where the DepreciationDepletionAndAmortization note fact replaced a combined line (2-4; a filing read applies to any):
+    1. a filing read that says the fact leaves intangibles out: the derived sum (AMP FY2024 = 142 + 56);
+    2. a total D&A printed on the income-statement face of the cited filing, in the cell's year, wins (EVR FY2019 31,023, not the note's 22,946);
+       a face line smaller than the note fact is a part and does not;
+    3. with no separate intangible amortization the fact stands; smaller than that amortization it cannot hold it: the sum;
+    4. otherwise it stands only when the filing shows it covers intangibles (da_note_covers), else the cell is held."""
     reads = da_coverage_reads() if reads is None else reads
-    dda_t, am_t = 'DepreciationDepletionAndAmortization', 'AmortizationOfIntangibleAssets'
+    if evidence is None:
+        import da_note_evidence
+        evidence = da_note_evidence.load()
+    F = {f['a']: f for f in filings}
     for r in rows:
         if r['data_point'] != 'depreciation_and_amortization': continue
-        served = (r.get('nodes') or '').startswith(dda_t + '=') and '[NOTE' in r['nodes']
+        served = (r.get('nodes') or '').startswith(DDA + '=') and '[NOTE' in r['nodes'] and r.get('value') not in (None, '')
         if not served and r['status'] != 'combined': continue
-        notes = note_facts(notefacts.get(r.get('accession')))
-        read = reads.get((str(r.get('cik') or '').zfill(10), str(r['period_end'])))
+        cik, period = str(r.get('cik') or '').zfill(10), str(r['period_end'])
+        read = reads.get((cik, period))
         if read:
             dda, am = D(read['dda']), D(read['intangibles'])
             # the read holds only for the figure it read: a restated fact goes back to the reader
-            if (D(r['value']) if served else notes.get((dda_t, 4))) != dda: continue
-            cite = f"filing read {read['accession']}: {read['evidence']}"
-        elif served and (r.get('column') or 'own') == 'own' and (notes.get((am_t, 4)) or 0) > D(r['value']):
-            dda, am = D(r['value']), notes[(am_t, 4)]
-            cite = 'the fact is smaller than the intangible amortization, so it cannot hold it'
-        else: continue
-        r.update(status='component_sum', value=dda + am, tags=f'{dda_t}+{am_t}',
-                 nodes=f"{dda_t}={standard_inputs._plain(dda)} [NOTE]; {am_t}={standard_inputs._plain(am)} [NOTE]",
-                 why=f"D&A = the depreciation and amortization note fact plus the separately printed intangible amortization; the fact leaves intangibles out (X243); {cite}")
-        r['flags'] = ';'.join([x for x in (r.get('flags') or '').split(';') if x and x not in ('only_combined', 'only_combined_years', 'only_combined_row')] + ['derived:depreciation+amortization'])
+            if (D(r['value']) if served else note_facts(notefacts.get(r.get('accession'))).get((DDA, 4))) == dda:
+                _da_sum(r, dda, am, f"filing read {read['accession']}: {read['evidence']}")
+                continue
+        if not served or not {'note_split', 'da_split_from_combined'} & set((r.get('flags') or '').split(';')): continue   # the combined-line split only
+        dda = D(r['value'])
+        facts = _year_facts(r.get('accession'), period, F, notefacts, compfacts)
+        f = F.get(r.get('accession'))
+        line = is_face_da_total(f) if f else None
+        # the line's figure in the column the cell is read from: the cell's own filing, never another vintage (EXC FY2020 restated)
+        total = None if not line else line['val'] if str(f['p']) == period else _year_facts(f['a'], period, F, notefacts, compfacts).get(line['tag'])
+        if total is not None and total >= dda * D('0.999'):
+            if total > dda * D('1.001'):
+                node = f"R{line['rep']}.htm:{line['ln']}" if str(f['p']) == period else f"R{line['rep']}.htm:{line['ln']}, {period} column"
+                r.update(status='mapped', value=total, tags=line['tag'], r_page=f"R{line['rep']}.htm",
+                         nodes=f"{line['tag']}={standard_inputs._plain(total)} [{node}]",
+                         why=f"IS face: the printed D&A total '{line['lb']}' wins over the note fact {standard_inputs._plain(dda)} (X243)")
+                r['flags'] = ';'.join([x for x in (r.get('flags') or '').split(';') if x and x not in ('note_split', 'note_only', 'latest_print')] + ['face', 'da_is_total'])
+            continue
+        am = facts.get(AM)
+        if am is None or am <= 0: continue
+        if am > dda:
+            _da_sum(r, dda, am, 'the fact is smaller than the intangible amortization, so it cannot hold it')
+        elif not da_note_covers(evidence.get(r.get('accession')), dict(facts, **{DDA: dda})):
+            r.update(status='no_role', value=None, why=f"D&A note fact {standard_inputs._plain(dda)} beside intangible amortization {standard_inputs._plain(am)}: the filing does not show the fact covers it (X243)")
+            r['flags'] = ';'.join(x for x in ((r.get('flags') or ''), 'da_note_coverage_unproven') if x)
     return rows
+
+
+def _da_sum(r, dda, am, cite):
+    r.update(status='component_sum', value=dda + am, tags=f'{DDA}+{AM}',
+             nodes=f"{DDA}={standard_inputs._plain(dda)} [NOTE]; {AM}={standard_inputs._plain(am)} [NOTE]",
+             why=f"D&A = the depreciation and amortization note fact plus the separately printed intangible amortization; the fact leaves intangibles out (X243); {cite}")
+    r['flags'] = ';'.join([x for x in (r.get('flags') or '').split(';') if x and x not in ('only_combined', 'only_combined_years', 'only_combined_row')] + ['derived:depreciation+amortization'])
 
 
 MEZZ = re.compile(r'^(TemporaryEquity\w*|RedeemableNoncontrollingInterest\w*|MinorityInterest)$')
@@ -3945,7 +4001,6 @@ if __name__ == '__main__':
     rows = apply_bundled_ap(rows, filings)
     rows = replay_fill(rows, compfacts, INSTANT_DPS)   # before the note split: an earlier year keeps the printed combined line (GEV AP FY2023)
     rows = apply_note_split(rows, notefacts, compfacts)
-    rows = apply_da_note_intangibles(rows, notefacts)
     rows = apply_cash_paid_taxes(rows, filings, notefacts)
     rows = apply_label_beyond(rows, filings, only={'revenue'})   # MPC: ruling 3 sets revenue before gross profit is derived from it
     rows = derive_gross_profit(rows)
@@ -4070,6 +4125,7 @@ if __name__ == '__main__':
     rows = flag_bridge_mixed_vintage(rows)   # X199
     rows = apply_interest_split_step(rows, filings, notefacts)   # X218: last, over the served cells
     rows = apply_non_trade_ar_change(rows, filings)   # X242: after every fill and combined step
+    rows = apply_da_note_check(rows, filings, notefacts, compfacts)   # X243: the same, over the served D&A note cells
     for r in rows:
         if str(r.get('accession', '')).startswith('BEFORE:'): r['accession'] = ''   # a year no 10-K covers and no later column printed
     keys = ['ticker', 'cik', 'accession', 'period_end', 'data_point', 'status', 'tags', 'value', 'r_page', 'nodes', 'why', 'source', 'calc_check', 'flags']
