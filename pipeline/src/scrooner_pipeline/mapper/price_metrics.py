@@ -523,7 +523,7 @@ def calculate_price_metrics_for_company(
                 ),
             )
 
-    # the price is on the latest share basis: a per-share value printed before a split is not (0156)
+    # the price is on the latest share basis: a per-share value printed before a split is not (0157)
     pre_split: set[str] = set()
     for name in PER_SHARE_TTM_CONCEPTS & set(concept_ids):
         factors = shown_source.basis_factors(conn, company_id, name)

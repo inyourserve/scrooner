@@ -1,0 +1,206 @@
+name: Resolver re-diff (every file to the current rules from stored extracts)
+
+# A rules release changes no filing fact, so no new database extract is needed. The plan job picks, for every company behind
+# the current rules (or whose filings changed owner), the newest stored standard-extract artifact that still matches who
+# owns which filing; one job per extract re-resolves it (no database, no sec.gov); one job gates the whole set and makes ONE
+# commit. A company with a new oracle BAD cell is put back and recorded in refusals. Companies no stored extract can serve
+# are listed in the summary and left to the normal drain (resolver-data-refresh). Logic: line_map/tools/rediff.py.
+# Database: the plan job only, one read-only connection. At most 4 jobs at once.
+# Never beside the nightly refresh: the concurrency group is heavy-db-jobs, so each waits for the other. GitHub keeps ONE
+# pending run per group: check `gh run list` before dispatching, do not queue beside a pending heavy run.
+# It starts NO orchestrator: top100_changed.py ignores this workflow's commits ("resolver-rediff run"), so no canary, drain
+# or extract follows. Afterwards dispatch ONE pass deliberately, when the database is idle:
+#   gh workflow run pipeline-orchestrator.yml --ref main -f ranks=1-5000 -f shards=4
+on:
+  workflow_dispatch:
+    inputs:
+      tickers:
+        description: "Tickers, comma separated (empty = every company behind)"
+        default: ""
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: heavy-db-jobs
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  REPO: ${{ github.repository }}
+  T: data-team/tags/line_map/tools
+  PYTHONHASHSEED: "0"
+  SCROONER_RULES_ENABLED: "handoff.storage@1"
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+
+jobs:
+  # the whole run keeps its turn: a later orchestrator or resolver refresh waits until it ends
+  wait-for-fsn-write:
+    name: Main only; wait for FSN writes, the orchestrator and resolver refreshes
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: scripts/ci
+      - env:
+          HEAVY_GUARD_SELF: resolver-rediff.yml
+        run: |
+          scripts/ci/heavy_job_guard.sh wait-for-turn pipeline-orchestrator.yml 330 resolver-data-refresh.yml
+          scripts/ci/heavy_job_guard.sh wait-for-write 330
+          scripts/ci/heavy_job_guard.sh wait-for-idle 30 pipeline-refresh.yml pipeline-standard-extract.yml
+
+  plan:
+    needs: wait-for-fsn-write
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      matrix: ${{ steps.p.outputs.matrix }}
+      version: ${{ steps.p.outputs.version }}
+      base: ${{ steps.p.outputs.base }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q ./pipeline
+      - name: Stored extract artifacts (manifest and filing list only)
+        run: |
+          set -eu
+          mkdir -p /tmp/art /tmp/zip
+          gh api --paginate "repos/$REPO/actions/artifacts?per_page=100" \
+            --jq '.artifacts[]|select((.name|test("^standard-extract-[0-9]+$")) and (.expired|not))|"\(.id) \(.workflow_run.id)"' > /tmp/art.txt
+          while read -r id run; do
+            gh api "repos/$REPO/actions/artifacts/$id/zip" > /tmp/zip/a.zip
+            mkdir -p "/tmp/art/$run"
+            unzip -o -q /tmp/zip/a.zip manifest.json filings.json -d "/tmp/art/$run"
+            gh api "repos/$REPO/actions/runs/$run" --jq .created_at > "/tmp/art/$run/made_at"
+          done < /tmp/art.txt
+          wc -l < /tmp/art.txt
+      - name: Plan (one read-only connection)
+        id: p
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          IN_TICKERS: ${{ inputs.tickers }}
+        run: |
+          set -eu
+          [ -z "$IN_TICKERS" ] || printf '%s' "$IN_TICKERS" | grep -Eq '^[A-Za-z0-9., -]+$' || { echo "::error::bad tickers"; exit 1; }
+          python3 $T/rediff.py plan --artifacts /tmp/art --tickers "$IN_TICKERS" > /tmp/plan.json
+          jq -r '"\(.companies) companies in \(.matrix|length) jobs; version \(.version); moved: \(.moved|join(",")); left: \(.left|length)"' /tmp/plan.json | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -r '.left|to_entries|group_by(.value)[]|"- \(.[0].value): \(map(.key)|join(","))"' /tmp/plan.json >> "$GITHUB_STEP_SUMMARY"
+          { echo "matrix=$(jq -c .matrix /tmp/plan.json)"; echo "version=$(jq -r .version /tmp/plan.json)"; echo "base=$(git rev-parse HEAD)"; } >> "$GITHUB_OUTPUT"
+
+  resolve:
+    needs: plan
+    if: needs.plan.outputs.matrix != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.base }}
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q ./pipeline
+      - name: Re-resolve this extract's companies
+        env:
+          TICKERS: ${{ matrix.tickers }}
+          X: ${{ matrix.extract }}
+          V: ${{ needs.plan.outputs.version }}
+        run: |
+          set -eu
+          gh run download "$X" --repo "$REPO" -n "standard-extract-$X" -D /tmp/ext
+          A=(--work /tmp/w --mode dispatch --tickers "$TICKERS" --extract /tmp/ext --version "$V")
+          python3 $T/data_refresh.py prepare "${A[@]}"
+          [ "$(jq length /tmp/w/filings-new.json)" = 0 ] || { echo "::error::a filing new to the resolver: the plan is out of date"; exit 1; }
+          python3 $T/data_refresh.py resolve "${A[@]}"
+          python3 $T/rediff.py part --work /tmp/w --out /tmp/part
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rediff-part-${{ strategy.job-index }}
+          path: /tmp/part
+          retention-days: 7
+
+  apply:
+    needs: [plan, resolve]
+    # a failed job's companies stay behind; what the others did is still committed
+    if: "!cancelled() && needs.plan.outputs.matrix != '[]'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      L: data-team/tags/line_map
+      H: pipeline/src/scrooner_pipeline/common/handoff.py
+      BASE: ${{ needs.plan.outputs.base }}
+      V: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q pytest ./pipeline
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rediff-part-*
+          path: /tmp/parts
+      - name: Gate and commit (recomputed on every push try)
+        id: r
+        run: |
+          set -uo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for i in $(seq 1 10); do
+            git fetch -q origin main && git reset -q --hard origin/main || { sleep 10; continue; }
+            git clean -qfdx -- $L/resolver && python3 $H hydrate resolver || { echo "::error::hydrate failed"; exit 1; }
+            python3 $T/rediff.py apply --work /tmp/w --parts /tmp/parts --base "$BASE" --version "$V" --run-id "$GITHUB_RUN_ID" \
+              | tee -a "$GITHUB_STEP_SUMMARY" || exit 1
+            if python3 -m pytest -q -p no:cacheprovider $L/tools > /tmp/tests.log 2>&1; then TESTS=pass; else TESTS=fail; fi
+            tail -3 /tmp/tests.log
+            python3 $T/data_refresh.py gate --work /tmp/w --tests "$TESTS" --tests-log /tmp/tests.log --failure /tmp/failure.md \
+              --run-id "$GITHUB_RUN_ID" --version "$V" \
+              || { cat /tmp/failure.md >> "$GITHUB_STEP_SUMMARY"; echo "::error::gate refused: nothing committed"; exit 1; }
+            python3 $T/data_refresh.py changelog --work /tmp/w --version "$V" --run-id "$GITHUB_RUN_ID" --extract-run stored
+            SINK=$(python3 $H mode resolver) || exit 1
+            if [ "$SINK" = storage ]; then
+              POINTED=$(python3 $H publish resolver --dirty) || { echo "::error::upload to Storage failed"; exit 1; }
+              [ -z "$POINTED" ] || printf '%s\n' "$POINTED" | git add --pathspec-from-file=-
+            else
+              git add $L/resolver/*.csv
+            fi
+            git add $L/rules/filing_read_cells.csv $L/refresh-state $L/CHANGELOG.md
+            git commit -q -m "Resolver data refresh $V (current rules; resolver-rediff run $GITHUB_RUN_ID, stored extracts)"
+            if git push -q origin HEAD:main; then echo "pushed=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+            sleep $((RANDOM % 20 + 3))
+          done
+          echo "::error::push failed"; exit 1
+      - name: Rebuild the tag library (no database). No auto-trigger, so no orchestrator cascade
+        if: steps.r.outputs.pushed == 'true'
+        run: |
+          gh workflow run tag-library-auto-rebuild.yml --repo "$REPO" --ref main

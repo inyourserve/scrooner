@@ -29,7 +29,7 @@ import psycopg
 from scrooner_pipeline.common import handoff
 from scrooner_pipeline.fsn_store import expectation
 
-from . import refusals
+from . import ownership, refusals
 from .store import annual_ciks, emit_event
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -953,18 +953,29 @@ def resolver_missing(conn: psycopg.Connection, members, root: Path = ROOT) -> li
 
 
 def resolver_behind(conn: psycopg.Connection, members, root: Path = ROOT) -> list:
-    """Cohort members whose resolver file was built under an older rules release than the current one, in rank order:
-    they join the resolver batch after the companies with no file, so a rule release reaches every company. The refresh
-    records each company it ran (versions.record_checked), which takes it off this list until the next release. Same
-    annual-filing condition as resolver_missing (the extract reads annual filings only)."""
+    """Cohort members whose resolver file must be resolved again: first those whose filings changed owner
+    (ownership.moved: the file cites a filing that is no longer the company's, or now owns one that left another), then
+    those built under an older rules release than the current one, each in rank order. They join the resolver batch after
+    the companies with no file, so a rule release reaches every company. The refresh records each company it ran
+    (versions.record_checked), which takes it off the rules list until the next release. Same annual-filing condition as
+    resolver_missing (the extract reads annual filings only)."""
     from .versions import behind_rules
 
-    behind = behind_rules({m.ticker for m in members if m.ticker.strip()}, root)
-    have_fsn = annual_ciks(conn, [m.cik for m in members if m.ticker in behind])
+    tickers = {m.ticker for m in members if m.ticker.strip()}
+    behind = behind_rules(tickers, root)
+    resolver = root / "data-team/tags/line_map/resolver"
+    files = {
+        m.ticker: (m.cik, path)
+        for m in members
+        if m.ticker in tickers
+        and (path := handoff.ensure(resolver / f"{m.ticker}.csv")).is_file()
+    }
+    moved = set(ownership.moved(ownership.load(conn), files)) if files else set()
+    have_fsn = annual_ciks(conn, [m.cik for m in members if m.ticker in behind | moved])
     return [
         m
-        for m in sorted(members, key=lambda m: m.rank)
-        if m.ticker in behind and m.cik in have_fsn
+        for m in sorted(members, key=lambda m: (m.ticker not in moved, m.rank))
+        if m.ticker in behind | moved and m.cik in have_fsn
     ]
 
 

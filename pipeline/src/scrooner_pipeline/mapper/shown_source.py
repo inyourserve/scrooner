@@ -10,11 +10,11 @@ the base row. No calculator does its own name handling.
 Flag `serve.shown_cell_path@1` off (default): `analytics.canonical_fact`. Asking a `*_resolved` concept returns only that
 concept (a period the resolver withheld is never filled from the old base mapping).
 
-METRIC INPUTS COME FROM THE SHOWN CELL (0156, design .runs/2026-12-26-metric-input-from-shown.md). Where a shown cell
+METRIC INPUTS COME FROM THE SHOWN CELL (0157, design .runs/2026-12-26-metric-input-from-shown.md). Where a shown cell
 points at the fact, `value` is the page's value (split re-based or scale corrected), matched on the filed value
 (`as_filed_value`, else `value`), and `basis_factor` / `usd_value` come with it. A share or per-share input whose page
 cell is held OPEN (split_basis.HELD_INPUT_REASONS) is absent. The new columns are read through to_jsonb, so this SQL is
-valid before migration 0156.
+valid before migration 0157.
 Flag on: `analytics.shown_cell` (0140/0143) restricted by value_filter() to cell_state = 'value', i.e. cells the page
 shows whose latest proof is PROVEN; an unproven cell is absent so the metric gets a null with a reason, never a fallback.
 Every row there is proven, so any name of a data point reads it. The view is grain-generic; since 0144 the display state
@@ -93,7 +93,7 @@ def basis_factors(
     conn: Any, company_id: int, data_point: str
 ) -> dict[tuple[date, str], Decimal]:
     """(period end, grain) -> the split factor between the shown per-share value and the latest share basis; only cells
-    whose factor is not 1. Empty for a company without a split, and before migration 0156."""
+    whose factor is not 1. Empty for a company without a split, and before migration 0157."""
     with conn.cursor() as cur:
         cur.execute(
             """

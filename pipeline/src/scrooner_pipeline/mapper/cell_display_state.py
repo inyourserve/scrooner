@@ -42,9 +42,9 @@ WRITE_BADGE_COLUMNS = True
 # Reporting-currency decision 2026-12-25: the cell's native ISO currency (USD for a USD reporter), after the badge columns; the table
 # gets it with migration 0150 (pending). state_rows always emits it; the writer writes it only while the table has it.
 CURRENCY_COLUMNS = ("reporting_currency",)
-# 0156 (pending): the filed value behind a re-based or scale-corrected shown value, and the split factor between the cell
+# 0157 (pending): the filed value behind a re-based or scale-corrected shown value, and the split factor between the cell
 # and the latest share basis. Same pattern: state_rows always emits them, the writer writes them only while the table has
-# them. usd_value / usd_badge of 0156 belong to the USD layer's writer, not to this one.
+# them. usd_value / usd_badge of 0157 belong to the USD layer's writer, not to this one.
 EXTRA_COLUMNS = ("as_filed_value", "basis_factor")
 NO_BADGE = "no_badge"
 BADGE_TABLE_COLUMNS_SQL = (
@@ -279,7 +279,7 @@ def currency_column_present(conn: Any) -> bool:
 
 
 def extra_columns_present(conn: Any) -> bool:
-    """True when analytics.cell_display_state has as_filed_value and basis_factor (migration 0156 applied)."""
+    """True when analytics.cell_display_state has as_filed_value and basis_factor (migration 0157 applied)."""
     with conn.cursor() as cur:
         cur.execute(BADGE_TABLE_COLUMNS_SQL, (list(EXTRA_COLUMNS),))
         return cur.fetchone()[0] == len(EXTRA_COLUMNS)
@@ -728,43 +728,43 @@ def store_exists(conn: Any) -> bool:
         return bool(cur.fetchone()[0])
 
 
-def _with_0156(sql: str, old: str, new: str) -> str:
+def _with_0157(sql: str, old: str, new: str) -> str:
     assert sql.count(old) == 1, old
     return sql.replace(old, new)
 
 
-# 0156: the served value is the shown one (re-based / scale corrected) and the fact must still hold the filed value
-STORE_0156_COLUMNS = (
+# 0157: the served value is the shown one (re-based / scale corrected) and the fact must still hold the filed value
+STORE_0157_COLUMNS = (
     "usd_value",
     "usd_badge",
     "basis_factor",
     "reporting_currency",
     "as_filed_value",
 )
-_compute_0156 = _with_0156(
+_compute_0157 = _with_0157(
     SHOWN_CELL_COMPUTE_SQL,
     "f.value, f.source_fact_ids, d.badge",
     "d.value, f.source_fact_ids, d.badge",
 )
-_compute_0156 = _with_0156(
-    _compute_0156,
+_compute_0157 = _with_0157(
+    _compute_0157,
     "f.company_id = d.company_id and f.value = d.value\n",
     "f.company_id = d.company_id and f.value = coalesce(d.as_filed_value, d.value)\n",
 )
-_compute_0156 = _with_0156(
-    _compute_0156,
+_compute_0157 = _with_0157(
+    _compute_0157,
     "lp.shown_value as proof_shown_value\n",
     "lp.shown_value as proof_shown_value, "
-    + ", ".join(f"d.{c}" for c in STORE_0156_COLUMNS)
+    + ", ".join(f"d.{c}" for c in STORE_0157_COLUMNS)
     + "\n",
 )
-_compute_0156 = _with_0156(
-    _compute_0156,
+_compute_0157 = _with_0157(
+    _compute_0157,
     "lp.proved_at, lp.shown_value\n",
     "lp.proved_at, lp.shown_value, null::numeric, null::text, null::numeric, null::text, null::numeric\n",
 )
-SHOWN_CELL_STORE_REFRESH_0156_SQL = f"insert into {SHOWN_CELL_STORE} ({', '.join(STORE_COLUMNS + STORE_0156_COLUMNS)})\n{_compute_0156}"
-STORE_0156_PRESENT_SQL = (
+SHOWN_CELL_STORE_REFRESH_0157_SQL = f"insert into {SHOWN_CELL_STORE} ({', '.join(STORE_COLUMNS + STORE_0157_COLUMNS)})\n{_compute_0157}"
+STORE_0157_PRESENT_SQL = (
     "select count(*) from information_schema.columns where table_schema = 'analytics' "
     "and table_name = 'shown_cell_store' and column_name = 'as_filed_value'"
 )
@@ -773,10 +773,10 @@ STORE_0156_PRESENT_SQL = (
 def refresh_store_rows(cur: Any, company_id: int) -> int:
     """Rewrite one company's serving rows inside the caller's transaction (delete then one insert-select). Returns the
     rows written. The caller owns the transaction, so the store moves with cell_display_state or with the proofs."""
-    cur.execute(STORE_0156_PRESENT_SQL)
+    cur.execute(STORE_0157_PRESENT_SQL)
     row = cur.fetchone()
     sql = (
-        SHOWN_CELL_STORE_REFRESH_0156_SQL
+        SHOWN_CELL_STORE_REFRESH_0157_SQL
         if row and row[0] == 1
         else SHOWN_CELL_STORE_REFRESH_SQL
     )
@@ -900,19 +900,19 @@ if __name__ == "__main__":
     raise SystemExit(main())
 
 
-def proposed_0156_sql() -> str:
-    """0156: metric inputs come from the shown cell (design .runs/2026-12-26-metric-input-from-shown.md). Absorbs the USD
+def proposed_0157_sql() -> str:
+    """0157: metric inputs come from the shown cell (design .runs/2026-12-26-metric-input-from-shown.md). Absorbs the USD
     layer draft once numbered 0155. Appends to analytics.shown_cell, never reorders it."""
-    view = _with_0156(
+    view = _with_0157(
         SHOWN_CELL_STORE_VIEW_SQL,
         f"select {', '.join(f's.{c}' for c in VIEW_COLUMNS)}\n",
-        f"select {', '.join(f's.{c}' for c in VIEW_COLUMNS + STORE_0156_COLUMNS[:-1])}\n",
+        f"select {', '.join(f's.{c}' for c in VIEW_COLUMNS + STORE_0157_COLUMNS[:-1])}\n",
     )
-    view = _with_0156(
+    view = _with_0157(
         view, "f.value = s.value))", "f.value = coalesce(s.as_filed_value, s.value)))"
     )
     old_view = SHOWN_CELL_STORE_VIEW_SQL.replace("\n", "\n--   ")
-    return f"""-- 0156_metric_input_from_shown (rendered by cell_display_state.proposed_0156_sql(); depends on 0140, 0143, 0150)
+    return f"""-- 0157_metric_input_from_shown (rendered by cell_display_state.proposed_0157_sql(); depends on 0140, 0143, 0150)
 -- PENDING: not applied. Needs Dhairya's review and the founder's typed approval.
 -- as_filed_value = the filed value when the shown value differs from it; basis_factor = splits reported after the source
 -- filing (null = 1); usd_value / usd_badge = the derived USD layer of a non-USD reporter; metric_value.native_value = the

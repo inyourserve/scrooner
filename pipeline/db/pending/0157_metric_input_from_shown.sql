@@ -1,4 +1,4 @@
--- 0156_metric_input_from_shown (rendered by cell_display_state.proposed_0156_sql(); depends on 0140, 0143, 0150)
+-- 0157_metric_input_from_shown (rendered by cell_display_state.proposed_0157_sql(); depends on 0140, 0143, 0150)
 -- PENDING: not applied. Needs Dhairya's review and the founder's typed approval.
 -- as_filed_value = the filed value when the shown value differs from it; basis_factor = splits reported after the source
 -- filing (null = 1); usd_value / usd_badge = the derived USD layer of a non-USD reporter; metric_value.native_value = the

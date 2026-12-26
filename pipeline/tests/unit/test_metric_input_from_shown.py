@@ -1,4 +1,4 @@
-"""0156 (Dhairya 2026-12-26): metric inputs come from the shown cell, and two per-share values compare only on one share
+"""0157 (Dhairya 2026-12-26): metric inputs come from the shown cell, and two per-share values compare only on one share
 basis. The DB tests run the pending migration on the CI database, with the statement and the store before and after it."""
 
 from datetime import date, timedelta
@@ -24,9 +24,9 @@ def _file(n: str) -> str:
     return found[0].read_text()
 
 
-def test_pending_0156_is_the_rendered_sql():
-    sql = _file("0156")
-    assert sql == cds.proposed_0156_sql()
+def test_pending_0157_is_the_rendered_sql():
+    sql = _file("0157")
+    assert sql == cds.proposed_0157_sql()
     assert "-- ROLLBACK:" in sql and sql.rstrip().endswith(";")
 
 
@@ -104,18 +104,18 @@ def _inputs(c, cid, concept_id):
     ).fetchall()
 
 
-def test_an_open_share_cell_is_not_an_input_before_0156(db):
+def test_an_open_share_cell_is_not_an_input_before_0157(db):
     c, cid, con = db
     assert _inputs(c, cid, con["weighted_basic_shares"]) == [(100, None, None)]
     cds.refresh_shown_cell_store(c, [cid])
     assert c.execute("select count(*) from analytics.shown_cell where company_id = %s", (cid,)).fetchone()[0] == 2
 
 
-def test_after_0156_the_shown_value_is_the_input(db):
+def test_after_0157_the_shown_value_is_the_input(db):
     c, cid, con = db
     cds.refresh_shown_cell_store(c, [cid])
     before = c.execute("select * from analytics.shown_cell where company_id = %s order by data_point", (cid,)).fetchall()
-    c.execute(_file("0156"))
+    c.execute(_file("0157"))
     cds.refresh_shown_cell_store(c, [cid])
     view = "select data_point, value, basis_factor from analytics.shown_cell where company_id = %s order by data_point"
     # rows with null new columns are unchanged
@@ -139,7 +139,7 @@ def test_after_0156_the_shown_value_is_the_input(db):
 
 def test_the_writer_writes_the_new_columns_and_rollback_restores_0143(db):
     c, cid, con = db
-    c.execute(_file("0156"))
+    c.execute(_file("0157"))
     c.commit()
     row = dict(company_id=cid, ticker="X", data_point="weighted_basic_shares", period_end=str(Y23[1]), display="SHOWN_VALUE",
                shown_value="200", _filed_value="100", _basis_factor=Decimal(2), _badge="derived:split_rebased(2, a)")
@@ -147,7 +147,7 @@ def test_the_writer_writes_the_new_columns_and_rollback_restores_0143(db):
     assert c.execute(
         "select value, as_filed_value, basis_factor from analytics.cell_display_state where company_id = %s", (cid,)
     ).fetchall() == [(200, 100, 2)]
-    header = _file("0156").split("-- ROLLBACK: ")[1].split("\nalter table analytics.cell_display_state\n")[0]
+    header = _file("0157").split("-- ROLLBACK: ")[1].split("\nalter table analytics.cell_display_state\n")[0]
     lines = [ln.removeprefix("--").strip() for ln in header.splitlines()]
     text = "\n".join(lines)
     old_view = text[text.index("create or replace view analytics.shown_cell as"):]

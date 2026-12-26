@@ -71,6 +71,10 @@ from scrooner_pipeline.common.company_filings import (
     fsn_filings_cte,
 )
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
+from scrooner_pipeline.common.verifier_verdicts import (
+    CERT_REGISTRY,  # noqa: F401 -- re-exported: certified_guard reads it from here
+    load_verifier_verdicts,
+)
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.mapper import cell_rules as cr
 from scrooner_pipeline.mapper import comparative_guard as cg
@@ -3651,23 +3655,6 @@ PAGELESS_COLS = [
 
 
 # the verifier's certificates (certify_display, one line per verdict, appended in order)
-CERT_REGISTRY = Path("data-team/strategy/approvals/registry.csv")
-
-
-def load_verifier_verdicts(path: Path = CERT_REGISTRY) -> dict[str, str]:
-    """ticker -> the verdict of its LATEST registry line (latest date; same date: the later line). Missing file:
-    empty."""
-    if not path.exists():
-        return {}
-    latest: dict[str, tuple[str, int, str]] = {}
-    with path.open(newline="") as fh:
-        for i, r in enumerate(csv.DictReader(fh)):
-            tk, key = (r.get("ticker") or "").strip(), (r.get("date") or "").strip()
-            if tk and (tk not in latest or (key, i) >= latest[tk][:2]):
-                latest[tk] = (key, i, (r.get("verdict") or "").strip().upper())
-    return {tk: v[2] for tk, v in latest.items()}
-
-
 def is_grid_disagree(r: Mapping[str, Any]) -> bool:
     """The headline DISAGREE cell (module docstring): class DISAGREE and a display a user could be shown
     (not HIDDEN_ROW / HIDDEN_YEAR). Pure; the row must have `display` set (apply_display)."""
