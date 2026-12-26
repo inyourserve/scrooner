@@ -23,6 +23,31 @@ FIX = json.loads(
 )
 
 
+MORE = json.loads(
+    (
+        Path(__file__).parents[1] / "fixtures/sign_vintage/other_income_more.json"
+    ).read_text()
+)["cases"]
+
+
+@pytest.mark.parametrize("case", MORE, ids=lambda c: c["name"])
+def test_more_fixtures_and_hold_rows_agree(case):
+    served = sum(sign * Decimal(v) for sign, v in case["served_parts"].values())
+    assert served == Decimal(case["wrong_served"])
+    assert sum(map(Decimal, case["correct_lines"].values())) == Decimal(case["correct"])
+    if tie := case.get("tie"):
+        assert Decimal(tie["pretax"]) - Decimal(tie["operating_loss"]) - Decimal(
+            tie["interest"]
+        ) == Decimal(case["correct"])
+    row = company_rules.rows("cell.hold")[case["cik"]]
+    assert row["reason"] == case["reason"]
+    assert all(a in row["evidence"] for a in case["accessions"])
+    assert [
+        (n, g, e.isoformat(), v)
+        for n, g, e, v in company_rules.parse_cell_holds(row["value"])
+    ] == [(DP, "FY", f"{case['year']}-12-31", Decimal(case["correct"]))]
+
+
 def _sum(year: str, pick: int) -> Decimal:
     """The map's signed sum of the parts, each read from its original (0) or later (1) filing."""
     return sum(
@@ -80,7 +105,17 @@ def _tag(conn, tag):
     )
 
 
-def _company(conn, cik, concept, raw, unit, tags, pick):
+def _company(
+    conn,
+    cik,
+    concept,
+    raw,
+    unit,
+    tags,
+    pick,
+    facts=FIX["facts"],
+    signs=FIX["component_signs"],
+):
     co = _one(
         conn,
         "insert into core.company (cik, company_name) values (%s,%s) returning id",
@@ -94,7 +129,7 @@ def _company(conn, cik, concept, raw, unit, tags, pick):
         f"{cik}-later",
     )
     periods = {}
-    for year, parts in FIX["facts"].items():
+    for year, parts in facts.items():
         periods[year] = _one(
             conn,
             "insert into core.period (company_id, start_date, end_date, period_type) values (%s,%s,%s,'duration') returning id",
@@ -123,12 +158,12 @@ def _company(conn, cik, concept, raw, unit, tags, pick):
         cik,
     )
     parent = _tag(conn, PARENT)
-    for arc, tag in enumerate(FIX["component_signs"], 1):
+    for arc, tag in enumerate(signs, 1):
         conn.execute(
             "insert into fsn.calc_arc (filing_id, grp, arc, parent_tag_id, child_tag_id, weight) values (%s,1,%s,%s,%s,1)",
             (calc, arc, parent, _tag(conn, tag)),
         )
-    for tag, sign in FIX["component_signs"].items():
+    for tag, sign in signs.items():
         conn.execute(
             "insert into analytics.company_tag_map (company_id, taxonomy, tag, stmt, decision, parent_concept_id, sign, evidence_cal_parent, era_from, decided_by, rule_id) values (%s,'us-gaap',%s,'UN','component',%s,%s,%s,'2015-01-01','t','tm.r@1')",
             (co, tag, concept, sign, PARENT),
@@ -214,3 +249,72 @@ def test_resolve_holds_only_the_listed_cells_and_releases_the_checked_value(
         assert served(held, held_p) == {
             y: Decimal(v) for y, v in FIX["correct"].items()
         }
+
+
+@pytest.mark.integration
+def test_resolve_holds_the_other_filing_checked_cells(
+    isolated_database_url, monkeypatch
+):
+    """DAVE, SNYR (sign vintage) and INSG (tag reuse): the wrong sum is served without a hold row, never with one.
+    Mutation: drop a case's cell.hold row or both apply_cell_holds calls -> the wrong value is served."""
+    monkeypatch.setenv("SCROONER_RULES_ENABLED", "company_tag_map.select@1")
+    monkeypatch.setenv(structural_direct.ENV_OFF, "off")
+    with psycopg.connect(isolated_database_url) as conn:
+        got = conn.execute(
+            "select id from analytics.canonical_concept where name = %s", (DP,)
+        ).fetchone()
+        concept = (
+            got[0]
+            if got
+            else _one(
+                conn,
+                "insert into analytics.canonical_concept (name, statement, combination_mode) values (%s,'income_statement','first_match') returning id",
+                DP,
+            )
+        )
+        raw = _one(
+            conn,
+            "insert into raw.sec_companyfacts (cik, source_url, sha256, storage_path, http_status) values ('0000000000','u','s','p',200) returning id",
+        )
+        unit = _one(
+            conn, "insert into core.unit (unit_name) values ('USD') returning id"
+        )
+        names = sorted({t for c in MORE for t in c["served_parts"]})
+        tags = {
+            t: _one(
+                conn,
+                "insert into core.concept (taxonomy, tag) values ('us-gaap', %s) returning id",
+                t,
+            )
+            for t in names
+        }
+        seeded = []
+        for i, case in enumerate(MORE):
+            facts = {
+                case["year"]: {
+                    t: {"served": v} for t, (_s, v) in case["served_parts"].items()
+                }
+            }
+            signs = {t: s for t, (s, _v) in case["served_parts"].items()}
+            control_cik = f"000000020{i}"
+            held = _company(
+                conn, case["cik"], concept, raw, unit, tags, 0, facts, signs
+            )
+            control = _company(
+                conn, control_cik, concept, raw, unit, tags, 0, facts, signs
+            )
+            seeded.append((case, control_cik, held, control))
+        conn.commit()
+        ciks = {c["cik"] for c, *_ in seeded} | {k for _c, k, *_ in seeded}
+        assert resolve(conn, ciks)["errored"] == 0
+        sql = "select value from analytics.canonical_fact where company_id = %s and canonical_concept_id = %s"
+        for case, _k, (held, _hp), (control, _cp) in seeded:
+            assert conn.execute(sql, (control, concept)).fetchall() == [
+                (Decimal(case["wrong_served"]),)
+            ], case["name"]
+            assert conn.execute(sql, (held, concept)).fetchall() == [], case["name"]
+            reasons = conn.execute(
+                "select reason_code from analytics.cell_blank_reason where company_id = %s and data_point_name = %s and period_grain = 'FY'",
+                (held, DP),
+            ).fetchall()
+            assert reasons == [(case["reason"],)], case["name"]
