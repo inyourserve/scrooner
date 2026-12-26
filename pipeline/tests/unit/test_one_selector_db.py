@@ -525,10 +525,11 @@ def test_the_view_never_takes_a_print_the_selector_held(db139, name):
             ddate = _y(cell, offset) if offset else end
             _val(db, cert, tags, acc, t, ddate, qtrs, value)
             db.execute(
+                # one line per tag (the key is filing, report, line): the same tag's other years add none
                 "insert into fsn.line (filing_id, report, line, stmt, inpth, tag_id, plabel, negating) "
-                "select id, 2, 1, %s, false, %s, 'Line', false from fsn.filing where accession = %s "
+                "select id, 2, %s, %s, false, %s, 'Line', false from fsn.filing where accession = %s "
                 "on conflict do nothing",
-                (stmt, tags[t], acc),
+                (tags[t], stmt, tags[t], acc),
             )
     if equity is not None:
         dim = db.execute(
