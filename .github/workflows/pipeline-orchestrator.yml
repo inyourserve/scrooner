@@ -423,14 +423,17 @@ jobs:
         id: cmp
         run: |
           set +e -u  # the gate's exit code decides below (the default shell is bash -eo pipefail)
-          [ "${{ needs.canary-work.result }}" = success ] || { echo "::error::canary work did not succeed (${{ needs.canary-work.result }}): no wider run"; exit 1; }
+          # a failed canary shard can never pass, but the compare still runs: it writes the report and names an
+          # infrastructure failure (exception queue row)
+          WORK_OK=1
+          [ "${{ needs.canary-work.result }}" = success ] || { echo "::error::canary work did not succeed (${{ needs.canary-work.result }}): no wider run"; WORK_OK=0; }
           D=$(date -u +%F); S=$(printf '%s' "$HEAD_SHA" | cut -c1-12)
           F="data-team/tags/line_map/canary-failures/$D-$S.md"
           python3 -I scripts/ci/top100_canary.py compare --before canary/canary-before.json --artifacts canary/art \
             --sha "$HEAD_SHA" --date "$D" --out-md "$F" > "$RUNNER_TEMP/canary-compare.txt"
           rc=$?
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/canary-compare.txt"
-          [ "$rc" -eq 0 ] && { echo "canary PASS: the rest of the companies may run"; exit 0; }
+          [ "$rc" -eq 0 ] && { [ "$WORK_OK" = 1 ] || exit 1; echo "canary PASS: the rest of the companies may run"; exit 0; }
           # exit 3 = INFRASTRUCTURE (the canary flow did not run / left no result, no number went up): still fail-closed, but
           # named as such and an ops.exception_queue row is opened by the canary-infra job. Exit 1 = a data regression.
           if [ "$rc" -eq 3 ]; then echo "infra=true" >> "$GITHUB_OUTPUT"; echo "report=$F" >> "$GITHUB_OUTPUT"; fi
