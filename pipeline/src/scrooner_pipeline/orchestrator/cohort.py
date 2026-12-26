@@ -157,9 +157,27 @@ def launch_members(conn, members: list[Member]) -> list[Member]:
     return [m for m in members if m.cik not in waiting]
 
 
+# companies whose LATEST certificate (newest certified_at, as registry_check reads it) has an invalidated cell. Older
+# sample hashes are left out: a re-certification leaves the replaced certificate's rows invalidated for good.
+_WITHDRAWN_SQL = """
+with latest as (
+    select distinct on (company_id) company_id, sample_hash
+    from analytics.display_cell_certificate
+    where company_id = any(%s)
+    order by company_id, certified_at desc, id desc
+)
+select distinct d.company_id
+from analytics.display_cell_certificate d
+join latest l on l.company_id = d.company_id and l.sample_hash = d.sample_hash
+where d.invalidated_at is not null
+"""
+
+
 def certification_count(conn, root: Path = ROOT) -> dict[str, int]:
-    """THE headline: certified companies over the launch denominator. Certified = the company's latest registry.csv
-    verdict is PASS (the rule of certified_guard and the coverage summary), counted among launch members only."""
+    """THE headline: certified companies over the launch denominator, among launch members only. Certified = the company's
+    latest registry.csv verdict is PASS AND no cell of its latest certificate in the database is invalidated (a PASS
+    stays in the file after the certificate is withdrawn: 31 PASS but 8 certified, 2026-12-26). A PASS company with an
+    invalidated cell is counted as `withdrawn` (partially certified) instead. Read-only."""
     from scrooner_pipeline.common.verifier_verdicts import load_verifier_verdicts
 
     from .certify_status import REGISTRY
@@ -170,8 +188,11 @@ def certification_count(conn, root: Path = ROOT) -> dict[str, int]:
     members = resolve(conn, f"1-{top}", root)
     launch = launch_members(conn, members)
     verdicts = load_verifier_verdicts(root / REGISTRY)
+    passed = [m.company_id for m in launch if verdicts.get(m.ticker) == "PASS"]
+    withdrawn = len(conn.execute(_WITHDRAWN_SQL, (passed,)).fetchall())
     return {
-        "certified": sum(verdicts.get(m.ticker) == "PASS" for m in launch),
+        "certified": len(passed) - withdrawn,
+        "withdrawn": withdrawn,
         "launch": len(launch),
         "awaiting_first_annual": len(members) - len(launch),
         "excluded": sum(excluded_by_reason(root).values()),

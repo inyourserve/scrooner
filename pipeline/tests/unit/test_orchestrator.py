@@ -3790,16 +3790,24 @@ def test_awaiting_first_annual_leaves_the_denominator_until_the_first_xbrl_annua
     assert [m.ticker for m in cohort.launch_members(lake, ms)] == ["AAA", "EEE"]
 
 
+CERTIFICATE_TABLE = (
+    "create table analytics.display_cell_certificate (id bigint generated always as identity, company_id bigint, "
+    "sample_hash text, certified_at timestamptz, invalidated_at timestamptz)"
+)
+
+
 def test_certification_count_is_certified_over_the_launch_denominator(
     lake, tmp_path, monkeypatch, capsys
 ):
-    """certified / launch: latest verdict PASS, among launch members only. Mutations: divide by the planned members ->
-    3; count every PASS -> the awaiting EEE counts; take any PASS rather than the latest -> BBB counts; drop the report
-    line -> the report assert fails."""
+    """certified / launch: latest verdict PASS and no invalidated cell on the latest certificate, among launch members
+    only. FFF passes but one cell is withdrawn: not certified, listed as withdrawn. AAA's replaced certificate is
+    invalidated and its newer one is whole: certified. Mutations: divide by the planned members -> 4; count every PASS ->
+    the awaiting EEE counts; take any PASS rather than the latest -> BBB counts; ignore invalidated_at -> FFF counts;
+    look at every certificate, not the latest -> AAA drops; drop either report line -> its assert fails."""
     src = tmp_path / "u.csv"
     src.write_text(
         "rank,company_id,cik,ticker,excluded\n"
-        "1,1,111,AAA,\n2,2,222,BBB,\n3,5,555,EEE,\n4,6,666,GONE,excluded:dormant: x\n"
+        "1,1,111,AAA,\n2,2,222,BBB,\n3,5,555,EEE,\n4,6,666,GONE,excluded:dormant: x\n5,7,777,FFF,\n"
     )
     monkeypatch.setenv("TOP100_RANK_SOURCE", str(src))
     reg = tmp_path / certify_status.REGISTRY
@@ -3807,28 +3815,39 @@ def test_certification_count_is_certified_over_the_launch_denominator(
     reg.write_text(
         "ticker,date,verdict,coverage_sha256\n"
         "AAA,2026-12-01,PASS,a\nBBB,2026-12-01,PASS,b\nBBB,2026-12-02,FAIL,c\nEEE,2026-12-01,PASS,d\n"
-        "GONE,2026-12-01,PASS,e\n"
+        "GONE,2026-12-01,PASS,e\nFFF,2026-12-01,PASS,f\n"
     )
-    lake.execute("insert into core.company values (5,'555','EEE')")
+    lake.execute("insert into core.company values (5,'555','EEE'),(7,'777','FFF')")
+    lake.execute("create schema analytics")
+    lake.execute(CERTIFICATE_TABLE)
+    lake.execute(
+        "insert into analytics.display_cell_certificate (company_id, sample_hash, certified_at, invalidated_at) values"
+        " (1,'old','2026-12-01',now()), (1,'new','2026-12-20',null),"
+        " (7,'f','2026-12-21',null), (7,'f','2026-12-21',now())"
+    )
     lake.execute("alter table fsn.filing add column company_id bigint")
     lake.execute("delete from fsn.filing")
     lake.execute(
-        "insert into fsn.filing (id, company_id, cik, accession) values (900,1,'111','a'),(901,2,'222','b')"
+        "insert into fsn.filing (id, company_id, cik, accession) values (900,1,'111','a'),(901,2,'222','b'),"
+        "(902,7,'777','f')"
     )
     got = cohort.certification_count(lake, tmp_path)
     assert got == {
         "certified": 1,
-        "launch": 2,
+        "withdrawn": 1,
+        "launch": 3,
         "awaiting_first_annual": 1,
         "excluded": 1,
     }
     monkeypatch.setattr(cohort, "certification_count", lambda conn: got)
     monkeypatch.setattr(certify_status, "sync", lambda *a: {})
     assert orchestrator_cli.cmd_report(None, lake) == 0
+    out = capsys.readouterr().out
     assert (
-        "certified companies: 1 / 2 (launch denominator; awaiting first annual 1, excluded 1)"
-        in capsys.readouterr().out
+        "certified companies: 1 / 3 (launch denominator; awaiting first annual 1, excluded 1)"
+        in out
     )
+    assert "partially certified (1 withdrawn)" in out
 
 
 def test_orchestrator_report_runs_with_only_database_url(
@@ -3843,6 +3862,8 @@ def test_orchestrator_report_runs_with_only_database_url(
     conn.execute("create schema core")
     conn.execute("create table core.company (id bigint primary key, cik text)")
     conn.execute("alter table fsn.filing add column company_id bigint")
+    conn.execute("create schema analytics")
+    conn.execute(CERTIFICATE_TABLE)
     src = Path(__file__).parents[2] / "src"
     r = subprocess.run(
         [sys.executable, "-m", "scrooner_pipeline.orchestrator", "report"],
@@ -3854,6 +3875,7 @@ def test_orchestrator_report_runs_with_only_database_url(
     )
     assert r.returncode == 0, r.stderr[-3000:]
     assert "certified companies: 0 / 0 (launch denominator" in r.stdout
+    assert "partially certified (0 withdrawn)" in r.stdout
 
 
 def test_excluded_by_reason_groups_the_rank_source_and_skips_keep(

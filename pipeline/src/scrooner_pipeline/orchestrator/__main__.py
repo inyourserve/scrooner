@@ -545,6 +545,7 @@ def cmd_report(a, conn) -> int:
         f"certified companies: {c['certified']} / {c['launch']} (launch denominator; "
         f"awaiting first annual {c['awaiting_first_annual']}, excluded {c['excluded']})"
     )
+    print(f"partially certified ({c['withdrawn']} withdrawn)")
     print(
         "served companies:", q("select count(*) from ops.company_served_version")[0][0]
     )
