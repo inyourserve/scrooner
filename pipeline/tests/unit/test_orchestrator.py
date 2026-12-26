@@ -3818,15 +3818,25 @@ def test_certification_count_is_certified_over_the_launch_denominator(
     got = cohort.certification_count(lake, tmp_path)
     assert got == {
         "certified": 1,
+        "partially_certified": {},
+        "withdrawn": 0,
         "launch": 2,
         "awaiting_first_annual": 1,
         "excluded": 1,
     }
+    # a certificate with a withdrawn cell is not certified, whatever the registry says
+    monkeypatch.setattr(cohort, "withdrawn_cells", lambda c, t, s: {"AAA": (2, 5)})
+    part = cohort.certification_count(lake, tmp_path)
+    assert (part["certified"], part["partially_certified"], part["withdrawn"]) == (0, {"AAA": 2}, 0)
+    monkeypatch.setattr(cohort, "certification_count", lambda conn: part)
+    monkeypatch.setattr(certify_status, "sync", lambda *a: {})
+    assert orchestrator_cli.cmd_report(None, lake) == 0
+    assert "AAA: partially certified (2 withdrawn)" in capsys.readouterr().out
     monkeypatch.setattr(cohort, "certification_count", lambda conn: got)
     monkeypatch.setattr(certify_status, "sync", lambda *a: {})
     assert orchestrator_cli.cmd_report(None, lake) == 0
     assert (
-        "certified companies: 1 / 2 (launch denominator; awaiting first annual 1, excluded 1)"
+        "certified companies: 1 / 2 (launch denominator; awaiting first annual 1, excluded 1, certificate withdrawn 0)"
         in capsys.readouterr().out
     )
 

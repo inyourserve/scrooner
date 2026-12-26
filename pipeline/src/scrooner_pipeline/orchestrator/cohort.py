@@ -157,9 +157,41 @@ def launch_members(conn, members: list[Member]) -> list[Member]:
     return [m for m in members if m.cik not in waiting]
 
 
-def certification_count(conn, root: Path = ROOT) -> dict[str, int]:
+def withdrawn_cells(
+    conn, tickers: list[str], shas: list[str]
+) -> dict[str, tuple[int, int]]:
+    """ticker -> (cells withdrawn, cells still valid) of its certificate `sha`, for those with a withdrawn cell."""
+    if (
+        not tickers
+        or not (
+            conn.execute(
+                "select to_regclass('analytics.display_cell_certificate')"
+            ).fetchone()[0]
+        )
+    ):
+        return {}
+    conn.execute("set statement_timeout = '60s'")
+    rows = conn.execute(
+        """select w.ticker, count(*) filter (where d.invalidated_at is not null),
+                  count(*) filter (where d.invalidated_at is null)
+           from unnest(%s::text[], %s::text[]) as w(ticker, sha)
+           join core.company c on upper(c.primary_ticker) = w.ticker
+           join analytics.display_cell_certificate d on d.company_id = c.id and d.sample_hash = w.sha
+           group by 1 having count(*) filter (where d.invalidated_at is not null) > 0""",
+        (tickers, shas),
+    ).fetchall()
+    return {t: (gone, valid) for t, gone, valid in rows}
+
+
+def certification_count(conn, root: Path = ROOT) -> dict:
     """THE headline: certified companies over the launch denominator. Certified = the company's latest registry.csv
-    verdict is PASS (the rule of certified_guard and the coverage summary), counted among launch members only."""
+    verdict is PASS (the rule of certified_guard and the coverage summary) and no cell of that certificate is withdrawn,
+    counted among launch members only. partially_certified: ticker -> withdrawn cells, some still valid;
+    withdrawn: certificates with no valid cell left. Neither is in `certified`."""
+    from scrooner_pipeline.certification.registry_check import (
+        latest_registry,
+        read_registry,
+    )
     from scrooner_pipeline.common.verifier_verdicts import load_verifier_verdicts
 
     from .certify_status import REGISTRY
@@ -170,8 +202,19 @@ def certification_count(conn, root: Path = ROOT) -> dict[str, int]:
     members = resolve(conn, f"1-{top}", root)
     launch = launch_members(conn, members)
     verdicts = load_verifier_verdicts(root / REGISTRY)
+    passed = [m.ticker for m in launch if verdicts.get(m.ticker) == "PASS"]
+    latest = latest_registry(read_registry(root / REGISTRY)) if passed else {}
+    gone = withdrawn_cells(
+        conn,
+        passed,
+        [(latest.get(t, {}).get("coverage_sha256") or "").strip() for t in passed],
+    )
     return {
-        "certified": sum(verdicts.get(m.ticker) == "PASS" for m in launch),
+        "certified": sum(t not in gone for t in passed),
+        "partially_certified": {
+            t: n for t, (n, valid) in sorted(gone.items()) if valid
+        },
+        "withdrawn": sum(not valid for _n, valid in gone.values()),
         "launch": len(launch),
         "awaiting_first_annual": len(members) - len(launch),
         "excluded": sum(excluded_by_reason(root).values()),

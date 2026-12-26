@@ -543,8 +543,11 @@ def cmd_report(a, conn) -> int:
     c = cohort.certification_count(conn)
     print(
         f"certified companies: {c['certified']} / {c['launch']} (launch denominator; "
-        f"awaiting first annual {c['awaiting_first_annual']}, excluded {c['excluded']})"
+        f"awaiting first annual {c['awaiting_first_annual']}, excluded {c['excluded']}, "
+        f"certificate withdrawn {c['withdrawn']})"
     )
+    for t, n in c["partially_certified"].items():
+        print(f"  {t}: partially certified ({n} withdrawn)")
     print(
         "served companies:", q("select count(*) from ops.company_served_version")[0][0]
     )
