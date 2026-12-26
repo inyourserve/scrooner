@@ -227,6 +227,11 @@ Pure-EDGAR metrics are computable as soon as Mapper/Metrics (Part 3) lands. Pric
      - *VIE and securitization non-recourse debt in total debt.* Consolidated VIE and securitization non-recourse debt is IN `total_debt`, with a badge naming the line. It sits on the consolidated balance sheet and it is borrowing; non-recourse only limits who the lender can claim against. Dhairya ruling, 2026-12-26.
   5. *Interest income.* `interest_income` is non-operating only. It excludes "interest on funds held for clients" and similar revenue lines (PAYX).
 
+- **Founder decisions of 2026-12-26: stock splits and restated quarters** (the founder typed "all approved" in the "Current project status" session, answering these two items; relayed to the recorder by the coordinating session, the recorder did not hear it directly):
+  1. *Stock splits.* Share counts rebase to the latest split basis, badge `derived:split_rebased(<ratio>, <accession>)`. EPS and DPS stay as printed, badge `as_printed:pre-split basis`. Certified pre-split share cells are definition changes and are re-certified on the rebased basis.
+  2. *Restated quarters.* When a later filing restates an input, a derived quarter is served from the ORIGINAL same-filing pair, badge `derived:{fy-9m|9m-6m|6m-q1}:original_basis`, with "FY restated in <accession>" in the evidence. One switch can turn that path off (the hold option), and it stays off. For derived quarters this differs from item 12 of the 2026-11-13 to 2026-11-22 rulings list above (restated history shows the latest restated value).
+
+
 ## Rejected or deferred directions
 
 | **Item**                           | **Disposition**   | **Revisit trigger**                                        |
