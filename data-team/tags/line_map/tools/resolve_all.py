@@ -1479,6 +1479,7 @@ def apply_revenue_line_step(rows, filings):
         if acc not in seen: seen[acc] = resolve_is.revenue_lines(*parse(F[acc])) if acc in F else set()
         return seen[acc]
 
+    blanked = []
     for r in rows:
         if r['data_point'] != 'other_income_expense_net' or r['status'] not in ('mapped', 'component_sum', 'combined'): continue
         if 'filing_read' in (r.get('flags') or ''): continue   # a reviewed read is never overwritten
@@ -1489,6 +1490,13 @@ def apply_revenue_line_step(rows, filings):
         r.update(status='not_presented' if whole else 'no_role', value=None,
                  why=f"X250: the cited line is revenue (in the revenue section or added into total revenue), never other income; was: {r.get('why') or ''}")
         r['flags'] = ';'.join(x for x in ((r.get('flags') or '').split(';') + ['revenue_line']) if x and not x.startswith('combined:'))
+        if whole: blanked.append(r)
+    # SXC FY2015 (operating income 79.8, interest expense net 56.7, pretax 23.1): with the revenue line gone, a band that holds
+    # only interest lines derives 0 (registry, income_before_tax-operating_income). Run the band identity again for those rows only
+    if blanked:
+        accs = {r['accession'] for r in blanked}
+        ends = [r for r in rows if r['accession'] in accs and r['data_point'] in ('operating_income', 'income_before_tax')]
+        apply_other_income_band(ends + blanked, filings, zero_ok={id(r) for r in blanked})
     return rows
 
 
@@ -3558,7 +3566,7 @@ def _net_line_totals_the_lines_above(net, above):
     return abs(t - ne) <= tol(t, ne, *[l['val'] for l in above], net['val'])
 
 
-def apply_other_income_band(rows, filings):
+def apply_other_income_band(rows, filings, zero_ok=()):
     F = {f['a']: f for f in filings}
     by = {(r['accession'], r['data_point']): r for r in rows if (r.get('column') or 'own') == 'own'}
     for r in rows:
@@ -3592,7 +3600,7 @@ def apply_other_income_band(rows, filings):
         # the filer's own rounding: a band that misses the printed lines by less than their rounding keeps the printed figure
         # (GILD FY2024 691 vs pretax 690, MCD FY2025)
         if cur is not None and abs(cur - val) <= tol(D(mp.group(2)), D(mo.group(2)), cur, *[l['val'] for l in band]): continue
-        if val == 0 and cur != 0: continue   # a band of interest lines only: the line the earlier steps placed (MDT 'presented within expenses') or the reason stands
+        if val == 0 and cur != 0 and id(r) not in zero_ok: continue   # a band of interest lines only: the line the earlier steps placed (MDT 'presented within expenses') or the reason stands
         nodes = '; '.join([f"{mp.group(1)}={mp.group(2)} [R{rep}.htm:{hi}]", f"-{mo.group(1)}={mo.group(2)} [R{rep}.htm:{lo}]"] + parts)
         was = (r.get('why') or '')[:100]
         r.update(status='component_sum', value=val, tags='printed band', nodes=nodes, r_page=f"R{rep}.htm",

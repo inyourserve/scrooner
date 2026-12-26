@@ -66,3 +66,22 @@ def test_a_sum_with_one_revenue_part_is_held():
 def test_a_reviewed_filing_read_is_not_overwritten():
     o = _run(_row('OtherIncome=46600000.0000 [R4.htm:4]', flags='roles;filing_read'), _filing(CACC))
     assert o['status'] == 'mapped', o
+
+
+def test_band_of_only_interest_lines_derives_zero_once_the_revenue_line_is_gone():
+    """SXC FY2015 10-K 0001628280-16-011369 R2: 'Other income, net' 11.4 is inside 'Total revenues' 1,362.7; operating income
+    79.8, interest expense, net 56.7, pretax 23.1. The registry identity gives 0 (derived), not a blank."""
+    pt_tag = 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest'
+    sxc = [(1, 'RevenuesAbstract', 'Revenues', ''), (2, 'SalesRevenueNet', 'Sales and other operating revenue', 1351300000),
+           (3, 'OtherOperatingIncomeExpenseNet', 'Other income, net', 11400000), (4, 'Revenues', 'Total revenues', 1362700000),
+           (10, 'CostsAndExpenses', 'Total costs and operating expenses', 1282900000), (11, 'OperatingIncomeLoss', 'Operating income (loss)', 79800000),
+           (12, 'InterestExpense', 'Interest expense, net', 56700000), (13, pt_tag, '(Loss) income before income tax expense', 23100000)]
+
+    def end(dp, tag, v, ln):
+        return dict(data_point=dp, accession=ACC, status='mapped', value=D(v), nodes=f'{tag}={v} [R4.htm:{ln}]', why='', flags='', column='own')
+
+    other = _row('OtherOperatingIncomeExpenseNet=11400000.0000 [R4.htm:3]')
+    other['value'] = D(11400000)
+    rows = [end('operating_income', 'OperatingIncomeLoss', 79800000, 11), end('income_before_tax', pt_tag, 23100000, 13), other]
+    o = resolve_all.apply_revenue_line_step(rows, [_filing(sxc)])[2]
+    assert o['status'] == 'component_sum' and o['value'] == 0 and 'revenue_line' in o['flags'], o
