@@ -107,3 +107,21 @@ def test_paccar_segment_lines_with_no_printed_total_are_derived_from_their_cited
     assert r['r_pages'].count('BS R') == 2 and 'sum of segments' not in r['flags']
     badge = badge_for('total_debt', 'general', dict(decision=r['status'], flags=r['flags']))
     assert badge == 'derived:sum(printed debt lines)+finance_leases'
+
+
+def test_group_columns_are_summed_never_read_as_a_printed_dash():
+    from scrooner_pipeline.metrics import registry
+    r = _own(FX['TXT16'])   # Textron FY2016: Manufacturing group 2,777M + Finance group 903M, no consolidated debt figure
+    assert r['value'] and D(r['value']) == D('3680000000'), (r['value'], r['flags'], r['parts'])
+    assert r['status'] == 'component_sum'
+    assert 'DebtAndCapitalLeaseObligations[LegalEntity=SegmentManufacturingGroup]=2777000000' in r['parts']
+    assert 'DebtAndCapitalLeaseObligations[LegalEntity=SegmentFinanceGroup]=903000000' in r['parts']
+    badge = registry.badge_for('total_debt', 'general', dict(decision=r['status'], flags=r['flags']))
+    assert badge.startswith('derived:sum('), badge
+
+
+def test_group_columns_that_do_not_add_up_to_total_liabilities_are_held_not_zero():
+    f = dict(FX['TXT16'])
+    f['facts'] = f['facts'].replace('LegalEntity=SegmentFinanceGroup;|1123000000', 'LegalEntity=SegmentFinanceGroup;|5000000000')
+    r = _own(f)
+    assert r['value'] == '' and r['flags'].endswith('debt_line_without_value'), (r['value'], r['flags'])
