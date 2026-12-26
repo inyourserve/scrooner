@@ -565,6 +565,13 @@ def cmd_report(a, conn) -> int:
         f"awaiting first annual {c['awaiting_first_annual']}, excluded {c['excluded']})"
     )
     print(
+        f"partially certified companies: {c['partial']} (some cell certificates withdrawn, not counted as certified)"
+    )
+    print(
+        f"withdrawn companies: {c['withdrawn']} (every cell certificate withdrawn; awaiting re-certification)"
+    )
+    print(f"PASS without a loaded certificate: {c['unloaded']}")
+    print(
         "served companies:", q("select count(*) from ops.company_served_version")[0][0]
     )
     print(
