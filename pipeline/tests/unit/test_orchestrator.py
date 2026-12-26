@@ -3792,6 +3792,7 @@ def test_awaiting_first_annual_leaves_the_denominator_until_the_first_xbrl_annua
 
 CERTIFICATE_TABLE = (
     "create table analytics.display_cell_certificate (id bigint generated always as identity, company_id bigint, "
+    "data_point text default 'revenue', fiscal_year int default 2024, grain text default 'FY', "
     "sample_hash text, certified_at timestamptz, invalidated_at timestamptz)"
 )
 
@@ -3801,12 +3802,13 @@ def test_certification_count_is_certified_over_the_launch_denominator(
 ):
     """Among launch members whose latest verdict is PASS: AAA certified (its replaced certificate is invalidated, the
     newer one whole), FFF partial, GGG and JJJ withdrawn (every cell invalidated), HHH (no certificate rows), III (another
-    sample hash) and KKK (old certificate withdrawn, the new PASS not loaded) without a loaded certificate. Mutations:
+    sample hash) and KKK (old certificate withdrawn, the new PASS not loaded) without a loaded certificate. LLL (PASS row with no sha) too. Mutations:
     count every PASS -> EEE counts; take any PASS rather than the latest -> BBB counts; look at every certificate ->
     AAA drops; drop the sha match -> III and KKK move; treat all invalidated as partial -> GGG, JJJ move."""
-    passing = ["AAA", "FFF", "GGG", "HHH", "III", "JJJ", "KKK"]
-    ids = dict(zip(passing, [1, 7, 8, 9, 10, 11, 12]))
+    passing = ["AAA", "FFF", "GGG", "HHH", "III", "JJJ", "KKK", "LLL"]
+    ids = dict(zip(passing, [1, 7, 8, 9, 10, 11, 12, 13]))
     sha = {t: t[0].lower() * 64 for t in passing}
+    sha["LLL"] = ""  # a PASS row without a coverage sha, and no certificate
     src = tmp_path / "u.csv"
     src.write_text(
         "rank,company_id,cik,ticker,excluded\n"
@@ -3859,21 +3861,21 @@ def test_certification_count_is_certified_over_the_launch_denominator(
         "certified": 1,
         "partial": 1,
         "withdrawn": 2,
-        "unloaded": 3,
-        "launch": 8,
+        "unloaded": 4,
+        "launch": 9,
         "awaiting_first_annual": 1,
         "excluded": 1,
     }
     # four different numbers, so a line printing another line's count fails
-    shown = {**got, "certified": 1, "partial": 2, "withdrawn": 3, "unloaded": 4}
+    shown = {**got, "certified": 1, "partial": 2, "withdrawn": 3, "unloaded": 5}
     monkeypatch.setattr(cohort, "certification_count", lambda conn: shown)
     monkeypatch.setattr(certify_status, "sync", lambda *a: {})
     assert orchestrator_cli.cmd_report(None, lake) == 0
     assert (
-        "certified companies: 1 / 8 (launch denominator; awaiting first annual 1, excluded 1)\n"
+        "certified companies: 1 / 9 (launch denominator; awaiting first annual 1, excluded 1)\n"
         "partially certified companies: 2 (some cell certificates withdrawn, not counted as certified)\n"
         "withdrawn companies: 3 (every cell certificate withdrawn; awaiting re-certification)\n"
-        "PASS without a loaded certificate: 4\n" in capsys.readouterr().out
+        "PASS without a loaded certificate: 5\n" in capsys.readouterr().out
     )
 
 

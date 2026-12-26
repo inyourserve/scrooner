@@ -96,7 +96,7 @@ plan b; proof b
 # the 8 chain minutes and O(N^2) over a run). The publish job merges the rows into the committed files on main.
 mkdir -p $O/coverage; PYTHONPATH=pipeline/src $PY pipeline/scripts/top100_coverage.py $O/coverage --write-display-state --company-ids $IDS ${RANK_SRC[@]} > $O/coverage.txt 2>&1 || { tail -3 $O/coverage.txt; exit 51; }
 # Certified-company regression guard: a certified company (approvals/<TICKER>-certificate-*.md on main) must keep every
-# certified cell (PROVEN/REASON/DERIVED, same shown_value). On a regression its rows are restored from the first
+# certified cell (PROVEN/REASON/DERIVED, same shown_value) that is not withdrawn. On a regression its rows are restored from the first
 # rewrite's before-image (bi_a), the proof is re-run so verdicts match, and the flow line says HELD_CERTIFIED.
 # Approver re-cert token (CERT-REGISTRY rulings 2026-11-21 item 15): approvals/recert/<TICKER>-<date>.md newer than the latest
 # certificate lets the company through the guard once (scripts/ci/recert_token.py; consumed when a newer certificate exists).
@@ -108,11 +108,16 @@ for c in ${(s:,:)IDS}; do
   # (N) on an array glob: no certificate -> empty array -> skip (a bare `ls` of an empty glob lists the cwd instead)
   certs=(data-team/strategy/approvals/${tk}-certificate-*.md(N)); cert=${certs[-1]:-}
   [ -n "$cert" ] || continue
-  # certified = the LATEST registry.csv verdict is PASS (certified_guard.is_certified, the summary's verifier_certified
-  # rule); a superseded or FAIL-latest certificate md does not hold the company (MSFT canary false hold 2026-12-05)
+  # certified = at least one cell of the standing certificate is not withdrawn (certified_guard.is_certified, the rule of
+  # the report headline, certification/cert_state.py): latest registry verdict PASS, latest certificate in the database
+  # matching its coverage sha. A certificate md alone does not hold the company (MSFT canary false hold 2026-12-05)
   # a failed check is GUARD_ERROR (fail closed), never a silent skip of a certified company
-  cs=$($PY -c 'import sys; from scrooner_pipeline.mapper.certified_guard import is_certified; print("yes" if is_certified(sys.argv[1]) else "no")' "$tk" 2> $O/certified_$c.err) || { tail -2 $O/certified_$c.err; HELD[$c]=GUARD_ERROR; continue; }
-  [ "$cs" = yes ] || { echo "certificate $cert: latest registry verdict is not PASS, not guarded"; continue; }
+  cs=$($PY -c 'import sys
+from scrooner_pipeline.db.connection import get_connection
+from scrooner_pipeline.mapper.certified_guard import is_certified
+with get_connection() as k:
+    print("yes" if is_certified(k, int(sys.argv[1])) else "no")' "$c" 2> $O/certified_$c.err) || { tail -2 $O/certified_$c.err; HELD[$c]=GUARD_ERROR; continue; }
+  [ "$cs" = yes ] || { echo "certificate $cert: no standing certified cell (not PASS, not loaded or withdrawn), not guarded"; continue; }
   tok=$(python3 -I scripts/ci/recert_token.py --ticker "$tk" 2>/dev/null) && [ -n "$tok" ] && { echo "certified $tk: re-cert token $tok, guard skipped once"; HELD[$c]="RECERT_TOKEN=$tok"; continue; }
   ccsv=$(grep -oE "data-team/strategy/certification/$tk-coverage-[0-9-]+\.csv" $cert | head -1)
   [ -n "$ccsv" ] && [ -f "$ccsv" ] || { echo "certified $tk: certified csv not found in $cert"; HELD[$c]=NOCSV; continue; }

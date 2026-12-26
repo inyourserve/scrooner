@@ -157,31 +157,14 @@ def launch_members(conn, members: list[Member]) -> list[Member]:
     return [m for m in members if m.cik not in waiting]
 
 
-# per company, its LATEST certificate (newest certified_at, as registry_check reads it): sample hash, cells, invalidated
-# cells. Older sample hashes are left out: a re-certification leaves the replaced certificate's rows invalidated for good.
-_LATEST_CERTIFICATE_SQL = """
-with latest as (
-    select distinct on (company_id) company_id, sample_hash
-    from analytics.display_cell_certificate
-    where company_id = any(%s)
-    order by company_id, certified_at desc, id desc
-)
-select d.company_id, d.sample_hash, count(*), count(d.invalidated_at)
-from analytics.display_cell_certificate d
-join latest l on l.company_id = d.company_id and l.sample_hash = d.sample_hash
-group by 1, 2
-"""
-
-
 def certification_count(conn, root: Path = ROOT) -> dict[str, int]:
     """THE headline, over the launch denominator. A launch member whose latest registry.csv verdict is PASS falls in
-    exactly one of: `unloaded` (no latest certificate in the database, or its sample hash is not the first 12 characters
-    of the registry row's coverage_sha256), `withdrawn` (every cell of the latest certificate invalidated), `partial`
-    (some invalidated, some valid) or `certified` (none invalidated). A PASS stays in the file after the certificate is
-    withdrawn (31 PASS but 8 certified, 2026-12-26). Read-only."""
-    from scrooner_pipeline.certification.registry_check import (
-        latest_registry,
-        read_registry,
+    exactly one CertState (certification/cert_state.py, the rule the certified guard holds cells by): certified, partial,
+    withdrawn or unloaded. A PASS stays in the file after the certificate is withdrawn (31 PASS but 8 certified,
+    2026-12-26). Read-only."""
+    from scrooner_pipeline.certification.cert_state import (
+        certificate_states,
+        pass_coverage,
     )
 
     from .certify_status import REGISTRY
@@ -191,32 +174,18 @@ def certification_count(conn, root: Path = ROOT) -> dict[str, int]:
     top = max((m[0] for m in summary_members(root)), default=1)
     members = resolve(conn, f"1-{top}", root)
     launch = launch_members(conn, members)
-    path = root / REGISTRY
-    registry = latest_registry(read_registry(path)) if path.exists() else {}
-    passed: dict[
-        int, str
-    ] = {}  # company_id -> the coverage_sha256 its latest PASS row names
-    for m in launch:
-        row = registry.get((m.ticker or "").upper())
-        if row and row["verdict"].strip().upper() == "PASS":
-            passed[m.company_id] = (row["coverage_sha256"] or "").strip()
-    latest = {
-        company_id: (sample_hash, cells, invalid)
-        for company_id, sample_hash, cells, invalid in conn.execute(
-            _LATEST_CERTIFICATE_SQL, (list(passed),)
-        ).fetchall()
-    }
+    coverage = pass_coverage(root / REGISTRY)
+    states = certificate_states(
+        conn,
+        {
+            m.company_id: coverage[ticker]
+            for m in launch
+            if (ticker := (m.ticker or "").upper()) in coverage
+        },
+    )
     out = {"certified": 0, "partial": 0, "withdrawn": 0, "unloaded": 0}
-    for company_id, coverage in passed.items():
-        sample_hash, cells, invalid = latest.get(company_id, ("", 0, 0))
-        if not cells or sample_hash[:12] != coverage[:12]:
-            out["unloaded"] += 1
-        elif invalid == cells:
-            out["withdrawn"] += 1
-        elif invalid:
-            out["partial"] += 1
-        else:
-            out["certified"] += 1
+    for state in states.values():
+        out[state.state] += 1
     return {
         **out,
         "launch": len(launch),
