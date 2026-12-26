@@ -3561,7 +3561,8 @@ def _combined_badge(dp, label):
     step with a <placeholder> is filled with the printed label (encoded as the flag grammar needs)."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'pipeline', 'src'))
     from scrooner_pipeline.metrics import registry
-    steps = [b for b in registry.load_data_points()[(dp, 'general')].badges if b.startswith('combined:')]
+    # X253: the interest + equity-method pair is chosen by apply_interest_basis_step alone, never as the generic combined step
+    steps = [b for b in registry.load_data_points()[(dp, 'general')].badges if b.startswith('combined:') and b != registry.COMBINED_INTEREST_EQUITY_BADGE]
     if len(steps) != 1: raise ValueError(f"registry: {dp} has {len(steps)} combined steps")
     if '<' not in steps[0]: return steps[0]
     return 'combined:' + label.replace('%', '%25').replace(';', '%3B').replace(',', '%2C')

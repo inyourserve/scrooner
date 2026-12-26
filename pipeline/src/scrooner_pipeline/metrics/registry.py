@@ -904,7 +904,14 @@ def badge_for(
         cands = ["as_printed"] if "as_printed" in d.badges else []
     elif decision == "combined":
         label = printed_label(resolver_row)
-        cands = list(dict.fromkeys(b for b in d.badges if b.startswith("combined:")))
+        # the interest + equity-method pair is taken only by its own flag (above), never as a generic combined step
+        cands = list(
+            dict.fromkeys(
+                b
+                for b in d.badges
+                if b.startswith("combined:") and b != COMBINED_INTEREST_EQUITY_BADGE
+            )
+        )
         if len(cands) > 1:
             low = label.lower()
             cands = [
