@@ -113,13 +113,25 @@ def test_load_withdraws_operating_expenses_served_as_revenue(isolated_database_u
             years = sorted(pe.year for _, _, _, pe in got)
             stale[ticker] = (cid, years)
             for year in years:
+                # PDSB FY2019 and FY2020 served the R&D line, not total operating expenses (0001140361-20-007252,
+                # 0001140361-21-009142): the withdrawal is by data point and period, whatever line was mapped
+                tag = (
+                    "ResearchAndDevelopmentExpense"
+                    if ticker == "PDSB" and year in (2019, 2020)
+                    else "OperatingExpenses"
+                )
                 conn.execute(
                     "insert into analytics.company_tag_map (company_id, taxonomy, tag, stmt, decision,"
                     " canonical_concept_id, sign, era_from, era_to, decided_by, rule_id)"
-                    " values (%s,'us-gaap','OperatingExpenses','IS','concept',%s,1,%s,%s,'structural_resolver',%s)",
-                    (cid, concept, f"{year}-01-01", f"{year}-12-31", sl.RULE_ID),
+                    " values (%s,'us-gaap',%s,'IS','concept',%s,1,%s,%s,'structural_resolver',%s)",
+                    (cid, tag, concept, f"{year}-01-01", f"{year}-12-31", sl.RULE_ID),
                 )
         conn.commit()
+        rnd = (
+            "select extract(year from era_from)::int from analytics.company_tag_map"
+            " where company_id = %s and tag = 'ResearchAndDevelopmentExpense' order by 1"
+        )
+        assert conn.execute(rnd, (stale["PDSB"][0],)).fetchall() == [(2019,), (2020,)]
         for ticker, (cid, years) in stale.items():
             stats = sl.load(
                 conn, FIXTURES, apply=True, company_ids={cid}, check_values=False
@@ -133,7 +145,7 @@ def test_load_withdraws_operating_expenses_served_as_revenue(isolated_database_u
                 len(years) if ticker == "PDSB" else 0
             ), ticker
             left = conn.execute(
-                "select era_from from analytics.company_tag_map where company_id = %s and tag = 'OperatingExpenses'",
+                "select era_from from analytics.company_tag_map where company_id = %s and tag in ('OperatingExpenses', 'ResearchAndDevelopmentExpense')",
                 (cid,),
             ).fetchall()
             assert left == [], ticker
