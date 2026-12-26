@@ -293,3 +293,41 @@ def test_hmmr_the_next_year_being_moved_to_a_later_print_does_not_hide_its_10k()
     comp = {'FY25': facts(2024, -871731, 145412), 'FY26': facts(2025, -855780, -18954)}
     out = resolve_all.apply_latest_print(rows, comp, faces)
     assert [r['value'] for r in out[:2]] == [D(-874734), D(-726319)] and out[1]['accession'] == 'FY25'
+
+
+# the latest column's face for DSGR FY2015 (10-K 0000703604-18-000013 R7) and LDOS FY2016 (0001336920-19-000004 R8)
+_I, _F = cell_rules.SECTION_TOTALS['cash_flow_investing'][1], cell_rules.SECTION_TOTALS['cash_flow_financing'][1]
+_IDISC = cell_rules.SECTION_TOTALS['cash_flow_investing'][2]
+_DSGR_CHANGE, _FX = 'CashAndCashEquivalentsPeriodIncreaseDecrease', 'EffectOfExchangeRateOnCashAndCashEquivalents'
+_LDOS_CHANGE = 'CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseIncludingExchangeRateEffect'
+DSGR_2015 = {CONT: 9533000, _I: -2780000, _F: 727000, _FX: -922000, _DSGR_CHANGE: 6558000}
+LDOS_2016 = {CONT: 449000000, _I: 26000000, _IDISC: -1000000, _F: -751000000, _LDOS_CHANGE: -277000000}
+
+
+@pytest.mark.parametrize('column,own,want', [(DSGR_2015, ('9314000', '-29000'), 9533000), (LDOS_2016, ('446000000', '0'), 449000000)],
+                         ids=['dsgr', 'ldos'])
+def test_a_later_column_without_the_discontinued_line_that_ties_its_cash_change_is_the_complete_total(column, own, want):
+    rows = _summed_own_row(own)
+    r = _latest_column(rows, column)
+    assert r['value'] == D(want) and r['accession'] == 'LATER' and r['status'] == 'mapped' and r['tags'] == CONT
+    assert cell_rules.SECTION_SUM_BADGE in r['flags'].split(';')
+
+
+def test_a_later_column_without_the_discontinued_line_that_does_not_tie_keeps_the_original_total():
+    rows = _summed_own_row(('9314000', '-29000'))
+    r = _latest_column(rows, {**DSGR_2015, CONT: 9600000})
+    assert r['value'] == D(9285000) and r['accession'] == 'OWN'
+
+
+def _summed_own_row(own):
+    total = str(D(own[0]) + D(own[1]))
+    nodes = f'{CONT}={own[0]} [R7.htm:20]; {DISC}={own[1]} [R7.htm:32]'
+    mk = lambda y, a, st, v, n: dict(cik='1', ticker='X', data_point='cfo', period_end=f'{y}-12-31', accession=a, status=st, value=v,
+                                     tags=f'{CONT}+{DISC}', nodes=n, column='own', flags=cell_rules.SECTION_SUM_BADGE, why='')
+    return [mk(2015, 'OWN', 'component_sum', D(total), nodes), mk(2017, 'LATER', 'mapped', '1', f'{CONT}=1 [R7.htm:16]')]
+
+
+def _latest_column(rows, column):
+    comp = {'LATER': '~'.join(f'{t}|4|{v}|2015-12-31' for t, v in column.items())}
+    face = [_cf('LATER', [(t, i, 1) for i, t in enumerate(column)])]
+    return resolve_all.apply_latest_print(rows, comp, face)[0]

@@ -18,6 +18,10 @@ from typing import Any, Iterable
 
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import tag_equivalence as teq
+from scrooner_pipeline.metrics.registry import (  # noqa: F401 (the resolver reads them here)
+    COMBINED_INTEREST_BADGE,
+    INTEREST_SPLIT_BADGE,
+)
 
 RESTATED = "restated"
 BADGE_FLAG = "restated"  # serve_note marker; the stored display badge needs a registry kind plus a migration (not in this change)
@@ -741,9 +745,8 @@ def narrow_trade_receivable(
 # InvestmentIncomeInterestAndDividend, GCMG) is inside the other-income band, whatever its element. A single band line that holds
 # interest income (its label names interest, WHR 'Interest and sundry (income) expense'; or the filing reports an interest-income
 # fact the face prints on no line of its own, SHAK 'Other income, net' with InvestmentIncomeInterest 77) is served with the
-# registry's combined step, combined:interest income (population audit 2026-12-21).
+# registry's combined step, combined:includes interest income (population audit 2026-12-21).
 INTEREST_WORD = re.compile(r"(?i)\binterest\b")
-COMBINED_INTEREST_BADGE = "combined:interest income"
 
 
 def names_interest(label: str | None) -> bool:
@@ -761,6 +764,28 @@ def band_line_holds_interest(
     if names_interest(label):
         return True
     return bool(interest_note_value) and not face_prints_interest_income
+
+
+def split_from_combined_line(
+    pretax: Decimal,
+    oi: Decimal,
+    interest_expense: Decimal,
+    interest_income: Decimal,
+    line: Decimal,
+    tolerance: Decimal,
+) -> tuple[Decimal, int] | None:
+    """X218 (Dhairya ruling 2026-12-25): a printed other-income line that holds interest income, whose interest income the same
+    filing splits out, is served ex-interest (formula step ahead of the printed combined line), but only when
+    pretax - OI + interest expense - interest income ties to the line less the split. `interest_expense` is the magnitude
+    printed on a face line of its own (0 when none). `line` may be unsigned: the tie decides its sign. Returns
+    (line less interest income, sign of the line) or None when it does not tie."""
+    formula = pretax - oi + abs(interest_expense) - abs(interest_income)
+    hits = [
+        (s * line - abs(interest_income), s)
+        for s in (1, -1)
+        if abs(formula - (s * line - abs(interest_income))) <= tolerance
+    ]
+    return hits[0] if len(hits) == 1 else None
 
 
 # ---- X228 recast rule (X87 vs X140): X87 picks the FILING (the latest 10-K column that prints the year, decision 12); X140 asks
@@ -820,6 +845,7 @@ def recast_parts(
     later_tags: Iterable[str],
     column_tags,
     cont_is_total: bool = False,
+    cont_completes: bool = False,
 ) -> tuple[list[str], str | None] | None:
     """The elements of the latest 10-K column that ARE the data point by our definition when the own element is not, with the
     badge the cell then carries (None: as printed). column_tags: elements with one value for the year in that column.
@@ -833,6 +859,8 @@ def recast_parts(
         if cont_is_total and cont in column_tags and own_tag in (total, cont):
             # section_line_holds_disc: the line tagged 'continuing' is the statement's total
             return [cont], None
+        if cont_completes and cont in column_tags:
+            return [cont], SECTION_SUM_BADGE  # section_print_is_complete (decision 12)
         if total in column_tags:
             return ([total], None) if own_tag == cont else None
         if cont in column_tags and disc in column_tags:
@@ -880,6 +908,54 @@ def section_parts_printed(
     if memo:
         return False
     return face_lines[disc][1] > face_lines[cont][1] or bool(sums_cont & sums_disc)
+
+
+def section_print_is_complete(
+    dp: str, values: dict[str, Decimal], face_lines: dict[str, tuple[int, int]]
+) -> bool:
+    """Decision 12 (ruling 2026-12-26, DSGR FY2015, LDOS FY2016): the later column prints no discontinued line for this
+    section and its printed lines tie to the cash change of that same column, so its continuing line is the complete total.
+    values: element -> the column's one value for the year. No tie, or no cash-change figure: False."""
+    total, cont, disc = SECTION_TOTALS[dp]
+    if total in face_lines or disc in face_lines or cont not in face_lines:
+        return False
+    change = next(
+        (
+            t
+            for t in face_lines
+            if t.startswith("Cash")
+            and "PeriodIncreaseDecrease" in t
+            and "Discontinued" not in t
+            and t in values
+        ),
+        None,
+    )
+    if change is None:
+        return False
+    parts = []
+    for t, c, d in SECTION_TOTALS.values():
+        if t in face_lines and t in values:
+            parts.append(values[t])
+        elif c in face_lines and c in values:
+            parts.append(values[c])
+            if d in face_lines and d in values:
+                parts.append(values[d])
+        else:
+            return False
+    if "ExcludingExchangeRateEffect" not in change:
+        fx = [
+            t
+            for t in face_lines
+            if t.startswith("EffectOfExchangeRateOn") and t in values
+        ]
+        whole = [
+            t
+            for t in fx
+            if not t.endswith(("ContinuingOperations", "DiscontinuedOperations"))
+        ]
+        parts += [values[t] for t in (whole or fx)]
+    unit = Decimal(10) ** min(_unit(v) for v in [*parts, values[change]] if v)
+    return abs(sum(parts) - values[change]) * 2 <= unit * len(parts)
 
 
 def section_line_holds_disc(

@@ -311,15 +311,15 @@ def test_single_band_line_holding_interest_income_is_badged_combined_population_
            ('IS', 'NonoperatingIncomeExpense', 'Interest and sundry (income) expense', 159), ('IS', 'InterestExpense', 'Interest expense', 175),
            ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', 'Earnings before income taxes', 2332)]
     o = run(whr)['other_income_expense_net']
-    assert o['value'] == D(159) and 'combined:interest income' in o['flags'].split(';'), o
+    assert o['value'] == D(159) and 'combined:includes interest income' in o['flags'].split(';'), o
     shak = [('IS', 'Revenues', 'TOTAL REVENUE', 358), ('IS', 'OperatingIncomeLoss', 'OPERATING INCOME', 33813),
             ('IS', 'NonoperatingIncomeExpense', 'Other income, net', 128123), ('IS', 'InterestExpense', 'Interest expense', 1643),
             ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', 'INCOME BEFORE INCOME TAXES', 160293)]
     o = run(shak, {('InvestmentIncomeInterest', 4): D(77)})['other_income_expense_net']
-    assert o['value'] == D(128123) and 'combined:interest income' in o['flags'].split(';'), o
+    assert o['value'] == D(128123) and 'combined:includes interest income' in o['flags'].split(';'), o
     # no interest anywhere: the line stays as printed
     o = run(shak)['other_income_expense_net']
-    assert o['value'] == D(128123) and 'combined:interest income' not in o['flags'].split(';'), o
+    assert o['value'] == D(128123) and 'combined:includes interest income' not in o['flags'].split(';'), o
 
 
 def test_investment_related_income_is_inside_the_other_income_band_ruling_2026_12_25():
@@ -357,7 +357,7 @@ def test_new_band_cells_carry_derived_or_combined_badges_never_as_printed_ritwik
     whr = [('IS', 'Revenues', 'Net sales', 21985), ('IS', 'OperatingIncomeLoss', 'Operating profit', 2348),
            ('IS', 'NonoperatingIncomeExpense', 'Interest and sundry (income) expense', 159), ('IS', 'InterestExpense', 'Interest expense', 175),
            ('IS', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest', 'Earnings before income taxes', 2332)]
-    assert badge(run(whr)['other_income_expense_net']) == 'combined:interest income'
+    assert badge(run(whr)['other_income_expense_net']) == 'combined:includes interest income'
     assert badge(run(IS_AMZN)['other_income_expense_net']) == 'as_printed'
 
 
