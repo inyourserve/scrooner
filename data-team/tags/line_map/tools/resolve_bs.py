@@ -290,32 +290,31 @@ EQUITY_COLUMN = re.compile(r'EquityComponents=CommonStock(?:;|$)')
 
 
 def plain_class_cpv(cpv):
-    """A class count filed under its ClassOfStock member AND the equity statement's 'common stock' column (EquityComponents=CommonStock)
-    is that class's count (AEXA 0001193125-26-130528 R3, RNGT 0001193125-26-122347 R3: every class fact carries both axes). The
-    column axis is dropped; where the filing also files the plain member fact, the plain one stands."""
+    """Some filings file EVERY class count under its ClassOfStock member AND the equity statement's 'common stock' column
+    (AEXA 0001193125-26-130528 R3, RNGT 0001193125-26-122347 R3): read plainly they have no class count at all, and only then is
+    the column axis dropped. A filing with plain member facts is left as it is: there the column facts repeat or total them
+    (PTON 0001639825-26-000038 'CommonClassAAndCommonClassB' 438,600,000 beside the two classes; GLXY 0001859392-26-000016 class B
+    under a second member name)."""
     rows = [s.split('|') for s in (cpv or '').split('~')]
-    plain = {(x[2], x[4].strip(';')) for x in rows if len(x) == 6}
-    out = []
-    for x in rows:
-        if len(x) == 6 and 'ClassOfStock=' in x[4] and EQUITY_COLUMN.search(x[4]):
-            seg = EQUITY_COLUMN.sub('', x[4])
-            if (x[2], seg.strip(';')) in plain: continue
-            x = x[:4] + [seg] + x[5:]
-        out.append('|'.join(x))
-    return '~'.join(out)
+    if any(len(x) == 6 and x[2] == 'CommonStockSharesOutstanding' and re.fullmatch(r'\w*ClassOfStock=\w+;?', x[4]) for x in rows):
+        return cpv or ''
+    return '~'.join('|'.join(x[:4] + [EQUITY_COLUMN.sub('', x[4])] + x[5:]) if len(x) == 6 and 'ClassOfStock=' in x[4] else '|'.join(x) for x in rows)
 
 
 def drop_redeemable_totals(cls, f):
     """A class member that already holds another class is never added on top of its parts (Ritwik 2026-12-26). MKLY 0001213900-26-021733:
-    'ClassAOrdinarySharesIncludingSubjectToPossibleRedemption' 17,801,250 = CommonClassA 551,250 + 17,250,000 redeemable. Such a total is left
-    out (the parts are counted); with no tagged redeemable count, the member whose NAME says it includes the redeemable shares of class X
+    'ClassAOrdinarySharesIncludingSubjectToPossibleRedemption' 17,801,250 = CommonClassA 551,250 + 17,250,000 redeemable. Such a total stands
+    and its parts are left out; with no tagged redeemable count, the member whose NAME says it includes the redeemable shares of class X
     stands and class X is left out."""
     temps = {D(x[5]) for x in (s.split('|') for s in (f.get('cpv') or '').split('~'))
              if len(x) == 6 and x[2] == 'TemporaryEquitySharesOutstanding' and x[5] not in ('', None) and D(x[5]) > 0}
     out = collections.OrderedDict(cls)
     for k, (v, _) in list(cls.items()):
-        if any(o != k and ov + t == v for o, (ov, _r) in out.items() for t in temps):
-            out.pop(k, None)
+        if k not in out: continue
+        for o, t in [(o, t) for o, (ov, _r) in out.items() for t in temps if o != k and ov + t == v]:
+            out.pop(o, None)   # the permanent part, and the redeemable member beside it: both are inside the total
+            for r in [r for r, (rv, _r) in out.items() if r != k and rv == t]:
+                out.pop(r)
     for k, (v, _) in list(out.items()):
         m = re.search(r'=\w*?Class([A-Z])\w*Including\w*SubjectTo\w*Redemption', k)
         if not m: continue

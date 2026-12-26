@@ -189,3 +189,24 @@ def test_no_label_count_is_added_when_it_is_ambiguous_contradicted_or_not_a_coun
             ('Class A ordinary shares subject to possible redemption, 1,893,113 and 11,500,000 shares', ()),
             (CCXI_LINE, [f'4|8|TemporaryEquitySharesIssued|x|{SEG % "A"}|1893113.0000'])):
         assert resolve_bs.shares(_labelled(label, '500000', '13800000', extra), {}, {})['value'] == D('14300000'), label
+
+
+def test_a_total_member_stands_and_both_its_parts_are_left_out():
+    # 0001104659-26-037936: NotSubject 5,749,998 + redeemable 3,076,094 = CommonClassA 8,826,092, beside 2 class B shares
+    seg = 'ClassOfStock=%s;'
+    cpv = '~'.join([
+        f'9|9|TemporaryEquitySharesOutstanding|x|{seg % "ClassOrdinarySharesSubjectToPossibleRedemption"}|3076094',
+        f'9|18|CommonStockSharesOutstanding|x|{seg % "ClassOrdinarySharesNotSubjectToPossibleRedemption"}|5749998',
+        f'9|18|CommonStockSharesOutstanding|x|{seg % "CommonClassA"}|8826092',
+        f'9|18|CommonStockSharesOutstanding|x|{seg % "CommonClassB"}|2'])
+    f = dict(cik='1', cpv=cpv, lines='BS|2|9|TemporaryEquityCarryingAmountAttributableToParent|0|0||Class A ordinary shares subject to possible redemption|3.0')
+    assert resolve_bs.shares(f, {}, {})['value'] == D('8826094')
+
+
+def test_the_equity_column_axis_is_read_only_when_there_is_no_plain_class_count():
+    # PTON 0001639825-26-000038: the column fact is a rounded total of the two plain classes
+    cpv = '~'.join([
+        '9|10|CommonStockSharesOutstanding|x|ClassOfStock=CommonClassA;|422802650',
+        '9|10|CommonStockSharesOutstanding|x|ClassOfStock=CommonClassAAndCommonClassB;EquityComponents=CommonStock;|438600000',
+        '9|10|CommonStockSharesOutstanding|x|ClassOfStock=CommonClassB;|15836724'])
+    assert resolve_bs.shares(dict(cik='1639825', cpv=cpv, lines=''), {}, {})['value'] == D('438639374')
