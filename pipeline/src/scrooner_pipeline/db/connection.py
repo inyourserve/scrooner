@@ -9,6 +9,7 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.common.config import settings
+from scrooner_pipeline.db.client import open_connection
 
 logger = structlog.get_logger()
 
@@ -46,9 +47,9 @@ def name_session(conn: psycopg.Connection) -> psycopg.Connection:
 
 
 def connect(url: str | None = None, **kwargs: Any) -> psycopg.Connection:
-    """psycopg.connect with the session named. Every connection that may write analytics.canonical_fact comes from
+    """open_connection (keepalives, client deadline) with the session named. Every connection that may write analytics.canonical_fact comes from
     here or from get_connection()."""
-    return name_session(psycopg.connect(url or settings.database_url, **kwargs))
+    return name_session(open_connection(url or settings.database_url, **kwargs))
 
 
 def apply_session_timeout(conn: psycopg.Connection) -> psycopg.Connection:
@@ -65,7 +66,7 @@ def apply_session_timeout(conn: psycopg.Connection) -> psycopg.Connection:
 
 @contextmanager
 def get_connection() -> Iterator[psycopg.Connection]:
-    with psycopg.connect(settings.database_url) as conn:
+    with open_connection(settings.database_url) as conn:
         yield apply_session_timeout(name_session(conn))
 
 

@@ -10,10 +10,6 @@ company's current coverage export (logic: scrooner_pipeline/certification/rechec
   # withdraw the certificates of that run's regressions and queue them (dry run without --apply)
   python pipeline/scripts/recheck_certified.py --withdraw-from results.json [--apply]
 
-  # the way back: restore withdrawn certificates of companies that passed on identical coverage, request a new
-  # certification for those that passed on other coverage (dry run without --apply)
-  python pipeline/scripts/recheck_certified.py --reinstate-from passed.json --coverage OUT/top100-coverage.csv [--apply]
-
 Writes data-team/strategy/approvals/regressions/<TICKER>-<date>.md for each certified company that no
 longer passes. Exit 0 all pass, 1 a regression, 2 an error (a re-check that could not run).
 """
@@ -22,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import tempfile
 from datetime import date
@@ -62,25 +57,13 @@ def main(argv: list[str] | None = None) -> int:
         help="a --results-out file: withdraw those certificates and queue them",
     )
     ap.add_argument(
-        "--passed-out", type=Path, help="write the passing tickers (JSON list)"
-    )
-    ap.add_argument(
-        "--reinstate-from",
-        type=Path,
-        help="a --passed-out file (needs --coverage): reinstate or re-request withdrawn certificates",
-    )
-    ap.add_argument(
         "--apply",
         action="store_true",
-        help="with --withdraw-from / --reinstate-from: write (production write); without it, dry run",
+        help="with --withdraw-from: write (production write); without it, dry run",
     )
     a = ap.parse_args(argv)
     if a.withdraw_from:
         return withdraw(json.loads(a.withdraw_from.read_text()), a.apply)
-    if a.reinstate_from:
-        if not a.coverage:
-            ap.error("--reinstate-from needs --coverage")
-        return reinstate(json.loads(a.reinstate_from.read_text()), a.coverage, a.apply)
     if not a.registry.exists():
         print(f"::error::no registry at {a.registry}")
         return 2
@@ -120,46 +103,10 @@ def main(argv: list[str] | None = None) -> int:
         a.results_out.write_text(
             json.dumps([r.ticker for r in results if r.status == "REGRESSION"])
         )
-    if a.passed_out:
-        a.passed_out.write_text(
-            json.dumps([r.ticker for r in results if r.status == "PASS"])
-        )
     print(
         f"certified re-check: {sum(r.status == 'PASS' for r in results)}/{len(results)} pass"
     )
     return rc.exit_code(results)
-
-
-def run_id() -> str:
-    """Who acts, for the records: the workflow run, or the local user."""
-    if rid := os.environ.get("GITHUB_RUN_ID"):
-        return f"certified-recheck-weekly run {rid}"
-    return f"manual run by {os.environ.get('USER', 'unknown')}"
-
-
-def reinstate(passed: list[str], export: Path, apply: bool) -> int:
-    from scrooner_pipeline.certification import reinstate as ri
-    from scrooner_pipeline.db.connection import get_connection
-    from scrooner_pipeline.proof.prove import DETECTOR_VERSION
-
-    with get_connection() as conn:
-        outcomes = ri.reinstate(
-            conn,
-            passed,
-            export,
-            apply,
-            run_id(),
-            judge_version=f"{DETECTOR_VERSION}+gate@1",
-        )
-    dry = "" if apply else " (dry run, nothing written)"
-    for o in outcomes:
-        where = f" -> {o.request_path}" if o.request_path else ""
-        n = f", {o.cells} cell(s)" if o.cells else ""
-        line = f"{o.ticker} {o.action}{n}: {o.detail}{where}{dry}"
-        print(("::error::" if o.failed else "") + line)
-    if not outcomes:
-        print("no withdrawn certificate among the passing companies")
-    return 1 if any(o.failed for o in outcomes) else 0
 
 
 def withdraw(tickers: list[str], apply: bool) -> int:
@@ -169,7 +116,7 @@ def withdraw(tickers: list[str], apply: bool) -> int:
     from scrooner_pipeline.db.connection import get_connection
 
     with get_connection() as conn:
-        cells = rc.withdraw_certificates(conn, tickers, apply, run_id=run_id())
+        cells = rc.withdraw_certificates(conn, tickers, apply)
     verb = "withdrawn" if apply else "would be withdrawn (dry run)"
     for t, n in cells.items():
         print(f"{t}: {n} certified cell(s) {verb}, CERT_WITHDRAWAL queue row")

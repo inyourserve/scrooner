@@ -6,8 +6,7 @@ badges, total_debt census, derived and combined census; no new draw) on its CURR
 A company that no longer passes, or that is missing from the export, gets a regression entry
 data-team/strategy/approvals/regressions/<TICKER>-<date>.md. It never writes a verdict: the
 approver (Ritwik) records the next one. A regression also withdraws that company's certificate and opens a
-CERT_WITHDRAWAL queue row (withdraw_certificates; the row is exception_queue.regression_rows). The way back is
-certification/reinstate.py, run by the same workflow.
+CERT_WITHDRAWAL queue row (withdraw_certificates; the row is exception_queue.regression_rows).
 
 Pure apart from the injected fact-source factory, so the same code runs live and in tests.
 """
@@ -17,7 +16,6 @@ from __future__ import annotations
 import csv
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 
 from scrooner_pipeline.certification import display_cert as dc
@@ -190,20 +188,8 @@ where c.id = d.company_id and upper(c.primary_ticker) = %s and d.sample_hash = %
 """
 
 
-# a sha withdrawn, reinstated and failing again: the loader's upsert never reopens a closed company-level row
-_REOPEN = """
-update ops.exception_queue set closed_at = null, closed_by = null, close_rule_id = null, close_test_path = null,
-       close_hide_class = null, close_evidence = null, opened_at = now(), reopened_count = reopened_count + 1
-where idempotency_key = any(%s) and closed_at is not null
-"""
-
-
 def withdraw_certificates(
-    conn,
-    tickers: list[str],
-    apply: bool,
-    root: Path = eq.ROOT,
-    run_id: str = "manual",
+    conn, tickers: list[str], apply: bool, root: Path = eq.ROOT
 ) -> dict[str, int]:
     """Withdraw the certificate of each regressed ticker (invalidated_at / invalidated_reason on its valid cells, the
     columns every certification reader already honours) and open its CERT_WITHDRAWAL queue row, in one transaction.
@@ -227,17 +213,8 @@ def withdraw_certificates(
             else:
                 cur.execute(f"select count(*) {_VALID_CELLS}", key)
                 out[t] = cur.fetchone()[0]
-        if apply:
-            cur.execute(_REOPEN, ([rows[t].idempotency_key for t in out],))
     # commits (apply) or rolls back (dry run) the whole transaction, the updates above included
     eq.load(conn, [rows[t] for t in sorted(out)], apply)
-    if apply:
-        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        for t, n in out.items():
-            with (root / rows[t].source_path).open("a", encoding="utf-8") as fh:
-                fh.write(
-                    f"\n- withdrawn: {now}: {n} certified cell(s), mechanical re-check failed, {run_id}\n"
-                )
     return out
 
 
