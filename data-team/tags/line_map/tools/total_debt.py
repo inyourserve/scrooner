@@ -176,6 +176,8 @@ def run(filings, vals, flloc):
                 # several facts under one tag and date (face line + rounded note figure): keep the most precise
                 if cur is None or (unit(v) < unit(cur)): vv[x[2]][x[0]] = v
         per = date.fromisoformat(f['p'])
+        dims = member_facts_of(f.get('dims'))
+        presented = {l['tag'][:-len('Member')] for l in lines if l['tag'].endswith('Member')}
         cols = sorted(vv.keys(), reverse=True)
         # the columns closest to the period end and to one year before it (a filing also carries other instants: BAC 2015-01-31 is 334 days back)
         own = min((d for d in cols if abs((date.fromisoformat(d) - per).days) <= 20), key=lambda d: abs((date.fromisoformat(d) - per).days), default=f['p'])
@@ -183,13 +185,31 @@ def run(filings, vals, flloc):
         loc = flloc.get(f['a']) or (flloc.get('FY0:' + f['cik']) if latest[f['cik']].endswith(f['a']) else None)
         for col, kind in ((own, 'own'), (prior, 'comparative')):
             if col is None: continue
-            nodes = []; flags = []
+            nodes = []; flags = []; lines_of = []; by_member = set()
             for l, why in cand:
                 v = l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
-                if v is None: flags.append(f"{l['tag']} has no value in this column"); continue
+                parts = []
+                if v is None and l['ln'] < e_ln and l['tag'] not in by_member and (DEBT.match(l['tag']) or LABEL_DEBT.search(NET_OF_DEBT_COSTS.sub('', l['lb']))):
+                    parts = member_parts(dims, presented, l['tag'], col)
+                if v is None and not parts:
+                    if l['tag'] not in by_member: flags.append(f"{l['tag']} has no value in this column")
+                    continue
                 if operating_lease_line(l['lb'], vv[col]):
                     flags.append(f"X160: '{l['lb']}' ({l['tag']}) is an operating lease liability, not debt"); continue
-                nodes.append((l['tag'], v, f"BS R{l['rep']}:{l['ln']}", why + ('' if not l['custom'] else ', custom')))
+                if parts: by_member.add(l['tag'])
+                for t, pv in parts or [(l['tag'], v)]:
+                    nodes.append((t, pv, f"BS R{l['rep']}:{l['ln']}", why + ('' if not l['custom'] else ', custom')
+                                  + (', member-only face line: the members the statement presents' if parts else '')))
+                    lines_of.append(l['ln'])
+            if by_member:
+                sub = subtotal_parts(nodes, lines_of)
+                if sub:
+                    flags.append('parts of a printed debt subtotal not added: ' + '+'.join(nodes[i][0] for i in sorted(sub)))
+                    nodes = [n for i, n in enumerate(nodes) if i not in sub]
+                liab = onbs['Liabilities']['val'] if kind == 'own' and 'Liabilities' in onbs else vv[col].get('Liabilities')
+                if liab is not None and sum((v for _, v, *_ in nodes), D(0)) > liab:
+                    flags.append('member-only debt lines exceed total liabilities: not added')
+                    nodes = [n for n in nodes if '[' not in n[0]]
             # a face debt line whose tag or label names leases already contains them (e.g. LongTermDebtAndCapitalLeaseObligations)
             on_face_lease = any(re.search(r'CapitalLease|FinanceLease|LeaseObligation', t) for t, *_ in nodes) or any(re.search(r'(?i)lease', l['lb']) for l, _ in cand)
             # a face lease line that is one part only (VRTX 2019-24, ANET 2018: FinanceLeaseLiabilityNoncurrent): the other part is added
@@ -313,7 +333,7 @@ def run(filings, vals, flloc):
             # noncurrent element with no current debt part takes the note's LongTermDebtCurrent (AMZN prints it inside 'Accrued expenses
             # and other'), unless a calc arc places it inside a claimed line; (b) pre-842 build-to-suit 'finance lease obligations' are
             # financing obligations like capital leases: added when the filing has no ASC 842 finance lease (FinanceLeaseLiability)
-            nt = {t for t, *_ in nodes}
+            nt = {t.split('[')[0] for t, *_ in nodes}
             # a current debt line claimed by its label ('Current maturities of long-term debt' NotesAndLoansPayableCurrent) already holds the
             # current portion: the note's LongTermDebtCurrent beside it would count it twice
             if 'LongTermDebtNoncurrent' in nt and not nt & CURRENT_DEBT and not current_by_label(nodes) and vv[col].get('LongTermDebtCurrent') and not any(c == 'LongTermDebtCurrent' for p in tags for g in arcs.get(p, {}).values() for c, _ in g):
@@ -342,6 +362,52 @@ def run(filings, vals, flloc):
                             tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes),
                             r_pages='+'.join(loc_ for _, _, loc_, _ in nodes), value=str(total) if nodes else '', flags='; '.join(flags), fl_loc=loc or ''))
     return out
+# 'Liabilities from inventory not owned, net of debt issuance costs' (HOV): the debt word names what was netted off, not the line
+NET_OF_DEBT_COSTS = re.compile(r'(?i)\bnet of[^,;()]*\b(issuance|financing) costs?\b')
+
+
+def member_facts_of(raw):
+    """extract.sql `dims` -> {(tag, ddate): {axis: {member: value}}}."""
+    out = {}
+    for s in (raw or '').split('~'):
+        x = s.split('|')
+        if len(x) == 4 and '=' in x[3]:
+            axis, member = x[3].split('=', 1)
+            out.setdefault((x[0], x[1]), {}).setdefault(axis, {})[member] = D(x[2])
+    return out
+
+
+def member_parts(facts, presented, tag, col):
+    """The value of a balance-sheet debt line the filing tags only with a member: the facts of the line's tag at the column date
+    under the members the statement itself presents (its [Member] rows), one axis. Two presented axes are two views of the same
+    line and must give the same total, else nothing is taken. Not a member list: the members are the filing's own face. Returns
+    [(part tag 'Tag[Axis=Member]', value)]; [] when the statement presents none of the tag's members."""
+    views = []
+    for axis, by in sorted((facts.get((tag, col)) or {}).items()):
+        hit = sorted((m, v) for m, v in by.items() if m in presented)
+        if hit: views.append((axis, hit))
+    if not views or len({sum((v for _, v in h), D(0)) for _, h in views}) != 1:
+        return []
+    axis, hit = views[0]
+    return [(f'{tag}[{axis}={m}]', v) for m, v in hit]
+
+
+def subtotal_parts(nodes, lines_of):
+    """Double-count guard (SYF FY2016: 'Long-term Debt' 20,147 = securitization borrowings 12,388, tagged only with a member,
+    + bank term loan 0 + senior notes 7,759): a claimed face line that equals the run of claimed face lines right above it,
+    one of them member-only, is their subtotal. Returns the indices of that run (dropped; the printed total stays)."""
+    order = sorted((i for i in range(len(nodes)) if lines_of[i] is not None), key=lambda i: lines_of[i])
+    drop = set()
+    for k, i in enumerate(order):
+        total, run = D(0), []
+        for j in reversed(order[:k]):
+            if j in drop: break
+            total += nodes[j][1]; run.append(j)
+            if (total == nodes[i][1] and sum(1 for x in run if nodes[x][1]) >= 2 and any('[' in nodes[x][0] for x in run)):
+                drop.update(run); break
+    return drop
+
+
 SLB_AXIS = 'SaleLeasebackTransactionDescriptionAxis'
 
 

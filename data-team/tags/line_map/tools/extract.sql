@@ -76,5 +76,16 @@ select fl.cik::text cik, fl.filer_cik::text fcik, fl.accession a, fl.period::tex
            order by u.tag, u.o) x
      join lateral (select v.value from fsn.value v where v.filing_id=k.filing_id and v.tag_id = any(array(select t.id from fsn.tag t where t.tag=x.tag))
                    and v.ddate=k.ddate and v.qtrs=k.qtrs and v.dim_id=0 and coalesce(v.coreg,'')='' and v.value is not null order by v.iprx limit 1) v on true),'')),'~')
-   from fsn.filing_check k where k.filing_id=fl.id and k.check_id='cf_parts_eq_change') ties
+   from fsn.filing_check k where k.filing_id=fl.id and k.check_id='cf_parts_eq_change') ties,
+ -- balance-sheet line tags with NO undimensioned value at a date: their single-member facts (total_debt claims a debt line the
+ -- face tags only with a member; total_debt.member_parts keeps only members the statement itself presents). 'tag|ddate|value|Axis=Member'
+ (select string_agg(concat_ws('|',t.tag,v.ddate::text,v.value::text,rtrim(d.segments,';')),'~')
+   from (select distinct tag_id from ln where ln.filing_id=fl.id and ln.stmt='BS') g
+   join fsn.value v on v.filing_id=fl.id and v.tag_id=g.tag_id join fsn.dim d on d.id=v.dim_id join fsn.tag t on t.id=v.tag_id
+  where v.dim_id<>0 and coalesce(v.coreg,'')='' and v.iprx=0 and v.qtrs=0 and v.value is not null
+    and v.ddate between fl.period - interval '400 days' and fl.period + interval '20 days'
+    and d.segments ~ '^[A-Za-z0-9_]+=[^;=|~]+;$'
+    and (t.custom or t.tag ~* '(debt|borrow|notes|loan|credit|lease|financ|bond|advance|obligation|warehouse)')
+    and not exists (select 1 from fsn.value u where u.filing_id=v.filing_id and u.tag_id=v.tag_id and u.ddate=v.ddate and u.qtrs=0
+                    and u.dim_id=0 and coalesce(u.coreg,'')='' and u.value is not null)) dims
 from fl;
