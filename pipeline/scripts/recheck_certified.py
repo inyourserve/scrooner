@@ -10,8 +10,9 @@ company's current coverage export (logic: scrooner_pipeline/certification/rechec
   # withdraw the certificates of that run's regressions and queue them (dry run without --apply)
   python pipeline/scripts/recheck_certified.py --withdraw-from results.json [--apply]
 
-Writes data-team/strategy/approvals/regressions/<TICKER>-<date>.md for each certified company that no
-longer passes. Exit 0 all pass, 1 a regression, 2 an error (a re-check that could not run).
+Writes data-team/strategy/approvals/regressions/<TICKER>-<date>.md for each certified company with a changed certified
+cell or a failing check; it states what is withdrawn (the listed cells or the whole certificate; recheck.py).
+Exit 0 all pass, 1 a regression, 2 an error (a re-check that could not run).
 """
 
 from __future__ import annotations

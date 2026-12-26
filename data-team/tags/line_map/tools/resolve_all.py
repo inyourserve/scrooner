@@ -1694,6 +1694,8 @@ def _clean_factor(q):
     inv = q < 1
     x = 1 / q if inv else q
     n = x.to_integral_value()
+    # X236: above 100 it is a filer units error (WRB 1,000x / 1.5 = 667), not a split
+    if n > 100: return None
     if n >= 2 and abs(x - n) <= n * D('0.02'): f = n
     elif abs(x - D('1.5')) <= D('0.03'): f = D('1.5')
     else: return None
@@ -2110,6 +2112,59 @@ def apply_note_split(rows, notefacts, compfacts=None):
                  **({'accession': src, 'column': 'comparative'} if src else {}),
                  why=f"the face prints only the combined line {lt or ''}; the filing reports {t} as an undimensioned fact: the data point's part of that line (founder decision 2026-11-16: combined lines split)")
         r['flags'] = ';'.join(x for x in (r.get('flags', ''), 'note_split') if x)
+    return rows
+
+
+def apply_non_trade_ar_change(rows, filings):
+    """X242: the last guard for cf_ar_change. resolve_cf drops a line labelled as a non-trade receivable, but the combined-line
+    steps (X133/X137/X143) and the later-filing fills can serve its element again: a cell whose element every CF line of the
+    cited filing labels non-trade (brokerage, income tax ...) is held, with the label as the reason."""
+    barred = resolve_cf._cell_rules().non_trade_ar_change
+    F = {f['a']: f for f in filings}
+    for r in rows:
+        if r['data_point'] != 'cf_ar_change' or r.get('value') in (None, '') or r.get('accession') not in F: continue
+        m = re.match(r'-?(IncreaseDecreaseIn\w+)', r.get('nodes') or '')
+        labels = [l['lb'] for l in resolve_cf.parse(F[r['accession']])[0] if m and l['st'] == 'CF' and l['tag'] == m.group(1)]
+        if not labels or not all(barred(x) for x in labels): continue
+        r.update(status='no_role', value=None, why=f"CF prints '{labels[0]}' ({m.group(1)}): a non-trade receivable never serves cf_ar_change (X242)")
+        r['flags'] = ';'.join([x for x in (r.get('flags') or '').split(';') if x and not x.startswith('combined:')] + ['non_trade_receivable'])
+    return rows
+
+
+def da_coverage_reads(path=None):
+    """{(cik10, period_end): row} of rules/da_note_excludes_intangibles.csv: filing reads of a D&A note line that names its asset
+    classes without intangibles."""
+    p = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'da_note_excludes_intangibles.csv')
+    if not os.path.exists(p): return {}
+    return {(r['cik'].zfill(10), r['period_end']): r for r in csv.DictReader(open(p, newline=''))}
+
+
+def apply_da_note_intangibles(rows, notefacts, reads=None):
+    """X243 (Dhairya ruling 2026-12-26, doc 02 'D&A split across two notes'; AMP FY2024 = 142 + 56): an undimensioned
+    DepreciationDepletionAndAmortization fact that leaves intangibles out is not D&A alone: the cell is the derived sum with the
+    intangibles amortization, citing both. It leaves them out when a filing read says so, or when the fact is smaller than the
+    filing's own intangible amortization. Otherwise the fact stands."""
+    reads = da_coverage_reads() if reads is None else reads
+    dda_t, am_t = 'DepreciationDepletionAndAmortization', 'AmortizationOfIntangibleAssets'
+    for r in rows:
+        if r['data_point'] != 'depreciation_and_amortization': continue
+        served = (r.get('nodes') or '').startswith(dda_t + '=') and '[NOTE' in r['nodes']
+        if not served and r['status'] != 'combined': continue
+        notes = note_facts(notefacts.get(r.get('accession')))
+        read = reads.get((str(r.get('cik') or '').zfill(10), str(r['period_end'])))
+        if read:
+            dda, am = D(read['dda']), D(read['intangibles'])
+            # the read holds only for the figure it read: a restated fact goes back to the reader
+            if (D(r['value']) if served else notes.get((dda_t, 4))) != dda: continue
+            cite = f"filing read {read['accession']}: {read['evidence']}"
+        elif served and (r.get('column') or 'own') == 'own' and (notes.get((am_t, 4)) or 0) > D(r['value']):
+            dda, am = D(r['value']), notes[(am_t, 4)]
+            cite = 'the fact is smaller than the intangible amortization, so it cannot hold it'
+        else: continue
+        r.update(status='component_sum', value=dda + am, tags=f'{dda_t}+{am_t}',
+                 nodes=f"{dda_t}={standard_inputs._plain(dda)} [NOTE]; {am_t}={standard_inputs._plain(am)} [NOTE]",
+                 why=f"D&A = the depreciation and amortization note fact plus the separately printed intangible amortization; the fact leaves intangibles out (X243); {cite}")
+        r['flags'] = ';'.join([x for x in (r.get('flags') or '').split(';') if x and x not in ('only_combined', 'only_combined_years', 'only_combined_row')] + ['derived:depreciation+amortization'])
     return rows
 
 
@@ -3901,6 +3956,7 @@ if __name__ == '__main__':
     rows = apply_bundled_ap(rows, filings)
     rows = replay_fill(rows, compfacts, INSTANT_DPS)   # before the note split: an earlier year keeps the printed combined line (GEV AP FY2023)
     rows = apply_note_split(rows, notefacts, compfacts)
+    rows = apply_da_note_intangibles(rows, notefacts)
     rows = apply_cash_paid_taxes(rows, filings, notefacts)
     rows = apply_label_beyond(rows, filings, only={'revenue'})   # MPC: ruling 3 sets revenue before gross profit is derived from it
     rows = derive_gross_profit(rows)
@@ -4024,6 +4080,7 @@ if __name__ == '__main__':
     rows = apply_bridge_vintage(rows, filings, compfacts)   # X198 (.113): after every pass that changes a bridge cell
     rows = flag_bridge_mixed_vintage(rows)   # X199
     rows = apply_interest_split_step(rows, filings, notefacts)   # X218: last, over the served cells
+    rows = apply_non_trade_ar_change(rows, filings)   # X242: after every fill and combined step
     for r in rows:
         if str(r.get('accession', '')).startswith('BEFORE:'): r['accession'] = ''   # a year no 10-K covers and no later column printed
     keys = ['ticker', 'cik', 'accession', 'period_end', 'data_point', 'status', 'tags', 'value', 'r_page', 'nodes', 'why', 'source', 'calc_check', 'flags']
