@@ -51,3 +51,11 @@ Ruling:
 - GIX current_liabilities, hidden: NOT a FAIL. The face prints the caption but no subtotal, and the 175,592 is only implied by the working-capital deficit. The printed-total rule does not oblige us to serve an unprinted subtotal. A derived value with a derived badge would be acceptable at re-certification.
 - Evidence: preparer FILING-CHECKED. The approver re-read HCIC R2 through the shared limiter (the fetch finished late): under Current liabilities, Related Party [Member], it prints "Promissory note - related party $ 16,000".
 - Headline: 0 / 4797. DB invalidation of all eight (CCXI, MMTX, SVAQ, MKLY, AEXA, RNGT, GIX, HCIC) needs the founder's typed words.
+
+## DB invalidation applied, 2026-12-26
+
+The founder typed "all approved" in the approver's session, answering the question "Approve invalidating these 104 certificate cells of CCXI, MMTX, SVAQ, MKLY, AEXA, RNGT, GIX and HCIC?". It was applied as one transaction: analytics.display_cell_certificate set invalidated_at = now() and invalidated_reason = 'certified_cell_wrong' on the valid cells of exactly these certificates. A guard aborted the transaction unless exactly 104 rows changed.
+
+AEXA 7380d9f38e00, CCXI 5f9a93c75f6d, GIX 045c874f1d4c, HCIC ecab537fe8b2, MKLY 6bd8733e4067, MMTX 02c9f0dc723a, RNGT 391987109743, SVAQ bf3d0823b62a.
+
+Result, read back: 13 withdrawn and 0 valid for each of the eight, 104 rows in all. Nothing else changed.

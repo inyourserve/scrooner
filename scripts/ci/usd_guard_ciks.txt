@@ -1,0 +1,18 @@
+# Non-USD reporters task=usd-guard may touch (founder 2026-12-26: "yes, approve the split push and the 16-company recompute").
+# A CIK not listed here is refused. Source: .runs/2026-12-26-usd-layer.md
+0000895728
+0000009631
+0000016859
+0000016875
+0000049938
+0000793628
+0000795800
+0000927971
+0001009922
+0001075880
+0001094324
+0001930021
+0001959994
+0001737927
+0001442620
+0001464165

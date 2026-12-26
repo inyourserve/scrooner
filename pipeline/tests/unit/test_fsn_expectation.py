@@ -229,3 +229,62 @@ def test_a_filing_no_payload_lists_gets_its_own_reason_and_stays_expected(db):
     )
     classify(db, load=empty.__getitem__)
     assert db.execute(open_rows).fetchone() == (3,)
+
+
+def _blocked(db, accession_periods):
+    """A waiting item and the company's annual reports, each (accession, payload file, period)."""
+    cid = db.execute("select id from core.company").fetchone()[0]
+    raw = db.execute("select id from raw.sec_submissions limit 1").fetchone()[0]
+    for accession, period in accession_periods:
+        db.execute(
+            "insert into core.filing (company_id, accession_number, form, filing_date, period_of_report,"
+            " raw_submission_id) values (%s, %s, '10-K', %s, %s, %s)",
+            (cid, accession, period, period, raw),
+        )
+    db.execute(
+        "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, last_error)"
+        " values (%s, 3, '{new_filing}', '{}', repeat('a', 64), 'blocked_on_ingest', 'no annual yet')",
+        (CIK,),
+    )
+
+
+def _reason(db):
+    return db.execute("select last_error from ops.work_item").fetchone()[0]
+
+
+def test_a_first_annual_without_xbrl_is_the_reason_on_the_waiting_item(db):
+    _blocked(db, [("first-10k", "2025-12-31")])
+    payload = {
+        **PAYLOAD,
+        "base": {
+            "filings": {"recent": {"accessionNumber": ["first-10k"], "isXBRL": [0]}}
+        },
+    }
+    out = producers.classify_expectations(
+        db, MEMBERS, load=payload.__getitem__, not_planned={}
+    )
+    assert out["blocked_explained"] == 1
+    assert "no XBRL" in _reason(db) and "10-K first-10k filed 2025-12-31" in _reason(db)
+    again = producers.classify_expectations(
+        db, MEMBERS, load=payload.__getitem__, not_planned={}
+    )
+    assert again["blocked_explained"] == 0
+
+
+def test_an_annual_that_can_still_land_keeps_the_waiting_reason(db):
+    _blocked(db, [("first-10k", "2024-12-31"), ("second-10k", "2025-12-31")])
+    payload = {
+        **PAYLOAD,
+        "base": {
+            "filings": {
+                "recent": {
+                    "accessionNumber": ["first-10k", "second-10k"],
+                    "isXBRL": [0, 1],
+                }
+            }
+        },
+    }
+    out = producers.classify_expectations(
+        db, MEMBERS, load=payload.__getitem__, not_planned={}
+    )
+    assert out["blocked_explained"] == 0 and _reason(db) == "no annual yet"
