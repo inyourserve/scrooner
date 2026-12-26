@@ -31,9 +31,15 @@ def test_overdraft_of_unstated_kind_is_held():
     assert r['value'] == '' and r['flags'] == 'overdraft_type_unknown'
 
 
-def test_overdraft_the_cash_flow_adds_to_accounts_payable_is_a_payable():
-    r = _own('payable_usfoods')   # 'Cash overdraft liability' under BankOverdrafts; CF 'accounts payable and cash overdraft liability'
-    assert D(r['value']) == D('3457000000') and 'BankOverdrafts' not in r['tags']
+def test_bank_overdraft_element_on_the_balance_sheet_wins_over_the_cash_flow():
+    r = _own('payable_usfoods')   # 'Cash overdraft liability' under BankOverdrafts; CF adds it to accounts payable
+    assert D(r['value']) == D('3614000000') and 'BankOverdrafts=157000000' in r['parts']
+
+
+def test_an_untyped_overdraft_the_cash_flow_adds_to_accounts_payable_is_a_payable():
+    f = FX['payable_usfoods']
+    r = _own('payable_usfoods', lines=f['lines'].replace('|BankOverdrafts|0|', '|CashOverdraftLiability|1|'))
+    assert D(r['value']) == D('3457000000') and 'CashOverdraftLiability' not in r['tags']
 
 
 def test_bank_element_counts_when_nothing_in_the_filing_says_payable():
@@ -44,7 +50,8 @@ def test_bank_element_counts_when_nothing_in_the_filing_says_payable():
 def test_kinds_by_caption_then_cash_flow_then_element():
     k = lambda tag, lb, cf=False: total_debt.overdraft_kind(dict(tag=tag, lb=lb), cf)
     assert k('ShortTermBorrowings', 'Short-term borrowings and overdrafts') == 'bank'
-    assert k('BankOverdrafts', 'Bank overdraft', True) == 'bank'
+    assert k('BankOverdrafts', 'Cash overdraft', True) == 'bank'
+    assert k('Custom', 'Cash overdraft', True) == 'book'
     assert k('BankOverdrafts', 'Book overdraft') == 'book'
     assert k('Custom', 'Checks issued in excess of bank balances') == 'book'
     assert k('Custom', 'Overdrafts') == 'unknown'

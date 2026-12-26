@@ -208,13 +208,24 @@ def perimeter_flags(flags):
 
 
 # A total holding a sale-of-future-revenue liability was never served before 2026-12-26 (X208 held it), so it is served only when
-# the face leaves no debt line out: a debt-captioned liability line (custom credit facility, convertible notes) or a combined
-# operating-and-finance lease line with no finance lease in the total holds the cell. It is never served short.
-UNCLAIMED_DEBT_LB = re.compile(r'(?i)\b(debt|debentures?|borrowings?|convertible|credit (facilit(y|ies)|agreements?|lines?)|lines? of credit|loans?|notes? payable|'
-                               r'promissory|senior notes|notes,? net|bonds|financing|mortgages?)\b')
-NOT_UNCLAIMED_DEBT_LB = re.compile(r'(?i)\b(total|interest|accrued|derivatives?|warrants?|deferred|receivables?|preferred|equity|operating|issuance|guarantee\w*|commitments?|'
-                                   r'deposits?|held for sale|accounts payable)\b')
+# the face leaves no debt line out; else the cell is held, never served short. A left-out line is debt-captioned by STRUCTURE (its element
+# is a debt element or rolls up into one in the FASB calc linkbase, or the filing's own calc sums it into a debt element) or by its
+# caption: a debt noun still standing after the phrases that only qualify something else are taken out.
+DEBT_NOUN = re.compile(r'(?i)\b(debts?|debentures?|notes?|loans?|borrowings?|bonds?|mortgages?|convertibles?|financings?|credit (facilit(y|ies)|agreements?|lines?)|lines? of credit)\b')
+NOT_DEBT_PHRASE = re.compile(r'(?i)\b(see )?notes? \d+([, and]+\d+)*\b|\boperating leases?( (liabilit(y|ies)|obligations?))?|\b(accrued )?interest( payable)?\b|'
+                             r'\baccrued (expenses|liabilities|compensation)\b|\bdeferred (financing costs?|income taxes|tax(es)?( liabilit(y|ies))?|revenue|rent|compensation|gains?)\b|'
+                             r'\b(derivative|warrant)s?( (liabilit(y|ies)|instruments?))?|\b(convertible )?(redeemable )?preferred (stock|shares|units)\b|'
+                             r'\b(notes?|loans?) receivable\b|\b(debt )?issuance costs?\b')
 FINANCE_LEASE_LINE = re.compile(r'(?i)OperatingAndFinanceLease|FinanceAndOperatingLease|FinanceLease|CapitalLease|(finance|capital|financing) lease')
+
+
+def debt_captioned(l, parents):
+    """Is this unclaimed balance-sheet line debt by element, calc position or caption."""
+    if REPO.match(l['tag']) or overdraft_kind(l) == 'book': return False
+    if DEBT.match(l['tag']) and not NOTDEBT.search(l['tag'] + ' ' + l['lb']): return True
+    if l['tag'] in TAXONOMY_DEBT or any(DEBT.match(p) for p in parents.get(l['tag'], ())): return True
+    lb = NOT_DEBT_PHRASE.sub(' ', LABEL_NOISE.sub(' ', l['lb']))
+    return bool(DEBT_NOUN.search(lb)) and not re.match(r'(?i)\W*total\b', lb)
 
 
 def descendants(arcs, tags, onbs):
@@ -226,17 +237,34 @@ def descendants(arcs, tags, onbs):
     return seen
 
 
-def debt_lines_left_out(lines, value_of, nodes, has_dims):
-    """Labels of the unclaimed liability lines that are debt by caption (or a finance lease beside none in the total).
+def debt_lines_left_out(lines, value_of, nodes, has_dims, parents):
+    """Labels of the unclaimed liability lines that are debt (debt_captioned), or a finance lease beside none in the total.
     `lines` are the liability lines not considered by any claim; a line with no value counts only when the extract carries no dims."""
     has_lease = any('Lease' in t for t, *_ in nodes)
     out = []
     for l in lines:
         v = value_of(l)
         if l['tag'].endswith(('Abstract', 'Member')) or v == 0 or (v is None and has_dims): continue
-        lb = NET_OF_DEBT_COSTS.sub(' ', LABEL_NOISE.sub(' ', l['lb']))
         if not has_lease and FINANCE_LEASE_LINE.search(l['tag'] + ' ' + l['lb']): out.append(l['lb'])
-        elif UNCLAIMED_DEBT_LB.search(lb) and not NOT_UNCLAIMED_DEBT_LB.search(lb): out.append(l['lb'])
+        elif debt_captioned(l, parents): out.append(l['lb'])
+    return out
+
+
+# 1. A royalty- or future-revenue-named liability line that no claim takes holds the column, whether or not another royalty line is in the
+# total ('Sale of future royalties, net' has no liability word). Deferred revenue / gain, contract liabilities, payables and accruals are
+# ordinary liabilities, not sale liabilities.
+ROYALTY_NAMED = re.compile(r'(?i)royalt|future (\w+ )?(revenues?|sales)\b|sales? of (\w+ )?(future )?revenues?\b|revenue[- ](interest|participation)')
+NOT_ROYALTY_HELD = re.compile(r'(?i)deferred (\w+ )?(revenue|income|gain)|deferredrevenue|deferredincome|unearned|contract (with customer )?liabilit|gain on|receivable|'
+                              r'\bassets?\b|accrued|accountspayable|royalt(y|ies) payable|payable\W+royalt|expense|interest payable')
+
+
+def royalty_lines_left_out(lines, value_of, has_dims):
+    out = []
+    for l in lines:
+        v = value_of(l)
+        if l['tag'].endswith(('Abstract', 'Member')) or v == 0 or (v is None and has_dims) or REPO.match(l['tag']): continue
+        text = l['tag'] + ' ' + l['lb']
+        if (ROYALTY_NAMED.search(l['lb']) or ROYALTY_ELEMENT.search(l['tag'])) and not NOT_ROYALTY_HELD.search(text): out.append(l['lb'])
     return out
 
 
@@ -244,9 +272,9 @@ def debt_lines_left_out(lines, value_of, nodes, has_dims):
 # badge (BankOverdrafts; 'bank overdraft'; 'short-term borrowings and overdrafts'). A BOOK overdraft is checks outstanding in excess of
 # book cash: a payable, OUT (BookOverdraft*; 'book overdraft', 'checks issued in excess of', 'outstanding checks'). The caption beats the
 # element (filers print 'Book overdraft' under BankOverdrafts). 'Overdraft' with neither the caption nor the element saying which kind is
-# held as overdraft_type_unknown, never guessed. A payables line that mentions an overdraft stays a payables line, and so does an
-# overdraft line the filing's own cash flow statement adds to accounts payable (US Foods 'Cash overdraft liability' tagged
-# BankOverdrafts; CF 'accounts payable and cash overdraft liability'): only a caption naming a bank or a borrowing overrides that.
+# held as overdraft_type_unknown, never guessed. A payables line that mentions an overdraft stays a payables line. A cash flow that adds
+# an overdraft to accounts payable makes an otherwise untyped line a payable; it never overrides a BankOverdrafts element on the balance
+# sheet (ruling 2026-12-26).
 OVERDRAFT = re.compile(r'(?i)overdraft|outstanding checks|checks ?outstanding|checks (issued|written|drawn)[^,;]*in excess')
 BOOK_OVERDRAFT = re.compile(r'(?i)book ?overdraft|outstanding checks|checks ?outstanding|checks (issued|written|drawn)[^,;]*in excess')
 BANK_OVERDRAFT_LB = re.compile(r'(?i)\bbank overdrafts?\b')
@@ -294,9 +322,9 @@ def overdraft_kind(l, in_payables=False):
     borrowing, bank_lb = BORROWING_WORD_LB.search(lb), BANK_OVERDRAFT_LB.search(lb)
     if BOOK_OVERDRAFT.search(l['tag'] + ' ' + lb):
         return 'unknown' if bank_lb else 'bank' if borrowing else 'book'   # a borrowing line that also holds checks cannot be split
-    if bank_lb or borrowing: return 'bank'
+    if bank_lb or borrowing or 'BankOverdraft' in l['tag']: return 'bank'
     if in_payables: return 'book'
-    return 'bank' if 'BankOverdraft' in l['tag'] or DEBT.match(l['tag']) else 'unknown'
+    return 'bank' if DEBT.match(l['tag']) else 'unknown'
 
 
 def current_by_label(nodes):
@@ -415,11 +443,11 @@ def run(filings, vals, flloc):
                 parts = []
                 if v is None and l['ln'] < e_ln and l['tag'] not in by_member and (DEBT.match(l['tag']) or LABEL_DEBT.search(NET_OF_DEBT_COSTS.sub('', l['lb'])) or vie_debt(l['lb']) or related_note(l) or royalty_sale_debt(l['lb'], l['tag']) or overdraft_kind(l, od_payable) == 'bank'):
                     parts = member_parts(dims, presented, l['tag'], col)
+                if operating_lease_line(l['lb'], vv[col]):
+                    flags.append(f"X160: '{l['lb']}' ({l['tag']}) is an operating lease liability, not debt"); continue
                 if v is None and not parts:
                     if l['tag'] not in by_member: flags.append(f"{l['tag']} has no value in this column")
                     continue
-                if operating_lease_line(l['lb'], vv[col]):
-                    flags.append(f"X160: '{l['lb']}' ({l['tag']}) is an operating lease liability, not debt"); continue
                 if parts: by_member.add(l['tag'])
                 for t, pv in parts or [(l['tag'], v)]:
                     nodes.append((t, pv, f"BS R{l['rep']}:{l['ln']}", why + ('' if not l['custom'] else ', custom')
@@ -572,7 +600,7 @@ def run(filings, vals, flloc):
                 else:
                     more = royalty_note_excess({t for t, _ in royal}, sum((v for _, v in royal), D(0)), vv[col], member_facts_of(f['notes']), col)
                     if more and more[1]:
-                        nodes.append((f'{royal[0][0]}[note total]', more[0] - sum((v for _, v in royal), D(0)), 'NOTE',
+                        nodes.append((more[1], more[0] - sum((v for _, v in royal), D(0)), 'NOTE',
                                       f"{SALE_WHY}: the note's total of the royalty liability is {more[0]}; the part not on the claimed line is {more[1]}"))
                     elif more: why_not = f'royalty_note_total_exceeds_face: {more[0]}'
                 if why_not:
@@ -584,21 +612,27 @@ def run(filings, vals, flloc):
             face_lb = {f"BS R{l['rep']}:{l['ln']}": l['lb'] for l, _ in cand}
             badged = [n for t, _, loc_, _ in nodes if loc_ in face_lb and (n := badge_name(face_lb[loc_], t))]
             if badged: flags.append(vie_badge(badged))
-            if any(SALE_WHY in why for _, _, _, why in nodes):
-                inside = descendants(arcs, {t.split('[')[0] for t, *_ in nodes}, onbs)
-                left = debt_lines_left_out([l for l in region if a_ln < l['ln'] < liab_ln and l['ln'] not in considered and l['tag'] not in inside],
-                                           lambda l: l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag']), nodes, 'dims' in f)
-                if left:
-                    out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
-                                    tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
-                                    flags='; '.join(flags + ['debt_incomplete_beside_royalty_sale: ' + ' | '.join(left)]), fl_loc=loc or ''))
-                    continue
-            # an extract without the `dims` column cannot see member-only face lines (IONS FY2025 convertible notes 1,319,325 thousand):
-            # a column with a claimed debt line that has no value is never served; the dims extract resolves it
-            if 'dims' not in f and any(x.endswith('has no value in this column') for x in flags):
+            inside = descendants(arcs, {t.split('[')[0] for t, *_ in nodes}, onbs)
+            left_lines = [l for l in region if a_ln < l['ln'] < liab_ln and l['ln'] not in considered and l['tag'] not in inside]
+            value_of = lambda l: l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
+            left, why_left = royalty_lines_left_out(left_lines, value_of, 'dims' in f), 'royalty_named_line_not_claimed'
+            if not left and any(SALE_WHY in why for _, _, _, why in nodes):
+                parents = collections.defaultdict(set)
+                for p, g in arcs.items():
+                    for grp in g.values():
+                        for c, _ in grp: parents[c].add(p)
+                left, why_left = debt_lines_left_out(left_lines, value_of, nodes, 'dims' in f, parents), 'debt_incomplete_beside_royalty_sale'
+            if left:
                 out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
                                 tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
-                                flags='; '.join(flags + ['debt_line_without_value_needs_dims_extract']), fl_loc=loc or ''))
+                                flags='; '.join(flags + [why_left + ': ' + ' | '.join(left)]), fl_loc=loc or ''))
+                continue
+            # a claimed debt line with no value and no member parts is never dropped: the column is held (IONS FY2025 convertible notes
+            # 1,319,325 thousand on an extract without `dims`)
+            if any(x.endswith('has no value in this column') for x in flags):
+                out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
+                                tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
+                                flags='; '.join(flags + ['debt_line_without_value' + ('' if 'dims' in f else '_needs_dims_extract')]), fl_loc=loc or ''))
                 continue
             unsure = [l for l in unknown_od if (l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag']))]
             if unsure:
