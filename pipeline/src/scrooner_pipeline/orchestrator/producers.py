@@ -31,7 +31,7 @@ from scrooner_pipeline.common import handoff
 from scrooner_pipeline.fsn_store import expectation
 
 from . import cohort, ownership, refusals
-from .store import annual_ciks, emit_event, versions_hash
+from .store import ANNUAL_SINCE, annual_ciks, emit_event, versions_hash
 
 ROOT = Path(__file__).resolve().parents[4]
 PERIODIC = (
@@ -46,6 +46,7 @@ PERIODIC = (
     "40-F/A",
 )
 SINCE = "2014-01-01"
+ANNUAL_REPORTS = ("10-K", "10-KT", "20-F", "40-F")
 SHARED_RULES = re.compile(r"^data-team/tags/line_map/rules/([^/]+)$")
 
 
@@ -93,7 +94,7 @@ def classify_expectations(
 ) -> dict:
     """Record why missing filings will not land, before any event asks stage 1 for them. `not_planned` (default: the rank
     source's retired companies) are covered too: no producer ever asks for theirs."""
-    return expectation.classify(
+    out = expectation.classify(
         conn,
         [m.cik for m in members],
         forms=PERIODIC,
@@ -102,6 +103,11 @@ def classify_expectations(
         load=load,
         not_planned=cohort.retired() if not_planned is None else not_planned,
     )
+    if write:
+        out["blocked_explained"] = expectation.explain_blocked(
+            conn, forms=ANNUAL_REPORTS, since=ANNUAL_SINCE
+        )
+    return out
 
 
 def new_filings(

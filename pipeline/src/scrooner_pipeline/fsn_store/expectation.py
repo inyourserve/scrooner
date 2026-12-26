@@ -103,6 +103,40 @@ def recorded(conn: Any, accessions: list[str]) -> set[str]:
     return {r[0][len(KEY_PREFIX) :] for r in rows}
 
 
+_EXPLAIN_BLOCKED = f"""
+with annual as (
+    select w.id, f.accession_number accession, f.form, f.filing_date,
+           exists (select 1 from ops.exception_queue q
+                   where q.idempotency_key = '{KEY_PREFIX}' || f.accession_number) no_xbrl
+    from ops.work_item w
+    join core.company c on c.cik = w.cik
+    join core.filing f on f.company_id = c.id
+         and f.form = any(%(forms)s) and f.period_of_report >= %(since)s::date
+    where w.status = 'blocked_on_ingest' and not w.dry_run
+), only_without_xbrl as (
+    select id, string_agg(form || ' ' || accession || ' filed ' || filing_date, ', ' order by filing_date) filings
+    from annual group by id having bool_and(no_xbrl)
+)
+update ops.work_item w set updated_at = now(), last_error =
+    'every annual report filed so far has no XBRL (SEC isXBRL=0), so fsn.filing cannot hold one: ' || o.filings
+    || '; evidence: ops.exception_queue {KEY_PREFIX}<accession>; waits for the first annual filed with XBRL'
+from only_without_xbrl o
+where w.id = o.id and w.last_error is distinct from
+    'every annual report filed so far has no XBRL (SEC isXBRL=0), so fsn.filing cannot hold one: ' || o.filings
+    || '; evidence: ops.exception_queue {KEY_PREFIX}<accession>; waits for the first annual filed with XBRL'
+"""
+
+
+def explain_blocked(conn: Any, *, forms: tuple[str, ...], since: str) -> int:
+    """A company waiting in blocked_on_ingest whose every annual report was filed without XBRL (a new registrant's first
+    10-K, 11 companies on 2026-12-26) says so on the item, naming the filings, instead of "no annual filing yet"."""
+    if not has_table(conn, "ops.work_item") or not has_table(conn, "core.filing"):
+        return 0
+    return conn.execute(
+        _EXPLAIN_BLOCKED, {"forms": list(forms), "since": since}
+    ).rowcount
+
+
 def xbrl_flags(payload: dict) -> dict[str, Any]:
     """accession -> SEC's isXBRL, for a base submissions file or a continuation page."""
     block = payload["filings"]["recent"] if "filings" in payload else payload

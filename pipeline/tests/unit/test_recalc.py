@@ -66,6 +66,93 @@ def test_validation_fails_closed(env):
         recalc.validate(env)
 
 
+LISTED = recalc.parse_ciks(
+    cohort_file=recalc.USD_GUARD_ALLOWLIST.name,
+    root=recalc.USD_GUARD_ALLOWLIST.parent,
+)
+GUARD_DRY = DRY | dict(IN_TASK="usd-guard", IN_CIKS=",".join(LISTED))
+GUARD_WRITE = GUARD_DRY | dict(IN_MODE="write", IN_CONFIRM_WRITE="yes")
+
+
+def test_usd_guard_takes_only_the_listed_companies():
+    assert len(LISTED) == 16
+    recalc.validate(GUARD_DRY)
+    recalc.validate(GUARD_WRITE)
+    for bad in (
+        {"IN_CIKS": "0000789019"},
+        {"IN_CIKS": LISTED[0] + ",0000789019"},
+        {"IN_CIKS": ""},
+        {"IN_COHORT_FILE": "c.csv"},
+    ):
+        for env in (GUARD_DRY, GUARD_WRITE):
+            with pytest.raises(ValueError):
+                recalc.validate(env | bad)
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        GUARD_WRITE | dict(IN_CONFIRM_WRITE=""),
+        GUARD_WRITE | dict(GITHUB_RUN_ATTEMPT="2"),
+        GUARD_WRITE | dict(IN_CODE_REF="work/x"),
+        GUARD_DRY,
+    ],
+)
+def test_the_usd_guard_command_refuses_an_unconfirmed_write(monkeypatch, env):
+    """Before any connection: reaching the database fails the test."""
+
+    def reached(*args, **kwargs):
+        raise AssertionError("connected")
+
+    monkeypatch.setattr("scrooner_pipeline.db.connection.connect", reached)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unreachable.invalid/x")
+    monkeypatch.delenv("IN_COHORT_FILE", raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    with pytest.raises(ValueError):
+        recalc.main(["usd-guard", "--ciks", env["IN_CIKS"], "--out", ".", "--write"])
+
+
+def guard_step(tmp_path, env):
+    """The workflow's own USD guard script with a stub `uv`: (exit code, the uv command lines it ran)."""
+    block = re.search(
+        r"(?ms)^      - name: USD guard\n.*?^        run: \|\n(.*?)(?=^      - )", WORK
+    )[1]
+    bindir = tmp_path / "bin"
+    bindir.mkdir(parents=True)
+    (tmp_path / "out").mkdir()
+    (tmp_path / ".ci-run").symlink_to(ROOT)
+    (bindir / "uv").write_text('#!/usr/bin/env bash\necho "$*" >> calls\n')
+    (bindir / "uv").chmod(0o755)
+    full = dict(
+        os.environ,
+        PATH=f"{bindir}:{os.environ['PATH']}",
+        CIKS=LISTED[0],
+        GITHUB_STEP_SUMMARY=str(tmp_path / "summary"),
+        **env,
+    )
+    r = subprocess.run(
+        ["bash", "-e", "-c", textwrap.dedent(block)],
+        check=False,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        env=full,
+        timeout=60,
+    )
+    calls = tmp_path / "calls"
+    return r.returncode, calls.read_text() if calls.exists() else ""
+
+
+def test_the_usd_guard_step_writes_only_a_confirmed_write(tmp_path):
+    code, calls = guard_step(tmp_path / "dry", GUARD_DRY)
+    assert code == 0 and "recalc.py usd-guard" in calls and "--write" not in calls
+    code, calls = guard_step(tmp_path / "write", GUARD_WRITE)
+    assert code == 0 and "--write" in calls
+    code, calls = guard_step(tmp_path / "bad", GUARD_WRITE | dict(IN_CONFIRM_WRITE=""))
+    assert code != 0 and "--write" not in calls
+
+
 def test_the_write_confirmation_has_no_default_and_is_never_stored():
     block = re.search(
         r"(?ms)^      confirm_write:\n(.*?)^      statement_timeout:", WORKFLOW
@@ -228,11 +315,12 @@ def test_the_write_gate_steps_cannot_be_softened():
     mode = re.search(r"(?ms)^      mode:\n(.*?)^      confirm_write:", WORKFLOW)[1]
     assert "default: dry-run" in mode
     assert 'ciks="$CIKS"; w=""; refresh=0' in WORK
-    assert WORK.count('w="--write"') == 1
-    assert re.search(
-        r'if \[ "\$IN_MODE" = write \]; then\n(\s+#.*\n)*\s+python3 \S+recalc\.py validate\n\s+w="--write"',
+    # one per writing step (Proof, USD guard), each right after its own confirmation check
+    checked = re.findall(
+        r'if \[ "\$IN_MODE" = write \]; then\n(?:\s+#.*\n)*\s+python3 \S+recalc\.py validate\n\s+w="--write"',
         WORK,
     )
+    assert len(checked) == WORK.count('w="--write"') == 2
 
 
 def proof_step(tmp_path, env):
