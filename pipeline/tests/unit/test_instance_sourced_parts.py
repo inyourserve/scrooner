@@ -10,6 +10,7 @@ from decimal import Decimal
 import psycopg
 import pytest
 
+from scrooner_pipeline.mapper.company_tag_map import _mult
 from scrooner_pipeline.common import instance_facts as inst
 from scrooner_pipeline.mapper import company_tag_map as ctm
 from scrooner_pipeline.mapper import docmap_loader as dl
@@ -42,6 +43,11 @@ def _fix(tags: str, accession: str = ADSH, period_end: str = "2016-06-30"):
         f'total_debt,2016,{period_end},component sum,{tags},BS+BS+BS+NOTE+NOTE,{accession},R4.htm+R4.htm+R4.htm+R102.htm+R102.htm,54247000000,n\n'
     )
     return dl.parse_fixes(csv_text, "MSFT-fixes-2026-11-13.csv")
+
+
+def _sum_as_filed(pairs, concept, end, qtrs):
+    """The filings of these fixtures sign the parts as the map rows do (X255: build_cells signs a sum from them)."""
+    return sum((f.value * _mult(r) for r, f in pairs), Decimal(0))
 
 
 def _all_tags(*extra: str) -> str:
@@ -117,7 +123,7 @@ def _cells(with_instance_facts: bool):
     if with_instance_facts:
         facts[("us-gaap", CUR)] = {1: _fsn_fact(0, 25 * M, f"{ADSH} {CUR} decimals -6")}
         facts[("us-gaap", NONCUR)] = {1: _fsn_fact(0, 761 * M, f"{ADSH} {NONCUR} decimals -6")}
-    return ctm.build_cells(rows, facts, INFO, {}, {}, periods={1: (END, END, "instant")})
+    return ctm.build_cells(rows, facts, INFO, {}, {}, periods={1: (END, END, "instant")}, sum_of=_sum_as_filed)
 
 
 def test_instance_part_is_summed_with_instance_lineage():

@@ -345,6 +345,7 @@ RULES: dict[str, Rule] = {
                 "proof/shown.py:filing_structures",
                 "proof/shown.py:filing_total_of",
                 "proof/shown.py:judge_sum",
+                "proof/filing_signs.py:signed_total",
             ),
             note="v2: a filing's column is read with the cell's own parts when the filing's era part is not printed "
             "there (TMO total_debt Dec-2020). v3 (2026-11-29): a part absent from a filing's column is no zero when the "

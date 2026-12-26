@@ -7,12 +7,18 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
+from scrooner_pipeline.mapper.company_tag_map import _mult
 from scrooner_pipeline.mapper.company_tag_map import Fact, MapRow, build_cells
 
 CP_ID = 40
 INFO = {CP_ID: ("cash_paid_for_income_taxes", "cash_flow")}
 Q1_END = date(2025, 5, 4)
 FY_END = date(2026, 2, 1)
+
+
+def _sum_as_filed(pairs, concept, end, qtrs):
+    """The filings of these fixtures sign the parts as the map rows do (X255: build_cells signs a sum from them)."""
+    return sum((f.value * _mult(r) for r, f in pairs), Decimal(0))
 
 
 def _rows():
@@ -51,11 +57,11 @@ def _facts(form: str):
 
 
 def test_quarter_keeps_the_tag_its_own_10q_prints_and_fy_takes_the_10k_tag():
-    cells, _ = build_cells(_rows(), _facts("10-Q"), INFO, {}, {})
+    cells, _ = build_cells(_rows(), _facts("10-Q"), INFO, {}, {}, sum_of=_sum_as_filed)
     got = {c["period_id"]: c["value"] for c in cells}
     assert got == {7: Decimal("900"), 8: Decimal("4848")}
 
 
 def test_a_non_10q_fact_outside_the_row_era_is_not_admitted():
-    cells, _ = build_cells(_rows(), _facts("10-K"), INFO, {}, {})
+    cells, _ = build_cells(_rows(), _facts("10-K"), INFO, {}, {}, sum_of=_sum_as_filed)
     assert {c["period_id"] for c in cells} == {8}

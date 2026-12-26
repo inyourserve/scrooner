@@ -68,6 +68,10 @@ from scrooner_pipeline.common.company_rules import parse_cell_holds
 from scrooner_pipeline.common.fsn_dates import era_holds, fsn_end_matches
 from scrooner_pipeline.common.rule_flags import ON, rule_mode
 from scrooner_pipeline.fsn_store.checks import tol_of
+from scrooner_pipeline.proof.dims import split_part
+from scrooner_pipeline.proof.filing_signs import filing_signs, signed_total
+from scrooner_pipeline.proof.fsn import fsn_ddate
+from scrooner_pipeline.proof.shown import filing_structures
 from scrooner_pipeline.proof.prove import DETECTOR_VERSION
 from scrooner_pipeline.proof.rules import row_holds_disagree
 
@@ -835,6 +839,70 @@ def _note(pairs) -> str | None:
     return "; ".join(notes) or None
 
 
+# X255: a served sum whose parts the filing does not sign is held, never signed by the map
+NO_FILING_SIGN = "component_sign_not_in_filing"
+
+
+def filing_sum_of(structure_of):
+    """build_cells' `sum_of`: the parts of one served sum signed by the filing(s) they were read from
+    (proof/filing_signs, the proof's reader), never by company_tag_map's sign; a row keeps its filing-checked scale.
+    None when a filing is not held or does not sign a nonzero part. Pure given `structure_of`."""
+
+    def tag_in(st, tag: str) -> str:
+        base = split_part(tag)[0]
+        printed = (
+            {ln.tag for ln in st.pre} | set(st.calc_parents) | set(st.calc_children)
+        )
+        return next((t for t in (base, *with_aliases(base)) if t in printed), base)
+
+    def sum_of(pairs, concept: str, end: date, qtrs: int) -> Decimal | None:
+        structures = {f.accession: structure_of(f.accession) for _r, f in pairs}
+        if any(st is None for st in structures.values()):
+            return None
+        parts = [
+            (
+                tag_in(structures[f.accession], str(r.tag)),
+                f.value * (_mult(r) * _sign(r)),  # the scale alone: sign^2 = 1
+            )
+            for r, f in pairs
+        ]
+        if len(structures) == 1:
+            ddate = None if any(_scaled(r) for r, _f in pairs) else fsn_ddate(end)
+            return signed_total(
+                next(iter(structures.values())), concept, parts, ddate, qtrs
+            )
+        tags = tuple(t for t, _v in parts)
+        total = Decimal(0)
+        for (tag, value), (_r, f) in zip(parts, pairs):
+            sign = filing_signs(structures[f.accession], concept, tags).get(tag)
+            if sign is None and value != 0:
+                return None
+            total += (sign or 1) * value
+        return total
+
+    return sum_of
+
+
+def keep_sign_holds(cells: list[dict], stats: dict, sign_held: set) -> None:
+    """A sum held for its signs stays held when the resolver's direct path re-adds it as a sum (several source ids): that
+    value carries the resolver's own signs, not the filing's. A direct single-line cell of the key stays. Pure."""
+    back = {
+        (c["canonical_concept_id"], c["period_id"])
+        for c in cells
+        if (c["canonical_concept_id"], c["period_id"]) in sign_held
+        and len(c.get("source_fact_ids") or []) + len(c.get("source_value_ids") or [])
+        > 1
+    }
+    cells[:] = [
+        c for c in cells if (c["canonical_concept_id"], c["period_id"]) not in back
+    ]
+    have = {(h["canonical_concept_id"], h["period_id"]) for h in stats["held"]}
+    stats["held"].extend(
+        {"canonical_concept_id": c, "period_id": p, "reason": NO_FILING_SIGN}
+        for c, p in sorted(back - have)
+    )
+
+
 def _local(tag: str | None) -> str | None:
     return None if tag is None else tag.rsplit(":", 1)[-1]
 
@@ -1099,6 +1167,7 @@ HOLD_OWNERS = {
     "proof_disagree": "verifier",
     "component_without_authoritative_fact": "data_engineer_l1",
     "component_missing_for_period": "data_engineer_l1",
+    "component_sign_not_in_filing": "data_engineer_l1",
 }
 
 
@@ -1277,10 +1346,12 @@ def build_cells(
     face: FaceIndex | None = None,
     ties: dict[tuple[str, str], list[tuple[date, int, bool]]] | None = None,
     calc_parents: dict[str, set[str]] | None = None,
+    sum_of=None,
 ) -> tuple[list[dict], dict]:
     """Pure core: map rows + facts + calc evidence -> canonical cells. concept_info: id -> (name, statement).
     vintages: every authoritative filing's print of the component tags (sec_api), so a sum whose parts' latest
-    prints sit in different filings can take ALL its parts from the newest filing that prints every one."""
+    prints sit in different filings can take ALL its parts from the newest filing that prints every one.
+    sum_of (filing_sum_of): signs a component sum from the filing; without it every component sum is held (X255)."""
     arcs = arcs or {}
     vintages = vintages or {}
     fsn_vintages = fsn_vintages or {}
@@ -1496,11 +1567,22 @@ def build_cells(
         if reason and not needs_tie:
             hold(key, reason)
             continue
+        total = None
+        if sum_of is not None:
+            # qtrs -1 (a period not loaded) matches no printed value: the parts are summed
+            qtrs = -1
+            if key[1] in periods:
+                pstart, pend, ptype_ = periods[key[1]]
+                qtrs = 0 if ptype_ == "instant" else round((pend - pstart).days / 91)
+            total = sum_of(c, pname, c[0][1].end, qtrs)
+        if total is None:
+            hold(key, NO_FILING_SIGN)
+            continue
         cells.append(
             {
                 "canonical_concept_id": key[0],
                 "period_id": key[1],
-                "value": sum((f.value * _mult(r) for r, f in c), Decimal(0)),
+                "value": total,
                 **_lineage(c),
                 "serve_note": "; ".join(filter(None, [_note(c), *zero_notes])) or None,
                 "_scaled": any(_scaled(r) for r, _ in c),
@@ -2240,7 +2322,13 @@ def resolve_for_company(
             company_id,
             [str(r.tag) for r in rows if r.decision == "component" and r.tag],
         ),
+        filing_sum_of(filing_structures(conn)),
     )
+    sign_held = {
+        (h["canonical_concept_id"], h["period_id"])
+        for h in stats["held"]
+        if h["reason"] == NO_FILING_SIGN
+    }
     from scrooner_pipeline.mapper import structural_direct as sd
 
     with conn.cursor() as cur:
@@ -2255,6 +2343,7 @@ def resolve_for_company(
     stats["structural_direct_rejected"] = dstats["rejected"]
     stats["structural_direct_no_claim_row"] = dstats["no_claim_row"]
     sd.apply_direct(conn, cells, stats, direct, dstats.get("refuted_reasons"))
+    keep_sign_holds(cells, stats, sign_held)
     # before the derived steps, so no quarter or derived cell is computed from a held value (and again after them)
     cell_hold = company_rules.rows("cell.hold").get((crow[0] or "") if crow else "")
     apply_cell_holds(cells, stats, cell_hold, periods, concept_info)

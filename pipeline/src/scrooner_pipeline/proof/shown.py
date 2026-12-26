@@ -32,7 +32,7 @@ from scrooner_pipeline.common import filer_xbrl_errors as fxe
 from scrooner_pipeline.common import fsn_dropped_facts as fdf
 from scrooner_pipeline.common.fsn_dates import era_holds, fsn_end_matches
 from scrooner_pipeline.common.presentation_scale import company_presentation_scale
-from scrooner_pipeline.proof.filing_signs import filing_signs, printed_total
+from scrooner_pipeline.proof.filing_signs import signed_total
 from scrooner_pipeline.proof.fsn import FilingStructure, fsn_ddate
 from scrooner_pipeline.proof.fsn_db import load_filings
 from scrooner_pipeline.proof.identities import failing_unlifted, load_filing_checks
@@ -401,15 +401,9 @@ def filing_total_of(
     def total_of(accession: str, values: dict[str, Decimal]):
         st = structure_of(accession)
         if st is not None:
-            tags = tuple(values)
-            named = printed_total(st, data_point, tags)
-            if named is not None:
-                nv = st.value(named[0], ddate, qtrs)
-                if nv is not None:
-                    return named[1] * nv.value
-            signs = filing_signs(st, data_point, tags)
-            if all(v == 0 or t in signs for t, v in values.items()):
-                return sum((signs.get(t, 1) * v for t, v in values.items()), Decimal(0))
+            total = signed_total(st, data_point, list(values.items()), ddate, qtrs)
+            if total is not None:
+                return total
         for t, v in values.items():
             a, b = abs(v), abs(ref_values.get(t, Decimal(0)))
             if a != b and not rounding_equal(

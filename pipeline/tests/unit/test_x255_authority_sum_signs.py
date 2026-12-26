@@ -12,8 +12,9 @@ from pathlib import Path
 import psycopg
 import pytest
 
+from scrooner_pipeline.mapper import company_tag_map as ctm
 from scrooner_pipeline.proof import shown as sh
-from scrooner_pipeline.proof.fsn import FilingStructure, NumValue
+from scrooner_pipeline.proof.fsn import FilingStructure, NumValue, PreLine
 
 from tests.unit.test_cell_proof_claims_db import FY_END, _world
 
@@ -260,3 +261,90 @@ def test_load_shown_signs_the_authority_sum_from_the_fsn_filing(isolated_databas
     assert cells[0].copies_disagree == ((LATER, "9900000000.0000"),) or cells[
         0
     ].copies_disagree == ((LATER, "9900000000"),), cells[0].copies_disagree
+
+
+# ---- the SERVED sum (mapper/company_tag_map.build_cells)
+
+FY = {10: (date(2024, 1, 1), FY_END, "duration")}
+
+
+def _served(parts, values, structures, calc_of=None, concept=OI_DP):
+    rows = [
+        ctm.MapRow("us-gaap", t, "IS", "component", None, 1, s, date(2015, 1, 1), None)
+        for s, t in parts
+    ]
+    facts = {
+        ("us-gaap", t): {
+            10: ctm.Fact(D(values[t]), i, FY_END, False, 1, "w", date(2025, 2, 20))
+        }
+        for i, (_s, t) in enumerate(parts)
+    }
+    arcs = {
+        acc: {(p, c) for p, cs in st.calc_children.items() for c, _n in cs}
+        for acc, st in (calc_of or structures).items()
+    }
+    return ctm.build_cells(
+        rows,
+        facts,
+        {1: (concept, "income_statement")},
+        arcs,
+        periods=FY,
+        sum_of=ctm.filing_sum_of(structures.get),
+    )
+
+
+def _face(st, tags):
+    for i, tag in enumerate(tags):
+        st.pre.append(PreLine(2, i, "IS", tag, "us-gaap/2024", tag, False))
+    return st
+
+
+# synthetic (no real filing): two expense lines under one total; the map row for the second carries the wrong sign
+COST_PARTS = (
+    (1, "SellingAndMarketingExpense"),
+    (-1, "GeneralAndAdministrativeExpense"),
+)
+COST_VALUES = {
+    "SellingAndMarketingExpense": "600",
+    "GeneralAndAdministrativeExpense": "400",
+}
+COST_CALC = {"CostOfRevenue": dict.fromkeys(COST_VALUES, 1)}
+
+
+def test_a_served_sum_takes_the_filing_sign_not_the_map_sign():
+    st = _face(_st("w", COST_CALC), COST_VALUES)
+    cells, stats = _served(
+        COST_PARTS, COST_VALUES, {"w": st}, concept="cost_of_revenue"
+    )
+    assert [c["value"] for c in cells] == [D("1000")], stats["held"]
+
+
+@pytest.mark.parametrize("who", sorted(NARROW))
+def test_a_narrow_base_is_held_never_served(who):
+    parts, values, calc, _served_value = NARROW[who]
+    cells, stats = _served(parts, values, {"w": _face(_st("w", calc), values)})
+    assert cells == []
+    assert [h["reason"] for h in stats["held"]] == [ctm.NO_FILING_SIGN]
+
+
+def test_a_filing_not_in_the_store_holds_the_sum():
+    cells, stats = _served(
+        COST_PARTS,
+        COST_VALUES,
+        {},
+        calc_of={"w": _st("w", COST_CALC)},
+        concept="cost_of_revenue",
+    )
+    assert cells == []
+    assert [h["reason"] for h in stats["held"]] == [ctm.NO_FILING_SIGN]
+
+
+def test_a_sign_held_sum_is_not_re_added_by_the_direct_path():
+    key = {"canonical_concept_id": 1, "period_id": 10}
+    cells = [dict(key, source_value_ids=[1, 2], source_fact_ids=[])]
+    stats = {"held": []}
+    ctm.keep_sign_holds(cells, stats, {(1, 10)})
+    assert cells == [] and [h["reason"] for h in stats["held"]] == [ctm.NO_FILING_SIGN]
+    line = [dict(key, source_value_ids=[1], source_fact_ids=[])]
+    ctm.keep_sign_holds(line, {"held": []}, {(1, 10)})
+    assert len(line) == 1

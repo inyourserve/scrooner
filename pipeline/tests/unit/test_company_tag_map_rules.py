@@ -5,12 +5,18 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
+from scrooner_pipeline.mapper.company_tag_map import _mult
 from scrooner_pipeline.mapper.company_tag_map import Fact, MapRow, build_cells
 
 OPEX, ASSETS = 1, 2
 INFO = {OPEX: ("opex", "income_statement"), ASSETS: ("assets", "balance_sheet")}
 END = date(2020, 12, 31)
 ERA = date(2015, 1, 1)
+
+
+def _sum_as_filed(pairs, concept, end, qtrs):
+    """The filings of these fixtures sign the parts as the map rows do (X255: build_cells signs a sum from them)."""
+    return sum((f.value * _mult(r) for r, f in pairs), Decimal(0))
 
 
 def concept_row(tag, concept=OPEX, stmt="IS"):
@@ -26,7 +32,7 @@ def fact(value, fid, filing=10, acc="A-10"):
 
 
 def run(rows, facts, arcs=None):
-    return build_cells(rows, facts, INFO, arcs or {}, {})
+    return build_cells(rows, facts, INFO, arcs or {}, {}, sum_of=_sum_as_filed)
 
 
 def test_rule1_printed_concept_beats_components_of_another_filing():
@@ -93,7 +99,7 @@ PERIODS = {
 
 
 def test_tagless_not_presented_row_becomes_reasoned_blanks_per_period_in_era():
-    cells, stats = build_cells([blank_row("not_in_template")], {}, INFO, {}, {}, PERIODS)
+    cells, stats = build_cells([blank_row("not_in_template")], {}, INFO, {}, {}, PERIODS, sum_of=_sum_as_filed)
     assert cells == []
     got = {(b["period_id"], b["grain"], b["state"], b["reason"], b["rule_id"]) for b in stats["blanks"]}
     assert got == {
@@ -105,7 +111,7 @@ def test_tagless_not_presented_row_becomes_reasoned_blanks_per_period_in_era():
 def test_a_printed_concept_value_beats_the_not_presented_row_and_the_clash_is_reported():
     rows = [blank_row(), concept_row("OperatingExpenses")]
     facts = {("us-gaap", "OperatingExpenses"): {7: fact("30", 1)}}
-    cells, stats = build_cells(rows, facts, INFO, {}, {}, PERIODS)
+    cells, stats = build_cells(rows, facts, INFO, {}, {}, PERIODS, sum_of=_sum_as_filed)
     assert [(c["period_id"], c["value"]) for c in cells] == [(7, Decimal("30"))]
     assert [b["period_id"] for b in stats["blanks"]] == [8]  # only the period with no value is blank
     assert stats["blank_conflicts"] == [{"canonical_concept_id": OPEX, "period_id": 7, "state": "not_presented"}]
@@ -123,7 +129,7 @@ def test_combined_row_never_feeds_a_concept_only_a_reasoned_blank_per_spanned_co
     periods = {7: (END, END, "instant")}
     facts = {("us-gaap", "AccountsPayableAndAccruedLiabilitiesCurrent"): {7: fact("500", 1)}}
     for canonical in (None, 3):  # even with canonical_concept set the line feeds nothing
-        cells, stats = build_cells([combined_row(canonical)], facts, info, {}, {}, periods)
+        cells, stats = build_cells([combined_row(canonical)], facts, info, {}, {}, periods, sum_of=_sum_as_filed)
         assert cells == []
         assert [(l["plabel"], l["value"], l["components"], l["source_fact_ids"]) for l in stats["combined_lines"]] == [
             ("Accounts payable and accrued liabilities", Decimal("500"), ["accounts_payable", "tm_accrued"], [1])
@@ -143,7 +149,7 @@ def test_combined_blank_yields_to_a_separately_printed_concept_value():
         ("us-gaap", "AccountsPayableAndAccruedLiabilitiesCurrent"): {7: fact("500", 1)},
         ("us-gaap", "AccountsPayableCurrent"): {7: fact("300", 2)},
     }
-    cells, stats = build_cells(rows, facts, info, {}, {}, periods)
+    cells, stats = build_cells(rows, facts, info, {}, {}, periods, sum_of=_sum_as_filed)
     assert [(c["canonical_concept_id"], c["value"]) for c in cells] == [(3, Decimal("300"))]
     assert [b["concept_name"] for b in stats["blanks"]] == ["tm_accrued"]
 
@@ -179,7 +185,7 @@ def test_combined_cash_flow_line_gives_reasoned_blanks_for_duration_periods():
     info = {5: ("share_buybacks", "cash_flow"), 6: ("dividends_paid", "cash_flow")}
     row = MapRow("us-gaap", "PaymentsForDividendsAndRepurchases", "CF", "combined", None, None, 1, ERA, None, None, "one line", "tm.combined@1", ("share_buybacks", "dividends_paid"), "Dividends and repurchases")
     periods = {7: (date(2020, 1, 1), END, "duration")}
-    cells, stats = build_cells([row], {("us-gaap", "PaymentsForDividendsAndRepurchases"): {7: fact("9", 1)}}, info, {}, {}, periods)
+    cells, stats = build_cells([row], {("us-gaap", "PaymentsForDividendsAndRepurchases"): {7: fact("9", 1)}}, info, {}, {}, periods, sum_of=_sum_as_filed)
     assert cells == [] and {(b["concept_name"], b["grain"]) for b in stats["blanks"]} == {("share_buybacks", "FY"), ("dividends_paid", "FY")}
 
 
@@ -201,7 +207,7 @@ def test_several_concept_rows_latest_filing_wins_never_sum_or_tag_order():
         assert [(c["value"], c["source_fact_ids"]) for c in cells] == [(Decimal("12"), [2])] and not stats["held"]
     # both listed tags print different values in the SAME latest filing: a reasoned blank, not a pick
     facts[("us-gaap", "TagQ")] = {7: f("10", 1, 21, d(2021, 3, 1))}
-    cells, stats = build_cells([q, k], facts, INFO, {}, {}, {7: (date(2020, 1, 1), END, "duration")})
+    cells, stats = build_cells([q, k], facts, INFO, {}, {}, {7: (date(2020, 1, 1), END, "duration")}, sum_of=_sum_as_filed)
     assert cells == [] and stats["held"][0]["reason"] == "conflicting_values_in_filing"
     assert [(b["state"], b["reason_code"], b["grain"]) for b in stats["blanks"]] == [("defect", "conflicting_values_in_filing", "FY")]
     facts[("us-gaap", "TagQ")] = {7: f("12", 1, 21, d(2021, 3, 1))}  # same value in the same filing: fine
@@ -213,10 +219,10 @@ def test_one_tag_two_concepts_both_get_the_value_and_eps_is_never_derived():
     info = {**INFO, 8: ("basic_eps_resolved", "income_statement"), 9: ("diluted_eps_resolved", "income_statement")}
     rows = [MapRow("us-gaap", "EarningsPerShareBasicAndDiluted", "IS", "concept", c, None, 1, ERA, None) for c in (8, 9)]
     key = ("us-gaap", "EarningsPerShareBasicAndDiluted")
-    cells, _ = build_cells(rows, {key: {7: fact("-1.5", 1)}}, info)
+    cells, _ = build_cells(rows, {key: {7: fact("-1.5", 1)}}, info, sum_of=_sum_as_filed)
     assert {(c["canonical_concept_id"], c["value"]) for c in cells} == {(8, Decimal("-1.5")), (9, Decimal("-1.5"))}
     derived = Fact(Decimal("-0.4"), 2, END, True, 10, "A-10")
-    cells, stats = build_cells(rows, {key: {7: derived}}, info)
+    cells, stats = build_cells(rows, {key: {7: derived}}, info, sum_of=_sum_as_filed)
     assert cells == [] and stats["derived_eps_skipped"] == 2
 
 
@@ -294,7 +300,7 @@ def _opex(gp, a, b, oi):
         ("us-gaap", "G"): {7: fact(b, 4)},
     }
     arcs = {"A-10": {("OperatingIncomeLoss", "R"), ("OperatingIncomeLoss", "G")}}
-    return build_cells(rows, facts, OPEX_INFO, arcs, {})
+    return build_cells(rows, facts, OPEX_INFO, arcs, {}, sum_of=_sum_as_filed)
 
 
 def test_opex_components_must_tie_gross_profit_to_operating_income():
@@ -338,13 +344,13 @@ def test_net_income_as_profitloss_minus_nci_only_when_no_attributable_line_is_pr
         ("us-gaap", "NetIncomeLossAttributableToNoncontrollingInterest"): {7: fact("10", 2)},
     }
     arcs = {"A-10": {("IncomeStatementRoot", "ProfitLoss"), ("IncomeStatementRoot", "NetIncomeLossAttributableToNoncontrollingInterest")}}
-    cells, _ = build_cells(_ni_rows(False), facts, NI_INFO, arcs, {})
+    cells, _ = build_cells(_ni_rows(False), facts, NI_INFO, arcs, {}, sum_of=_sum_as_filed)
     assert [c["value"] for c in cells] == [Decimal("90")]  # not printed: face components, 100 - 10
     facts[("us-gaap", "NetIncomeLoss")] = {7: fact("90", 3)}
-    cells, stats = build_cells(_ni_rows(True), facts, NI_INFO, arcs, {})
+    cells, stats = build_cells(_ni_rows(True), facts, NI_INFO, arcs, {}, sum_of=_sum_as_filed)
     assert [(c["value"], c["source_fact_ids"]) for c in cells] == [(Decimal("90"), [3])] and stats["held"] == []  # printed total wins
     facts[("us-gaap", "NetIncomeLoss")] = {7: fact("85", 3)}  # printed but the components do not tie: held
-    cells, stats = build_cells(_ni_rows(True), facts, NI_INFO, arcs, {})
+    cells, stats = build_cells(_ni_rows(True), facts, NI_INFO, arcs, {}, sum_of=_sum_as_filed)
     assert cells == [] and stats["held"][0]["reason"] == "printed_total_does_not_tie_to_components"
 
 
@@ -355,7 +361,7 @@ def test_winner_tag_gap_is_a_reasoned_blank_never_a_fallback_to_the_alternate():
     facts = {("us-gaap", "Revenues"): {7: fact("10", 1)}}
     alts = {("us-gaap", "RevenueFromContract"): {7: fact("11", 2), 8: Fact(Decimal("12"), 3, date(2020, 9, 30), False, 11, "A-11")}}
     periods = {7: (date(2020, 1, 1), END, "duration"), 8: (date(2020, 7, 1), date(2020, 9, 30), "duration")}
-    cells, stats = build_cells([win, alt], facts, INFO, {}, {}, periods, alts)
+    cells, stats = build_cells([win, alt], facts, INFO, {}, {}, periods, alts, sum_of=_sum_as_filed)
     assert [(c["period_id"], c["value"]) for c in cells] == [(7, Decimal("10"))]  # never the alternate's 11 or 12
     assert [(b["period_id"], b["reason_code"], b["reason"]) for b in stats["blanks"]] == [(8, "no_fact_under_winner_tag", "no fact under Revenues for this period")]
 
@@ -370,7 +376,7 @@ def test_seeder_holds_note_sourced_and_template_out_rows_as_verifier_sample_fail
 def test_two_distinct_values_for_one_tag_and_period_in_the_latest_filing_is_a_blank_not_a_pick():
     row = MapRow("us-gaap", "Revenues", "IS", "concept", OPEX, None, 1, ERA, None)
     amb = Fact(Decimal("10"), 1, END, False, 10, "A-10", None, ambiguous=True)  # PCAR: total row and a segment row
-    cells, stats = build_cells([row], {("us-gaap", "Revenues"): {7: amb}}, INFO, {}, {}, {7: (date(2020, 1, 1), END, "duration")})
+    cells, stats = build_cells([row], {("us-gaap", "Revenues"): {7: amb}}, INFO, {}, {}, {7: (date(2020, 1, 1), END, "duration")}, sum_of=_sum_as_filed)
     assert cells == [] and stats["held"][0]["reason"] == "conflicting_values_in_filing"
     assert [b["reason_code"] for b in stats["blanks"]] == ["conflicting_values_in_filing"]
 
@@ -404,19 +410,19 @@ def _bs_comps(parent, a="Raw", b="Wip"):
 
 def test_instant_component_sum_is_refused_except_total_debt():
     rows, facts, arcs = _bs_comps(INV)
-    cells, stats = build_cells(rows, facts, INST_INFO, arcs, {})
+    cells, stats = build_cells(rows, facts, INST_INFO, arcs, {}, sum_of=_sum_as_filed)
     assert cells == [] and stats["held"][0]["reason"] == "instant_component_sum_not_allowed"  # inventory pair
     rows, facts, arcs = _bs_comps(DEBT)
-    cells, stats = build_cells(rows, facts, INST_INFO, arcs, {})
+    cells, stats = build_cells(rows, facts, INST_INFO, arcs, {}, sum_of=_sum_as_filed)
     assert [c["value"] for c in cells] == [Decimal("11")] and stats["held"] == []  # total debt: founder definition
 
 
 def test_bank_cash_is_the_cash_flow_ending_line_as_a_concept_row_not_a_balance_sheet_sum():
     row = MapRow("us-gaap", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", "CF", "concept", CASH, None, 1, ERA, None, serve_note="cash incl. restricted, as printed")
-    cells, stats = build_cells([row], {("us-gaap", row.tag): {7: fact("900", 1)}}, INST_INFO, {}, {})
+    cells, stats = build_cells([row], {("us-gaap", row.tag): {7: fact("900", 1)}}, INST_INFO, {}, {}, sum_of=_sum_as_filed)
     assert [(c["value"], c["serve_note"]) for c in cells] == [(Decimal("900"), "cash incl. restricted, as printed")]
     rows, facts, arcs = _bs_comps(CASH, "CashA", "ShortTermInv")  # a BS cash sum is refused
-    cells, stats = build_cells(rows, facts, INST_INFO, arcs, {})
+    cells, stats = build_cells(rows, facts, INST_INFO, arcs, {}, sum_of=_sum_as_filed)
     assert cells == [] and stats["held"][0]["reason"] == "instant_component_sum_not_allowed"
 
 
@@ -442,7 +448,7 @@ def _scale(shares, so=None):
         rows.append(MapRow("us-gaap", "SO", "BS", "concept", SO, None, 1, ERA, None))
         facts[("us-gaap", "SO")] = {8: Fact(Decimal(so), 4, END, False, 10, "A-10")}
         periods[8] = (END, END, "instant")
-    return build_cells(rows, facts, info, {}, {}, periods)
+    return build_cells(rows, facts, info, {}, {}, periods, sum_of=_sum_as_filed)
 
 
 def test_scale_sanity_blocks_unscaled_weighted_shares_mcd_shape_and_passes_the_scaled_value():
@@ -473,7 +479,7 @@ def _scaled_rows(scale, decided_by):
 def _run_scaled(scale, decided_by, shares="713.4"):
     facts = {("us-gaap", "WASO"): {7: fact(shares, 1)}, ("us-gaap", "Eps"): {7: fact("11.5", 2)},
              ("us-gaap", "NetIncomeLoss"): {7: fact("8200000000", 3)}}
-    return build_cells(_scaled_rows(scale, decided_by), facts, dict(SCALE_INFO), {}, {}, {7: (date(2020, 1, 1), END, "duration")})
+    return build_cells(_scaled_rows(scale, decided_by), facts, dict(SCALE_INFO), {}, {}, {7: (date(2020, 1, 1), END, "duration")}, sum_of=_sum_as_filed)
 
 
 def test_scale_from_a_company_override_is_applied_in_decimal_with_provenance():
@@ -509,7 +515,7 @@ def test_cash_flow_and_ci_rows_serve_their_catalog_concepts_sbc_da_comprehensive
     info = {41: ("sbc", "income_statement"), 42: ("depreciation_and_amortization_resolved", "income_statement"), 43: ("comprehensive_income", "income_statement")}
     rows = [MapRow("us-gaap", t, st, "concept", c, None, 1, ERA, None) for t, st, c in (("ShareBasedCompensation", "CF", 41), ("DepreciationAndAmortization", "CF", 42), ("ComprehensiveIncomeNetOfTax", "CI", 43))]
     facts = {("us-gaap", r.tag): {7: fact("5", i + 1)} for i, r in enumerate(rows)}
-    cells, stats = build_cells(rows, facts, info)
+    cells, stats = build_cells(rows, facts, info, sum_of=_sum_as_filed)
     assert {c["canonical_concept_id"] for c in cells} == {41, 42, 43} and stats["stmt_mismatch_rows"] == 0
 
 
@@ -520,7 +526,7 @@ def test_eras_in_fsn_month_ends_match_true_52_53_week_period_ends():
     facts = {("us-gaap", "T"): {7: Fact(Decimal("1"), 1, date(2025, 10, 26), False, 10, "A-10")},
              ("us-gaap", "U"): {8: Fact(Decimal("2"), 2, date(2025, 10, 26), False, 10, "A-10"),
                                 9: Fact(Decimal("3"), 3, date(2025, 7, 27), False, 10, "A-10")}}
-    cells, _ = build_cells([single, rng], facts, info)
+    cells, _ = build_cells([single, rng], facts, info, sum_of=_sum_as_filed)
     got = {(c["canonical_concept_id"], c["period_id"]) for c in cells}
     assert (OPEX, 7) in got and (99, 8) in got  # true end 2025-10-26 rounds to the era's 2025-10-31
     assert (99, 9) not in got  # 2025-07-27 rounds to 2025-07-31: before the era
@@ -533,14 +539,14 @@ def test_latest_filing_that_has_a_listed_tag_wins_not_a_newer_filing_without_it(
     b = MapRow("us-gaap", "TagB", "IS", "concept", OPEX, None, 1, ERA, None)
     facts = {("us-gaap", "TagA"): {7: Fact(Decimal("5"), 1, END, False, 20, "A-20", d(2021, 2, 1))},
              ("us-gaap", "TagB"): {7: Fact(Decimal("5"), 2, END, False, 21, "A-21", d(2021, 3, 1))}}
-    cells, stats = build_cells([a, b], facts, INFO)  # filing 22 (newer) has neither tag: irrelevant
+    cells, stats = build_cells([a, b], facts, INFO, sum_of=_sum_as_filed)  # filing 22 (newer) has neither tag: irrelevant
     assert [c["source_fact_ids"] for c in cells] == [[2]] and stats["held"] == []
 
 
 def test_facts_that_exist_but_none_authoritative_give_a_reasoned_blank_never_a_value():
     row = MapRow("us-gaap", "Assets", "IS", "concept", OPEX, None, 1, ERA, None)
     periods = {7: (date(2020, 1, 1), END, "duration")}
-    cells, stats = build_cells([row], {}, INFO, {}, {}, periods, {}, {("us-gaap", "Assets"): {7: 5}})
+    cells, stats = build_cells([row], {}, INFO, {}, {}, periods, {}, {("us-gaap", "Assets"): {7: 5}}, sum_of=_sum_as_filed)
     assert cells == []
     (b,) = stats["blanks"]
     assert (b["state"], b["reason_code"], b["defect_class"], b["owner"]) == ("defect", "no_authoritative_fact", "ingestion", "data_engineer_l1")
@@ -553,21 +559,21 @@ def test_held_status_rows_are_defects_guard_hidden_never_not_presented():
 
     periods = {7: (date(2020, 1, 1), END, "duration")}
     for rc, owner in (("held_c8", "verifier"), ("held_r2", "standardization_lead"), ("held_cover_page", "sector_analyst"), ("held_read_verified_fail_x", "verifier")):
-        _, stats = build_cells([st("not_presented", rc)], {}, INFO, {}, {}, periods)
+        _, stats = build_cells([st("not_presented", rc)], {}, INFO, {}, {}, periods, sum_of=_sum_as_filed)
         (b,) = stats["blanks"]
         assert (b["state"], b["defect_class"], b["owner"], b["reason_code"]) == ("defect", "guard_hidden", owner, rc)
-    _, stats = build_cells([st("not_in_template", "combined_line")], {}, INFO, {}, {}, periods)
+    _, stats = build_cells([st("not_in_template", "combined_line")], {}, INFO, {}, {}, periods, sum_of=_sum_as_filed)
     assert [(b["state"], b["reason_code"]) for b in stats["blanks"]] == [("not_in_template", "combined_line")]
 
 
 def test_total_debt_components_sum_by_the_founder_definition_without_calc_parents():
     rows = [MapRow("us-gaap", t, "BS", "component", None, DEBT, 1, ERA, None) for t in ("DebtCurrent", "LongTermDebtNoncurrent")]  # no evidence_cal_parent
     facts = {("us-gaap", "DebtCurrent"): {7: fact("999", 1)}, ("us-gaap", "LongTermDebtNoncurrent"): {7: fact("8000", 2)}}
-    cells, stats = build_cells(rows, facts, INST_INFO, {}, {})
+    cells, stats = build_cells(rows, facts, INST_INFO, {}, {}, sum_of=_sum_as_filed)
     assert [c["value"] for c in cells] == [Decimal("8999")] and stats["held"] == []
     # the same set under any other instant concept stays refused
     rows2 = [MapRow("us-gaap", t, "BS", "component", None, INV, 1, ERA, None) for t in ("DebtCurrent", "LongTermDebtNoncurrent")]
-    cells, stats = build_cells(rows2, facts, INST_INFO, {}, {})
+    cells, stats = build_cells(rows2, facts, INST_INFO, {}, {}, sum_of=_sum_as_filed)
     assert cells == [] and stats["held"][0]["reason"] == "instant_component_sum_not_allowed"
 
 
@@ -597,7 +603,7 @@ def test_custom_tag_cell_is_fsn_xbrl_with_value_ids_and_a_standard_tag_is_sec_ap
     std = MapRow("us-gaap", "OperatingExpenses", "IS", "concept", 99, None, 1, ERA, None)
     info = {**INFO, 99: ("other", "income_statement")}
     facts = {("custom", "OperatingExpensesExclAmort"): {7: _fsn("40", 900)}, ("us-gaap", "OperatingExpenses"): {7: fact("50", 3)}}
-    cells, _ = build_cells([custom, std], facts, info)
+    cells, _ = build_cells([custom, std], facts, info, sum_of=_sum_as_filed)
     by = {c["canonical_concept_id"]: c for c in cells}
     assert (by[OPEX]["value_source"], by[OPEX]["source_value_ids"], by[OPEX]["source_fact_ids"]) == ("fsn_xbrl", [900], [])
     assert (by[99]["value_source"], by[99]["source_fact_ids"], by[99]["source_value_ids"]) == ("sec_api", [3], [])
@@ -608,15 +614,15 @@ def test_a_component_sum_never_mixes_sources_and_an_fsn_value_must_be_on_the_fac
     b = MapRow("custom", "OpB", "IS", "component", None, OPEX, 1, ERA, None, "Root")
     arcs = {"A-10": {("Root", "OpA"), ("Root", "OpB")}}
     facts = {("us-gaap", "OpA"): {7: fact("5", 1)}, ("custom", "OpB"): {7: _fsn("6", 901, filing=-10, acc="A-10")}}
-    cells, stats = build_cells([a, b], facts, INFO, arcs, {})
+    cells, stats = build_cells([a, b], facts, INFO, arcs, {}, sum_of=_sum_as_filed)
     assert cells == [] and stats["held"][0]["reason"] == "mixed_value_sources"
     both = {("custom", "OpA"): {7: _fsn("5", 902, filing=-10, acc="A-10")}, ("custom", "OpB"): {7: _fsn("6", 901, filing=-10, acc="A-10")}}
     a2 = MapRow("custom", "OpA", "IS", "component", None, OPEX, 1, ERA, None, "Root")
-    cells, stats = build_cells([a2, b], both, INFO, arcs, {})  # single-source fsn sum is fine
+    cells, stats = build_cells([a2, b], both, INFO, arcs, {}, sum_of=_sum_as_filed)  # single-source fsn sum is fine
     assert [(c["value"], c["value_source"], c["source_value_ids"]) for c in cells] == [(Decimal("11"), "fsn_xbrl", [901, 902])]
     off = {("custom", "OperatingExpensesExclAmort"): {7: _fsn("40", 903, on_face=False)}}
     row = MapRow("custom", "OperatingExpensesExclAmort", "IS", "concept", OPEX, None, 1, ERA, None)
-    cells, stats = build_cells([row], off, INFO)
+    cells, stats = build_cells([row], off, INFO, sum_of=_sum_as_filed)
     assert cells == [] and stats["held"][0]["reason"] == "fsn_value_not_on_face_line"
 
 
@@ -635,9 +641,9 @@ def test_sum_parts_come_from_the_newest_filing_that_prints_every_part():
     facts = {("us-gaap", "M"): {7: new_m}, ("us-gaap", "G"): {7: old_g}}
     arcs = {f"A-{n}": {("OperatingExpenses", "M"), ("OperatingExpenses", "G")} for n in (16, 18)}
     vintages = {("us-gaap", "M"): {7: [new_m, old_m]}, ("us-gaap", "G"): {7: [old_g]}}
-    cells, stats = build_cells(rows, facts, INFO, arcs, {}, None, None, None, vintages)
+    cells, stats = build_cells(rows, facts, INFO, arcs, {}, None, None, None, vintages, sum_of=_sum_as_filed)
     assert [(c["value"], c["source_fact_ids"]) for c in cells] == [(Decimal("333"), [1, 2])] and stats["held"] == []
-    cells, stats = build_cells(rows, facts, INFO, arcs, {}, None, None, None, {})
+    cells, stats = build_cells(rows, facts, INFO, arcs, {}, None, None, None, {}, sum_of=_sum_as_filed)
     assert cells == [] and stats["held"][0]["reason"] == "components_from_different_filings"
 
 
@@ -660,7 +666,7 @@ def _no_arcs(gp, oi, arcs=None, parents=None):
         ("us-gaap", "S"): {7: fact("24456", 4)},
         ("us-gaap", "G"): {7: fact("7609", 5)},
     }
-    return build_cells(rows, facts, SGA_INFO, arcs or {}, {})
+    return build_cells(rows, facts, SGA_INFO, arcs or {}, {}, sum_of=_sum_as_filed)
 
 
 def test_calc_arcs_without_one_shared_parent_opex_stands_on_the_face_tie_not_held():
@@ -715,12 +721,11 @@ def test_a_sum_with_a_custom_part_reads_every_part_from_that_filings_own_xbrl():
     fsn_r = Fact(Decimal("30"), 91, END, False, -5, "A-10", None, source="fsn_xbrl")
     arcs = {"A-10": {("OperatingIncomeLoss", "R"), ("OperatingIncomeLoss", "SM")}}
     cells, stats = build_cells(
-        rows, facts, OPEX_INFO, arcs, {}, None, None, None, {}, {("us-gaap", "R"): {7: [fsn_r]}}
-    )
+        rows, facts, OPEX_INFO, arcs, {}, None, None, None, {}, {("us-gaap", "R"): {7: [fsn_r]}}, sum_of=_sum_as_filed)
     opex = [c for c in cells if c["canonical_concept_id"] == OPEX_ID]
     assert stats["held"] == [] and opex[0]["value"] == Decimal("50") and opex[0]["value_source"] == "fsn_xbrl"
     assert sorted(opex[0]["source_value_ids"]) == [90, 91]
-    cells, stats = build_cells(rows, facts, OPEX_INFO, arcs, {}, None, None, None, {}, {})
+    cells, stats = build_cells(rows, facts, OPEX_INFO, arcs, {}, None, None, None, {}, {}, sum_of=_sum_as_filed)
     assert stats["held"][0]["reason"] == "mixed_value_sources"
 
 
@@ -745,9 +750,9 @@ def test_opex_ties_to_gross_profit_and_operating_income_printed_in_its_own_filin
     }
     arcs = {f"A-{n}": {("OperatingIncomeLoss", "R"), ("OperatingIncomeLoss", "G")} for n in (16, 18)}
     vintages = {("us-gaap", "GrossProfit"): {7: [gp18, gp16]}, ("us-gaap", "OperatingIncomeLoss"): {7: [oi18, oi16]}}
-    cells, stats = build_cells(rows, facts, OPEX_INFO, arcs, {}, None, None, None, vintages)
+    cells, stats = build_cells(rows, facts, OPEX_INFO, arcs, {}, None, None, None, vintages, sum_of=_sum_as_filed)
     assert stats["held"] == [] and {c["canonical_concept_id"]: c["value"] for c in cells}[OPEX_ID] == Decimal("50")
-    cells, stats = build_cells(rows, facts, OPEX_INFO, arcs, {}, None, None, None, {})
+    cells, stats = build_cells(rows, facts, OPEX_INFO, arcs, {}, None, None, None, {}, sum_of=_sum_as_filed)
     assert stats["held"][0]["reason"] == "opex_tie_needs_gross_profit_and_operating_income_of_the_filing"
 
 
@@ -756,9 +761,9 @@ def test_a_sum_is_held_when_a_part_has_only_non_authoritative_facts_never_a_part
     rows = [comp_row("SM"), comp_row("GA")]
     facts = {("us-gaap", "GA"): {7: fact("4563", 1)}}
     arcs = {"A-10": {("OperatingExpenses", "SM"), ("OperatingExpenses", "GA")}}
-    cells, stats = build_cells(rows, facts, INFO, arcs, {}, None, None, {("us-gaap", "SM"): {7: 3}})
+    cells, stats = build_cells(rows, facts, INFO, arcs, {}, None, None, {("us-gaap", "SM"): {7: 3}}, sum_of=_sum_as_filed)
     assert cells == [] and stats["held"][0]["reason"] == "component_without_authoritative_fact"
-    cells, stats = build_cells(rows, facts, INFO, arcs, {}, None, None, {})  # no fact at all for the part: still held
+    cells, stats = build_cells(rows, facts, INFO, arcs, {}, None, None, {}, sum_of=_sum_as_filed)  # no fact at all for the part: still held
     assert cells == [] and stats["held"][0]["reason"] == "component_missing_for_period"
 
 
@@ -769,7 +774,7 @@ def test_a_latest_proof_disagree_hides_the_cell_with_a_reason_and_a_later_proven
     key = ("opex", "FY", date(2020, 1, 1), END)
 
     def go(proof):
-        return build_cells(rows, facts, INFO, {}, {}, periods, None, None, None, None, proof)
+        return build_cells(rows, facts, INFO, {}, {}, periods, None, None, None, None, proof, sum_of=_sum_as_filed)
 
     cells, stats = go({key: Decimal("50")})  # DISAGREE on the value about to be served: held, reason written
     assert cells == [] and [h["reason"] for h in stats["held"]] == ["proof_disagree"]
@@ -786,7 +791,7 @@ def test_every_held_cell_gets_a_written_reason():
     rows = [comp_row("SM"), comp_row("GA")]
     facts = {("us-gaap", "GA"): {7: fact("4563", 1)}}
     periods = {7: (date(2020, 1, 1), END, "duration")}
-    cells, stats = build_cells(rows, facts, INFO, {}, {}, periods, None, {("us-gaap", "SM"): {7: 2}})
+    cells, stats = build_cells(rows, facts, INFO, {}, {}, periods, None, {("us-gaap", "SM"): {7: 2}}, sum_of=_sum_as_filed)
     assert cells == [] and [(b["reason_code"], b["owner"]) for b in stats["blanks"]] == [
         ("component_without_authoritative_fact", "data_engineer_l1")
     ]
@@ -807,7 +812,7 @@ def _shop(gp, oi, arcs):
         ("us-gaap", "S"): {7: fact("40", 4)},
         ("us-gaap", "G"): {7: fact("20", 5)},
     }
-    return build_cells(rows, facts, SGA_INFO, arcs, {})
+    return build_cells(rows, facts, SGA_INFO, arcs, {}, sum_of=_sum_as_filed)
 
 
 def test_sga_sum_stands_beside_a_printed_opex_total_that_ties_gp_to_oi():

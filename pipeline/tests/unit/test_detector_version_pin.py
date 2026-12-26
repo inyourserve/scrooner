@@ -123,7 +123,7 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # the owners only the Shown.own_filing field, the import and filing_signs' constant tables changed.
 # 2026-12-26 (X255): re-pinned at the same floor; rules component_sum_authority v4 / authority_tag_sum v3 own the change (the
 # authority sum is signed by its filing); outside the owners only imports and the UNSIGNED constant.
-PINNED_HASH = "728d4d7f0353ae876326803ef1d21c8772363bf110b05da598362ca5122a7fe4"
+PINNED_HASH = "d37e088f1b295f1375af4f8d255f2b96dfa5fa889b9faabeeff49e43403af9d9"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "filer_calc_omits_face_line": (
@@ -188,7 +188,7 @@ RULE_PINS = {
     ),
     "component_sum_authority": (
         4,
-        "5f73f229370a792fa184d4d23d0f7143802d885b112e6b5c037c76ffb8bf11b4",
+        "e8522174c2abcd086931e0ab4f6201d739cd6c7a593ab94ae1f14be4ff348dbf",
     ),
     "resolver_beats_combined": (
         8,

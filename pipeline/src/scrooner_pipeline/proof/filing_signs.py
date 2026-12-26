@@ -13,6 +13,9 @@ part is unsigned and the cell cannot be PROVEN. The fact's own sign is never rea
 
 from __future__ import annotations
 
+from datetime import date
+from decimal import Decimal
+
 from scrooner_pipeline.proof.fsn import FilingStructure
 
 # data point -> {family: +1 the data point rises with the family's total, -1 it falls}. Families: income (credit
@@ -267,3 +270,26 @@ def printed_total(
         if len(signs) == 1:
             found.append((parent, next(iter(signs))))
     return found[0] if len(found) == 1 else None
+
+
+def signed_total(
+    st: FilingStructure,
+    data_point: str,
+    parts: list[tuple[str, Decimal]],
+    ddate: date | None,
+    qtrs: int,
+) -> Decimal | None:
+    """The sum of the parts (tag, the filing's own value) as THIS filing signs them: its printed calc total of exactly
+    these parts (`ddate` None skips it), else the signed sum. None when a nonzero part has no sign. ONE definition for
+    the proof's authority (proof/shown) and the mapper's served sums (X255). Pure."""
+    tags = tuple(t for t, _v in parts)
+    if ddate is not None and len(set(tags)) == len(tags):
+        named = printed_total(st, data_point, tags)
+        if named is not None:
+            nv = st.value(named[0], ddate, qtrs)
+            if nv is not None:
+                return named[1] * nv.value
+    signs = filing_signs(st, data_point, tags)
+    if any(v != 0 and t not in signs for t, v in parts):
+        return None
+    return sum((signs.get(t, 1) * v for t, v in parts), Decimal(0))
