@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import csv
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -115,6 +116,22 @@ def stale_mismatches(stale: list[tuple]) -> list[tuple[str, str, str]]:
             )
         )
     return out
+
+
+# a shown cell the certificate never covered, as the weekly re-check lists it in its regression file (recheck._entry)
+UNCOVERED_CELL = re.compile(r"^- uncovered cell: `([^`]+)`$", re.MULTILINE)
+
+
+def uncovered_cells(regressions: Path, ticker: str, coverage_sha256: str) -> list[str]:
+    """The shown cells without a certificate in the ticker's latest regression file, when that file is about the
+    certificate of `coverage_sha256`."""
+    files = sorted(regressions.glob(f"{ticker}-????-??-??.md"))
+    if not files:
+        return []
+    text = files[-1].read_text(encoding="utf-8")
+    if f"- certified coverage sha256: `{coverage_sha256}`" not in text:
+        return []
+    return UNCOVERED_CELL.findall(text)
 
 
 def latest_registry(rows: list[dict]) -> dict[str, dict]:

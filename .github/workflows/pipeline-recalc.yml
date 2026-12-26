@@ -1,0 +1,310 @@
+name: Scoped recalculation (resolver, proof, drain plan)
+
+# Fix-and-check recalculations for a list of companies on GitHub instead of the shared Mac (founder 2026-12-26).
+# DRY RUN IS THE DEFAULT. A write (task=proof only) is allowed ONLY after the founder's typed approval in the dispatching
+# session; that session then passes mode=write and confirm_write=yes for that one run.
+# A re-run is refused in every mode (it would skip admission): dispatch a new run.
+#
+#   task=proof       scrooner-proof over the CIKs; artifact: report (JSONL), stored rows before, diff.csv
+#                    (diff status not_computed = a stored row the run did not compute, normally a kept DISAGREE or
+#                    NOT_PRESENTED reason of an unserved cell)
+#   task=resolve     the line-map resolver with code_ref's rules on a stored standard extract; artifact: diff.csv, resolver
+#                    files, gate result. Commits nothing (commits: resolver-data-refresh.yml). No covering extract: dispatch
+#                    pipeline-standard-extract.yml for the CIKs first.
+#   task=drain-plan  `scrooner-map tagmap-plan` without --apply (each company rolled back) over the claims now stored in the
+#                    database; artifact: plan.txt (counts per company, not a value diff)
+#
+# Dispatch and read (the workflow file must be on the ref given to --ref):
+#   gh workflow run pipeline-recalc.yml --ref main -f task=proof -f ciks=0000789019,0000354950 -f shards=2
+#   gh run list --workflow pipeline-recalc.yml --limit 5
+#   gh run watch <run-id> --exit-status; gh run view <run-id> --log-failed
+#   gh run download <run-id> -D "$(mktemp -d)"
+# A branch's code, dry run only: add -f code_ref=work/... (resolve also needs nothing else).
+#
+# Queue: at most 4 database jobs across recalc runs (a write takes all 4); a run waits while the nightly refresh or any
+# other database workflow runs, and the nightly waits for a recalc (heavy_job_guard.sh recalc-admit and gate). A waiting
+# run is billed runner time.
+run-name: "recalc ${{ inputs.task }} ${{ inputs.mode }} slots=${{ inputs.mode == 'write' && '4' || inputs.shards }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "What to recalculate"
+        type: choice
+        options: [proof, resolve, drain-plan]
+        default: proof
+      ciks:
+        description: "Comma-separated CIKs (give this or cohort_file)"
+        default: ""
+      cohort_file:
+        description: "Repo file at code_ref: a CSV with a cik column, or a list of CIKs"
+        default: ""
+      mode:
+        description: "write (proof only) needs the founder's typed approval in the dispatching session"
+        type: choice
+        options: [dry-run, write]
+        default: dry-run
+      confirm_write:
+        description: "Write runs only: type yes, for this one run, after the founder's typed approval"
+        type: string
+        required: false
+      statement_timeout:
+        description: "Per statement, e.g. 300s or 10min (max 30min)"
+        default: "10min"
+      shards:
+        description: "Parallel database jobs, company-disjoint"
+        type: choice
+        options: ["1", "2", "3", "4"]
+        default: "1"
+      code_ref:
+        description: "Git ref of the code and rules to run (a write requires main)"
+        default: "main"
+      extract_run_id:
+        description: "task=resolve: standard-extract run id (empty = the newest that covers the CIKs)"
+        default: ""
+      timeout_minutes:
+        description: "Wall clock per shard (max 300)"
+        default: "120"
+
+permissions:
+  contents: read
+  actions: read
+
+# No `concurrency:` group on purpose: a group keeps ONE pending run and cancels the older pending one. Admission is
+# heavy_job_guard.sh recalc-admit (FIFO by run id).
+
+env:
+  IN_TASK: ${{ inputs.task }}
+  IN_MODE: ${{ inputs.mode }}
+  IN_CONFIRM_WRITE: ${{ inputs.confirm_write }}
+  IN_CIKS: ${{ inputs.ciks }}
+  IN_COHORT_FILE: ${{ inputs.cohort_file }}
+  IN_STATEMENT_TIMEOUT: ${{ inputs.statement_timeout }}
+  IN_SHARDS: ${{ inputs.shards }}
+  IN_CODE_REF: ${{ inputs.code_ref }}
+  IN_EXTRACT_RUN_ID: ${{ inputs.extract_run_id }}
+  IN_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
+  PYTHONHASHSEED: "0"
+
+jobs:
+  wait-for-fsn-write:
+    name: Validate, log, wait for admission
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci
+      - name: Log who dispatched what
+        env:
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          {
+            echo "### Recalculation dispatch"
+            echo '```'
+            echo "actor=$ACTOR triggering_actor=$TRIGGERING_ACTOR run_attempt=$GITHUB_RUN_ATTEMPT ref=$GITHUB_REF"
+            env | grep -E '^IN_' | sort
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Validate inputs (fail closed)
+        run: python3 scripts/ci/recalc.py validate
+      - name: CI is green for this code (before any production write)
+        if: inputs.mode == 'write'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/heavy_job_guard.sh require-green
+      - name: Wait for FSN writes, other database workflows and a free slot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/heavy_job_guard.sh recalc-admit ${{ inputs.mode == 'write' && '4' || inputs.shards }} 320
+      - name: Heavy database gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAVY_GUARD_SELF: pipeline-recalc.yml
+        run: scripts/ci/heavy_job_guard.sh gate 330
+
+  cohort:
+    name: Company list and shards
+    needs: wait-for-fsn-write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.c.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.code_ref }}
+      - uses: actions/checkout@v4
+        with:
+          path: .ci-run
+          sparse-checkout: scripts/ci
+      - id: c
+        run: |
+          set -eu
+          M=$(python3 .ci-run/scripts/ci/recalc.py cohort --ciks "$IN_CIKS" --cohort-file "$IN_COHORT_FILE" --shards "$IN_SHARDS")
+          echo "matrix=$M" >> "$GITHUB_OUTPUT"
+          { echo '```json'; echo "$M"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  work:
+    name: ${{ inputs.task }} shard ${{ matrix.shard.i }}
+    needs: cohort
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(inputs.timeout_minutes) }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.cohort.outputs.matrix) }}
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+      # 1 SEC request per 2 s per job, still behind the cross-runner gate (common/sec_rate.py)
+      SCROONER_SEC_JOB_MAX_RPS: "0.5"
+      CIKS: ${{ matrix.shard.ciks }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.code_ref }}
+      - name: Guard scripts from the workflow's own ref
+        uses: actions/checkout@v4
+        with:
+          path: .ci-run
+          sparse-checkout: scripts/ci
+      # again here: "re-run failed jobs" skips the first job
+      - name: Validate inputs again (fail closed)
+        run: python3 .ci-run/scripts/ci/recalc.py validate
+      - name: CI is green for this code (before any production write)
+        if: inputs.mode == 'write'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .ci-run/scripts/ci/heavy_job_guard.sh require-green "$(git rev-parse HEAD)"
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: pipeline/uv.lock
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --project pipeline --locked
+      - name: Session statement_timeout
+        run: |
+          set -eu
+          MS=$(python3 -c "import sys; sys.path.insert(0, '.ci-run/scripts/ci'); import recalc; print(recalc.statement_ms(sys.argv[1]))" "$IN_STATEMENT_TIMEOUT")
+          echo "PGOPTIONS=-c statement_timeout=$MS" >> "$GITHUB_ENV"
+          mkdir -p out
+          echo "task $IN_TASK mode $IN_MODE; code $(git rev-parse HEAD); ciks $CIKS" | tee out/run.txt
+
+      - name: Proof
+        if: inputs.task == 'proof'
+        run: |
+          set -euo pipefail
+          command -v zstd >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq zstd; }
+          R=.ci-run/scripts/ci/recalc.py
+          uv run --project pipeline python $R snapshot --ciks "$CIKS" --out out/stored-before.jsonl
+          ciks="$CIKS"; w=""; refresh=0
+          if [ "$IN_MODE" = write ]; then
+            # once more in the shell that writes: no write even if the validate step above is skipped or softened
+            python3 .ci-run/scripts/ci/recalc.py validate
+            w="--write"
+            # fsn.filing_check is refreshed before the proof reads it; a company whose refresh failed is not proved
+            : > out/checked-ciks.txt
+            uv run --project pipeline python -m scrooner_pipeline.fsn_store.checks --ciks "$ciks" \
+              --apply --ok-out out/checked-ciks.txt || refresh=$?
+            ciks=$(paste -sd, out/checked-ciks.txt)
+            [ -n "$ciks" ] || { echo "::error::filing-check refresh failed (exit $refresh): nothing proved"; exit 1; }
+          fi
+          uv run --project pipeline scrooner-proof run --ciks "$ciks" --report out/proof.jsonl \
+            --statement-timeout "$IN_STATEMENT_TIMEOUT" $w | tee out/proof.log
+          uv run --project pipeline python $R diff --before out/stored-before.jsonl --report out/proof.jsonl \
+            --out out/diff.csv | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -m1 "cell-proof:" out/proof.log >> "$GITHUB_STEP_SUMMARY"
+          [ "$refresh" = 0 ] || { echo "::error::filing-check refresh failed (exit $refresh): those companies were not proved"; exit 1; }
+          if grep -q '"errored": [1-9]' out/proof.log; then echo "::error::some companies errored (see the log)"; exit 1; fi
+
+      - name: Drain plan (tagmap-plan, rolled back)
+        if: inputs.task == 'drain-plan'
+        env:
+          SCROONER_RULES_ENABLED: "company_tag_map.select@1"
+        run: |
+          set -euo pipefail
+          OUT=$(uv run --project pipeline python .ci-run/scripts/ci/recalc.py companies --ciks "$CIKS")
+          IDS=$(cut -f1 <<<"$OUT"); TK=$(cut -f2 <<<"$OUT")
+          # the docmap reads of these companies, chosen as scripts/top100_flow.sh does
+          R=out/reads; mkdir -p $R/fixes
+          for f in data-team/companies/reads/*-docmap-*; do b=${f##*/}; t=${b%%-docmap-*}
+            if grep -Eqx "$TK" <<<"$t"; then cp "$f" $R/; fi; done
+          for f in data-team/companies/reads/fixes/*-fixes-*.csv; do b=${f##*/}; t=${b%%-fixes-*}
+            if grep -Eqx "$TK" <<<"$t"; then cp "$f" $R/fixes/; fi; done
+          # no --apply: this step can never write
+          uv run --project pipeline scrooner-map tagmap-plan --company-ids "$IDS" --statement-timeout "$IN_STATEMENT_TIMEOUT" \
+            --coverage-gate --coverage-gate-scope concept --docmap-reads $R | tee out/plan.txt
+          { echo '```'; head -c 60000 out/plan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if grep -qE '^ *[0-9]+: ERROR' out/plan.txt; then echo "::error::tagmap-plan failed for some companies"; exit 1; fi
+
+      - name: Resolver (nothing committed)
+        if: inputs.task == 'resolve'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCROONER_RULES_ENABLED: "handoff.storage@1"
+        run: |
+          set -euo pipefail
+          T=data-team/tags/line_map/tools
+          W=/tmp/recalc-work; mkdir -p "$W"
+          py() { uv run --project pipeline python "$@"; }
+          TICKERS=$(py .ci-run/scripts/ci/recalc.py tickers --ciks "$CIKS")
+          fits() {  # $1 = run id: covers the scope and is still current
+            gh run download "$1" -n "standard-extract-$1" -D "$W/ext-$1" || return 1
+            py $T/data_refresh.py covers "$W/ext-$1/manifest.json" "$CIKS" \
+              && py $T/data_refresh.py fresh --extract "$W/ext-$1" --ciks "$CIKS" \
+                   --made-at "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$1" --jq .created_at)"
+          }
+          X=""
+          if [ -n "$IN_EXTRACT_RUN_ID" ]; then
+            if fits "$IN_EXTRACT_RUN_ID"; then X=$IN_EXTRACT_RUN_ID; fi
+          else
+            for id in $(gh run list --workflow pipeline-standard-extract.yml --branch main --status success --limit 20 \
+                          --json databaseId --jq '.[].databaseId'); do
+              if fits "$id"; then X=$id; break; fi
+              rm -rf "$W/ext-$id"
+            done
+          fi
+          [ -n "$X" ] || { echo "::error::no current standard extract covers $CIKS: dispatch pipeline-standard-extract.yml -f ciks=$CIKS"; exit 1; }
+          V=$(py $T/data_refresh.py next-version)
+          A=(--work "$W/a" --mode dispatch --tickers "$TICKERS" --extract "$W/ext-$X" --version "$V" --run-id "$GITHUB_RUN_ID" --extract-run "$X")
+          py $T/data_refresh.py prepare "${A[@]}"
+          export INSTANCE_CACHE="$W/instances"
+          if [ "$(jq length "$W/a/filings-new.json")" != 0 ]; then
+            py $T/instance_evidence.py fetch "$W/a/filings-new.json" "$INSTANCE_CACHE"
+          fi
+          py $T/data_refresh.py resolve "${A[@]}" | tail -4
+          py .ci-run/scripts/ci/recalc.py resolver-diff --before "$W/a/before" --after data-team/tags/line_map/resolver \
+            --tickers "$TICKERS" --out out/diff.csv | tee -a "$GITHUB_STEP_SUMMARY"
+          mkdir -p out/resolver
+          for t in ${TICKERS//,/ }; do
+            if [ -f "data-team/tags/line_map/resolver/$t.csv" ]; then cp "data-team/tags/line_map/resolver/$t.csv" out/resolver/; fi
+          done
+          if py -m pytest -q -p no:cacheprovider data-team/tags/line_map/tools > out/tests.log 2>&1; then TESTS=pass; else TESTS=fail; fi
+          py $T/data_refresh.py oracle "${A[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          if py $T/data_refresh.py gate "${A[@]}" --tests "$TESTS" --tests-log out/tests.log --failure out/gate-refused.md; then
+            echo "gate: PASS (tests $TESTS, extract run $X)" | tee -a out/run.txt "$GITHUB_STEP_SUMMARY"
+          else
+            [ -f out/gate-refused.md ] || { echo "::error::the gate step itself failed"; exit 1; }
+            echo "gate: REFUSED, see gate-refused.md (extract run $X)" | tee -a out/run.txt "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recalc-${{ inputs.task }}-${{ matrix.shard.i }}
+          path: |
+            out/
+            !out/reads/**
+          if-no-files-found: ignore
+          retention-days: 14
