@@ -324,6 +324,11 @@ def cmd_plan(a, conn) -> int:
     if a.base and a.head:
         out["rule_changes"] = producers.rule_changes(conn, members, a.base, a.head)
     ciks = {m.cik for m in members}
+    out["awaiting_first_annual"] = guarded_producer(
+        "awaiting_first_annual",
+        lambda: len(cohort.awaiting_first_annual(conn, members)),
+        conn,
+    )
     miss = producers.resolver_missing(conn, members)
     out["resolver_missing"] = len(miss)
     # then every company resolved under an older rules release (guarded: its failure must not drop the missing ones)

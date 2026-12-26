@@ -132,6 +132,42 @@ def in_rank_source(company_id: int, root: Path = ROOT) -> bool:
     return any(m[2] == company_id for m in summary_members(root))
 
 
+def awaiting_first_annual(conn, members: list[Member]) -> list[Member]:
+    """Planned members with no XBRL annual report in fsn.filing yet: a new registrant, or a first 10-K filed without XBRL.
+    They stay planned, so the filing is still asked for when it arrives, and they are only left out of the certification
+    denominator. Derived at read time and never written to `excluded` (an excluded row is not planned and would never come
+    back): the first XBRL annual loaded puts the company back. Matched on fsn.filing.company_id, not cik, so a company
+    reorganised under a new CIK keeps its predecessor's annual reports (XOM, 2026-12-26)."""
+    from .store import ANNUAL_FORMS, ANNUAL_SINCE
+
+    have = {
+        r[0]
+        for r in conn.execute(
+            "select distinct company_id from fsn.filing"
+            " where company_id = any(%s) and form = any(%s) and period >= %s::date",
+            ([m.company_id for m in members], list(ANNUAL_FORMS), ANNUAL_SINCE),
+        ).fetchall()
+    }
+    return [m for m in members if m.company_id not in have]
+
+
+def launch_members(conn, members: list[Member]) -> list[Member]:
+    """The certification denominator: planned members less those awaiting their first annual report."""
+    waiting = {m.cik for m in awaiting_first_annual(conn, members)}
+    return [m for m in members if m.cik not in waiting]
+
+
+def excluded_by_reason(root: Path = ROOT) -> dict[str, int]:
+    """Count of rank-source rows left out by `excluded`, keyed by the reason up to its first ':' or '('."""
+    out: dict[str, int] = {}
+    for r in _rank_rows(root):
+        if excluded(r.get("excluded")):
+            text = (r.get("excluded") or "").strip().removeprefix("excluded:")
+            key = re.split(r"[:(]", text)[0].strip()
+            out[key] = out.get(key, 0) + 1
+    return out
+
+
 CANARIES = "data-team/tags/line_map/canary/companies.csv"
 
 
