@@ -719,9 +719,11 @@ def run(filings, vals, flloc):
                                            or segment_splits(dimensioned, t, col))
                         total_of = segment_tie(arcs, l['tag'], printed, union, lambda t: (t, col) in seen_facts)
                         liab = next((x for x in lines if x['ln'] > a_ln and x['tag'] == 'Liabilities'), None)
-                        if not total_of and liab and members_complete_liabilities(
+                        # member COLUMNS only (a ConsolidatedEntities view), and never beside a claimed total that already holds them
+                        if (not total_of and liab and any(a == 'ConsolidatedEntities' for a, _, _ in across)
+                                and not any(x['prole'] == 'totalLabel' for x, _ in cand) and members_complete_liabilities(
                                 [x for x in region if a_ln < x['ln'] < liab['ln'] and x['prole'] != 'totalLabel' and not x['tag'].endswith(('Abstract', 'Member'))],
-                                value_at, single_member_facts(dimensioned, col), presented, value_at(liab), col):
+                                value_at, single_member_facts(dimensioned, col), presented, value_at(liab), col)):
                             total_of = 'Liabilities (the face member columns)'
                         if total_of:
                             parts = [(f"{l['tag']}[{a}={m}]", x) for a, m, x in across]
