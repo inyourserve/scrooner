@@ -53,7 +53,11 @@ from scrooner_pipeline.certification.display_cert import (
     TOTAL_EQUITY_TAGS,
     Term,
     _pick,
+    locator_gaps,
     norm_dims,
+    parse_parts,
+    parse_quarter_parts,
+    quarter_grain_of,
 )
 from scrooner_pipeline.certification.display_cert import (
     PERIODIC_FORMS as CERT_PERIODIC_FORMS,
@@ -3811,6 +3815,44 @@ SUMMARY_DISPLAY_COLS = [
 ]
 
 
+NO_LOCATOR = "shown_value_without_locator"
+
+
+def open_unlocated(rows: list[dict[str, Any]]) -> int:
+    """A value whose filing page is unknown is never SHOWN (MA 2026-12-26: note facts with no note_report_lookup row were
+    served with a blank R page; the self-check opened them in the CSVs only, cell_display_state kept them shown). The rule
+    is the certificate gate's (display_cert.locator_gaps). Returns the number opened. Pure, in place."""
+    opened = 0
+    for r in rows:
+        if r.get("display") != SHOWN_VALUE:
+            continue
+        parts = r.get("parts") or ""
+        badge = r.get("_badge") or r.get("badge") or ""
+        derived_q = (
+            quarter_grain_of(r) == Q_GRAIN
+            and badge.startswith("derived:")
+            and "q]=" in parts
+        )
+        gaps = locator_gaps(
+            r.get("accession") or "",
+            r.get("r_page") or "",
+            parse_quarter_parts(parts)
+            if derived_q
+            else parse_parts(parts)
+            if "@" in parts
+            else (),
+            derived_q,
+        )
+        if not gaps:
+            continue
+        r["display"], r["reason_code"] = OPEN, NO_LOCATOR
+        r["reason"] = (
+            f"value {r.get('shown_value') or '(none)'} is not shown: {'; '.join(gaps)}"
+        )
+        opened += 1
+    return opened
+
+
 def open_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """One row per OPEN cell with its work type: the work queue. Pure."""
     return [
@@ -4628,6 +4670,9 @@ def main(
             else []
         )
     as_of = now.strftime("%Y-%m-%dT%H:%MZ")
+    # after the quarter build: a quarter inherits its badge from the FY cells as built
+    unlocated = open_unlocated(rows) + open_unlocated(qrows)
+    print(f"shown values without an accession and R page, opened: {unlocated}")
     if quarters:
         qs = quarter_summary(qrows)
         print(
