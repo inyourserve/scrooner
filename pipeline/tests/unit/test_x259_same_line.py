@@ -70,11 +70,14 @@ def _cell(parts, shown):
 def test_the_claim_stands_when_the_later_filing_prints_a_narrower_line(
     parts, base_calc, later_calc, claim
 ):
-    assert (
-        dc.restate_findings(
-            [_cell(parts, claim)], _source(parts, base_calc, later_calc)
-        )
-        == []
+    # the claim stands; the filing passed over is on record with its value and the differing part (BIIB: 59.6M)
+    (f,) = dc.restate_findings(
+        [_cell(parts, claim)], _source(parts, base_calc, later_calc)
+    )
+    assert f.severity == "INFO"
+    assert f.detail == (
+        f"X259 passed over L1: it gives 59600000 (shown {claim}), but "
+        f"{OTHER} has other calculation children there than in B0"
     )
     assert (
         cr.authoritative_copies(
@@ -134,3 +137,20 @@ def test_a_leaf_part_that_changed_value_is_a_restatement():
     )
     (f,) = dc.restate_findings([cell], _source(parts, {}, {}))
     assert f.severity == "FAIL"
+
+
+def test_a_pass_over_is_named_on_the_finding_of_the_filing_that_decides():
+    """An older later filing with the same components restates; the newest one printed another line: both are visible."""
+    parts, base_calc, later_calc, claim = BIIB
+    src = _source(parts, base_calc, later_calc)
+    for tag, (was, _) in parts.items():
+        now = D(-130000000) if tag == OTHER else D(was)
+        src.b["restate_prints"].append(
+            ("B0", tag, "2015-12-31", 4, "L0", "2017-02-01", now, -5)
+        )
+    src.b["calc_children"] += [
+        ("L0", p, c, s) for p, kids in base_calc.items() for c, s in kids
+    ]
+    (f,) = dc.restate_findings([_cell(parts, claim)], src)
+    assert (f.severity, "L0" in f.detail) == ("FAIL", True)
+    assert "; X259 passed over L1: it gives 59600000" in f.detail

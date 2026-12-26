@@ -1094,8 +1094,9 @@ def restate_decisions(
     (shown_is_not_the_authoritative_copy) when it differs. A filing lacking one of the parts rebuilds the cell's TOTAL by the
     data point's identity (RESTATE_IDENTITIES); with none possible: REVIEW (an approver reads), never INFO.
     Cells with a dimensioned key are not this check's (the SQL view still checks those).
-    Every part X256 drops is named with its amount: on the cell's decision, or as an INFO decision when the cell settles, so
-    a real addend that merely equals a printed part is visible."""
+    Every part X256 drops is named with its amount, and every filing X259 passes over with its value and the part whose
+    calculation children differ: on the cell's decision, or as an INFO decision when the cell settles, so a real addend that
+    merely equals a printed part, or a restatement that also redrew its calculation links, is visible."""
     todo = []
     for dp, fy, pe, q, acc, keys, shown in cells:
         if shown is None or not keys or any(d for _, d, _ in keys):
@@ -1149,13 +1150,16 @@ def restate_decisions(
     components = _calc_components(groups, renamed, source)
     out = []
     for g in groups:
-        notes: list[str] = []  # X256's drops in the filings consulted for this cell
+        notes: list[
+            str
+        ] = []  # X256's drops and X259's pass-overs in the filings consulted for this cell
         noted_acc, decided = "", None
         for dp, fy, pe, q, acc, ks, shown, later_acc, got, base_got in g:
             note = dropped.get((dp, fy, pe, q, acc, later_acc))
             if note:
                 notes.append(note)
                 noted_acc = later_acc
+            passed: list[str] = []
             d = _decide_one(
                 dp,
                 fy,
@@ -1170,14 +1174,20 @@ def restate_decisions(
                 renamed.get((acc, later_acc), {}),
                 counterparts,
                 components,
+                passed,
             )
+            if passed:
+                notes += passed
+                noted_acc = later_acc
             if d == "skip":
                 continue
             decided = d
             break
         if decided is not None:
             out.append(replace(decided, detail="; ".join([decided.detail, *notes])))
-        elif notes:  # settled (the later print agrees, or no filing prints the line)
+        elif (
+            notes
+        ):  # settled (the later print agrees, or no filing prints the same line)
             key, detail, shown = g[0][:5], "; ".join(notes), g[0][6]
             out.append(RestateDecision(key, "INFO", noted_acc, None, shown, detail, ()))
     return out
@@ -1301,6 +1311,7 @@ def _decide_one(
     ren,
     counterparts,
     components,
+    passed,
 ):
     """One (cell, later face-column filing) pair: a RestateDecision, None (the later print agrees: the cell is settled) or
     'skip' (this filing does not print the cell's line: the next later filing decides)."""
@@ -1358,15 +1369,20 @@ def _decide_one(
     ):
         # X259: a sum replaces the claim only when the later filing prints the SAME line. The identity path rebuilds the same
         # total; the same parts re-summed are another line when a part no longer sums the same elements.
-        if (
-            not missing
-            and len(parts_as_filed) > 1
-            and not same_components(
+        other = [
+            t
+            for t, _, _ in parts_as_filed
+            if not same_components(
                 components.get(acc, {}),
                 components.get(later_acc, {}),
-                [(t, swap.get(t, t)) for t, _, _ in parts_as_filed],
+                [(t, swap.get(t, t))],
             )
-        ):
+        ]
+        if other and not missing and len(parts_as_filed) > 1:
+            passed.append(
+                f"X259 passed over {later_acc}: it gives {later:f} (shown {want:f}), but "
+                f"{', '.join(other)} has other calculation children there than in {acc}"
+            )
             return "skip"
         return RestateDecision(
             (dp, fy, pe, q, acc),
