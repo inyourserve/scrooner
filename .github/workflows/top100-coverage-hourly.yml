@@ -72,7 +72,9 @@ jobs:
         env:
           PGOPTIONS: "-c default_transaction_read_only=on -c statement_timeout=900000"
           PYTHONPATH: pipeline/src
-        run: pipeline/.venv/bin/python pipeline/scripts/top100_coverage.py "$RUNNER_TEMP/cov"
+        # --no-quarters: this job uploads and commits only the FY/I files, and the quarter reads it used to build and throw
+        # away hit the statement timeout (run 51931786468). The per-company flow still builds and writes quarter cells.
+        run: pipeline/.venv/bin/python pipeline/scripts/top100_coverage.py "$RUNNER_TEMP/cov" --no-quarters
       - name: Companies in flight (top100-flow jobs running or queued keep their committed rows)
         id: inflight
         env:

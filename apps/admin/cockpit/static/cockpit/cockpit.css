@@ -84,3 +84,22 @@ body { margin: 0; background: var(--ds-color-bg-canvas); color: var(--ds-color-t
 .ops-timeline pre { margin: var(--ds-space-2) 0 0; padding: var(--ds-space-3); border-radius: var(--ds-radius-sm); background: var(--ds-color-bg-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 900px) { .ops-health-grid, .ops-report-grid { grid-template-columns: 1fr; } }
 @media (max-width: 760px) { .ops-header { align-items: flex-start; flex-wrap: wrap; padding-block: var(--ds-space-3); gap: var(--ds-space-3); } .ops-header nav { order: 3; width: 100%; overflow-x: auto; } .ops-score-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ops-ticket-filters { align-items: stretch; flex-direction: column; } .ops-ticket-filters input { width: 100%; min-width: 0; } .ops-ticket-filters > a { margin-left: 0; } }
+/* Coverage command center: cell scoreboard */
+.cov-asof { margin: 0 0 var(--ds-space-4); color: var(--ds-color-text-muted); font-size: var(--ds-font-size-12); }
+.cov-sub { display: block; margin-top: var(--ds-space-1); color: var(--ds-color-text-muted); font-size: var(--ds-font-size-12); }
+.cov-open strong { color: var(--ds-color-negative); }
+.cov-bar { height: var(--ds-space-3); margin-bottom: var(--ds-space-2); display: flex; gap: 2px; border-radius: var(--ds-radius-sm); overflow: hidden; }
+.cov-bar__shown { background: var(--ds-color-positive); }
+.cov-bar__hidden { background: var(--ds-color-text-muted); }
+.cov-bar__open { background: var(--ds-color-negative); }
+.cov-legend { margin: 0 0 var(--ds-space-6); color: var(--ds-color-text-muted); font-size: var(--ds-font-size-12); }
+.cov-key { display: inline-block; width: var(--ds-space-2); height: var(--ds-space-2); margin: 0 var(--ds-space-1) 0 var(--ds-space-3); border-radius: 2px; }
+.cov-key:first-child { margin-left: 0; }
+.cov-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ds-space-5); align-items: start; }
+.ops-panel td[data-align="right"], .ops-panel th[data-align="right"] { text-align: right; font-variant-numeric: tabular-nums; }
+.ops-panel tbody th { font-weight: var(--ds-font-weight-medium, 500); }
+.ops-panel tbody th small { display: block; margin-top: var(--ds-space-1); color: var(--ds-color-text-muted); font-weight: 400; }
+.cov-legacy { margin-top: var(--ds-space-7); }
+.cov-legacy summary { margin-bottom: var(--ds-space-4); color: var(--ds-color-text-muted); font-size: var(--ds-font-size-12); cursor: pointer; }
+.cov-two .ds-table { min-width: 0; }
+@media (max-width: 60rem) { .cov-two { grid-template-columns: minmax(0, 1fr); } }

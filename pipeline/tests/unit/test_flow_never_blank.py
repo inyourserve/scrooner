@@ -24,7 +24,12 @@ case "$*" in
   *fsn_store.checks*) ;;
   *tagmap-plan*) [ "$FAIL" = plan ] && exit 1; echo rewritten > "$W/facts"; [ "$FAIL" = kill ] && kill -TERM $PPID;;
   *era-guard*) [ "$FAIL" = era ] && exit 1;;
-  *certified-guard*) [ "$FAIL" = reproof_after_restore ] && exit 1;;
+  *certified-guard*)
+    case "$FAIL" in
+      reproof_after_restore|still_regressed) exit 1;;
+      cells_enough) n=$(cat "$W/guarded" 2>/dev/null || echo 0); echo $((n+1)) > "$W/guarded"; [ $n -ge 1 ] || exit 1;;
+      company_enough) n=$(cat "$W/guarded" 2>/dev/null || echo 0); echo $((n+1)) > "$W/guarded"; [ $n -ge 2 ] || exit 1;;
+    esac;;
   *restore-before-image*) echo restored > "$W/facts";;
   *proof_held*) [ "$FAIL" = reproof_after_restore ] && exit 1;;
   *--preflight*) [ "$FAIL" = preflight ] && { echo "company ids not in the rank set"; exit 1; };;
@@ -95,6 +100,28 @@ def test_a_failed_reproof_after_a_certified_restore_rebuilds_the_display_state(t
     r, state, _ = _flow(tmp_path, "reproof_after_restore", certified=True)
     assert r.returncode == 0 and state == ("restored", "restored"), r.stdout + r.stderr
     assert "REPROOF_FAILED" in r.stdout
+
+
+@pytest.mark.parametrize(
+    ("fail", "guards", "restores", "status"),
+    [
+        ("cells_enough", 2, [True], "HELD_CERTIFIED"),
+        ("company_enough", 3, [True, False], "HELD_CERTIFIED_COMPANY"),
+        ("still_regressed", 3, [True, False], "GUARD_ERROR"),
+    ],
+)
+def test_a_certified_regression_is_rechecked_after_each_restore(tmp_path, fail, guards, restores, status):
+    """Mutations: drop the third guard; report the company restore as HELD_CERTIFIED; hold a still-regressed company."""
+    r, state, calls = _flow(tmp_path, fail, certified=True)
+    assert r.returncode == 0 and state == ("restored", "restored"), r.stdout + r.stderr
+    assert len([c for c in calls if "certified-guard" in c]) == guards, calls
+    done = [c for c in calls if "restore-before-image" in c]
+    assert ["--cells-from" in c for c in done] == restores and all("--after-dir" in c for c in done), calls
+    line = next(x for x in r.stdout.splitlines() if "\t1\t" in x)
+    assert [w for w in line.split() if w.startswith(("HELD", "GUARD"))] == [status], r.stdout
+    # the after image is the run's own last write, taken before any guard
+    order = [i for i, c in enumerate(calls) if "rows-image" in c or "certified-guard" in c]
+    assert "rows-image" in calls[order[0]]
 
 
 def test_a_clean_run_exports_once(tmp_path):

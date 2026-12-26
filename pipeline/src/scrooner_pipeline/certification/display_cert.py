@@ -1126,6 +1126,7 @@ def restate_decisions(
                 for la, (_, got) in order
             ]
         )
+    groups = _drop_unprinted_duplicates(groups, source)
     renamed = _renamed_parts([p for g in groups for p in g], source)
     counterparts = _line_counterparts(groups, renamed, source)
     out = []
@@ -1151,6 +1152,57 @@ def restate_decisions(
                 out.append(d)
             break
     return out
+
+
+def unprinted_duplicates(parts: dict[str, tuple[Decimal, int]], printed) -> set[str]:
+    """X256 (decision-12 restate): a part of a SUM that the tying column does not print AND whose amount duplicates a part
+    that column does print is one print tagged twice, not an addend. WMT FY2019 other income: the FY2021 10-K prints
+    'Other (gains) and losses' 8,368 and no extinguishment line, yet tags GainsLossesOnExtinguishmentOfDebt -8,368 too; the
+    sum of the two served -16,736. An unprinted part with any other amount stays (GD D&A, JEF operating expenses: real
+    restatements). `parts`: element -> (signed contribution to the sum, XBRL decimals) as the filing tags it; `printed`:
+    element names on the filing's stored lines. A zero duplicates nothing. Pure."""
+    return {
+        t
+        for t, (v, d) in parts.items()
+        if t not in printed
+        and v
+        and any(
+            o != t and o in printed and _same_at_precision(v, w, min(d, e))
+            for o, (w, e) in parts.items()
+        )
+    }
+
+
+def _drop_unprinted_duplicates(groups: list[list[tuple]], source) -> list[list[tuple]]:
+    """X256: restate_decisions' inputs without the later filing's values of unprinted_duplicates, so that filing says
+    nothing about those parts. A source without face_lines (an older bundle) drops nothing."""
+    sums = [p for g in groups for p in g if len(p[5]) > 1]
+    if not sums or not hasattr(source, "face_lines"):
+        return groups
+    printed: dict[str, set[str]] = defaultdict(set)
+    for r in source.face_lines(
+        sorted({p[7] for p in sums}), sorted({t for p in sums for t, _, _ in p[5]})
+    ):
+        printed[r[0]].add(r[1])
+
+    def cut(p: tuple) -> tuple:
+        ks, later_acc, got = p[5], p[7], p[8]
+        gone = unprinted_duplicates(
+            {
+                t: (
+                    sg * Decimal(got[t][6]),
+                    got[t][7] if got[t][7] is not None else 32767,
+                )
+                for t, _, sg in ks
+                if _has(got, t)
+            },
+            printed.get(later_acc, set()),
+        )
+        if not gone:
+            return p
+        return (*p[:8], {t: r for t, r in got.items() if t not in gone}, *p[9:])
+
+    return [[cut(p) for p in g] for g in groups]
 
 
 def _has(got: dict[str, tuple], t: str) -> bool:

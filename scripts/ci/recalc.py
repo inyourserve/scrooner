@@ -9,6 +9,8 @@ tickers             --ciks -> tickers from the resolver files, else the rank sou
 snapshot            --ciks --out: the stored analytics.cell_proof rows (read only), taken BEFORE the proof runs
 diff                --report --before --out: cells whose proof differs from the stored row
 resolver-diff       --before DIR --after DIR --tickers --out: resolver values that differ
+usd-guard           --ciks --out DIR [--write]: common/usd_guard.enforce per company, only for the CIKs of
+                    usd_guard_ciks.txt; without --write every company is rolled back
 """
 
 from __future__ import annotations
@@ -25,7 +27,9 @@ from decimal import Decimal
 from pathlib import Path
 
 MAX_SHARDS, MAX_CIKS, MAX_TIMEOUT_MIN, MAX_STATEMENT_S = 4, 1000, 300, 1800
-TASKS = ("proof", "resolve", "drain-plan")
+TASKS = ("proof", "resolve", "drain-plan", "usd-guard")
+WRITE_TASKS = ("proof", "usd-guard")
+USD_GUARD_ALLOWLIST = Path(__file__).with_name("usd_guard_ciks.txt")
 KEY = ("cik", "data_point_name", "period_grain", "period_start", "period_end")
 COMPARED = ("verdict", "reason_code", "shown_value")
 
@@ -56,6 +60,10 @@ def validate(env) -> None:
         raise ValueError("bad code_ref")
     if not re.fullmatch(r"[0-9]{0,20}", env.get("IN_EXTRACT_RUN_ID", "")):
         raise ValueError("extract_run_id must be a run id")
+    if task == "usd-guard":
+        if env.get("IN_COHORT_FILE", "").strip():
+            raise ValueError("usd-guard takes ciks, not a cohort_file")
+        usd_guard_ciks(env.get("IN_CIKS", ""))
     # any re-run is refused: "re-run failed jobs" skips admission and the gate, and would carry a write confirmation over
     if env.get("GITHUB_RUN_ATTEMPT") != "1":
         raise ValueError("a re-run is refused: dispatch a new run")
@@ -68,7 +76,7 @@ def validate(env) -> None:
         raise ValueError(
             "write mode needs confirm_write=yes, set for this run after the founder's typed approval"
         )
-    if task != "proof":
+    if task not in WRITE_TASKS:
         raise ValueError(
             f"{task} is dry-run only here (resolver commits: resolver-data-refresh.yml)"
         )
@@ -111,6 +119,20 @@ def parse_ciks(
     return out
 
 
+def usd_guard_ciks(ciks: str) -> list[str]:
+    """parse_ciks, refusing any CIK outside the committed list."""
+    wanted = parse_ciks(ciks)
+    allowed = set(
+        parse_ciks(
+            cohort_file=USD_GUARD_ALLOWLIST.name, root=USD_GUARD_ALLOWLIST.parent
+        )
+    )
+    outside = [c for c in wanted if c not in allowed]
+    if outside:
+        raise ValueError(f"not on the usd-guard list: {outside[:5]}")
+    return wanted
+
+
 def matrix(ciks: list[str], shards: int) -> dict:
     n = max(1, min(shards, MAX_SHARDS, len(ciks)))
     return {"shard": [{"i": i, "ciks": ",".join(ciks[i::n])} for i in range(n)]}
@@ -126,6 +148,88 @@ def _connect():
         (str(statement_ms(os.environ["IN_STATEMENT_TIMEOUT"])),),
     )
     return conn
+
+
+BEFORE_COLUMNS = (
+    "cik",
+    "company_id",
+    "metric_value_id",
+    "metric_name",
+    "period_start",
+    "period_end",
+    "period_label",
+    "value",
+    "is_null_reason",
+    "badge",
+    "source_fact_ids",
+)
+
+
+def usd_guard_run(conn, ciks: list[str], write: bool, out: Path) -> list[dict]:
+    """usd_guard.enforce for each CIK, one transaction each: committed when `write`, else rolled back. The rows it is
+    about to blank are written to usd-guard-before.csv first; a count that differs from them aborts that company."""
+    from scrooner_pipeline.common import usd_guard
+
+    found = dict(
+        conn.execute(
+            "select cik, id from core.company where cik = any(%s)", (ciks,)
+        ).fetchall()
+    )
+    conn.rollback()
+    missing = [c for c in ciks if c not in found]
+    if missing:
+        raise ValueError(f"no core.company row for {missing}")
+    timeout = str(statement_ms(os.environ["IN_STATEMENT_TIMEOUT"]))
+    neutral = sorted(usd_guard.currency_neutral_metrics())
+    summary = []
+    with open(out / "usd-guard-before.csv", "w", newline="") as fh:
+        before = csv.writer(fh)
+        before.writerow(BEFORE_COLUMNS)
+        for cik in ciks:
+            cid = found[cik]
+            try:
+                conn.execute(
+                    "select set_config('statement_timeout', %s, true)", (timeout,)
+                )
+                currency = usd_guard.non_usd_companies(conn, [cid]).get(cid)
+                rows = conn.execute(
+                    "select v.id, d.metric_name, v.period_start, v.period_end, v.period_label, v.value,"
+                    " v.is_null_reason, v.badge, v.source_fact_ids from analytics.metric_value v"
+                    " join analytics.metric_definition d on d.id = v.metric_definition_id"
+                    " where v.company_id = %s and v.value is not null order by v.id",
+                    (cid,),
+                ).fetchall()
+                hit = [r for r in rows if currency and r[1] not in neutral]
+                before.writerows((cik, cid, *r) for r in hit)
+                fh.flush()
+                blanked = usd_guard.enforce(conn, cid)
+                if blanked != len(hit):
+                    raise ValueError(
+                        f"{cik}: the guard blanks {blanked} rows, expected {len(hit)}: rolled back"
+                    )
+                conn.commit() if write else conn.rollback()
+            except BaseException:
+                conn.rollback()
+                raise
+            summary.append(
+                dict(
+                    cik=cik,
+                    company_id=cid,
+                    currency=currency or "USD",
+                    blanked=blanked,
+                    kept=len(rows) - blanked,
+                )
+            )
+            print(
+                f"{cik} company_id={cid} currency={currency or 'USD'} blanked={blanked} kept={len(rows) - blanked}",
+                flush=True,
+            )
+    _write_csv(out / "usd-guard.csv", summary, list(summary[0]))
+    print(
+        f"usd-guard {'WRITE' if write else 'DRY RUN (rolled back)'}: {len(summary)} companies,"
+        f" blanked={sum(r['blanked'] for r in summary)} kept={sum(r['kept'] for r in summary)}"
+    )
+    return summary
 
 
 def _norm(column: str, value) -> str:
@@ -214,13 +318,26 @@ def main(argv=None) -> int:
             "snapshot",
             "diff",
             "resolver-diff",
+            "usd-guard",
         ),
     )
     for flag in ("ciks", "cohort-file", "out", "report", "before", "after", "tickers"):
         ap.add_argument(f"--{flag}", default="")
     ap.add_argument("--shards", type=int, default=1)
+    ap.add_argument("--write", action="store_true")
     a = ap.parse_args(argv)
-    if a.cmd == "validate":
+    if a.cmd == "usd-guard":
+        if a.write:
+            # the command that commits checks the confirmation itself
+            validate(os.environ)
+            if os.environ.get("IN_MODE") != "write":
+                raise ValueError("--write on a run whose mode is not write")
+        ciks = usd_guard_ciks(a.ciks)
+        from scrooner_pipeline.db.connection import connect
+
+        with connect(os.environ["DATABASE_URL"], prepare_threshold=None) as conn:
+            usd_guard_run(conn, ciks, a.write, Path(a.out))
+    elif a.cmd == "validate":
         validate(os.environ)
     elif a.cmd == "cohort":
         print(json.dumps(matrix(parse_ciks(a.ciks, a.cohort_file), a.shards)))

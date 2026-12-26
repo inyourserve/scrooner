@@ -4,10 +4,33 @@ Owner of this page: scrooner-25 (core engine lane), with lane B/C lines supplied
 
 States: **done** = verified and on main or applied; **wip** = being built, evidence named; **blocked** = waiting on a named thing; **not started**.
 
+## X245 split needs the iicalc extract column (backlog, 2026-12-26)
+
+- X245 (work/fsn/x218-lstr) splits other income into interest / non-interest only on a calc-linkbase reconciliation, read from a standard-extract column (iicalc) that does not exist yet; until it does, X245 splits nothing and the combined value serves badged "includes interest income" (Dhairya accepted).
+- Backlog class: 11 cells at 6 companies (AMAT, CMI, CYTK, MKC, PPL, PDFS) lost a split that was right or near; recover through the iicalc extract or note disclosures. Then the X146 / net-interest-expense split gets the same reconciliation gate (follow-up branch).
+
+## X261: impairment facts for statement-line accessions (X243 follow-up, after the drain, 2026-12-26)
+
+- X243 (work/fsn/x243-structural 1e41429f9) loads impairment facts only for note-cell accessions, so statement-line D&A cells on impairment-named lines stay held (da_impairment_in_line) even where the filing tags a zero long-lived impairment. Dhairya: over-hold accepted as safe; rule id X261. Ritwik PASS on X243 (approvals/X243-impairment-guard-review-2026-12-26.md) notes it.
+- After the drain: load impairment facts for statement accessions through the pipeline, re-run, report released count, verifier sample 0 wrong. Owner: Current project status session.
+
+## X260: debt-issuance cost and debt discount amortization never D&A (queued, after X243)
+
+- Dhairya ruling 2026-12-26: debt-cost amortization is interest, never D&A. Live today: VBIO FY2025 "debt discount and debt issuance costs" 97,000; VSTM, AREB, WINT, KPEA, CSW; synthetic write-off debt lines also serve.
+- Fix structurally in resolve_da, the roles path and da_amort_addbacks. Owner: Current project status session. Fixtures, population count, mutation check, verifier sample 0 wrong.
+
+## X258 note-only debt PROVEN from the note column (queued, 2026-12-26)
+
+- Rule id X258 (Dhairya). Owner: Current project status session, fresh engineer, after X244/X252 merge.
+- Scope: loader loads note debt lines with printed column, accession and R page so note-only debt can be PROVEN from the same 10-K's note column (Ritwik ruling on X244/X252 at 7012700f1; until then note-only debt is UNCHECKED and counts as unproven).
+- Backfill through the pipeline only (next orchestrator pass, or scoped recalc with dry run + confirm_write); no side script.
+- Gates: fixtures, population diff, mutation check, verifier sample 0 wrong; no PROVEN unless the calc parent ties (calc_does_not_tie -> REVIEW).
+
 ## Certification follow-ups, 2026-12-26 (Ritwik rulings on the certified_guard review)
 
-- **not started**: canary and coverage-summary "certified" move to the shared `certification/cert_state.py` rule (latest certificate present, sha12 matches registry coverage_sha256, cells not invalidated). Must land before any "certified" number appears in the product or a public report; until then the only valid source is the orchestrator headline (certified / partially certified / withdrawn / PASS without a loaded certificate). Owner: the certified-guard engineer agent (Current project status session); reviewer Ritwik.
-- **not started**: restore only the held cells when a held cell regresses (today the restore is whole-company, which also rolls back changes to withdrawn cells for one cycle). Owner: same; reviewer Ritwik.
+- **wip (branch `work/cert/cert-state-followups`, not merged; reviewer Ritwik)**: coverage-summary and daily-drill "certified" read `certification/cert_state.py`; the canary reads the summary column. After merge run `top100-coverage-hourly` once, or a canary compare can block on a stale "yes".
+- **wip (same branch)**: the certified guard restores only the regressed cells' rows; if the guard still fails afterwards it restores the company's rows (as before) and says so in the flow log.
+- **wip (same branch)**: automatic certify request for a withdrawn company that passes the mechanical re-check (conditions a-e: never restore, one open request, none while the latest row is FAIL, gate failure loud). Runs under `CERT_WITHDRAWAL_APPLY`.
 - **blocked on Ritwik's review of items b-d**: per-cell withdrawal (`work/cert/per-cell-withdrawal`, 46a998f2b plus b-d fixes on top of a1e95325d). Target before Sunday 2026-12-27 20:00Z; if it misses, Monday's run withdraws company-wide.
 
 ## One selector follow-ups, 2026-12-26 (Dhairya; owner: the X87 one-path engineer agent, Current project status session)
