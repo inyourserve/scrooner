@@ -39,7 +39,7 @@ This mapping is for local development. Production must use a dedicated read-only
 - `/ops/quality/` — company findings and external sanity checks
 - `/ops/companies/` — bounded company search and evidence inspection
 - `/ops/mappings/` — canonical concept mapping and candidate coverage
-- `/coverage/` — date-wise coverage scores and weak metrics
+- `/coverage/` — cell scoreboard from `analytics.cell_display_state`: companies, cells needed for 100%, verified, hidden with a reason, open, and the open cells grouped by cause, data point, period type and company. It reads the newest stored snapshot; `python manage.py refresh_cell_scoreboard` takes one (a 1 to 4 minute scan, so never inside a request; schedule it after pipeline runs). The old metric-coverage scores sit in a collapsed section.
 - `/ops/commands/` — idempotent, independently approved command requests
 - `/ops/activity/` — date-filterable audit log and investigation count
 - `/ops/work/` — canonical worker inbox, leases, attempts, evidence, and outcomes

@@ -298,6 +298,12 @@ def apply_latest_print(rows, compfacts, filings=(), only=None):
     face_tags = face_loc
     cf_faces = {f['a']: _cf_face(f) for f in filings}
     ties = {f['a']: parse_ties(f.get('ties')) for f in filings}   # X164: filing -> its cash-flow column checks
+    filed, accepted = ({f['a']: f.get(k) for f in filings} for k in ('fd', 'acc'))
+    restated_cols = collections.defaultdict(list)   # (accession, date, quarters) -> that year's statement footnotes about restatement
+    for f in filings:
+        for x in (f.get('rfoot') or '').split('~'):
+            q_ = x.split('|', 2)
+            if len(q_) == 3: restated_cols[(f['a'], q_[0], q_[1])].append(q_[2])
     face_stmts, rep_stmt, face_line = {}, {}, {}   # X163: accession -> element -> face statements; accession -> report -> statement; (acc, element, stmt) -> first line
     for f in filings:
         d = face_stmts.setdefault(f['a'], {}); rs = rep_stmt.setdefault(f['a'], {})
@@ -308,7 +314,9 @@ def apply_latest_print(rows, compfacts, filings=(), only=None):
     by, cand = collections.defaultdict(list), collections.defaultdict(list)
     for r in rows:
         cand[(r['cik'], r['data_point'])].append(r)   # own cells and cells already filled from a comparative column
-        if (r.get('column') or 'own') == 'own': by[(r['cik'], r['data_point'])].append(r)
+        # a section total looks up the later filing as that year's OWN row says, not as this pass has already moved it (HMMR: the
+        # FY2025 cfo had taken the FY2026 10-K's print, so FY2024 looked in the FY2026 10-K instead of the FY2025 one)
+        if (r.get('column') or 'own') == 'own': by[(r['cik'], r['data_point'])].append(dict(r) if r['data_point'] in cell_rules.SECTION_TOTALS else r)
     dates = {}
     def presents(a, d, q):
         if a not in dates:
@@ -331,6 +339,11 @@ def apply_latest_print(rows, compfacts, filings=(), only=None):
                 b = next((x for x in lst if abs((date.fromisoformat(str(x['period_end'])) - pe).days - 365 * k) <= 45), None)
                 if b is not None and presents(b['accession'], str(r['period_end']), q): later.append((k, b))   # latest first
             if not later: continue
+            # two later filings of ONE filing date: the one accepted last is the latest print (LFT: two bases in one day). A tie-break
+            # only; different filing dates keep the fiscal-year order
+            if len(later) == 2:
+                a1, a2 = (x['accession'] for _, x in later)
+                if filed.get(a1) and filed.get(a1) == filed.get(a2) and (accepted.get(a2) or '') > (accepted.get(a1) or '') > '': later.reverse()
             def check_of(x):
                 return next((c for d_, q_, c in ties.get(x['accession'], ()) if q_ == q and fsn_end_matches(date.fromisoformat(d_), pe)), None)
             chosen, rejected = sign_error_source([x for _, x in later] + [r], check_of, {t for _, t, _, _ in parse(r)})
@@ -392,10 +405,17 @@ def apply_latest_print(rows, compfacts, filings=(), only=None):
             section = dp in cell_rules.SECTION_TOTALS and all(w == 1 for w, _, _, _ in mine)
             if section or (len(mine) == 1 and r['status'] == 'mapped' and mine[0][0] == 1):
                 column_tags = {t for t, vs in facts.items() if len(vs) == 1}
+                holds = completes = False
                 if section:   # two parts are summed only when that filing's cash-flow statement prints them as two parts
                     pos, _, arcs = cf_faces.get(b['accession'], ({}, {}, set()))
-                    if not cell_rules.section_parts_printed(dp, pos, arcs): column_tags.discard(cell_rules.SECTION_TOTALS[dp][2])
-                recast = cell_rules.recast_parts(dp, mine[0][1], {t for _, t, _, _ in (bparts or ())}, column_tags)
+                    total, cont, disc = cell_rules.SECTION_TOTALS[dp]
+                    holds = cell_rules.section_line_holds_disc(dp, pos, arcs)
+                    # only a cell that had a discontinued part or a printed total: a continuing-only cell follows X87 as before
+                    completes = (any(t in (total, disc) for _, t, _, _ in mine)
+                                 and cell_rules.section_print_is_complete(dp, {t: next(iter(vs)) for t, vs in facts.items() if len(vs) == 1}, pos))
+                    if not cell_rules.section_parts_printed(dp, pos, arcs): column_tags.discard(disc)
+                    elif {cont, disc} <= column_tags: column_tags.discard(total)   # a note total (guarantor schedule) is not the statement's (HTZ FY2016)
+                recast = cell_rules.recast_parts(dp, mine[0][1], {t for _, t, _, _ in (bparts or ())}, column_tags, holds, completes)
             if recast:
                 parts = [(1, t, next(iter(facts[t])), 'R' if t in face_tags.get(b['accession'], {}) else 'NOTE') for t in recast[0]]
                 sgn, how = 1, f"the lines that are {dp} by our definition ({' + '.join(recast[0])})"
@@ -475,7 +495,9 @@ def apply_latest_print(rows, compfacts, filings=(), only=None):
             stmts_ = {s_ for _, t, _, l in parts if l.startswith('R') for s_ in face_stmts.get(b['accession'], {}).get(t.split('[')[0], ())}
             restated = (all(l.startswith('R') for _, _, _, l in parts) and r['accession'] != b['accession'] and cell_rules.printed_at_statement_scale(
                 [v for t, vs in facts.items() if stmts_ & face_stmts.get(b['accession'], {}).get(t, set()) and 'Shares' not in t for v in vs], old))
-            if u_new > u_old and abs(new - old) <= u_new / 2 * len(parts) and not total_of_parts and not restated and not recast: continue   # a total of other lines is not a rounded copy (AVGO FY2016 2,640 vs 763 + 1,873)   # a rounded later copy (each rounded part) never replaces a precise figure
+            if u_new > u_old and abs(new - old) <= u_new / 2 * len(parts) and not total_of_parts and not restated and not (recast and not (holds or completes)): continue   # a total of other lines is not a rounded copy (AVGO FY2016 2,640 vs 763 + 1,873)   # a rounded later copy (each rounded part) never replaces a precise figure
+            # no path sums a discontinued figure the later cash-flow statement does not print (decision 12: keep the original total)
+            if dp in cell_rules.SECTION_TOTALS and any(t == cell_rules.SECTION_TOTALS[dp][2] and t not in cf_faces.get(b['accession'], ({},))[0] for _, t, _, _ in parts): continue
             fl = face_loc.get(b['accession'], {})
             loc = lambda t, l: f"{fl[t.split('[')[0]]}@{b['accession']}" if t.split('[')[0] in fl and l.startswith('R') else f"NOTE@{b['accession']}"   # the later filing's own line
             status_ = r['status'] if own_parts else 'component_sum' if recast and len(parts) > 1 else 'mapped' if recast else b['status']
@@ -486,6 +508,9 @@ def apply_latest_print(rows, compfacts, filings=(), only=None):
             r['flags'] = ';'.join(x for x in (r.get('flags', ''), 'latest_print', 'split_adjusted' if split else '', 'polarity_flip' if flip else '') if x)
             if recast:   # the badge is the recast's own: a sum moved to a column that prints the total is no longer a sum
                 r['flags'] = ';'.join([x for x in r['flags'].split(';') if x != cell_rules.SECTION_SUM_BADGE] + ([recast[1]] if recast[1] else []))
+                if completes and new != old:   # decision 12: `restated` when the column says so, else `latest print`
+                    labelled = cell_rules.column_labelled_restated(restated_cols.get((b['accession'], str(r['period_end']), str(q)), ()))
+                    r['flags'] += f';{cell_rules.RESTATED if labelled else cell_rules.LATEST_PRINT_BADGE}'
             if flip: r['why'] += f"; polarity: the later filing reports {-new} on an element of the opposite sign; {dp} is positive (rules/polarity.csv), value normalised"
             if split: r['why'] += f"; split_adjusted: the later print differs from the own print {old} by a {split}-for-1 split ratio"
     # Dhairya wave 4A (RTX FY2016-19, recast for the Otis / Carrier spin): a year whose latest-print revenue differs from its own print by

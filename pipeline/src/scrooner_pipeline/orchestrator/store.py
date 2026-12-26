@@ -35,7 +35,6 @@ DEFAULT_FROM_STAGE = {
 # failed ("no filings extracted"), stopping the backlog drain. Stage 3+ therefore waits for its first annual filing.
 ANNUAL_FORMS = ("10-K", "20-F", "40-F")
 ANNUAL_SINCE = "2014-06-01"
-ANNUAL_EXISTS = "exists (select 1 from fsn.filing f where f.cik = {cik} and f.form = any(%s) and f.period >= %s::date)"
 NO_ANNUAL = (
     "no annual filing (10-K/20-F/40-F, period >= 2014-06-01) in fsn.filing yet: the resolver reads annual filings only; "
     "the item is released when one is loaded"
@@ -43,14 +42,33 @@ NO_ANNUAL = (
 
 
 def annual_ciks(conn: psycopg.Connection, ciks: list[str] | None = None) -> set[str]:
-    """ciks with at least one annual fsn filing the resolver can read (all of them, or only those of `ciks`)."""
+    """ciks with at least one annual fsn filing the resolver can read (all of them, or only those of `ciks`): under the
+    company's own CIK outside its 'exclude' windows, or under a predecessor CIK inside its window. The membership rule of
+    common/company_filings.py (the extract's), so a successor registrant with no 10-K of its own is not waiting for one
+    (XOM, 2026-12-26: ExxonMobil Holdings 0002115436, annual filings under 0000034088)."""
     if conn.execute("select to_regclass('fsn.filing')").fetchone()[0] is None:
         return set(ciks or [])  # a bare test database: no ingest gate
-    sql = "select distinct cik from fsn.filing where form = any(%s) and period >= %s::date"
-    params: tuple = (list(ANNUAL_FORMS), ANNUAL_SINCE)
+    params: dict = {"forms": list(ANNUAL_FORMS), "since": ANNUAL_SINCE}
+    annual = "f.form = any(%(forms)s) and f.period >= %(since)s::date"
+    history = (
+        conn.execute("select to_regclass('core.company_history_source')").fetchone()[0]
+        is not None
+    )
+    own = predecessor = ""
     if ciks is not None:
-        sql += " and cik = any(%s)"
-        params += (list(ciks),)
+        own, predecessor = " and f.cik = any(%(ciks)s)", " and co.cik = any(%(ciks)s)"
+        params["ciks"] = list(ciks)
+    sql = f"select distinct f.cik from fsn.filing f where {annual}{own}"
+    if history:
+        sql += """ and not exists (select 1 from core.company co
+                     join core.company_history_source x on x.company_id = co.id and x.relation = 'exclude'
+                     where co.cik = f.cik and f.period between x.valid_from and x.valid_to)"""
+        sql += f"""
+          union
+          select co.cik from core.company co
+          join core.company_history_source h on h.company_id = co.id and h.relation = 'predecessor'
+          join fsn.filing f on f.cik = h.source_cik and f.period between h.valid_from and h.valid_to
+          where {annual}{predecessor}"""
     return {r[0] for r in conn.execute(sql, params)}
 
 

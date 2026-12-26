@@ -53,7 +53,6 @@ Each step lists four properties. **List:** is it one command or dispatch keyed b
   - `load`: yes, one transaction per company.
   - The note lookup keeps its existing rows.
 - **Width:** local runs only.
-  - `pipeline-fsn-write.yml stage=load_map` shards `fsn.*` loads. It refuses CIKs outside cohort v1.1.
   - `pipeline-recompute.yml` runs normalize stages, but only for companies that **already have** `core.fact` rows. It cannot onboard a new company.
   - `tagmap-authority` and `tagmap-dedupe` are in no workflow.
   - The note lookup runs after a coverage export, so it is a second loop: flow, then lookup, commit, then flow again.
@@ -160,7 +159,7 @@ Each step lists four properties. **List:** is it one command or dispatch keyed b
   - Mac: `FREE_FLOOR_GB` = 8 in the flow.
   - `fsn shard --floor-gb` defaults to 4. The workflows set 3.
   - Proof caches FSN quarters in `.cache/fsn`, about 1.7 GB per shard.
-- **Concurrency:** `top100-flow.yml` and `pipeline-cells-proof.yml`/`-load.yml` share `manual-db-jobs`. The nightly and the other scheduled jobs use **`heavy-db-jobs`**, a different group. `heavy_job_guard.sh wait-for-write` waits only for `pipeline-fsn-write.yml`. **So nothing stops the flow running beside the nightly refresh**, except the connection wait.
+- **Concurrency:** `top100-flow.yml` and `pipeline-cells-proof.yml` share `manual-db-jobs`. The nightly and the other scheduled jobs use **`heavy-db-jobs`**, a different group. `heavy_job_guard.sh wait-for-write` waits only for `pipeline-fsn-write.yml`. **So nothing stops the flow running beside the nightly refresh**, except the connection wait.
 
 ## Gaps between today and "500 = one dispatch plus a queue"
 
