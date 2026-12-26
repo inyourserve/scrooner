@@ -371,6 +371,27 @@ def overdraft_kind(l, in_payables=False):
     return 'bank' if borrowing or BANK_OVERDRAFT_LB.search(lb) else 'unknown'   # step 2: a named bank facility or borrowing; step 3
 
 
+# X270 (CIK 1848275 'Payable to customers - a related party', tagged NotesPayableCurrent): the element alone is not the filer's
+# classification. A face balance that the filer's own cash flow statement carries, under the same caption, as an operating
+# payable is a payable (doc 02 l.235), when neither statement words it as a borrowing.
+BORROWING_CAPTION = re.compile(r'(?i)debt|borrow|loan|note|advance|bond|debenture|credit|floor|financ|commercial ?paper|overdraft|securit|obligation|lease')
+
+
+def caption_key(lb):
+    """A line caption reduced to its words, so the balance and its cash flow change compare ('Payables to customers related party')."""
+    words = re.sub(r'[^a-z0-9]+', ' ', lb.lower()).split()
+    return tuple(w.rstrip('s') for w in words if w not in ('a', 'an', 'the', 'in', 'of', 'increase', 'decrease', 'change', 'changes'))
+
+
+def operating_payable(l, cf_lines):
+    """True when the cash flow statement moves this face balance in operating activities as a payable."""
+    end = next((x['ln'] for x in cf_lines if x['tag'].startswith('NetCashProvidedByUsedInOperatingActivities') and not x['tag'].endswith('Abstract')), None)
+    if end is None or BORROWING_CAPTION.search(l['lb']): return False
+    key = caption_key(l['lb'])
+    return any(x['ln'] < end and x['tag'].startswith('IncreaseDecreaseIn') and 'Payable' in x['tag']
+               and not BORROWING_CAPTION.search(x['tag'] + ' ' + x['lb']) and caption_key(x['lb']) == key for x in cf_lines)
+
+
 def current_by_label(nodes):
     """A node claimed by its label (face_borrowing) that is a current debt line, by its element or its own words."""
     return any(why.startswith((BY_LABEL, BY_TAXONOMY)) and (re.search(r'Current(?!And)', t) and 'Noncurrent' not in t
@@ -552,7 +573,7 @@ def run(filings, vals, flloc):
         # utilities print a CAPITALIZATION section (equity, then long-term debt) before current liabilities (NEE): a standard
         # debt-role element after the first equity line is still debt; custom lines there are not taken (equity labels)
         region += [l for l in lines if l['ln'] >= e_ln and DEBT.match(l['tag']) and (not l['custom'] or LOANS_PAYABLE_LB.search(l['lb']))]
-        cand = []; cip_lines = []; holder_lines = []; header = ''; vie_section = set(); unknown_od = []; od_payable = overdraft_in_payables(face(L, 'CF'))
+        cand = []; cip_lines = []; holder_lines = []; payables = []; header = ''; vie_section = set(); unknown_od = []; od_payable = overdraft_in_payables(face(L, 'CF'))
         for l in region:
             if l['tag'].endswith('Abstract'): header = l['lb']
             elif l['val'] is None and not l['custom']: pass
@@ -571,6 +592,8 @@ def run(filings, vals, flloc):
                 cand.append((l, f"debt carried at fair value on the balance sheet ('{l['lb']}')")); continue
             noted = NOTE_WITH_INTEREST.sub(r'\1', l['lb'])
             if l['tag'].endswith('Abstract') or NOTDEBT.search(l['tag'] + ' ' + noted): continue
+            if operating_payable(l, face(L, 'CF')):
+                payables.append(l); continue
             if DEBT.match(l['tag']): cand.append((l, 'debt-role tag'))
             elif secured_securitization(l):
                 cand.append((l, f"securitization accounted for as a secured borrowing ('{l['lb']}')"))
@@ -603,7 +626,7 @@ def run(filings, vals, flloc):
             if (a_ln < l['ln'] < liab_ln and not l['tag'].endswith(('Abstract', 'Member')) and vie_debt(l['lb'])
                     and l not in cip_lines and not REPO.match(l['tag']) and l['tag'] not in {x['tag'] for x, _ in cand}):
                 cand.append((l, f"X238: consolidated VIE or securitization borrowing ('{l['lb']}')"))
-        considered = {l['ln'] for l, _ in cand} | {l['ln'] for l in cip_lines}
+        considered = {l['ln'] for l, _ in cand} | {l['ln'] for l in cip_lines + payables}
         # a debt total whose calc children include fed funds purchased / repos (COF 'Total other debt'): its other children
         # replace it when every child is printed on the face; when the repo part is not printed separately, the line is combined
         onbs0 = {l['tag']: l for l in lines if l['val'] is not None}

@@ -153,3 +153,26 @@ def test_nbhc_zero_beside_repos_is_derived_and_badged():
 def test_nbhc_shape_without_structural_proof_stays_held(old, new):
     r = _nbhc(old, new)
     assert r['value'] == '' and r['flags'].endswith('debt_line_without_value'), (r['value'], r['flags'])
+
+
+# X270: CIK 1848275 tags 'Payable to customers - a related party' NotesPayableCurrent; its own cash flow statement moves it as an
+# operating payable. It is never debt (doc 02 l.235); the promissory notes beside it in FY2026 are.
+def _columns(name):
+    f = FX[name]
+    rows = total_debt.run([f], [dict(cik=f['cik'], a=f['a'], p=f['p'], vals=f['vals'])], {})
+    return {r['period_end']: r for r in rows}
+
+
+@pytest.mark.parametrize(('name', 'end'), [('TOP25', '2025-03-31'), ('TOP26', '2025-03-31'), ('TOP26', '2026-03-31')])
+def test_a_customer_payable_tagged_as_notes_is_not_debt(name, end):
+    r = _columns(name)[end]
+    assert 'NotesPayableCurrent' not in r['tags'], r['parts']
+    assert r['value'] in ('', '637755.0000'), r['value']
+    if (name, end) == ('TOP26', '2026-03-31'): assert r['value'] == '637755.0000'
+
+
+def test_the_same_line_without_the_operating_cash_flow_caption_is_claimed():
+    f = dict(FX['TOP26'])
+    f['lines'] = '~'.join(x for x in f['lines'].split('~') if 'IncreaseDecreaseInPayablesToCustomersRelatedParty' not in x)
+    r = total_debt.run([f], [dict(cik=f['cik'], a=f['a'], p=f['p'], vals=f['vals'])], {})
+    assert 'NotesPayableCurrent' in next(x for x in r if x['column'] == 'own')['tags']
