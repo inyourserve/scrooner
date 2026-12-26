@@ -420,6 +420,21 @@ def custom_convertible(l):
                 and not AFFIL.match(l['tag']) and not REPO.match(l['tag']))
 
 
+# X270 (MannKind 'Midcap credit facility - long term'): a filer's own balance line whose caption is a credit facility or line of
+# credit, ending there but for its current / long-term words, is the drawn balance. Fees, letters or interest on one are not.
+FACILITY_LB = re.compile(r'(?i)\b(credit facilit(y|ies)|lines? of credit)\b( payable| borrowings)?[\s,\-\u2013\u2014]*((current|non[- ]?current|long[- ]?term)( portion)?)?[\s,]*(net)?\s*$')
+
+
+FACILITY_WHY = 'custom line, a credit facility balance'
+UNCLAIMED_BORROWING_LB = re.compile(r'(?i)\b(debt|borrow\w*|loans?|notes?|bonds?|debentures?|credit (facility|line)|lines? of credit|advances from)\b')
+
+
+def custom_facility(l):
+    lb = NOTE_REF_LB.sub(' ', LABEL_NOISE.sub(' ', l['lb']))
+    return bool(FACILITY_LB.search(lb) and not NOT_BORROWING_LB.search(lb) and not re.search(r'(?i)\bfees?\b|letters?', lb)
+                and not NOT_BORROWING_TAG.search(l['tag']) and not AFFIL.match(l['tag']) and not REPO.match(l['tag']))
+
+
 LOANS_PAYABLE_LB = re.compile(r'(?i)\bloans? payable\b')
 # 'Debt and other liabilities of CIP' (IVZ FY2024/25): only the debt part is IN, from the note's split for the same filing and date;
 # the whole line is never claimed; unsplit is held cip_combined_line_unsplit (doc 02, Dhairya ruling 2026-12-26).
@@ -612,6 +627,8 @@ def run(filings, vals, flloc):
                     holder_lines.append(l)
             elif l['custom'] and custom_convertible(l):
                 cand.append((l, 'custom line, convertible notes'))
+            elif a_ln < l['ln'] < e_ln and l['custom'] and custom_facility(l):
+                cand.append((l, f"{FACILITY_WHY} ('{l['lb']}')"))
             elif related_note(l):
                 cand.append((l, f"X239: note or loan of a related party ('{l['lb']}')"))
             elif FIN_OBL_LB.search(NOTE_REF_LB.sub(' ', l['lb'])) and not NOT_FIN_OBL_LB.search(l['lb']) and l['val'] is not None:
@@ -1020,6 +1037,12 @@ def run(filings, vals, flloc):
                 left = [l['lb'] for l in left_lines if not l['tag'].endswith(('Abstract', 'Member')) and value_of(l) is None
                         and hidden(l) and debt_captioned(l, parents)]
                 why_left = 'unclaimed_debt_line_without_face_value'
+            if not left and any(FACILITY_WHY in why for _, _, _, why in nodes):
+                # a claimed facility balance never stands alone for a column that prints another borrowing no rule claimed (MannKind
+                # FY2020 'Paycheck Protection Program loan', FY2021 'Promissory notes'): the sum would be short, so it is held
+                left = [l['lb'] for l in left_lines if value_of(l) and UNCLAIMED_BORROWING_LB.search(l['lb']) and not NOT_BORROWING_LB.search(l['lb'])
+                        and not NOT_BORROWING_TAG.search(l['tag']) and not l['tag'].endswith(('Abstract', 'Member'))]
+                why_left = 'unclaimed_borrowing_beside_credit_facility'
             if not left and any(SALE_WHY in why for _, _, _, why in nodes):
                 left, why_left = debt_lines_left_out(left_lines, value_of, nodes, hidden, parents), 'debt_incomplete_beside_royalty_sale'
             if left:

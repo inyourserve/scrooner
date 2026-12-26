@@ -176,3 +176,21 @@ def test_the_same_line_without_the_operating_cash_flow_caption_is_claimed():
     f['lines'] = '~'.join(x for x in f['lines'].split('~') if 'IncreaseDecreaseInPayablesToCustomersRelatedParty' not in x)
     r = total_debt.run([f], [dict(cik=f['cik'], a=f['a'], p=f['p'], vals=f['vals'])], {})
     assert 'NotesPayableCurrent' in next(x for x in r if x['column'] == 'own')['tags']
+
+
+# X270: MannKind prints 'Midcap credit facility' as two custom lines. The FY2022 column was short by the long-term one.
+def test_a_custom_credit_facility_line_is_debt():
+    r = _columns('MNKD23')['2022-12-31']
+    assert D(r['value']) == D('377567000'), (r['value'], r['flags'], r['parts'])
+    assert 'CreditFacilityNoncurrent=39264000' in r['parts']
+
+
+@pytest.mark.parametrize('lb', ['Credit facility fees', 'Accrued interest on credit facility', 'Letters of credit under credit facility'])
+def test_a_line_about_a_facility_is_not_a_drawn_balance(lb):
+    assert not total_debt.custom_facility(dict(lb=lb, tag='CreditFacilityOther'))
+
+
+# the facility line must not turn a held column into a short value: FY2020 prints a PPP loan and notes beside the facility
+def test_a_facility_beside_an_unclaimed_borrowing_is_held_not_short():
+    for r in _columns('MNKD21').values():
+        assert r['value'] == '' and 'unclaimed_borrowing_beside_credit_facility' in r['flags'], (r['period_end'], r['value'], r['flags'])
