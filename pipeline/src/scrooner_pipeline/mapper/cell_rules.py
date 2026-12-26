@@ -18,6 +18,10 @@ from typing import Any, Iterable
 
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import tag_equivalence as teq
+from scrooner_pipeline.metrics.registry import (  # noqa: F401 (the resolver reads them here)
+    COMBINED_INTEREST_BADGE,
+    INTEREST_SPLIT_BADGE,
+)
 
 RESTATED = "restated"
 BADGE_FLAG = "restated"  # serve_note marker; the stored display badge needs a registry kind plus a migration (not in this change)
@@ -706,6 +710,44 @@ def non_trade_receivable(label: str | None) -> bool:
     return bool(NON_TRADE_RECEIVABLE.search(label or ""))
 
 
+# X242: a cash-flow change line led by trade receivables stays the cf_ar_change line when the only other thing it names is
+# interest or income tax (CQP 'Accounts and interest receivable', BCO '... accounts receivable and income taxes receivable',
+# STT '... accrued interest and fees receivable'). Brokerage and every other non-trade term still bar it.
+_TRADE_NAMED = re.compile(
+    r"(?i)\baccounts?(\s+and\s+(accrued\s+)?(interest|other|notes))?\s+receivables?\b|\btrade\b[\w ,]*\breceivables?\b|\bfees?\s+receivables?\b"
+)
+_BESIDE_TRADE = re.compile(
+    r"(?i)accrued interest|\binterest receivable|income tax(es)?"
+)
+
+
+def non_trade_ar_change(label: str | None) -> bool:
+    """True when a change line's label names a receivable that is brokerage, client-money or otherwise not trade: it never
+    serves cf_ar_change, on a standard element either. A line that also names trade receivables is excused its interest and
+    income-tax words only."""
+    text = label or ""
+    if _TRADE_NAMED.search(text):
+        text = _BESIDE_TRADE.sub(" ", text)
+    return non_trade_receivable(text)
+
+
+# ---- capex: a counted line's LABEL must name a PP&E-type asset (Verifier v18: BAM "Other assets" 127M is not capex). One test
+# for the quarter path (scripts/slot_records/cf_da_capex_variants) and the FY resolver (line_map/tools/resolve_cf, X241).
+ASSET_NAMED = re.compile(
+    r"propert|plant|equipment|premises|capital|construction|building|land\b|vessel|aircraft|fleet|\brigs?\b|tower|software|"
+    r"leas|rental|drilling|completion|\bwells?\b|gathering|water|facilit|infrastructure|network|fixed asset|instrument|tooling|"
+    r"\bstores?\b|restaurant|productive asset|capex|field service|midstream|pipeline|terminal|\bmines?\b|mineral|furniture|"
+    r"computer|technology|improvement|development|machinery|vehicle|truck|railcar|satellite|data center|\boil\b|\bgas\b|"
+    r"containers|revenue equipment|operating assets|renewals and replacements|turnaround|maintenance|catalyst|dry.?dock",
+    re.I,
+)
+
+
+def names_capex_asset(label: str | None) -> bool:
+    """True when a line's own label names a property, plant or equipment type asset."""
+    return bool(ASSET_NAMED.search(label or ""))
+
+
 def _unit(v: Decimal) -> int:
     """The power of ten a filed figure is rounded to (722000000 -> 6; 192606000 -> 3)."""
     v = abs(v)
@@ -741,9 +783,8 @@ def narrow_trade_receivable(
 # InvestmentIncomeInterestAndDividend, GCMG) is inside the other-income band, whatever its element. A single band line that holds
 # interest income (its label names interest, WHR 'Interest and sundry (income) expense'; or the filing reports an interest-income
 # fact the face prints on no line of its own, SHAK 'Other income, net' with InvestmentIncomeInterest 77) is served with the
-# registry's combined step, combined:interest income (population audit 2026-12-21).
+# registry's combined step, combined:includes interest income (population audit 2026-12-21).
 INTEREST_WORD = re.compile(r"(?i)\binterest\b")
-COMBINED_INTEREST_BADGE = "combined:interest income"
 
 
 def names_interest(label: str | None) -> bool:
@@ -761,3 +802,158 @@ def band_line_holds_interest(
     if names_interest(label):
         return True
     return bool(interest_note_value) and not face_prints_interest_income
+
+
+def split_from_combined_line(
+    pretax: Decimal,
+    oi: Decimal,
+    interest_expense: Decimal,
+    interest_income: Decimal,
+    line: Decimal,
+    tolerance: Decimal,
+) -> tuple[Decimal, int] | None:
+    """X218 (Dhairya ruling 2026-12-25): a printed other-income line that holds interest income, whose interest income the same
+    filing splits out, is served ex-interest (formula step ahead of the printed combined line), but only when
+    pretax - OI + interest expense - interest income ties to the line less the split. `interest_expense` is the magnitude
+    printed on a face line of its own (0 when none). `line` may be unsigned: the tie decides its sign. Returns
+    (line less interest income, sign of the line) or None when it does not tie."""
+    formula = pretax - oi + abs(interest_expense) - abs(interest_income)
+    hits = [
+        (s * line - abs(interest_income), s)
+        for s in (1, -1)
+        if abs(formula - (s * line - abs(interest_income))) <= tolerance
+    ]
+    return hits[0] if len(hits) == 1 else None
+
+
+# ---- X228 recast rule (X87 vs X140): X87 picks the FILING (the latest 10-K column that prints the year, decision 12); X140 asks
+# whether that column's line is the same concept as OUR definition of the data point - not whether it carries the same element.
+# Only the filing-checked element pairs are listed (resolver freeze D1); any other element change keeps the original print (X140).
+# data point -> (own element, the later filing's element that is our definition, own element must be absent from that column,
+# the later filing's own resolution of the data point must name it)
+RECAST_PAIRS = {
+    # PFE FY2020: total revenue re-tagged 'Revenues' by the FY2022 10-K (41,651, discontinued operations recast)
+    "revenue": (
+        "RevenueFromContractWithCustomerExcludingAssessedTax",
+        "Revenues",
+        True,
+        True,
+    ),
+    # GILD FY2018-19: acquired IPR&D moved to its own line, so it is outside R&D by our definition (4,055 + 5,051 = 9,106)
+    "research_and_development": (
+        "ResearchAndDevelopmentExpense",
+        "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost",
+        True,
+        True,
+    ),
+    # MA FY2016: the cash-flow add-back (registry step 1, 149) beats the note expense the own filing forced (148)
+    "sbc": (
+        "AllocatedShareBasedCompensationExpense",
+        "ShareBasedCompensation",
+        False,
+        True,
+    ),
+    # PFE FY2016-17: our definition is DECLARED (1.22 / 1.30), never cash paid (1.20 / 1.28)
+    "dividends_per_share": (
+        "CommonStockDividendsPerShareCashPaid",
+        "CommonStockDividendsPerShareDeclared",
+        False,
+        False,
+    ),
+}
+# Cash-flow section totals: (total, continuing operations, discontinued operations). Our cfo / cfi / cff is the TOTAL.
+SECTION_TOTALS = {
+    dp: (
+        f"NetCashProvidedByUsedIn{a}Activities",
+        f"NetCashProvidedByUsedIn{a}ActivitiesContinuingOperations",
+        f"CashProvidedByUsedIn{a}ActivitiesDiscontinuedOperations",
+    )
+    for dp, a in (
+        ("cfo", "Operating"),
+        ("cash_flow_investing", "Investing"),
+        ("cash_flow_financing", "Financing"),
+    )
+}
+SECTION_SUM_BADGE = "derived:sum(continuing+discontinued lines)"
+
+
+def recast_parts(
+    dp: str, own_tag: str, later_tags: Iterable[str], column_tags
+) -> tuple[list[str], str | None] | None:
+    """The elements of the latest 10-K column that ARE the data point by our definition when the own element is not, with the
+    badge the cell then carries (None: as printed). column_tags: elements with one value for the year in that column.
+    later_tags: the elements the later filing itself resolves the data point with. None: no recast, the existing latest-print
+    cases decide. A section total the column does not print is continuing + discontinued, both from that column, whatever
+    the own print was (MRK FY2019 8,884 + 4,556 = 13,440; FY2021 13,122 + 987 = 14,109); with either part missing the
+    original filing's total stays (X140). For a section total, column_tags holds the discontinued element only when
+    section_parts_printed."""
+    if dp in SECTION_TOTALS:
+        total, cont, disc = SECTION_TOTALS[dp]
+        if total in column_tags:
+            return ([total], None) if own_tag == cont else None
+        if cont in column_tags and disc in column_tags:
+            return [cont, disc], SECTION_SUM_BADGE
+        return None
+    pair = RECAST_PAIRS.get(dp)
+    if not pair:
+        return None
+    own, later, own_absent, resolved = pair
+    if (
+        own_tag != own
+        or later not in column_tags
+        or (own_absent and own in column_tags)
+    ):
+        return None
+    if resolved and later not in set(later_tags):
+        return None
+    return [later], None
+
+
+def section_parts_printed(
+    dp: str, face_lines: dict[str, tuple[int, int]], calc_children: set[tuple[str, str]]
+) -> bool:
+    """X228: the cash-flow statement PRINTS continuing and discontinued as two parts and no total line. face_lines:
+    element -> (report, line) on that statement; calc_children: (parent, child) arcs. A discontinued line above the
+    continuing line, or a calc child of it, is already inside it (a total tagged 'continuing operations'): never added."""
+    total, cont, disc = SECTION_TOTALS[dp]
+    if total in face_lines or cont not in face_lines or disc not in face_lines:
+        return False
+    return (
+        face_lines[disc][0] == face_lines[cont][0]
+        and face_lines[disc][1] > face_lines[cont][1]
+        and (cont, disc) not in calc_children
+    )
+
+
+def finest_print(values: Iterable[Decimal]) -> Decimal | None:
+    """X229: one column holding the same figure twice at two precisions (face 167,381 beside narrative 167,000; 2,740 beside
+    2,700): the finest value, when every other one is a rounded copy of it. None when the values truly differ."""
+    vs = sorted(set(values), key=_unit)
+    if not vs:
+        return None
+    fine = vs[0]
+    for v in vs[1:]:
+        if _unit(v) <= _unit(fine) or abs(v - fine) * 2 > Decimal(10) ** _unit(v):
+            return None
+    return fine
+
+
+def printed_at_statement_scale(
+    statement_values: Iterable[Decimal], own: Decimal
+) -> bool:
+    """X230: a later FACE figure ending in a zero (4,740 after 4,741) is a restatement, not a rounded copy, when the later
+    statement prints other figures as finely as the own print. statement_values: that statement's money values in the column."""
+    units = [
+        _unit(v)
+        for v in statement_values
+        if v == v.to_integral_value() and abs(v) >= 1000
+    ]
+    return bool(units) and min(units) <= _unit(own)
+
+
+def interest_income_held_by_band(
+    label: str | None, tag: str, band_tags: Iterable[str]
+) -> bool:
+    """X231 (doc 02, Dhairya ruling 2026-12-25): a line whose label does not say interest ('Investment income', MA) and that
+    other_income_expense_net counts is not also served as interest_income: one amount, one data point."""
+    return not names_interest(label) and tag in set(band_tags)

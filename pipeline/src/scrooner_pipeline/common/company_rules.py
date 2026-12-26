@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import csv
 import re
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 RULES_FILE = Path(__file__).with_name("company_rules.csv")
 RULES = frozenset(
     {
+        "cell.hold",  # value = data_point|grain|period_end|filing-checked value[;...]; reason = the reason code
         "facts.extraction_excluded",
         "sector.override",  # value = the sector name
         "market_price.mock_base",  # value = the mock base price
@@ -22,6 +25,17 @@ RULES = frozenset(
         "total_debt_fixes.keep_prior_row_on_difference",  # value = the ticker the fix files are named by
     }
 )
+
+
+def parse_cell_holds(value: str) -> list[tuple[str, str, date, Decimal]]:
+    """'data_point|grain|period_end|value[;...]' -> [(data_point, grain, period_end, filing-checked value)]."""
+    out = []
+    for item in value.split(";"):
+        name, grain, end, checked = item.split("|")
+        if not name or grain not in ("FY", "Q", "I"):
+            raise ValueError(f"bad cell hold {item!r}")
+        out.append((name, grain, date.fromisoformat(end), Decimal(checked)))
+    return out
 
 
 def load(path: Path = RULES_FILE) -> dict[str, dict[str, dict[str, str]]]:
@@ -40,6 +54,15 @@ def load(path: Path = RULES_FILE) -> dict[str, dict[str, dict[str, str]]]:
                 )
             if cik in out[rule]:
                 raise ValueError(f"{path.name}: {rule} {cik}: duplicate row")
+            if rule == "cell.hold":
+                if not re.fullmatch(r"[a-z_]+", row["reason"]):
+                    raise ValueError(
+                        f"{path.name}: {rule} {cik}: reason must be a reason code"
+                    )
+                try:
+                    parse_cell_holds(row["value"])
+                except (ArithmeticError, ValueError) as exc:
+                    raise ValueError(f"{path.name}: {rule} {cik}: {exc}") from exc
             out[rule][cik] = row
     return out
 

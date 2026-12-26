@@ -320,6 +320,17 @@ def _registry(tmp_path: Path) -> Path:
     return reg
 
 
+def certified_as(reg: Path, export: Path) -> None:
+    """Certify T on the export's own rows: registry PASS on their sha, and the certificate the re-check reads them by."""
+    cov = rc.split_export(export, ["T"], reg.parent / "certified")["T"]
+    sha = dc.sha256(cov)
+    dc.record_verdict(reg, {**_reg_row("T", "2026-11-22", "PASS"), "coverage_sha256": sha})
+    (reg.parent / "certificates").mkdir(exist_ok=True)
+    (reg.parent / "certificates" / f"T-{sha[:12]}.json").write_text(
+        json.dumps({"coverage_path": str(cov), "coverage_sha256": sha})
+    )
+
+
 def test_recheck_opens_a_regression_entry_when_a_certified_company_fails(tmp_path):
     reg = _registry(tmp_path)
     exp = write(
@@ -330,6 +341,7 @@ def test_recheck_opens_a_regression_entry_when_a_certified_company_fails(tmp_pat
             row("revenue", ticker="U", cid="8"),
         ],
     )
+    certified_as(reg, exp)
     ok = rc.recheck(
         reg,
         exp,
@@ -399,6 +411,7 @@ def test_recheck_ignores_an_open_quarter_cell_but_not_an_open_year_cell(tmp_path
                 ],
             },
         )
+        certified_as(reg, exp)
         return rc.recheck(
             kw["reg"],
             exp,

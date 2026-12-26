@@ -15,6 +15,7 @@
     "coverage_path": {"type": "string"},
     "coverage_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "sample_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Equals coverage_sha256: the certificate's identity."},
+    "previous_coverage_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Only on a re-certification of a partly withdrawn company: the coverage sha of the certificate it replaces. Every changed cell was censused on top of the draw."},
     "seed": {"type": "string", "description": "<TICKER>-<first 12 hex of coverage_sha256>; fixes the draw."},
     "detector_version": {"type": ["string", "null"], "description": "Request line 'proof DETECTOR_VERSION'."},
     "resolver": {"type": ["string", "null"], "description": "Request line 'resolver' (repo path)."},

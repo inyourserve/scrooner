@@ -67,6 +67,11 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci/heavy_job_guard.sh wait-for-write 330
+      - name: Heavy database gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAVY_GUARD_SELF: pipeline-standard-extract.yml
+        run: scripts/ci/heavy_job_guard.sh gate 330
 
   plan:
     name: Plan (company list, split into shards)

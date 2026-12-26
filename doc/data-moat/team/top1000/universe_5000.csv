@@ -4390,7 +4390,7 @@ rank,company_id,cik,ticker,name,rank_basis,mcap_bn,excluded,flags
 4389,1037,0000079661,PRSI,PORTSMOUTH SQUARE INC,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4390,1050,0000083350,RSRV,RESERVE PETROLEUM CO,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4391,1061,0000088000,HKHC,Horizon Kinetics Holding Corp,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
-4392,1152,0000107815,,WISCONSIN ELECTRIC POWER CO,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",
+4392,1152,0000107815,,WISCONSIN ELECTRIC POWER CO,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,"excluded:no_listed_common_equity: only preferred stock is quoted (OTC), operating subsidiary that files a 10-K",
 4393,1169,0000216085,HVT,HAVERTY FURNITURE COMPANIES INC,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4394,1179,0000278165,OMQS,OMNIQ Corp.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4395,1184,0000310522,FNMA,FEDERAL NATIONAL MORTGAGE ASSOCIATION FANNIE MAE,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
@@ -4405,14 +4405,14 @@ rank,company_id,cik,ticker,name,rank_basis,mcap_bn,excluded,flags
 4404,1381,0000746514,NEN,NEW ENGLAND REALTY ASSOCIATES LIMITED PARTNERSHIP,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4405,1385,0000747540,SPRS,SURGE COMPONENTS INC,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4406,1390,0000750004,LNWO,"Light & Wonder, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
-4407,1405,0000761648,,"CEDAR REALTY TRUST, INC.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",trust_or_fund_name
+4407,1405,0000761648,,"CEDAR REALTY TRUST, INC.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,"excluded:no_listed_common_equity: only preferred stock is listed (NYSE), files a 10-K",trust_or_fund_name
 4408,1452,0000784539,EACO,EACO CORP,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4409,1478,0000793306,BDCO,BLUE DOLPHIN ENERGY CO,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4410,1491,0000797465,STLY,"HG Holdings, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4411,1511,0000802257,MITI,"Mitesco, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4412,1552,0000819926,SEII,SHARING ECONOMY INTERNATIONAL INC.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4413,1562,0000822370,EMMA,"Emmaus Life Sciences, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
-4414,1566,0000823277,,CHS INC,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",
+4414,1566,0000823277,,CHS INC,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,"excluded:no_listed_common_equity: only preferred stock is listed (Nasdaq), operating cooperative that files a 10-K",
 4415,1574,0000826253,AUSI,AURA SYSTEMS INC,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4416,1585,0000830616,SCIA,"SCI Engineered Materials, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4417,1591,0000832480,UTGN,UTG INC,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
@@ -4437,7 +4437,7 @@ rank,company_id,cik,ticker,name,rank_basis,mcap_bn,excluded,flags
 4436,1945,0000926617,AWHL,Aspira Women's Health Inc.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4437,1958,0000930245,AASP,Agassi Sports Entertainment Corp.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4438,1979,0000939930,PYYX,"PYXUS INTERNATIONAL, INC.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
-4439,2037,0001479247,,United States Commodity Index Funds Trust,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",trust_or_fund_name
+4439,2037,0001479247,,United States Commodity Index Funds Trust,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,"excluded:not_operating_company_10k: commodity pool, listed shares, files a 10-K",trust_or_fund_name
 4440,2053,0001481504,XERI,"XERIANT, INC.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4441,2062,0001482430,KBSR,"KBS Real Estate Investment Trust III, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,trust_or_fund_name
 4442,2103,0001487718,BLTH,"AMERICAN BATTERY MATERIALS, INC.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
@@ -4551,7 +4551,7 @@ rank,company_id,cik,ticker,name,rank_basis,mcap_bn,excluded,flags
 4550,4853,0001308027,VYST,Vystar Corp,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4551,4887,0001311673,YTFD,"Yale Transaction Finders, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4552,5072,0001327978,ZARE,Ares Real Estate Income Trust Inc.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,trust_or_fund_name
-4553,5104,0001332174,,iShares S&P GSCI Commodity-Indexed Trust,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",trust_or_fund_name
+4553,5104,0001332174,,iShares S&P GSCI Commodity-Indexed Trust,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,"excluded:not_operating_company_10k: commodity pool, listed shares, files a 10-K",trust_or_fund_name
 4554,5220,0001343009,CNBX,CNBX Pharmaceuticals Inc.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4555,5292,0001352952,CNFN,CFN Enterprises Inc.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4556,5320,0001355790,ISCO,International Stem Cell CORP,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
@@ -4563,16 +4563,16 @@ rank,company_id,cik,ticker,name,rank_basis,mcap_bn,excluded,flags
 4562,5495,0001375348,GLNS,Golden Star Resource Corp.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4563,5504,0001376231,VPRB,"VPR Brands, LP.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4564,5510,0001376793,CVAT,"Cavitation Technologies, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
-4565,5512,0001376986,,Tennessee Valley Authority,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",
+4565,5512,0001376986,,Tennessee Valley Authority,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,"excluded:no_listed_common_equity: only bonds are listed (NYSE), government corporation that files a 10-K",
 4566,5516,0001377149,CRVW,CareView Communications Inc,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4567,5617,0001391135,LIFD,LFTD PARTNERS INC.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4568,5621,0001391933,QNTO,"QUAINT OAK BANCORP, INC.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4569,5627,0001392449,GPLB,Green Planet Bio Engineering Co. Ltd.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
-4570,5720,0001403528,,"Brookfield Oaktree Holdings, LLC",no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",
+4570,5720,0001403528,,"Brookfield Oaktree Holdings, LLC",no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,"excluded:no_listed_common_equity: only preferred units are listed (NYSE), files a 10-K",
 4571,5725,0001404804,OMTK,Omnitek Engineering Corp,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4572,5760,0001413119,KBLB,"Kraig Biocraft Laboratories, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4573,5767,0001414953,MOJO,EQUATOR Beverage Co,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
-4574,5768,0001415311,,ProShares Trust II,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",trust_or_fund_name
+4574,5768,0001415311,,ProShares Trust II,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,"excluded:not_operating_company_10k: commodity pool, listed shares, files a 10-K",trust_or_fund_name
 4575,5769,0001415332,LTUM,Lithium Corp,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4576,5773,0001416090,BSAI,BLUSKY AI INC.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4577,5787,0001419806,REEMF,RARE ELEMENT RESOURCES LTD,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
@@ -4592,7 +4592,7 @@ rank,company_id,cik,ticker,name,rank_basis,mcap_bn,excluded,flags
 4591,5909,0001454742,GMER,"GOOD GAMING, INC.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4592,5913,0001456189,LEAT,Leatt Corp,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
 4593,5959,0001471781,GTCH,GBT Technologies Inc.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,,
-4594,5960,0001471824,,Teucrium Commodity Trust,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",trust_or_fund_name
+4594,5960,0001471824,,Teucrium Commodity Trust,no market_cap metric; ordered by 10-K/10-Q count since 2015 (48),,"excluded:not_operating_company_10k: commodity pool, listed shares, files a 10-K",trust_or_fund_name
 4595,227,0000015847,BUKS,BUTLER NATIONAL CORP,no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,,
 4596,339,0000029332,DXYN,DIXIE GROUP INC,no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,,
 4597,664,0000058492,LEG,LEGGETT & PLATT INC,no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,,
@@ -4646,8 +4646,8 @@ rank,company_id,cik,ticker,name,rank_basis,mcap_bn,excluded,flags
 4645,3320,0001589150,RGBP,Regen BioPharma Inc,no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,,
 4646,3499,0001102993,LPSN,LIVEPERSON INC,no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,,
 4647,3537,0001107280,OVTZ,OCULUS INC.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,,
-4648,3609,0001610940,,Amplify Commodity Trust,no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",trust_or_fund_name
-4649,3629,0001611983,,Liberty Broadband Corp,no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",
+4648,3609,0001610940,,Amplify Commodity Trust,no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,"excluded:not_operating_company_10k: commodity pool, listed shares, files a 10-K",trust_or_fund_name
+4649,3629,0001611983,,Liberty Broadband Corp,no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,"excluded:delisted_no_ticker: Form 25 2026-08-20, Form 15 2026-08-31",
 4650,3662,0001616156,WEWA,"WEWARDS, INC.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,,
 4651,3720,0001619312,LTSV,"Lightstone Value Plus REIT IV, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,,
 4652,3743,0001621434,BSM,"Black Stone Minerals, L.P.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,,
@@ -4671,9 +4671,9 @@ rank,company_id,cik,ticker,name,rank_basis,mcap_bn,excluded,flags
 4670,5884,0001444839,BRVO,Bravo Multinational Inc.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,,
 4671,5887,0001445942,,"DyTb, LLC",no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,"excluded:delisted_no_ticker: Form 15, no ticker in the rank source",
 4672,5937,0001465470,SHMP,NaturalShrimp Inc,no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,,
-4673,5938,0001465740,,TWO HARBORS INVESTMENT CORP.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",
+4673,5938,0001465740,,TWO HARBORS INVESTMENT CORP.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,"excluded:delisted_no_ticker: Form 25 2026-09-28, Form 15 2026-10-08",
 4674,5966,0001473490,GLAI,"Global AI, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,,
-4675,42282,0001362988,,Aircastle LTD,no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",
+4675,42282,0001362988,,Aircastle LTD,no market_cap metric; ordered by 10-K/10-Q count since 2015 (47),,"excluded:delisted_no_ticker: common delisted 2020 (Form 25), Form 15 2026-11-18",
 4676,161,0000008146,ALOT,"AstroNova, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (46),,,
 4677,1225,0000351789,,ELECTRO SENSORS INC,no market_cap metric; ordered by 10-K/10-Q count since 2015 (46),,"excluded:delisted_no_ticker: Form 15, no ticker in the rank source",
 4678,1317,0000721693,CREG,Smart Powerr Corp.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (46),,,
@@ -4695,7 +4695,7 @@ rank,company_id,cik,ticker,name,rank_basis,mcap_bn,excluded,flags
 4694,4746,0001293818,CFOR,CapForce Inc.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (46),,,
 4695,5764,0001414382,CLEV,Concrete Leveling Systems Inc,no market_cap metric; ordered by 10-K/10-Q count since 2015 (46),,,
 4696,5786,0001419793,OCLN,"ORIGINCLEAR, INC.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (46),,,
-4697,5980,0001098009,,America Great Health,no market_cap metric; ordered by 10-K/10-Q count since 2015 (46),,"excluded:no_listed_ticker: OTC quote only (AAGH), none in the rank source",
+4697,5980,0001098009,,America Great Health,no market_cap metric; ordered by 10-K/10-Q count since 2015 (46),,excluded:not_exchange_listed: SEC lists no ticker and no exchange; OTC quote unverified,
 4698,1330,0000724445,BZYR,BURZYNSKI RESEARCH INSTITUTE INC,no market_cap metric; ordered by 10-K/10-Q count since 2015 (45),,,
 4699,1659,0000862022,HGTXU,HUGOTON ROYALTY TRUST,no market_cap metric; ordered by 10-K/10-Q count since 2015 (45),,"excluded:no_statement_template_v1: royalty trust or closed-end fund, annual filings have no XBRL",trust_or_fund_name
 4700,2582,0001527599,SYBX,"SYNLOGIC, INC.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (45),,,
@@ -4730,20 +4730,20 @@ rank,company_id,cik,ticker,name,rank_basis,mcap_bn,excluded,flags
 4729,5763,0001413891,HWNI,"HIGH WIRE NETWORKS, INC.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (44),,,
 4730,5892,0001447380,MFON,MOBIVITY HOLDINGS CORP.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (44),,,
 4731,5896,0001448705,,"BASANITE, INC.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (44),,"excluded:delisted_no_ticker: Form 15, no ticker in the rank source",
-4732,5981,0001113313,,ARVANA INC,no market_cap metric; ordered by 10-K/10-Q count since 2015 (44),,"excluded:no_listed_ticker: OTC quote only (AVNI), none in the rank source",
+4732,5981,0001113313,,ARVANA INC,no market_cap metric; ordered by 10-K/10-Q count since 2015 (44),,excluded:not_exchange_listed: SEC lists no ticker and no exchange; OTC quote unverified,
 4733,4075,0001647822,SVMB,"Jingbo Technology, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (43),,,
 4734,4143,0001651992,ASFT,"Appsoft Technologies, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (43),,,
 4735,4378,0001230524,LEEN,"Leopard Energy, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (43),,,
 4736,1819,0000897078,,"Resonate Blends, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (42),,"excluded:delisted_no_ticker: Form 15, no ticker in the rank source",
 4737,2836,0001549631,QURT,"Quarta-Rad, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (42),,,
-4738,2949,0001560672,,Ellington Credit Co,no market_cap metric; ordered by 10-K/10-Q count since 2015 (42),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",
+4738,2949,0001560672,,Ellington Credit Co,no market_cap metric; ordered by 10-K/10-Q count since 2015 (42),,"excluded:files_ncsr_not_10k: closed-end fund since 2025-04, EARN common listed on NYSE",
 4739,3752,0001621906,WSTRF,Western Uranium & Vanadium Corp.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (42),,,
 4740,3760,0001622244,OWPC,"One World Products, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (42),,,
 4741,3916,0001636051,FUST,FUSE GROUP HOLDING INC.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (42),,,
 4742,4155,0001652561,DQWS,DSwiss Inc,no market_cap metric; ordered by 10-K/10-Q count since 2015 (42),,,
 4743,4208,0001657642,SLBK,"Skyline Bankshares, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (42),,,
 4744,5748,0001410738,VPLM,Voip-pal.com Inc,no market_cap metric; ordered by 10-K/10-Q count since 2015 (42),,,
-4745,5756,0001412100,,"Maiden Holdings, Ltd.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (42),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",
+4745,5756,0001412100,,"Maiden Holdings, Ltd.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (42),,"excluded:delisted_no_ticker: Form 25 2025-05-28, Form 15 2025-06-10; only notes remain listed",
 4746,639,0000050292,IEHC,IEH Corp,no market_cap metric; ordered by 10-K/10-Q count since 2015 (41),,,
 4747,1494,0000797564,HSTC,"HST Global, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (41),,,
 4748,3009,0001565228,,"Vislink Technologies, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (41),,"excluded:delisted_no_ticker: Form 15, no ticker in the rank source",
@@ -4751,12 +4751,12 @@ rank,company_id,cik,ticker,name,rank_basis,mcap_bn,excluded,flags
 4750,3767,0001622996,ACBM,"ACRO BIOMEDICAL CO., LTD.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (41),,,
 4751,4011,0001642159,,"Sigyn Therapeutics, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (41),,"excluded:delisted_no_ticker: Form 15, no ticker in the rank source",
 4752,4028,0001643721,BOTX,DATZ WORLD HOLDINGS CORP.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (41),,,
-4753,4060,0001645873,,"MODIV INDUSTRIAL, INC.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (41),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",
+4753,4060,0001645873,,"MODIV INDUSTRIAL, INC.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (41),,"excluded:delisted_no_ticker: Form 25 2026-08-12, Form 15 2026-08-24",
 4754,4141,0001651932,XITO,"Xenous Holdings, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (41),,,
 4755,4274,0001662972,BSTT,"Blackstone Real Estate Income Trust, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (41),,,trust_or_fund_name
 4756,4466,0001678105,CAHO,Caro Holdings Inc.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (41),,,
 4757,4831,0001304409,AHNRF,ATHENA GOLD CORP,no market_cap metric; ordered by 10-K/10-Q count since 2015 (41),,,trust_or_fund_name
-4758,2574,0001527469,,Athene Holding Ltd.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (40),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",
+4758,2574,0001527469,,Athene Holding Ltd.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (40),,"excluded:no_listed_common_equity: only preferred stock and notes are listed (NYSE), files a 10-K",
 4759,3265,0001584693,SSGC,SafeSpace Global Corp,no market_cap metric; ordered by 10-K/10-Q count since 2015 (40),,,
 4760,3287,0001086303,HCIL,"Hongchang International Co., Ltd",no market_cap metric; ordered by 10-K/10-Q count since 2015 (40),,,
 4761,3766,0001127475,DBMM,"Digital Brand Media & Marketing Group, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (40),,,
@@ -4800,7 +4800,7 @@ rank,company_id,cik,ticker,name,rank_basis,mcap_bn,excluded,flags
 4799,4914,0001711929,SWDR,"Starwood Real Estate Income Trust, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (36),,,trust_or_fund_name
 4800,5126,0001730773,BSFC,Blue Star Foods Corp.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (36),,,
 4801,3378,0001094032,QDMI,QDM International Inc.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (35),,,
-4802,4247,0001660734,,Triton International Ltd,no market_cap metric; ordered by 10-K/10-Q count since 2015 (35),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",
+4802,4247,0001660734,,Triton International Ltd,no market_cap metric; ordered by 10-K/10-Q count since 2015 (35),,"excluded:no_listed_common_equity: only preferred shares are listed (NYSE), files a 10-K",
 4803,4672,0001694617,ROYL,"Royale Energy, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (35),,,
 4804,4681,0001696025,KCRD,"Kindcard, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (35),,,
 4805,4703,0001698538,STSR,"Strategic Student & Senior Housing Trust, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (35),,,trust_or_fund_name
@@ -4877,7 +4877,7 @@ rank,company_id,cik,ticker,name,rank_basis,mcap_bn,excluded,flags
 4876,3204,0001081834,KUBR,Kuber Resources Corp,no market_cap metric; ordered by 10-K/10-Q count since 2015 (25),,,
 4877,3391,0001593549,LIVG,"Livento Group, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (25),,,
 4878,3865,0001631463,BRLL,Barrel Energy Inc.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (25),,,
-4879,5982,0001788841,,micromobility.com Inc.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (25),,"excluded:no_listed_ticker: OTC quote only (MCOM), none in the rank source",
+4879,5982,0001788841,,micromobility.com Inc.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (25),,excluded:not_exchange_listed: SEC lists no ticker and no exchange; OTC quote unverified,
 4880,651,0000055234,GAMG,"Global Asset Management Group, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (24),,,
 4881,1962,0000932021,GTLL,GLOBAL TECHNOLOGIES LTD,no market_cap metric; ordered by 10-K/10-Q count since 2015 (24),,,
 4882,2086,0001803096,STRG,"STARGUIDE GROUP, INC.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (24),,,
@@ -4955,7 +4955,7 @@ rank,company_id,cik,ticker,name,rank_basis,mcap_bn,excluded,flags
 4954,2226,0001813452,PLNH,Planet 13 Holdings Inc.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (20),,,
 4955,2254,0001815974,,"Anebulo Pharmaceuticals, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (20),,"excluded:delisted_no_ticker: Form 15, no ticker in the rank source",
 4956,2839,0001843714,ZPTA,"Zapata Quantum, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (20),,,
-4957,2874,0001845550,,Plum Acquisition Corp. III,no market_cap metric; ordered by 10-K/10-Q count since 2015 (20),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",
+4957,2874,0001845550,,Plum Acquisition Corp. III,no market_cap metric; ordered by 10-K/10-Q count since 2015 (20),,"excluded:delisted_no_ticker: Form 25 2025-07-10, Form 15 2026-08-14",
 4958,2882,0001846084,JETBF,Global Crossing Airlines Group Inc.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (20),,,
 4959,2922,0001848672,GDLG,Glidelogic Corp.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (20),,,
 4960,2960,0001850767,ACUT,Accustem Sciences Inc.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (20),,,
@@ -4980,7 +4980,7 @@ rank,company_id,cik,ticker,name,rank_basis,mcap_bn,excluded,flags
 4979,5587,0001386044,TAAG,"Awareness Group, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (20),,,
 4980,5770,0001415397,RAPH,Raphael Pharmaceutical Inc.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (20),,,
 4981,5832,0001433551,SGLA,Sino Green Land Corp.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (20),,,
-4982,351,0000030554,,"EIDP, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (19),,excluded:no_listed_ticker: only preferred stock is listed (CTA-PA CTA-PB),
+4982,351,0000030554,,"EIDP, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (19),,excluded:no_listed_common_equity: only preferred stock is listed (NYSE CTA-PA CTA-PB),
 4983,3046,0001854480,DEVSF,DevvStream Corp.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (19),,,
 4984,3296,0001873722,BBLR,Bubblr Inc.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (19),,,
 4985,3335,0001876716,ASCBF,ASPAC II Acquisition Corp.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (19),,,
@@ -4996,6 +4996,6 @@ rank,company_id,cik,ticker,name,rank_basis,mcap_bn,excluded,flags
 4995,3590,0001913577,SMNR,"Semnur Pharmaceuticals, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (19),,,
 4996,3605,0001918080,DBHL,"Deep Isolation Nuclear, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (19),,,
 4997,5588,0001781629,ANKM,"Ankam, Inc.",no market_cap metric; ordered by 10-K/10-Q count since 2015 (19),,,
-4998,5705,0001793497,,VS Trust,no market_cap metric; ordered by 10-K/10-Q count since 2015 (19),,"excluded:no_listed_ticker: files with the SEC, no ticker in the rank source",trust_or_fund_name
-4999,5983,0001852019,,IX Acquisition Corp.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (19),,"excluded:no_listed_ticker: blank-check company, not operating; OTC quotes only",
+4998,5705,0001793497,,VS Trust,no market_cap metric; ordered by 10-K/10-Q count since 2015 (19),,"excluded:not_operating_company_10k: commodity pool, listed shares, files a 10-K",trust_or_fund_name
+4999,5983,0001852019,,IX Acquisition Corp.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (19),,excluded:not_operating_company_10k: blank-check company; SEC lists no ticker and no exchange,
 5000,2920,0001848416,VRNO,Verano Holdings Corp.,no market_cap metric; ordered by 10-K/10-Q count since 2015 (18),,,

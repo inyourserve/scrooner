@@ -64,7 +64,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -74,7 +74,7 @@ from scrooner_pipeline.common.polarity import is_fixed_positive
 if TYPE_CHECKING:  # import cycle: display_cert imports this module
     from scrooner_pipeline.certification.display_cert import Cell
 
-CHECKER_VERSION = "draw_check@11"  # @11: the two 2026-12-25 "@10" rule sets together (quarter cells checked against 3-month facts and stated inputs; the @7-@10 guards, run on printed quarters too); @10: a quarter rebuilt by subtraction is a match only when no sibling line of the family is left out on the face (AR capex, CIEN D&A), else NEEDS_READ; @9: temporary equity read from the balance sheet face (no tag list), an unclassified line there -> NEEDS_READ; capitalized interest is interest, an unknown interest label -> NEEDS_READ; redeemable/nominal/preferred classes are not shares outstanding, Up-C Class B needs pairing evidence; a derived subtotal needs every face line of its band counted or excluded (dimension-only lines included); share and per-share matches need the EPS x shares and scale cross-checks; quarter subtraction and revenue - cost of revenue are recomputed exactly from the faces; @8: other_income identity uses only printed interest lines (a net line is a subtotal only if it equals the lines above), an interest fact not on the face is never subtracted, ambiguous interest sign/role -> NEEDS_READ; @7: a derived cell's parts must also be the full set of the filing's face lines of the role (derived_complete), else NEEDS_READ; @6: compound R-page locators parse; @5: calc children all admitted, claim needs a presented gated label; @4: calc totals, registry period type, claimed element (2026-11-29 reads); @3: three-source agreement; @2: fixes from the 2026-11-24 reads
+CHECKER_VERSION = "draw_check@12"  # @12: a split-rebased share count is compared at the filing's printed precision (reverse, 3:2, 5:4); @11: the two 2026-12-25 "@10" rule sets together (quarter cells checked against 3-month facts and stated inputs; the @7-@10 guards, run on printed quarters too); @10: a quarter rebuilt by subtraction is a match only when no sibling line of the family is left out on the face (AR capex, CIEN D&A), else NEEDS_READ; @9: temporary equity read from the balance sheet face (no tag list), an unclassified line there -> NEEDS_READ; capitalized interest is interest, an unknown interest label -> NEEDS_READ; redeemable/nominal/preferred classes are not shares outstanding, Up-C Class B needs pairing evidence; a derived subtotal needs every face line of its band counted or excluded (dimension-only lines included); share and per-share matches need the EPS x shares and scale cross-checks; quarter subtraction and revenue - cost of revenue are recomputed exactly from the faces; @8: other_income identity uses only printed interest lines (a net line is a subtotal only if it equals the lines above), an interest fact not on the face is never subtracted, ambiguous interest sign/role -> NEEDS_READ; @7: a derived cell's parts must also be the full set of the filing's face lines of the role (derived_complete), else NEEDS_READ; @6: compound R-page locators parse; @5: calc children all admitted, claim needs a presented gated label; @4: calc totals, registry period type, claimed element (2026-11-29 reads); @3: three-source agreement; @2: fixes from the 2026-11-24 reads
 AUTO_MATCH = "AUTO_MATCH"
 AUTO_MISMATCH = "AUTO_MISMATCH"
 NEEDS_READ = "NEEDS_READ"
@@ -1489,7 +1489,27 @@ def filed_value(c: Cell) -> Decimal:
     divided by the split ratio (the cited filing predates the split). Pure."""
     shown = c.value if c.value is not None else Decimal(0)
     r = split_ratio(getattr(c, "badge", None))
-    return shown / r if r else shown
+    if not r:
+        return shown
+    if r >= 1 and shown / r == (shown / r).to_integral_value():
+        return shown / r
+    # a split (reverse, 3:2, 5:4) rounds the shown count to a whole share: the printed count is one of those that round
+    # to it, taken at the coarsest precision a filing prints (thousands, millions)
+    lo, hi = (shown - Decimal("0.5")) / r, (shown + Decimal("0.5")) / r
+    for exp in range(12, -1, -1):
+        unit = Decimal(10) ** exp
+        x = (lo / unit).to_integral_value(rounding=ROUND_CEILING) * unit
+        if x <= hi:
+            return x
+    return shown / r
+
+
+def prints_as(printed: Decimal, c: Cell) -> bool:
+    """The filed count is the cell's: equal to filed_value, or for a reverse split rounding to the shown count."""
+    r = split_ratio(getattr(c, "badge", None))
+    if r and r < 1 and c.value is not None:
+        return abs(printed * r - c.value) <= Decimal("0.5")
+    return printed == filed_value(c)
 
 
 def _derived_guard(c: Cell, fl: Filing, res: AutoCheck) -> AutoCheck:

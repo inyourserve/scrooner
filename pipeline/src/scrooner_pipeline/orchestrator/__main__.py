@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 import psycopg
+from pydantic import ValidationError
 
 from . import (
     certify_status,
@@ -31,6 +32,8 @@ from . import (
     versions,
     worker,
 )
+from scrooner_pipeline.db.client import open_connection
+
 from .conn import ReconnectingConnection
 from .store import emit_event
 
@@ -39,6 +42,8 @@ CONNECT_ATTEMPTS = (
     5  # a full pooler or a dropped handshake usually clears within the 75 s this waits
 )
 CONNECT_BACKOFF_S = 5  # doubled after each failed attempt
+# the planner's longest statement_timeout is 300 s (new_filings, rule usage); a silent server past this is gone
+CLIENT_DEADLINE_S = 420
 
 
 def connect(timeout_ms: int = 120_000) -> psycopg.Connection:
@@ -47,7 +52,12 @@ def connect(timeout_ms: int = 120_000) -> psycopg.Connection:
     url = os.environ.get("SCROONER_DATABASE_URL") or os.environ["DATABASE_URL"]
     for attempt in range(1, CONNECT_ATTEMPTS + 1):
         try:
-            c = psycopg.connect(url, autocommit=True, connect_timeout=30)
+            c = open_connection(
+                url,
+                deadline_s=max(CLIENT_DEADLINE_S, timeout_ms / 1000 + 120),
+                autocommit=True,
+                connect_timeout=30,
+            )
             c.execute(f"set statement_timeout = {timeout_ms}")
             return c
         except psycopg.OperationalError as e:
@@ -191,6 +201,21 @@ def cmd_plan_tickers(a, conn, members) -> int:
     return 0
 
 
+def connection_lost(conn, e: BaseException) -> bool:
+    """The session is gone (server shutdown or restart, terminated backend, dropped socket), as opposed to a statement that
+    failed on a live session: nothing more can run on this connection."""
+    if not isinstance(e, psycopg.OperationalError):
+        return False
+    if isinstance(e, (psycopg.errors.AdminShutdown, psycopg.errors.CrashShutdown)):
+        return True
+    return bool(getattr(conn, "closed", False) or getattr(conn, "broken", False))
+
+
+def settings_error(e: BaseException) -> bool:
+    """common.config.Settings could not be built: the job's env is wrong, so every later run fails the same way."""
+    return isinstance(e, ValidationError) and e.title == "Settings"
+
+
 def sync_exception_queue(conn) -> dict:
     """Every plan run refreshes ops.exception_queue from the repo files (loads, reopens, and closes what the sources no longer list)."""
     from scrooner_pipeline.certification import exception_queue as eq
@@ -200,8 +225,8 @@ def sync_exception_queue(conn) -> dict:
     except Exception as e:  # noqa: BLE001 -- the refresh is reporting, not planning: a statement timeout in its restate scan
         # (2026-12-05) must not stop the plan, the canary and the sweep. It is loud (stderr + the plan JSON), and the
         # "Exceptions queue refresh" job at the end of the run repeats it.
-        import sys
-
+        if connection_lost(conn, e) or settings_error(e):
+            raise
         try:
             conn.rollback()
         except Exception:  # noqa: BLE001
@@ -217,7 +242,9 @@ def guarded_producer(name: str, run, conn):
     """A producer that READS for events (new_filings) is retried by the next plan run; a statement timeout in it must not stop
     the plan, the unblock and the sweep. Loud: stderr and {"error": ...} in the plan JSON, never a silent 0. EVERY exception is
     guarded, not only the database's: a settings ValidationError raised by an import inside stale_resolves killed every full
-    plan from 2026-12-21 to 2026-12-25 (runs 51658107377, 51745958010), so no sweep, new filing or rule event was planned."""
+    plan from 2026-12-21 to 2026-12-25 (runs 51658107377, 51745958010), so no sweep, new filing or rule event was planned.
+    Two exceptions are raised, not guarded: a lost connection (run_plan reconnects and runs the plan once more) and a Settings
+    error (the job's env is wrong; run 51834589105 planned without classify_expectations' events)."""
     try:
         try:
             return run()
@@ -227,6 +254,8 @@ def guarded_producer(name: str, run, conn):
             print(f"WARNING producer {name} cancelled, retrying: {e}", file=sys.stderr)
             return run()
     except Exception as e:  # noqa: BLE001 -- one producer's failure must not stop the others or the planning
+        if connection_lost(conn, e) or settings_error(e):
+            raise
         try:
             conn.rollback()
         except psycopg.Error:
@@ -249,6 +278,13 @@ def cmd_plan(a, conn) -> int:
     )  # every plan run, tickers runs included
     if getattr(a, "tickers", ""):
         return cmd_plan_tickers(a, conn, members)
+    if getattr(a, "stale_proofs_full", False):
+        # the one-off seed alone, for a quiet database: its events are planned by the next plan run
+        seed = producers.stale_proofs_full(
+            conn, members, scope=a.ranks, write=not a.dry_run
+        )
+        print(json.dumps({"ranks": a.ranks, "stale_proofs_full": seed}))
+        return 0
     out: dict = {
         "cohort": len(members),
         "ranks": a.ranks,
@@ -302,6 +338,18 @@ def cmd_plan(a, conn) -> int:
         ),
         conn,
     )
+    # served values can be right while their proof row is stale: re-plan stage 3, same cap and order as stale_resolve
+    out["stale_proof"] = guarded_producer(
+        "stale_proof",
+        lambda: producers.stale_proofs(
+            conn,
+            members,
+            scope=a.ranks,
+            cap=getattr(a, "stale_cap", producers.STALE_RESOLVE_CAP),
+            write=not a.dry_run,
+        ),
+        conn,
+    )
     if a.base and a.head:
         out["rule_changes"] = producers.rule_changes(conn, members, a.base, a.head)
     ciks = {m.cik for m in members}
@@ -329,26 +377,40 @@ def cmd_plan(a, conn) -> int:
         waiting=producers.resolver_waiting(conn),
         refused=refusals.entries(),
     )
-    rep = planner.plan_events(
-        conn,
-        planner.ProofRuleUsage(
-            conn, cur_rules, planner.DbRuleUsage(conn), selectorless=selectorless
-        ),
-        cohort=ciks,
-        dry_run=a.dry_run,
-    )
-    out["planned"] = {
-        k: getattr(rep, k)
-        for k in (
-            "events",
-            "queued",
-            "merged",
-            "already_done",
-            "unscoped",
-            "no_companies",
-            "blocked_on_ingest",
+    # its own guarded step: a failed plan_events (a timed-out rule-usage read) must not skip the sweep and the dead-letter
+    # re-queue below. Its events stay unplanned and the job still fails, after the sweep
+    plan_failure: Exception | None = None
+    try:
+        rep = planner.plan_events(
+            conn,
+            planner.ProofRuleUsage(
+                conn, cur_rules, planner.DbRuleUsage(conn), selectorless=selectorless
+            ),
+            cohort=ciks,
+            dry_run=a.dry_run,
         )
-    }
+        out["planned"] = {
+            k: getattr(rep, k)
+            for k in (
+                "events",
+                "queued",
+                "merged",
+                "already_done",
+                "unscoped",
+                "no_companies",
+                "blocked_on_ingest",
+            )
+        }
+    except Exception as e:  # noqa: BLE001 -- raised again after the sweep
+        if connection_lost(conn, e) or settings_error(e):
+            raise
+        conn.rollback()
+        plan_failure = e
+        out["planned"] = {"error": f"{type(e).__name__}: {e}"[:300]}
+        print(
+            f"::error title=plan_events failed::{type(e).__name__}; its events stay unplanned, the sweep still runs",
+            file=sys.stderr,
+        )
     sw = planner.sweep(conn, versions.current(conn, members), dry_run=a.dry_run)
     out["sweep"] = {
         "queued": sw.queued,
@@ -363,7 +425,29 @@ def cmd_plan(a, conn) -> int:
     ).fetchone()[0]
     out["matrix"] = {"shard": list(range(min(a.shards, max(out["pending_items"], 1))))}
     print(json.dumps(out))
+    if plan_failure is not None:
+        raise plan_failure
     return 0
+
+
+def run_plan(a) -> int:
+    """The plan on its own connection; when that connection is lost (Postgres restarted under run 51834589105 while a planner
+    query ran) the WHOLE plan runs once more on a new one, then fails. Safe to repeat: events are unique on cik, cause,
+    versions and plan_events commits per chunk. The counts in the JSON are the second pass's; pending_items is read from the DB."""
+    for attempt in (1, 2):
+        conn = connect()
+        try:
+            return cmd_plan(a, conn)
+        except psycopg.OperationalError as e:
+            if attempt == 2 or not connection_lost(conn, e):
+                raise
+            print(  # stderr: the plan job reads the last stdout line as JSON
+                f"::warning title=plan connection lost::{type(e).__name__}; running the plan once more on a new connection",
+                file=sys.stderr,
+            )
+        finally:
+            conn.close()
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def _runner(a, conn, members):
@@ -484,6 +568,18 @@ def cmd_report(a, conn) -> int:
     reg = repo / certify_status.REGISTRY
     if reg.is_file():  # mirror the approver's verdicts into ops.certify_request.status (migration 0138)
         print("certify_request status:", certify_status.sync(conn, reg, repo))
+    c = cohort.certification_count(conn)
+    print(
+        f"certified companies: {c['certified']} / {c['launch']} (launch denominator; "
+        f"awaiting first annual {c['awaiting_first_annual']}, excluded {c['excluded']})"
+    )
+    print(
+        f"partially certified companies: {c['partial']} (some cell certificates withdrawn or shown cells uncovered, not counted as certified)"
+    )
+    print(
+        f"withdrawn companies: {c['withdrawn']} (every cell certificate withdrawn; awaiting re-certification)"
+    )
+    print(f"PASS without a loaded certificate: {c['unloaded']}")
     print(
         "served companies:", q("select count(*) from ops.company_served_version")[0][0]
     )
@@ -524,6 +620,7 @@ def main(argv=None) -> int:
         p.add_argument("--canary", choices=("any", "only", "exclude"), default="any")
         p.add_argument("--resolver-batch", type=int, default=25)
         p.add_argument("--stale-cap", type=int, default=producers.STALE_RESOLVE_CAP)
+        p.add_argument("--stale-proofs-full", action="store_true")
         p.add_argument("--wall-clock", type=int, default=19000)
     sub.add_parser("report")
     for name in ("reprove", "proof-counts"):
@@ -540,13 +637,13 @@ def main(argv=None) -> int:
     r.add_argument("--by", required=True)
     r.add_argument("--note", required=True)
     a = ap.parse_args(argv)
+    if a.cmd == "plan":
+        return run_plan(a)
     conn = connect_resilient() if a.cmd in ("work", "ingest") else connect()
     if a.cmd == "reprove":
         return cmd_reprove(a, conn)
     if a.cmd == "proof-counts":
         return cmd_counts(a, conn)
-    if a.cmd == "plan":
-        return cmd_plan(a, conn)
     if a.cmd == "ingest":
         return cmd_work(a, conn, ingest=True)
     if a.cmd == "work":
