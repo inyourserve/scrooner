@@ -983,10 +983,11 @@ def test_a_figure_that_ties_no_reading_is_held_and_without_balances_the_old_rule
     # no printed line: the sum of the sections passes the same gate
     y, end = date(2016, 1, 1), date(2016, 12, 31)
     balances = [(_BAL, date(2015, 12, 31), date(2015, 12, 31), D(100), 1, True, True, True, 1), (_BAL, end, end, D(150000), 1, True, True, True, 1)]
+    balances.append((TOT['cfo'], y, end, D(1), 1, True, True, True, 1))   # the filing states the year's column
     none = derived_vintage.Source()
     assert derived_vintage.net_change(end, y, D(149900), none, balances, 'FY') == (D(149900), None)
     assert derived_vintage.net_change(end, y, D(70000), none, balances, 'FY') == _UNTIED
-    assert derived_vintage.net_change(end, y, D(70000), none, [], 'FY') == (D(70000), None)
+    assert derived_vintage.net_change(end, y, D(70000), none, balances[-1:], 'FY') == (D(70000), None)
     # the resolver's face line does not pass either
     source = derived_vintage.Source(printed={end: (D(70000), D(70000), 'R4.htm:9@x')})
     assert derived_vintage.net_change(end, y, D(70000), source, balances, 'FY') == _UNTIED
@@ -999,3 +1000,25 @@ def test_a_cited_face_line_of_another_currency_is_never_served():
     facts = [(CHG, y, end, None, 1, False, True, True, 1)]
     source = derived_vintage.Source(printed={end: (D(-65655000), D(-9740000), 'R7.htm:9@x')})
     assert derived_vintage.net_change(end, y, D(-9740000), source, facts, 'FY') == (None, 'printed_currency_mismatch')
+
+
+def test_without_a_line_only_a_filing_that_states_the_years_column_is_the_cash_roll():
+    """NABL FY2025: a later 10-Q states both year-end balances and no column of the year; the 10-K's FX is added."""
+    y, end = date(2025, 1, 1), date(2025, 12, 31)
+    opening = date(2024, 12, 31)
+    balances = lambda f, a, b: [(_BAL, opening, opening, D(a), f, True, True, True, f), (_BAL, end, end, D(b), f, True, True, True, f)]
+    facts = [(_FX, y, end, D(3022000), 1, True, True, True, 1), *balances(1, 85196000, 111837000), *balances(2, 85196000, 111837000)]
+    got = derived_vintage.net_change(end, y, D(23619000), derived_vintage.Source(), facts, 'FY')
+    assert got == (D(26641000), None)
+
+
+def test_the_balance_sheet_cash_decides_when_the_face_balances_tie_no_reading():
+    """ONAR FY2024: the statement's restricted-cash balances are not the total the line ties; the balance sheet's are."""
+    y, end = date(2024, 1, 1), date(2024, 12, 31)
+    opening = date(2023, 12, 31)
+    restricted = 'CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents'
+    bal = lambda t, d, v, face: (t, d, d, D(v), 1, True, face, True, 1)
+    facts = [(CHG, y, end, D(338184), 1, True, True, True, 1),
+             bal(restricted, opening, 1015, True), bal(restricted, end, 33609, True),
+             bal(_BAL, opening, 1015, False), bal(_BAL, end, 339199, False)]
+    assert derived_vintage.net_change(end, y, D(338184), derived_vintage.Source(), facts, 'FY') == (D(338184), None)

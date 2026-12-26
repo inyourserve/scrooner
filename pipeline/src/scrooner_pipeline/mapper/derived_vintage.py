@@ -388,8 +388,9 @@ def net_change_gated(
         columns.setdefault((s, e), {}).setdefault(f, {})[tag] = (v, ok, face)
         filed[f] = (when, f)
 
-    def rolls(s: date, e: date, f: int) -> list[Decimal]:
-        """Ending less beginning cash of filing f, the balances its cash-flow statement presents before any other."""
+    def rolls(s: date, e: date, f: int) -> tuple[list[Decimal], list[Decimal]]:
+        """Ending less beginning cash of filing f, per balance element: (from the balances its cash-flow statement
+        presents, from every balance it states). A reading is tried against the first, then the second."""
         closing = balances.get((f, e), {})
         opening: dict[str, tuple[Decimal, bool]] = {}
         for back in (1, 0, 2, 3):  # the day before the period starts (52-week filers)
@@ -400,19 +401,22 @@ def net_change_gated(
             for t in closing
             if t in opening
         ]
-        face = [roll for roll, on_face in found if on_face]
-        return face or [roll for roll, _ in found]
+        return [roll for roll, on_face in found if on_face], [roll for roll, _ in found]
+
+    def readings(column: Column, s: date, e: date, f: int) -> list[Proof]:
+        face, every = rolls(s, e, f)
+        return _proofs(column, face) or _proofs(column, every)
 
     def proven(s: date, e: date, order: list[int]) -> Printed | None:
         """The gate. order: the filings that print s..e, latest first. None: the latest column has no cash roll, or it
         states the period only in another currency (the rules without the gate decide)."""
         cols = columns[(s, e)]
         latest = cols[order[0]]
-        roll = rolls(s, e, order[0])
+        roll = rolls(s, e, order[0])[1]
         stated = [t for t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS if t in latest]
         if not roll or all(latest[t][0] is None for t in stated):
             return None
-        best = _best(_proofs(latest, roll))
+        best = _best(readings(latest, s, e, order[0]))
         if best is None:
             return Printed(None, UNTIED_CODE, None, None)
         opening = s - timedelta(days=1)
@@ -425,7 +429,7 @@ def net_change_gated(
             ]
         )
         for f in order[1:]:
-            older = _best(_proofs(cols[f], rolls(s, e, f)))
+            older = _best(readings(cols[f], s, e, f))
             if older is None or older.value == best.value:
                 continue
             finer = _rounding(older.value) < _rounding(best.value)
@@ -471,10 +475,11 @@ def net_change_gated(
         for f, column in sorted(
             columns.get((s, e), {}).items(), key=lambda kv: filed[kv[0]], reverse=True
         ):
+            face, every = rolls(s, e, f)
             hit = _column_print(
                 column,
                 authoritative_fx,
-                rolls(s, e, f),
+                face or every,
                 summed if (s, e) == (start, end) else None,
             )
             if hit is not None:
@@ -541,20 +546,26 @@ def net_change_gated(
         row[3] and row[0].startswith(FX_PREFIX) and row[2] == end for row in facts
     )
     badge = EXCLUDES_FX_BADGE if shown else None
-    # no filing prints a line: the sum passes the same gate, against the latest filing that states both balances
-    for f in sorted(
-        {f for f, _ in balances},
-        key=lambda f: filed.get(f, (date.min, f)),
+    # no filing prints a line: the sum passes the same gate, against the latest filing that states the period's column
+    # and both balances (a later 10-Q's opening and closing balance is no column of the year)
+    column_fx = {
+        v
+        for column in columns.get((start, end), {}).values()
+        for t, (v, ok, _) in column.items()
+        if ok and v is not None and t.startswith(FX_PREFIX)
+    }
+    for f, column in sorted(
+        columns.get((start, end), {}).items(),
+        key=lambda kv: filed[kv[0]],
         reverse=True,
     ):
-        roll = rolls(start, end, f)
+        roll = rolls(start, end, f)[1]
         if not roll:
             continue
         if any(cell_rules.ties(summed, r) for r in roll):
             return summed, badge, True
-        column = columns.get((start, end), {}).get(f, {})
-        for t, (v, ok, _) in column.items():
-            if t.startswith(FX_PREFIX) and v and ok:
+        for t, (v, _, _) in column.items():
+            if t.startswith(FX_PREFIX) and v and v in column_fx:
                 if any(cell_rules.ties(summed + v, r) for r in roll):
                     return summed + v, None, True
         return None, UNTIED_CODE, True
