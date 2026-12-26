@@ -1546,6 +1546,21 @@ def _calc_part(iicalc, element, line, child, amount):
     return False
 
 
+def _unplaced_interest(face, parts, filing):
+    """X253: a cited other-income line that can hold note interest ('other' element or label, not an expense line), with no
+    interest line on the statement and no calculation arc putting the interest element under another statement line."""
+    face = list(face)
+    if any(resolve_is.II_TAG.match(l['tag']) for l in face): return False
+    cited = {m.group(1) for _, m in parts}
+    holders = [l for l in face if l['tag'] in cited and re.search(r'(?i)\bother\b|^(Other)?NonoperatingIncome', f"{l['lb']} {l['tag']}")
+               and not re.match(r'OtherNonoperatingExpense', l['tag'])]
+    if not holders: return False
+    printed = {l['tag'] for l in face} - cited
+    elsewhere = any(len(x) == 6 and x[2] in resolve_is.II_NOTE and x[1] in printed
+                    for x in (i.split('|') for i in ((filing or {}).get('iicalc') or '').split('~')))
+    return not elsewhere
+
+
 def apply_equity_afudc_step(rows, filings, notefacts=None):
     """X253 (FE FY2014 118M = 49M equity AFUDC + 69M capitalized interest; FY2022 84M = 56M + 28M): a capitalized-financing line
     left out of other_income_expense_net that the filing's own note facts split into equity AFUDC and capitalized interest
@@ -1624,6 +1639,10 @@ def apply_interest_basis_step(rows, filings=(), notefacts=None):
                 else:
                     includes = not ii
                 break
+        if ii and not lines and not excluded and not includes and 'band_identity' not in flags and _unplaced_interest(face.values(), parts, f):
+            # interest_income serves a note figure and nothing places it inside or outside the other-income line: hold
+            r.update(status='no_role', value=None, why=f"X253: interest income {ii['value']} serves from a note and neither the calculation linkbase nor a reconciling breakdown says whether this line holds it; was: {r.get('why') or ''}")
+            continue
         rest = [p for p in _cited(r) if p not in drop]
         if drop and not rest:
             r.update(status='no_role', value=None, why=f"X253: the only other-income line is the one interest_income serves; was: {r.get('why') or ''}")
@@ -1638,11 +1657,11 @@ def apply_interest_basis_step(rows, filings=(), notefacts=None):
         total = {c for g in arcs.get('NonoperatingIncomeExpense', {}).values() for c, _ in g} if any(l['tag'] == 'NonoperatingIncomeExpense' for l in face.values()) else set()
         equity = any('EquityMethod' in m.group(1) and m.group(1) in total for _, m in parts)
         badge = None
-        if includes:
-            badge = cell_rules.COMBINED_INTEREST_BADGE
+        if includes or (equity and not excluded and cell_rules.COMBINED_INTEREST_BADGE in flags):
+            badge = cell_rules.COMBINED_INTEREST_EQUITY_BADGE if equity else cell_rules.COMBINED_INTEREST_BADGE
         elif excluded:
-            badge = cell_rules.EXCLUDES_INTEREST_EQUITY_BADGE if equity else cell_rules.EXCLUDES_INTEREST_BADGE
-        elif equity and cell_rules.COMBINED_INTEREST_BADGE not in flags:
+            badge = cell_rules.EXCLUDES_INTEREST_EQUITY_FLAG if equity else cell_rules.EXCLUDES_INTEREST_BADGE
+        elif equity:
             badge = cell_rules.EQUITY_METHOD_BADGE
         if badge:
             r['flags'] = ';'.join([x for x in flags if x != cell_rules.COMBINED_INTEREST_BADGE and not x.startswith('derived:')] + [badge])

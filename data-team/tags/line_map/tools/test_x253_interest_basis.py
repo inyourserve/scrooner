@@ -30,6 +30,10 @@ FE_II = dict(data_point='interest_income', status='mapped', value=D(72000000), f
 EQUITY = registry.EQUITY_METHOD_BADGE
 BOTH = registry.EXCLUDES_INTEREST_EQUITY_BADGE
 MIXED = registry.COMBINED_INTEREST_BADGE
+MIXED_EQUITY = registry.COMBINED_INTEREST_EQUITY_BADGE
+
+
+FLAG = {BOTH: registry.EXCLUDES_INTEREST_EQUITY_FLAG}
 
 
 def note_ii(value):
@@ -70,10 +74,22 @@ def test_other_income_beside_interest_income(k, extra, value, badge):
     got = cells(k, extra)
     r = got['other_income_expense_net']
     assert D(str(r['value'])) == value, (r['value'], r['why'])
-    named = [b for b in (EXCLUDES, EQUITY, BOTH, MIXED) if b in r['flags'].split(';')]
-    assert named == ([badge] if badge else []), r['flags']
+    named = [b for b in (EXCLUDES, EQUITY, registry.EXCLUDES_INTEREST_EQUITY_FLAG, MIXED, MIXED_EQUITY) if b in r['flags'].split(';')]
+    assert named == ([FLAG.get(badge, badge)] if badge else []), r['flags']
     if badge:
         assert registry.badge_for('other_income_expense_net', 'general', dict(r, decision=r['status'])) == badge
+
+
+def test_note_interest_with_no_arc_and_no_breakdown_holds_the_cell(monkeypatch):
+    monkeypatch.setitem(FIX, 'PNW2015_noarc', dict(FIX['PNW2015'], iicalc=None))
+    r = cells('PNW2015_noarc', note_ii(493000))['other_income_expense_net']
+    assert r['value'] is None and r['status'] == 'no_role', r
+
+
+def test_each_badge_pair_is_one_registry_badge():
+    for pair in (BOTH, MIXED_EQUITY):
+        row = dict(decision='component_sum', flags=f'roles;band;{FLAG.get(pair, pair)}', nodes='')
+        assert registry.badge_for('other_income_expense_net', 'general', row) == pair
 
 
 def test_mixed_investment_income_is_not_interest_income():
@@ -101,7 +117,8 @@ def test_every_badge_the_resolver_emits_has_a_registry_row():
     files = [p for p in glob.glob(os.path.join(HERE, '*.py')) if not os.path.basename(p).startswith('test_')]
     files += [os.path.join(ROOT, 'pipeline', 'src', 'scrooner_pipeline', 'mapper', 'cell_rules.py')]
     emitted = {m for p in files for m in re.findall(r"""['"]((?:derived|perimeter|combined|as_printed):[\w<][^'"\[\\{]*)['"]""", open(p).read())}
-    emitted |= {registry.COMBINED_INTEREST_BADGE, registry.INTEREST_SPLIT_BADGE, *registry.PERIMETER_FLAG_BADGES}
+    emitted |= {registry.COMBINED_INTEREST_BADGE, registry.INTEREST_SPLIT_BADGE, registry.COMBINED_INTEREST_EQUITY_BADGE,
+                *registry.PERIMETER_FLAG_BADGES}
     missing = sorted(b for b in emitted if not registry.badge_matches(registry.BADGE_ALIASES.get(b, b), tuple(allowed)))
     assert not missing, missing
 

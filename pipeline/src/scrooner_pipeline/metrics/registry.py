@@ -572,16 +572,26 @@ COMBINED_INTEREST_BADGE = "combined:includes interest income"
 # X253 (Dhairya 2026-12-26): other income beside an interest_income cell of its own
 EXCLUDES_INTEREST_BADGE = "perimeter:excludes interest income"
 EQUITY_METHOD_BADGE = "perimeter:includes equity-method income"
-# a cell carries one badge: the two perimeter facts together are one badge
+# a cell carries one badge: the two perimeter facts together are one badge (Dhairya 2026-12-26)
 EXCLUDES_INTEREST_EQUITY_BADGE = (
+    "perimeter:excludes interest income; includes equity-method income"
+)
+# flags are ';'-joined, so the resolver writes this form and BADGE_ALIASES gives the badge
+EXCLUDES_INTEREST_EQUITY_FLAG = (
     "perimeter:excludes interest income, includes equity-method income"
+)
+COMBINED_INTEREST_EQUITY_BADGE = (
+    "combined:includes interest income and equity-method income"
 )
 PERIMETER_FLAG_BADGES = (
     EXCLUDES_INTEREST_EQUITY_BADGE,
     EXCLUDES_INTEREST_BADGE,
     EQUITY_METHOD_BADGE,
 )
-BADGE_ALIASES = {"combined:interest income": COMBINED_INTEREST_BADGE}
+BADGE_ALIASES = {
+    "combined:interest income": COMBINED_INTEREST_BADGE,
+    EXCLUDES_INTEREST_EQUITY_FLAG: EXCLUDES_INTEREST_EQUITY_BADGE,
+}
 # Resolver flags that name the derivation of a derived_not_printed row (RESOLVER-OUTPUT-FORMAT.md, "Derived pairs
 # served directly") -> the data_points.csv badge of that step.
 DERIVED_FLAG_BADGES = {
@@ -788,11 +798,11 @@ def badge_for(
         dp == "other_income_expense_net"
         and decision in ("component_sum", "mapped")
         # the resolver's own badge flag, not the legacy 'combined:interest income' alias, which also sits on split rows
-        and COMBINED_INTEREST_BADGE in resolver_flags(resolver_row)
         and not stepped
-        and COMBINED_INTEREST_BADGE in d.badges
     ):
-        return COMBINED_INTEREST_BADGE
+        for badge in (COMBINED_INTEREST_EQUITY_BADGE, COMBINED_INTEREST_BADGE):
+            if badge in resolver_flags(resolver_row) and badge in d.badges:
+                return badge
     if (
         decision in ("component_sum", "derived_not_printed", "mapped")
         and len(stepped) == 1
