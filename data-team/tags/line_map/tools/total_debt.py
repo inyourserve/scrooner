@@ -495,7 +495,7 @@ def run(filings, vals, flloc):
         loc = flloc.get(f['a']) or (flloc.get('FY0:' + f['cik']) if latest[f['cik']].endswith(f['a']) else None)
         for col, kind in ((own, 'own'), (prior, 'comparative')):
             if col is None: continue
-            nodes = []; flags = []; lines_of = []; by_member = set(); dashes = []
+            nodes = []; flags = []; lines_of = []; by_member = set(); dashes = []; untied = []; summed = []
             # no value: a printed dash (no fact of any kind at the date: zero, doc 02 line-level absence) or a hidden one (member-only
             # facts, or an extract that cannot tell)
             hidden = lambda l: 'facts' not in f or (l['tag'], col) in seen_facts or (l['tag'], col) in taken
@@ -504,6 +504,15 @@ def run(filings, vals, flloc):
                 parts = []
                 if v is None and l['ln'] < e_ln and l['tag'] not in by_member and (DEBT.match(l['tag']) or LABEL_DEBT.search(NET_OF_DEBT_COSTS.sub('', l['lb'])) or vie_debt(l['lb']) or related_note(l) or royalty_sale_debt(l['lb'], l['tag']) or secured_securitization(l) or overdraft_kind(l, od_payable) == 'bank'):
                     parts = member_parts(dims, presented, l['tag'], col)
+                split = segment_splits(dimensioned, l['tag'], col) if v is None else []
+                if any(x for _, _, x in split):
+                    # a line the filing states only by segment (Ford): summed when the sum ties to a printed total, else held
+                    printed = lambda t: onbs[t]['val'] if kind == 'own' and t in onbs else vv[col].get(t)
+                    total_of = segment_tie(arcs, l['tag'], printed, lambda t: segment_splits(dimensioned, t, col), lambda t: (t, col) in seen_facts)
+                    if total_of is None:
+                        untied.append(l['lb']); continue
+                    parts = [(f"{l['tag']}[{a}={m}]", x) for a, m, x in split]
+                    summed.append(l['lb']); flags.append(f"sum of segments of '{l['lb']}' ties to {total_of}")
                 if v is None and not parts:   # a printed line whose figure the filing tags under two dimensions, or for parent and partnership
                     v = taken.get((l['tag'], col))
                 if operating_lease_line(l['lb'], vv[col]):
@@ -518,6 +527,15 @@ def run(filings, vals, flloc):
                     nodes.append((t, pv, f"BS R{l['rep']}:{l['ln']}", why + ('' if not l['custom'] else ', custom')
                                   + (', member-only face line: the members the statement presents' if parts else '')))
                     lines_of.append(l['ln'])
+            if summed:
+                printed = lambda t: onbs[t]['val'] if kind == 'own' and t in onbs else vv[col].get(t)
+                untied += [f'{t} does not tie' for t in segment_totals_tie(arcs, {t.split('[')[0] for t, *_ in nodes}, printed,
+                                                                          lambda t: segment_splits(dimensioned, t, col), lambda t: (t, col) in seen_facts)]
+            if untied:
+                out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
+                                tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
+                                flags='; '.join(flags + ['debt_segment_split_untied: ' + ' | '.join(untied)]), fl_loc=loc or ''))
+                continue
             if by_member:
                 sub = subtotal_parts(nodes, lines_of)
                 if sub:
@@ -696,7 +714,8 @@ def run(filings, vals, flloc):
             total = sum((v for _, v, *_ in nodes), D(0))
             face_lb = {f"BS R{l['rep']}:{l['ln']}": l['lb'] for l, _ in cand}
             badged = [n for t, _, loc_, _ in nodes if loc_ in face_lb and (n := badge_name(face_lb[loc_], t, kind))]
-            if badged or cip_badge: flags.append(vie_badge(badged + cip_badge))
+            seg_badge = ['sum of segments of ' + ' + '.join(summed)] if summed else []
+            if badged or cip_badge or seg_badge: flags.append(vie_badge(badged + cip_badge + seg_badge))
             inside = descendants(arcs, {t.split('[')[0] for t, *_ in nodes}, onbs)
             left_lines = [l for l in region if a_ln < l['ln'] < liab_ln and l['ln'] not in considered and l['tag'] not in inside]
             value_of = lambda l: l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
@@ -754,7 +773,51 @@ def member_facts_of(raw):
     return out
 
 
-PARTIAL_AXIS = re.compile(r'BusinessSegments=|ConsolidationItems=|ConsolidatedEntities=')
+PARTIAL_AXIS = re.compile(r'BusinessSegments=|BusinessSectors=|ConsolidationItems=|ConsolidatedEntities=')
+SEGMENT_AXES = ('BusinessSegments', 'BusinessSectors')
+
+
+def segment_splits(dimensioned, tag, col):
+    """[(axis, member, value)] of a line stated by business segment: the registrant's facts whose only axes are the segment
+    axis and ConsolidationItems. A segment figure further broken down (debt type, accounting-change columns) is not a split of
+    the line."""
+    out = {}
+    for coreg, seg, v in dimensioned.get((tag, col), ()):
+        axes = dict(x.split('=', 1) for x in seg.split(';') if '=' in x)
+        axis = next((a for a in SEGMENT_AXES if a in axes), None)
+        if not coreg and axis and set(axes) <= {axis, 'ConsolidationItems'}:
+            out[(axis, axes[axis], axes.get('ConsolidationItems'))] = v
+    return [(a, m, v) for (a, m, _), v in sorted(out.items(), key=lambda x: (x[0][0], x[0][1], x[0][2] or ''))]
+
+
+def segment_tie(arcs, tag, printed, split_of, hidden):
+    """The segment sum of `tag` ties to a total the filing prints: a calc group holding it whose parent has a consolidated value
+    equal to the sum of its children (each child its consolidated value, else its own segment sum, else nil when nothing hides
+    it). Returns the parent element, or None."""
+    for parent, groups in arcs.items():
+        total = printed(parent)
+        if total is None: continue
+        for kids in groups.values():
+            if tag not in [c for c, _ in kids]: continue
+            parts = []
+            for c, w in kids:
+                v = printed(c)
+                if v is None and split_of(c): v = sum((x for _, _, x in split_of(c)), D(0))
+                if v is None and not hidden(c): v = D(0)
+                parts.append(None if v is None else v * w)
+            if None not in parts and abs(sum(parts) - total) <= tol(total, *parts):
+                return parent
+    return None
+
+
+def segment_totals_tie(arcs, claimed, printed, split_of, hidden):
+    """A column that sums segments must be whole: every printed total whose calc group holds a claimed debt line ties too
+    (Ford FY2020: DebtCurrent ties to total current liabilities, but total liabilities does not tie while the long-term segments
+    stand beside a 291 consolidated 'Long-term debt'). Returns the totals that do not tie."""
+    return [parent for parent, groups in arcs.items()
+            if printed(parent) is not None and any(set(claimed) & {c for c, _ in kids} for kids in groups.values())
+            and not any(segment_tie({parent: {0: kids}}, t, printed, split_of, hidden)
+                        for kids in groups.values() for t in {c for c, _ in kids} & set(claimed))]
 
 
 def all_facts_of(raw):

@@ -8,6 +8,7 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import total_debt
+from scrooner_pipeline.metrics.registry import badge_for
 
 FX = json.load(open(os.path.join(HERE, 'fixture_debt_primary_facts.json')))
 
@@ -62,3 +63,25 @@ def test_a_line_printed_by_segment_only_is_held_never_served_short():
            '~T|2021-12-31|||DebtInstrument=X;LongtermDebtType=Y;|1~T|2021-12-31|||DebtInstrument=Z;LongtermDebtType=Y;|2')
     hidden, _, taken, _ = total_debt.all_facts_of(raw)
     assert {t for t, _ in hidden} == {'D', 'V', 'T'} and not taken
+
+
+def test_ford_segment_splits_are_summed_when_they_tie_to_a_printed_total_and_badged():
+    r = _own(FX['F_2021'])   # 0000037996-22-000013: 3,175 + 46,517 (current) + 17,200 + 71,200 (long-term), millions
+    assert D(r['value']) == D('138092000000'), (r['value'], r['flags'])
+    assert 'perimeter:includes sum of segments of ' in r['flags']
+    assert badge_for('total_debt', 'general', dict(decision='component_sum', flags=r['flags'])).startswith(
+        'perimeter:includes sum of segments of ')
+
+
+@pytest.mark.parametrize('name', [
+    'F_2020',   # total current liabilities ties, total liabilities does not: the long-term segments are left beside a 291 'Long-term debt'
+    'F_2014',   # only one sector's figure stands for the line
+])
+def test_ford_segment_splits_that_do_not_tie_are_held(name):
+    r = _own(FX[name])
+    assert not r['value'] and 'debt_segment_split_untied' in r['flags'], (r['value'], r['flags'])
+
+
+def test_segment_splits_with_no_printed_total_to_tie_to_are_held():
+    r = _own(dict(FX['F_2021'], calc=''))
+    assert not r['value'] and 'debt_segment_split_untied' in r['flags'], (r['value'], r['flags'])
