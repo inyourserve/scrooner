@@ -210,12 +210,7 @@ def drop_combined_members(cls):
     return out
 
 
-# a face line of its own for the redeemable class: 'Class A ordinary shares subject to possible redemption, 17,250,000 shares ...'
-REDEEMABLE_LINE = re.compile(r'(?i)^(?!.*\bpreferred\b)(?=.*\b(?:class a|ordinary shares?|common stock|common shares?)\b).*\bsubject to (?:possible )?redemption\b')
-COMBINED_LINE = re.compile(r'(?i)\b(?:and|including)\b[^,;]*\b(?:deficit|equity|liabilit|preferred)|\bnot subject\b|\btotal\b')
-
-COMMON_LABEL = re.compile(r'(?i)\b(?:class [a-z]|ordinary shares?|common stock|common shares?)\b')
-NOT_COMMON = re.compile(r'(?i)preferred|preference|convertible|series|warrant|noncontrolling|non-controlling|debt|\bnotes?\b|\bunits?\b|mezzanine')
+from scrooner_pipeline.common.redeemable_common import COMMON_LABEL, NOT_COMMON, is_redeemable_common_line   # noqa: E402 (one copy of the face rule)
 
 
 def redeemable_parts(f, cls):
@@ -226,12 +221,18 @@ def redeemable_parts(f, cls):
     interests, for a face that combines the line, for a filing that tags no outstanding count, or when a permanent count is
     not below it (it may already hold them)."""
     lines = [x for x in (s.split('|') for s in (f.get('lines') or '').split('~')) if len(x) > 7 and x[0] == 'BS' and not x[3].endswith('Abstract')]
-    own = [x[7] for x in lines if not COMBINED_LINE.search(x[7])
-           and (REDEEMABLE_LINE.search(x[7]) or (x[3].startswith('TemporaryEquity') and COMMON_LABEL.search(x[7]) and not NOT_COMMON.search(x[7])))]
+    own_lines = [x for x in lines if is_redeemable_common_line(x[3], x[7])]
+    own = [x[7] for x in own_lines]
     if not own:
         return {}
     # a count the line itself prints is the check on the tag (1,893,113 printed against 5,733,920 tagged; a second member 258,933,000)
     printed = {D(n.replace(',', '')) for lb in own for n in re.findall(r'(?<![$\d.,])\d{1,3}(?:,\d{3})+(?![\d,])', lb)}
+    # the line's own carrying amount over the redemption price it prints: a count more than 5% from it is stale (0001829126-26-002021
+    # prints 6,900,000 shares beside 23,827,149 at $11.22, about 2.1 million). A hold trigger, never a tolerance for a value
+    implied = None
+    if len(own_lines) == 1 and len(own_lines[0]) > 8 and own_lines[0][8] not in ('', None):
+        price = next((p for p in (D(m) for m in re.findall(r'\$\s?(\d{1,2}\.\d{1,4})', own_lines[0][7])) if 5 <= p <= 50), None)
+        if price: implied = D(own_lines[0][8]) / price
     # an undimensioned count cannot be told from a preferred one when the face also prints a preferred line outside equity
     preferred_line = any(re.search(r'(?i)preferred|preference', x[7]) and (x[3].startswith('TemporaryEquity') or re.search(r'(?i)redeemable|convertible', x[7])) for x in lines)
     # the parenthetical's issued count of the same member and column: a disagreement is a mis-tag, and nothing is added
@@ -248,6 +249,7 @@ def redeemable_parts(f, cls):
         ax = re.search(r'(\w*ClassOfStock)=', x[4])
         k = f'{ax.group(1)}={m[0]}' if m else ''   # '' : the line's undimensioned count
         if printed and D(x[5]) not in printed: continue
+        if implied and abs(implied - D(x[5])) * 20 > D(x[5]): continue
         if x[4].strip(';') in issued and D(x[5]) not in issued[x[4].strip(';')]: continue
         # a permanent class at least as large may already hold the redeemable shares (5030: OrdinaryShares 31,266,667 includes the
         # 23,000,000; 3445: CommonClassA 21,620,559 includes 15,870,561): nothing is added and the hold stays
@@ -262,7 +264,11 @@ def redeemable_parts(f, cls):
 def shares(f, notes, bsby):
     und = notes.get('CommonStockSharesOutstanding')
     if und is not None:
-        temp = redeemable_parts(f, {'': (D(und), 'BSP')})
+        # per-class counts that do not add up to the undimensioned one: it is not the permanent count (0001410578-23-000698
+        # 2,383,053 beside classes of 1,450,000 and 11,983,333), so nothing is added to it
+        per_class = {x[4]: D(x[5]) for x in (s.split('|') for s in (f.get('cpv') or '').split('~'))
+                     if len(x) == 6 and x[2] == 'CommonStockSharesOutstanding' and x[5] not in ('', None) and re.fullmatch(r'\w*ClassOfStock=\w+;?', x[4])}
+        temp = {} if per_class and sum(per_class.values()) != D(und) else redeemable_parts(f, {'': (D(und), 'BSP')})
         if temp:   # the same face structure with an undimensioned permanent count (MMTX 1,928,100 beside 6,900,000 redeemable)
             parts = [('CommonStockSharesOutstanding', D(und), 'BSP')] + [(f'TemporaryEquitySharesOutstanding[{k}]' if k else 'TemporaryEquitySharesOutstanding', v, r) for k, (v, r) in temp.items()]
             return dict(status='component_sum', value=sum(v for _, v, _ in parts), nodes='; '.join(f"{n}={v} [{r}]" for n, v, r in parts),

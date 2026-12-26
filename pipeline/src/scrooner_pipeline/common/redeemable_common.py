@@ -61,6 +61,27 @@ _REDEEMABLE_MEMBER = re.compile(r"subjectto\w*redemption|redeemable", re.IGNOREC
 _NOT_REDEEMABLE_MEMBER = re.compile(r"notsubject|nonredeem", re.IGNORECASE)
 
 
+# The balance-sheet face line of the redeemable common shares (one copy: the resolver's share sum and the display hold).
+# 'Class A ordinary shares subject to possible redemption, 17,250,000 shares ...'
+REDEEMABLE_LINE = re.compile(r'(?i)^(?!.*\bpreferred\b)(?=.*\b(?:class a|ordinary shares?|common stock|common shares?)\b).*\bsubject to (?:possible )?redemption\b')
+COMBINED_LINE = re.compile(r'(?i)\b(?:and|including)\b[^,;]*\b(?:deficit|equity|liabilit|preferred)|\bnot subject\b|\btotal\b')
+COMMON_LABEL = re.compile(r'(?i)\b(?:class [a-z]|ordinary shares?|common stock|common shares?)\b')
+NOT_COMMON = re.compile(r'(?i)preferred|preference|convertible|series|warrant|noncontrolling|non-controlling|debt|\bnotes?\b|\bunits?\b|mezzanine')
+UNTAGGED_REASON = "temp_equity_shares_untagged"
+UNTAGGED_LABEL = "The balance sheet prints redeemable common shares in temporary equity and tags no count of them; the count without them is not served"
+
+
+def is_redeemable_common_line(tag: str, label: str) -> bool:
+    """A face line of its own for redeemable common shares (never redeemable preferred, noncontrolling interest, a header
+    or a total that combines it with something else). Pure."""
+    if tag.endswith("Abstract") or COMBINED_LINE.search(label):
+        return False
+    return bool(
+        REDEEMABLE_LINE.search(label)
+        or (tag.startswith("TemporaryEquity") and COMMON_LABEL.search(label) and not NOT_COMMON.search(label))
+    )
+
+
 class Signal(str):
     """The signal text, plus the redeemable share count when the filing tags one (None: only the amount is tagged)."""
 
@@ -212,3 +233,66 @@ def load_signals(
         ).fetchall():
             facts[owner[fid]].append((dd, tag, seg, val))
     return company_signals(facts, sic)
+
+
+FACE_SQL = """
+select distinct l.filing_id, v.ddate, t.tag, coalesce(l.plabel, '')
+from fsn.line l
+join fsn.tag t on t.id = l.tag_id
+join fsn.value v on v.filing_id = l.filing_id and v.tag_id = l.tag_id and v.qtrs = 0 and v.value > 0
+where l.filing_id = any(%(fids)s) and l.stmt = 'BS' and not l.inpth and l.plabel ~* 'redemption|redeemable'
+"""
+
+
+def face_signals(
+    lines: Iterable[tuple[Any, date, str, str]], facts: Iterable[tuple[Any, date, str, str, Decimal]]
+) -> dict[tuple[Any, date], Signal]:
+    """(filing, column date) -> Signal for every column whose face prints redeemable common on a line of its own with an
+    amount; `.shares` is the filing's tagged common TemporaryEquitySharesOutstanding there, None when it tags none. No SIC
+    and no cover count (its date differs). `lines`: (filing, date, tag, label); `facts`: (filing, date, tag, segments,
+    value). Pure."""
+    own = {(f, d) for f, d, tag, label in lines if is_redeemable_common_line(tag, label)}
+    counts: dict[tuple[Any, date], set[Decimal]] = defaultdict(set)
+    for f, d, tag, seg, val in facts:
+        if tag == SHARES_TAG and val and val > 0 and not NOT_COMMON.search(seg.replace("ClassOfStock=", "")):
+            counts[(f, d)].add(val)
+    out = {}
+    for key in own:
+        n = max(counts[key]) if counts.get(key) else None  # the largest: two member names can carry one count
+        text = f"redeemable common line on the face at {key[1]}" + ("" if n is None else f", {n:,} shares tagged")
+        out[key] = Signal(text, n)
+    return out
+
+
+def is_short(signal: Signal, shown: Decimal, parts: list[tuple[str, Decimal]]) -> bool:
+    """True when the shown share count does not hold the redeemable shares: no part is the redeemable class and, where their
+    count is tagged, the shown count is below it. Without a tagged count only a redeemable part releases. Pure."""
+    if sum_includes_redeemable(Signal(signal), shown, parts):
+        return False
+    return signal.shares is None or shown < signal.shares
+
+
+def load_face_signals(
+    conn: Any, company_ids: Iterable[int], *, chunk: int = 10
+) -> dict[int, dict[tuple[str, date], Signal]]:
+    """company_id -> {(accession, column date): Signal}, read-only; the caller owns the statement timeout."""
+    from scrooner_pipeline.common.company_filings import company_filings
+
+    ids = sorted(set(company_ids))
+    out: dict[int, dict[tuple[str, date], Signal]] = defaultdict(dict)
+    for i in range(0, len(ids), chunk):
+        owner = {
+            f.id: (f.company_id, f.accession)
+            for f in company_filings(conn, ids[i : i + chunk], source="fsn", forms=PERIODIC_FORMS, min_period=FIRST_DATE)
+        }
+        if not owner:
+            continue
+        lines = conn.execute(FACE_SQL, {"fids": list(owner)}).fetchall()
+        hit = sorted({row[0] for row in lines if is_redeemable_common_line(row[2], row[3])})
+        if not hit:
+            continue
+        facts = conn.execute(FACTS_SQL, {"fids": hit, "tags": [SHARES_TAG]}).fetchall()
+        for (fid, d), sig in face_signals(lines, facts).items():
+            cid, accession = owner[fid]
+            out[cid][(accession, d)] = sig
+    return out

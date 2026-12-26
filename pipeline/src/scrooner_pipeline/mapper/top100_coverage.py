@@ -1649,6 +1649,9 @@ def build_rows(
     attach_redeemable_common(
         rows, rcom.load_signals(conn, {r["company_id"] for r in rows}), steps
     )
+    attach_temp_equity_short(
+        rows, rcom.load_face_signals(conn, {r["company_id"] for r in rows}), steps
+    )
     attach_filing_read_hides(rows, load_filing_read_hides(tickers=tickers))
     attach_presence(rows, load_presence(conn, ids))
     ha.attach_period_presence(rows, periodic_columns, INSTANT_DPS)
@@ -3255,17 +3258,54 @@ def attach_redeemable_common(
             r["_redeemable_common"] = sig[d]
 
 
+def _claim_parts(
+    r: dict[str, Any], steps: dict[tuple[str, str], list[tuple[date, dict[str, str]]]]
+) -> list[tuple[str, Decimal]]:
+    """The printed parts of the shown value's resolver row ([] when there is none). Pure."""
+    found = _badge_hit(r, steps)
+    if not found:
+        return []
+    claim = sl.from_resolver(found[1], {})
+    tags, vals = claim["tags"].split("+"), claim["node_values"].split("+")
+    return [(t, Decimal(v)) for t, v in zip(tags, vals)] if all(vals) else []
+
+
+def attach_temp_equity_short(
+    rows: list[dict[str, Any]],
+    face: Mapping[int, Mapping[tuple[str, date], rcom.Signal]],
+    steps: dict[tuple[str, str], list[tuple[date, dict[str, str]]]] | None = None,
+) -> None:
+    """Set `_temp_equity_short` (reason, text) on every share-count row whose own filing prints redeemable common in
+    temporary equity and whose shown count does not hold those shares (gated by the face, never by SIC). Pure, in place."""
+    for r in rows:
+        by = face.get(r["company_id"])
+        if not by or rcom.base_name(r.get("data_point")) != "shares_outstanding" or not r.get("shown_value"):
+            continue
+        try:
+            d = date.fromisoformat(str(r["period_end"]))
+        except ValueError:
+            continue
+        sig = by.get((r.get("accession"), d))
+        if sig is None or not rcom.is_short(sig, Decimal(r["shown_value"]), _claim_parts(r, steps or {})):
+            continue
+        reason, label = (
+            (rcom.UNTAGGED_REASON, rcom.UNTAGGED_LABEL) if sig.shares is None else (rcom.REASON, rcom.LABEL)
+        )
+        r["_temp_equity_short"] = (reason, f"{label}: {sig}")
+
+
 def hold_redeemable_common(r: dict[str, Any]) -> None:
     """HOLD one row flagged `_redeemable_common`: a value class becomes HELD with reason redeemable_common_in_temporary_equity
     (open work, a pipeline state: not in HIDE_ELIGIBLE, so never a hidden row; OPEN is not served). A REASON row keeps its
     own reason. In place."""
-    if r.get("_redeemable_common") and (
+    short = r.get("_temp_equity_short")
+    flag = short or r.get("_redeemable_common")
+    if flag and (
         r["class"] in ("PROVEN", "DERIVED", "DISAGREE", "UNCHECKED", "HELD")
         or r.get("_stated_zero")
     ):
         r["class"] = "HELD"
-        r["reason_code"] = rcom.REASON
-        r["reason"] = f"{rcom.LABEL}: {r['_redeemable_common']}"
+        r["reason_code"], r["reason"] = short or (rcom.REASON, f"{rcom.LABEL}: {r['_redeemable_common']}")
         r["_stated_zero"] = False
 
 
@@ -4465,6 +4505,9 @@ def build_quarter_rows(
                 )
     attach_redeemable_common(
         rows, rcom.load_signals(conn, {r["company_id"] for r in rows})
+    )
+    attach_temp_equity_short(
+        rows, rcom.load_face_signals(conn, {r["company_id"] for r in rows})
     )
     apply_quarter_display(rows, fy_rows)
     return rows

@@ -109,3 +109,13 @@ def test_a_tagged_count_the_face_line_does_not_print_is_not_added():
     # issued and outstanding disagree in the same column (0001493152-23-010393: 1,893,113 issued, 5,733,920 outstanding)
     both = _cpv() + f'~4|19|TemporaryEquitySharesIssued|x|{SEG % "A"}|1893113.0000'
     assert resolve_bs.shares(_filing(cpv=both), {}, {})['value'] == D('5118750')
+
+
+def test_a_stale_printed_count_and_an_undimensioned_count_that_is_not_the_permanent_one_add_nothing():
+    # 0001829126-26-002021 R2: prints 6,900,000 shares beside 23,827,149 at $11.22 (about 2.1 million)
+    stale = _filing(face='Class A ordinary shares subject to possible redemption; 17,250,000 shares at redemption value of $11.22')
+    stale['lines'] = stale['lines'].replace('173403838.0000', '23827149.0000')
+    assert resolve_bs.shares(stale, {}, {})['value'] == D('5118750')
+    # 0001410578-23-000698: the undimensioned 2,383,053 does not add up from the classes beside it
+    notes = {'CommonStockSharesOutstanding': D('2383053')}
+    assert resolve_bs.shares(_filing(), notes, {})['value'] == D('2383053')
