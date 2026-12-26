@@ -62,7 +62,7 @@ def test_an_event_already_on_file_for_a_held_rule_stays_unplanned(monkeypatch):
             return ["111"]
 
     def ev(i, rule, version):
-        return (i, "*", "rule_version", {"rule": f"proof:{rule}", "version": version})
+        return (i, "*", "rule_version", {"rule": f"proof:{rule}", "version": version}, "t")
 
     conn, report = Conn(), planner.PlanReport()
     planner._plan_chunk(
@@ -72,6 +72,7 @@ def test_an_event_already_on_file_for_a_held_rule_stays_unplanned(monkeypatch):
         None,
         False,
         report,
+        set(),
     )
     assert report.held == 1 and report.queued == 2
     assert [p[1] for _, p in conn.statements] == [2, 3]  # event 1 is never marked

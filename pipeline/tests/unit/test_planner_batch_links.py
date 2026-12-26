@@ -46,11 +46,12 @@ def test_a_chunk_writes_its_links_in_pages_after_the_planning(monkeypatch):
     conn, report = Conn(), planner.PlanReport()
     planner._plan_chunk(
         conn,
-        [(7, "*", "rule_version", {"rule": "r", "from_stage": 3})],
+        [(7, "*", "rule_version", {"rule": "r", "from_stage": 3}, "t")],
         Usage(),
         None,
         False,
         report,
+        set(),
     )
     assert report.merged == 1
     assert [len(page) for page in conn.links] == [1000, 201]
