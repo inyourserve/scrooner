@@ -184,8 +184,24 @@ def test_x260_avgo_fy2023_is_held_incomplete():
     assert incomplete(only_depreciation(AVGO23))
 
 
-def test_x260_cort_fy2019_zero_from_a_shifted_row_is_held():
-    assert held(run(CORT, n=1, notes='DepreciationDepletionAndAmortization|4|703000'))
+def test_x260_cort_fy2019_a_shifted_zero_row_serves_the_tagged_total():
+    r = run(CORT, n=1, notes='DepreciationDepletionAndAmortization|4|703000')
+    assert r['value'] == D(703000) and r['tags'] == 'DepreciationDepletionAndAmortization', r
+    assert held(run(CORT, n=1))   # no total tagged: the zero is never served
+    assert held(run(CORT[:1], notes='DepreciationDepletionAndAmortization|4|703000'))   # no debt-cost line of its own
+
+
+CDT = [('DepreciationExpense', 'Depreciation expense', 21000),   # 0001493152-26-016858 R6
+       ('AdjustmentForAmortization', 'Amortization of prepaid directors and officers insurance', 1440000),
+       ('AmortizationOfDebtIssuanceCosts', 'Amortization expense', 2404000)]
+
+
+def test_x260_cdt_fy2025_prepaid_amortization_is_not_da():
+    for lines in (CDT, CDT[:2]):
+        r = run(lines, notes='Depreciation|4|21000')
+        assert r['status'] == 'no_role' and r['value'] is None and CR.DA_PREPAID in r['flags'].split(';'), r
+    assert CR.DA_PREPAID in CR.X243_REASONS
+    assert not CR.da_prepaid('Depreciation and amortization, excluding prepaid insurance', 'DepreciationAndAmortization')
 
 
 def test_x260_csw_fy2022_a_total_that_repeats_the_other_assets_is_not_served():

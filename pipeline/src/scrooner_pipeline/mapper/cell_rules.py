@@ -801,7 +801,20 @@ def da_debt_cost(label, tag=""):
 
 # a depreciation-only figure released by X260 while the same filing reports amortization outside it (AVGO FY2020); X266 corrects it
 DA_INCOMPLETE = "da_incomplete"
+# amortization of prepaid expenses (insurance, R&D, licences) is neither D&A nor debt cost (CDT FY2025)
+DA_PREPAID = "da_prepaid_amortization"
+
+
+def da_prepaid(label, tag=""):
+    """True when a D&A addend's label or element names a prepaid expense; a clause saying the line leaves it out is dropped."""
+    return bool(
+        re.search(r"(?i)prepaid", _LEFT_OUT.sub(" ", label or ""))
+        or "Prepaid" in _LEFT_OUT_ELEMENT.sub("", tag or "")
+    )
+
+
 X243_REASONS = {
+    DA_PREPAID: "this D&A figure holds amortization of prepaid expenses, which is not D&A",
     DA_INCOMPLETE: "this D&A figure is depreciation only and the filing reports amortization outside it",
     X260_HOLD: "this D&A figure holds, or cannot be completed without, amortization of debt cost or debt discount, which is interest",
     X243_HOLD: "the filing structure does not show that this D&A figure holds the separately reported intangible amortization",

@@ -2492,6 +2492,8 @@ def apply_debt_cost_not_da(rows, filings, notefacts, compfacts=None):
                 year(l) == value and value and kind(l['lb'], l['tag'], year(l), (l['rep'], l['ln'])) for l in cfo):
             why = 'it equals the cash-flow line of debt cost'
         removed = sum((p['val'] for p in debt), D(0))
+        if value is not None and any(cr.da_prepaid(p['label'], p['tag']) and p['val'] for p in parts):   # never serve the remainder: it may be short
+            why, code = 'it holds amortization of prepaid expenses', cr.DA_PREPAID
         # never release a figure known to be short: depreciation alone, in a filing with a financing-cost line (cited, its own
         # column), that reports amortization outside it
         if not why and value is not None and kept and all(resolve_is.DEP_TAG.match(p['tag']) and not re.search(r'(?i)amorti[sz]', p['label']) for p in kept) and any(
@@ -2544,6 +2546,12 @@ def apply_debt_cost_not_da(rows, filings, notefacts, compfacts=None):
             fits = {(t, facts[t]) for t in resolve_is.NOTE_DA if facts.get(t) and t not in {p['tag'] for p in parts}
                     and value * D('0.9') <= facts[t] < value - 2 * unit and (facts[t] >= (dep + am) * D('0.995') if dep else (t, facts[t]) in printed)}
             if len({v for _, v in fits}) == 1: pure = min(fits)
+        # a zero D&A line beside a nonzero D&A total fact is a mis-rendered row, not a zero: the fact stands when the statement
+        # prints the debt cost on a line of its own (CORT FY2019: the R page is shifted, the instance says 703)
+        if why and value == 0 and len(parts) == 1 and re.search(r'(?i)depreciation', parts[0]['label']) and any(
+                (l['rep'], l['ln']) != parts[0]['ln'] and cr.da_debt_cost_label(l['lb']) and re.search(r'(?i)amorti[sz]', l['lb']) for l in flow):
+            said = {(t, facts[t]) for t in resolve_is.NOTE_DA if facts.get(t)}
+            if len({v for _, v in said}) == 1 and min(said)[1] >= (facts.get('Depreciation') or 0): pure = min(said)
         if pure:
             t, v = pure
             r.update(status='mapped', value=v, tags=t, nodes=f'{t}={standard_inputs._plain(v)} [NOTE]',
@@ -3624,6 +3632,7 @@ def da_amort_addbacks(f, tag, rep, ln, label):
     return [l for l in cf if l['ln'] < top and l['ln'] != ln and l['val'] is not None and l['val'] > 0 and l['tag'] not in inside
             and (_DA_ADDBACK_LB.match((l['lb'] or '').strip()) or re.match(r'^(AmortizationOfIntangibleAssets|AdjustmentForAmortization|Amortization)$', l['tag']))
             and not resolve_is.NOT_DA.search(l['lb'] or '') and not resolve_cf._cell_rules().da_debt_cost_label(l['lb'])
+            and not resolve_cf._cell_rules().da_prepaid(l['lb'], l['tag'])
             and not resolve_is.CAPSW.search((l['lb'] or '') + l['tag'])]
 
 
