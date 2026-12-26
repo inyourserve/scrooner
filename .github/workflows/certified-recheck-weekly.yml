@@ -143,7 +143,7 @@ jobs:
       - name: Commit certify-request records (named paths only)
         if: always() && steps.recheck.outputs.rc != ''
         run: |
-          set -eu
+          set -euo pipefail
           paths="data-team/strategy/approvals/regressions data-team/strategy/approvals/requests data-team/strategy/certification"
           git status --porcelain --untracked-files=all -- $paths | cut -c4- > "$RUNNER_TEMP/records.txt"
           [ -s "$RUNNER_TEMP/records.txt" ] || { echo "no record to commit"; exit 0; }
