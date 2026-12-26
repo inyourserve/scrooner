@@ -60,8 +60,14 @@ def test_a_printed_dash_is_zero_not_a_hold():
     assert D(r['value']) == D('1400') and r['flags'].startswith('perimeter:includes')
 
 
-def test_every_claimed_line_a_dash_serves_zero():
+def test_an_absent_fact_is_not_a_printed_dash():
+    # Dhairya 2026-12-27: zero is served only from a zero fact; no fact at all is blank with a reason
     r = _col(debt=(('LongTermDebtNoncurrent', 'Long-term debt', None),))
+    assert r['value'] == '' and r['flags'].endswith('debt_line_without_value')
+
+
+def test_a_zero_fact_serves_zero():
+    r = _col(debt=(('LongTermDebtNoncurrent', 'Long-term debt', 0),))
     assert D(r['value']) == 0 and r['status'] == 'mapped'
 
 
@@ -84,3 +90,16 @@ def test_the_note_total_part_passes_the_served_node_grammar():
                  nodes=r['parts'], accession=r['accession'], column='own')]
     assert resolve_all.normalize_nodes(rows, [fx]) == 0
     assert 'OtherAccountsPayableAndAccruedLiabilities=5523000.0000 [NOTE]' in rows[0]['nodes']
+
+
+def test_a_line_printed_only_in_group_columns_is_never_dropped_from_a_sum():
+    body = [('MfgMember', 'Manufacturing group', None), ('FinMember', 'Finance group', None), ('Assets', 'Total assets', 100000),
+            ('LongTermDebtNoncurrent', 'Long-term debt', 900), ('NotesPayableCurrent', 'Notes payable', None),
+            ('Liabilities', 'Total liabilities', 50000), ('StockholdersEquity', 'Total equity', 50000)]
+    lines = '~'.join('|'.join(['BS', '2', str(n), tag, '0', '0', '', lb, str(v if v is not None else '')]) for n, (tag, lb, v) in enumerate(body, 1))
+    facts = [f'{tag}|2025-12-31|{v}' for tag, _, v in body if v is not None]
+    facts += [f'{t}|2025-12-31||{m}|LegalEntity={m};|{v}' for t, m, v in (('Liabilities', 'Mfg', 30000), ('Liabilities', 'Fin', 20000), ('NotesPayableCurrent', 'Fin', 400))]
+    f = dict(cik='1', a='x', p='2025-12-31', lines=lines, calc='', dims='', notes='', facts='~'.join(facts))
+    vals = '~'.join(f'{tag}|0|2025-12-31|{v}' for tag, _, v in body if v is not None)
+    r = next(r for r in total_debt.run([f], [dict(cik='1', a='x', p=f['p'], vals=vals)], {}) if r['column'] == 'own')
+    assert r['value'] == '' and r['flags'].endswith('debt_line_without_value'), (r['value'], r['flags'])
