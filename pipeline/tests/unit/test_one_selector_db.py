@@ -1,0 +1,277 @@
+"""One selector (common/authority) for the resolver, the certification and the status view: X233 (an amendment takes its
+original filing's place) and X237 (a later print that only re-rounds is the same value). The SQL the view and the
+certification read is generated from the Python selector's constants; these tests hold the two together."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+from itertools import product
+
+from scrooner_pipeline.certification import display_cert as dc
+from scrooner_pipeline.certification import display_cert_load as dl
+from scrooner_pipeline.common import authority as au
+from scrooner_pipeline.mapper import cell_rules as cr
+from scrooner_pipeline.mapper import structural_direct as sd
+from test_display_cert_load import (  # noqa: F401  (db, db139 are fixtures)
+    GILD,
+    ROOT,
+    _later,
+    _seed,
+    _sql,
+    _st,
+    _val,
+    _y,
+    db,
+    db139,
+)
+
+PRECISE, COARSE = (
+    Decimal(486808272),
+    Decimal(486809000),
+)  # XXI total_liabilities 2025-12-31
+
+
+def test_the_pending_view_is_generated_from_the_selector():
+    assert _sql("0156") == dc.status_view_0156(_sql("0152"))
+    for fragment in (au.place_sql("lf"), au.place_sql("bf")):
+        assert fragment in _sql("0156") and fragment in dc.RESTATE_PRINTS_SQL
+    assert au.same_print_sql("base.value", "later.value", "later.dcml") in _sql("0156")
+
+
+def test_same_print_sql_equals_the_python_comparison(db):
+    values = [Decimal(v) for v in (486808272, 486809000, 486808500, 486810000, 169138)]
+    rows = list(
+        product(
+            values,
+            values,
+            (None, 32767, -32768, -6, -3, 0, 2),
+            (0, 1, 2, 9),
+            (False, True),
+        )
+    )
+    cond = au.same_print_sql("a", "b", "d", "n", "r")
+    got = db.execute(
+        f"select {cond} from unnest(%s::numeric[], %s::numeric[], %s::int[], %s::int[], %s::bool[]) "
+        "with ordinality t(a, b, d, n, r, i) order by i",
+        [list(c) for c in zip(*rows)],
+    ).fetchall()
+    want = [au.same_print(a, b, d, n, r) for a, b, d, n, r in rows]
+    assert [g[0] for g in got] == want and True in want and False in want
+
+
+def test_place_sql_orders_filings_as_the_python_selector(db):
+    d = date
+    filings = {
+        "Q": ("10-Q", d(2017, 9, 30), datetime(2017, 11, 14)),
+        "QA": ("10-Q/A", d(2017, 9, 30), datetime(2018, 11, 13)),
+        "K": ("10-K", d(2017, 12, 31), datetime(2018, 6, 12)),
+        "KA": ("10-K/A", d(2017, 12, 31), datetime(2019, 1, 7)),
+        "Q1": ("10-Q", d(2018, 3, 31), datetime(2018, 7, 1)),
+        "LONE": ("10-K/A", d(2015, 12, 31), datetime(2019, 2, 1)),
+    }
+    for acc, (form, period, accepted) in filings.items():
+        db.execute(
+            "insert into fsn.filing (accession, company_id, cik, form, fsn_set, accepted, period) "
+            "values (%s, 1, 'x', %s, 's', %s, %s)",
+            (acc, form, accepted, period),
+        )
+    in_sql = [
+        r[0]
+        for r in db.execute(
+            f"select x.accession from fsn.filing x order by {au.place_sql('x')}"
+        )
+    ]
+    place = au.filing_places(filings)
+    assert (
+        in_sql
+        == sorted(filings, key=lambda a: place[a])
+        == ["Q", "QA", "K", "KA", "Q1", "LONE"]
+    )
+
+
+def _xxi(db, children=2):
+    """A GILD instant cell restated as XXI: the 10-K prints 486,808,272 whole; a later 10-Q prints 486,809 thousands."""
+    cert = dl.parse(GILD, ROOT)
+    cell = next(
+        x
+        for x in cert.cells
+        if x.grain == "I"
+        and x.display == "SHOWN_VALUE"
+        and len(x.restate_keys) == 1
+        and not x.restate_keys[0][1]
+        and x.restate_keys[0][0] not in ("Assets", "LiabilitiesAndStockholdersEquity")
+    )
+    object.__setattr__(cell, "shown_value", PRECISE)
+    tags = _seed(db, cert)
+    dl.load(db, cert, apply=True)
+    for num in ("0152", "0156"):
+        db.execute(_sql(num))
+    tag, end, base = cell.restate_keys[0][0], cell.period_end, cell.accession
+    db.execute("update fsn.filing set period = %s where accession = %s", (end, base))
+    later = "0000000000-27-000060"
+    _later(
+        db,
+        cert,
+        later,
+        "2027-05-01",
+        end.replace(year=end.year + 1, month=3, day=31),
+        form="10-Q",
+        fye=end.strftime("%m%d"),
+    )
+    _val(db, cert, tags, later, "Assets", end, 0, 1)
+    _val(db, cert, tags, later, tag, end, 0, COARSE, dcml=-3)
+    _val(db, cert, tags, base, tag, end, 0, PRECISE, dcml=0)
+    for acc, filed in ((base, "2020-01-01"), (later, "2027-05-01")):
+        db.execute(
+            "update fsn.filing set filed = %s where accession = %s", (filed, acc)
+        )
+        db.execute(
+            "insert into fsn.line (filing_id, report, line, stmt, inpth, tag_id, plabel, negating) "
+            "select id, 2, 1, 'BS', false, %s, 'Total liabilities', false from fsn.filing where accession = %s",
+            (tags[tag], acc),
+        )
+    for n in range(children):
+        db.execute(
+            "insert into fsn.tag (id, tag, version) overriding system value values (%s, %s, 'v')",
+            (900000 + n, f"Child{n}"),
+        )
+        db.execute(
+            "insert into fsn.calc_arc (filing_id, grp, arc, parent_tag_id, child_tag_id, weight) "
+            "select id, 1, %s, %s, %s, 1 from fsn.filing where accession = %s",
+            (n + 1, tags[tag], 900000 + n, later),
+        )
+    db.commit()
+    judged = (
+        cell.data_point,
+        "2025",
+        end.isoformat(),
+        0,
+        base,
+        [(tag, "", 1)],
+        PRECISE,
+    )
+    return cert, cell, tag, later, judged
+
+
+def test_xxi_is_the_same_value_in_the_view_the_certification_and_the_resolver(db139):
+    db = db139
+    cert, cell, tag, later, judged = _xxi(db)
+    source = dc.SqlFactSource(db)
+    assert _st(db, cell) == "valid"  # the status view
+    assert [
+        d for d in dc.restate_decisions([judged], source) if d.severity == "FAIL"
+    ] == []  # certification
+    assert (
+        cr.authoritative_copies([judged], source) == {}
+    )  # the resolver's decision 12 read
+    face = au.load_face_indexes(db, [cert.company_id])[cert.company_id]
+    assert face.rounding_kept(tag, None, cell.period_end, "instant") == (
+        frozenset({later}),
+        cell.accession,
+    )
+    # a resolver cell that read the coarse print is served from the precise one, its claim with it
+    served = {
+        "canonical_concept_id": 1,
+        "period_id": 1,
+        "value": COARSE,
+        "serve_note": "n",
+        "_accession": later,
+        "_restate": (
+            cell.data_point,
+            "2025",
+            cell.period_end.isoformat(),
+            0,
+            later,
+            [(tag, "", 1)],
+            COARSE,
+        ),
+    }
+    stats = {
+        "resolver_values": [
+            {
+                "canonical_concept_id": 1,
+                "period_id": 1,
+                "value": COARSE,
+                "accession": later,
+            }
+        ]
+    }
+    assert (
+        sd.keep_precise_cells(
+            db,
+            cert.company_id,
+            [served],
+            {},
+            stats,
+            {1: (None, cell.period_end, "instant")},
+        )
+        == 1
+    )
+    assert (served["value"], served["_accession"]) == (PRECISE, cell.accession)
+    assert stats["resolver_values"][0]["value"] == PRECISE
+
+
+def test_without_the_footing_allowance_all_three_read_a_restatement(db139):
+    """Control: no calc linkbase, so the strict half unit: 728 is a different value everywhere."""
+    db = db139
+    cert, cell, tag, later, judged = _xxi(db, children=0)
+    source = dc.SqlFactSource(db)
+    assert _st(db, cell) == "stale_restated"
+    assert [
+        d.later_acc
+        for d in dc.restate_decisions([judged], source)
+        if d.severity == "FAIL"
+    ] == [later]
+    assert cr.authoritative_copies([judged], source)
+    face = au.load_face_indexes(db, [cert.company_id])[cert.company_id]
+    assert face.rounding_kept(tag, None, cell.period_end, "instant") is None
+
+
+def test_the_view_and_the_certification_give_an_amendment_its_originals_place(db139):
+    """AIFC: a later 10-K prints the value; the 10-Q/A of a quarter whose original preceded that 10-K repeats an older
+    figure. Under the 0152 view it is a restatement."""
+    db = db139
+    cert = dl.parse(GILD, ROOT)
+    tags = _seed(db, cert)
+    cell = next(
+        x
+        for x in cert.cells
+        if x.grain == "I"
+        and x.display == "SHOWN_VALUE"
+        and len(x.restate_keys) == 1
+        and not x.restate_keys[0][1]
+        and x.restate_keys[0][0] not in ("Assets", "LiabilitiesAndStockholdersEquity")
+    )
+    dl.load(db, cert, apply=True)
+    for num in ("0152", "0156"):
+        db.execute(_sql(num))
+    tag, end = cell.restate_keys[0][0], cell.period_end
+    quarter = end.replace(year=end.year + 1, month=9, day=30)
+    old = cell.shown_value + 10**10
+    for acc, form, accepted, period, value in (
+        ("0000000000-27-000050", "10-Q", "2026-11-01", quarter, old),
+        ("0000000000-27-000051", "10-K", "2027-02-01", _y(cell, 1), cell.shown_value),
+        ("0000000000-27-000052", "10-Q/A", "2027-06-01", quarter, old),
+    ):
+        _later(db, cert, acc, accepted, period, form=form, fye=end.strftime("%m%d"))
+        _val(db, cert, tags, acc, "Assets", end, 0, 1)
+        _val(db, cert, tags, acc, tag, end, 0, value)
+    assert _st(db, cell) == "valid"
+    judged = (
+        cell.data_point,
+        "2025",
+        end.isoformat(),
+        0,
+        cell.accession,
+        [(tag, "", 1)],
+        cell.shown_value,
+    )
+    assert [
+        d
+        for d in dc.restate_decisions([judged], dc.SqlFactSource(db))
+        if d.severity == "FAIL"
+    ] == []
+    db.execute(_sql("0152"))
+    db.commit()
+    assert _st(db, cell) == "stale_restated"

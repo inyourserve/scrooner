@@ -223,6 +223,13 @@ def test_a_10qa_accepted_after_a_later_periods_10k_is_no_later_face_print(
             [("Assets", d, 0, 900, 0), ("InventoryNet", d, 0, 1, 0)],
         )
         f.filing(
+            "Q3",
+            "10-Q",
+            "2017-09-30",
+            "2017-11-14",
+            [("Assets", d, 0, 900, 0), ("InventoryNet", d, 0, 16, 0)],
+        )
+        f.filing(
             "QA",
             "10-Q/A",
             "2017-09-30",
@@ -234,4 +241,9 @@ def test_a_10qa_accepted_after_a_later_periods_10k_is_no_later_face_print(
         )
         conn.commit()
         rows = dc.SqlFactSource(conn).restate_prints([("K16", "InventoryNet", d, 0)])
-        assert sorted(r[4] for r in rows) == ["K16", "K17"]
+        # the 10-Q/A takes the Q3 10-Q's place, before the FY2017 10-K, which therefore is the latest print
+        assert [r[4] for r in sorted(rows, key=dc._print_order) if r[4] != "K16"] == [
+            "Q3",
+            "QA",
+            "K17",
+        ]

@@ -39,7 +39,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
@@ -47,6 +47,14 @@ from typing import Any, Protocol
 
 from scrooner_pipeline.certification import draw_check as dck
 from scrooner_pipeline.certification import tag_equivalence as teq
+from scrooner_pipeline.common.authority import (
+    calc_children_sql,
+    original_order_sql,
+    place_sql,
+    restated_label_sql,
+    same_print,
+    same_print_sql,
+)
 from scrooner_pipeline.common.reporting_currency import NON_USD_REASON
 
 SHOWN = "SHOWN_VALUE"
@@ -849,22 +857,86 @@ FACE_ANCHOR_SQL = """exists (select 1 from fsn.value a join fsn.tag at on at.id 
           where a.filing_id = lf.id and a.ddate = {d} and a.qtrs = {q} and a.dim_id = 0
             and coalesce(a.coreg, '') = '' and a.value is not null
             and at.tag = any(case when {q} = 0 then {inst} else {flow} end))"""
+# "Later" and the order of later filings are the shared selector's (common/authority.place_sql: an amendment stands in its
+# original filing's place, X233). FACE_FILING_SQL is also the text of the status view (pending migration 0156).
 FACE_FILING_SQL = (
-    "lf.company_id = bf.company_id and lf.accepted > bf.accepted and lf.form ~ '^(10-K|10-Q|20-F|40-F)'\n  and "
+    "lf.company_id = bf.company_id and "
+    + place_sql("lf")
+    + " > "
+    + place_sql("bf")
+    + " and lf.form ~ '^(10-K|10-Q|20-F|40-F)'\n  and "
     + FACE_WINDOW_SQL
     + "\n  and "
     + FACE_ANCHOR_SQL
 )
-# X233 (common/authority.superseded_amendment, the same rule): a 10-Q/A accepted after the annual report of a later period
-# that prints the date is no later face-column print. Appended to RESTATE_PRINTS_SQL only: FACE_FILING_SQL is also the text of
-# the 0152 view; the view takes this guard in pending migration 0158.
-SUPERSEDED_AMENDMENT_SQL = (
-    """not (lf.form in ('10-Q/A', '10-QT/A') and exists (select 1 from fsn.filing ar
-      where ar.company_id = lf.company_id and ar.form ~ '^(10-K|20-F|40-F)' and ar.period > lf.period
-        and ar.accepted < lf.accepted and """
-    + FACE_WINDOW_SQL.replace("lf.", "ar.")
-    + "))"
-)
+STATUS_VIEW_0156_HEADER = """-- 0156: the certificate status view reads the shared selector (common/authority, rules X233 and X237): an amendment takes
+-- its original filing's place in the order, and a later print that differs only within its own XBRL decimals is the
+-- same value, not a restatement. The view is the 0152 text with authority.place_sql / same_print_sql in place (parity
+-- tests test_one_selector_db). Generated, not hand-edited. View only, changes no rows. Depends on 0152.
+-- ROLLBACK: re-apply the view statement of pending/0152_display_certificate_quarter_grain.sql.
+set lock_timeout = '10s';
+"""
+
+
+def status_view_0156(sql_0152: str) -> str:
+    """Pending migration 0156: the 0152 view with the shared selector's fragments (common/authority) in place of its own
+    "later", order and comparison. The committed file is this function's output (test_one_selector_db)."""
+    view = sql_0152[
+        sql_0152.index(
+            "create or replace view analytics.display_cell_certificate_status"
+        ) :
+    ]
+
+    def swap(old, new, n=1):
+        nonlocal view
+        assert view.count(old) == n, (old, view.count(old))
+        view = view.replace(old, new)
+
+    # which filing is later, and the order of the later ones
+    swap(
+        "lf.company_id = bf.company_id and lf.accepted > bf.accepted and",
+        f"lf.company_id = bf.company_id and {place_sql('lf')} > {place_sql('bf')} and",
+    )
+    swap(
+        "order by lf.accepted desc\n                    limit 1",
+        f"order by {original_order_sql('lf', 'fsn.filing', 'accepted', 'period')} desc, lf.accepted desc\n                    limit 1",
+    )
+    # the comparison: a single line brings its calc footing and label, a rebuilt sum the strict half unit
+    tags = "in (select t3.id from fsn.tag t3 join jsonb_to_recordset(c.restate_keys) as k3(tag text) on k3.tag = t3.tag)"
+    single = "(agg.nkeys = 1 and agg.nfound = 1)"
+    start = view.index("and not (case when eff.dcml < 0")
+    end = view.index(
+        "= (case when eff.single then abs(eff.total) else eff.total end) end)", start
+    )
+    end = view.index(
+        "end)",
+        end + len("= (case when eff.single then abs(eff.total) else eff.total end) "),
+    ) + len("end)")
+    view = (
+        view[:start]
+        + "and not "
+        + same_print_sql(
+            "(case when eff.single then abs(c.shown_value) else c.shown_value end)",
+            "(case when eff.single then abs(eff.total) else eff.total end)",
+            "eff.dcml",
+            f"case when {single} then {calc_children_sql('face.id', tags)} end",
+            f"{single} and {restated_label_sql('face.id', tags)}",
+        )
+        + view[end:]
+    )
+    # dimensioned keys: the same two rules
+    swap(
+        "lf.accepted > bf.accepted and lf.id <> bf.id",
+        f"{place_sql('lf')} > {place_sql('bf')} and lf.id <> bf.id",
+    )
+    swap(
+        "where later.value is distinct from base.value",
+        "where later.value is distinct from base.value and not "
+        + same_print_sql("base.value", "later.value", "later.dcml"),
+    )
+    return STATUS_VIEW_0156_HEADER + view.rstrip() + "\n"
+
+
 # The face-column filings depend on (base filing, date, duration) only, never on the tag: they are found once per distinct
 # period (p, ~40 for a company) and then joined to every tag key (k, ~460). Evaluating the face test per tag key, behind an
 # `lf.id = bf.id or (...)` join no index can serve, ran past the 15s statement_timeout on every canary (2026-12-05: the
@@ -892,12 +964,19 @@ with k as (
         d="k.ddate", q="k.qtrs", inst="%(inst)s::text[]", flow="%(flow)s::text[]"
     )
     + """
-  and """
-    + SUPERSEDED_AMENDMENT_SQL.format(d="k.ddate", q="k.qtrs")
-    + """
 )
-select k.acc, k.tag, k.ddate::text, k.qtrs, lf.accession, lf.accepted, lv.value, lv.dcml
-from k join f as lf on lf.acc = k.acc and lf.ddate = k.ddate and lf.qtrs = k.qtrs
+select k.acc, k.tag, k.ddate::text, k.qtrs, lf.accession, lf.accepted, lv.value, lv.dcml,
+       """
+    + original_order_sql("lf", "fsn.filing", "accepted", "period")
+    + """ as place_at,
+       """
+    + calc_children_sql("lf.id", "= any(k.tag_ids)")
+    + """ as calc_children,
+       """
+    + restated_label_sql("lf.id", "= any(k.tag_ids)")
+    + """ as restated_label
+from k join f as fx on fx.acc = k.acc and fx.ddate = k.ddate and fx.qtrs = k.qtrs
+join fsn.filing lf on lf.id = fx.id
 left join lateral (
     select later.value, later.dcml
     from fsn.value later
@@ -925,14 +1004,11 @@ group by 1, 2, 3, 4, 5, 6
 """
 
 
-def _same_at_precision(a: Decimal, b: Decimal, d: int) -> bool:
-    """Equal at the coarser XBRL precision d (a later 10-Q printing 1.7B for 1,693M is rounding, not a restatement)."""
-    if d >= 0:
-        return a == b
-    unit = Decimal(10) ** (-d)
-    return (a / unit).to_integral_value(ROUND_HALF_UP) == (b / unit).to_integral_value(
-        ROUND_HALF_UP
-    )
+def _same_at_precision(
+    a: Decimal, b: Decimal, d: int, calc_children: int = 0, restated: bool = False
+) -> bool:
+    """`b`, printed at XBRL decimals d, is the same figure as `a`: the shared selector's comparison."""
+    return same_print(a, b, d, calc_children, restated)
 
 
 # When the latest face-column filing lacks one of a cell's part tags (a line retagged: BMY's MyoKardiaAssetAcquisitionIPRDCharge became
@@ -1129,7 +1205,7 @@ def restate_decisions(
                 if r[4] == acc:
                     base_got[t] = r
                 else:
-                    by_filing.setdefault(r[4], (r[5], {}))[1][t] = r
+                    by_filing.setdefault(r[4], (_print_order(r), {}))[1][t] = r
         if not by_filing:
             continue
         order = sorted(by_filing.items(), key=lambda kv: kv[1][0], reverse=True)
@@ -1164,6 +1240,11 @@ def restate_decisions(
                 out.append(d)
             break
     return out
+
+
+def _print_order(row: tuple) -> tuple:
+    """A later filing's place in the shared selector's order (RESTATE_PRINTS_SQL place_at, then accepted)."""
+    return (row[8] if len(row) > 8 else row[5], row[5])
 
 
 def _has(got: dict[str, tuple], t: str) -> bool:
@@ -1234,8 +1315,13 @@ def _decide_one(
         later = sum((sg * Decimal(got[t][6]) for t, _, sg in ks), Decimal(0))
         want = shown
         d = min((got[t][7] if got[t][7] is not None else 32767) for t, _, _ in ks)
+    # a single line carries its own footing and label; a rebuilt sum is judged at the strict half unit
+    one_line = len(ks) == 1 and not missing and len(got[ks[0][0]]) > 10
     if not _same_at_precision(
-        *((abs(want), abs(later)) if len(ks) == 1 else (want, later)), d
+        *((abs(want), abs(later)) if len(ks) == 1 else (want, later)),
+        d,
+        (got[ks[0][0]][9] or 0) if one_line else 0,
+        bool(got[ks[0][0]][10]) if one_line else False,
     ):
         return RestateDecision(
             (dp, fy, pe, q, acc),

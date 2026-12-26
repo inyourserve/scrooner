@@ -8,7 +8,7 @@ from scrooner_pipeline.common.authority import (
     FaceIndex,
     precise_print,
     rounding_tolerance,
-    superseded_amendment,
+    filing_places,
 )
 from scrooner_pipeline.mapper import company_tag_map as ctm
 from scrooner_pipeline.proof.rules import rules_used
@@ -22,10 +22,12 @@ def _index(filings):
     ), end
 
 
-def test_a_10qa_filed_after_a_later_periods_10k_is_no_later_print_aifc_2016():
-    # AIFC (ARCA): the FY2017 10-K recast Dec 2016 inventory to 1,119K; the Q3-2017 10-Q/A filed five months later repeats 16,291K
+def test_a_10qa_takes_its_originals_place_aifc_2016():
+    # AIFC (ARCA): the FY2017 10-K recast Dec 2016 inventory to 1,119K; the Q3-2017 10-Q/A filed later stays where the
+    # Q3-2017 10-Q sat
     ix, end = _index(
         [
+            ("Q", "10-Q", date(2017, 9, 30), date(2017, 11, 14)),
             ("K17", "10-K", date(2017, 12, 31), date(2018, 6, 12)),
             ("QA", "10-Q/A", date(2017, 9, 30), date(2018, 11, 13)),
         ]
@@ -33,32 +35,41 @@ def test_a_10qa_filed_after_a_later_periods_10k_is_no_later_print_aifc_2016():
     assert ix.statement_filing("BS", None, end, "instant") == "K17"
 
 
-def test_a_10ka_and_an_original_10q_are_still_later_prints():
-    # Optimum FY2025: the 10-K/A restates and is the latest print; a later 10-Q comparative wins over the 10-K it follows
+def test_a_10ka_takes_its_originals_place_and_replaces_the_original():
     end = date(2025, 12, 31)
-    for form, por in (("10-K/A", end), ("10-Q", date(2026, 9, 30))):
-        filings = {
-            "K": ("10-K", end, (date(2026, 2, 13), 0.0)),
-            "L": (form, por, (date(2026, 11, 6), 0.0)),
+    base = [
+        ("K", "10-K", end, date(2026, 2, 13)),
+        ("KA", "10-K/A", end, date(2026, 11, 6)),
+    ]
+    ix, _ = _index(base)
+    ix.prints = {(a, "StockholdersEquity"): [("BS", end, 0)] for a, *_x in base}
+    assert ix.statement_filing("BS", None, end, "instant") == "KA"
+    later = base + [("Q", "10-Q", date(2026, 3, 31), date(2026, 5, 10))]
+    ix, _ = _index(later)
+    ix.prints = {(a, "StockholdersEquity"): [("BS", end, 0)] for a, *_x in later}
+    # the 10-Q filed between the 10-K and its amendment is the later print
+    assert ix.statement_filing("BS", None, end, "instant") == "Q"
+
+
+def test_places_of_amendments_and_an_amendment_without_its_original():
+    d = date
+    p = filing_places(
+        {
+            "Q": ("10-Q", d(2017, 9, 30), d(2017, 11, 14)),
+            "QA": ("10-Q/A", d(2017, 9, 30), d(2018, 11, 13)),
+            "K": ("10-K", d(2017, 12, 31), d(2018, 6, 12)),
+            "KA": ("10-K/A", d(2016, 12, 31), d(2019, 1, 1)),
         }
-        ix = FaceIndex(
-            filings=filings,
-            prints={(a, "StockholdersEquity"): [("BS", end, 0)] for a in filings},
-        )
-        assert ix.statement_filing("BS", None, end, "instant") == "L", form
-
-
-def test_a_10qa_filed_before_the_annual_report_or_with_none_is_not_superseded():
-    annual = [(date(2017, 12, 31), date(2018, 6, 12))]
-    assert not superseded_amendment(
-        "10-Q/A", date(2017, 9, 30), date(2018, 1, 5), annual
     )
-    assert not superseded_amendment("10-Q/A", date(2017, 9, 30), date(2018, 11, 13), [])
+    assert p["Q"] < p["QA"] < p["K"] < p["KA"]
+    assert p["QA"] == (d(2017, 11, 14), d(2018, 11, 13))
+    assert p["KA"] == (d(2019, 1, 1), d(2019, 1, 1))  # no original known: its own date
 
 
 def test_the_rule_is_recorded_only_on_cells_it_changes():
     ix, end = _index(
         [
+            ("Q", "10-Q", date(2017, 9, 30), date(2017, 11, 14)),
             ("K17", "10-K", date(2017, 12, 31), date(2018, 6, 12)),
             ("QA", "10-Q/A", date(2017, 9, 30), date(2018, 11, 13)),
         ]
@@ -71,10 +82,10 @@ def test_the_rule_is_recorded_only_on_cells_it_changes():
         ]
     )
     assert not plain.amendment_superseded("BS", None, end, "instant")
-    assert rules_used(SimpleNamespace(amendment_superseded=True), {}).get(
-        "superseded_amendment"
+    assert rules_used(SimpleNamespace(amendment_reordered=True), {}).get(
+        "amendment_place"
     )
-    assert "superseded_amendment" not in rules_used(
+    assert "amendment_place" not in rules_used(
         SimpleNamespace(data_point_name="inventory"), {}
     )
 

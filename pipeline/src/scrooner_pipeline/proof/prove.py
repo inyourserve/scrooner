@@ -428,8 +428,8 @@ class Shown:
     combined_splits: tuple[tuple[str, tuple[str, ...]], ...] = ()
     # rule computed_quarter_source changed this cell's derived flag or source filing
     computed_source: bool = False
-    # X233: the statement filing is not the latest filed print (a 10-Q/A after a later annual report)
-    amendment_superseded: bool = False
+    # X233: the statement filing is not the latest filed print (an amendment stands in its original's place)
+    amendment_reordered: bool = False
     # a later print of the cell's line differs only by its own rounding; the finer earlier print is the authority
     rounding_reprint: bool = False
     # copies of the cell that are no authority for it (rule authority_copy_role, shown.py:authority_skips): (accession,

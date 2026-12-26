@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, TypeVar
 
@@ -71,27 +71,63 @@ def face_column_eligible(
     return days <= QUARTERLY_DURATION_WINDOW_DAYS
 
 
-QUARTERLY_AMENDMENT_FORMS = ("10-Q/A", "10-QT/A")
+# X233 ruling (Dhairya 2026-12-26): every amendment (10-K/A, 10-Q/A) takes its original filing's place in the order of
+# filings, not its own filing date. AIFC (ARCA) 10-Q/A for Q3 2017, filed 2018-11, sits where the Q3-2017 10-Q sat, so the
+# FY2017 10-K (2018-06) that recast Dec 2016 inventory to 1,119K stays the later print.
+def original_form(form: str | None) -> str | None:
+    """'10-K/A' -> '10-K'; None for a filing that is no amendment."""
+    return form[:-2] if form and form.endswith("/A") else None
 
 
-def superseded_amendment(
-    form: str | None,
-    period_of_report: date | None,
-    order: Any,
-    annuals: Any,
-) -> bool:
-    """X233 (decision 12: "latest" means the latest annual-or-later print; an amendment takes its original filing's
-    place in the order, not its own filing date). A 10-Q/A restates its own quarter, on that
-    quarter's basis. Filed after the annual report of a LATER period, its year-end column is not a later print of it: AIFC
-    (ARCA) 10-Q/A for Q3 2017, filed 2018-11, repeats Dec 2016 inventory 16,291K, which the FY2017 10-K (2018-06) had
-    recast to 1,119K. annuals: (period_of_report, order) of the annual reports that print the column; order compares like
-    this filing's (filing date, or (filed, accepted)). A 10-K/A and an original 10-Q are never superseded here."""
-    if form not in QUARTERLY_AMENDMENT_FORMS or period_of_report is None:
-        return False
-    return any(
-        por is not None and por > period_of_report and o is not None and o < order
-        for por, o in annuals
+def as_place(order: Any) -> tuple:
+    """A place is (the order of the filing whose place is taken, the filing's own order); a plain filing date or
+    (filed, accepted) pair of a filing that is no amendment is its own place."""
+    return order if isinstance(order, Place) else Place((order, order))
+
+
+class Place(tuple):
+    pass
+
+
+def filing_places(
+    filings: dict[K, tuple[str | None, date | None, Any]],
+) -> dict[K, Place]:
+    """key -> Place, from key -> (form, period_of_report, own order). The original of an amendment is the earliest
+    filing of the base form with the same period of report; none known: the amendment keeps its own order."""
+    def month(por: date | None) -> tuple | None:
+        # fsn.filing.period is rounded to a month end, core.filing.period_of_report is exact: one key for both
+        near = por + timedelta(days=15) if por else None
+        return (near.year, near.month) if near else None
+
+    originals: dict[tuple, Any] = {}
+    for form, por, order in filings.values():
+        if order is not None and original_form(form) is None:
+            k = (form, month(por))
+            if k not in originals or order < originals[k]:
+                originals[k] = order
+    out: dict[K, Place] = {}
+    for key, (form, por, order) in filings.items():
+        if order is None:
+            continue
+        base = originals.get((original_form(form), month(por)))
+        out[key] = Place((base if base is not None else order, order))
+    return out
+
+
+def original_order_sql(
+    alias: str, table: str, order_col: str, period_col: str
+) -> str:
+    """SQL for the first element of a Place (the same rule as filing_places): `alias` is the filing's row of `table`."""
+    return (
+        f"coalesce((select min(o.{order_col}) from {table} o where right({alias}.form, 2) = '/A' "
+        f"and o.company_id = {alias}.company_id and o.form = left({alias}.form, -2) "
+        f"and o.{period_col} = {alias}.{period_col}), {alias}.{order_col})"
     )
+
+
+def place_sql(alias: str) -> str:
+    """The Place of a fsn.filing row as a SQL row value, comparable with <, >."""
+    return f"row({original_order_sql(alias, 'fsn.filing', 'accepted', 'period')}, {alias}.accepted)"
 
 
 # X237 ruling (Dhairya 2026-12-26, decision 12 precision): a later print that differs only within its own rounding
@@ -110,6 +146,49 @@ def rounding_tolerance(dcml: int | None, calc_children: int) -> Decimal | None:
     return min(half * (calc_children + 1), Decimal("1.5")) * Decimal(1).scaleb(-dcml)
 
 
+def same_print(
+    value: Decimal,
+    later: Decimal,
+    later_dcml: int | None,
+    calc_children: int = 0,
+    restated: bool = False,
+) -> bool:
+    """THE comparison: `later` is the same figure as `value` (equal, or apart only by the later print's own rounding
+    with no restatement label). Selection, certification and the status view (same_print_sql) all use it."""
+    if value == later:
+        return True
+    tol = rounding_tolerance(later_dcml, calc_children)
+    return tol is not None and not restated and abs(value - later) <= tol
+
+
+def same_print_sql(
+    value: str, later: str, dcml: str, calc_children: str = "0", restated: str = "false"
+) -> str:
+    """same_print as a SQL condition over the named expressions (generated from the same constants)."""
+    return (
+        f"({value} = {later} or coalesce(not ({restated}) and {dcml} > {-INF_DECIMALS} and {dcml} < {INF_DECIMALS} "
+        f"and abs({value} - {later}) <= least(0.5 * (coalesce({calc_children}, 0) + 1), 1.5) "
+        f"* power(10::numeric, -{dcml}), false))"
+    )
+
+
+def calc_children_sql(filing_id: str, tag_match: str) -> str:
+    """The number of calc children a filing's calc linkbase gives a tag (the most of any one role)."""
+    return (
+        f"(select max(n) from (select count(*) n from fsn.calc_arc ca where ca.filing_id = {filing_id} "
+        f"and ca.parent_tag_id {tag_match} group by ca.parent_tag_id, ca.grp) per_role)"
+    )
+
+
+def restated_label_sql(filing_id: str, tag_match: str) -> str:
+    """True when a face line of the tag in the filing carries a restatement or reclassification label."""
+    pattern = RESTATEMENT_LABEL.pattern.removeprefix("(?i)").replace("\\b", "\\y")
+    return (
+        f"exists (select 1 from fsn.line rl where rl.filing_id = {filing_id} and rl.tag_id {tag_match} "
+        f"and rl.plabel ~* '{pattern}')"
+    )
+
+
 def precise_print(prints: list[tuple[Decimal, int | None, int, bool]]) -> int:
     """Index of the print to serve among one line's prints of one column, latest first, each (value, decimals, calc
     children, restatement label). The latest wins unless an earlier, finer print differs from it only by the later
@@ -121,12 +200,16 @@ def precise_print(prints: list[tuple[Decimal, int | None, int, bool]]) -> int:
         old, old_dcml = prints[i][0], prints[i][1]
         if old == value:
             continue
-        tol = rounding_tolerance(dcml, children)
-        if tol is None or restated or abs(value - old) > tol:
+        if not same_print(old, value, dcml, children, restated):
             break
         if old_dcml is not None and old_dcml > dcml:
             cur = i
     return cur
+
+
+def order_key(order: Any) -> tuple:
+    """A filing date or a Place as a sort key; None (unknown) sorts first."""
+    return (False,) if order is None else (True, as_place(order))
 
 
 def latest_complete_filing(
@@ -144,7 +227,7 @@ def latest_complete_filing(
         return None
     if prefer is not None and prefer in common:
         return prefer  # the statement filing (FaceIndex.statement_filing) when it prints every part
-    return max(common, key=lambda k: (prints_by_part[0][k] or date.min, k))
+    return max(common, key=lambda k: (order_key(prints_by_part[0][k]), k))
 
 
 def latest_eligible(filed_by_key: dict[K, date | None]) -> K | None:
@@ -155,8 +238,8 @@ def latest_eligible(filed_by_key: dict[K, date | None]) -> K | None:
     Each element maps filing key -> filing date (None sorts first); the caller passes only eligible copies."""
     if not filed_by_key:
         return None
-    best = max(d or date.min for d in filed_by_key.values())
-    return min(k for k, d in filed_by_key.items() if (d or date.min) == best)
+    best = max(order_key(d) for d in filed_by_key.values())
+    return min(k for k, d in filed_by_key.items() if order_key(d) == best)
 
 
 # statements whose lines are the face of a filing; the comprehensive-income statement folds into IS (a combined
@@ -201,6 +284,7 @@ class FaceIndex:
     values: dict[
         tuple[str, str], dict[tuple[date, int], tuple[Decimal, int | None, int, bool]]
     ] = field(default_factory=dict)
+    _places: dict[str, Place] | None = field(default=None, repr=False, compare=False)
     _columns: dict[str, dict[tuple[date, int], set[str]]] | None = field(
         default=None, repr=False, compare=False
     )
@@ -281,14 +365,7 @@ class FaceIndex:
         face statement `stmt` prints it (latest filed, then accepted; ties to the lower accession). None when no
         judged filing prints the column (the caller keeps per-tag selection)."""
         metas = self._column_filings(stmt, start, end, period_type)
-        annuals = [(m[1], m[2]) for m in metas.values() if m[0] in ANNUAL_FORMS_ALL]
-        return _latest_accession(
-            {
-                a: m
-                for a, m in metas.items()
-                if not superseded_amendment(m[0], m[1], m[2], annuals)
-            }
-        )
+        return _latest_accession(metas, self.places())
 
     def rounding_kept(
         self, tag: str, start: date | None, end: date, period_type: str
@@ -296,41 +373,67 @@ class FaceIndex:
         """(the later filings that only re-round, the filing whose print is served) for `tag` in the column; None when
         the latest face print is served as it stands (precise_print)."""
         found = []
-        for (acc, t), cols in self.values.items():
+        for (acc, t), _cols in self.values.items():
             if t != tag or (meta := self.filings.get(acc)) is None:
                 continue
             if not face_column_eligible(meta[0], meta[1], end, period_type):
                 continue
-            for (d, q), print_ in cols.items():
-                if column_matches(d, q, start, end, period_type):
-                    found.append((meta, acc, print_))
-                    break
-        annuals = [(m[1], m[2]) for m, _a, _p in found if m[0] in ANNUAL_FORMS_ALL]
-        found = sorted(
-            (
-                x
-                for x in found
-                if not superseded_amendment(x[0][0], x[0][1], x[0][2], annuals)
-            ),
-            key=lambda x: (x[0][2], _neg(x[1])),
-            reverse=True,
-        )
-        keep = precise_print([p for _m, _a, p in found])
+            print_ = self._column_print(acc, t, start, end, period_type)
+            if print_ is not None:
+                found.append((acc, print_))
+        places = self.places()
+        found.sort(key=lambda x: (places[x[0]], _neg(x[0])), reverse=True)
+        keep = precise_print([p for _a, p in found])
         if not keep:
             return None
-        value = found[keep][2][0]
-        return frozenset(a for _m, a, p in found[:keep] if p[0] != value), found[keep][
-            1
-        ]
+        value = found[keep][1][0]
+        return frozenset(a for a, p in found[:keep] if p[0] != value), found[keep][0]
+
+    def places(self) -> dict[str, Place]:
+        if self._places is None:
+            self._places = filing_places(self.filings)
+        return self._places
+
+    def filed_dates(self) -> dict[str, tuple[str, date | None, date]]:
+        """accession -> (form, period_of_report, filing date): the originals a date-ordered caller needs."""
+        return {a: (f, por, order[0]) for a, (f, por, order) in self.filings.items()}
+
+    def precise_filing(
+        self,
+        tags: list[str],
+        accession: str,
+        start: date | None,
+        end: date,
+        period_type: str,
+    ) -> str | None:
+        """The one filing a figure read from `accession` as `tags` (one line, or the parts of a sum) is served from
+        when `accession` only re-rounds it: every part's print there is the same_print of an earlier, finer one, all in
+        that same filing. None: `accession` stands."""
+        kept = [self.rounding_kept(t, start, end, period_type) for t in tags]
+        targets = {k[1] for k in kept if k and accession in k[0]}
+        if len(targets) != 1:
+            return None
+        target = targets.pop()
+        for t in tags:
+            here = self._column_print(accession, t, start, end, period_type)
+            there = self._column_print(target, t, start, end, period_type)
+            if here is None or there is None or not same_print(there[0], *here):
+                return None
+        return target
+
+    def _column_print(self, accession, tag, start, end, period_type):
+        for (d, q), print_ in self.values.get((accession, tag), {}).items():
+            if column_matches(d, q, start, end, period_type):
+                return print_
+        return None
 
     def amendment_superseded(
         self, stmt: str, start: date | None, end: date, period_type: str
     ) -> bool:
-        """X233 changed the choice for this column: the latest filed print is a superseded 10-Q/A."""
+        """X233 changed the choice for this column: the latest filed print is an amendment that does not stand."""
         metas = self._column_filings(stmt, start, end, period_type)
-        return _latest_accession(metas) != self.statement_filing(
-            stmt, start, end, period_type
-        )
+        own = _latest_accession(metas, {a: m[2] for a, m in metas.items()})
+        return own != self.statement_filing(stmt, start, end, period_type)
 
     def _column_filings(
         self, stmt: str, start: date | None, end: date, period_type: str
@@ -348,11 +451,11 @@ class FaceIndex:
         }
 
 
-def _latest_accession(metas: dict[str, tuple]) -> str | None:
-    """Latest filed, then accepted (meta[2]); ties to the lower accession."""
+def _latest_accession(metas: dict[str, tuple], order: dict) -> str | None:
+    """The last in order (Place: filed then accepted, an amendment in its original's place); ties to the lower accession."""
     if not metas:
         return None
-    return max(metas, key=lambda a: (metas[a][2], _neg(a)))
+    return max(metas, key=lambda a: (order[a], _neg(a)))
 
 
 def _neg(acc: str) -> tuple[int, ...]:

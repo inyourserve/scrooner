@@ -1,8 +1,7 @@
--- 0158: the certificate status view takes the superseded-amendment guard (rule X233, common/authority.superseded_amendment):
--- a 10-Q/A accepted after the annual report of a later period is no later face-column print of that year-end (AIFC
--- Dec 2016). The view is the 0152 text plus display_cert.SUPERSEDED_AMENDMENT_SQL (parity test
--- test_restate_sql_in_0158_is_this_template). View only, changes no rows. Depends on 0152.
--- Not covered here: the decision 12 precision rule (common/authority.precise_print).
+-- 0156: the certificate status view reads the shared selector (common/authority, rules X233 and X237): an amendment takes
+-- its original filing's place in the order, and a later print that differs only within its own XBRL decimals is the
+-- same value, not a restatement. The view is the 0152 text with authority.place_sql / same_print_sql in place (parity
+-- tests test_one_selector_db). Generated, not hand-edited. View only, changes no rows. Depends on 0152.
 -- ROLLBACK: re-apply the view statement of pending/0152_display_certificate_quarter_grain.sql.
 set lock_timeout = '10s';
 create or replace view analytics.display_cell_certificate_status as
@@ -31,7 +30,7 @@ select
                 from fsn.filing bf
                 cross join lateral (
                     select lf.id, lf.accepted from fsn.filing lf
-                    where lf.company_id = bf.company_id and lf.accepted > bf.accepted and lf.form ~ '^(10-K|10-Q|20-F|40-F)'
+                    where lf.company_id = bf.company_id and row(coalesce((select min(o.accepted) from fsn.filing o where right(lf.form, 2) = '/A' and o.company_id = lf.company_id and o.form = left(lf.form, -2) and o.period = lf.period), lf.accepted), lf.accepted) > row(coalesce((select min(o.accepted) from fsn.filing o where right(bf.form, 2) = '/A' and o.company_id = bf.company_id and o.form = left(bf.form, -2) and o.period = bf.period), bf.accepted), bf.accepted) and lf.form ~ '^(10-K|10-Q|20-F|40-F)'
   and (case when lf.form ~ '^(10-K|20-F|40-F)' then
         (case when (case c.grain when 'I' then 0 when 'Q' then 1 else 4 end) = 0 then (abs(c.period_end - lf.period) <= 10 or abs(c.period_end - (lf.period - interval '1 year')::date) <= 10)
               when (case c.grain when 'I' then 0 when 'Q' then 1 else 4 end) = 4 then (abs(c.period_end - lf.period) <= 10 or abs(c.period_end - (lf.period - interval '1 year')::date) <= 10
@@ -44,17 +43,7 @@ select
           where a.filing_id = lf.id and a.ddate = c.period_end and a.qtrs = (case c.grain when 'I' then 0 when 'Q' then 1 else 4 end) and a.dim_id = 0
             and coalesce(a.coreg, '') = '' and a.value is not null
             and at.tag = any(case when (case c.grain when 'I' then 0 when 'Q' then 1 else 4 end) = 0 then array['Assets', 'LiabilitiesAndStockholdersEquity'] else array['Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'NetIncomeLoss', 'ProfitLoss', 'NetCashProvidedByUsedInOperatingActivities'] end))
-  and not (lf.form in ('10-Q/A', '10-QT/A') and exists (select 1 from fsn.filing ar
-      where ar.company_id = lf.company_id and ar.form ~ '^(10-K|20-F|40-F)' and ar.period > lf.period
-        and ar.accepted < lf.accepted and (case when ar.form ~ '^(10-K|20-F|40-F)' then
-        (case when (case c.grain when 'I' then 0 when 'Q' then 1 else 4 end) = 0 then (abs(c.period_end - ar.period) <= 10 or abs(c.period_end - (ar.period - interval '1 year')::date) <= 10)
-              when (case c.grain when 'I' then 0 when 'Q' then 1 else 4 end) = 4 then (abs(c.period_end - ar.period) <= 10 or abs(c.period_end - (ar.period - interval '1 year')::date) <= 10
-                    or abs(c.period_end - (ar.period - interval '2 year')::date) <= 10)
-              else false end)
-      else (((case c.grain when 'I' then 0 when 'Q' then 1 else 4 end) = 0 and (abs(c.period_end - ar.period) <= 10
-              or (ar.fye is not null and to_char(c.period_end, 'MMDD') = ar.fye and c.period_end < ar.period and c.period_end >= ar.period - 366)))
-            or ((case c.grain when 'I' then 0 when 'Q' then 1 else 4 end) = 1 and (abs(c.period_end - ar.period) <= 10 or abs(c.period_end - (ar.period - interval '1 year')::date) <= 10))) end)))
-                    order by lf.accepted desc
+                    order by coalesce((select min(o.accepted) from fsn.filing o where right(lf.form, 2) = '/A' and o.company_id = lf.company_id and o.form = left(lf.form, -2) and o.period = lf.period), lf.accepted) desc, lf.accepted desc
                     limit 1
                 ) face
                 cross join lateral (
@@ -137,13 +126,7 @@ select
                 where bf.accession = c.accession
                   and not exists (select 1 from jsonb_to_recordset(c.restate_keys) as k2(dims text) where coalesce(k2.dims, '') <> '')
                   and agg.nkeys > 0 and eff.total is not null and (agg.nfound < agg.nkeys or agg.nkeys = 1 or agg.signed)
-                  and not (case when eff.dcml < 0
-                            then round((case when eff.single then abs(c.shown_value) else c.shown_value end)
-                                       / power(10::numeric, -eff.dcml))
-                               = round((case when eff.single then abs(eff.total) else eff.total end)
-                                       / power(10::numeric, -eff.dcml))
-                            else (case when eff.single then abs(c.shown_value) else c.shown_value end)
-                               = (case when eff.single then abs(eff.total) else eff.total end) end)
+                  and not ((case when eff.single then abs(c.shown_value) else c.shown_value end) = (case when eff.single then abs(eff.total) else eff.total end) or coalesce(not ((agg.nkeys = 1 and agg.nfound = 1) and exists (select 1 from fsn.line rl where rl.filing_id = face.id and rl.tag_id in (select t3.id from fsn.tag t3 join jsonb_to_recordset(c.restate_keys) as k3(tag text) on k3.tag = t3.tag) and rl.plabel ~* 'restat|reclassif|recast|\yrevised\y|as adjusted')) and eff.dcml > -32767 and eff.dcml < 32767 and abs((case when eff.single then abs(c.shown_value) else c.shown_value end) - (case when eff.single then abs(eff.total) else eff.total end)) <= least(0.5 * (coalesce(case when (agg.nkeys = 1 and agg.nfound = 1) then (select max(n) from (select count(*) n from fsn.calc_arc ca where ca.filing_id = face.id and ca.parent_tag_id in (select t3.id from fsn.tag t3 join jsonb_to_recordset(c.restate_keys) as k3(tag text) on k3.tag = t3.tag) group by ca.parent_tag_id, ca.grp) per_role) end, 0) + 1), 1.5) * power(10::numeric, -eff.dcml), false))
             )
             -- dimensioned keys: unchanged from 0134 (any later periodic filing with a different value)
             or exists (
@@ -155,12 +138,12 @@ select
                 join fsn.value base on base.filing_id = bf.id and base.tag_id = bt.id and base.ddate = c.period_end
                                    and base.qtrs = case c.grain when 'I' then 0 when 'Q' then 1 else 4 end and base.dim_id = d.id
                 join fsn.tag lt on lt.tag = bt.tag
-                join fsn.filing lf on lf.company_id = c.company_id and lf.accepted > bf.accepted and lf.id <> bf.id
+                join fsn.filing lf on lf.company_id = c.company_id and row(coalesce((select min(o.accepted) from fsn.filing o where right(lf.form, 2) = '/A' and o.company_id = lf.company_id and o.form = left(lf.form, -2) and o.period = lf.period), lf.accepted), lf.accepted) > row(coalesce((select min(o.accepted) from fsn.filing o where right(bf.form, 2) = '/A' and o.company_id = bf.company_id and o.form = left(bf.form, -2) and o.period = bf.period), bf.accepted), bf.accepted) and lf.id <> bf.id
                                   and lf.form ~ '^(10-K|10-Q|20-F|40-F)'
                 join fsn.value later on later.filing_id = lf.id and later.tag_id = lt.id and later.ddate = base.ddate
                                     and later.qtrs = base.qtrs and later.uom = base.uom and later.dim_id = base.dim_id
                                     and later.coreg = base.coreg
-                where later.value is distinct from base.value
+                where later.value is distinct from base.value and not (base.value = later.value or coalesce(not (false) and later.dcml > -32767 and later.dcml < 32767 and abs(base.value - later.value) <= least(0.5 * (coalesce(0, 0) + 1), 1.5) * power(10::numeric, -later.dcml), false))
             )
         ) then 'stale_restated'::text
         else 'valid'::text

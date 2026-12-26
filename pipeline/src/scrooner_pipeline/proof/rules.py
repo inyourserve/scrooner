@@ -106,8 +106,8 @@ def _computed_source(shown: Any) -> bool:
     return bool(getattr(shown, "computed_source", False))
 
 
-def _amendment_superseded(shown: Any) -> bool:
-    return bool(getattr(shown, "amendment_superseded", False))
+def _amendment_place(shown: Any) -> bool:
+    return bool(getattr(shown, "amendment_reordered", False))
 
 
 def _rounding_reprint(shown: Any) -> bool:
@@ -330,7 +330,7 @@ RULES: dict[str, Rule] = {
         # v22 (2026-11-16): the FIRST rule-scoped changes
         Rule(
             "component_sum_authority",
-            3,
+            4,
             legacy_version=1,
             applies=_component_sum,
             owners=(
@@ -341,7 +341,9 @@ RULES: dict[str, Rule] = {
             note="v2: a filing's column is read with the cell's own parts when the filing's era part is not printed "
             "there (TMO total_debt Dec-2020). v3 (2026-11-29): a part absent from a filing's column is no zero when the "
             "column prints the line under another tag the map names a component of the concept in some era (IBM Q3-2020 "
-            "10-Q prints Dec-2019 long-term debt as LongTermDebtNoncurrent; its 8,797M ST borrowings was judged the total)",
+            "10-Q prints Dec-2019 long-term debt as LongTermDebtNoncurrent; its 8,797M ST borrowings was judged the total). "
+            "v4 (2026-12-26): the filings are ordered by the shared selector (an amendment in its original's place, X233) and a "
+            "sum that only re-rounds an earlier print is read from that print (X237)",
         ),
         # 2026-12-25 (AES / MKTX quarter cells, floor unchanged): four new rules own the new verdict paths
         Rule(
@@ -354,13 +356,13 @@ RULES: dict[str, Rule] = {
             "comes from the filing of its longer year-to-date (AES dividends Q2, MKTX Q4 2016)",
         ),
         Rule(
-            "superseded_amendment",
+            "amendment_place",
             1,
             legacy_version=0,
-            applies=_amendment_superseded,
-            owners=("common/authority.py:superseded_amendment",),
-            note="v1 (X233, AIFC inventory and PPE 2016): a 10-Q/A filed after the annual report of a later period is "
-            "not a later print of the year-end column",
+            applies=_amendment_place,
+            owners=("common/authority.py:filing_places",),
+            note="v1 (X233, AIFC inventory and PPE 2016): an amendment takes its original filing's place in the order, "
+            "not its own filing date",
         ),
         Rule(
             "rounding_reprint",
@@ -370,6 +372,7 @@ RULES: dict[str, Rule] = {
             owners=(
                 "common/authority.py:precise_print",
                 "common/authority.py:rounding_tolerance",
+                "common/authority.py:same_print",
             ),
             note="v1 (decision 12 precision, XXI total_liabilities 2025-12-31): a later print that differs only within "
             "its own XBRL decimals (footed total: up to 1.5 units) does not replace the finer earlier print",
@@ -421,8 +424,8 @@ RULES: dict[str, Rule] = {
             "(2026-11-23, resolver .90): load_shown calls the authority_tag_sum and authority_copy_role helpers; the cells "
             "whose verdict can change are selected by those two rules. v4 (2026-11-28): load_shown applies rule "
             "authority_tag_sum only when the source tags sum to the shown value (authority_tag_sum v2 selects the cells). v5 (2026-11-29): load_shown vetoes an absent-part zero when the "
-            "column prints the part's line under a renamed component tag (component_sum_authority v3 selects the cells). v6 (2026-12-05): load_shown passes the period's NCI parts to authority_skips (authority_copy_role v3 selects the cells). v7 (2026-12-25): load_shown reads source fact periods and takes derived / accession from derived_and_source (computed_quarter_source v1 selects the cells). v8 (2026-12-26): load_shown sets Shown.amendment_superseded "
-            "(superseded_amendment v1 selects the cells) and Shown.rounding_reprint (rounding_reprint v1)",
+            "column prints the part's line under a renamed component tag (component_sum_authority v3 selects the cells). v6 (2026-12-05): load_shown passes the period's NCI parts to authority_skips (authority_copy_role v3 selects the cells). v7 (2026-12-25): load_shown reads source fact periods and takes derived / accession from derived_and_source (computed_quarter_source v1 selects the cells). v8 (2026-12-26): load_shown sets Shown.amendment_reordered "
+            "(amendment_place v1 selects the cells) and Shown.rounding_reprint (rounding_reprint v1)",
         ),
         # close-out 2026-11-23 (resolver .90): cells decided by a filing read but left open by the proof
         Rule(

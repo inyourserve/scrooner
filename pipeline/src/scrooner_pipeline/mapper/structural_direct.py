@@ -26,7 +26,7 @@ import os
 import re
 from collections import defaultdict
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -34,11 +34,15 @@ from typing import Any
 
 import psycopg
 
-from scrooner_pipeline.common.periodic_forms import ANNUAL_FORMS_ALL
 from scrooner_pipeline.common.authority import (
     face_column_eligible,
     latest_eligible,
-    superseded_amendment,
+    Place,
+    filing_places,
+    load_face_indexes,
+    order_key,
+    original_form,
+    original_order_sql,
 )
 from scrooner_pipeline.common import filer_xbrl_errors as fxe
 from scrooner_pipeline.common.per_share_guard import (
@@ -406,6 +410,11 @@ def _core_period_hits(
         return {(a, t, p) for a, t, p in cur.fetchall()}
 
 
+def _claim_places(meta: dict) -> dict:
+    """The shared selector's order of the claim filings (common/authority.filing_places)."""
+    return filing_places({a: (m[2], m[3], m[1]) for a, m in meta.items()})
+
+
 def pick_claim(
     claims: list[sl.Claim],
     meta: dict[str, tuple[str | None, date | None, str, date | None]],
@@ -416,12 +425,13 @@ def pick_claim(
     (face_column_eligible) compete, the latest filed wins (ties to the lower accession). meta: accession ->
     (filing key, filed, form, period_of_report). Unknown filing: not eligible (no evidence it prints the column)."""
     elig: dict[str, date | None] = {}
+    place = _claim_places(meta)
     for c in claims:
         m = meta.get(c.accession)
         if m is None:
             continue
         if face_column_eligible(m[2], m[3], end, ptype):
-            elig[c.accession] = m[1]
+            elig[c.accession] = place.get(c.accession)
     best = latest_eligible(elig)
     if best is None:
         return None
@@ -438,6 +448,7 @@ def pick_stated(
     Its evidence is its own quote and locator: among the stated claims of a known filing that carry both, the latest
     filed wins (latest_eligible, ties to the lower accession). Pure."""
     elig: dict[str, date | None] = {}
+    place = _claim_places(meta)
     for c in claims:
         m = meta.get(c.accession)
         if (
@@ -446,7 +457,7 @@ def pick_stated(
             and (c.quote or "").strip()
             and (c.locator or "").strip()
         ):
-            elig[c.accession] = m[1]
+            elig[c.accession] = place.get(c.accession)
     best = latest_eligible(elig)
     return next((c for c in claims if c.accession == best), None)
 
@@ -881,8 +892,12 @@ def restated_later(c: dict, r: dict, filed: dict) -> bool:
     """Authority v2 (founder): a copy from a STRICTLY LATER filing than the resolver's is that filing's restated or
     recast column (ABT 2016 operating income, NVDA dividends_per_share after the 2021 split) and stays served, unless
     it differs by scale, sign or zero, which no restatement explains (STX dividends_per_share 2,770,000). Pure."""
-    of, nf = filed.get(c.get("_accession")), r.get("filed")
-    return bool(of and nf and of > nf) and shape(c["value"], r["value"]) == "other"
+    of = filed.get(c.get("_accession"))
+    nf = filed.get(r.get("accession")) or r.get("filed")
+    return (
+        bool(of and nf and order_key(of) > order_key(nf))
+        and shape(c["value"], r["value"]) == "other"
+    )
 
 
 def enforce_resolver(
@@ -1416,6 +1431,9 @@ def direct_cells(
             }
         )
     apply_authoritative_copy(conn, cells, meta, stats)
+    stats["precise_kept"] = keep_precise_cells(
+        conn, company_id, cells, meta, stats, periods
+    )
     stats["served"] = len(cells)
     stats["no_claim_row"] = unclaimed(rows, cells, periods, concept_info)
     return cells, stats
@@ -1486,6 +1504,62 @@ def apply_authoritative_copy(conn, cells: list[dict], meta: dict, stats: dict) -
     stats["restated"] = done
 
 
+def keep_precise_cells(
+    conn: psycopg.Connection,
+    company_id: int,
+    cells: list[dict],
+    meta: dict,
+    stats: dict,
+    periods: dict[int, tuple[date, date, str]],
+) -> int:
+    """Decision 12 precision for resolver cells, by the shared selector (FaceIndex.precise_filing): a cell read from a
+    print that only re-rounds an earlier filing's figures takes that filing's, and its claim value moves with it."""
+    todo = [c for c in cells if c.get("_restate") and c["period_id"] in periods]
+    if not todo:
+        return 0
+    face = load_face_indexes(conn, [company_id])[company_id]
+    n = 0
+    for c in todo:
+        keys = c["_restate"][5]
+        tags = [t for t, _d, _s in keys]
+        start, end, ptype = periods[c["period_id"]]
+        fine = face.precise_filing(tags, c["_accession"], start, end, ptype)
+        if fine is None:
+            continue
+        got = conn.execute(
+            "select t.tag, v.id, v.value, f.id, f.filed from fsn.value v join fsn.tag t on t.id = v.tag_id "
+            "join fsn.filing f on f.id = v.filing_id where f.accession = %s and t.tag = any(%s) and v.dim_id = 0 "
+            "and v.coreg = '' and v.iprx = 0 and v.value is not null and v.qtrs = %s and v.ddate between %s and %s",
+            (fine, tags, c["_restate"][3], end - timedelta(days=16), end + timedelta(days=16)),
+        ).fetchall()
+        by_tag = {t: (vid, val, fid, fd) for t, vid, val, fid, fd in got}
+        if set(by_tag) != set(tags):
+            continue
+        sign = 1 if len(keys) > 1 else (-1 if c["value"] < 0 else 1)
+        value = (
+            sum(s * by_tag[t][1] for t, _d, s in keys)
+            if len(keys) > 1
+            else sign * abs(by_tag[tags[0]][1])
+        )
+        _vid, _val, fid, fd = by_tag[tags[0]]
+        meta.setdefault(fine, (-fid, fd, None, None))
+        for r in stats.get("resolver_values", []):
+            if (r["canonical_concept_id"], r["period_id"]) == (c["canonical_concept_id"], c["period_id"]):
+                r.update(value=value, accession=fine, filed=meta[fine][1])
+        c.update(
+            value=value,
+            value_source="fsn_xbrl",
+            source_fact_ids=[],
+            source_value_ids=sorted(by_tag[t][0] for t in tags),
+            serve_note=f"precise print of {fine} ({c['_accession']} only re-rounds it); {c['serve_note']}",
+            _filing_id=meta[fine][0],
+            _accession=fine,
+            _filed=meta[fine][1],
+        )
+        n += 1
+    return n
+
+
 def _another_element(tag_era: dict, direct: dict) -> bool:
     """The tag-era cell reads no element the resolver claim reads: not a restated column of the claimed line. EPD FY2020:
     the resolver claims 'Depreciation, amortization and accretion' 2,071.9M; the FY2022 10-K's narrower 'Depreciation and
@@ -1514,7 +1588,7 @@ def apply_direct(
     accs = sorted(
         {c["_accession"] for c in [*have.values(), *direct] if c.get("_accession")}
     )
-    filed: dict[str, date | None] = {}
+    filed: dict[str, Any] = {}
     meta: dict[str, tuple] = {}  # accession -> (form, period_of_report)
     if accs:
         with conn.cursor() as cur:
@@ -1532,6 +1606,20 @@ def apply_direct(
     for d in direct:
         if d.get("_accession") and d.get("_filed"):
             filed.setdefault(d["_accession"], d["_filed"])
+    # the shared selector's order (X233): an amendment stands in its original filing's place
+    amended = sorted(a for a, (form, _por) in meta.items() if original_form(form))
+    if amended:
+        with conn.cursor() as cur:
+            cur.execute(
+                "select a.accession_number, "
+                + original_order_sql(
+                    "a", "core.filing", "filing_date", "period_of_report"
+                )
+                + " from core.filing a where a.accession_number = any(%s)",
+                (amended,),
+            )
+            for acc, base in cur.fetchall():
+                filed[acc] = Place((base, filed[acc]))
     stats["_filed_by_accession"] = filed
     use: list[dict] = []
     kept: list[dict] = []
@@ -1539,20 +1627,14 @@ def apply_direct(
         k = (d["canonical_concept_id"], d["period_id"])
         old = have.get(k)
         if old is not None and old.get("_accession"):
-            of, nf = filed.get(old["_accession"]), d.get("_filed")
-            oform, opor = meta.get(old["_accession"], (None, None))
-            dform, dpor = meta.get(d.get("_accession"), (None, None))
-            # X233: a 10-Q/A filed after a later period's annual report is no later print of the year-end
-            stale = dform in ANNUAL_FORMS_ALL and superseded_amendment(
-                oform, opor, of, [(dpor, nf)]
-            )
+            of = filed.get(old["_accession"])
+            nf = filed.get(d.get("_accession")) or d.get("_filed")
             # a later copy off by scale, sign or zero is no restatement (restated_later): the resolver cell wins (STX
             # dividends_per_share FY2022: the FY2024 10-K's 2,770,000 copy lost to the own 10-K's 2.77, resolver .91)
             if (
                 of
                 and nf
-                and of > nf
-                and not stale
+                and order_key(of) > order_key(nf)
                 and not _another_element(old, d)
                 and shape(old["value"], d["value"]) == "other"
             ):

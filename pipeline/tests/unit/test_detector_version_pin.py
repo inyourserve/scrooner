@@ -120,19 +120,21 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # 2026-12-26 (X233, rule superseded_amendment): re-pinned at the same floor. The changed verdicts are the new rule's
 # (legacy_version 0; it owns superseded_amendment); outside the owner, only the FaceIndex.statement_filing refactor that
 # calls it, Shown.amendment_superseded and its one assignment in shown.py.
+# 2026-12-26 (one path, same branch): rule renamed amendment_place (every amendment takes its original's place); the
+# proof's order, its component sums and FaceIndex read the shared selector. Same floor.
 # 2026-12-26 (rule rounding_reprint, same branch): re-pinned at the same floor. The changed verdicts are the new rule's
 # (legacy_version 0; it owns precise_print and rounding_tolerance); outside the owners, the value/decimals the FaceIndex
 # loads, FaceIndex.rounding_kept, and the Shown flag with its assignment in shown.py.
-PINNED_HASH = "c2ba5f5e696d2b3000a96244b2a98f8721e348e27bf6b6ee2d4196b574ad3b3d"
+PINNED_HASH = "bce9a18a49397345c45dca835fab53514f40e104fae5c67b78bbfb30c347ed98"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "rounding_reprint": (
         1,
-        "3db6eb3064ea5f2e3dcc1e8681d391e127beb5e23d13d50ecac8791e41d66f4d",
+        "b3565d1efca29c385ff5b976692dcca6a7fb0169c591b89f5c4279650407b75c",
     ),
-    "superseded_amendment": (
+    "amendment_place": (
         1,
-        "13dac1d6464367877c461da4d1294837231532c0c588e0fcfae3e867410df765",
+        "3543f058b75b7c838754a22a86dacb3651c7058f62a39de836604a83c8ac7ba4",
     ),
     "filer_calc_omits_face_line": (
         1,
@@ -195,12 +197,12 @@ RULE_PINS = {
         "4ac1940ff6c942d8b4227374b56001d624883f5dc3a62704a2b9da9ee5fed0e0",
     ),
     "component_sum_authority": (
-        3,
-        "749f4d585ca3f87988255c6e2fc9720f404403f8192015a983e7480ea6eef2f7",
+        4,
+        "604c144126f257cdbc6ca3122a7e7e7557da628c9994bbc9c0711806c1c38176",
     ),
     "resolver_beats_combined": (
         8,
-        "1c129e841f723423b03e6cc9930a05ab935f0c52e784067057612df4c9315027",
+        "4f19dd212ff79d273f255c2f1e0c4d576ae34e467e61ea5de85b37efa1f5f383",
     ),
     "authority_tag_sum": (
         2,
@@ -253,7 +255,7 @@ RULE_PINS = {
 # left ~460 PROVEN cells reported as missing proof, open shown 1,485 -> 1,648, values unchanged).
 RULE_VERSIONS = {
     "rounding_reprint": 1,
-    "superseded_amendment": 1,
+    "amendment_place": 1,
     "prior_quarter_vintage": 1,
     "equity_statement_column": 1,
     "quarter_from_ytd": 1,
@@ -278,7 +280,7 @@ RULE_VERSIONS = {
     "filer_calc_omits_face_line": 1,
     "perimeter": 3,
     "identities": 1,
-    "component_sum_authority": 3,
+    "component_sum_authority": 4,
     "resolver_beats_combined": 8,
     "authority_tag_sum": 2,
     "authority_copy_role": 3,

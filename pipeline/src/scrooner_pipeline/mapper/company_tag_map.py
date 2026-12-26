@@ -51,6 +51,9 @@ import structlog
 
 from scrooner_pipeline.common.company_filings import HAS_FACT, core_filings_cte
 from scrooner_pipeline.common.authority import (
+    as_place,
+    filing_places,
+    order_key,
     FaceIndex,
     face_column_eligible,
     absent_part_is_zero,
@@ -348,7 +351,7 @@ def _load_fact_vintages(
                 form=first[11],
             )
         )
-    return out
+    return _by_place(out, face)
 
 
 def _merge_predecessor_facts(conn, company_id, tags, out) -> None:
@@ -498,7 +501,7 @@ def _load_fsn_vintages(
         if not face_column_eligible(form, fperiod, mend, mtype):
             continue  # a filing speaks for a period only where it prints that column (authority v2)
         grouped[(tag, match[0], fid)].append(
-            (vid, ddate, Decimal(value), fid, acc, accepted, on_face, fperiod)
+            (vid, ddate, Decimal(value), fid, acc, accepted, on_face, fperiod, form)
         )
     for (tag, pid, _), same in sorted(
         grouped.items(),
@@ -523,8 +526,26 @@ def _load_fsn_vintages(
                 source="fsn_xbrl",
                 on_face=on_face,
                 por=first[7],
+                form=first[8],
             )
         )
+    return _by_place(out)
+
+
+def _by_place(out: dict, face: FaceIndex | None = None) -> dict:
+    """Each print list latest first in the shared selector's order."""
+    for by_period in out.values():
+        for pid, prints in by_period.items():
+            if len(prints) > 1:
+                place = _places_of(dict(enumerate(prints)), face)
+                by_period[pid] = [
+                    prints[i]
+                    for i in sorted(
+                        range(len(prints)),
+                        key=lambda i: (order_key(place.get(i)), -i),
+                        reverse=True,
+                    )
+                ]
     return out
 
 
@@ -1014,11 +1035,40 @@ TIE_REASONS = {
 }
 
 
+def _precise_parts(
+    comps: list, by_part: list[dict], best, face: FaceIndex | None, span: tuple | None
+) -> list:
+    """The sum's parts from filing `best`, or from the earlier filing whose finer prints `best` only re-rounds
+    (common/authority FaceIndex.precise_filing)."""
+    prints = [p[best] for p in by_part]
+    if face is not None and span is not None:
+        fine = face.precise_filing(
+            [str(row.tag) for row, _ in comps], prints[0].accession, *span
+        )
+        found = [
+            next((v for v in p.values() if v.accession == fine), None) for p in by_part
+        ]
+        if fine and all(found):
+            prints = found
+    return [(row, v) for (row, _), v in zip(comps, prints)]
+
+
+def _places_of(prints: dict, face: FaceIndex | None = None) -> dict:
+    """key -> the selector's order of one part's prints (an amendment stands in its original's place, the original
+    looked up among all the company's filings)."""
+    known = dict(face.filed_dates()) if face is not None else {}
+    mine = {("print", k): (v.form, v.por, v.filed) for k, v in prints.items()}
+    place = filing_places(known | mine)
+    return {k: place.get(("print", k)) for k in prints}
+
+
 def _one_filing_parts(
     comps: list[tuple[MapRow, Fact]],
     vintages: dict[tuple[str | None, str | None], dict[int, list[Fact]]],
     period_id: int,
     statement_accession: str | None = None,
+    face: FaceIndex | None = None,
+    span: tuple | None = None,
 ) -> list[tuple[MapRow, Fact]] | None:
     """All parts of one sum from ONE filing: the statement filing when it prints every part (common/authority
     FaceIndex.statement_filing), else the newest filing that prints every one of them (never a restated part next
@@ -1042,12 +1092,10 @@ def _one_filing_parts(
         ),
         None,
     )
-    best = latest_complete_filing(
-        [{fid: v.filed for fid, v in prints.items()} for prints in by_filing], prefer
-    )
+    best = latest_complete_filing([_places_of(p, face) for p in by_filing], prefer)
     if best is None:
         return None
-    return [(row, prints[best]) for (row, _), prints in zip(comps, by_filing)]
+    return _precise_parts(comps, by_filing, best, face, span)
 
 
 def _single_source_parts(
@@ -1055,6 +1103,8 @@ def _single_source_parts(
     fsn_vintages: dict[tuple[str | None, str | None], dict[int, list[Fact]]],
     period_id: int,
     statement_accession: str | None = None,
+    face: FaceIndex | None = None,
+    span: tuple | None = None,
 ) -> list[tuple[MapRow, Fact]] | None:
     """A sum with a custom (fsn_xbrl) part reads EVERY part from ONE filing's own XBRL: the latest face-column-
     eligible filing that prints every part (common/authority.latest_complete_filing), never the filing the custom
@@ -1073,12 +1123,11 @@ def _single_source_parts(
             return None
         by_part.append(prints)
     best = latest_complete_filing(
-        [{acc: v.filed for acc, v in prints.items()} for prints in by_part],
-        statement_accession,
+        [_places_of(p, face) for p in by_part], statement_accession
     )
     if best is None:
         return None
-    return [(row, prints[best]) for (row, _), prints in zip(comps, by_part)]
+    return _precise_parts(comps, by_part, best, face, span)
 
 
 def _proof_grain(start: date, end: date, ptype: str) -> str:
@@ -1485,10 +1534,11 @@ def build_cells(
         if face is not None and key[1] in periods and pstmt in STATEMENT_CODE:
             pstart, pend, ptype_ = periods[key[1]]
             sf = face.statement_filing(STATEMENT_CODE[pstmt], pstart, pend, ptype_)
+        span = periods[key[1]] if periods and key[1] in periods else None
         if len({f.source for _, f in c}) > 1:
-            c = _single_source_parts(c, fsn_vintages, key[1], sf) or c
+            c = _single_source_parts(c, fsn_vintages, key[1], sf, face, span) or c
         if len({f.filing_id for _, f in c}) > 1:
-            c = _one_filing_parts(c, vintages, key[1], sf) or c
+            c = _one_filing_parts(c, vintages, key[1], sf, face, span) or c
         zero_notes: list[str] = []
         if zero_rows:
             zstart, zend, ztype = periods[key[1]]
@@ -2057,10 +2107,11 @@ def one_cell_per_key(
 
         def rank(i: int) -> tuple:
             c = cells[i]
-            f = c.get("_filed") or filed.get(c.get("_accession") or "")
+            f = filed.get(c.get("_accession") or "") or c.get("_filed")
+            later = as_place(f) if f else ()
             return (
                 1 if _is_derived(c) else 0,
-                -(f.toordinal() if isinstance(f, date) else 0),
+                tuple(-d.toordinal() for d in later) or (0, 0),
                 0 if c.get("_structural_direct") else 1,
                 str(c.get("_accession") or "~"),
                 i,

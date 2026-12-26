@@ -19,6 +19,8 @@ from typing import Any
 import psycopg
 
 from scrooner_pipeline.common.authority import (
+    filing_places,
+    order_key,
     FaceIndex,
     face_column_eligible,
     load_face_indexes,
@@ -399,7 +401,7 @@ def component_sum_authority_by_era(
     for w in wins:
         if prefer is not None and w[0] == prefer:
             return w
-    return max(wins, key=lambda w: (filed.get(w[0]) or date.min, w[0]))
+    return max(wins, key=lambda w: (order_key(filed.get(w[0])), w[0]))
 
 
 def _grain(
@@ -450,6 +452,7 @@ def _periodic_copies(
     auth: dict[tuple[str, int], set[tuple[str, str]]] = defaultdict(set)
     filed: dict[str, date | None] = {}
     por_of: dict[str, date | None] = {}
+    form_of: dict[str, str] = {}
     vals_by_acc: dict[str, list[Decimal]] = defaultdict(list)
     with conn.cursor() as cur:
         cur.execute(
@@ -500,6 +503,7 @@ def _periodic_copies(
             out[(name, pid)].append((acc, Decimal(value), tag))
             filed[acc] = fdate
             por_of[acc] = por
+            form_of[acc] = form
             if is_auth:
                 auth[(name, pid)].add((acc, tag))
             vals_by_acc[acc].append(Decimal(value))
@@ -508,6 +512,12 @@ def _periodic_copies(
     from scrooner_pipeline.common.presentation_scale import presentation_scale
 
     scale_by = {a: presentation_scale(vs) for a, vs in vals_by_acc.items()}
+    # the order the shared selector uses: an amendment stands in its original filing's place (X233)
+    known = face.filed_dates() if face is not None else {}
+    place = filing_places(
+        known | {a: (form_of[a], por_of[a], d) for a, d in filed.items()}
+    )
+    filed = {a: place.get(a) for a in filed}
     return out, auth, filed, por_of, scale_by
 
 
@@ -1020,7 +1030,7 @@ def load_shown(
             a
             for a, ts in flagged.items()
             if a == newest
-            or (filed_by.get(a) or date.min) >= (filed_by.get(newest) or date.min)
+            or order_key(filed_by.get(a)) >= order_key(filed_by.get(newest))
             or ts & flagged[newest]
         }
         if not flagged:
@@ -1088,6 +1098,21 @@ def load_shown(
                     )
                 ),
             )
+            # decision 12 precision: a winner whose parts only re-round one earlier filing's is read from that filing
+            if win is not None and (
+                fine := face.precise_filing(
+                    [t for _s, t in claim.parts], win[0], start, end, ptype
+                )
+            ):
+                win = (
+                    component_sum_authority(
+                        [c for c in comp_copies if c[0] == fine],
+                        tuple((s, t) for s, t in claim.parts),
+                        filed_by,
+                        fine,
+                    )
+                    or win
+                )
             disagreeing = []
             auth_accs = set()
             if win is not None:
@@ -1152,7 +1177,7 @@ def load_shown(
                 source_fact_ids=tuple(sorted(f for f in (src or []))),
                 is_derived=derived,
                 computed_source=source_moved,
-                amendment_superseded=amended,
+                amendment_reordered=amended,
                 rounding_reprint=reprinted,
                 presentation_scale=scale,
                 copies_disagree=tuple(disagreeing) or None,

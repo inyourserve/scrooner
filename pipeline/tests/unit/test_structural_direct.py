@@ -229,7 +229,13 @@ def test_note_fact_serves_with_no_map_row_and_lineage_is_the_filing(
         # the authoritative copy: the authority gate at the write point holds a cell citing any other (hard rule)
         fid = w.core_fact(ACC1, "InvestmentIncomeNet", "1234", auth=True)
         _csv(tmp_path, _row(ACC1, "1234"), monkeypatch=monkeypatch)
+        judged, keep = [], sd.keep_precise_cells
+        monkeypatch.setattr(
+            sd, "keep_precise_cells", lambda *a: judged.append(a) or keep(*a)
+        )
         cells, st = w.cells()
+        # every served cell goes through the shared selector's precision read (X237)
+        assert len(judged) == 1 and st["precise_kept"] == 0
         (c,) = cells
         assert (c["canonical_concept_id"], c["period_id"], c["value"]) == (
             w.cc["sd_inc"],
@@ -1064,21 +1070,41 @@ def test_a_later_filings_other_element_is_no_restated_column_of_the_claimed_line
 
 
 class _MetaConn(_FiledConn):
-    """apply_direct's filing read with form and period_of_report: accession -> (filed, form, period_of_report)."""
+    """apply_direct's filing reads: accession -> (filed, form, period_of_report), and for an amendment the filing date of
+    its original (the shared selector's place, X233)."""
+
+    def __init__(self, filed, originals=None):
+        super().__init__(filed)
+        self.originals = originals or {}
 
     def cursor(self):
         cur = super().cursor()
-        meta = self.filed
+        meta, originals = self.filed, self.originals
 
-        def execute(_sql, params):
-            cur.rows = [(a, *meta[a]) for a in params[0] if a in meta]
+        def execute(sql, params):
+            cur.rows = (
+                [(a, originals.get(a, meta[a][0])) for a in params[0]]
+                if "coalesce(" in sql
+                else [(a, *meta[a]) for a in params[0] if a in meta]
+            )
 
         cur.execute = execute
         return cur
 
 
-def test_a_10qa_filed_after_the_later_10k_does_not_keep_its_stale_year_end_aifc_2016():
-    """X233, AIFC: the tag-era cell reads 16,291K from the Q3-2017 10-Q/A filed after the FY2017 10-K that recast it."""
+@pytest.mark.parametrize(
+    "form, por, original_filed, served",
+    [
+        # AIFC: the Q3-2017 10-Q/A filed 2018-11 takes the 2017-11 10-Q's place, before the 10-K that recast
+        ("10-Q/A", date(2017, 9, 30), date(2017, 11, 14), 1119000),
+        # the same for a 10-K/A of the year before, filed after the later 10-K
+        ("10-K/A", date(2016, 12, 31), date(2017, 4, 14), 1119000),
+        ("10-Q", date(2018, 9, 30), None, 16291000),  # an original filed later does win
+        ("10-Q/A", date(2018, 9, 30), date(2018, 11, 1), 16291000),  # its original is the later one too
+    ],
+)
+def test_an_amendment_takes_its_originals_place_aifc_2016(form, por, original_filed, served):
+    """X233: the tag-era cell reads 16,291K from a filing accepted after the FY2017 10-K that recast it."""
     k17, qa = "0001683168-18-001663", "0001683168-18-003377"
     key = {"canonical_concept_id": 1, "period_id": 2}
     direct = {
@@ -1087,20 +1113,17 @@ def test_a_10qa_filed_after_the_later_10k_does_not_keep_its_stale_year_end_aifc_
         "_accession": k17,
         "_filed": date(2018, 6, 12),
     }
-    for form, por, served in (
-        ("10-Q/A", date(2017, 9, 30), Decimal(1119000)),
-        ("10-Q", date(2018, 9, 30), Decimal(16291000)),
-    ):
-        conn = _MetaConn(
-            {
-                k17: (date(2018, 6, 12), "10-K", date(2017, 12, 31)),
-                qa: (date(2018, 11, 13), form, por),
-            }
-        )
-        later = {**key, "value": Decimal(16291000), "_accession": qa}
-        cells, stats = [later], {"held": [], "blanks": []}
-        sd.apply_direct(conn, cells, stats, [dict(direct)])
-        assert [c["value"] for c in cells] == [served], form
+    conn = _MetaConn(
+        {
+            k17: (date(2018, 6, 12), "10-K", date(2017, 12, 31)),
+            qa: (date(2018, 11, 13), form, por),
+        },
+        {qa: original_filed} if original_filed else {},
+    )
+    later = {**key, "value": Decimal(16291000), "_accession": qa}
+    cells, stats = [later], {"held": [], "blanks": []}
+    sd.apply_direct(conn, cells, stats, [dict(direct)])
+    assert [c["value"] for c in cells] == [Decimal(served)]
 
 
 def test_the_segregated_total_tagged_as_cash_in_a_later_10q_loses_to_the_cash_line_ax_2022():
