@@ -1320,6 +1320,83 @@ def apply_other_income_split(rows, filings, notefacts):
     return rows
 
 
+_II_ELEMENT = lambda t: bool(t) and ((PURE_II.match(t) and not NET_II.match(t)) or t == 'InvestmentIncomeInterestAndDividend')
+
+
+COMBINED_II_ELEMENTS = ('InterestAndOtherIncome', 'InterestAndOtherNet', 'InterestAndOtherIncomeExpenseNet', 'InterestAndDividendIncomeOperating')   # an element that names interest AND other: never proof of interest only
+
+
+def apply_interest_split_step(rows, filings=(), notefacts=None):
+    """X218 (Dhairya ruling 2026-12-25; consistent with X214, a pure source replaces a combined line, and the TKR ruling, other
+    income is the non-interest lines between OI and pretax): registry order for other_income_expense_net. When the filing splits
+    interest income out of the printed combined line (note or face) and pretax - OI + IE - II ties to that split, the formula
+    step goes ahead of the printed combined line, badged INTEREST_SPLIT_BADGE; with no split the printed line stays, badged
+    COMBINED_INTEREST_BADGE. Two inputs: (a) a line already split (flag interest_split): value unchanged, the badge names the
+    step; (b) a line served or held whole as combined beside an interest_income cell the same filing serves from another element:
+    served ex-interest (never over a reviewed filing read; never when interest expense is only a note fact, which would sit
+    inside the line unsplit). For (b) the interest income must be inside the line: the line's label says interest or other (never
+    'Gain on sale of business', HUM FY2015), and the face prints neither that element nor that amount (HUM FY2015/FY2021 'Investment
+    income' is a revenue line); without the filing's face only a label naming interest is enough. Runs last: the badge is judged on
+    the cells as served."""
+    from scrooner_pipeline.mapper import cell_rules
+    F = {f['a']: f for f in filings}
+    by = {(r.get('ticker'), str(r.get('cik')), str(r['period_end']), r['data_point']): r for r in rows if (r.get('column') or 'own') == 'own'}
+    for r in rows:
+        if r['data_point'] != 'other_income_expense_net': continue
+        flags = [x for x in (r.get('flags') or '').split(';') if x]
+        # the earlier label of the combined step (reviewed reads carry it)
+        flags = [cell_rules.COMBINED_INTEREST_BADGE if x == 'combined:interest income' else x for x in flags]
+        r['flags'] = ';'.join(flags)
+        if (r.get('column') or 'own') != 'own' or r['status'] not in ('mapped', 'component_sum', 'combined'): continue
+        key = (r.get('ticker'), str(r.get('cik')), str(r['period_end']))
+        pt, oi, ie, ii = (by.get(key + (k,)) for k in ('income_before_tax', 'operating_income', 'interest_expense', 'interest_income'))
+        val = lambda x: D(x['value']) if x is not None and x.get('status') in ('mapped', 'component_sum') and x.get('value') not in (None, '') else None
+        if val(pt) is None or val(oi) is None: continue
+        iev = val(ie) if val(ie) is not None else (D(0) if ie is None or ie.get('status') == 'not_presented' else None)
+        if iev is None: continue
+        parts = _split_parts((r.get('nodes') or '').split(' | why')[0].strip())
+        m = [re.match(r'^(-?)(\w+)=(-?[\d.]+) \[([^\]]+)\]$', p.strip()) for p in parts]
+        if not m or not all(m): continue
+        if 'interest_split' in flags:
+            inc = [D(x.group(3)) for x in m[1:] if x.group(1) and _II_ELEMENT(x.group(2))]
+            v = val(r)
+            if len(inc) != 1 or not inc[0] or v is None: continue
+            if abs(val(pt) - val(oi) + abs(iev) - abs(inc[0]) - v) > tol(val(pt), val(oi), iev, inc[0], v): continue
+        else:
+            label = _combined_line_label(r)
+            if not (cell_rules.COMBINED_INTEREST_BADGE in flags or (r['status'] == 'combined' and cell_rules.names_interest(label))): continue
+            if len(m) != 1 or 'filing_read' in flags or val(ii) is None or not val(ii): continue
+            if ii.get('accession') != r['accession'] or pt.get('accession') != r['accession'] or oi.get('accession') != r['accession']: continue
+            if val(ie) is not None and '[NOTE]' in (ie.get('nodes') or ''): continue
+            line, ii_nodes = m[0], [re.match(r'^-?(\w+)(?:\[[^\]]*\])?=', p.strip()) for p in _split_parts((ii.get('nodes') or '').split(' | why')[0].strip())]
+            if len(ii_nodes) != 1 or not ii_nodes[0] or not _II_ELEMENT(ii_nodes[0].group(1)) or ii_nodes[0].group(1) == line.group(2): continue
+            fact = D(line.group(3))
+            if notefacts:
+                # Ritwik 2026-12-26 (WMS FY2026): the interest amount must be interest only. The same amount also tagged with a combined
+                # 'interest and other' element (WMS 25,000,000 = InterestIncomeOther and InterestAndOtherIncome, a round note figure) is not shown
+                # to be interest only: the printed line stays, badged combined
+                nf = note_facts(notefacts.get(r['accession']))
+                if any(nf.get((t, 4)) is not None and abs(D(str(nf[(t, 4)]))) == abs(val(ii)) for t in COMBINED_II_ELEMENTS): continue
+            if not (cell_rules.names_interest(label) or re.search(r'(?i)\bother\b', label)): continue
+            if r['accession'] in F:
+                if any(l['tag'] == ii_nodes[0].group(1) or (l['val'] is not None and abs(l['val']) == abs(val(ii))) for l in face(parse(F[r['accession']])[0], 'IS')): continue
+            elif not cell_rules.names_interest(label): continue
+            served = val(r)
+            shown = served if served is not None else fact
+            got = cell_rules.split_from_combined_line(val(pt), val(oi), iev, val(ii), shown, tol(val(pt), val(oi), iev, val(ii), shown))
+            if got is None or (served is not None and got[1] != 1): continue   # a served line's sign is proven; the split never flips it
+            v, sign = got
+            signed = got[1] * shown
+            sg = '' if signed == fact else '-'
+            amt = abs(val(ii))
+            ii_tag = ii_nodes[0].group(1)
+            r.update(status='component_sum', value=v, tags=f"{line.group(2)}+{ii_tag}",
+                     nodes=f"{sg}{line.group(2)}={line.group(3)} [{line.group(4)}]; -{ii_tag}={standard_inputs._plain(amt)} [NOTE]",
+                     why=f"X218: '{label}' holds interest income, which this filing splits out ({ii_tag}); pretax - OI + IE - II ties to the line less that part (ruling 2026-12-25)")
+        r['flags'] = ';'.join([x for x in flags if x != cell_rules.COMBINED_INTEREST_BADGE and not x.startswith('derived:')] + [cell_rules.INTEREST_SPLIT_BADGE])
+    return rows
+
+
 FY_W = re.compile(r"first 10-K \((\d{10}-\d{2}-\d{6})\), and that 10-K's FY-(\d) column")
 VALUED = ('mapped', 'component_sum', 'derived', 'combined')
 
@@ -2861,7 +2938,7 @@ def apply_combined_working_capital_change(rows):
 #     (X130): never when the same filing's interest_income row serves that element.
 #   dividends_paid: a combined row flagged dividends_incl_preferred whose first node is the printed PaymentsOfDividends financing
 #     line is served as that line (the preferred node is evidence only).
-# The only_combined flags are dropped and the registry's combined step is the flag (other income: 'combined:interest income';
+# The only_combined flags are dropped and the registry's combined step is the flag (other income: 'combined:includes interest income';
 # dividends: combined:<printed label>).
 _OI_BAND_LB = re.compile(r'\binterest\b.*\bother\b|\bother\b.*\binterest\b', re.I)
 _ONE_LINE = re.compile(r'^(-?)(\w+)=(-?[\d.]+) \[(R\d+\.htm(?::\d+)?)\]$')
@@ -3863,6 +3940,7 @@ if __name__ == '__main__':
     rows = apply_interest_incurred_hold(rows, filings)   # X213 (.113)
     rows = apply_bridge_vintage(rows, filings, compfacts)   # X198 (.113): after every pass that changes a bridge cell
     rows = flag_bridge_mixed_vintage(rows)   # X199
+    rows = apply_interest_split_step(rows, filings, notefacts)   # X218: last, over the served cells
     for r in rows:
         if str(r.get('accession', '')).startswith('BEFORE:'): r['accession'] = ''   # a year no 10-K covers and no later column printed
     keys = ['ticker', 'cik', 'accession', 'period_end', 'data_point', 'status', 'tags', 'value', 'r_page', 'nodes', 'why', 'source', 'calc_check', 'flags']
