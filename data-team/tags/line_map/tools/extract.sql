@@ -101,5 +101,12 @@ select fl.cik::text cik, fl.filer_cik::text fcik, fl.accession a, fl.period::tex
   where v.dim_id<>0 and coalesce(v.coreg,'')='' and v.iprx=0 and v.qtrs=0 and v.value is not null
     and v.ddate between fl.period - interval '400 days' and fl.period + interval '20 days'
     and d.segments ~ '^[A-Za-z0-9_]+=[^;=|~]+;$'
-    and t.tag ~* '(royalt|futurerevenue|revenueinterest|revenueparticipation|saleoffuture|salesoffuture)') notes
+    and t.tag ~* '(royalt|futurerevenue|revenueinterest|revenueparticipation|saleoffuture|salesoffuture)') notes,
+ -- every instant fact of a balance-sheet line tag, dimensioned or not: 'tag|ddate|value' (value empty when dimensioned or co-registrant).
+ -- total_debt reads a line with NO fact of any kind at a date as a printed dash (zero), and a line with only such facts as hidden (held).
+ (select string_agg(concat_ws('|',x.tag,x.ddate::text,x.value),'~')
+   from (select distinct t.tag, v.ddate, case when v.dim_id=0 and coalesce(v.coreg,'')='' then v.value::text else '' end as value
+           from (select distinct tag_id from ln where ln.filing_id=fl.id and ln.stmt='BS') g
+           join fsn.value v on v.filing_id=fl.id and v.tag_id=g.tag_id join fsn.tag t on t.id=v.tag_id
+          where v.qtrs=0 and v.value is not null and v.ddate between fl.period - interval '400 days' and fl.period + interval '20 days') x) facts
 from fl;

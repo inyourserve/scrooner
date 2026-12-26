@@ -56,6 +56,7 @@ def assemble(outdir):
         if r.get('ties'): f['ties'] = r['ties']   # X164: the column totals checks
         if 'dims' in r: f['dims'] = r['dims'] or ''   # single-member facts of value-less face lines; the key says the extract carries them (total_debt holds without it)
         if 'notes' in r: f['notes'] = r['notes'] or ''   # royalty liability member facts beside a face value (total_debt holds a royalty column without it)
+        if 'facts' in r: f['facts'] = r['facts'] or ''   # every instant fact of a BS line tag: tells a printed dash from a hidden (member-only) value
         if r.get('acc'): f['acc'] = r['acc']   # acceptance time: the order of prints
         if r.get('rfoot'): f['rfoot'] = r['rfoot']   # X228: columns footnoted as restated
         filings.append(f)
