@@ -17,7 +17,7 @@ DEBT = re.compile(r'^(ShortTermBorrowings|OtherShortTermBorrowings|CommercialPap
                   r'LongTermDebtAndCapitalLeaseObligations\w*|DebtAndCapitalLeaseObligations|DebtCurrentAndFinanceLease\w*|LongTermDebtAndFinanceLease\w*|'
                   r'ShortTermBankLoansAndNotesPayable|NotesPayable\w*|LongTermNotesPayable\w*|LinesOfCreditCurrent|LineOfCredit|LongTermLineOfCredit\w*|LoansPayable\w*|'
                   r'SeniorNotes\w*|ConvertibleNotesPayable\w*|ConvertibleDebt\w*|ConvertibleLongTermNotesPayable|SecuredDebt\w*|UnsecuredDebt\w*|OtherLongTermDebt\w*|'
-                  r'SubordinatedDebt\w*|DebtLongtermAndShorttermCombinedAmount|UnsecuredLongTermDebt|SecuredLongTermDebt|LongTermNotesAndLoans|LongTermLoansPayable|ShortTermNonBankLoansAndNotesPayable|OtherBorrowings|BankBorrowings|FederalHomeLoanBankAdvances\w*|AdvancesFromFederalHomeLoanBanks|AdvancesFederalHomeLoanBank|LongTermFederalHomeLoanBankAdvances\w*|WarehouseAgreementBorrowings|'
+                  r'SubordinatedDebt\w*|OtherSecuredFinancings|JuniorSubordinated\w*|DebtLongtermAndShorttermCombinedAmount|UnsecuredLongTermDebt|SecuredLongTermDebt|LongTermNotesAndLoans|LongTermLoansPayable|ShortTermNonBankLoansAndNotesPayable|OtherBorrowings|BankBorrowings|FederalHomeLoanBankAdvances\w*|AdvancesFromFederalHomeLoanBanks|AdvancesFederalHomeLoanBank|LongTermFederalHomeLoanBankAdvances\w*|WarehouseAgreementBorrowings|'
                   r'FinanceLeaseLiability\w*|CapitalLeaseObligations\w*|DebtInstrumentCarryingAmount|LongTermDebtFairValue|'
                   r'SaleLeasebackTransactionAmountDueUnderFinancingArrangement)$')   # population audit 2026-12-21: FDBC 'FHLB advances' (AdvancesFederalHomeLoanBank), CPSS 'Warehouse lines of credit'; ASC 840 failed sale-leaseback financing (TMUS 'Tower obligations'; perimeter definition 2026-11-17)
 CURRENT_DEBT = {'ShortTermBorrowings', 'OtherShortTermBorrowings', 'CommercialPaper', 'DebtCurrent', 'LongTermDebtCurrent', 'LongTermDebtAndCapitalLeaseObligationsCurrent',
@@ -71,6 +71,35 @@ def d23_tie(arcs, col_vals, claimed):
             if sum((col_vals[c] * w for c, w in ch), D(0)) == tv:
                 return f"D23 tie: {t} {tv} = " + ' + '.join(f'{c} {col_vals[c]}' for c, _ in ch) + ' (calc group ' + str(grp) + ', no lease component)'
     return None
+# class A of the 2026-12-26 sample (10 of 15 wrong): a us-gaap element outside DEBT on a liability line the filer itself labels a borrowing
+# ('Senior Notes, net' SeniorLongTermNotes, 'Term loans, net' MediumtermNotesNoncurrent, 'Loans and notes payable' NotesAndLoansPayable,
+# 'Non-recourse debt' NonRecourseDebt, 'Securitized debt obligations' BeneficialInterest). The statement's own label decides, not the
+# element. Totals, capitalization captions, interest, derivatives and netted-off issuance costs are not borrowings.
+FACE_BORROWING_LB = re.compile(r'(?i)\b(debt|borrowings?|notes? payable|loans? payable|commercial paper|term loans?|senior notes|bonds payable|subordinated (notes|debentures))\b')
+LABEL_NOISE = re.compile(r'(?i)\([^)]*\)|,?\s*(net of|less)\b[^,;]*\b(discounts?|premiums?|costs?|fees|portion|maturities)\b')
+NOT_BORROWING_LB = re.compile(r'(?i)\b(total|equity|capitali[sz]ation|interest|accrued|derivatives?|swaps?|hedg\w*|receivable|deferred|issuance|extinguishment|doubtful|bad debt|'
+                              r'not yet purchased|securities sold|guarantee\w*|commitments?|conversion|warrants?|operating|deposits?|held for sale)\b')
+NOT_BORROWING_TAG = re.compile(r'^(AccountsPayable|Accrued|OtherAccrued|OtherLiabilities|Liabilities|Deferred|ContractWithCustomer|Employee|Taxes|Dividends|Interest|AssetRetirement|Derivative|'
+                               r'CommitmentsAndContingencies|MinorityInterest|OperatingLease|OffBalanceSheet|Capitalization)|Equity|Receivable|FairValue|Issuance|Securities(Loaned|Sold)|ComprehensiveIncome|DebtSecurities|AvailableForSale|HeldToMaturity|Unamortized|Discount')
+
+
+def face_borrowing(l):
+    """A us-gaap liability line whose own label names a borrowing (the element is outside DEBT)."""
+    lb = LABEL_NOISE.sub(' ', l['lb'])
+    return bool(not l['custom'] and FACE_BORROWING_LB.search(lb) and not NOT_BORROWING_LB.search(lb) and not NOT_BORROWING_TAG.search(l['tag'])
+                and not AFFIL.match(l['tag']) and not REPO.match(l['tag']))
+
+
+BY_LABEL = 'face liability line the filing labels a borrowing'
+
+
+def current_by_label(nodes):
+    """A node claimed by its label (face_borrowing) that is a current debt line, by its element or its own words."""
+    return any(why.startswith(BY_LABEL) and (re.search(r'Current(?!And)', t) and 'Noncurrent' not in t
+               or re.search(r'(?i)(?<!non)(?<!non-)\bcurrent\b|short.term', why) and not re.search(r'(?i)non-?current|(net of|less|excluding) current', why))
+               for t, _, _, why in nodes)
+
+
 def operating_lease_line(lb, facts):
     """X160 (BKTI 2022, population audit 2026-12-21): a face line labelled as a lease liability that names neither finance nor capital, in a
     filing with no finance/capital lease fact in the column, is the operating lease liability; operating leases are not debt (doc 02 perimeter:
@@ -111,6 +140,8 @@ def run(filings, vals, flloc):
                 cand.append((l, 'custom line, debt label' + ('' if LABEL_DEBT.search(l['lb']) else f" (under header '{header}')")))
             elif FIN_OBL_LB.search(NOTE_REF_LB.sub(' ', l['lb'])) and not NOT_FIN_OBL_LB.search(l['lb']) and l['val'] is not None:
                 cand.append((l, f"D24: face liability line labelled as a finance/capital lease or financing obligation ('{l['lb']}')"))
+            elif a_ln < l['ln'] < e_ln and l['val'] is not None and face_borrowing(l):
+                cand.append((l, f"{BY_LABEL} ('{l['lb']}')"))
         # a debt total whose calc children include fed funds purchased / repos (COF 'Total other debt'): its other children
         # replace it when every child is printed on the face; when the repo part is not printed separately, the line is combined
         onbs0 = {l['tag']: l for l in lines if l['val'] is not None}
@@ -283,7 +314,9 @@ def run(filings, vals, flloc):
             # and other'), unless a calc arc places it inside a claimed line; (b) pre-842 build-to-suit 'finance lease obligations' are
             # financing obligations like capital leases: added when the filing has no ASC 842 finance lease (FinanceLeaseLiability)
             nt = {t for t, *_ in nodes}
-            if 'LongTermDebtNoncurrent' in nt and not nt & CURRENT_DEBT and vv[col].get('LongTermDebtCurrent') and not any(c == 'LongTermDebtCurrent' for p in tags for g in arcs.get(p, {}).values() for c, _ in g):
+            # a current debt line claimed by its label ('Current maturities of long-term debt' NotesAndLoansPayableCurrent) already holds the
+            # current portion: the note's LongTermDebtCurrent beside it would count it twice
+            if 'LongTermDebtNoncurrent' in nt and not nt & CURRENT_DEBT and not current_by_label(nodes) and vv[col].get('LongTermDebtCurrent') and not any(c == 'LongTermDebtCurrent' for p in tags for g in arcs.get(p, {}).values() for c, _ in g):
                 nodes.append(('LongTermDebtCurrent', vv[col]['LongTermDebtCurrent'], 'NOTE', 'current portion of long-term debt printed inside a non-debt line: debt wherever it sits (ruling 2026-11-16)'))
             if not any(t.startswith('FinanceLeaseLiability') for t in nt) and not fl and not on_face_lease:
                 for t in ('FinanceLeaseObligationsCurrent', 'FinanceLeaseObligationsNoncurrent'):
