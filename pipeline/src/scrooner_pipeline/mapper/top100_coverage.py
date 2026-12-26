@@ -38,6 +38,7 @@ from __future__ import annotations
 import csv
 import re
 from collections import Counter, defaultdict
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -45,8 +46,9 @@ from functools import lru_cache
 from itertools import islice, product
 from pathlib import Path
 from typing import Any
-from collections.abc import Collection, Mapping
 
+from scrooner_pipeline.certification import display_cert as dc
+from scrooner_pipeline.certification.cert_state import company_states, pass_coverage
 from scrooner_pipeline.certification.display_cert import (
     HIDE_FAMILY,
     TEMP_EQUITY_TAGS,
@@ -61,32 +63,31 @@ from scrooner_pipeline.certification.display_cert import (
 from scrooner_pipeline.common import instance_facts
 from scrooner_pipeline.common import redeemable_common as rcom
 from scrooner_pipeline.common import reporting_currency as rcur
-from scrooner_pipeline.common.per_share_guard import (
-    FILER_SCALE_REASON,
-    filer_scale_error,
-)
 from scrooner_pipeline.common.company_filings import (
     company_filings,
     core_filings_cte,
     fsn_filings_cte,
 )
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
+from scrooner_pipeline.common.per_share_guard import (
+    FILER_SCALE_REASON,
+    filer_scale_error,
+)
 from scrooner_pipeline.common.verifier_verdicts import (
     CERT_REGISTRY,  # noqa: F401 -- re-exported: certified_guard reads it from here
 )
-from scrooner_pipeline.certification import display_cert as dc
-from scrooner_pipeline.certification.cert_state import company_states, pass_coverage
 from scrooner_pipeline.mapper import cell_rules as cr
 from scrooner_pipeline.mapper import comparative_guard as cg
+from scrooner_pipeline.mapper import docmap_loader as dl
+from scrooner_pipeline.mapper import gap_reasons as gr
 from scrooner_pipeline.mapper import hide_audit as ha
 from scrooner_pipeline.mapper import resolver_files as rf
 from scrooner_pipeline.mapper import split_basis
-from scrooner_pipeline.mapper import docmap_loader as dl
-from scrooner_pipeline.mapper import gap_reasons as gr
 from scrooner_pipeline.mapper import structural_loader as sl
 from scrooner_pipeline.mapper.note_report_lookup import load_lookup
-from scrooner_pipeline.proof.prove import DETECTOR_VERSION, unit_class
+from scrooner_pipeline.proof.filing_signs import CLASS_SUM_BADGE, CLASS_SUM_WHY
 from scrooner_pipeline.proof.fsn import fsn_ddate
+from scrooner_pipeline.proof.prove import DETECTOR_VERSION, unit_class
 from scrooner_pipeline.proof.rules import TEXT_NOT_STORED, row_is_current, stale_rules
 
 CLASSES = ("PROVEN", "REASON", "DERIVED", "HELD", "DISAGREE", "UNCHECKED", "BLANK")
@@ -799,6 +800,11 @@ def stale_summary(rows: list[dict[str, Any]]) -> dict[str, int]:
     return dict(out.most_common())
 
 
+def _class_total_tied(checks: Any) -> bool:
+    """The proof tied a share class sum to an all-class total the filing prints at the period date."""
+    return ((checks or {}).get("share_class_total") or {}).get("status") == "pass"
+
+
 def cls_is_value(svalue: Any, verdict: str | None) -> bool:
     """Parts are listed for a cell that serves a value with a proof row."""
     return svalue is not None and verdict is not None
@@ -1061,6 +1067,8 @@ def _with_stated_why(proof: tuple) -> tuple:
         for key in ("stated_zero", "text_stated"):
             if (checks.get(key) or {}).get("why") == TEXT_NOT_STORED:
                 return (proof[0], TEXT_NOT_STORED, *proof[2:])
+        if (checks.get("share_class_total") or {}).get("why") == CLASS_SUM_WHY:
+            return (proof[0], CLASS_SUM_WHY, *proof[2:])
     return proof
 
 
@@ -1630,6 +1638,7 @@ def build_rows(
                         "docmap_status": dm["status"],
                         "parts": parts,
                         "_parts_blank": parts_blank,
+                        "_class_total_tied": _class_total_tied(pchecks),
                         "_stale_rules": srules if code == PROOF_STALE else None,
                         "_before_first_filing": yp["before_first"],
                         "_comparative_only": yp["comparative_only"],
@@ -2945,16 +2954,18 @@ def attach_badges(
             r["reason"] = f"shown value fits no registry step: {r['_badge_issue']}"
 
 
-CLASS_SUM_BADGE = "derived:sum(class shares outstanding)"
-
-
 def demote_untied_class_sums(rows: list[dict[str, Any]]) -> None:
     """Ritwik and Dhairya 2026-12-26: a share count summed across classes is PROVEN only when it ties to an all-class total
     printed at the period date. A cell badged CLASS_SUM_BADGE is a sum because the resolver read no such total (with one it
     serves the total itself), so it is DERIVED, still shown, with the badge. The cover count is dated after the balance sheet:
-    it may support a sum, it neither proves nor rejects one. Pure, in place."""
+    it may support a sum, it neither proves nor rejects one. The proof leaves such a sum UNCHECKED with CLASS_SUM_WHY; a
+    PROVEN row from before that rule is demoted the same way. Pure, in place."""
     for r in rows:
-        if r.get("class") == "PROVEN" and r.get("_badge") == CLASS_SUM_BADGE:
+        if r.get("_badge") == CLASS_SUM_BADGE and (
+            r.get("class") == "PROVEN"
+            and not r.get("_class_total_tied")
+            or (r.get("class"), r.get("reason_code")) == ("UNCHECKED", CLASS_SUM_WHY)
+        ):
             r["class"], r["reason_code"] = "DERIVED", DERIVED_CODE
             r["reason"] = (
                 "sum of the printed class counts; no printed all-class total to tie it to"
@@ -4677,6 +4688,7 @@ def build_quarter_rows(
                         "_quarter_instant": inst,
                         "_proof_name": pname or sname or "",
                         "_checks": pchecks or {},
+                        "_class_total_tied": _class_total_tied(pchecks),
                         "_family": sfam,
                         "_canonical_fact_id": sfid,
                         "_sector": sector,

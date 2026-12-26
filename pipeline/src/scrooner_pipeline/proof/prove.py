@@ -45,9 +45,12 @@ from scrooner_pipeline.common.redeemable_common import (
 from scrooner_pipeline.common.tag_aliases import with_aliases
 from scrooner_pipeline.proof.dims import find_value_dim, split_part
 from scrooner_pipeline.proof.filing_signs import (
+    CLASS_SUM_BADGE,
+    CLASS_SUM_WHY,
     filing_signs,
     printed_total,
     share_class_signs,
+    share_class_total,
 )
 from scrooner_pipeline.proof.fsn import FilingStructure, NumValue, PreLine, fsn_ddate
 from scrooner_pipeline.proof.rules import RULES_KEY, TEXT_NOT_STORED, rules_used
@@ -1368,9 +1371,11 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
         return p
     read = tuple(b for _t, b, _v in values)
     # a share count has no calc arc: a sum of disjoint classes is all-positive (share_class_signs), anything else unsigned
-    signs = filing_signs(structure, shown.data_point_name, read) or share_class_signs(
-        shown.data_point_name, values
-    )
+    signs = filing_signs(structure, shown.data_point_name, read)
+    class_sum = False
+    if not signs:
+        signs = share_class_signs(shown.data_point_name, values)
+        class_sum = bool(signs)
     unsigned = sorted({t for t, b, v in values if v != 0 and b not in signs})
     for f, (_t, b, v) in zip(found, values):
         f["sign"] = signs.get(b, 1 if v == 0 else None)
@@ -1404,6 +1409,26 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
             "status": "n/a" if unsigned else "pass",
             "signs": signs,
             **({"unsigned": unsigned} if unsigned else {}),
+        }
+    if class_sum:
+        printed = share_class_total(structure, ddate, total, dcmls)
+        if printed is None:
+            why = CLASS_SUM_WHY
+            if shown.value != total:
+                why = f"the disjoint share classes add to {total}, not the shown {shown.value}"
+            p.checks["share_class_total"] = {
+                "status": "n/a",
+                "why": why,
+                "sum": str(total),
+                **({"badge": CLASS_SUM_BADGE} if why == CLASS_SUM_WHY else {}),
+            }
+            p.position_tag = "+".join(t for _s, t in claim.parts)
+            p.reason_text = why
+            return p
+        p.checks["share_class_total"] = {
+            "status": "pass",
+            "tag": printed[0],
+            "value": str(printed[1]),
         }
     p.position_tag = "+".join(t for _s, t in claim.parts)
     p.checks["period_length"] = {"status": "pass", "qtrs": qtrs}

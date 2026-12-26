@@ -177,6 +177,7 @@ RULES: dict[str, Rule] = {
                 "proof/filing_signs.py:filing_signs",
                 "proof/filing_signs.py:printed_total",
                 "proof/filing_signs.py:share_class_signs",
+                "proof/filing_signs.py:share_class_total",
             ),
             note="v2 (2026-11-22): every part is read from the filing the shown value comes from; a structure of "
             "another accession leaves the cell UNCHECKED (parts_not_in_the_shown_filing), never a cross-vintage "

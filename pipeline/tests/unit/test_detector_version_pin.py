@@ -140,7 +140,9 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # 2026-12-26 (merge of the temporary-equity branch with X244/X252): the combined tree; same floor. prove_component is main's
 # v6 plus the FACE_LABEL_PART branch, which only face_label_count claims reach, so component_parts stays v6.
 # 2026-12-26 (Ritwik: share class sums): same floor; new filing_signs.share_class_signs, owned by rule component_parts v7.
-PINNED_HASH = "290a9123bfc50f743144ba9f07e797e6ee7c16a6e384a36a120952798d708042"
+# 2026-12-26 (Ritwik: an untied share class sum is never PROVEN): same floor, same unreleased component_parts v7.
+# 2026-12-26 (Ritwik: an untied share class sum is never PROVEN): same floor, same unreleased component_parts v7.
+PINNED_HASH = "d8da51a468a5e41f89c4514e3cf1e6af20c830ae28eecb1bf5dfc79cd5f2c1db"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "face_label_count": (
@@ -209,7 +211,7 @@ RULE_PINS = {
     ),
     "component_parts": (
         7,
-        "4bf465bb9bf33b7849a14419c502bfadae603cc856627a2459a42c995683e609",
+        "8572019dbd41c7917220b5df0661431aea208cd1c7ed57acc97730faac00d0bb",
     ),
     "non_interest_band": (
         1,

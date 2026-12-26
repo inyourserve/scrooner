@@ -18,6 +18,7 @@ prove.untied_parents catches that where the part's parent total is printed and n
 from __future__ import annotations
 
 import re
+from datetime import date
 from decimal import Decimal
 from itertools import combinations
 
@@ -285,6 +286,32 @@ _ONE_CLASS = re.compile(
     r"(?:Common|Capital|Ordinary)?(?:Stock|Shares)?Class(?P<letter>[A-Z])(?:Common|Capital|Ordinary)?(?:Stock|Shares)?"
 )
 _TEMP_PARTS = ("TemporaryEquitySharesOutstanding", "TemporaryEquitySharesFaceLabel")
+
+
+# Ritwik 2026-12-26: a sum of disjoint classes adds up to the shown value by construction, so it is never PROVEN by itself:
+# only a tie to an all-class total the filing prints at the period date proves it. Otherwise it is UNCHECKED, shown DERIVED
+CLASS_SUM_WHY = "derived: sum of disjoint share classes, no printed all-class total"
+CLASS_SUM_BADGE = "derived:sum(class shares outstanding)"
+# undimensioned share facts of a statement; never the later-dated cover (dei:EntityCommonStockSharesOutstanding)
+_ALL_CLASS_TOTALS = ("CommonStockSharesOutstanding", "SharesOutstanding")
+
+
+def share_class_total(
+    st: FilingStructure, ddate: date, total: Decimal, dcmls: list[int | None]
+) -> tuple[str, Decimal, int | None] | None:
+    """(tag, value, decimals) of the all-class count the filing states at `ddate` that the class sum `total` ties to,
+    within the half unit of each part's and the total's own printed precision; None when it states none."""
+    for tag in _ALL_CLASS_TOTALS:
+        for v in st.num.get((tag, ddate, 0), []):
+            if not v.uom.upper().startswith("SHARES"):
+                continue
+            slack = sum(
+                (Decimal("0.5") * Decimal(10) ** -d for d in [*dcmls, v.dcml] if d),
+                Decimal(0),
+            )
+            if abs(v.value - total) <= slack:
+                return tag, v.value, v.dcml
+    return None
 
 
 def share_class_signs(
