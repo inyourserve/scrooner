@@ -141,7 +141,7 @@ RULES: dict[str, Rule] = {
         # reading itself is compared by content (runner.result_moved), so a dry run is not rewritten by a version bump
         Rule(
             "independent_reading",
-            4,
+            5,
             legacy_version=0,
             check_keys=("independent_reading_decided",),
             applies=_never,
