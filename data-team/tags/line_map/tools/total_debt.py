@@ -111,7 +111,7 @@ def vie_debt(lb):
 
 
 def vie_badge(labels):
-    """The resolver flag that badges a total holding VIE / securitization or build-to-suit / failed sale-leaseback lines (metrics/registry.badge_for reads it)."""
+    """The resolver flag that badges a total holding VIE / securitization, build-to-suit / failed sale-leaseback or related-party lines (metrics/registry.badge_for reads it)."""
     names = list(dict.fromkeys(' '.join(PARENS.sub(' ', x).split()).rstrip(' :,') for x in labels))
     return 'perimeter:includes ' + ' + '.join(names).replace('%', '%25').replace(';', '%3B').replace(',', '%2C')
 
@@ -125,10 +125,28 @@ def bts_slb_debt(lb):
     return bool(BTS_SLB_LB.search(lb)) and not NOT_FIN_OBL_LB.search(lb)
 
 
-# X239: a custom liability line 'note payable' / 'loan payable' (singular, outside LABEL_DEBT) to a related party is a borrowing
-# (0000721748-17-000095: secured note to an affiliate at 8% 1,146,860 and unsecured related-party note 20,000, both in its Total Debt)
-RELATED_NOTE_LB = re.compile(r'(?i)\b(note|loan) payable\b')
-RELATED_PARTY_LB = re.compile(r'(?i)related[- ]part(y|ies)|affiliates?\b|stockholders?\b|shareholders?\b|officers?\b|directors?\b')
+# X239 (doc 02 perimeter; Dhairya ruling 2026-12-26): a related-party note or loan is debt whether or not it bears interest, SPAC sponsor
+# promissory notes and working-capital loans included (GIX 'Related party loan' 100,000; HCIC 'Promissory note - related party' 16,000,
+# both non-interest-bearing sponsor notes). Related-party trade payables, accruals and due-to balances with no note or loan stay out. The
+# line's own label decides, whatever the element; the total is badged with the line.
+RELATED_NOTE_LB = re.compile(r'(?i)\b(notes?|loans?)\b')
+RELATED_PARTY_LB = re.compile(r'(?i)(?<!non)(?<!non-)\b(related[- ]part(y|ies)|affiliates?|stockholders?|shareholders?|officers?|directors?|sponsors?|founders?)\b')
+NOT_RELATED_NOTE_LB = re.compile(r'(?i)\b(receivables?|due from|accounts payable|accrued|interest (payable|expense|due|on)|operating|deferred|derivatives?|warrants?|commitments?|guarantee\w*)\b')
+NOT_RELATED_NOTE_TAG = re.compile(r'InterestPayable|Accrued|Receivable|AccountsPayable|OperatingLease')
+FOOTNOTE_LB = re.compile(r'(?i)\b(see )?notes? \d+\w*')   # 'Due to related party - see Note 4' names a footnote, not a note
+
+
+def related_note(l):
+    """A liability line whose label names a note or loan of a related party."""
+    lb = FOOTNOTE_LB.sub(' ', NOTE_REF_LB.sub(' ', l['lb']))
+    return bool(RELATED_NOTE_LB.search(lb) and RELATED_PARTY_LB.search(lb) and not NOT_RELATED_NOTE_LB.search(lb)
+                and not NOT_RELATED_NOTE_TAG.search(l['tag']))
+
+
+def related_party_debt(lb, part_tag):
+    """A claimed debt node that is related-party: its line label says so, or its value sits under a related-party member."""
+    lb = re.sub(r'(?i)\((includ|net of)[^)]*\)', ' ', NOTE_REF_LB.sub(' ', lb))
+    return bool(RELATED_PARTY_LB.search(lb) or re.search(r'=(?!\w*Non)\w*RelatedPart', part_tag))
 
 
 def perimeter_flags(flags):
@@ -181,8 +199,8 @@ def run(filings, vals, flloc):
                 cand.append((l, 'debt from affiliates/related parties: the own label names debt'))   # TMUS 'Long-term debt to affiliates'
             elif l['custom'] and (LABEL_DEBT.search(l['lb']) or LABEL_DEBT.search(header)) and not re.search(r'(?i)interest|operating', l['lb'] + ' ' + l['tag']):
                 cand.append((l, 'custom line, debt label' + ('' if LABEL_DEBT.search(l['lb']) else f" (under header '{header}')")))
-            elif l['custom'] and RELATED_NOTE_LB.search(l['lb']) and RELATED_PARTY_LB.search(l['lb']) and not re.search(r'(?i)interest|operating|receivable', l['lb'] + ' ' + l['tag']):
-                cand.append((l, 'custom line, note or loan payable to a related party'))
+            elif related_note(l):
+                cand.append((l, f"X239: note or loan of a related party ('{l['lb']}')"))
             elif FIN_OBL_LB.search(NOTE_REF_LB.sub(' ', l['lb'])) and not NOT_FIN_OBL_LB.search(l['lb']) and l['val'] is not None:
                 cand.append((l, f"D24: face liability line labelled as a finance/capital lease or financing obligation ('{l['lb']}')"))
             elif a_ln < l['ln'] < e_ln and l['val'] is not None and face_borrowing(l):
@@ -240,7 +258,7 @@ def run(filings, vals, flloc):
             for l, why in cand:
                 v = l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
                 parts = []
-                if v is None and l['ln'] < e_ln and l['tag'] not in by_member and (DEBT.match(l['tag']) or LABEL_DEBT.search(NET_OF_DEBT_COSTS.sub('', l['lb'])) or vie_debt(l['lb'])):
+                if v is None and l['ln'] < e_ln and l['tag'] not in by_member and (DEBT.match(l['tag']) or LABEL_DEBT.search(NET_OF_DEBT_COSTS.sub('', l['lb'])) or vie_debt(l['lb']) or related_note(l)):
                     parts = member_parts(dims, presented, l['tag'], col)
                 if v is None and not parts:
                     if l['tag'] not in by_member: flags.append(f"{l['tag']} has no value in this column")
@@ -394,8 +412,8 @@ def run(filings, vals, flloc):
                     if vv[col].get(t): nodes.append((t, vv[col][t], 'NOTE', 'pre-842 build-to-suit finance lease obligation: a financing obligation (ruling 2026-11-16)'))
             total = sum((v for _, v, *_ in nodes), D(0))
             face_lb = {f"BS R{l['rep']}:{l['ln']}": l['lb'] for l, _ in cand}
-            vie = [face_lb[loc_] for _, _, loc_, _ in nodes if loc_ in face_lb and (vie_debt(face_lb[loc_]) or bts_slb_debt(face_lb[loc_]))]
-            if vie: flags.append(vie_badge(vie))
+            badged = [face_lb[loc_] for t, _, loc_, _ in nodes if loc_ in face_lb and (vie_debt(face_lb[loc_]) or bts_slb_debt(face_lb[loc_]) or related_party_debt(face_lb[loc_], t))]
+            if badged: flags.append(vie_badge(badged))
             # X208 (population audit 2026-12-21, SUPN FY2015: convertible notes 7,085 served beside 'Non-recourse liability related to
             # sale of future royalties' 497 + 30,031): whether a sale of future royalties is debt is not decided (ASC 470-10-25 books
             # it as debt, the registry total_debt perimeter does not name it), so a sum without it is never served: combined (open)

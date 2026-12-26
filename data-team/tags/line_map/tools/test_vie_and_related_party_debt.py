@@ -89,3 +89,37 @@ def test_the_same_line_labelled_a_plain_lease_liability_stays_out():
 def test_operating_or_deferred_build_to_suit_lines_are_not_debt():
     for lb in ('Operating lease liabilities, including build-to-suit', 'Deferred rent on build-to-suit leases', 'Operating lease liability'):
         assert not total_debt.bts_slb_debt(lb), lb
+
+
+def test_gix_sponsor_loan_under_a_custom_element_is_debt_and_badged():
+    r = _col('GIX', '2025-12-31')   # 0% sponsor promissory note, face 'Related party loan', gix_RelatedPartyLoan
+    assert D(r['value']) == D('100000') and r['tags'] == 'RelatedPartyLoan'
+    assert r['flags'] == 'perimeter:includes Related party loan'
+    row = dict(decision=r['status'], flags=r['flags'], nodes=r['parts'])
+    assert reg.badge_for('total_debt', 'general', row) == 'perimeter:includes Related party loan'
+
+
+def test_hcic_member_only_sponsor_note_is_debt_and_badged():
+    r = _col('HCIC', '2025-12-31')   # NotesPayableCurrent only under the Related Party member
+    assert D(r['value']) == D('16000') and r['flags'] == 'perimeter:includes Promissory note - related party'
+
+
+def test_an_interest_free_label_does_not_drop_a_related_party_note():
+    lines = FX['GIX']['lines'].replace('Related party loan', 'Non-interest bearing loan from sponsor')
+    assert D(_col('GIX', '2025-12-31', lines=lines)['value']) == D('100000')
+
+
+def test_related_party_lines_without_a_note_or_loan_stay_out():
+    for lb in ('Due to related party', 'Advances from related party', 'Accounts payable - related party', 'Accrued expenses - related party',
+               'Accrued interest on related party loan', 'Interest payable - sponsor notes', 'Due to affiliate (Note 5)',
+               'Due to related party - see Note 4', 'Loan from non-related party', 'Notes receivable - related party'):
+        assert not total_debt.related_note(dict(lb=lb, tag='X')), lb
+    for lb in ('Promissory note \u2013 Sponsor', 'Working capital loan - related party', 'Loans from director', 'Note payable (related party)'):
+        assert total_debt.related_note(dict(lb=lb, tag='X')), lb
+
+
+def test_member_only_sponsor_note_under_an_element_outside_the_debt_list():
+    f = FX['HCIC']
+    r = _col('HCIC', '2025-12-31', lines=f['lines'].replace('NotesPayableCurrent', 'SponsorPromissoryNote'),
+             dims=f['dims'].replace('NotesPayableCurrent', 'SponsorPromissoryNote'))
+    assert D(r['value']) == D('16000') and r['flags'] == 'perimeter:includes Promissory note - related party'
