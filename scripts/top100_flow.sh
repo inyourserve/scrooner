@@ -15,13 +15,39 @@ IDS=${1:?ids}; TAG=${2:?tag}
 REPO=$(cd "$(dirname "$0")/.." && pwd); S=$REPO/.runs/top100_flow; mkdir -p $S
 W=$S/wt-$TAG; O=$S/run_$TAG; rm -rf $O; mkdir -p $O
 cd $REPO
+# Never leave a company blank (2026-12-25, run 51832376152: the export refused after the rewrite; 28 companies had display
+# rows pointing at deleted canonical_fact rows and 0 rows in analytics.shown_cell, which fails closed on a gone fact). The
+# chain's steps are separate processes and cannot share a transaction, so: (1) whatever the export can refuse is checked
+# before the first write (--preflight), and (2) $DIRTY exists from before a canonical_fact write until an export with
+# --write-display-state has succeeded; any exit that finds it rebuilds the display state, and if that fails too, queues a
+# proof_only re-run of the company with the orchestrator. The orchestrator reads the same marker after a killed flow.
+DIRTY=$O/facts_dirty
+rebuild_display() {
+  [ -f $DIRTY ] || return 0
+  echo "canonical_fact was written and the display state not yet rebuilt: rebuilding for $IDS"
+  mkdir -p $O/coverage_recovery
+  local t
+  for t in 1 2; do
+    PYTHONPATH=pipeline/src $PY pipeline/scripts/top100_coverage.py $O/coverage_recovery --write-display-state --company-ids $IDS ${RANK_SRC[@]} > $O/coverage_recovery.txt 2>&1 && { rm -f $DIRTY; echo "display state rebuilt for $IDS"; return 0; }
+  done
+  tail -3 $O/coverage_recovery.txt
+  if PYTHONPATH=pipeline/src $PY -m scrooner_pipeline.orchestrator.display_rebuild --company-ids $IDS > $O/display_rebuild.txt 2>&1; then echo "DISPLAY_REBUILD_QUEUED $IDS"
+  else tail -3 $O/display_rebuild.txt; echo "DISPLAY_REBUILD_NOT_QUEUED $IDS: company may be blank until it is re-run"; fi
+}
+on_exit() {
+  rebuild_display
+  # Mac mode: every exit, clean or failed, removes this run's own worktree (and only it)
+  [ -z "$CI_MODE" ] && { cd $REPO && git worktree remove --force $W 2>/dev/null; git worktree prune 2>/dev/null; }
+}
+# a signal becomes an exit, so the EXIT trap also runs on a cancel or a stage timeout (TERM first, then KILL)
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+trap on_exit EXIT
 [ -z "$CI_MODE" ] && {
 # disk floor (Dhairya 2026-11-14): a full disk hangs a process silently, so a run waits while free space on the
 # volume is under FREE_FLOOR_GB (default 8) and never starts a worktree below it
 FLOOR=${FREE_FLOOR_GB:-8}
 while [ "$(df -g $S | awk 'NR==2{print $4}')" -lt "$FLOOR" ]; do echo "$(date -u +%H:%MZ) $TAG waiting: free < ${FLOOR}GB" >> $S/disk_wait.log; sleep 120; done
-# every exit, clean or failed, removes this run's own worktree (and only it); a run never touches another run's tree
-[ -z "$CI_MODE" ] && trap 'cd $REPO && git worktree remove --force $W 2>/dev/null; git worktree prune 2>/dev/null' EXIT
+# a run never touches another run's tree (on_exit removes this one)
 # parallel workers fetch at once; a ref-lock collision is retried, never fatal
 for t in 1 2 3 4 5 6; do git fetch -q 2>/dev/null && break; sleep $((RANDOM % 7 + 2)); done
 for t in 1 2 3; do rm -rf $W; git worktree prune 2>/dev/null; git worktree add -q --detach $W origin/main 2>/dev/null && break; sleep $((RANDOM % 5 + 2)); done
@@ -45,6 +71,9 @@ while [ "$(q 'select count(*) from pg_stat_activity')" -gt 80 ]; do sleep 60; do
 CIKS=$(q "select string_agg(cik, ',') from core.company where id in ($IDS)") || { echo "company lookup failed"; exit 14; }
 TK=$(q "select string_agg(primary_ticker, '|') from core.company where id in ($IDS)") || { echo "company lookup failed"; exit 14; }
 [ -n "$CIKS" ] && [ "$CIKS" != None ] || { echo "no core.company row for ids $IDS"; exit 14; }
+# Every file input the coverage export can refuse (rank-set membership, lookup, fix pages, verdicts, templates), checked
+# with no database and BEFORE the first write of this run.
+mkdir -p $O/coverage; PYTHONPATH=pipeline/src $PY pipeline/scripts/top100_coverage.py $O/coverage --preflight --company-ids $IDS ${RANK_SRC[@]} > $O/preflight.txt 2>&1 || { echo "coverage preflight refused: nothing written"; tail -3 $O/preflight.txt; exit 17; }
 # companies with no 10-K of their own before the template window: data-driven (was a hard-coded CIK list, 2026-11-16);
 # the rule and its cutoff are in pipeline/src/scrooner_pipeline/onboarding/no_filing.py. A failed check stops the run.
 NOFILE=$($PY -m scrooner_pipeline.onboarding.no_filing --company-ids "$IDS" --explain 2> $O/no_filing_why.txt) || { tail -3 $O/no_filing_why.txt; exit 13; }
@@ -86,6 +115,7 @@ proof() { for c in ${(s:,:)CIKS}; do PGOPTIONS=$PG $PY -c "import sys; from scro
 # refreshed.
 PGOPTIONS=$PG $PY -m scrooner_pipeline.fsn_store.checks --company-ids $IDS --apply > $O/checks_refresh.txt 2>&1 || { echo "filing-check refresh FAILED: nothing proved"; tail -3 $O/checks_refresh.txt; exit 16; }
 grep "filing-check refresh" $O/checks_refresh.txt | cut -c1-220
+: > $DIRTY  # from here canonical_fact may change (see rebuild_display)
 plan a; proof a
 PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map era-guard --company-ids $IDS --apply > $O/guard.txt 2>&1 || { tail -3 $O/guard.txt; exit 41; }
 plan b; proof b
@@ -95,8 +125,9 @@ plan b; proof b
 # --company-ids: this job exports ONLY its own company (scale plan 2026-11-17 section 6 item 1; the full export was ~5 of
 # the 8 chain minutes and O(N^2) over a run). The publish job merges the rows into the committed files on main.
 mkdir -p $O/coverage; PYTHONPATH=pipeline/src $PY pipeline/scripts/top100_coverage.py $O/coverage --write-display-state --company-ids $IDS ${RANK_SRC[@]} > $O/coverage.txt 2>&1 || { tail -3 $O/coverage.txt; exit 51; }
+rm -f $DIRTY
 # Certified-company regression guard: a certified company (approvals/<TICKER>-certificate-*.md on main) must keep every
-# certified cell (PROVEN/REASON/DERIVED, same shown_value). On a regression its rows are restored from the first
+# certified cell (PROVEN/REASON/DERIVED, same shown_value) that is not withdrawn. On a regression its rows are restored from the first
 # rewrite's before-image (bi_a), the proof is re-run so verdicts match, and the flow line says HELD_CERTIFIED.
 # Approver re-cert token (CERT-REGISTRY rulings 2026-11-21 item 15): approvals/recert/<TICKER>-<date>.md newer than the latest
 # certificate lets the company through the guard once (scripts/ci/recert_token.py; consumed when a newer certificate exists).
@@ -108,11 +139,16 @@ for c in ${(s:,:)IDS}; do
   # (N) on an array glob: no certificate -> empty array -> skip (a bare `ls` of an empty glob lists the cwd instead)
   certs=(data-team/strategy/approvals/${tk}-certificate-*.md(N)); cert=${certs[-1]:-}
   [ -n "$cert" ] || continue
-  # certified = the LATEST registry.csv verdict is PASS (certified_guard.is_certified, the summary's verifier_certified
-  # rule); a superseded or FAIL-latest certificate md does not hold the company (MSFT canary false hold 2026-12-05)
+  # certified = at least one cell of the standing certificate is not withdrawn (certified_guard.is_certified, the rule of
+  # the report headline, certification/cert_state.py): latest registry verdict PASS, latest certificate in the database
+  # matching its coverage sha. A certificate md alone does not hold the company (MSFT canary false hold 2026-12-05)
   # a failed check is GUARD_ERROR (fail closed), never a silent skip of a certified company
-  cs=$($PY -c 'import sys; from scrooner_pipeline.mapper.certified_guard import is_certified; print("yes" if is_certified(sys.argv[1]) else "no")' "$tk" 2> $O/certified_$c.err) || { tail -2 $O/certified_$c.err; HELD[$c]=GUARD_ERROR; continue; }
-  [ "$cs" = yes ] || { echo "certificate $cert: latest registry verdict is not PASS, not guarded"; continue; }
+  cs=$($PY -c 'import sys
+from scrooner_pipeline.db.connection import get_connection
+from scrooner_pipeline.mapper.certified_guard import is_certified
+with get_connection() as k:
+    print("yes" if is_certified(k, int(sys.argv[1])) else "no")' "$c" 2> $O/certified_$c.err) || { tail -2 $O/certified_$c.err; HELD[$c]=GUARD_ERROR; continue; }
+  [ "$cs" = yes ] || { echo "certificate $cert: no standing certified cell (not PASS, not loaded or withdrawn), not guarded"; continue; }
   tok=$(python3 -I scripts/ci/recert_token.py --ticker "$tk" 2>/dev/null) && [ -n "$tok" ] && { echo "certified $tk: re-cert token $tok, guard skipped once"; HELD[$c]="RECERT_TOKEN=$tok"; continue; }
   ccsv=$(grep -oE "data-team/strategy/certification/$tk-coverage-[0-9-]+\.csv" $cert | head -1)
   [ -n "$ccsv" ] && [ -f "$ccsv" ] || { echo "certified $tk: certified csv not found in $cert"; HELD[$c]=NOCSV; continue; }
@@ -120,10 +156,12 @@ for c in ${(s:,:)IDS}; do
   $PY -m scrooner_pipeline.jobs.map certified-guard --company-id $c --certified-csv $ccsv --coverage-csv $O/coverage/top100-coverage.csv --report $rp > $O/guard_$c.txt 2>&1; g=$?
   head -3 $O/guard_$c.txt | cut -c1-220
   if [ $g -eq 1 ]; then
+    : > $DIRTY
     PGOPTIONS=$PG $PY -m scrooner_pipeline.jobs.map restore-before-image --company-id $c --dir $O/bi_a --apply --keep-source-kind > $O/restore_$c.txt 2>&1 || { tail -3 $O/restore_$c.txt; HELD[$c]=RESTORE_FAILED; continue; }
     cut -c1-220 $O/restore_$c.txt
     PGOPTIONS=$PG $PY -c "import sys; from scrooner_pipeline.jobs.proof import app; sys.argv=['p','run','--ciks','$ck','--report','$O/proof_held_$ck.jsonl','--write']; app()" > $O/proof_held_$ck.log 2>&1 || { tail -2 $O/proof_held_$ck.log; HELD[$c]=REPROOF_FAILED; continue; }
     mkdir -p $O/coverage_held; PYTHONPATH=pipeline/src $PY pipeline/scripts/top100_coverage.py $O/coverage_held --write-display-state --company-ids $IDS ${RANK_SRC[@]} > $O/coverage_held.txt 2>&1 || { tail -3 $O/coverage_held.txt; exit 52; }
+    rm -f $DIRTY
     HELD[$c]=HELD_CERTIFIED
   elif [ $g -ne 0 ]; then HELD[$c]=GUARD_ERROR; fi
 done
@@ -149,7 +187,7 @@ for r in csv.DictReader(open('$CV/top100-coverage-summary.csv')):
         print(r['ticker'], 'shown %s/%s %s open=%s' % (r['shown_values'], r['shown_cells'], r['pct_shown_values'] or '-', r['open_shown']), ('GATE_READY' if r['gate_ready']=='yes' else 'NOT_GATE_READY') + (' VERIFIER_CERTIFIED' if r['verifier_certified']=='yes' else ''))") || { echo "result line failed for company $c"; exit 54; }
   echo "$(date -u +%H:%MZ)\t$c\t$line${HELD[$c]:+ ${HELD[$c]}}${PLAN_ERR[$c]:+ ${PLAN_ERR[$c]}}" | tee -a $S/flow_results.tsv
 done
-[ -z "$CI_MODE" ] && { cd $REPO && git worktree remove --force $W 2>/dev/null; git worktree prune; }
+rebuild_display  # a failed re-proof after a certified restore leaves the marker; rebuild while the worktree exists
 # a company whose last tagmap-plan pass errored fails the flow: its error lines go last (the orchestrator reads the tail)
 [ ${#PLAN_ERR} -eq 0 ] || { echo "TAGMAP_ERROR: tagmap-plan wrote nothing for ${(kj:,:)PLAN_ERR}"; grep -hE "^tagmap-plan b " $O/plan_errors.txt | sed 's/^tagmap-plan b /TAGMAP_ERROR /'; exit 22; }
 echo DONE

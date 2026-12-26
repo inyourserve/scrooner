@@ -25,6 +25,7 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.common.rule_flags import OFF, rule_mode
+from scrooner_pipeline.mapper.sector_templates import sic_group
 from scrooner_pipeline.proof import independent
 from scrooner_pipeline.proof.absent_parts import apply_absent_parts
 from scrooner_pipeline.proof.derived_parts import apply_derived_parts
@@ -36,12 +37,12 @@ from scrooner_pipeline.proof.fsn import (
     require_zstd,
 )
 from scrooner_pipeline.proof.fsn_db import load_filings
-from scrooner_pipeline.proof.marker import mark_proved
 from scrooner_pipeline.proof.identities import (
     apply_identities,
     load_filing_checks,
     load_printed,
 )
+from scrooner_pipeline.proof.marker import mark_proved
 from scrooner_pipeline.proof.perimeter import apply_perimeter
 from scrooner_pipeline.proof.prove import (
     DETECTOR_VERSION,
@@ -682,9 +683,15 @@ def run(
     conn.execute("set idle_in_transaction_session_timeout = '2min'")
     with conn.cursor() as cur:
         cur.execute(
-            "select cik, id from core.company where cik = any(%s)", (sorted(ciks),)
+            "select cik, id, sic_code from core.company where cik = any(%s)",
+            (sorted(ciks),),
         )
-        ids = dict(cur.fetchall())
+        found = cur.fetchall()
+    ids = {cik: company_id for cik, company_id, _ in found}
+    groups = {
+        cik: sic_group(cik, int(sic) if (sic or "").strip().isdigit() else None)
+        for cik, _, sic in found
+    }
     if write and not table_exists(conn):
         raise RuntimeError(
             "analytics.cell_proof does not exist (migration 0114 not applied); use the report instead"
@@ -738,14 +745,18 @@ def run(
                 # derived cell is composed from the parts' final verdicts, and again after for the cells it proves
                 reading_mode = rule_mode(independent.FLAG)
                 reading = Counter(
-                    independent.apply_independent(proofs, structures, reading_mode)
+                    independent.apply_independent(
+                        proofs, structures, reading_mode, groups[cik]
+                    )
                 )
                 # derived FY/instant cells from their parts, after every part's verdict is final (rule derived_parts)
                 totals["derived_parts_proven"] = totals.get(
                     "derived_parts_proven", 0
                 ) + apply_derived_parts(proofs, structures)
                 reading.update(
-                    independent.apply_independent(proofs, structures, reading_mode)
+                    independent.apply_independent(
+                        proofs, structures, reading_mode, groups[cik]
+                    )
                 )
                 if reading_mode != OFF:
                     totals["independent_reading"] = dict(

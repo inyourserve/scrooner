@@ -260,3 +260,43 @@ def test_base_group_sql_inverts_base_name_sql(db):
             ).fetchone()[0]
         )
         assert want == group, base
+
+
+def test_orphan_check_queues_a_blank_company_and_closes_it_after_the_rebuild(db):
+    """Facts rewritten (new ids) with no display rebuild: the view serves nothing and the queue says so."""
+    from scrooner_pipeline.certification import exception_queue as eq
+
+    c, cid, _ = db
+    c.execute(cds.SHOWN_CELL_STORE_DELETE_SQL, {"cid": cid})
+    cds.refresh_store_rows(c.cursor(), cid)
+    c.commit()
+    assert eq.orphan_sync(c, [cid]) == {"checked": 1, "companies": []}
+
+    rewrite = (
+        "with gone as (delete from analytics.canonical_fact where company_id = %(cid)s returning *) "
+        "insert into analytics.canonical_fact (company_id, canonical_concept_id, period_id, value, source_fact_ids) "
+        "select company_id, canonical_concept_id, period_id, value, source_fact_ids from gone"
+    )
+    c.execute(rewrite, {"cid": cid})
+    c.commit()
+    key = f"{eq.ORPHAN_PREFIX}{cid}"
+    row = "select closed_at is null, cells_affected, reopened_count from ops.exception_queue where idempotency_key = %s"
+    assert eq.orphan_sync(c)["companies"] == [cid]  # None: every company
+    assert c.execute(row, (key,)).fetchone() == (True, 4, 0)
+
+    c.execute(
+        "update analytics.cell_display_state d set canonical_fact_id = f.id from analytics.canonical_fact f, "
+        "analytics.canonical_concept k, core.period p where d.company_id = %s and d.display = 'SHOWN_VALUE' "
+        "and f.company_id = d.company_id and k.id = f.canonical_concept_id and k.name = d.data_point "
+        "and p.id = f.period_id and p.end_date = d.period_end",
+        (cid,),
+    )
+    cds.refresh_store_rows(c.cursor(), cid)
+    c.commit()
+    assert eq.orphan_sync(c, [cid])["companies"] == []
+    assert c.execute(row, (key,)).fetchone()[0] is False
+
+    c.execute(rewrite, {"cid": cid})
+    c.commit()
+    assert eq.orphan_sync(c, [cid])["companies"] == [cid]
+    assert c.execute(row, (key,)).fetchone() == (True, 4, 1)  # reopened, not left closed
