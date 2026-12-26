@@ -123,3 +123,24 @@ def test_member_only_sponsor_note_under_an_element_outside_the_debt_list():
     r = _col('HCIC', '2025-12-31', lines=f['lines'].replace('NotesPayableCurrent', 'SponsorPromissoryNote'),
              dims=f['dims'].replace('NotesPayableCurrent', 'SponsorPromissoryNote'))
     assert D(r['value']) == D('16000') and r['flags'] == 'perimeter:includes Promissory note - related party'
+
+
+def _amp(loc, date='2021-12-31'):
+    f = FX['AMP']
+    rows = total_debt.run([f], [dict(cik=f['cik'], a=f['a'], p=f['p'], vals=f['vals'])], {f['a']: loc})
+    return next(r for r in rows if r['period_end'] == date)
+
+
+def test_amp_member_only_long_term_debt_with_consolidated_vie_debt():
+    r = _amp('in')   # served 240. 200 + 2,832 + 2,164 (millions); finance lease 40 inside Long-term debt (ExtensibleList)
+    assert D(r['value']) == D('5196000000') and r['accession'] == '0000820027-22-000016'
+    assert [p.split('=')[-1].split(' ')[0] for p in r['parts'].split('; ')] == ['200000000.0000', '2832000000.0000', '2164000000.0000']
+    assert r['flags'].split('; ')[-1] == 'perimeter:includes Long-term debt of consolidated variable interest entities'
+    row = dict(decision=r['status'], flags=r['flags'], nodes=r['parts'])
+    assert reg.badge_for('total_debt', 'broker_am', row) == 'perimeter:includes Long-term debt of consolidated variable interest entities'
+    # the comparative column of the same filing is summed from its own values only
+    assert D(_amp('in', '2020-12-31')['value']) == D('4944000000')   # 200 + 2,831 + 1,913
+
+
+def test_the_part_excluding_vies_is_not_badged_as_vie_debt():
+    assert total_debt.badge_name('Long-term debt', 'LongTermDebt[ConsolidatedEntities=ConsolidatedEntityExcludingVariableInterestEntitiesVIE]') is None

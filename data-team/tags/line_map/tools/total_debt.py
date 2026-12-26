@@ -110,6 +110,21 @@ def vie_debt(lb):
     return bool(VIE_LB.search(lb) and VIE_NOUN_LB.search(lb) and not NOT_VIE_DEBT_LB.search(lb))
 
 
+# X238: a debt line the face tags only with members may carry a plain label ('Long-term debt', AMP FY2021: 2,832 excluding VIEs + 2,164
+# of consolidated investment entities): the member of the part says it is VIE debt, so the part is named in the badge.
+VIE_PART = re.compile(r'=(?!\w*(?:Excluding|Non(?:Variable|Consolidated)))\w*(?:VariableInterestEntit|ConsolidatedInvestmentEntit)\w*\]')
+
+
+def badge_name(lb, part_tag):
+    """The name a claimed node carries in the badge, else None: its line is VIE, build-to-suit / sale-leaseback or related-party debt by
+    its label, or the part of the line sits under a variable-interest-entity or related-party member."""
+    if vie_debt(lb) or bts_slb_debt(lb):
+        return lb
+    if VIE_PART.search(part_tag):
+        return lb.rstrip(' :,') + ' of consolidated variable interest entities'
+    return lb if related_party_debt(lb, part_tag) else None
+
+
 def vie_badge(labels):
     """The resolver flag that badges a total holding VIE / securitization, build-to-suit / failed sale-leaseback or related-party lines (metrics/registry.badge_for reads it)."""
     names = list(dict.fromkeys(' '.join(PARENS.sub(' ', x).split()).rstrip(' :,') for x in labels))
@@ -412,7 +427,7 @@ def run(filings, vals, flloc):
                     if vv[col].get(t): nodes.append((t, vv[col][t], 'NOTE', 'pre-842 build-to-suit finance lease obligation: a financing obligation (ruling 2026-11-16)'))
             total = sum((v for _, v, *_ in nodes), D(0))
             face_lb = {f"BS R{l['rep']}:{l['ln']}": l['lb'] for l, _ in cand}
-            badged = [face_lb[loc_] for t, _, loc_, _ in nodes if loc_ in face_lb and (vie_debt(face_lb[loc_]) or bts_slb_debt(face_lb[loc_]) or related_party_debt(face_lb[loc_], t))]
+            badged = [n for t, _, loc_, _ in nodes if loc_ in face_lb and (n := badge_name(face_lb[loc_], t))]
             if badged: flags.append(vie_badge(badged))
             # X208 (population audit 2026-12-21, SUPN FY2015: convertible notes 7,085 served beside 'Non-recourse liability related to
             # sale of future royalties' 497 + 30,031): whether a sale of future royalties is debt is not decided (ASC 470-10-25 books

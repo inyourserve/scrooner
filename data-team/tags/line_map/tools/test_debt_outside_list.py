@@ -77,3 +77,11 @@ def test_an_equity_line_labelled_debt_securities_is_not_claimed():
     r = _made([('Assets', 'Total assets', 900), ('LongTermDebt', 'Total borrowings', 141),
                ('AccumulatedOtherComprehensiveIncomeLossAvailableForSaleSecuritiesAdjustmentNetOfTax', 'Debt securities', -9)])
     assert D(r['value']) == D(141)
+
+
+@pytest.mark.parametrize('key,value', [('CACC2017', '3070800000'), ('CACC2023Q3', '4940800000')])   # served 2,528.0 and 4,144.8 (R68, R63)
+def test_cacc_senior_notes_are_claimed_from_the_face_line_not_from_the_list(key, value):
+    assert not total_debt.DEBT.match('SeniorLongTermNotes')   # the statement's own line decides (X239), never a list entry
+    r = _own(key)
+    assert D(r['value']) == D(value) and 'SeniorLongTermNotes' in r['tags'].split('+')
+    assert 'face liability line the filing labels a borrowing' in r['parts']
