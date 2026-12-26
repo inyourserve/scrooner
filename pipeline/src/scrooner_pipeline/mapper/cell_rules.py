@@ -768,11 +768,21 @@ _DA_CONTENT = re.compile(
 )
 
 
+def _debt_words(label):
+    return _DEBT_NOT.sub(" ", _LEFT_OUT.sub(" ", (label or "").replace("%2C", ",")))
+
+
+def da_debt_cost_label(label):
+    """True when the printed label itself names debt cost or debt discount. An element alone is not proof: filers misuse the
+    financing-cost elements (LOOP tags patent amortization AmortizationOfFinancingCosts)."""
+    return bool(_DEBT_LABEL.search(_debt_words(label)))
+
+
 def da_debt_cost(label, tag=""):
     """What a line says about debt cost: None (nothing), 'debt' (debt cost or debt discount only), 'mixed_da' (debt cost together
     with depreciation, depletion or an asset's amortization) or 'mixed_other' (together with unnamed other items)."""
     element = _LEFT_OUT_ELEMENT.sub("", tag or "")
-    words = _DEBT_NOT.sub(" ", _LEFT_OUT.sub(" ", (label or "").replace("%2C", ",")))
+    words = _debt_words(label)
     named = _DEBT_LABEL.search(words)
     if not (named or (_DEBT_ELEMENT.search(element) and "DebtSecurit" not in element)):
         return None

@@ -10,7 +10,11 @@ CR = ra.resolve_cf._cell_rules()
 OCF = 'NetCashProvidedByUsedInOperatingActivities'
 DEP = ('Depreciation', 'Depreciation', 5000)
 VBIO = [DEP, ('AdjustmentForAmortization', 'Amortization of debt discount and debt issuance costs', 97000)]   # 0001437749-26-010343 R6
-LOOP = [('Depreciation', 'Depreciation expense', 333866), ('AmortizationOfFinancingCosts', 'Amortization expense', 63579)]   # 0001477932-17-002605
+LOOP = [('Depreciation', 'Depreciation expense', 148266), ('AmortizationOfFinancingCosts', 'Amortization expense', 63579)]   # 0001477932-16-010876
+CACC = [('Depreciation', 'Depreciation', 3600000), ('AmortizationOfFinancingCostsAndDiscounts', 'Amortization', 23000000)]   # 0000885550-26-000047
+DLHC = [('DepreciationAmortizationAndDebtCosts', 'Depreciation and amortization', 1724),   # 0001628280-17-012307
+        ('AmortizationOfFinancingCosts', 'Amortization of debt financing costs as interest expense', 268)]
+CPRT = [('DepreciationAmortizationAndAccretionNet', 'Depreciation and amortization, including debt cost', 57441000)]   # 0000900075-17-000044
 CSW = [('Depreciation', 'Depreciation', 13961000),   # 0001624794-24-000032
        ('AmortizationofIntangiblesandDebtIssuanceCost', 'Amortization of intangible and other assets', 23688000)]
 
@@ -43,13 +47,8 @@ def test_x260_vbio_fy2025_debt_discount_is_taken_out_of_the_sum():
     assert 'x260_debt_cost_removed' in r['flags'] and '97000' not in r['nodes']
 
 
-def test_x260_loop_fy2017_the_element_names_the_debt_cost_when_the_label_does_not():
-    r = run(LOOP)
-    assert r['value'] == D(333866) and r['tags'] == 'Depreciation', r
-
-
 def test_x260_csw_fy2024_a_line_that_mixes_debt_cost_with_intangibles_is_held():
-    assert held(run(CSW))
+    assert held(run(CSW, notes='UnamortizedDebtIssuanceExpense|0|2100000'))
 
 
 def test_x260_the_only_line_is_debt_cost():
@@ -84,6 +83,41 @@ def test_x260_an_element_or_label_that_leaves_debt_cost_out_is_clean():
     assert CR.da_debt_cost('Amortization of deferred loan origination costs', 'AdjustmentForAmortization') is None
     assert CR.da_debt_cost('Amortization of debt discount', 'OtherDepreciationAndAmortization') == 'debt'   # ZDPY
     assert CR.da_debt_cost('Depreciation and amortization', 'DepreciationAndAmortizationIncludingDebtIssuanceCosts') == 'mixed_da'   # ODFL
+
+
+def test_x260_loop_fy2016_an_element_alone_removes_nothing():
+    r = run(LOOP)   # patent amortization under the financing-cost element, and no debt
+    assert r['value'] == D(211845) and r['flags'] == '', r
+
+
+def test_x260_cacc_fy2025_the_element_with_disclosed_debt_cost_is_removed():
+    lines = CACC + [('PaymentsOfDebtIssuanceCosts', 'Debt issuance costs paid', 19800000)]
+    r = run(lines, n=2)
+    assert r['value'] == D(3600000) and 'x260_debt_cost_removed' in r['flags'], r
+    r = run(CACC, notes='UnamortizedDebtIssuanceExpense|0|33900000')
+    assert r['value'] == D(3600000), r
+
+
+def test_x260_the_disclosure_may_sit_in_the_10k_a_year_either_side():
+    other = filing([('PaymentsOfDebtIssuanceCosts', 'Debt issuance costs paid', 2328000)], a='b', end='2023-12-31')
+    f = filing(CACC)
+    assert ra.apply_debt_cost_not_da([row(CACC)], [f, other], {}, {})[0]['value'] == D(3600000)
+    far = filing([('PaymentsOfDebtIssuanceCosts', 'Debt issuance costs paid', 2328000)], a='b', end='2021-12-31')
+    assert ra.apply_debt_cost_not_da([row(CACC)], [f, far], {}, {})[0]['value'] == D(26600000)
+
+
+def test_x260_dlhc_fy2017_a_da_line_beside_its_own_debt_cost_line_is_clean():
+    r = run(DLHC, n=1)
+    assert r['value'] == D(1724) and r['flags'] == '', r
+
+
+def test_x260_cprt_fy2017_the_note_total_without_debt_cost_is_served():
+    notes = 'DepreciationDepletionAndAmortization|4|57000000~Depreciation|4|39600000~AmortizationOfIntangibleAssets|4|6800000'
+    r = run(CPRT, notes=notes)
+    assert r['value'] == D(57000000) and r['tags'] == 'DepreciationDepletionAndAmortization' and 'x260_debt_cost_removed' in r['flags'], r
+    assert held(run(CPRT))
+    assert held(run(CPRT, notes='DepreciationDepletionAndAmortization|4|39600000~Depreciation|4|39600000'))   # a part is no total
+    assert held(run(CPRT, notes='DepreciationDepletionAndAmortization|4|57440000~Depreciation|4|39600000'))   # rounding takes no debt cost out
 
 
 def test_x260_labels():
