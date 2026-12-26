@@ -176,3 +176,51 @@ def test_x250_reason_is_not_refused_by_a_note_only_figure(monkeypatch):
     assert run(x250, set()) == {}
     assert run(x250, {tag})
     assert run("no such line", set())
+
+
+class _LineConn(_FaceConn):
+    """_FaceConn that honours the statement filter: tag -> the statement its line is printed on."""
+
+    def execute(self, sql, args):
+        self.rows = [(t,) for t in args[2] if self.on_face.get(t) in args[1]]
+
+
+def test_serving_side_keeps_the_x250_reason_beside_a_note_figure(monkeypatch):
+    """The serving path (refuted_map_reasons, then apply_direct) for the GL case: a segment-note figure does not drop the
+    X250 blank; the same element on an income-statement line does."""
+    tag = "NonoperatingIncomeExpense"
+    row = SimpleNamespace(
+        decision="not_presented",
+        reason_class=None,
+        canonical_concept_id=7,
+        evidence_adsh=ACC,
+        era_from=date(2015, 1, 1),
+        era_to=None,
+        reason="X250: the cited line is revenue, never other income",
+        evidence_plabel="Other income",
+    )
+    monkeypatch.setattr(rg, "concept_tags", lambda conn, names: {"other_income": {tag}})
+    monkeypatch.setattr(
+        rg,
+        "read_facts",
+        lambda conn, cid, pairs: {
+            (ACC, tag): [rg.Fact(END, 4, False, "", D("11898000"))]
+        },
+    )
+    monkeypatch.setattr(rg, "ruled_true_reasons", lambda: {})
+    monkeypatch.setattr(sd, "enabled", lambda: False)
+    monkeypatch.setattr(sd, "resolver_path", lambda: None)  # no resolver files here
+    periods = {11: (date(2016, 1, 1), END, "duration")}
+    info = {7: ("other_income", "income_statement")}
+
+    def served_blanks(lines):
+        conn = _LineConn(lines)
+        refused = sd.refuted_map_reasons(conn, 1, "0001413329", [row], periods, info)
+        stats = {"blanks": [{"canonical_concept_id": 7, "period_id": 11}]}
+        sd.apply_direct(None, [], stats, [], refused)
+        return stats["blanks"]
+
+    blank = [{"canonical_concept_id": 7, "period_id": 11}]
+    assert served_blanks({}) == blank  # note only: no statement line
+    assert served_blanks({tag: "CF"}) == blank  # a line, but not the income statement
+    assert served_blanks({tag: "IS"}) == []  # the face prints it: reason refused
