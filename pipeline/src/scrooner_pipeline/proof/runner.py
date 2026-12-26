@@ -42,6 +42,7 @@ from scrooner_pipeline.proof.identities import (
     load_filing_checks,
     load_printed,
 )
+from scrooner_pipeline.proof.omitted_lines import apply_omitted_lines
 from scrooner_pipeline.proof.perimeter import apply_perimeter
 from scrooner_pipeline.proof.prove import (
     DETECTOR_VERSION,
@@ -734,6 +735,7 @@ def run(
                 apply_perimeter(  # total_debt perimeter (audit R07)
                     proofs, structures, resolver_flags=resolver_debt_flags(cik)
                 )
+                apply_omitted_lines(proofs, structures)  # a left-out line keeps a total open (X252)
                 # the independent reading (flag proof.independent_reading@1, default off), before derived parts so a
                 # derived cell is composed from the parts' final verdicts, and again after for the cells it proves
                 reading_mode = rule_mode(independent.FLAG)

@@ -332,6 +332,35 @@ RULES: dict[str, Rule] = {
             note="v1 (CRM total_debt FY2018): a text_stated cell is judged on the elements its locator names, and a "
             "claim naming a lease family's total carries the parts printed beside it",
         ),
+        # X252 (2026-12-26): a total is never PROVEN while a line of it is left out without a recorded reason
+        Rule(
+            "omitted_lines",
+            1,
+            legacy_version=0,
+            check_keys=("omitted_lines",),
+            owners=(
+                "proof/omitted_lines.py:claimed_tags",
+                "proof/omitted_lines.py:_value",
+                "proof/omitted_lines.py:_below",
+                "proof/omitted_lines.py:_above",
+                "proof/omitted_lines.py:_liability_line",
+                "proof/omitted_lines.py:_why_left_out",
+                "proof/omitted_lines.py:omitted_lines",
+                "proof/omitted_lines.py:apply_omitted_lines",
+            ),
+            data_points=(
+                "total_debt",
+                "operating_expenses",
+                "cost_of_revenue",
+                "sga_expense",
+                "depreciation_and_amortization",
+                "accounts_payable",
+                "revenue",
+            ),
+            note="v1 (X252; CACC total_debt 2017-12-31 without the face senior notes, DKS 2018-05-05 without the "
+            "revolver, both PROVEN): a balance sheet debt line, or a calc child of the data point's printed total, "
+            "outside the claim without an exclusion reason leaves the cell UNCHECKED",
+        ),
         # v22 (2026-11-16): the FIRST rule-scoped changes
         Rule(
             "component_sum_authority",

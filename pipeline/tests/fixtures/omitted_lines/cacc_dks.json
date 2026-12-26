@@ -1,0 +1,995 @@
+{
+ "label": "FILING-CHECKED cells (.runs/2026-12-26-cacc-dks-debt-read.md); BS lines, values and calc arcs read from the fsn store",
+ "cacc": {
+  "accession": "0000885550-18-000014",
+  "period_end": "2017-12-31",
+  "ddate": "2017-12-31",
+  "served": "2528000000",
+  "correct": "3070800000",
+  "lines": [
+   [
+    "BS",
+    "AssetsAbstract",
+    "ASSETS:",
+    false,
+    1,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "CashAndCashEquivalentsAtCarryingValue",
+    "Cash and cash equivalents",
+    false,
+    2,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "RestrictedCashAndCashEquivalents",
+    "Restricted cash and cash equivalents",
+    false,
+    3,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "AvailableForSaleSecuritiesRestricted",
+    "Restricted securities available for sale",
+    false,
+    4,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "LoansAndLeasesReceivableNetOfDeferredIncome",
+    "Loans receivable (including $1.4 from affiliates as of December 31, 2016)",
+    false,
+    5,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "LoansAndLeasesReceivableAllowance",
+    "Allowance for credit losses",
+    true,
+    6,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "LoansAndLeasesReceivableNetReportedAmount",
+    "Loans receivable, net",
+    false,
+    7,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "PropertyPlantAndEquipmentNet",
+    "Property and equipment, net",
+    false,
+    8,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "IncomeTaxReceivable",
+    "Income taxes receivable",
+    false,
+    9,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "OtherAssets",
+    "Other assets",
+    false,
+    10,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "Assets",
+    "Total Assets",
+    false,
+    11,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "LiabilitiesAndStockholdersEquityAbstract",
+    "LIABILITIES AND SHAREHOLDERS' EQUITY:",
+    false,
+    12,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "LiabilitiesAbstract",
+    "Liabilities:",
+    false,
+    13,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "AccountsPayableAndAccruedLiabilitiesCurrentAndNoncurrent",
+    "Accounts payable and accrued liabilities",
+    false,
+    14,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "LineOfCredit",
+    "Revolving secured line of credit",
+    false,
+    15,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "SecuredDebt",
+    "Secured financing",
+    false,
+    16,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "SeniorLongTermNotes",
+    "Senior notes",
+    false,
+    17,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "DeferredIncomeTaxLiabilitiesNet",
+    "Deferred income taxes, net",
+    false,
+    18,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "AccruedIncomeTaxes",
+    "Income taxes payable",
+    false,
+    19,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "Liabilities",
+    "Total Liabilities",
+    false,
+    20,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterestAbstract",
+    "Shareholders' Equity:",
+    false,
+    21,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "StockholdersEquityAbstract",
+    "Shareholders' Equity:",
+    false,
+    22,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "PreferredStockValue",
+    "Preferred stock, $.01 par value, 1,000,000 shares authorized, none issued",
+    false,
+    23,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "CommonStockValue",
+    "Common stock, $.01 par value, 80,000,000 shares authorized, 19,877,381 and 20,132,972 shares issued and outstanding as of December 31, 2016 and December 31, 2015, respectively",
+    false,
+    24,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "AdditionalPaidInCapitalCommonStock",
+    "Paid-in capital",
+    false,
+    25,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "RetainedEarningsAccumulatedDeficit",
+    "Retained earnings",
+    false,
+    26,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "AccumulatedOtherComprehensiveIncomeLossNetOfTax",
+    "Accumulated other comprehensive loss",
+    false,
+    27,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "StockholdersEquity",
+    "Total Shareholders' Equity",
+    false,
+    28,
+    2,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "LiabilitiesAndStockholdersEquity",
+    "Total Liabilities and Shareholders' Equity",
+    false,
+    29,
+    2,
+    "us-gaap/2017"
+   ]
+  ],
+  "values": {
+   "CashAndCashEquivalentsAtCarryingValue": "8200000.0000",
+   "RestrictedCashAndCashEquivalents": "255600000.0000",
+   "AvailableForSaleSecuritiesRestricted": "46100000.0000",
+   "LoansAndLeasesReceivableNetOfDeferredIncome": "5049000000.0000",
+   "LoansAndLeasesReceivableAllowance": "429400000.0000",
+   "LoansAndLeasesReceivableNetReportedAmount": "4619600000.0000",
+   "PropertyPlantAndEquipmentNet": "20500000.0000",
+   "IncomeTaxReceivable": "2200000.0000",
+   "OtherAssets": "33400000.0000",
+   "Assets": "4985600000.0000",
+   "AccountsPayableAndAccruedLiabilitiesCurrentAndNoncurrent": "151700000.0000",
+   "LineOfCredit": "13900000.0000",
+   "SecuredDebt": "2514100000.0000",
+   "SeniorLongTermNotes": "542800000.0000",
+   "DeferredIncomeTaxLiabilitiesNet": "187400000.0000",
+   "AccruedIncomeTaxes": "39900000.0000",
+   "Liabilities": "3449800000.0000",
+   "PreferredStockValue": "0.0000",
+   "CommonStockValue": "200000.0000",
+   "AdditionalPaidInCapitalCommonStock": "145500000.0000",
+   "RetainedEarningsAccumulatedDeficit": "1390300000.0000",
+   "AccumulatedOtherComprehensiveIncomeLossNetOfTax": "-200000.0000",
+   "StockholdersEquity": "1535800000.0000",
+   "LiabilitiesAndStockholdersEquity": "4985600000.0000"
+  },
+  "calc": {
+   "AvailableForSaleSecuritiesAmortizedCost": [
+    [
+     "AvailableForSaleSecuritiesAccumulatedGrossUnrealizedGainBeforeTax",
+     true
+    ],
+    [
+     "AvailableForSaleSecuritiesAccumulatedGrossUnrealizedLossBeforeTax",
+     false
+    ],
+    [
+     "AvailableForSaleSecuritiesRestricted",
+     false
+    ]
+   ],
+   "Assets": [
+    [
+     "CashAndCashEquivalentsAtCarryingValue",
+     false
+    ],
+    [
+     "RestrictedCashAndCashEquivalents",
+     false
+    ],
+    [
+     "AvailableForSaleSecuritiesRestricted",
+     false
+    ],
+    [
+     "PropertyPlantAndEquipmentNet",
+     false
+    ],
+    [
+     "LoansAndLeasesReceivableNetReportedAmount",
+     false
+    ],
+    [
+     "IncomeTaxReceivable",
+     false
+    ],
+    [
+     "OtherAssets",
+     false
+    ]
+   ],
+   "LoansAndLeasesReceivableNetReportedAmount": [
+    [
+     "LoansAndLeasesReceivableNetOfDeferredIncome",
+     false
+    ],
+    [
+     "LoansAndLeasesReceivableAllowance",
+     true
+    ]
+   ],
+   "LiabilitiesAndStockholdersEquity": [
+    [
+     "Liabilities",
+     false
+    ],
+    [
+     "StockholdersEquity",
+     false
+    ]
+   ],
+   "Liabilities": [
+    [
+     "AccountsPayableAndAccruedLiabilitiesCurrentAndNoncurrent",
+     false
+    ],
+    [
+     "LineOfCredit",
+     false
+    ],
+    [
+     "SecuredDebt",
+     false
+    ],
+    [
+     "SeniorLongTermNotes",
+     false
+    ],
+    [
+     "DeferredIncomeTaxLiabilitiesNet",
+     false
+    ],
+    [
+     "AccruedIncomeTaxes",
+     false
+    ]
+   ],
+   "StockholdersEquity": [
+    [
+     "PreferredStockValue",
+     false
+    ],
+    [
+     "CommonStockValue",
+     false
+    ],
+    [
+     "RetainedEarningsAccumulatedDeficit",
+     false
+    ],
+    [
+     "AccumulatedOtherComprehensiveIncomeLossNetOfTax",
+     false
+    ],
+    [
+     "AdditionalPaidInCapitalCommonStock",
+     false
+    ]
+   ]
+  }
+ },
+ "dks": {
+  "accession": "0001089063-18-000069",
+  "period_end": "2018-05-05",
+  "ddate": "2018-04-30",
+  "served": "63953000",
+  "correct": "344053000",
+  "lines": [
+   [
+    "BS",
+    "StatementTable",
+    "Statement [Table]",
+    false,
+    1,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "StatementClassOfStockAxis",
+    "Class of Stock [Axis]",
+    false,
+    2,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "ClassOfStockDomain",
+    "Class of Stock [Domain]",
+    false,
+    3,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "CommonClassAMember",
+    "Common Stock",
+    false,
+    4,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "CommonClassBMember",
+    "Class B Common Stock",
+    false,
+    5,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "StatementLineItems",
+    "Statement",
+    false,
+    6,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "AssetsAbstract",
+    "ASSETS",
+    false,
+    7,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "AssetsCurrentAbstract",
+    "CURRENT ASSETS:",
+    false,
+    8,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "CashAndCashEquivalentsAtCarryingValue",
+    "Cash and cash equivalents",
+    false,
+    9,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "ReceivablesNetCurrent",
+    "Accounts receivable, net",
+    false,
+    10,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "IncomeTaxesReceivable",
+    "Income taxes receivable",
+    false,
+    11,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "InventoryNet",
+    "Inventories, net",
+    false,
+    12,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "PrepaidExpenseAndOtherAssetsCurrent",
+    "Prepaid expenses and other current assets",
+    false,
+    13,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "AssetsCurrent",
+    "Total current assets",
+    false,
+    14,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "PropertyPlantAndEquipmentNet",
+    "Property and equipment, net",
+    false,
+    15,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "IntangibleAssetsNetExcludingGoodwill",
+    "Intangible assets, net",
+    false,
+    16,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "Goodwill",
+    "Goodwill",
+    false,
+    17,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "OtherAssetsAbstract",
+    "Other assets:",
+    false,
+    18,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "DeferredTaxAssetsLiabilitiesNetNoncurrent",
+    "Deferred income taxes",
+    false,
+    19,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "OtherAssetsNoncurrent",
+    "Other",
+    false,
+    20,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "TotalOtherAssets",
+    "Total other assets",
+    false,
+    21,
+    4,
+    "0001089063-18-000069"
+   ],
+   [
+    "BS",
+    "Assets",
+    "TOTAL ASSETS",
+    false,
+    22,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "LiabilitiesAndStockholdersEquityAbstract",
+    "LIABILITIES AND STOCKHOLDERS' EQUITY",
+    false,
+    23,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "LiabilitiesCurrentAbstract",
+    "CURRENT LIABILITIES:",
+    false,
+    24,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "AccountsPayableCurrent",
+    "Accounts payable",
+    false,
+    25,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "AccruedLiabilitiesCurrent",
+    "Accrued expenses",
+    false,
+    26,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "DeferredCreditsAndOtherLiabilitiesCurrent",
+    "Deferred revenue and other liabilities",
+    false,
+    27,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "AccruedIncomeTaxesCurrent",
+    "Income taxes payable",
+    false,
+    28,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "LongTermDebtAndCapitalLeaseObligationsCurrent",
+    "Current portion of other long-term debt and leasing obligations",
+    false,
+    29,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "LiabilitiesCurrent",
+    "Total current liabilities",
+    false,
+    30,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "LiabilitiesNoncurrentAbstract",
+    "LONG-TERM LIABILITIES:",
+    false,
+    31,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "LongTermLineOfCredit",
+    "Revolving credit borrowings",
+    false,
+    32,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "LongTermDebtAndCapitalLeaseObligations",
+    "Other long-term debt and leasing obligations",
+    false,
+    33,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "DeferredTaxLiabilitiesNoncurrent",
+    "Deferred income taxes",
+    false,
+    34,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "DeferredCreditsAndOtherLiabilitiesNoncurrent",
+    "Deferred rent and other liabilities",
+    false,
+    35,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "LiabilitiesNoncurrent",
+    "Total long-term liabilities",
+    false,
+    36,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "CommitmentsAndContingencies",
+    "COMMITMENTS AND CONTINGENCIES",
+    false,
+    37,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "StockholdersEquityAbstract",
+    "STOCKHOLDERS' EQUITY:",
+    false,
+    38,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "CommonStockValue",
+    "Common stock",
+    false,
+    39,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "AdditionalPaidInCapitalCommonStock",
+    "Additional paid-in capital",
+    false,
+    40,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "RetainedEarningsAccumulatedDeficit",
+    "Retained earnings",
+    false,
+    41,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "AccumulatedOtherComprehensiveIncomeLossNetOfTax",
+    "Accumulated other comprehensive loss",
+    false,
+    42,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "TreasuryStockCommonValue",
+    "Treasury stock, at cost",
+    true,
+    43,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "StockholdersEquity",
+    "Total stockholders' equity",
+    false,
+    44,
+    4,
+    "us-gaap/2017"
+   ],
+   [
+    "BS",
+    "LiabilitiesAndStockholdersEquity",
+    "TOTAL LIABILITIES AND STOCKHOLDERS' EQUITY",
+    false,
+    45,
+    4,
+    "us-gaap/2017"
+   ]
+  ],
+  "values": {
+   "CashAndCashEquivalentsAtCarryingValue": "104599000.0000",
+   "ReceivablesNetCurrent": "67225000.0000",
+   "IncomeTaxesReceivable": "4018000.0000",
+   "InventoryNet": "1842897000.0000",
+   "PrepaidExpenseAndOtherAssetsCurrent": "144827000.0000",
+   "AssetsCurrent": "2163566000.0000",
+   "PropertyPlantAndEquipmentNet": "1644388000.0000",
+   "IntangibleAssetsNetExcludingGoodwill": "134979000.0000",
+   "Goodwill": "250476000.0000",
+   "DeferredTaxAssetsLiabilitiesNetNoncurrent": "11842000.0000",
+   "OtherAssetsNoncurrent": "114163000.0000",
+   "TotalOtherAssets": "126005000.0000",
+   "Assets": "4319414000.0000",
+   "AccountsPayableCurrent": "791646000.0000",
+   "AccruedLiabilitiesCurrent": "302985000.0000",
+   "DeferredCreditsAndOtherLiabilitiesCurrent": "183042000.0000",
+   "AccruedIncomeTaxesCurrent": "29698000.0000",
+   "LongTermDebtAndCapitalLeaseObligationsCurrent": "5184000.0000",
+   "LiabilitiesCurrent": "1312555000.0000",
+   "LongTermLineOfCredit": "280100000.0000",
+   "LongTermDebtAndCapitalLeaseObligations": "58769000.0000",
+   "DeferredTaxLiabilitiesNoncurrent": "17190000.0000",
+   "DeferredCreditsAndOtherLiabilitiesNoncurrent": "752590000.0000",
+   "LiabilitiesNoncurrent": "1108649000.0000",
+   "AdditionalPaidInCapitalCommonStock": "1185522000.0000",
+   "RetainedEarningsAccumulatedDeficit": "2262552000.0000",
+   "AccumulatedOtherComprehensiveIncomeLossNetOfTax": "-100000.0000",
+   "TreasuryStockCommonValue": "1550764000.0000",
+   "StockholdersEquity": "1898210000.0000",
+   "LiabilitiesAndStockholdersEquity": "4319414000.0000"
+  },
+  "calc": {
+   "Assets": [
+    [
+     "AssetsCurrent",
+     false
+    ],
+    [
+     "PropertyPlantAndEquipmentNet",
+     false
+    ],
+    [
+     "IntangibleAssetsNetExcludingGoodwill",
+     false
+    ],
+    [
+     "Goodwill",
+     false
+    ],
+    [
+     "TotalOtherAssets",
+     false
+    ]
+   ],
+   "AssetsCurrent": [
+    [
+     "CashAndCashEquivalentsAtCarryingValue",
+     false
+    ],
+    [
+     "ReceivablesNetCurrent",
+     false
+    ],
+    [
+     "IncomeTaxesReceivable",
+     false
+    ],
+    [
+     "InventoryNet",
+     false
+    ],
+    [
+     "PrepaidExpenseAndOtherAssetsCurrent",
+     false
+    ]
+   ],
+   "TotalOtherAssets": [
+    [
+     "DeferredTaxAssetsLiabilitiesNetNoncurrent",
+     false
+    ],
+    [
+     "OtherAssetsNoncurrent",
+     false
+    ]
+   ],
+   "LiabilitiesAndStockholdersEquity": [
+    [
+     "LiabilitiesCurrent",
+     false
+    ],
+    [
+     "LiabilitiesNoncurrent",
+     false
+    ],
+    [
+     "StockholdersEquity",
+     false
+    ]
+   ],
+   "LiabilitiesCurrent": [
+    [
+     "AccountsPayableCurrent",
+     false
+    ],
+    [
+     "AccruedLiabilitiesCurrent",
+     false
+    ],
+    [
+     "DeferredCreditsAndOtherLiabilitiesCurrent",
+     false
+    ],
+    [
+     "AccruedIncomeTaxesCurrent",
+     false
+    ],
+    [
+     "LongTermDebtAndCapitalLeaseObligationsCurrent",
+     false
+    ]
+   ],
+   "LiabilitiesNoncurrent": [
+    [
+     "LongTermLineOfCredit",
+     false
+    ],
+    [
+     "LongTermDebtAndCapitalLeaseObligations",
+     false
+    ],
+    [
+     "DeferredTaxLiabilitiesNoncurrent",
+     false
+    ],
+    [
+     "DeferredCreditsAndOtherLiabilitiesNoncurrent",
+     false
+    ]
+   ],
+   "StockholdersEquity": [
+    [
+     "AdditionalPaidInCapitalCommonStock",
+     false
+    ],
+    [
+     "RetainedEarningsAccumulatedDeficit",
+     false
+    ],
+    [
+     "AccumulatedOtherComprehensiveIncomeLossNetOfTax",
+     false
+    ],
+    [
+     "TreasuryStockCommonValue",
+     true
+    ],
+    [
+     "CommitmentsAndContingencies",
+     false
+    ],
+    [
+     "CommonStockValue",
+     false
+    ]
+   ]
+  }
+ }
+}

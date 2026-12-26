@@ -45,6 +45,7 @@ VERDICT_SOURCES = (
     "common/instance_facts.py",
     "common/polarity.py",
     "proof/filing_signs.py",
+    "proof/omitted_lines.py",
 )
 
 PINNED_VERSION = "cell_proof_v21_2026-11-16"
@@ -121,9 +122,15 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # 2026-12-26 (X244): re-pinned at the same floor; new verdict source proof/filing_signs.py and prove.sign_judged_elsewhere,
 # both owned by rule component_parts v4 (the rule-scoped re-prove selects every cell judged as a component sum); outside
 # the owners only the Shown.own_filing field, the import and filing_signs' constant tables changed.
-PINNED_HASH = "277318fdc049bce64334537b9d3d4a7acdd04afd8d8f874c0f2636447ab40935"
+# 2026-12-26 (X252): re-pinned at the same floor; new verdict source proof/omitted_lines.py, its functions owned by rule
+# omitted_lines v1 (legacy_version 0); outside them only its constant tables.
+PINNED_HASH = "361c863f9001cabffb94dc0eecfa36ccbd2b8561f713c23c530570044b26bf4d"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "omitted_lines": (
+        1,
+        "af1846ec3d899710e7c56f277fe85036456e8a82080394b34cc73530562cb662",
+    ),
     "filer_calc_omits_face_line": (
         1,
         "ee71d801e8893272f9f05556654ffba49978c9acc25942080131d5aaaea0b725",
@@ -281,6 +288,7 @@ RULE_VERSIONS = {
     "identity_face_operating_items": 1,
     "component_part_not_presented": 1,
     "derived_parts": 1,
+    "omitted_lines": 1,
 }
 
 
