@@ -589,6 +589,11 @@ def restore_before_image_cmd(
         False, "--apply", help="Commit (default: dry run, rolled back)."
     ),
     statement_timeout: str = typer.Option("300s", help="Per-statement cap."),
+    keep_source_kind: bool = typer.Option(
+        False,
+        "--keep-source-kind",
+        help="Certified-guard hold: an unchanged value keeps its new source when the image's was a stated claim.",
+    ),
 ) -> None:
     """Put exactly this company's canonical_fact, cell_blank_reason and slot_protected_cell rows back from a
     tagmap-plan before-image: one transaction, batched copy through temp tables."""
@@ -596,7 +601,13 @@ def restore_before_image_cmd(
 
     with get_connection() as conn:
         conn.execute(f"set statement_timeout = '{statement_timeout}'")
-        rep = cg.restore_before_image(conn, company_id, directory, apply=apply)
+        rep = cg.restore_before_image(
+            conn,
+            company_id,
+            directory,
+            apply=apply,
+            keep_source_kind=keep_source_kind,
+        )
     typer.echo(
         f"restore-before-image [{rep['mode']}] company {company_id}: {rep['counts']}"
     )

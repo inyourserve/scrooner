@@ -3080,7 +3080,7 @@ def test_stale_resolve_replans_a_company_whose_stored_value_is_older_than_its_re
         "create schema if not exists analytics; "
         "create table analytics.company_data_point_template (company_id bigint, data_point text, in_template boolean, template_version text); "
         "create table analytics.canonical_concept (id bigint primary key, name text); "
-        "create table analytics.canonical_fact (id bigserial primary key, company_id bigint, canonical_concept_id bigint, period_id bigint, value numeric); "
+        "create table analytics.canonical_fact (id bigserial primary key, company_id bigint, canonical_concept_id bigint, period_id bigint, value numeric, family text); "
         "create table if not exists core.period (id bigint primary key, fiscal_period text, fiscal_year int, end_date date)"
     )
     lake.execute(
@@ -3155,6 +3155,68 @@ def test_stale_resolve_replans_a_company_whose_stored_value_is_older_than_its_re
     assert (
         producers.stale_resolves(lake, ms, tmp_path, cap=5)["events"] == 0
     )  # same inputs: never again
+
+
+def test_stale_resolve_replans_a_cell_whose_stated_source_kind_the_resolver_dropped(
+    lake, tmp_path
+):
+    """BMY accounts_receivable 2015-2025: the resolver turned text_stated rows into note facts with the SAME number, so
+    neither the missing-point nor the value check saw it and the stored family kept asking the proof for a quote that no
+    longer exists. Mutations: drop kind_drift from stale_resolves (no event); compare the value only (no event); read
+    grain FY only (an instant row, no event); flag a stated family whose row still has that kind (BBB is planned)."""
+    lake.execute(
+        "create schema if not exists analytics; "
+        "create table analytics.company_data_point_template (company_id bigint, data_point text, in_template boolean, template_version text); "
+        "create table analytics.canonical_concept (id bigint primary key, name text); "
+        "create table analytics.canonical_fact (id bigserial primary key, company_id bigint, canonical_concept_id bigint, period_id bigint, value numeric, family text); "
+        "create table if not exists core.period (id bigint primary key, fiscal_period text, fiscal_year int, end_date date); "
+        "insert into analytics.canonical_concept values (1,'accounts_receivable'); "
+        "insert into core.period values (1,'FY',2015,'2015-12-31')"
+    )
+    ms = []
+    head = "cik,ticker,data_point,period_end,grain,decision,value,flags\n"
+    d = tmp_path / "data-team/tags/line_map/resolver"
+    d.mkdir(parents=True)
+    for cid, tk, flags in ((1, "AAA", "note_split;filing_read"), (2, "BBB", "text_stated")):
+        cik = str(cid) * 3
+        (d / f"{tk}.csv").write_text(
+            head + f"{cid},{tk},accounts_receivable,2015-12-31,I,mapped,2948000000,{flags}\n"
+        )
+        lake.execute(
+            "insert into analytics.company_data_point_template values (%s,'accounts_receivable',true,'catalog-x')",
+            (cid,),
+        )
+        lake.execute(
+            "insert into analytics.canonical_fact (company_id, canonical_concept_id, period_id, value, family) "
+            "values (%s,1,1,2948000000,'company_tag_map:text_stated')",
+            (cid,),
+        )
+        lake.execute(
+            "insert into ops.work_item (cik, from_stage, causes, versions, versions_hash, status, finished_at) "
+            "values (%s,3,'{}','{}',md5(%s) || md5(%s),'done',now())",
+            (cik, cik, cik),
+        )
+        lake.execute(
+            "insert into ops.company_served_version (cik, versions, versions_hash, work_item_id) "
+            "select cik, '{}', versions_hash, id from ops.work_item where cik = %s",
+            (cik,),
+        )
+        ms.append(cohort.Member(cid, tk, cid, cik))
+    assert producers.stale_resolves(lake, ms, tmp_path, cap=5)["events"] == 1
+    assert lake.execute(
+        "select cik, versions->'stale_resolve'->'changed' from ops.pipeline_event where source='stale_resolve'"
+    ).fetchall() == [("111", ["accounts_receivable@2015-12-31"])]
+
+
+def test_stated_kinds_match_the_loaders():
+    from scrooner_pipeline.mapper import certified_guard, structural_loader
+    from scrooner_pipeline.proof import shown
+
+    assert set(producers.STATED_KINDS) == set(structural_loader.STATED_FLAGS)
+    assert set(certified_guard.STATED_FAMILIES) == {
+        shown.STATED_ZERO_FAMILY,
+        shown.TEXT_STATED_FAMILY,
+    }
 
 
 def test_stale_resolve_is_a_no_op_without_the_analytics_tables(lake, tmp_path):
@@ -3561,7 +3623,9 @@ def test_sweep_folds_a_dead_letter_into_an_item_queued_before_it(
 
 def _apply_0155(conn):
     name = "0155_work_item_refused_superseded_status.sql"
-    path = next(p for p in (DB / "pending" / name, DB / "migrations" / name) if p.is_file())
+    path = next(
+        p for p in (DB / "pending" / name, DB / "migrations" / name) if p.is_file()
+    )
     conn.execute(path.read_text())
 
 
@@ -3691,3 +3755,97 @@ def test_connect_retries_a_connection_error_a_bounded_number_of_times(
         with pytest.raises(psycopg.OperationalError):
             cli.connect()
         assert waits == [5, 10, 20, 40]
+
+
+def test_awaiting_first_annual_leaves_the_denominator_until_the_first_xbrl_annual_loads(
+    lake,
+):
+    """A planned company with only 10-Qs in fsn.filing is not in the certification denominator, stays planned, and comes
+    back with no rank-source edit once an annual loads. AAA's annual sits under a predecessor cik (same company_id).
+    Mutations: match on cik -> AAA is awaiting; count any form -> 555 is in from the start; have launch_members return
+    every member -> the same; nobody re-enters -> the last assert fails."""
+    ms = [cohort.Member(1, "AAA", 1, "111"), cohort.Member(2, "EEE", 5, "555")]
+    lake.execute("alter table fsn.filing add column company_id bigint")
+    lake.execute("insert into core.company values (5,'555','EEE')")
+    lake.execute(
+        "insert into fsn.filing (id, company_id, cik, accession, form, period) values"
+        " (900,1,'999','a-k','10-K','2025-12-31'),(901,5,'555','e-q','10-Q','2026-09-30')"
+    )
+    assert [m.ticker for m in cohort.awaiting_first_annual(lake, ms)] == ["EEE"]
+    assert [m.ticker for m in cohort.launch_members(lake, ms)] == ["AAA"]
+    lake.execute(
+        "insert into fsn.filing (id, company_id, cik, accession, form, period) values (902,5,'555','e-k','10-K','2026-12-31')"
+    )
+    assert cohort.awaiting_first_annual(lake, ms) == []
+    assert [m.ticker for m in cohort.launch_members(lake, ms)] == ["AAA", "EEE"]
+
+
+def test_excluded_by_reason_groups_the_rank_source_and_skips_keep(
+    tmp_path, monkeypatch
+):
+    src = tmp_path / "u.csv"
+    src.write_text(
+        "rank,company_id,cik,ticker,excluded\n"
+        "1,1,1,AAA,\n"
+        "2,2,2,,excluded:dormant: no annual\n"
+        "3,3,3,B,excluded:wrong mcap: ADS ratio\n"
+        "4,4,4,C,excluded:wrong mcap: other\n"
+        "5,5,5,D,excluded:keep: mcap understated\n"
+    )
+    monkeypatch.setenv("TOP100_RANK_SOURCE", str(src))
+    assert cohort.excluded_by_reason() == {"dormant": 1, "wrong mcap": 2}
+
+
+def test_failed_first_load_is_retried_a_bounded_number_of_times_then_dead_lettered(
+    lake,
+):
+    """A first load that leaves no fsn row is asked FIRST_LOAD_ATTEMPTS times, each time re-running stage 1, then the item
+    is dead-lettered; a new filing reopens it. Mutations: never retry (tried once) -> attempt 2 is 0; no bound -> a 4th
+    event instead of a dead letter; drop the spacing -> the immediate second call emits; drop the in-flight check -> a
+    second ask while pending; keep the stage-1 checkpoint -> stage 1 never re-runs; never reopen -> the new filing is 0."""
+    lake.execute("insert into core.company values (5,'555','EEE')")
+    lake.execute("insert into core.filing values (11,5,'e-1','10-Q','2025-03-31')")
+    ms = [cohort.Member(1, "EEE", 5, "555")]
+
+    def load_fails():  # stage 1 ran (checkpoint written), nothing landed, stage 3 blocked
+        lake.execute(
+            "insert into ops.work_item_stage (work_item_id, stage, stage_name, status, attempt, detail) "
+            "select id, 1, 'ingest', 'skipped', 1, '{}'::jsonb from ops.work_item where status = 'pending'"
+        )
+        lake.execute(
+            "update ops.work_item set status='blocked_on_ingest' where status = 'pending'"
+        )
+
+    def checkpoints():
+        return lake.execute("select count(*) from ops.work_item_stage").fetchone()[0]
+
+    assert producers.first_loads(lake, ms) == 1
+    assert producers.first_loads(lake, ms, retry_after_hours=0) == 0  # not planned yet
+    planner.plan_events(lake)
+    assert producers.first_loads(lake, ms, retry_after_hours=0) == 0  # in flight
+    load_fails()
+    assert producers.first_loads(lake, ms) == 0  # too soon
+    for attempt in (2, 3):
+        assert producers.first_loads(lake, ms, retry_after_hours=0) == 1
+        planner.plan_events(lake)
+        assert items(lake)[0][1:3] == (1, "pending") and checkpoints() == 0
+        load_fails()
+    assert producers.first_loads(lake, ms, retry_after_hours=0) == 0
+    assert lake.execute("select count(*) from ops.pipeline_event").fetchone()[0] == 3
+    assert lake.execute("select status, error_class from ops.work_item").fetchall() == [
+        ("dead", producers.FIRST_LOAD_FAILED)
+    ]
+    letter = "select stage, attempts, resolved_at is null from ops.work_dead_letter"
+    assert lake.execute(letter).fetchall() == [(1, 3, True)]
+    assert (
+        lake.execute(
+            "select count(*) from ops.exception_queue where root_cause_family = 'orchestrator:first_load_failed'"
+        ).fetchone()[0]
+        == 1
+    )
+    assert producers.first_loads(lake, ms, retry_after_hours=0) == 0  # stays dead
+    lake.execute("insert into core.filing values (12,5,'e-2','10-K','2025-12-31')")
+    assert producers.first_loads(lake, ms) == 1
+    assert lake.execute(letter).fetchall() == [(1, 3, False)]
+    planner.plan_events(lake)
+    assert items(lake, "status='pending'")[0][1] == 1

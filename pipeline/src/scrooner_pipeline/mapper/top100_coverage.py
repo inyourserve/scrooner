@@ -71,6 +71,8 @@ from scrooner_pipeline.common.company_filings import (
     fsn_filings_cte,
 )
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
+from scrooner_pipeline.certification import display_cert as dc
+from scrooner_pipeline.mapper import cell_rules as cr
 from scrooner_pipeline.mapper import comparative_guard as cg
 from scrooner_pipeline.mapper import hide_audit as ha
 from scrooner_pipeline.mapper import resolver_files as rf
@@ -80,6 +82,7 @@ from scrooner_pipeline.mapper import gap_reasons as gr
 from scrooner_pipeline.mapper import structural_loader as sl
 from scrooner_pipeline.mapper.note_report_lookup import load_lookup
 from scrooner_pipeline.proof.prove import DETECTOR_VERSION, unit_class
+from scrooner_pipeline.proof.fsn import fsn_ddate
 from scrooner_pipeline.proof.rules import TEXT_NOT_STORED, row_is_current, stale_rules
 
 CLASSES = ("PROVEN", "REASON", "DERIVED", "HELD", "DISAGREE", "UNCHECKED", "BLANK")
@@ -1639,8 +1642,9 @@ def build_rows(
     attach_non_usd(
         rows, rcur.reporting_currencies(conn, {r["company_id"] for r in rows})
     )
+    steps = load_resolver_steps(tickers=tickers)
     attach_redeemable_common(
-        rows, rcom.load_signals(conn, {r["company_id"] for r in rows})
+        rows, rcom.load_signals(conn, {r["company_id"] for r in rows}), steps
     )
     attach_filing_read_hides(rows, load_filing_read_hides(tickers=tickers))
     attach_presence(rows, load_presence(conn, ids))
@@ -1676,7 +1680,8 @@ def build_rows(
             periodic_columns,
             INSTANT_DPS,
         )
-    attach_badges(rows, load_resolver_steps(tickers=tickers))
+    attach_restated_columns(conn, rows, steps)
+    attach_badges(rows, steps)
     hold_inconsistent_totals(rows)
     _apply_split_basis(conn, rows)
     note: dict[int, str] = {}
@@ -2656,7 +2661,15 @@ def load_resolver_steps(
                     date.fromisoformat(r["period_end"]),
                     {
                         k: r.get(k) or ""
-                        for k in ("decision", "flags", "nodes", "locator", "value")
+                        for k in (
+                            "decision",
+                            "flags",
+                            "nodes",
+                            "locator",
+                            "value",
+                            "accession",
+                            "grain",
+                        )
                     },
                 )
             )
@@ -2694,6 +2707,111 @@ def stale_value_issue(shown: Any, hit: dict[str, str] | None) -> str:
     return ""
 
 
+def _badge_hit(
+    r: dict[str, Any],
+    steps: dict[tuple[str, str], list[tuple[date, dict[str, str]]]],
+) -> tuple[date, dict[str, str]] | None:
+    """(resolver period end, resolver row) of a cell: an exact end first, else the FSN month-end rounding of its end. Pure."""
+    end = date.fromisoformat(r["period_end"])
+    cands = steps.get((r["ticker"], r["data_point"]), ())
+    return next((c for c in cands if c[0] == end), None) or next(
+        (c for c in cands if fsn_end_matches(c[0], end)), None
+    )
+
+
+def attach_restated_columns(
+    conn: Any,
+    rows: list[dict[str, Any]],
+    steps: dict[tuple[str, str], list[tuple[date, dict[str, str]]]],
+) -> None:
+    """Set `_restated_column` on a PROVEN cell whose value comes from a filing accepted AFTER the resolver row's and is that
+    filing's restated column of the resolver's line (decision 12; cell_rules.restated_column). The resolver row names its
+    own filing's column, so attach_badges does not call such a value stale. Reads only the cells where the two differ."""
+    todo = []
+    for r in rows:
+        shown_acc = r.get("_shown_acc") or ""
+        if r.get("display") != SHOWN_VALUE or r.get("class") != "PROVEN":
+            continue
+        found = _badge_hit(r, steps)
+        if not found:
+            continue
+        end, hit = found
+        base_acc = hit.get("accession") or ""
+        if (
+            not shown_acc
+            or not base_acc
+            or base_acc == shown_acc
+            or hit.get("decision") not in ("mapped", "component_sum")
+            or not stale_value_issue(r.get("shown_value"), hit)
+        ):
+            continue
+        claim = sl.from_resolver(hit, {})
+        tags, vals = claim["tags"].split("+"), claim["node_values"].split("+")
+        if any("[" in t or ":" in t for t in tags) or not all(vals):
+            continue
+        todo.append(
+            (
+                r,
+                end,
+                hit,
+                shown_acc,
+                base_acc,
+                [(t, Decimal(v)) for t, v in zip(tags, vals)],
+            )
+        )
+    if not todo:
+        return
+    source = dc.SqlFactSource(conn, timeout_ms=cr.AUTHORITY_READ_TIMEOUT_MS)
+    accs = {a for t in todo for a in (t[3], t[4])}
+    names = {n for t in todo for n, _ in t[5]} | {
+        x
+        for t in todo
+        for x in (t[0].get("tag") or "", cr.subtotal_total_tag(t[0]["data_point"]))
+        if x
+    }
+    accepted = dict(
+        conn.execute(
+            "select accession, accepted from fsn.filing where accession = any(%s)",
+            (sorted(accs),),
+        ).fetchall()
+    )
+    prints: dict[tuple[str, str, int], dict[str, tuple[Decimal, int]]] = defaultdict(
+        dict
+    )
+    for f in source.facts(accs, names):
+        if f.dims:
+            continue
+        got = prints[(f.accession, f.ddate, f.qtrs)]
+        if f.tag not in got or f.dcml > got[f.tag][1]:
+            got[f.tag] = (f.value, f.dcml)
+    lines: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(list))
+    for acc, tag, stmt, report, line, label, parents in source.face_lines(accs, names):
+        lines[acc][tag].append((stmt, report, line, label, frozenset(parents)))
+    for r, end, hit, shown_acc, base_acc, claim_nodes in todo:
+        was, now = accepted.get(base_acc), accepted.get(shown_acc)
+        if was is None or now is None or now <= was:
+            continue
+        qtrs = 0 if hit.get("grain") == "I" else 4
+        ddate = fsn_ddate(end).isoformat()  # FSN stores month-end dates
+        other = _badge_hit(
+            {**r, "data_point": cr.subtotal_total_data_point(r["data_point"])}, steps
+        )
+        total = other[1].get("value") if other else ""
+        if cr.restated_column(
+            r["data_point"],
+            Decimal(r["shown_value"]),
+            r.get("tag") or "",
+            claim_nodes,
+            Decimal(hit["value"]),
+            prints.get((base_acc, ddate, qtrs), {}),
+            prints.get((shown_acc, ddate, qtrs), {}),
+            lines.get(base_acc, {}),
+            lines.get(shown_acc, {}),
+            Decimal(total) if total else None,
+        ):
+            r["_restated_column"] = True
+
+
 def attach_badges(
     rows: list[dict[str, Any]],
     steps: dict[tuple[str, str], list[tuple[date, dict[str, str]]]],
@@ -2714,11 +2832,8 @@ def attach_badges(
         r["sector"] = r.get("_sector") or "general"
         if r.get("display") != SHOWN_VALUE:
             continue
-        end = date.fromisoformat(r["period_end"])
-        cands = steps.get((r["ticker"], r["data_point"]), ())
-        hit = next((v for d, v in cands if d == end), None) or next(
-            (v for d, v in cands if fsn_end_matches(d, end)), None
-        )
+        found = _badge_hit(r, steps)
+        hit = found[1] if found else None
         sector = r.get("_sector") or "general"
         if hit is None:
             r["_badge_issue"] = "no_resolver_row"
@@ -2743,7 +2858,12 @@ def attach_badges(
                     r["_badge_issue"] += f"; proof step: {exc}"
         r["_resolver_hit"] = hit
         r["_split_stale"] = None
-        stale = stale_value_issue(r.get("shown_value"), hit)
+        # a restated column (attach_restated_columns) is not the resolver's vintage: nothing to compare
+        stale = (
+            ""
+            if r.get("_restated_column")
+            else stale_value_issue(r.get("shown_value"), hit)
+        )
         if stale:
             if r["data_point"] in split_basis.SHARE_TAGS and r["_badge"]:
                 # X232: the split step re-bases the served count; if it lands on the resolver's value the cell is shown
@@ -3114,8 +3234,29 @@ def attach_non_usd(rows: list[dict[str, Any]], currencies: Mapping[int, str]) ->
             r["_non_usd"] = cur
 
 
+def _includes_redeemable(
+    r: dict[str, Any],
+    signal: str,
+    steps: dict[tuple[str, str], list[tuple[date, dict[str, str]]]],
+) -> bool:
+    """The shown share count already adds the redeemable class in (the resolver row's printed parts). Only the share count:
+    a per-share figure built on it is still held. Pure."""
+    if rcom.base_name(r.get("data_point")) != "shares_outstanding":
+        return False
+    found = _badge_hit(r, steps)
+    if not found or not r.get("shown_value"):
+        return False
+    claim = sl.from_resolver(found[1], {})
+    tags, vals = claim["tags"].split("+"), claim["node_values"].split("+")
+    return all(vals) and rcom.sum_includes_redeemable(
+        signal, Decimal(r["shown_value"]), [(t, Decimal(v)) for t, v in zip(tags, vals)]
+    )
+
+
 def attach_redeemable_common(
-    rows: list[dict[str, Any]], signals: Mapping[int, Mapping[date, str]]
+    rows: list[dict[str, Any]],
+    signals: Mapping[int, Mapping[date, str]],
+    steps: dict[tuple[str, str], list[tuple[date, dict[str, str]]]] | None = None,
 ) -> None:
     """Set `_redeemable_common` (the signal text) on every share-count / per-share row whose balance-sheet date shows redeemable
     common in temporary equity (common/redeemable_common.py; `signals` from load_signals). The cell is then HELD by
@@ -3128,7 +3269,7 @@ def attach_redeemable_common(
             d = date.fromisoformat(str(r["period_end"]))
         except ValueError:
             continue
-        if d in sig:
+        if d in sig and not _includes_redeemable(r, sig[d], steps or {}):
             r["_redeemable_common"] = sig[d]
 
 
