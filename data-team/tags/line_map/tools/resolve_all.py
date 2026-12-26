@@ -2662,6 +2662,17 @@ def fallback_label_misfit(R, L, r):
     return None
 
 
+def net_of_allowance(fl, line):
+    """X230 (HBCP FY2019): a custom 'Loans, net of unearned income' line followed by the loan allowance line is loans BEFORE
+    the allowance. loans_net is the printed total that equals line less allowance (within the next two lines); none: no pick."""
+    i = next(k for k, x in enumerate(fl) if x is line)
+    nxt = fl[i + 1] if i + 1 < len(fl) else None
+    if not nxt or nxt['val'] is None or not re.search(r'(?i)^\s*(less:?\s*)?allowance\b', nxt['lb'] or '') or re.search(r'(?i)\ballowance\b', line['lb'] or ''):
+        return [line]
+    net = line['val'] - abs(nxt['val'])
+    return [x for x in fl[i + 2:i + 4] if x['val'] == net][:1]
+
+
 def role(f, L, arcs, notes, R):
     dp, stmt = R['data_point'], R['stmt']
     if dp in BANK_ONLY and not bank_face(L):
@@ -2693,7 +2704,10 @@ def role(f, L, arcs, notes, R):
                                     why=f"{stmt} face prints only the combined line {t} '{by[t]['lb']}'; the gross figure is the undimensioned note fact {n[0]} (per-series ruling)")
                 return dict(status='combined', tags=t, value=by[t]['val'], r_page=f"R{by[t]['rep']}.htm", why=f"{stmt} face prints only the combined line {t} '{by[t]['lb']}'")
         if R['custom_label']:
-            cl = [l for l in fl if l['custom'] and l['val'] is not None and re.search(R['custom_label'], l['lb'], re.I) and (scope is None or l['tag'] in scope or not scope)]
+            cl = [l for l in fl if l['custom'] and l['val'] is not None and re.search(R['custom_label'], l['lb'], re.I) and (scope is None or l['tag'] in scope or not scope)
+                  and not (dp == 'accounts_receivable' and resolve_bs._cell_rules().non_trade_receivable(l['lb']))]
+            if dp == 'loans_net' and len(cl) == 1:
+                cl = net_of_allowance(fl, cl[0])
             if len(cl) == 1:
                 l = cl[0]
                 return dict(status='mapped', tags=l['tag'], value=l['val'], r_page=f"R{l['rep']}.htm", why=f"{stmt} face custom line whose own label names the role: '{l['lb']}'")

@@ -1049,6 +1049,9 @@ def load_shown(
         )
         if sf is not None and any(a == sf for a, _v, _t in auth_triples):
             auth_accs = {sf}
+        amended = cstmt in ("BS", "IS", "CF") and face.amendment_superseded(
+            cstmt, start, end, ptype
+        )
         if claim is not None and claim.kind == "component" and len(claim.parts) > 1:
             # a component sum is judged as a sum, never part against total
             comp_copies = copies_by.get((_base_name(name), period_id), [])
@@ -1141,6 +1144,7 @@ def load_shown(
                 source_fact_ids=tuple(sorted(f for f in (src or []))),
                 is_derived=derived,
                 computed_source=source_moved,
+                amendment_superseded=amended,
                 presentation_scale=scale,
                 copies_disagree=tuple(disagreeing) or None,
                 authoritative_disagrees=tuple(auth_differs) or None,

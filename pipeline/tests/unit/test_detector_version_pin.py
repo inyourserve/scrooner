@@ -117,9 +117,16 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # resolver_beats_combined v7 (load_shown reads source fact periods). Outside their owners only the call sites and the
 # Shown.computed_source field changed; no verdict a rule does not select.
 # 2026-12-26 (merge of the two re-pins above): the combined tree of both; same floor, no new rule.
-PINNED_HASH = "aa124126f707f8e1dfb44e56093eb71feef31e3fb23cf59dc99fe020fe153b39"
+# 2026-12-26 (X228, rule superseded_amendment): re-pinned at the same floor. The changed verdicts are the new rule's
+# (legacy_version 0; it owns superseded_amendment); outside the owner, only the FaceIndex.statement_filing refactor that
+# calls it, Shown.amendment_superseded and its one assignment in shown.py.
+PINNED_HASH = "7073208cf8cfb1d3eca6962095337e0eb5bd926613972211f924af53893aa400"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "superseded_amendment": (
+        1,
+        "7b2461a24e53ec1bf6604811f2060a95c988dc44d1d1a00a7195d511f7ef44e6",
+    ),
     "filer_calc_omits_face_line": (
         1,
         "ee71d801e8893272f9f05556654ffba49978c9acc25942080131d5aaaea0b725",
@@ -185,8 +192,8 @@ RULE_PINS = {
         "749f4d585ca3f87988255c6e2fc9720f404403f8192015a983e7480ea6eef2f7",
     ),
     "resolver_beats_combined": (
-        7,
-        "0b7b97499dad3fbbc5b4e8bbef277ac703b058b6a02c37ad3e7fff23b5846afd",
+        8,
+        "899c134cb8d8c5c4a5eaeee2bf796babe5ed9bfa1621882ee87c94498ef94cb8",
     ),
     "authority_tag_sum": (
         2,
@@ -238,6 +245,7 @@ RULE_PINS = {
 # So a bump is not done when this pin is re-set: it is done when the re-prove has run (the component_parts v1->v3 bumps
 # left ~460 PROVEN cells reported as missing proof, open shown 1,485 -> 1,648, values unchanged).
 RULE_VERSIONS = {
+    "superseded_amendment": 1,
     "prior_quarter_vintage": 1,
     "equity_statement_column": 1,
     "quarter_from_ytd": 1,
@@ -263,7 +271,7 @@ RULE_VERSIONS = {
     "perimeter": 3,
     "identities": 1,
     "component_sum_authority": 3,
-    "resolver_beats_combined": 7,
+    "resolver_beats_combined": 8,
     "authority_tag_sum": 2,
     "authority_copy_role": 3,
     "printed_zero_note": 1,

@@ -1300,3 +1300,37 @@ def test_non_trade_receivable_change_never_serves_cf_ar_change_population_audit_
                 'osbc_IncreaseDecreaseInAccruedInterestReceivableAndOtherAssets')
     r = resolve_cf(g, {})['cf_ar_change']
     assert r['status'] != 'mapped' or D(r['value']) != D(53000)
+
+
+def test_a_convertible_note_receivable_is_no_trade_receivable_caho_fy2024():
+    # CAHO 10-K FY2024 R2: 'Other receivable' 9 and a custom 'Convertible note receivable' 5,000; the note was served as AR
+    import resolve_bs
+    from scrooner_pipeline.mapper.cell_rules import non_trade_receivable
+
+    f = _custom(filing([('BS', 'caro_ConvertibleNoteReceivable', 'Convertible note receivable', 5000),
+                        ('BS', 'Assets', 'Total assets', 90000)]), 'caro_ConvertibleNoteReceivable')
+    r = resolve_bs.resolve_family(f, {})['accounts_receivable']
+    assert r['status'] != 'mapped' or r['value'] != D(5000)
+    assert non_trade_receivable('Promissory note receivable')
+    for trade in ('Accounts and notes receivable, net', 'Convertible notes and accounts receivable', 'Trade receivables'):
+        assert not non_trade_receivable(trade), trade
+
+
+def test_loans_before_the_allowance_are_not_loans_net_hbcp_fy2019():
+    # HBCP 10-K FY2019 R2: custom 'Loans, net of unearned income' 1,714,361 / Allowance (17,868) / Total loans, net 1,696,493
+    R = next(r for r in resolve_all.ROLES if r['data_point'] == 'loans_net')
+    gross = ('BS', 'hbcp_LoansGross', 'Loans, net of unearned income', 1714361)
+    allow = ('BS', 'LoansAndLeasesReceivableAllowance', 'Allowance for loan losses', -17868)
+    total = ('BS', 'hbcp_LoansNetCoveredAndNot', 'Total loans, net of unearned income and allowance for loan losses', 1696493)
+
+    def run(lines):
+        fl = resolve_all.face(resolve_all.parse(_custom(filing(lines), 'hbcp_LoansGross'))[0], 'BS')
+        line = next(x for x in fl if x['tag'] == 'hbcp_LoansGross')
+        return [x['val'] for x in resolve_all.net_of_allowance(fl, line)]
+
+    assert run([gross, allow, total]) == [D(1696493)]
+    assert run([gross, allow]) == []  # no printed net: never the gross line
+    assert run([gross, total]) == [D(1714361)]  # no allowance line follows: the line is the pick
+    r = resolve_all.role(_custom(filing([gross, allow, total]), 'hbcp_LoansGross'),
+                         resolve_all.parse(_custom(filing([gross, allow, total]), 'hbcp_LoansGross'))[0], {}, {}, R)
+    assert r['status'] == 'mapped' and r['value'] == D(1696493)

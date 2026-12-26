@@ -69,6 +69,28 @@ def face_column_eligible(
     return days <= QUARTERLY_DURATION_WINDOW_DAYS
 
 
+QUARTERLY_AMENDMENT_FORMS = ("10-Q/A", "10-QT/A")
+
+
+def superseded_amendment(
+    form: str | None,
+    period_of_report: date | None,
+    order: Any,
+    annuals: Any,
+) -> bool:
+    """X228 (decision 12: "latest" means the latest annual-or-later print). A 10-Q/A restates its own quarter, on that
+    quarter's basis. Filed after the annual report of a LATER period, its year-end column is not a later print of it: AIFC
+    (ARCA) 10-Q/A for Q3 2017, filed 2018-11, repeats Dec 2016 inventory 16,291K, which the FY2017 10-K (2018-06) had
+    recast to 1,119K. annuals: (period_of_report, order) of the annual reports that print the column; order compares like
+    this filing's (filing date, or (filed, accepted)). A 10-K/A and an original 10-Q are never superseded here."""
+    if form not in QUARTERLY_AMENDMENT_FORMS or period_of_report is None:
+        return False
+    return any(
+        por is not None and por > period_of_report and o is not None and o < order
+        for por, o in annuals
+    )
+
+
 def latest_complete_filing(
     prints_by_part: list[dict[K, date | None]], prefer: K | None = None
 ) -> K | None:
@@ -216,20 +238,46 @@ class FaceIndex:
         """THE filing every member of `stmt` is served from for the column: the latest face-eligible filing whose
         face statement `stmt` prints it (latest filed, then accepted; ties to the lower accession). None when no
         judged filing prints the column (the caller keeps per-tag selection)."""
+        metas = self._column_filings(stmt, start, end, period_type)
+        annuals = [(m[1], m[2]) for m in metas.values() if m[0] in ANNUAL_FORMS_ALL]
+        return _latest_accession(
+            {
+                a: m
+                for a, m in metas.items()
+                if not superseded_amendment(m[0], m[1], m[2], annuals)
+            }
+        )
+
+    def amendment_superseded(
+        self, stmt: str, start: date | None, end: date, period_type: str
+    ) -> bool:
+        """X228 changed the choice for this column: the latest filed print is a superseded 10-Q/A."""
+        metas = self._column_filings(stmt, start, end, period_type)
+        return _latest_accession(metas) != self.statement_filing(
+            stmt, start, end, period_type
+        )
+
+    def _column_filings(
+        self, stmt: str, start: date | None, end: date, period_type: str
+    ) -> dict[str, tuple]:
+        """accession -> meta of the face-eligible filings whose face statement `stmt` prints the column."""
         accs: set[str] = set()
         for (d, q), printed in self.columns_of(stmt).items():
             if column_matches(d, q, start, end, period_type):
                 accs |= printed
-        best: tuple[tuple[date, float], str] | None = None
-        for acc in accs:
-            meta = self.filings.get(acc)
-            if meta is None:
-                continue
-            if not face_column_eligible(meta[0], meta[1], end, period_type):
-                continue
-            if best is None or (meta[2], _neg(acc)) > (best[0], _neg(best[1])):
-                best = (meta[2], acc)
-        return best[1] if best else None
+        return {
+            acc: meta
+            for acc in accs
+            if (meta := self.filings.get(acc)) is not None
+            and face_column_eligible(meta[0], meta[1], end, period_type)
+        }
+
+
+def _latest_accession(metas: dict[str, tuple]) -> str | None:
+    """Latest filed, then accepted (meta[2]); ties to the lower accession."""
+    if not metas:
+        return None
+    return max(metas, key=lambda a: (metas[a][2], _neg(a)))
 
 
 def _neg(acc: str) -> tuple[int, ...]:

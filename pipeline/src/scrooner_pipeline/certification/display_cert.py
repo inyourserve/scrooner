@@ -855,6 +855,16 @@ FACE_FILING_SQL = (
     + "\n  and "
     + FACE_ANCHOR_SQL
 )
+# X228 (common/authority.superseded_amendment, the same rule): a 10-Q/A accepted after the annual report of a later period
+# that prints the date is no later face-column print. Appended to RESTATE_PRINTS_SQL only: FACE_FILING_SQL is also the text of
+# the 0152 view, which needs a migration to follow (not part of this change).
+SUPERSEDED_AMENDMENT_SQL = (
+    """not (lf.form in ('10-Q/A', '10-QT/A') and exists (select 1 from fsn.filing ar
+      where ar.company_id = lf.company_id and ar.form ~ '^(10-K|20-F|40-F)' and ar.period > lf.period
+        and ar.accepted < lf.accepted and """
+    + FACE_WINDOW_SQL.replace("lf.", "ar.")
+    + "))"
+)
 # The face-column filings depend on (base filing, date, duration) only, never on the tag: they are found once per distinct
 # period (p, ~40 for a company) and then joined to every tag key (k, ~460). Evaluating the face test per tag key, behind an
 # `lf.id = bf.id or (...)` join no index can serve, ran past the 15s statement_timeout on every canary (2026-12-05: the
@@ -881,6 +891,9 @@ with k as (
     + FACE_FILING_SQL.format(
         d="k.ddate", q="k.qtrs", inst="%(inst)s::text[]", flow="%(flow)s::text[]"
     )
+    + """
+  and """
+    + SUPERSEDED_AMENDMENT_SQL.format(d="k.ddate", q="k.qtrs")
     + """
 )
 select k.acc, k.tag, k.ddate::text, k.qtrs, lf.accession, lf.accepted, lv.value, lv.dcml

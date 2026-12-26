@@ -428,6 +428,8 @@ class Shown:
     combined_splits: tuple[tuple[str, tuple[str, ...]], ...] = ()
     # rule computed_quarter_source changed this cell's derived flag or source filing
     computed_source: bool = False
+    # X228: the statement filing is not the latest filed print (a 10-Q/A after a later annual report)
+    amendment_superseded: bool = False
     # copies of the cell that are no authority for it (rule authority_copy_role, shown.py:authority_skips): (accession,
     # value, why) with why coarser_print (ruling 15: the finer figure wins), filer_scale (a per-share copy 10^3/10^6 too
     # large) or sub_line (the copy's tag is a calc child of another copy of the cell in that filing: PFE 'Product revenues')

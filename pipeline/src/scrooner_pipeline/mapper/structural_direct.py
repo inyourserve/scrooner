@@ -34,7 +34,12 @@ from typing import Any
 
 import psycopg
 
-from scrooner_pipeline.common.authority import face_column_eligible, latest_eligible
+from scrooner_pipeline.common.periodic_forms import ANNUAL_FORMS_ALL
+from scrooner_pipeline.common.authority import (
+    face_column_eligible,
+    latest_eligible,
+    superseded_amendment,
+)
 from scrooner_pipeline.common import filer_xbrl_errors as fxe
 from scrooner_pipeline.common.per_share_guard import (
     FILER_SCALE_REASON,
@@ -1506,15 +1511,22 @@ def apply_direct(
     from the same or an earlier filing, or no cell at all, the resolver cell wins. Kept cells that differ are listed
     in stats['structural_direct_kept_later_filing']. Returns how many cells were replaced or added."""
     have = {(c["canonical_concept_id"], c["period_id"]): c for c in cells}
-    accs = sorted({c["_accession"] for c in have.values() if c.get("_accession")})
+    accs = sorted(
+        {c["_accession"] for c in [*have.values(), *direct] if c.get("_accession")}
+    )
     filed: dict[str, date | None] = {}
+    meta: dict[str, tuple] = {}  # accession -> (form, period_of_report)
     if accs:
         with conn.cursor() as cur:
             cur.execute(
-                "select accession_number, filing_date from core.filing where accession_number = any(%s)",
+                "select accession_number, filing_date, form, period_of_report from core.filing "
+                "where accession_number = any(%s)",
                 (accs,),
             )
-            filed = dict(cur.fetchall())
+            for acc, fd, *rest in cur.fetchall():
+                filed[acc] = fd
+                if rest:
+                    meta[acc] = tuple(rest)
     # a direct cell's own filing date (core.filing or, for a filing the SEC API never loaded, fsn.filing.accepted): the authority
     # rule serves the LATEST face-column filing, which may exist only in fsn.*; enforce_resolver must still see it as later
     for d in direct:
@@ -1528,12 +1540,19 @@ def apply_direct(
         old = have.get(k)
         if old is not None and old.get("_accession"):
             of, nf = filed.get(old["_accession"]), d.get("_filed")
+            oform, opor = meta.get(old["_accession"], (None, None))
+            dform, dpor = meta.get(d.get("_accession"), (None, None))
+            # X228: a 10-Q/A filed after a later period's annual report is no later print of the year-end
+            stale = dform in ANNUAL_FORMS_ALL and superseded_amendment(
+                oform, opor, of, [(dpor, nf)]
+            )
             # a later copy off by scale, sign or zero is no restatement (restated_later): the resolver cell wins (STX
             # dividends_per_share FY2022: the FY2024 10-K's 2,770,000 copy lost to the own 10-K's 2.77, resolver .91)
             if (
                 of
                 and nf
                 and of > nf
+                and not stale
                 and not _another_element(old, d)
                 and shape(old["value"], d["value"]) == "other"
             ):

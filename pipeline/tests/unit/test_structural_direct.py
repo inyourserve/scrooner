@@ -942,8 +942,12 @@ def test_stated_claims_quoted_from_a_later_filings_text_serve_from_their_quote(
 
     with psycopg.connect(isolated_database_url) as conn:
         w = W(conn)
-        w.filing(ACC2, date(2022, 2, 1), date(2021, 12, 31))  # FY2021 10-K: no face column for 2018 either
-        w.filing(late, date(2023, 2, 1), date(2022, 12, 31))  # FY2022 10-K: 2018 is no face column there
+        w.filing(
+            ACC2, date(2022, 2, 1), date(2021, 12, 31)
+        )  # FY2021 10-K: no face column for 2018 either
+        w.filing(
+            late, date(2023, 2, 1), date(2022, 12, 31)
+        )  # FY2022 10-K: 2018 is no face column there
         write(
             row(ACC2, "4.20", "text_stated", "Dividends per share 2018: $4.20"),
             row(late, "4.28", "text_stated", "Cash dividends per share 2018 $4.28"),
@@ -951,9 +955,19 @@ def test_stated_claims_quoted_from_a_later_filings_text_serve_from_their_quote(
         cells, st = w.cells()
         (c,) = cells
         assert c["value"] == Decimal("4.28") and c["value_source"] == "text_stated"
-        assert c["_accession"] == late and "Cash dividends per share 2018 $4.28" in c["serve_note"]
+        assert (
+            c["_accession"] == late
+            and "Cash dividends per share 2018 $4.28" in c["serve_note"]
+        )
         assert "Five-Year Summary" in c["serve_note"] and st["rejected"] == []
-        write(row(late, "0", "stated_zero", "We have never paid or declared any cash dividends."))
+        write(
+            row(
+                late,
+                "0",
+                "stated_zero",
+                "We have never paid or declared any cash dividends.",
+            )
+        )
         (c,) = w.cells()[0]
         assert c["value"] == Decimal(0) and c["value_source"] == "stated_zero"
         # a stated claim with no quote is still silence: nothing served
@@ -994,9 +1008,21 @@ def test_stx_shape_a_later_scale_copy_loses_to_the_resolver_cell():
     old_acc, own_acc = "0001137789-24-000068", "0001137789-22-000055"
     conn = _FiledConn({old_acc: date(2024, 8, 2)})
     key = {"canonical_concept_id": 7, "period_id": 11}
-    direct = {**key, "value": Decimal("2.77"), "_accession": own_acc, "_filed": date(2022, 8, 5)}
-    for later, served in ((Decimal(2770000), Decimal("2.77")), (Decimal("-2.77"), Decimal("2.77")), (Decimal("2.70"), Decimal("2.70"))):
-        cells, stats = [{**key, "value": later, "_accession": old_acc}], {"held": [], "blanks": []}
+    direct = {
+        **key,
+        "value": Decimal("2.77"),
+        "_accession": own_acc,
+        "_filed": date(2022, 8, 5),
+    }
+    for later, served in (
+        (Decimal(2770000), Decimal("2.77")),
+        (Decimal("-2.77"), Decimal("2.77")),
+        (Decimal("2.70"), Decimal("2.70")),
+    ):
+        cells, stats = (
+            [{**key, "value": later, "_accession": old_acc}],
+            {"held": [], "blanks": []},
+        )
         sd.apply_direct(conn, cells, stats, [direct])
         assert [c["value"] for c in cells] == [served]
 
@@ -1012,10 +1038,98 @@ def test_a_later_filings_other_element_is_no_restated_column_of_the_claimed_line
         "value": Decimal(2071900000),
         "_accession": own,
         "_filed": date(2021, 3, 1),
-        "_restate": ("depreciation_and_amortization", "2020", "2020-12-31", 4, own, [("DepreciationAmortizationAndAccretionNet", "", 1)], Decimal(2071900000)),
+        "_restate": (
+            "depreciation_and_amortization",
+            "2020",
+            "2020-12-31",
+            4,
+            own,
+            [("DepreciationAmortizationAndAccretionNet", "", 1)],
+            Decimal(2071900000),
+        ),
     }
-    for tag, served in (("DepreciationAndAccretion", Decimal(2071900000)), ("DepreciationAmortizationAndAccretionNet", Decimal(1697000000))):
-        later = {**key, "value": Decimal(1697000000), "_accession": late, "_dcml_keys": [(late, tag, date(2020, 12, 31))]}
+    for tag, served in (
+        ("DepreciationAndAccretion", Decimal(2071900000)),
+        ("DepreciationAmortizationAndAccretionNet", Decimal(1697000000)),
+    ):
+        later = {
+            **key,
+            "value": Decimal(1697000000),
+            "_accession": late,
+            "_dcml_keys": [(late, tag, date(2020, 12, 31))],
+        }
         cells, stats = [later], {"held": [], "blanks": []}
         sd.apply_direct(conn, cells, stats, [direct])
         assert [c["value"] for c in cells] == [served], tag
+
+
+class _MetaConn(_FiledConn):
+    """apply_direct's filing read with form and period_of_report: accession -> (filed, form, period_of_report)."""
+
+    def cursor(self):
+        cur = super().cursor()
+        meta = self.filed
+
+        def execute(_sql, params):
+            cur.rows = [(a, *meta[a]) for a in params[0] if a in meta]
+
+        cur.execute = execute
+        return cur
+
+
+def test_a_10qa_filed_after_the_later_10k_does_not_keep_its_stale_year_end_aifc_2016():
+    """X228, AIFC: the tag-era cell reads 16,291K from the Q3-2017 10-Q/A filed after the FY2017 10-K that recast it."""
+    k17, qa = "0001683168-18-001663", "0001683168-18-003377"
+    key = {"canonical_concept_id": 1, "period_id": 2}
+    direct = {
+        **key,
+        "value": Decimal(1119000),
+        "_accession": k17,
+        "_filed": date(2018, 6, 12),
+    }
+    for form, por, served in (
+        ("10-Q/A", date(2017, 9, 30), Decimal(1119000)),
+        ("10-Q", date(2018, 9, 30), Decimal(16291000)),
+    ):
+        conn = _MetaConn(
+            {
+                k17: (date(2018, 6, 12), "10-K", date(2017, 12, 31)),
+                qa: (date(2018, 11, 13), form, por),
+            }
+        )
+        later = {**key, "value": Decimal(16291000), "_accession": qa}
+        cells, stats = [later], {"held": [], "blanks": []}
+        sd.apply_direct(conn, cells, stats, [dict(direct)])
+        assert [c["value"] for c in cells] == [served], form
+
+
+def test_the_segregated_total_tagged_as_cash_in_a_later_10q_loses_to_the_cash_line_ax_2022():
+    """X210 on a balance sheet, AX June 2022: the Q1 10-Q comparative tags 'Total cash, cash equivalents and cash
+    segregated' 1,574,699K with CashAndCashEquivalentsAtCarryingValue; the resolver claims the cash line
+    (CashAndDueFromBanks 1,202,587K). Another element is a line-role difference, not a later vintage."""
+    k22, q = "0001299709-22-000232", "0001299709-22-000278"
+    key = {"canonical_concept_id": 255, "period_id": 3}
+    direct = {
+        **key,
+        "value": Decimal(1202587000),
+        "_accession": k22,
+        "_filed": date(2022, 9, 8),
+        "_restate": (
+            "cash_and_equivalents",
+            "2022",
+            "2022-06-30",
+            0,
+            k22,
+            [("CashAndDueFromBanks", "", 1)],
+            Decimal(1202587000),
+        ),
+    }
+    later = {
+        **key,
+        "value": Decimal(1574699000),
+        "_accession": q,
+        "_dcml_keys": [(q, "CashAndCashEquivalentsAtCarryingValue", date(2022, 6, 30))],
+    }
+    cells, stats = [later], {"held": [], "blanks": []}
+    sd.apply_direct(_FiledConn({q: date(2022, 10, 28)}), cells, stats, [direct])
+    assert [c["value"] for c in cells] == [Decimal(1202587000)]

@@ -198,3 +198,40 @@ def test_rewrite_returns_the_old_rows_for_base_face_and_non_face_filings(
         assert [(d.severity, d.later_acc, d.later) for d in dec] == [
             ("FAIL", "L24", dc.Decimal(12))
         ]
+
+
+@pytest.mark.integration
+def test_a_10qa_accepted_after_a_later_periods_10k_is_no_later_face_print(
+    isolated_database_url,
+):
+    """X228, AIFC: Dec 2016 as recast by the FY2017 10-K stands; the Q3-2017 10-Q/A filed later repeats the old figure."""
+    with psycopg.connect(isolated_database_url) as conn:
+        f = Fsn(conn)
+        d = "2016-12-31"
+        f.filing(
+            "K16",
+            "10-K",
+            d,
+            "2017-03-31",
+            [("Assets", d, 0, 900, 0), ("InventoryNet", d, 0, 16, 0)],
+        )
+        f.filing(
+            "K17",
+            "10-K",
+            "2017-12-31",
+            "2018-06-12",
+            [("Assets", d, 0, 900, 0), ("InventoryNet", d, 0, 1, 0)],
+        )
+        f.filing(
+            "QA",
+            "10-Q/A",
+            "2017-09-30",
+            "2018-11-13",
+            [("Assets", d, 0, 900, 0), ("InventoryNet", d, 0, 16, 0)],
+        )
+        conn.execute(
+            "update fsn.filing set fye = '1231' where company_id = %s", (f.cid,)
+        )
+        conn.commit()
+        rows = dc.SqlFactSource(conn).restate_prints([("K16", "InventoryNet", d, 0)])
+        assert sorted(r[4] for r in rows) == ["K16", "K17"]
