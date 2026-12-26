@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Daily blind drill (read-only): pick the next companies outside the certified set, gate the resolver's blind answers.
 
-  daily_drill.py pick   --ranking CSV --approvals DIR --date YYYY-MM-DD --out DIR [--n 20]
+  daily_drill.py pick   --ranking CSV --approvals DIR --date YYYY-MM-DD --out DIR [--n 20]   (ONE read-only connection)
         Writes OUT/ciks.txt (comma list), OUT/tk.csv (ticker,cik10 per line, the resolver's input) and OUT/batch.csv.
-        Stateless rolling batch: candidates = ranked companies whose ticker has no <TICKER>-certificate-*.md in the approvals
-        directory, in rank order; the window starts at (days since EPOCH) * n, modulo the number of candidates, and wraps.
-  daily_drill.py fetch  OUT        (the only subcommand that opens the database: ONE read-only connection)
+        Stateless rolling batch: candidates = ranked companies that are not certified (certification/cert_state.py on
+        DIR/registry.csv and the database; a partial or withdrawn one is a candidate), in rank order; the window starts at (days since EPOCH) * n, modulo the number of candidates, and wraps.
+  daily_drill.py fetch  OUT        (ONE read-only connection)
         Writes OUT/proofs.csv (analytics.cell_proof, FY and I grains since 2015) and OUT/checks.csv (failed fsn.filing_check).
   daily_drill.py report --out OUT --date D --reads DIR --drills DIR [--roles CSV --families TXT]
         No database. Reads OUT/resolved_all.csv, filings.json, proofs.csv, checks.csv and the docmaps; writes
@@ -17,6 +17,7 @@ Evidence labels: a docmap row is FILING-CHECKED only when its own evidence_class
 (DATA-INFERRED about the filing); the classification itself is DATA-INFERRED until a Tag Expert reads the filing."""
 import argparse, collections, csv, glob, json, os, re, sys
 from datetime import date, datetime
+from pathlib import Path
 from decimal import Decimal as D, InvalidOperation
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
@@ -24,6 +25,7 @@ sys.path.insert(0, os.path.join(ROOT, 'pipeline', 'src'))
 # The one stored-concept -> data point rule (x_resolved -> x, revenue_sanity_resolved -> revenue), shared with certification;
 # stdlib only, so the resolve job's plain python3 imports it. cell_proof names the resolved layer; the resolver and the metric
 # registry (pipeline/src/scrooner_pipeline/metrics/registry/data_points.csv) use the base name.
+from scrooner_pipeline.certification.cert_state import company_states  # noqa: E402
 from scrooner_pipeline.certification.model import base_name  # noqa: E402
 from scrooner_pipeline.common import handoff  # noqa: E402
 
@@ -42,17 +44,17 @@ def read_ranking(path):
     out = []
     for i, r in enumerate(csv.DictReader(open(path)), 1):
         m = re.search(r'rank (\d+)', r.get('source', '') or '')
-        out.append(dict(rank=int(m.group(1)) if m else i, ticker=r['ticker'], cik=str(int(r['cik'])), name=r.get('name', '')))
+        out.append(dict(rank=int(m.group(1)) if m else i, ticker=r['ticker'], cik=str(int(r['cik'])), name=r.get('name', ''),
+                        company_id=r.get('company_id', '')))
     out.sort(key=lambda r: r['rank'])
     return out
 
 
-def certified_tickers(approvals_dir):
-    got = set()
-    for p in glob.glob(os.path.join(approvals_dir, '*-certificate-*.md')):
-        m = re.match(r'^(.+?)-certificate-', os.path.basename(p))
-        if m: got.add(m.group(1))
-    return got
+def certified_tickers(conn, approvals_dir, ranking):
+    """Tickers of the ranked companies that are certified, by the rule of the report headline (cert_state)."""
+    tickers = {int(r['company_id']): r['ticker'] for r in ranking}
+    states = company_states(conn, tickers, Path(approvals_dir) / 'registry.csv')
+    return {tickers[cid] for cid, st in states.items() if st.state == 'certified'}
 
 
 def pick(ranking, certified, day, n=20):
@@ -65,23 +67,33 @@ def pick(ranking, certified, day, n=20):
 
 def cmd_pick(a):
     day = date.fromisoformat(a.date)
-    batch = pick(read_ranking(a.ranking), certified_tickers(a.approvals), day, a.n)
+    ranking = read_ranking(a.ranking)
+    conn = connect()
+    certified = certified_tickers(conn, a.approvals, ranking)
+    conn.rollback()
+    batch = pick(ranking, certified, day, a.n)
     if not batch: raise SystemExit('no candidates outside the certified set')
     os.makedirs(a.out, exist_ok=True)
     open(os.path.join(a.out, 'ciks.txt'), 'w').write(','.join(r['cik'] for r in batch) + '\n')
     with open(os.path.join(a.out, 'tk.csv'), 'w', newline='') as f:
         csv.writer(f).writerows([[r['ticker'], r['cik'].zfill(10)] for r in batch])
     with open(os.path.join(a.out, 'batch.csv'), 'w', newline='') as f:
-        w = csv.DictWriter(f, fieldnames=['rank', 'ticker', 'cik', 'name']); w.writeheader(); w.writerows(batch)
+        w = csv.DictWriter(f, fieldnames=['rank', 'ticker', 'cik', 'name'], extrasaction='ignore'); w.writeheader(); w.writerows(batch)
     print(f"{len(batch)} companies, ranks {batch[0]['rank']}..{batch[-1]['rank']}: " + ' '.join(r['ticker'] for r in batch))
 
 
 # ---------------------------------------------------------------- fetch (database, read-only)
-def cmd_fetch(a):
+def connect():
+    """One read-only connection (scripts/ci/run_extract_sql.py)."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import run_extract_sql as rx
-    ciks = [int(c) for c in open(os.path.join(a.out, 'ciks.txt')).read().strip().split(',')]
     conn = rx.connect(); rx.assert_read_only(conn)
+    return conn
+
+
+def cmd_fetch(a):
+    ciks = [int(c) for c in open(os.path.join(a.out, 'ciks.txt')).read().strip().split(',')]
+    conn = connect()
     with conn.cursor() as cur:
         cur.execute("select co.cik, p.data_point_name, p.period_grain, p.period_end::text, p.verdict, p.shown_value, p.shown_tag, p.shown_accession, "
                     "p.position_value, p.reason_code from analytics.cell_proof p join core.company co on co.id = p.company_id "

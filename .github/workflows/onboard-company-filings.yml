@@ -14,7 +14,7 @@ name: Onboard companies, step 2 (filings into core and FSN, plus dimensional not
 # FSN part: the same two commands as pipeline-fsn-load-filings.yml (7a771185), run per shard. That workflow cannot be
 # called from another (it is workflow_dispatch only) and this one needs the FSN part inside the shard job. Both work
 # for a company OUTSIDE cohort v1.1: the candidates come from core.filing minus fsn.filing, not from the cohort
-# bucket extracts that `pipeline-fsn-write.yml stage=load_map` refuses to go beyond.
+# bucket extracts that the retired FSN write workflow (`stage=load_map`) refuses to go beyond.
 # Idempotent and resumable per company: every stage upserts or is insert-only; `load --increment` only adds the
 # accessions fsn.filing lacks; a shard that hits `max_minutes` defers the rest and reports it: rerun the same dispatch.
 # Width: `width` shards (1 to 8), round-robin by CIK. SEC rate: only `fsn nightly` and the bootstrap fetch from SEC.

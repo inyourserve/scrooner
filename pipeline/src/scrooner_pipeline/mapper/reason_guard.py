@@ -38,6 +38,10 @@ RULINGS_DIR = Path(__file__).resolve().parents[4] / "data-team" / "tags" / "line
 NOT_PRESENTED = "not_presented"
 COMBINED = "combined"
 STATEMENTS = ("IS", "BS", "CF", "CI", "EQ", "CP")
+INCOME_STATEMENTS = ("IS", "CI")
+# X250 reasons judge the income-statement face: the cited line is revenue, so the face prints no other-income line. A note
+# figure under the same element (GL: NonoperatingIncomeExpense in the segment reconciliation) does not contradict that
+FACE_REASON = "X250:"
 
 
 @dataclass(frozen=True)
@@ -201,6 +205,34 @@ def read_facts(
             if (acc, tag) in pairs:
                 out[(acc, tag)].append(Fact(dd, q, dim != 0, seg or "", Decimal(val)))
     return out
+
+
+def read_face_tags(conn: Any, accessions: set[str]) -> dict[str, set[str]]:
+    """accession -> the tags on its loaded income-statement lines. An accession with no such line loaded is absent.
+    One query; none when `accessions` is empty."""
+    out: dict[str, set[str]] = defaultdict(set)
+    if accessions:
+        with conn.cursor() as cur:
+            cur.execute(
+                """select distinct f.accession, t.tag from fsn.line l
+                   join fsn.filing f on f.id = l.filing_id join fsn.tag t on t.id = l.tag_id
+                   where f.accession = any(%s) and l.stmt = any(%s)""",
+                (sorted(accessions), list(INCOME_STATEMENTS)),
+            )
+            for acc, tag in cur.fetchall():
+                out[acc].add(tag)
+    return dict(out)
+
+
+def face_evidence(
+    ev: list[dict[str, Any]], accession: str, text: str, face: dict[str, set[str]]
+) -> list[dict[str, Any]]:
+    """`ev` as it applies to the reason `text`: for a reason about the income-statement face (FACE_REASON) only the tags
+    the cited filing prints on an income-statement line count. Fails closed: a filing with no income-statement line
+    loaded keeps all its evidence, as does every other reason."""
+    if FACE_REASON not in text or accession not in face:
+        return ev
+    return [e for e in ev if e["tag"] in face[accession]]
 
 
 def read_pages(conn: Any, pairs: set[tuple[str, str]]) -> dict[tuple[str, str], int]:

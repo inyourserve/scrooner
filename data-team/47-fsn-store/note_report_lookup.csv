@@ -2335,16 +2335,20 @@ accession,tag,report,n_reports,line,plabel
 0001137789-25-000157,CommonStockSharesOutstanding,73,1,4,"Ordinary shares, outstanding (in shares)"
 0001137789-26-000159,AmortizationOfIntangibleAssets,48,1,,
 0001137789-26-000159,CommonStockSharesOutstanding,67,1,4,"Ordinary shares, outstanding (in shares)"
+0001141391-16-000085,AllocatedShareBasedCompensationExpense,80,1,,
 0001141391-16-000085,AmortizationOfIntangibleAssets,65,1,1,Amortization expense on intangible assets
 0001141391-16-000085,IncomeTaxesPaid,54,1,1,"Cash paid for income taxes, net of refunds"
 0001141391-16-000085,InterestPaid,54,1,,
+0001141391-17-000014,AllocatedShareBasedCompensationExpense,81,1,,
 0001141391-17-000014,AmortizationOfIntangibleAssets,65,1,1,Amortization expense on intangible assets
 0001141391-17-000014,IncomeTaxesPaid,54,1,1,"Cash paid for income taxes, net of refunds"
 0001141391-17-000014,InterestPaid,54,1,,
 0001141391-18-000009,AmortizationOfIntangibleAssets,67,1,1,Amortization expense on intangible assets
 0001141391-18-000009,IncomeTaxesPaid,56,1,1,"Cash paid for income taxes, net of refunds"
+0001141391-18-000009,InterestPaid,56,1,,
 0001141391-19-000013,AmortizationOfIntangibleAssets,76,1,1,Amortization expense on intangible assets
 0001141391-19-000013,IncomeTaxesPaid,65,1,1,"Cash paid for income taxes, net of refunds"
+0001141391-19-000013,InterestPaid,65,1,,
 0001141391-20-000032,AmortizationOfIntangibleAssets,81,1,1,Amortization expense on intangible assets
 0001141391-20-000032,CommonStockDividendsPerShareDeclared,87,1,10,Dividends declared (in dollars per share)
 0001141391-20-000032,IncomeTaxesPaid,66,1,1,"Cash paid for income taxes, net of refunds"

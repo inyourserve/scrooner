@@ -23,3 +23,10 @@ def test_no_duplicates_is_a_no_op():
     fs = [_f('A', '2020-12-31', '2021-02-01'), _f('B', '2021-12-31', '2022-02-01')]
     kept, dropped = SI.one_filing_per_period(fs)
     assert kept == fs and dropped == []
+
+
+def test_two_filings_of_one_day_are_ordered_by_acceptance_not_accession():
+    fs = [dict(cik='1', p='2016-12-31', fd='2018-11-13', a='0001144204-18-000001', acc='2018-11-13 21:26:57+00'),
+          dict(cik='1', p='2016-12-31', fd='2018-11-13', a='0001628280-18-000001', acc='2018-11-13 14:32:45+00')]
+    kept, dropped = SI.one_filing_per_period(fs)
+    assert [f['a'] for f in kept] == ['0001144204-18-000001'] and len(dropped) == 1

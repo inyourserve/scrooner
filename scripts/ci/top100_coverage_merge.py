@@ -11,8 +11,13 @@ mid-reload (values rewritten, proof not yet rerun) and an export of that moment 
 (0.0% and 41% snapshots went to main on 2026-11-16).
 
 Each target file is written to a temp file next to it and renamed into place, so a reader never sees a partial file.
+A "yes" this run did not refresh never survives (fail closed): on a full-export merge (no --company-ids) every summary
+row whose as_of is older than the export's as_of turns gate_ready / verifier_certified "yes" into "stale", and the old
+date goes into the appended column yes_as_of. That covers companies outside the export and in-flight ones. A per-company
+merge (--company-ids) is not a run over the others and leaves their rows alone.
+
 Header columns must match between export and target; a mismatch is an error (exit 2), never a silent reshaping. The one
-exception is a header that only APPENDS listed columns (APPENDABLE: badge and sector, 2026-11-22; disagree_grid, the last summary column, 2026-12-25) to the other (an
+exception is a header that only APPENDS listed columns (APPENDABLE: badge and sector, 2026-11-22; disagree_grid, the last summary column, 2026-12-25; yes_as_of, added here by the merge) to the other (an
 export written by newer code, or by older code still in flight): the longer header is kept and the rows without those columns carry them
 blank; the report names the columns.
 Summary rows stay sorted by rank. Exit 0 and a one-line report per file; nothing else is touched.
@@ -29,8 +34,12 @@ from pathlib import Path
 
 SUMMARY = "top100-coverage-summary.csv"
 FULL = "top100-coverage.csv"
-# columns a newer export may append (top100_coverage.CSV_COLUMNS, certify_display badge checks of 2026-11-22)
-APPENDABLE = ("badge", "sector", "disagree_grid")
+STALE = "stale"
+STALE_DATE = "yes_as_of"
+YES_COLUMNS = ("gate_ready", "verifier_certified")
+# columns a newer export may append (top100_coverage.CSV_COLUMNS, certify_display badge checks of 2026-11-22), and
+# STALE_DATE, which only the merge writes
+APPENDABLE = ("badge", "sector", "disagree_grid", STALE_DATE)
 
 
 def parse_ids(raw: str | None) -> set[str] | None:
@@ -107,8 +116,26 @@ def _rank(r: dict[str, str]) -> tuple[int, int]:
         return (1, 0)
 
 
+def stale_unrefreshed(rows: list[dict[str, str]], run_as_of: str) -> int:
+    """Turns every "yes" of a row older than `run_as_of` (a blank as_of counts as older) into STALE, in place, and keeps
+    the row's date in STALE_DATE. Returns the number of rows changed."""
+    changed = 0
+    for r in rows:
+        yes = [k for k in YES_COLUMNS if r.get(k) == "yes"]
+        if yes and (r.get("as_of") or "") < run_as_of:
+            r.update({k: STALE for k in yes})
+            r[STALE_DATE] = r.get("as_of") or ""
+            changed += 1
+    return changed
+
+
 def merge_file(
-    src: Path, dst: Path, only: set[str] | None, keep: set[str], sort_rank: bool
+    src: Path,
+    dst: Path,
+    only: set[str] | None,
+    keep: set[str],
+    sort_rank: bool,
+    stale: bool = False,
 ) -> str:
     sh, srows = read_csv(src)
     added: list[str] = []
@@ -141,10 +168,16 @@ def merge_file(
     out, replaced, kept = merge_rows(drows, srows, only, keep)
     if sort_rank:
         out.sort(key=_rank)
+    n_stale = 0
+    if stale:
+        n_stale = stale_unrefreshed(out, max((r.get("as_of") or "" for r in srows), default=""))
+        if n_stale and STALE_DATE not in dh:
+            dh = [*dh, STALE_DATE]
     write_atomic(dst, dh, out)
     return (
         f"{dst.name}: replaced {len(replaced)} company(ies) {sorted(replaced, key=int)}, "
         f"kept {len(kept)} in flight {sorted(kept, key=int)}, {len(out)} rows"
+        + (f"; {n_stale} row(s) not refreshed by this run: yes -> {STALE}" if n_stale else "")
         + (f"; appended columns blank where absent: {added}" if added else "")
     )
 
@@ -177,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
     if not (src / SUMMARY).exists():
         print(f"no {SUMMARY} in {src}: nothing merged")
         return 2
-    print(merge_file(src / SUMMARY, dst / SUMMARY, only, keep, sort_rank=True))
+    print(merge_file(src / SUMMARY, dst / SUMMARY, only, keep, sort_rank=True, stale=only is None))
     if not a.summary_only:
         if not (src / FULL).exists():
             print(f"no {FULL} in {src}: full file not merged")

@@ -1,6 +1,6 @@
 # Line identification playbooks (Tag Expert)
 
-One file per data point in the FSN write (`.github/workflows/pipeline-fsn-write.yml`, input `data_points`). Each playbook says, for the top-1,000 cohort: which tag and structure patterns carry the line, ranked by how many companies use them; what the current concept rules already catch; what they miss and why; and the traps. They are knowledge for the builders and the Verifier. **They approve nothing**: every "candidate" below needs the Tag Mapper's coexistence check and a Verifier draw before it enters `data-team/47-fsn-store/concept_rules/`.
+One file per data point in the FSN write (workflow deleted 2026-12-26). Each playbook says, for the top-1,000 cohort: which tag and structure patterns carry the line, ranked by how many companies use them; what the current concept rules already catch; what they miss and why; and the traps. They are knowledge for the builders and the Verifier. **They approve nothing**: every "candidate" below needs the Tag Mapper's coexistence check and a Verifier draw before it enters `data-team/47-fsn-store/concept_rules/`.
 
 Started 2026-11-09 by the Tag Expert session (manager: session_01GLmSDyzegqZw4JqC91z7XH).
 
