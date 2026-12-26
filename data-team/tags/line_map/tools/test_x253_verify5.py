@@ -1,9 +1,10 @@
-"""X253, filing check 2026-12-27 and Dhairya's VHI ruling.
+"""X253, Dhairya's ruling 2026-12-27 (ii), on rows and filings of a resolver run.
 
-VHI FY2019 (0001564590-20-010472): the calculation linkbase adds 'dividends and interest' 10.9M
-(InterestAndDividendIncomeSecurities) through securities earnings into the face 'Other income' 40.9M: other income serves
-40.9M badged includes interest income; interest_income stays not_presented. A dividends-and-interest figure inside a broader
-other-income line never serves interest_income, on its own line it does (narrow ruling); FE FY2014's withdrawn cell carries no stale combined badge."""
+An interest component itemized with its own amount serves interest_income ('interest and dividend income' too: dividends are
+inside the perimeter) and other income serves the remainder, badged excludes interest income. Only interest bundled with
+non-interest items in one amount is withdrawn (FE FY2014 'Investment income'). Where interest_income is withdrawn, other
+income never subtracts it and is badged includes interest income."""
+import copy
 import json
 import os
 import sys
@@ -18,77 +19,65 @@ import resolve_all  # noqa: E402
 from scrooner_pipeline.mapper import cell_rules  # noqa: E402
 from scrooner_pipeline.metrics import registry  # noqa: E402
 
-VHI = json.load(open(os.path.join(HERE, 'fixture_x253_vhi.json')))
+CASES = json.load(open(os.path.join(HERE, 'fixture_x253_itemized.json')))
 FE = json.load(open(os.path.join(HERE, 'fixture_x253_verify4.json')))['FE2014']
 BADGE = cell_rules.COMBINED_INTEREST_BADGE
-NOTE = 'InvestmentIncomeInterestAndDividend=10900000.0000 [NOTE]'
+M = 1000000
 
 
-def row(dp, value, nodes, flags='roles', status='mapped'):
-    return dict(data_point=dp, status=status, value=D(value), flags=flags, nodes=nodes, column='own', accession=VHI['a'],
-                period_end='2019-12-31', cik=VHI['cik'], why='')
-
-
-def run(rows, iicalc=VHI['iicalc']):
-    out = resolve_all.apply_x253_steps(rows, [dict(VHI, iicalc=iicalc)], {VHI['a']: VHI['notefacts']}, {})
+def run(name, withdraw=False):
+    case = copy.deepcopy(CASES[name])
+    rows = [dict(r, value=None if r['value'] is None else D(r['value']), why='') for r in case['rows']]
+    if withdraw:
+        for r in rows:
+            if r['data_point'] == 'interest_income': r.update(status='combined', value=None)
+    out = resolve_all.apply_x253_steps(rows, case['filings'], case['notefacts'], case['compfacts'])
     return {r['data_point']: r for r in out}
 
 
-def other():
-    return row('other_income_expense_net', 40900000, 'OtherIncome=40900000.0000 [R4.htm:3]', 'roles;presented_within_expenses')
-
-
-def test_interest_the_calculation_linkbase_adds_into_the_line_is_badged():
-    r = run([other()])['other_income_expense_net']
-    assert D(str(r['value'])) == 40900000 and BADGE in r['flags'].split(';'), r['flags']
-    assert registry.badge_for('other_income_expense_net', 'general', dict(r, decision=r['status'])) == BADGE
-
-
-def test_no_calculation_arc_no_badge():
-    assert BADGE not in run([other()], iicalc='')['other_income_expense_net']['flags'].split(';')
-
-
-VHI_NOTE = 'InterestAndDividendIncomeSecurities=10900000.0000 [NOTE]'
-
-
-def test_a_dividends_and_interest_component_of_a_broader_line_is_not_interest_income():
-    got = run([other(), row('interest_income', 10900000, VHI_NOTE)])
-    ii = got['interest_income']
-    assert ii['value'] is None and ii['status'] == 'combined', ii
-    assert D(str(got['other_income_expense_net']['value'])) == 40900000   # nothing is split out of other income
-
-
-@pytest.mark.parametrize('nodes', [
-    'InterestAndDividendIncomeOperating=10900000.0000 [NOTE]',      # a bank's own interest and dividend income total
-    'InvestmentIncomeInterestAndDividend=10900000.0000 [NOTE]',     # a non-bank's own line, not a part of 'Other income'
-    VHI_NOTE.replace('[NOTE]', '[R4.htm:2]'),                       # printed on the face as its own line
+@pytest.mark.parametrize('name,interest,other', [
+    ('AAPL', 3763, -87), ('DELL', 207, -154), ('BKNG', 54, 1500), ('TR', D('4.423'), D('11.987')),
+    ('XYL', 7, -12), ('VHI', D('10.9'), 30),
 ])
-def test_interest_and_dividend_income_presented_on_its_own_stays(nodes):
-    ii = run([other(), row('interest_income', 10900000, nodes)])['interest_income']
-    assert ii['value'] == D(10900000), ii
+def test_an_itemized_component_is_interest_income_and_other_income_excludes_it(name, interest, other):
+    got = run(name)
+    ii, oi = got['interest_income'], got['other_income_expense_net']
+    assert ii['value'] is not None and D(str(ii['value'])) == interest * M, ii
+    assert D(str(oi['value'])) == other * M and BADGE not in oi['flags'].split(';'), (oi['value'], oi['flags'])
+    if name in ('XYL', 'VHI'):
+        assert registry.badge_for('other_income_expense_net', 'general', dict(oi, decision=oi['status'])) == cell_rules.EXCLUDES_INTEREST_BADGE
 
 
-def test_the_line_that_is_only_that_figure_is_not_broader():
-    alone = row('other_income_expense_net', 10900000, 'SecuritiesEarnings=10900000.0000 [R4.htm:3]')
-    assert run([alone, row('interest_income', 10900000, VHI_NOTE)])['interest_income']['value'] == D(10900000)
+@pytest.mark.parametrize('name,printed', [('AAPL', 3676), ('DELL', 53), ('BKNG', 1554), ('TR', D('16.41'))])
+def test_other_income_never_subtracts_an_interest_figure_that_is_not_served(name, printed):
+    got = run(name, withdraw=True)
+    oi = got['other_income_expense_net']
+    assert got['interest_income']['value'] is None
+    assert D(str(oi['value'])) == printed * M, oi['value']
+    assert registry.badge_for('other_income_expense_net', 'general', dict(oi, decision=oi['status'])) == BADGE, oi['flags']
+    assert 'Interest' not in ''.join(p for p in oi['nodes'].split('; ') if p.startswith('-')), oi['nodes']
 
 
-def test_the_pretax_term_of_an_identity_is_not_an_other_income_line():
-    pretax = 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest'
-    identity = row('other_income_expense_net', 40900000, f'{pretax}=900000000.0000 [R4.htm:14]', 'band_identity')
-    arc = f'1|{pretax}|InterestAndDividendIncomeSecurities|1|900000000.0000|10900000.0000'
-    got = run([identity, row('interest_income', 10900000, VHI_NOTE)], iicalc=arc)
-    assert got['interest_income']['value'] == D(10900000)
-
-
-def test_a_pure_interest_note_fact_stays():
-    ii = run([row('interest_income', 10900000, 'InvestmentIncomeInterest=10900000.0000 [NOTE]')])['interest_income']
-    assert ii['value'] == D(10900000)
-
-
-def test_the_withdrawn_fe_cell_carries_no_combined_badge():
+def test_interest_bundled_with_other_items_stays_withdrawn():
     rows = [dict(r, value=None if r['value'] in (None, 'None') else D(r['value'])) for r in FE['rows']]
     out = resolve_all.apply_x253_steps(rows, FE['filings'], {f['a']: f['notefacts'] for f in FE['filings']},
                                        {f['a']: f['compfacts'] for f in FE['filings']})
-    ii = next(r for r in out if r['data_point'] == 'interest_income')
+    by = {r['data_point']: r for r in out}
+    ii = by['interest_income']
     assert ii['value'] is None and not any(x.startswith('combined:') for x in ii['flags'].split(';')), ii['flags']
+    assert BADGE in by['other_income_expense_net']['flags'].split(';'), by['other_income_expense_net']['flags']
+
+
+def test_a_bundled_investment_income_line_is_withdrawn_and_other_income_says_it_includes_it():
+    """UPS FY2019 shape: 'Investment income (expense) and other' is the line other income serves; interest_income never serves it."""
+    lines = 'IS|4|18|InvestmentIncomeNonoperating|0|0||Investment income (expense) and other|-1493000000'
+    ii = dict(data_point='interest_income', status='mapped', value=D(-1493 * M), flags='roles', column='own', accession='a', period_end='2019-12-31',
+              cik='1', why='', nodes='InvestmentIncomeNonoperating=-1493000000 [R4.htm:18]')
+    oi = dict(ii, data_point='other_income_expense_net', flags='roles;band', nodes='InvestmentIncomeNonoperating=-1493000000 [R4.htm:18]')
+    ii.update(accession='b', column='comparative', nodes='InvestmentIncomeNet=-1493000000 [R4.htm:18@b]')   # served from a later 10-K's column
+    filings = [dict(a=a, cik='1', p=p, lines=lines, calc='', iicalc='') for a, p in (('a', '2019-12-31'), ('b', '2020-12-31'))]
+    out = resolve_all.apply_x253_steps([ii, oi], filings, {}, {'b': 'InvestmentIncomeNet|4|-1493000000|2019-12-31'})
+    got = {r['data_point']: r for r in out}
+    assert got['interest_income']['value'] is None, got['interest_income']
+    o = got['other_income_expense_net']
+    assert o['value'] == D(-1493 * M) and registry.badge_for('other_income_expense_net', 'general', dict(o, decision=o['status'])) == BADGE, o['flags']

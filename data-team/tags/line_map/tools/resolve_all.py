@@ -1618,10 +1618,10 @@ def apply_x253_steps(rows, filings, notefacts=None, compfacts=None):
     beside it) that stays on the filing's own column although decision 12's later column gives another figure (X198 or X213
     refused the move) is held, latest_print_unavailable. Never widened to other data points."""
     mine = [r for r in rows if r['data_point'] in ('other_income_expense_net', 'interest_income')]
+    F = {f['a']: f for f in filings}
+    _serve_itemized_interest(mine, F, notefacts, compfacts)   # before the interest rule: it splits what is served
     before = {id(r): (r.get('status'), str(r.get('value')), r.get('flags') or '', r.get('column') or 'own') for r in mine}
     own = {id(r): dict(r) for r in mine}
-    F = {f['a']: f for f in filings}
-    _withdraw_dividend_component_interest(mine, F, notefacts, compfacts)   # before the interest rule: it splits nothing
     rows = apply_equity_afudc_step(rows, filings, notefacts, compfacts)   # X253: equity AFUDC stays in other income
     rows = apply_interest_basis_step(rows, filings, notefacts, compfacts)   # X253: one interest rule, over the served interest_income cells
     _withdraw_mixed_investment_income(mine, own, F, notefacts, compfacts)
@@ -1635,6 +1635,7 @@ def apply_x253_steps(rows, filings, notefacts=None, compfacts=None):
         if _latest_print_differs(r, own[id(r)], ii, F, compfacts): refused.append(r)
     for r in refused:
         _x253_hold(r, 'LATEST_PRINT_UNAVAILABLE', 'a later 10-K restates this figure and its column cannot be served (X198/X213)')
+    _pair_withdrawn_interest(mine)
     return rows
 
 
@@ -1730,26 +1731,60 @@ def _interest_below(iicalc, element):
     return any(HOLDS_INTEREST.match(c) and v and D(v) for c, v in _calc_below(iicalc, element))
 
 
-def _withdraw_dividend_component_interest(mine, F, notefacts, compfacts):
-    """Dhairya 2026-12-27 (narrow ruling): a dividends-and-interest figure that is one component of a broader other-income line
-    (VHI FY2019 10.9M inside 'Other income' 40.9M, by the filing's calculation linkbase) is not interest_income. Presented
-    as its own line or note total it is interest_income: the perimeter includes dividends."""
-    parts = collections.defaultdict(list)   # (cik, period) -> the other-income row's cited (element, value)
+# X253 (ruling 2026-12-27 (ii)): itemized interest-and-dividend elements the note list does not carry (VHI 'Dividends and interest')
+ITEMIZED_NOTE_INTEREST = ('InterestAndDividendIncomeSecurities',)
+
+
+def _serve_itemized_interest(mine, F, notefacts, compfacts):
+    """Dhairya 2026-12-27 (ii): an interest component itemized with its own amount is interest_income, dividends inside the
+    perimeter. VHI FY2019 'Dividends and interest' 10.9M, a calculation-linkbase part of 'Other income' 40.9M, is served;
+    the interest rule then takes it out of other income where the split reconciles."""
+    other = collections.defaultdict(list)
     for r in mine:
-        if r['data_point'] != 'other_income_expense_net': continue
-        for m in (re.match(r'-?(\w+)(?:\[[^\]]*\])?=(-?[\d.]+)', p.strip()) for p in _cited(r)):
-            if m: parts[(r.get('cik'), str(r.get('period_end')))].append((r, m.group(1), abs(D(m.group(2)))))
+        if r['data_point'] == 'other_income_expense_net' and r.get('value') not in (None, ''):
+            other[(r['accession'], str(r.get('period_end')), r.get('column') or 'own')].append(r)
     for r in mine:
-        if r['data_point'] != 'interest_income' or r.get('value') in (None, '') or 'filing_read' in (r.get('flags') or ''): continue
-        nodes = (r.get('nodes') or '').split(' | why')[0]
-        tag, value = nodes.split('=')[0].strip(), abs(D(str(r['value'])))
-        if '[NOTE' not in nodes or 'Dividend' not in tag: continue
-        for other, element, line in parts.get((r.get('cik'), str(r.get('period_end'))), ()):
-            view, _ = _column(other, F, notefacts, compfacts)
-            # an identity's pretax term holds every line of the statement: it is not an other-income line
-            if element != tag and line != value and view and not resolve_is.PRETAX.search(element) and any(c == tag and v and abs(D(v)) == value for c, v in _calc_below(view.get('iicalc'), element)):
-                _drop_combined_interest(r, f"{tag} holds dividends and interest and is one component of the other-income line {element}")
-                break
+        if r['data_point'] != 'interest_income' or r['status'] not in ('not_presented', 'no_role') or r.get('value') not in (None, '') or 'filing_read' in (r.get('flags') or ''): continue
+        for oi in other.get((r['accession'], str(r.get('period_end')), r.get('column') or 'own'), ()):
+            view, raw = _column(oi, F, notefacts, compfacts)
+            facts = note_facts(raw)
+            elements = [m.group(1) for m in (re.match(r'-?(\w+)(?:\[[^\]]*\])?=', p.strip()) for p in _cited(oi)) if m]
+            hit = next(((t, D(str(facts[(t, 4)]))) for t in ITEMIZED_NOTE_INTEREST if facts.get((t, 4)) and view
+                        for e in elements if e != t and not resolve_is.PRETAX.search(e)
+                        and any(c == t and v and D(v) == D(str(facts[(t, 4)])) for c, v in _calc_below(view.get('iicalc'), e))), None)
+            if not hit: continue
+            tag, value = hit
+            at = '' if (r.get('column') or 'own') == 'own' else f"@{r['accession']}"
+            flags = [x for x in (r.get('flags') or '').split(';') if x and x != 'absent_in_own_filing']
+            r.update(status='mapped', value=value, tags=tag, r_page='NOTE', nodes=f"{tag}={standard_inputs._plain(value)} [NOTE{at}]",
+                     flags=';'.join(flags + ['note_only', 'combined:Interest and dividend income']),
+                     why=f"X253: {tag} is an itemized part of the other-income line, served as interest_income (ruling 2026-12-27)")
+            break
+
+
+def _pair_withdrawn_interest(mine):
+    """Other income never subtracts an interest figure that interest_income does not serve: where interest_income has no value
+    (withdrawn as bundled in another line, or not presented), an other-income row that subtracted it gets it back, badged
+    includes interest income."""
+    from scrooner_pipeline.mapper import cell_rules
+    key = lambda r: (r.get('cik'), str(r.get('period_end')))   # one cell per company year: the two may come from different filings
+    gone = {key(r) for r in mine if r['data_point'] == 'interest_income' and r.get('value') in (None, '')}
+    # withdrawn as a mixed line other income counts (ruling d): other income holds it whether or not it was ever subtracted
+    counted = {key(r) for r in mine if r['data_point'] == 'interest_income' and r.get('value') in (None, '') and (r.get('why') or '').startswith('X253:')}
+    for r in mine:
+        if r['data_point'] != 'other_income_expense_net' or key(r) not in gone or r.get('value') in (None, ''): continue
+        kept, back = [], D(0)
+        for p in _cited(r):
+            m = re.match(r'-(\w+)(?:\[[^\]]*\])?=(-?[\d.]+)', p.strip())
+            if m and HOLDS_INTEREST.match(m.group(1)): back += D(m.group(2))
+            else: kept.append(p.strip())
+        if not back and key(r) not in counted: continue
+        flags = [x for x in (r.get('flags') or '').split(';') if x and x != 'interest_split' and not x.startswith(('derived:', 'perimeter:excludes'))]
+        if cell_rules.COMBINED_INTEREST_BADGE not in flags: flags.append(cell_rules.COMBINED_INTEREST_BADGE)
+        r['flags'] = ';'.join(flags)
+        if back:
+            r.update(value=D(str(r['value'])) + back, nodes='; '.join(kept),
+                     why=f"X253: interest income {back} is not served as its own cell and stays in other income; was: {r.get('why') or ''}")
 
 
 def _drop_combined_interest(r, why):
@@ -1798,7 +1833,7 @@ def apply_interest_basis_step(rows, filings=(), notefacts=None, compfacts=None):
     for r in rows:
         if r['data_point'] != 'other_income_expense_net' or r['status'] not in ('mapped', 'component_sum') or 'filing_read' in (r.get('flags') or ''): continue
         flags = [x for x in (r.get('flags') or '').split(';') if x]
-        if 'interest_split' in flags: continue
+        if 'interest_split' in flags or ('band_identity' not in flags and any(p.strip().startswith('-') and HOLDS_INTEREST.match(p.strip()[1:]) for p in _cited(r))): continue   # already split
         ii = served.get(key(r))
         f, raw = _column(r, F, notefacts, compfacts)
         if ii is None and (r.get('column') or 'own') != 'own':
@@ -1830,7 +1865,7 @@ def apply_interest_basis_step(rows, filings=(), notefacts=None, compfacts=None):
                     value -= sign * D(m.group(2)); drop.append(p); excluded = True
                 continue
             if not f: continue
-            for tag in (resolve_is.II_NOTE + ('InterestIncomeOperating',)):
+            for tag in (resolve_is.II_NOTE + ('InterestIncomeOperating',) + ITEMIZED_NOTE_INTEREST):
                 amount = D(str(ii['value'])) if ii else None
                 if amount is None:
                     nf = note_facts(raw)
