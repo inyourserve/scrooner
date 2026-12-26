@@ -298,7 +298,7 @@ def apply_latest_print(rows, compfacts, filings=(), only=None):
     face_tags = face_loc
     cf_faces = {f['a']: _cf_face(f) for f in filings}
     ties = {f['a']: parse_ties(f.get('ties')) for f in filings}   # X164: filing -> its cash-flow column checks
-    accepted = {f['a']: f.get('acc') for f in filings}
+    filed, accepted = ({f['a']: f.get(k) for f in filings} for k in ('fd', 'acc'))
     restated_cols = collections.defaultdict(list)   # (accession, date, quarters) -> that year's statement footnotes about restatement
     for f in filings:
         for x in (f.get('rfoot') or '').split('~'):
@@ -339,8 +339,11 @@ def apply_latest_print(rows, compfacts, filings=(), only=None):
                 b = next((x for x in lst if abs((date.fromisoformat(str(x['period_end'])) - pe).days - 365 * k) <= 45), None)
                 if b is not None and presents(b['accession'], str(r['period_end']), q): later.append((k, b))   # latest first
             if not later: continue
-            # the latest print is the one ACCEPTED last, whatever fiscal year it reports (LFT: two filings of one day, two bases)
-            if all(accepted.get(x['accession']) for _, x in later): later.sort(key=lambda kx: accepted[kx[1]['accession']], reverse=True)
+            # two later filings of ONE filing date: the one accepted last is the latest print (LFT: two bases in one day). A tie-break
+            # only; different filing dates keep the fiscal-year order
+            if len(later) == 2:
+                a1, a2 = (x['accession'] for _, x in later)
+                if filed.get(a1) and filed.get(a1) == filed.get(a2) and (accepted.get(a2) or '') > (accepted.get(a1) or '') > '': later.reverse()
             def check_of(x):
                 return next((c for d_, q_, c in ties.get(x['accession'], ()) if q_ == q and fsn_end_matches(date.fromisoformat(d_), pe)), None)
             chosen, rejected = sign_error_source([x for _, x in later] + [r], check_of, {t for _, t, _, _ in parse(r)})

@@ -415,7 +415,7 @@ def test_column_labelled_restated(text, want):
 
 
 @pytest.mark.parametrize('later_accepted_last,want,source', [(True, 188071035, 'A17'), (False, 191297042, 'A16')])
-def test_lft_the_latest_print_is_the_one_accepted_last(later_accepted_last, want, source):
+def test_lft_on_one_filing_date_the_latest_print_is_the_one_accepted_last(later_accepted_last, want, source):
     """LFT FY2015 investing: two filings of 2018-11-13. The one accepted 14:32 still prints 191,297,042 (cash and cash equivalents
     only); the one accepted 21:26 prints 188,071,035 (with restricted cash)."""
     inv = cell_rules.SECTION_TOTALS['cash_flow_investing'][0]
@@ -423,7 +423,7 @@ def test_lft_the_latest_print_is_the_one_accepted_last(later_accepted_last, want
                               value=v, tags=inv, nodes=f'{inv}={v} [R7.htm:20]', column='own', flags='', why='')
     early, late = '2018-11-13 14:32:45+00', '2018-11-13 21:26:57+00'
     at = {'A16': early, 'A17': late} if later_accepted_last else {'A16': late, 'A17': early}
-    faces = [dict(_cf(a, [(inv, 30, 1)]), acc=at[a]) for a in ('A16', 'A17')]
+    faces = [dict(_cf(a, [(inv, 30, 1)]), acc=at[a], fd='2018-11-13') for a in ('A16', 'A17')]
     comp = {'A16': f'{inv}|4|191297042|2015-12-31', 'A17': f'{inv}|4|188071035|2015-12-31'}
     r = resolve_all.apply_latest_print([mk(2015, 'OWN', '1'), mk(2016, 'A16', '2'), mk(2017, 'A17', '3')], comp, faces)[0]
     assert r['value'] == D(want) and r['accession'] == source
@@ -436,3 +436,18 @@ def test_a_note_discontinued_figure_is_never_added_from_a_later_column():
     comp = {'LATER': '~'.join(f'{t}|4|{v}|2015-12-31' for t, v in {**DSGR_2015, CONT: 9600000, DISC: -40000}.items())}
     r = resolve_all.apply_latest_print(rows, comp, [_cf('LATER', [(t, i, 1) for i, t in enumerate(DSGR_2015)])])[0]
     assert r['accession'] == 'OWN' and r['value'] == D(9285000)
+
+
+@pytest.mark.parametrize('fd16,fd17', [('2018-11-13', '2018-03-16'), ('2017-03-10', '2018-03-16'), (None, None)],
+                         ids=['fy16_filed_later', 'fy17_filed_later', 'no_filing_date'])
+def test_acceptance_time_never_reorders_filings_of_different_dates(fd16, fd17):
+    """Acceptance time is a tie-break only: with two filing dates (or none) the FY+2 column stays first, even when the FY+1 filing
+    was accepted after it."""
+    inv = cell_rules.SECTION_TOTALS['cash_flow_investing'][0]
+    mk = lambda y, a, v: dict(cik='1', ticker='X', data_point='cash_flow_investing', period_end=f'{y}-12-31', accession=a, status='mapped',
+                              value=v, tags=inv, nodes=f'{inv}={v} [R7.htm:20]', column='own', flags='', why='')
+    faces = [dict(_cf('A16', [(inv, 30, 1)]), fd=fd16, acc='2018-11-13 21:26:57+00'),
+             dict(_cf('A17', [(inv, 30, 1)]), fd=fd17, acc='2018-03-16 16:56:00+00')]
+    comp = {'A16': f'{inv}|4|191297042|2015-12-31', 'A17': f'{inv}|4|188071035|2015-12-31'}
+    r = resolve_all.apply_latest_print([mk(2015, 'OWN', '1'), mk(2016, 'A16', '2'), mk(2017, 'A17', '3')], comp, faces)[0]
+    assert r['value'] == D(188071035) and r['accession'] == 'A17'
