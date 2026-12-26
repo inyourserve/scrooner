@@ -173,7 +173,8 @@ def face_debt_lines_outside_claim(
             or tag in under_claim
             or tag not in liabilities
             or _EQUITY_TAG.search(tag)
-            or re.search(r"AccountsPayable|Derivative", tag)  # trade payables and derivatives, whatever the caption
+            # trade payables and derivatives, whatever the caption
+            or re.search(r"AccountsPayable|Derivative", tag)
         ):
             continue
         if (
