@@ -38,3 +38,27 @@ Verdict: PASS for merge, on Dhairya's reviewer's go. The live serve waits for co
   - a test covers DBRG FY2015 tying with the line and failing without it.
 - Derived cells with mixed inputs: the 22 mixed-perimeter fcf-family cells and the ~19 vintage-mixed cells (INRE FY2014 included) are held as proposed. The 217 single-column cells are fine.
 - Before the refresh is switched back on, the same check covers the Q4, TTM and growth cells of the 72 changed companies. Companies outside the 72 are out of scope: none of their inputs change.
+
+## Recast serve gate: head 58995454f (work/fsn/recast-serve-gate), approver 2026-12-27: PASS, with two pre-serve samples
+
+CI green (52015196748, 52015196757), mypy clean, no DB writes.
+
+Rule: a net-change-in-cash cell serves only when it equals ending less beginning cash printed in the same column of the latest eligible print. Candidates (with or without FX, older or finer print) are chosen by that tie, never by tag or precision; with no tie it holds as `net_change_does_not_tie_cash_roll`.
+- Resolver rows cite the FSN line (the approver's 3 FSN conditions; doc 02 interpretation e8175682b).
+- Non-USD sections hold as `printed_currency_mismatch`.
+- The earlier ADC (one column per year), DBRG (printed reconciling line) and derived-cell conditions are carried in.
+
+Evidence:
+- Verify-4 (seed 20261229): 0 of 20 served wrong, all filing-checked. The 7 earlier failures are fixed (VATE, MPT, SOBR, FMBM, CEIN, BRT, POST).
+- Zero stratum 4 of 4; changes over $1M 4 of 4.
+- Approver run of test_x228_recast, test_derived_vintage_wiring and test_usd_guard: 135 passed. Mutation "every comparison ties": caught (5).
+
+Recount (39,296 cells): 1,428 holds (489 do-not-tie), 8,954 differ from main by more than $1M, 185 served zeros.
+
+Before serve:
+1. The cited-printed-line branch (resolver rows citing an FSN line) has had no verifier sample. Read 5 cells that take it.
+2. The served zeros (185) are checked as their own stratum at 10 more cells, stratified by company (the zero-stratum rule after the debt incident). 0 wrong is required.
+
+Over-holds (167 new do-not-tie, 6 of 8 sampled holding a right value) are safe side and queued as the next batch. URG and CODA are under X269.
+
+Verdict: PASS for merge. Serve after samples 1 and 2.
