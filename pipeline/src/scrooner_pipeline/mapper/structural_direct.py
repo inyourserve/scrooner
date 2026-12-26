@@ -37,12 +37,12 @@ import psycopg
 from scrooner_pipeline.common.authority import (
     face_column_eligible,
     latest_eligible,
-    Place,
+    Figure,
     filing_places,
+    FaceIndex,
     load_face_indexes,
     order_key,
     original_form,
-    original_order_sql,
 )
 from scrooner_pipeline.common import filer_xbrl_errors as fxe
 from scrooner_pipeline.common.per_share_guard import (
@@ -410,9 +410,42 @@ def _core_period_hits(
         return {(a, t, p) for a, t, p in cur.fetchall()}
 
 
-def _claim_places(meta: dict) -> dict:
-    """The shared selector's order of the claim filings (common/authority.filing_places)."""
-    return filing_places({a: (m[2], m[3], m[1]) for a, m in meta.items()})
+def _claim_places(
+    claims: list[sl.Claim],
+    meta: dict,
+    end: date,
+    ptype: str,
+    face: FaceIndex | None = None,
+) -> dict:
+    """The shared selector's order of the claim filings of one cell (common/authority.filing_places). The figure of a
+    filing is its face print of the claim's elements, else the claim's value; the acceptance time is the face index's,
+    else the filing date."""
+    accepted = face.order_of() if face is not None else {}
+    given, tags = {}, set()
+    for c in claims:
+        m = meta.get(c.accession)
+        if m is None:
+            continue
+        at = accepted[c.accession][2] if c.accession in accepted else m[1]
+        given[c.accession] = (m[2], m[3], at, _claim_value(c))
+        tags |= {t for _s, _t, t in c.parts}
+    if face is None:
+        return filing_places(
+            {a: g[:3] for a, g in given.items()},
+            {
+                a: Figure((("", g[3], None),))
+                for a, g in given.items()
+                if g[3] is not None
+            },
+        )
+    start = None if ptype == "instant" else _column_start(end, ptype, claims)
+    return face.places(sorted(tags) or None, start, end, ptype, given=given)
+
+
+def _column_start(end: date, ptype: str, claims: list) -> date | None:
+    """A period start that stands for the claims' grain (FaceIndex columns are (ddate, quarters))."""
+    quarters = {"Q": 1, "H1": 2, "9M": 3}.get(claims[0].grain, 4) if claims else 4
+    return end - timedelta(days=quarters * 91)
 
 
 def pick_claim(
@@ -420,12 +453,13 @@ def pick_claim(
     meta: dict[str, tuple[str | None, date | None, str, date | None]],
     end: date,
     ptype: str,
+    face: FaceIndex | None = None,
 ) -> sl.Claim | None:
     """Authority v2 across the claims of one cell: only claims whose filing prints the column as a face column
     (face_column_eligible) compete, the latest filed wins (ties to the lower accession). meta: accession ->
     (filing key, filed, form, period_of_report). Unknown filing: not eligible (no evidence it prints the column)."""
     elig: dict[str, date | None] = {}
-    place = _claim_places(meta)
+    place = _claim_places(claims, meta, end, ptype, face)
     for c in claims:
         m = meta.get(c.accession)
         if m is None:
@@ -441,6 +475,9 @@ def pick_claim(
 def pick_stated(
     claims: list[sl.Claim],
     meta: dict[str, tuple[str | None, date | None, str, date | None]],
+    end: date | None = None,
+    ptype: str = "instant",
+    face: FaceIndex | None = None,
 ) -> sl.Claim | None:
     """The text_stated / stated_zero claim of a cell that no face-column claim wins. Such a claim is read from the
     filing's TEXT (a five-year summary, Item 5: "we have never paid a dividend"), never from a face column, so
@@ -448,7 +485,7 @@ def pick_stated(
     Its evidence is its own quote and locator: among the stated claims of a known filing that carry both, the latest
     filed wins (latest_eligible, ties to the lower accession). Pure."""
     elig: dict[str, date | None] = {}
-    place = _claim_places(meta)
+    place = _claim_places(claims, meta, end or date.max, ptype, face)
     for c in claims:
         m = meta.get(c.accession)
         if (
@@ -918,6 +955,9 @@ def enforce_resolver(
     -> filing date. Returns the held cells. Pure."""
     want = {(r["canonical_concept_id"], r["period_id"]): r for r in resolver_values}
     filed = filed or {}
+    cell_orders = stats.pop(
+        "_cell_orders", {}
+    )  # an amendment's place in one cell (apply_direct)
     keep: list[dict] = []
     held: list[dict] = []
     restated: list[dict] = []
@@ -926,7 +966,8 @@ def enforce_resolver(
         if r is None or agrees(c["value"], r["value"]):
             keep.append(c)
             continue
-        if restated_later(c, r, filed):
+        key_ = (c["canonical_concept_id"], c["period_id"])
+        if restated_later(c, r, filed | cell_orders.get(key_, {})):
             keep.append(c)
             restated.append(
                 {
@@ -1088,6 +1129,12 @@ def direct_cells(
         company_id,
         [c for cs in groups.values() for c in cs if c.decision == QUARTERLY],
     )
+    # the figures and acceptance times an amendment is ordered by (common/authority.filing_places)
+    face = (
+        load_face_indexes(conn, [company_id])[company_id]
+        if any(original_form(m[2]) for m in meta.values())
+        else None
+    )
     cells: list[dict] = []
     fixes = fxe.load()
     dropped_facts = fsn_dropped.load()
@@ -1112,11 +1159,11 @@ def direct_cells(
         pid, te = located
         home = sl.STATEMENT_CODE.get(concept_info[ids[name]][1], "")
         live = [c for c in cs if sl.quarantined(c, home) is None]
-        picked = pick_claim(live, meta, te, periods[pid][2]) if live else None
+        picked = pick_claim(live, meta, te, periods[pid][2], face) if live else None
         if (
             picked is None and live
         ):  # a text_stated / stated_zero claim speaks from its quote, not a face column
-            picked = pick_stated(live, meta)
+            picked = pick_stated(live, meta, te, periods[pid][2], face)
         if _fix_covers(rows, cid, te, picked):
             stats["fix_won"] += 1
             stats["fix_won_cells"].append(
@@ -1580,6 +1627,39 @@ def _another_element(tag_era: dict, direct: dict) -> bool:
     return bool(claim and read and not claim & read)
 
 
+def _company_of(conn, meta: dict) -> int | None:
+    """The company of the amendments among `meta` (accession -> (form, period_of_report)); None when there is none."""
+    amended = sorted(a for a, m in meta.items() if original_form(m[0]))
+    if not amended:
+        return None
+    row = conn.execute(
+        "select company_id from fsn.filing where accession = any(%s) limit 1",
+        (amended,),
+    ).fetchone()
+    return row[0] if row else None
+
+
+def _cell_orders(
+    face: FaceIndex | None, meta: dict, filed: dict, old: dict, direct: dict
+) -> dict:
+    """accession -> Place of two copies of one cell, `direct` carrying the column (its _restate tuple); empty when no
+    amendment is involved or the column is unknown (the filing dates stand)."""
+    restate = direct.get("_restate")
+    if face is None or not restate:
+        return {}
+    end, quarters = date.fromisoformat(restate[2]), restate[3]
+    accepted = face.order_of()
+    given = {}
+    for c in (old, direct):
+        acc = c.get("_accession")
+        if acc in meta and filed.get(acc) is not None:
+            at = accepted[acc][2] if acc in accepted else filed[acc]
+            given[acc] = (*meta[acc], at, c["value"])
+    ptype = "instant" if quarters == 0 else "duration"
+    start = None if quarters == 0 else end - timedelta(days=quarters * 91)
+    return face.places([t for t, _d, _s in restate[5]], start, end, ptype, given=given)
+
+
 def apply_direct(
     conn: psycopg.Connection,
     cells: list[dict],
@@ -1615,20 +1695,12 @@ def apply_direct(
     for d in direct:
         if d.get("_accession") and d.get("_filed"):
             filed.setdefault(d["_accession"], d["_filed"])
-    # the shared selector's order (X233): an amendment stands in its original filing's place
-    amended = sorted(a for a, (form, _por) in meta.items() if original_form(form))
-    if amended:
-        with conn.cursor() as cur:
-            cur.execute(
-                "select a.accession_number, "
-                + original_order_sql(
-                    "a", "core.filing", "filing_date", "period_of_report"
-                )
-                + " from core.filing a where a.accession_number = any(%s)",
-                (amended,),
-            )
-            for acc, base in cur.fetchall():
-                filed[acc] = Place((base, filed[acc]))
+    # the shared selector's order (common/authority.filing_places): per cell, the figures decide an amendment's place
+    face = (
+        load_face_indexes(conn, [company_id_of])[company_id_of]
+        if (company_id_of := _company_of(conn, meta)) is not None
+        else None
+    )
     stats["_filed_by_accession"] = filed
     use: list[dict] = []
     kept: list[dict] = []
@@ -1637,7 +1709,14 @@ def apply_direct(
         old = have.get(k)
         if old is not None and old.get("_accession"):
             of = filed.get(old["_accession"])
-            nf = filed.get(d.get("_accession")) or d.get("_filed")
+            nf = filed.get(d.get("_accession") or "") or d.get("_filed")
+            order = _cell_orders(face, meta, filed, old, d)
+            if order:
+                stats.setdefault("_cell_orders", {})[k] = order
+            of, nf = (
+                order.get(old["_accession"], of),
+                order.get(d.get("_accession") or "", nf),
+            )
             # a later copy off by scale, sign or zero is no restatement (restated_later): the resolver cell wins (STX
             # dividends_per_share FY2022: the FY2024 10-K's 2,770,000 copy lost to the own 10-K's 2.77, resolver .91)
             if (

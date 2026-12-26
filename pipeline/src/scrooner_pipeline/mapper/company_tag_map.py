@@ -41,7 +41,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, timedelta, datetime
 from decimal import Decimal
 
 from typing import Any
@@ -52,6 +52,7 @@ import structlog
 from scrooner_pipeline.common.company_filings import HAS_FACT, core_filings_cte
 from scrooner_pipeline.common.authority import (
     as_place,
+    Figure,
     filing_places,
     order_key,
     FaceIndex,
@@ -353,7 +354,7 @@ def _load_fact_vintages(
                 form=first[11],
             )
         )
-    return _by_place(out, face)
+    return _by_place(out, face, {r[2]: (r[14], r[5], r[13]) for r in rows})
 
 
 def _merge_predecessor_facts(conn, company_id, tags, out) -> None:
@@ -427,6 +428,7 @@ def _load_fsn_facts(
     company_id: int,
     tags: set[tuple[str | None, str | None]],
     periods: dict[int, tuple[date, date, str]],
+    face: FaceIndex | None = None,
 ):
     """Custom-tag facts from the filing's own XBRL (fsn.value) mapped onto the company's core.period by the SEC's
     month-end rounding of ddate and the quarter count (qtrs 0 = instant, else a duration of ~qtrs x 91 days).
@@ -434,7 +436,7 @@ def _load_fsn_facts(
     filing (fsn.line) is flagged on_face = False (the cell is held, never served from a note-only value)."""
     out: dict[tuple[str | None, str | None], dict[int, Fact]] = defaultdict(dict)
     for key, by_period in _load_fsn_vintages(
-        conn, company_id, tags, periods, custom_only=True
+        conn, company_id, tags, periods, custom_only=True, face=face
     ).items():
         for pid, prints in by_period.items():
             out[key][pid] = prints[0]
@@ -447,6 +449,7 @@ def _load_fsn_vintages(
     tags: set[tuple[str | None, str | None]],
     periods: dict[int, tuple[date, date, str]],
     custom_only: bool = False,
+    face: FaceIndex | None = None,
 ) -> dict[tuple[str | None, str | None], dict[int, list[Fact]]]:
     """(taxonomy, tag) -> period_id -> one fsn_xbrl Fact per filing, latest accepted first (the rules of
     _load_fsn_facts). custom_only=False also reads standard tags: the filing's own XBRL carries its us-gaap lines,
@@ -531,15 +534,19 @@ def _load_fsn_vintages(
                 form=first[8],
             )
         )
-    return _by_place(out)
+    return _by_place(out, face, periods)
 
 
-def _by_place(out: dict, face: FaceIndex | None = None) -> dict:
+def _by_place(
+    out: dict, face: FaceIndex | None = None, periods: dict | None = None
+) -> dict:
     """Each print list latest first in the shared selector's order."""
-    for by_period in out.values():
+    for (_taxonomy, tag), by_period in out.items():
         for pid, prints in by_period.items():
             if len(prints) > 1:
-                place = _places_of(dict(enumerate(prints)), face)
+                place = _places_of(
+                    dict(enumerate(prints)), face, tag, (periods or {}).get(pid)
+                )
                 by_period[pid] = [
                     prints[i]
                     for i in sorted(
@@ -570,7 +577,9 @@ def _keep_precise_prints(
                 wanted[(key, pid)] = kept[1]
     if not wanted:
         return 0
-    prints = _load_fsn_vintages(conn, company_id, {k for k, _p in wanted}, periods)
+    prints = _load_fsn_vintages(
+        conn, company_id, {k for k, _p in wanted}, periods, False, face
+    )
     n = 0
     for (key, pid), accession in wanted.items():
         for p in prints.get(key, {}).get(pid, []):
@@ -1055,13 +1064,32 @@ def _precise_parts(
     return [(row, v) for (row, _), v in zip(comps, prints)]
 
 
-def _places_of(prints: dict, face: FaceIndex | None = None) -> dict:
-    """key -> the selector's order of one part's prints (an amendment stands in its original's place, the original
-    looked up among all the company's filings)."""
-    known = dict(face.filed_dates()) if face is not None else {}
-    mine = {("print", k): (v.form, v.por, v.filed) for k, v in prints.items()}
-    place = filing_places(known | mine)
-    return {k: place.get(("print", k)) for k in prints}
+def _places_of(
+    prints: dict,
+    face: FaceIndex | None = None,
+    tag: str | None = None,
+    span: tuple | None = None,
+) -> dict:
+    """key -> the selector's order of one part's prints of one column (common/authority.filing_places: an unchanged
+    repeat in an amendment keeps the original's place, a changed figure counts at its acceptance time)."""
+    accepted = face.order_of() if face is not None else {}
+    given = {
+        v.accession: (
+            v.form,
+            v.por,
+            accepted[v.accession][2] if v.accession in accepted else v.filed,
+            v.value,
+        )
+        for v in prints.values()
+    }
+    if face is not None and span is not None:
+        place = face.places([tag] if tag else None, *span, given=given)
+    else:
+        place = filing_places(
+            {a: g[:3] for a, g in given.items()},
+            {a: Figure(((tag or "", g[3], None),)) for a, g in given.items()},
+        )
+    return {k: place.get(v.accession) for k, v in prints.items()}
 
 
 def _one_filing_parts(
@@ -1094,7 +1122,13 @@ def _one_filing_parts(
         ),
         None,
     )
-    best = latest_complete_filing([_places_of(p, face) for p in by_filing], prefer)
+    best = latest_complete_filing(
+        [
+            _places_of(p, face, str(row.tag), span)
+            for (row, _f), p in zip(comps, by_filing)
+        ],
+        prefer,
+    )
     if best is None:
         return None
     return _precise_parts(comps, by_filing, best, face, span)
@@ -1125,7 +1159,11 @@ def _single_source_parts(
             return None
         by_part.append(prints)
     best = latest_complete_filing(
-        [_places_of(p, face) for p in by_part], statement_accession
+        [
+            _places_of(p, face, str(row.tag), span)
+            for (row, _f), p in zip(comps, by_part)
+        ],
+        statement_accession,
     )
     if best is None:
         return None
@@ -1535,7 +1573,13 @@ def build_cells(
         sf = None
         if face is not None and key[1] in periods and pstmt in STATEMENT_CODE:
             pstart, pend, ptype_ = periods[key[1]]
-            sf = face.statement_filing(STATEMENT_CODE[pstmt], pstart, pend, ptype_)
+            sf = face.statement_filing(
+                STATEMENT_CODE[pstmt],
+                pstart,
+                pend,
+                ptype_,
+                [str(row.tag) for row, _ in c],
+            )
         span = periods[key[1]] if periods and key[1] in periods else None
         if len({f.source for _, f in c}) > 1:
             c = _single_source_parts(c, fsn_vintages, key[1], sf, face, span) or c
@@ -2113,7 +2157,7 @@ def one_cell_per_key(
             later = as_place(f) if f else ()
             return (
                 1 if _is_derived(c) else 0,
-                tuple(-d.toordinal() for d in later) or (0, 0),
+                tuple(-(d - datetime.min).total_seconds() for d in later) or (0, 0),
                 0 if c.get("_structural_direct") else 1,
                 str(c.get("_accession") or "~"),
                 i,
@@ -2228,7 +2272,9 @@ def resolve_for_company(
         face,
     )
     custom_used = {k for k in used if is_custom(k[0]) and not _is_instance_key(k)}
-    for k, by_period in _load_fsn_facts(conn, company_id, custom_used, periods).items():
+    for k, by_period in _load_fsn_facts(
+        conn, company_id, custom_used, periods, face
+    ).items():
         facts[k] = by_period
     _keep_precise_prints(conn, company_id, facts, face, periods)
     inst_vintages = _load_instance_vintages(
@@ -2288,6 +2334,7 @@ def resolve_for_company(
         }
         | (tie_tags if custom_parents else set()),
         periods,
+        face=face,
     )
     for k, by_period in inst_vintages.items():
         for pid, prints in by_period.items():

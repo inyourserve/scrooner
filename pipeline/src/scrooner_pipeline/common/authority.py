@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any, TypeVar
 
@@ -71,67 +71,175 @@ def face_column_eligible(
     return days <= QUARTERLY_DURATION_WINDOW_DAYS
 
 
-# X233 ruling (Dhairya 2026-12-26): every amendment (10-K/A, 10-Q/A) takes its original filing's place in the order of
-# filings, not its own filing date. AIFC (ARCA) 10-Q/A for Q3 2017, filed 2018-11, sits where the Q3-2017 10-Q sat, so the
-# FY2017 10-K (2018-06) that recast Dec 2016 inventory to 1,119K stays the later print.
+# X233 ruling as refined (Dhairya 2026-12-26, replaces "every amendment takes its original's place"): the order is per
+# FIGURE. A figure an amendment (10-K/A, 10-Q/A) repeats unchanged keeps the place of the version that first printed it
+# (the original filing: AIFC (ARCA) 10-Q/A for Q3 2017 repeats the Dec 2016 inventory the FY2017 10-K had recast); a
+# changed figure counts at the amendment's own acceptance time, not its filing date (HP equity 2022-10-31, 10-K/A); a
+# column labelled restated is never an unchanged repeat. "Unchanged" is against the version before it: the same element,
+# or, when that version does not print the element, any figure of its column (LFT FY2015 investing cash flow moved
+# between two elements).
+CUTOFF = time(17, 30)  # EDGAR's: a filing date without its acceptance time stands here
+
+
 def original_form(form: str | None) -> str | None:
     """'10-K/A' -> '10-K'; None for a filing that is no amendment."""
     return form[:-2] if form and form.endswith("/A") else None
 
 
-def as_place(order: Any) -> tuple:
-    """A place is (the order of the filing whose place is taken, the filing's own order); a plain filing date or
-    (filed, accepted) pair of a filing that is no amendment is its own place."""
-    return order if isinstance(order, Place) else Place((order, order))
+def stamp(order: Any) -> datetime:
+    """The acceptance time of an order key: a datetime, a (filing date, accepted epoch) pair of FaceIndex, or a filing
+    date alone (no acceptance time known)."""
+    if isinstance(order, datetime):
+        return order.replace(tzinfo=None)
+    if isinstance(order, date):
+        return datetime.combine(order, CUTOFF)
+    filed, accepted = order
+    if accepted:
+        return datetime.fromtimestamp(accepted, timezone.utc).replace(tzinfo=None)
+    return datetime.combine(filed, CUTOFF)
 
 
 class Place(tuple):
-    pass
+    """(acceptance time whose place is taken, the filing's own acceptance time)."""
+
+
+def as_place(order: Any) -> Place:
+    if isinstance(order, Place):
+        return order
+    at = stamp(order)
+    return Place((at, at))
+
+
+@dataclass(frozen=True)
+class Figure:
+    """What one filing prints for one cell: (element or "" when unknown, value, decimals) per part, whether its column
+    is labelled restated, and every figure of its face column."""
+
+    values: tuple[tuple[str, Decimal, int | None], ...]
+    labelled: bool = False
+    others: frozenset[Decimal] = frozenset()
+
+
+def repeats(prev: Figure, cur: Figure) -> bool:
+    """`cur` is an unchanged repeat of `prev` (same_print at cur's decimals)."""
+    if cur.labelled:
+        return False
+    had = {t: v for t, v, _d in prev.values}
+    every = set(had.values()) | prev.others
+    for tag, value, dcml in cur.values:
+        if tag in had:
+            if not same_print(had[tag], value, dcml):
+                return False
+        elif not value or not any(same_print(o, value, dcml) for o in every):
+            return False  # a zero proves nothing across elements
+    return True
 
 
 def filing_places(
     filings: dict[K, tuple[str | None, date | None, Any]],
+    figures: dict[K, Figure | None] | None = None,
 ) -> dict[K, Place]:
-    """key -> Place, from key -> (form, period_of_report, own order). The original of an amendment is the earliest
-    filing of the base form with the same period of report; none known: the amendment keeps its own order."""
+    """key -> Place, from key -> (form, period_of_report, own order) and key -> Figure of the cell. An amendment's
+    versions are the original (the earliest filing of the base form with the same period of report) and the amendments
+    before it that print the figure. No figure or no original to compare with: the amendment counts at its own time."""
 
-    def month(por: date | None) -> tuple | None:
+    def group(form: str | None, por: date | None) -> tuple:
         # fsn.filing.period is rounded to a month end, core.filing.period_of_report is exact: one key for both
         near = por + timedelta(days=15) if por else None
-        return (near.year, near.month) if near else None
+        return (original_form(form) or form, (near.year, near.month) if near else None)
 
-    originals: dict[tuple, Any] = {}
-    for form, por, order in filings.values():
-        if order is not None and original_form(form) is None:
-            k = (form, month(por))
-            if k not in originals or order < originals[k]:
-                originals[k] = order
-    out: dict[K, Place] = {}
-    for key, (form, por, order) in filings.items():
-        if order is None:
+    figures = figures or {}
+    own = {k: stamp(o) for k, (_f, _p, o) in filings.items() if o is not None}
+    originals: dict[tuple, K] = {}
+    amendments: dict[tuple, list[K]] = {}
+    for key in sorted(own, key=lambda k: own[k]):
+        form, por, _o = filings[key]
+        if original_form(form) is None:
+            originals.setdefault(group(form, por), key)
+        else:
+            amendments.setdefault(group(form, por), []).append(key)
+    out = {key: Place((at, at)) for key, at in own.items()}
+    for g, keys in amendments.items():
+        prev = figures.get(originals[g]) if g in originals else None
+        if prev is None:
             continue
-        base = originals.get((original_form(form), month(por)))
-        out[key] = Place((base if base is not None else order, order))
+        at = own[originals[g]]
+        for key in keys:
+            cur = figures.get(key)
+            if cur is None:
+                continue
+            if not repeats(prev, cur):
+                at = own[key]
+            out[key] = Place((at, own[key]))
+            prev = cur
     return out
 
 
-def original_order_sql(alias: str, table: str, order_col: str, period_col: str) -> str:
-    """SQL for the first element of a Place (the same rule as filing_places): `alias` is the filing's row of `table`."""
+def place_sql(alias: str, tag_ids: str, ddate: str, qtrs: str, dim: str = "0") -> str:
+    """The first element of a fsn.filing row's Place as SQL (the same rule as filing_places over one cell's figure:
+    elements `tag_ids` (a bigint[] expression), column `ddate`/`qtrs`, dimension `dim`). NULL for an amendment that
+    does not print the figure: the caller orders it at its own acceptance time."""
+    column = f"x.ddate = {ddate} and x.qtrs = {qtrs} and coalesce(x.coreg, '') = '' and x.value is not null"
+    mine = f"x.tag_id = any({tag_ids}) and x.dim_id = {dim} and {column}"
+    prints = (
+        "select distinct on (xt.tag) xt.tag, x.tag_id, x.value, x.dcml from fsn.value x "
+        "join fsn.tag xt on xt.id = x.tag_id where x.filing_id = {fid} and "
+        + mine
+        + " order by xt.tag, x.dcml desc nulls last, x.iprx"
+    )
+    cur, before = prints.format(fid="s.id"), prints.format(fid="s.prev")
+    same = same_print_sql("p.value", "c.value", "c.dcml")
+    anywhere = same_print_sql("x.value", "c.value", "c.dcml")
+    changed = (
+        restated_label_sql("s.id", f"in (select c.tag_id from ({cur}) c)")
+        + f" or exists (select 1 from ({cur}) c left join ({before}) p on p.tag = c.tag where not (case "
+        + f"when p.tag is not null then {same} else c.value <> 0 and exists (select 1 from fsn.value x "
+        + "join fsn.line xl on xl.filing_id = x.filing_id and xl.tag_id = x.tag_id "
+        + f"where x.filing_id = s.prev and x.dim_id = {dim} and {column} and {anywhere}) end))"
+    )
+    original = (
+        f"select o.id from fsn.filing o where o.company_id = {alias}.company_id and o.form = left({alias}.form, -2) "
+        f"and o.period = {alias}.period order by o.accepted limit 1"
+    )
+    versions = (
+        "select v.id, v.accepted, right(v.form, 2) <> '/A' as original, "
+        "lag(v.id) over (order by right(v.form, 2) = '/A', v.accepted) as prev from fsn.filing v "
+        f"where (v.id = ({original}) or (v.company_id = {alias}.company_id and v.form = {alias}.form "
+        f"and v.period = {alias}.period and v.accepted <= {alias}.accepted)) "
+        "and (right(v.form, 2) <> '/A' and exists (select 1 from fsn.value x join fsn.line xl "
+        f"on xl.filing_id = x.filing_id and xl.tag_id = x.tag_id where x.filing_id = v.id and x.dim_id = {dim} "
+        f"and {column}) or exists (select 1 from fsn.value x where x.filing_id = v.id and {mine}))"
+    )
     return (
-        f"coalesce((select min(o.{order_col}) from {table} o where right({alias}.form, 2) = '/A' "
-        f"and o.company_id = {alias}.company_id and o.form = left({alias}.form, -2) "
-        f"and o.{period_col} = {alias}.{period_col}), {alias}.{order_col})"
+        f"(case when right({alias}.form, 2) <> '/A' then {alias}.accepted else (select case "
+        f"when not coalesce(bool_or(w.id = {alias}.id), false) then null "
+        f"when not bool_or(w.original) then {alias}.accepted "
+        "else coalesce(max(w.accepted) filter (where w.changed), min(w.accepted) filter (where w.original)) end "
+        f"from (select s.*, not s.original and ({changed}) as changed from ({versions}) s) w) end)"
     )
 
 
-def place_sql(alias: str) -> str:
-    """The Place of a fsn.filing row as a SQL row value, comparable with <, >."""
-    return f"row({original_order_sql(alias, 'fsn.filing', 'accepted', 'period')}, {alias}.accepted)"
+def original_accepted_sql(alias: str) -> str:
+    """The earliest acceptance a fsn.filing row's Place can take (its original's, else its own): the tag-free bound a
+    query prefilters later filings with before place_sql judges them per figure."""
+    return (
+        f"coalesce((select min(o.accepted) from fsn.filing o where right({alias}.form, 2) = '/A' "
+        f"and o.company_id = {alias}.company_id and o.form = left({alias}.form, -2) "
+        f"and o.period = {alias}.period), {alias}.accepted)"
+    )
+
+
+def place_row_sql(
+    alias: str, tag_ids: str, ddate: str, qtrs: str, dim: str = "0"
+) -> str:
+    """The whole Place as a SQL row value, comparable with <, >."""
+    return f"row(coalesce({place_sql(alias, tag_ids, ddate, qtrs, dim)}, {alias}.accepted), {alias}.accepted)"
 
 
 # X237 ruling (Dhairya 2026-12-26, decision 12 precision): a later print that differs only within its own rounding
 # is the same value, not a restatement. A restatement or reclassification label on the later print's line always wins.
 RESTATEMENT_LABEL = re.compile(r"(?i)restat|reclassif|recast|\brevised\b|as adjusted")
+TITLE_LABEL = re.compile(r"(?i)restated")  # "CONSOLIDATED BALANCE SHEETS (As Restated)"
 INF_DECIMALS = 32767
 
 
@@ -180,11 +288,13 @@ def calc_children_sql(filing_id: str, tag_match: str) -> str:
 
 
 def restated_label_sql(filing_id: str, tag_match: str) -> str:
-    """True when a face line of the tag in the filing carries a restatement or reclassification label."""
+    """True when a face line of the tag in the filing carries a restatement or reclassification label, or its
+    statement's title says restated."""
     pattern = RESTATEMENT_LABEL.pattern.removeprefix("(?i)").replace("\\b", "\\y")
     return (
-        f"exists (select 1 from fsn.line rl where rl.filing_id = {filing_id} and rl.tag_id {tag_match} "
-        f"and rl.plabel ~* '{pattern}')"
+        f"exists (select 1 from fsn.line rl left join fsn.report rr on rr.filing_id = rl.filing_id "
+        f"and rr.report = rl.report where rl.filing_id = {filing_id} and rl.tag_id {tag_match} "
+        f"and (rl.plabel ~* '{pattern}' or rr.shortname ~* '{TITLE_LABEL.pattern.removeprefix('(?i)')}'))"
     )
 
 
@@ -201,13 +311,13 @@ def precise_print(prints: list[tuple[Decimal, int | None, int, bool]]) -> int:
             continue
         if not same_print(old, value, dcml, children, restated):
             break
-        if old_dcml is not None and old_dcml > dcml:
+        if old_dcml is not None and dcml is not None and old_dcml > dcml:
             cur = i
     return cur
 
 
 def order_key(order: Any) -> tuple:
-    """A filing date or a Place as a sort key; None (unknown) sorts first."""
+    """An acceptance time, filing date or Place as a sort key; None (unknown) sorts first."""
     return (False,) if order is None else (True, as_place(order))
 
 
@@ -226,7 +336,8 @@ def latest_complete_filing(
         return None
     if prefer is not None and prefer in common:
         return prefer  # the statement filing (FaceIndex.statement_filing) when it prints every part
-    return max(common, key=lambda k: (order_key(prints_by_part[0][k]), k))
+    # a figure is changed when any part is: the latest place among the parts
+    return max(common, key=lambda k: (max(order_key(p[k]) for p in prints_by_part), k))
 
 
 def latest_eligible(filed_by_key: dict[K, date | None]) -> K | None:
@@ -283,7 +394,9 @@ class FaceIndex:
     values: dict[
         tuple[str, str], dict[tuple[date, int], tuple[Decimal, int | None, int, bool]]
     ] = field(default_factory=dict)
-    _places: dict[str, Place] | None = field(default=None, repr=False, compare=False)
+    _by_acc: dict[str, dict[str, dict]] | None = field(
+        default=None, repr=False, compare=False
+    )
     _columns: dict[str, dict[tuple[date, int], set[str]]] | None = field(
         default=None, repr=False, compare=False
     )
@@ -358,13 +471,19 @@ class FaceIndex:
         return next((s for s in ("BS", "IS", "CF", "EQ") if s in got), None)
 
     def statement_filing(
-        self, stmt: str, start: date | None, end: date, period_type: str
+        self,
+        stmt: str,
+        start: date | None,
+        end: date,
+        period_type: str,
+        tags: list[str] | None = None,
     ) -> str | None:
         """THE filing every member of `stmt` is served from for the column: the latest face-eligible filing whose
         face statement `stmt` prints it (latest filed, then accepted; ties to the lower accession). None when no
-        judged filing prints the column (the caller keeps per-tag selection)."""
+        judged filing prints the column (the caller keeps per-tag selection). `tags`: the elements of the cell served,
+        whose figures decide an amendment's place; none given: the whole statement column."""
         metas = self._column_filings(stmt, start, end, period_type)
-        return _latest_accession(metas, self.places())
+        return _latest_accession(metas, self.places(tags, start, end, period_type))
 
     def rounding_kept(
         self, tag: str, start: date | None, end: date, period_type: str
@@ -380,7 +499,7 @@ class FaceIndex:
             print_ = self._column_print(acc, t, start, end, period_type)
             if print_ is not None:
                 found.append((acc, print_))
-        places = self.places()
+        places = self.places([tag], start, end, period_type)
         found.sort(key=lambda x: (places[x[0]], _neg(x[0])), reverse=True)
         keep = precise_print([p for _a, p in found])
         if not keep:
@@ -388,14 +507,73 @@ class FaceIndex:
         value = found[keep][1][0]
         return frozenset(a for a, p in found[:keep] if p[0] != value), found[keep][0]
 
-    def places(self) -> dict[str, Place]:
-        if self._places is None:
-            self._places = filing_places(self.filings)
-        return self._places
+    def _values_of(self, accession: str) -> dict[str, dict]:
+        if self._by_acc is None:
+            out: dict[str, dict[str, dict]] = {}
+            for (acc, tag), cols in self.values.items():
+                out.setdefault(acc, {})[tag] = cols
+            self._by_acc = out
+        return self._by_acc.get(accession, {})
 
-    def filed_dates(self) -> dict[str, tuple[str, date | None, date]]:
-        """accession -> (form, period_of_report, filing date): the originals a date-ordered caller needs."""
-        return {a: (f, por, order[0]) for a, (f, por, order) in self.filings.items()}
+    def figure(
+        self,
+        accession: str,
+        tags: list[str] | None,
+        start: date | None,
+        end: date,
+        period_type: str,
+    ) -> Figure | None:
+        """The filing's face figure of `tags` for the column (tags None, or none of them printed: None / see places)."""
+        column = {
+            tag: print_
+            for tag in self._values_of(accession)
+            if (print_ := self._column_print(accession, tag, start, end, period_type))
+        }
+        mine = column if tags is None else {t: column[t] for t in tags if t in column}
+        if not mine:
+            return None
+        return Figure(
+            tuple((t, p[0], p[1]) for t, p in sorted(mine.items())),
+            any(p[3] for p in mine.values()),
+            frozenset(p[0] for p in column.values()),
+        )
+
+    def places(
+        self,
+        tags: list[str] | None,
+        start: date | None,
+        end: date,
+        period_type: str,
+        given: dict[str, tuple] | None = None,
+    ) -> dict[str, Place]:
+        """accession -> Place for the cell's column (filing_places). `given`: accession -> (form, period_of_report,
+        order, value) of the copies a caller holds; their figure is read from the face when this index has it, else it
+        is the value given, and the originals to compare with come from the index."""
+        filings: dict[str, tuple[str | None, date | None, Any]] = dict(self.filings)
+        for acc, (form, por, order, _value) in (given or {}).items():
+            filings.setdefault(acc, (form, por, order))
+        if not any(original_form(m[0]) for m in filings.values()):
+            return filing_places(filings)
+        figures = {}
+        for acc in filings:
+            fig = self.figure(acc, tags, start, end, period_type)
+            if fig is None and given and acc in given and given[acc][3] is not None:
+                fig = Figure((("", given[acc][3], None),))
+            elif (
+                fig is None
+                and tags is not None
+                and original_form(filings[acc][0]) is None
+            ):
+                # none of the cell's elements printed: the column itself is what a later version is compared with
+                fig = self.figure(acc, None, start, end, period_type)
+            figures[acc] = fig
+        return filing_places(filings, figures)
+
+    def order_of(self) -> dict[str, tuple[str, date | None, datetime]]:
+        """accession -> (form, period_of_report, acceptance time): the originals a caller's own copies need."""
+        return {
+            a: (f, por, stamp(order)) for a, (f, por, order) in self.filings.items()
+        }
 
     def precise_filing(
         self,
@@ -427,12 +605,17 @@ class FaceIndex:
         return None
 
     def amendment_superseded(
-        self, stmt: str, start: date | None, end: date, period_type: str
+        self,
+        stmt: str,
+        start: date | None,
+        end: date,
+        period_type: str,
+        tags: list[str] | None = None,
     ) -> bool:
-        """X233 changed the choice for this column: the latest filed print is an amendment that does not stand."""
+        """X233 changed the choice for this column: the latest accepted print is an amendment that does not stand."""
         metas = self._column_filings(stmt, start, end, period_type)
-        own = _latest_accession(metas, {a: m[2] for a, m in metas.items()})
-        return own != self.statement_filing(stmt, start, end, period_type)
+        own = _latest_accession(metas, {a: as_place(m[2]) for a, m in metas.items()})
+        return own != self.statement_filing(stmt, start, end, period_type, tags)
 
     def _column_filings(
         self, stmt: str, start: date | None, end: date, period_type: str
@@ -451,7 +634,7 @@ class FaceIndex:
 
 
 def _latest_accession(metas: dict[str, tuple], order: dict) -> str | None:
-    """The last in order (Place: filed then accepted, an amendment in its original's place); ties to the lower accession."""
+    """The last in order (Place: accepted; an unchanged repeat in the original's place); ties to the lower accession."""
     if not metas:
         return None
     return max(metas, key=lambda a: (order[a], _neg(a)))
@@ -469,7 +652,7 @@ def _face_rows(conn: Any, company_ids: list[int]) -> list[tuple]:
 
     company_ids = list(dict.fromkeys(company_ids))
     shas = rc.company_shas(conn, company_ids) if rc.enabled() else {}
-    key_tail = "|".join(FACE_STMTS) + "|precision"
+    key_tail = "|".join(FACE_STMTS) + "|precision2"
     per: dict[int, list[tuple]] = {}
     miss: list[int] = []
     for cid in company_ids:
@@ -483,7 +666,9 @@ def _face_rows(conn: Any, company_ids: list[int]) -> list[tuple]:
         for row in conn.execute(
             """
             select f.company_id, f.accession, f.form, f.period, f.filed, f.accepted, t.tag, l.stmt,
-                   v.ddate, v.qtrs, v.value, v.dcml, l.plabel,
+                   v.ddate, v.qtrs, v.value, v.dcml,
+                   coalesce(l.plabel, '') || coalesce((select ' ' || r.shortname from fsn.report r
+                     where r.filing_id = f.id and r.report = l.report and r.shortname ~* 'restated' limit 1), ''),
                    (select max(n) from (select count(*) n from fsn.calc_arc a
                      where a.filing_id = f.id and a.parent_tag_id = l.tag_id group by a.grp) per_role)
             from fsn.filing f

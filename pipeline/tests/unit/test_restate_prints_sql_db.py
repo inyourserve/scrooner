@@ -20,7 +20,7 @@ OLD_RESTATE_PRINTS_SQL = (
 select k.acc, k.tag, k.ddate::text, k.qtrs, lf.accession, lf.accepted, lv.value, lv.dcml
 from unnest(%(acc)s::text[], %(tag)s::text[], %(ddate)s::date[], %(qtrs)s::int[]) as k(acc, tag, ddate, qtrs)
 join fsn.filing bf on bf.accession = k.acc
-join fsn.filing lf on lf.id = bf.id or ("""
+join fsn.filing lf on lf.id = bf.id or (lf.company_id = bf.company_id and lf.accepted > bf.accepted and """
     + dc.FACE_FILING_SQL.format(
         d="k.ddate", q="k.qtrs", inst="%(inst)s::text[]", flow="%(flow)s::text[]"
     )
@@ -48,7 +48,7 @@ def test_face_test_runs_per_distinct_period_not_per_tag_key():
     head = sql[: sql.index(face)]
     # the face join's left side is the distinct-period CTE, and no `or` join can defeat the filing index
     assert re.search(
-        r"from p as k join fsn\.filing bf on bf\.id = k\.bf_id\s+join fsn\.filing lf on\s*$",
+        r"from p as k join fsn\.filing bf on bf\.id = k\.bf_id\s+join fsn\.filing lf on lf\.company_id = bf\.company_id",
         head,
     )
     assert "select distinct k.acc, k.ddate, k.qtrs" in head

@@ -34,8 +34,9 @@ PRECISE, COARSE = (
 
 def test_the_pending_view_is_generated_from_the_selector():
     assert _sql("0156") == dc.status_view_0156(_sql("0152"))
-    for fragment in (au.place_sql("lf"), au.place_sql("bf")):
-        assert fragment in _sql("0156") and fragment in dc.RESTATE_PRINTS_SQL
+    later = au.place_sql("lf", "k.tag_ids", "k.ddate", "k.qtrs")
+    assert later in dc.RESTATE_PRINTS_SQL
+    assert "lf.form ~ '^(10-K|10-Q|20-F|40-F)'" in _sql("0156")
     assert au.same_print_sql("base.value", "later.value", "later.dcml") in _sql("0156")
 
 
@@ -60,34 +61,85 @@ def test_same_print_sql_equals_the_python_comparison(db):
     assert [g[0] for g in got] == want and True in want and False in want
 
 
-def test_place_sql_orders_filings_as_the_python_selector(db):
-    d = date
-    filings = {
-        "Q": ("10-Q", d(2017, 9, 30), datetime(2017, 11, 14)),
-        "QA": ("10-Q/A", d(2017, 9, 30), datetime(2018, 11, 13)),
-        "K": ("10-K", d(2017, 12, 31), datetime(2018, 6, 12)),
-        "KA": ("10-K/A", d(2017, 12, 31), datetime(2019, 1, 7)),
-        "Q1": ("10-Q", d(2018, 3, 31), datetime(2018, 7, 1)),
-        "LONE": ("10-K/A", d(2015, 12, 31), datetime(2019, 2, 1)),
-    }
-    for acc, (form, period, accepted) in filings.items():
+# name, then (accession, form, period, accepted, element, value, label); the amendment rule's cases
+PLACE_CASES = {
+    "aifc_unchanged_repeat": [
+        ("Q", "10-Q", (2017, 9, 30), (2017, 11, 14), "A", 16291000, ""),
+        ("K", "10-K", (2017, 12, 31), (2018, 6, 12), "A", 1119000, ""),
+        ("QA", "10-Q/A", (2017, 9, 30), (2018, 11, 13), "A", 16291000, ""),
+    ],
+    "hp_changed": [
+        ("K", "10-K", (2022, 10, 31), (2022, 12, 6), "A", -2918, ""),
+        ("Q", "10-Q", (2023, 1, 31), (2023, 3, 1), "A", -2918, ""),
+        ("KA", "10-K/A", (2022, 10, 31), (2023, 9, 11), "A", -3025, ""),
+    ],
+    "labelled_restated": [
+        ("K", "10-K", (2022, 12, 31), (2023, 3, 1), "A", 5, ""),
+        ("KA", "10-K/A", (2022, 12, 31), (2023, 9, 1), "A", 5, "Total (As Restated)"),
+    ],
+    "another_element": [
+        ("K", "10-K", (2016, 12, 31), (2017, 3, 16), "A", 191, ""),
+        ("KA", "10-K/A", (2016, 12, 31), (2018, 11, 13), "B", 191, ""),
+    ],
+    "changed_then_repeated_then_reverted": [
+        ("K", "10-K", (2017, 12, 31), (2018, 3, 1), "A", 5, ""),
+        ("K1", "10-K/A", (2017, 12, 31), (2018, 6, 1), "A", 7, ""),
+        ("K2", "10-K/A", (2017, 12, 31), (2018, 9, 1), "A", 7, ""),
+        ("K3", "10-K/A", (2017, 12, 31), (2018, 12, 1), "A", 5, ""),
+    ],
+    "no_original": [("KA", "10-K/A", (2015, 12, 31), (2019, 2, 1), "A", 5, "")],
+}
+
+
+def test_place_sql_places_amendments_as_the_python_selector(db):
+    column = date(2014, 12, 31)
+    tags = {"A": 910001, "B": 910002}
+    for name, tag_id in tags.items():
         db.execute(
-            "insert into fsn.filing (accession, company_id, cik, form, fsn_set, accepted, period) "
-            "values (%s, 1, 'x', %s, 's', %s, %s)",
-            (acc, form, accepted, period),
+            "insert into fsn.tag (id, tag, version) overriding system value values (%s, %s, 'p')",
+            (tag_id, f"Place{name}"),
         )
-    in_sql = [
-        r[0]
-        for r in db.execute(
-            f"select x.accession from fsn.filing x order by {au.place_sql('x')}"
+    for company, (name, rows) in enumerate(PLACE_CASES.items(), start=1):
+        filings, figures = {}, {}
+        for acc, form, period, accepted, element, value, label in rows:
+            key = f"{name}:{acc}"
+            fid = db.execute(
+                "insert into fsn.filing (accession, company_id, cik, form, fsn_set, accepted, period) "
+                "values (%s, %s, 'x', %s, 's', %s, %s) returning id",
+                (key, company, form, datetime(*accepted), date(*period)),
+            ).fetchone()[0]
+            db.execute(
+                "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, iprx, coreg, value, dcml) "
+                "values (%s, %s, %s, %s, 0, 'USD', 0, 0, '', %s, 0)",
+                (fid, company, tags[element], column, value),
+            )
+            db.execute(
+                "insert into fsn.line (filing_id, report, line, stmt, inpth, tag_id, plabel, negating) "
+                "values (%s, 2, 1, 'BS', false, %s, %s, false)",
+                (fid, tags[element], label),
+            )
+            filings[key] = (form, date(*period), datetime(*accepted))
+            figures[key] = au.Figure(
+                ((f"Place{element}", Decimal(value), 0),),
+                bool(au.RESTATEMENT_LABEL.search(label)),
+                frozenset({Decimal(value)}),
+            )
+        place = au.filing_places(filings, figures)
+        expr = au.place_sql(
+            "x",
+            "array[910001, 910002]::bigint[]",
+            f"'{column.isoformat()}'::date",
+            "0",
         )
-    ]
-    place = au.filing_places(filings)
-    assert (
-        in_sql
-        == sorted(filings, key=lambda a: place[a])
-        == ["Q", "QA", "K", "KA", "Q1", "LONE"]
-    )
+        got = dict(
+            db.execute(
+                f"select x.accession, coalesce({expr}, x.accepted) from fsn.filing x where x.company_id = %s",
+                (company,),
+            ).fetchall()
+        )
+        assert {k: v.replace(tzinfo=None) for k, v in got.items()} == {
+            k: v[0] for k, v in place.items()
+        }, name
 
 
 def _xxi(db, children=2):

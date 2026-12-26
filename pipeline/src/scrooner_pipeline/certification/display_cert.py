@@ -49,7 +49,8 @@ from scrooner_pipeline.certification import draw_check as dck
 from scrooner_pipeline.certification import tag_equivalence as teq
 from scrooner_pipeline.common.authority import (
     calc_children_sql,
-    original_order_sql,
+    original_accepted_sql,
+    place_row_sql,
     place_sql,
     restated_label_sql,
     same_print,
@@ -857,20 +858,17 @@ FACE_ANCHOR_SQL = """exists (select 1 from fsn.value a join fsn.tag at on at.id 
           where a.filing_id = lf.id and a.ddate = {d} and a.qtrs = {q} and a.dim_id = 0
             and coalesce(a.coreg, '') = '' and a.value is not null
             and at.tag = any(case when {q} = 0 then {inst} else {flow} end))"""
-# "Later" and the order of later filings are the shared selector's (common/authority.place_sql: an amendment stands in its
-# original filing's place, X233). FACE_FILING_SQL is also the text of the status view (pending migration 0156).
+# "Later" and the order of later filings are the shared selector's (common/authority.place_sql: per figure, an unchanged
+# repeat in an amendment keeps the original's place, a changed one counts at its acceptance). FACE_FILING_SQL is the
+# face test of a later filing `lf`; the status view (pending migration 0156) and RESTATE_PRINTS_SQL add the order.
 FACE_FILING_SQL = (
-    "lf.company_id = bf.company_id and "
-    + place_sql("lf")
-    + " > "
-    + place_sql("bf")
-    + " and lf.form ~ '^(10-K|10-Q|20-F|40-F)'\n  and "
+    "lf.form ~ '^(10-K|10-Q|20-F|40-F)'\n  and "
     + FACE_WINDOW_SQL
     + "\n  and "
     + FACE_ANCHOR_SQL
 )
-STATUS_VIEW_0156_HEADER = """-- 0156: the certificate status view reads the shared selector (common/authority, rules X233 and X237): an amendment takes
--- its original filing's place in the order, and a later print that differs only within its own XBRL decimals is the
+STATUS_VIEW_0156_HEADER = """-- 0156: the certificate status view reads the shared selector (common/authority, rules X233 and X237): a figure an
+-- amendment repeats unchanged keeps the original's place, a changed one counts at the amendment's acceptance, and a later print that differs only within its own XBRL decimals is the
 -- same value, not a restatement. The view is the 0152 text with authority.place_sql / same_print_sql in place (parity
 -- tests test_one_selector_db). Generated, not hand-edited. View only, changes no rows. Depends on 0152.
 -- ROLLBACK: re-apply the view statement of pending/0152_display_certificate_quarter_grain.sql.
@@ -892,14 +890,21 @@ def status_view_0156(sql_0152: str) -> str:
         assert view.count(old) == n, (old, view.count(old))
         view = view.replace(old, new)
 
-    # which filing is later, and the order of the later ones
+    # which filing is later, and the order of the later ones: per figure of the cell's elements
+    cell_tags = "array(select t4.id from fsn.tag t4 join jsonb_to_recordset(c.restate_keys) as k4(tag text) on k4.tag = t4.tag)"
+    column = (
+        cell_tags,
+        "c.period_end",
+        "(case c.grain when 'I' then 0 when 'Q' then 1 else 4 end)",
+    )
     swap(
         "lf.company_id = bf.company_id and lf.accepted > bf.accepted and",
-        f"lf.company_id = bf.company_id and {place_sql('lf')} > {place_sql('bf')} and",
+        f"lf.company_id = bf.company_id and lf.id <> bf.id and {place_row_sql('lf', *column)} "
+        f"> {place_row_sql('bf', *column)} and",
     )
     swap(
         "order by lf.accepted desc\n                    limit 1",
-        f"order by {original_order_sql('lf', 'fsn.filing', 'accepted', 'period')} desc, lf.accepted desc\n                    limit 1",
+        f"order by coalesce({place_sql('lf', *column)}, lf.accepted) desc, lf.accepted desc\n                    limit 1",
     )
     # the comparison: a single line brings its calc footing and label, a rebuilt sum the strict half unit
     tags = "in (select t3.id from fsn.tag t3 join jsonb_to_recordset(c.restate_keys) as k3(tag text) on k3.tag = t3.tag)"
@@ -925,9 +930,15 @@ def status_view_0156(sql_0152: str) -> str:
         + view[end:]
     )
     # dimensioned keys: the same two rules
+    dimensioned = (
+        "array(select t5.id from fsn.tag t5 where t5.tag = bt.tag)",
+        "c.period_end",
+        "(case c.grain when 'I' then 0 when 'Q' then 1 else 4 end)",
+        "d.id",
+    )
     swap(
         "lf.accepted > bf.accepted and lf.id <> bf.id",
-        f"{place_sql('lf')} > {place_sql('bf')} and lf.id <> bf.id",
+        f"{place_row_sql('lf', *dimensioned)} > {place_row_sql('bf', *dimensioned)} and lf.id <> bf.id",
     )
     swap(
         "where later.value is distinct from base.value",
@@ -959,7 +970,11 @@ with k as (
     union all
     select k.acc, k.ddate, k.qtrs, lf.id, lf.accession, lf.accepted
     from p as k join fsn.filing bf on bf.id = k.bf_id
-    join fsn.filing lf on """
+    join fsn.filing lf on lf.company_id = bf.company_id and lf.id <> bf.id
+      and lf.accepted > """
+    + original_accepted_sql("bf")
+    + """
+      and """
     + FACE_FILING_SQL.format(
         d="k.ddate", q="k.qtrs", inst="%(inst)s::text[]", flow="%(flow)s::text[]"
     )
@@ -967,7 +982,7 @@ with k as (
 )
 select k.acc, k.tag, k.ddate::text, k.qtrs, lf.accession, lf.accepted, lv.value, lv.dcml,
        """
-    + original_order_sql("lf", "fsn.filing", "accepted", "period")
+    + place_sql("lf", "k.tag_ids", "k.ddate", "k.qtrs")
     + """ as place_at,
        """
     + calc_children_sql("lf.id", "= any(k.tag_ids)")
@@ -1192,7 +1207,7 @@ def restate_decisions(
     # next later filing decides (_absent_parts_decide).
     groups: list[list[tuple]] = []
     for dp, fy, pe, q, acc, ks, shown in todo:
-        by_filing: dict[str, tuple[Any, dict[str, tuple]]] = {}
+        by_filing: dict[str, dict[str, tuple]] = {}
         base_got: dict[
             str, tuple
         ] = {}  # the filing the shown copy came from (RESTATE_PRINTS_SQL returns it as lf = bf)
@@ -1205,15 +1220,27 @@ def restate_decisions(
                 if r[4] == acc:
                     base_got[t] = r
                 else:
-                    by_filing.setdefault(r[4], (_print_order(r), {}))[1][t] = r
+                    by_filing.setdefault(r[4], {})[t] = r
         if not by_filing:
             continue
-        order = sorted(by_filing.items(), key=lambda kv: kv[1][0], reverse=True)
+        own_parts = [t for x, _, _ in ks for t in (x, *teq.successors(x))]
+
+        def ordered(got: dict, parts: list = own_parts) -> tuple:
+            return _cell_order([got[t] for t in parts if t in got] or got.values())
+
+        # the SQL prefilters on the tag-free bound; a filing is later only when its place for this cell's figure is.
+        # Rows without place_at (a bundle: face filings already filtered) are taken as they come.
+        base_rows = [r for r in base_got.values() if len(r) > 8]
+        if base_rows:
+            floor = _cell_order(base_rows)
+            by_filing = {
+                la: got for la, got in by_filing.items() if ordered(got) > floor
+            }
+            if not by_filing:
+                continue
+        order = sorted(by_filing.items(), key=lambda kv: ordered(kv[1]), reverse=True)
         groups.append(
-            [
-                (dp, fy, pe, q, acc, ks, shown, la, got, base_got)
-                for la, (_, got) in order
-            ]
+            [(dp, fy, pe, q, acc, ks, shown, la, got, base_got) for la, got in order]
         )
     renamed = _renamed_parts([p for g in groups for p in g], source)
     counterparts = _line_counterparts(groups, renamed, source)
@@ -1243,8 +1270,16 @@ def restate_decisions(
 
 
 def _print_order(row: tuple) -> tuple:
-    """A later filing's place in the shared selector's order (RESTATE_PRINTS_SQL place_at, then accepted)."""
-    return (row[8] if len(row) > 8 else row[5], row[5])
+    """A filing's place in the shared selector's order (RESTATE_PRINTS_SQL place_at, then accepted; place_at is null
+    where an amendment does not print the element)."""
+    return ((row[8] if len(row) > 8 else None) or row[5], row[5])
+
+
+def _cell_order(prints: Iterable[tuple]) -> tuple:
+    """A filing's place for a cell of several elements: changed when any one is."""
+    rows = list(prints)
+    judged = [r for r in rows if len(r) > 8 and r[8] is not None] or rows
+    return max(_print_order(r) for r in judged)
 
 
 def _has(got: dict[str, tuple], t: str) -> bool:

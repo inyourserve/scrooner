@@ -125,16 +125,19 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # 2026-12-26 (rule rounding_reprint, same branch): re-pinned at the same floor. The changed verdicts are the new rule's
 # (legacy_version 0; it owns precise_print and rounding_tolerance); outside the owners, the value/decimals the FaceIndex
 # loads, FaceIndex.rounding_kept, and the Shown flag with its assignment in shown.py.
-PINNED_HASH = "bce9a18a49397345c45dca835fab53514f40e104fae5c67b78bbfb30c347ed98"
+# 2026-12-26 (amendment rule refined, same branch, not yet deployed): re-pinned at the same floor. amendment_place v1
+# now owns the per-figure places; outside it, the proof's per-cell order (shown.py filed_cell) and the tags it passes to
+# FaceIndex, which change verdicts only on cells an amendment prints.
+PINNED_HASH = "7bec8b6fd552c6d53169e7e5520ba4c76593a020c2c4584226807b75b237f12d"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "rounding_reprint": (
         1,
-        "b3565d1efca29c385ff5b976692dcca6a7fb0169c591b89f5c4279650407b75c",
+        "f7536f986de503a5438057306e5b8a2aaa0a3ebb08a9db6960d59cd86bee54d1",
     ),
     "amendment_place": (
         1,
-        "3543f058b75b7c838754a22a86dacb3651c7058f62a39de836604a83c8ac7ba4",
+        "059889a042b19bda52fe91ca18a68043f90d1bc3e3c21965ec5ed96afd395481",
     ),
     "filer_calc_omits_face_line": (
         1,
@@ -202,7 +205,7 @@ RULE_PINS = {
     ),
     "resolver_beats_combined": (
         8,
-        "4f19dd212ff79d273f255c2f1e0c4d576ae34e467e61ea5de85b37efa1f5f383",
+        "3d7f56ff4b1b40e318eb6b3564009d8cbe82802c9001007a4516be50442f0135",
     ),
     "authority_tag_sum": (
         2,

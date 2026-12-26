@@ -19,8 +19,9 @@ from typing import Any
 import psycopg
 
 from scrooner_pipeline.common.authority import (
-    filing_places,
+    as_place,
     order_key,
+    original_form,
     FaceIndex,
     face_column_eligible,
     load_face_indexes,
@@ -512,12 +513,12 @@ def _periodic_copies(
     from scrooner_pipeline.common.presentation_scale import presentation_scale
 
     scale_by = {a: presentation_scale(vs) for a, vs in vals_by_acc.items()}
-    # the order the shared selector uses: an amendment stands in its original filing's place (X233)
-    known = face.filed_dates() if face is not None else {}
-    place = filing_places(
-        known | {a: (form_of[a], por_of[a], d) for a, d in filed.items()}
-    )
-    filed = {a: place.get(a) for a in filed}
+    # acceptance times; an amendment's place is per cell, decided by its figure (common/authority.filing_places)
+    accepted = face.order_of() if face is not None else {}
+    filed = {
+        a: as_place(accepted[a][2] if a in accepted else d) if d else None
+        for a, d in filed.items()
+    }
     return out, auth, filed, por_of, scale_by
 
 
@@ -996,6 +997,17 @@ def load_shown(
             else list(all_copies)
         )
         copies = [(a, v) for a, v, _t in cell_triples]
+        claim = claim_for(
+            map_rows, name, end, por_by.get(accession) if accession else None
+        )
+        cell_tags = (
+            [t for _s, t in claim.parts] if claim is not None else list(tags)
+        ) or None
+        # an unchanged repeat in an amendment keeps the original's place, a changed figure counts at the
+        # amendment's acceptance time (common/authority.filing_places)
+        filed_cell = filed_by
+        if any(original_form(m[0]) for m in face.filings.values()):
+            filed_cell = filed_by | face.places(cell_tags, start, end, ptype)
 
         def check_failed(a: str, t: str, _g=grain, _e=end, _n=_base_name(name)) -> bool:
             """The copy's own filing fails a check of the column the copy is a member of, and no independent tie in
@@ -1025,20 +1037,17 @@ def load_shown(
         for a, _v, t in auth_triples:
             if (a, t) in flags:
                 flagged[a].add(t)
-        newest = latest_eligible({a: filed_by.get(a) for a in flagged})
+        newest = latest_eligible({a: filed_cell.get(a) for a in flagged})
         auth_accs = {
             a
             for a, ts in flagged.items()
             if a == newest
-            or order_key(filed_by.get(a)) >= order_key(filed_by.get(newest))
+            or order_key(filed_cell.get(a)) >= order_key(filed_cell.get(newest))
             or ts & flagged[newest]
         }
         if not flagged:
-            only = latest_eligible({a: filed_by.get(a) for a, _v, _t in auth_triples})
+            only = latest_eligible({a: filed_cell.get(a) for a, _v, _t in auth_triples})
             auth_accs = {only} if only else set()
-        claim = claim_for(
-            map_rows, name, end, por_by.get(accession) if accession else None
-        )
         # rule 1: the parts of a component claim the cell's own filing omits on its face while its calc parent ties
         zero_parts = tuple(
             t
@@ -1053,14 +1062,14 @@ def load_shown(
         cstmt = claim.stmt if claim is not None else ""
         cstmt = "IS" if cstmt == "CI" else cstmt
         sf = (
-            face.statement_filing(cstmt, start, end, ptype)
+            face.statement_filing(cstmt, start, end, ptype, cell_tags)
             if cstmt in ("BS", "IS", "CF")
             else None
         )
         if sf is not None and any(a == sf for a, _v, _t in auth_triples):
             auth_accs = {sf}
         amended = cstmt in ("BS", "IS", "CF") and face.amendment_superseded(
-            cstmt, start, end, ptype
+            cstmt, start, end, ptype, cell_tags
         )
         # decision 12 precision: a later print that only re-rounds is neither the authority nor a disagreement
         reprinted = False
@@ -1086,7 +1095,7 @@ def load_shown(
                         )
                     }
                 },
-                filed_by,
+                filed_cell,
                 sf,
                 zero_ok=lambda a, t, _s=start, _e=end, _p=ptype, _n=name, _parts=claim.parts: (
                     absent_part_is_zero(
@@ -1108,7 +1117,7 @@ def load_shown(
                     component_sum_authority(
                         [c for c in comp_copies if c[0] == fine],
                         tuple((s, t) for s, t in claim.parts),
-                        filed_by,
+                        filed_cell,
                         fine,
                     )
                     or win
@@ -1135,7 +1144,7 @@ def load_shown(
             win = component_sum_authority(
                 authority_pool([c for c in all_copies if c[2] in tags], check_failed),
                 parts,
-                filed_by,
+                filed_cell,
                 sf,
             )
             if win is not None:

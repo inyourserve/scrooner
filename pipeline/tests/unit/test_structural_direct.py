@@ -10,6 +10,7 @@ from decimal import Decimal
 import psycopg
 import pytest
 
+from scrooner_pipeline.common.authority import FaceIndex
 from scrooner_pipeline.mapper import company_tag_map as ctm
 from scrooner_pipeline.mapper import structural_direct as sd
 
@@ -1070,59 +1071,68 @@ def test_a_later_filings_other_element_is_no_restated_column_of_the_claimed_line
 
 
 class _MetaConn(_FiledConn):
-    """apply_direct's filing reads: accession -> (filed, form, period_of_report), and for an amendment the filing date of
-    its original (the shared selector's place, X233)."""
-
-    def __init__(self, filed, originals=None):
-        super().__init__(filed)
-        self.originals = originals or {}
+    """apply_direct's filing reads: accession -> (filed, form, period_of_report)."""
 
     def cursor(self):
         cur = super().cursor()
-        meta, originals = self.filed, self.originals
+        meta = self.filed
 
         def execute(sql, params):
-            cur.rows = (
-                [(a, originals.get(a, meta[a][0])) for a in params[0]]
-                if "coalesce(" in sql
-                else [(a, *meta[a]) for a in params[0] if a in meta]
-            )
+            cur.rows = [(a, *meta[a]) for a in params[0] if a in meta]
 
         cur.execute = execute
         return cur
 
 
 @pytest.mark.parametrize(
-    "form, por, original_filed, served",
+    "form, por, original_filed, repeat, served",
     [
-        # AIFC: the Q3-2017 10-Q/A filed 2018-11 takes the 2017-11 10-Q's place, before the 10-K that recast
-        ("10-Q/A", date(2017, 9, 30), date(2017, 11, 14), 1119000),
+        # AIFC: the Q3-2017 10-Q/A filed 2018-11 repeats the 2017-11 10-Q, so the 10-K that recast stays the later print
+        ("10-Q/A", date(2017, 9, 30), date(2017, 11, 14), 16291000, 1119000),
+        # the same amendment printing a changed figure counts at its own acceptance
+        ("10-Q/A", date(2017, 9, 30), date(2017, 11, 14), 15000000, 15000000),
         # the same for a 10-K/A of the year before, filed after the later 10-K
-        ("10-K/A", date(2016, 12, 31), date(2017, 4, 14), 1119000),
-        ("10-Q", date(2018, 9, 30), None, 16291000),  # an original filed later does win
-        ("10-Q/A", date(2018, 9, 30), date(2018, 11, 1), 16291000),  # its original is the later one too
+        ("10-K/A", date(2016, 12, 31), date(2017, 4, 14), 16291000, 1119000),
+        ("10-Q", date(2018, 9, 30), None, 16291000, 16291000),  # an original filed later does win
+        ("10-Q/A", date(2018, 9, 30), date(2018, 11, 1), 16291000, 16291000),  # its original is the later one too
     ],
-)
-def test_an_amendment_takes_its_originals_place_aifc_2016(form, por, original_filed, served):
-    """X233: the tag-era cell reads 16,291K from a filing accepted after the FY2017 10-K that recast it."""
-    k17, qa = "0001683168-18-001663", "0001683168-18-003377"
+)  # fmt: skip
+def test_an_unchanged_repeat_takes_its_originals_place_aifc_2016(
+    monkeypatch, form, por, original_filed, repeat, served
+):
+    """X233: the tag-era cell reads a filing accepted after the FY2017 10-K that recast 16,291K to 1,119K."""
+    k17, qa, q = "0001683168-18-001663", "0001683168-18-003377", "original"
+    end = date(2016, 12, 31)
     key = {"canonical_concept_id": 1, "period_id": 2}
     direct = {
         **key,
         "value": Decimal(1119000),
         "_accession": k17,
         "_filed": date(2018, 6, 12),
+        "_restate": ("inventory", "2016", end.isoformat(), 0, k17,
+                     [("InventoryNet", "", 1)], Decimal(1119000)),
+    }  # fmt: skip
+    meta = {
+        k17: (date(2018, 6, 12), "10-K", date(2017, 12, 31)),
+        qa: (date(2018, 11, 13), form, por),
     }
-    conn = _MetaConn(
-        {
-            k17: (date(2018, 6, 12), "10-K", date(2017, 12, 31)),
-            qa: (date(2018, 11, 13), form, por),
+    prints = {k17: 1119000, qa: repeat}
+    index = {a: (m[1], m[2], (m[0], 0.0)) for a, m in meta.items()}
+    if original_filed:
+        index[q] = (form.removesuffix("/A"), por, (original_filed, 0.0))
+        prints[q] = 16291000
+    face = FaceIndex(
+        filings=index,
+        values={
+            (a, "InventoryNet"): {(end, 0): (Decimal(v), 0, 0, False)}
+            for a, v in prints.items()
         },
-        {qa: original_filed} if original_filed else {},
     )
-    later = {**key, "value": Decimal(16291000), "_accession": qa}
+    monkeypatch.setattr(sd, "_company_of", lambda *a: 1)
+    monkeypatch.setattr(sd, "load_face_indexes", lambda *a: {1: face})
+    later = {**key, "value": Decimal(repeat), "_accession": qa}
     cells, stats = [later], {"held": [], "blanks": []}
-    sd.apply_direct(conn, cells, stats, [dict(direct)])
+    sd.apply_direct(_MetaConn(meta), cells, stats, [dict(direct)])
     assert [c["value"] for c in cells] == [Decimal(served)]
 
 

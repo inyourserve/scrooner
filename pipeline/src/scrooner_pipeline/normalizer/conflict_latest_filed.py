@@ -431,7 +431,7 @@ def _group_statement_filing(rs: list, face: FaceIndex) -> str | None:
     for r in rs:
         stmt = face.stmt_of(r[6], r[11], end, ptype, start)
         if stmt in ("BS", "IS", "CF"):
-            return face.statement_filing(stmt, start, end, ptype)
+            return face.statement_filing(stmt, start, end, ptype, [x[11] for x in rs])
     return None
 
 

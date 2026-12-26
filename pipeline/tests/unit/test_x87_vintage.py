@@ -1,11 +1,12 @@
 """Decision 12 / X87: which later filing is a later print of a year-end (X233)."""
 
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
 from scrooner_pipeline.common.authority import (
     FaceIndex,
+    Figure,
     precise_print,
     rounding_tolerance,
     filing_places,
@@ -14,66 +15,120 @@ from scrooner_pipeline.mapper import company_tag_map as ctm
 from scrooner_pipeline.proof.rules import rules_used
 
 
-def _index(filings):
-    end = date(2016, 12, 31)
+def _index(filings, values=None, tag="InventoryNet", end=date(2016, 12, 31)):
+    values = values or {}
     return FaceIndex(
         filings={a: (f, por, (filed, 0.0)) for a, f, por, filed in filings},
-        prints={(a, "InventoryNet"): [("BS", end, 0)] for a, *_ in filings},
+        prints={(a, tag): [("BS", end, 0)] for a, *_ in filings},
+        values={
+            (a, tag): {(end, 0): (Decimal(values.get(a, 1)), 0, 0, False)}
+            for a, *_ in filings
+        },
     ), end
 
 
-def test_a_10qa_takes_its_originals_place_aifc_2016():
-    # AIFC (ARCA): the FY2017 10-K recast Dec 2016 inventory to 1,119K; the Q3-2017 10-Q/A filed later stays where the
-    # Q3-2017 10-Q sat
-    ix, end = _index(
-        [
-            ("Q", "10-Q", date(2017, 9, 30), date(2017, 11, 14)),
-            ("K17", "10-K", date(2017, 12, 31), date(2018, 6, 12)),
-            ("QA", "10-Q/A", date(2017, 9, 30), date(2018, 11, 13)),
-        ]
-    )
+# AIFC (ARCA): the FY2017 10-K (accepted 2018-06-12) recast Dec 2016 inventory to 1,119K; the Q3-2017 10-Q/A
+# (accepted 2018-11-13) repeats the 16,291K of the original Q3 10-Q
+AIFC = [
+    ("Q", "10-Q", date(2017, 9, 30), date(2017, 11, 14)),
+    ("K17", "10-K", date(2017, 12, 31), date(2018, 6, 12)),
+    ("QA", "10-Q/A", date(2017, 9, 30), date(2018, 11, 13)),
+]
+AIFC_VALUES = {"Q": 16291000, "K17": 1119000, "QA": 16291000}
+
+
+def test_an_unchanged_repeat_in_an_amendment_keeps_the_originals_place_aifc():
+    ix, end = _index(AIFC, AIFC_VALUES)
     assert ix.statement_filing("BS", None, end, "instant") == "K17"
 
 
-def test_a_10ka_takes_its_originals_place_and_replaces_the_original():
-    end = date(2025, 12, 31)
-    base = [
-        ("K", "10-K", end, date(2026, 2, 13)),
-        ("KA", "10-K/A", end, date(2026, 11, 6)),
-    ]
-    ix, _ = _index(base)
-    ix.prints = {(a, "StockholdersEquity"): [("BS", end, 0)] for a, *_x in base}
-    assert ix.statement_filing("BS", None, end, "instant") == "KA"
-    later = base + [("Q", "10-Q", date(2026, 3, 31), date(2026, 5, 10))]
-    ix, _ = _index(later)
-    ix.prints = {(a, "StockholdersEquity"): [("BS", end, 0)] for a, *_x in later}
-    # the 10-Q filed between the 10-K and its amendment is the later print
-    assert ix.statement_filing("BS", None, end, "instant") == "Q"
+def test_a_changed_figure_counts_at_the_amendments_acceptance():
+    ix, end = _index(AIFC, AIFC_VALUES | {"QA": 1200000})
+    assert ix.statement_filing("BS", None, end, "instant") == "QA"
 
 
-def test_places_of_amendments_and_an_amendment_without_its_original():
-    d = date
-    p = filing_places(
-        {
-            "Q": ("10-Q", d(2017, 9, 30), d(2017, 11, 14)),
-            "QA": ("10-Q/A", d(2017, 9, 30), d(2018, 11, 13)),
-            "K": ("10-K", d(2017, 12, 31), d(2018, 6, 12)),
-            "KA": ("10-K/A", d(2016, 12, 31), d(2019, 1, 1)),
-        }
+# HP (47217) stockholders' equity 2022-10-31: the 10-K/A corrects (2,918)M to (3,025)M after two 10-Qs repeated the old
+# figure
+HP = [
+    ("0000047217-22-000068", "10-K", date(2022, 10, 31), date(2022, 12, 6)),
+    ("0000047217-23-000019", "10-Q", date(2023, 1, 31), date(2023, 3, 1)),
+    ("0000047217-23-000038", "10-Q", date(2023, 4, 30), date(2023, 5, 30)),
+    ("0000047217-23-000075", "10-K/A", date(2022, 10, 31), date(2023, 9, 11)),
+]
+
+
+def test_hp_equity_the_corrected_number_wins():
+    old, new = -2918000000, -3025000000
+    values = {acc: old for acc, *_ in HP} | {"0000047217-23-000075": new}
+    ix, end = _index(HP, values, "StockholdersEquity", date(2022, 10, 31))
+    assert ix.statement_filing("BS", None, end, "instant") == "0000047217-23-000075"
+    # the same amendment repeating the old figure would not: the latest 10-Q is the later print
+    ix, end = _index(HP, {a: old for a, *_ in HP}, "StockholdersEquity", end)
+    assert ix.statement_filing("BS", None, end, "instant") == "0000047217-23-000038"
+
+
+def test_a_column_labelled_restated_is_never_an_unchanged_repeat():
+    ix, end = _index(AIFC, AIFC_VALUES)
+    value, dcml, n, _ = ix.values[("QA", "InventoryNet")][(end, 0)]
+    ix.values[("QA", "InventoryNet")][(end, 0)] = (value, dcml, n, True)
+    assert ix.statement_filing("BS", None, end, "instant") == "QA"
+
+
+# Lument Finance Trust (2819) FY2015 investing cash flow. Both 10-K/As were filed 2018-11-13: the FY2016 one (09:33)
+# repeats the old 191,297,042 under another element than its original; the FY2017 one (16:27) repeats 188,071,035
+CONT = "NetCashProvidedByUsedInInvestingActivitiesContinuingOperations"
+TOTAL = "NetCashProvidedByUsedInInvestingActivities"
+LFT = [
+    ("0001144204-17-015145", "10-K", 2016, datetime(2017, 3, 16, 17, 10), CONT, 191297042),
+    ("0001628280-18-003315", "10-K", 2017, datetime(2018, 3, 16, 16, 56), CONT, 188071035),
+    ("0001144204-18-059025", "10-K/A", 2016, datetime(2018, 11, 13, 9, 33), TOTAL, 191297042),
+    ("0001628280-18-014272", "10-K/A", 2017, datetime(2018, 11, 13, 16, 27), CONT, 188071035),
+]  # fmt: skip
+
+
+def test_lft_fy2015_investing_cash_flow_across_two_elements():
+    end = date(2015, 12, 31)
+    start = date(2015, 1, 1)
+    ix = FaceIndex(
+        filings={
+            a: (
+                f,
+                date(y, 12, 31),
+                (at.date(), at.replace(tzinfo=timezone.utc).timestamp()),
+            )
+            for a, f, y, at, _t, _v in LFT
+        },
+        prints={(a, t): [("CF", end, 4)] for a, _f, _y, _at, t, _v in LFT},
+        values={
+            (a, t): {(end, 4): (Decimal(v), 0, 0, False)}
+            for a, _f, _y, _at, t, v in LFT
+        },
     )
-    assert p["Q"] < p["QA"] < p["K"] < p["KA"]
-    assert p["QA"] == (d(2017, 11, 14), d(2018, 11, 13))
-    assert p["KA"] == (d(2019, 1, 1), d(2019, 1, 1))  # no original known: its own date
+    picked = ix.statement_filing("CF", start, end, "duration", [CONT, TOTAL])
+    assert picked == "0001628280-18-014272"
+    assert ix.figure(picked, [CONT], start, end, "duration").values[0][1] == 188071035
+
+
+def test_places_count_a_changed_figure_from_the_version_that_changed_it():
+    d = date
+    filings = {
+        "K": ("10-K", d(2017, 12, 31), d(2018, 3, 1)),
+        "KA1": ("10-K/A", d(2017, 12, 31), d(2018, 6, 1)),
+        "KA2": ("10-K/A", d(2017, 12, 31), d(2018, 9, 1)),
+        "LONE": ("10-K/A", d(2016, 12, 31), d(2019, 1, 1)),
+    }
+    one = lambda v: Figure((("Assets", Decimal(v), 0),))
+    p = filing_places(
+        filings, {"K": one(5), "KA1": one(7), "KA2": one(7), "LONE": one(5)}
+    )
+    assert p["KA1"][0] == p["KA2"][0] == p["KA1"][1]  # repeats the changed one
+    assert p["LONE"][0] == p["LONE"][1]  # no original to compare with: its own time
+    back = filing_places(filings, {"K": one(5), "KA1": one(7), "KA2": one(5)})
+    assert back["KA2"][0] == back["KA2"][1]  # reverting is a change too
 
 
 def test_the_rule_is_recorded_only_on_cells_it_changes():
-    ix, end = _index(
-        [
-            ("Q", "10-Q", date(2017, 9, 30), date(2017, 11, 14)),
-            ("K17", "10-K", date(2017, 12, 31), date(2018, 6, 12)),
-            ("QA", "10-Q/A", date(2017, 9, 30), date(2018, 11, 13)),
-        ]
-    )
+    ix, end = _index(AIFC, AIFC_VALUES)
     assert ix.amendment_superseded("BS", None, end, "instant")
     plain, _ = _index(
         [
