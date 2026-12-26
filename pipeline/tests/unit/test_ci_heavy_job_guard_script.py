@@ -78,29 +78,29 @@ def test_wait_for_write_passes_without_a_write(tmp_path):
 
 def test_wait_for_write_waits_until_the_write_ends(tmp_path):
     r = guard(tmp_path, "wait-for-write", "5",
-              seqs={("pipeline-fsn-write.yml", "in_progress"): [RUN, RUN, "NONE"]})
+              seqs={("pipeline-fsn-load-bulk.yml", "in_progress"): [RUN, RUN, "NONE"]})
     assert r.returncode == 0, r.stdout
     assert r.stdout.count("waiting for the FSN production write") == 2
 
 
 def test_wait_for_write_is_bounded_when_the_write_hangs(tmp_path):
-    r = guard(tmp_path, "wait-for-write", "0", seqs={("pipeline-fsn-write.yml", "in_progress"): [RUN]})
+    r = guard(tmp_path, "wait-for-write", "0", seqs={("pipeline-fsn-load-bulk.yml", "in_progress"): [RUN]})
     assert r.returncode == 1 and "still in progress" in r.stdout
 
 
 def test_wait_for_write_never_reads_an_api_error_as_no_write(tmp_path):
     """Fail closed: an error is 'unknown' and the job keeps waiting (here: until the API answers 'no write')."""
     r = guard(tmp_path, "wait-for-write", "5",
-              seqs={("pipeline-fsn-write.yml", "in_progress"): ["FAIL", "FAIL", "NONE"]})
+              seqs={("pipeline-fsn-load-bulk.yml", "in_progress"): ["FAIL", "FAIL", "NONE"]})
     assert r.returncode == 0
     assert r.stdout.count("::warning::could not list") >= 2
-    hung = guard(tmp_path / "h", "wait-for-write", "0", seqs={("pipeline-fsn-write.yml", "in_progress"): ["FAIL"]})
+    hung = guard(tmp_path / "h", "wait-for-write", "0", seqs={("pipeline-fsn-load-bulk.yml", "in_progress"): ["FAIL"]})
     assert hung.returncode == 1 and "unknown" in hung.stdout
 
 
 def test_a_queued_write_does_not_block_the_nightly(tmp_path):
     """Only a write in progress blocks: a queued write starts later and then refuses beside the running nightly."""
-    r = guard(tmp_path, "wait-for-write", "5", seqs={("pipeline-fsn-write.yml", "queued"): ["7 queued https://x"]})
+    r = guard(tmp_path, "wait-for-write", "5", seqs={("pipeline-fsn-load-bulk.yml", "queued"): ["7 queued https://x"]})
     assert r.returncode == 0
 
 
@@ -181,7 +181,7 @@ def test_wait_for_write_ignores_only_the_named_workflow(tmp_path):
     import os as _os
 
     bulk = ("pipeline-fsn-load-bulk.yml", "in_progress")
-    other = ("pipeline-fsn-write.yml", "in_progress")
+    other = ("pipeline-fsn-load-filings.yml", "in_progress")
 
     def run(sub, seqs):
         _os.environ["HEAVY_GUARD_IGNORE"] = "pipeline-fsn-load-bulk.yml"

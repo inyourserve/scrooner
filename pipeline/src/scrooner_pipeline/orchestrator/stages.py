@@ -630,7 +630,7 @@ class FlowRunner:
             )
             raise classify(1, f"coverage export produced no summary: {tail}", 4)
         held = re.search(
-            r"HELD_CERTIFIED|RESTORE_FAILED|REPROOF_FAILED|GUARD_ERROR|NOCSV|NO_RESULT_LINE",
+            r"HELD_CERTIFIED_COMPANY|HELD_CERTIFIED|RESTORE_FAILED|REPROOF_FAILED|GUARD_ERROR|NOCSV|NO_RESULT_LINE",
             line,
         )
         return StageResult(

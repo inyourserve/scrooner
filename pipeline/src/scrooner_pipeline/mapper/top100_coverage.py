@@ -73,9 +73,9 @@ from scrooner_pipeline.common.company_filings import (
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.common.verifier_verdicts import (
     CERT_REGISTRY,  # noqa: F401 -- re-exported: certified_guard reads it from here
-    load_verifier_verdicts,
 )
 from scrooner_pipeline.certification import display_cert as dc
+from scrooner_pipeline.certification.cert_state import company_states, pass_coverage
 from scrooner_pipeline.mapper import cell_rules as cr
 from scrooner_pipeline.mapper import comparative_guard as cg
 from scrooner_pipeline.mapper import hide_audit as ha
@@ -706,6 +706,11 @@ def parts_locator(
         if rep is None and fix_pages:
             rep = fix_pages.get(tag)
         page = "" if rep is None else f"R{rep}"
+        if tag == rcom.FACE_LABEL_PART:
+            # no fact carries this part: the proof re-read it from a face line, so it cites that line's page and line
+            read = checks.get("face_label_count") or {}
+            if read.get("accession") == acc and read.get("report"):
+                page = f"R{read['report']}:{read['line']}"
         if rep is None and instance_facts.is_instance_part(tag):
             # an instance-sourced part (Tag[Axis=Member]): the page of the committed instance-facts file, for THIS filing
             page = instance_part_page(acc, tag, inst_pages).replace(".htm", "")
@@ -1650,7 +1655,11 @@ def build_rows(
     attach_redeemable_common(
         rows, rcom.load_signals(conn, {r["company_id"] for r in rows}), steps
     )
+    attach_temp_equity_short(
+        rows, rcom.load_face_signals(conn, {r["company_id"] for r in rows}), steps
+    )
     attach_filing_read_hides(rows, load_filing_read_hides(tickers=tickers))
+    attach_x243_holds(rows, load_x243_holds(tickers=tickers))
     attach_presence(rows, load_presence(conn, ids))
     ha.attach_period_presence(rows, periodic_columns, INSTANT_DPS)
     vocab = ha.build_vocab(resolver_dir=RESOLVER_DIR, tickers=tickers)
@@ -1686,6 +1695,7 @@ def build_rows(
         )
     attach_restated_columns(conn, rows, steps)
     attach_badges(rows, steps)
+    demote_untied_class_sums(rows)
     hold_inconsistent_totals(rows)
     _apply_split_basis(conn, rows)
     note: dict[int, str] = {}
@@ -1774,7 +1784,7 @@ def derived_input_parts(r: dict[str, Any], inputs: list[dict[str, Any] | None]) 
         if i.get("parts"):
             for raw in str(i["parts"]).split(";"):
                 m = re.match(
-                    r"^(-?)([A-Za-z0-9_]+(?:\[[^\]]*\])?)=(-?[0-9.]+)@([0-9-]+)#(R?\d+)$",
+                    r"^(-?)([A-Za-z0-9_]+(?:\[[^\]]*\])?)=(-?[0-9.]+)@([0-9-]+)#(R?\d+)(?::\d+)?$",
                     raw.strip(),
                 )
                 if not m or m.group(4) != acc:
@@ -2680,6 +2690,39 @@ def load_resolver_steps(
     return out
 
 
+def load_x243_holds(
+    resolver_dir: Path = RESOLVER_DIR,
+    tickers: Collection[str] | None = None,
+) -> dict[tuple[str, str], list[tuple[date, str]]]:
+    """(ticker, data_point) -> (period end, hold code) of each current resolver row under an X243 hold (cell_rules.X243_REASONS).
+    Such a row carries no value, so load_resolver_steps never sees it."""
+    out: dict[tuple[str, str], list[tuple[date, str]]] = defaultdict(list)
+    if not rf.resolver_files(resolver_dir):
+        return out
+    with rf.open_rows(resolver_dir, tickers) as rows:
+        for r in rows:
+            for code in cr.X243_REASONS.keys() & set((r.get("flags") or "").split(";")):
+                out[(r["ticker"], r["data_point"])].append(
+                    (date.fromisoformat(r["period_end"]), code)
+                )
+    return out
+
+
+def attach_x243_holds(
+    rows: list[dict[str, Any]],
+    holds: Mapping[tuple[str, str], list[tuple[date, str]]],
+) -> None:
+    """Set `_x243_hold` on each cell of a held resolver row (exact end, else the FSN month-end rounding). Pure, in place."""
+    for r in rows:
+        held = holds.get((r["ticker"], r["data_point"]))
+        if not held:
+            continue
+        end = date.fromisoformat(r["period_end"])
+        for e, code in held:
+            if e == end or fsn_end_matches(e, end):
+                r["_x243_hold"] = code
+
+
 def split_value_served(shown: Any, rebased: Any) -> bool:
     """True when the shown value is the resolver row's re-based (X142) value. Unparseable or missing -> False."""
     try:
@@ -2900,6 +2943,22 @@ def attach_badges(
             r["hide_class"] = ""
             r["reason_code"] = NO_REGISTRY_STEP
             r["reason"] = f"shown value fits no registry step: {r['_badge_issue']}"
+
+
+CLASS_SUM_BADGE = "derived:sum(class shares outstanding)"
+
+
+def demote_untied_class_sums(rows: list[dict[str, Any]]) -> None:
+    """Ritwik and Dhairya 2026-12-26: a share count summed across classes is PROVEN only when it ties to an all-class total
+    printed at the period date. A cell badged CLASS_SUM_BADGE is a sum because the resolver read no such total (with one it
+    serves the total itself), so it is DERIVED, still shown, with the badge. The cover count is dated after the balance sheet:
+    it may support a sum, it neither proves nor rejects one. Pure, in place."""
+    for r in rows:
+        if r.get("class") == "PROVEN" and r.get("_badge") == CLASS_SUM_BADGE:
+            r["class"], r["reason_code"] = "DERIVED", DERIVED_CODE
+            r["reason"] = (
+                "sum of the printed class counts; no printed all-class total to tie it to"
+            )
 
 
 # A derived badge carries its parts (approver FAIL LLY 2026-11-29: 11 shares_outstanding cells badged
@@ -3277,17 +3336,87 @@ def attach_redeemable_common(
             r["_redeemable_common"] = sig[d]
 
 
+def _claim_parts(
+    r: dict[str, Any], steps: dict[tuple[str, str], list[tuple[date, dict[str, str]]]]
+) -> list[tuple[str, Decimal]]:
+    """The printed parts of the shown value's resolver row ([] when there is none). Pure."""
+    found = _badge_hit(r, steps)
+    if not found:
+        return []
+    claim = sl.from_resolver(found[1], {})
+    tags, vals = claim["tags"].split("+"), claim["node_values"].split("+")
+    return [(t, Decimal(v)) for t, v in zip(tags, vals)] if all(vals) else []
+
+
+def attach_temp_equity_short(
+    rows: list[dict[str, Any]],
+    face: Mapping[int, Mapping[tuple[str, date], rcom.Signal]],
+    steps: dict[tuple[str, str], list[tuple[date, dict[str, str]]]] | None = None,
+) -> None:
+    """Set `_temp_equity_short` (reason, text) on every share-count row whose own filing prints redeemable common in
+    temporary equity and whose shown count does not hold those shares (gated by the face, never by SIC). Pure, in place."""
+    for r in rows:
+        by = face.get(r["company_id"])
+        if (
+            not by
+            or rcom.base_name(r.get("data_point")) != "shares_outstanding"
+            or not r.get("shown_value")
+        ):
+            continue
+        try:
+            d = date.fromisoformat(str(r["period_end"]))
+        except ValueError:
+            continue
+        sig = by.get((str(r.get("accession") or ""), d))
+        if sig is None or not rcom.is_short(
+            sig, Decimal(r["shown_value"]), _claim_parts(r, steps or {})
+        ):
+            continue
+        if sig.shares is not None:
+            r["_temp_equity_short"] = (rcom.REASON, f"{rcom.LABEL}: {sig}")
+        elif sig.label_evidence:
+            code, text = (
+                (rcom.DISAGREE_REASON, rcom.DISAGREE_LABEL)
+                if sig.disagrees
+                else (rcom.LABEL_REASON, rcom.LABEL_LABEL)
+            )
+            r["_temp_equity_short"] = (
+                code,
+                f"{text}: {r.get('accession')} {sig.label_evidence}",
+            )
+        else:
+            r["_temp_equity_short"] = (
+                rcom.UNTAGGED_REASON,
+                f"{rcom.UNTAGGED_LABEL}: {sig}",
+            )
+
+
 def hold_redeemable_common(r: dict[str, Any]) -> None:
     """HOLD one row flagged `_redeemable_common`: a value class becomes HELD with reason redeemable_common_in_temporary_equity
     (open work, a pipeline state: not in HIDE_ELIGIBLE, so never a hidden row; OPEN is not served). A REASON row keeps its
     own reason. In place."""
-    if r.get("_redeemable_common") and (
+    short = r.get("_temp_equity_short")
+    flag = short or r.get("_redeemable_common")
+    if flag and (
         r["class"] in ("PROVEN", "DERIVED", "DISAGREE", "UNCHECKED", "HELD")
         or r.get("_stated_zero")
     ):
         r["class"] = "HELD"
-        r["reason_code"] = rcom.REASON
-        r["reason"] = f"{rcom.LABEL}: {r['_redeemable_common']}"
+        r["reason_code"], r["reason"] = short or (
+            rcom.REASON,
+            f"{rcom.LABEL}: {r['_redeemable_common']}",
+        )
+        r["_stated_zero"] = False
+
+
+def hold_x243(r: dict[str, Any]) -> None:
+    """HOLD a cell flagged `_x243_hold`, whatever it holds: OPEN ("not yet verified") with the reason, never a number and never
+    a bare blank. In place."""
+    code = r.get("_x243_hold")
+    if code:
+        r["class"] = "HELD"
+        r["reason_code"] = code
+        r["reason"] = f"not yet verified: {cr.X243_REASONS[code]} ({code})"
         r["_stated_zero"] = False
 
 
@@ -3343,6 +3472,7 @@ def apply_display(rows: list[dict[str, Any]]) -> None:
             r["_stated_zero"] = False
     for r in rows:
         hold_redeemable_common(r)
+        hold_x243(r)
     for r in rows:
         code = r.get("reason_code")
         is_reason = r["class"] == "REASON"
@@ -3664,12 +3794,12 @@ def summarize(
     companies: list[Company],
     notes: dict[int, str],
     as_of: str,
-    verdicts: dict[str, str] | None = None,
+    certified: Collection[int] = (),
 ) -> list[dict[str, Any]]:
     """One summary line per company. gate_ready is the top100-flow MECHANICAL gate (shown cells, 0 OPEN, 0 pageless,
-    0 blank parts); verifier_certified is the verifier's certificate (latest registry.csv verdict PASS). They are
-    different claims and never merged (MA 2026-11-21)."""
-    verdicts = verdicts or {}
+    0 blank parts); verifier_certified is "yes" for the company ids in `certified`, those whose certificate stands
+    (certification/cert_state.py: the headline's "certified", never a partial or withdrawn one). They are different
+    claims and never merged (MA 2026-11-21)."""
     if any("display" not in r for r in rows):
         apply_display(rows)
     by: dict[int, dict[str, int]] = defaultdict(lambda: dict.fromkeys(CLASSES, 0))
@@ -3734,9 +3864,7 @@ def summarize(
                 and dd["pageless_shown"] == 0
                 and dd["parts_blank_shown"] == 0
                 else "no",
-                "verifier_certified": "yes"
-                if verdicts.get(c.ticker) == "PASS"
-                else "no",
+                "verifier_certified": "yes" if c.company_id in certified else "no",
                 "pct_proven_plus_reason": f"{100 * (t['PROVEN'] + t['REASON'] + t['DERIVED']) / total:.1f}"
                 if total
                 else "",
@@ -4127,10 +4255,14 @@ def quarter_badge(
 
 
 def apply_quarter_display(
-    rows: list[dict[str, Any]], fy_rows: list[dict[str, Any]]
+    rows: list[dict[str, Any]],
+    fy_rows: list[dict[str, Any]],
+    da_lines: Mapping[str, list[tuple[str, str]]] | None = None,
 ) -> None:
     """Set display, hide_class, badge and evidence on every quarter cell (rules: the Quarter grain comment above). Pure,
-    in place. `fy_rows`: the same companies' FY export rows after apply_display and attach_badges."""
+    in place. `fy_rows`: the same companies' FY export rows after apply_display and attach_badges. `da_lines`: load_quarter_da_lines (without it every valued D&A quarter
+    is held as unverified)."""
+    attach_x243_quarter_holds(rows, fy_rows, da_lines or {})
     fy_badges: dict[tuple[int, str], list[tuple[date, frozenset[str], str]]] = (
         defaultdict(list)
     )
@@ -4195,6 +4327,7 @@ def apply_quarter_display(
             r["reason"] = f"{rcur.NON_USD_LABEL}: {cur}"
             continue
         hold_redeemable_common(r)
+        hold_x243(r)
         if r["class"] in _Q_VALUE_CLASSES and filer_scale_error(
             r["data_point"],
             r.get("shown_value"),
@@ -4260,6 +4393,71 @@ def apply_quarter_display(
                     f"{Q_ROW_FROM_FY} ({hc}): the annual row is hidden: {ev}"
                 )
                 c["accession"] = acc or c.get("accession") or ""
+
+
+_DA_DP = "depreciation_and_amortization"
+_ACCESSION = re.compile(r"\d{10}-\d{2}-\d{6}")
+
+
+def quarter_source_filings(r: Mapping[str, Any]) -> set[str]:
+    """The filings a quarter D&A value was read from: the cited one and those its proof's parts name."""
+    found = set(_ACCESSION.findall(str(r.get("_checks") or "")))
+    return found | ({str(r["accession"])} if r.get("accession") else set())
+
+
+def load_quarter_da_lines(
+    conn: Any, rows: list[dict[str, Any]]
+) -> dict[str, list[tuple[str, str]]]:
+    """accession -> (label, tag) of each cash-flow line of the filings behind the valued quarter D&A cells."""
+    accs: set[str] = set()
+    for r in rows:
+        if r["data_point"] == _DA_DP and r.get("shown_value"):
+            accs |= quarter_source_filings(r)
+    out: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    if not accs:
+        return out
+    for acc, label, tag in conn.execute(
+        """select f.accession, l.plabel, t.tag from fsn.filing f join fsn.line l on l.filing_id = f.id
+           join fsn.tag t on t.id = l.tag_id where f.accession = any(%s) and l.stmt = 'CF' and not l.inpth""",
+        (sorted(accs),),
+    ).fetchall():
+        out[acc].append((label or "", tag))
+    return out
+
+
+def attach_x243_quarter_holds(
+    rows: list[dict[str, Any]],
+    fy_rows: list[dict[str, Any]],
+    lines: Mapping[str, list[tuple[str, str]]],
+) -> None:
+    """The X243 / D1 guard on quarter D&A. A Q4 of a year whose FY cell is held is held with it. A valued quarter is held when
+    a filing behind it names impairment on a D&A cash-flow line (no quarterly zero is stored, so nothing releases it), and held
+    as unverified when such a filing's cash-flow lines cannot be read. Pure, in place."""
+    held = {
+        (f["company_id"], str(f["period_end"])): f["_x243_hold"]
+        for f in fy_rows
+        if f["data_point"] == _DA_DP and f.get("_x243_hold")
+    }
+    for r in rows:
+        if r["data_point"] != _DA_DP:
+            continue
+        code = (
+            held.get((r["company_id"], str(r["period_end"])))
+            if r.get("fiscal_period") == "Q4"
+            else None
+        )
+        if not code and r.get("shown_value"):
+            accs = quarter_source_filings(r)
+            if any(
+                cr.da_line_names_impairment(lb, tag)
+                for a in accs
+                for lb, tag in lines.get(a, ())
+            ):
+                code = cr.X243_IMPAIRMENT
+            elif not accs or any(not lines.get(a) for a in accs):
+                code = cr.X243_UNVERIFIED
+        if code:
+            r["_x243_hold"] = code
 
 
 def quarter_instant_cell(q: QuarterPeriod, fy_instant_ends: set[str]) -> bool:
@@ -4488,8 +4686,12 @@ def build_quarter_rows(
     attach_redeemable_common(
         rows, rcom.load_signals(conn, {r["company_id"] for r in rows})
     )
-    apply_quarter_display(rows, fy_rows)
+    attach_temp_equity_short(
+        rows, rcom.load_face_signals(conn, {r["company_id"] for r in rows})
+    )
+    apply_quarter_display(rows, fy_rows, load_quarter_da_lines(conn, rows))
     _apply_split_basis(conn, rows)
+    demote_untied_class_sums(rows)
     return rows
 
 
@@ -4580,7 +4782,9 @@ def preflight(
     )
     load_lookup()
     load_fix_pages(reads_dir)
-    load_verifier_verdicts()
+    pass_coverage(
+        CERT_REGISTRY
+    )  # an unreadable registry refuses here, not after the rewrite
     for c in companies:
         company_template(reads_dir, c.ticker)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -4627,6 +4831,9 @@ def main(
             if quarters
             else []
         )
+        states = company_states(
+            conn, {c.company_id: c.ticker for c in companies}, CERT_REGISTRY
+        )
     as_of = now.strftime("%Y-%m-%dT%H:%MZ")
     if quarters:
         qs = quarter_summary(qrows)
@@ -4634,7 +4841,13 @@ def main(
             f"quarter grain: {len(qrows)} cells, {sum(1 for r in qrows if r['display'] == SHOWN_VALUE)} shown; {qs}"
         )
     _display_state(rows + qrows, out_cells, now, write_display_state)
-    summary = summarize(rows, companies, notes, as_of, load_verifier_verdicts())
+    summary = summarize(
+        rows,
+        companies,
+        notes,
+        as_of,
+        {cid for cid, st in states.items() if st.state == "certified"},
+    )
     write_csv(out_dir / "top100-coverage.csv", rows, CSV_COLUMNS)
     if quarters:
         write_csv(

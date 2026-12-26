@@ -104,19 +104,6 @@ def test_display_certify_fails_when_no_verdict_was_reached(tmp_path, stub, faile
     assert (r.returncode != 0) is failed, r.stdout + r.stderr
 
 
-@pytest.mark.parametrize("name", ["Write the done (company, data point) pairs", "Load the defect blanks"])
-def test_a_failed_production_load_fails_the_step_after_trying_every_family(tmp_path, name):
-    for fam in ("bs", "cf"):
-        for base in ("out/cells", "out/proof_blank"):
-            d = tmp_path / base / fam
-            d.mkdir(parents=True)
-            (d / "cells.jsonl.gz").write_bytes(b"x")
-    stubs = {"uv": f'echo "$@" >> "{tmp_path}/calls"\nexit 1\n', "python3": "touch \"$4\"\n", "zcat": "echo row\n"}
-    r = _bash_step(tmp_path, _step_body("pipeline-fsn-write.yml", name), stubs, MAX_BACKENDS="60", DATA_POINTS="x")
-    assert r.returncode == 1, r.stdout + r.stderr
-    assert len((tmp_path / "calls").read_text().splitlines()) == 2
-
-
 PYSTUB = r"""
 echo "$*" >> "${CALLS:-/dev/null}"
 case "$*" in

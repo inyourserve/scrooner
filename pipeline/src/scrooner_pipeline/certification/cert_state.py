@@ -1,5 +1,6 @@
-"""THE rule of "certified", shared by the report headline (orchestrator/cohort.certification_count) and the flow's
-certified guard (mapper/certified_guard). Read-only and import-light: the report job has only DATABASE_URL.
+"""THE rule of "certified", shared by the report headline (orchestrator/cohort.certification_count), the flow's
+certified guard (mapper/certified_guard), the coverage summary's verifier_certified column (mapper/top100_coverage, which
+the canary reads) and the daily drill's pick. Read-only and import-light: the report job has only DATABASE_URL.
 
 A company's certificate stands when its latest approvals/registry.csv verdict is PASS, its LATEST certificate in
 analytics.display_cell_certificate (newest certified_at, as registry_check reads it) exists, and the first 12 characters
@@ -11,10 +12,11 @@ cover (registry_check.uncovered_cells) is partial too; the cells it does cover s
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from .registry_check import latest_registry, read_registry
+from .registry_check import latest_registry, read_registry, uncovered_cells
 
 SHA_PREFIX = 12
 
@@ -84,3 +86,26 @@ def certificate_states(
         held = frozenset((r[1], str(r[2])) for r in valid if r[3] != "Q")
         out[company_id] = CertState(state, held)
     return out
+
+
+def company_states(
+    conn, tickers: Mapping[int, str], registry: Path
+) -> dict[int, CertState]:
+    """tickers: company_id -> ticker. One CertState per company whose latest registry row is PASS (any other company is
+    absent): its certificate rows in the database, and the uncovered shown cells of its latest regression file."""
+    coverage = pass_coverage(registry)
+    passed = {
+        cid: ticker
+        for cid, t in tickers.items()
+        if (ticker := (t or "").upper()) in coverage
+    }
+    regressions = registry.parent / "regressions"
+    return certificate_states(
+        conn,
+        {cid: coverage[t] for cid, t in passed.items()},
+        frozenset(
+            cid
+            for cid, t in passed.items()
+            if uncovered_cells(regressions, t, coverage[t])
+        ),
+    )

@@ -61,11 +61,22 @@ fl as (select id, cik, filer_cik, accession, period, fy, filed from company_fili
 ln as (select l.filing_id, l.stmt, l.report, l.line, l.inpth, t.tag, t.custom, l.negating, l.prole, replace(replace(coalesce(l.plabel,''),'|',' '),'~',' ') lb, l.tag_id
  from fsn.line l join fl on fl.id=l.filing_id join fsn.tag t on t.id=l.tag_id where l.stmt in ('BS','IS','CF') and not l.inpth),
 lv as (select ln.*, (select v.value from fsn.value v join fl f2 on f2.id=ln.filing_id where v.filing_id=ln.filing_id and v.tag_id=ln.tag_id and v.dim_id=0 and coalesce(v.coreg,'')='' and v.ddate=f2.period and v.qtrs=(case when ln.stmt='BS' then 0 else 4 end) limit 1) val from ln),
+ii as (select distinct a.filing_id, a.grp from fsn.calc_arc a join fl on fl.id=a.filing_id join fsn.tag ct on ct.id=a.child_tag_id where ct.tag ~ '(InterestIncome|InvestmentIncome)'),
 ca as (select a.filing_id, a.grp, pt.tag p, ct.tag c, a.weight w from fsn.calc_arc a join fl on fl.id=a.filing_id join fsn.tag pt on pt.id=a.parent_tag_id join fsn.tag ct on ct.id=a.child_tag_id
  where exists (select 1 from ln where ln.filing_id=a.filing_id and ln.tag_id=a.parent_tag_id) )
-select fl.cik::text cik, fl.filer_cik::text fcik, fl.accession a, fl.period::text p, fl.filed::text fd,
+select fl.cik::text cik, fl.filer_cik::text fcik, fl.accession a, fl.period::text p, fl.filed::text fd, (select x.accepted::text from fsn.filing x where x.id=fl.id) acc,
+ -- income-statement and cash-flow facts whose XBRL footnote says the year was restated or recast (LAKE "[1] Restated for discontinued
+ -- operations" sits on an income-statement fact of the year and labels the cash-flow column too)
+ (select string_agg(distinct concat_ws('|',v.ddate,v.qtrs,translate(left(v.footnote,200),E'|~\n\r','    ')),'~')
+    from ln join fsn.value v on v.filing_id=ln.filing_id and v.tag_id=ln.tag_id
+   where ln.filing_id=fl.id and ln.stmt in ('IS','CF') and v.dim_id=0 and coalesce(v.coreg,'')='' and v.footnote ~* 'restat|recast') rfoot,
  (select string_agg(concat_ws('|',stmt,report,line,tag,custom::int,negating::int,coalesce(prole,''),lb,coalesce(val::text,'')),'~' order by stmt,report,line) from lv where lv.filing_id=fl.id) lines,
  (select string_agg(concat_ws('|',grp,p,c,w),'~') from ca where ca.filing_id=fl.id) calc,
+ -- X245: the calculation groups holding an interest-income child, with this filing's own-period values (the note table that reconciles a combined line)
+ (select string_agg(concat_ws('|',a.grp,pt.tag,ct.tag,a.weight,
+    coalesce((select v.value::text from fsn.value v where v.filing_id=a.filing_id and v.tag_id=a.parent_tag_id and v.dim_id=0 and coalesce(v.coreg,'')='' and v.ddate=fl.period and v.qtrs=4 limit 1),''),
+    coalesce((select v.value::text from fsn.value v where v.filing_id=a.filing_id and v.tag_id=a.child_tag_id and v.dim_id=0 and coalesce(v.coreg,'')='' and v.ddate=fl.period and v.qtrs=4 limit 1),'')),'~' order by a.grp,pt.tag,ct.tag)
+   from ii join fsn.calc_arc a on a.filing_id=ii.filing_id and a.grp=ii.grp join fsn.tag pt on pt.id=a.parent_tag_id join fsn.tag ct on ct.id=a.child_tag_id where ii.filing_id=fl.id) iicalc,
  -- X164 (common/column_tie.parse_ties): each cash-flow column's cf_parts_eq_change and its printed terms (calc children, plus the section totals)
  (select string_agg(concat_ws('|',k.ddate,k.qtrs,k.ok::int,k.lhs,k.rhs,k.tol,coalesce((select string_agg(concat_ws(':',x.tag,x.w,v.value),';')
      from (select distinct on (u.tag) u.tag, u.w from (
@@ -98,7 +109,8 @@ select fl.cik::text cik, fl.filer_cik::text fcik, fl.accession a, fl.period::tex
     and d.segments ~ '^[A-Za-z0-9_]+=[^;=|~]+;$'
     and t.tag ~* '(royalt|futurerevenue|revenueinterest|revenueparticipation|saleoffuture|salesoffuture)') notes,
  -- every instant fact of a balance-sheet line tag: 'tag|ddate|value' when consolidated with no dimension, else
- -- 'tag|ddate||coregistrant|segments|value'. total_debt.all_facts_of judges which of them a printed line can hide behind.
+ -- 'tag|ddate||coregistrant|segments|value'. A record with segments lets a reader tell a co-registrant's or a segment's
+ -- figure from the line's own; a reader of the three-field form skips them.
  (select string_agg(x.rec,'~')
    from (select distinct case when v.dim_id=0 and coalesce(v.coreg,'')='' then concat_ws('|',t.tag,v.ddate::text,v.value::text)
                 else concat_ws('|',t.tag,v.ddate::text,'',coalesce(v.coreg,''),replace(replace(coalesce(d.segments,''),'|',' '),'~',' '),v.value::text) end as rec

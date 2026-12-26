@@ -19,10 +19,6 @@ NOT_FETCHERS = {
         "pipeline-fsn-extract-predecessors.yml",
         "sets",
     ): "lists periods in Storage; Settings only requires the variable",
-    (
-        "bs-port-gate.yml",
-        "gate",
-    ): "retired (skipped unless ALLOW_RETIRED_WORKFLOWS); sec_rate refuses its first request",
 }
 
 

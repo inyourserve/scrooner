@@ -999,7 +999,8 @@ def test_sync_budget_is_below_every_job_that_runs_the_sync():
 
     def minutes(file, job):
         block = (wf / file).read_text().split(f"\n  {job}:\n", 1)[1]
-        return int(re.search(r"timeout-minutes: (\d+)", block).group(1))
+        # `${{ inputs.full && 355 || 45 }}`: a full pass has no budget; the normal sync's limit is the last number
+        return int(re.search(r"timeout-minutes: (?:\$\{\{.*\|\| )?(\d+)", block).group(1))
 
     jobs = [
         ("exception-queue-sync.yml", "sync"),

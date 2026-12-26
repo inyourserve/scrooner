@@ -1,0 +1,89 @@
+{
+ "_evidence": "FILING-CHECKED: .runs/2026-12-26-x244-sign-examples-verify.md; map parts and stored values as in analytics.cell_proof, arcs and values as in fsn (read 2026-12-26)",
+ "GBTG": {
+  "accession": "0001820872-24-000005",
+  "end": "2021-12-31",
+  "dcml": -6,
+  "stored": "60000000",
+  "x244_sum": "-44000000",
+  "correct": "-41000000",
+  "parts": [
+   [
+    1,
+    "OtherNonoperatingIncomeExpense"
+   ],
+   [
+    1,
+    "InterestExpense"
+   ],
+   [
+    -1,
+    "InvestmentIncomeInterest"
+   ]
+  ],
+  "calc": {
+   "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments": {
+    "OtherNonoperatingIncomeExpense": 1,
+    "OperatingIncomeLoss": 1,
+    "InterestExpense": -1,
+    "InvestmentIncomeInterest": 1,
+    "GainsLossesOnExtinguishmentOfDebt": 1,
+    "FairValueMovementOnEarnoutAndWarrantLiabilities": 1
+   }
+  },
+  "values": {
+   "OtherNonoperatingIncomeExpense": "8000000",
+   "InterestExpense": "53000000",
+   "InvestmentIncomeInterest": "1000000",
+   "OperatingIncomeLoss": "-560000000",
+   "GainsLossesOnExtinguishmentOfDebt": "-49000000",
+   "FairValueMovementOnEarnoutAndWarrantLiabilities": "0",
+   "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments": "-653000000"
+  }
+ },
+ "BIIB": {
+  "accession": "0000875045-18-000005",
+  "end": "2015-12-31",
+  "dcml": -5,
+  "stored": "59600000",
+  "x244_sum": "-87200000",
+  "correct": "-50300000",
+  "parts": [
+   [
+    1,
+    "OtherNonoperatingIncomeExpense"
+   ],
+   [
+    1,
+    "InterestExpense"
+   ],
+   [
+    -1,
+    "InvestmentIncomeInterest"
+   ]
+  ],
+  "calc": {
+   "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments": {
+    "NonoperatingIncomeExpense": 1,
+    "OperatingIncomeLoss": 1
+   },
+   "NonoperatingIncomeExpense": {
+    "ForeignCurrencyTransactionGainLossBeforeTax": 1,
+    "GainLossOnSaleOfInvestments": 1,
+    "InterestExpense": -1,
+    "InvestmentIncomeInterest": 1,
+    "OtherNonoperatingIncomeExpense": 1
+   }
+  },
+  "values": {
+   "OtherNonoperatingIncomeExpense": "-13800000",
+   "InterestExpense": "95500000",
+   "InvestmentIncomeInterest": "22100000",
+   "ForeignCurrencyTransactionGainLossBeforeTax": "-32700000",
+   "GainLossOnSaleOfInvestments": "-3800000",
+   "NonoperatingIncomeExpense": "-123700000",
+   "OperatingIncomeLoss": "4891000000",
+   "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments": "4767300000"
+  }
+ }
+}

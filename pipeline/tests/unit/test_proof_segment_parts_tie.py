@@ -37,6 +37,8 @@ def _structure(f: dict) -> FilingStructure:
     for rec in filter(None, f["calc"].split("~")):
         grp, parent, child, weight = rec.split("|")
         arc = (child, Decimal(weight) < 0)
+        if arc not in s.calc_children[parent]:  # as fsn.py loads it: the sign rule reads this
+            s.calc_children[parent].append(arc)
         s.calc_groups[parent][grp].append(arc)
         s.calc_parents[child].add(parent)
     return s

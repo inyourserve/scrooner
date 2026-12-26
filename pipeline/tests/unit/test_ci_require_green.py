@@ -104,17 +104,14 @@ def _jobs(text):
 
 
 WRITERS = {
-    "cells-load-stage.yml": ["apply"],
     "certificate-autoload.yml": ["autoload"],
     "exception-queue-sync.yml": ["sync"],
     "onboard-company-filings.yml": ["wait-for-fsn-write"],
     "onboard-company-identity.yml": ["wait-for-fsn-write"],
     "pipeline-cells-proof.yml": ["pilot", "cohort"],
-    "pipeline-certify.yml": ["wait-for-fsn-write"],
     "pipeline-fsn-extract-predecessors.yml": ["extract"],
     "pipeline-fsn-load-bulk.yml": ["load"],
     "pipeline-fsn-load-filings.yml": ["load"],
-    "pipeline-fsn-write.yml": ["seed", "write", "proof_blank"],
     "pipeline-orchestrator-reprove.yml": ["plan", "work"],
     "pipeline-orchestrator.yml": ["wait-for-fsn-write"],
     "pipeline-recalc.yml": ["wait-for-fsn-write", "work"],

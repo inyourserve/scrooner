@@ -724,25 +724,6 @@ def test_write_filter_keeps_only_done_pairs(tmp_path):
     assert manifest["rows"] == 3 and manifest["pairs"] == 2
 
 
-@pytest.mark.unit
-def test_the_workflow_filters_by_done_pairs_and_keeps_the_held_out_points_out_of_its_default():
-    wf = (ROOT / ".github" / "workflows" / "pipeline-fsn-write.yml").read_text()
-    assert "fsn_write_filter.py" in wf and "out/done_pairs.tsv" in wf
-    default = wf.split("data_points:", 1)[1].split("default:", 1)[1].split("\n", 1)[0]
-    for dp in (
-        "dividends_per_share_resolved",
-        "total_debt_resolved",
-        "total_liabilities_resolved",
-    ):
-        assert dp not in default, dp
-    for f in (
-        "out/done_pairs.tsv",
-        "out/written_companies.txt",
-        "out/valued_to_blank.json",
-    ):
-        assert f in wf, f
-
-
 @pytest.fixture
 def conn(isolated_database_url):
     import psycopg
