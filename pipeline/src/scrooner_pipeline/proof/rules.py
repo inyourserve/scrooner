@@ -172,6 +172,16 @@ RULES: dict[str, Rule] = {
             "of the parts",
         ),
         Rule("printed_zero", 1, check_keys=("printed_zero",)),
+        Rule(
+            "face_label_count",
+            1,
+            legacy_version=0,
+            check_keys=("face_label_count",),
+            owners=("proof/prove.py:face_label_value",),
+            data_points=("shares_outstanding",),
+            note="2026-12-26: a redeemable common share count printed only in the face line's label is re-read from that "
+            "label (accession, R page, exact string)",
+        ),
         Rule("restated_history", 1, check_keys=("restated_history",)),
         Rule(
             "pre_filing",

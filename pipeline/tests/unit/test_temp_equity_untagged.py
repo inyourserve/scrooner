@@ -32,7 +32,7 @@ def _held(lines, facts=(), row=None):
 
 def test_an_untagged_redeemable_line_holds_the_short_count():
     r = _held([(ACC, END, TAG, LINE)])
-    assert (r["class"], r["reason_code"]) == ("HELD", "temp_equity_count_in_label_unproven")
+    assert (r["class"], r["reason_code"]) == ("HELD", "temp_equity_label_count_not_in_sum")
 
 
 def test_a_preferred_or_combined_line_and_a_count_that_holds_the_shares_are_left_alone():

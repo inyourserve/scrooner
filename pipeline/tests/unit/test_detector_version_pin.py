@@ -117,9 +117,16 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # resolver_beats_combined v7 (load_shown reads source fact periods). Outside their owners only the call sites and the
 # Shown.computed_source field changed; no verdict a rule does not select.
 # 2026-12-26 (merge of the two re-pins above): the combined tree of both; same floor, no new rule.
-PINNED_HASH = "aa124126f707f8e1dfb44e56093eb71feef31e3fb23cf59dc99fe020fe153b39"
+# 2026-12-26 (temporary equity, Dhairya and Ritwik): re-pinned at the same floor and component_parts v3. prove_component
+# gains one branch for the part TemporaryEquitySharesFaceLabel (new rule face_label_count v1, legacy_version 0), which no
+# stored claim names yet, so no existing verdict changes.
+PINNED_HASH = "315592d99858ea8df8ff562961aee8e0ac7ee1ce2a881b5ffcb5b34e46036543"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "face_label_count": (
+        1,
+        "8a7fe0422c2556feca560412e9b9e6fd8dea3c69afb9409e77d3cf241d4dafa0",
+    ),
     "filer_calc_omits_face_line": (
         1,
         "ee71d801e8893272f9f05556654ffba49978c9acc25942080131d5aaaea0b725",
@@ -174,7 +181,7 @@ RULE_PINS = {
     ),
     "component_parts": (
         3,
-        "1fb6ae2f7a23f4ae3e8a3f005b2f09e454bbb4579e151d380e3fd40c891cb8c6",
+        "853898dec44856ed84a0b4c10d285292f47b64a9431947ac46ef462aeb470b1b",
     ),
     "non_interest_band": (
         1,
@@ -238,6 +245,7 @@ RULE_PINS = {
 # So a bump is not done when this pin is re-set: it is done when the re-prove has run (the component_parts v1->v3 bumps
 # left ~460 PROVEN cells reported as missing proof, open shown 1,485 -> 1,648, values unchanged).
 RULE_VERSIONS = {
+    "face_label_count": 1,
     "prior_quarter_vintage": 1,
     "equity_statement_column": 1,
     "quarter_from_ytd": 1,

@@ -158,25 +158,34 @@ def test_a_member_that_already_includes_a_class_is_never_added_on_top_of_it():
     assert resolve_bs.shares(_mkly(temp=False), {}, {})['value'] == D('24344353')
 
 
-def _issued(label, tag='TemporaryEquitySharesIssued'):
-    # FILING-CHECKED 2026-12-26: CCXI 10-K 0001213900-26-034863 R3/R4: 'Class A Ordinary Shares subject to possible
-    # redemption, 41,400,000 shares at redemption value of $10.00 per share'; the count is tagged as ISSUED only
-    cpv = [f'4|20|CommonStockSharesOutstanding|x|{SEG % "B"}|13800000.0000', f'4|20|CommonStockSharesOutstanding|x|{SEG % "A"}|500000.0000',
-           f'4|8|{tag}|x|{SEG % "A"}|41400000.0000']
-    return dict(cik='2074973', cpv='~'.join(cpv), lines=f'BS|3|23|TemporaryEquityCarryingAmountAttributableToParent|0|0||{label}|414000000.0000')
+def _labelled(label, a, b, extra=(), line_tag='TemporaryEquityCarryingAmountAttributableToParent', value='414000000.0000'):
+    cpv = [f'4|20|CommonStockSharesOutstanding|x|{SEG % "B"}|{b}', f'4|20|CommonStockSharesOutstanding|x|{SEG % "A"}|{a}', *extra]
+    return dict(cik='2074973', cpv='~'.join(cpv), lines=f'BS|3|23|{line_tag}|0|0||{label}|{value}')
 
 
 CCXI_LINE = 'Class A Ordinary Shares subject to possible redemption, 41,400,000 shares at redemption value of $10.00 per share'
+# FILING-CHECKED (Data Verifier 2026-12-26): LWAC 10-K 0001213900-26-036692 R3 prints the count in the label; R4 mis-tags it
+# as TemporaryEquitySharesAuthorized. 30,075,000 = 606,250 + 7,906,250 + 21,562,500
+LWAC_LINE = 'Class A ordinary shares subject to possible redemption, 21,562,500 shares at redemption value of $10.21 per share'
 
 
-def test_an_issued_count_the_face_label_prints_is_added_when_no_outstanding_count_is_tagged():
-    r = resolve_bs.shares(_issued(CCXI_LINE), {}, {})
+def test_the_face_label_count_is_read_with_its_page_line_and_exact_label():
+    # CCXI 0001213900-26-034863: TemporaryEquitySharesIssued 41,400,000 corroborates the label
+    ccxi = _labelled(CCXI_LINE, '500000', '13800000', [f'4|8|TemporaryEquitySharesIssued|x|{SEG % "A"}|41400000.0000'])
+    r = resolve_bs.shares(ccxi, {}, {})
     assert r['value'] == D('55700000')
-    assert 'TemporaryEquitySharesIssued[ClassOfStock=CommonClassA]=41400000.0000' in r['nodes']
+    assert 'TemporaryEquitySharesFaceLabel=41400000 [R3.htm:23]' in r['nodes'] and f'face label R3 "{CCXI_LINE}"' in r['why']
+    lwac = _labelled(LWAC_LINE, '606250', '7906250', ['4|9|TemporaryEquitySharesAuthorized|x||21562500.0000'], value='220153125.0000')
+    r = resolve_bs.shares(lwac, {}, {})
+    assert r['value'] == D('30075000')
     parts = [(n.split(' [')[0].rsplit('=', 1)[0], D(n.split(' [')[0].rsplit('=', 1)[1])) for n in r['nodes'].split('; ')]
     assert rc.sum_includes_redeemable(rc.Signal('face'), r['value'], parts)
 
 
-def test_an_issued_count_the_label_does_not_print_is_not_added():
-    assert resolve_bs.shares(_issued('Class A Ordinary Shares subject to possible redemption'), {}, {})['value'] == D('14300000')
-    assert resolve_bs.shares(_issued('Class A shares subject to possible redemption, 41,400,000 shares authorized'), {}, {})['value'] == D('14300000')
+def test_no_label_count_is_added_when_it_is_ambiguous_contradicted_or_not_a_count():
+    for label, extra in (
+            ('Class A Ordinary Shares subject to possible redemption', ()),
+            ('Class A shares subject to possible redemption, 41,400,000 shares authorized', ()),
+            ('Class A ordinary shares subject to possible redemption, 1,893,113 and 11,500,000 shares', ()),
+            (CCXI_LINE, [f'4|8|TemporaryEquitySharesIssued|x|{SEG % "A"}|1893113.0000'])):
+        assert resolve_bs.shares(_labelled(label, '500000', '13800000', extra), {}, {})['value'] == D('14300000'), label

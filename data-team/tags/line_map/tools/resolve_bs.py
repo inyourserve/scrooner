@@ -210,7 +210,17 @@ def drop_combined_members(cls):
     return out
 
 
-from scrooner_pipeline.common.redeemable_common import NOT_COMMON, is_redeemable_common_line, label_share_counts   # noqa: E402 (one copy of the face rule)
+from scrooner_pipeline.common.redeemable_common import FACE_LABEL_PART, NOT_COMMON, is_redeemable_common_line, label_share_counts   # noqa: E402 (one copy of the face rule)
+
+
+def label_quote(f, temp):
+    """'; face label R3 "<exact label>"' when a part is read from the label, else ''."""
+    for _v, ref, element in temp.values():
+        if element != FACE_LABEL_PART: continue
+        report, line = ref[1:].split('.htm:')
+        label = next(x[7] for x in (s.split('|') for s in (f.get('lines') or '').split('~')) if len(x) > 7 and x[0] == 'BS' and x[1] == report and x[2] == line)
+        return f'; face label R{report} "{label}"'
+    return ''
 
 
 def redeemable_parts(f, cls):
@@ -220,9 +230,11 @@ def redeemable_parts(f, cls):
     of the shares outstanding of all economic classes. Nothing is added for redeemable preferred or noncontrolling
     interests, for a face that combines the line, or when a permanent count is not below it (it may already hold them).
 
-    Where the filing tags no TemporaryEquitySharesOutstanding at all, TemporaryEquitySharesIssued counts only when the face
-    line's own label prints the same number as shares (Ritwik 2026-12-26: CCXI 0001213900-26-034863 R3 '41,400,000 shares'):
-    a tagged fact the proof can read, confirmed by the label. A count that is only in a label is not parsed into a value."""
+    Where the filing tags no TemporaryEquitySharesOutstanding at all, the face line's own label is the source (Dhairya and
+    Ritwik 2026-12-26: CCXI 0001213900-26-034863 R3 '41,400,000 shares'; LWAC 0001213900-26-036692 tags the count as
+    SharesAuthorized and NWAX 0001493152-26-014178 as a USD amount, both wrong). One redeemable line printing exactly one
+    count; the part carries its R page and line, and the exact label is kept as evidence. A tagged
+    TemporaryEquitySharesIssued corroborates it; one that disagrees adds nothing."""
     lines = [x for x in (s.split('|') for s in (f.get('lines') or '').split('~')) if len(x) > 7 and x[0] == 'BS' and not x[3].endswith('Abstract')]
     own_lines = [x for x in lines if is_redeemable_common_line(x[3], x[7])]
     own = [x[7] for x in own_lines]
@@ -245,12 +257,18 @@ def redeemable_parts(f, cls):
         if len(x) == 6 and x[2] == 'TemporaryEquitySharesIssued' and x[5] not in ('', None): issued.setdefault(x[4].strip(';'), set()).add(D(x[5]))
     facts = [s.split('|') for s in (f.get('cpv') or '').split('~')]
     facts = [x for x in facts if len(x) == 6 and x[5] not in ('', None)]
-    element, in_label = 'TemporaryEquitySharesOutstanding', None
+    element = 'TemporaryEquitySharesOutstanding'
     if not any(x[2] == element for x in facts):
-        element, in_label = 'TemporaryEquitySharesIssued', {n for lb in own for n in label_share_counts(lb)}
+        counts = label_share_counts(own[0]) if len(own_lines) == 1 else []
+        tagged = {D(x[5]) for x in facts if x[2] == 'TemporaryEquitySharesIssued'}
+        if len(counts) != 1 or (tagged and counts[0] not in tagged) or (implied and abs(implied - counts[0]) * 20 > counts[0]) \
+                or any(v >= counts[0] for v, _ in cls.values()):
+            return {}
+        line = own_lines[0]
+        return collections.OrderedDict({'': (counts[0], f"R{line[1]}.htm:{line[2]}", FACE_LABEL_PART)})
     out = collections.OrderedDict()
     for x in facts:
-        if x[2] != element or (in_label is not None and D(x[5]) not in in_label): continue
+        if x[2] != element: continue
         m = CLASS_SEG.findall(x[4]); other = re.sub(r'ClassOfStock=[A-Za-z0-9_]+;?', '', x[4]).strip()
         if len(m) > 1 or other or (m and (EQ_STOP.search(m[0]) or NOT_COMMON.search(m[0]))) or (not m and preferred_line) or D(x[5]) <= 0: continue
         ax = re.search(r'(\w*ClassOfStock)=', x[4])
@@ -318,7 +336,7 @@ def shares(f, notes, bsby):
         if temp:   # the same face structure with an undimensioned permanent count (MMTX 1,928,100 beside 6,900,000 redeemable)
             parts = [('CommonStockSharesOutstanding', D(und), 'BSP')] + [(f'{e}[{k}]' if k else e, v, r) for k, (v, r, e) in temp.items()]
             return dict(status='component_sum', value=sum(v for _, v, _ in parts), nodes='; '.join(f"{n}={v} [{r}]" for n, v, r in parts),
-                        why='the permanent count plus the redeemable common shares the face prints on their own temporary-equity line', rule='class_sum')
+                        why='the permanent count plus the redeemable common shares the face prints on their own temporary-equity line' + label_quote(f, temp), rule='class_sum')
         return dict(status='mapped', value=und, nodes=f"CommonStockSharesOutstanding={und} [BSP]", why='undimensioned CommonStockSharesOutstanding at the balance-sheet date (never dei)', rule='note')
     cls = collections.OrderedDict()
     for s in (f.get('cpv') or '').split('~'):
@@ -375,7 +393,8 @@ def shares(f, notes, bsby):
         return dict(status='component_sum' if len(parts) > 1 else 'mapped', value=sum(v for _, v, _ in parts),
                     nodes='; '.join(f"{n}={v} [{r}]" for n, v, r in parts),
                     why=f"class sum over ClassOfStock members of the balance-sheet parenthetical ({len(cls)} classes)"
-                        + (f", plus {len(temp)} redeemable class(es) the face prints on their own temporary-equity line" if temp else ''),
+                        + (f", plus {len(temp)} redeemable class(es) the face prints on their own temporary-equity line" if temp else '')
+                    + label_quote(f, temp),
                     rule='class_sum')
     # open-shown queue 2026-11-16 (ABT, COP, CVX, WFC, LIN): the parenthetical prints shares ISSUED and TREASURY shares, not outstanding:
     # outstanding = issued - treasury, same parenthetical and column (ruling C2, derived_not_printed). CVX FY2022 2,442,676,580 -

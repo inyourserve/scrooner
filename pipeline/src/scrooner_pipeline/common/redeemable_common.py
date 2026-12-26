@@ -79,18 +79,20 @@ UNTAGGED_REASON = "temp_equity_shares_untagged"
 UNTAGGED_LABEL = "The balance sheet prints redeemable common shares in temporary equity and tags no count of them; the count without them is not served"
 
 
-LABEL_REASON = "temp_equity_count_in_label_unproven"
-LABEL_LABEL = "The balance sheet line prints the redeemable common share count in its label and no tagged fact carries it; a label count is not yet proven, so the count without those shares is not served"
-ISSUED_TAG = "TemporaryEquitySharesIssued"
+LABEL_REASON = "temp_equity_label_count_not_in_sum"
+LABEL_LABEL = "The balance sheet line prints the redeemable common share count in its label; the count without those shares is not served"
+# the part of a share sum read from the face line's label, not from a tagged fact (proof re-reads the label)
+FACE_LABEL_PART = "TemporaryEquitySharesFaceLabel"
 _LABEL_SHARES = re.compile(
-    r"(?<![$\d.,])(\d{1,3}(?:,\d{3})+)\s+(?:[A-Za-z]+\s+){0,4}?shares\b(?!\s+(?:are\s+)?authorized)",
-    re.IGNORECASE,
+    r"(?<![$\d.,])(\d{1,3}(?:,\d{3})+)(?![\d,])(?!\s+(?:[A-Za-z]+\s+){0,4}?shares\s+(?:are\s+)?authorized)"
 )
 
 
 def label_share_counts(label: str) -> list[Decimal]:
-    """The share counts a face line's label prints ('41,400,000 shares at redemption value'), never an authorized count.
-    Pure."""
+    """The share counts a face line's label prints ('41,400,000 shares at redemption value'): every comma-grouped number that
+    is neither money nor an authorized count, none when the label does not speak of shares. Pure."""
+    if "shares" not in label.lower():
+        return []
     return [Decimal(n.replace(",", "")) for n in _LABEL_SHARES.findall(label)]
 
 
@@ -140,8 +142,8 @@ def sum_includes_redeemable(
         element, _, member = name.partition("[")
         if (
             (
-                # the temporary-equity line's own count (ISSUED_TAG: only as the resolver adds it, label-confirmed)
-                element in (SHARES_TAG, ISSUED_TAG)
+                # the temporary-equity line's own count, tagged or printed in its label
+                element in (SHARES_TAG, FACE_LABEL_PART)
                 or (member and _REDEEMABLE_MEMBER.search(member))
             )
             and not _NOT_REDEEMABLE_MEMBER.search(member)

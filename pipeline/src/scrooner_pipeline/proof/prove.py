@@ -35,6 +35,11 @@ from typing import Any
 from scrooner_pipeline.common import instance_facts, role_label
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.common.polarity import apply_polarity
+from scrooner_pipeline.common.redeemable_common import (
+    FACE_LABEL_PART,
+    is_redeemable_common_line,
+    label_share_counts,
+)
 from scrooner_pipeline.common.tag_aliases import with_aliases
 from scrooner_pipeline.proof.dims import find_value_dim, split_part
 from scrooner_pipeline.proof.fsn import FilingStructure, NumValue, PreLine, fsn_ddate
@@ -1147,6 +1152,29 @@ def structure_face(structure: FilingStructure, stmt: str) -> set[str]:
     return {ln.tag for ln in structure.lines_on(stmt)}
 
 
+def face_label_value(
+    structure: FilingStructure, value: Decimal | None = None
+) -> dict[str, Any] | None:
+    """The one balance-sheet line of the filing that prints redeemable common shares on its own and exactly one share count
+    in its label: {value, report, line, label}, else None (rule `face_label_count`). The label is the stored filing text."""
+    hits = [
+        ln
+        for ln in structure.pre
+        if ln.stmt == "BS" and is_redeemable_common_line(ln.tag, ln.label)
+    ]
+    if len(hits) != 1:
+        return None
+    counts = label_share_counts(hits[0].label)
+    if len(counts) != 1:
+        return None
+    return {
+        "value": counts[0],
+        "report": hits[0].report,
+        "line": hits[0].line,
+        "label": hits[0].label,
+    }
+
+
 def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof:
     """A component sum (total debt): the shown value is the signed sum of the parts the company's
     map names, each part matched in the filing the shown value comes from (same accession), at the cell's column and
@@ -1196,6 +1224,23 @@ def prove_component(shown: Shown, structure: FilingStructure, p: Proof) -> Proof
     dcmls: list[int | None] = []
     all_face = {ln.tag for ln in structure.pre if ln.stmt not in NOTE_STMTS}
     for i, (sign, tag) in enumerate(claim.parts):
+        if tag == FACE_LABEL_PART:  # read from the face line's own label, never a fact
+            read = face_label_value(structure)
+            if read is None:
+                missing.append(tag)
+                continue
+            total += sign * read["value"]
+            p.checks["face_label_count"] = {
+                "status": "pass",
+                "accession": structure.adsh,
+                "report": read["report"],
+                "line": read["line"],
+                "label": read["label"],
+                "value": str(read["value"]),
+            }
+            found.append({"tag": tag, "sign": sign, "value": str(read["value"])})
+            dcmls.append(0)  # a printed whole share count
+            continue
         pstmt = claim.part_stmts[i] if i < len(claim.part_stmts) else claim.stmt
         try:
             base, segs = split_part(tag)
