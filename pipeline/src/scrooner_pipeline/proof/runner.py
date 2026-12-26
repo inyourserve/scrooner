@@ -43,9 +43,12 @@ from scrooner_pipeline.proof.identities import (
     load_printed,
 )
 from scrooner_pipeline.proof.marker import mark_proved
+from scrooner_pipeline.proof.note_debt import apply_note_only_debt
+from scrooner_pipeline.proof.omitted_lines import apply_omitted_lines
 from scrooner_pipeline.proof.perimeter import apply_perimeter
 from scrooner_pipeline.proof.prove import (
     DETECTOR_VERSION,
+    Shown,
     PROVEN,
     RULE_ID,
     UNCHECKED,
@@ -284,6 +287,32 @@ def _other_prior(p: Proof, source: str, accession: str) -> Proof:
     return p
 
 
+def with_own_filing(
+    conn: psycopg.Connection, company_id: int, shown: list[Shown]
+) -> list[Shown]:
+    """Component claims learn their period's own periodic filing (the earliest filed one of that period of report):
+    prove_component reads signs there when the shown value's filing states none."""
+    if not any(s.claim is not None and s.claim.kind == "component" for s in shown):
+        return shown
+    periodic = conn.execute(
+        "select accession_number, period_of_report, filing_date from core.filing "
+        "where company_id = %s and form in ('10-K', '10-Q', '10-KT', '10-QT') and period_of_report is not null",
+        (company_id,),
+    ).fetchall()
+    out = []
+    for s in shown:
+        if s.claim is not None and s.claim.kind == "component":
+            own = [
+                (fdate, acc)
+                for acc, por, fdate in periodic
+                if abs((por - s.period_end).days) <= 10
+            ]
+            if own:
+                s = replace(s, own_filing=min(own)[1])
+        out.append(s)
+    return out
+
+
 def prove_company(
     conn: psycopg.Connection,
     company_id: int,
@@ -295,6 +324,7 @@ def prove_company(
         if floor
         else load_shown(conn, company_id)
     )
+    shown = with_own_filing(conn, company_id, shown)
     groups = group_by_accession(shown)
     accs = [a for a in groups if a]
     fdates = _filing_dates(conn, accs)
@@ -713,6 +743,10 @@ def run(
                 apply_perimeter(  # total_debt perimeter (audit R07)
                     proofs, structures, resolver_flags=resolver_debt_flags(cik)
                 )
+                # a left-out line keeps a total open (X252)
+                apply_omitted_lines(proofs, structures)
+                # an unread note print is no pass
+                apply_note_only_debt(proofs, structures)
                 # the independent reading (flag proof.independent_reading@1, default off), before derived parts so a
                 # derived cell is composed from the parts' final verdicts, and again after for the cells it proves
                 reading_mode = rule_mode(independent.FLAG)
