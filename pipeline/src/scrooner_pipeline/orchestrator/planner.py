@@ -390,8 +390,21 @@ _last_id: dict[
 ] = {}  # per connection: highest event id seen this run (deferred events stay unplanned, so paginate by id)
 
 
+LINK_PAGE = 1000
+LINK_SQL = """insert into ops.work_item_event (work_item_id, event_id)
+   select * from unnest(%s::bigint[], %s::bigint[]) on conflict do nothing"""
+
+
+def _write_links(conn: psycopg.Connection, links: list[tuple[int, int]]) -> None:
+    """(work_item_id, event_id) pairs, LINK_PAGE per statement: one statement per pair was a pooler round trip each."""
+    for i in range(0, len(links), LINK_PAGE):
+        wids, ev_ids = zip(*links[i : i + LINK_PAGE])
+        conn.execute(LINK_SQL, (list(wids), list(ev_ids)))
+
+
 def _plan_chunk(conn, events, usage, cohort, dry_run, report) -> None:
     hold = reprove_hold()
+    links: list[tuple[int, int]] = []  # written once, before the chunk commits
     for ev_id, cik, cause, versions in events:
         rule = str(versions.get("rule", ""))
         if (
@@ -417,7 +430,7 @@ def _plan_chunk(conn, events, usage, cohort, dry_run, report) -> None:
         if cohort is not None:
             ciks = [c for c in ciks if c in cohort]
         results = [
-            _plan_one(conn, ev_id, c, cause, versions, dry_run)
+            _plan_one(conn, ev_id, c, cause, versions, dry_run, links)
             for c in sorted(set(ciks))
         ]
         if "deferred" in results:
@@ -436,11 +449,19 @@ def _plan_chunk(conn, events, usage, cohort, dry_run, report) -> None:
         )
         report.outcomes[ev_id] = outcome
         setattr(report, outcome, getattr(report, outcome) + 1)
+    _write_links(conn, links)
 
 
 def _plan_one(
-    conn, ev_id: int, cik: str, cause: str, ev_versions: dict, dry_run: bool
+    conn,
+    ev_id: int,
+    cik: str,
+    cause: str,
+    ev_versions: dict,
+    dry_run: bool,
+    links: list[tuple[int, int]],
 ) -> str:
+    """Plan one company for one event; the (work item, event) link is appended to `links` for the caller to write."""
     from_stage = _event_from_stage(cause, ev_versions)
     cand = _merge_versions({}, cause, ev_versions)
     queued = conn.execute(
@@ -477,7 +498,7 @@ def _plan_one(
                 ).fetchone()[0]
         except psycopg.errors.UniqueViolation:
             return _plan_one(
-                conn, ev_id, cik, cause, ev_versions, dry_run
+                conn, ev_id, cik, cause, ev_versions, dry_run, links
             )  # the queued item exists now: merge into it
         outcome = "blocked_on_ingest" if blocked else "queued"
     else:
@@ -530,10 +551,7 @@ def _plan_one(
                 (wid,),
             )
         outcome = "merged"
-    conn.execute(
-        "insert into ops.work_item_event (work_item_id, event_id) values (%s, %s) on conflict do nothing",
-        (wid, ev_id),
-    )
+    links.append((wid, ev_id))
     return outcome
 
 
@@ -678,6 +696,7 @@ def sweep(
             (dry_run,),
         ).fetchall()
     }
+    links: list[tuple[int, int]] = []
     with conn.transaction():
         for cik in sorted(current_versions):
             vs = current_versions[cik]
@@ -689,7 +708,7 @@ def sweep(
                 "select id from ops.pipeline_event where cik = %s and cause = 'rule_version' and versions_hash = %s",
                 (cik, versions_hash(ev)),
             ).fetchone()[0]
-            outcome = _plan_one(conn, ev_id, cik, "rule_version", ev, dry_run)
+            outcome = _plan_one(conn, ev_id, cik, "rule_version", ev, dry_run, links)
             report.events += 1
             if outcome == "deferred":
                 # a re-prove for this company was queued after `blocked` was read: the event stays unplanned (planned_at
@@ -702,4 +721,5 @@ def sweep(
                 (outcome, ev_id),
             )
             setattr(report, outcome, getattr(report, outcome) + 1)
+        _write_links(conn, links)
     return report
