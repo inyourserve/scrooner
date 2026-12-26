@@ -754,9 +754,15 @@ _DEBT_LABEL = re.compile(
     r"\boid\b|\b(notes?|loan) discount|beneficial conversion|^\s*amorti[sz]ation of (the )?discounts?\s*$|debt amorti"
 )
 _DEBT_NOT = re.compile(
-    r"(?i)debt securit\w*|(discount|premium)s?( \w+)? (on|of) (\w+ )?(notes?|loans?) receivable|stock issuance costs?"
+    r"(?i)debt securit\w*|(discount|premium)s?( \w+)? (on|of) (\w+ )?(notes?|loans?) receivable|stock issuance costs?|loan origination \w+"
 )
-_LEFT_OUT = re.compile(r"(?i)\(?\b(excluding|exclusive of|except|other than)\b[^)]*\)?")
+_LEFT_OUT = re.compile(
+    r"(?i)\(?\b(excluding|exclusive of|except|other than|net of(?= amorti)|less(?= amorti))\b[^)]*\)?"
+)
+# the same in an element name (BSRR '...OtherThanAmortizationOfIntangibleAssetsDebtIssuanceCostsAndDiscounts', TSQ '...LessAmortizationof...')
+_LEFT_OUT_ELEMENT = re.compile(
+    r"(?i)(excluding|exclusiveof|otherthan|except|(netof|less)(?=amorti|debt|deferred)).*$"
+)
 _DA_CONTENT = re.compile(
     r"(?i)depreciation|depletion|intangible|software|propert|equipment|right[- ]?of[- ]?use"
 )
@@ -765,14 +771,16 @@ _DA_CONTENT = re.compile(
 def da_debt_cost(label, tag=""):
     """What a line says about debt cost: None (nothing), 'debt' (debt cost or debt discount only), 'mixed_da' (debt cost together
     with depreciation, depletion or an asset's amortization) or 'mixed_other' (together with unnamed other items)."""
-    element = re.sub(r"(?i)excluding.*$", "", tag or "")
+    element = _LEFT_OUT_ELEMENT.sub("", tag or "")
     words = _DEBT_NOT.sub(" ", _LEFT_OUT.sub(" ", (label or "").replace("%2C", ",")))
-    if not (
-        _DEBT_LABEL.search(words)
-        or (_DEBT_ELEMENT.search(element) and "DebtSecurit" not in element)
-    ):
+    named = _DEBT_LABEL.search(words)
+    if not (named or (_DEBT_ELEMENT.search(element) and "DebtSecurit" not in element)):
         return None
-    if _DA_CONTENT.search(words) or _DA_CONTENT.search(element):
+    # a label that itself names the debt cost says what else is in the line; the filer's D&A element then adds nothing
+    # (ZDPY 'Amortization of debt discount' tagged OtherDepreciationAndAmortization is debt cost only)
+    if _DA_CONTENT.search(words) or (
+        "Intangible" in element if named else _DA_CONTENT.search(element)
+    ):
         return "mixed_da"
     return (
         "mixed_other"

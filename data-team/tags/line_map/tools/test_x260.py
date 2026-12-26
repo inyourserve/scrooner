@@ -77,6 +77,15 @@ def test_x260_a_total_that_says_it_leaves_debt_cost_out_stands():
     assert r['value'] == D(900) and r['flags'] == '', r
 
 
+def test_x260_an_element_or_label_that_leaves_debt_cost_out_is_clean():
+    for tag in ('DepreciationDepletionAndAmortizationOtherThanAmortizationOfDebtDiscountPremium', 'DepreciationandAmortizationNetofAmortizationofDebtIssuanceCosts',
+                'DepreciationandAmortizationLessAmortizationofDeferredFinancingCosts'):   # SSB, BAND, TSQ
+        assert CR.da_debt_cost('Depreciation and amortization', tag) is None, tag
+    assert CR.da_debt_cost('Amortization of deferred loan origination costs', 'AdjustmentForAmortization') is None
+    assert CR.da_debt_cost('Amortization of debt discount', 'OtherDepreciationAndAmortization') == 'debt'   # ZDPY
+    assert CR.da_debt_cost('Depreciation and amortization', 'DepreciationAndAmortizationIncludingDebtIssuanceCosts') == 'mixed_da'   # ODFL
+
+
 def test_x260_labels():
     for lb in ('Amortization of debt discount', 'Amortization of deferred financing fees', 'Write-off of debt issuance costs',
                'Amortization of discount on notes payable', 'Amortization of original issue discount'):
