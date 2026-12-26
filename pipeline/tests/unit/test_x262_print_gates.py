@@ -90,17 +90,18 @@ class _Db:
             filed,
         )
 
-    def value(self, fid, tag, ddate, qtrs, value):
+    def value(self, fid, tag, ddate, qtrs, value, iprx=0):
         return _one(
             self.conn,
-            "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) "
-            "values (%s,%s,%s,%s,%s,'USD',0,%s) returning id",
+            "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value, iprx) "
+            "values (%s,%s,%s,%s,%s,'USD',0,%s,%s) returning id",
             fid,
             self.co,
             self.tag(tag),
             ddate,
             qtrs,
             Decimal(value),
+            iprx,
         )
 
     def face(self, fid, filing, stmt, columns, qtrs):
@@ -285,6 +286,51 @@ def test_5773_a_total_that_does_not_foot_is_held(isolated_database_url, cited):
         served, reasons = db.resolve(cl)
     assert served == {date(2020, 12, 31): Decimal("28987520")}
     assert reasons[date(2019, 12, 31)] == "printed_total_fails_own_footing"
+
+
+@pytest.mark.integration
+def test_two_figures_of_one_element_in_a_column_are_no_footing_evidence(
+    isolated_database_url,
+):
+    """Snap-on 10-K 0000091440-19-000003: the face prints inventories 638.8 at Dec 30 2017 and total current assets
+    2,119.3; FSN also holds 659.7 dated Dec 31 2017 and rounds both to one column."""
+    lines = [
+        ("CashAndCashEquivalentsAtCarryingValue", "92000000"),
+        ("AccountsReceivableNetCurrent", "675600000"),
+        ("NotesAndLoansReceivableNetCurrent", "505400000"),
+        ("ContractReceivableNetCurrent", "96800000"),
+        ("InventoryNet", "659700000"),
+        ("PrepaidExpenseAndOtherAssetsCurrent", "110700000"),
+        ("AssetsCurrent", "2119300000"),
+    ]
+    filing = {
+        "lines": [[4, n, tag, v, tag] for n, (tag, v) in enumerate(lines, 3)],
+        "calc": [
+            [1, n, "AssetsCurrent", tag, 1] for n, (tag, _) in enumerate(lines[:-1])
+        ],
+    }
+    accession = "0000091440-19-000003"
+    with psycopg.connect(isolated_database_url) as conn:
+        db = _Db(conn, "0000091440")
+        fid = db.fsn_filing(accession, "10-K", "2019-02-14")
+        db.face(
+            fid, filing, "BS", {"2017-12-31": {r[1]: r[3] for r in filing["lines"]}}, 0
+        )
+        db.value(fid, "InventoryNet", "2017-12-31", 0, "638800000", iprx=1)
+        db.fact(
+            "AssetsCurrent",
+            "2017-12-30",
+            "2017-12-30",
+            "2119300000",
+            accession,
+            "10-K",
+            "2019-02-14",
+        )
+        ca = db.concept("current_assets_resolved", "balance_sheet")
+        db.map_row("AssetsCurrent", "BS", ca)
+        served, reasons = db.resolve(ca)
+    assert served == {date(2017, 12, 30): Decimal("2119300000")}
+    assert not reasons
 
 
 def test_footing_fails_only_when_neither_the_calc_nor_the_face_adds_up():

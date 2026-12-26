@@ -157,8 +157,10 @@ def _unfooted_totals(
               from unnest(%s::int[], %s::bigint[], %s::text[], %s::date[]) k(n, filing_id, tag, ddate)
               join fsn.calc_arc a on a.filing_id = k.filing_id
               join fsn.tag pt on pt.id = a.parent_tag_id and pt.tag = k.tag
-              left join fsn.value v on v.filing_id = k.filing_id and v.tag_id = a.child_tag_id and v.ddate = k.ddate
-                   and v.qtrs = 0 and v.dim_id = 0 and coalesce(v.coreg, '') = '' and v.iprx = 0
+              cross join lateral (
+                     select case when count(distinct x.value) = 1 then min(x.value) end as value from fsn.value x
+                      where x.filing_id = k.filing_id and x.tag_id = a.child_tag_id and x.ddate = k.ddate
+                        and x.qtrs = 0 and x.dim_id = 0 and coalesce(x.coreg, '') = '') v
             """,
             (
                 list(range(len(keys))),
@@ -179,8 +181,10 @@ def _unfooted_totals(
             select t.tag, v.value
               from fsn.line x
               join fsn.tag t on t.id = x.tag_id
-              left join fsn.value v on v.filing_id = x.filing_id and v.tag_id = x.tag_id and v.ddate = %s and v.qtrs = 0
-                   and v.dim_id = 0 and coalesce(v.coreg, '') = '' and v.iprx = 0
+              cross join lateral (
+                     select case when count(distinct y.value) = 1 then min(y.value) end as value from fsn.value y
+                      where y.filing_id = x.filing_id and y.tag_id = x.tag_id and y.ddate = %s and y.qtrs = 0
+                        and y.dim_id = 0 and coalesce(y.coreg, '') = '') v
              where x.filing_id = %s and x.stmt = 'BS' and not x.inpth and x.report = %s and x.line < %s
              order by x.line
             """,
@@ -189,14 +193,21 @@ def _unfooted_totals(
         column = dict(
             conn.execute(
                 """
-                select t.tag, x.value from fsn.value x join fsn.tag t on t.id = x.tag_id
+                select t.tag, case when count(distinct x.value) = 1 then min(x.value) end
+                  from fsn.value x join fsn.tag t on t.id = x.tag_id
                  where x.filing_id = %s and x.ddate = %s and x.qtrs = 0 and x.dim_id = 0
-                   and coalesce(x.coreg, '') = '' and x.iprx = 0 and x.value is not null
+                   and coalesce(x.coreg, '') = '' and x.value is not null
+                 group by t.tag
                 """,
                 (filing_id, ddate),
             ).fetchall()
         )
-        if not ties_balance_identity(tag, total, column) and total_fails_footing(
+        # FSN rounds dates to the month end: two different figures of one element in a column (Dec 30 and Dec 31)
+        # are not told apart, so they are no evidence (the total here, a part or a line above)
+        if column.get(tag) is None:
+            continue
+        held = {t: v for t, v in column.items() if v is not None}
+        if not ties_balance_identity(tag, total, held) and total_fails_footing(
             total, above, children
         ):
             verdict[key] = (
