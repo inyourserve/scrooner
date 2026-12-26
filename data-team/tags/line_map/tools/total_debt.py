@@ -40,7 +40,7 @@ REPO = re.compile(r'^(FederalFundsPurchased\w*|SecuritiesSoldUnderAgreementsToRe
 # Only ASC 470-10 liabilities count (Dhairya ruling 2026-12-26): the filer accounts for the sale as debt and accrues imputed interest,
 # so the line is worded as a liability, financing, obligation, debt or payable; a deferred gain on a royalty or stream sale is not
 # debt (HYMC 'Deferred gain on sale of royalty', a perpetual royalty).
-ROYALTY_SALE = re.compile(r'(?i)SaleOfFuture(Royalt|Revenue)|sales? of (the )?(future )?(royalt|revenues?\b)|revenue[- ]?interest[- ]?(financing|liabilit|purchase)|royalty[- ](interest[- ])?(financing|monetization)')
+ROYALTY_SALE = re.compile(r'(?i)SaleOfFuture(Royalt|Revenue)|sales? of (the )?(future )?(royalt|revenues?\b)|revenue[- ]?interest[- ]?(financing|liabilit|purchase)|revenue participation right purchase|royalty[- ](interest[- ])?(financing|monetization)')
 NOT_ROYALTY_SALE_LB = re.compile(r'(?i)\b(receivables?|assets?|accrued|royalties payable|interest (payable|expense)|expense)\b|^\W*((current|non-?current) (portion of )?)?deferred (\w+ )?(revenue|income)|deferred (\w+ )?gain|gain on (the )?sale')
 ASC470_LB = re.compile(r'(?i)liabilit|financ|obligation|debt|borrow|payable')
 SALE_WHY = 'sale of future revenue'
@@ -372,6 +372,16 @@ def operating_lease_line(lb, facts):
 SECURED_OBLIGATION_LB = re.compile(r'(?i)^\W*collaterali[sz]ed obligations?\W*(\([^)]*\)\W*)?$')
 # a custom debt-element 'Loans payable' line is a borrowing even below the equity captions of a capitalization-first utility sheet
 # (WTRG FY2019/FY2024: the 364-day revolving credit agreements)
+# a filer's own liability line naming convertible notes ('Convertible notes, net', Cytokinetics ConvertibleNotesNet)
+CONVERTIBLE_LB = re.compile(r'(?i)\bconvertible (senior |subordinated |promissory )?(notes?|debentures?)\b')
+
+
+def custom_convertible(l):
+    lb = LABEL_NOISE.sub(' ', l['lb'])
+    return bool(CONVERTIBLE_LB.search(lb) and not NOT_BORROWING_LB.search(lb) and not NOT_BORROWING_TAG.search(l['tag'])
+                and not AFFIL.match(l['tag']) and not REPO.match(l['tag']))
+
+
 LOANS_PAYABLE_LB = re.compile(r'(?i)\bloans? payable\b')
 # 'Debt and other liabilities of CIP' (IVZ FY2024/25): only the debt part is IN, from the note's split for the same filing and date;
 # the whole line is never claimed; unsplit is held cip_combined_line_unsplit (doc 02, Dhairya ruling 2026-12-26).
@@ -522,6 +532,8 @@ def run(filings, vals, flloc):
                 cand.append((l, f"collateralized obligation: an other secured financing ('{l['lb']}', ruling 2026-12-26)"))
             elif l['custom'] and (LABEL_DEBT.search(l['lb']) or LABEL_DEBT.search(header)) and not re.search(r'(?i)interest|operating', noted + ' ' + l['tag']):
                 cand.append((l, 'custom line, debt label' + ('' if LABEL_DEBT.search(l['lb']) else f" (under header '{header}')")))
+            elif l['custom'] and custom_convertible(l):
+                cand.append((l, 'custom line, convertible notes'))
             elif related_note(l):
                 cand.append((l, f"X239: note or loan of a related party ('{l['lb']}')"))
             elif FIN_OBL_LB.search(NOTE_REF_LB.sub(' ', l['lb'])) and not NOT_FIN_OBL_LB.search(l['lb']) and l['val'] is not None:
@@ -596,7 +608,7 @@ def run(filings, vals, flloc):
                 v = l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
                 parts = []
                 if v is None and l['ln'] < e_ln and l['tag'] not in by_member and (DEBT.match(l['tag']) or LABEL_DEBT.search(NET_OF_DEBT_COSTS.sub('', l['lb'])) or vie_debt(l['lb']) or related_note(l) or royalty_sale_debt(l['lb'], l['tag']) or secured_securitization(l) or overdraft_kind(l, od_payable) == 'bank'):
-                    parts = member_parts(dims, presented, l['tag'], col)
+                    parts = member_parts(dims, presented, l['tag'], col) or member_parts(single_member_facts(dimensioned, col), presented, l['tag'], col)
                     across = [] if parts else cross_axis_members(dims, presented, l['tag'], col)
                     if across:
                         printed = lambda t: onbs[t]['val'] if kind == 'own' and t in onbs else vv[col].get(t)
@@ -622,6 +634,19 @@ def run(filings, vals, flloc):
                         parts = [(f"{l['tag']}[{a}={m}]", x) for a, m, x in split]
                         summed.append(l['lb']); whole = whole or not presented_lines
                         flags.append(f"sum of segments of '{l['lb']}' ties to {total_of}")
+                if v is not None and not parts and any(x for _, _, x in segment_splits(dimensioned, l['tag'], col)):
+                    # the line prints a consolidated figure AND segment figures beside it (Ford FY2020 long-term debt 291 beside
+                    # Automotive 22,342 and Ford Credit 87,708): both count only when a printed total ties with both and not without
+                    by_seg = segment_splits(dimensioned, l['tag'], col)
+                    printed = lambda t: onbs[t]['val'] if kind == 'own' and t in onbs else vv[col].get(t)
+                    both = lambda t: v + sum((x for _, _, x in by_seg), D(0)) if t == l['tag'] else printed(t)
+                    splits = lambda t: segment_splits(dimensioned, t, col)
+                    hid = lambda t: (t, col) in seen_facts
+                    total_of = None if segment_tie(arcs, l['tag'], printed, splits, hid) else segment_tie(arcs, l['tag'], both, splits, hid)
+                    if total_of:
+                        parts = [(l['tag'], v)] + [(f"{l['tag']}[{a}={m}]", x) for a, m, x in by_seg]
+                        summed.append(l['lb']); whole = True
+                        flags.append(f"'{l['lb']}' and its segment figures tie to {total_of}")
                 if v is None and not parts:   # a printed line whose figure the filing tags under two dimensions, or for parent and partnership
                     v = taken.get((l['tag'], col))
                 if operating_lease_line(l['lb'], vv[col]):
@@ -638,7 +663,11 @@ def run(filings, vals, flloc):
                     lines_of.append(l['ln'])
             if whole:
                 printed = lambda t: onbs[t]['val'] if kind == 'own' and t in onbs else vv[col].get(t)
-                untied += [f'{t} does not tie' for t in segment_totals_tie(arcs, {t.split('[')[0] for t, *_ in nodes}, printed,
+                beside = collections.defaultdict(D)
+                for tg, pv, *_ in nodes: beside[tg.split('[')[0]] += pv
+                both_ = {tg.split('[')[0] for tg, *_ in nodes if '[' not in tg} & {tg.split('[')[0] for tg, *_ in nodes if '[' in tg}
+                counted = lambda t: beside[t] if t in both_ else printed(t)
+                untied += [f'{t} does not tie' for t in segment_totals_tie(arcs, {t.split('[')[0] for t, *_ in nodes}, counted,
                                                                           lambda t: segment_splits(dimensioned, t, col), lambda t: (t, col) in seen_facts)]
             if untied:
                 out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
@@ -847,6 +876,9 @@ def run(filings, vals, flloc):
             left_lines = [l for l in region if a_ln < l['ln'] < liab_ln and l['ln'] not in considered and l['tag'] not in inside
                           and l['ln'] not in {x['ln'] for x, _ in royal_lines}]
             value_of = lambda l: l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
+            # an intercompany balance with no consolidated figure is a subsidiary's own block, eliminated on consolidation (Omega
+            # FY2016 'Intercompany loans payable' of the operating partnership)
+            left_lines = [l for l in left_lines if value_of(l) is not None or not re.search(r'(?i)inter-?company', l['tag'] + ' ' + l['lb'])]
             left, why_left = royalty_lines_left_out(left_lines, value_of, hidden), 'royalty_named_line_not_claimed'
             parents = collections.defaultdict(set)
             for p, g in arcs.items():
@@ -903,6 +935,18 @@ def member_facts_of(raw):
 
 PARTIAL_AXIS = re.compile(r'BusinessSegments=|BusinessSectors=|ConsolidationItems=|ConsolidatedEntities=')
 SEGMENT_AXES = ('BusinessSegments', 'BusinessSectors')
+
+
+def single_member_facts(dimensioned, col):
+    """member_facts_of's shape from extract.sql `facts`: the registrant's own facts with exactly one dimension at `col`."""
+    out = {}
+    for (tag, c), rows in dimensioned.items():
+        if c != col: continue
+        for coreg, seg, v in rows:
+            if not coreg and seg.count(';') == 1 and 'LegalEntity=' not in seg:
+                axis, member = seg.rstrip(';').split('=', 1)
+                out.setdefault((tag, c), {}).setdefault(axis, {})[member] = v
+    return out
 
 
 def segment_splits(dimensioned, tag, col):

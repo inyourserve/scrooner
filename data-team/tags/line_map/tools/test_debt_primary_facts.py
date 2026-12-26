@@ -74,7 +74,6 @@ def test_ford_segment_splits_are_summed_when_they_tie_to_a_printed_total_and_bad
 
 
 @pytest.mark.parametrize('name', [
-    'F_2020',   # total current liabilities ties, total liabilities does not: the long-term segments are left beside a 291 'Long-term debt'
     'F_2014',   # only one sector's figure stands for the line
 ])
 def test_ford_segment_splits_that_do_not_tie_are_held(name):

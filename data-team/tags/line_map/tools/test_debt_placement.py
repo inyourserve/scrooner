@@ -121,3 +121,40 @@ def test_one_member_part_that_is_vie_debt_badges_a_portion_not_the_line():
     facts = {('LongTermDebt', '2025-12-31'): [('', 'ConsolidatedEntities=VariableInterestEntityPrimaryBeneficiary;LongtermDebtType=SecuritizedDebtObligation;', D('2139719000'))]}
     part = 'LongTermDebt[LongtermDebtType=SecuritizedDebtObligation]'
     assert total_debt.vie_member_badge(facts, line, part, D('2139719000'), '2025-12-31', None) == 'VIE portion of Long-term debt'
+
+
+# X265 verify-2 2026-12-27 (data verifier on 6a260ad87)
+@pytest.mark.parametrize(('name', 'column', 'total'), [
+    # Ford FY2020: segment current debt 51,343 + long-term 291 consolidated + 22,342 + 87,708 (ties total liabilities)
+    ('F20', 'own', '161684000000'),
+    # BK: commercial paper 3,075 is under the operating-segments member and not in the extract's debt-worded `dims`
+    ('BK17', 'own', '34082000000'),
+    # Cytokinetics: term loan 47,367 + custom convertible notes 95,471 + revenue participation liability 179,072
+    ('CYTK21', 'own', '321910000'),
+    # Omega: the operating partnership's intercompany loan is not company debt
+    ('OHI16', 'comparative', '4366854000'),
+])
+def test_false_holds_are_served(name, column, total):
+    r = _row(FX[name], column)
+    assert r['value'] and D(r['value']) == D(total), (r['value'], r['flags'], r['parts'])
+
+
+def test_ford_long_term_segments_that_do_not_tie_stay_held():
+    f = dict(FX['F20'])
+    f['facts'] = f['facts'].replace('87708000000', '80000000000')
+    r = _row(f, 'own')
+    assert not r['value'] and 'debt_segment_split_untied' in r['flags'], (r['value'], r['flags'])
+
+
+def test_derivative_and_conversion_captions_are_not_convertible_notes():
+    for lb in ('Convertible notes derivative liability', 'Conversion option of convertible notes', 'Accrued interest on convertible notes'):
+        assert not total_debt.custom_convertible(dict(tag='CustomLine', lb=lb)), lb
+    assert total_debt.custom_convertible(dict(tag='ConvertibleNotesNet', lb='Convertible notes, net'))
+
+
+def test_a_consolidated_figure_that_already_holds_the_segments_is_not_added_to_them():
+    f = dict(FX['F20'])   # long-term debt 110,341 consolidated = 291 + 22,342 + 87,708: total liabilities tie without adding
+    for k in ('facts', 'vals', 'lines'):
+        f[k] = f[k].replace('291000000.0000', '110341000000.0000')
+    r = _row(f, 'own')
+    assert r['value'] and D(r['value']) == D('161684000000'), (r['value'], r['flags'], r['parts'])
