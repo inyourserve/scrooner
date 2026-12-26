@@ -96,3 +96,20 @@ def test_hymc_deferred_gain_on_a_royalty_sale_is_not_debt():
     assert D(r['value']) == D('144947000') and 'DeferredGainOnSaleOfRoyalty' not in r['tags']
     for lb in ('Deferred gain on sale of royalty', 'Gain on sale of royalty', 'Sale of royalty'):
         assert not total_debt.royalty_sale_debt(lb, 'DeferredGainOnSaleOfRoyaltyNoncurrent'), lb
+
+
+def test_ions_without_the_dims_column_is_held_not_served_short():
+    f = {k: v for k, v in FX.items() if k != 'dims'}
+    rows = total_debt.run([f], [dict(cik=f['cik'], a=f['a'], p=f['p'], vals=f['vals'])], {})
+    r = next(x for x in rows if x['period_end'] == '2025-12-31')
+    assert r['value'] == '' and r['status'] == 'combined'   # served 1,011,419 thousand without the member-only convertibles
+    assert 'debt_line_without_value_needs_dims_extract' in r['flags']
+
+
+def test_assemble_keeps_an_empty_dims_column_and_no_key_for_an_old_extract(tmp_path):
+    import standard_run
+    row = dict(cik='1', a='x', p='2025-12-31', lines='', calc='')
+    for extra, want in ((dict(dims=None), ''), (dict(), None)):
+        (tmp_path / 'lines.jsonl').write_text(json.dumps(dict(row, **extra)) + '\n')
+        standard_run.assemble(str(tmp_path))
+        assert json.load(open(tmp_path / 'filings.json'))[0].get('dims') == want

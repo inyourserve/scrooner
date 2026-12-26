@@ -515,6 +515,13 @@ def run(filings, vals, flloc):
                                     tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
                                     flags='; '.join(flags + ['debt_incomplete_beside_royalty_sale: ' + ' | '.join(left)]), fl_loc=loc or ''))
                     continue
+            # an extract without the `dims` column cannot see member-only face lines (IONS FY2025 convertible notes 1,319,325 thousand):
+            # a column with a claimed debt line that has no value is never served; the dims extract resolves it
+            if 'dims' not in f and any(x.endswith('has no value in this column') for x in flags):
+                out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
+                                tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
+                                flags='; '.join(flags + ['debt_line_without_value_needs_dims_extract']), fl_loc=loc or ''))
+                continue
             if repo_comb:
                 out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
                                 tags='+'.join(l['tag'] for l in repo_comb), parts='; '.join(f"{l['tag']} [BS R{l['rep']}:{l['ln']} holds fed funds purchased / repos with other borrowings]" for l in repo_comb),
