@@ -226,12 +226,29 @@ def test_mktx_q4_2016_cfo_is_served_on_the_original_basis_with_the_badge():
         assert f"original_basis: FY restated in {F['ka_17'][0]}" in q4["serve_note"]
         assert all(v != Decimal(47149000) for v in (c["value"] for c in got.values()))
         # the residual-verified quarter-sum check (founder 2026-12-26): MKTX's recast is no discontinued operation, so
-        # the residual (FY 80,289 vs 89,747 served, or 9M 23,974 vs 33,140 served) equals no stated amount: held
+        # the residual (FY 80,289 vs 89,747 served, or 9M 23,974 vs 33,140 served) equals no stated amount. Rule @5
+        # (Dhairya 2026-12-26): a non-discontinued recast falls back to the single-vintage next-year pair, both inputs on
+        # the recast basis: FY2017 10-K/A 89,747K - Q3 2017 10-Q 33,140K = 56,607K, badged recast_basis; never 56,315K
+        # unverified, never a mix (89,747 - 23,974 or 80,289 - 33,140)
         got, stats = _run(_served(CFO, served), own=_own(CFO))
+        q4 = got[P_Q4]
+        assert q4["value"] == Decimal(56607000) and (P_Q4, dq.RESIDUAL_REASON) not in _held(stats)
+        assert q4["_recast_basis"] == (F["ka_17"][0], F["m9_17"][0]) == q4["_vintage_accessions"]
+        assert q4["_vintage_basis"] == "next_year_comparative_pair" and not q4.get("_original_basis")
+        assert q4["source_fact_ids"] == [48950450, 48950471] and not q4["source_value_ids"]
+        assert f"{dq.RECAST_BASIS}: the original basis (FY restated in {F['ka_17'][0]}) did not verify" in q4["serve_note"]
+        assert "not zero and equals no stated discontinued amount" in q4["serve_note"]
+        assert not q4.get("_residual_note") and "_fallback" not in q4
+        assert {(r["period_id"], r["accessions"]) for r in stats["derived_quarters_recast_basis"]} >= {
+            (P_Q4, (F["ka_17"][0], F["m9_17"][0]))
+        }
+        assert not stats["derived_quarters_original_basis"] and not stats["derived_quarters_residual"]
+        # no next-year pair (the FY2017 10-K/A and Q3 2017 10-Q absent): hidden, reason code and "not yet verified"
+        rows = _db_rows([f for f in FACTS if f[4] not in ("ka_17", "m9_17")])
+        got, stats = _run(_served(CFO, served), rows=rows, own=_own(CFO))
         assert P_Q4 not in got and (P_Q4, dq.RESIDUAL_REASON) in _held(stats)
         blank = [b for b in stats["blanks"] if b["period_id"] == P_Q4][0]
         assert blank["reason_code"] == dq.RESIDUAL_REASON and "not yet verified" in blank["reason"]
-        assert not stats["derived_quarters_original_basis"] and not stats["derived_quarters_residual"]
 
 
 def test_mktx_q4_2016_financing_original_basis():

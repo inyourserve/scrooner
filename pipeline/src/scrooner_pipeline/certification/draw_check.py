@@ -2652,6 +2652,8 @@ PERIOD_BADGES.update(
             ":original_basis",
             ":sibling_element",
             ":original_basis:sibling_element",
+            ":recast_basis",
+            ":recast_basis:sibling_element",
         )
     }
 )

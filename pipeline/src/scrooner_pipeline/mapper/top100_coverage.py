@@ -3928,6 +3928,11 @@ Q_SPAN_NAME = {1: "q1", 2: "6m", 3: "9m", 4: "fy"}
 # option (2) (Dhairya 2026-12-26, rule derived_quarter.same_vintage@4): a quarter derived from its ORIGINAL pair whose input
 # a later filing restates is badged derived:<ytd>-<prior>:original_basis; the evidence names the restating filing
 ORIGINAL_BASIS_SUFFIX = ":original_basis"
+# rule derived_quarter.same_vintage@5 (Dhairya 2026-12-26): a quarter derived from the NEXT year's filings' pair (both
+# inputs on the recast basis, decision 12) is badged derived:<ytd>-<prior>:recast_basis; the evidence names both filings
+RECAST_BASIS_SUFFIX = ":recast_basis"
+# an input filing whose period of report is at least this many days after the input's own end is a next-year comparative
+RECAST_MIN_DAYS = 300
 # a year-to-date print a later filing restates: (ticker-less) authoritative core.fact prints of the inputs' elements
 RESTATED_PRINTS_SQL = """
 select f.company_id, c.tag, p.start_date, p.end_date, f.value, fl.accession_number, fl.filing_date
@@ -4090,7 +4095,9 @@ def derived_quarter_parts(r: dict[str, Any]) -> tuple[str, str, str]:
     )  # a tag-library sibling the prior filing prints (prove_derived)
     parts = f"{tag}[{yq}q]={_num(ytd)}@{ya}; -{ptag}[{pq}q]={_num(prior)}@{pa}"
     badge = f"derived:{Q_SPAN_NAME[yq]}-{Q_SPAN_NAME[pq]}"
-    if r.get("_restated_in"):
+    if r.get("_recast_basis"):
+        badge += RECAST_BASIS_SUFFIX
+    elif r.get("_restated_in"):
         badge += ORIGINAL_BASIS_SUFFIX
     if ptag != tag:
         badge += SIBLING_ELEMENT_SUFFIX
@@ -4220,6 +4227,26 @@ def residual_of(
     )
 
 
+def recast_basis_of(
+    r: dict[str, Any], por: Mapping[str, date | None]
+) -> tuple[str, str] | None:
+    """(ytd accession, prior accession) when BOTH inputs of a derived quarter come from filings whose period of report
+    is at least RECAST_MIN_DAYS after the input's own end (the next year's 10-K and same-quarter 10-Q: the recast-basis
+    pair, derived_quarters.pick_recast_pair), else None. por: accession -> period of report. Pure."""
+    inp = ((r.get("_checks") or {}).get("components_sum") or {}).get("inputs") or {}
+    ya, pa = str(inp.get("ytd_accession") or ""), str(inp.get("prior_accession") or "")
+    yp, pp = por.get(ya), por.get(pa)
+    if not (ya and pa and yp and pp):
+        return None
+    q_end = date.fromisoformat(r["period_end"])
+    prior_end = date.fromisoformat(r["period_start"]) - timedelta(days=1)
+    if (yp - q_end).days >= RECAST_MIN_DAYS and (
+        pp - prior_end
+    ).days >= RECAST_MIN_DAYS:
+        return ya, pa
+    return None
+
+
 def attach_restated_inputs(conn: Any, rows: list[dict[str, Any]]) -> int:
     """Set r['_restated_in'] on every derived quarter row whose original-pair input a later filing restates (one batch
     read of authoritative core.fact prints, RESTATED_PRINTS_SQL, and of the inputs' filing dates). Returns the count."""
@@ -4250,18 +4277,24 @@ def attach_restated_inputs(conn: Any, rows: list[dict[str, Any]]) -> int:
         },
     ).fetchall():
         prints[(cid, tag, end)].append((start, Decimal(value), acc, fdate))
-    filed: dict[str, date | None] = {
-        a: d
-        for a, d in conn.execute(
-            "select accession_number, filing_date from core.filing where accession_number = any(%s)",
-            (sorted(a for a in accs if a),),
-        ).fetchall()
-    }
+    filed: dict[str, date | None] = {}
+    por: dict[str, date | None] = {}
+    for a, d, p in conn.execute(
+        "select accession_number, filing_date, period_of_report from core.filing where accession_number = any(%s)",
+        (sorted(a for a in accs if a),),
+    ).fetchall():
+        filed[a], por[a] = d, p
     from scrooner_pipeline.mapper import concept_discontinued
 
     n = 0
     details: list[tuple[dict[str, Any], tuple]] = []
     for r in want:
+        rb = recast_basis_of(r, por)
+        if rb:
+            r["_recast_basis"] = (
+                rb  # the next year's pair: decision 12 chose it, no original-basis residual applies
+            )
+            continue
         got = restated_input_detail(r, prints, filed)
         if got:
             r["_restated_in"] = (got[0], got[1])
@@ -4322,6 +4355,11 @@ def quarter_badge(
             what, acc = r["_restated_in"]
             r["_shown_evidence"] += (
                 f"; original basis: {what} restated in {acc}; residual: {r['_residual'][1]}"
+            )
+        if r.get("_recast_basis"):
+            ya, pa = r["_recast_basis"]
+            r["_shown_evidence"] += (
+                f"; recast basis: both inputs from the next year's filings ({ya}, {pa})"
             )
         if badge.endswith(SIBLING_ELEMENT_SUFFIX):
             inp = r["_checks"]["components_sum"]["inputs"]

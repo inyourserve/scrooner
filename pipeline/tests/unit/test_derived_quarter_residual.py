@@ -16,6 +16,12 @@ undivided (whole company) figures.
   Revenue 2019: 9M 34,972, FY 46,840 original; FY 39,121 continuing (no discontinued revenue line read).
   Capex 2020: Q1 986 (-20-000009); 6M 1,654 (-20-000026) / 1,553 continuing (-21-000028); 9M 3,170 (-20-000030) /
   2,998 (-21-000032); FY 4,684 (-21-000004) / 4,429 (-22-000003).
+  Revenue 2020 (core.fact, DATA-INFERRED): 9M 35,479 (-20-000030) / 30,570 continuing (-21-000032, authoritative);
+  FY 47,994 (-21-000004) / 41,518 continuing (-22-000003; authoritative copy 0001628280-23-005061).
+
+Rule derived_quarter.same_vintage@5 (Dhairya 2026-12-26): when the residual does not verify, the quarter falls back to
+the single-vintage pair of the next year's filings (FY from the next 10-K, YTD from the next year's same-quarter 10-Q,
+both on the recast basis, decision 12's guard), badged recast_basis; it is hidden only when no such pair exists.
 """
 
 from __future__ import annotations
@@ -105,7 +111,12 @@ PRINTS = {
         P20["M9"]: ([("m9_20", 3170), ("m9_21", 2998)], 2998),
         P20["FY"]: ([("k_20", 4684), ("k_21", 4429)], 4429),
     },
-    REV: {P19["M9"]: ([("m9_19", 34972)], 34972), P19["FY"]: ([("k_19", 46840), ("k_21", 39121)], 39121)},
+    REV: {
+        P19["M9"]: ([("m9_19", 34972)], 34972),
+        P19["FY"]: ([("k_19", 46840), ("k_21", 39121)], 39121),
+        P20["M9"]: ([("m9_20", 35479), ("m9_21", 30570)], 30570),
+        P20["FY"]: ([("k_20", 47994), ("k_21", 41518)], 41518),
+    },
 }
 # the stated discontinued amounts (authoritative core.fact of the tag-library elements, -22-000003 R9)
 STATED = {
@@ -194,10 +205,75 @@ def test_mrk_capex_and_revenue_q4_2019_on_the_original_basis_are_held_no_stated_
 
 def test_mrk_capex_2020_mixed_bases_are_never_summed_into_a_shown_year():
     """2020 capex: Q2 668, Q3 1,516 and Q4 1,514 on the original basis (sum with Q1 986 = 4,684, the original FY) beside a
-    served continuing FY 4,429: every badged quarter is checked and held (residuals 101 / 172 / 255, none stated)."""
-    got, held, _, _ = _run((CAPEX,))
-    for q in ("Q2", "Q3", "Q4"):
-        assert held[(CAPEX, P20[q])] == dq.RESIDUAL_REASON and (CAPEX, P20[q]) not in got
+    served continuing FY 4,429: every badged quarter is checked (residuals 101 / 172 / 255, none stated) and never
+    shown. Q3 and Q4 fall back to the next year's continuing pairs (9M 2,998 - 6M 1,553 = 1,445; FY 4,429 - 9M 2,998 =
+    1,431), badged recast_basis; Q2 has no continuing Q1 2020 print in the fixture: hidden."""
+    got, held, stats, _ = _run((CAPEX,))
+    assert held[(CAPEX, P20["Q2"])] == dq.RESIDUAL_REASON and (CAPEX, P20["Q2"]) not in got
+    for q, v, accs in (("Q3", 1445, ("m9_21", "h1_21")), ("Q4", 1431, ("k_21", "m9_21"))):
+        c = got[(CAPEX, P20[q])]
+        assert c["value"] == Decimal(v) * M and c["_recast_basis"] == tuple(ACC[k] for k in accs)
+        assert (CAPEX, P20[q]) not in held and not c.get("_original_basis")
+    assert all(got[(CAPEX, P20[q])]["value"] not in (Decimal(1516) * M, Decimal(1514) * M) for q in ("Q3", "Q4"))
+
+
+def test_mrk_revenue_q4_2020_falls_back_to_the_recast_basis_pair():
+    """Revenue Q4 2020 on the original basis = 47,994 - 35,479 = 12,515, the FY restated in the FY2021 10-K
+    (-22-000003, the Organon spin-off). Residual 47,994 - 41,518 = 6,476: revenue has no stated discontinued line, so it
+    does not verify. Rule @5: the next year's pair, both on the continuing basis: FY2021 10-K 41,518 - Q3 2021 10-Q
+    30,570 = 10,948, badged recast_basis; never 12,515 and never the mix 41,518 - 35,479 = 6,039."""
+    got, held, stats, _ = _run((REV,))
+    q4 = got[(REV, P20["Q4"])]
+    assert q4["value"] == Decimal(10948) * M and (REV, P20["Q4"]) not in held
+    assert q4["_recast_basis"] == (ACC["k_21"], ACC["m9_21"]) == q4["_vintage_accessions"]
+    assert q4["_vintage_basis"] == "next_year_comparative_pair"
+    assert not q4.get("_original_basis") and not q4.get("_residual_note") and "_fallback" not in q4
+    assert q4["serve_note"].startswith(
+        f"{dq.LABEL}: FY {41518 * M} ({ACC['k_21']}) - M9 {30570 * M} ({ACC['m9_21']})"
+    )
+    assert f"{dq.RECAST_BASIS}: the original basis (FY restated in {ACC['k_21']}) did not verify" in q4["serve_note"]
+    assert "leaves 6476000000" in q4["serve_note"]
+    assert {(r["canonical_concept_id"], r["period_id"]) for r in stats["derived_quarters_recast_basis"]} == {
+        (REV, P20["Q4"])
+    }
+    # 2019 has no next-year recast pair (the FY2020 10-K and Q3 2020 10-Q print the whole company): still hidden
+    assert held[(REV, P19["Q4"])] == dq.RESIDUAL_REASON and (REV, P19["Q4"]) not in got
+
+
+def test_mrk_revenue_q4_2020_is_hidden_when_decision_12_guards_the_pair_or_no_pair_exists():
+    """No single-vintage pair, no quarter: without the Q3 2021 10-Q's comparative, or with an amendment of the FY2021
+    10-K filed between the two inputs (decision 12's recast_between), Q4 2020 is hidden, reason code shown."""
+    saved = PRINTS[REV][P20["M9"]], PRINTS[REV][P20["FY"]]
+    try:
+        PRINTS[REV][P20["M9"]] = ([("m9_20", 35479)], 30570)
+        got, held, _, _ = _run((REV,))
+        assert (REV, P20["Q4"]) not in got and held[(REV, P20["Q4"])] == dq.RESIDUAL_REASON
+        # the fallback is only for a residual that fails: served on the original basis (residual 0), the original pair
+        # 47,994 - 35,479 = 12,515 stays, badged original_basis, though a recast pair exists
+        PRINTS[REV][P20["M9"]] = (saved[0][0], 35479)
+        PRINTS[REV][P20["FY"]] = (saved[1][0], 47994)
+        got, held, stats, _ = _run((REV,))
+        q4 = got[(REV, P20["Q4"])]
+        assert q4["value"] == Decimal(12515) * M and q4["_original_basis"] == ("FY", ACC["k_21"])
+        assert not q4.get("_recast_basis") and not stats["derived_quarters_recast_basis"]
+    finally:
+        PRINTS[REV][P20["M9"]], PRINTS[REV][P20["FY"]] = saved
+    fb = dq.pick_recast_pair(
+        [_copy("k_20", 47994, 1), _copy("k_21", 41518, 2)],
+        [_copy("m9_20", 35479, 3), _copy("m9_21", 30570, 4)],
+        D(2020, 12, 31),
+        D(2020, 9, 30),
+    )
+    assert fb.pair is not None and (fb.big.accession, fb.small.accession) == (ACC["k_21"], ACC["m9_21"])
+    amend = dq.Filing("0000310158-21-000099", "10-K/A", D(2021, 12, 1), D(2020, 12, 31))
+    fb = dq.pick_recast_pair(
+        [_copy("k_20", 47994, 1), _copy("k_21", 41518, 2)],
+        [_copy("m9_20", 35479, 3), _copy("m9_21", 30570, 4)],
+        D(2020, 12, 31),
+        D(2020, 9, 30),
+        [amend],
+    )
+    assert fb.pair is None and fb.reason == dq.HOLD_REASON
 
 
 def test_the_quarter_sum_catches_a_tile_the_per_input_check_passes():

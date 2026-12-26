@@ -3845,6 +3845,8 @@ QUARTER_ORIGINAL_BASIS_BADGES = tuple(
         ":original_basis",
         ":sibling_element",
         ":original_basis:sibling_element",
+        ":recast_basis",
+        ":recast_basis:sibling_element",
     )
 )
 

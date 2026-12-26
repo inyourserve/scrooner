@@ -134,13 +134,16 @@ def test_an_original_basis_quarter_badge_is_accepted_and_checked_on_its_inputs()
     and draws the same two inputs (draw_check.PERIOD_BADGES); any other suffix stays a FAIL."""
     parts = dc.parse_quarter_parts(Q_PARTS)
     for b in ("derived:fy-9m:original_basis", "derived:9m-6m:original_basis", "derived:6m-q1:original_basis",
-              "derived:fy-9m:sibling_element", "derived:fy-9m:original_basis:sibling_element"):  # fmt: skip
+              "derived:fy-9m:sibling_element", "derived:fy-9m:original_basis:sibling_element",
+              "derived:fy-9m:recast_basis", "derived:9m-6m:recast_basis",
+              "derived:fy-9m:recast_basis:sibling_element"):  # fmt: skip
         assert dc.check_badges([_cell(badge=b, parts=parts, r_page="")]) == []
         assert dck.PERIOD_BADGES[b] == dck.PERIOD_BADGES[":".join(b.split(":")[:2])]
     c = _cell(badge="derived:fy-9m:original_basis", parts=parts, r_page="")
     assert dck.check_cell(c, _filing()).outcome == dck.AUTO_MATCH
     for b in ("derived:fy-9m:restated", "derived:fy-9m:original", "derived:fy-6m:original_basis",
-              "derived:fy-9m:sibling_element:original_basis", "derived:fy-9m:sibling"):  # fmt: skip
+              "derived:fy-9m:sibling_element:original_basis", "derived:fy-9m:sibling",
+              "derived:fy-9m:recast", "derived:fy-9m:recast_basis:original_basis"):  # fmt: skip
         out = dc.check_badges([_cell(badge=b, parts=parts, r_page="")])
         assert [f.severity for f in out] == ["FAIL"] and "derived quarter badge" in out[0].detail
         assert b not in dck.PERIOD_BADGES

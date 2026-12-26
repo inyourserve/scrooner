@@ -582,3 +582,29 @@ def test_quarter_instant_never_takes_a_year_end_key():
     assert not t100.quarter_instant_cell(
         q2, {"2024-03-30"}
     )  # an FY instant already holds that date
+
+
+NK = "0000000001-25-000010"  # the NEXT year's 10-K (period of report 2025-09-27), printing FY2024 as a comparative
+NQ3 = "0000000001-25-000008"  # the next year's 10-Q of 9M FY2025 (2025-06-28), printing 9M FY2024
+
+
+def test_a_recast_basis_quarter_is_badged_and_names_both_next_year_filings():
+    """Rule derived_quarter.same_vintage@5 (Dhairya 2026-12-26): a quarter whose two inputs both come from the next
+    year's filings (period of report a year after each input's end) is the recast-basis pair, badged
+    derived:<ytd>-<prior>:recast_basis; its evidence names both filings. No original-basis residual is asked of it.
+    Inputs from the year's own filings, or only one input from the next year, are not recast basis."""
+    por = {NK: date(2025, 9, 27), NQ3: date(2025, 6, 28), K: date(2024, 9, 28), Q3: date(2024, 6, 29)}
+    r = _q(_checks=_derived_checks(ya=NK, pa=NQ3))
+    assert t100.recast_basis_of(r, por) == (NK, NQ3)
+    assert t100.recast_basis_of(_q(_checks=_derived_checks()), por) is None
+    assert t100.recast_basis_of(_q(_checks=_derived_checks(ya=NK)), por) is None
+    assert t100.recast_basis_of(_q(_checks=_derived_checks(ya=NK, pa=NQ3)), {NK: date(2025, 9, 27)}) is None
+    q4 = _q(_checks=_derived_checks(ya=NK, pa=NQ3), _recast_basis=(NK, NQ3))
+    t100.apply_quarter_display([q4], [])
+    assert (q4["display"], q4["badge"]) == (t100.SHOWN_VALUE, "derived:fy-9m:recast_basis")
+    assert q4["_shown_evidence"] == (
+        f"parts: {q4['parts']}; recast basis: both inputs from the next year's filings ({NK}, {NQ3})"
+    )
+    rows = cds.state_rows([q4], [], "run", "v")
+    i = {c: k for k, c in enumerate(cds.COLUMNS + cds.BADGE_COLUMNS)}
+    assert rows[0][i["badge"]] == "derived:fy-9m:recast_basis"

@@ -41,7 +41,11 @@ Residual-verified quarter-sum check (@4, founder ruling 2026-12-26, option (2)):
 residual note only when (1) each input's original print minus the served figure of that period, and (2) when the served
 quarters tile a served fiscal year, their sum minus the served FY, is zero or equals a discontinued amount the filings
 state (an authoritative core.fact print of the data point's tag-library element, concept-discontinued.csv). Badged
-quarters are never skipped. Otherwise the quarter is held "not yet verified" (original_basis_residual_unverified).
+quarters are never skipped. Otherwise (@5, Dhairya 2026-12-26) the quarter falls back to the single-vintage recast pair
+(pick_recast_pair: the next year's filings, both inputs on the recast basis, decision 12's guard), badged recast_basis
+(`_recast_basis`); this covers discontinued-operations and other recasts (segment or accounting-change re-presentation:
+MKTX, PGR, OXY) alike. Only when no such pair exists is it held "not yet verified" (original_basis_residual_unverified).
+A quarter never mixes vintages inside one derivation.
 """
 
 from __future__ import annotations
@@ -63,7 +67,7 @@ from scrooner_pipeline.proof.prove import (
 )
 
 LABEL = "derived_quarter"
-RULE_ID = "derived_quarter.same_vintage@4"
+RULE_ID = "derived_quarter.same_vintage@5"
 HOLD_REASON = "mixed_vintage_inputs"
 RECAST_REASON = "recast_basis_unavailable"
 NO_AUTH_REASON = "no_authoritative_input"
@@ -86,6 +90,9 @@ TENQ_ERA_SLACK = timedelta(days=370)
 # residual note only when the residual is zero or equals a stated discontinued amount; else held "not yet verified"
 RESIDUAL_REASON = "original_basis_residual_unverified"
 RESIDUAL_NOTE = "residual"
+# the fallback when an original-basis quarter's residual does not verify (Dhairya 2026-12-26): the next year's filings'
+# pair, both inputs on the recast basis, under decision 12's guard (recast_between); badged recast basis
+RECAST_BASIS = "recast_basis"
 # a quarter tiles its fiscal year when its window lies inside the year's, give or take this (52/53-week years)
 TILE_GAP_DAYS = 7
 # rounding: a print's unit is read from its trailing zeros, capped at a million (statements print in thousands/millions)
@@ -245,6 +252,11 @@ def residual_check(
     refused: list[dict] = []
     for c in new:
         key = (c["canonical_concept_id"], c["period_id"])
+        if key in bad and c.get("_fallback"):
+            fbc = c["_fallback"]
+            fbc["serve_note"] += f" ({bad[key]})"
+            kept.append(fbc)
+            continue
         if key in bad:
             refused.append(
                 {
@@ -256,6 +268,7 @@ def residual_check(
                 }
             )
             continue
+        c.pop("_fallback", None)
         if c.get("_original_basis"):
             note = "; ".join(notes.get(key) or ["0"])
             c["_residual_note"] = note
@@ -456,10 +469,7 @@ def pick_pair(
     a1 = _own_period([c for c in pb if not c.own_print], big_end, 1)
     b1 = _own_period([c for c in ps if not c.own_print], small_end, 1)
     if a1 is not None and b1 is not None:
-        why = recast_between(a1, b1, wit_big, wit_small, big_end, filings)
-        if why is None:
-            return Pick(a1, b1, "next_year_comparative_pair")
-        return Pick(reason=HOLD_REASON, detail=why)
+        return pick_recast_pair(big, small, big_end, small_end, filings)
     parts = []
     for name, own, nxt, cs in (("minuend", a, a1, pb), ("subtrahend", b, b1, ps)):
         if own is not None:
@@ -476,6 +486,34 @@ def pick_pair(
                 f"the {name} is printed only in {first.form} {first.accession}"
             )
     return Pick(reason=RECAST_REASON, detail="; ".join(parts))
+
+
+def pick_recast_pair(
+    big: list[Copy],
+    small: list[Copy],
+    big_end: date,
+    small_end: date,
+    filings: tuple[Filing, ...] | list[Filing] = (),
+) -> Pick:
+    """Rule 3 alone (pure): the next year's filings' pair, both inputs on the recast basis (the next 10-K's prior-year
+    column, the next year's same-quarter 10-Q's prior-year year-to-date column), under decision 12's guard
+    (recast_between: no amendment, recast 8-K or restating print between the two filings). pick_pair's rule 3, and
+    the fallback of an original-basis quarter whose residual does not verify. Refusal: RECAST_REASON (no such pair)
+    or HOLD_REASON (the guard)."""
+    big = [c for c in big if c.trusted]
+    small = [c for c in small if c.trusted]
+    wit_big = [c for c in big if not c.own_print]
+    wit_small = [c for c in small if not c.own_print]
+    a1 = _own_period([c for c in wit_big if c.periodic], big_end, 1)
+    b1 = _own_period([c for c in wit_small if c.periodic], small_end, 1)
+    if a1 is None or b1 is None:
+        return Pick(
+            reason=RECAST_REASON, detail="no next-year pair on the recast basis"
+        )
+    why = recast_between(a1, b1, wit_big, wit_small, big_end, filings)
+    if why is not None:
+        return Pick(reason=HOLD_REASON, detail=why)
+    return Pick(a1, b1, "next_year_comparative_pair")
 
 
 def _base(name: str) -> str:
@@ -624,21 +662,17 @@ def derive_quarters(
                 continue
             if _span(*periods[target][:2]) != "Q1":
                 continue
-            pick = pick_pair(
-                [
-                    c
-                    for c in copies.get((cid, a["period_id"]), [])
-                    if not c.sibling or c.value == Decimal(a["value"])
-                ],
-                [
-                    c
-                    for c in copies.get((cid, b["period_id"]), [])
-                    if not c.sibling or c.value == Decimal(b["value"])
-                ],
-                a_end,
-                b_end,
-                filings,
-            )
+            big_copies = [
+                c
+                for c in copies.get((cid, a["period_id"]), [])
+                if not c.sibling or c.value == Decimal(a["value"])
+            ]
+            small_copies = [
+                c
+                for c in copies.get((cid, b["period_id"]), [])
+                if not c.sibling or c.value == Decimal(b["value"])
+            ]
+            pick = pick_pair(big_copies, small_copies, a_end, b_end, filings)
             if pick.reason:
                 refuse(cid, target, pick.reason, pick.detail, a, b)
                 continue
@@ -702,6 +736,59 @@ def derive_quarters(
                 cell["serve_note"] += (
                     f"; {ORIGINAL_BASIS}: {what} restated in {pick.restated_in}"
                 )
+                # the single-vintage fallback, used only when this quarter's residual does not verify
+                fb = pick_recast_pair(big_copies, small_copies, a_end, b_end, filings)
+                fa, fbs = fb.big, fb.small
+                if (
+                    fb.pair is not None
+                    and fa is not None
+                    and fbs is not None
+                    and not any(
+                        line_mismatch(
+                            c,
+                            Decimal(x["value"]),
+                            served_tags.get((cid, x["period_id"])),
+                            lt,
+                        )
+                        for c, x in ((fa, a), (fbs, b))
+                    )
+                ):
+                    cell["_fallback"] = {
+                        **{
+                            k: v
+                            for k, v in cell.items()
+                            if k not in ("_original_basis", "_fallback")
+                        },
+                        "value": fa.value - fbs.value,
+                        "source_fact_ids": sorted(set(fa.fact_ids) | set(fbs.fact_ids)),
+                        "source_value_ids": sorted(
+                            set(fa.value_ids) | set(fbs.value_ids)
+                        ),
+                        "serve_note": (
+                            f"{LABEL}: {big} {fa.value} ({fa.accession}) - {small} {fbs.value} ({fbs.accession}),"
+                            f" one vintage: {fb.basis} ({RULE_ID}; accessions {fa.accession}, {fbs.accession});"
+                            f" {RECAST_BASIS}: the original basis ({what} restated in {pick.restated_in}) did not"
+                            " verify"
+                        ),
+                        "_vintage_basis": fb.basis,
+                        "_vintage_accessions": (fa.accession, fbs.accession),
+                        "_recast_basis": (fa.accession, fbs.accession),
+                        "_inputs": (
+                            (a["period_id"], Decimal(str(a["value"])), fa.value),
+                            (b["period_id"], Decimal(str(b["value"])), fbs.value),
+                        ),
+                    }
+                    fsib = [
+                        (span_name(sp), c.tag, c.accession)
+                        for sp, c in ((big, fa), (small, fbs))
+                        if c.sibling
+                    ]
+                    if fsib:
+                        cell["_fallback"]["_sibling_element"] = fsib[0]
+                        cell["_fallback"]["serve_note"] += "; " + "; ".join(
+                            f"{SIBLING_ELEMENT}: {w} printed as {t} in {acc}"
+                            for w, t, acc in fsib
+                        )
             sib = [
                 (span_name(sp), c.tag, c.accession)
                 for sp, c in ((big, ca), (small, cb))
@@ -767,6 +854,15 @@ def add_derived_quarters(
         }
         for c in new
         if c.get("_original_basis")
+    ]
+    stats["derived_quarters_recast_basis"] = [
+        {
+            "canonical_concept_id": c["canonical_concept_id"],
+            "period_id": c["period_id"],
+            "accessions": c["_recast_basis"],
+        }
+        for c in new
+        if c.get("_recast_basis")
     ]
     stats["derived_quarters_residual"] = [
         {
