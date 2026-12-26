@@ -10,8 +10,7 @@ name: FSN load missing filings (EDGAR increment, CIK list)
 #   apply=true:            PRODUCTION WRITE to fsn.*; dispatch only on the founder's typed go-ahead.
 # Queue: the manual-db-jobs group (never beside top100-flow, cells-load, cells-proof). The guard
 # (scripts/ci/heavy_job_guard.sh) treats this workflow as an FSN write: the top-100 flow, refresh, sanity and the
-# other heavy jobs wait for it, and pipeline-fsn-write.yml refuses to start beside it. It waits for a running
-# pipeline-fsn-write.yml itself.
+# other heavy jobs wait for it.
 on:
   workflow_dispatch:
     inputs:

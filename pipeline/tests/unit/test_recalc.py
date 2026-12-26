@@ -274,7 +274,7 @@ RECALC = "pipeline-recalc.yml.in_progress"
             {"pipeline-orchestrator-reprove.yml.in_progress": "1 in_progress u"},
             False,
         ),
-        (1, {"pipeline-fsn-write.yml.in_progress": "1 in_progress u"}, False),
+        (1, {"pipeline-fsn-load-bulk.yml.in_progress": "1 in_progress u"}, False),
         (1, {"pipeline-refresh.yml.queued": "1 queued u"}, True),
         (2, {RECALC: "100 recalc proof dry-run slots=2"}, True),
         (3, {RECALC: "100 recalc proof dry-run slots=2"}, False),

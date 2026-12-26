@@ -46,9 +46,9 @@ Last full audit: [`GITHUB-INFRA-AUDIT-2026-11-16.md`](../../data-team/strategy/G
 | `pipeline-cells-proof.yml` | `scrooner-proof` over a company list | proof tables |
 | `pipeline-fsn-extract-predecessors.yml` | FSN extract for predecessor CIKs | Supabase Storage |
 
-### Retired 2026-11-16 (founder-approved cleanup)
+### Deleted 2026-12-26 (retired 2026-11-16, founder-approved)
 
-These are disabled: every root job is skipped unless the repository variable `ALLOW_RETIRED_WORKFLOWS` is `'true'`. The files will be deleted from 2026-11-23, provided nothing needed them during the week.
+Nothing needed them after they were disabled. Git history has the files.
 
 | File | Was |
 |---|---|
