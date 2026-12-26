@@ -94,7 +94,7 @@ def test_rare_2020_serves_with_its_finance_lease_and_is_held_without_it():
 def test_hymc_deferred_gain_on_a_royalty_sale_is_not_debt():
     r = _own('HYMC')   # 0001718405-24-000012 R3 + R22 (FILING-CHECKED): debt 2,330 + 142,617; perpetual royalty sale, deferred gain 29,839
     assert D(r['value']) == D('144947000') and 'DeferredGainOnSaleOfRoyalty' not in r['tags']
-    for lb in ('Deferred gain on sale of royalty', 'Gain on sale of royalty', 'Sale of royalty'):
+    for lb in ('Deferred gain on sale of royalty', 'Gain on sale of royalty', 'Sale of royalty', 'Deferred gain on royalty financing obligation'):
         assert not total_debt.royalty_sale_debt(lb, 'DeferredGainOnSaleOfRoyaltyNoncurrent'), lb
 
 
