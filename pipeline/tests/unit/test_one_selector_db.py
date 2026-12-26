@@ -133,11 +133,11 @@ def test_place_sql_places_amendments_as_the_python_selector(db):
         )
         got = dict(
             db.execute(
-                f"select x.accession, coalesce({expr}, x.accepted) from fsn.filing x where x.company_id = %s",
+                f"select x.accession, coalesce({expr}, {au.order_sql('x')}) from fsn.filing x where x.company_id = %s",
                 (company,),
             ).fetchall()
         )
-        assert {k: v.replace(tzinfo=None) for k, v in got.items()} == {
+        assert {k: au.stamp(tuple(v)) for k, v in got.items()} == {
             k: v[0] for k, v in place.items()
         }, name
 

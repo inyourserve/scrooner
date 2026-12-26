@@ -2157,7 +2157,12 @@ def one_cell_per_key(
             later = as_place(f) if f else ()
             return (
                 1 if _is_derived(c) else 0,
-                tuple(-(d - datetime.min).total_seconds() for d in later) or (0, 0),
+                tuple(
+                    -v
+                    for day, at in later
+                    for v in (day.toordinal(), (at - datetime.min).total_seconds())
+                )
+                or (0, 0, 0, 0),
                 0 if c.get("_structural_direct") else 1,
                 str(c.get("_accession") or "~"),
                 i,

@@ -74,10 +74,10 @@ def face_column_eligible(
 # X233 ruling as refined (Dhairya 2026-12-26, replaces "every amendment takes its original's place"): the order is per
 # FIGURE. A figure an amendment (10-K/A, 10-Q/A) repeats unchanged keeps the place of the version that first printed it
 # (the original filing: AIFC (ARCA) 10-Q/A for Q3 2017 repeats the Dec 2016 inventory the FY2017 10-K had recast); a
-# changed figure counts at the amendment's own acceptance time, not its filing date (HP equity 2022-10-31, 10-K/A); a
-# column labelled restated is never an unchanged repeat. "Unchanged" is against the version before it: the same element,
-# or, when that version does not print the element, any figure of its column (LFT FY2015 investing cash flow moved
-# between two elements).
+# changed figure counts at the amendment's own place (HP equity 2022-10-31, 10-K/A); a column labelled restated is
+# never an unchanged repeat. "Unchanged" is against the version before it: the same element, or, when that version does
+# not print the element, any figure of its column (LFT FY2015 investing cash flow moved between two elements). A place
+# is the filing date; the acceptance time only breaks a tie of equal filing dates (LFT: two 10-K/As of 2018-11-13).
 CUTOFF = time(17, 30)  # EDGAR's: a filing date without its acceptance time stands here
 
 
@@ -86,21 +86,36 @@ def original_form(form: str | None) -> str | None:
     return form[:-2] if form and form.endswith("/A") else None
 
 
-def stamp(order: Any) -> datetime:
-    """The acceptance time of an order key: a datetime, a (filing date, accepted epoch) pair of FaceIndex, or a filing
-    date alone (no acceptance time known)."""
+def stamp(order: Any) -> tuple[date, datetime]:
+    """(filing date, acceptance time) of an order key: that pair, a (filing date, accepted epoch) pair of FaceIndex, a
+    SQL order array, a datetime, or a filing date alone. The acceptance only breaks a tie of equal filing dates."""
     if isinstance(order, datetime):
-        return order.replace(tzinfo=None)
+        at = order.replace(tzinfo=None)
+        return at.date(), at
     if isinstance(order, date):
-        return datetime.combine(order, CUTOFF)
+        return order, datetime.combine(order, CUTOFF)
     filed, accepted = order
-    if accepted:
-        return datetime.fromtimestamp(accepted, timezone.utc).replace(tzinfo=None)
-    return datetime.combine(filed, CUTOFF)
+    if isinstance(filed, datetime):  # SQL order_sql array
+        return filed.date(), accepted
+    if not isinstance(accepted, datetime):
+        accepted = (
+            datetime.fromtimestamp(accepted, timezone.utc).replace(tzinfo=None)
+            if accepted
+            else datetime.combine(filed, CUTOFF)
+        )
+    return filed if filed != date.min else accepted.date(), accepted
+
+
+def order_sql(alias: str) -> str:
+    """stamp as SQL for a fsn.filing row: a comparable array [filing date, acceptance time]."""
+    return (
+        f"array[coalesce({alias}.filed, {alias}.accepted::date)::timestamp, "
+        f"{alias}.accepted at time zone 'UTC']"
+    )
 
 
 class Place(tuple):
-    """(acceptance time whose place is taken, the filing's own acceptance time)."""
+    """(the stamp whose place is taken, the filing's own stamp)."""
 
 
 def as_place(order: Any) -> Place:
@@ -199,33 +214,33 @@ def place_sql(alias: str, tag_ids: str, ddate: str, qtrs: str, dim: str = "0") -
     )
     original = (
         f"select o.id from fsn.filing o where o.company_id = {alias}.company_id and o.form = left({alias}.form, -2) "
-        f"and o.period = {alias}.period order by o.accepted limit 1"
+        f"and o.period = {alias}.period order by {order_sql('o')} limit 1"
     )
     versions = (
-        "select v.id, v.accepted, right(v.form, 2) <> '/A' as original, "
-        "lag(v.id) over (order by right(v.form, 2) = '/A', v.accepted) as prev from fsn.filing v "
+        f"select v.id, {order_sql('v')} as at, right(v.form, 2) <> '/A' as original, "
+        f"lag(v.id) over (order by right(v.form, 2) = '/A', {order_sql('v')}) as prev from fsn.filing v "
         f"where (v.id = ({original}) or (v.company_id = {alias}.company_id and v.form = {alias}.form "
-        f"and v.period = {alias}.period and v.accepted <= {alias}.accepted)) "
+        f"and v.period = {alias}.period and {order_sql('v')} <= {order_sql(alias)})) "
         "and (right(v.form, 2) <> '/A' and exists (select 1 from fsn.value x join fsn.line xl "
         f"on xl.filing_id = x.filing_id and xl.tag_id = x.tag_id where x.filing_id = v.id and x.dim_id = {dim} "
         f"and {column}) or exists (select 1 from fsn.value x where x.filing_id = v.id and {mine}))"
     )
     return (
-        f"(case when right({alias}.form, 2) <> '/A' then {alias}.accepted else (select case "
+        f"(case when right({alias}.form, 2) <> '/A' then {order_sql(alias)} else (select case "
         f"when not coalesce(bool_or(w.id = {alias}.id), false) then null "
-        f"when not bool_or(w.original) then {alias}.accepted "
-        "else coalesce(max(w.accepted) filter (where w.changed), min(w.accepted) filter (where w.original)) end "
+        f"when not bool_or(w.original) then {order_sql(alias)} "
+        "else coalesce(max(w.at) filter (where w.changed), min(w.at) filter (where w.original)) end "
         f"from (select s.*, not s.original and ({changed}) as changed from ({versions}) s) w) end)"
     )
 
 
-def original_accepted_sql(alias: str) -> str:
-    """The earliest acceptance a fsn.filing row's Place can take (its original's, else its own): the tag-free bound a
+def original_order_bound_sql(alias: str) -> str:
+    """The earliest stamp a fsn.filing row's Place can take (its original's, else its own): the tag-free bound a
     query prefilters later filings with before place_sql judges them per figure."""
     return (
-        f"coalesce((select min(o.accepted) from fsn.filing o where right({alias}.form, 2) = '/A' "
+        f"coalesce((select min({order_sql('o')}) from fsn.filing o where right({alias}.form, 2) = '/A' "
         f"and o.company_id = {alias}.company_id and o.form = left({alias}.form, -2) "
-        f"and o.period = {alias}.period), {alias}.accepted)"
+        f"and o.period = {alias}.period), {order_sql(alias)})"
     )
 
 
@@ -233,7 +248,8 @@ def place_row_sql(
     alias: str, tag_ids: str, ddate: str, qtrs: str, dim: str = "0"
 ) -> str:
     """The whole Place as a SQL row value, comparable with <, >."""
-    return f"row(coalesce({place_sql(alias, tag_ids, ddate, qtrs, dim)}, {alias}.accepted), {alias}.accepted)"
+    own = order_sql(alias)
+    return f"row(coalesce({place_sql(alias, tag_ids, ddate, qtrs, dim)}, {own}), {own})"
 
 
 # X237 ruling (Dhairya 2026-12-26, decision 12 precision): a later print that differs only within its own rounding
@@ -569,8 +585,8 @@ class FaceIndex:
             figures[acc] = fig
         return filing_places(filings, figures)
 
-    def order_of(self) -> dict[str, tuple[str, date | None, datetime]]:
-        """accession -> (form, period_of_report, acceptance time): the originals a caller's own copies need."""
+    def order_of(self) -> dict[str, tuple[str, date | None, tuple[date, datetime]]]:
+        """accession -> (form, period_of_report, stamp): the originals a caller's own copies need."""
         return {
             a: (f, por, stamp(order)) for a, (f, por, order) in self.filings.items()
         }
@@ -612,7 +628,7 @@ class FaceIndex:
         period_type: str,
         tags: list[str] | None = None,
     ) -> bool:
-        """X233 changed the choice for this column: the latest accepted print is an amendment that does not stand."""
+        """X233 changed the choice for this column: the latest print is an amendment that does not stand."""
         metas = self._column_filings(stmt, start, end, period_type)
         own = _latest_accession(metas, {a: as_place(m[2]) for a, m in metas.items()})
         return own != self.statement_filing(stmt, start, end, period_type, tags)
@@ -634,7 +650,7 @@ class FaceIndex:
 
 
 def _latest_accession(metas: dict[str, tuple], order: dict) -> str | None:
-    """The last in order (Place: accepted; an unchanged repeat in the original's place); ties to the lower accession."""
+    """The last in order (Place: accepted; an unchanged repeat in the original's place; filing date, then acceptance); ties to the lower accession."""
     if not metas:
         return None
     return max(metas, key=lambda a: (order[a], _neg(a)))

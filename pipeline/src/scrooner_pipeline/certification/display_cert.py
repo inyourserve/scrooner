@@ -49,7 +49,8 @@ from scrooner_pipeline.certification import draw_check as dck
 from scrooner_pipeline.certification import tag_equivalence as teq
 from scrooner_pipeline.common.authority import (
     calc_children_sql,
-    original_accepted_sql,
+    order_sql,
+    original_order_bound_sql,
     place_row_sql,
     place_sql,
     restated_label_sql,
@@ -859,7 +860,7 @@ FACE_ANCHOR_SQL = """exists (select 1 from fsn.value a join fsn.tag at on at.id 
             and coalesce(a.coreg, '') = '' and a.value is not null
             and at.tag = any(case when {q} = 0 then {inst} else {flow} end))"""
 # "Later" and the order of later filings are the shared selector's (common/authority.place_sql: per figure, an unchanged
-# repeat in an amendment keeps the original's place, a changed one counts at its acceptance). FACE_FILING_SQL is the
+# repeat in an amendment keeps the original's place, a changed one counts at its own filing date, acceptance breaking ties). FACE_FILING_SQL is the
 # face test of a later filing `lf`; the status view (pending migration 0156) and RESTATE_PRINTS_SQL add the order.
 FACE_FILING_SQL = (
     "lf.form ~ '^(10-K|10-Q|20-F|40-F)'\n  and "
@@ -868,7 +869,7 @@ FACE_FILING_SQL = (
     + FACE_ANCHOR_SQL
 )
 STATUS_VIEW_0156_HEADER = """-- 0156: the certificate status view reads the shared selector (common/authority, rules X233 and X237): a figure an
--- amendment repeats unchanged keeps the original's place, a changed one counts at the amendment's acceptance, and a later print that differs only within its own XBRL decimals is the
+-- amendment repeats unchanged keeps the original's place, a changed one counts at the amendment's own filing date (acceptance breaks ties), and a later print that differs only within its own XBRL decimals is the
 -- same value, not a restatement. The view is the 0152 text with authority.place_sql / same_print_sql in place (parity
 -- tests test_one_selector_db). Generated, not hand-edited. View only, changes no rows. Depends on 0152.
 -- ROLLBACK: re-apply the view statement of pending/0152_display_certificate_quarter_grain.sql.
@@ -904,7 +905,7 @@ def status_view_0156(sql_0152: str) -> str:
     )
     swap(
         "order by lf.accepted desc\n                    limit 1",
-        f"order by coalesce({place_sql('lf', *column)}, lf.accepted) desc, lf.accepted desc\n                    limit 1",
+        f"order by coalesce({place_sql('lf', *column)}, {order_sql('lf')}) desc, {order_sql('lf')} desc\n                    limit 1",
     )
     # the comparison: a single line brings its calc footing and label, a rebuilt sum the strict half unit
     tags = "in (select t3.id from fsn.tag t3 join jsonb_to_recordset(c.restate_keys) as k3(tag text) on k3.tag = t3.tag)"
@@ -971,8 +972,10 @@ with k as (
     select k.acc, k.ddate, k.qtrs, lf.id, lf.accession, lf.accepted
     from p as k join fsn.filing bf on bf.id = k.bf_id
     join fsn.filing lf on lf.company_id = bf.company_id and lf.id <> bf.id
-      and lf.accepted > """
-    + original_accepted_sql("bf")
+      and """
+    + order_sql("lf")
+    + " > "
+    + original_order_bound_sql("bf")
     + """
       and """
     + FACE_FILING_SQL.format(
@@ -989,7 +992,10 @@ select k.acc, k.tag, k.ddate::text, k.qtrs, lf.accession, lf.accepted, lv.value,
     + """ as calc_children,
        """
     + restated_label_sql("lf.id", "= any(k.tag_ids)")
-    + """ as restated_label
+    + """ as restated_label,
+       """
+    + order_sql("lf")
+    + """ as own_at
 from k join f as fx on fx.acc = k.acc and fx.ddate = k.ddate and fx.qtrs = k.qtrs
 join fsn.filing lf on lf.id = fx.id
 left join lateral (
@@ -1270,9 +1276,10 @@ def restate_decisions(
 
 
 def _print_order(row: tuple) -> tuple:
-    """A filing's place in the shared selector's order (RESTATE_PRINTS_SQL place_at, then accepted; place_at is null
-    where an amendment does not print the element)."""
-    return ((row[8] if len(row) > 8 else None) or row[5], row[5])
+    """A filing's place in the shared selector's order (RESTATE_PRINTS_SQL place_at, then own_at; place_at is null
+    where an amendment does not print the element). Short rows (bundles) carry the acceptance alone."""
+    own = row[11] if len(row) > 11 else row[5]
+    return ((row[8] if len(row) > 8 else None) or own, own)
 
 
 def _cell_order(prints: Iterable[tuple]) -> tuple:

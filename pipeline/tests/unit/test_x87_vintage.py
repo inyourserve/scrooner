@@ -42,7 +42,7 @@ def test_an_unchanged_repeat_in_an_amendment_keeps_the_originals_place_aifc():
     assert ix.statement_filing("BS", None, end, "instant") == "K17"
 
 
-def test_a_changed_figure_counts_at_the_amendments_acceptance():
+def test_a_changed_figure_counts_at_the_amendments_own_place():
     ix, end = _index(AIFC, AIFC_VALUES | {"QA": 1200000})
     assert ix.statement_filing("BS", None, end, "instant") == "QA"
 
@@ -107,6 +107,40 @@ def test_lft_fy2015_investing_cash_flow_across_two_elements():
     picked = ix.statement_filing("CF", start, end, "duration", [CONT, TOTAL])
     assert picked == "0001628280-18-014272"
     assert ix.figure(picked, [CONT], start, end, "duration").values[0][1] == 188071035
+
+
+def _day(filed, accepted):
+    return (filed, accepted.replace(tzinfo=timezone.utc).timestamp())
+
+
+def test_equal_filing_dates_are_ordered_by_acceptance_lft_2018_11_13():
+    # the two 10-K/As alone (no originals: each at its own place), both filed 2018-11-13. Ties of the key go to the
+    # lower accession, which is the earlier-accepted one: only the acceptance picks 188,071,035
+    p = filing_places(
+        {
+            a: (f, date(y, 12, 31), _day(at.date(), at))
+            for a, f, y, at, _t, _v in LFT[2:]
+        }
+    )
+    assert max(p, key=p.get) == "0001628280-18-014272"
+
+
+def test_acceptance_does_not_reorder_different_filing_dates():
+    p = filing_places(
+        {
+            "late": (
+                "10-K",
+                date(2017, 12, 31),
+                _day(date(2018, 3, 11), datetime(2018, 3, 1, 9)),
+            ),
+            "early": (
+                "10-Q",
+                date(2018, 3, 31),
+                _day(date(2018, 3, 10), datetime(2018, 3, 10, 9)),
+            ),
+        }
+    )
+    assert p["early"] < p["late"]
 
 
 def test_places_count_a_changed_figure_from_the_version_that_changed_it():
