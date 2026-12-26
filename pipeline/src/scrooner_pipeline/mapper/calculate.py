@@ -71,7 +71,7 @@ import structlog
 from scrooner_pipeline.common import usd_guard
 from scrooner_pipeline.common.errors import log_error, safe_rollback
 from scrooner_pipeline.mapper.served_inputs import metrics_to_keep
-from scrooner_pipeline.mapper import bs_anchor, rule_flags
+from scrooner_pipeline.mapper import bs_anchor, derived_vintage, rule_flags
 from scrooner_pipeline.mapper.rule_flags import DECISIONS, GuardDecision
 from scrooner_pipeline.common.rule_flags import rule_enabled
 from scrooner_pipeline.mapper import quick_ratio_evidence, shown_inputs, shown_source
@@ -386,6 +386,24 @@ def _record_w10_dry_run(
     )
 
 
+SOURCE_COLUMN_METRICS = frozenset(
+    {
+        "net_change_in_cash",
+        "fcf",
+        "fcf_margin",
+        "ocf_to_net_income",
+        "capex_pct_revenue",
+    }
+)
+
+
+def _source_holds(conn: psycopg.Connection, company_id: int) -> tuple[dict, dict]:
+    with conn.cursor() as cur:
+        cur.execute("select cik from core.company where id = %s", (company_id,))
+        row = cur.fetchone()
+    return derived_vintage.load(row[0]) if row else ({}, {})
+
+
 def calculate_for_company(
     conn: psycopg.Connection, company_id: int, targets: list[dict]
 ) -> dict:
@@ -401,6 +419,7 @@ def calculate_for_company(
 
     stats = {"computed": 0, "null": 0}
     rows: list[dict] = []
+    source_holds: tuple[dict, dict] | None = None
     inventory_rule_on = rule_enabled(quick_ratio_evidence.RULE_ID)
     inventory_ctx: quick_ratio_evidence.Context | None = None
 
@@ -577,6 +596,12 @@ def calculate_for_company(
                 )
                 if materials_reason is not None:
                     value, null_reason = None, materials_reason
+            if fiscal_period == "FY" and metric_name in SOURCE_COLUMN_METRICS:
+                if source_holds is None:
+                    source_holds = _source_holds(conn, company_id)
+                value, null_reason = derived_vintage.apply(
+                    metric_name, end, value, null_reason, *source_holds
+                )
             rows.append(
                 {
                     "company_id": company_id,

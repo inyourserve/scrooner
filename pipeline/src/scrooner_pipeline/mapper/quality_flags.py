@@ -34,7 +34,7 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.common import usd_guard
-from scrooner_pipeline.mapper import shown_source
+from scrooner_pipeline.mapper import derived_vintage, shown_source
 from scrooner_pipeline.common.errors import log_error, safe_rollback
 from scrooner_pipeline.mapper.served_inputs import metrics_to_keep
 
@@ -135,6 +135,10 @@ def calculate_quality_flags_for_company(
     all_years = sorted(set().union(*(facts[name].keys() for name in facts)))
 
     rows: list[dict] = []
+    with conn.cursor() as cur:
+        cur.execute("select cik from core.company where id = %s", (company_id,))
+        found = cur.fetchone()
+    source_holds = derived_vintage.load(found[0]) if found else ({}, {})
 
     # --- fcf_gt_net_income + zero_debt: one row per FY year ---
     for fy in all_years:
@@ -180,8 +184,13 @@ def calculate_quality_flags_for_company(
                         metric_ids["fcf_gt_net_income"],
                         start,
                         end,
-                        Decimal(1) if fcf > facts["net_income"][fy] else Decimal(0),
-                        None,
+                        *derived_vintage.apply(
+                            "fcf_gt_net_income",
+                            end,
+                            Decimal(1) if fcf > facts["net_income"][fy] else Decimal(0),
+                            None,
+                            *source_holds,
+                        ),
                     )
                 )
 

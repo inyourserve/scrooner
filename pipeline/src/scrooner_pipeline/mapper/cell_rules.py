@@ -974,6 +974,16 @@ def section_print_is_complete(
     total, cont, disc = SECTION_TOTALS[dp]
     if total in face_lines or disc in face_lines or cont not in face_lines:
         return False
+    return cash_tie(values, face_lines) is not None
+
+
+def cash_tie(
+    values: dict[str, Decimal], face_lines: dict[str, tuple[int, int]]
+) -> Decimal | None:
+    """The printed net change in cash of one column, when that column ties to it: the three section totals, FX, and any
+    other line printed on the same cash-flow statement between the last section total and the net-change line (ruling
+    2026-12-26, DBRG FY2015 "Cash held by investment entities consolidated"). values: element -> the column's one value
+    for the year. None: no net-change line, a section missing, or no tie."""
     change = next(
         (
             t
@@ -986,17 +996,21 @@ def section_print_is_complete(
         None,
     )
     if change is None:
-        return False
-    parts = []
+        return None
+    parts, used = [], []
     for t, c, d in SECTION_TOTALS.values():
         if t in face_lines and t in values:
             parts.append(values[t])
+            used.append(t)
         elif c in face_lines and c in values:
             parts.append(values[c])
+            used.append(c)
             if d in face_lines and d in values:
                 parts.append(values[d])
+                used.append(d)
         else:
-            return False
+            return None
+    fx = []
     if "ExcludingExchangeRateEffect" not in change:
         fx = [
             t
@@ -1008,9 +1022,30 @@ def section_print_is_complete(
             for t in fx
             if not t.endswith(("ContinuingOperations", "DiscontinuedOperations"))
         ]
-        parts += [values[t] for t in (whole or fx)]
-    unit = Decimal(10) ** min(_unit(v) for v in [*parts, values[change]] if v)
-    return abs(sum(parts) - values[change]) * 2 <= unit * len(parts)
+        fx = whole or fx
+        parts += [values[t] for t in fx]
+    report = face_lines[change][0]
+    last = max(
+        (face_lines[t][1] for t in used if face_lines[t][0] == report), default=None
+    )
+    between = [
+        values[t]
+        for t, (rep, line) in face_lines.items()
+        if last is not None
+        and rep == report
+        and last < line < face_lines[change][1]
+        and t in values
+        and t not in used
+        and not t.startswith("EffectOfExchangeRateOn")
+    ]
+    for extra in ([], between) if between else ([],):
+        printed = [v for v in [*parts, *extra, values[change]] if v]
+        unit = Decimal(10) ** min((_unit(v) for v in printed), default=0)
+        if abs(sum(parts) + sum(extra) - values[change]) * 2 <= unit * (
+            len(parts) + len(extra)
+        ):
+            return values[change]
+    return None
 
 
 def section_sum_is_printed(dp: str, nodes: str | None) -> bool:

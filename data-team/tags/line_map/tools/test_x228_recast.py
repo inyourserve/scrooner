@@ -6,13 +6,14 @@ Values and accessions are the real filings' (FILING-CHECKED, sec.gov R pages, 20
   PFE FY2015 total assets R4 of 0000078003-17-000014 167,381; FY2017 cfi 4,740; MRK FY2020 taxes R99 of 0001628280-23-005061 2,740
   LRCX FY2017 cfi R6 of 0000707549-19-000124 (2,052,829K); JNJ FY2015 cf_ap_change 287; MA FY2016 sbc 149"""
 import json, os, subprocess, sys
+from datetime import date
 from decimal import Decimal as D
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import resolve_all
-from scrooner_pipeline.mapper import cell_rules
+from scrooner_pipeline.mapper import cell_rules, derived_vintage
 from scrooner_pipeline.metrics import registry
 
 
@@ -451,3 +452,114 @@ def test_acceptance_time_never_reorders_filings_of_different_dates(fd16, fd17):
     comp = {'A16': f'{inv}|4|191297042|2015-12-31', 'A17': f'{inv}|4|188071035|2015-12-31'}
     r = resolve_all.apply_latest_print([mk(2015, 'OWN', '1'), mk(2016, 'A16', '2'), mk(2017, 'A17', '3')], comp, faces)[0]
     assert r['value'] == D(188071035) and r['accession'] == 'A17'
+
+
+# ---- Ritwik 2026-12-26 serve conditions: one column per year, derived holds, printed net change ----
+SEC3 = ('cfo', 'cash_flow_investing', 'cash_flow_financing')
+TOT = {d: cell_rules.SECTION_TOTALS[d][0] for d in SEC3}
+CNT = {d: cell_rules.SECTION_TOTALS[d][1] for d in SEC3}
+DIS = {d: cell_rules.SECTION_TOTALS[d][2] for d in SEC3}
+CHG = 'CashAndCashEquivalentsPeriodIncreaseDecrease'
+
+
+def _cell(dp, acc, value, tag, ticker='X', end='2014-12-31', **kw):
+    return dict(dict(cik='1', ticker=ticker, data_point=dp, period_end=end, accession=acc, status='mapped', value=str(value),
+                     tags=tag, nodes=f'{tag}={value} [R6.htm:1]', column='own', flags='', why=''), **kw)
+
+
+def _resolve_sections(rows, columns, faces, end):
+    comp = {a: '~'.join(f'{t}|4|{v}|{end}' for t, v in c.items()) for a, c in columns.items()}
+    before = {id(r): dict(r) for r in rows}
+    rows = resolve_all.apply_latest_print(rows, comp, faces)
+    return resolve_all.apply_one_column_sections(rows, before, comp, faces)
+
+
+def test_adc_the_precise_investing_total_moves_with_the_other_two_sections():
+    """ADC FY2014: own 10-K 0001144204-15-014605 (dollars), FY2016 10-K 0001144204-17-010652 (thousands, continuing lines)."""
+    own = {'cfo': 35095054, 'cash_flow_investing': -147697836, 'cash_flow_financing': 103465359}
+    later = {'cfo': 34951000, 'cash_flow_investing': -147698000, 'cash_flow_financing': 103609000}
+    rows = [_cell(d, 'OWN', own[d], TOT[d]) for d in SEC3] + [_cell(d, 'LATER', 1, TOT[d], end='2016-12-31') for d in SEC3]
+    column = {**{CNT[d]: later[d] for d in SEC3}, CHG: -9138000}
+    faces = [_cf('LATER', [(CNT['cfo'], 19, 1), (CNT['cash_flow_investing'], 25, 1), (CNT['cash_flow_financing'], 39, 1), (CHG, 40, 1)])]
+    out = _resolve_sections(rows, {'LATER': column}, faces, '2014-12-31')[:3]
+    assert [r['accession'] for r in out] == ['LATER'] * 3 and [D(r['value']) for r in out] == [D(later[d]) for d in SEC3]
+
+
+def test_ftft_2024_in_window_all_three_move_when_the_discontinued_line_has_no_figure_and_the_column_ties():
+    """FTFT FY2024, FY2025 10-K 0001213900-26-030833 R7: investing discontinued is printed with no FY2024 figure."""
+    end = '2024-12-31'
+    rows = [_cell('cfo', 'OWN', -11142927, TOT['cfo'], end=end), _cell('cash_flow_investing', 'OWN', -3694379, TOT['cash_flow_investing'], end=end),
+            _cell('cash_flow_financing', 'OWN', 2507171, TOT['cash_flow_financing'], end=end)]
+    rows += [_cell(d, 'LATER', 1, TOT[d], end='2025-12-31') for d in SEC3]
+    change = 'CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseIncludingExchangeRateEffect'
+    fx = 'EffectOfExchangeRateOnCashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsIncludingDisposalGroupAndDiscontinuedOperations'
+    column = {CNT['cfo']: -20434271, DIS['cfo']: 8567715, CNT['cash_flow_investing']: -1720443, CNT['cash_flow_financing']: 2478258,
+              fx: -141708, change: -11250449}
+    lines = [CNT['cfo'], DIS['cfo'], CNT['cash_flow_investing'], DIS['cash_flow_investing'], CNT['cash_flow_financing'], DIS['cash_flow_financing'], fx, change]
+    faces = [_cf('LATER', [(t, i, 1) for i, t in enumerate(lines)])]
+    out = _resolve_sections(rows, {'LATER': column}, faces, end)[:3]
+    assert [r['accession'] for r in out] == ['LATER'] * 3
+    assert [D(r['value']) for r in out] == [D(-11866556), D(-1720443), D(2478258)]
+
+
+def test_sdev_no_section_moves_when_the_later_column_lacks_one():
+    """SDEV FY2024: the FY2025 10-K 0001437749-26-009090 restates operating cash flow but states no investing figure."""
+    end = '2024-12-31'
+    own = {'cfo': -5183000, 'cash_flow_investing': 1064000, 'cash_flow_financing': 1500000}
+    rows = [_cell(d, 'OWN', own[d], TOT[d], end=end) for d in SEC3] + [_cell(d, 'LATER', 1, TOT[d], end='2025-12-31') for d in SEC3]
+    column = {TOT['cfo']: -7497000, TOT['cash_flow_financing']: 1499000}
+    faces = [_cf('LATER', [(TOT['cfo'], 35, 1), (TOT['cash_flow_financing'], 49, 1)])]
+    out = _resolve_sections(rows, {'LATER': column}, faces, end)[:3]
+    assert [r['accession'] for r in out] == ['OWN'] * 3 and [D(r['value']) for r in out] == [D(own[d]) for d in SEC3]
+
+
+# DBRG FY2015, 10-K 0001679688-18-000008 R10
+_HELD = 'CashHeldByInvestmentEntities'
+DBRG = {TOT['cfo']: 373126000, TOT['cash_flow_investing']: -1458814000, TOT['cash_flow_financing']: 1060674000,
+        _HELD: 75412000, _FX: -6480000, CHG: 43918000}
+DBRG_FACE = {t: (10, i) for i, t in enumerate(DBRG)}
+
+
+def test_dbrg_a_line_between_the_sections_and_the_net_change_is_part_of_the_tie():
+    values = {t: D(v) for t, v in DBRG.items()}
+    assert cell_rules.cash_tie(values, DBRG_FACE) == D(43918000)
+    assert cell_rules.cash_tie(values, {t: p for t, p in DBRG_FACE.items() if t != _HELD}) is None
+
+
+def _derived(rows, columns, faces=()):
+    comp = {a: '~'.join(f'{t}|4|{v}|2015-12-31' for t, v in c.items()) for a, c in columns.items()}
+    return resolve_all.apply_derived_holds(rows, comp, list(faces))
+
+
+def _flags(rows):
+    return {f for r in rows for f in r['flags'].split(';') if f}
+
+
+def test_dbrg_net_change_in_cash_serves_the_printed_line():
+    rows = [_cell(d, 'LATER', DBRG[TOT[d]], TOT[d], end='2015-12-31') for d in SEC3]
+    face = [_cf('LATER', [(t, i, 1) for i, t in enumerate(DBRG)])]
+    flags = _flags(_derived(rows, {'LATER': DBRG}, face))
+    assert 'printed_net_change=43918000|-25014000' in flags and not any(f.startswith('derived_hold:net_change') for f in flags)
+    holds, printed = derived_vintage.from_rows(rows)
+    end = date(2015, 12, 31)
+    assert derived_vintage.apply('net_change_in_cash', end, D(-25014000), None, holds, printed) == (D(43918000), None)
+    assert derived_vintage.apply('net_change_in_cash', end, D(1), None, holds, printed) == (D(1), None)   # other inputs: not this column
+
+
+def test_inputs_no_one_column_prints_are_held_and_a_column_that_prints_both_is_not():
+    cfo, capex = TOT['cfo'], 'PaymentsToAcquirePropertyPlantAndEquipment'
+    mixed = lambda: [_cell('cfo', 'LATER', 121000000, cfo, end='2015-12-31'), _cell('capex', 'OWN', 40000000, capex, end='2015-12-31')]
+    rows = mixed()
+    flags = _flags(_derived(rows, {'LATER': {cfo: 121000000, capex: 45000000}, 'OWN': {cfo: 103000000, capex: 40000000}}))
+    assert 'derived_hold:fcf:mixed_vintage_inputs' in flags
+    holds, printed = derived_vintage.from_rows(rows)
+    assert derived_vintage.apply('fcf', date(2015, 12, 31), D(81000000), None, holds, printed) == (None, 'not yet verified: mixed_vintage_inputs')
+    assert not _flags(_derived(mixed(), {'LATER': {cfo: 121000000, capex: 40000000}, 'OWN': {cfo: 103000000, capex: 40000000}}))
+
+
+def test_a_total_cfo_with_a_capex_line_without_its_discontinued_part_is_held():
+    """Doc 02 definition ruling 6: fcf is on one perimeter."""
+    cfo, capex = TOT['cfo'], 'PaymentsToAcquirePropertyPlantAndEquipment'
+    column = {cfo: 100, DIS['cfo']: 7, capex: 40}
+    rows = [_cell('cfo', 'A', 100, cfo, end='2015-12-31'), _cell('capex', 'A', 40, capex, end='2015-12-31')]
+    assert 'derived_hold:fcf:mixed_perimeter_inputs' in _flags(_derived(rows, {'A': column}))
