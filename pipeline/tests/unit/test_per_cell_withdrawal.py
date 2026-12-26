@@ -253,10 +253,11 @@ def test_uncovered_cells_are_listed_beside_a_withdrawal(tmp_path):
         # the filing check now calls the same number wrong: the certificate was wrong, not moved
         ({"display": dc.OPEN, "proof": "DISAGREE"}, False),
         ({"display": dc.OPEN, "proof": "DISAGREE", "value": D(2)}, True),
+        ({"hide_class": "never_reported"}, True),
     ],
 )
 def test_what_counts_as_changed(change, moved):
-    old = replace(_cell(0), badge="as_printed")
+    old = replace(_cell(0), badge="as_printed", hide_class="")
     assert bool(rc.changed_cells([old], [replace(old, **change)])) is moved
 
 
@@ -370,3 +371,46 @@ def test_a_company_passing_the_mechanical_checks_is_listed_for_a_request(tmp_pat
     result, _plan = _recheck(tmp_path, reg, exp)
     assert result.status == ("REGRESSION" if moved else "PASS")
     assert result.mechanical_pass is passes
+
+
+def _withdraw(tmp_path: Path, day: str, sha: str, plan: rc.Withdrawal) -> None:
+    d = tmp_path / "regressions"
+    d.mkdir(exist_ok=True)
+    (d / f"T-{day}.md").write_text(rc._entry("T", day, "**FAIL**", sha, "f" * 64, plan))
+
+
+@pytest.mark.parametrize(
+    "newer",
+    [
+        None,
+        rc.Withdrawal("cells", "cells_changed", "x", (("dp5", "2023-12-31", "FY"),)),
+        rc.Withdrawal("none", "uncovered_cells", "x"),
+    ],
+    ids=["one_file", "newer_cells_file", "newer_uncovered_file"],
+)
+def test_a_withdrawn_cell_that_reverted_is_still_censused(tmp_path, newer):
+    """The export equals the certified file again: only the regression files say which cells were withdrawn."""
+    _reg, exp, sha = _company(tmp_path, _rows(), _rows())
+    _withdraw(tmp_path, "2026-12-21", sha, rc.Withdrawal("cells", "cells_changed", "x", (KEY,)))
+    want = {("dp3", "2023")}
+    if newer is not None:
+        _withdraw(tmp_path, "2026-12-28", sha, newer)
+        want |= {(c[0], "2023") for c in newer.cells}
+    assert rc.recertification(tmp_path, exp, "T", tmp_path) == (sha, frozenset(want))
+
+
+@pytest.mark.parametrize("newer", [False, True])
+def test_a_whole_company_withdrawal_censuses_every_current_cell(tmp_path, newer):
+    _reg, exp, sha = _company(tmp_path, _rows(), _rows(21))
+    _withdraw(tmp_path, "2026-12-21", sha, rc.Withdrawal("company", "certified_cell_wrong", "x"))
+    if newer:  # a later uncovered-only file does not shrink it
+        _withdraw(tmp_path, "2026-12-28", sha, rc.Withdrawal("none", "uncovered_cells", "x"))
+    previous, census = rc.recertification(tmp_path, exp, "T", tmp_path)
+    assert previous == sha and census == {(f"dp{i}", "2023") for i in range(21)}
+
+
+def test_the_files_of_a_replaced_certificate_do_not_count(tmp_path):
+    _reg, exp, sha = _company(tmp_path, _rows(), _rows())
+    _withdraw(tmp_path, "2026-12-14", "0" * 64, rc.Withdrawal("company", "certified_cell_wrong", "x"))
+    _withdraw(tmp_path, "2026-12-21", sha, rc.Withdrawal("cells", "cells_changed", "x", (KEY,)))
+    assert rc.recertification(tmp_path, exp, "T", tmp_path) == (sha, frozenset({("dp3", "2023")}))

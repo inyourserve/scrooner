@@ -175,18 +175,26 @@ def recertification(
 ) -> tuple[str, frozenset[tuple[str, str]]] | None:
     """Condition C: (previous coverage sha, the keys of `coverage` to census) when the company has a regression file and
     no later PASS of another sha replaced that certificate; else None. The census is every withdrawn cell and every cell
-    of the new coverage that differs from the certified one; after a whole-company withdrawal whose certified file
-    cannot be read, every cell."""
+    of the new coverage that differs from the certified one. Every regression file of that certificate counts, so a
+    withdrawn cell that has since reverted to its certified value is still censused; after any whole-company withdrawal
+    (every certified cell is withdrawn) it is every cell of the new coverage."""
     files = sorted((approvals / "regressions").glob(f"{ticker}-????-??-??.md"))
     if not files:
         return None
     f = files[-1]
-    text = f.read_text(encoding="utf-8")
-    plan = eq.parse_withdrawal(
-        text
-    )  # None: written before per-cell withdrawal (whole company)
-    scope, listed_cells = (plan[0], plan[2]) if plan else ("company", [])
-    sha, day = eq.certified_sha(f, text), f.stem[len(ticker) + 1 :]
+    sha = eq.certified_sha(f, f.read_text(encoding="utf-8"))
+    day = f.stem[len(ticker) + 1 :]
+    company_wide, listed = False, set()
+    for g in files:
+        text = g.read_text(encoding="utf-8")
+        if eq.certified_sha(g, text) != sha:
+            continue  # an older, replaced certificate
+        # None: written before per-cell withdrawal (whole company)
+        plan = eq.parse_withdrawal(text)
+        if plan is None or plan[0] == "company":
+            company_wide = True
+        else:
+            listed |= set(plan[2])
     history = dc._read_rows(dc.history_path(approvals / "registry.csv"))
     if any(
         r["ticker"] == ticker
@@ -196,10 +204,10 @@ def recertification(
         for r in history
     ):
         return None
-    certified = certified_cells(approvals / "certificates", root, ticker, sha)
     current = dc.read_coverage(coverage)
-    if certified is None and scope == "company":
+    if company_wide:
         return sha, frozenset(c.key for c in current)
+    certified = certified_cells(approvals / "certificates", root, ticker, sha)
     if certified is None:
         raise ValueError(
             f"{ticker}: partly withdrawn, but the certified coverage {sha[:12]} cannot be read"
@@ -207,7 +215,6 @@ def recertification(
     keys = {c.key for c in changed_cells(certified, current)}
     before = {c.key for c in certified}
     keys |= {c.key for c in current if c.key not in before}  # a new cell is changed
-    listed = {tuple(x) for x in listed_cells}
     keys |= {
         c.key for c in current if (c.data_point, c.period_end, c.db_grain) in listed
     }

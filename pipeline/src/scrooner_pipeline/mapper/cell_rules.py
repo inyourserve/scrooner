@@ -715,6 +715,38 @@ def non_trade_receivable(label: str | None) -> bool:
     return bool(NON_TRADE_RECEIVABLE.search(label or ""))
 
 
+# X243: the reason of a D&A cell whose note fact nothing structural shows to cover the intangible amortization. The resolver
+# flags the row with it and the display gate (top100_coverage) shows the cell as not yet verified, never a number or a blank.
+X243_HOLD = "x243_no_structural_evidence"
+# X243 / D1: the D&A figure is a cash-flow line that names impairment or a write-down, and nothing in the filings shows the
+# long-lived impairment of that year was zero (a tagged zero or a filing read of the nil statement) or prints the D&A total
+# without it.
+X243_IMPAIRMENT = "da_impairment_in_line"
+# fail closed: whether the figure holds an impairment cannot be told (no cited filing or line, no operating cash-flow total, no
+# figure for the year, or another figure than the impairment-named line's).
+X243_UNVERIFIED = "x243_impairment_unverified"
+_DA_WORD = re.compile(r"(?i)depreciation|depletion|amorti[sz]ation")
+_IMPAIRMENT_WORD = re.compile(r"(?i)impair|write[- ]?(down|off)")
+_ASSET_WORD = re.compile(r"(?i)depreciation|depletion|intangible")
+_DEBT_WORD = re.compile(r"(?i)debt|financing|loan")
+
+
+def da_line_names_impairment(label: str | None, tag: str | None) -> bool:
+    """True for a D&A line whose printed label or element name also names impairment or a write-down."""
+    words = f"{label or ''} {tag or ''}"
+    # the amortization and write-off of debt costs is not a D&A line (WTI); one naming depreciation or intangibles always is
+    if _DEBT_WORD.search(words) and not _ASSET_WORD.search(words):
+        return False
+    return bool(_DA_WORD.search(words) and _IMPAIRMENT_WORD.search(words))
+
+
+X243_REASONS = {
+    X243_HOLD: "the filing structure does not show that this D&A figure holds the separately reported intangible amortization",
+    X243_IMPAIRMENT: "the filing's D&A line also names impairment or a write-down, and the filing does not show it was zero",
+    X243_UNVERIFIED: "it cannot be told from the filing whether this D&A figure holds an impairment or write-down",
+}
+
+
 # X242: a cash-flow change line led by trade receivables stays the cf_ar_change line when the only other thing it names is
 # interest or income tax (CQP 'Accounts and interest receivable', BCO '... accounts receivable and income taxes receivable',
 # STT '... accrued interest and fees receivable'). Brokerage and every other non-trade term still bar it.
