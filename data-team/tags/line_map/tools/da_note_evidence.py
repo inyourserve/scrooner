@@ -2,6 +2,8 @@
 are read from the filing's own linkbases: the labels the filer prints for the D&A element wherever it presents it, and the elements
 its calculation trees put under it. One JSON line per accession, appended; accessions already in the file are skipped.
   python3 da_note_evidence.py fetch filings.json ACCESSION[,ACCESSION...] [OUT.jsonl]     (env SEC_USER_AGENT)
+  python3 da_note_evidence.py impairments ACCESSION[,ACCESSION...]                      (env DATABASE_URL, read-only)
+resolve_all reads rules/cf_line_impairment.jsonl too (a D&A line that names impairment passes only if the filing shows none).
 resolve_all reads rules/da_note_evidence.jsonl (apply_da_note_check); a cell whose filing is not in it is not proven."""
 import json, os, re, sys, time
 import xml.etree.ElementTree as ET
@@ -13,6 +15,11 @@ import instance_evidence
 PATH = os.path.join(HERE, '..', 'rules', 'da_note_evidence.jsonl')
 DDA = 'DepreciationDepletionAndAmortization'
 XL = '{http://www.w3.org/1999/xlink}'
+IMPAIRMENT_PATH = os.path.join(HERE, '..', 'rules', 'cf_line_impairment.jsonl')
+# annual impairment / write-down facts of a filing, every dimension; D&A elements that name impairment are not impairment amounts
+IMPAIRMENT_SQL = """select t.tag, v.ddate, v.value from fsn.filing f join fsn.value v on v.filing_id = f.id join fsn.tag t on t.id = v.tag_id
+  where f.accession = %s and v.qtrs = 4 and v.value is not null
+    and t.tag ~* 'impair|write.?down|write.?off' and t.tag !~* 'depreci|amorti|deplet' order by 1, 2, 3"""
 
 
 def _concept(href):
@@ -78,6 +85,22 @@ def fetch(filings, accessions, out=PATH):
     return n
 
 
+def fetch_impairments(conn, accessions, out=IMPAIRMENT_PATH):
+    """Append one line per accession with its impairment facts (from the FSN store, read-only); known accessions are skipped."""
+    have = set(load_impairments(out))
+    for a in accessions:
+        if a in have: continue
+        facts = [[t, str(d), str(v)] for t, d, v in conn.execute(IMPAIRMENT_SQL, (a,)).fetchall()]
+        with open(out, 'a') as o: o.write(json.dumps(dict(acc=a, facts=facts)) + '\n')
+        print(a, len(facts), flush=True)
+
+
+def load_impairments(path=IMPAIRMENT_PATH):
+    """{accession: [[tag, end, value]]}; an accession that was never fetched is absent (nothing shown)."""
+    if not os.path.exists(path): return {}
+    return {r['acc']: r['facts'] for r in map(json.loads, open(path))}
+
+
 def load(path=PATH):
     """{accession: record} (errors skipped)."""
     if not os.path.exists(path): return {}
@@ -87,3 +110,8 @@ def load(path=PATH):
 if __name__ == '__main__':
     if sys.argv[1] == 'fetch':
         print(fetch(json.load(open(sys.argv[2])), sys.argv[3].split(','), *sys.argv[4:5]), 'fetched')
+    elif sys.argv[1] == 'impairments':   # impairments ACCESSION[,ACCESSION...]   (env DATABASE_URL)
+        import psycopg
+        with psycopg.connect(os.environ['DATABASE_URL'], autocommit=True, prepare_threshold=None) as c:
+            c.execute('set default_transaction_read_only = on'); c.execute("set statement_timeout = '110s'")
+            fetch_impairments(c, sys.argv[2].split(','))

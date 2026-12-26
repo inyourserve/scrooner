@@ -2668,32 +2668,34 @@ def load_resolver_steps(
 def load_x243_holds(
     resolver_dir: Path = RESOLVER_DIR,
     tickers: Collection[str] | None = None,
-) -> dict[tuple[str, str], list[date]]:
-    """(ticker, data_point) -> the period ends whose current resolver row is held as x243_no_structural_evidence. Such a row
-    carries no value, so load_resolver_steps never sees it."""
-    out: dict[tuple[str, str], list[date]] = defaultdict(list)
+) -> dict[tuple[str, str], list[tuple[date, str]]]:
+    """(ticker, data_point) -> (period end, hold code) of each current resolver row under an X243 hold (cell_rules.X243_REASONS).
+    Such a row carries no value, so load_resolver_steps never sees it."""
+    out: dict[tuple[str, str], list[tuple[date, str]]] = defaultdict(list)
     if not rf.resolver_files(resolver_dir):
         return out
     with rf.open_rows(resolver_dir, tickers) as rows:
         for r in rows:
-            if cr.X243_HOLD in (r.get("flags") or "").split(";"):
+            for code in cr.X243_REASONS.keys() & set((r.get("flags") or "").split(";")):
                 out[(r["ticker"], r["data_point"])].append(
-                    date.fromisoformat(r["period_end"])
+                    (date.fromisoformat(r["period_end"]), code)
                 )
     return out
 
 
 def attach_x243_holds(
-    rows: list[dict[str, Any]], holds: Mapping[tuple[str, str], list[date]]
+    rows: list[dict[str, Any]],
+    holds: Mapping[tuple[str, str], list[tuple[date, str]]],
 ) -> None:
     """Set `_x243_hold` on each cell of a held resolver row (exact end, else the FSN month-end rounding). Pure, in place."""
     for r in rows:
-        ends = holds.get((r["ticker"], r["data_point"]))
-        if not ends:
+        held = holds.get((r["ticker"], r["data_point"]))
+        if not held:
             continue
         end = date.fromisoformat(r["period_end"])
-        if any(e == end or fsn_end_matches(e, end) for e in ends):
-            r["_x243_hold"] = True
+        for e, code in held:
+            if e == end or fsn_end_matches(e, end):
+                r["_x243_hold"] = code
 
 
 def split_value_served(shown: Any, rebased: Any) -> bool:
@@ -3304,13 +3306,11 @@ def hold_redeemable_common(r: dict[str, Any]) -> None:
 def hold_x243(r: dict[str, Any]) -> None:
     """HOLD a cell flagged `_x243_hold`, whatever it holds: OPEN ("not yet verified") with the reason, never a number and never
     a bare blank. In place."""
-    if r.get("_x243_hold"):
+    code = r.get("_x243_hold")
+    if code:
         r["class"] = "HELD"
-        r["reason_code"] = cr.X243_HOLD
-        r["reason"] = (
-            "not yet verified: the filing structure does not show that this D&A figure holds the separately reported "
-            f"intangible amortization ({cr.X243_HOLD})"
-        )
+        r["reason_code"] = code
+        r["reason"] = f"not yet verified: {cr.X243_REASONS[code]} ({code})"
         r["_stated_zero"] = False
 
 

@@ -32,7 +32,9 @@ def _resolver(root):
 
 def test_a_held_cell_is_open_with_the_reason_whatever_it_held(tmp_path):
     holds = t100.load_x243_holds(_resolver(tmp_path))
-    assert holds == {("TST", "depreciation_and_amortization"): [date(2024, 12, 31)]}
+    assert holds == {
+        ("TST", "depreciation_and_amortization"): [(date(2024, 12, 31), "x243_no_structural_evidence")]
+    }
     for cls in ("PROVEN", "BLANK"):
         r = _cell(cls)
         t100.attach_x243_holds([r], holds)
@@ -45,6 +47,17 @@ def test_a_held_cell_is_open_with_the_reason_whatever_it_held(tmp_path):
         assert cell_display_state.open_reason(r).startswith(
             "held:x243_no_structural_evidence: "
         )
+
+
+def test_the_impairment_hold_shows_its_own_reason(tmp_path):
+    root = _resolver(tmp_path)
+    held = HELD.replace("x243_no_structural_evidence", "x243_impairment_in_line")
+    (root / "resolver" / "TST.csv").write_text(HEADER + held)
+    r = _cell("PROVEN")
+    t100.attach_x243_holds([r], t100.load_x243_holds(root))
+    t100.apply_display([r])
+    assert r["display"] == t100.OPEN and r["reason_code"] == "x243_impairment_in_line"
+    assert "impairment" in r["reason"] and r["reason"].startswith("not yet verified")
 
 
 def test_another_year_is_not_held(tmp_path):
@@ -60,7 +73,7 @@ def test_build_rows_loads_and_attaches_the_holds(tmp_path, monkeypatch):
         fetchall=lambda: [], fetchone=lambda: None, __iter__=lambda self: iter(())
     )
     conn = SimpleNamespace(execute=lambda *a, **k: result)
-    holds = {("TST", "depreciation_and_amortization"): [date(2018, 12, 31)]}
+    holds = {("TST", "depreciation_and_amortization"): [(date(2018, 12, 31), "c")]}
     seen = []
     monkeypatch.setattr(t100, "load_x243_holds", lambda **kw: holds)
     monkeypatch.setattr(t100, "attach_x243_holds", lambda rows, h: seen.append(h))

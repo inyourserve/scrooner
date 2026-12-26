@@ -237,11 +237,46 @@ def test_x243_linkbase_reader():
 
 
 # ---- X243 third route: the single cash-flow D&A line
-def cf_check(value, am, label, *more, tag='DepreciationDepletionAndAmortization', calc='', line=None, end='2024-12-31', comp=None, **row):
+def cf_check(value, am, label, *more, tag='DepreciationDepletionAndAmortization', calc='', line=None, end='2024-12-31', comp=None, impair=None, **row):
     head = ('NetCashProvidedByUsedInOperatingActivitiesAbstract', '', 'Cash flows from operating activities')   # the real shape
     rows = [head, (tag, (value if line is None else line) * M, label), *[(t, v * M, lb) for t, v, lb in more], OP, INV, FIN]
     f = dict(filing(rows, a='a'), cik='9', calc=calc, p=end)
-    return ra.apply_da_note_check([da(value, **row)], [f], facts(value, am) if end == '2024-12-31' else {}, comp or {}, {}, {})[0]
+    return ra.apply_da_note_check([da(value, **row)], [f], facts(value, am) if end == '2024-12-31' else {}, comp or {}, {}, {}, {'a': impair} if impair else {})[0]
+
+
+# TTC 0001047469-16-017295 / -15-009397: one tagged write-down, 1,383 in FY2015. In each fixture the cell's year is 2024.
+TTC_IMPAIR = [['ImpairmentOfLongLivedAssetsHeldForUse', '2023-12-31', '1383000']]
+TTC_LINE = 'Provision for depreciation, amortization, and impairment loss'
+
+
+def test_x243_ttc_fy2015_holds_because_its_line_includes_a_write_down():
+    # 63,143 = 50,322 depreciation + 11,438 amortization + 1,383 write-down
+    r = cf_check(D('63.143'), D('11.438'), TTC_LINE, impair=[['ImpairmentOfLongLivedAssetsHeldForUse', '2024-12-31', '1383000']])
+    assert r['status'] == 'no_role' and r['value'] is None and 'x243_impairment_in_line' in r['flags']
+
+
+def test_x243_an_impairment_line_needs_a_shown_zero():
+    check = lambda impair, label=TTC_LINE: cf_check(100, 30, label, impair=impair)['status']
+    fact = lambda end, v, tag='ImpairmentOfIntangibleAssetsFinitelived': [tag, end, v]
+    assert check(None) == 'no_role'                                                        # nothing fetched
+    assert check([fact('2024-12-31', '0')]) == 'mapped'                                    # tagged zero (TTC FY2017, CG)
+    assert check([fact('2024-12-31', '0'), fact('2024-12-31', '5', 'GoodwillImpairmentLoss')]) == 'no_role'
+    for tag in ('InventoryWriteDown', 'AllowanceForDoubtfulAccountsReceivableWriteOffs'):  # not a long-lived impairment: shows nothing
+        assert check([fact('2023-12-31', '5', tag)]) == 'no_role' and check([fact('2024-12-31', '0', tag)]) == 'no_role', tag
+    assert check([fact('2023-12-31', '0')]) == 'no_role'                                   # a zero for another year says nothing
+    assert check(None, 'Depreciation, amortization and write-downs') == 'no_role'
+    assert check(None, 'Depreciation and amortization') == 'mapped'                         # CG FY2018: no such wording, no proof needed
+
+
+def test_x243_impairment_facts_are_loaded_per_accession(tmp_path):
+    import da_note_evidence
+    out = str(tmp_path / 'i.jsonl')
+    rows = [('ImpairmentOfLongLivedAssetsHeldForUse', '2015-10-31', D('1383000'))]
+    conn = type('C', (), {'execute': lambda self, sql, args: type('R', (), {'fetchall': lambda s: rows})()})()
+    da_note_evidence.fetch_impairments(conn, ['x'], out)
+    da_note_evidence.fetch_impairments(conn, ['x'], out)
+    assert da_note_evidence.load_impairments(out) == {'x': [['ImpairmentOfLongLivedAssetsHeldForUse', '2015-10-31', '1383000']]}
+    assert len(open(out).readlines()) == 1 and da_note_evidence.load_impairments(str(tmp_path / 'none')) == {}
 
 
 def test_x243_cg_fy2018_and_ttc_fy2016_pass_on_their_cash_flow_line():
@@ -252,7 +287,7 @@ def test_x243_cg_fy2018_and_ttc_fy2016_pass_on_their_cash_flow_line():
     assert r['status'] == 'mapped' and r['value'] == D('46.9') * M
     # TTC 0001047469-16-017295 R8: 64,097; intangibles 9,550
     r = cf_check(D('64.097'), D('9.55'), 'Provision for depreciation, amortization, and impairment loss',
-                 tag='DepreciationDepletionAndAmortizationAndAssetImpairment')
+                 tag='DepreciationDepletionAndAmortizationAndAssetImpairment', end='2024-12-31', impair=TTC_IMPAIR)
     assert r['status'] == 'mapped' and r['value'] == D('64.097') * M
 
 

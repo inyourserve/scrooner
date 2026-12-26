@@ -713,6 +713,13 @@ def non_trade_receivable(label: str | None) -> bool:
 # X243: the reason of a D&A cell whose note fact nothing structural shows to cover the intangible amortization. The resolver
 # flags the row with it and the display gate (top100_coverage) shows the cell as not yet verified, never a number or a blank.
 X243_HOLD = "x243_no_structural_evidence"
+# X243: the only structural support is a cash-flow D&A line that names impairment or a write-down, and the filing does not show
+# the impairment of that year is zero.
+X243_IMPAIRMENT = "x243_impairment_in_line"
+X243_REASONS = {
+    X243_HOLD: "the filing structure does not show that this D&A figure holds the separately reported intangible amortization",
+    X243_IMPAIRMENT: "the filing's D&A line also names impairment or a write-down, and the filing does not show it was zero",
+}
 
 
 # X242: a cash-flow change line led by trade receivables stays the cf_ar_change line when the only other thing it names is
