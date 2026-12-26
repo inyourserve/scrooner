@@ -178,7 +178,7 @@ RULE_PINS = {
     ),
     "component_parts": (
         4,
-        "44d5dcdff0fd2bab44524db9a5669f61bf95692dd626a25e805400c73dc3c65c",
+        "3221a53449979989d521339e5755624ba2accf914ecd13e1a0966c831de1fbbc",
     ),
     "non_interest_band": (
         1,
