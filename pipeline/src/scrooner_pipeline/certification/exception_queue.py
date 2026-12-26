@@ -31,6 +31,7 @@ Usage (from the repo root, PYTHONPATH=pipeline/src):
   python3 -m scrooner_pipeline.certification.exception_queue load --dry-run [--db-url URL]
   python3 -m scrooner_pipeline.certification.exception_queue load --apply --db-url "$DATABASE_URL"
   python3 -m scrooner_pipeline.certification.exception_queue report --db-url "$DATABASE_URL"
+  python3 -m scrooner_pipeline.certification.exception_queue orphans --db-url "$DATABASE_URL"
   python3 -m scrooner_pipeline.certification.exception_queue close KEY --by who --rule-id R --test-path P
 
 --apply needs migration 0135 applied first (founder's typed words); one transaction, batched, statement_timeout set.
@@ -50,6 +51,7 @@ import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from collections.abc import Sequence
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -371,6 +373,12 @@ def refused_rows(root: Path = ROOT) -> list[Row]:
 
 
 def close_refused(conn, root: Path, rows: list[Row]) -> int:
+    """_close_refused in its own transaction."""
+    with _transaction(conn):
+        return _close_refused(conn, root, rows)
+
+
+def _close_refused(conn, root: Path, rows: list[Row]) -> int:
     """Close the drain's rows the ledger no longer lists (the company passed the gate, or a new rules release retries it).
     Without the ledger file nothing is closed."""
     if not (root / refusals.LEDGER).is_file():
@@ -387,7 +395,6 @@ def close_refused(conn, root: Path, rows: list[Row]) -> int:
             (SYNC_CLOSE_RULE, SYNC_CLOSE_TEST, REFUSED_PREFIX, keep),
         )
         n = cur.rowcount
-    conn.commit()
     return n
 
 
@@ -436,7 +443,7 @@ COMPANY_BATCH = 25
 READ_BUDGET_S = 1200
 # wall-clock cap of one whole sync (file reads, live reads, upsert): below the 45 minutes of the jobs that run it. An overrun
 # never moves the watermark, so the next run reads the same companies again (the upsert is idempotent; on the orchestrator's
-# autocommit connection chunks already written stay).
+# autocommit connection too nothing is written).
 SYNC_BUDGET_S = 2400
 # incremental sync: at most this many changed companies per run, oldest change first, so every run finishes and the next one
 # takes the rest (about 1 s of server time per large company on a loaded database)
@@ -937,10 +944,26 @@ def _params(r: Row) -> dict:
     return {k: getattr(r, k) for k in COLUMNS}
 
 
+@contextmanager
+def _transaction(conn, *, rollback: bool = False):
+    """One explicit transaction on either kind of connection. On an autocommit connection (the orchestrator's) there is none
+    otherwise: SET LOCAL is a no-op there and every statement commits by itself. A non-autocommit connection is committed
+    (or rolled back) at the end, as these functions always did."""
+    with conn.transaction(force_rollback=rollback):
+        yield
+    if not conn.autocommit:
+        conn.rollback() if rollback else conn.commit()
+
+
 def load(
     conn, rows: list[Row], apply: bool, deadline: float | None = None
 ) -> dict[str, int]:
     """Upsert rows in chunks inside one transaction. Dry run: count new vs existing, roll back, write nothing."""
+    with _transaction(conn, rollback=not apply):
+        return _load(conn, rows, apply, deadline)
+
+
+def _load(conn, rows: list[Row], apply: bool, deadline: float | None) -> dict[str, int]:
     keys = [r.idempotency_key for r in rows]
     with conn.cursor() as cur:
         cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
@@ -953,10 +976,6 @@ def load(
             for i in range(0, len(rows), CHUNK):
                 check_budget(deadline)
                 cur.executemany(UPSERT, [_params(r) for r in rows[i : i + CHUNK]])
-    if apply:
-        conn.commit()
-    else:
-        conn.rollback()
     return {"rows": len(rows), "new": len(rows) - existing, "existing": existing}
 
 
@@ -968,6 +987,14 @@ SYNC_CLOSE_TEST = "pipeline/tests/unit/test_exception_queue.py"
 
 
 def sync_closed(
+    conn, rows: list[Row], company_ids: Sequence[int] | None = None
+) -> dict[str, int]:
+    """_sync_closed in its own transaction."""
+    with _transaction(conn):
+        return _sync_closed(conn, rows, company_ids)
+
+
+def _sync_closed(
     conn, rows: list[Row], company_ids: Sequence[int] | None = None
 ) -> dict[str, int]:
     """Close open rows of the file-built kinds whose key the current sources no longer list (a drill proposal closed in
@@ -1015,7 +1042,6 @@ def sync_closed(
                 (SYNC_CLOSE_RULE, SYNC_CLOSE_TEST, kind, present[kind]),
             )
             out[kind] = cur.rowcount
-    conn.commit()
     return out
 
 
@@ -1080,6 +1106,11 @@ def changed_companies(
 
 
 def write_watermark(conn, mark: datetime) -> None:
+    with _transaction(conn):
+        _write_watermark(conn, mark)
+
+
+def _write_watermark(conn, mark: datetime) -> None:
     """One ops.pipeline_event row, written already planned so the orchestrator's planner never takes it as an event."""
     versions = {WATERMARK_KEY: mark.isoformat()}
     with conn.cursor() as cur:
@@ -1090,7 +1121,103 @@ def write_watermark(conn, mark: datetime) -> None:
             "on conflict (cik, cause, versions_hash) do nothing",
             (json.dumps(versions), versions_hash(versions), WATERMARK_SOURCE),
         )
-    conn.commit()
+
+
+# --- Orphaned display state: canonical_fact rewritten, display state not rebuilt ---------------------------------------
+# analytics.shown_cell fails closed on a gone fact, so such a company is BLANK on the site with no error anywhere
+# (2026-12-25: 28 companies). Found by: a SHOWN_VALUE display row whose fact (id, company, value) is gone, or a company
+# with SHOWN_VALUE rows and no value row in shown_cell_store. Kind DEAD_LETTER (the table's CHECK), its own key prefix;
+# this code alone opens and closes it.
+ORPHAN_PREFIX = "DEAD_LETTER|display_orphaned|"
+ORPHAN_BATCH = 50
+ORPHAN_READY_SQL = (
+    "select to_regclass('analytics.shown_cell_store') is not null and to_regclass('analytics.canonical_fact') is not null "
+    "and exists (select 1 from information_schema.columns where table_schema = 'analytics' "
+    "and table_name = 'cell_display_state' and column_name = 'canonical_fact_id')"
+)
+ORPHAN_SQL = """
+with s as (
+    select d.company_id, count(*) as shown, count(*) filter (where f.id is null) as orphaned
+    from analytics.cell_display_state d
+    left join analytics.canonical_fact f
+      on f.id = d.canonical_fact_id and f.company_id = d.company_id and f.value = d.value
+    where d.display = 'SHOWN_VALUE' and d.company_id = any(%(ids)s)
+    group by d.company_id
+)
+select s.company_id, s.shown, s.orphaned,
+       not exists (select 1 from analytics.shown_cell_store x
+                   where x.company_id = s.company_id and x.cell_state = 'value') as served_none
+from s
+where s.orphaned > 0 or not exists (select 1 from analytics.shown_cell_store x
+                                    where x.company_id = s.company_id and x.cell_state = 'value')
+order by s.company_id
+"""
+
+
+def orphan_sync(
+    conn, company_ids: Sequence[int] | None = None, deadline: float | None = None
+) -> dict:
+    """Check `company_ids` (None: every company) in batches; open or reopen a queue row per blank company and close the
+    rows of checked companies that are whole again. Returns {checked, companies: [ids]}. Commits."""
+    with _transaction(conn), conn.cursor() as cur:
+        cur.execute(ORPHAN_READY_SQL)
+        if not cur.fetchone()[0]:
+            return {"checked": 0, "companies": []}
+        if company_ids is None:
+            cur.execute("select id from core.company order by id")
+            company_ids = [r[0] for r in cur.fetchall()]
+    ids, found = sorted(set(company_ids)), []
+    for i in range(0, len(ids), ORPHAN_BATCH):
+        check_budget(deadline)
+        batch = ids[i : i + ORPHAN_BATCH]
+        with _transaction(conn), conn.cursor() as cur:
+            cur.execute(f"set local statement_timeout = {STATEMENT_TIMEOUT_MS}")
+            cur.execute(ORPHAN_SQL, {"ids": batch})
+            rows = [
+                Row(
+                    idempotency_key=f"{ORPHAN_PREFIX}{cid}",
+                    kind="DEAD_LETTER",
+                    cell_key="display_orphaned",
+                    root_cause_family="display_orphaned",
+                    owner_lane="data_engineer",
+                    company_id=cid,
+                    cells_affected=max(orphaned or shown, 1),
+                    detail=f"{orphaned} of {shown} shown-value display rows point at a gone canonical_fact row"
+                    + (
+                        "; shown_cell has no value for the company"
+                        if served_none
+                        else ""
+                    )
+                    + "; rebuild: orchestrator.display_rebuild",
+                    source_path="exception_queue.orphan_sync",
+                )
+                for cid, shown, orphaned, served_none in cur.fetchall()
+            ]
+            keys = [r.idempotency_key for r in rows]
+            if rows:
+                cur.executemany(UPSERT, [_params(r) for r in rows])
+                # UPSERT reopens cell kinds only: a company orphaned again must not stay closed
+                cur.execute(
+                    "update ops.exception_queue set closed_at = null, closed_by = null, close_rule_id = null, "
+                    "close_test_path = null, reopened_count = reopened_count + 1, opened_at = now() "
+                    "where idempotency_key = any(%s) and closed_at is not null",
+                    (keys,),
+                )
+            cur.execute(
+                "update ops.exception_queue set closed_at = now(), closed_by = 'exception_queue.orphan_sync', "
+                "close_rule_id = %s, close_test_path = %s where idempotency_key = any(%s) and closed_at is null",
+                (
+                    SYNC_CLOSE_RULE,
+                    SYNC_CLOSE_TEST,
+                    [
+                        f"{ORPHAN_PREFIX}{c}"
+                        for c in batch
+                        if f"{ORPHAN_PREFIX}{c}" not in keys
+                    ],
+                ),
+            )
+        found += [r.company_id for r in rows]
+    return {"checked": len(ids), "companies": found}
 
 
 def sync(
@@ -1103,36 +1230,44 @@ def sync(
     on_rows=None,
 ) -> dict:
     """The event-driven refresh: load the sources (upsert; a reappearing cell reopens) then close what they no longer list.
-    Incremental unless `full`; the watermark moves only after the load and the close have committed."""
+    Incremental unless `full`. Explicit transactions, on an autocommit connection too: the reads (so their SET LOCAL
+    timeout applies), load and close together (all or nothing), the orphan check one batch at a time, and the watermark
+    last, so it moves only after everything before it has committed."""
     deadline = None if budget_s is None else time.monotonic() + budget_s
-    state = read_watermark(conn)
-    ids, mark = None, None
-    scope: dict[str, object] = {"mode": "full"}
-    if state is not None:
-        start, since = state
-        if full:
-            mark = start - WATERMARK_OVERLAP
-        else:
-            ids, mark, changed = changed_companies(
-                conn, since or start - FIRST_LOOKBACK, start, deadline=deadline
-            )
-            scope = {
-                "mode": "incremental",
-                "since": (since or start - FIRST_LOOKBACK).isoformat(),
-                "no_watermark": since is None,
-                "changed": changed,
-                "synced": len(ids),
-            }
-    rows = build(root, extra, conn, restate_source, company_ids=ids, deadline=deadline)
+    with _transaction(conn):
+        state = read_watermark(conn)
+        ids, mark = None, None
+        scope: dict[str, object] = {"mode": "full"}
+        if state is not None:
+            start, since = state
+            if full:
+                mark = start - WATERMARK_OVERLAP
+            else:
+                ids, mark, changed = changed_companies(
+                    conn, since or start - FIRST_LOOKBACK, start, deadline=deadline
+                )
+                scope = {
+                    "mode": "incremental",
+                    "since": (since or start - FIRST_LOOKBACK).isoformat(),
+                    "no_watermark": since is None,
+                    "changed": changed,
+                    "synced": len(ids),
+                }
+        rows = build(
+            root, extra, conn, restate_source, company_ids=ids, deadline=deadline
+        )
     if on_rows:
         on_rows(rows)
-    loaded = load(conn, rows, apply=True, deadline=deadline)
-    closed = sync_closed(conn, rows, ids)
-    if n := close_refused(conn, root, rows):
-        closed["DEAD_LETTER"] = n
+    with _transaction(conn):
+        loaded = _load(conn, rows, True, deadline)
+        closed = _sync_closed(conn, rows, ids)
+        if n := _close_refused(conn, root, rows):
+            closed["DEAD_LETTER"] = n
+    # incremental: the changed companies only; the daily `orphans` command checks every company
+    orphans = orphan_sync(conn, ids, deadline)
     if mark is not None:
         write_watermark(conn, mark)
-    return {"loaded": loaded, "closed": closed, "scope": scope}
+    return {"loaded": loaded, "closed": closed, "scope": scope, "orphans": orphans}
 
 
 def close_item(
@@ -1224,6 +1359,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="with --apply --sync-closed: every company, no wall-clock budget (run by hand on a quiet database)",
     )
+    op = sub.add_parser(
+        "orphans",
+        help="every company: queue the ones whose display rows point at gone facts or that serve nothing; exit 1 if any",
+    )
+    op.add_argument("--db-url", default=os.environ.get("DATABASE_URL"))
     rp.add_argument("--days", type=int, default=14)
     rp.add_argument("--top", type=int, default=25)
     cl.add_argument("key")
@@ -1282,6 +1422,13 @@ def main(argv: list[str] | None = None) -> int:
     import psycopg
 
     with psycopg.connect(a.db_url) as conn:
+        if a.cmd == "orphans":
+            out = orphan_sync(conn)
+            found = out["companies"]
+            print(
+                f"display orphan check: {out['checked']} companies, {len(found)} blank or partly blank: {found[:200]}"
+            )
+            return 1 if found else 0
         if a.cmd == "report":
             print(report(conn, a.days, a.top))
             return 0

@@ -1,0 +1,54 @@
+name: Display orphan check (companies blank on the site)
+
+# A canonical_fact rewrite without a display-state rebuild hides the company's values (analytics.shown_cell fails closed)
+# and raises no error anywhere (2026-12-25: 28 companies). Daily over every company: one queue row per affected company
+# (ops.exception_queue, family display_orphaned; closed by the next check that finds it whole), and a red run, which the
+# workflow health check turns into its alarm issue. One connection, batches of 50 companies, about 2 minutes.
+# Repair: python -m scrooner_pipeline.orchestrator.display_rebuild --company-ids <ids>
+on:
+  schedule:
+    - cron: "11 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: display-orphan-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: ./.github/actions/handoff-hydrate
+        with:
+          supabase-url: ${{ secrets.SUPABASE_URL }}
+          supabase-key: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      - name: CI is green for this code (before any production write)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/heavy_job_guard.sh require-green
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: pipeline/uv.lock
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --project pipeline --locked
+      - run: |
+          set -euo pipefail
+          rc=0
+          PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.certification.exception_queue orphans --db-url "$DATABASE_URL" > "$RUNNER_TEMP/orphans.txt" || rc=$?
+          cat "$RUNNER_TEMP/orphans.txt" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/orphans.txt"
+          exit "$rc"

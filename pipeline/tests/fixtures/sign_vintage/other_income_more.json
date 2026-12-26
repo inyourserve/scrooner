@@ -1,0 +1,125 @@
+{
+ "label": "FILING-CHECKED (verifier: printed lines and correct values); part values read from fsn.value 2026-12-26",
+ "cases": [
+  {
+   "name": "DAVE FY2022",
+   "cik": "0001841408",
+   "reason": "sign_vintage_mismatch",
+   "year": "2022",
+   "accessions": [
+    "0000950170-23-007591",
+    "0000950170-24-026024"
+   ],
+   "served_parts": {
+    "LegalSettlementAndLitigationExpenses": [
+     -1,
+     "-6282000"
+    ],
+    "OtherStrategicFinancingAndTransactionalExpenses": [
+     -1,
+     "4591000"
+    ],
+    "GainsLossesOnExtinguishmentOfDebt": [
+     1,
+     "4290000"
+    ],
+    "ChangesInFairValueOfEarnoutLiabilities": [
+     -1,
+     "-9629000"
+    ],
+    "DerivativeGainLossOnDerivativeNet": [
+     1,
+     "-5572000"
+    ],
+    "FairValueAdjustmentOfWarrants": [
+     -1,
+     "-14192000"
+    ]
+   },
+   "correct_lines": {
+    "legal": "-6282000",
+    "strategic": "-4591000",
+    "extinguishment": "4290000",
+    "earnout": "9629000",
+    "derivative": "-5572000",
+    "warrants": "14192000"
+   },
+   "wrong_served": "24230000",
+   "correct": "11666000",
+   "note": "Both 10-Ks print the same lines under 'Other (income) expenses'; the legal line is tagged +6,282K in the map filing and -6,282K in the value filing."
+  },
+  {
+   "name": "SNYR FY2017",
+   "cik": "0001562733",
+   "reason": "sign_vintage_mismatch",
+   "year": "2017",
+   "accessions": [
+    "0001493152-18-004347",
+    "0001493152-19-004286"
+   ],
+   "served_parts": {
+    "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest": [
+     1,
+     "815580"
+    ],
+    "OperatingIncomeLoss": [
+     -1,
+     "1822315"
+    ],
+    "InterestIncomeOther": [
+     1,
+     "20"
+    ],
+    "InterestExpense": [
+     -1,
+     "1044277"
+    ]
+   },
+   "correct_lines": {
+    "pretax": "815580",
+    "less_operating_income": "-1822315",
+    "plus_interest_expense": "1044277",
+    "less_interest_income": "-20"
+   },
+   "wrong_served": "-2050992",
+   "correct": "37522",
+   "note": "Both interest tags flip between the filings. 0001493152-19-004286 prints FY2017 remeasurement and asset-sale signs reversed, so its lines do not sum to its own 1,006,735 total."
+  },
+  {
+   "name": "INSG FY2015",
+   "cik": "0001022652",
+   "reason": "component_tag_reuse",
+   "year": "2015",
+   "accessions": [
+    "0001022652-16-000089",
+    "0001022652-18-000015"
+   ],
+   "served_parts": {
+    "FairValueAdjustmentOfWarrants": [
+     1,
+     "3300000"
+    ],
+    "ForeignCurrencyTransactionGainLossBeforeTax": [
+     1,
+     "1100000"
+    ],
+    "OtherNonoperatingIncomeExpense": [
+     1,
+     "1128000"
+    ]
+   },
+   "correct_lines": {
+    "escrow": "-8286000",
+    "other": "1128000"
+   },
+   "tie": {
+    "pretax": "-52113000",
+    "operating_loss": "-37791000",
+    "interest": "-7164000"
+   },
+   "wrong_served": "5528000",
+   "correct": "-7158000",
+   "note": "Not a sign vintage: the map filing tagged the escrow line as ForeignCurrencyTransactionGainLossBeforeTax; the later filing uses a custom escrow tag and reuses that element for another amount."
+  }
+ ]
+}
