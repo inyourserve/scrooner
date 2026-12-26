@@ -722,7 +722,8 @@ def badge_for(
     flag names (DERIVED_FLAG_BADGES), else the data point's only derived step that is not a sum of printed lines;
     component_sum -> the data point's only additive derived step (sum(...) or a+b, no minus). Anything else, an
     ambiguous step, or a step the data point does not have raises BadgeUndecided. A perimeter badge is never inferred:
-    it is taken only from the resolver's own `perimeter:` flag (X238: total_debt holding VIE / securitization lines)."""
+    it is taken only from the resolver's own total_debt `perimeter:includes <line>` flag (X238 VIE / securitization lines, build-to-suit
+    and failed sale-leaseback obligations); a reader's free-text `perimeter:` note is not a badge."""
     defs = data_points if data_points is not None else _data_points()
     d = defs.get((dp, sector))
     if d is None:
@@ -756,7 +757,7 @@ def badge_for(
         .replace("%2C", ",")
         .replace("%25", "%")
         for f in sorted(flags)
-        if f.startswith("perimeter:")
+        if dp == "total_debt" and f.startswith("perimeter:includes ")
     ]
     if perimeter and decision in ("component_sum", "mapped"):
         if len(perimeter) != 1 or not badge_matches(perimeter[0], d.badges):

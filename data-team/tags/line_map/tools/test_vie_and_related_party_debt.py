@@ -32,6 +32,7 @@ def test_the_badge_reaches_the_cell():
     for sector in ('general', 'equity_reit', 'bdc'):
         assert reg.badge_for('total_debt', sector, row) == 'perimeter:includes Bonds payable held in variable interest entities, at fair value'
     assert reg.badge_for('total_debt', 'general', dict(row, flags='')).startswith('derived:sum(')
+    assert reg.badge_for('total_debt', 'general', dict(row, flags='perimeter:a reader note')).startswith('derived:sum(')
 
 
 def test_the_badge_follows_the_column_the_value_comes_from(monkeypatch):
@@ -71,3 +72,20 @@ def test_member_only_vie_line_whose_label_names_no_plain_debt_word():
     r = _col('CLO', '2023-12-31')   # 'Collateralized loan obligations notes, at fair value ...' 1,332M, only under the VIE member
     assert 'CollateralizedFinancingsConsolidatedInvestmentEntities[ConsolidatedEntities=VariableInterestEntityPrimaryBeneficiary]=1332000000' in r['parts']
     assert D(r['value']) == D('3430000000') and r['flags'].startswith('perimeter:includes Collateralized loan obligations notes')
+
+
+def test_ilmn_build_to_suit_lease_liability_is_debt_and_badged():
+    r = _col('ILMN', '2016-12-31')   # 1,250 + 1,047,805 + build-to-suit 222,734 (thousands); served without the 222,734
+    assert D(r['value']) == D('1271789000') and 'BuildToSuitLeaseLiability' in r['tags']
+    assert r['flags'] == 'perimeter:includes Build-to-suit lease liability'
+
+
+def test_the_same_line_labelled_a_plain_lease_liability_stays_out():
+    lines = FX['ILMN']['lines'].replace('Build-to-suit lease liability', 'Lease liability')
+    r = _col('ILMN', '2016-12-31', lines=lines)
+    assert D(r['value']) == D('1049055000') and 'perimeter' not in r['flags']
+
+
+def test_operating_or_deferred_build_to_suit_lines_are_not_debt():
+    for lb in ('Operating lease liabilities, including build-to-suit', 'Deferred rent on build-to-suit leases', 'Operating lease liability'):
+        assert not total_debt.bts_slb_debt(lb), lb

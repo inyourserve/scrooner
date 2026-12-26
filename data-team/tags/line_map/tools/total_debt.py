@@ -111,9 +111,18 @@ def vie_debt(lb):
 
 
 def vie_badge(labels):
-    """The resolver flag that badges a total holding VIE / securitization lines (metrics/registry.badge_for reads it)."""
+    """The resolver flag that badges a total holding VIE / securitization or build-to-suit / failed sale-leaseback lines (metrics/registry.badge_for reads it)."""
     names = list(dict.fromkeys(' '.join(PARENS.sub(' ', x).split()).rstrip(' :,') for x in labels))
     return 'perimeter:includes ' + ' + '.join(names).replace('%', '%25').replace(';', '%3B').replace(',', '%2C')
+
+
+# Build-to-suit and failed sale-leaseback financing obligations are IN total_debt, badged with the line (doc 02, Dhairya ruling
+# 2026-12-26). The label decides, so X160 must not read 'Build-to-suit lease liability' (ILMN 222.7M) as an operating lease.
+BTS_SLB_LB = re.compile(r'(?i)build[- ]to[- ]suit|sale[- ](and[- ])?lease[- ]?back|financing obligations?')
+
+
+def bts_slb_debt(lb):
+    return bool(BTS_SLB_LB.search(lb)) and not NOT_FIN_OBL_LB.search(lb)
 
 
 # X239: a custom liability line 'note payable' / 'loan payable' (singular, outside LABEL_DEBT) to a related party is a borrowing
@@ -124,7 +133,7 @@ RELATED_PARTY_LB = re.compile(r'(?i)related[- ]part(y|ies)|affiliates?\b|stockho
 
 def perimeter_flags(flags):
     """The perimeter badge flags of a row: they travel with the column a later step takes the value from (resolve_all)."""
-    return [x.strip() for x in (flags or '').split(';') if x.strip().startswith('perimeter:')]
+    return [x.strip() for x in (flags or '').split(';') if x.strip().startswith('perimeter:includes ')]
 
 
 def current_by_label(nodes):
@@ -139,7 +148,7 @@ def operating_lease_line(lb, facts):
     filing with no finance/capital lease fact in the column, is the operating lease liability; operating leases are not debt (doc 02 perimeter:
     debt includes finance and capital leases only), whatever debt-role tag the filer put on it (OtherShortTermBorrowings,
     LongTermDebtAndCapitalLeaseObligations). A finance/capital lease fact in the column keeps the line (it may hold them)."""
-    return bool(OP_LEASE_LB.search(lb)) and not FIN_LEASE_LB.search(lb) and not DEBT_WORD_LB.search(NOTE_REF_LB.sub(' ', lb)) and not any(FIN_LEASE_FACT.match(t) for t in facts)
+    return bool(OP_LEASE_LB.search(lb)) and not FIN_LEASE_LB.search(lb) and not bts_slb_debt(lb) and not DEBT_WORD_LB.search(NOTE_REF_LB.sub(' ', lb)) and not any(FIN_LEASE_FACT.match(t) for t in facts)
 def run(filings, vals, flloc):
     V = {r['a']: r for r in vals}
     out = []
@@ -385,7 +394,7 @@ def run(filings, vals, flloc):
                     if vv[col].get(t): nodes.append((t, vv[col][t], 'NOTE', 'pre-842 build-to-suit finance lease obligation: a financing obligation (ruling 2026-11-16)'))
             total = sum((v for _, v, *_ in nodes), D(0))
             face_lb = {f"BS R{l['rep']}:{l['ln']}": l['lb'] for l, _ in cand}
-            vie = [face_lb[loc_] for _, _, loc_, _ in nodes if loc_ in face_lb and vie_debt(face_lb[loc_])]
+            vie = [face_lb[loc_] for _, _, loc_, _ in nodes if loc_ in face_lb and (vie_debt(face_lb[loc_]) or bts_slb_debt(face_lb[loc_]))]
             if vie: flags.append(vie_badge(vie))
             # X208 (population audit 2026-12-21, SUPN FY2015: convertible notes 7,085 served beside 'Non-recourse liability related to
             # sale of future royalties' 497 + 30,031): whether a sale of future royalties is debt is not decided (ASC 470-10-25 books
