@@ -152,3 +152,49 @@ def test_only_the_missed_debt_line_is_added():
 )
 def test_no_structural_evidence_nothing_is_added(claimed, labels, arcs):
     assert _lines(claimed, labels, arcs, VALUES) == []
+
+
+@pytest.mark.parametrize(
+    ("tag", "label", "parent"),
+    [
+        # temporary and permanent equity carrying debt words (population check 2026-12-26)
+        (
+            "TemporaryEquityCarryingAmountAttributableToParent",
+            "Redeemable convertible notes",
+            "LiabilitiesAndStockholdersEquity",
+        ),
+        (
+            "ConvertibleDebtEquity",
+            "Redeemable convertible notes",
+            "LiabilitiesAndStockholdersEquity",
+        ),
+        (
+            "AccumulatedOtherComprehensiveIncomeLossNetOfTax",
+            "Net unrealized debt securities gains",
+            "StockholdersEquity",
+        ),
+        (
+            "CustomReserve",
+            "Net unrealized debt securities gains",
+            "LiabilitiesAndStockholdersEquity",
+        ),
+    ],
+)
+def test_an_equity_line_with_a_debt_word_is_not_debt(tag, label, parent):
+    labels = {**LABELS, tag: label}
+    arcs = ARCS | {
+        ("LiabilitiesAndStockholdersEquity", "StockholdersEquity"),
+        (parent, tag),
+    }
+    assert _lines([CUR, NON], labels, arcs, {**VALUES, tag: 5}) == [REV]
+
+
+def test_a_line_added_straight_into_total_liabilities_and_equity_counts():
+    arcs = {a for a in ARCS if a[1] != REV} | {
+        ("LiabilitiesAndStockholdersEquity", REV)
+    }
+    assert _lines([CUR, NON], LABELS, arcs, VALUES) == [REV]
+
+
+def test_a_deposit_taker_is_left_alone():
+    assert _lines([CUR, NON], {**LABELS, "Deposits": "Deposits"}, ARCS, VALUES) == []

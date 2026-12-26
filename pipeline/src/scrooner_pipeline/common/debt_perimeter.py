@@ -105,12 +105,11 @@ _LEASE_PART = re.compile(r"^(FinanceLeaseLiability|CapitalLeaseObligations)")
 # X251: a debt line printed on an interim filing's own balance sheet is a total_debt component of that period, whether or
 # not the year-end 10-K (where a revolver is often zero and has no line) put its element in the company's map.
 _LIABILITY_TOTALS = frozenset(
-    {
-        "Liabilities",
-        "LiabilitiesCurrent",
-        "LiabilitiesNoncurrent",
-        "LiabilitiesAndStockholdersEquity",
-    }
+    {"Liabilities", "LiabilitiesCurrent", "LiabilitiesNoncurrent"}
+)
+# temporary or permanent equity, whatever its caption says ('Redeemable convertible notes' beside the equity lines)
+_EQUITY_TAG = re.compile(
+    r"Equity|Redeemable|NoncontrollingInterest|AccumulatedOtherComprehensive|AdditionalPaidInCapital"
 )
 _DEBT_CAPTION = re.compile(
     r"(?i)\b(debt|borrowings?|revolving|lines? of credit|credit (facility|facilities|agreement)|notes? payable|term loans?"
@@ -120,7 +119,7 @@ _DEBT_CAPTION = re.compile(
 _NOT_A_DEBT_LINE = re.compile(
     r"(?i)interest payable|accrued|accounts payable|operating lease|receivable|deposit|derivative|warrant|royalt"
     r"|securities (sold|loaned|lending)|repurchase|federal funds|^\W*total\b|deferred (revenue|income|tax|rent|compensation)"
-    r"|income tax"
+    r"|income tax|equity|unrealized|conversion (obligation|feature|option)"
 )
 
 
@@ -137,6 +136,8 @@ def face_debt_lines_outside_claim(
     claim holds a figure the balance sheet does not print (a note total may already hold the line); note finance
     leases are the one note part a face line never repeats."""
     claim = set(claimed)
+    if "Deposits" in bs_labels:
+        return []  # a deposit taker's debt perimeter (secured funding like deposits) is its own, open question
     if not claim & set(bs_labels) or any(
         t not in bs_labels and not _LEASE_PART.match(t) for t in claim
     ):
@@ -155,7 +156,13 @@ def face_debt_lines_outside_claim(
                     stack.append(c)
         return seen
 
-    liabilities = set().union(*(below(t) for t in _LIABILITY_TOTALS))
+    # under a liabilities total, or a line the tree adds straight into total liabilities and equity (no Liabilities line)
+    liabilities = set().union(*(below(t) for t in _LIABILITY_TOTALS)) | kids.get(
+        "LiabilitiesAndStockholdersEquity", set()
+    )
+    liabilities -= set().union(
+        *(below(t) | {t} for t in kids if t.startswith("StockholdersEquity"))
+    )
     under_claim = set().union(*(below(t) for t in claim))
     noted_lease = any(t not in bs_labels for t in claim)
     out = []
@@ -165,6 +172,7 @@ def face_debt_lines_outside_claim(
             or tag in _LIABILITY_TOTALS
             or tag in under_claim
             or tag not in liabilities
+            or _EQUITY_TAG.search(tag)
         ):
             continue
         if (
