@@ -49,6 +49,8 @@ from typing import Any
 import psycopg
 import structlog
 
+from scrooner_pipeline.common.rule_flags import OFF
+from scrooner_pipeline.mapper.cell_rules import PARTIAL_SUM_RULE, partial_sum_gap
 from scrooner_pipeline.common.company_filings import HAS_FACT, core_filings_cte
 from scrooner_pipeline.common.authority import (
     FaceIndex,
@@ -948,6 +950,22 @@ def _check_components(
     return None
 
 
+def _accounted_tags(rows: list[MapRow], concept_id: int, end: date) -> set[str]:
+    """Elements the company's map judges in this era as part of another concept, or keeps out of this one."""
+    return {
+        str(r.tag)
+        for r in rows
+        if r.tag
+        and _in_era(r, end)
+        and r.decision in ("concept", "component", "combined", "excluded")
+        and r.reason_class != "alternate_tag_overlapping"
+        and (
+            r.decision == "excluded"
+            or (r.canonical_concept_id or r.parent_concept_id) != concept_id
+        )
+    }
+
+
 def _face_lines_of_one_filing(
     comps: list[tuple[MapRow, Fact]], arcs: dict[str, set[tuple[str, str]]]
 ) -> bool:
@@ -1097,6 +1115,7 @@ HOLD_OWNERS = {
     "proof_disagree": "verifier",
     "component_without_authoritative_fact": "data_engineer_l1",
     "component_missing_for_period": "data_engineer_l1",
+    "component_set_incomplete": "data_engineer_l1",
 }
 
 
@@ -1275,6 +1294,7 @@ def build_cells(
     face: FaceIndex | None = None,
     ties: dict[tuple[str, str], list[tuple[date, int, bool]]] | None = None,
     calc_parents: dict[str, set[str]] | None = None,
+    partial_sum_mode: str | None = None,
 ) -> tuple[list[dict], dict]:
     """Pure core: map rows + facts + calc evidence -> canonical cells. concept_info: id -> (name, statement).
     vintages: every authoritative filing's print of the component tags (sec_api), so a sum whose parts' latest
@@ -1292,7 +1312,9 @@ def build_cells(
         "blanks": [],
         "blank_conflicts": [],
         "combined_lines": [],
+        "partial_sum_gaps": [],
     }
+    partial_sum_mode = partial_sum_mode or rule_mode(PARTIAL_SUM_RULE)
 
     def stmt_ok(concept_id: int, stmt: str) -> bool:
         name, statement = concept_info[concept_id]
@@ -1494,6 +1516,29 @@ def build_cells(
         if reason and not needs_tie:
             hold(key, reason)
             continue
+        if zero_notes and partial_sum_mode != OFF:
+            # a part counted as 0: the sum must also be shown complete against the filing's own column
+            gstart, gend, gtype = periods[key[1]]
+            parts = {str(r.tag) for r, _ in c}
+            gap = partial_sum_gap(
+                _base(pname),
+                parts,
+                face.printed_beside(c[0][1].accession, parts, gstart, gend, gtype),
+                arcs.get(c[0][1].accession, set()),
+                _accounted_tags(rows, key[0], gend),
+            )
+            if gap:
+                stats["partial_sum_gaps"].append(
+                    {
+                        "canonical_concept_id": key[0],
+                        "period_id": key[1],
+                        "accession": c[0][1].accession,
+                        "gap": gap,
+                    }
+                )
+                if partial_sum_mode == ON:
+                    hold(key, "component_set_incomplete")
+                    continue
         cells.append(
             {
                 "canonical_concept_id": key[0],

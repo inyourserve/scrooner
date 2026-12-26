@@ -18,6 +18,7 @@ from typing import Any, Iterable
 
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import tag_equivalence as teq
+from scrooner_pipeline.common.debt_perimeter import DEBT_LINE
 
 RESTATED = "restated"
 BADGE_FLAG = "restated"  # serve_note marker; the stored display badge needs a registry kind plus a migration (not in this change)
@@ -894,3 +895,53 @@ def interest_income_held_by_band(
     """X231 (doc 02, Dhairya ruling 2026-12-25): a line whose label does not say interest ('Investment income', MA) and that
     other_income_expense_net counts is not also served as interest_income: one amount, one data point."""
     return not names_interest(label) and tag in set(band_tags)
+
+
+PARTIAL_SUM_RULE = "mapper.partial_sum_complete@1"  # X240
+# concepts whose parts are an element family rather than the children of one printed subtotal
+PARTIAL_SUM_FAMILIES = {"total_debt": DEBT_LINE}
+# family elements that are a disclosure of a figure, never a further part of it
+FAMILY_NOT_A_PART = {"DebtInstrumentCarryingAmount", "LongTermDebtFairValue"}
+
+
+def partial_sum_gap(
+    concept: str,
+    parts: set[str],
+    printed: set[str],
+    arcs: set[tuple[str, str]],
+    accounted: set[str],
+) -> str | None:
+    """Why a component sum that counts an absent part as 0 is not shown complete, or None (serve it). Tags are local
+    names; `printed` = the elements the filing's statement prints in the cell's column; `arcs` = the filing's calc
+    (parent, child); `accounted` = elements the company's map judges as another concept or excludes from this one.
+
+    A family concept (total_debt): no element of the family is printed beside the parts, their subtotals and their
+    breakdowns. CVX 2018-03-31: 'Long-term debt' 31,054 printed under an element the claim set does not hold.
+    Any other concept: every part sits under a printed calc parent, and every printed child of those parents is a part
+    or accounted for, so the parts reconcile to that printed subtotal. MA Q1 2024: 'Gains (losses) on equity
+    investments' printed under an element the claim set does not hold. Not seen: a part printed only with a member."""
+    above: set[str] = set()
+    below: set[str] = set()
+    for seen, edges in ((above, [(c, p) for p, c in arcs]), (below, list(arcs))):
+        todo = set(parts)
+        while todo:
+            todo = {y for x, y in edges if x in todo} - seen
+            seen |= todo
+    family = PARTIAL_SUM_FAMILIES.get(concept)
+    if family is not None:
+        extra = {
+            t
+            for t in printed - parts - above - below
+            if family.match(t) and t not in FAMILY_NOT_A_PART
+        }
+    else:
+        under = {c: {p for p, x in arcs if x == c and p in printed} for c in parts}
+        orphans = sorted(c for c, ps in under.items() if not ps)
+        if orphans:
+            return f"no printed subtotal above {', '.join(orphans)} in this column"
+        parents = set().union(*under.values()) if under else set()
+        extra = {c for p, c in arcs if p in parents and c in printed}
+        extra -= parts | above | below | accounted
+    if extra:
+        return f"printed in this column and not in the sum: {', '.join(sorted(extra))}"
+    return None
