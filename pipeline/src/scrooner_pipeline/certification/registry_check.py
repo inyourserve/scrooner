@@ -10,8 +10,7 @@ Mismatch kinds:
   NO_REGISTRY      valid DB certificate, no registry row at all
   NOT_LOADED       latest registry row is PASS, but no valid DB certificate
   WITHDRAWN        NOT_LOADED because the weekly re-check withdrew that certificate (recheck.withdraw_certificates).
-                   Reported, never a failure and never reloaded here: certification/reinstate.py restores it on identical
-                   coverage, else requests a new certification and the approver records the next verdict
+                   Reported, never a failure and never reloaded: the approver records the next verdict
   STALE_CELLS      a valid certificate cell whose analytics.display_cell_certificate_status is stale_display or stale_accession,
                    or whose live served value differs from its certified shown_value (stale_value; the view has no value branch)
                    (the live cell_display_state no longer shows what was certified; e.g. LRCX share counts OPEN after a split recast)

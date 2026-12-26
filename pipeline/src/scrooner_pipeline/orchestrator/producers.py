@@ -14,6 +14,7 @@ Every producer is idempotent (events are unique on cik, cause, versions) and ret
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -29,8 +30,8 @@ import psycopg
 from scrooner_pipeline.common import handoff
 from scrooner_pipeline.fsn_store import expectation
 
-from . import ownership, refusals
-from .store import annual_ciks, emit_event
+from . import cohort, ownership, refusals
+from .store import annual_ciks, emit_event, versions_hash
 
 ROOT = Path(__file__).resolve().parents[4]
 PERIODIC = (
@@ -83,9 +84,15 @@ def _expected(conn: psycopg.Connection) -> str:
 
 
 def classify_expectations(
-    conn: psycopg.Connection, members, *, write: bool = True, load=None
+    conn: psycopg.Connection,
+    members,
+    *,
+    write: bool = True,
+    load=None,
+    not_planned: dict[str, str] | None = None,
 ) -> dict:
-    """Record the cohort's missing filings that have no XBRL, before any event asks stage 1 for them."""
+    """Record why missing filings will not land, before any event asks stage 1 for them. `not_planned` (default: the rank
+    source's retired companies) are covered too: no producer ever asks for theirs."""
     return expectation.classify(
         conn,
         [m.cik for m in members],
@@ -93,6 +100,7 @@ def classify_expectations(
         since=SINCE,
         write=write,
         load=load,
+        not_planned=cohort.retired() if not_planned is None else not_planned,
     )
 
 
@@ -873,6 +881,293 @@ def _stale_inputs(conn, ids, drift: bool, timeout_ms: int):
                     (end, value, family)
                 )
     return tmpl, have, stored
+
+
+# Stale proof rows (2026-12-25). stale_resolves compares VALUES (canonical_fact vs the resolver file), so a cell whose served
+# value is already right but whose stored analytics.cell_proof row is stale was never planned again (DASH FY2019 diluted
+# EPS: proof -3.088 against served -15.44). A row is stale when (a) an older detector wrote it and the cell is still
+# served (runner.purge_unserved keeps rows of unserved cells, which a stage 3 re-run never rewrites), (b) canonical_fact now
+# serves another value than the one it judged, or (c) it quarantines the cell on a fsn.filing_check verdict that may be
+# older than the current checker. fsn.filing_check carries no timestamp or checker version, so (c) is: the cited check no
+# longer fails, or the row was judged before FILING_CHECK_REFRESHED, when stage 3 began re-running the current checker
+# before the proof (483a4efcf).
+FILING_CHECK_REFRESHED = "2026-12-21 17:29:00+00"
+# The plan step is INCREMENTAL: the full read took 999 s for the top 1,000 (2026-12-25), and no column it could filter on is
+# indexed (cell_proof.proved_at, canonical_fact.resolved_at) or exists (fsn.filing_check has no check time). So a run reads
+# only the companies the pipeline wrote since its watermark: a finished stage 3/4 (ops.work_item_stage) or an applied mapper
+# run (analytics.rule_run), oldest first, each company's proofs by idx_cell_proof_company. A writer that leaves no such row
+# (a hand-run `fsn_store.checks --apply`) is seen only by `plan --stale-proofs-full`.
+# A row-level watermark would need (not applied, no migration filed):
+#   create index concurrently idx_cell_proof_proved_at on analytics.cell_proof (proved_at, company_id);
+#   alter table fsn.filing_check add column checked_at timestamptz not null default now();
+#   create index concurrently idx_filing_check_checked_at on fsn.filing_check (checked_at);
+STALE_PROOF_CHUNK = 5  # companies per statement: ~45 s cold on a loaded database
+STALE_PROOF_TIMEOUT_MS = 180_000
+STALE_PROOF_BUDGET_S = 300  # of the plan job's 90 min; what is left stays behind the watermark for the next run
+STALE_PROOF_FIRST_LOOKBACK = "24 hours"  # no watermark yet
+STALE_PROOF_OVERLAP = "2 minutes"  # a row committed after a later-stamped one
+STALE_PROOF_FULL_CHUNK = (
+    1000  # one bitmap scan; 100-id statements (random reads) missed 300 s
+)
+STALE_PROOF_FULL_TIMEOUT_MS = 1_500_000
+STATE_SOURCE = "stale_proof_watermark"  # one ops.pipeline_event row per rank set, born planned: the planner never reads it
+CHANGED_STAGES_SQL = """select w.cik, s.finished_at as at from ops.work_item_stage s join ops.work_item w on w.id = s.work_item_id
+   where s.stage in (3, 4) and not w.dry_run and s.finished_at > %(since)s"""
+CHANGED_RUNS_SQL = """select u.cik, r.finished_at from analytics.rule_run r cross join lateral unnest(r.ciks) as u(cik)
+   where r.mode = 'apply' and r.finished_at > %(since)s"""
+# one query per chunk of companies, both sides read through their company index (a bitmap heap scan for a large id list)
+# and hash-joined (a lateral probe per proof row did not finish 100 companies in 300 s on 2026-12-25); checks jsonb is read only for the quarantined rows,
+# and the cited check is probed by key (LATERAL LIMIT 1; NOT EXISTS was planned as a scan of all 1.6M filing_check rows)
+# No covering index (ruled 2026-12-26: nothing needs one, each run stays inside its caps without it);
+# checks jsonb is fetched by primary key for the quarantined rows alone. No sequential scan either way (EXPLAIN ANALYZE,
+# one company cold 2.5-3.4 s, ~2 s of it random reads of cell_proof heap pages; 35 ms cached).
+STALE_PROOF_SQL = """with p as materialized (
+    select id, company_id, data_point_name, period_grain, period_start, period_end, shown_value,
+           detector_version <> %(detector)s as old_detector,
+           case when verdict = 'DISAGREE' and reason_code = 'filer_arithmetic_fails' then proved_at end as quarantined_at
+      from analytics.cell_proof
+     where company_id = any(%(ids)s::bigint[]) and basis = 'latest' and rule_id = 'proof.cell_proof@1'
+       and period_end >= %(floor)s
+), served as materialized (
+    select f.company_id, c.name, pr.start_date, pr.end_date, pr.period_type, array_agg(f.value) as served_values
+      from analytics.canonical_fact f
+      join analytics.canonical_concept c on c.id = f.canonical_concept_id
+      join core.period pr on pr.id = f.period_id
+     where f.company_id = any(%(ids)s::bigint[]) and f.value is not null and pr.end_date >= %(floor)s
+     group by 1, 2, 3, 4, 5
+), judged as (
+    select p.company_id, p.data_point_name, p.period_grain, p.period_start, p.period_end, p.shown_value,
+           p.old_detector and v.served_values is not null as old_detector,
+           coalesce(p.shown_value <> all (v.served_values), false) as value_drift,
+           -- no probe runs for a row judged before the cut, so it is stale whatever the stored check says now
+           p.quarantined_at is not null and k.still_fails is null as old_check
+      from p
+      left join lateral (select true as still_fails
+                           from analytics.cell_proof q
+                           join fsn.filing f on f.accession = q.checks->'identity'->>'accession'
+                           join fsn.filing_check fc on fc.filing_id = f.id
+                          where p.quarantined_at >= %(refreshed)s::timestamptz and q.id = p.id
+                            and fc.check_id = q.checks->'identity'->>'check_id' and fc.ddate = p.period_end and not fc.ok limit 1) k on true
+      left join served v on v.company_id = p.company_id and v.name = p.data_point_name
+           and v.start_date = p.period_start and v.end_date = p.period_end
+           and v.period_type = case p.period_grain when 'I' then 'instant' else 'duration' end
+)
+select * from judged where old_detector or value_drift or old_check"""
+STALE_PROOF_TABLES = (
+    "analytics.cell_proof",
+    "analytics.canonical_fact",
+    "analytics.canonical_concept",
+    "core.period",
+    "fsn.filing_check",
+)
+
+
+def stale_proof_cells(
+    conn: psycopg.Connection,
+    ids: list[int],
+    detector: str,
+    *,
+    chunk: int = STALE_PROOF_CHUNK,
+    timeout_ms: int = STALE_PROOF_TIMEOUT_MS,
+) -> dict[int, list[tuple]]:
+    """company_id -> its stale proof rows (STALE_PROOF_SQL columns after company_id). Read-only."""
+    out: dict[int, list[tuple]] = {}
+    for i in range(0, len(ids), chunk):
+        params = {
+            "ids": ids[i : i + chunk],
+            "detector": detector,
+            "refreshed": FILING_CHECK_REFRESHED,
+            "floor": DATA_WINDOW_START,
+        }
+        for cid, *cell in _read_capped(conn, STALE_PROOF_SQL, params, timeout_ms):
+            out.setdefault(cid, []).append(tuple(cell))
+    return out
+
+
+def _stale_proof_candidates(conn: psycopg.Connection, members) -> list:
+    """SERVED members with no queued or running item and no open dead letter, in rank order."""
+    served = {r[0] for r in conn.execute("select cik from ops.company_served_version")}
+    busy = {
+        r[0]
+        for r in conn.execute(
+            """select cik from ops.work_dead_letter where resolved_at is null
+               union select cik from ops.work_item where not dry_run
+                 and status in ('pending','retry_wait','running','blocked_on_ingest','blocked_on_resolver')"""
+        )
+    }
+    return sorted(
+        (m for m in members if m.cik in served and m.cik not in busy),
+        key=lambda m: m.rank,
+    )
+
+
+def _stale_proof_event(
+    conn: psycopg.Connection, m, cells: list[tuple], det: str, out: dict[str, Any]
+) -> None:
+    """Count a company's stale cells and emit its stage-3 event (stage 3 re-runs the filing checks and re-serves before the
+    proof), keyed on the detector version and the cells, so rows a re-run cannot replace are planned once."""
+    out["stale"] += 1
+    out["cells"] += len(cells)
+    for i, key in enumerate(("old_detector", "value_drift", "old_check"), 5):
+        out[key] += sum(1 for c in cells if c[i])
+    sha = hashlib.sha256(repr(sorted(map(str, cells))).encode()).hexdigest()[:16]
+    with conn.transaction():
+        out["events"] += emit_event(
+            conn,
+            cik=m.cik,
+            cause="rule_version",
+            versions={
+                "stale_proof": {"detector": det, "cells_sha": sha, "cells": len(cells)},
+                "from_stage": 3,
+            },
+            source="stale_proof",
+        )
+
+
+def _stale_proof_out() -> dict[str, Any]:
+    return dict.fromkeys(
+        ("stale", "events", "cells", "old_detector", "value_drift", "old_check"), 0
+    ) | {"scanned": 0, "unscanned": 0}
+
+
+def _has_tables(conn: psycopg.Connection, tables) -> bool:
+    return all(
+        conn.execute("select to_regclass(%s)", (t,)).fetchone()[0] is not None
+        for t in tables
+    )
+
+
+def read_watermark(conn: psycopg.Connection, scope: str) -> dict[str, Any] | None:
+    row = conn.execute(
+        "select versions from ops.pipeline_event where source = %s and versions->>'ranks' = %s order by id desc limit 1",
+        (STATE_SOURCE, scope),
+    ).fetchone()
+    return row[0] if row else None
+
+
+def write_watermark(
+    conn: psycopg.Connection, scope: str, watermark: str, det: str
+) -> None:
+    versions = {"ranks": scope, "watermark": watermark, "detector": det}
+    blob = json.dumps(versions, sort_keys=True)
+    with conn.transaction():
+        updated = conn.execute(
+            """update ops.pipeline_event set versions = %s::jsonb, versions_hash = %s, occurred_at = now()
+               where source = %s and versions->>'ranks' = %s""",
+            (blob, versions_hash(versions), STATE_SOURCE, scope),
+        ).rowcount
+        if not updated:
+            conn.execute(
+                """insert into ops.pipeline_event (cik, cause, versions, versions_hash, source, planned_at, plan_outcome)
+                   values ('*', 'rule_version', %s::jsonb, %s, %s, now(), 'no_companies')""",
+                (blob, versions_hash(versions), STATE_SOURCE),
+            )
+
+
+def stale_proofs(
+    conn: psycopg.Connection,
+    members,
+    root: Path = ROOT,
+    *,
+    scope: str = "",
+    cap: int = STALE_RESOLVE_CAP,
+    chunk: int = STALE_PROOF_CHUNK,
+    timeout_ms: int = STALE_PROOF_TIMEOUT_MS,
+    budget_s: float = STALE_PROOF_BUDGET_S,
+    write: bool = True,
+) -> dict[str, Any]:
+    """The plan step's run: the stale proof rows of the companies written since this rank set's watermark, oldest change
+    first, until the cap of NEW events or `budget_s`. The watermark moves past a company only once it is handled (planned,
+    clean, busy or outside the set; a busy one comes back when its item finishes) and is saved after every chunk, so a
+    timeout loses one chunk. write=False (dry run) leaves it where it is. A detector bump needs no full read: the sweep
+    re-runs every company and each comes back here. "unscanned" companies are picked up by the next run."""
+    from .versions import detector_version
+
+    out = _stale_proof_out()
+    if not _has_tables(conn, (*STALE_PROOF_TABLES, "ops.work_item_stage")):
+        return out  # a bare database: no proofs to compare
+    det = detector_version(root)
+    state = read_watermark(conn, scope) or {}
+    now = conn.execute("select clock_timestamp()::text").fetchone()[0]
+    since = conn.execute(
+        "select coalesce(%s::timestamptz - %s::interval, %s::timestamptz - %s::interval)::text",
+        (state.get("watermark"), STALE_PROOF_OVERLAP, now, STALE_PROOF_FIRST_LOOKBACK),
+    ).fetchone()[0]
+    src = CHANGED_STAGES_SQL
+    if _has_tables(conn, ("analytics.rule_run",)):
+        src += " union all " + CHANGED_RUNS_SQL
+    changed = _read_capped(
+        conn,
+        f"select cik, max(at)::text from ({src}) x group by cik order by max(at), cik",
+        {"since": since},
+        timeout_ms,
+    )
+    cands = {m.cik: m for m in _stale_proof_candidates(conn, members)}
+    todo = [(cands.get(cik), at) for cik, at in changed]
+    started, done = time.monotonic(), 0
+    mark = state.get("watermark") or since
+    while done < len(todo):
+        if out["events"] >= cap or time.monotonic() - started >= budget_s:
+            break
+        batch: list[Any] = []
+        end = done
+        while end < len(todo) and len(batch) < chunk:
+            if todo[end][0] is not None:
+                batch.append(todo[end][0])
+            end += 1
+        cells = stale_proof_cells(
+            conn,
+            [m.company_id for m in batch],
+            det,
+            chunk=chunk,
+            timeout_ms=timeout_ms,
+        )
+        for m, at in todo[done:end]:
+            if m is not None and m.company_id in cells:
+                if out["events"] >= cap:
+                    break
+                _stale_proof_event(conn, m, cells[m.company_id], det, out)
+            done, mark = done + 1, at
+            out["scanned"] += m is not None
+        if write:
+            write_watermark(conn, scope, mark, det)
+    out["unscanned"] = sum(m is not None for m, _ in todo[done:])
+    if write:
+        write_watermark(conn, scope, now if done == len(todo) else mark, det)
+    out["since"] = since
+    return out
+
+
+def stale_proofs_full(
+    conn: psycopg.Connection,
+    members,
+    root: Path = ROOT,
+    *,
+    scope: str = "",
+    chunk: int = STALE_PROOF_FULL_CHUNK,
+    timeout_ms: int = STALE_PROOF_FULL_TIMEOUT_MS,
+    write: bool = True,
+) -> dict[str, Any]:
+    """The one-off seed (`plan --stale-proofs-full`, for a quiet database; never part of a plan run): every candidate's
+    proofs, one event per stale company with no cap, and the watermark set to the start of the read."""
+    from .versions import detector_version
+
+    out = _stale_proof_out()
+    if not _has_tables(conn, STALE_PROOF_TABLES):
+        return out
+    det = detector_version(root)
+    now = conn.execute("select clock_timestamp()::text").fetchone()[0]
+    cands = _stale_proof_candidates(conn, members)
+    cells = stale_proof_cells(
+        conn, [m.company_id for m in cands], det, chunk=chunk, timeout_ms=timeout_ms
+    )
+    for m in cands:
+        if m.company_id in cells:
+            _stale_proof_event(conn, m, cells[m.company_id], det, out)
+    out["scanned"] = len(cands)
+    if write:
+        write_watermark(conn, scope, now, det)
+    return out
 
 
 def seed_templates(

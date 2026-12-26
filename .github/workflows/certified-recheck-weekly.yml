@@ -85,7 +85,7 @@ jobs:
           # pipefail: the pipeline's status is the script's, not tee's
           timeout 1200 pipeline/.venv/bin/python pipeline/scripts/recheck_certified.py \
             --coverage "$RUNNER_TEMP/cov/top100-coverage.csv" --live \
-            --results-out "$RUNNER_TEMP/regressed.json" --passed-out "$RUNNER_TEMP/passed.json" | tee "$RUNNER_TEMP/recheck.txt" || rc=$?
+            --results-out "$RUNNER_TEMP/regressed.json" | tee "$RUNNER_TEMP/recheck.txt" || rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           { echo "## Certified re-check"; echo; sed 's/^::error:://' "$RUNNER_TEMP/recheck.txt"; } >> "$GITHUB_STEP_SUMMARY"
           for f in data-team/strategy/approvals/regressions/*.md; do [ -f "$f" ] && { echo "===== $f"; cat "$f"; }; done
@@ -123,43 +123,6 @@ jobs:
           fi
           timeout 600 pipeline/.venv/bin/python pipeline/scripts/recheck_certified.py \
             --withdraw-from "$RUNNER_TEMP/regressed.json" "${flags[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Reinstate or re-request withdrawn certificates that pass again (dry run unless CERT_WITHDRAWAL_APPLY=true)
-        if: always() && steps.recheck.outputs.rc != ''
-        env:
-          APPLY: ${{ vars.CERT_WITHDRAWAL_APPLY }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          [ -f "$RUNNER_TEMP/passed.json" ] || { echo "the re-check wrote no passed list: nothing to reinstate"; exit 0; }
-          flags=()
-          if [ "$APPLY" = "true" ]; then
-            scripts/ci/heavy_job_guard.sh require-green
-            flags=(--apply)
-          fi
-          timeout 900 pipeline/.venv/bin/python pipeline/scripts/recheck_certified.py \
-            --reinstate-from "$RUNNER_TEMP/passed.json" --coverage "$RUNNER_TEMP/cov/top100-coverage.csv" \
-            "${flags[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Commit withdrawal, reinstatement and certify-request records (named paths only)
-        if: always() && steps.recheck.outputs.rc != ''
-        run: |
-          set -eu
-          paths="data-team/strategy/approvals/regressions data-team/strategy/approvals/requests data-team/strategy/certification"
-          git status --porcelain --untracked-files=all -- $paths | cut -c4- > "$RUNNER_TEMP/records.txt"
-          [ -s "$RUNNER_TEMP/records.txt" ] || { echo "no record to commit"; exit 0; }
-          mkdir -p "$RUNNER_TEMP/records"
-          tar -cf "$RUNNER_TEMP/records.tar" -T "$RUNNER_TEMP/records.txt"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for i in $(seq 1 30); do
-            git fetch -q origin main && git reset -q --hard origin/main || { sleep $((RANDOM % 20 + 3)); continue; }
-            tar -xf "$RUNNER_TEMP/records.tar"
-            while IFS= read -r f; do git add -- "$f"; done < "$RUNNER_TEMP/records.txt"
-            git diff --cached --quiet && { echo "records already on main"; exit 0; }
-            git commit -q -m "Certificate records: weekly re-check run $GITHUB_RUN_ID ($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
-            git push -q origin HEAD:main && { echo pushed; exit 0; }
-            sleep $((RANDOM % 20 + 3))
-          done
-          echo "::error::push failed after retries"; exit 1
       - name: Fail loudly on a regression or an error
         if: steps.ids.outputs.ids != ''
         env:
