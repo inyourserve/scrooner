@@ -210,7 +210,7 @@ def drop_combined_members(cls):
     return out
 
 
-from scrooner_pipeline.common.redeemable_common import FACE_LABEL_PART, NOT_COMMON, is_redeemable_common_line, label_share_counts   # noqa: E402 (one copy of the face rule)
+from scrooner_pipeline.common.redeemable_common import FACE_LABEL_PART, NOT_COMMON, label_share_counts, redeemable_face_lines   # noqa: E402 (one copy of the face rule)
 
 
 def label_quote(f, temp):
@@ -236,7 +236,7 @@ def redeemable_parts(f, cls):
     count; the part carries its R page and line, and the exact label is kept as evidence. A tagged
     TemporaryEquitySharesIssued corroborates it; one that disagrees adds nothing."""
     lines = [x for x in (s.split('|') for s in (f.get('lines') or '').split('~')) if len(x) > 7 and x[0] == 'BS' and not x[3].endswith('Abstract')]
-    own_lines = [x for x in lines if is_redeemable_common_line(x[3], x[7])]
+    own_lines = [lines[i] for i in redeemable_face_lines([(x[3], x[7]) for x in lines])]
     own = [x[7] for x in own_lines]
     if not own:
         return {}

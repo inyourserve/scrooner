@@ -7,8 +7,11 @@ redemption value of $10.00 per share | 173,403,838' between total liabilities an
 deficit | (1,372,651)' excludes it. R4.htm (parenthetical): Class A shares subject to possible redemption 17,250,000; Class A
 issued and outstanding 806,250; Class B 4,312,500."""
 import sys
+from datetime import date
 from decimal import Decimal as D
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import resolve_bs
@@ -210,3 +213,43 @@ def test_the_equity_column_axis_is_read_only_when_there_is_no_plain_class_count(
         '9|10|CommonStockSharesOutstanding|x|ClassOfStock=CommonClassAAndCommonClassB;EquityComponents=CommonStock;|438600000',
         '9|10|CommonStockSharesOutstanding|x|ClassOfStock=CommonClassB;|15836724'])
     assert resolve_bs.shares(dict(cik='1639825', cpv=cpv, lines=''), {}, {})['value'] == D('438639374')
+
+
+# the filer's own face labels, read from the fsn copy 2026-12-26 (population diff): repurchase or put features of non-SPACs
+NOT_SPACS = [('CMRF', 'TemporaryEquityCarryingAmountAttributableToParent', '436908325'),
+             ('KBSR', 'TemporaryEquityCarryingAmountAttributableToParent', '148516246'),
+             ('MAA', 'TemporaryEquityCarryingAmountIncludingPortionAttributableToNoncontrollingInterests', '116878077'),
+             ('SMA', 'TemporaryEquityCarryingAmountAttributableToParent', '55359250'),
+             ('STSR', 'TemporaryEquityCarryingAmountAttributableToParent', '13090919')]
+
+
+@pytest.mark.parametrize('ticker, tag, own', NOT_SPACS)
+def test_a_redeemable_label_alone_adds_nothing_and_holds_nothing(ticker, tag, own):
+    face = [(tag, 'Redeemable common stock')]
+    cpv = f'3|9|TemporaryEquitySharesOutstanding|x|ClassOfStock=CommonClassA;|1000~3|12|CommonStockSharesOutstanding|x|ClassOfStock=CommonClassA;|{own}'
+    f = dict(cik='1', cpv=cpv, lines=f'BS|2|10|{tag}|0|0||Redeemable common stock|5000.0')
+    assert resolve_bs.shares(f, {}, {})['value'] == D(own), ticker
+    assert resolve_bs.shares(f, {'CommonStockSharesOutstanding': D(own)}, {})['value'] == D(own), ticker
+    d = date(2025, 12, 31)
+    assert rc.redeemable_face_lines(face) == []
+    assert rc.face_signals([('a', d, *face[0])], []) == {}
+    # tagged count and printed total agree that the company's own count already holds them: nothing is held
+    facts = [('a', d, rc.SHARES_TAG, '', D('1000')), ('a', d, 'CommonStockSharesOutstanding', '', D(own))]
+    signal = rc.face_signals([('a', d, *face[0])], facts)[('a', d)]
+    assert not rc.is_short(signal, D(own), [('CommonStockSharesOutstanding', D(own))])
+
+
+def test_the_structure_that_shows_exclusion_still_adds_and_holds():
+    d = date(2025, 12, 31)
+    bare = 'Class A ordinary shares, 17,250,000 shares at redemption value of $10.00 per share'
+    says = 'Class A ordinary shares, 806,250 shares issued (excluding 17,250,000 shares subject to possible redemption)'
+    tag = 'TemporaryEquityCarryingAmountAttributableToParent'
+    # the equity line says the count excludes them (no 'subject to' on the temporary-equity line itself)
+    assert rc.redeemable_face_lines([(tag, bare), ('CommonStockValue', says)]) == [0]
+    assert rc.redeemable_face_lines([(tag, bare)]) == []
+    assert rc.redeemable_face_lines([(tag, FACE)], ['806,250 shares issued, including 17,250,000 shares subject to possible redemption']) == []
+    # a printed count equal to shown + redeemable proves the shown one short
+    facts = [('a', d, rc.SHARES_TAG, '', D('17250000')), ('a', d, 'CommonStockSharesOutstanding', '', D('22368750'))]
+    signal = rc.face_signals([('a', d, tag, bare)], facts)[('a', d)]
+    assert rc.is_short(signal, D('5118750'), [('CommonStockSharesOutstanding', D('5118750'))])
+    assert not rc.is_short(signal, D('22368750'), [('CommonStockSharesOutstanding', D('22368750'))])

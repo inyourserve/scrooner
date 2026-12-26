@@ -120,12 +120,12 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # 2026-12-26 (temporary equity, Dhairya and Ritwik): re-pinned at the same floor and component_parts v3. prove_component
 # gains one branch for the part TemporaryEquitySharesFaceLabel (new rule face_label_count v1, legacy_version 0), which no
 # stored claim names yet, so no existing verdict changes.
-PINNED_HASH = "315592d99858ea8df8ff562961aee8e0ac7ee1ce2a881b5ffcb5b34e46036543"
+PINNED_HASH = "2c0367b089d958daa378a7c31ce8f66955c8e7d6f5953e208b30d4e181d116fc"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "face_label_count": (
         1,
-        "8a7fe0422c2556feca560412e9b9e6fd8dea3c69afb9409e77d3cf241d4dafa0",
+        "799bd3fbaa118746780ab915b2713f95dff19f670b9fc4ccf75ef9cc69e8202a",
     ),
     "filer_calc_omits_face_line": (
         1,

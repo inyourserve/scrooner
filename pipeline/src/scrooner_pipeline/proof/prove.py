@@ -37,8 +37,8 @@ from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.common.polarity import apply_polarity
 from scrooner_pipeline.common.redeemable_common import (
     FACE_LABEL_PART,
-    is_redeemable_common_line,
     label_share_counts,
+    redeemable_face_lines,
 )
 from scrooner_pipeline.common.tag_aliases import with_aliases
 from scrooner_pipeline.proof.dims import find_value_dim, split_part
@@ -1157,11 +1157,8 @@ def face_label_value(
 ) -> dict[str, Any] | None:
     """The one balance-sheet line of the filing that prints redeemable common shares on its own and exactly one share count
     in its label: {value, report, line, label}, else None (rule `face_label_count`). The label is the stored filing text."""
-    hits = [
-        ln
-        for ln in structure.pre
-        if ln.stmt == "BS" and is_redeemable_common_line(ln.tag, ln.label)
-    ]
+    face = [ln for ln in structure.pre if ln.stmt == "BS"]
+    hits = [face[i] for i in redeemable_face_lines([(ln.tag, ln.label) for ln in face])]
     if len(hits) != 1:
         return None
     counts = label_share_counts(hits[0].label)

@@ -96,18 +96,52 @@ def label_share_counts(label: str) -> list[Decimal]:
     return [Decimal(n.replace(",", "")) for n in _LABEL_SHARES.findall(label)]
 
 
-def is_redeemable_common_line(tag: str, label: str) -> bool:
-    """A face line of its own for redeemable common shares (never redeemable preferred, noncontrolling interest, a header
-    or a total that combines it with something else). Pure."""
-    if tag.endswith("Abstract") or COMBINED_LINE.search(label):
-        return False
+# 'Class A ... (excluding 23,000,000 shares subject to possible redemption)': the equity count leaves them out;
+# 'including ... subject to redemption': it already holds them
+_EXCLUDES_THEM = re.compile(
+    r"(?i)\b(?:excluding|exclusive of|net of)\b[^;()]*?subject to (?:possible )?redemption"
+)
+_INCLUDES_THEM = re.compile(
+    r"(?i)\b(?:including|inclusive of|includes)\b[^;()]*?subject to (?:possible )?redemption"
+)
+
+
+def redeemable_face_lines(
+    items: Iterable[tuple[str, str]], statements: Iterable[str] = ()
+) -> list[int]:
+    """Positions, in `items` (element, label) of one balance-sheet face, of the lines of redeemable common shares the
+    structure shows are NOT in the equity share count (Dhairya 2026-12-26): a temporary-equity line of its own for shares
+    'subject to possible redemption', or any temporary-equity common line where the face says the equity count excludes
+    them. A 'redeemable' label alone never counts (CMRF, KBSR, MAA, SMA, STSR: repurchase or put features on shares the
+    company's own count already holds), and nothing counts where the face says the count includes them. `statements`:
+    further labels of the same face. Never preferred, noncontrolling interest, a header or a combining total. Pure."""
+    items = list(items)
+    said = [label for _, label in items] + list(statements)
+    if any(_INCLUDES_THEM.search(label) for label in said):
+        return []
+    own = [
+        i
+        for i, (tag, label) in enumerate(items)
+        if not tag.endswith("Abstract")
+        and not COMBINED_LINE.search(label)
+        and not _EXCLUDES_THEM.search(label)
+    ]
+    subject = [i for i in own if REDEEMABLE_LINE.search(items[i][1])]
+    if subject or not any(_EXCLUDES_THEM.search(label) for label in said):
+        return subject
+    return [i for i in own if is_redeemable_label(*items[i])]
+
+
+def is_redeemable_label(tag: str, label: str) -> bool:
+    """A temporary-equity common-share line, whatever it says about redemption: on its own it proves nothing about the
+    equity count (see redeemable_face_lines). Pure."""
     return bool(
-        REDEEMABLE_LINE.search(label)
-        or (
-            tag.startswith("TemporaryEquity")
-            and COMMON_LABEL.search(label)
-            and not NOT_COMMON.search(label)
-        )
+        tag.startswith("TemporaryEquity")
+        and not tag.endswith("Abstract")
+        and not COMBINED_LINE.search(label)
+        and not _INCLUDES_THEM.search(label)
+        and COMMON_LABEL.search(label)
+        and not NOT_COMMON.search(label)
     )
 
 
@@ -117,6 +151,9 @@ class Signal(str):
     shares: Decimal | None = None
     # 'R3 "<exact label>"' when the face label prints the count
     label_evidence: str = ""
+    # a 'redeemable' line alone: holds only a shown count that one of `totals` shows to be short by exactly the shares
+    weak: bool = False
+    totals: frozenset[Decimal] = frozenset()
 
     def __new__(
         cls, text: str, shares: Decimal | None = None, label_evidence: str = ""
@@ -281,48 +318,74 @@ where l.filing_id = any(%(fids)s) and l.stmt = 'BS' and not l.inpth and l.plabel
 """
 
 
+# the face's own words on whether the equity count holds the shares (such a line may carry no amount)
+SAID_SQL = """
+select filing_id, plabel from fsn.line
+where filing_id = any(%(fids)s) and stmt = 'BS' and not inpth and plabel ~* '(including|includes|inclusive|excluding|exclusive|net of).*redemption'
+"""
+
+
 def face_signals(
     lines: Iterable[tuple[Any, ...]],
     facts: Iterable[tuple[Any, date, str, str, Decimal]],
+    statements: Iterable[tuple[Any, str]] = (),
 ) -> dict[tuple[Any, date], Signal]:
     """(filing, column date) -> Signal for every column whose face prints redeemable common on a line of its own with an
-    amount; `.shares` is the filing's tagged common TemporaryEquitySharesOutstanding there, None when it tags none. No SIC
-    and no cover count (its date differs). `lines`: (filing, date, tag, label[, R page number]); `facts`: (filing, date,
-    tag, segments, value). Pure."""
-    own = set()
-    evidence: dict[tuple[Any, date], str] = {}
+    amount; `.shares` is the filing's tagged common TemporaryEquitySharesOutstanding there, None when it tags none. A face
+    that shows the equity count leaves them out (redeemable_face_lines) gives a full signal; a 'redeemable' line alone a
+    weak one, only where the filing also tags an all-class count at that date (is_short). No SIC and no cover count (its
+    date differs). `lines`: (filing, date, tag, label[, R page number]); `facts`: (filing, date, tag, segments, value);
+    `statements`: (filing, label) of the face lines that say including or excluding. Pure."""
+    by_column: dict[tuple[Any, date], list[tuple[Any, ...]]] = defaultdict(list)
     for f, d, tag, label, *report in lines:
-        if not is_redeemable_common_line(tag, label):
-            continue
-        own.add((f, d))
-        if label_share_counts(label):
-            evidence[(f, d)] = (f"R{report[0]} " if report else "") + f'"{label}"'
+        by_column[(f, d)].append((tag, label, *report))
+    said: dict[Any, list[str]] = defaultdict(list)
+    for f, label in statements:
+        said[f].append(label)
     counts: dict[tuple[Any, date], set[Decimal]] = defaultdict(set)
+    totals: dict[tuple[Any, date], set[Decimal]] = defaultdict(set)
     for f, d, tag, seg, val in facts:
-        if (
-            tag == SHARES_TAG
-            and val
-            and val > 0
-            and not NOT_COMMON.search(seg.replace("ClassOfStock=", ""))
+        if not val or val <= 0:
+            continue
+        if tag == SHARES_TAG and not NOT_COMMON.search(
+            seg.replace("ClassOfStock=", "")
         ):
             counts[(f, d)].add(val)
+        elif tag == "CommonStockSharesOutstanding" and not seg:
+            totals[(f, d)].add(val)
     out = {}
-    for key in own:
+    for key, rows in by_column.items():
+        own = redeemable_face_lines([(r[0], r[1]) for r in rows], said[key[0]])
+        weak = not own
+        if weak:
+            own = [i for i, r in enumerate(rows) if is_redeemable_label(r[0], r[1])]
         n = (
             max(counts[key]) if counts.get(key) else None
         )  # the largest: two member names can carry one count
+        if not own or (weak and (n is None or not totals.get(key))):
+            continue
+        evidence = ""
+        for i in own:
+            _tag, label, *report = rows[i]
+            if label_share_counts(label):
+                evidence = (f"R{report[0]} " if report else "") + f'"{label}"'
         text = f"redeemable common line on the face at {key[1]}" + (
             "" if n is None else f", {n:,} shares tagged"
         )
-        out[key] = Signal(text, n, evidence.get(key, ""))
+        sig = Signal(text, n, evidence)
+        sig.weak, sig.totals = weak, frozenset(totals.get(key, ()))
+        out[key] = sig
     return out
 
 
 def is_short(signal: Signal, shown: Decimal, parts: list[tuple[str, Decimal]]) -> bool:
     """True when the shown share count does not hold the redeemable shares: no part is the redeemable class and, where their
-    count is tagged, the shown count is below it. Without a tagged count only a redeemable part releases. Pure."""
+    count is tagged, the shown count is below it. Without a tagged count only a redeemable part releases. A weak signal
+    holds only when a printed all-class count shows the shown one is short by exactly those shares. Pure."""
     if sum_includes_redeemable(Signal(signal), shown, parts):
         return False
+    if signal.weak:
+        return signal.shares is not None and shown + signal.shares in signal.totals
     return signal.shares is None or shown < signal.shares
 
 
@@ -348,13 +411,15 @@ def load_face_signals(
         if not owner:
             continue
         lines = conn.execute(FACE_SQL, {"fids": list(owner)}).fetchall()
-        hit = sorted(
-            {row[0] for row in lines if is_redeemable_common_line(row[2], row[3])}
-        )
+        hit = sorted({row[0] for row in lines if COMMON_LABEL.search(row[3])})
         if not hit:
             continue
-        facts = conn.execute(FACTS_SQL, {"fids": hit, "tags": [SHARES_TAG]}).fetchall()
-        for (fid, d), sig in face_signals(lines, facts).items():
+        facts = conn.execute(
+            FACTS_SQL,
+            {"fids": hit, "tags": [SHARES_TAG, "CommonStockSharesOutstanding"]},
+        ).fetchall()
+        said = conn.execute(SAID_SQL, {"fids": hit}).fetchall()
+        for (fid, d), sig in face_signals(lines, facts, said).items():
             cid, accession = owner[fid]
             out[cid][(accession, d)] = sig
     return out
