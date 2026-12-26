@@ -48,6 +48,23 @@ def test_no_role_rows_are_read_since_2015_only():
     }
 
 
+def test_a_no_role_row_before_2015_withdraws_nothing(tmp_path: Path):
+    """Mutation: collect no_role rows without the SINCE bound -> the 2014 row is withdrawn."""
+    head, *rows = (FIXTURES / "PDSB.csv").read_text().splitlines()
+    early = next(r for r in rows if ",2015-12-31," in r).replace(
+        ",2015-12-31,", ",2014-12-31,"
+    )
+    path = tmp_path / "PDSB.csv"
+    path.write_text(f"{head}\n{early}\n")
+    got: list[tuple] = []
+    sl.read_claims(path, no_line=got)
+    plan = sl.plan_company(
+        [_stale(1, 2014)], [], {7: REVENUE}, {(7, pe) for _, _, _, pe in got}
+    )
+    assert got == []
+    assert plan.own_delete == plan.withdrawn == []
+
+
 def test_only_own_value_rows_of_a_decided_period_are_withdrawn():
     """Mutation: no withdrawal in plan_company -> nothing is deleted."""
     existing = [
@@ -81,6 +98,12 @@ def test_load_withdraws_operating_expenses_served_as_revenue(isolated_database_u
                 (REVENUE,),
             ).fetchone()
         )[0]
+        # the taxonomy of the mapped claims' tags, so OMER's and ETON's claims load as they do in production
+        for tag in ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax"):
+            conn.execute(
+                "insert into core.concept (taxonomy, tag) values ('us-gaap', %s) on conflict do nothing",
+                (tag,),
+            )
         for ticker in TICKERS:
             got = _no_line(ticker)
             cid = conn.execute(
@@ -102,6 +125,13 @@ def test_load_withdraws_operating_expenses_served_as_revenue(isolated_database_u
                 conn, FIXTURES, apply=True, company_ids={cid}, check_values=False
             )
             assert stats["blocked"] == {}
+            # ETON has claims and a no_role year: its rows are replaced by the claims, none is "withdrawn"
+            # (mutation: withdraw keys that have claims too -> the count inflates)
+            (company,) = stats["companies"].values()
+            assert company["previously_structural"] == len(years), ticker
+            assert company["withdrawn_no_line"] == (
+                len(years) if ticker == "PDSB" else 0
+            ), ticker
             left = conn.execute(
                 "select era_from from analytics.company_tag_map where company_id = %s and tag = 'OperatingExpenses'",
                 (cid,),
