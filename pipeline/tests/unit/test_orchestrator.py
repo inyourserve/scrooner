@@ -4585,3 +4585,75 @@ def test_stale_proof_is_a_no_op_without_the_analytics_tables(lake, tmp_path):
     lake.execute("drop schema if exists analytics cascade")
     ms = [cohort.Member(1, "AAA", 1, "111")]
     assert producers.stale_proofs(lake, ms, tmp_path)["events"] == 0
+
+
+@pytest.mark.parametrize(
+    "stale,admitted,waiting,want",
+    [
+        (True, True, True, 3),  # run 51961182695: main's proof code moved
+        (False, True, False, 0),  # another shard (or the first attempt) took it all
+        (True, True, False, 0),  # late shard on newer code, nothing left to prove
+        (False, False, True, 3),  # not admitted and nobody works the canaries
+    ],
+)
+def test_a_canary_shard_that_claims_nothing_while_canaries_wait_fails(
+    lake, monkeypatch, capsys, stale, admitted, waiting, want
+):
+    from scrooner_pipeline.orchestrator import __main__ as cli
+
+    ms = [cohort.Member(1, "AAA", 1, "111")]
+    monkeypatch.setattr(cohort, "resolve", lambda conn, ranks, root=None: ms)
+    monkeypatch.setattr(cohort, "canary_company_ids", lambda root=None: [1])
+    monkeypatch.setattr(
+        cli, "freshness", type("F", (), {"should_stop": staticmethod(lambda: stale)})
+    )
+    monkeypatch.setattr(cli.worker, "admit", lambda conn: admitted)
+    monkeypatch.setattr(cli, "_runner", lambda a, conn, members: Fake())
+    if waiting:
+        queue(lake, "111")
+    a = argparse.Namespace(
+        canary="only",
+        ranks="1-100",
+        shard=2,
+        shards=5,
+        dry_run=False,
+        wall_clock=5,
+        proof_only=False,
+        out=".runs/orchestrator",
+    )
+    if not stale and admitted and not waiting:
+        monkeypatch.setattr(cli.worker, "work_loop", lambda *x, **kw: {})
+    assert cli.cmd_work(a, lake) == want
+    assert ("no items claimed" in capsys.readouterr().out) is (want == 3)
+
+
+@pytest.mark.parametrize(
+    "tally,statuses,fails",
+    [
+        ({"done": 1, "stopped_stale_code": 1}, ["pending"], True),
+        ({"done": 2}, ["pending"], False),  # normal shard; the gate judges evidence
+        ({"not_admitted": 1}, ["pending", "running"], False),
+    ],
+)
+def test_canary_stranded(conn, tally, statuses, fails):
+    for i, s in enumerate(statuses):
+        queue(conn, str(i + 1))
+        if s == "running":
+            conn.execute(
+                "update ops.work_item set status = 'running', locked_by = 'x', lease_expires_at = now() + interval '1h' "
+                "where cik = %s",
+                (str(i + 1),),
+            )
+    why = worker.canary_stranded(conn, tally, ciks=["1", "2"])
+    assert (why is not None) is fails
+
+
+def test_canary_gate_still_reports_when_a_canary_shard_failed():
+    gate = _jobs_text(ROOT_REPO / ".github/workflows/pipeline-orchestrator.yml")[
+        "canary-gate"
+    ]
+    assert (
+        "WORK_OK=0; }" in gate and '[ "$WORK_OK" = 1 ] || exit 1; echo "canary PASS' in gate
+    )
+    failed = gate.index("canary work did not succeed")
+    assert "exit 1" not in gate[failed : gate.index("top100_canary.py compare")]

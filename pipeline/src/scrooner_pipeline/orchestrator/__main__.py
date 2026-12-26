@@ -134,6 +134,13 @@ def cmd_reprove(a, conn) -> int:
             source="reprove",
         )
     ciks = {m.cik for m in members}
+    if planner.reprove_hold():
+        # an explicit dispatch names companies, not rules: nothing to skip, so say what it will still do
+        print(
+            f"::warning title=REPROVE_HOLD::{sorted(planner.reprove_hold())} is set, but this manual re-prove is not "
+            "rule-scoped and still judges these companies' cells with every current rule",
+            file=sys.stderr,
+        )
     rep = planner.plan_events(conn, None, cohort=ciks, dry_run=a.dry_run)
     pending = conn.execute(
         "select count(*) from ops.work_item where status in ('pending','retry_wait') and dry_run = %s "
@@ -303,6 +310,14 @@ def cmd_plan(a, conn) -> int:
     out["proof_rule_events"], cur_rules, selectorless = producers.proof_rule_versions(
         conn
     )
+    hold = planner.hold_report(cur_rules)
+    out["reprove_hold"] = hold
+    if planner.reprove_hold():
+        print(
+            f"REPROVE_HOLD: skipped {len(hold['skipped_rules'])} rule re-prove events {hold['skipped_rules']}; "
+            f"entries matching no registered rule: {hold['unmatched']}",
+            file=sys.stderr,
+        )
     if getattr(a, "canary_label", ""):
         out["canary"] = producers.canary_events(conn, members, a.canary_label)
     # first record the missing filings that have no XBRL; a company not classified this run gets no ingest event yet
@@ -399,6 +414,7 @@ def cmd_plan(a, conn) -> int:
                 "unscoped",
                 "no_companies",
                 "blocked_on_ingest",
+                "held",
             )
         }
     except Exception as e:  # noqa: BLE001 -- raised again after the sweep
@@ -469,6 +485,19 @@ def _claim_ciks(a, members) -> list[str]:
     return [m.cik for m in members if (m.company_id in canary) == want]
 
 
+def _canary_exit(a, conn, members, tally: dict) -> int:
+    """--canary only: non-zero, with the reason printed, when this shard leaves canary items without evidence."""
+    if getattr(a, "canary", "any") != "only":
+        return 0
+    why = worker.canary_stranded(
+        conn, tally, ciks=_claim_ciks(a, members), dry_run=a.dry_run
+    )
+    if why is None:
+        return 0
+    print(f"::error::canary shard {a.shard}: {why}", flush=True)
+    return worker.CANARY_NO_EVIDENCE_EXIT
+
+
 def cmd_work(a, conn, ingest: bool = False) -> int:
     if not ingest and not getattr(a, "dry_run", False) and not worker.admit(conn):
         # adaptive shard start: the connection budget (70, doc 02) has no room for this shard; its items stay queued
@@ -481,7 +510,9 @@ def cmd_work(a, conn, ingest: bool = False) -> int:
                 }
             )
         )
-        return 0
+        if getattr(a, "canary", "any") != "only":
+            return 0
+        return _canary_exit(a, conn, cohort.resolve(conn, a.ranks), {"not_admitted": 1})
     members = cohort.resolve(conn, a.ranks)
     runner = _runner(a, conn, members)
     by_cik = {m.cik: m for m in members}
@@ -540,7 +571,7 @@ def cmd_work(a, conn, ingest: bool = False) -> int:
             }
         )
     )
-    return 0
+    return 0 if ingest else _canary_exit(a, conn, members, tally)
 
 
 def cmd_report(a, conn) -> int:
