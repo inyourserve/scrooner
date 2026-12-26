@@ -61,7 +61,12 @@ def test_wmt_fy2019_other_income_is_the_printed_8368_not_the_double_count():
         [(gl, "", 1), (non, "", 1)],
         D(-8368000000),
     )
-    assert dc.restate_findings([cell], src) == []
+    # settled, and the drop is on record by element and amount: an equal amount that is a real addend is visible
+    (f,) = dc.restate_findings([cell], src)
+    assert f.severity == "INFO"
+    assert f.detail.startswith(
+        f"X256 dropped {gl} -8,368,000,000 (duplicates printed {non}) in "
+    )
 
 
 def test_wmt_restated_column_does_not_accept_the_double_count():
@@ -171,3 +176,58 @@ def test_ma_sbc_fy2016_has_a_fix_row_at_the_later_printed_149():
         "",
     )
     assert "0001141391" not in rules.rows("cell.hold")
+
+
+@pytest.mark.parametrize(
+    "tagged,sum_sign",
+    [
+        ("-100", 1),  # the filing tags the opposite amount
+        ("100", -1),  # the same amount, subtracted by the sum
+    ],
+)
+def test_x256_an_opposite_contribution_stays(tagged, sum_sign):
+    """A reversal printed elsewhere: the unprinted part carries the printed part's amount with the opposite contribution,
+    so it is a second addend, not one print tagged twice."""
+    from scrooner_pipeline.mapper import cell_rules as cr
+
+    base, later = "B0", "L1"
+    was, now = D(tagged) * D("0.3"), D(tagged)
+    parts = {  # element: (first filed, later filing, sign in the sum, printed by the later filing)
+        "Printed": (D(90), D(100), 1, True),
+        "Reversal": (was, now, sum_sign, False),
+        "Other": (D(40), D(50), 1, True),
+    }
+    rows, lines = [], []
+    for tag, (was, now, _sign, printed) in parts.items():
+        rows.append((base, tag, "2018-12-31", 4, base, "2019-02-01", was, 0))
+        rows.append((base, tag, "2018-12-31", 4, later, "2021-02-01", now, 0))
+        lines.append((base, tag, "IS", 2, 1, tag, []))
+        if printed:
+            lines.append((later, tag, "IS", 2, 1, tag, []))
+    src = dc.BundleFactSource({"restate_prints": rows, "face_lines": lines})
+    signed = [(t, "", v[2]) for t, v in parts.items()]
+    cell = (
+        "other_income_expense_net",
+        "2018",
+        "2018-12-31",
+        4,
+        base,
+        signed,
+        D(100),  # as first filed: 90 - 30 + 40
+    )
+    (decision,) = dc.restate_decisions([cell], src)
+    assert (decision.severity, decision.later) == ("FAIL", D(50))
+    assert "X256" not in decision.detail
+
+    face = [("IS", 2, 1, "x", frozenset())]
+    assert cr.restated_column(
+        "other_income_expense_net",
+        D(50),
+        ",".join(parts),
+        [(t, v[0]) for t, v in parts.items()],
+        D(100),
+        {t: (v[0], 0) for t, v in parts.items()},
+        {t: (v[1], 0) for t, v in parts.items()},
+        {t: face for t in parts},
+        {t: face for t, v in parts.items() if v[3]},
+    )

@@ -120,6 +120,12 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # resolver_beats_combined v7 (load_shown reads source fact periods). Outside their owners only the call sites and the
 # Shown.computed_source field changed; no verdict a rule does not select.
 # 2026-12-26 (merge of the two re-pins above): the combined tree of both; same floor, no new rule.
+# 2026-12-26 (temporary equity, Dhairya and Ritwik): re-pinned at the same floor and component_parts v3. prove_component
+# gains one branch for the part TemporaryEquitySharesFaceLabel (new rule face_label_count v1, legacy_version 0), which no
+# stored claim names yet, so no existing verdict changes.
+# 2026-12-26 (face-label cross-check, Ritwik): same floor. face_label_count v2 reads a label count only when an
+# independent source says it; the one changed line in prove_component is inside the FACE_LABEL_PART branch, so component_parts
+# keeps its version (only claims naming that part can differ, and face_label_count v2 re-proves them).
 # 2026-12-26 (X244): re-pinned at the same floor; new verdict source proof/filing_signs.py and prove.sign_judged_elsewhere,
 # both owned by rule component_parts v4 (the rule-scoped re-prove selects every cell judged as a component sum); outside
 # the owners only the Shown.own_filing field, the import and filing_signs' constant tables changed.
@@ -127,9 +133,19 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # omitted_lines v1 (legacy_version 0); outside them only its constant tables.
 # 2026-12-26 (Ritwik ruling on X244/X252): re-pinned at the same floor; new verdict source proof/note_debt.py, owned by
 # rule note_only_debt v1 (legacy_version 0); it only lowers PROVEN.
-PINNED_HASH = "87cb59cec2011245e76144688a9721e406536abd036fbe9f81959dec8e87afd1"
+# 2026-12-26 (merge of the temporary-equity branch with X244/X252): the combined tree; same floor. prove_component is main's
+# v6 plus the FACE_LABEL_PART branch, which only face_label_count claims reach, so component_parts stays v6.
+# 2026-12-26 (merge of the temporary-equity branch with X244/X252): the combined tree; same floor. prove_component is main's
+# v6 plus the FACE_LABEL_PART branch, which only face_label_count claims reach, so component_parts stays v6.
+# 2026-12-26 (merge of the temporary-equity branch with X244/X252): the combined tree; same floor. prove_component is main's
+# v6 plus the FACE_LABEL_PART branch, which only face_label_count claims reach, so component_parts stays v6.
+PINNED_HASH = "164ba8774bef0fdca137d7db07f52ac26df4abd792ce1a4ddf7d1133934be165"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "face_label_count": (
+        2,
+        "61641688c995c04e42346474158ddaf383e0c8573dcb6809607a95755725928b",
+    ),
     "note_only_debt": (
         1,
         "d9f2748c0492f5dc5e73947523673c7459c2b0b73f77f928653d662795e3fc0e",
@@ -192,7 +208,7 @@ RULE_PINS = {
     ),
     "component_parts": (
         6,
-        "b9bdf81e35341802547786c9ce73c43345a7f3668043594eadae59516ffcda42",
+        "04cb74811d10b455aff13092c4fd44531b491a29e4c88ea9e7673572b297738b",
     ),
     "non_interest_band": (
         1,
@@ -256,6 +272,7 @@ RULE_PINS = {
 # So a bump is not done when this pin is re-set: it is done when the re-prove has run (the component_parts v1->v3 bumps
 # left ~460 PROVEN cells reported as missing proof, open shown 1,485 -> 1,648, values unchanged).
 RULE_VERSIONS = {
+    "face_label_count": 2,
     "prior_quarter_vintage": 1,
     "equity_statement_column": 1,
     "quarter_from_ytd": 1,
