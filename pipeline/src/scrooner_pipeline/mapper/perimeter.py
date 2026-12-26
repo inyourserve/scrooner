@@ -48,6 +48,8 @@ CHANGE_NO_FX_BADGE = "derived:cfo+cfi+cff (no FX line printed)"
 CHANGE_FX_ADDED_BADGE = "derived:printed net change plus the exchange-rate line"
 RESTRICTED_BADGE = "restricted cash not included"
 ORIGINAL_BADGE = "original_basis"
+RESTATED_BADGE = "restated comparatives (latest print)"
+NOT_TIED_BADGE = "proof_flag:does_not_reconcile"
 CONTINUING_DERIVED_BADGE = (
     "perimeter:continuing operations (net income less discontinued operations)"
 )
@@ -99,7 +101,6 @@ NO_CONTINUING_INCOME = unverified("no_continuing_income")
 SECTIONS_MISSING = unverified("cfo_cfi_or_cff_missing")
 FX_UNREADABLE = unverified("fx_line_unreadable")
 NO_STRUCTURE = unverified("fx_line_unknown_no_statement_structure")
-NET_DOES_NOT_TIE = unverified("net_change_does_not_reconcile")
 # Printed net change, exchange-rate effect included. Restricted-cash wording first: where a period carries both, the
 # narrower element is the older print.
 NET_CHANGE = (
@@ -140,6 +141,7 @@ class Fact:
     value: Decimal
     fact_id: int
     filing_id: int | None = None
+    filed: date | None = None
 
 
 @dataclass(frozen=True)
@@ -395,6 +397,73 @@ class Facts:
             total.fact_ids + discontinued.fact_ids,
             total.parts + tuple((-sign, f) for sign, f in discontinued.parts),
         )
+
+    def prints_discontinued_income(self, start: date, end: date) -> bool:
+        """Does the period itself print income or loss from discontinued operations?"""
+        hit = self.value(DISCONTINUED_INCOME, start, end)
+        if hit is not None:
+            return hit.value != 0
+        return self.nonzero_through(DISCONTINUED_INCOME, start, end)
+
+    def _latest_restated(self, tag: str, start: date, end: date) -> Fact | None:
+        """The latest-filed print of exactly this span in a filing that presents discontinued operations."""
+        found = [
+            f
+            for (s, e), prints in self._reprints.get(tag, {}).items()
+            if _near(s, start) and _near(e, end)
+            for f in prints
+            if (f.filing_id, f.end) in self._prints
+        ]
+        if not found:
+            return None
+        return max(found, key=lambda f: (f.filed or date.min, f.filing_id or 0))
+
+    def restated(
+        self, tag: str, start: date, end: date
+    ) -> tuple[Decimal, list[Fact]] | None:
+        """The period on the continuing basis from restated comparatives: its own reprint, else restated year to date less
+        restated prior year to date."""
+        direct = self._latest_restated(tag, start, end)
+        if direct is not None:
+            return direct.value, [direct]
+        for s, e in sorted(self._reprints.get(tag, {})):
+            if not _near(e, end) or s >= start - timedelta(SLACK_DAYS):
+                continue
+            ytd = self._latest_restated(tag, s, e)
+            prior = self._latest_restated(tag, s, start - timedelta(1))
+            if ytd is not None and prior is not None:
+                return ytd.value - prior.value, [ytd, prior]
+        return None
+
+    def same_basis_sum(
+        self, quarters: Iterable[tuple[Decimal, list[int], date, date]]
+    ) -> tuple[Decimal, list[int]] | None:
+        """The window's sum with every original-basis quarter replaced by its restated comparative, or None when one of
+        them has no restated print. A figure built from several elements is rebuilt only as revenue less cost."""
+        total = Decimal(0)
+        ids: list[int] = []
+        for value, fact_ids, start, end in quarters:
+            if "original" not in self.basis(fact_ids):
+                total, ids = total + value, ids + list(fact_ids)
+                continue
+            tags = {
+                self._sources[i].tag for i in fact_ids or () if i in self._sources
+            } - {None}
+            costs = {t for t in tags if t and t.startswith("CostOf")}
+            if len(tags) != 1 and not (len(tags) == 2 and len(costs) == 1):
+                return None
+            for tag in sorted(t for t in tags if t):
+                found = self.restated(tag, start, end)
+                if found is None:
+                    return None
+                amount, prints = found
+                total += -amount if len(tags) == 2 and tag in costs else amount
+                for f in prints:
+                    self._sources[f.fact_id] = Source(
+                        f.start, f.end, f.filing_id, False, f.tag
+                    )
+                    ids.append(f.fact_id)
+        return total, ids
 
     def basis(self, fact_ids: Iterable[int]) -> set[str]:
         """The bases behind a served figure or sum: "continuing" (read from a filing that presents discontinued operations
@@ -660,8 +729,8 @@ def net_income_over_revenue(
         if cont is not None:
             cont_sum += cont.value
             ids += cont.fact_ids
-        elif not facts.activity(start, end):
-            cont_sum += served  # nothing discontinued in this period: the total is the continuing figure
+        elif not facts.prints_discontinued_income(start, end):
+            cont_sum += served  # no discontinued line in this period: net income is continuing income
         else:
             return Choice(reason=NO_CONTINUING_INCOME)
     if same_amount(cont_sum, total):
@@ -763,8 +832,8 @@ def net_change_in_cash(
     cfi: Decimal | None,
     cff: Decimal | None,
 ) -> Choice:
-    """(value,): the printed net change when it reconciles, else cfo + cfi + cff + the exchange-rate line, and no
-    exchange-rate term when the face statement prints no such line."""
+    """(value,): the printed net change first, flagged when it does not reconcile; without a printed line, cfo + cfi + cff
+    + the exchange-rate line, and no exchange-rate term when the face statement prints no such line."""
     flows, ids, missing = _flows(facts, start, end, (cfo, cfi, cff))
     fx = facts.value(FX_EFFECT, start, end)
     printed = facts.value(NET_CHANGE, start, end)
@@ -777,9 +846,9 @@ def net_change_in_cash(
                 if fx and fx.value and same_amount(value, flows):
                     value, badges = value + fx.value, [CHANGE_FX_ADDED_BADGE]
                 elif not _calc_ties(printed, facts):
-                    return Choice(reason=NET_DOES_NOT_TIE)
+                    badges.append(NOT_TIED_BADGE)
         elif _calc_ties(printed, facts) is False:
-            return Choice(reason=NET_DOES_NOT_TIE)
+            badges.append(NOT_TIED_BADGE)
         if "RestrictedCash" not in printed.parts[0][1].tag and any(
             face and face.restricted_in_flows
             for face in (facts.face(f.filing_id) for _s, f in printed.parts)
@@ -847,10 +916,11 @@ where f.company_id = %s and f.id = any(%s)
 
 
 REPRINTS_SQL = """
-select c.tag, p.start_date, p.end_date, f.value, f.id, f.filing_id
+select c.tag, p.start_date, p.end_date, f.value, f.id, f.filing_id, g.filing_date
 from core.fact f
 join core.concept c on c.id = f.concept_id
 join core.period p on p.id = f.period_id
+join core.filing g on g.id = f.filing_id
 where f.company_id = %s and c.tag = any(%s) and not f.is_derived and p.period_type = 'duration'
 """
 

@@ -396,6 +396,42 @@ def test_continuing_income_is_derived_from_total_less_discontinued():
     assert with_minority.derived_continuing_income(*FY) is None
 
 
+# ---- no discontinued line in the period ----
+
+
+Q2 = (date(2021, 4, 1), date(2021, 6, 30))
+
+
+def recast_year(*extra):
+    return facts(
+        [
+            ("Revenues", FY, 4000, 1),
+            ("Revenues", FY, 4600, 200),
+            ("Revenues", Q2, 1000, 1),
+            ("NetIncomeLoss", Q2, 90, 1),
+            *extra,
+        ]
+    )
+
+
+def test_a_period_with_no_discontinued_line_takes_net_income_as_continuing():
+    year_only = ("IncomeLossFromDiscontinuedOperationsNetOfTax", FY, 40, 1)
+    # the quarter's filing prints discontinued cash flows, so its revenue is the continuing print, but no income line
+    flows = ("CashProvidedByUsedInInvestingActivitiesDiscontinuedOperations", Q2, -5, 1)
+    f = recast_year(year_only, flows)
+    choice = cp.net_income_over_revenue(f, [(*Q2, D(90))], src(f, 1000))
+    assert (choice.values, choice.reason) == ((D(90),), None)
+    assert f.basis(src(f, 1000)) == {"continuing"}
+    printed = recast_year(
+        year_only,
+        flows,
+        ("IncomeLossFromDiscontinuedOperationsNetOfTax", Q2, 10, 1),
+        ("ProfitLoss", Q2, 99, 1),
+    )
+    hidden = cp.net_income_over_revenue(printed, [(*Q2, D(90))], src(printed, 1000))
+    assert hidden.reason == cp.NO_CONTINUING_INCOME
+
+
 # ---- the face statement ----
 
 
@@ -483,12 +519,10 @@ def test_a_custom_fx_value_is_added():
     assert (choice.values, choice.badge) == ((D(4),), cp.CHANGE_SUM_BADGE)
 
 
-def test_a_printed_line_must_reconcile():
+def test_a_printed_line_serves_first_and_a_failed_tie_is_only_a_flag():
     f = cash_year(cp.Face(), (NET, FY, 500, 1))
-    assert (
-        cp.net_change_in_cash(f, *FY, D(100), D(-60), D(-33)).reason
-        == cp.NET_DOES_NOT_TIE
-    )
+    off = cp.net_change_in_cash(f, *FY, D(100), D(-60), D(-33))
+    assert (off.values, off.badge, off.reason) == ((D(500),), cp.NOT_TIED_BADGE, None)
     face = cp.Face(
         net_children={NET: [(OCF, D(1)), ("Other", D(1))]},
         values={(OCF, FY[1], 4): D(100), ("Other", FY[1], 4): D(400)},
@@ -496,7 +530,7 @@ def test_a_printed_line_must_reconcile():
     tied = cp.net_change_in_cash(
         cash_year(face, (NET, FY, 500, 1)), *FY, D(100), D(-60), D(-33)
     )
-    assert (tied.values, tied.reason) == ((D(500),), None)
+    assert (tied.values, tied.badge) == ((D(500),), None)
     before_fx = cp.net_change_in_cash(
         cash_year(cp.Face(), (NET, FY, 7, 1), (FX, FY, -3, 1)),
         *FY,
@@ -746,3 +780,83 @@ def test_metric_rows_on_different_perimeters_are_not_added(badges, mixed):
         expanded_metrics._metric_window_reason(Rows(), 1, 2, cp.Facts())
         == cp.MIXED_WINDOW
     ) is mixed
+
+
+def margin_window(monkeypatch, reprinted):
+    """Operating margin over four quarters: the first two were reprinted on the continuing basis in their own filing, the
+    last two still on the total basis; `reprinted` adds the later filing's restated comparatives for those two."""
+    year = (date(2019, 1, 1), date(2019, 12, 31))
+    disc = "IncomeLossFromDiscontinuedOperationsNetOfTax"
+    income = "OperatingIncomeLoss"
+    rows = [
+        (disc, year, 40, 1),
+        ("Revenues", year, 4000, 1),
+        ("Revenues", year, 4600, 900),
+        (income, year, 400, 1),
+        (income, year, 460, 900),
+    ]
+    served = []
+    for i, q in enumerate(quarters()):
+        filing = 100 + i
+        rows += [("Revenues", q, 1000 + i, filing), (income, q, 100 + i, filing)]
+        served.append((len(rows) - 1, len(rows)))
+        if i < 2:
+            rows.append((disc, q, 10, filing))
+        elif reprinted:
+            later = 500 + i
+            rows += [
+                (disc, q, 10, later),
+                ("Revenues", q, 800 + i, later),
+                (income, q, 60 + i, later),
+            ]
+    f = facts(rows)
+    keys = [(2019, f"Q{i}") for i in range(1, 5)]
+
+    def series(column, base):
+        out = ttm.FactsByPeriod(
+            {
+                k: (D(base + i), [served[i][column]], *quarters()[i])
+                for i, k in enumerate(keys)
+            }
+        )
+        out.durations, out.alts, out.per_share = [], {}, False
+        return out
+
+    revenue, operating = series(0, 1000), series(1, 100)
+    ids = {
+        "revenue_sanity_resolved": 1,
+        "net_income_resolved": 2,
+        "gross_profit_resolved": 3,
+        "operating_income_resolved": 4,
+    }
+    by_id = {1: revenue, 2: operating, 3: operating, 4: operating}
+    written = []
+    monkeypatch.setattr(ttm, "_load_company_facts", lambda _c, _co, cid: by_id[cid])
+    monkeypatch.setattr(ttm.perimeter, "load", lambda *_: f)
+    monkeypatch.setattr(
+        ttm,
+        "_replace_metric_rows",
+        lambda _c, _co, _i, rows, period_label=None: (
+            written.extend(rows),
+            {"rows": rows, "kept": []},
+        )[1],
+    )
+    ttm._compute_ttm_margins_for_company(
+        None, 1, {"gross_margin": 1, "operating_margin": 2, "net_margin": 3}, ids
+    )
+    last = [
+        r
+        for r in written
+        if r["metric_definition_id"] == 2 and r["period_end"] == quarters()[3][1]
+    ][0]
+    return last["value"], last["badge"], last["is_null_reason"]
+
+
+def test_a_mixed_margin_window_is_rebuilt_from_restated_comparatives(monkeypatch):
+    value, badge, reason = margin_window(monkeypatch, reprinted=True)
+    assert (badge, reason) == (cp.RESTATED_BADGE, None)
+    assert value == D(100 + 101 + 62 + 63) / D(1000 + 1001 + 802 + 803)
+
+
+def test_a_mixed_margin_window_with_no_restated_quarter_stays_hidden(monkeypatch):
+    assert margin_window(monkeypatch, reprinted=False) == (None, None, cp.MIXED_WINDOW)

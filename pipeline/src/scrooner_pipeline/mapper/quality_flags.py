@@ -122,9 +122,10 @@ def _fcf_beats_net_income(
         continuing = facts.continuing_income(
             start, end
         ) or facts.derived_continuing_income(start, end)
-        if continuing is None:
+        if continuing is not None:
+            net_income = continuing.value
+        elif facts.prints_discontinued_income(start, end):
             return None, perimeter.NO_CONTINUING_INCOME
-        net_income = continuing.value
     cfo, capex = choice.values
     return Decimal(1) if cfo - capex > net_income else Decimal(0), None
 

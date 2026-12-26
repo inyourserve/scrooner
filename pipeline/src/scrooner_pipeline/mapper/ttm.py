@@ -703,6 +703,14 @@ MARGIN_CONCEPTS: dict[str, tuple[str, str]] = {
 }
 
 
+def _same_basis_window(
+    facts: perimeter.Facts, by_period: dict, key: tuple[int, str]
+) -> tuple[Decimal, list[int]] | None:
+    """The four quarters on the continuing basis from restated comparatives (mapper/perimeter.py), or None."""
+    hits = _chain_hits(by_period, _trailing_quarters(*key))
+    return None if hits is None else facts.same_basis_sum(hits)
+
+
 def _ttm_margin_perimeter(
     facts: perimeter.Facts,
     numerator_name: str,
@@ -725,7 +733,10 @@ def _ttm_margin_perimeter(
     if (
         hits is None
     ):  # the year-to-date route has no quarters to restate on the continuing basis
-        return None, perimeter.NO_CONTINUING_INCOME, None
+        end = net_income_by_period[key][3]
+        if facts.prints_discontinued_income(end - timedelta(days=364), end):
+            return None, perimeter.NO_CONTINUING_INCOME, None
+        return numerator, None, None
     choice = perimeter.net_income_over_revenue(
         facts, [(start, end, value) for value, _f, start, end in hits], revenue_ids
     )
@@ -788,7 +799,21 @@ def _compute_ttm_margins_for_company(
             ttm_numerator, fids_num = _ttm_sum(by_concept[numerator_name], fy, fp)
             ttm_revenue, fids_rev = _ttm_sum(revenue_by_period, fy, fp)
             off_perimeter, badge = None, None
-            if ttm_numerator is not None and ttm_revenue is not None:
+            if (
+                ttm_numerator is not None
+                and ttm_revenue is not None
+                and not numerator_name.startswith("net_income")
+                and facts.window_reason(fids_num + fids_rev)
+            ):
+                # a mixed window hides only when no same-basis window can be built
+                num = _same_basis_window(facts, by_concept[numerator_name], (fy, fp))
+                rev = _same_basis_window(facts, revenue_by_period, (fy, fp))
+                if num is None or rev is None:
+                    off_perimeter = perimeter.MIXED_WINDOW
+                else:
+                    (ttm_numerator, fids_num), (ttm_revenue, fids_rev) = num, rev
+                    badge = perimeter.RESTATED_BADGE
+            elif ttm_numerator is not None and ttm_revenue is not None:
                 ttm_numerator, off_perimeter, badge = _ttm_margin_perimeter(
                     facts,
                     numerator_name,
@@ -944,6 +969,29 @@ def _compute_ttm_returns_for_company(
         equity_hit = instant_by_end_date["stockholders_equity"].get(end_date)
         cash_hit = instant_by_end_date["cash_and_equivalents"].get(end_date)
 
+        roic_badge = None
+        if (
+            ttm_op_income is not None
+            and ttm_tax_num is not None
+            and ttm_tax_denom is not None
+            and facts.window_reason(fids_op + fids_tax_num + fids_tax_denom)
+        ):
+            rebuilt = [
+                _same_basis_window(facts, by_concept[n], (fy, fp))
+                for n in (
+                    "operating_income",
+                    "income_tax_expense",
+                    "income_before_tax",
+                )
+            ]
+            if all(r is not None for r in rebuilt):
+                (
+                    (ttm_op_income, fids_op),
+                    (ttm_tax_num, fids_tax_num),
+                    (ttm_tax_denom, fids_tax_denom),
+                ) = [r for r in rebuilt if r is not None]
+                roic_badge = perimeter.RESTATED_BADGE
+
         if (
             ttm_op_income is None
             or ttm_tax_num is None
@@ -1011,7 +1059,7 @@ def _compute_ttm_returns_for_company(
                 "value": roic_value,
                 "is_null_reason": roic_reason,
                 "source_fact_ids": roic_fids,
-                "badge": facts.window_badge(roic_fids or [])
+                "badge": roic_badge or facts.window_badge(roic_fids or [])
                 if roic_value is not None
                 else None,
             }
