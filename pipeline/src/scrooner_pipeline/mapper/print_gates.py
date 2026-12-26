@@ -155,8 +155,11 @@ def _unfooted_totals(
             """
             select k.n, a.grp, a.weight, v.value
               from unnest(%s::int[], %s::bigint[], %s::text[], %s::date[]) k(n, filing_id, tag, ddate)
-              join fsn.calc_arc a on a.filing_id = k.filing_id
-              join fsn.tag pt on pt.id = a.parent_tag_id and pt.tag = k.tag
+              cross join lateral (
+                     -- one arc per child: a network that repeats an arc (AMD 2023) never adds a line twice
+                     select distinct x.grp, x.child_tag_id, x.weight from fsn.calc_arc x
+                       join fsn.tag pt on pt.id = x.parent_tag_id and pt.tag = k.tag
+                      where x.filing_id = k.filing_id) a
               cross join lateral (
                      select case when count(distinct x.value) = 1 then min(x.value) end as value from fsn.value x
                       where x.filing_id = k.filing_id and x.tag_id = a.child_tag_id and x.ddate = k.ddate

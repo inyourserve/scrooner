@@ -312,43 +312,40 @@ def test_5773_a_total_that_does_not_foot_is_held(isolated_database_url, cited):
 
 @pytest.mark.integration
 def test_an_amount_printed_by_member_is_no_footing_evidence(isolated_database_url):
-    """AMD 10-Q 0000002488-23-000139: total current liabilities 7,572 includes payables to related parties 313 that the
-    store holds only under a member; the undimensioned lines add to 7,259."""
+    """AMD 10-Q 0000002488-23-000076: total current liabilities 6,577; the undimensioned lines add to 6,224, the other
+    353 is the joint venture payable the store holds only under a member; the calc network repeats one arc."""
     lines = [
-        ("AccountsPayableCurrent", "2779000000"),
-        ("AccruedLiabilitiesCurrent", "2971000000"),
-        ("ShortTermBorrowings", "753000000"),
-        ("OtherLiabilitiesCurrent", "756000000"),
-        ("LiabilitiesCurrent", "7572000000"),
+        ("AccountsPayableCurrent", "2518000000"),
+        ("AccruedLiabilitiesCurrent", "3167000000"),
+        ("OtherLiabilitiesCurrent", "539000000"),
+        ("LiabilitiesCurrent", "6577000000"),
     ]
+    arcs = [tag for tag, _ in lines[:-1]] + ["OtherLiabilitiesCurrent"]
     filing = {
         "lines": [[4, n, tag, v, tag] for n, (tag, v) in enumerate(lines, 20)],
-        "calc": [
-            [3, n, "LiabilitiesCurrent", tag, 1]
-            for n, (tag, _) in enumerate(lines[:-1])
-        ],
+        "calc": [[1, n, "LiabilitiesCurrent", tag, 1] for n, tag in enumerate(arcs)],
     }
-    accession = "0000002488-23-000139"
+    accession = "0000002488-23-000076"
     with psycopg.connect(isolated_database_url) as conn:
         db = _Db(conn, "0000002488")
-        fid = db.fsn_filing(accession, "10-Q", "2023-08-02")
+        fid = db.fsn_filing(accession, "10-Q", "2023-05-03")
         db.face(
-            fid, filing, "BS", {"2023-06-30": {r[1]: r[3] for r in filing["lines"]}}, 0
+            fid, filing, "BS", {"2023-03-31": {r[1]: r[3] for r in filing["lines"]}}, 0
         )
-        db.member_value(fid, "AccountsPayableCurrent", "2023-06-30", "313000000")
+        db.member_value(fid, "OtherLiabilitiesCurrent", "2023-03-31", "353000000")
         db.fact(
             "LiabilitiesCurrent",
-            "2023-07-01",
-            "2023-07-01",
-            "7572000000",
+            "2023-04-01",
+            "2023-04-01",
+            "6577000000",
             accession,
             "10-Q",
-            "2023-08-02",
+            "2023-05-03",
         )
         cl = db.concept("current_liabilities_resolved", "balance_sheet")
         db.map_row("LiabilitiesCurrent", "BS", cl)
         served, reasons = db.resolve(cl)
-    assert served == {date(2023, 7, 1): Decimal("7572000000")}
+    assert served == {date(2023, 4, 1): Decimal("6577000000")}
     assert not reasons
 
 
