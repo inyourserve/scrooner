@@ -161,15 +161,28 @@ RULES: dict[str, Rule] = {
         Rule("unit_scale", 1, check_keys=("unit_scale",)),
         Rule(
             "component_parts",
-            3,
+            4,
             check_keys=("component_parts",),
-            owners=("proof/prove.py:prove_component",),
+            owners=(
+                "proof/prove.py:prove_component",
+                "proof/prove.py:sign_judged_elsewhere",
+                "proof/filing_signs.py:base_name",
+                "proof/filing_signs.py:_is_interest",
+                "proof/filing_signs.py:_paths",
+                "proof/filing_signs.py:_nearest_anchor_signs",
+                "proof/filing_signs.py:_face_signs",
+                "proof/filing_signs.py:_unrelated_totals",
+                "proof/filing_signs.py:filing_signs",
+                "proof/filing_signs.py:printed_total",
+            ),
             note="v2 (2026-11-22): every part is read from the filing the shown value comes from; a structure of "
             "another accession leaves the cell UNCHECKED (parts_not_in_the_shown_filing), never a cross-vintage "
             "mismatch (GOOG G&A FY2017 6,872 own-year vs 6,840 latest print). v3 (2026-11-22): handed another "
             "accession's structure, the parts are fetched from the shown filing's own structure (same accession) and "
             "proved there; UNCHECKED parts_not_in_the_shown_filing only when that filing is not held or prints none "
-            "of the parts",
+            "of the parts. v4 (X244, 2026-12-26, MAN other_income_expense_net -163.8M for -4.4M): a part's sign is read "
+            "from the filing (calc weight, else explicit face presentation; proof/filing_signs.py), never from the map; a "
+            "part without one leaves the sum UNCHECKED, and a printed calc total of exactly these parts wins",
         ),
         Rule("printed_zero", 1, check_keys=("printed_zero",)),
         Rule("restated_history", 1, check_keys=("restated_history",)),

@@ -71,9 +71,13 @@ def test_composition_of_current_and_noncurrent_ltd_is_proven_against_its_own_fil
 
 
 @pytest.mark.unit
-def test_single_long_term_debt_tag_in_a_note_is_proven():
+def test_single_long_term_debt_tag_in_a_note_needs_a_calc_weight():
     # LongTermDebt (incl. current maturities) is disclosed in the debt note, not on the face: a note fact of the filing
-    p = run(shown(("LongTermDebt",), 8946), struct({"Liabilities": 20000}, {"LongTermDebt": 8946}))
+    s = struct({"Liabilities": 20000}, {"LongTermDebt": 8946})
+    assert run(shown(("LongTermDebt",), 8946), s).verdict == UNCHECKED  # X244: no calc weight, no face line
+    s.calc_children["Liabilities"].append(("LongTermDebt", False))
+    s.calc_parents["LongTermDebt"].add("Liabilities")
+    p = run(shown(("LongTermDebt",), 8946), s)
     assert p.verdict == PROVEN, (p.reason_code, p.reason_text, p.checks)
     assert p.checks["component_parts"]["note_facts"] == ["LongTermDebt"]
 
