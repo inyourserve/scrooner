@@ -223,7 +223,8 @@ def test_an_input_with_no_authoritative_copy_pairs_through_its_own_print(isolate
     """Company 2003 shape (DATA-INFERRED, dev DB 2026-12-26): FY2024 ShareBasedCompensation 38,459K in its own 10-K and
     38.5M (rounded) in the next 10-K, both core.fact rows non-authoritative (a rounding conflict). The FY's own 10-K
     print (USD) pairs with the authoritative 9M; the rounded later copy is not authoritative, so it is no restatement
-    witness: no badge. Mutation: drop the USD fallback (own_print_units) -> no own print, the quarter has no pair."""
+    witness: no badge. The unit is the reporting currency (USD anchors). Mutation: drop the currency fallback
+(own_print_units) -> no own print, the quarter has no pair."""
     with psycopg.connect(isolated_database_url) as conn:
         cid = _one(conn, "insert into analytics.canonical_concept (name, statement, combination_mode) values ('sbc','cash_flow','first_match') returning id")
         raw = _one(conn, "insert into raw.sec_companyfacts (cik, source_url, sha256, storage_path, http_status) values ('0001477294','u','s','p',200) returning id")
@@ -252,6 +253,9 @@ def test_an_input_with_no_authoritative_copy_pairs_through_its_own_print(isolate
         fy_own = fact("fy", "k24", 38459000, False)
         fact("fy", "k25", 38500000, False)
         own = _one(conn, "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) values (%s,%s,%s,'2024-12-31',4,'USD',0,38459000) returning id", ffil["k24"], co, ftag)
+        # the reporting currency (common/reporting_currency): the latest annual report's anchors are USD
+        assets = _one(conn, "insert into fsn.tag (tag, version, custom) values ('Assets','us-gaap/2025',false) returning id")
+        conn.execute("insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) values (%s,%s,%s,'2025-12-31',0,'USD',0,1)", (ffil["k25"], co, assets))
         conn.commit()
         rows = [MapRow("us-gaap", tag, "CF", "concept", cid, None, 1, date(2015, 1, 1), None)]
         cells = [
@@ -265,3 +269,103 @@ def test_an_input_with_no_authoritative_copy_pairs_through_its_own_print(isolate
         ]
         pick = pick_pair(copies[(cid, per["fy"])], copies[(cid, per["m9"])], date(2024, 12, 31), date(2024, 9, 30), copies.filings)
         assert (pick.basis, pick.big.value - pick.small.value, pick.restated_in) == ("original_pair", Decimal(11066000), None)
+
+
+def _canopy(conn, anchor_uom, own_uom):
+    """Canopy Growth (CIK 0001737927, company 5192) FY2026 ShareBasedCompensation as stored in fsn (dev DB read 2026-12-26,
+    DATA-INFERRED): 9M 2,798,000 CAD (10-Q 0001193125-26-040275), FY 4,266,000 CAD (10-K 0001193125-26-270260). Here the
+    FY's core.fact row is non-authoritative, so its unit comes from the reporting currency."""
+    cid = _one(conn, "insert into analytics.canonical_concept (name, statement, combination_mode) values ('sbc','cash_flow','first_match') returning id")
+    raw = _one(conn, "insert into raw.sec_companyfacts (cik, source_url, sha256, storage_path, http_status) values ('0001737927','u','s','p',200) returning id")
+    unit = _one(conn, "insert into core.unit (unit_name) values ('cad') returning id")
+    tag = "ShareBasedCompensation"
+    concept = _one(conn, "insert into core.concept (taxonomy, tag) values ('us-gaap',%s) returning id", tag)
+    co = _one(conn, "insert into core.company (cik, company_name) values ('0001737927','Canopy Growth Corp') returning id")
+    per = {
+        k: _one(conn, "insert into core.period (company_id, start_date, end_date, period_type) values (%s,'2025-04-01',%s,'duration') returning id", co, end)
+        for k, end in (("m9", "2025-12-31"), ("fy", "2026-03-31"))
+    }
+    accs = (
+        ("q3", "0001193125-26-040275", "10-Q", "2026-02-06", "2025-12-31"),
+        ("k", "0001193125-26-270260", "10-K", "2026-06-15", "2026-03-31"),
+    )
+    fil = {k: _one(conn, "insert into core.filing (company_id, accession_number, form, filing_date, period_of_report) values (%s,%s,%s,%s,%s) returning id", co, a, f, d, p) for k, a, f, d, p in accs}
+    ffil = {k: _one(conn, "insert into fsn.filing (accession, company_id, cik, form, period, filed, fsn_set) values (%s,%s,'0001737927',%s,%s,%s,'t') returning id", a, co, f, p, d) for k, a, f, d, p in accs}
+    ftag = _one(conn, "insert into fsn.tag (tag, version, custom) values (%s,'us-gaap/2025',false) returning id", tag)
+    m9 = _one(conn, "insert into core.fact (company_id, concept_id, unit_id, period_id, filing_id, value, is_authoritative, is_derived, raw_object_id) values (%s,%s,%s,%s,%s,2798000,true,false,%s) returning id", co, concept, unit, per["m9"], fil["q3"], raw)
+    fy = _one(conn, "insert into core.fact (company_id, concept_id, unit_id, period_id, filing_id, value, is_authoritative, is_derived, raw_object_id) values (%s,%s,%s,%s,%s,4266000,false,false,%s) returning id", co, concept, unit, per["fy"], fil["k"], raw)
+    own = _one(conn, "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) values (%s,%s,%s,'2026-03-31',4,%s,0,4266000) returning id", ffil["k"], co, ftag, own_uom)
+    if anchor_uom:
+        assets = _one(conn, "insert into fsn.tag (tag, version, custom) values ('Assets','us-gaap/2025',false) returning id")
+        conn.execute("insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) values (%s,%s,%s,'2026-03-31',0,%s,0,1118732000)", (ffil["k"], co, assets, anchor_uom))
+    conn.commit()
+    rows = [MapRow("us-gaap", tag, "CF", "concept", cid, None, 1, date(2015, 1, 1), None)]
+    cells = [
+        {"canonical_concept_id": cid, "period_id": per["fy"], "value": Decimal(4266000), "source_fact_ids": [fy], "source_value_ids": []},
+        {"canonical_concept_id": cid, "period_id": per["m9"], "value": Decimal(2798000), "source_fact_ids": [m9], "source_value_ids": []},
+    ]
+    periods = {per["m9"]: (date(2025, 4, 1), date(2025, 12, 31), "duration"), per["fy"]: (date(2025, 4, 1), date(2026, 3, 31), "duration")}
+    copies = load_ytd_copies(conn, co, rows, cells, {cid: ("sbc", "cash_flow")}, periods)
+    pick = pick_pair(copies.get((cid, per["fy"]), []), copies.get((cid, per["m9"]), []), date(2026, 3, 31), date(2025, 12, 31), copies.filings)
+    return copies.get((cid, per["fy"]), []), pick, own
+
+
+@pytest.mark.integration
+def test_a_cad_reporter_carries_cad_and_never_takes_a_usd_print(isolated_database_url):
+    """Dhairya 2026-12-26 (currency): the own print's unit is the reporting currency, never a USD default. Canopy's
+    anchors are CAD: the CAD own print pairs (Q4 1,468,000 CAD); a USD print, or an unknown currency (no anchors), holds
+    no_authoritative_input. Mutations: USD default restored -> the CAD print is refused / the USD print pairs."""
+    with psycopg.connect(isolated_database_url) as conn:
+        fy, pick, own = _canopy(conn, "CAD", "CAD")
+        assert [(c.value, c.value_ids, c.own_print) for c in fy] == [(Decimal(4266000), (own,), True)]
+        assert (pick.basis, pick.big.value - pick.small.value) == ("original_pair", Decimal(1468000))
+
+
+@pytest.mark.integration
+def test_a_cad_reporter_with_a_usd_print_holds(isolated_database_url):
+    with psycopg.connect(isolated_database_url) as conn:
+        fy, pick, _ = _canopy(conn, "CAD", "USD")
+        assert fy == [] and pick.reason == "no_authoritative_input"
+
+
+@pytest.mark.integration
+def test_an_unknown_reporting_currency_holds(isolated_database_url):
+    with psycopg.connect(isolated_database_url) as conn:
+        fy, pick, _ = _canopy(conn, None, "CAD")
+        assert fy == [] and pick.reason == "no_authoritative_input"
+
+
+@pytest.mark.integration
+def test_a_library_sibling_own_print_is_read_only_when_listed(isolated_database_url):
+    """Company 1031 shape (DATA-INFERRED, core.fact 2026-12-26): the Q3 2017 10-Q prints 9M CFO 282,061K under the
+    ...ContinuingOperations element, which the map does not list; the tag library lists it as a sibling of the total
+    element, so it is read (sibling copy). Its dimensioned print never is. Mutation: drop the library siblings from the
+    query -> no copy."""
+    with psycopg.connect(isolated_database_url) as conn:
+        cfo = _one(conn, "insert into analytics.canonical_concept (name, statement, combination_mode) values ('cfo_resolved','cash_flow','first_match') on conflict (name) do update set name = excluded.name returning id")
+        raw = _one(conn, "insert into raw.sec_companyfacts (cik, source_url, sha256, storage_path, http_status) values ('0000078128','u','s','p',200) returning id")
+        unit = _one(conn, "insert into core.unit (unit_name) values ('usd') returning id")
+        tot_t = "NetCashProvidedByUsedInOperatingActivities"
+        co_t = "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"
+        tot = _one(conn, "insert into core.concept (taxonomy, tag) values ('us-gaap',%s) returning id", tot_t)
+        co = _one(conn, "insert into core.company (cik, company_name) values ('0000078128','X') returning id")
+        m9p = _one(conn, "insert into core.period (company_id, start_date, end_date, period_type) values (%s,'2017-01-01','2017-09-30','duration') returning id", co)
+        accs = (("q3_17", "0000078128-17-000010", "10-Q", "2017-11-08", "2017-09-30"), ("q3_18", "0000078128-18-000015", "10-Q", "2018-11-07", "2018-09-30"))
+        fil = {k: _one(conn, "insert into core.filing (company_id, accession_number, form, filing_date, period_of_report) values (%s,%s,%s,%s,%s) returning id", co, a, f, d, p) for k, a, f, d, p in accs}
+        ffil = {k: _one(conn, "insert into fsn.filing (accession, company_id, cik, form, period, filed, fsn_set) values (%s,%s,'0000078128',%s,%s,%s,'t') returning id", a, co, f, p, d) for k, a, f, d, p in accs}
+        ftag = _one(conn, "insert into fsn.tag (tag, version, custom) values (%s,'us-gaap/2017',false) returning id", co_t)
+        seg = _one(conn, "insert into fsn.dim (dimh, segments, segt) values ('0xsib', 'Segment=A;', false) returning id")
+        m9 = _one(conn, "insert into core.fact (company_id, concept_id, unit_id, period_id, filing_id, value, is_authoritative, is_derived, raw_object_id) values (%s,%s,%s,%s,%s,282061000,true,false,%s) returning id", co, tot, unit, m9p, fil["q3_18"], raw)
+        # the own 10-Q's core.fact row is on the ContinuingOperations element: a concept the map does not list
+        cont = _one(conn, "insert into core.concept (taxonomy, tag) values ('us-gaap',%s) returning id", co_t)
+        conn.execute("insert into core.fact (company_id, concept_id, unit_id, period_id, filing_id, value, is_authoritative, is_derived, raw_object_id) values (%s,%s,%s,%s,%s,282061000,true,false,%s)",
+                     (co, cont, unit, m9p, fil["q3_17"], raw))
+        sib = _one(conn, "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) values (%s,%s,%s,'2017-09-30',3,'USD',0,282061000) returning id", ffil["q3_17"], co, ftag)
+        conn.execute("insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) values (%s,%s,%s,'2017-09-30',3,'USD',%s,999)", (ffil["q3_17"], co, ftag, seg))
+        conn.commit()
+        rows = [MapRow("us-gaap", tot_t, "CF", "concept", cfo, None, 1, date(2015, 1, 1), None)]
+        cells = [{"canonical_concept_id": cfo, "period_id": m9p, "value": Decimal(282061000), "source_fact_ids": [m9], "source_value_ids": []}]
+        periods = {m9p: (date(2017, 1, 1), date(2017, 9, 30), "duration")}
+        copies = load_ytd_copies(conn, co, rows, cells, {cfo: ("cfo_resolved", "cash_flow")}, periods)
+        got = sorted((c.accession, c.sibling, c.tag, c.value_ids) for c in copies[(cfo, m9p)])
+        assert ("0000078128-17-000010", True, co_t, (sib,)) in got

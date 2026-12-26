@@ -13,7 +13,7 @@ read (ruling (a)); option (2) serves the ORIGINAL pair from the FY2016 10-K's ow
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from scrooner_pipeline.mapper import derived_quarters as dq
@@ -755,11 +755,162 @@ def test_oxy_q4_2023_with_the_fy2025_recast_served_is_the_original_pair_badged()
     assert all(c["value"] != Decimal(-208000000) for c in cells)
 
 
-def test_own_print_units_fall_back_to_usd_only_for_a_money_input_with_no_authoritative_copy():
-    assert dq.own_print_units("sbc", {"usd"}) == {"usd"}
+def test_own_print_units_take_the_reporting_currency_only_for_a_money_input_with_no_authoritative_copy():
+    """Dhairya 2026-12-26: no USD default. The unit of an input with no authoritative copy is the company's reporting
+    currency (0149/0150 detector); unknown currency or a conflicting input unit gives no unit (the quarter holds)."""
+    assert dq.own_print_units("sbc", {"usd"}, None, "USD") == {"usd"}
     assert dq.own_print_units("sbc", set(), "USD") == {"USD"}
-    assert dq.own_print_units("sbc", set()) == {"USD"}  # every copy non-authoritative (rounding conflict)
-    assert dq.own_print_units("cfo_resolved", set()) == {"USD"}
-    assert dq.own_print_units("dividends_per_share_resolved", set()) == set()
-    assert dq.own_print_units("dividends_per_share", set()) == set()
-    assert dq.own_print_units("", set()) == set()  # a concept the caller does not know
+    assert dq.own_print_units("sbc", set(), None, "CAD") == {"CAD"}  # Canopy: every copy non-authoritative
+    assert dq.own_print_units("sbc", set()) == set()  # reporting currency unknown: no own print
+    assert dq.own_print_units("sbc", {"usd"}, None, "CAD") == set()  # the input's unit conflicts with CAD
+    assert dq.own_print_units("cfo_resolved", set(), None, "USD") == {"USD"}
+    assert dq.own_print_units("dividends_per_share_resolved", set(), None, "USD") == set()
+    assert dq.own_print_units("", set(), None, "USD") == set()
+
+
+def test_known_currency_from_the_reporting_currency_detector():
+    assert dq.known_currency("CAD", {"CAD"}) == "CAD"
+    assert dq.known_currency(None, {"USD", "USD/shares", "shares"}) == "USD"
+    assert dq.known_currency(None, set()) is None  # no anchors: unknown
+    assert dq.known_currency(None, {"USD", "EUR"}) is None  # two currencies, not corroborated: unknown
+
+
+# ---- sibling element (Dhairya 2026-12-26, condition (a)-(d)); company 1031 Q3 2017 shape (DATA-INFERRED, core.fact)
+CO_T = "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"
+TOT_T = "NetCashProvidedByUsedInOperatingActivities"
+F1031 = {
+    "k_17": dq.Filing("0000078128-18-000003", "10-K", D(2018, 2, 28), D(2017, 12, 31)),
+    "q3_17": dq.Filing("0000078128-17-000010", "10-Q", D(2017, 11, 8), D(2017, 9, 30)),
+}
+
+
+def _sib_wanted(siblings):
+    return {
+        (CFO, P_M9): {
+            "filings": {F1031["q3_17"].accession: F1031["q3_17"]},
+            "tags": {TOT_T: 1},
+            "siblings": siblings,
+            "qtrs": 3,
+            "ends": {D(2017, 9, 30)},
+            "units": {"usd"},
+        }
+    }
+
+
+def test_the_library_lists_the_cash_flow_totals_continuing_operations_siblings():
+    from scrooner_pipeline.mapper import concept_siblings as cs
+
+    assert cs.siblings("cfo_resolved", TOT_T) == {CO_T}
+    assert cs.siblings("cfo", CO_T) == {TOT_T}
+    assert cs.siblings("cash_flow_financing_resolved", "NetCashProvidedByUsedInFinancingActivities") == {
+        "NetCashProvidedByUsedInFinancingActivitiesContinuingOperations"
+    }
+    assert cs.siblings("cfo_resolved", "NetIncomeLoss") == frozenset()  # nothing found by search
+    assert cs.siblings("capex_resolved", TOT_T) == frozenset()
+
+
+def test_an_own_print_under_a_library_sibling_is_a_sibling_copy_and_a_mapped_print_wins():
+    row = (F1031["q3_17"].accession, CO_T, D(2017, 9, 30), 3, Decimal(282061000), -3, 5, "USD")
+    got = dq.own_print_copies([row], _sib_wanted({CO_T: 1}))[(CFO, P_M9)]
+    assert [(c.value, c.sibling, c.own_print, c.tag) for c in got] == [(Decimal(282061000), True, True, CO_T)]
+    assert dq.own_print_copies([row], _sib_wanted({})) == {}  # (a) not listed: never read
+    dim_or_other = (F1031["k_17"].accession, *row[1:])
+    assert dq.own_print_copies([dim_or_other], _sib_wanted({CO_T: 1})) == {}  # (b) another accession
+    mapped = (F1031["q3_17"].accession, TOT_T, *row[2:6], 6, "USD")
+    both = dq.own_print_copies([row, mapped], _sib_wanted({CO_T: 1}))[(CFO, P_M9)]
+    assert [c.sibling for c in both] == [False]  # the same value under the mapped element: not a sibling copy
+    differ = (F1031["q3_17"].accession, TOT_T, D(2017, 9, 30), 3, Decimal(280000000), -3, 6, "USD")
+    assert dq.own_print_copies([row, differ], _sib_wanted({CO_T: 1})) == {}  # two values: no copy
+
+
+def _sib_run(sib_value, served_m9=Decimal(282061000)):
+    fy_end, m9_end = D(2017, 12, 31), D(2017, 9, 30)
+    periods = {
+        P_M9: (D(2017, 1, 1), m9_end, "duration"),
+        P_FY: (D(2017, 1, 1), fy_end, "duration"),
+        P_Q4: (D(2017, 10, 1), fy_end, "duration"),
+    }
+    k = F1031["k_17"]
+    q3 = F1031["q3_17"]
+    copies = dq.YtdCopies(
+        {
+            (CFO, P_FY): [Copy(k.accession, k.filed, k.form, k.por, Decimal(400000000), (1,), tag=TOT_T)],
+            (CFO, P_M9): [
+                Copy("0000078128-18-000015", D(2018, 11, 7), "10-Q", D(2018, 9, 30), Decimal(282061000), (2,), tag=TOT_T),
+                Copy(q3.accession, q3.filed, q3.form, q3.por, sib_value, (), (5,), own_print=True, sibling=True, tag=CO_T),
+            ],
+        }
+    )
+    copies.line_tags = {CFO: frozenset({TOT_T})}
+    copies.served_tags = {(CFO, P_FY): TOT_T, (CFO, P_M9): TOT_T}
+    cells = [
+        {"canonical_concept_id": CFO, "period_id": P_FY, "value": Decimal(400000000), "source_fact_ids": [1], "source_value_ids": []},
+        {"canonical_concept_id": CFO, "period_id": P_M9, "value": served_m9, "source_fact_ids": [2], "source_value_ids": []},
+    ]
+    stats = {"held": [], "blanks": []}
+    add_derived_quarters(cells, stats, INFO, periods, copies)
+    return {c["period_id"]: c for c in cells if c.get("_derived_quarter")}, stats
+
+
+def test_a_sibling_print_equal_to_the_served_value_pairs_and_is_badged():
+    got, stats = _sib_run(Decimal(282061000))
+    q4 = got[P_Q4]
+    assert q4["value"] == Decimal(117939000) and q4["_vintage_basis"] == "original_pair"
+    assert q4["_sibling_element"] == ("9M", CO_T, F1031["q3_17"].accession)
+    assert f"sibling_element: 9M printed as {CO_T} in {F1031['q3_17'].accession}" in q4["serve_note"]
+    assert stats["derived_quarters_sibling_element"][0]["element"] == CO_T
+
+
+def test_a_sibling_print_of_another_value_is_never_paired():
+    got, stats = _sib_run(Decimal(282000000))  # (c) not exactly the served value
+    assert P_Q4 not in got and (P_Q4, "recast_basis_unavailable") in _held(stats)
+
+
+def test_the_one_switch_turns_the_original_basis_path_off(monkeypatch):
+    """ORIGINAL_BASIS_SERVES (derived_quarters): off, MKTX Q4 2016 is held (never served on either basis); on, served
+    badged. Both states."""
+    monkeypatch.setattr(dq, "ORIGINAL_BASIS_SERVES", False)
+    got, stats = _run(_served(CFO, SERVED_CFO), own=_own(CFO))
+    assert P_Q4 not in got and (P_Q4, "recast_basis_unavailable") in _held(stats)
+    blank = [b for b in stats["blanks"] if b["period_id"] == P_Q4][0]
+    assert "original basis not served" in blank["reason"]
+    assert not stats["derived_quarters_original_basis"]
+    assert all(not c.get("_original_basis") for c in got.values())
+    monkeypatch.setattr(dq, "ORIGINAL_BASIS_SERVES", True)
+    got, _ = _run(_served(CFO, SERVED_CFO), own=_own(CFO))
+    assert got[P_Q4]["value"] == Decimal(56315000) and got[P_Q4]["_original_basis"]
+
+
+def _two_calendars(a_values, b_values):
+    """Company 5869 shape (plan run 2026-12-26): Oct-Dec 2020 is both 9M - 6M of an April year and FY - 9M of a calendar
+    year. a_values / b_values: (minuend, subtrahend) of each calendar, None for no copies."""
+    Q, A6, A9, B9, BFY = 40, 41, 42, 43, 44
+    periods = {
+        Q: (D(2020, 10, 1), D(2020, 12, 31), "duration"),
+        A6: (D(2020, 4, 1), D(2020, 9, 30), "duration"),
+        A9: (D(2020, 4, 1), D(2020, 12, 31), "duration"),
+        B9: (D(2020, 1, 1), D(2020, 9, 30), "duration"),
+        BFY: (D(2020, 1, 1), D(2020, 12, 31), "duration"),
+    }
+    copies = dq.YtdCopies()
+    cells = []
+    for (big, small), vals, acc in (((A9, A6), a_values, "a"), ((BFY, B9), b_values, "b")):
+        for pid, v, por in ((big, vals[0], D(2020, 12, 31)), (small, vals[1], D(2020, 9, 30))):
+            cells.append({"canonical_concept_id": CFO, "period_id": pid, "value": Decimal(v), "source_fact_ids": [pid], "source_value_ids": []})
+            if vals[2]:
+                form = "10-K" if pid == BFY else "10-Q"
+                copies[(CFO, pid)] = [Copy(f"{acc}{pid}", por + timedelta(days=40), form, por, Decimal(v), (pid,))]
+    stats = {"held": [], "blanks": [{"canonical_concept_id": CFO, "period_id": Q}]}
+    add_derived_quarters(cells, stats, INFO, periods, copies)
+    return [c for c in cells if c["period_id"] == Q], stats, Q
+
+
+def test_a_quarter_two_calendars_target_has_one_answer():
+
+    got, stats, Q = _two_calendars((90, 60, False), (100, 70, True))  # the April year has no copies: refused
+    assert [c["value"] for c in got] == [Decimal(30)] and stats["held"] == []
+    assert [b for b in stats["blanks"] if b.get("period_id") == Q] == []  # no defect blank beside the served cell
+    got, stats, Q = _two_calendars((90, 60, True), (100, 70, True))  # both 30: one cell
+    assert [c["value"] for c in got] == [Decimal(30)]
+    got, stats, Q = _two_calendars((90, 59, True), (100, 70, True))  # 31 vs 30: refused, no cell
+    assert got == [] and [h["reason"] for h in stats["held"]] == ["recast_basis_unavailable"]

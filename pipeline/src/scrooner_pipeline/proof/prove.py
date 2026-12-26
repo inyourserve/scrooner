@@ -1888,12 +1888,28 @@ def prove_derived(
     sources = [s for s in (prior_structure, structure) if s is not None]
     ytd_prev = None
     prev_src: FilingStructure = structure
+    prev_tag = line.tag
     for s in sources:
         ytd_prev = s.value(line.tag, prior_dd, ytd_n.qtrs - 1, "USD")
         if ytd_prev is not None:
             prev_adsh = s.adsh
             prev_src = s
             break
+    if ytd_prev is None and prior_structure is not None:
+        # the prior quarter's filing prints the line under a SIBLING element the tag library lists for the data point
+        # (data-team/tags/library/concept-siblings.csv; MKTX: 10-K ...ContinuingOperations, 10-Qs the total element).
+        # Exactly one sibling must print the value; the inputs record the element (display badge :sibling_element)
+        from scrooner_pipeline.mapper.concept_siblings import siblings
+
+        found = [
+            (sib, v)
+            for sib in sorted(siblings(shown.data_point_name, line.tag))
+            if (v := prior_structure.value(sib, prior_dd, ytd_n.qtrs - 1, "USD"))
+            is not None
+        ]
+        if len(found) == 1:
+            prev_tag, ytd_prev = found[0]
+            prev_adsh, prev_src = prior_structure.adsh, prior_structure
     if ytd_prev is None:
         p.reason_text = (
             f"no {ytd_n.qtrs - 1}-quarter year-to-date value of {line.tag} ending {prior_end} "
@@ -1944,6 +1960,7 @@ def prove_derived(
             "ytd_accession": structure.adsh,
             "prior": str(ytd_prev.value),
             "prior_accession": prev_adsh,
+            **({"prior_tag": prev_tag} if prev_tag != line.tag else {}),
         },
     }
     if same(shown.value, q, tol) and p.checks["unit_scale"]["status"] == "pass":

@@ -2624,7 +2624,17 @@ PERIOD_BADGES: dict[str, tuple[int, int]] = {
     "derived:6m-q1": (2, 1),
 }
 # the original-basis variants (option (2), Dhairya 2026-12-26) draw the same inputs: the original pair
-PERIOD_BADGES.update({f"{b}:original_basis": q for b, q in list(PERIOD_BADGES.items())})
+PERIOD_BADGES.update(
+    {
+        f"{b}{sfx}": q
+        for b, q in list(PERIOD_BADGES.items())
+        for sfx in (
+            ":original_basis",
+            ":sibling_element",
+            ":original_basis:sibling_element",
+        )
+    }
+)
 # the cited filing and the company's 10-Qs of the 200 days before it
 PRIOR_FILING_SQL = """
 select c.accession, f.accession from fsn.filing c

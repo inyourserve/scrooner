@@ -88,3 +88,36 @@ def test_prove_derived_judges_a_restated_minuend_against_the_original_9m_as_disa
     assert p.verdict == pv.DISAGREE and p.position_value == Decimal(247300000)
     p = pv.prove_derived(_q4(K18, "247300000"), _k18(), _m9_18(), "2019q1")
     assert p.verdict == pv.DISAGREE and p.reason_code == "derived_quarter_differs_from_inputs"
+
+
+# MKTX FY2016 (FILING-CHECKED): the 10-K 0001564590-17-001915 R7 prints CFO 80,289K under ...ContinuingOperations, the Q3
+# 2016 10-Q 0001564590-16-026433 prints the 9M 23,974K under the total element (a tag-library sibling)
+CO_T = "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"
+TOT_T = "NetCashProvidedByUsedInOperatingActivities"
+
+
+def _mktx(prior_tag):
+    k = FilingStructure("0001564590-17-001915", "0001278021", "10-K", date(2017, 2, 21), date(2016, 12, 31))
+    k.pre.append(PreLine(7, 20, "CF", CO_T, "us-gaap/2016", "Net cash provided by operating activities", False))
+    k.num[(CO_T, date(2016, 12, 31), 4)].append(
+        NumValue(CO_T, "us-gaap/2016", date(2016, 12, 31), 4, "USD", Decimal(80289000), -3)
+    )
+    q = FilingStructure("0001564590-16-026433", "0001278021", "10-Q", date(2016, 10, 28), date(2016, 9, 30))
+    q.pre.append(PreLine(7, 20, "CF", prior_tag, "us-gaap/2016", "Net cash provided by operating activities", False))
+    q.num[(prior_tag, date(2016, 9, 30), 3)].append(
+        NumValue(prior_tag, "us-gaap/2016", date(2016, 9, 30), 3, "USD", Decimal(23974000), -3)
+    )
+    shown = pv.Shown(4554, "cfo_resolved", "Q", date(2016, 10, 1), date(2016, 12, 31), Decimal(56315000), (CO_T,),
+                     k.adsh, (48950058,), True, 6)  # fmt: skip
+    return pv.prove_derived(shown, k, q, "2017q1")
+
+
+def test_prove_derived_reads_the_prior_line_under_a_library_sibling():
+    p = _mktx(TOT_T)
+    assert p.verdict == pv.PROVEN and p.position_value == Decimal(56315000)
+    assert p.checks["components_sum"]["inputs"]["prior_tag"] == TOT_T
+
+
+def test_prove_derived_never_reads_an_element_the_library_does_not_list():
+    p = _mktx("NetCashProvidedByUsedInOperatingActivitiesOther")
+    assert p.verdict == pv.UNCHECKED and "components_sum" not in p.checks

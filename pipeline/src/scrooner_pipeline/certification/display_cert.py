@@ -3804,7 +3804,13 @@ BADGE_VALUE_KINDS = ("combined:", "derived:")
 QUARTER_DERIVED_BADGES = ("derived:fy-9m", "derived:9m-6m", "derived:6m-q1")
 # option (2) (Dhairya 2026-12-26): the original pair of a year a later filing restates, served on the original basis
 QUARTER_ORIGINAL_BASIS_BADGES = tuple(
-    f"{b}:original_basis" for b in QUARTER_DERIVED_BADGES
+    f"{b}{sfx}"
+    for b in QUARTER_DERIVED_BADGES
+    for sfx in (
+        ":original_basis",
+        ":sibling_element",
+        ":original_basis:sibling_element",
+    )
 )
 
 

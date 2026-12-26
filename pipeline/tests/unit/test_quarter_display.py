@@ -185,6 +185,29 @@ def test_original_basis_quarter_has_the_suffixed_badge_and_names_the_restating_f
     assert t100.derived_quarter_parts(r6)[0] == "derived:9m-6m:original_basis"
 
 
+def test_a_sibling_prior_line_is_stated_and_badged_and_the_switch_holds_original_basis(monkeypatch):
+    from scrooner_pipeline.mapper import derived_quarters as dq
+
+    checks = _derived_checks()
+    checks["components_sum"]["inputs"]["prior_tag"] = "NetIncomeLossAvailableToCommonStockholdersBasic"
+    r = _q(_checks=checks)
+    badge, parts, problem = t100.derived_quarter_parts(r)
+    assert (badge, problem) == ("derived:fy-9m:sibling_element", "")
+    assert parts.endswith(f"-NetIncomeLossAvailableToCommonStockholdersBasic[3q]=79000@{Q3}")
+    q4 = _q(_checks=checks, _restated_in=("FY", REST))
+    t100.apply_quarter_display([q4], [])
+    assert q4["badge"] == "derived:fy-9m:original_basis:sibling_element"
+    assert q4["_shown_evidence"].endswith(f"9M printed as NetIncomeLossAvailableToCommonStockholdersBasic in {Q3}")
+    # THE switch (derived_quarters.ORIGINAL_BASIS_SERVES) off: an original-basis quarter is not shown; a plain one is
+    monkeypatch.setattr(dq, "ORIGINAL_BASIS_SERVES", False)
+    off = _q(_checks=_derived_checks(), _restated_in=("FY", REST))
+    assert t100.derived_quarter_parts(off)[2] == t100.Q_ORIGINAL_BASIS_OFF
+    plain = _q(_checks=_derived_checks())
+    t100.apply_quarter_display([off, plain], [])
+    assert off["display"] == t100.OPEN and off["reason_code"] == t100.Q_ORIGINAL_BASIS_OFF
+    assert plain["badge"] == "derived:fy-9m"
+
+
 def test_restated_input_finds_the_earliest_later_print_of_another_value():
     r = _q(_checks=_derived_checks())  # FY 93,736 in K, 9M 79,000 in Q3
     filed = {K: date(2024, 11, 1), Q3: date(2024, 8, 1)}

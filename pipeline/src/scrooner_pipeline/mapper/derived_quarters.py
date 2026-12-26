@@ -48,6 +48,7 @@ from typing import Any
 
 from scrooner_pipeline.common.fsn_dates import era_holds
 from scrooner_pipeline.common.periodic_forms import PERIODIC_FORMS_DOMESTIC
+from scrooner_pipeline.mapper import concept_siblings
 from scrooner_pipeline.proof.prove import (
     PER_SHARE,
     SHARE_COUNTS,
@@ -62,6 +63,11 @@ RECAST_REASON = "recast_basis_unavailable"
 NO_AUTH_REASON = "no_authoritative_input"
 LINE_REASON = "fy_ytd_line_mismatch"
 ORIGINAL_BASIS = "original_basis"
+# THE one switch of the original-basis badge path (Dhairya 2026-12-26, pending the founder's restated-quarter answer): True
+# serves a quarter on its original pair badged derived:<ytd>-<prior>:original_basis; False holds every such quarter
+# (recast_basis_unavailable, detail "original basis not served") and top100_coverage shows none (Q_ORIGINAL_BASIS_OFF).
+ORIGINAL_BASIS_SERVES = True
+SIBLING_ELEMENT = "sibling_element"
 HOLD_OWNER = "period_engineer"
 # a filing's period of report stands for the input's end when within this many days (52/53-week years, month-end
 # rounding of the SEC's period field)
@@ -93,6 +99,9 @@ class Copy:
     # True for the original filing's own fsn.value print of an input whose core.fact row is not authoritative: a member
     # of the original pair (rule 2) only, never of rules 1 or 3, never a witness
     own_print: bool = False
+    # True for an own print under a SIBLING element of the concept (tag library concept-siblings.csv, never searched):
+    # pairs only when its value equals the served input exactly, and the quarter is badged :sibling_element
+    sibling: bool = False
     tag: str | None = None  # the element printed (line check)
 
 
@@ -373,17 +382,46 @@ def derive_quarters(
             groups[(c["canonical_concept_id"], start)][sp] = c
     out: list[dict] = []
 
+    # one answer per quarter: two year-to-date calendars can target the same quarter (a fiscal-year change: company 5869
+    # Oct-Dec 2020 is 9M - 6M of the March year and FY - 9M of a calendar year). A derivation wins over a refusal; two
+    # derivations of different values are refused (never a defect blank beside a served cell, never two cells)
+    by_key: dict[tuple[int, int], dict] = {}
+    refs: dict[tuple[int, int], dict] = {}
+    conflict: set[tuple[int, int]] = set()
+
     def refuse(cid, target, reason, detail, a, b):
-        if refused is not None:
-            refused.append(
-                {
-                    "canonical_concept_id": cid,
-                    "period_id": target,
-                    "reason": reason,
-                    "detail": detail,
+        k = (cid, target)
+        if k in by_key or k in conflict:
+            return
+        refs.setdefault(
+            k,
+            {
+                "canonical_concept_id": cid,
+                "period_id": target,
+                "reason": reason,
+                "detail": detail,
+                "inputs": (a["period_id"], b["period_id"]),
+            },
+        )
+
+    def keep(cell, a, b):
+        k = (cell["canonical_concept_id"], cell["period_id"])
+        if k in conflict:
+            return
+        if k in by_key:
+            if by_key[k]["value"] != cell["value"]:
+                first = by_key.pop(k)
+                conflict.add(k)
+                refs[k] = {
+                    "canonical_concept_id": k[0],
+                    "period_id": k[1],
+                    "reason": RECAST_REASON,
+                    "detail": f"two year-to-date calendars give {first['value']} and {cell['value']}",
                     "inputs": (a["period_id"], b["period_id"]),
                 }
-            )
+            return
+        refs.pop(k, None)
+        by_key[k] = cell
 
     for (cid, _start), g in groups.items():
         lt = line_tags.get(cid, frozenset())
@@ -399,8 +437,16 @@ def derive_quarters(
             if _span(*periods[target][:2]) != "Q1":
                 continue
             pick = pick_pair(
-                copies.get((cid, a["period_id"]), []),
-                copies.get((cid, b["period_id"]), []),
+                [
+                    c
+                    for c in copies.get((cid, a["period_id"]), [])
+                    if not c.sibling or c.value == Decimal(a["value"])
+                ],
+                [
+                    c
+                    for c in copies.get((cid, b["period_id"]), [])
+                    if not c.sibling or c.value == Decimal(b["value"])
+                ],
                 a_end,
                 b_end,
                 filings,
@@ -409,6 +455,21 @@ def derive_quarters(
                 refuse(cid, target, pick.reason, pick.detail, a, b)
                 continue
             ca, cb, basis = pick.big, pick.small, pick.basis
+
+            def span_name(sp: str) -> str:
+                return sp.replace("M9", "9M").replace("H1", "6M")
+
+            what = span_name(big if pick.restated_input == "minuend" else small)
+            if pick.restated_in and not ORIGINAL_BASIS_SERVES:
+                refuse(
+                    cid,
+                    target,
+                    RECAST_REASON,
+                    f"original basis not served (ORIGINAL_BASIS_SERVES off): {what} restated in {pick.restated_in}",
+                    a,
+                    b,
+                )
+                continue
             bad = [
                 f"the {name} print {c.value} ({c.tag} in {c.accession}) is another line than the served"
                 f" {Decimal(cell['value'])} ({served_tags.get((cid, cell['period_id'])) or 'element unknown'})"
@@ -441,16 +502,25 @@ def derive_quarters(
                 "_vintage_accessions": (ca.accession, cb.accession),
             }
             if pick.restated_in:
-                what = (
-                    (big if pick.restated_input == "minuend" else small)
-                    .replace("M9", "9M")
-                    .replace("H1", "6M")
-                )
                 cell["_original_basis"] = (what, pick.restated_in)
-                cell["serve_note"] = (
-                    f"{note}; {ORIGINAL_BASIS}: {what} restated in {pick.restated_in}"
+                cell["serve_note"] += (
+                    f"; {ORIGINAL_BASIS}: {what} restated in {pick.restated_in}"
                 )
-            out.append(cell)
+            sib = [
+                (span_name(sp), c.tag, c.accession)
+                for sp, c in ((big, ca), (small, cb))
+                if c.sibling
+            ]
+            if sib:
+                cell["_sibling_element"] = sib[0]
+                cell["serve_note"] += "; " + "; ".join(
+                    f"{SIBLING_ELEMENT}: {w} printed as {t} in {acc}"
+                    for w, t, acc in sib
+                )
+            keep(cell, a, b)
+    out = list(by_key.values())
+    if refused is not None:
+        refused.extend(refs.values())
     return out
 
 
@@ -478,6 +548,16 @@ def add_derived_quarters(
     for c in new:
         by_basis[c["_vintage_basis"]] += 1
     stats["derived_quarters_by_basis"] = dict(by_basis)
+    stats["derived_quarters_sibling_element"] = [
+        {
+            "canonical_concept_id": c["canonical_concept_id"],
+            "period_id": c["period_id"],
+            "element": c["_sibling_element"][1],
+            "accession": c["_sibling_element"][2],
+        }
+        for c in new
+        if c.get("_sibling_element")
+    ]
     stats["derived_quarters_original_basis"] = [
         {
             "canonical_concept_id": c["canonical_concept_id"],
@@ -693,23 +773,53 @@ OWN_FORMS = {
 
 
 def own_print_units(
-    name: str, auth_units: set[str], served_uom: str | None = None
+    name: str,
+    auth_units: set[str],
+    served_uom: str | None = None,
+    currency: str | None = None,
 ) -> set[str]:
     """The units an own print of an input may carry. Pure. The units of the input's authoritative copies (and of a
     served fsn line); when the input has no authoritative copy at all (every copy non-authoritative, e.g. a rounding
     conflict: company 2003 FY2024 ShareBasedCompensation 38,459K in its 10-K, 38.5M in the next one), a money concept's
-    unit is USD (V1 serves USD only; a non-USD reporter's prints never match). The non-authoritative row's own unit is
-    never read. A per-share or share concept without an authoritative copy gets no unit (no own print)."""
+    unit is the company's reporting `currency` (common/reporting_currency, the 0149/0150 detector: company_currency); an
+    unknown currency gives no unit, so no own print and the quarter holds no_authoritative_input. A known currency that
+    conflicts with the input's units also gives none (Dhairya 2026-12-26). The non-authoritative row's own unit is never
+    read. A per-share or share concept without an authoritative copy gets no unit (no own print)."""
     units = set(auth_units)
     if served_uom:
         units.add(served_uom)
-    if (
-        not units
-        and name
+    money = (
+        bool(name)
         and unit_class(name) == unit_class(_base(name) + "_resolved") == "money"
-    ):
-        units = {"USD"}
+    )
+    if not units:
+        return {currency} if money and currency else set()
+    if money and currency and currency.upper() not in {str(u).upper() for u in units}:
+        return set()  # the input's unit conflicts with the reporting currency
     return units
+
+
+def known_currency(non_usd: str | None, anchor_uoms) -> str | None:
+    """The company's reporting currency, else None (unknown). Pure. non_usd: reporting_currencies' corroborated non-USD code;
+    anchor_uoms: the latest annual report's anchor-fact units (reporting_currencies with_units). USD only when the anchors carry
+    USD and no other currency."""
+    from scrooner_pipeline.common.reporting_currency import currency_of_uom
+
+    if non_usd:
+        return non_usd.upper()
+    found = {c for c in (currency_of_uom(u) for u in anchor_uoms or ()) if c}
+    return "USD" if found == {"USD"} else None
+
+
+def company_currency(conn, company_id: int) -> str | None:
+    """The company's reporting currency (two read-only queries of common/reporting_currency), else None."""
+    from scrooner_pipeline.common.reporting_currency import reporting_currencies
+
+    non_usd = reporting_currencies(conn, [company_id]).get(company_id)
+    units = reporting_currencies(conn, [company_id], with_units=True).get(
+        company_id, set()
+    )
+    return known_currency(non_usd, units)
 
 
 def own_print_copies(
@@ -730,7 +840,7 @@ def own_print_copies(
             f = w["filings"].get(acc)
             if (
                 f is None
-                or tag not in w["tags"]
+                or (tag not in w["tags"] and tag not in w.get("siblings", {}))
                 or qtrs != w["qtrs"]
                 or ddate not in w["ends"]
             ):
@@ -738,7 +848,10 @@ def own_print_copies(
             # core.unit names are lower case ('usd'), fsn.value.uom upper case ('USD'): one unit compared case-blind
             if str(uom or "").upper() not in {str(u).upper() for u in w["units"]}:
                 continue
-            v = Decimal(w["tags"][tag]) * Decimal(value)
+            sibling = tag not in w["tags"]
+            v = Decimal((w["tags"] if not sibling else w["siblings"])[tag]) * Decimal(
+                value
+            )
             d = per.setdefault(
                 (key[0], key[1], acc),
                 {
@@ -754,13 +867,17 @@ def own_print_copies(
                         tag=tag,
                     ),
                     "values": set(),
+                    "mapped": False,
                 },
             )
             d["values"].add(v)
+            d["mapped"] = d["mapped"] or not sibling
+            if not sibling:
+                d["copy"] = replace(d["copy"], tag=tag)
     out: dict[tuple[int, int], list[Copy]] = defaultdict(list)
     for (cid, pid, _acc), d in per.items():
         if len(d["values"]) == 1:
-            out[(cid, pid)].append(d["copy"])
+            out[(cid, pid)].append(replace(d["copy"], sibling=not d["mapped"]))
     return dict(out)
 
 
@@ -955,6 +1072,7 @@ def load_ytd_copies(
                     copies.setdefault((cid, pid), []).append(d["copy"])
         # (d) the own-period filing's own print, for the original pair
         wanted: dict[tuple[int, int], dict] = {}
+        currency_box: dict[str, str | None] = {}
         for c in inputs:
             key = (c["canonical_concept_id"], c["period_id"])
             start, end, _ = periods[c["period_id"]]
@@ -966,8 +1084,13 @@ def load_ytd_copies(
                 and f.por is not None
                 and abs((f.por - end).days) <= OWN_PERIOD_DAYS
             }
+            cname = (concept_info.get(key[0]) or ("",))[0]
+            if (
+                "currency" not in currency_box
+            ):  # read once per company, only when an own print is wanted
+                currency_box["currency"] = company_currency(conn, company_id)
             units = own_print_units(
-                (concept_info.get(key[0]) or ("",))[0],
+                cname,
                 {
                     units_by_fact[i]
                     for cp in copies.get(key, [])
@@ -975,6 +1098,7 @@ def load_ytd_copies(
                     if i in units_by_fact
                 },
                 served_uom.get(key),
+                currency_box["currency"],
             )
             if not own or not units:
                 continue
@@ -997,10 +1121,18 @@ def load_ytd_copies(
                         signs[tag] = sign
             for (_tx, tag), sign in served_tags.get(key, {}).items():
                 signs.setdefault(tag, sign)
+            # condition (a): only the tag library's listed siblings of a mapped element, signed as that element
+            sib_signs: dict[str, int] = {}
+            for tag, sign in signs.items():
+                for sib in concept_siblings.siblings(cname, tag):
+                    if sib not in signs:
+                        sib_signs[sib] = sign if sib_signs.get(sib, sign) == sign else 0
+            sib_signs = {t: sg for t, sg in sib_signs.items() if sg}
             if signs:
                 wanted[key] = {
                     "filings": own,
                     "tags": signs,
+                    "siblings": sib_signs,
                     "qtrs": q,
                     "ends": {end} | nearest_month_ends(end),
                     "units": units,
@@ -1010,7 +1142,13 @@ def load_ytd_copies(
                 AUTHORITY_FSN_SQL,
                 {
                     "acc": sorted({a for w in wanted.values() for a in w["filings"]}),
-                    "tags": sorted({t for w in wanted.values() for t in w["tags"]}),
+                    "tags": sorted(
+                        {
+                            t
+                            for w in wanted.values()
+                            for t in (*w["tags"], *w["siblings"])
+                        }
+                    ),
                     "ends": sorted({e for w in wanted.values() for e in w["ends"]}),
                 },
             )

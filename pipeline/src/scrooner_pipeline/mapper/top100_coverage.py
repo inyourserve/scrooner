@@ -3905,6 +3905,9 @@ Q_NO_FILING = "no_10q_or_10k_presents_quarter"
 Q_NEVER_DERIVED = "derived_quarter_never_derived"
 Q_PARTS_MISSING = "derived_quarter_parts_missing"
 Q_PARTS_MISMATCH = "derived_quarter_parts_mismatch"
+# derived_quarters.ORIGINAL_BASIS_SERVES is off: a quarter on its original pair whose input a later filing restates is held
+Q_ORIGINAL_BASIS_OFF = "derived_quarter_original_basis_not_served"
+SIBLING_ELEMENT_SUFFIX = ":sibling_element"
 Q_ROW_FROM_FY = "annual_row_hidden"
 # quarter-end balance-sheet instants (grain I at a quarter end that is not a fiscal year end): printed only, never derived
 Q_INSTANT_DERIVED = "quarter_instant_never_derived"
@@ -4062,11 +4065,24 @@ def derived_quarter_parts(r: dict[str, Any]) -> tuple[str, str, str]:
         return "", "", Q_PARTS_MISSING
     if ytd - prior != shown:
         return "", "", Q_PARTS_MISMATCH
+    from scrooner_pipeline.mapper import derived_quarters as dq
+
+    if r.get("_restated_in") and not dq.ORIGINAL_BASIS_SERVES:
+        return (
+            "",
+            "",
+            Q_ORIGINAL_BASIS_OFF,
+        )  # THE switch (derived_quarters.ORIGINAL_BASIS_SERVES)
     tag = min(_tagset(r.get("tag")), default=r["data_point"])
-    parts = f"{tag}[{yq}q]={_num(ytd)}@{ya}; -{tag}[{pq}q]={_num(prior)}@{pa}"
+    ptag = str(
+        inp.get("prior_tag") or tag
+    )  # a tag-library sibling the prior filing prints (prove_derived)
+    parts = f"{tag}[{yq}q]={_num(ytd)}@{ya}; -{ptag}[{pq}q]={_num(prior)}@{pa}"
     badge = f"derived:{Q_SPAN_NAME[yq]}-{Q_SPAN_NAME[pq]}"
     if r.get("_restated_in"):
         badge += ORIGINAL_BASIS_SUFFIX
+    if ptag != tag:
+        badge += SIBLING_ELEMENT_SUFFIX
     return badge, parts, ""
 
 
@@ -4206,6 +4222,12 @@ def quarter_badge(
         if r.get("_restated_in"):
             what, acc = r["_restated_in"]
             r["_shown_evidence"] += f"; original basis: {what} restated in {acc}"
+        if badge.endswith(SIBLING_ELEMENT_SUFFIX):
+            inp = r["_checks"]["components_sum"]["inputs"]
+            pq = r["_checks"]["period_length"]["prior_qtrs"]
+            r["_shown_evidence"] += (
+                f"; {Q_SPAN_NAME[pq].upper()} printed as {inp['prior_tag']} in {inp['prior_accession']}"
+            )
         return badge, ""
     end = date.fromisoformat(r["period_end"])
     tags = _tagset(r.get("tag"))
