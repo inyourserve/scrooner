@@ -84,7 +84,8 @@ def select(
         if sorted(set(db.get(t, []))) == [h]:
             continue
         if (t, h) in withdrawn:
-            # the weekly re-check withdrew this certificate: the old PASS row must never load it back
+            # the weekly re-check withdrew this certificate: the old PASS row must never load it back here. The only
+            # ways back are certification/reinstate.py (identical coverage, mechanical checks pass) or a new verdict
             print(f"::warning::{t} {h[:12]}: certificate withdrawn, not reloaded")
             continue
         name = f"{t}-{h[:12]}.json"

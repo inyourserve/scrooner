@@ -44,6 +44,8 @@ Founder-approved target, 2026-11-28; approver review applied the same day (data-
 
 Stage 1 expectation (`fsn_store/expectation.py`, 2026-12-26): `fsn.filing` is expected to hold every periodic `core.filing` since 2014 except (a) filings SEC lists with `isXBRL=0`, each recorded as a closed `ops.exception_queue` row (`ingest:no_xbrl`, evidence = the stored submissions file and its sha256), and (b) the company's `exclude` history windows. A `new_filing` event carries `ingest: INGEST_CONTRACT`; bump it to ask again for still-missing filings.
 
+Stage 5 withdrawal and the way back (certified-recheck-weekly.yml, both behind `CERT_WITHDRAWAL_APPLY`): a company that fails the mechanical re-check is withdrawn (`certification/recheck.py`). When it passes again (`certification/reinstate.py`), the certificate is restored only if the coverage export is byte-identical to the certified file and no restored cell differs from the live display (rule `cert.reinstate@1`); otherwise a normal certify request is filed for the approver, or, when the top100 gate fails, the job fails and the regression entry says why. Every step is a line with the run id in `approvals/regressions/<TICKER>-<date>.md`.
+
 ### Data contract between stages
 - Every row a stage writes carries `cik`, `accession_number` (or period key), `produced_by` (stage and module), and the version(s) used. A downstream stage never reads a row without these.
 - Stages communicate only through their system-of-record tables and the event log (section 3). No stage reads another stage's working files.
