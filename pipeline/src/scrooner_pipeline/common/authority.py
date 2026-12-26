@@ -177,15 +177,16 @@ def filing_places(
     for g, keys in amendments.items():
         if g not in originals:
             continue
-        # a column the original never printed is no correction of it: the amendment stands in the original's place
-        # (company 2216: a Q2 10-Q/A printing an October column)
+        # a column the original never printed is no correction of it: whatever an amendment prints or labels there
+        # stands in the original's place and never displaces a later report's print of that period (Dhairya
+        # 2026-12-26; company 2216: a Q2 10-Q/A printing an October column)
         prev = figures.get(originals[g])
         at = own[originals[g]]
         for key in keys:
             cur = figures.get(key)
             if cur is None:
                 continue
-            if cur.labelled or (prev is not None and not repeats(prev, cur)):
+            if prev is not None and not repeats(prev, cur):
                 at = own[key]
             out[key] = Place((at, own[key]))
             prev = cur
@@ -230,8 +231,9 @@ def place_sql(alias: str, tag_ids: str, ddate: str, qtrs: str, dim: str = "0") -
     return (
         f"(case when right({alias}.form, 2) <> '/A' then {order_sql(alias)} else (select case "
         f"when not coalesce(bool_or(w.id = {alias}.id), false) then null "
-        "else coalesce(max(w.at) filter (where w.changed), min(w.at) filter (where w.original), "
-        f"(select {order_sql('o2')} from fsn.filing o2 where o2.id = ({original})), {order_sql(alias)}) end "
+        "when not bool_or(w.original) then coalesce("
+        f"(select {order_sql('o2')} from fsn.filing o2 where o2.id = ({original})), {order_sql(alias)}) "
+        "else coalesce(max(w.at) filter (where w.changed), min(w.at) filter (where w.original)) end "
         f"from (select s.*, not s.original and ({changed}) as changed from ({versions}) s) w) end)"
     )
 

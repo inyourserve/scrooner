@@ -90,7 +90,8 @@ PLACE_CASES = {
     # the original prints no such column (its row is inserted without a value below)
     "column_the_original_never_printed": [
         ("Q", "10-Q", (2021, 4, 30), (2021, 6, 14), "A", None, ""),
-        ("QA", "10-Q/A", (2021, 4, 30), (2023, 3, 17), "A", 7, ""),
+        ("QA", "10-Q/A", (2021, 4, 30), (2023, 3, 17), "A", 7, "Total (As Restated)"),
+        ("QA2", "10-Q/A", (2021, 4, 30), (2023, 6, 1), "A", 8, ""),
     ],
     "no_original": [("KA", "10-K/A", (2015, 12, 31), (2019, 2, 1), "A", 5, "")],
 }

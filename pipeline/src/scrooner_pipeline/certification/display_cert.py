@@ -1248,6 +1248,7 @@ def restate_decisions(
         groups.append(
             [(dp, fy, pe, q, acc, ks, shown, la, got, base_got) for la, got in order]
         )
+    groups = _drop_unprinted_duplicates(groups, source)
     renamed = _renamed_parts([p for g in groups for p in g], source)
     counterparts = _line_counterparts(groups, renamed, source)
     out = []
@@ -1287,6 +1288,57 @@ def _cell_order(prints: Iterable[tuple]) -> tuple:
     rows = list(prints)
     judged = [r for r in rows if len(r) > 8 and r[8] is not None] or rows
     return max(_print_order(r) for r in judged)
+
+
+def unprinted_duplicates(parts: dict[str, tuple[Decimal, int]], printed) -> set[str]:
+    """X256 (decision-12 restate): a part of a SUM that the tying column does not print AND whose amount duplicates a part
+    that column does print is one print tagged twice, not an addend. WMT FY2019 other income: the FY2021 10-K prints
+    'Other (gains) and losses' 8,368 and no extinguishment line, yet tags GainsLossesOnExtinguishmentOfDebt -8,368 too; the
+    sum of the two served -16,736. An unprinted part with any other amount stays (GD D&A, JEF operating expenses: real
+    restatements). `parts`: element -> (signed contribution to the sum, XBRL decimals) as the filing tags it; `printed`:
+    element names on the filing's stored lines. A zero duplicates nothing. Pure."""
+    return {
+        t
+        for t, (v, d) in parts.items()
+        if t not in printed
+        and v
+        and any(
+            o != t and o in printed and _same_at_precision(v, w, min(d, e))
+            for o, (w, e) in parts.items()
+        )
+    }
+
+
+def _drop_unprinted_duplicates(groups: list[list[tuple]], source) -> list[list[tuple]]:
+    """X256: restate_decisions' inputs without the later filing's values of unprinted_duplicates, so that filing says
+    nothing about those parts. A source without face_lines (an older bundle) drops nothing."""
+    sums = [p for g in groups for p in g if len(p[5]) > 1]
+    if not sums or not hasattr(source, "face_lines"):
+        return groups
+    printed: dict[str, set[str]] = defaultdict(set)
+    for r in source.face_lines(
+        sorted({p[7] for p in sums}), sorted({t for p in sums for t, _, _ in p[5]})
+    ):
+        printed[r[0]].add(r[1])
+
+    def cut(p: tuple) -> tuple:
+        ks, later_acc, got = p[5], p[7], p[8]
+        gone = unprinted_duplicates(
+            {
+                t: (
+                    sg * Decimal(got[t][6]),
+                    got[t][7] if got[t][7] is not None else 32767,
+                )
+                for t, _, sg in ks
+                if _has(got, t)
+            },
+            printed.get(later_acc, set()),
+        )
+        if not gone:
+            return p
+        return (*p[:8], {t: r for t, r in got.items() if t not in gone}, *p[9:])
+
+    return [[cut(p) for p in g] for g in groups]
 
 
 def _has(got: dict[str, tuple], t: str) -> bool:
@@ -2023,7 +2075,10 @@ def check_cell(
             f"implausible per-share value {shown} (> {PER_SHARE_CEILING}); "
             + "; ".join(ev),
         )
-    if not part_ok or (total != shown if c.parts else abs(total) != abs(shown)):
+    same = total == shown if c.parts else abs(total) == abs(shown)
+    if not same and dck.split_ratio(c.badge):
+        same = dck.prints_as(total, c)  # X236: compared at the filing's precision
+    if not part_ok or not same:
         return CellCheck(c, "MISMATCH", total, "; ".join(ev))
     return CellCheck(c, "MATCH" if locator_ok else "LOCATOR", total, "; ".join(ev))
 
@@ -2703,6 +2758,8 @@ class Run:
     web: list | None = None
     # three-source agreement (draw_check.three_source) per drawn cell; None when not run (no source store)
     three: list[dck.SourceCheck] | None = None
+    # a re-certification of a partly withdrawn company: the coverage sha of the certificate it replaces
+    previous_coverage_sha256: str | None = None
 
     @property
     def pending_reads(self) -> list[dck.AutoCheck]:
@@ -2783,6 +2840,8 @@ class Plan:
     debt: list[Cell]
     family_tags: frozenset[str]
     strata: dict[str, tuple[int, int]] = field(default_factory=dict)
+    # changed cells of a partly withdrawn company, checked one by one on top of the draw
+    census: list[Cell] = field(default_factory=list)
 
     @property
     def debt_acc(self) -> set[str]:
@@ -2790,7 +2849,11 @@ class Plan:
 
 
 def plan(
-    ticker: str, coverage: Path, seed: str | None = None, n: int = DRAW_SIZE
+    ticker: str,
+    coverage: Path,
+    seed: str | None = None,
+    n: int = DRAW_SIZE,
+    census: frozenset[tuple[str, str]] = frozenset(),
 ) -> Plan:
     """Everything the checks will read, decided from the coverage file alone (so an offline bundle
     and a live run look at exactly the same cells). n = 0 plans a mechanical re-check (no draw)."""
@@ -2803,7 +2866,17 @@ def plan(
         for dp in {c.data_point for c in cells if c.display == HIDDEN_ROW}
         for t in HIDE_FAMILY.get(dp, ())
     )
-    return Plan(cells, sha, seed, draw(cells, seed, n), debt, fam, strata(cells, n))
+    sample = draw(cells, seed, n)
+    drawn = {c.key for c in sample}
+    must = [
+        c
+        for c in cells
+        if c.key in census
+        and c.key not in drawn
+        and c.display == SHOWN
+        and c.data_point != "total_debt"  # its own census
+    ]
+    return Plan(cells, sha, seed, sample, debt, fam, strata(cells, n), must)
 
 
 def auto_check(sample: list[Cell], source) -> list[dck.AutoCheck] | None:
@@ -2928,12 +3001,15 @@ def certify(
     sample: list[Cell] | None = None,
     finding_reads: dict[tuple[str, str, str], dck.Read] | None = None,
     strict_reads: bool = True,
+    census: frozenset[tuple[str, str]] = frozenset(),
+    previous_coverage_sha256: str | None = None,
 ) -> Run:
     """Run every check (_certify), then settle census REVIEW findings with the approver's finding reads
     (draw_check.load_finding_reads; apply_finding_reads)."""
     run = _certify(
-        ticker, cik, coverage, source, seed, mechanical, reads, store, sample
+        ticker, cik, coverage, source, seed, mechanical, reads, store, sample, census
     )
+    run.previous_coverage_sha256 = previous_coverage_sha256
     return apply_finding_reads(run, finding_reads or {}, strict_reads)
 
 
@@ -3074,6 +3150,7 @@ def _certify(
     reads: dict[tuple[str, str], dck.Read] | None = None,
     store: dck.SourceStore | None = None,
     sample: list[Cell] | None = None,
+    census: frozenset[tuple[str, str]] = frozenset(),
 ) -> Run:
     """mechanical=True: every census check, no draw (a re-check of a certified export or the flow
     gate). Its verdict says whether the mechanical checks pass; it is never a certificate.
@@ -3082,7 +3159,11 @@ def _certify(
     sample: this company's cells of a cohort draw (cohort_cert.draw_cohort) in place of the per-company draw; every
     census check runs as usual. Its Run is a cohort input, never a per-company certificate."""
     p = plan(
-        ticker, coverage, seed, 0 if mechanical or sample is not None else DRAW_SIZE
+        ticker,
+        coverage,
+        seed,
+        0 if mechanical or sample is not None else DRAW_SIZE,
+        census,
     )
     if sample is not None:
         own = {c.key: c for c in p.cells}
@@ -3125,13 +3206,14 @@ def _certify(
         | DEBT_FACE_TAGS
         | LEASE_TAGS
         | DERIVED_TAGS
+        | {t.tag for c in p.census for t in terms(c)}
     )
     sampled = {c.key for c in p.sample}
     derived_census = [
         c
         for c in p.cells
         if c.display == SHOWN
-        and (is_derived(c) or has_value_badge(c))
+        and (is_derived(c) or has_value_badge(c) or c.key in census)
         and c.key not in sampled
         and c.data_point != "total_debt"
     ]
@@ -3259,7 +3341,7 @@ def bundle_sql(cik: str, p: Plan, per_tag: int = 3) -> str:
     want = sorted(
         {
             (t.accession, t.tag, c.period_end)
-            for c in p.sample
+            for c in (*p.sample, *p.census)
             for t in terms(c)
             if c.period_end
         }
@@ -3883,6 +3965,11 @@ def certificate(
         "coverage_path": req.coverage if req else run.coverage_path,
         "coverage_sha256": run.coverage_sha256,
         "sample_hash": run.coverage_sha256,
+        **(
+            {"previous_coverage_sha256": run.previous_coverage_sha256}
+            if run.previous_coverage_sha256
+            else {}
+        ),
         "seed": run.seed,
         "detector_version": req.detector_version if req else None,
         "resolver": req.resolver if req else None,

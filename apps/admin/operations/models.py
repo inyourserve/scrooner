@@ -196,3 +196,21 @@ class WorkEvidence(models.Model):
     class Meta:
         ordering = ["created_at"]
         indexes = [models.Index(fields=["work_item", "created_at"])]
+
+
+class CellScoreboardSnapshot(models.Model):
+    """One stored roll-up of analytics.cell_display_state (coverage.scoreboard). Read-only history: a refresh adds a row."""
+
+    computed_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    cells_in_scope = models.BigIntegerField()
+    cells_verified = models.BigIntegerField()
+    cells_hidden = models.BigIntegerField()
+    cells_open = models.BigIntegerField()
+    companies = models.IntegerField()
+    payload = models.JSONField()
+
+    class Meta:
+        ordering = ["-computed_at"]
+
+    def __str__(self):
+        return f"Cell scoreboard {self.computed_at:%Y-%m-%d %H:%M} ({self.cells_open} open)"

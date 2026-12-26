@@ -13,7 +13,11 @@ from pathlib import Path
 
 import psycopg
 import pytest
-from scrooner_pipeline.certification import certificate_autoload, registry_check
+from scrooner_pipeline.certification import (
+    cert_state,
+    certificate_autoload,
+    registry_check,
+)
 from scrooner_pipeline.certification import display_cert_load as dl
 from scrooner_pipeline.certification import recheck as rc
 
@@ -954,6 +958,72 @@ def test_a_regression_withdraws_the_certificate_and_queues_it_and_it_is_not_relo
     assert [(t, k) for t, k, _d in mm] == [("GILD", "WITHDRAWN")]
     with pytest.raises(RuntimeError, match="rolled back"):
         dl.load(db, cert, True, dl.make_verify(cert, root / "data-team/strategy/approvals/registry.csv"))
+
+
+def test_a_changed_cell_withdraws_exactly_one_certificate_and_leaves_the_company_partial(db, tmp_path):
+    cert = dl.parse(GILD, ROOT)
+    _seed(db, cert)
+    db.execute("alter table core.company add column primary_ticker text")
+    db.execute("update core.company set primary_ticker = 'GILD'")
+    db.execute("create schema if not exists ops")
+    db.execute(_sql("0135"))
+    db.commit()
+    dl.load(db, cert, apply=True)
+    co = db.execute("select id from core.company").fetchone()[0]
+
+    def state():
+        # the one rule of the report headline and the certified guard
+        return cert_state.certificate_states(db, {co: cert.sample_hash})[co]
+
+    assert state().state == "certified"
+    x = _cell(cert, "total_assets")
+    root = _regression_root(tmp_path, "GILD", cert.sample_hash)
+    f = next((root / "data-team/strategy/approvals/regressions").glob("*.md"))
+    f.write_text(
+        f.read_text() + "- withdrawal scope: `cells`\n- withdrawal reason: `cells_changed` (1)\n"
+        f"- withdraw cell: `{x.data_point}|{x.period_end}|{x.grain}`\n"
+    )
+    assert rc.withdraw_certificates(db, ["GILD"], False, root) == {"GILD": 1}
+    assert _statuses(db) == {"valid": 506}
+    db.rollback()
+    assert rc.withdraw_certificates(db, ["GILD"], True, root) == {"GILD": 1}
+    assert _statuses(db) == {"valid": 505, "invalidated": 1}
+    assert db.execute(
+        "select data_point, period_end, grain, invalidated_reason from analytics.display_cell_certificate "
+        "where invalidated_at is not null"
+    ).fetchall() == [(x.data_point, x.period_end, x.grain, "recheck_regression")]
+    assert db.execute("select idempotency_key, cells_affected from ops.exception_queue").fetchall() == [
+        (f"CERT_WITHDRAWAL|GILD|cells_changed|{cert.sample_hash}", 1)
+    ]
+    # partly certified: not certified, and the old PASS row neither reloads the cell nor reports a mismatch
+    after = state()
+    assert after.state == "partial"
+    assert (x.data_point, str(x.fiscal_year)) not in after.held and after.held
+    reg = root / "data-team/strategy/approvals/registry.csv"
+    assert registry_check.check(db, reg, with_stale=False) == []
+    db.rollback()
+
+
+def test_a_regression_of_uncovered_cells_only_queues_and_withdraws_nothing(db, tmp_path):
+    cert = dl.parse(GILD, ROOT)
+    _seed(db, cert)
+    db.execute("alter table core.company add column primary_ticker text")
+    db.execute("update core.company set primary_ticker = 'GILD'")
+    db.execute("create schema if not exists ops")
+    db.execute(_sql("0135"))
+    db.commit()
+    dl.load(db, cert, apply=True)
+    root = _regression_root(tmp_path, "GILD", cert.sample_hash)
+    f = next((root / "data-team/strategy/approvals/regressions").glob("*.md"))
+    f.write_text(
+        f.read_text() + "- withdrawal scope: `none`\n- withdrawal reason: `uncovered_cells` (1)\n"
+        "- uncovered cell: `revenue|2026-12-31|FY`\n"
+    )
+    assert rc.withdraw_certificates(db, ["GILD"], True, root) == {"GILD": 0}
+    assert _statuses(db) == {"valid": 506}
+    assert db.execute("select idempotency_key from ops.exception_queue").fetchall() == [
+        (f"CERT_WITHDRAWAL|GILD|uncovered_cells|{cert.sample_hash}",)
+    ]
 
 
 def test_withdrawal_needs_a_standing_regression(tmp_path):

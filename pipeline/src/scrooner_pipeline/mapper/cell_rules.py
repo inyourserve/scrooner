@@ -141,8 +141,13 @@ def restated_column(
             ):
                 return False
     if all(t in later for t, _ in parts):
-        value = sum((s * later[t][0] for t, s in parts), Decimal(0))
-        return dc._same_at_precision(shown, value, min(later[t][1] for t, _ in parts))
+        # X256, the restate's own rule: an unprinted part repeating a printed part's amount is not an addend
+        gone = dc.unprinted_duplicates(
+            {t: (s * later[t][0], later[t][1]) for t, s in parts}, later_lines
+        )
+        counted = [(t, s) for t, s in parts if t not in gone]
+        value = sum((s * later[t][0] for t, s in counted), Decimal(0))
+        return dc._same_at_precision(shown, value, min(later[t][1] for t, _ in counted))
     if len(parts) != 1 or shown_tag not in later:
         return False
     old, sign = parts[0]
@@ -712,6 +717,76 @@ def non_trade_receivable(label: str | None) -> bool:
     return bool(NON_TRADE_RECEIVABLE.search(label or ""))
 
 
+# X243: the reason of a D&A cell whose note fact nothing structural shows to cover the intangible amortization. The resolver
+# flags the row with it and the display gate (top100_coverage) shows the cell as not yet verified, never a number or a blank.
+X243_HOLD = "x243_no_structural_evidence"
+# X243 / D1: the D&A figure is a cash-flow line that names impairment or a write-down, and nothing in the filings shows the
+# long-lived impairment of that year was zero (a tagged zero or a filing read of the nil statement) or prints the D&A total
+# without it.
+X243_IMPAIRMENT = "da_impairment_in_line"
+# fail closed: whether the figure holds an impairment cannot be told (no cited filing or line, no operating cash-flow total, no
+# figure for the year, or another figure than the impairment-named line's).
+X243_UNVERIFIED = "x243_impairment_unverified"
+_DA_WORD = re.compile(r"(?i)depreciation|depletion|amorti[sz]ation")
+_IMPAIRMENT_WORD = re.compile(r"(?i)impair|write[- ]?(down|off)")
+_ASSET_WORD = re.compile(r"(?i)depreciation|depletion|intangible")
+_DEBT_WORD = re.compile(r"(?i)debt|financing|loan")
+
+
+def da_line_names_impairment(label: str | None, tag: str | None) -> bool:
+    """True for a D&A line whose printed label or element name also names impairment or a write-down."""
+    words = f"{label or ''} {tag or ''}"
+    # the amortization and write-off of debt costs is not a D&A line (WTI); one naming depreciation or intangibles always is
+    if _DEBT_WORD.search(words) and not _ASSET_WORD.search(words):
+        return False
+    return bool(_DA_WORD.search(words) and _IMPAIRMENT_WORD.search(words))
+
+
+X243_REASONS = {
+    X243_HOLD: "the filing structure does not show that this D&A figure holds the separately reported intangible amortization",
+    X243_IMPAIRMENT: "the filing's D&A line also names impairment or a write-down, and the filing does not show it was zero",
+    X243_UNVERIFIED: "it cannot be told from the filing whether this D&A figure holds an impairment or write-down",
+}
+
+
+# X242: a cash-flow change line led by trade receivables stays the cf_ar_change line when the only other thing it names is
+# interest or income tax (CQP 'Accounts and interest receivable', BCO '... accounts receivable and income taxes receivable',
+# STT '... accrued interest and fees receivable'). Brokerage and every other non-trade term still bar it.
+_TRADE_NAMED = re.compile(
+    r"(?i)\baccounts?(\s+and\s+(accrued\s+)?(interest|other|notes))?\s+receivables?\b|\btrade\b[\w ,]*\breceivables?\b|\bfees?\s+receivables?\b"
+)
+_BESIDE_TRADE = re.compile(
+    r"(?i)accrued interest|\binterest receivable|income tax(es)?"
+)
+
+
+def non_trade_ar_change(label: str | None) -> bool:
+    """True when a change line's label names a receivable that is brokerage, client-money or otherwise not trade: it never
+    serves cf_ar_change, on a standard element either. A line that also names trade receivables is excused its interest and
+    income-tax words only."""
+    text = label or ""
+    if _TRADE_NAMED.search(text):
+        text = _BESIDE_TRADE.sub(" ", text)
+    return non_trade_receivable(text)
+
+
+# ---- capex: a counted line's LABEL must name a PP&E-type asset (Verifier v18: BAM "Other assets" 127M is not capex). One test
+# for the quarter path (scripts/slot_records/cf_da_capex_variants) and the FY resolver (line_map/tools/resolve_cf, X241).
+ASSET_NAMED = re.compile(
+    r"propert|plant|equipment|premises|capital|construction|building|land\b|vessel|aircraft|fleet|\brigs?\b|tower|software|"
+    r"leas|rental|drilling|completion|\bwells?\b|gathering|water|facilit|infrastructure|network|fixed asset|instrument|tooling|"
+    r"\bstores?\b|restaurant|productive asset|capex|field service|midstream|pipeline|terminal|\bmines?\b|mineral|furniture|"
+    r"computer|technology|improvement|development|machinery|vehicle|truck|railcar|satellite|data center|\boil\b|\bgas\b|"
+    r"containers|revenue equipment|operating assets|renewals and replacements|turnaround|maintenance|catalyst|dry.?dock",
+    re.I,
+)
+
+
+def names_capex_asset(label: str | None) -> bool:
+    """True when a line's own label names a property, plant or equipment type asset."""
+    return bool(ASSET_NAMED.search(label or ""))
+
+
 def _unit(v: Decimal) -> int:
     """The power of ten a filed figure is rounded to (722000000 -> 6; 192606000 -> 3)."""
     v = abs(v)
@@ -839,10 +914,26 @@ SECTION_TOTALS = {
     )
 }
 SECTION_SUM_BADGE = "derived:sum(continuing+discontinued lines)"
+# decision 12: a section total taken from a later 10-K column that prints it as one line (no discontinued line printed)
+LATEST_PRINT_BADGE = "as_printed:latest print"
+_RESTATED_WORD = re.compile(r"\b(restated|recast)\b", re.I)
+_NOT_RESTATED = re.compile(r"\b(not|no)\b[^.]{0,40}\b(restated|recast)\b", re.I)
+
+
+def column_labelled_restated(footnotes: Iterable[str]) -> bool:
+    """A later column is labelled restated when a footnote on one of its income-statement or cash-flow facts of the year says it was restated or recast."""
+    return any(
+        _RESTATED_WORD.search(t) and not _NOT_RESTATED.search(t) for t in footnotes
+    )
 
 
 def recast_parts(
-    dp: str, own_tag: str, later_tags: Iterable[str], column_tags
+    dp: str,
+    own_tag: str,
+    later_tags: Iterable[str],
+    column_tags,
+    cont_is_total: bool = False,
+    cont_completes: bool = False,
 ) -> tuple[list[str], str | None] | None:
     """The elements of the latest 10-K column that ARE the data point by our definition when the own element is not, with the
     badge the cell then carries (None: as printed). column_tags: elements with one value for the year in that column.
@@ -853,6 +944,12 @@ def recast_parts(
     section_parts_printed."""
     if dp in SECTION_TOTALS:
         total, cont, disc = SECTION_TOTALS[dp]
+        if cont_is_total and cont in column_tags and own_tag in (total, cont):
+            # section_line_holds_disc: the line tagged 'continuing' is the statement's total
+            return [cont], None
+        if cont_completes and cont in column_tags:
+            # section_print_is_complete (decision 12): a printed line, never a sum; the caller badges it
+            return [cont], None
         if total in column_tags:
             return ([total], None) if own_tag == cont else None
         if cont in column_tags and disc in column_tags:
@@ -877,15 +974,97 @@ def section_parts_printed(
     dp: str, face_lines: dict[str, tuple[int, int]], calc_children: set[tuple[str, str]]
 ) -> bool:
     """X228: the cash-flow statement PRINTS continuing and discontinued as two parts and no total line. face_lines:
-    element -> (report, line) on that statement; calc_children: (parent, child) arcs. A discontinued line above the
-    continuing line, or a calc child of it, is already inside it (a total tagged 'continuing operations'): never added."""
+    element -> (report, line) on that statement; calc_children: (parent, child) arcs. A calc child of the continuing line
+    is already inside it: never added. A discontinued line above the continuing line is a part only when the calc sums both
+    into one parent (FTFT FY2019). A discontinued line printed below the cash-change line, summed by no calc parent and
+    with no discontinued subtotal on the statement, is a memo figure (BGMS FY2014: 75 ties the cash change, 384 does not).
+    A calc that merely omits it is not enough (GFF, TFX, OSPN leave the real part out of the calc)."""
+    total, cont, disc = SECTION_TOTALS[dp]
+    if total in face_lines or cont not in face_lines or disc not in face_lines:
+        return False
+    if face_lines[disc][0] != face_lines[cont][0] or (cont, disc) in calc_children:
+        return False
+    sums_cont = {p for p, c in calc_children if c == cont}
+    sums_disc = {p for p, c in calc_children if c == disc}
+    memo = (
+        not sums_disc
+        and "NetCashProvidedByUsedInDiscontinuedOperations" not in face_lines
+        and any(
+            "PeriodIncreaseDecrease" in t and at < face_lines[disc]
+            for t, at in face_lines.items()
+        )
+    )
+    if memo:
+        return False
+    return face_lines[disc][1] > face_lines[cont][1] or bool(sums_cont & sums_disc)
+
+
+def section_print_is_complete(
+    dp: str, values: dict[str, Decimal], face_lines: dict[str, tuple[int, int]]
+) -> bool:
+    """Decision 12 (ruling 2026-12-26, DSGR FY2015, LDOS FY2016): the later column prints no discontinued line for this
+    section and its printed lines tie to the cash change of that same column, so its continuing line is the complete total.
+    values: element -> the column's one value for the year. No tie, or no cash-change figure: False."""
+    total, cont, disc = SECTION_TOTALS[dp]
+    if total in face_lines or disc in face_lines or cont not in face_lines:
+        return False
+    change = next(
+        (
+            t
+            for t in face_lines
+            if t.startswith("Cash")
+            and "PeriodIncreaseDecrease" in t
+            and "Discontinued" not in t
+            and t in values
+        ),
+        None,
+    )
+    if change is None:
+        return False
+    parts = []
+    for t, c, d in SECTION_TOTALS.values():
+        if t in face_lines and t in values:
+            parts.append(values[t])
+        elif c in face_lines and c in values:
+            parts.append(values[c])
+            if d in face_lines and d in values:
+                parts.append(values[d])
+        else:
+            return False
+    if "ExcludingExchangeRateEffect" not in change:
+        fx = [
+            t
+            for t in face_lines
+            if t.startswith("EffectOfExchangeRateOn") and t in values
+        ]
+        whole = [
+            t
+            for t in fx
+            if not t.endswith(("ContinuingOperations", "DiscontinuedOperations"))
+        ]
+        parts += [values[t] for t in (whole or fx)]
+    unit = Decimal(10) ** min(_unit(v) for v in [*parts, values[change]] if v)
+    return abs(sum(parts) - values[change]) * 2 <= unit * len(parts)
+
+
+def section_sum_is_printed(dp: str, nodes: str | None) -> bool:
+    """The sum badge is true only for a cell whose own nodes carry the discontinued element at a printed statement line."""
+    disc = SECTION_TOTALS[dp][2]
+    return bool(re.search(rf"(^|; ){disc}=-?[\d.]+ \[R\d+\.htm:\d+", nodes or ""))
+
+
+def section_line_holds_disc(
+    dp: str, face_lines: dict[str, tuple[int, int]], calc_children: set[tuple[str, str]]
+) -> bool:
+    """X228: the line tagged 'continuing operations' is the section TOTAL: the discontinued line is printed above it, on
+    the same statement, and the calc adds it into that line (ANG-PD FY2023: 1,186 includes -3 and ties the cash change)."""
     total, cont, disc = SECTION_TOTALS[dp]
     if total in face_lines or cont not in face_lines or disc not in face_lines:
         return False
     return (
-        face_lines[disc][0] == face_lines[cont][0]
-        and face_lines[disc][1] > face_lines[cont][1]
-        and (cont, disc) not in calc_children
+        (cont, disc) in calc_children
+        and face_lines[disc][0] == face_lines[cont][0]
+        and face_lines[disc][1] < face_lines[cont][1]
     )
 
 

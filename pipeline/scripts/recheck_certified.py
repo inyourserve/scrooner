@@ -10,14 +10,19 @@ company's current coverage export (logic: scrooner_pipeline/certification/rechec
   # withdraw the certificates of that run's regressions and queue them (dry run without --apply)
   python pipeline/scripts/recheck_certified.py --withdraw-from results.json [--apply]
 
-Writes data-team/strategy/approvals/regressions/<TICKER>-<date>.md for each certified company that no
-longer passes. Exit 0 all pass, 1 a regression, 2 an error (a re-check that could not run).
+  # a new certify request for each withdrawn company that passed the mechanical checks (dry run without --apply)
+  python pipeline/scripts/recheck_certified.py --request-from passed.json --coverage OUT/top100-coverage.csv [--apply]
+
+Writes data-team/strategy/approvals/regressions/<TICKER>-<date>.md for each certified company with a changed certified
+cell or a failing check; it states what is withdrawn (the listed cells or the whole certificate; recheck.py).
+Exit 0 all pass, 1 a regression, 2 an error (a re-check that could not run).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import tempfile
 from datetime import date
@@ -57,13 +62,27 @@ def main(argv: list[str] | None = None) -> int:
         help="a --results-out file: withdraw those certificates and queue them",
     )
     ap.add_argument(
+        "--passed-out",
+        type=Path,
+        help="write the tickers passing the mechanical checks (JSON list)",
+    )
+    ap.add_argument(
+        "--request-from",
+        type=Path,
+        help="a --passed-out file (needs --coverage): file certify requests for the withdrawn ones",
+    )
+    ap.add_argument(
         "--apply",
         action="store_true",
-        help="with --withdraw-from: write (production write); without it, dry run",
+        help="with --withdraw-from / --request-from: write (production write); without it, dry run",
     )
     a = ap.parse_args(argv)
     if a.withdraw_from:
         return withdraw(json.loads(a.withdraw_from.read_text()), a.apply)
+    if a.request_from:
+        if not a.coverage:
+            ap.error("--request-from needs --coverage")
+        return request(json.loads(a.request_from.read_text()), a.coverage, a.apply)
     if not a.registry.exists():
         print(f"::error::no registry at {a.registry}")
         return 2
@@ -103,10 +122,39 @@ def main(argv: list[str] | None = None) -> int:
         a.results_out.write_text(
             json.dumps([r.ticker for r in results if r.status == "REGRESSION"])
         )
+    if a.passed_out:
+        a.passed_out.write_text(
+            json.dumps([r.ticker for r in results if r.mechanical_pass])
+        )
     print(
         f"certified re-check: {sum(r.status == 'PASS' for r in results)}/{len(results)} pass"
     )
     return rc.exit_code(results)
+
+
+def request(passed: list[str], export: Path, apply: bool) -> int:
+    from scrooner_pipeline.certification import recert_request as rq
+    from scrooner_pipeline.db.connection import get_connection
+    from scrooner_pipeline.proof.prove import DETECTOR_VERSION
+
+    run = os.environ.get("GITHUB_RUN_ID")
+    with get_connection() as conn:
+        outcomes = rq.open_requests(
+            conn,
+            passed,
+            export,
+            apply,
+            f"certified-recheck-weekly run {run}" if run else "manual run",
+            judge_version=f"{DETECTOR_VERSION}+gate@1",
+        )
+    dry = "" if apply else " (dry run, nothing written)"
+    for o in outcomes:
+        where = f" -> {o.request_path}" if o.request_path else ""
+        line = f"{o.ticker} {o.action}: {o.detail}{where}{dry}"
+        print(("::error::" if o.failed else "") + line)
+    if not outcomes:
+        print("no withdrawn certificate among the passing companies")
+    return 1 if any(o.failed for o in outcomes) else 0
 
 
 def withdraw(tickers: list[str], apply: bool) -> int:

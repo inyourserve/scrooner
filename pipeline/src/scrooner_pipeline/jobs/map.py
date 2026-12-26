@@ -559,10 +559,13 @@ def certified_guard_cmd(
         None, "--report", help="Regression report csv (written only on a regression)."
     ),
 ) -> None:
-    """Exit 1 when a certified cell (PROVEN/REASON/DERIVED) left those classes or changed its shown_value."""
+    """Exit 1 when a certified cell (PROVEN/REASON/DERIVED) whose certificate still stands left those classes or changed
+    its shown_value. Reads the database for the standing cells."""
     from scrooner_pipeline.mapper import certified_guard as cg
 
-    regs = cg.guard(company_id, certified_csv, coverage_csv, report)
+    with get_connection() as conn:
+        held = cg.held_cells(conn, company_id)
+    regs = cg.guard(company_id, certified_csv, coverage_csv, report, held)
     if regs:
         typer.echo(
             f"certified-guard: REGRESSED {len(regs)} cells of company {company_id}"
@@ -575,7 +578,28 @@ def certified_guard_cmd(
                 f"reason_code={r['reason_code']} checks={r['proof_verdict']}/{r['verdict']}"
             )
         raise typer.Exit(1)
-    typer.echo(f"certified-guard: company {company_id} holds every certified cell")
+    typer.echo(
+        f"certified-guard: company {company_id} holds every certified cell ({len(held)} held)"
+    )
+
+
+@app.command("rows-image")
+def rows_image_cmd(
+    company_ids: str = typer.Option(
+        ..., "--company-ids", help="Comma-separated core.company ids."
+    ),
+    directory: Path = typer.Option(..., "--dir"),
+    statement_timeout: str = typer.Option("300s", help="Per-statement cap."),
+) -> None:
+    """Write the companies' canonical_fact, cell_blank_reason and slot_protected_cell rows as a before-image directory
+    (restore-before-image --after-dir). Reads the database only."""
+    from scrooner_pipeline.mapper.company_tag_map_plan import write_before_image
+
+    ids = [int(x) for x in company_ids.split(",") if x.strip()]
+    with get_connection() as conn:
+        conn.execute(f"set statement_timeout = '{statement_timeout}'")
+        counts = write_before_image(conn, ids, directory)
+    typer.echo(f"rows-image {company_ids}: {counts}")
 
 
 @app.command("restore-before-image")
@@ -594,6 +618,16 @@ def restore_before_image_cmd(
         "--keep-source-kind",
         help="Certified-guard hold: an unchanged value keeps its new source when the image's was a stated claim.",
     ),
+    cells_from: Path = typer.Option(
+        None,
+        "--cells-from",
+        help="A certified-guard --report file: restore only the rows of its cells.",
+    ),
+    after_dir: Path = typer.Option(
+        None,
+        "--after-dir",
+        help="rows-image of the company as the run left it: rows changed since are kept (counted kept_newer).",
+    ),
 ) -> None:
     """Put exactly this company's canonical_fact, cell_blank_reason and slot_protected_cell rows back from a
     tagmap-plan before-image: one transaction, batched copy through temp tables."""
@@ -607,6 +641,8 @@ def restore_before_image_cmd(
             directory,
             apply=apply,
             keep_source_kind=keep_source_kind,
+            cells=cg.report_cells(cells_from) if cells_from else None,
+            after_dir=after_dir,
         )
     typer.echo(
         f"restore-before-image [{rep['mode']}] company {company_id}: {rep['counts']}"

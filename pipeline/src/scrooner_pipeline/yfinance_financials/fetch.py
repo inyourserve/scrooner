@@ -188,6 +188,9 @@ def fetch_and_store_statements(
         )
         cik_by_company = dict(cur.fetchall())
     ticker_by_cik = resolve_primary_tickers(conn, set(cik_by_company.values()))
+    # End the read transaction before the paced Yahoo calls (about 10 minutes for 200 companies). When every fetch is
+    # empty nothing below commits, and the server ended the idle transaction (run 51844465527, 2026-12-25).
+    conn.commit()
 
     for company_id in company_ids:
         cik = cik_by_company.get(company_id)

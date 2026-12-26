@@ -797,6 +797,13 @@ def badge_for(
     if (
         decision == "mapped"
         and not combined
+        and "restated" in flags
+        and "restated" in d.badges
+    ):
+        return "restated"  # decision 12: a section total taken from a later column that restated it (X228)
+    if (
+        decision == "mapped"
+        and not combined
         and not stepped
         and serves_one_face_line(resolver_row)
     ):

@@ -63,7 +63,12 @@ ln as (select l.filing_id, l.stmt, l.report, l.line, l.inpth, t.tag, t.custom, l
 lv as (select ln.*, (select v.value from fsn.value v join fl f2 on f2.id=ln.filing_id where v.filing_id=ln.filing_id and v.tag_id=ln.tag_id and v.dim_id=0 and coalesce(v.coreg,'')='' and v.ddate=f2.period and v.qtrs=(case when ln.stmt='BS' then 0 else 4 end) limit 1) val from ln),
 ca as (select a.filing_id, a.grp, pt.tag p, ct.tag c, a.weight w from fsn.calc_arc a join fl on fl.id=a.filing_id join fsn.tag pt on pt.id=a.parent_tag_id join fsn.tag ct on ct.id=a.child_tag_id
  where exists (select 1 from ln where ln.filing_id=a.filing_id and ln.tag_id=a.parent_tag_id) )
-select fl.cik::text cik, fl.filer_cik::text fcik, fl.accession a, fl.period::text p, fl.filed::text fd,
+select fl.cik::text cik, fl.filer_cik::text fcik, fl.accession a, fl.period::text p, fl.filed::text fd, (select x.accepted::text from fsn.filing x where x.id=fl.id) acc,
+ -- income-statement and cash-flow facts whose XBRL footnote says the year was restated or recast (LAKE "[1] Restated for discontinued
+ -- operations" sits on an income-statement fact of the year and labels the cash-flow column too)
+ (select string_agg(distinct concat_ws('|',v.ddate,v.qtrs,translate(left(v.footnote,200),E'|~\n\r','    ')),'~')
+    from ln join fsn.value v on v.filing_id=ln.filing_id and v.tag_id=ln.tag_id
+   where ln.filing_id=fl.id and ln.stmt in ('IS','CF') and v.dim_id=0 and coalesce(v.coreg,'')='' and v.footnote ~* 'restat|recast') rfoot,
  (select string_agg(concat_ws('|',stmt,report,line,tag,custom::int,negating::int,coalesce(prole,''),lb,coalesce(val::text,'')),'~' order by stmt,report,line) from lv where lv.filing_id=fl.id) lines,
  (select string_agg(concat_ws('|',grp,p,c,w),'~') from ca where ca.filing_id=fl.id) calc,
  -- X164 (common/column_tie.parse_ties): each cash-flow column's cf_parts_eq_change and its printed terms (calc children, plus the section totals)
@@ -76,5 +81,32 @@ select fl.cik::text cik, fl.filer_cik::text fcik, fl.accession a, fl.period::tex
            order by u.tag, u.o) x
      join lateral (select v.value from fsn.value v where v.filing_id=k.filing_id and v.tag_id = any(array(select t.id from fsn.tag t where t.tag=x.tag))
                    and v.ddate=k.ddate and v.qtrs=k.qtrs and v.dim_id=0 and coalesce(v.coreg,'')='' and v.value is not null order by v.iprx limit 1) v on true),'')),'~')
-   from fsn.filing_check k where k.filing_id=fl.id and k.check_id='cf_parts_eq_change') ties
+   from fsn.filing_check k where k.filing_id=fl.id and k.check_id='cf_parts_eq_change') ties,
+ -- balance-sheet line tags with NO undimensioned value at a date: their single-member facts (total_debt claims a debt line the
+ -- face tags only with a member; total_debt.member_parts keeps only members the statement itself presents). 'tag|ddate|value|Axis=Member'
+ (select string_agg(concat_ws('|',t.tag,v.ddate::text,v.value::text,rtrim(d.segments,';')),'~')
+   from (select distinct tag_id from ln where ln.filing_id=fl.id and ln.stmt='BS') g
+   join fsn.value v on v.filing_id=fl.id and v.tag_id=g.tag_id join fsn.dim d on d.id=v.dim_id join fsn.tag t on t.id=v.tag_id
+  where v.dim_id<>0 and coalesce(v.coreg,'')='' and v.iprx=0 and v.qtrs=0 and v.value is not null
+    and v.ddate between fl.period - interval '400 days' and fl.period + interval '20 days'
+    and d.segments ~ '^[A-Za-z0-9_]+=[^;=|~]+;$'
+    and (t.custom or t.tag ~* '(debt|borrow|notes|loan|credit|lease|financ|bond|advance|obligation|warehouse)')
+    and not exists (select 1 from fsn.value u where u.filing_id=v.filing_id and u.tag_id=v.tag_id and u.ddate=v.ddate and u.qtrs=0
+                    and u.dim_id=0 and coalesce(u.coreg,'')='' and u.value is not null)) dims,
+ -- the royalty / future-revenue liability's own single-member facts BESIDE a face value (total_debt.royalty_note_excess: the note's
+ -- total can exceed the face line when part of the liability sits in accrued or other liabilities). 'tag|ddate|value|Axis=Member'
+ (select string_agg(concat_ws('|',t.tag,v.ddate::text,v.value::text,rtrim(d.segments,';')),'~')
+   from (select distinct tag_id from ln where ln.filing_id=fl.id and ln.stmt='BS') g
+   join fsn.value v on v.filing_id=fl.id and v.tag_id=g.tag_id join fsn.dim d on d.id=v.dim_id join fsn.tag t on t.id=v.tag_id
+  where v.dim_id<>0 and coalesce(v.coreg,'')='' and v.iprx=0 and v.qtrs=0 and v.value is not null
+    and v.ddate between fl.period - interval '400 days' and fl.period + interval '20 days'
+    and d.segments ~ '^[A-Za-z0-9_]+=[^;=|~]+;$'
+    and t.tag ~* '(royalt|futurerevenue|revenueinterest|revenueparticipation|saleoffuture|salesoffuture)') notes,
+ -- every instant fact of a balance-sheet line tag, dimensioned or not: 'tag|ddate|value' (value empty when dimensioned or co-registrant).
+ -- total_debt reads a line with NO fact of any kind at a date as a printed dash (zero), and a line with only such facts as hidden (held).
+ (select string_agg(concat_ws('|',x.tag,x.ddate::text,x.value),'~')
+   from (select distinct t.tag, v.ddate, case when v.dim_id=0 and coalesce(v.coreg,'')='' then v.value::text else '' end as value
+           from (select distinct tag_id from ln where ln.filing_id=fl.id and ln.stmt='BS') g
+           join fsn.value v on v.filing_id=fl.id and v.tag_id=g.tag_id join fsn.tag t on t.id=v.tag_id
+          where v.qtrs=0 and v.value is not null and v.ddate between fl.period - interval '400 days' and fl.period + interval '20 days') x) facts
 from fl;

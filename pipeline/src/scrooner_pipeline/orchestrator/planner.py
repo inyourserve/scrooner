@@ -25,9 +25,6 @@ import psycopg
 
 from .worker import _merge_versions as _merge_items, has_flag
 from .store import (
-    ANNUAL_EXISTS,
-    ANNUAL_FORMS,
-    ANNUAL_SINCE,
     NO_ANNUAL,
     DEFAULT_FROM_STAGE,
     INFRA_ERROR_CLASSES,
@@ -56,8 +53,8 @@ PROOF_COMPANIES_SQL = """with recursive t(id) as (
     union all
     select (select min(company_id) from analytics.cell_proof where company_id > t.id) from t where t.id is not null)
 select id from t where id is not null"""
-# cell_proof's checks->'rules' holds proof rule ids only, never a file of line_map/rules/, so a rules-file event has
-# nothing to find there (the full plan would read the whole table once per changed file)
+# cell_proof's checks->'rules' holds proof rule ids and company_tag_map.rule_id `<name>@<n>` ids, never a file of
+# line_map/rules/, so a rules-file event has nothing to find (the full plan would scan per changed file)
 RULE_FILE = re.compile(r"\.(csv|txt|json|ya?ml|md)$")
 USAGE_PROOF_SQL = """select distinct c.cik from analytics.cell_proof p join core.company c on c.id = p.company_id
    where p.company_id = any(%s) and p.checks -> 'rules' ? %s"""
@@ -75,34 +72,44 @@ def _by_company(conn: psycopg.Connection, sql: str, ids: list[int], *params) -> 
     return rows
 
 
+# One sequential read of company_tag_map (2.3M rows, 1.4 GB heap, no rule_id index) for every rule at once. The join is
+# outside the grouping: joined row by row, the planner walks the company_id index and the read does not finish. 102-170 s on
+# live (2026-12-26, two runs), so the 120 s the per-rule lookup had is too little.
+TAG_MAP_USAGE_SQL = """select m.rule_id, c.cik
+   from (select rule_id, company_id from analytics.company_tag_map where rule_id is not null group by 1, 2) m
+   join core.company c on c.id = m.company_id"""
+
+
 class DbRuleUsage:
     """Usage from what the DB records today (there is no maintained, indexed rule -> company index yet).
 
     analytics.cell_proof.checks->'rules' holds {rule_id: version} per proof row (proof/rules.py), and
-    analytics.company_tag_map.rule_id (the live column; there is no rule_ids) names the mapping rule per row. Neither is indexed for this lookup:
-    a query scans them, so it is read-only under its own statement_timeout. Shared resolver rules (line_map/rules/*)
-    leave no company key anywhere else, so a rule seen in neither place returns None, not [].
+    analytics.company_tag_map.rule_id (the live column; there is no rule_ids) names the mapping rule per row
+    (`<name>@<n>`). Neither is indexed for this lookup, so company_tag_map is read ONCE per run for all rules and cached.
+    A file of line_map/rules/ is recorded in neither, so it is answered without any query. Shared resolver rules leave no
+    company key anywhere else, so a rule seen in neither place returns None, not [].
     """
 
-    def __init__(self, conn: psycopg.Connection, timeout: str = "120s"):
+    def __init__(self, conn: psycopg.Connection, timeout: str = "300s"):
         self.conn, self.timeout = conn, timeout
+        self._tag_map: dict[str, set[str]] | None = None
+
+    def _tag_map_usage(self) -> dict[str, set[str]]:
+        if self._tag_map is None:
+            out: dict[str, set[str]] = {}
+            for rule_id, cik in self.conn.execute(TAG_MAP_USAGE_SQL).fetchall():
+                out.setdefault(rule_id, set()).add(cik)
+            self._tag_map = out
+        return self._tag_map
 
     def companies(self, rule_id: str) -> list[str] | None:
+        if RULE_FILE.search(rule_id):
+            return None
         self.conn.execute(f"set statement_timeout = '{self.timeout}'")
-        found: set[str] = set()
-        if not RULE_FILE.search(rule_id):
-            rows = _by_company(
-                self.conn, USAGE_PROOF_SQL, _proof_company_ids(self.conn), rule_id
-            )
-            found.update(r[0] for r in rows)
-        found.update(
-            r[0]
-            for r in self.conn.execute(
-                """select distinct c.cik from analytics.company_tag_map m join core.company c on c.id = m.company_id
-                   where m.rule_id = %s""",
-                (rule_id,),
-            ).fetchall()
+        rows = _by_company(
+            self.conn, USAGE_PROOF_SQL, _proof_company_ids(self.conn), rule_id
         )
+        found = {r[0] for r in rows} | self._tag_map_usage().get(rule_id, set())
         return sorted(found) or None
 
 
@@ -214,9 +221,9 @@ def unblock_ingested(conn: psycopg.Connection) -> int:
     if conn.execute("select to_regclass('fsn.filing')").fetchone()[0] is None:
         return 0
     return conn.execute(
-        "update ops.work_item w set status = 'pending', last_error = null, updated_at = now() "
-        "where w.status = 'blocked_on_ingest' and " + ANNUAL_EXISTS.format(cik="w.cik"),
-        (list(ANNUAL_FORMS), ANNUAL_SINCE),
+        "update ops.work_item set status = 'pending', last_error = null, updated_at = now() "
+        "where status = 'blocked_on_ingest' and cik = any(%s)",
+        (sorted(annual_ciks(conn)),),
     ).rowcount
 
 
@@ -229,8 +236,8 @@ def reblock_without_annual(conn: psycopg.Connection) -> int:
     return conn.execute(
         "update ops.work_item w set status = 'blocked_on_ingest', last_error = %s, updated_at = now() "
         "where (w.status = 'blocked_on_resolver' or (w.status = 'blocked_on_ingest' and w.last_error is null)) "
-        "and not " + ANNUAL_EXISTS.format(cik="w.cik"),
-        (NO_ANNUAL, list(ANNUAL_FORMS), ANNUAL_SINCE),
+        "and not (w.cik = any(%s))",
+        (NO_ANNUAL, sorted(annual_ciks(conn))),
     ).rowcount
 
 

@@ -5,8 +5,20 @@ mechanical checks (display_cert.certify(..., mechanical=True): gate, hide classe
 badges, total_debt census, derived and combined census; no new draw) on its CURRENT coverage export.
 A company that no longer passes, or that is missing from the export, gets a regression entry
 data-team/strategy/approvals/regressions/<TICKER>-<date>.md. It never writes a verdict: the
-approver (Ritwik) records the next one. A regression also withdraws that company's certificate and opens a
-CERT_WITHDRAWAL queue row (withdraw_certificates; the row is exception_queue.regression_rows).
+approver (Ritwik) records the next one. A regression also withdraws certificates and opens a CERT_WITHDRAWAL queue
+row (withdraw_certificates; the row is exception_queue.regression_rows), per cell or per company (plan_withdrawal;
+Dhairya's ruling 2026-12-26, approver conditions A-E):
+
+  A. a CHANGED certified cell (value, badge, display state, accession, period or hide class moved, or its proof went
+     stale) withdraws only that cell. A changed cell is a regression even when every mechanical check passes. An
+     UNCHANGED cell that now fails a check withdraws the whole company (certified_cell_wrong); so does anything the
+     check cannot classify.
+     A shown cell the certificate does not cover is listed as uncovered in the regression file (the company then
+     counts as partially certified). Certified cells that cannot be read back are an ERROR: the job fails and nothing
+     is withdrawn.
+  B. more than 10% of the certified shown cells, or more than 199, changed: the whole company (changed_over_limit).
+  C. re-certification of a partly withdrawn company: certify_display.py censuses every changed cell
+     (recertification) on top of its standard seeded draw and records the previous coverage sha.
 
 Pure apart from the injected fact-source factory, so the same code runs live and in tests.
 """
@@ -14,6 +26,7 @@ Pure apart from the injected fact-source factory, so the same code runs live and
 from __future__ import annotations
 
 import csv
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,12 +37,199 @@ from scrooner_pipeline.certification import exception_queue as eq
 from scrooner_pipeline.certification import registry_check
 
 
+CHANGED_MAX = 199
+CHANGED_MAX_PERCENT = 10
+PROOF_STALE = (
+    "proof_stale"  # the export's reason code (mapper/top100_coverage.PROOF_STALE)
+)
+
+
+@dataclass(frozen=True)
+class Withdrawal:
+    scope: str  # "cells" | "company" | "none" (uncovered cells only)
+    reason: str  # cells_changed | certified_cell_wrong | changed_over_limit | uncovered_cells
+    why: str
+    cells: tuple[tuple[str, str, str], ...] = ()  # (data_point, period_end, grain)
+    uncovered: tuple[tuple[str, str, str], ...] = ()  # shown now, never certified
+
+
+def certified_cells(
+    certificates: Path, root: Path, ticker: str, sha: str
+) -> list[dc.Cell] | None:
+    """The cells of the certified coverage file, named by the certificate JSON of this sha. None when they cannot be
+    read back exactly (no certificate, no file, another hash): the caller then cannot tell what changed."""
+    try:
+        doc = json.loads((certificates / f"{ticker}-{sha[:12]}.json").read_text())
+        path = root / doc["coverage_path"]
+        if doc["coverage_sha256"] != sha or dc.sha256(path) != sha:
+            return None
+        return dc.read_coverage(path)
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+def _moved(old: dc.Cell, new: dc.Cell | None) -> bool:
+    """Condition A: did the certified cell change? A cell the filing check now calls wrong (DISAGREE) while it states the
+    same number from the same filing is NOT changed: the certificate certified a wrong value."""
+    if new is None or new.reason_code == PROOF_STALE:
+        return True
+    same = (old.value, old.accession, old.period_end) == (
+        new.value,
+        new.accession,
+        new.period_end,
+    )
+    if old.display == dc.SHOWN and new.proof == "DISAGREE" and same:
+        return False
+    return (
+        not same
+        or old.display != new.display
+        # a column an older export did not write is not a move
+        or (None not in (old.badge, new.badge) and old.badge != new.badge)
+        or (
+            None not in (old.hide_class, new.hide_class)
+            and old.hide_class != new.hide_class
+        )
+    )
+
+
+def changed_cells(certified: list[dc.Cell], current: list[dc.Cell]) -> list[dc.Cell]:
+    """The certified cells that moved (as certified). A repeated (data_point, fiscal_year) in either file raises: which
+    cell is which cannot be told."""
+    for cells in (certified, current):
+        if len({c.key for c in cells}) != len(cells):
+            raise ValueError("a coverage file repeats a (data_point, fiscal_year)")
+    now = {c.key: c for c in current}
+    return [c for c in certified if _moved(c, now.get(c.key))]
+
+
+def _failing_keys(run: dc.Run) -> list[tuple[str, str]]:
+    """(data_point, fiscal_year) of everything that keeps the mechanical verdict from PASS ('*' is no one cell)."""
+    out = [
+        (f.data_point, f.fiscal_year)
+        for f in run.gate + run.hides
+        if f.severity == "FAIL" or (f.severity == "REVIEW" and f.settled is None)
+    ]
+    for d in (*run.shown, *run.debt, *run.derived):
+        if d.result == "MISMATCH" or (d.result != "MATCH" and d.settled is None):
+            out.append(d.cell.key)
+    return out
+
+
+def plan_withdrawal(certified: list[dc.Cell], run: dc.Run) -> Withdrawal | None:
+    """What to withdraw and what is uncovered for one re-checked company; None when nothing changed, every check passes
+    and every shown cell is certified."""
+    passed = run.verdict == "PASS"
+    before = {c.key for c in certified}
+    uncovered = tuple(
+        (c.data_point, c.period_end, c.db_grain)
+        for c in run.cells
+        if c.display == dc.SHOWN and c.key not in before
+    )
+
+    def company(reason: str, why: str) -> Withdrawal:
+        return Withdrawal("company", reason, why, uncovered=uncovered)
+
+    unknown = "certified_cell_wrong"
+    try:
+        changed = changed_cells(certified, run.cells)
+    except ValueError as exc:
+        return company(unknown, f"kind cannot be told: {exc}")
+    keys = {c.key for c in changed}
+    failing = [] if passed else _failing_keys(run)
+    other = sorted(set(failing) - keys)
+    if not passed and (other or not failing):
+        first = " ".join(other[0]) if other else "no cell named"
+        return company(
+            unknown,
+            f"{len(other)} finding(s) not on a changed certified cell, first: {first}",
+        )
+    if not changed:
+        if not uncovered:
+            return None
+        return Withdrawal(
+            "none",
+            "uncovered_cells",
+            f"{len(uncovered)} shown cell(s) without a certificate",
+            uncovered=uncovered,
+        )
+    n, shown = len(changed), sum(c.display == dc.SHOWN for c in certified)
+    if n > CHANGED_MAX or n * 100 > shown * CHANGED_MAX_PERCENT:
+        return company(
+            "changed_over_limit",
+            f"{n} changed cells of {shown} certified shown cells (limit {CHANGED_MAX_PERCENT}% and {CHANGED_MAX})",
+        )
+    return Withdrawal(
+        "cells",
+        "cells_changed",
+        f"{n} changed cell(s) of {shown} certified shown cells",
+        tuple((c.data_point, c.period_end, c.db_grain) for c in changed),
+        uncovered,
+    )
+
+
+def recertification(
+    approvals: Path,
+    coverage: Path,
+    ticker: str,
+    root: Path = eq.ROOT,
+) -> tuple[str, frozenset[tuple[str, str]]] | None:
+    """Condition C: (previous coverage sha, the keys of `coverage` to census) when the company has a regression file and
+    no later PASS of another sha replaced that certificate; else None. The census is every withdrawn cell and every cell
+    of the new coverage that differs from the certified one. Every regression file of that certificate counts, so a
+    withdrawn cell that has since reverted to its certified value is still censused; after any whole-company withdrawal
+    (every certified cell is withdrawn) it is every cell of the new coverage."""
+    files = sorted((approvals / "regressions").glob(f"{ticker}-????-??-??.md"))
+    if not files:
+        return None
+    f = files[-1]
+    sha = eq.certified_sha(f, f.read_text(encoding="utf-8"))
+    day = f.stem[len(ticker) + 1 :]
+    company_wide, listed = False, set()
+    for g in files:
+        text = g.read_text(encoding="utf-8")
+        if eq.certified_sha(g, text) != sha:
+            continue  # an older, replaced certificate
+        # None: written before per-cell withdrawal (whole company)
+        plan = eq.parse_withdrawal(text)
+        if plan is None or plan[0] == "company":
+            company_wide = True
+        else:
+            listed |= set(plan[2])
+    history = dc._read_rows(dc.history_path(approvals / "registry.csv"))
+    if any(
+        r["ticker"] == ticker
+        and r["verdict"] == "PASS"
+        and r["coverage_sha256"] != sha
+        and r["date"] > day
+        for r in history
+    ):
+        return None
+    current = dc.read_coverage(coverage)
+    if company_wide:
+        return sha, frozenset(c.key for c in current)
+    certified = certified_cells(approvals / "certificates", root, ticker, sha)
+    if certified is None:
+        raise ValueError(
+            f"{ticker}: partly withdrawn, but the certified coverage {sha[:12]} cannot be read"
+        )
+    keys = {c.key for c in changed_cells(certified, current)}
+    before = {c.key for c in certified}
+    keys |= {c.key for c in current if c.key not in before}  # a new cell is changed
+    keys |= {
+        c.key for c in current if (c.data_point, c.period_end, c.db_grain) in listed
+    }
+    return sha, frozenset(keys)
+
+
 @dataclass(frozen=True)
 class Result:
     ticker: str
     status: str  # PASS | REGRESSION | ERROR
     detail: str
     entry: Path | None = None  # regression file written
+    mechanical_pass: bool = (
+        False  # every mechanical check passes, whether or not certified cells moved
+    )
 
 
 def company_ids(summary_csv: Path, tickers: list[str]) -> dict[str, int]:
@@ -113,18 +313,27 @@ def open_causes(run: dc.Run) -> str:
 
 
 def _entry(
-    t: str, today: str, body: str, certified_sha: str, current_sha: str | None
+    t: str,
+    today: str,
+    body: str,
+    certified_sha: str,
+    current_sha: str | None,
+    plan: Withdrawal,
 ) -> str:
     return "\n".join(
         [
             f"# Certified regression: {t}, {today}",
             "",
             "Opened by the weekly certified re-check (certified-recheck-weekly.yml). The company's latest registry.csv "
-            "verdict is PASS, but its current coverage export no longer passes certify_display's mechanical checks "
-            "(no new draw). The certificate is in doubt until the approver re-certifies or rules on the findings below.",
+            "verdict is PASS, but certified cells have moved or its current coverage export no longer passes "
+            "certify_display's mechanical checks (no new draw). What is withdrawn is stated below.",
             "",
             f"- certified coverage sha256: `{certified_sha}`",
             f"- current coverage sha256: `{current_sha or 'none (company missing from the export)'}`",
+            f"- withdrawal scope: `{plan.scope}`",
+            f"- withdrawal reason: `{plan.reason}` ({plan.why})",
+            *(f"- withdraw cell: `{'|'.join(c)}`" for c in plan.cells),
+            *(f"- uncovered cell: `{'|'.join(c)}`" for c in plan.uncovered),
             "",
             body,
             "",
@@ -141,8 +350,10 @@ def recheck(
     regressions_dir: Path,
     today: str,
     reads_dir: Path | None = None,
+    root: Path = eq.ROOT,
 ) -> list[Result]:
-    """Re-check every certified ticker. ciks: ticker -> CIK; source_for(ticker) -> fact source."""
+    """Re-check every certified ticker. ciks: ticker -> CIK; source_for(ticker) -> fact source. The certificate JSONs
+    are beside the registry (certificates/); their coverage_path is relative to root."""
     rows = {r["ticker"]: r for r in dc.latest_rows(dc._read_rows(registry))}
     tickers = dc.certified_tickers(registry)
     files = split_export(export_csv, tickers, work_dir)
@@ -153,6 +364,10 @@ def recheck(
             if t not in files:
                 body = "**FAIL**: the certified company has no rows in the current coverage export."
                 status, cur, detail = "REGRESSION", None, "missing from the export"
+                passes = False
+                plan = Withdrawal(
+                    "company", "certified_cell_wrong", "missing from the export"
+                )
             else:
                 cur_sha = dc.sha256(files[t])
                 run = dc.certify(
@@ -165,10 +380,31 @@ def recheck(
                     strict_reads=False,
                 )
                 cur = run.coverage_sha256
-                if run.verdict == "PASS":
-                    out.append(Result(t, "PASS", "mechanical checks pass"))
+                certified = certified_cells(
+                    registry.parent / "certificates", root, t, sha
+                )
+                if certified is None:
+                    out.append(
+                        Result(
+                            t,
+                            "ERROR",
+                            f"certified coverage {sha[:12]} cannot be read (certificate or coverage file missing, or "
+                            f"its hash differs): nothing compared, nothing withdrawn; mechanical {run.verdict}",
+                        )
+                    )
                     continue
-                status, detail = "REGRESSION", f"mechanical {run.verdict}"
+                found = plan_withdrawal(certified, run)
+                if found is None:
+                    out.append(
+                        Result(
+                            t, "PASS", "mechanical checks pass", mechanical_pass=True
+                        )
+                    )
+                    continue
+                plan = found
+                passes = run.verdict == "PASS"
+                status = "REGRESSION"
+                detail = f"mechanical {run.verdict}; withdraw {plan.scope}: {plan.why}"
                 body = dc.render(run, today, "weekly certified re-check")
                 if causes := open_causes(run):
                     body = f"{body}\n\n{causes}"
@@ -177,8 +413,8 @@ def recheck(
             continue
         regressions_dir.mkdir(parents=True, exist_ok=True)
         p = regressions_dir / f"{t}-{today}.md"
-        p.write_text(_entry(t, today, body, sha, cur))
-        out.append(Result(t, status, detail, p))
+        p.write_text(_entry(t, today, body, sha, cur, plan))
+        out.append(Result(t, status, detail, p, passes))
     return out
 
 
@@ -191,8 +427,9 @@ where c.id = d.company_id and upper(c.primary_ticker) = %s and d.sample_hash = %
 def withdraw_certificates(
     conn, tickers: list[str], apply: bool, root: Path = eq.ROOT
 ) -> dict[str, int]:
-    """Withdraw the certificate of each regressed ticker (invalidated_at / invalidated_reason on its valid cells, the
-    columns every certification reader already honours) and open its CERT_WITHDRAWAL queue row, in one transaction.
+    """Withdraw the certificate cells of each regressed ticker (invalidated_at / invalidated_reason, the columns every
+    certification reader already honours) and open its CERT_WITHDRAWAL queue row, in one transaction. A regression
+    file of scope `cells` withdraws only the cells it lists; any other withdraws every valid cell of the certified sha.
     Returns ticker -> cells withdrawn (dry run: that would be). A ticker with no standing regression file raises."""
     rows = {r.ticker: r for r in eq.regression_rows(root)}
     missing = sorted(set(tickers) - set(rows))
@@ -203,15 +440,28 @@ def withdraw_certificates(
         cur.execute("set local statement_timeout = 60000")
         for t in sorted(set(tickers)):
             key = (t, rows[t].source_sha)
+            text = (root / rows[t].source_path).read_text(encoding="utf-8")
+            plan = eq.parse_withdrawal(text)
+            if plan is not None and plan[0] == "none":
+                out[t] = 0  # uncovered cells only: the queue row, no withdrawal
+                continue
+            only = ""
+            params: tuple = key
+            if plan is not None and plan[0] == "cells":
+                only = (
+                    " and (d.data_point, d.period_end, d.grain) in "
+                    "(select * from unnest(%s::text[], %s::date[], %s::text[]))"
+                )
+                params = (*key, *(list(col) for col in zip(*plan[2], strict=True)))
             if apply:
                 cur.execute(
                     "update analytics.display_cell_certificate x set invalidated_at = now(), invalidated_reason = %s "
-                    f"where x.id in (select d.id {_VALID_CELLS})",
-                    (registry_check.WITHDRAWN_REASON, *key),
+                    f"where x.id in (select d.id {_VALID_CELLS}{only})",
+                    (registry_check.WITHDRAWN_REASON, *params),
                 )
                 out[t] = cur.rowcount
             else:
-                cur.execute(f"select count(*) {_VALID_CELLS}", key)
+                cur.execute(f"select count(*) {_VALID_CELLS}{only}", params)
                 out[t] = cur.fetchone()[0]
     # commits (apply) or rolls back (dry run) the whole transaction, the updates above included
     eq.load(conn, [rows[t] for t in sorted(out)], apply)

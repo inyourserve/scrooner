@@ -122,13 +122,19 @@ jobs:
             exit 0
           fi
           scripts/ci/heavy_job_guard.sh wait-for-write 330
-          scripts/ci/heavy_job_guard.sh wait-for-idle 330 top100-flow.yml pipeline-refresh.yml pipeline-recompute.yml pipeline-cells-load.yml pipeline-cells-proof.yml
+          scripts/ci/heavy_job_guard.sh wait-for-idle 330 top100-flow.yml pipeline-refresh.yml pipeline-recompute.yml pipeline-cells-proof.yml
       # marks a green run that planned nothing, so no later plan takes its head as a diff base (last-planned-run)
       - uses: actions/upload-artifact@v4
         if: steps.wait.outputs.superseded == 'true'
         with:
           name: orchestrator-superseded
           path: superseded.txt
+      - name: Heavy database gate
+        if: steps.wait.outputs.superseded != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAVY_GUARD_SELF: pipeline-orchestrator.yml
+        run: scripts/ci/heavy_job_guard.sh gate 330
       # resolved after the waits, then used by every job below: the run's jobs cannot run different code
       - name: Resolve the one sha this run uses
         id: sha

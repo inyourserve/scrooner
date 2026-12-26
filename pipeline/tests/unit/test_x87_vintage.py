@@ -4,6 +4,8 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
+import pytest
+
 from scrooner_pipeline.common.authority import (
     FaceIndex,
     Figure,
@@ -143,6 +145,36 @@ def test_acceptance_does_not_reorder_different_filing_dates():
     assert p["early"] < p["late"]
 
 
+# AIFC's amendment is a 10-Q/A: it follows the same rule as a 10-K/A
+@pytest.mark.parametrize("form", ["10-Q/A", "10-K/A"])
+def test_both_amendment_forms_follow_one_rule(form):
+    base = form.removesuffix("/A")
+    end = date(2016, 12, 31)
+    por = date(2017, 9, 30) if base == "10-Q" else end
+    rows = [
+        ("O", base, por, date(2017, 4, 1)),
+        ("K17", "10-K", date(2017, 12, 31), date(2018, 6, 12)),
+        ("A", form, por, date(2018, 11, 13)),
+    ]
+    repeat, _ = _index(rows, {"O": 16, "K17": 1, "A": 16})
+    assert repeat.statement_filing("BS", None, end, "instant") == "K17"
+    changed, _ = _index(rows, {"O": 16, "K17": 1, "A": 15})
+    assert changed.statement_filing("BS", None, end, "instant") == "A"
+
+
+def test_a_restated_print_counts_at_its_own_date_and_loses_to_a_later_filing():
+    later = AIFC + [("LATER", "10-Q", date(2018, 1, 31), date(2019, 3, 1))]
+    ix, end = _index(later, AIFC_VALUES | {"LATER": 1200000})
+    value, dcml, n, _ = ix.values[("QA", "InventoryNet")][(end, 0)]
+    ix.values[("QA", "InventoryNet")][(end, 0)] = (value, dcml, n, True)
+    assert ix.statement_filing("BS", None, end, "instant") == "LATER"
+    # without that later filing the restated amendment wins at its own date over the FY2017 10-K
+    ix, end = _index(AIFC, AIFC_VALUES)
+    cols = ix.values[("QA", "InventoryNet")]
+    cols[(end, 0)] = (*cols[(end, 0)][:3], True)
+    assert ix.statement_filing("BS", None, end, "instant") == "QA"
+
+
 def test_a_column_the_original_never_printed_is_no_correction_2216():
     # company 2216 receivables 2021-10-31: the 10-K/A repeats 9,299,978; a Q2 10-Q/A of the same day prints 7,408,905
     # (the October 2020 balance) under an October 2021 column its original 10-Q never had
@@ -162,6 +194,11 @@ def test_a_column_the_original_never_printed_is_no_correction_2216():
             if v
         },
     )
+    assert ix.statement_filing("BS", None, end, "instant") == "0001493152-23-007990"
+    # labelled restated or not, it never displaces the 10-K's print
+    cols = ix.values[("0001493152-23-007986", "AR")]
+    cols[(end, 0)] = (*cols[(end, 0)][:3], True)
+    ix._by_acc = None
     assert ix.statement_filing("BS", None, end, "instant") == "0001493152-23-007990"
 
 

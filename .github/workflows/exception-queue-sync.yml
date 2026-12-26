@@ -16,20 +16,45 @@ on:
       - "data-team/tags/line_map/refresh-failures/**"
       - "data-team/tags/line_map/refresh-state/refused.csv"
   workflow_dispatch:
+    inputs:
+      full:
+        description: "Every company, not only the changed ones (hours on a loaded database; waits for the heavy jobs first)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: exception-queue-sync
-  cancel-in-progress: true  # idempotent and always reads main's latest files, so a newer run supersedes an older one
+  # a full pass has its own group: a push must not cancel it
+  group: exception-queue-sync${{ inputs.full && '-full' || '' }}
+  cancel-in-progress: ${{ !inputs.full }}  # idempotent and always reads main's latest files, so a newer run supersedes an older one
 
 jobs:
-  sync:
-    if: github.ref == 'refs/heads/main'
+  # a full pass reads every company: it starts only once no heavy database job is in progress (its own job, so the wait
+  # does not use up the time limit of the pass)
+  quiet:
+    if: inputs.full && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 45  # the live reads run per company batch: a loaded database makes the run long, never one statement
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          scripts/ci/heavy_job_guard.sh wait-for-idle 340 pipeline-orchestrator.yml pipeline-orchestrator-reprove.yml
+          pipeline-refresh.yml pipeline-sanity.yml pipeline-standard-extract.yml pipeline-recalc.yml pipeline-recompute.yml
+          pipeline-cells-proof.yml pipeline-tag-library.yml pipeline-fsn-load-filings.yml pipeline-fsn-load-bulk.yml
+          onboard-company-filings.yml top100-flow.yml top100-coverage-hourly.yml resolver-data-refresh.yml resolver-rediff.yml
+
+  sync:
+    needs: quiet
+    if: github.ref == 'refs/heads/main' && !cancelled() && (needs.quiet.result == 'success' || needs.quiet.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.full && 355 || 45 }}  # the live reads run per company batch: a loaded database makes the run long, never one statement
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
     steps:
@@ -54,8 +79,10 @@ jobs:
       - run: uv sync --project pipeline --locked
       # The loader's exit code decides this step. It used to be piped into `tee | head`, and without pipefail the step was
       # green while the loader died on a statement timeout: no row was closed from 2026-12-21 22:50Z on, on green runs.
-      - run: |
+      - env:
+          FULL: ${{ inputs.full && '--full' || '' }}
+        run: |
           set -euo pipefail
-          PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.certification.exception_queue load --apply --sync-closed --db-url "$DATABASE_URL" > "$RUNNER_TEMP/queue-sync.txt"
+          PYTHONPATH=pipeline/src uv run --project pipeline python -m scrooner_pipeline.certification.exception_queue load --apply --sync-closed $FULL --db-url "$DATABASE_URL" > "$RUNNER_TEMP/queue-sync.txt"
           cat "$RUNNER_TEMP/queue-sync.txt" >> "$GITHUB_STEP_SUMMARY"
           head -12 "$RUNNER_TEMP/queue-sync.txt"
