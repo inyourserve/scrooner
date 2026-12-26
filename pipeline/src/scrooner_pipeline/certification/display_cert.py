@@ -43,12 +43,13 @@ from decimal import Decimal
 from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 
 from scrooner_pipeline.certification import draw_check as dck
 from scrooner_pipeline.certification import tag_equivalence as teq
 from scrooner_pipeline.common.authority import (
     calc_children_sql,
+    held_print_sql,
     order_sql,
     original_order_bound_sql,
     place_row_sql,
@@ -871,7 +872,8 @@ FACE_FILING_SQL = (
 STATUS_VIEW_0156_HEADER = """-- 0156: the certificate status view reads the shared selector (common/authority, rules X233 and X237): every
 -- amendment takes its original filing's place in the order and beats only that original (acceptance breaks ties of
 -- equal filing dates), and a later print that differs only within its own XBRL decimals is the
--- same value, not a restatement. The view is the 0152 text with authority.place_sql / same_print_sql in place (parity
+-- same value, not a restatement. A print with an active amendment_does_not_tie row (analytics.cell_evidence, 0100,
+-- written by the selector) is never the later print: the view reads that decision, it does not recompute it. The view is the 0152 text with authority.place_sql / same_print_sql in place (parity
 -- tests test_one_selector_db). Generated, not hand-edited. View only, changes no rows. Depends on 0152.
 -- ROLLBACK: re-apply the view statement of pending/0152_display_certificate_quarter_grain.sql.
 set lock_timeout = '10s';
@@ -901,7 +903,12 @@ def status_view_0156(sql_0152: str) -> str:
     )
     swap(
         "lf.company_id = bf.company_id and lf.accepted > bf.accepted and",
-        f"lf.company_id = bf.company_id and lf.id <> bf.id and {place_row_sql('lf', *column)} "
+        # (a print the selector held, amendment_does_not_tie, is never the later print: the row is read, not recomputed)
+        "lf.company_id = bf.company_id and lf.id <> bf.id and not "
+        + held_print_sql(
+            "c.company_id", "c.data_point", "c.grain", "c.period_end", "lf.accession"
+        )
+        + f" and {place_row_sql('lf', *column)} "
         f"> {place_row_sql('bf', *column)} and",
     )
     swap(
@@ -940,7 +947,10 @@ def status_view_0156(sql_0152: str) -> str:
     )
     swap(
         "lf.accepted > bf.accepted and lf.id <> bf.id",
-        f"{place_row_sql('lf', *dimensioned)} > {place_row_sql('bf', *dimensioned)} and lf.id <> bf.id",
+        f"{place_row_sql('lf', *dimensioned)} > {place_row_sql('bf', *dimensioned)} and lf.id <> bf.id and not "
+        + held_print_sql(
+            "c.company_id", "c.data_point", "c.grain", "c.period_end", "lf.accession"
+        ),
     )
     swap(
         "where later.value is distinct from base.value",

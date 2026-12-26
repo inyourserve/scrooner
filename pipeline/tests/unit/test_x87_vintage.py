@@ -396,3 +396,67 @@ def test_the_mapper_serves_the_precise_print_in_place_of_the_coarse_one(monkeypa
     assert facts[key][1] is fine
     other = {key: {1: fine}}
     assert ctm._keep_precise_prints(None, 7, other, ix, periods) == 0
+
+
+# Right values from the filings read 2026-12-26: 1712 amortization Q2 2015 is 63,000,000 (the Q2 2016 10-Q and 10-Q/A
+# face; 64,000,000 is the earlier 10-K's note); 3841 shares outstanding 2021-12-31 is 12,056,000.
+def test_1712_serves_the_latest_face_print():
+    end = date(2015, 6, 30)
+    rows = [
+        ("0001628280-16-011978", "10-K", date(2015, 12, 31), date(2016, 2, 29), 64000000),
+        ("0000877212-16-000015", "10-Q", date(2016, 6, 30), date(2016, 8, 9), 63000000),
+        ("0000877212-16-000023", "10-K/A", date(2015, 12, 31), date(2016, 11, 14), 64000000),
+        ("0000877212-16-000025", "10-Q/A", date(2016, 6, 30), date(2016, 11, 15), 63000000),
+    ]  # fmt: skip
+    tag = "AmortizationOfIntangibleAssets"
+    ix = _f2(
+        tag,
+        [r[:4] for r in rows],
+        {(r[0], tag): {(end, 1): r[4]} for r in rows},
+        1,
+        end,
+        "IS",
+    )
+    got = _served(ix, tag, "IS", date(2015, 4, 1), end, "duration")
+    assert got == ("0000877212-16-000025", Decimal(63000000))
+
+
+def test_3841_serves_the_outstanding_count_not_the_issued_one():
+    end = date(2021, 12, 31)
+    rows = [
+        ("0001133311-22-000022", "10-Q", date(2022, 3, 31), date(2022, 5, 12)),
+        ("0001133311-22-000034", "10-Q", date(2022, 9, 30), date(2022, 11, 14)),
+        ("0001133311-23-000039", "10-K/A", date(2022, 12, 31), date(2023, 8, 14)),
+    ]
+    issued, out = "CommonStockSharesIssued", "CommonStockSharesOutstanding"
+    values = {(a, issued): {(end, 0): 12551000} for a, *_ in rows}
+    values[("0001133311-22-000022", issued)] = {(end, 0): 12056000}
+    values[("0001133311-23-000039", out)] = {(end, 0): 12056000}
+    for acc in ("0001133311-22-000034", "0001133311-23-000039"):
+        values[(acc, "TreasuryStockShares")] = {(end, 0): 495000}
+    ix = _f2(issued, rows, values, 0, end, "BS")
+    got = _served(ix, issued, "BS", None, end, "instant")
+    assert got == ("0001133311-22-000022", Decimal(12056000))
+
+
+def test_held_prints_lists_the_periods_print_that_does_not_tie():
+    y23, y24 = date(2023, 12, 31), date(2024, 12, 31)
+    tag = "NetIncomeLoss"
+    ix = _f2(
+        tag,
+        [
+            ("K23", "10-K", y23, date(2024, 9, 27)),
+            ("K25", "10-K", date(2025, 12, 31), date(2026, 8, 17)),
+        ],
+        {
+            ("K23", tag): {(y23, 4): -61795279},
+            ("K25", tag): {(y23, 4): -59900372, (y24, 4): -59900372},
+        },
+        4,
+        y23,
+        "IS",
+    )
+    periods = {7: (date(2023, 1, 1), y23, "duration")}
+    assert [(t, p, a) for t, p, a, _why in ix.held_prints({tag}, periods)] == [
+        (tag, 7, "K25")
+    ]

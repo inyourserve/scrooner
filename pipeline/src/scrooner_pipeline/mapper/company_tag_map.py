@@ -2579,6 +2579,9 @@ def resolve_for_company(
                     "blank reasons need the rule_run id of the resolve run"
                 )
             _write_blanks(conn, company_id, run_id, stats["blanks"], concept_info)
+        stats["held_prints"] = write_held_prints(
+            conn, company_id, rows, face, periods, concept_info, skip_concept_ids
+        )
         if commit:
             conn.commit()
     stats["resolved"] = len(cells)
@@ -2630,6 +2633,35 @@ def _write_blanks(
             )
             for b in blanks
         ],
+    )
+
+
+def write_held_prints(
+    conn, company_id: int, rows, face, periods, concept_info, skip_concept_ids=()
+) -> dict[str, int]:
+    """Write the selector's amendment_does_not_tie decisions for the company's mapped concept tags (the status view
+    reads these rows, it never recomputes the checks). A company with no face facts leaves its rows as they are."""
+    from scrooner_pipeline.common import cell_store as cs
+    from scrooner_pipeline.common.cell_contract import CellKey
+
+    names: dict[str, set[str]] = {}
+    for r in rows:
+        cid = r.canonical_concept_id
+        if r.decision == "concept" and r.tag and cid and cid not in skip_concept_ids:
+            names.setdefault(str(r.tag), set()).add(concept_info[cid][0])
+    if not face.values or not names:
+        return {"held": 0, "added": 0, "cleared": 0}
+    held = []
+    for tag, pid, accession, why in face.held_prints(set(names), periods):
+        start, end, ptype = periods[pid]
+        grain = _grain(start, end, ptype)
+        if grain is None:
+            continue
+        for name in names[tag]:
+            key = CellKey(company_id, name, grain, end if grain == "I" else start, end)
+            held.append((key, accession, why))
+    return cs.sync_held_prints(
+        conn, company_id, held, {n for group in names.values() for n in group}
     )
 
 

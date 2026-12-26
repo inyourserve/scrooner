@@ -178,6 +178,10 @@ def db(isolated_database_url):
                       .replace("references core.company (id)", ""))
         c.execute("insert into fsn.dim (id, dimh, segments, segt) overriding system value values (0, '0x00000000', '', false)")
         c.execute(re.sub(r"references core\.company \(id\)", "", _sql("0130")))
+        # the status view (0156) reads the selector's held prints
+        evidence = (DB / "migrations" / "0100_cell_evidence_reason_registrant_audit.sql").read_text()
+        table = re.search(r"create table if not exists analytics\.cell_evidence \(.*?\n\);", evidence, re.S).group(0)
+        c.execute(re.sub(r"references (core\.company \(id\)|analytics\.cell_evidence \(evidence_id\))", "", table))
         c.execute(_sql("0132"))
         c.execute(_sql("0134"))
         # the served value column of 0140 (applied in production 2026-12-06), which stale_value compares

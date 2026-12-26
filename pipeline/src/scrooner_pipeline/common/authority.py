@@ -278,6 +278,21 @@ SCALE_BAND = Decimal(
     10
 )  # EPS against the same filing's annual share count: 100x and 1000x scale slips, nothing near
 PROFIT_TAGS = ("NetIncomeLoss", "ProfitLoss")
+# A held print is one analytics.cell_evidence row (0100): the decision is made here once and written; the status view
+# (0156) only reads it. Active = this rule id and not superseded.
+HOLD_RULE_ID = f"selector.{DOES_NOT_TIE}@1"
+HOLD_CLEARED_RULE_ID = "selector.amendment_tie_cleared@1"
+
+
+def held_print_sql(
+    company: str, data_point: str, grain: str, period_end: str, accession: str
+) -> str:
+    """True when the filing's print of the cell is held (the arguments are SQL expressions)."""
+    return (
+        f"exists (select 1 from analytics.cell_evidence h where h.company_id = {company} "
+        f"and h.data_point_name = {data_point} and h.period_grain = {grain} and h.period_end = {period_end} "
+        f"and h.accession = {accession} and h.rule_id = '{HOLD_RULE_ID}' and h.superseded_by is null)"
+    )
 
 
 def order_key(order: Any) -> tuple:
@@ -550,6 +565,27 @@ class FaceIndex:
             if why:
                 out[acc] = why
         return {} if len(out) == len(prints) else out
+
+    def held_prints(
+        self, tags: set[str], periods: dict[Any, tuple]
+    ) -> list[tuple[str, Any, str, str]]:
+        """(tag, period key, accession, why) of every print of `tags` that does not tie, over `periods` (key ->
+        (start, end, period type))."""
+        columns: dict[str, dict[tuple[date, int], dict[str, Decimal]]] = {}
+        for (acc, tag), cols in self.values.items():
+            if tag in tags:
+                for column, print_ in cols.items():
+                    columns.setdefault(tag, {}).setdefault(column, {})[acc] = print_[0]
+        out = []
+        for tag, by_column in columns.items():
+            for (ddate, qtrs), prints in by_column.items():
+                if len(set(prints.values())) < 2:
+                    continue
+                for key, (start, end, ptype) in periods.items():
+                    if column_matches(ddate, qtrs, start, end, ptype):
+                        held = self.does_not_tie([tag], start, end, ptype)
+                        out.extend((tag, key, a, why) for a, why in held.items())
+        return out
 
     def _column_value(self, accession, tag, start, end, period_type):
         for (d, q), print_ in self.values.get((accession, tag), {}).items():

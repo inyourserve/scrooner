@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 from itertools import product
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,6 +15,7 @@ from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import display_cert_load as dl
 from scrooner_pipeline.common import authority as au
 from scrooner_pipeline.mapper import cell_rules as cr
+from scrooner_pipeline.mapper import company_tag_map as ctm
 from scrooner_pipeline.mapper import structural_direct as sd
 from test_display_cert_load import (  # noqa: F401  (db, db139 are fixtures)
     GILD,
@@ -449,3 +451,121 @@ def test_the_view_and_the_python_selector_pick_the_same_filing(db139, name):
         ).fetchone()[0]
         == pick
     )
+
+
+# F2 parity: the selector decides, writes the held print; the 0156 view only reads that row. Each case: (cell, the values
+# the certified 10-K prints, the values a later 10-K prints, its equity-statement share balance, the held tag). A value
+# map is (tag, year offset from the cell) -> value; "shown" is the certified value.
+HELD = {
+    # 1036: the later 10-K tags the year's EPS 100x small; its other years' columns give the share count
+    "eps_scale_1036": (
+        ("basic_eps", "FY"),
+        {("EarningsPerShareBasic", 0): "shown", ("NetIncomeLoss", 0): 18108000000},
+        {
+            ("EarningsPerShareBasic", 0): "0.1237",
+            ("NetIncomeLoss", 0): 18108000000,
+            ("EarningsPerShareBasic", 1): "10.00",
+            ("NetIncomeLoss", 1): 14000000000,
+            ("EarningsPerShareBasic", -1): "8.00",
+            ("NetIncomeLoss", -1): 12000000000,
+        },
+        None,
+    ),
+    # 1664: the later 10-K's balance sheet count contradicts its own equity statement
+    "shares_equity_1664": (
+        ("shares_outstanding", "I"),
+        {("CommonStockSharesOutstanding", 0): "shown"},
+        {("CommonStockSharesOutstanding", 0): 1442000000},
+        1422000000,
+    ),
+    # 1754: the later 10-K prints one non-round figure under two years
+    "duplicated_flow_1754": (
+        ("net_income", "FY"),
+        {("NetIncomeLoss", 0): "shown"},
+        {("NetIncomeLoss", 0): 14123456789, ("NetIncomeLoss", 1): 14123456789},
+        None,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", HELD)
+def test_the_view_never_takes_a_print_the_selector_held(db139, name):
+    db = db139
+    (data_point, grain), base_values, later_values, equity = HELD[name]
+    cert = dl.parse(GILD, ROOT)
+    tags = _seed(db, cert)
+    cell = next(
+        x
+        for x in cert.cells
+        if x.data_point == data_point
+        and x.grain == grain
+        and x.display == "SHOWN_VALUE"
+    )
+    dl.load(db, cert, apply=True)
+    for num in ("0152", "0156"):
+        db.execute(_sql(num))
+    tag, end, base = cell.restate_keys[0][0], cell.period_end, cell.accession
+    later = "0000000000-28-000001"
+    qtrs = 0 if grain == "I" else 4
+    stmt = "BS" if grain == "I" else "IS"
+    db.execute(
+        "update fsn.filing set period = %s, filed = '2016-02-01', fye = '1231' where accession = %s",
+        (end, base),
+    )
+    _later(db, cert, later, "2017-02-01", _y(cell, 1), fye="1231")
+    db.execute(
+        "update fsn.filing set filed = '2017-02-01' where accession = %s", (later,)
+    )
+    for acc, values in ((base, base_values), (later, later_values)):
+        _val(
+            db, cert, tags, acc, "Assets" if grain == "I" else "Revenues", end, qtrs, 1
+        )
+        for (t, offset), value in values.items():
+            value = cell.shown_value if value == "shown" else Decimal(value)
+            ddate = _y(cell, offset) if offset else end
+            _val(db, cert, tags, acc, t, ddate, qtrs, value)
+            db.execute(
+                "insert into fsn.line (filing_id, report, line, stmt, inpth, tag_id, plabel, negating) "
+                "select id, 2, 1, %s, false, %s, 'Line', false from fsn.filing where accession = %s "
+                "on conflict do nothing",
+                (stmt, tags[t], acc),
+            )
+    if equity is not None:
+        dim = db.execute(
+            "insert into fsn.dim (dimh, segments, segt) values ('0x1', 'EquityComponents=CommonStock;', false) returning id"
+        ).fetchone()[0]
+        tag_id = db.execute(
+            "insert into fsn.tag (tag, version) values ('SharesOutstanding', 'v') returning id"
+        ).fetchone()[0]
+        db.execute(
+            "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value, iprx) "
+            "select id, company_id, %s, %s, 0, 'shares', %s, %s, 0 from fsn.filing where accession = %s",
+            (tag_id, end, dim, equity, later),
+        )
+    db.commit()
+    # without the selector's row the view reads the later print: the certificate would be stale
+    assert _st(db, cell) == "stale_restated"
+
+    face = au.load_face_indexes(db, [cert.company_id])[cert.company_id]
+    start = None if grain == "I" else date(end.year, 1, 1)
+    ptype = "instant" if grain == "I" else "duration"
+    assert face.statement_filing(stmt, start, end, ptype, [tag]) == base
+    rows = [SimpleNamespace(decision="concept", tag=tag, canonical_concept_id=1)]
+    periods = {1: (start or end, end, ptype)}
+    info = {1: (data_point, stmt)}
+    out = ctm.write_held_prints(db, cert.company_id, rows, face, periods, info)
+    db.commit()
+    assert out == {"held": 1, "added": 1, "cleared": 0}
+    assert db.execute(
+        "select accession, rule_id from analytics.cell_evidence where superseded_by is null"
+    ).fetchall() == [(later, au.HOLD_RULE_ID)]
+    assert _st(db, cell) == "valid"
+    # a second run writes nothing; a print that ties again is cleared, and the view reads it again
+    assert ctm.write_held_prints(db, cert.company_id, rows, face, periods, info)[
+        "added"
+    ] == 0  # fmt: skip
+    face.values.pop((base, tag))
+    out = ctm.write_held_prints(db, cert.company_id, rows, face, periods, info)
+    db.commit()
+    assert out["cleared"] == 1
+    assert _st(db, cell) == "stale_restated"

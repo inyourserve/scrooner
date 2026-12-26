@@ -504,6 +504,63 @@ def append_evidence_jsonl(path: Path, rec: EvidenceRecord) -> None:
         fh.write(evidence_to_jsonl_line(rec) + "\n")
 
 
+def sync_held_prints(
+    conn: psycopg.Connection,
+    company_id: int,
+    held: list[tuple[CellKey, str, str]],
+    data_points: set[str],
+) -> dict[str, int]:
+    """Make the active held-print rows of `data_points` exactly `held` (cell, accession, why): new ones are appended, a
+    print no longer held is superseded by a cleared row (the table is append-only)."""
+    from scrooner_pipeline.common.authority import HOLD_CLEARED_RULE_ID, HOLD_RULE_ID
+
+    rows = conn.execute(
+        "select evidence_id, data_point_name, period_grain, period_start, period_end, accession "
+        "from analytics.cell_evidence where company_id = %s and rule_id = %s and superseded_by is null",
+        (company_id, HOLD_RULE_ID),
+    ).fetchall()
+    active = {tuple(r[1:]): r[0] for r in rows if r[1] in data_points}
+    wanted = {
+        (k.data_point_name, k.period_grain, k.period_start, k.period_end, acc): (k, why)
+        for k, acc, why in held
+    }
+
+    def record(key: CellKey, acc: str, why: str, rule_id: str, state: str) -> int:
+        return append_evidence(
+            conn,
+            EvidenceRecord(
+                key=key,
+                state_claimed=state,
+                rule_id=rule_id,
+                evidence_kind="detector_audit",
+                evidence_level="DATA-INFERRED",
+                recorded_by="common.authority",
+                accession=acc,
+                locator=why,
+            ),
+        )
+
+    for slot, (key, why) in wanted.items():
+        if slot not in active:
+            record(key, slot[4], why, HOLD_RULE_ID, "defect")
+    cleared = 0
+    for slot, evidence_id in active.items():
+        if slot not in wanted:
+            dp, grain, start, end, acc = slot
+            key = CellKey(company_id, dp, grain, start, end)
+            new = record(key, acc, "ties now", HOLD_CLEARED_RULE_ID, "value")
+            conn.execute(
+                "update analytics.cell_evidence set superseded_by = %s where evidence_id = %s",
+                (new, evidence_id),
+            )
+            cleared += 1
+    return {
+        "held": len(wanted),
+        "added": len(wanted.keys() - active.keys()),
+        "cleared": cleared,
+    }
+
+
 def load_evidence_jsonl(conn: psycopg.Connection, path: Path) -> dict[str, int]:
     """Load the interim file verbatim. Idempotent: each line's sha256 is the
     import_key, so a second load inserts nothing. A malformed line aborts the
