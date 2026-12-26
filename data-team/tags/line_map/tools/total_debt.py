@@ -17,7 +17,7 @@ DEBT = re.compile(r'^(ShortTermBorrowings|OtherShortTermBorrowings|CommercialPap
                   r'LongTermDebtAndCapitalLeaseObligations\w*|DebtAndCapitalLeaseObligations|DebtCurrentAndFinanceLease\w*|LongTermDebtAndFinanceLease\w*|'
                   r'ShortTermBankLoansAndNotesPayable|NotesPayable\w*|LongTermNotesPayable\w*|LinesOfCreditCurrent|LineOfCredit|LongTermLineOfCredit\w*|LoansPayable\w*|'
                   r'SeniorNotes\w*|ConvertibleNotesPayable\w*|ConvertibleDebt\w*|ConvertibleLongTermNotesPayable|SecuredDebt\w*|UnsecuredDebt\w*|OtherLongTermDebt\w*|'
-                  r'SubordinatedDebt\w*|OtherSecuredFinancings|JuniorSubordinated\w*|DebtLongtermAndShorttermCombinedAmount|UnsecuredLongTermDebt|SecuredLongTermDebt|LongTermNotesAndLoans|LongTermLoansPayable|ShortTermNonBankLoansAndNotesPayable|OtherBorrowings|BankBorrowings|FederalHomeLoanBankAdvances\w*|AdvancesFromFederalHomeLoanBanks|AdvancesFederalHomeLoanBank|LongTermFederalHomeLoanBankAdvances\w*|WarehouseAgreementBorrowings|'
+                  r'SubordinatedDebt\w*|OtherSecuredFinancings|JuniorSubordinated\w*|DebtLongtermAndShorttermCombinedAmount|UnsecuredLongTermDebt|SecuredLongTermDebt|LongTermNotesAndLoans|LongTermLoansPayable|LongTermLoansFromBank|ShortTermNonBankLoansAndNotesPayable|OtherBorrowings|BankBorrowings|FederalHomeLoanBankAdvances\w*|AdvancesFromFederalHomeLoanBanks|AdvancesFederalHomeLoanBank|LongTermFederalHomeLoanBankAdvances\w*|WarehouseAgreementBorrowings|'
                   r'FinanceLeaseLiability\w*|CapitalLeaseObligations\w*|DebtInstrumentCarryingAmount|LongTermDebtFairValue|'
                   r'SaleLeasebackTransactionAmountDueUnderFinancingArrangement)$')   # population audit 2026-12-21: FDBC 'FHLB advances' (AdvancesFederalHomeLoanBank), CPSS 'Warehouse lines of credit'; ASC 840 failed sale-leaseback financing (TMUS 'Tower obligations'; perimeter definition 2026-11-17)
 CURRENT_DEBT = {'ShortTermBorrowings', 'OtherShortTermBorrowings', 'CommercialPaper', 'DebtCurrent', 'LongTermDebtCurrent', 'LongTermDebtAndCapitalLeaseObligationsCurrent',
@@ -34,7 +34,16 @@ MISUSED_DEBT_TAG = {'PrincipalAmountOutstandingOnLoansSecuritized'}   # X161: CP
 NOTDEBT = re.compile(r'(?i)interest payable|accrued interest|operating lease|FairValue|DebtInstrumentCarryingAmount')
 AFFIL = re.compile(r'^(DueToAffiliate\w*|DueToRelatedParties\w*|NotesPayableRelatedParties\w*|DueToOfficersOrStockholders\w*)$')
 REPO = re.compile(r'^(FederalFundsPurchased\w*|SecuritiesSoldUnderAgreementsToRepurchase\w*|SecuritiesLoaned\w*)$')   # secured funding like deposits: never debt (Dhairya ruling 2026-11-14 d)
-ROYALTY_SALE = re.compile(r'(?i)SaleOfFutureRoyalt|sale of (future )?royalt')
+# Sales of future revenue are IN total_debt, badged with the line (doc 02, Dhairya ruling 2026-12-26; ASC 470-10; replaces the X208
+# hold): royalty-sale, revenue-interest and royalty-financing liabilities. The line's label or element names it; a royalty the company
+# owes as an expense, a royalty receivable or asset, or a line the filer books as deferred revenue (ASC 606) is not this.
+ROYALTY_SALE = re.compile(r'(?i)SaleOfFuture(Royalt|Revenue)|sales? of (the )?(future )?(royalt|revenues?\b)|revenue[- ]?interest[- ]?(financing|liabilit|purchase)|royalty[- ](interest[- ])?(financing|monetization)')
+NOT_ROYALTY_SALE_LB = re.compile(r'(?i)\b(receivables?|assets?|accrued|royalties payable|interest (payable|expense)|expense)\b|^\W*((current|non-?current) (portion of )?)?deferred (\w+ )?(revenue|income)')
+SALE_WHY = 'sale of future revenue'
+
+
+def royalty_sale_debt(lb, tag):
+    return bool(ROYALTY_SALE.search(tag + ' ' + lb)) and not NOT_ROYALTY_SALE_LB.search(lb)
 LABEL_DEBT = re.compile(r'(?i)\b(debt|borrowings|notes payable|commercial paper|term loans?|senior notes|bonds payable|finance lease|capital lease)\b')
 # a label that names a debt word is a whole debt line ('Long-term debt and lease obligations', ABBV/CAT/BAX), never lease-only
 DEBT_WORD_LB = re.compile(r'(?i)\b(debt|notes?|borrowings?|loans?)\b')
@@ -116,9 +125,9 @@ VIE_PART = re.compile(r'=(?!\w*(?:Excluding|Non(?:Variable|Consolidated)))\w*(?:
 
 
 def badge_name(lb, part_tag):
-    """The name a claimed node carries in the badge, else None: its line is VIE, build-to-suit / sale-leaseback or related-party debt by
-    its label, or the part of the line sits under a variable-interest-entity or related-party member."""
-    if vie_debt(lb) or bts_slb_debt(lb):
+    """The name a claimed node carries in the badge, else None: its line is VIE, build-to-suit / sale-leaseback, sale-of-future-revenue or
+    related-party debt by its label, or the part of the line sits under a variable-interest-entity or related-party member."""
+    if vie_debt(lb) or bts_slb_debt(lb) or royalty_sale_debt(lb, part_tag.split('[')[0]):
         return lb
     if VIE_PART.search(part_tag):
         return lb.rstrip(' :,') + ' of consolidated variable interest entities'
@@ -206,6 +215,8 @@ def run(filings, vals, flloc):
             if l['tag'].endswith('Abstract'): header = l['lb']
             elif l['val'] is None and not l['custom']: pass
             if l['val'] is None and l['tag'].endswith('Abstract'): continue
+            if not l['tag'].endswith(('Abstract', 'Member')) and a_ln < l['ln'] < e_ln and royalty_sale_debt(l['lb'], l['tag']) and not REPO.match(l['tag']):
+                cand.append((l, f"{SALE_WHY}: a liability for a sale of future royalties or revenue ('{l['lb']}')")); continue
             if l['tag'].endswith('Abstract') or NOTDEBT.search(l['tag'] + ' ' + l['lb']): continue
             if DEBT.match(l['tag']): cand.append((l, 'debt-role tag'))
             elif l['tag'] in MISUSED_DEBT_TAG and LABEL_DEBT.search(l['lb']):
@@ -273,7 +284,7 @@ def run(filings, vals, flloc):
             for l, why in cand:
                 v = l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
                 parts = []
-                if v is None and l['ln'] < e_ln and l['tag'] not in by_member and (DEBT.match(l['tag']) or LABEL_DEBT.search(NET_OF_DEBT_COSTS.sub('', l['lb'])) or vie_debt(l['lb']) or related_note(l)):
+                if v is None and l['ln'] < e_ln and l['tag'] not in by_member and (DEBT.match(l['tag']) or LABEL_DEBT.search(NET_OF_DEBT_COSTS.sub('', l['lb'])) or vie_debt(l['lb']) or related_note(l) or royalty_sale_debt(l['lb'], l['tag'])):
                     parts = member_parts(dims, presented, l['tag'], col)
                 if v is None and not parts:
                     if l['tag'] not in by_member: flags.append(f"{l['tag']} has no value in this column")
@@ -429,16 +440,6 @@ def run(filings, vals, flloc):
             face_lb = {f"BS R{l['rep']}:{l['ln']}": l['lb'] for l, _ in cand}
             badged = [n for t, _, loc_, _ in nodes if loc_ in face_lb and (n := badge_name(face_lb[loc_], t))]
             if badged: flags.append(vie_badge(badged))
-            # X208 (population audit 2026-12-21, SUPN FY2015: convertible notes 7,085 served beside 'Non-recourse liability related to
-            # sale of future royalties' 497 + 30,031): whether a sale of future royalties is debt is not decided (ASC 470-10-25 books
-            # it as debt, the registry total_debt perimeter does not name it), so a sum without it is never served: combined (open)
-            royalty = [l for l in region if l['val'] is not None and ROYALTY_SALE.search(l['tag'] + ' ' + l['lb'])
-                       and (l['val'] if kind == 'own' else vv[col].get(l['tag'])) and l['tag'] not in {t for t, *_ in nodes}]
-            if royalty:
-                out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
-                                tags='+'.join(l['tag'] for l in royalty), parts='; '.join(f"{l['tag']} [BS R{l['rep']}:{l['ln']} liability for a sale of future royalties: debt perimeter not decided]" for l in royalty),
-                                r_pages='', value='', flags='debt_royalty_sale_definition_pending', fl_loc=loc or ''))
-                continue
             if repo_comb:
                 out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
                                 tags='+'.join(l['tag'] for l in repo_comb), parts='; '.join(f"{l['tag']} [BS R{l['rep']}:{l['ln']} holds fed funds purchased / repos with other borrowings]" for l in repo_comb),
@@ -582,14 +583,14 @@ def total_debt_all(filings, vals, tick, cache_dir=None):
 
 def hold_later_royalty_years(rows):
     """X212 (population audit 2026-12-21, SUPN FY2015): the FY2015 10-K printed convertible notes only; the FY2016 10-K restates the
-    same date with a royalty-sale liability (497 + 30,031). A year whose later column is held for that reason is held in its own
-    column too: the own print is not the company's figure for the date."""
-    later = {(r['cik'], r['period_end']): r for r in rows if r['column'] != 'own' and r['flags'] == 'debt_royalty_sale_definition_pending'}
+    same date with a royalty-sale liability (497 + 30,031), which is debt. The own print omits it, so the own column is not the
+    company's figure for the date and is held; the later column serves the year with the liability."""
+    later = {(r['cik'], r['period_end']): r for r in rows if r['column'] != 'own' and SALE_WHY in r['parts']}
     for r in rows:
         x = later.get((r['cik'], r['period_end']))
-        if x and r['column'] == 'own' and x['filing_period'] > r['filing_period'] and r['status'] in ('mapped', 'component_sum'):
+        if x and r['column'] == 'own' and x['filing_period'] > r['filing_period'] and r['status'] in ('mapped', 'component_sum') and SALE_WHY not in r['parts']:
             r.update(status='combined', value='', tags=x['tags'], parts=f"restated in {x['accession']}: {x['parts']}", r_pages='',
-                     flags='debt_royalty_sale_definition_pending')
+                     flags='debt_restated_with_royalty_sale_liability')
     return rows
 if __name__ == '__main__':
     import standard_inputs

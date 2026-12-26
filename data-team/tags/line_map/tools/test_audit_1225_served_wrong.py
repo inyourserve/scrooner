@@ -150,7 +150,7 @@ def test_x207_nothing_is_added_without_the_total_fact():
 
 
 # ---- X208 SUPN FY2016 10-K (0001047469-17-001684) R2: convertible notes beside a royalty-sale liability
-def test_x208_debt_beside_a_royalty_sale_liability_is_held():
+def test_x208_debt_beside_a_royalty_sale_liability_includes_it():   # ruled debt 2026-12-26 (was held)
     import total_debt
     f = filing('BS', [(1, 'Assets', False, False, 'Total assets', 309568000),
                       (21, 'NonRecourseDebtSaleOfFutureRoyaltiesCurrent', True, False, 'Non-recourse liability related to sale of future royalties, current portion', 3101000),
@@ -158,7 +158,8 @@ def test_x208_debt_beside_a_royalty_sale_liability_is_held():
                       (26, 'NonRecourseDebtSaleOfFutureRoyaltiesNoncurrent', True, False, 'Non-recourse liability related to sale of future royalties, long term', 27289000),
                       (36, 'LiabilitiesAndStockholdersEquity', False, False, 'Total liabilities and stockholders equity', 309568000)], p='2016-12-31')
     own = next(r for r in total_debt.run([f], [], {}) if r['column'] == 'own')
-    assert own['status'] == 'combined' and own['value'] == '', own
+    assert own['status'] == 'component_sum' and D(own['value']) == D(3101000 + 4165000 + 27289000), own
+    assert own['flags'].startswith('perimeter:includes Non-recourse liability related to sale of future royalties'), own
 
 
 # ---- X209 CIM FY2017 10-K (0001628280-18-001906) R4 lines 2-4
@@ -193,11 +194,11 @@ def test_x211_latest_print_keeps_an_interest_part_a_magnitude_when_the_later_fil
 # ---- X212 SUPN: the FY2016 10-K restates 2015-12-31 with the royalty-sale liability the FY2015 10-K did not print
 def test_x212_own_year_is_held_when_the_next_10k_restates_it_with_a_royalty_sale_liability():
     import total_debt
-    def row(column, period, filing_period, status, value, flags):
+    def row(column, period, filing_period, status, value, parts):
         return dict(cik='1', accession='a' + filing_period, filing_period=filing_period, column=column, period_end=period, status=status,
-                    tags='ConvertibleLongTermNotesPayable', parts='p', r_pages='R2', value=value, flags=flags, fl_loc='')
-    rows = [row('own', '2015-12-31', '2015-12-31', 'mapped', '7189000', ''),
-            row('comparative', '2015-12-31', '2016-12-31', 'combined', '', 'debt_royalty_sale_definition_pending'),
-            row('own', '2014-12-31', '2014-12-31', 'mapped', '26947000', '')]
+                    tags='ConvertibleLongTermNotesPayable', parts=parts, r_pages='R2', value=value, flags='', fl_loc='')
+    rows = [row('own', '2015-12-31', '2015-12-31', 'mapped', '7189000', 'p'),
+            row('comparative', '2015-12-31', '2016-12-31', 'component_sum', '37613000', total_debt.SALE_WHY),
+            row('own', '2014-12-31', '2014-12-31', 'mapped', '26947000', 'p')]
     out = total_debt.hold_later_royalty_years(rows)
     assert out[0]['status'] == 'combined' and out[0]['value'] == '' and out[2]['value'] == '26947000'
