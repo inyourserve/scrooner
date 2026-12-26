@@ -79,6 +79,23 @@ def test_a_no_role_row_before_2015_withdraws_nothing(tmp_path: Path):
     assert plan.own_delete == plan.withdrawn == []
 
 
+def test_a_quarterly_no_role_row_leaves_the_annual_row_uncut(tmp_path: Path):
+    """A quarter without the line says nothing about the fiscal year, and the cut is a whole year.
+    Mutation: collect no_role rows of grain Q too -> the annual row is trimmed."""
+    head, *rows = (FIXTURES / "PDSB.csv").read_text().splitlines()
+    annual = next(r for r in rows if ",2025-12-31,FY," in r)
+    quarter = annual.replace(",2025-12-31,FY,", ",2025-09-30,Q,")
+    path = tmp_path / "PDSB.csv"
+    path.write_text(f"{head}\n{quarter}\n")
+    got: list[tuple] = []
+    sl.read_claims(path, no_line=got)
+    row = _stale(1, 2025)
+    plan = sl.plan_company([row], [], {7: REVENUE}, {(7, pe) for _, _, _, pe in got})
+    assert got == []
+    assert plan.withdrawn == plan.own_delete == plan.updates == []
+    assert plan.merged == [row]
+
+
 def test_only_own_value_rows_of_a_decided_period_are_withdrawn():
     """Mutation: no withdrawal in plan_company -> nothing is deleted."""
     existing = [
