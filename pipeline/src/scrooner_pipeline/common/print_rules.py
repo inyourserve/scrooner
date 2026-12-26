@@ -1,0 +1,151 @@
+"""Two rules on what a filing print may serve (X262). Pure; the DB side is mapper/print_gates.py.
+
+1. Revenue never comes from an expense element or an expense calc branch (4075: 'Total operating expenses' served as the
+   revenue of a company whose 10-K says it generated no revenues).
+2. Decision 12 with doc 02 (FSN store, point 3): the latest print serves only if it passes its filing checks; a printed
+   balance-sheet total that does not tie to its own lines is held, never replaced by an older vintage (5773: 'Total
+   Current Liabilities' 31,560,781 over lines that add to 31,510,781)."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping
+from datetime import date
+from decimal import Decimal
+
+NO_REVENUE_LINE = "no_revenue_line"
+TOTAL_FAILS_FOOTING = "printed_total_fails_own_footing"
+
+_EXPENSE_ELEMENT = re.compile(
+    r"^CostOf|^(?!.*(Revenue|Sales|Income|Gain))\w*(Expense|Expenses|Costs|Cost)$"
+)
+_EXPENSE_TOTALS = frozenset(
+    {
+        "CostsAndExpenses",
+        "OperatingExpenses",
+        "OperatingCostsAndExpenses",
+        "BenefitsLossesAndExpenses",
+        "NoninterestExpense",
+    }
+)
+_NAMES_INCOME = re.compile(r"Revenue|Sales|Income")
+_MEZZANINE = re.compile(
+    r"^(TemporaryEquity\w*|RedeemableNoncontrollingInterest\w*(CarryingAmount|Value)\w*)$"
+)
+
+
+def revenue_from_expense(tag: str, arcs: Mapping[tuple[str, str], Decimal]) -> bool:
+    """True when `tag` can never be revenue: its element names an expense or cost, or the filer's calc adds it (weight
+    > 0, at any depth) into an expense total. arcs: {(parent_tag, child_tag): weight} of the filing that is read."""
+    if _EXPENSE_ELEMENT.search(tag):
+        return True
+    if _NAMES_INCOME.search(tag):
+        return False
+    seen, todo = {tag}, [tag]
+    while todo:
+        child = todo.pop()
+        for (parent, c), weight in arcs.items():
+            if c != child or weight <= 0 or parent in seen:
+                continue
+            if parent in _EXPENSE_TOTALS:
+                return True
+            seen.add(parent)
+            todo.append(parent)
+    return False
+
+
+def _unit(v: Decimal) -> Decimal:
+    k = 0
+    while k < 9 and v != 0 and v % (10 ** (k + 1)) == 0:
+        k += 1
+    return Decimal(10) ** k
+
+
+def _tol(values: Iterable[Decimal]) -> Decimal:
+    return sum((_unit(v) / 2 for v in values), Decimal(0)) or Decimal(1)
+
+
+def calc_fails(
+    total: Decimal, groups: list[list[tuple[Decimal, Decimal | None]]]
+) -> bool:
+    """True when the filer's calc children do not add to the printed total. groups: one list of (weight, printed value;
+    None = no undimensioned value held) per calc network; one network that adds up is enough. A network is judged only
+    when it has two or more children and EVERY one carries a value: a missing value may be a dash, a member-only fact
+    or a fact the store does not hold, and none of those is evidence that the print is wrong."""
+    judged = [
+        [(w, v) for w, v in g if v is not None]
+        for g in groups
+        if len(g) >= 2 and all(v is not None for _, v in g)
+    ]
+    return bool(judged) and all(
+        abs(sum((w * v for w, v in g), Decimal(0)) - total)
+        > _tol([total, *(v for _, v in g)])
+        for g in judged
+    )
+
+
+def total_fails_footing(
+    total: Decimal,
+    lines_above: list[tuple[str, Decimal]],
+    groups: list[list[tuple[Decimal, Decimal | None]]],
+) -> bool:
+    """A printed total FAILS only when both readings fail: the calc children (calc_fails), and every unbroken run of the
+    face lines printed directly above it, (element, value), as printed or without one line: a wrong subtotal does not
+    fail a grand total that adds its lines (5773 total liabilities 33,650,459), nor does an 'of which' line, or a fact of
+    another day that FSN rounds to the same month end (AMD's 2018-12-30 lease asset)."""
+    if not calc_fails(total, groups):
+        return False
+    run: list[Decimal] = []
+    for _tag, v in reversed(lines_above):
+        run.append(v)
+        gap = sum(run, Decimal(0)) - total
+        tol = _tol([total, *run])
+        if abs(gap) <= tol or (
+            len(run) > 2 and any(x and abs(gap - x) <= tol for x in run)
+        ):
+            return False
+    return True
+
+
+def ties_balance_identity(
+    tag: str, total: Decimal, values: Mapping[str, Decimal]
+) -> bool:
+    """A grand total that the rest of the same column confirms: assets = liabilities and equity; liabilities =
+    liabilities and equity less equity (with noncontrolling interest) and temporary equity."""
+    lse = values.get("LiabilitiesAndStockholdersEquity")
+    if lse is None:
+        return False
+    if tag == "Assets":
+        return abs(lse - total) <= _tol([lse, total])
+    if tag != "Liabilities":
+        return False
+    whole = values.get(
+        "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"
+    )
+    if whole is not None:
+        equity = [whole]
+    elif "StockholdersEquity" in values:
+        equity = [
+            v
+            for t in ("StockholdersEquity", "MinorityInterest")
+            if (v := values.get(t)) is not None
+        ]
+    else:
+        return False
+    mezzanine = [v for t, v in values.items() if _MEZZANINE.match(t)]
+    return any(
+        abs(lse - sum(equity + extra) - total) <= _tol([lse, total, *equity, *extra])
+        for extra in ([], mezzanine)
+    )
+
+
+def authoritative_print(prints: list[tuple[date, str, str, Decimal]]) -> str | None:
+    """The accession whose print is the latest one (decision 12). prints: (filed, accession, form, value) of one total at
+    one date. An amendment that only repeats an earlier print says nothing new and does not move the latest print."""
+    best = None
+    seen: set[Decimal] = set()
+    for filed, accession, form, value in sorted(prints):
+        if not (form.endswith("/A") and value in seen):
+            best = accession
+        seen.add(value)
+    return best

@@ -1,0 +1,266 @@
+"""X262: the two print rules (common/print_rules) at the tag-map write point, for every source of a cell (map rows,
+resolver direct claims, derived quarters). A refused cell is not written; its key gets a reasoned defect blank."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import date
+from decimal import Decimal
+from typing import Any
+
+import psycopg
+
+from scrooner_pipeline.common.fsn_dates import fsn_end_matches
+from scrooner_pipeline.common.print_rules import (
+    NO_REVENUE_LINE,
+    TOTAL_FAILS_FOOTING,
+    authoritative_print,
+    calc_fails,
+    revenue_from_expense,
+    ties_balance_identity,
+    total_fails_footing,
+)
+
+REVENUE_CONCEPTS = {"revenue", "revenue_sanity"}
+TOTAL_TAGS = {
+    "total_assets": "Assets",
+    "current_assets": "AssetsCurrent",
+    "total_liabilities": "Liabilities",
+    "current_liabilities": "LiabilitiesCurrent",
+}
+
+
+def _arcs(conn, accessions: set[str]) -> dict[str, dict[tuple[str, str], Decimal]]:
+    out: dict[str, dict[tuple[str, str], Decimal]] = defaultdict(dict)
+    if accessions:
+        for acc, parent, child, weight in conn.execute(
+            """
+            select f.accession, pt.tag, ct.tag, a.weight
+              from fsn.calc_arc a
+              join fsn.filing f on f.id = a.filing_id
+              join fsn.tag pt on pt.id = a.parent_tag_id
+              join fsn.tag ct on ct.id = a.child_tag_id
+             where f.accession = any(%s)
+            """,
+            (sorted(accessions),),
+        ).fetchall():
+            out[acc][(parent, child)] = weight
+    return out
+
+
+def _expense_revenue(conn, cells: list[dict]) -> dict[int, str]:
+    """cell index -> why, for revenue cells whose EVERY cited fact is an expense element (a sum that also cites a
+    revenue element, such as a bank's net interest income plus noninterest income, is left alone)."""
+    cited: dict[tuple[str, int], tuple[str, str]] = {}
+    core_ids = sorted({i for c in cells for i in c.get("source_fact_ids") or []})
+    fsn_ids = sorted({i for c in cells for i in c.get("source_value_ids") or []})
+    if core_ids:
+        for fid, tag, acc in conn.execute(
+            """
+            select f.id, c.tag, fi.accession_number
+              from core.fact f
+              join core.concept c on c.id = f.concept_id
+              join core.filing fi on fi.id = f.filing_id
+             where f.id = any(%s)
+            """,
+            (core_ids,),
+        ).fetchall():
+            cited[("core", fid)] = (tag, acc)
+    if fsn_ids:
+        for vid, tag, acc in conn.execute(
+            """
+            select v.id, t.tag, fi.accession
+              from fsn.value v
+              join fsn.tag t on t.id = v.tag_id
+              join fsn.filing fi on fi.id = v.filing_id
+             where v.id = any(%s)
+            """,
+            (fsn_ids,),
+        ).fetchall():
+            cited[("fsn", vid)] = (tag, acc)
+    arcs = _arcs(conn, {acc for _, acc in cited.values()})
+    out = {}
+    for i, c in enumerate(cells):
+        keys = [("core", x) for x in c.get("source_fact_ids") or []]
+        keys += [("fsn", x) for x in c.get("source_value_ids") or []]
+        got = [cited[k] for k in keys if k in cited]
+        if got and all(revenue_from_expense(tag, arcs[acc]) for tag, acc in got):
+            names = ", ".join(sorted({f"{tag} ({acc})" for tag, acc in got}))
+            out[i] = (
+                f"value {c['value']} is read from {names}, an expense element: no revenue line "
+                "is printed for this period"
+            )
+    return out
+
+
+def _unfooted_totals(
+    conn, company_id: int, wanted: dict[int, tuple[str, date]]
+) -> dict[int, str]:
+    """cell index -> why, for balance-sheet total cells whose latest face print does not tie to its own lines.
+    wanted: cell index -> (total element, balance-sheet date)."""
+    if not wanted:
+        return {}
+    filings = [
+        f
+        for (f,) in conn.execute(
+            """
+            select id from fsn.filing
+             where cik in (select cik from core.company where id = %s
+                           union select source_cik from core.company_history_source
+                            where company_id = %s and relation = 'predecessor')
+            """,
+            (company_id, company_id),
+        ).fetchall()
+    ]
+    tags = [
+        t
+        for (t,) in conn.execute(
+            "select id from fsn.tag where tag = any(%s)",
+            (sorted({tag for tag, _ in wanted.values()}),),
+        ).fetchall()
+    ]
+    # one read of each filing's balance-sheet lines (tag_id + 0 keeps fsn.line off its tag index: a total has dozens of
+    # tag versions, each with millions of lines), then the value by its unique key
+    rows = conn.execute(
+        """
+        select f.id, f.accession, f.form, f.filed, t.tag, v.ddate, v.value, l.report, l.line
+          from unnest(%s::bigint[]) fi(id)
+          cross join lateral (
+                 select distinct on (x.tag_id) x.tag_id, x.report, x.line from fsn.line x
+                  where x.filing_id = fi.id and x.stmt = 'BS' and not x.inpth and x.tag_id + 0 = any(%s)
+                  order by x.tag_id, x.report, x.line) l
+          join fsn.filing f on f.id = fi.id
+          join fsn.tag t on t.id = l.tag_id
+          cross join lateral (
+                 select ddate, value from fsn.value x
+                  where x.filing_id = fi.id and x.tag_id = l.tag_id and x.qtrs = 0 and x.dim_id = 0
+                    and coalesce(x.coreg, '') = '' and x.iprx = 0 and x.value is not null offset 0) v
+        """,
+        (filings, tags),
+    ).fetchall()
+    latest: dict[tuple[str, date], tuple] = {}
+    for tag, end in set(wanted.values()):
+        prints = [r for r in rows if r[4] == tag and fsn_end_matches(r[5], end)]
+        acc = authoritative_print([(r[3], r[1], r[2], r[6]) for r in prints if r[3]])
+        if acc:  # the face statement is the filing's first BS report: a later one is a VIE or parenthetical table
+            latest[(tag, end)] = min(
+                (r for r in prints if r[1] == acc), key=lambda r: (r[7], r[8])
+            )
+    keys = list(latest)
+    groups: dict[tuple[str, date], dict[int, list]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    if keys:  # one query for every total's calc children; face lines are read only for the few that do not add up
+        for n, grp, weight, value in conn.execute(
+            """
+            select k.n, a.grp, a.weight, v.value
+              from unnest(%s::int[], %s::bigint[], %s::text[], %s::date[]) k(n, filing_id, tag, ddate)
+              join fsn.calc_arc a on a.filing_id = k.filing_id
+              join fsn.tag pt on pt.id = a.parent_tag_id and pt.tag = k.tag
+              left join fsn.value v on v.filing_id = k.filing_id and v.tag_id = a.child_tag_id and v.ddate = k.ddate
+                   and v.qtrs = 0 and v.dim_id = 0 and coalesce(v.coreg, '') = '' and v.iprx = 0
+            """,
+            (
+                list(range(len(keys))),
+                [latest[k][0] for k in keys],
+                [latest[k][4] for k in keys],
+                [latest[k][5] for k in keys],
+            ),
+        ).fetchall():
+            groups[keys[n]][grp].append((weight, value))
+    verdict: dict[tuple[str, date], str] = {}
+    for key, per_grp in groups.items():
+        filing_id, acc, _form, _filed, tag, ddate, total, report, line = latest[key]
+        children = list(per_grp.values())
+        if not calc_fails(total, children):
+            continue
+        above = conn.execute(
+            """
+            select t.tag, v.value
+              from fsn.line x
+              join fsn.tag t on t.id = x.tag_id
+              join fsn.value v on v.filing_id = x.filing_id and v.tag_id = x.tag_id and v.ddate = %s and v.qtrs = 0
+                   and v.dim_id = 0 and coalesce(v.coreg, '') = '' and v.iprx = 0 and v.value is not null
+             where x.filing_id = %s and x.stmt = 'BS' and not x.inpth and x.report = %s and x.line < %s
+             order by x.line
+            """,
+            (ddate, filing_id, report, line),
+        ).fetchall()
+        column = dict(
+            conn.execute(
+                """
+                select t.tag, x.value from fsn.value x join fsn.tag t on t.id = x.tag_id
+                 where x.filing_id = %s and x.ddate = %s and x.qtrs = 0 and x.dim_id = 0
+                   and coalesce(x.coreg, '') = '' and x.iprx = 0 and x.value is not null
+                """,
+                (filing_id, ddate),
+            ).fetchall()
+        )
+        if not ties_balance_identity(tag, total, column) and total_fails_footing(
+            total, above, children
+        ):
+            verdict[key] = (
+                f"the latest print of {tag}, {total} on the balance sheet of {acc}, does not tie to its own "
+                "lines; an older print is not served in its place (decision 12)"
+            )
+    return {i: verdict[key] for i, key in wanted.items() if key in verdict}
+
+
+def apply_print_gates(
+    conn: psycopg.Connection,
+    company_id: int,
+    cells: list[dict],
+    stats: dict[str, Any],
+    periods: dict[int, tuple[date, date, str]],
+    concept_info: dict[int, tuple[str, str]],
+    grain_of,
+    rule_id: str,
+) -> None:
+    """Remove the refused cells from `cells` (in place) and record each as held with a defect blank."""
+    base = [
+        concept_info[c["canonical_concept_id"]][0].removesuffix("_resolved")
+        for c in cells
+    ]
+    revenue = [i for i, n in enumerate(base) if n in REVENUE_CONCEPTS]
+    refused = {
+        revenue[j]: (NO_REVENUE_LINE, why)
+        for j, why in _expense_revenue(conn, [cells[i] for i in revenue]).items()
+    }
+    wanted = {
+        i: (TOTAL_TAGS[n], periods[cells[i]["period_id"]][1])
+        for i, n in enumerate(base)
+        if n in TOTAL_TAGS
+    }
+    for i, why in _unfooted_totals(conn, company_id, wanted).items():
+        refused[i] = (TOTAL_FAILS_FOOTING, why)
+    for i, (reason, why) in sorted(refused.items()):
+        c = cells[i]
+        key = (c["canonical_concept_id"], c["period_id"])
+        start, end, ptype = periods[c["period_id"]]
+        stats["held"].append(
+            {"canonical_concept_id": key[0], "period_id": key[1], "reason": reason}
+        )
+        grain = grain_of(start, end, ptype)
+        if grain is None:
+            continue
+        stats["blanks"] = [
+            b
+            for b in stats["blanks"]
+            if (b.get("canonical_concept_id"), b.get("period_id")) != key
+        ] + [
+            {
+                "canonical_concept_id": key[0],
+                "concept_name": concept_info[key[0]][0],
+                "period_id": key[1],
+                "state": "defect",
+                "defect_class": "guard_hidden",
+                "owner": "data_engineer_l1",
+                "reason_code": reason,
+                "reason": why,
+                "rule_id": rule_id,
+                "period_start": start,
+                "period_end": end,
+                "grain": grain,
+            }
+        ]
+    cells[:] = [c for i, c in enumerate(cells) if i not in refused]
