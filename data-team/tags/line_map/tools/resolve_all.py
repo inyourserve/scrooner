@@ -308,7 +308,9 @@ def apply_latest_print(rows, compfacts, filings=(), only=None):
     by, cand = collections.defaultdict(list), collections.defaultdict(list)
     for r in rows:
         cand[(r['cik'], r['data_point'])].append(r)   # own cells and cells already filled from a comparative column
-        if (r.get('column') or 'own') == 'own': by[(r['cik'], r['data_point'])].append(r)
+        # a section total looks up the later filing as that year's OWN row says, not as this pass has already moved it (HMMR: the
+        # FY2025 cfo had taken the FY2026 10-K's print, so FY2024 looked in the FY2026 10-K instead of the FY2025 one)
+        if (r.get('column') or 'own') == 'own': by[(r['cik'], r['data_point'])].append(dict(r) if r['data_point'] in cell_rules.SECTION_TOTALS else r)
     dates = {}
     def presents(a, d, q):
         if a not in dates:
@@ -392,10 +394,14 @@ def apply_latest_print(rows, compfacts, filings=(), only=None):
             section = dp in cell_rules.SECTION_TOTALS and all(w == 1 for w, _, _, _ in mine)
             if section or (len(mine) == 1 and r['status'] == 'mapped' and mine[0][0] == 1):
                 column_tags = {t for t, vs in facts.items() if len(vs) == 1}
+                holds = False
                 if section:   # two parts are summed only when that filing's cash-flow statement prints them as two parts
                     pos, _, arcs = cf_faces.get(b['accession'], ({}, {}, set()))
-                    if not cell_rules.section_parts_printed(dp, pos, arcs): column_tags.discard(cell_rules.SECTION_TOTALS[dp][2])
-                recast = cell_rules.recast_parts(dp, mine[0][1], {t for _, t, _, _ in (bparts or ())}, column_tags)
+                    total, cont, disc = cell_rules.SECTION_TOTALS[dp]
+                    holds = cell_rules.section_line_holds_disc(dp, pos, arcs)
+                    if not cell_rules.section_parts_printed(dp, pos, arcs): column_tags.discard(disc)
+                    elif {cont, disc} <= column_tags: column_tags.discard(total)   # a note total (guarantor schedule) is not the statement's (HTZ FY2016)
+                recast = cell_rules.recast_parts(dp, mine[0][1], {t for _, t, _, _ in (bparts or ())}, column_tags, holds)
             if recast:
                 parts = [(1, t, next(iter(facts[t])), 'R' if t in face_tags.get(b['accession'], {}) else 'NOTE') for t in recast[0]]
                 sgn, how = 1, f"the lines that are {dp} by our definition ({' + '.join(recast[0])})"

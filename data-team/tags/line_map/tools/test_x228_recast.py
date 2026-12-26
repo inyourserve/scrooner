@@ -5,7 +5,7 @@ Values and accessions are the real filings' (FILING-CHECKED, sec.gov R pages, 20
   PFE FY2020 revenue R3 of 0000078003-23-000024; FY2016-17 DPS declared (R155 of 0000078003-19-000015) 1.22 / 1.30
   PFE FY2015 total assets R4 of 0000078003-17-000014 167,381; FY2017 cfi 4,740; MRK FY2020 taxes R99 of 0001628280-23-005061 2,740
   LRCX FY2017 cfi R6 of 0000707549-19-000124 (2,052,829K); JNJ FY2015 cf_ap_change 287; MA FY2016 sbc 149"""
-import os, sys
+import json, os, subprocess, sys
 from decimal import Decimal as D
 
 import pytest
@@ -198,3 +198,98 @@ def test_a_discontinued_line_already_inside_the_continuing_line_is_never_added()
     out = resolve_all.apply_own_section_totals(rows, faces)
     r = resolve_all.apply_latest_print(out, {'LATER': f'{cont}|4|13122000000|2021-12-31~{disc}|4|987000000|2021-12-31'}, faces)[0]
     assert r['value'] == '13122000000'
+
+
+def test_a_pair_recast_needs_the_own_element_of_the_pair():
+    assert cell_rules.recast_parts('research_and_development', RD, {RDX}, {RDX}) == ([RDX], None)
+    assert cell_rules.recast_parts('research_and_development', 'CustomResearchCost', {RDX}, {RDX}) is None
+
+
+def test_a_pair_recast_needs_the_later_filing_to_resolve_the_data_point_with_that_element():
+    assert cell_rules.recast_parts('research_and_development', RD, set(), {RDX}) is None
+
+
+def test_parts_printed_on_two_different_statements_are_not_added():
+    _, cont, disc = cell_rules.SECTION_TOTALS['cfo']
+    assert not cell_rules.section_parts_printed('cfo', {cont: (9, 22), disc: (12, 48)}, set())
+
+
+def test_the_own_pass_only_widens_a_cell_served_from_the_continuing_line():
+    rows, faces, _, cont, disc = _section('cfo', (13122000000, 987000000))
+    rows[0].update(tags='CustomCashFlow', nodes='CustomCashFlow=13122000000 [R9.htm:30]')
+    r = resolve_all.apply_own_section_totals(rows, faces)[0]
+    assert r['value'] == '13122000000' and r['status'] == 'mapped' and r['tags'] == 'CustomCashFlow'
+
+
+def test_the_resolver_script_runs_the_own_column_section_totals(tmp_path):
+    """The wiring: resolve_all run as data_refresh runs it (script, extract files in the working directory) sums the two parts."""
+    _, cont, disc = cell_rules.SECTION_TOTALS['cfo']
+    line = lambda n, t, v: f'CF|9|{n}|{t}|0|0|role|label|{v}'
+    f = dict(a='0000310158-22-000003', cik='310158', p='2021-12-31', fd='2022-02-25',
+             lines='~'.join([line(22, cont, 13122000000), line(48, disc, 987000000)]),
+             calc=f'18|CashAndCashEquivalentsPeriodIncreaseDecrease|{cont}|1~18|NetCashProvidedByUsedInDiscontinuedOperations|{disc}|1')
+    (tmp_path / 'filings.json').write_text(json.dumps([f]))
+    (tmp_path / 'notefacts.json').write_text('{}')
+    (tmp_path / 'tk.csv').write_text('MRK,0000310158\n')
+    tools = os.path.dirname(os.path.abspath(__file__))
+    subprocess.run([sys.executable, os.path.join(tools, 'resolve_all.py'), 't', 'out.csv'], cwd=tmp_path, check=True, capture_output=True)
+    row = [x for x in (tmp_path / 'out.csv').read_text().splitlines() if ',cfo,' in x]
+    assert len(row) == 1 and ',14109000000,' in row[0]
+
+
+def _latest(dp, own_tag, own, facts, lines, calc, year=2019):
+    """The latest column of a section total: facts = {tag: value} of `year`, lines = (tag, line), calc = 'grp|parent|child|1' arcs."""
+    rows = _rows(dp, own_tag, own, own_tag, '1', own_year=year, later_year=year + 2)
+    comp = {'LATER': '~'.join(f'{t}|4|{v}|{year}-12-31' for t, v in facts.items())}
+    return resolve_all.apply_latest_print(rows, comp, [_cf('LATER', [(t, n, 1) for t, n in lines], calc)])[0]
+
+
+def test_angpd_the_continuing_tagged_line_that_holds_the_discontinued_line_is_the_total():
+    """ANG-PD FY2023, 10-K 0001039828-26-000004 R8: 'discontinued' -3 printed above 1,186; 1,186 - 1,301 + 1,918 = 1,803."""
+    r = _latest('cfo', CFO, '3939809000', {CONT: 1186000000, DISC: -3000000}, [(DISC, 25), (CONT, 26)], f'9|{CONT}|{DISC}|1')
+    assert r['value'] == D(1186000000) and r['accession'] == 'LATER' and r['status'] == 'mapped'
+
+
+def test_ftft_two_parts_summed_by_one_calc_parent_are_added_though_discontinued_is_printed_first():
+    """FTFT FY2019, 10-K 0001213900-21-021762 R6: -4,240,466 above -5,900,368; only the sum ties the cash change 519,575."""
+    r = _latest('cfo', CFO, '-15839843', {CONT: -5900368, DISC: -4240466}, [(DISC, 25), (CONT, 26)],
+                f'1|CashChange|{CONT}|1~1|CashChange|{DISC}|1')
+    assert r['value'] == D(-10140834) and r['status'] == 'component_sum'
+
+
+def test_bgms_a_discontinued_figure_outside_the_calc_is_a_memo_line():
+    """BGMS FY2014, 10-K 0001571049-16-013439 R7: investing 75 ties the cash change; 384 is printed after it."""
+    total, cont, disc = cell_rules.SECTION_TOTALS['cash_flow_investing']
+    r = _latest('cash_flow_investing', cont, '75000', {cont: 75000, disc: 384000},
+                [(cont, 14), ('CashAndCashEquivalentsPeriodIncreaseDecrease', 21), (disc, 29)], f'1|CashChange|{cont}|1')
+    assert D(r['value']) == D(75000) and r['accession'] == 'OWN'
+
+
+@pytest.mark.parametrize('extra,disc_line', [([], 39), ([('NetCashProvidedByUsedInDiscontinuedOperations', 39)], 44)])
+def test_a_real_discontinued_line_the_calc_leaves_out_is_still_added(extra, disc_line):
+    """GFF FY2013 (0000050725-14-000006): printed above the cash-change line. FISV (0000798354-19-000005): below it, under a
+    discontinued subtotal. Neither has a calc arc."""
+    r = _latest('cfo', CFO, '1', {CONT: 93301000, DISC: -1528000},
+                [(CONT, 19), ('CashAndCashEquivalentsPeriodIncreaseDecrease', 42 if not extra else 30), (DISC, disc_line), *extra],
+                f'1|CashChange|{CONT}|1')
+    assert r['value'] == D(91773000)
+
+
+def test_htz_a_note_total_does_not_replace_the_two_printed_parts():
+    """HTZ FY2016 investing, 10-K 0001657853-19-000005 R7: -2,048 and -77; the -2,048 'total' fact is a guarantor schedule."""
+    total, cont, disc = cell_rules.SECTION_TOTALS['cash_flow_investing']
+    r = _latest('cash_flow_investing', total, '-2073000000', {total: -2048000000, cont: -2048000000, disc: -77000000},
+                [(cont, 44), (disc, 62)], f'1|Disc|{disc}|1')
+    assert r['value'] == D(-2125000000) and r['status'] == 'component_sum'
+
+
+def test_hmmr_the_next_year_being_moved_to_a_later_print_does_not_hide_its_10k():
+    """HMMR FY2024: the FY2025 cell takes the FY2026 10-K's print first; FY2024 must still read the FY2025 10-K (-726,319)."""
+    mk = lambda y, a, v: dict(cik='1', ticker='HMMR', data_point='cfo', period_end=f'{y}-07-31', accession=a, status='mapped', value=v,
+                              tags=CFO, nodes=f'{CFO}={v} [R6.htm:18]', column='own', flags='', why='')
+    rows = [mk(2025, 'FY25', '1'), mk(2024, 'FY24', '-760238'), mk(2026, 'FY26', '-553425')]
+    faces = [_cf(a, [(CONT, 12, 1), (DISC, 21, 0)]) for a in ('FY25', 'FY26')]
+    facts = lambda y, c, d: f'{CONT}|4|{c}|{y}-07-31~{DISC}|4|{d}|{y}-07-31'
+    comp = {'FY25': facts(2024, -871731, 145412), 'FY26': facts(2025, -855780, -18954)}
+    out = resolve_all.apply_latest_print(rows, comp, faces)
+    assert [r['value'] for r in out[:2]] == [D(-874734), D(-726319)] and out[1]['accession'] == 'FY25'

@@ -815,7 +815,11 @@ SECTION_SUM_BADGE = "derived:sum(continuing+discontinued lines)"
 
 
 def recast_parts(
-    dp: str, own_tag: str, later_tags: Iterable[str], column_tags
+    dp: str,
+    own_tag: str,
+    later_tags: Iterable[str],
+    column_tags,
+    cont_is_total: bool = False,
 ) -> tuple[list[str], str | None] | None:
     """The elements of the latest 10-K column that ARE the data point by our definition when the own element is not, with the
     badge the cell then carries (None: as printed). column_tags: elements with one value for the year in that column.
@@ -826,6 +830,9 @@ def recast_parts(
     section_parts_printed."""
     if dp in SECTION_TOTALS:
         total, cont, disc = SECTION_TOTALS[dp]
+        if cont_is_total and cont in column_tags and own_tag in (total, cont):
+            # section_line_holds_disc: the line tagged 'continuing' is the statement's total
+            return [cont], None
         if total in column_tags:
             return ([total], None) if own_tag == cont else None
         if cont in column_tags and disc in column_tags:
@@ -850,15 +857,43 @@ def section_parts_printed(
     dp: str, face_lines: dict[str, tuple[int, int]], calc_children: set[tuple[str, str]]
 ) -> bool:
     """X228: the cash-flow statement PRINTS continuing and discontinued as two parts and no total line. face_lines:
-    element -> (report, line) on that statement; calc_children: (parent, child) arcs. A discontinued line above the
-    continuing line, or a calc child of it, is already inside it (a total tagged 'continuing operations'): never added."""
+    element -> (report, line) on that statement; calc_children: (parent, child) arcs. A calc child of the continuing line
+    is already inside it: never added. A discontinued line above the continuing line is a part only when the calc sums both
+    into one parent (FTFT FY2019). A discontinued line printed below the cash-change line, summed by no calc parent and
+    with no discontinued subtotal on the statement, is a memo figure (BGMS FY2014: 75 ties the cash change, 384 does not).
+    A calc that merely omits it is not enough (GFF, TFX, OSPN leave the real part out of the calc)."""
+    total, cont, disc = SECTION_TOTALS[dp]
+    if total in face_lines or cont not in face_lines or disc not in face_lines:
+        return False
+    if face_lines[disc][0] != face_lines[cont][0] or (cont, disc) in calc_children:
+        return False
+    sums_cont = {p for p, c in calc_children if c == cont}
+    sums_disc = {p for p, c in calc_children if c == disc}
+    memo = (
+        not sums_disc
+        and "NetCashProvidedByUsedInDiscontinuedOperations" not in face_lines
+        and any(
+            "PeriodIncreaseDecrease" in t and at < face_lines[disc]
+            for t, at in face_lines.items()
+        )
+    )
+    if memo:
+        return False
+    return face_lines[disc][1] > face_lines[cont][1] or bool(sums_cont & sums_disc)
+
+
+def section_line_holds_disc(
+    dp: str, face_lines: dict[str, tuple[int, int]], calc_children: set[tuple[str, str]]
+) -> bool:
+    """X228: the line tagged 'continuing operations' is the section TOTAL: the discontinued line is printed above it, on
+    the same statement, and the calc adds it into that line (ANG-PD FY2023: 1,186 includes -3 and ties the cash change)."""
     total, cont, disc = SECTION_TOTALS[dp]
     if total in face_lines or cont not in face_lines or disc not in face_lines:
         return False
     return (
-        face_lines[disc][0] == face_lines[cont][0]
-        and face_lines[disc][1] > face_lines[cont][1]
-        and (cont, disc) not in calc_children
+        (cont, disc) in calc_children
+        and face_lines[disc][0] == face_lines[cont][0]
+        and face_lines[disc][1] < face_lines[cont][1]
     )
 
 
