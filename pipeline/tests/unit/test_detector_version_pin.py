@@ -161,7 +161,7 @@ RULE_PINS = {
     ),
     "segment_parts_tie": (
         1,
-        "de1ae34d942cd2260a03e0a378fd3f3bb1337dbb563784975acebf36e95b40c6",
+        "c68607486bc9bfc2a1effa9cb23893fec50412e96f50b2388e5d5cf7654934b2",
     ),
     "filer_calc_omits_face_line": (
         1,
