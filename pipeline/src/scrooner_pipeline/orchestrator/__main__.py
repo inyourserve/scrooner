@@ -469,6 +469,19 @@ def _claim_ciks(a, members) -> list[str]:
     return [m.cik for m in members if (m.company_id in canary) == want]
 
 
+def _canary_exit(a, conn, members, tally: dict) -> int:
+    """--canary only: non-zero, with the reason printed, when this shard leaves canary items without evidence."""
+    if getattr(a, "canary", "any") != "only":
+        return 0
+    why = worker.canary_stranded(
+        conn, tally, ciks=_claim_ciks(a, members), dry_run=a.dry_run
+    )
+    if why is None:
+        return 0
+    print(f"::error::canary shard {a.shard}: {why}", flush=True)
+    return worker.CANARY_NO_EVIDENCE_EXIT
+
+
 def cmd_work(a, conn, ingest: bool = False) -> int:
     if not ingest and not getattr(a, "dry_run", False) and not worker.admit(conn):
         # adaptive shard start: the connection budget (70, doc 02) has no room for this shard; its items stay queued
@@ -481,7 +494,9 @@ def cmd_work(a, conn, ingest: bool = False) -> int:
                 }
             )
         )
-        return 0
+        if getattr(a, "canary", "any") != "only":
+            return 0
+        return _canary_exit(a, conn, cohort.resolve(conn, a.ranks), {"not_admitted": 1})
     members = cohort.resolve(conn, a.ranks)
     runner = _runner(a, conn, members)
     by_cik = {m.cik: m for m in members}
@@ -540,7 +555,7 @@ def cmd_work(a, conn, ingest: bool = False) -> int:
             }
         )
     )
-    return 0
+    return 0 if ingest else _canary_exit(a, conn, members, tally)
 
 
 def cmd_report(a, conn) -> int:

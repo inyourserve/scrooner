@@ -622,6 +622,45 @@ def run_item(
         )
 
 
+CANARY_NO_EVIDENCE_EXIT = 3
+
+
+def canary_stranded(
+    conn, tally: dict, *, ciks: list[str], dry_run: bool = False
+) -> str | None:
+    """Why a canary shard must FAIL, or None. A shard that claims nothing (or stops early) while canary items still wait left
+    the gate without evidence; run 51961182695 did that in all five shards and every job said success. A shard that finds
+    nothing waiting (another shard or the first attempt took it all) is fine. A shard that was not admitted fails only when
+    no canary item is being worked either."""
+    waiting, running = conn.execute(
+        """select count(*) filter (where status in ('pending', 'retry_wait')), count(*) filter (where status = 'running')
+             from ops.work_item where cik = any(%s::text[]) and dry_run = %s and (versions::text like %s) = false""",
+        (ciks, dry_run, '%"proof_only": true%'),
+    ).fetchone()
+    conn.commit()
+    if not waiting:
+        return None
+    stale = bool(tally.get("stopped_stale_code"))
+    refused = bool(tally.get("not_admitted"))
+    claimed = sum(
+        n for k, n in tally.items() if k not in ("stopped_stale_code", "not_admitted")
+    )
+    if refused:
+        if running:
+            return None
+        why = "not admitted (connection budget full)"
+    elif stale:
+        why = "stale checkout: main's proof code moved, or the nightly refresh started"
+    elif not claimed:
+        why = "nothing was claimable (dead letter or stage 1 pending)"
+    else:
+        return None
+    head = (
+        "no items claimed" if not claimed else f"stopped after {claimed} claimed items"
+    )
+    return f"{head}: {waiting} canary work items still waiting; {why}"
+
+
 def work_loop(
     conn,
     runner: Runner,
