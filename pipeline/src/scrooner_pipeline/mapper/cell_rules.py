@@ -875,6 +875,17 @@ SECTION_TOTALS = {
     )
 }
 SECTION_SUM_BADGE = "derived:sum(continuing+discontinued lines)"
+# decision 12: a section total taken from a later 10-K column that prints it as one line (no discontinued line printed)
+LATEST_PRINT_BADGE = "as_printed:latest print"
+_RESTATED_WORD = re.compile(r"\b(restated|recast)\b", re.I)
+_NOT_RESTATED = re.compile(r"\b(not|no)\b[^.]{0,40}\b(restated|recast)\b", re.I)
+
+
+def column_labelled_restated(footnotes: Iterable[str]) -> bool:
+    """A later column is labelled restated when a footnote on one of its income-statement or cash-flow facts of the year says it was restated or recast."""
+    return any(
+        _RESTATED_WORD.search(t) and not _NOT_RESTATED.search(t) for t in footnotes
+    )
 
 
 def recast_parts(
@@ -898,7 +909,8 @@ def recast_parts(
             # section_line_holds_disc: the line tagged 'continuing' is the statement's total
             return [cont], None
         if cont_completes and cont in column_tags:
-            return [cont], SECTION_SUM_BADGE  # section_print_is_complete (decision 12)
+            # section_print_is_complete (decision 12): a printed line, never a sum; the caller badges it
+            return [cont], None
         if total in column_tags:
             return ([total], None) if own_tag == cont else None
         if cont in column_tags and disc in column_tags:
@@ -994,6 +1006,12 @@ def section_print_is_complete(
         parts += [values[t] for t in (whole or fx)]
     unit = Decimal(10) ** min(_unit(v) for v in [*parts, values[change]] if v)
     return abs(sum(parts) - values[change]) * 2 <= unit * len(parts)
+
+
+def section_sum_is_printed(dp: str, nodes: str | None) -> bool:
+    """The sum badge is true only for a cell whose own nodes carry the discontinued element at a printed statement line."""
+    disc = SECTION_TOTALS[dp][2]
+    return bool(re.search(rf"(^|; ){disc}=-?[\d.]+ \[R\d+\.htm:\d+", nodes or ""))
 
 
 def section_line_holds_disc(

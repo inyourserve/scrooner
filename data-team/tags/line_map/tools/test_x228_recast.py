@@ -310,7 +310,8 @@ def test_a_later_column_without_the_discontinued_line_that_ties_its_cash_change_
     rows = _summed_own_row(own)
     r = _latest_column(rows, column)
     assert r['value'] == D(want) and r['accession'] == 'LATER' and r['status'] == 'mapped' and r['tags'] == CONT
-    assert cell_rules.SECTION_SUM_BADGE in r['flags'].split(';')
+    assert cell_rules.LATEST_PRINT_BADGE in r['flags'].split(';') and cell_rules.SECTION_SUM_BADGE not in r['flags']
+    assert registry.badge_for('cfo', 'general', {'decision': r['status'], 'flags': r['flags'], 'nodes': r['nodes']}) == cell_rules.LATEST_PRINT_BADGE
 
 
 def test_a_later_column_without_the_discontinued_line_that_does_not_tie_keeps_the_original_total():
@@ -344,3 +345,94 @@ def test_a_rounded_later_complete_total_never_replaces_the_precise_figure():
     column = {CONT: 407100000, _I: -100000000, _F: -300000000, _DSGR_CHANGE: 7100000}
     rows = _summed_own_row(('407000000', '83000'))
     assert _latest_column(rows, column)['value'] == D(407083000)
+
+
+# (own two-part sum, later column): every way a later column can lack the printed discontinued line
+_NO_PRINTED_DISC = {
+    'ties': (DSGR_2015, None),
+    'does_not_tie': ({**DSGR_2015, CONT: 9600000}, None),
+    'discontinued_only_in_a_note_ties': (DSGR_2015, -29000),
+    'discontinued_only_in_a_note_does_not_tie': ({**DSGR_2015, CONT: 9600000}, -29000),
+    'no_cash_change': ({k: v for k, v in DSGR_2015.items() if k != _DSGR_CHANGE}, -29000),
+}
+
+
+@pytest.mark.parametrize('case', _NO_PRINTED_DISC)
+def test_the_discontinued_badge_never_appears_without_a_printed_discontinued_line(case):
+    column, note = _NO_PRINTED_DISC[case]
+    rows = _summed_own_row(('9314000', '-29000'))
+    comp = {'LATER': '~'.join(f'{t}|4|{v}|2015-12-31' for t, v in {**column, **({DISC: note} if note else {})}.items())}
+    r = resolve_all.apply_latest_print(rows, comp, [_cf('LATER', [(t, i, 1) for i, t in enumerate(column)])])[0]
+    badge = registry.badge_for('cfo', 'general', {'decision': r['status'], 'flags': r['flags'], 'nodes': r['nodes']})
+    if badge == cell_rules.SECTION_SUM_BADGE or cell_rules.SECTION_SUM_BADGE in r['flags']:
+        assert cell_rules.section_sum_is_printed('cfo', r['nodes']) and r['accession'] == 'OWN'   # the own filing prints it
+    else:
+        assert r['accession'] == 'LATER'
+
+
+def test_a_complete_total_equal_to_the_first_print_is_not_called_restated():
+    rows = _summed_own_row(('9533000', '0'))
+    r = _latest_column(rows, DSGR_2015)
+    assert cell_rules.RESTATED not in r['flags'].split(';') and cell_rules.LATEST_PRINT_BADGE not in r['flags']
+
+
+def test_section_sum_is_printed_needs_the_discontinued_element_at_a_statement_line():
+    assert cell_rules.section_sum_is_printed('cfo', f'{CONT}=1 [R7.htm:20]; {DISC}=-2 [R7.htm:32@0000-1]')
+    assert not cell_rules.section_sum_is_printed('cfo', f'{CONT}=1 [R7.htm:20]; {DISC}=-2 [NOTE@0000-1]')
+    assert not cell_rules.section_sum_is_printed('cfo', f'{CONT}=1 [R7.htm:20]')
+
+
+# Verifier sample 2026-12-26 (FILING-CHECKED): a filer tags its one printed section total ...ContinuingOperations with no
+# discontinued line. PSMT FY2015 cfo (0001041803-17-000037 R7); LAKE FY2015 cff (0001144204-16-095568 R8, column footnoted
+# "[1] Restated for discontinued operations"; the discontinued lines it prints are operating ones).
+_PSMT = {CONT: 109582000, _I: -89082000, _F: -16955000, _FX: -11412000, _DSGR_CHANGE: -7867000}
+_LAKE = {CONT: 2926000, _I: -938000, _F: 261000, _FX: -95000, _DSGR_CHANGE: 2154000}
+
+
+@pytest.mark.parametrize('dp,column,own,want,rfoot,badge', [
+    ('cfo', _PSMT, 110503000, 109582000, None, cell_rules.LATEST_PRINT_BADGE),
+    ('cash_flow_financing', _LAKE, -116059, 261000, '2015-12-31|4|Restated for discontinued operations', cell_rules.RESTATED),
+    ('cash_flow_financing', _LAKE, -116059, 261000, '2016-12-31|4|Restated for discontinued operations', cell_rules.LATEST_PRINT_BADGE),
+], ids=['psmt', 'lake', 'footnote_on_another_year'])
+def test_a_single_printed_continuing_total_is_the_section_total_with_its_badge(dp, column, own, want, rfoot, badge):
+    total, cont, _ = cell_rules.SECTION_TOTALS[dp]
+    mk = lambda y, a, t, v: dict(cik='1', ticker='X', data_point=dp, period_end=f'{y}-12-31', accession=a, status='mapped', value=str(v),
+                                 tags=t, nodes=f'{t}={v} [R7.htm:20]', column='own', flags='', why='')
+    comp = {'LATER': '~'.join(f'{t}|4|{v}|2015-12-31' for t, v in column.items())}
+    face = _cf('LATER', [(t, i, 1) for i, t in enumerate(column)])
+    if rfoot: face['rfoot'] = rfoot
+    r = resolve_all.apply_latest_print([mk(2015, 'OWN', total, own), mk(2016, 'LATER', cont, 1)], comp, [face])[0]
+    assert r['value'] == D(want) and r['accession'] == 'LATER' and r['tags'] == cont and r['status'] == 'mapped'
+    assert registry.badge_for(dp, 'general', {'decision': r['status'], 'flags': r['flags'], 'nodes': r['nodes']}) == badge
+    assert cell_rules.SECTION_SUM_BADGE not in r['flags']
+
+
+@pytest.mark.parametrize('text,want', [('Restated for discontinued operations', True), ('Prior year amounts have been recast.', True),
+                                       ('Amounts have not been restated.', False), ('Restatement of prior period.', False),
+                                       ('Includes restricted cash.', False)])
+def test_column_labelled_restated(text, want):
+    assert cell_rules.column_labelled_restated([text]) is want
+
+
+@pytest.mark.parametrize('later_accepted_last,want,source', [(True, 188071035, 'A17'), (False, 191297042, 'A16')])
+def test_lft_the_latest_print_is_the_one_accepted_last(later_accepted_last, want, source):
+    """LFT FY2015 investing: two filings of 2018-11-13. The one accepted 14:32 still prints 191,297,042 (cash and cash equivalents
+    only); the one accepted 21:26 prints 188,071,035 (with restricted cash)."""
+    inv = cell_rules.SECTION_TOTALS['cash_flow_investing'][0]
+    mk = lambda y, a, v: dict(cik='1', ticker='LFT', data_point='cash_flow_investing', period_end=f'{y}-12-31', accession=a, status='mapped',
+                              value=v, tags=inv, nodes=f'{inv}={v} [R7.htm:20]', column='own', flags='', why='')
+    early, late = '2018-11-13 14:32:45+00', '2018-11-13 21:26:57+00'
+    at = {'A16': early, 'A17': late} if later_accepted_last else {'A16': late, 'A17': early}
+    faces = [dict(_cf(a, [(inv, 30, 1)]), acc=at[a]) for a in ('A16', 'A17')]
+    comp = {'A16': f'{inv}|4|191297042|2015-12-31', 'A17': f'{inv}|4|188071035|2015-12-31'}
+    r = resolve_all.apply_latest_print([mk(2015, 'OWN', '1'), mk(2016, 'A16', '2'), mk(2017, 'A17', '3')], comp, faces)[0]
+    assert r['value'] == D(want) and r['accession'] == source
+
+
+def test_a_note_discontinued_figure_is_never_added_from_a_later_column():
+    """The own row's discontinued part is a note fact and the later statement prints no such line: the later note figure is not summed."""
+    rows = _summed_own_row(('9314000', '-29000'))
+    rows[0]['nodes'] = f'{CONT}=9314000 [R7.htm:20]; {DISC}=-29000 [NOTE]'
+    comp = {'LATER': '~'.join(f'{t}|4|{v}|2015-12-31' for t, v in {**DSGR_2015, CONT: 9600000, DISC: -40000}.items())}
+    r = resolve_all.apply_latest_print(rows, comp, [_cf('LATER', [(t, i, 1) for i, t in enumerate(DSGR_2015)])])[0]
+    assert r['accession'] == 'OWN' and r['value'] == D(9285000)
