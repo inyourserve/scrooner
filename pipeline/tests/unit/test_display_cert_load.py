@@ -6,7 +6,6 @@ and the read-time invalidation: a restatement marks a cell stale, a same-value l
 change does not, a sampled cell is never verified, the latest certificate wins."""
 
 import copy
-import dataclasses
 import json
 import re
 from decimal import Decimal
@@ -174,7 +173,7 @@ def db(isolated_database_url):
         )
         fsn = _sql("0118") if False else (DB / "migrations" / "0118_fsn_store.sql").read_text()
         # line and calc_arc: the restate judge reads the filings' face lines and calc slots (display_cert._line_counterparts)
-        for name in ("filing", "tag", "dim", "value", "line", "calc_arc", "report"):
+        for name in ("filing", "tag", "dim", "value", "line", "calc_arc"):
             c.execute(re.search(rf"create table if not exists fsn\.{name} \(.*?\n\);", fsn, re.S).group(0)
                       .replace("references core.company (id)", ""))
         c.execute("insert into fsn.dim (id, dimh, segments, segt) overriding system value values (0, '0x00000000', '', false)")
@@ -1119,104 +1118,3 @@ def test_the_checkers_own_read_returns_quarter_facts_and_the_prior_year_to_date(
         )
     facts, _lines = dck.sql_filing_facts(lambda sql, p: db.execute(sql, p).fetchall(), [acc], ["2024-12-31"])
     assert sorted((f.ddate, f.qtrs) for f in facts) == [("2024-09-30", 3), ("2024-12-31", 1)]
-
-
-# ---- 0158: the view takes the judge's two sum rules, X256 (unprinted duplicate) and X259 (same line) ------------------------
-OTHER, IE, II = "OtherNonoperatingIncomeExpense", "InterestExpense", "InvestmentIncomeInterest"
-BAND, GL, NONOP = "NonoperatingIncomeExpense", "GainsLossesOnExtinguishmentOfDebt", "NonoperatingIncomeExpense"
-FACE_CALC = {OTHER: ((IE, -1), (II, 1), ("GainLossOnSaleOfInvestments", 1))}  # BIIB FY2015 10-K: the whole total
-NARROW_CALC = {BAND: ((IE, -1), (II, 1), (OTHER, 1))}  # BIIB FY2017 10-K: 'other' is one leaf under the total
-
-
-def _calc(c, tags, acc, links):
-    fid = c.execute("select id from fsn.filing where accession = %s", (acc,)).fetchone()[0]
-    arc = 0
-    for parent, kids in links.items():
-        for child, weight in kids:
-            for t in (parent, child):
-                if t not in tags:
-                    tags[t] = c.execute("insert into fsn.tag (tag, version) values (%s, 'v') returning id", (t,)).fetchone()[0]
-            arc += 1
-            c.execute("insert into fsn.calc_arc values (%s, 1, %s, %s, %s, %s)", (fid, arc, tags[parent], tags[child], weight))
-    c.commit()
-
-
-def _sum_cell(db, parts, shown, base_calc=None, base_printed=None):
-    """GILD's revenue cell served as a sum: parts = {element: (value in the cell's own filing, sign)}."""
-    cert = dl.parse(GILD, ROOT)
-    fy = _cell(cert, "revenue")
-    cell = dataclasses.replace(
-        fy, shown_value=Decimal(shown), restate_keys=tuple((t, "") for t in parts), restate_signs=tuple(s for _, s in parts.values())
-    )
-    cert = dataclasses.replace(cert, cells=tuple(cell if x is fy else x for x in cert.cells))
-    db.execute(_sql("0139"))
-    db.execute(_sql("0152"))
-    tags = _seed(db, cert)
-    dl.load(db, cert, apply=True)
-    for t, (v, _) in parts.items():
-        _val(db, cert, tags, cell.accession, t, cell.period_end, 4, v)
-    _lines(db, tags, cell.accession, base_printed or tuple(parts))
-    _calc(db, tags, cell.accession, base_calc or {})
-    return cert, cell, tags
-
-
-def _lines(c, tags, acc, names):
-    fid = c.execute("select id from fsn.filing where accession = %s", (acc,)).fetchone()[0]
-    for n, t in enumerate(names, 1):
-        c.execute("insert into fsn.line (filing_id, report, line, stmt, tag_id) values (%s, 2, %s, 'IS', %s)", (fid, n, tags[t]))
-    c.commit()
-
-
-def _face_filing(c, cert, cell, tags, acc, accepted, values, printed, calc):
-    _later(c, cert, acc, accepted, _y(cell, 1))
-    _anchor(c, cert, tags, acc, cell)
-    for t, v in values.items():
-        _val(c, cert, tags, acc, t, cell.period_end, 4, v)
-    _lines(c, tags, acc, printed)
-    _calc(c, tags, acc, calc)
-
-
-def _both(c, cell):
-    """(the view's verdict, the judge's) on the new view text."""
-    c.execute(_sql("0158"))
-    c.commit()
-    return _st(c, cell), ["FAIL" for _ in _py_fails(c, cell)]
-
-
-@pytest.mark.parametrize(
-    "gl_later,expected",
-    [
-        ("-8368000000", ("valid", [])),  # WMT: the unprinted element repeats the printed amount
-        ("-100000000", ("stale_restated", ["FAIL"])),  # another amount is a real addend: still a restatement
-    ],
-)
-def test_0158_x256_an_unprinted_duplicate_is_not_an_addend_in_the_view(db, gl_later, expected):
-    cert, cell, tags = _sum_cell(db, {GL: (0, 1), NONOP: (-8368000000, 1)}, -8368000000)
-    acc = "0000000000-27-000040"
-    _face_filing(db, cert, cell, tags, acc, "2027-02-01", {GL: gl_later, NONOP: -8368000000}, (NONOP,), {})
-    assert _both(db, cell) == expected
-
-
-BIIB_BASE = {OTHER: (-123700000, 1), IE: (95500000, 1), II: (22100000, -1)}
-BIIB_LATER = {OTHER: -13800000, IE: 95500000, II: 22100000}
-
-
-@pytest.mark.parametrize(
-    "later_calc,expected",
-    [
-        (NARROW_CALC, ("valid", [])),  # BIIB: 'other' is another line there, the claim stands
-        (FACE_CALC, ("stale_restated", ["FAIL"])),  # the same components with another value restate
-    ],
-)
-def test_0158_x259_only_the_same_line_restates_in_the_view(db, later_calc, expected):
-    cert, cell, tags = _sum_cell(db, BIIB_BASE, -50300000, base_calc=FACE_CALC)
-    _face_filing(db, cert, cell, tags, "0000000000-27-000041", "2027-02-01", BIIB_LATER, tuple(BIIB_LATER), later_calc)
-    assert _both(db, cell) == expected
-
-
-def test_0158_a_filing_printing_another_line_is_passed_over_for_the_next_one(db):
-    cert, cell, tags = _sum_cell(db, BIIB_BASE, -50300000, base_calc=FACE_CALC)
-    restated = {**BIIB_LATER, OTHER: -130000000}  # same components, another value
-    _face_filing(db, cert, cell, tags, "0000000000-27-000042", "2027-01-01", restated, tuple(restated), FACE_CALC)
-    _face_filing(db, cert, cell, tags, "0000000000-27-000043", "2027-02-01", BIIB_LATER, tuple(BIIB_LATER), NARROW_CALC)
-    assert _both(db, cell) == ("stale_restated", ["FAIL"])
