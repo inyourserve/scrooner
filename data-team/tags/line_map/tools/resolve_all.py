@@ -296,6 +296,7 @@ def apply_latest_print(rows, compfacts, filings=(), only=None):
             q = x.split('|')
             if len(q) >= 9 and q[0] in ('IS', 'BS', 'CF', 'EQ', 'SE') and q[3] not in d: d[q[3]] = f"R{q[1]}.htm:{q[2]}"
     face_tags = face_loc
+    cf_faces = {f['a']: _cf_face(f) for f in filings}
     ties = {f['a']: parse_ties(f.get('ties')) for f in filings}   # X164: filing -> its cash-flow column checks
     face_stmts, rep_stmt, face_line = {}, {}, {}   # X163: accession -> element -> face statements; accession -> report -> statement; (acc, element, stmt) -> first line
     for f in filings:
@@ -388,8 +389,13 @@ def apply_latest_print(rows, compfacts, filings=(), only=None):
             # parts from a later column: the later filing may tag the same element as the parent line (XPO FY2015: 2,717.1 is already parent)
             # X228: the later column's element that is our definition (recast, re-tag, section total as two lines)
             recast = None
-            if len(mine) == 1 and r['status'] == 'mapped' and mine[0][0] == 1:
-                recast = cell_rules.recast_parts(dp, mine[0][1], {t for _, t, _, _ in (bparts or ())}, {t for t, vs in facts.items() if len(vs) == 1})
+            section = dp in cell_rules.SECTION_TOTALS and all(w == 1 for w, _, _, _ in mine)
+            if section or (len(mine) == 1 and r['status'] == 'mapped' and mine[0][0] == 1):
+                column_tags = {t for t, vs in facts.items() if len(vs) == 1}
+                if section:   # two parts are summed only when that filing's cash-flow statement prints them as two parts
+                    pos, _, arcs = cf_faces.get(b['accession'], ({}, {}, set()))
+                    if not cell_rules.section_parts_printed(dp, pos, arcs): column_tags.discard(cell_rules.SECTION_TOTALS[dp][2])
+                recast = cell_rules.recast_parts(dp, mine[0][1], {t for _, t, _, _ in (bparts or ())}, column_tags)
             if recast:
                 parts = [(1, t, next(iter(facts[t])), 'R' if t in face_tags.get(b['accession'], {}) else 'NOTE') for t in recast[0]]
                 sgn, how = 1, f"the lines that are {dp} by our definition ({' + '.join(recast[0])})"
@@ -478,7 +484,8 @@ def apply_latest_print(rows, compfacts, filings=(), only=None):
                      nodes='; '.join(f"{'-' if w < 0 else ''}{t}={next(iter(facts[t]))} [{loc(t, l)}]" for w, t, _, l in parts),
                      why=f"latest print: the FY+{k} 10-K {b['accession']} re-presents the year as {new} (own filing {old}), recomputed from {how}; one vintage per year (rulings 2026-11-17)" + (f"; {why_}" if rejected else ''))
             r['flags'] = ';'.join(x for x in (r.get('flags', ''), 'latest_print', 'split_adjusted' if split else '', 'polarity_flip' if flip else '') if x)
-            if recast and recast[1]: r['flags'] += ';' + recast[1]
+            if recast:   # the badge is the recast's own: a sum moved to a column that prints the total is no longer a sum
+                r['flags'] = ';'.join([x for x in r['flags'].split(';') if x != cell_rules.SECTION_SUM_BADGE] + ([recast[1]] if recast[1] else []))
             if flip: r['why'] += f"; polarity: the later filing reports {-new} on an element of the opposite sign; {dp} is positive (rules/polarity.csv), value normalised"
             if split: r['why'] += f"; split_adjusted: the later print differs from the own print {old} by a {split}-for-1 split ratio"
     # Dhairya wave 4A (RTX FY2016-19, recast for the Otis / Carrier spin): a year whose latest-print revenue differs from its own print by
@@ -490,6 +497,38 @@ def apply_latest_print(rows, compfacts, filings=(), only=None):
         for x in rows:
             if (x['cik'], str(x['period_end'])) == k and 'latest_print' in (x.get('flags') or '') and 'definition_change' not in x['flags']:
                 x['flags'] += ';definition_change'
+    return rows
+
+
+def _cf_face(f):
+    """(element -> (report, line), element -> own-column value, calc (parent, child) arcs) of one filing's cash-flow statement."""
+    pos, val = {}, {}
+    for x in (f.get('lines') or '').split('~'):
+        q = x.split('|')
+        if len(q) >= 9 and q[0] == 'CF' and q[3] not in pos:
+            pos[q[3]] = (int(q[1]), int(q[2]))
+            if q[8] not in ('', None): val[q[3]] = D(q[8])
+    arcs = {(q[1], q[2]) for q in (x.split('|') for x in (f.get('calc') or '').split('~')) if len(q) >= 4}
+    return pos, val, arcs
+
+
+def apply_own_section_totals(rows, filings):
+    """X228, the filing's own column: it prints continuing and discontinued and no total line (MRK FY2021 10-K R9: 13,122 and
+    987), so the section total is their sum. Runs before the latest print, which moves the cell to a later column that
+    prints both parts and keeps this sum when a later column lacks one."""
+    from scrooner_pipeline.mapper import cell_rules
+    faces = {f['a']: _cf_face(f) for f in filings}
+    for r in rows:
+        dp = r['data_point']
+        if dp not in cell_rules.SECTION_TOTALS or r.get('status') != 'mapped' or (r.get('column') or 'own') != 'own' or r['accession'] not in faces: continue
+        pos, val, arcs = faces[r['accession']]
+        total, cont, disc = cell_rules.SECTION_TOTALS[dp]
+        if not cell_rules.section_parts_printed(dp, pos, arcs) or cont not in val or disc not in val: continue
+        if not (r.get('nodes') or '').startswith(cont + '='): continue   # the served node is the continuing line: nothing else is widened
+        r.update(status='component_sum', value=val[cont] + val[disc], tags=f'{cont}+{disc}',
+                 nodes='; '.join(f"{t}={val[t]} [R{pos[t][0]}.htm:{pos[t][1]}]" for t in (cont, disc)),
+                 why=f"the cash-flow statement prints no total: continuing {val[cont]} plus discontinued {val[disc]} (X228)")
+        r['flags'] = ';'.join(x for x in (r.get('flags', ''), cell_rules.SECTION_SUM_BADGE) if x)
     return rows
 
 
@@ -3870,6 +3909,7 @@ if __name__ == '__main__':
     rows = apply_opex_combined_total_less_cor(rows, filings)   # X117
     rows = apply_bank_cash(rows, notefacts, compfacts, filings)
     rows = apply_lease_latest_print(rows, compfacts, filings)
+    rows = apply_own_section_totals(rows, filings)   # X228
     rows = apply_latest_print(rows, compfacts, filings)
     SPLITS = split_events(rows, filings, notefacts, compfacts)   # X142: from the latest-print pairs, before any later pass rewrites them
     rows = apply_amort_finer_print(rows, compfacts)   # X116

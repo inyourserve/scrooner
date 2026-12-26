@@ -139,3 +139,62 @@ def test_x231_an_investment_income_line_in_the_other_income_band_is_not_also_int
     ii = lambda: dict(base, data_point='interest_income', status='combined', value=None, flags='', nodes=f'{tag}=25000000 [R4.htm:10]')
     assert resolve_all.apply_combined_badged_lines([oie, ii()], [f])[1]['status'] == 'combined'
     assert resolve_all.apply_combined_badged_lines([ii()], [f])[0]['status'] == 'mapped'   # no band holds it: served as before
+
+
+def _cf(a, lines, calc=''):
+    """A filing's cash-flow face: lines = (tag, line, own value)."""
+    return dict(a=a, calc=calc, lines='~'.join(f'CF|9|{n}|{t}|0|0|role|label|{v}' for t, n, v in lines))
+
+
+def _section(dp, own, later_disc_line=48):
+    """MRK FY2021 (own 10-K 0000310158-22-000003 R9) and the latest column, 0001628280-24-006850 R9."""
+    total, cont, disc = cell_rules.SECTION_TOTALS[dp]
+    mk = lambda y, a: dict(cik='1', ticker='MRK', data_point=dp, period_end=f'{y}-12-31', accession=a, status='mapped', value=str(own[0]),
+                           tags=cont, nodes=f'{cont}={own[0]} [R9.htm:22]', column='own', flags='', why='')
+    rows = [mk(2021, 'OWN'), mk(2023, 'LATER')]
+    faces = [_cf('OWN', [(cont, 22, own[0]), (disc, 48, own[1])]), _cf('LATER', [(cont, 22, 1), (disc, later_disc_line, 0)])]
+    return rows, faces, total, cont, disc
+
+
+MRK_2021 = [('cfo', (13122000000, 987000000), 14109000000), ('cash_flow_investing', (-16421000000, -134000000), -16555000000)]
+
+
+@pytest.mark.parametrize('dp,own,total', MRK_2021)
+def test_mrk_fy2021_is_the_sum_from_the_latest_column_though_the_own_print_was_continuing(dp, own, total):
+    rows, faces, _, cont, disc = _section(dp, own)
+    comp = {'LATER': f'{cont}|4|{own[0]}|2021-12-31~{disc}|4|{own[1]}|2021-12-31'}
+    r = resolve_all.apply_latest_print(rows, comp, faces)[0]   # without the own-column pass: the latest column alone decides
+    assert r['value'] == D(total) and r['status'] == 'component_sum' and r['accession'] == 'LATER'
+    assert cell_rules.SECTION_SUM_BADGE in r['flags'].split(';')
+
+
+@pytest.mark.parametrize('dp,own,total', MRK_2021)
+def test_own_column_with_two_parts_and_no_total_is_their_sum_and_stays_when_the_latest_column_lacks_a_part(dp, own, total):
+    rows, faces, _, cont, disc = _section(dp, own)
+    out = resolve_all.apply_own_section_totals(rows, faces)
+    assert out[0]['value'] == D(total) and out[0]['accession'] == 'OWN' and cell_rules.SECTION_SUM_BADGE in out[0]['flags']
+    r = resolve_all.apply_latest_print(out, {'LATER': f'{cont}|4|{own[0]}|2021-12-31'}, faces)[0]
+    assert r['value'] == D(total) and r['accession'] == 'OWN'
+
+
+def test_a_later_column_that_prints_the_total_replaces_the_sum_and_its_badge():
+    rows, faces, total, cont, disc = _section('cfo', (13122000000, 987000000))
+    faces[1] = _cf('LATER', [(total, 22, 1)])
+    out = resolve_all.apply_own_section_totals(rows, faces)
+    r = resolve_all.apply_latest_print(out, {'LATER': f'{total}|4|14100000001|2021-12-31'}, faces)[0]
+    assert r['value'] == D(14100000001) and r['status'] == 'mapped' and cell_rules.SECTION_SUM_BADGE not in r['flags']
+
+
+def test_a_discontinued_line_already_inside_the_continuing_line_is_never_added():
+    total, cont, disc = cell_rules.SECTION_TOTALS['cfo']
+    ok = {cont: (9, 22), disc: (9, 48)}
+    assert cell_rules.section_parts_printed('cfo', ok, set())
+    assert not cell_rules.section_parts_printed('cfo', {cont: (9, 22), disc: (9, 20)}, set())   # above the total: inside it
+    assert not cell_rules.section_parts_printed('cfo', ok, {(cont, disc)})                      # its calc child
+    assert not cell_rules.section_parts_printed('cfo', {**ok, total: (9, 50)}, set())           # a total is printed
+    assert not cell_rules.section_parts_printed('cfo', {cont: (9, 22)}, set())                  # note fact only
+    rows, faces, _, cont, disc = _section('cfo', (13122000000, 987000000), later_disc_line=20)
+    faces[0] = _cf('OWN', [(disc, 20, 987000000), (cont, 22, 13122000000)])
+    out = resolve_all.apply_own_section_totals(rows, faces)
+    r = resolve_all.apply_latest_print(out, {'LATER': f'{cont}|4|13122000000|2021-12-31~{disc}|4|987000000|2021-12-31'}, faces)[0]
+    assert r['value'] == '13122000000'

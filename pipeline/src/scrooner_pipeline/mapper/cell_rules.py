@@ -793,15 +793,15 @@ def recast_parts(
     """The elements of the latest 10-K column that ARE the data point by our definition when the own element is not, with the
     badge the cell then carries (None: as printed). column_tags: elements with one value for the year in that column.
     later_tags: the elements the later filing itself resolves the data point with. None: no recast, the existing latest-print
-    cases decide. A section total the column does not print is continuing + discontinued, both from that column; with either
-    part missing the original filing's total stays (X140; MRK FY2019 cfo 8,884 + 4,556 = 13,440)."""
+    cases decide. A section total the column does not print is continuing + discontinued, both from that column, whatever
+    the own print was (MRK FY2019 8,884 + 4,556 = 13,440; FY2021 13,122 + 987 = 14,109); with either part missing the
+    original filing's total stays (X140). For a section total, column_tags holds the discontinued element only when
+    section_parts_printed."""
     if dp in SECTION_TOTALS:
         total, cont, disc = SECTION_TOTALS[dp]
-        if own_tag not in (total, cont):
-            return None
         if total in column_tags:
-            return ([total], None) if own_tag != total else None
-        if own_tag == total and cont in column_tags and disc in column_tags:
+            return ([total], None) if own_tag == cont else None
+        if cont in column_tags and disc in column_tags:
             return [cont, disc], SECTION_SUM_BADGE
         return None
     pair = RECAST_PAIRS.get(dp)
@@ -813,6 +813,18 @@ def recast_parts(
     if resolved and later not in set(later_tags):
         return None
     return [later], None
+
+
+def section_parts_printed(
+    dp: str, face_lines: dict[str, tuple[int, int]], calc_children: set[tuple[str, str]]
+) -> bool:
+    """X228: the cash-flow statement PRINTS continuing and discontinued as two parts and no total line. face_lines:
+    element -> (report, line) on that statement; calc_children: (parent, child) arcs. A discontinued line above the
+    continuing line, or a calc child of it, is already inside it (a total tagged 'continuing operations'): never added."""
+    total, cont, disc = SECTION_TOTALS[dp]
+    if total in face_lines or cont not in face_lines or disc not in face_lines:
+        return False
+    return face_lines[disc][0] == face_lines[cont][0] and face_lines[disc][1] > face_lines[cont][1] and (cont, disc) not in calc_children
 
 
 def finest_print(values: Iterable[Decimal]) -> Decimal | None:
