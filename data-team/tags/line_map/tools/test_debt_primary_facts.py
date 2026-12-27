@@ -722,7 +722,7 @@ def test_an_unproven_operating_element_line_holds():
 @pytest.mark.parametrize(('caption', 'yes'), [
     ('Long Term Payable associated to GM&P acquisition', True), ('Other long-term liabilities', True), ('Accrued liabilities', True),
     ('Due to related parties', True), ('Notes payable', False), ('Lease and other long-term liabilities', False),
-    ('Advances from Federal Home Loan Bank', False), ('Long-term debt', False),
+    ('Advances from Federal Home Loan Bank', False), ('FHLBNY advances', False), ('Long-term debt', False),
 ])
 def test_which_captions_are_not_borrowing_captions(caption, yes):
     line = dict(tag='X', lb=caption)

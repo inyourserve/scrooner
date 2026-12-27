@@ -433,7 +433,7 @@ def related_payable(l):
 # a loan inside ANY such line counts, on the same wording test)
 NONBORROWING_CAPTION = re.compile(r'(?i)(\bpayables?\b|\bdue to\b|\badvances?\b|\bowed to\b|\bliabilit\w+ (from|to|due to) (a )?related|\baccrued\b|\bother\b[\w ,\-]*\bliabilit|^\W*other long[- ]term\W*$)')
 NAMES_BORROWING = re.compile(r'(?i)\b(notes?|loans?|borrowings?|debts?|bonds?|debentures?|mortgages?|financ\w*|leases?|commercial paper|credit|facilit\w+|'
-                             r'securiti\w+|warehouse|fhlb|federal home loan|subordinated|repurchase|royalt\w+)\b')
+                             r'securiti\w+|warehouse|fhlb\w*|federal home loan|subordinated|repurchase|royalt\w+)\b')
 ACQUISITION_PAYABLE = re.compile(r'(?i)\bpayables?\b.*\b(acquisition|acuiqisition|seller|purchase|consideration)\b|\b(acquisition|seller|purchase|consideration)\b.*\bpayables?\b')
 
 
