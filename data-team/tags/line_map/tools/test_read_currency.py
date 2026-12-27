@@ -60,7 +60,8 @@ def test_run_checkpoints_and_merges_into_the_guard_file(tmp_path, monkeypatch):
 
     def one(c, agent, cache):
         seen.append(c['a'])
-        return dict(accession=c['a'], cik=c['cik'], status='established', printed=['CNY', 'USD'], quotes=['q'],
+        return dict(accession=c['a'], cik=c['cik'], group='held', majority='CNY', status='established',
+                    printed=['CNY', 'USD'], quotes=['q'],
                     statements=True, url='u')
 
     monkeypatch.setattr(read_captions, 'read_one', one)
@@ -72,3 +73,17 @@ def test_run_checkpoints_and_merges_into_the_guard_file(tmp_path, monkeypatch):
     read_currency.merge(str(out), str(tmp_path / 'p.csv'))
     with open(tmp_path / 'p.csv') as fh:
         assert list(csv.DictReader(fh)) == [dict(accession='a1', cik='1', status='established', printed='CNY|USD')]
+
+
+def test_a_control_filing_that_prints_another_currency_than_its_tags_is_reported(tmp_path, capsys):
+    done = tmp_path / 'done'
+    done.mkdir()
+    rows = [('a1', 'control', 'USD', ['CAD']), ('a2', 'control', 'USD', ['USD']), ('a3', 'held', 'USD', ['CAD'])]
+    for a, group, majority, printed in rows:
+        (done / f'{a}.json').write_text(json.dumps(dict(
+            accession=a, cik=a, group=group, majority=majority, status='established', printed=printed, quotes=[],
+            statements=True, url='u')))
+    read_currency.merge(str(tmp_path), str(tmp_path / 'p.csv'))
+    with open(tmp_path / 'p.csv.control.csv') as fh:
+        assert [r['accession'] for r in csv.DictReader(fh)] == ['a1']
+    assert '1 print another currency' in capsys.readouterr().out

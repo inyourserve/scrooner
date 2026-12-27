@@ -11,8 +11,10 @@ established, and the guard then does nothing.
 
 Usage: SEC_USER_AGENT=... python3 read_currency.py worklist.json i/N out_dir [max_hours]     (shards are 1/N .. N/N)
        python3 read_currency.py --merge out_dir printed_currency.csv                        (no network)
-worklist.json: [{cik, a}] (pipeline/scripts/printed_currency_worklist.py). A stopped or repeated shard continues where it was.
-The merged csv is what pipeline/src/scrooner_pipeline/common/printed_currency.csv holds; <out>.evidence.csv quotes each."""
+worklist.json: [{cik, a, group, majority}] (pipeline/scripts/printed_currency_worklist.py). A stopped or repeated shard continues where it was.
+The merged csv is what pipeline/src/scrooner_pipeline/common/printed_currency.csv holds; <out>.evidence.csv quotes each.
+<out>.control.csv lists the control group's filings whose printed currency is not their unit majority: each one says the
+read has to be widened."""
 import collections
 import csv
 import html as htmllib
@@ -153,7 +155,7 @@ def read_one(c, agent, cache):
             break   # a basis sentence with no headed statement yet: the statements may be in an annex (NXT)
     status, printed = decide(scans)
     quotes = [q for s in scans for q in s['quotes']][:6]
-    return dict(accession=c['a'], cik=c['cik'], status=status, printed=sorted(printed), quotes=quotes, url=url,
+    return dict(accession=c['a'], cik=c['cik'], group=c.get('group'), majority=c.get('majority'), status=status, printed=sorted(printed), quotes=quotes, url=url,
                 statements=any(s['statements'] for s in scans))
 
 
@@ -172,7 +174,16 @@ def merge(out_dir, out):
         w = csv.writer(fh)
         w.writerow(['accession', 'url', 'statements_found', 'quote'])
         w.writerows([r['accession'], r['url'], r['statements'], q] for r in rows for q in r['quotes'] or [''])
+    control = [r for r in rows if r.get('group') == 'control']
+    differs = [r for r in control if r['status'] == 'established' and r['majority'] not in r['printed']]
+    with open(out + '.control.csv', 'w', newline='') as fh:
+        w = csv.writer(fh)
+        w.writerow(['cik', 'accession', 'unit_majority', 'printed', 'url'])
+        w.writerows([r['cik'], r['accession'], r['majority'], '|'.join(r['printed']), r['url']] for r in differs)
+    unread = sum(r['status'] != 'established' for r in control)
     print(f"{len(rows)} filings, {sum(r['status'] == 'established' for r in rows)} established")
+    print(f"control: {len(control)} filings, {len(differs)} print another currency than their unit majority "
+          f"(CIKs {sorted(r['cik'] for r in differs)}), {unread} not established")
 
 
 if __name__ == '__main__':
