@@ -3,6 +3,7 @@ Design: data-team/tags/STRUCTURAL-MAPPING.md. Input: filings.json rows {cik, a, 
 A tag is only a hint that ranks nodes already holding a role; position on the face and the calc tree decide."""
 import json, re, sys, csv, collections
 from decimal import Decimal as D
+from scrooner_pipeline.common.print_rules import revenue_from_expense
 
 def parse(f):
     L = []
@@ -396,6 +397,9 @@ def resolve(f):
     if rev is not None:
         net = net_of_excise(is_, rev)
         if net is not None: gross, rev = rev, net
+    # X262: whichever path chose the line, revenue is never an expense element or a line the calc adds into an expense total
+    if rev is not None and revenue_from_expense(rev['tag'], {(p, c): w for p, grps in arcs.items() for ch in grps.values() for c, w in ch}):
+        rev = None
     if rev is None and bank_parts:
         put('revenue', 'component_sum', [dict(node(n, ''), st='IS') for n in bank_parts], sum(n['val'] for n in bank_parts), 'bank IS without a revenue total: net interest income + noninterest income')
     if rev is not None:
