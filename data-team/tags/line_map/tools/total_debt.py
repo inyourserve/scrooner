@@ -52,6 +52,18 @@ def _printed_signs():
 
 
 PRINTED_SIGN = _printed_signs()
+
+
+def _printed_captions():
+    """{(accession, tag): the caption the 10-K's primary document prints beside the line} (rules/printed_caption.csv, written
+    by face_caption.py; the XBRL label and the R viewer can say 'Long-term debt' where the face prints accrued insurance)."""
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'printed_caption.csv')
+    if not os.path.exists(p): return {}
+    with open(p) as fh:
+        return {(r['accession'], r['tag']): r['printed_caption'] for r in csv.DictReader(fh)}
+
+
+PRINTED_CAPTION = _printed_captions()
 # a liability for notes the company issued and owes their holders ('Payable to holders of structured notes', CIK 1848275). Dhairya
 # 2026-12-27: follow the filer's own classification, never the label alone. It is debt only when a borrowings caption, a debt
 # calculation or the filer's own debt total includes it; otherwise (there the holders bear the portfolio losses) it is held
@@ -601,7 +613,7 @@ def run(filings, vals, flloc):
         # utilities print a CAPITALIZATION section (equity, then long-term debt) before current liabilities (NEE): a standard
         # debt-role element after the first equity line is still debt; custom lines there are not taken (equity labels)
         region += [l for l in lines if l['ln'] >= e_ln and DEBT.match(l['tag']) and (not l['custom'] or LOANS_PAYABLE_LB.search(l['lb']))]
-        cand = []; cip_lines = []; holder_lines = []; payables = []; header = ''; vie_section = set(); unknown_od = []; od_payable = overdraft_in_payables(face(L, 'CF'))
+        cand = []; cip_lines = []; holder_lines = []; payables = []; header = ''; vie_section = set(); unknown_od = []; unread = []; od_payable = overdraft_in_payables(face(L, 'CF'))
         for l in region:
             if l['tag'].endswith('Abstract'): header = l['lb']
             elif l['val'] is None and not l['custom']: pass
@@ -655,7 +667,11 @@ def run(filings, vals, flloc):
         for l in region:
             if (a_ln < l['ln'] < liab_ln and structural_borrowing(l) and l not in cip_lines and l not in payables and l not in holder_lines
                     and l not in unknown_od and l['ln'] not in {x['ln'] for x, _ in cand}):
-                cand.append((l, f"{BY_PLACE} ('{l['lb']}')"))
+                printed = PRINTED_CAPTION.get((f['a'], l['tag']))
+                if printed is None:
+                    unread.append(l)
+                elif borrowing_caption(printed):
+                    cand.append((l, f"{BY_PLACE} ('{printed}')"))
         for l in region:
             if (a_ln < l['ln'] < liab_ln and not l['tag'].endswith(('Abstract', 'Member')) and vie_debt(l['lb'])
                     and l not in cip_lines and not REPO.match(l['tag']) and l['tag'] not in {x['tag'] for x, _ in cand}):
@@ -1095,6 +1111,12 @@ def run(filings, vals, flloc):
                                 tags='+'.join(l['tag'] for l in unsure), parts='; '.join(f"{l['tag']} [BS R{l['rep']}:{l['ln']} '{l['lb']}': bank or book overdraft not stated]" for l in unsure),
                                 r_pages='', value='', flags='overdraft_type_unknown', fl_loc=loc or ''))
                 continue
+            unsure = [l for l in unread if value_at(l)]
+            if unsure:
+                out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
+                                tags='+'.join(l['tag'] for l in unsure), parts='; '.join(f"{l['tag']} [BS R{l['rep']}:{l['ln']} XBRL label '{l['lb']}': printed caption not read]" for l in unsure),
+                                r_pages='', value='', flags='face_caption_not_read', fl_loc=loc or ''))
+                continue
             if repo_comb:
                 out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
                                 tags='+'.join(l['tag'] for l in repo_comb), parts='; '.join(f"{l['tag']} [BS R{l['rep']}:{l['ln']} holds fed funds purchased / repos with other borrowings]" for l in repo_comb),
@@ -1219,6 +1241,10 @@ def repo_parts(dimensioned, nodes, col, accession):
             answers.append({(d, printed[d]): g[d][0] for d in g if kind(d) and printed[d]})
         if not answers or len({sum(x for _, x in a) for a in answers}) != 1:
             unclear.append(t); continue
+        # a balance cannot be negative: Peoples' 'Other (a)' prints (4) for fed funds, discount window advances AND debt issuance
+        # costs, and the note splits none of it, so what is fed funds is not stated (PEBO FY2018)
+        if any(x < 0 for _, x in answers[0]):
+            unclear.append(f'{t} (the column taken out prints a negative balance: it mixes other items and its fed funds amount is not stated)'); continue
         for (debt, x), pairs in sorted(answers[0].items()):
             less.append((f"{'-' if x > 0 else ''}{base}[{','.join(f'{a}={m}' for a, m in pairs)}]", -x, loc_,
                          f'{EXCLUDED[kind(debt)]} the debt note itemizes inside the line'))
@@ -1234,9 +1260,14 @@ STRUCT_BORROWING_LB = re.compile(
     r'([\s,\-\u2013\u2014]*(net( of [\w ]+)?|(current|non[- ]?current|long[- ]?term)( portion)?))?$')
 
 
+def borrowing_caption(caption):
+    lb = ' '.join(PARENS.sub(' ', LABEL_NOISE.sub(' ', NOTE_REF_LB.sub(' ', caption))).split()).strip(' :,-\u2013\u2014')   # ENSG 'Long-term debt—less current maturities'
+    return bool(STRUCT_BORROWING_LB.match(lb))
+
+
 def structural_borrowing(l):
-    lb = ' '.join(PARENS.sub(' ', LABEL_NOISE.sub(' ', NOTE_REF_LB.sub(' ', l['lb']))).split()).strip(' :,')
-    return bool(STRUCT_BORROWING_LB.match(lb) and l['val'] is not None and l['prole'] != 'totalLabel'
+    """A line whose XBRL label names a borrowing: the lines whose PRINTED caption is then read; the label alone claims nothing."""
+    return bool(borrowing_caption(l['lb']) and l['val'] is not None and l['prole'] != 'totalLabel'
                 and not l['tag'].endswith(('Abstract', 'Member')) and not REPO.match(l['tag']))
 
 
