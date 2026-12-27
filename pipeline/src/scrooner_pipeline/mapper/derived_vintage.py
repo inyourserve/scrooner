@@ -607,6 +607,36 @@ def _continuing_proofs(column: Column, rolls: list[Decimal], face: bool) -> list
     return found
 
 
+def _difference_on_the_roll(
+    hit: Printed, balances: dict, filed: dict, start: date, end: date
+) -> Printed:
+    """A period taken as one year-to-date figure less another is a sum we add up: where the period's own ending and
+    beginning cash are stated (each by the latest filing stating it), it serves only when it is exactly their
+    difference."""
+
+    def stated(day: date) -> dict[str, Decimal]:
+        found: dict[str, Decimal] = {}
+        for f in sorted((f for f, d in balances if d == day), key=filed.__getitem__):
+            found.update({t: v for t, (v, _) in balances[(f, day)].items()})
+        return found
+
+    opening: dict[str, Decimal] = {}
+    for back in (1, 0, 2, 3):
+        for tag, v in stated(start - timedelta(days=back)).items():
+            opening.setdefault(tag, v)
+    closing = stated(end)
+    rolls = [
+        closing[t] - opening[t]
+        for t in closing
+        if t in opening and t in CASH_BALANCE_TAGS
+    ]
+    value = hit.value
+    if value is None or not rolls or value in rolls:
+        return hit
+    near = any(_within_a_unit(value, r, [value]) for r in rolls)
+    return Printed(None, TIE_MISS_CODE if near else UNTIED_CODE, None, None)
+
+
 def net_change_from_facts(
     facts: list[tuple], start: date, end: date, summed: Decimal
 ) -> tuple[Decimal | None, str | None]:
@@ -1062,6 +1092,8 @@ def net_change_gated(
                         year.value - nine.value, year.code or nine.code, None, None
                     )
                 gated = (s, end) in gates and prior in gates
+                if gated and hit.value is not None:
+                    hit = _difference_on_the_roll(hit, balances, filed, start, end)
                 break
     if hit is not None:
         if hit.value is None:
@@ -1123,9 +1155,10 @@ def net_change_gated(
             for v in [Decimal(0), *added]:
                 if summed + disc[0] + v in roll:
                     return summed + disc[0] + v, None, True
-        # an earlier filing's column that ties exactly, where the latest one does not (JFIL FY2016)
-        if not unsure:
-            fx_now = [v for t, (v, _, _) in column.items() if t.startswith(FX_PREFIX)]
+        fx_now = [v for t, (v, _, _) in column.items() if t.startswith(FX_PREFIX)]
+        # an earlier filing's column that ties exactly, where the latest one prints the same sections and only its
+        # balances miss (JFIL FY2016)
+        if not unsure and _section_sum(column) == summed:
             for g, older in ordered[index + 1 :]:
                 amounts = [
                     v

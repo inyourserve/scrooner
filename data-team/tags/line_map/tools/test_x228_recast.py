@@ -1454,3 +1454,27 @@ def test_a_finer_sum_of_an_earlier_filing_replaces_the_print_only_on_an_exact_ti
     """An earlier filing's line plus FX (17,032)K is finer than the latest (17.0)M but is not its cash roll."""
     older = [([(_EXCL_R, -17030000), (_FX_R, -2000)], 115917000, 98885000)]
     assert _gate([(_INCL_R, -17000000)], 115900000, 98900000, -17000000, older=older) == (D(-17000000), None)
+
+
+@pytest.mark.parametrize('nine_months_end,want', [
+    (130000000, (D(20000000), None)),        # 50 less 30 is 150 less 130: exact
+    (131000000, _MISS),                      # one unit off: a difference we take is never rounded onto the roll
+    (125000000, _UNTIED),
+])
+def test_a_quarter_taken_as_a_difference_serves_only_on_an_exact_tie_with_its_own_balances(nine_months_end, want):
+    o, y, nine, q, end = date(2015, 12, 31), date(2016, 1, 1), date(2016, 9, 30), date(2016, 10, 1), date(2016, 12, 31)
+    facts = [_row(CHG, y, end, 50000000, 2), _row(_AC, o, o, 100000000, 2), _row(_AC, end, end, 150000000, 2),
+             _row(CHG, y, nine, 30000000, 1), _row(_AC, o, o, 100000000, 1), _row(_AC, nine, nine, nine_months_end, 1)]
+    # the nine months tie their own column only when their ending cash says 30
+    facts[-1] = _row(_AC, nine, nine, 130000000, 1)
+    facts.append(_row(_AC, nine, nine, nine_months_end, 3))
+    assert derived_vintage.net_change(end, q, D(20000000), derived_vintage.Source(), facts, 'Q4') == want
+
+
+def test_an_earlier_filing_is_no_fallback_when_the_latest_column_restated_its_sections():
+    y, end, o = date(2016, 1, 1), date(2016, 3, 31), date(2015, 12, 31)
+    facts = [_row(TOT['cfo'], y, end, -2831, 1), _row(TOT['cash_flow_investing'], y, end, 0, 1),
+             _row(TOT['cash_flow_financing'], y, end, 0, 1), _row(_AC, o, o, 10000, 1), _row(_AC, end, end, 7169, 1),
+             _row(TOT['cfo'], y, end, -755, 2), _row(TOT['cash_flow_investing'], y, end, 0, 2),
+             _row(TOT['cash_flow_financing'], y, end, 0, 2), _row(_AC, o, o, 8000, 2), _row(_AC, end, end, 7169, 2)]
+    assert derived_vintage.net_change(end, y, D(-2831), derived_vintage.Source(), facts, 'Q1')[0] is None
