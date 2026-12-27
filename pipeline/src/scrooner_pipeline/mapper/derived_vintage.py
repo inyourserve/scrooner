@@ -1437,6 +1437,12 @@ def _without_cash_tagged_as_fx(facts: list[tuple]) -> list[tuple]:
         for key, column in sections.items()
         if len(column) >= 2
     }
+    lines = {
+        (f, start, end)
+        for tag, start, end, v, f, *_ in facts
+        if tag in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS and v is not None
+    }
+    totals = {key: v for key, v in totals.items() if key not in lines}
     kept = [
         r
         for r in facts
@@ -1642,8 +1648,12 @@ class _Cash:
         merged company's calendar year), and the value is not the difference on that basis. A value the latest filing's
         own column for the period gives is never held here (a trailing-twelve-month column is no new calendar)."""
         own = self.columns.get((start, end), {})
-        if own and value in self._flows(own[max(own, key=self.filed.__getitem__)]):
-            return False
+        stating = [f for f in own if self._flows(own[f])]
+        if stating:
+            flows = self._flows(own[max(stating, key=self.filed.__getitem__)])
+            unit = _scale(flows)
+            if any(abs(value - x) <= unit for x in flows):
+                return False
         by_start: dict[date, tuple] = {}
         for (s, e), filings in self.columns.items():
             if e == end and s < start:

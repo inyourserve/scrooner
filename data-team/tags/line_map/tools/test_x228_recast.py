@@ -1857,3 +1857,21 @@ def test_x274_a_later_annual_filing_on_another_first_day_does_not_hold_the_quart
     facts = _col(y, cut, 1, [(_INCL_R, 171814)], 163439, 335253) + _col(y, end, 2, [(_INCL_R, 793047)], 163439, 956486)
     facts += _col(start, end, 2, [(TOT['cfo'], 1496630)]) + _col(date(2022, 7, 1), end, 5, [(_INCL_R, 836046)], 63521, 899567)
     assert derived_vintage._x274(facts, start, end, None, 'net_change_does_not_tie_cash_roll') == (D(621233), None)
+
+
+def test_x274_an_fx_figure_beside_a_printed_net_change_line_is_left_alone():
+    y, end = date(2019, 1, 1), date(2019, 12, 31)
+    facts = [_row(TOT['cfo'], y, end, -39870), _row(TOT['cash_flow_financing'], y, end, 39532), _row(_FX_R, y, end, -338),
+             _row(_INCL_R, y, end, 594)]
+    assert derived_vintage._without_cash_tagged_as_fx(facts) == facts
+
+
+def test_x274_a_rounded_latest_quarter_column_shields_the_figure_from_the_fiscal_year_guard():
+    """2399 and 3606: the quarter's own column gives the figure (to its rounding); a later year-to-date calendar beside
+    it does not hold it."""
+    start, end = date(2016, 7, 1), date(2016, 9, 30)
+    facts = _col(date(2016, 1, 1), end, 3, [(_INCL_R, 1823000)], 4350000, 6173000)
+    facts += _col(date(2016, 4, 1), end, 2, [(_INCL_R, 3528627)], 2643937, 6172564)
+    facts += _col(date(2016, 4, 1), date(2016, 6, 30), 2, [(_INCL_R, 5329500)], 2643937, 7973437)
+    facts += _col(start, end, 4, [(_INCL_R, -1800000)]) + _col(start, end, 5, [(_FX_R, -172635)])
+    assert derived_vintage._Cash(facts).superseded_calendar(D(-1800873), start, end) is False
