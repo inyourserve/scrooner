@@ -9,6 +9,8 @@ import json, os, subprocess, sys
 from datetime import date
 from decimal import Decimal as D
 
+import random
+
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1024,6 +1026,163 @@ def test_the_balance_sheet_cash_decides_when_the_face_balances_tie_no_reading():
     assert derived_vintage.net_change(end, y, D(338184), derived_vintage.Source(), facts, 'FY') == (D(338184), None)
 
 
+# ---- exact before rounding, printed before built up (verify-5) ----
+def test_qsr_a_built_up_figure_never_serves_when_the_column_prints_one():
+    """QSR FY2025, 0001618756-26-000017 R10: the change (171)M ties cash 1,334 to 1,163."""
+    assert _gate([(_INCL_R, -171000000), (_FX_R, 16000000)], 1334000000, 1163000000, -40000000) == (D(-171000000), None)
+    # printed within one unit beats a built-up figure that ties exactly, on a line that includes FX
+    assert _gate([(_INCL_R, -171000000), (_FX_R, 1000000)], 1334000000, 1164000000, -171000000) == (D(-171000000), None)
+    # the same column on the excluding-FX element: (171) is before FX, the change is (170)
+    assert _gate([(_EXCL_R, -171000000), (_FX_R, 1000000)], 1334000000, 1164000000, -171000000) == (D(-170000000), None)
+    # and a built-up figure one unit off never serves
+    assert _gate([(_INCL_R, -105000000), (_FX_R, 16000000)], 1334000000, 1246000000, -105000000) == _UNTIED
+
+
+# ---- a line before FX is never the change beside an FX figure (tie verify) ----
+@pytest.mark.parametrize('lines,begin,end_cash,summed,want', [
+    # YOU FY2023, 0001856314-24-000023 R8 (thousands): (6,482) before FX (1); cash 68,884 to 62,401
+    ([(_EXCL_R, -6482000), (_FX_R, -1000)], 68884000, 62401000, -6482000, -6483000),
+    # CLF FY2024, 0000764065-25-000058 R7 (millions): (137) before FX (1); cash 198 to 60
+    ([(_EXCL_R, -137000000), (_FX_R, -1000000)], 198000000, 60000000, -137000000, -138000000),
+    # the generic element equal to its sections is that same line
+    ([(CHG, -137000000), (_FX_R, -1000000), (TOT['cfo'], 105000000), (TOT['cash_flow_investing'], -1000000000),
+      (TOT['cash_flow_financing'], 758000000)], 198000000, 60000000, -137000000, -138000000),
+    # line plus FX one unit from the roll still ties; the line two units off does not
+    ([(_EXCL_R, -137000000), (_FX_R, -1000000)], 198000000, 59000000, -137000000, -138000000),
+    # the line ties exactly and line plus FX one unit off: still never the line alone
+    ([(_EXCL_R, -137000000), (_FX_R, -1000000)], 198000000, 61000000, -137000000, -138000000),
+    # KD FY2020 type: the including-FX line (13) stands one unit from the roll (12) with FX 1
+    ([(_INCL_R, -13000000), (_FX_R, 1000000)], 50000000, 38000000, -14000000, -13000000),
+    # POST type: the excluding-named line already includes FX (no sum with FX ties)
+    ([(_EXCL_R, 378100000), (_FX_R, 33300000)], 1000000000, 1378100000, 344800000, 378100000),
+])
+def test_a_line_before_fx_is_never_served_alone_beside_an_fx_figure(lines, begin, end_cash, summed, want):
+    assert _gate(lines, begin, end_cash, summed) == (D(want), None)
+
+
+def test_an_excluding_element_that_is_the_sections_plus_fx_includes_fx():
+    """RMR FY2017, 0001644378-19-000036 R6 (thousands): sections 42,808, FX (1), the excluding-named line 42,807,
+    cash 65,833 to 108,640."""
+    lines = [(_EXCL_R, 42807000), (_FX_R, -1000), (TOT['cfo'], 125936000), (TOT['cash_flow_investing'], -12829000),
+             (TOT['cash_flow_financing'], -70299000)]
+    assert _gate(lines, 65833000, 108640000, 42808000) == (D(42807000), None)
+
+
+@pytest.mark.parametrize('below,want', [
+    # APOG FY2020, 0000006845-22-000010 R6 (thousands): the including-tagged (14,290) is the sections and stands above
+    # the FX line 1; cash 29,241 to 14,952
+    (True, -14289000),
+    # KD / SERV layout: the FX line stands above the net change, which includes it; the printed figure is served
+    (False, -14290000),
+])
+def test_an_including_element_printed_above_the_fx_line_is_before_fx(below, want):
+    y, end, o = date(2019, 3, 3), date(2020, 2, 29), date(2019, 3, 2)
+    row = lambda t, s, e, v: (t, s, e, D(v), 2, True, True, True, 2)
+    facts = derived_vintage.CashFacts([row(_INCL_R, y, end, -14290000), row(_FX_R, y, end, 1000), row(_BAL, o, o, 29241000),
+                                       row(_BAL, end, end, 14952000), row(TOT['cfo'], y, end, 107262000),
+                                       row(TOT['cash_flow_investing'], y, end, -47038000),
+                                       row(TOT['cash_flow_financing'], y, end, -74514000)])
+    facts.fx_below = frozenset({(2, _INCL_R)} if below else ())
+    assert derived_vintage.net_change(end, y, D(-14290000), derived_vintage.Source(), facts, 'FY') == (D(want), None)
+
+
+def test_sections_plus_fx_does_not_move_the_fx_into_a_line_that_does_not_tie_the_roll():
+    """A before-FX line (99) that is the sections (100) plus FX (1) by rounding only: the roll is (98), line plus FX."""
+    lines = [(_EXCL_R, 99000000), (_FX_R, -1000000), (TOT['cfo'], 100000000), (TOT['cash_flow_investing'], 0),
+             (TOT['cash_flow_financing'], 0)]
+    assert _gate(lines, 100000000, 198000000, 100000000) == (D(98000000), None)
+
+
+def test_a_line_before_fx_that_only_rounds_to_the_roll_does_not_stand_alone():
+    """(137) before FX (5), roll (138): line plus FX is (142), and the line by itself only rounds to the roll."""
+    assert _gate([(_EXCL_R, -137000000), (_FX_R, -5000000)], 198000000, 60000000, -137000000) == _UNTIED
+
+
+_AMB = (None, 'ambiguous_element_values')
+
+
+def _qsr(*older):
+    """The same element holds (171), 66 and (105) in the latest column; older: extra rows."""
+    y, end, o = date(2025, 1, 1), date(2025, 12, 31), date(2024, 12, 31)
+    row = lambda t, s, e, v, f: (t, s, e, D(v), f, True, True, True, f)
+    facts = [row(_INCL_R, y, end, v, 2) for v in (-171000000, 66000000, -105000000)]
+    facts += [row(_BAL, o, o, 1334000000, 2), row(_BAL, end, end, 1163000000, 2)]
+    return y, end, facts + [row(_INCL_R, y, end, v, f) for f, v in older]
+
+
+def _all_orders(facts, run):
+    """run() on several orders of the same facts: one and the same answer."""
+    shuffled = [list(facts), list(reversed(facts))]
+    for seed in range(40):
+        rows = list(facts)
+        random.Random(seed).shuffle(rows)
+        shuffled.append(rows)
+    answers = {run(rows) for rows in shuffled}
+    assert len(answers) == 1, answers
+    return answers.pop()
+
+
+def test_several_figures_under_one_element_are_chosen_by_the_cited_line_then_the_latest_print_else_held():
+    none = derived_vintage.Source()
+    y, end, facts = _qsr()
+    ask = lambda source: lambda rows: derived_vintage.net_change(end, y, D(-40000000), source, rows, 'FY')
+    assert _all_orders(facts, ask(none)) == _AMB
+    cited = derived_vintage.Source(printed={end: (D(-171000000), D(-40000000), 'R10.htm:30@a')})
+    assert _all_orders(facts, ask(cited)) == (D(-171000000), derived_vintage.CITED_BADGE + 'R10.htm:30@a')
+    # an older column that holds several takes the figure the latest filing states
+    later = [(_INCL_R, y, end, D(-171000000), 3, True, True, True, 3), (_BAL, date(2024, 12, 31), date(2024, 12, 31), D(1334000000), 3, True, True, True, 3),
+             (_BAL, end, end, D(1163000000), 3, True, True, True, 3)]
+    assert _all_orders(facts + later, ask(none)) == (D(-171000000), None)
+    # and its authoritative copy of that figure backs the latest print
+    unbacked = [(*r[:5], False, *r[6:]) if r[0] == _INCL_R else r for r in later]
+    assert _all_orders(facts + unbacked, ask(none)) == (D(-171000000), None)
+
+
+def test_two_figures_of_an_fx_or_balance_element_never_depend_on_the_order():
+    y, end, o = date(2016, 1, 1), date(2016, 12, 31), date(2015, 12, 31)
+    none = derived_vintage.Source()
+    row = lambda t, s, e, v: (t, s, e, D(v), 1, True, True, True, 1)
+    ask = lambda rows: derived_vintage.net_change(end, y, D(50000000), none, rows, 'FY')
+    balances = [row(_BAL, o, o, 100000000), row(_BAL, end, end, 143000000)]
+    two_fx = [row(_FX_R, y, end, -7000000), row(_FX_R, y, end, -2000000)]
+    # a printed figure that ties needs no FX figure; a built-up one would: held
+    assert _all_orders([row(CHG, y, end, 43000000), *two_fx, *balances], ask) == (D(43000000), None)
+    assert _all_orders([row(CHG, y, end, 50000000), *two_fx, *balances], ask) == _AMB
+    two_ends = [row(CHG, y, end, 43000000), *balances, row(_BAL, end, end, 90000000)]
+    assert _all_orders(two_ends, ask) == _AMB
+
+
+def test_one_unit_of_rounding_serves_and_records_its_margin():
+    y, end, o = date(2016, 1, 1), date(2016, 12, 31), date(2015, 12, 31)
+    facts = [(CHG, y, end, D(43000000), 1, True, True, True, 1), (_BAL, o, o, D(100000000), 1, True, True, True, 1),
+             (_BAL, end, end, D(144000000), 1, True, True, True, 1)]
+    margins = []
+    got = derived_vintage.net_change(end, y, D(43000000), derived_vintage.Source(), facts, 'FY', margins)
+    assert got == (D(43000000), None) and margins == [D(1000000)]
+
+
+def test_one_and_a_half_units_is_not_a_tie():
+    assert _gate([(CHG, 4000000)], 100000000, 105500000, 4000000) == _UNTIED   # 1.5 units of the coarser figure
+    assert _gate([(CHG, 43000000)], 100000000, 145000000, 43000000) == _UNTIED   # two units
+    assert not cell_rules.ties(D(4000000), D(5500000), D(1000000))   # 1.5 units of the printed precision
+    assert not cell_rules.ties(D(4000000), D(5500000))
+    assert cell_rules.ties(D(4000000), D(5000000))
+
+
+def test_without_a_line_the_sum_of_the_sections_ties_exactly_or_not_at_all():
+    y, end, o = date(2016, 1, 1), date(2016, 12, 31), date(2015, 12, 31)
+    facts = [(TOT['cfo'], y, end, D(1), 1, True, True, True, 1), (_BAL, o, o, D(100000000), 1, True, True, True, 1),
+             (_BAL, end, end, D(144000000), 1, True, True, True, 1)]
+    none = derived_vintage.Source()
+    assert derived_vintage.net_change(end, y, D(44000000), none, facts, 'FY') == (D(44000000), None)
+    assert derived_vintage.net_change(end, y, D(43000000), none, facts, 'FY') == _UNTIED
+
+
+def test_the_balances_set_the_printed_precision():
+    """A line and a roll in whole millions beside balances in tenths: one million apart is ten units, not a tie."""
+    assert _gate([(CHG, 4000000)], 100100000, 105100000, 4000000) == _UNTIED
+
+
 # ---- readings tried when nothing plainer ties (verify-4) ----
 _AC = 'CashAndCashEquivalentsAtCarryingValue'
 _TOTAL_CASH = 'CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents'
@@ -1049,7 +1208,9 @@ def test_discontinued_operations_beside_a_continuing_figure_complete_the_net_cha
     CCI FY2015 0001051470-18-000082 R5: the same with no net-change element, the sections being continuing only."""
     y, end, o = date(2025, 1, 1), date(2025, 12, 31), date(2024, 12, 31)
     facts = [_row(_DISC, y, end, 408141), _row(_TOTAL_CASH, o, o, 227766), _row(_TOTAL_CASH, end, end, 54066)]
-    facts += [_row(line_tag, y, end, -581841)] if line_tag else [_row(TOT['cfo'], y, end, -581841)]
+    facts += [_row(line_tag, y, end, -581841)] if line_tag else []
+    # the three sections are continuing only: they add to the line, so the discontinued figure is not inside it
+    facts += [_row(TOT['cfo'], y, end, -581841), _row(TOT['cash_flow_investing'], y, end, 0), _row(TOT['cash_flow_financing'], y, end, 0)]
     got = derived_vintage.net_change(end, y, D(-581841), derived_vintage.Source(), facts, 'FY')
     assert got == (D(-173700), None)
     no_copy = [(*r[:5], False, *r[6:]) if r[0] == _DISC else r for r in facts]   # no authoritative copy: not served
@@ -1086,3 +1247,88 @@ def test_cnc_a_held_for_sale_reclass_row_stays_undecided():
              _row(_AC, o, o, 14063), _row('RestrictedCashAndCashEquivalents', o, o, 93),   # the parts of 14,156
              _row('CashAndCashEquivalentsAtCarryingValueHeldForSale', end, end, 138)]
     assert derived_vintage.net_change(end, y, D(3939), derived_vintage.Source(), facts, 'FY') == _UNTIED
+
+
+# ---- verify-5: a built-up figure, an older filing that contradicts itself, a bridge line ----
+_DISC_PARTS = [f'CashProvidedByUsedIn{k}ActivitiesDiscontinuedOperations' for k in ('Operating', 'Investing', 'Financing')]
+_HFS = 'DisposalGroupIncludingDiscontinuedOperationCashAndCashEquivalents'
+
+
+def _qsr_twin(sections, discontinued, line, fx, begin, end_cash):
+    y, end, o = date(2025, 1, 1), date(2025, 12, 31), date(2024, 12, 31)
+    facts = [_row(TOT[d], y, end, v) for d, v in zip(SEC3, sections)]
+    facts += [_row(t, y, end, v) for t, v in zip(_DISC_PARTS, discontinued)]
+    facts += [_row(_INCL_R, y, end, line), _row(_FX_R, y, end, fx), _row(_AC, o, o, begin), _row(_AC, end, end, end_cash)]
+    return derived_vintage.net_change(end, y, D(sum(sections)), derived_vintage.Source(), facts, 'FY')
+
+
+@pytest.mark.parametrize('accession', ['0001618756-26-000017 (QSR)', '0001618755-26-000009 (QSP)'])
+def test_qsr_qsp_a_line_that_already_holds_discontinued_and_fx_gets_neither_again(accession):
+    """R10: (105) is the line, (171) the total printed below it, which core.fact does not hold; -105 + 16 - 81 = -170 is one
+    unit from the roll and is no figure of the filing: held."""
+    got = _qsr_twin((1714000000, -318000000, -1436000000), (0, -81000000, 0), -105000000, 16000000,
+                    1334000000, 1163000000)
+    assert got == _UNTIED
+
+
+def test_a_discontinued_figure_is_added_exactly_or_not_at_all():
+    """A continuing figure (its sections add to it) plus discontinued ties exactly, never within one unit."""
+    assert _qsr_twin((-105000000, 0, 0), (0, -66000000, 0), -105000000, 0, 1334000000, 1163000000) == (D(-171000000), None)
+    assert _qsr_twin((-105000000, 0, 0), (0, -65000000, 0), -105000000, 0, 1334000000, 1163000000) == _UNTIED
+    # the same figure on a line the sections do not make: it may hold the discontinued already
+    assert _qsr_twin((-100000000, 0, 0), (0, -66000000, 0), -105000000, 0, 1334000000, 1163000000) == _UNTIED
+
+
+_KAYS_Y = date(2016, 1, 1), date(2016, 12, 31), date(2015, 12, 31)
+
+
+def _kays(older_end, older_carrying, later_end, older_tag=_AC):
+    y, end, o = _KAYS_Y
+    line = -32466
+    older_begin = older_end - line
+    facts = [_row(CHG, y, end, line, 1), _row(older_tag, o, o, older_begin, 1), _row(older_tag, end, end, older_end, 1)]
+    if older_carrying is not None and older_tag != _AC:
+        facts.append(_row(_AC, end, end, older_carrying, 1))
+    facts += [_row(CHG, y, end, line, 2), _row(_AC, o, o, later_end, 2), _row(_AC, end, end, later_end, 2)]
+    return derived_vintage.net_change(end, y, D(line), derived_vintage.Source(), facts, 'FY')
+
+
+def test_kays_an_older_filing_whose_cash_flow_contradicts_its_balance_sheet_is_no_fallback():
+    """KAYS FY2016, 0000721748-17-000257: R6 ends at 91,441 (element Cash), R2 shows 306,884, as every later filing does."""
+    assert _kays(91441, 306884, 306884, older_tag='Cash') == _UNTIED
+    # its own balance sheet agrees but the later filings state another cash for the date
+    assert _kays(91441, None, 306884) == _UNTIED
+    # its cash flow disagrees with its own balance sheet alone
+    assert _kays(91441, 306884, 91441, older_tag='Cash') == _UNTIED
+    # both agree: the fallback stands
+    assert _kays(91441, None, 91441) == (D(-32466), derived_vintage.EARLIER_BADGE)
+
+
+@pytest.mark.parametrize('facts_of,want', [
+    # CAG FY2015, 0001628280-17-007184 R8: held-for-sale cash added at the beginning, taken off at the end
+    ('cag', 0),
+    # MRK FY2020, 0001628280-23-005061 R9: (1,769), "Less: cash related to discontinued operations 12" at the end
+    ('mrk', -1769000000),
+    # DVA FY2015, 0000927066-18-000030 R6: 533,875, less discontinued 25,855
+    ('dva', 533875000),
+])
+def test_a_figure_the_latest_column_ties_through_a_printed_line_is_badged_as_that(facts_of, want):
+    y, end, o = date(2020, 1, 1), date(2020, 12, 31), date(2019, 12, 31)
+    begin, close, extra, older_begin, older_end = {
+        'cag': (92500000, 134100000, [(_HFS, o, 90600000), (_HFS, end, 49000000)], 183100000, 183100000),
+        'mrk': (9934000000, 8153000000, [(_HFS, end, 12000000)], 9934000000, 8165000000),
+        'dva': (736897000, 1244917000, [(_DISC, end, 25855000)], 965241000, 1499116000),
+    }[facts_of]
+    facts = [_row(CHG, y, end, want, 1), _row(_AC, o, o, older_begin, 1), _row(_AC, end, end, older_end, 1),
+             _row(CHG, y, end, want, 2), _row(_AC, o, o, begin, 2), _row(_AC, end, end, close, 2)]
+    facts += [_row(t, o if d == o else (y if t == _DISC else d), d, v, 2) for t, d, v in extra]
+    got = derived_vintage.net_change(end, y, D(want), derived_vintage.Source(), facts, 'FY')
+    assert got == (D(want), derived_vintage.BRIDGE_BADGE)
+
+
+def test_a_roll_added_up_from_parts_is_matched_exactly():
+    """DJCO's shape with the restricted part one unit off: nothing rounds onto a beginning balance we add up."""
+    y, end, o = date(2024, 10, 1), date(2025, 9, 30), date(2024, 9, 30)
+    facts = [_row(_INCL_R, y, end, 7661000), _row(_AC, o, o, 12986000), _row('RestrictedCashAndCashEquivalents', o, o, 2192000),
+             _row(_TOTAL_CASH, end, end, 22838000)]
+    assert derived_vintage.net_change(end, y, D(7661000), derived_vintage.Source(), facts, 'FY')[0] is None
