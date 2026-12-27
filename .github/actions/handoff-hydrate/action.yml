@@ -29,6 +29,19 @@ runs:
         SUPABASE_SERVICE_ROLE_KEY: ${{ inputs.supabase-key }}
         SETS: ${{ inputs.sets }}
       run: python3 pipeline/src/scrooner_pipeline/common/handoff.py hydrate $SETS
+    # the machine-read balance sheet captions total_debt loads (tools/caption_store.py): Storage, checked against the
+    # committed sha256, cached by the manifest so a job downloads them once per published read
+    - if: hashFiles('data-team/tags/line_map/rules/printed_caption_read.manifest.json') != ''
+      uses: actions/cache@v4
+      with:
+        path: data-team/tags/line_map/rules/printed_caption_read.csv.gz
+        key: captions-${{ hashFiles('data-team/tags/line_map/rules/printed_caption_read.manifest.json') }}
+    - if: hashFiles('data-team/tags/line_map/rules/printed_caption_read.manifest.json') != ''
+      shell: bash
+      env:
+        SUPABASE_URL: ${{ inputs.supabase-url }}
+        SUPABASE_SERVICE_ROLE_KEY: ${{ inputs.supabase-key }}
+      run: python3 data-team/tags/line_map/tools/caption_store.py fetch
     - if: hashFiles('data-team/strategy/handoff/**') != '' && steps.cas.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:

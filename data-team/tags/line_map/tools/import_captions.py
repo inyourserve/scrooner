@@ -111,7 +111,7 @@ def main(argv):
         print('written', out)
         read_at = sorted(os.path.getmtime(os.path.join(d, 'done', a)) for d in argv[1:] for a in os.listdir(os.path.join(d, 'done')))
         utc = lambda t: datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
-        window = dict(filings_held=len(held), filings_read=done, read_from=utc(read_at[0]), read_to=utc(read_at[-1]))
+        window = dict(filings_held=len(held), filings_read=done, filings_not_read=sorted(pending), read_from=utc(read_at[0]), read_to=utc(read_at[-1]))
         caption_store.write_manifest(window, out, manifest)
     return new
 

@@ -1,0 +1,17 @@
+{
+ "bucket": "fsn-notes",
+ "object": "captions/7dba902ac822/printed_caption_read.csv.gz",
+ "read_window": {
+  "filings_held": 11746,
+  "filings_not_read": [
+   "0001061630-25-000024",
+   "0001581068-22-000012",
+   "0001628280-16-011920"
+  ],
+  "filings_read": 11743,
+  "read_from": "2026-12-27T06:01Z",
+  "read_to": "2026-12-27T11:29Z"
+ },
+ "rows": 206179,
+ "sha256": "7dba902ac822b7ddc59746aebb1ab2fb3fcfd25e58b86eb2c9c4398fd97724d7"
+}

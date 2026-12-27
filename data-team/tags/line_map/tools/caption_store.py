@@ -3,7 +3,7 @@
 rules/printed_caption_read.manifest.json names the object (bucket, path), its sha256, row count and read window.
 
     python caption_store.py upload   # after import_captions --write; a new object path, never an overwrite
-    python caption_store.py fetch    # download to rules/; fails when the sha256 is not the manifest's
+    python caption_store.py fetch    # into rules/ when missing; fails when the sha256 is not the manifest's
 
 The object path carries the sha256, beside the FSN extract objects in the same bucket (<prefix>/<set>/<file>)."""
 import csv
@@ -11,7 +11,9 @@ import gzip
 import hashlib
 import json
 import os
+import shutil
 import sys
+import urllib.request
 
 RULES = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules')
 READ = os.path.join(RULES, 'printed_caption_read.csv.gz')
@@ -52,20 +54,33 @@ def verify(path, m):
         raise CaptionMismatch(f"{path}: sha256 {got} is not the manifest's {m['sha256']} ({m['bucket']}/{m['object']}); run caption_store.py fetch")
 
 
-def require(path=READ, manifest=MANIFEST):
-    """A published read must be present and unchanged before values are produced: without it lines would be silently missed."""
+def require(path=READ, manifest=MANIFEST, download=None):
+    """A published read must be present and unchanged before values are produced: without it lines would be silently missed.
+    A missing copy is fetched where the Storage credentials are set; True when it was, so the caller reads it in."""
     m = read_manifest(manifest)
     if m is None:
-        return
-    if not os.path.exists(path):
-        raise CaptionMismatch(f'{path} is missing and the manifest names {m["bucket"]}/{m["object"]}; run caption_store.py fetch')
-    verify(path, m)
+        return False
+    if os.path.exists(path):
+        verify(path, m)
+        return False
+    if download is None and not (os.environ.get('SUPABASE_URL') and os.environ.get('SUPABASE_SERVICE_ROLE_KEY')):
+        raise CaptionMismatch(f'{path} is missing and the manifest names {m["bucket"]}/{m["object"]}; set the Storage credentials or run caption_store.py fetch')
+    fetch(path, manifest, download or _download)
+    return True
+
+
+def _request(m, data=None, headers=None):
+    """Storage HTTP API over the standard library: CI fetches this before any dependency is installed."""
+    key = os.environ['SUPABASE_SERVICE_ROLE_KEY']
+    url = f"{os.environ['SUPABASE_URL'].rstrip('/')}/storage/v1/object/{m['bucket']}/{m['object']}"
+    req = urllib.request.Request(url, data=data, method='POST' if data is not None else 'GET',
+                                 headers={'Authorization': f'Bearer {key}', 'apikey': key, **(headers or {})})
+    return urllib.request.urlopen(req, timeout=600)
 
 
 def _download(m, dest):
-    from scrooner_pipeline.common import storage_cache
-
-    storage_cache.http_fetchers(m['bucket'], m['object'])[1](storage_cache.Path(dest))
+    with _request(m) as r, open(dest, 'wb') as fh:
+        shutil.copyfileobj(r, fh)
 
 
 def fetch(path=READ, manifest=MANIFEST, download=_download):
@@ -84,14 +99,9 @@ def fetch(path=READ, manifest=MANIFEST, download=_download):
 
 
 def _post(m, body):
-    import httpx
-
-    base = os.environ['SUPABASE_URL'].rstrip('/') + '/storage/v1'
-    key = os.environ['SUPABASE_SERVICE_ROLE_KEY']
     # no x-upsert: an existing object is never overwritten
-    r = httpx.post(f"{base}/object/{m['bucket']}/{m['object']}", content=body, timeout=600,
-                   headers={'Authorization': f'Bearer {key}', 'apikey': key, 'Content-Type': 'application/gzip'})
-    r.raise_for_status()
+    with _request(m, body, {'Content-Type': 'application/gzip'}):
+        pass
 
 
 def upload(path=READ, manifest=MANIFEST, post=_post, download=_download):
@@ -111,4 +121,4 @@ def upload(path=READ, manifest=MANIFEST, post=_post, download=_download):
 
 
 if __name__ == '__main__':
-    {'upload': upload, 'fetch': fetch}[sys.argv[1]]()
+    {'upload': upload, 'fetch': require}[sys.argv[1]]()

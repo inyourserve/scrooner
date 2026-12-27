@@ -934,16 +934,28 @@ def test_an_insurers_surplus_note_on_the_balance_sheet_is_in_with_its_badge(monk
     assert D(r['value']) == D('1771435000') and 'perimeter:includes surplus notes' in r['flags'], (r['value'], r['flags'], r['parts'])
 
 
-def test_a_financing_arrangement_stays_held(monkeypatch):
+def test_long_term_obligations_read_as_leases_and_other_is_left_out(monkeypatch):
+    r = _read(monkeypatch, 'IONS21')
+    assert D(r['2021-12-31']['value']) == D('1221146000') and D(r['2020-12-31']['value']) == D('908929000'), {k: (v['value'], v['flags']) for k, v in r.items()}
+
+
+def test_long_term_obligations_holding_a_note_stay_held(monkeypatch):
+    # FY2018 current portion 13,749 includes the USD 12.5 million Morgan Stanley note, which the face does not show
+    r = _read(monkeypatch, 'IONS18')['2018-12-31']
+    assert r['value'] == '' and 'unclaimed_borrowing_caption' in r['flags'], (r['value'], r['flags'])
+
+
+def test_a_financing_arrangement_obligation_is_in_and_named(monkeypatch):
     r = _read(monkeypatch, 'MAC20')['2020-12-31']
-    assert r['value'] == '' and 'unclaimed_borrowing_caption: Financing arrangement obligation' in r['flags'], (r['value'], r['flags'])
+    assert 'FinancingArrangementObligation=134379000' in r['parts'] and 'Financing arrangement obligation' in r['flags'], (r['value'], r['flags'], r['parts'])
 
 
 @pytest.mark.parametrize(('caption', 'tag', 'claimed'), [
     ('Senior subordinated notes', 'X', True), ('Borrowed funds', 'X', True), ('Advances from FHLB', 'X', True),
     ('Commercial paper', 'X', True), ('Revolving credit facility', 'X', True),
     ('Long-term obligations', 'LongtermDebtExcludingRelatedParty', True), ('Long-term obligations', 'LongTermObligationsNoncurrent', False),
-    ('Financing arrangement obligation', 'X', False), ('Policy loans', 'X', False), ('Total notes and bonds', 'X', False),
+    ('Financing arrangement obligation', 'X', True), ('Policy loans', 'X', False), ('Total notes and bonds', 'X', False),
+    ('Long-term obligations', 'LongTermObligationsExcludingConvertibleDebtNoncurrent', False),
 ])
 def test_only_a_borrowing_word_claims_a_line(caption, tag, claimed):
     line = dict(tag=tag, ln=1)

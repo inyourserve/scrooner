@@ -8,6 +8,7 @@ import pytest
 
 import caption_store as cs
 import import_captions as ic
+import total_debt
 
 
 def setup(tmp_path):
@@ -61,6 +62,7 @@ def test_the_manifest_names_the_bytes_and_a_wrong_download_fails(tmp_path):
     run_import(held, run, out, '--write')
     m = cs.read_manifest(manifest)
     assert m['rows'] == 2 and m['read_window']['filings_read'] == 1 and m['read_window']['filings_held'] == 2
+    assert m['read_window']['filings_not_read'] == ['B']
     assert m['object'] == f"captions/{m['sha256'][:12]}/out.csv.gz"
     good = out.read_bytes()
 
@@ -76,8 +78,14 @@ def test_the_manifest_names_the_bytes_and_a_wrong_download_fails(tmp_path):
     pathlib.Path(got).write_bytes(b'changed')
     with pytest.raises(cs.CaptionMismatch):
         cs.require(got, manifest)
-    with pytest.raises(cs.CaptionMismatch, match='missing'):
-        cs.require(str(tmp_path / 'absent.csv.gz'), manifest)
+    absent = str(tmp_path / 'absent.csv.gz')
+    with pytest.MonkeyPatch.context() as env:
+        env.delenv('SUPABASE_URL', raising=False)
+        with pytest.raises(cs.CaptionMismatch, match='missing'):
+            cs.require(absent, manifest)
+    with pytest.raises(cs.CaptionMismatch, match='sha256'):
+        cs.require(absent, manifest, download(b'other'))
+    assert cs.require(absent, manifest, download(good)) is True and pathlib.Path(absent).read_bytes() == good
     cs.require(str(tmp_path / 'absent.csv.gz'), str(tmp_path / 'no-manifest.json'))   # nothing published: nothing required
 
 
@@ -95,3 +103,9 @@ def test_upload_sends_only_the_manifests_bytes_and_reads_them_back(tmp_path):
     with pytest.raises(cs.CaptionMismatch):
         cs.upload(str(out), manifest, post, None)
     assert not stored
+
+
+def test_a_filing_whose_read_failed_serves_nothing():
+    rows = [dict(accession=a, value='5', status='mapped', r_pages='x', flags='') for a in ('A', 'B')]
+    total_debt.hold_unread_filings(rows, {'read_window': {'filings_not_read': ['B']}})
+    assert [(r['value'], r['flags']) for r in rows] == [('5', ''), ('', 'caption_unread')]

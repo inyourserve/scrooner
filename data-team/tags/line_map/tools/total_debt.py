@@ -1546,7 +1546,8 @@ def run(filings, vals, flloc):
                 face_row_of = lambda tag, v: (printed_row(f['a'], tag, '', v) or {}).get('row')
                 counted_rows = {(r, v) for t, v in counted if (r := face_row_of(t, v))}
                 found = unclaimed_borrowing_captions([l for l in left_lines if (l['tag'], value_of(l)) not in counted
-                                                      and (face_row_of(l['tag'], value_of(l)), value_of(l)) not in counted_rows],
+                                                      and (face_row_of(l['tag'], value_of(l)), value_of(l)) not in counted_rows
+                                                      and (f['a'], col, l['tag']) not in NOT_DEBT_LINES],
                                                      value_of, f['a'])
                 claimed, left = claim_borrowing_lines(found, value_of, nodes)
                 why_left = 'unclaimed_borrowing_caption'
@@ -1559,6 +1560,7 @@ def run(filings, vals, flloc):
                     if 0 < part < v:
                         interbank_part.append((t, -part, loc_, f"{' and '.join(EXCLUDED[k] for k in sorted(INTERBANK_KINDS.get((f['a'], col, t)) or {'fed'}))} inside the line, as the filing states"))
                     name = badge_name(l['lb'], t, kind)
+                    if not name and LINE_BADGED.search(caption): name = caption
                     if not name and l['ln'] in vie_section: name = caption + ' of consolidated variable interest entities'
                     if not name and CONSOLIDATED_HEADER.search(header): name = caption + ' of consolidated investment entities'
                     if name: new_badges.append(name)
@@ -1767,6 +1769,16 @@ NOT_UNCLAIMED_PRINT = re.compile(r'(?i)customer|deposit|royalt|operating|supplie
 NOTE_NUMBER = re.compile(r'(?i)\bnotes? \d+\b')   # 'Asset retirement obligation  Note 8' is not a note payable
 
 
+def _not_debt_lines():
+    """(accession, column, tag) of liabilities lines the filing's own note shows are not debt (rules/not_debt_lines.csv, cited)."""
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'not_debt_lines.csv')
+    with open(p) as fh:
+        return {(r['accession'], r['period_end'], r['tag']) for r in csv.DictReader(fh)}
+
+
+NOT_DEBT_LINES = _not_debt_lines()
+
+
 def unclaimed_borrowing_captions(left_lines, value_of, accession):
     """(line, printed caption, header) of the liabilities-section lines that say borrowing, carry a figure and that no rule
     claimed. A borrowing line is never silently dropped (Dhairya 2026-12-27): claim_borrowing_lines counts it or the column
@@ -1790,7 +1802,9 @@ def unclaimed_borrowing_captions(left_lines, value_of, accession):
 # obligations', 'financing arrangement obligation') stays held
 CLAIM_PRINT = re.compile(r'(?i)\b(notes?|bonds?|debentures?|borrowings?|borrowed (funds|money)|loans?|debt|commercial paper|mortgages?|'
                          r'credit (facilit\w+|agreements?)|lines? of credit|revolv\w+|financing facilit\w+|fhlb\w*|federal home loan|'
-                         r'(finance|capital(ized)?) leases?)\b')
+                         r'financing( arrangement)? obligations?|(finance|capital(ized)?) leases?)\b')
+# claimed lines a reader of the total must see named: a failed-sale / co-venture financing, and borrowings owed in crypto assets
+LINE_BADGED = re.compile(r'(?i)financing( arrangement)? obligations?|crypto')
 LEASE_PRINT = re.compile(r'(?i)\b(finance|capital(ized)?) leases?\b')
 SURPLUS_NOTE = re.compile(r'(?i)surplus ?(notes?|debentures?)')
 CONSOLIDATED_HEADER = re.compile(r'(?i)consolidated (investment|variable interest) entit')
@@ -1806,7 +1820,7 @@ def claim_borrowing_lines(found, value_of, nodes):
     for l, caption, header in found:
         v = value_of(l)
         words = ' '.join(NOTE_REFERENCE.sub(' ', NOTE_NUMBER.sub(' ', PARENS.sub(' ', NOTE_REF_LB.sub(' ', caption)))).split())
-        says = CLAIM_PRINT.search(words) or (re.search(r'(?i)\blong[- ]term obligations\b', words) and re.search(r'(?i)debt', l['tag']))
+        says = CLAIM_PRINT.search(words) or (re.search(r'(?i)\blong[- ]term obligations\b', words) and re.search(r'(?i)debt', re.sub(r'Excluding[A-Za-z]*?Debt', '', l['tag'])))
         if LEASE_PRINT.search(words) and not re.search(r'(?i)debt|borrow|\bloans?\b|\bnotes?\b', words) and noted:
             continue
         others = values + [value_of(x) for x, *_ in claimed]
@@ -2137,16 +2151,27 @@ def load_slb(root=None):
 def total_debt_all(filings, vals, tick, cache_dir=None):
     """total_debt rows for every filing (own and comparative column) from the standard extract (vals: standard_inputs.debt_vals) and the
     committed instance evidence; the former total_debt_all.csv."""
-    caption_store.require()
+    if caption_store.require(): PRINTED_CAPTION.update(_printed_captions())   # fetched just now: read it in
     rows = run(filings, vals, load_evidence(cache_dir=cache_dir))
     for r in rows: r['ticker'] = tick.get(r['cik'].zfill(10), '')
     return hold_later_royalty_years(rows)
+
+
+def hold_unread_filings(rows, manifest=None):
+    """A filing whose caption read failed (the manifest's read_window.filings_not_read) serves nothing from it: which of its
+    lines are borrowings is not known."""
+    m = manifest or caption_store.read_manifest()
+    unread = set((m or {}).get('read_window', {}).get('filings_not_read') or ())
+    for r in rows:
+        if r['accession'] in unread and r['value']:
+            r.update(status='combined', value='', r_pages='', flags='caption_unread')
 
 
 def hold_later_royalty_years(rows):
     """X212 (population audit 2026-12-21, SUPN FY2015): the FY2015 10-K printed convertible notes only; the FY2016 10-K restates the
     same date with a royalty-sale liability (497 + 30,031), which is debt. The own print omits it, so the own column is not the
     company's figure for the date and is held; the later column serves the year with the liability."""
+    hold_unread_filings(rows)
     later = {(r['cik'], r['period_end']): r for r in rows if r['column'] != 'own' and SALE_WHY in r['parts']}
     for r in rows:
         x = later.get((r['cik'], r['period_end']))
