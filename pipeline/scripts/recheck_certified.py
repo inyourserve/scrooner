@@ -47,6 +47,12 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=REPO / "data-team/strategy/top100-coverage-summary.csv",
     )
+    ap.add_argument(
+        "--ledger",
+        type=Path,
+        default=REPO / rc.RETIREMENT_LEDGER,
+        help="retired companies: not re-checked",
+    )
     ap.add_argument("--list-ids", action="store_true")
     ap.add_argument("--coverage", type=Path, help="current coverage export (per-cell)")
     ap.add_argument("--live", action="store_true", help="read fsn.* over DATABASE_URL")
@@ -86,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     if not a.registry.exists():
         print(f"::error::no registry at {a.registry}")
         return 2
-    tickers = dc.certified_tickers(a.registry)
+    tickers = rc.certified_tickers(a.registry, a.ledger)
     ids = rc.company_ids(a.summary, tickers)
     if a.list_ids:
         print(",".join(str(ids[t]) for t in tickers))
@@ -112,6 +118,7 @@ def main(argv: list[str] | None = None) -> int:
             a.out_dir,
             a.date,
             a.reads_dir,
+            ledger=a.ledger,
         )
     for r in results:
         line = f"{r.ticker} {r.status}: {r.detail}" + (
