@@ -72,3 +72,27 @@ From `.runs/2026-12-27-recast-preserve-verify.md`:
 Ruling:
 - The FACTS path may serve now. It is the path verify-4 (0 of 20 wrong) and the zero stratum covered.
 - The FSN cited-printed-line path does not serve until a verifier has read 5 flagged cells after the next resolver-data-refresh on a post-merge head, with 0 wrong.
+
+## Recast tie tolerance: head fef5762fb (work/fsn/recast-tie-tolerance), approver 2026-12-27: PASS, one serve condition
+
+This replaces the failed 6fd588f03. CI green (52036355288, 52036355284), mypy clean.
+
+Rule: net_change_in_cash includes FX.
+- With a nonzero printed FX line, the candidate is the ex-FX line plus FX, and it must tie to the cash roll within 1 unit at the same precision. A printed FX-inclusive line may tie within 1 unit.
+- A built-up figure serves only on an exact tie when no printed figure ties.
+- The 1.5-unit allowance is gone.
+- The pick is deterministic (FSN face order and section sums), with a shuffle test.
+
+Evidence:
+- Verify-2: all 12 cells that differ from main were filing-checked, 0 served-wrong. That covers the fixtures YOU FY2023 and CLF FY2024, 5 changed values (main had SYNA, CCI FY2018 and KD FY2019 wrong) and 3 newly served.
+- Determinism holds across seeds and orders.
+- Blank stratum: 4 new holds, none wrong.
+  - Coverage misses, queued on the roll-extensions batch: THG FY2025; CCI FY2017, whose FX facts are non-authoritative, so not adding them is the hard rule working; JFIL FY2016, where main's 0 was right but a later 10-K misprints the opening cash.
+  - DBMM FY2016 holds correctly.
+- Approver run of test_x228_recast and test_derived_vintage_wiring: 134 passed. Mutations widening the tie to 1.5 and to 2 units are caught.
+
+Condition before serve: quarters and Q4 are untested. Filing-check 5 quarter or Q4 net-change cells that differ from main, at least 2 of them Q4. 0 wrong is required.
+
+It serves only through the single recast gate (FSN 5-cell sample, then the drain).
+
+Verdict: PASS for merge.

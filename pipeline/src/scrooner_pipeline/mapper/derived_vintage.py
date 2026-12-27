@@ -17,8 +17,17 @@ The figure needs an authoritative copy, else the cell is held. The sum of the se
 prints a line, badged when an FX line is printed.
 
 The gate: where the latest column that prints the year also prints beginning and ending cash, a figure is served only
-when it equals ending less beginning cash (the line alone, or the line plus an FX figure of that column; the tie picks,
-never the element name or the precision). Nothing ties: held net_change_does_not_tie_cash_roll. An older finer figure
+when it equals ending less beginning cash. A printed figure that includes FX (or stands in a column without an FX
+figure) comes first when it ties exactly, then within one unit of the column's precision; only when no printed figure
+ties at all a built-up one (the line plus an FX figure) that ties exactly. A line before FX beside a nonzero FX figure is
+never the change: line plus FX is, within one unit (the line alone only when it ties exactly and no sum with FX ties).
+The excluding-FX element is such a line, and the generic element when it equals its column's sections (or an including-FX
+one that does, presented above the FX line and missing the roll), unless the
+line is the sections plus the FX figure and ties the roll (filer's element wrong). A sum of sections
+is built up: exact only.
+One element holding several figures in one column (same filing, period): the figure a resolver face line states, else the
+one the latest filing holding that element states alone, else none: a cell that needs it is held
+ambiguous_element_values. Nothing depends on the order the facts arrive in. Nothing ties: held net_change_does_not_tie_cash_roll. An older finer figure
 replaces it only when that figure ties its own column and rounds to the latest print at that statement's scale. Without
 the two balances the rules above apply.
 Non-authoritative facts are never a value: they only show that a line was printed. A fact counts only when its filing's
@@ -219,10 +228,18 @@ CASH_BALANCE_TAGS = (
     "Cash",
 )
 UNTIED_CODE = "net_change_does_not_tie_cash_roll"
+AMBIGUOUS_CODE = "ambiguous_element_values"
 
 
 # tag -> (value, authoritative, on_face) of one filing's column; value None: another currency than the served one
 Column = dict[str, tuple[Decimal | None, bool, bool | None]]
+
+
+class CashFacts(list):
+    """The fact rows of net_change_gated, with what only the statement's face says: fx_below, the (filing, element) of a
+    net-change line that the FX line is presented below (so the line stands before FX on that statement)."""
+
+    fx_below: frozenset[tuple[int, str]] = frozenset()
 
 
 class ColumnPrint(NamedTuple):
@@ -318,40 +335,107 @@ def _scale(values: Iterable[Decimal]) -> Decimal:
     )
 
 
+def _one_figure(
+    figures: set, cited: frozenset[Decimal], latest: set
+) -> tuple[bool, Decimal | None]:
+    """(chosen, figure) of the figures one element holds in one column: the cited one, else the one the latest filing
+    holding the element states, else not chosen."""
+    for narrower in (cited, latest):
+        if len(figures) > 1 and figures & narrower:
+            figures = figures & narrower
+    return (True, next(iter(figures))) if len(figures) == 1 else (False, None)
+
+
 class Proof(NamedTuple):
     value: Decimal
     line: Decimal  # the figure the net-change element holds
-    fx: Decimal | None  # the FX figure added to it
+    fx: Decimal | None  # the FX figure added to it; None: the value is a printed figure
+    built: bool  # our own addition onto a line that already includes FX, or may
     miss: Decimal  # distance from the cash roll
+    face: bool  # the roll is from balances the cash-flow statement presents
 
 
-def _proofs(column: Column, rolls: list[Decimal]) -> list[Proof]:
-    """Every reading of one column that equals ending less beginning cash: each net-change element, alone or plus an FX
-    figure of the column (one element, or all of them: continuing and discontinued)."""
-    lines = [
-        v
-        for t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS
-        if t in column and (v := column[t][0]) is not None
-    ]
+def _proofs(
+    column: Column,
+    rolls: list[Decimal],
+    face: bool,
+    balances: list[Decimal],
+    fx_below: frozenset[str] = frozenset(),
+) -> list[Proof]:
+    """Every reading of one column that equals ending less beginning cash. net_change_in_cash includes FX. A line that
+    includes FX (or a column without an FX figure): the printed figure within rounding, else that figure plus an FX
+    figure (one element, or all of them: continuing and discontinued) exactly. A line before FX beside a nonzero FX
+    figure (the excluding-FX element; the generic element when it equals the column's sections): the line plus the FX
+    figure, within rounding; the line stands alone only when it ties exactly and no sum with FX ties, so the FX is
+    already inside it. A line that equals the sections plus the FX figure and ties the roll includes FX. fx_below: elements
+    whose line the statement presents above the FX line; one that equals the sections and misses the roll is before FX
+    too, whatever its element says."""
     fx = [v for t, (v, _, _) in sorted(column.items()) if t.startswith(FX_PREFIX) and v]
     if len(fx) > 1:
         fx.append(sum(fx, Decimal(0)))
-    found = []
-    for line in lines:
-        for amount in [None, *fx]:
-            value = line if amount is None else line + amount
-            misses = [abs(value - r) for r in rolls if cell_rules.ties(value, r)]
-            if misses:
-                found.append(Proof(value, line, amount, min(misses)))
+    # the statement's printed precision is read from every figure of the column, both balances included
+    figures = [v for v, _, _ in column.values() if v is not None] + balances
+    sections = _section_sum(column)
+
+    def proof(value: Decimal, line: Decimal, amount, built: bool, exact: bool):
+        misses = [
+            abs(value - r)
+            for r in rolls
+            if (
+                value == r
+                if exact
+                else cell_rules.ties(value, r, _scale([*figures, r]))
+            )
+        ]
+        if not misses:
+            return None
+        return Proof(value, line, amount, built, min(misses), face)
+
+    found: list[Proof] = []
+    for tag in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS:
+        if tag not in column or (line := column[tag][0]) is None:
+            continue
+        # a line that is the sections plus the FX figure and ties the roll holds the FX, whatever its element says
+        holds_fx = (
+            sections is not None
+            and line != sections
+            and line - sections in fx
+            and line in rolls
+        )
+        # the sections, printed above the FX line: before FX (APOG tags such a line including-FX)
+        above_fx = tag in fx_below and line not in rolls
+        before_fx = (
+            bool(fx)
+            and not holds_fx
+            and (
+                tag in EXCLUDING_FX_TAGS
+                or (line == sections and (tag == _CASH or above_fx))
+            )
+        )
+        summed_fx = [
+            p
+            for amount in fx
+            if (p := proof(line + amount, line, amount, not before_fx, not before_fx))
+        ]
+        found += summed_fx
+        if not (before_fx and summed_fx):
+            alone = proof(line, line, None, False, before_fx)
+            if alone:
+                found.append(alone)
     return found
 
 
 def _best(proofs: list[Proof]) -> Proof | None:
-    """The reading closest to the roll. None: none ties, or two readings that differ from each other both do."""
+    """The reading of the first tier that has one: the statement's figure exact, then within rounding, then a built-up
+    one (a roll the statement presents before any other in each). None: none ties, or the tier holds two figures that
+    differ."""
     if not proofs:
         return None
-    best = min(proofs, key=lambda p: (p.miss, p.fx is not None))
-    return best if all(cell_rules.ties(p.value, best.value) for p in proofs) else None
+    tier = lambda p: (p.built, p.miss != 0, not p.face)  # noqa: E731
+    first = min(tier(p) for p in proofs)
+    chosen = [p for p in proofs if tier(p) == first]
+    best = min(chosen, key=lambda p: p.miss)
+    return best if all(cell_rules.ties(p.value, best.value) for p in chosen) else None
 
 
 def net_change_from_facts(
@@ -368,25 +452,56 @@ def net_change_gated(
     end: date,
     summed: Decimal,
     cited: frozenset[Decimal] = frozenset(),
+    margins: list[Decimal] | None = None,
 ) -> tuple[Decimal | None, str | None, bool]:
-    """(value, badge, gated: the cash roll decided). cited: the figures a resolver face line states for start..end. (value, badge) for start..end from the filings' facts. value None: a printed line exists that cannot be used,
+    """(value, badge, gated: the cash roll decided). cited: the figures a resolver face line states for start..end.
+    margins: receives the distance from the cash roll of a figure served within rounding. (value, badge) for start..end from the filings' facts. value None: a printed line exists that cannot be used,
     and the second element is the hold code. facts: (tag, start, end, value, filing, is_authoritative, on_face,
     is_annual_filing, filed); on_face None: the filing's cash-flow statement is not loaded. A period that is not printed
-    is the difference of two printed year-to-date figures."""
-    balances: dict[tuple[int, date], dict[str, tuple[Decimal, bool]]] = {}
+    is the difference of two printed year-to-date figures. facts may be CashFacts, with fx_below."""
+    fx_below: dict[int, set[str]] = {}
+    for f, tag in getattr(facts, "fx_below", ()):
+        fx_below.setdefault(f, set()).add(tag)
+    filed: dict[int, tuple] = {row[4]: (row[8], row[4]) for row in facts}
+    stated: dict[tuple[str, date], dict[int, dict[Decimal, bool]]] = {}
     for tag, _, e, v, f, _, face, *_ in facts:
         if tag in CASH_BALANCE_TAGS and v is not None:
-            balances.setdefault((f, e), {})[tag] = (v, face is True)
+            held = stated.setdefault((tag, e), {}).setdefault(f, {})
+            held[v] = held.get(v, False) or face is True
+    balances: dict[tuple[int, date], dict[str, tuple[Decimal, bool]]] = {}
+    unclear_balance: set[tuple[int, date]] = set()
+    for (tag, e), by_filing in stated.items():
+        latest = set(by_filing[max(by_filing, key=filed.__getitem__)])
+        for f, held in by_filing.items():
+            chosen, figure = _one_figure(set(held), frozenset(), latest)
+            if chosen and figure is not None:
+                balances.setdefault((f, e), {})[tag] = (figure, held[figure])
+            else:
+                unclear_balance.add((f, e))
     facts = [r for r in facts if r[6] is not False and r[0] not in CASH_BALANCE_TAGS]
     annual = {row[:4] for row in facts if row[7]}
-    columns: dict[tuple[date, date], dict[int, Column]] = {}
-    filed: dict[int, tuple] = {}
-    for tag, s, e, v, f, ok, face, is_annual, when in facts:
+    printed_figures: dict[tuple, dict[int, dict]] = {}
+    for tag, s, e, v, f, ok, face, is_annual, _ in facts:
         if (e - s).days >= FULL_YEAR_DAYS and not is_annual:
             if (tag, s, e, v) not in annual:
                 continue
-        columns.setdefault((s, e), {}).setdefault(f, {})[tag] = (v, ok, face)
-        filed[f] = (when, f)
+        figures = printed_figures.setdefault((tag, s, e), {}).setdefault(f, {})
+        figures[v] = (ok or (v in figures and figures[v][0]), face)
+    columns: dict[tuple[date, date], dict[int, Column]] = {}
+    unclear: dict[tuple[date, date, int], set[str]] = {}
+    for (tag, s, e), by_column in printed_figures.items():
+        latest_figures = set(by_column[max(by_column, key=filed.__getitem__)])
+        for f, figures in by_column.items():
+            column = columns.setdefault((s, e), {}).setdefault(f, {})
+            face_lines = cited if (s, e) == (start, end) else frozenset()
+            if tag not in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS:
+                face_lines = frozenset()
+            chosen, figure = _one_figure(set(figures), face_lines, latest_figures)
+            if chosen:
+                authoritative, on_face = figures[figure]
+                column[tag] = (figure, authoritative, on_face)
+            else:
+                unclear.setdefault((s, e, f), set()).add(tag)
 
     def rolls(s: date, e: date, f: int) -> tuple[list[Decimal], list[Decimal]]:
         """Ending less beginning cash of filing f, per balance element: (from the balances its cash-flow statement
@@ -403,9 +518,22 @@ def net_change_gated(
         ]
         return [roll for roll, on_face in found if on_face], [roll for roll, _ in found]
 
+    def unsure_balance(s: date, e: date, f: int) -> bool:
+        """A beginning or ending balance element of filing f holds figures none of which can be chosen."""
+        days = (e, *(s - timedelta(days=back) for back in (1, 0, 2, 3)))
+        return any((f, day) in unclear_balance for day in days)
+
     def readings(column: Column, s: date, e: date, f: int) -> list[Proof]:
         face, every = rolls(s, e, f)
-        return _proofs(column, face) or _proofs(column, every)
+        stated = [
+            v
+            for day in (e, *(s - timedelta(days=back) for back in (1, 0, 2, 3)))
+            for v, _ in balances.get((f, day), {}).values()
+        ]
+        below = frozenset(fx_below.get(f, ()))
+        return _proofs(column, face, True, stated, below) + _proofs(
+            column, every, False, stated, below
+        )
 
     def proven(s: date, e: date, order: list[int]) -> Printed | None:
         """The gate. order: the filings that print s..e, latest first. None: the latest column has no cash roll, or it
@@ -413,12 +541,16 @@ def net_change_gated(
         cols = columns[(s, e)]
         latest = cols[order[0]]
         roll = rolls(s, e, order[0])[1]
-        stated = [t for t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS if t in latest]
-        if not roll or all(latest[t][0] is None for t in stated):
+        lined = [t for t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS if t in latest]
+        if all(latest[t][0] is None for t in lined):
             return None
+        unsure = unsure_balance(s, e, order[0])
+        if not roll:
+            return Printed(None, AMBIGUOUS_CODE, None, None) if unsure else None
         best = _best(readings(latest, s, e, order[0]))
         if best is None:
-            return Printed(None, UNTIED_CODE, None, None)
+            code = AMBIGUOUS_CODE if unsure else UNTIED_CODE
+            return Printed(None, code, None, None)
         opening = s - timedelta(days=1)
         scale = _scale(
             [v for v, _, _ in latest.values() if v is not None]
@@ -460,10 +592,35 @@ def net_change_gated(
                 return Printed(None, NOT_AUTHORITATIVE_CODE, None, None)
             if best.fx is None or best.fx not in fx:
                 return Printed(None, FX_NOT_AUTHORITATIVE_CODE, None, None)
-        return Printed(best.value, None, None, None)
+        if best.miss and margins is not None and (s, e) == (start, end):
+            margins.append(best.miss)
+        return Printed(best.value, None, "printed" if best.fx is None else None, None)
 
     def printed(s: date, e: date) -> Printed | None:
         """The latest print of s..e; None: no filing prints a line."""
+        lines = INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS
+        lined = sorted(
+            (
+                f
+                for f, column in columns.get((s, e), {}).items()
+                if any(t in column or t in unclear.get((s, e, f), ()) for t in lines)
+            ),
+            key=filed.__getitem__,
+            reverse=True,
+        )
+        if not lined:
+            return None
+        doubt = unclear.get((s, e, lined[0]), set())
+        if doubt & set(lines):
+            return Printed(None, AMBIGUOUS_CODE, None, None)
+        hit = readable(s, e)
+        # an FX element that cannot be chosen: only a printed figure that ties does without it
+        if any(t.startswith(FX_PREFIX) for t in doubt):
+            if hit is None or hit.value is None or hit.line != "printed":
+                return Printed(None, AMBIGUOUS_CODE, None, None)
+        return hit
+
+    def readable(s: date, e: date) -> Printed | None:
         prints: list[tuple[Decimal | None, ColumnPrint, list[Decimal]]] = []
         filings: list[int] = []
         authoritative_fx = {
@@ -560,15 +717,20 @@ def net_change_gated(
         reverse=True,
     ):
         roll = rolls(start, end, f)[1]
+        unsure = unsure_balance(start, end, f) or any(
+            t.startswith(FX_PREFIX) for t in unclear.get((start, end, f), ())
+        )
         if not roll:
+            if unsure_balance(start, end, f):
+                return None, AMBIGUOUS_CODE, True
             continue
-        if any(cell_rules.ties(summed, r) for r in roll):
+        if summed in roll:
             return summed, badge, True
         for t, (v, _, _) in column.items():
             if t.startswith(FX_PREFIX) and v and v in column_fx:
-                if any(cell_rules.ties(summed + v, r) for r in roll):
+                if summed + v in roll:
                     return summed + v, None, True
-        return None, UNTIED_CODE, True
+        return None, AMBIGUOUS_CODE if unsure else UNTIED_CODE, True
     return summed, badge, False
 
 
@@ -579,6 +741,7 @@ def net_change(
     source: Source,
     facts: list[tuple],
     fiscal_period: str,
+    margins: list[Decimal] | None = None,
 ) -> tuple[Decimal | None, str | None]:
     """(value, badge) of a net_change_in_cash cell whose three sections sum to `summed`; value None: held, the second
     element the hold code. The resolver's printed line is the filing's own face figure; it stands when its sections are
@@ -588,16 +751,15 @@ def net_change(
         for year_end, (v, _, _) in source.printed.items()
         if fiscal_period == "FY" and _near(year_end, end)
     )
-    got, badge, gated = net_change_gated(facts, start, end, summed, cited)
+    got, badge, gated = net_change_gated(facts, start, end, summed, cited, margins)
     if gated:  # the cash roll decides; the resolver's face line is cited where it states that figure
         if fiscal_period == "FY" and got is not None:
             for year_end, (shown, _, line) in source.printed.items():
                 if _near(year_end, end) and shown == got:
                     return got, CITED_BADGE + line
         return got, badge
-    if (
-        badge == CURRENCY_CODE
-    ):  # a face line of another currency is no US dollar figure, cited or not
+    # a face line of another currency is no US dollar figure, and an unchosen figure stays unchosen, cited or not
+    if badge in (CURRENCY_CODE, AMBIGUOUS_CODE):
         return got, badge
     if fiscal_period == "FY":
         for year_end, code in source.printed_hold.items():

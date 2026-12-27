@@ -124,13 +124,14 @@ def test_cash_facts_reads_every_copy_and_flags_the_authoritative_ones(monkeypatc
     stale = row(D(9), 3, True, "old", por=date(2018, 12, 31))  # outside the authority window
     facts = [row(D(1), 1, True, "a"), row(D(7), 1, False, "a"), row(D(72), 2, False, "b"), row(D(5), 4, True, "c"), stale]
     seen.clear()
-    cur = Spy([], [facts, [("a", [tag]), ("b", [])]])
+    cur = Spy([], [facts, [("a", [tag], [tag]), ("b", [], None)]])
     got = calculate._cash_facts(type("Conn", (), {"cursor": lambda self: cur})(), 1)
     face_sql, face_params = seen[1]
-    assert "l.stmt = 'CF'" in face_sql and "not l.inpth" in face_sql and face_params == (["a", "b", "c"],)
+    assert "l.stmt = 'CF'" in face_sql and "not l.inpth" in face_sql and face_params[-1] == ["a", "b", "c"]
     # (filing, value, authoritative, on the face): the other currency is dropped beside the served one, alone it stays a
     # print with no value; a statement that does not present the element; a statement that is not loaded
     assert [(r[4], r[3], r[5], r[6]) for r in got] == [(1, D(1), True, True), (2, None, False, False), (4, D(5), True, None)]
+    assert got.fx_below == {(1, tag)}  # the net-change line the statement presents above its FX line
     # SJ reports in CNY: its CNY statement is read, never the older USD filing's figure
     monkeypatch.setattr(calculate.usd_guard, "non_usd_companies", lambda *a: {1: "CNY"})
     seen.clear()

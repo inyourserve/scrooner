@@ -52,6 +52,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: pipeline/uv.lock
       - uses: actions/download-artifact@v4
         with:
           name: standard-extract-${{ env.EXTRACT_RUN }}
@@ -92,8 +96,8 @@ jobs:
           cat out/library-summary.json
       - name: Library tests
         run: |
-          pip install -q pytest
-          python3 -m pytest -q -p no:cacheprovider data-team/tags/library data-team/tags/line_map/tools
+          # the locked pipeline environment, as in ci.yml: the tests import the pipeline (httpx was missing, run 51978268468)
+          uv run --project pipeline --locked --dev pytest -q -p no:cacheprovider data-team/tags/library data-team/tags/line_map/tools
       - name: Summary
         run: |
           {

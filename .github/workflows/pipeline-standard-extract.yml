@@ -16,6 +16,9 @@ name: Standard extract for the resolver (FSN -> 7 JSON files, read-only)
 # per query), ONE connection per shard job, and a preflight that pauses while pg_stat_activity > 80. No SEC access, no database writes.
 # Output: (a) artifact standard-extract-<run_id> = the 7 JSON files + the raw .jsonl + manifest.json;
 #         (b) a commit of the 7 JSON files + manifest.json to branch data/extract-<date> (never main).
+#         On the branch a file over 90 MB is split into <name>.partNNN.json (listed in manifest.json "chunks"); read it with
+#         `python3 scripts/ci/extract_chunks.py join <dir>` first. The artifact is never split. Commit job alone, from an
+#         earlier run's artifact: pipeline-standard-extract-commit.yml.
 # Sharding: plan splits the sorted CIKs into `shards` contiguous shards (default 8, max 12); each shard runs steps 1-2 on its CIKs and
 # uploads its .jsonl; merge concatenates them in shard order, assembles once, runs the legal-entity pass, writes manifest.json (with
 # per-shard row counts) and uploads. Total connections: shards + the plan/merge jobs, never beside each other, well under 70.
@@ -307,27 +310,4 @@ jobs:
           name: standard-extract-${{ github.run_id }}
           path: dl
       - name: Commit to the data branch
-        run: |
-          set -eu
-          [ "$GITHUB_REF" = "refs/heads/main" ] || { echo "::error::main only"; exit 1; }
-          d=$(date -u +%F)
-          branch="data/extract-$d"
-          if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then branch="$branch-$GITHUB_RUN_ID"; fi
-          case "$branch" in main|master) echo "::error::refusing main"; exit 1;; esac
-          dest="data-team/tags/line_map/extracts/$d-$GITHUB_RUN_ID"
-          mkdir -p "$dest"
-          for f in filings notefacts memberfacts compfacts zlines clines lentity; do
-            cp "dl/$f.json" "$dest/$f.json"
-          done
-          cp dl/ciks-source.txt "$dest/" 2>/dev/null || true
-          cp dl/manifest.json "$dest/manifest.json"
-          big=$(find "$dest" -type f -size +95M | head -1)
-          [ -z "$big" ] || { echo "::error::$big is over 95 MB (GitHub's 100 MB limit); use the artifact"; exit 1; }
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -q -b "$branch"
-          git add "$dest"
-          git commit -q -m "Standard extract $d (run $GITHUB_RUN_ID, code $GITHUB_SHA)"
-          git push -q origin "$branch"
-          echo "pushed $branch: $dest"
-          echo "branch $branch, path $dest" >> "$GITHUB_STEP_SUMMARY"
+        run: scripts/ci/commit_extract.sh dl "$GITHUB_RUN_ID"

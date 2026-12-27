@@ -305,6 +305,13 @@ SKIPPED=""
 # consistent values instead of being recomputed over half-written inputs (2026-12-25, 17 nights of
 # resolve-facts failing while the metric stages still ran).
 UPSTREAM_FAILED=""
+# NIGHTLY_METRICS=off (repo variable, set by pipeline-refresh.yml) skips the metric stages; any other value or unset runs them.
+if [ "${NIGHTLY_METRICS:-}" = "off" ]; then
+  echo "reprocess_recent_filers: metrics gated by NIGHTLY_METRICS=off"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    echo "Reprocess: metrics gated by NIGHTLY_METRICS=off" >> "$GITHUB_STEP_SUMMARY"
+  fi
+fi
 for ((i = 0; i < ${#STAGES[@]}; i++)); do
   entry="${STAGES[$i]}"
   kind="${entry%%:*}"
@@ -343,6 +350,10 @@ for ((i = 0; i < ${#STAGES[@]}; i++)); do
     normalize:* | map:resolve-* | map:split-rebase) ;;
     *) metric_stage=1 ;;
   esac
+  if [ -n "$metric_stage" ] && [ "${NIGHTLY_METRICS:-}" = "off" ]; then
+    echo "run_sharded: stage '${stage}' took 0s (skipped, metrics gated by NIGHTLY_METRICS=off)"
+    continue
+  fi
   if [ -n "$metric_stage" ] && [ -n "$UPSTREAM_FAILED" ]; then
     echo "reprocess_recent_filers: skipped ${entry}, upstream failed:${UPSTREAM_FAILED}" >&2
     echo "run_sharded: stage '${stage}' took 0s (skipped, upstream failed)"

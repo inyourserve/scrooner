@@ -16,6 +16,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# NIGHTLY_METRICS=off (repo variable, set by pipeline-refresh.yml): no price metrics and no screener snapshot.
+# Market prices are ingested by a separate workflow step and are not affected.
+if [ "${NIGHTLY_METRICS:-}" = "off" ]; then
+  echo "refresh_valuations: metrics gated by NIGHTLY_METRICS=off"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    echo "Valuations and screener snapshot: metrics gated by NIGHTLY_METRICS=off" >> "$GITHUB_STEP_SUMMARY"
+  fi
+  exit 0
+fi
+
 CIKS=$(uv run python3 - <<'PY'
 import psycopg
 from scrooner_pipeline.common.config import settings
