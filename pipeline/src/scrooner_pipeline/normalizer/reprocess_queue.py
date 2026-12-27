@@ -58,11 +58,16 @@ def load_ranks(path: Path = RANKS_CSV) -> dict[str, int]:
         with path.open(newline="") as fh:
             return {r["cik"].zfill(10): int(r["rank"]) for r in csv.DictReader(fh)}
     except OSError as exc:
-        print(f"reprocess_queue: no universe ranks ({exc}); ordering by CIK", file=sys.stderr)
+        print(
+            f"reprocess_queue: no universe ranks ({exc}); ordering by CIK",
+            file=sys.stderr,
+        )
         return {}
 
 
-def queue_cap(env: dict[str, str], others: int, now: float | None = None) -> tuple[int, str]:
+def queue_cap(
+    env: dict[str, str], others: int, now: float | None = None
+) -> tuple[int, str]:
     """(new slots, what bounds them)."""
     ceiling = int(env.get("UNNORMALIZED_LIMIT", "600"))
     floor = int(env.get("UNNORMALIZED_FLOOR", "100"))
@@ -70,25 +75,49 @@ def queue_cap(env: dict[str, str], others: int, now: float | None = None) -> tup
     stage = int(env.get("STAGE_TIMEOUT_SECS", "1800"))
     bounds: list[tuple[float, str]] = [(ceiling, "ceiling UNNORMALIZED_LIMIT")]
     if budget > 0:  # 0 = no run budget
-        left = budget - int(env.get("ELAPSED_SECS", "0")) - int(env.get("REPROCESS_QUEUE_RESERVE_SECS", "300"))
-        bounds.append((left // float(env.get("REPROCESS_SECS_PER_COMPANY", "9")) - others, "run time budget"))
+        left = (
+            budget
+            - int(env.get("ELAPSED_SECS", "0"))
+            - int(env.get("REPROCESS_QUEUE_RESERVE_SECS", "300"))
+        )
+        bounds.append(
+            (
+                left // float(env.get("REPROCESS_SECS_PER_COMPANY", "9")) - others,
+                "run time budget",
+            )
+        )
     if stage > 0:
-        bounds.append((stage // float(env.get("REPROCESS_STAGE_SECS_PER_COMPANY", "2.2")) - others, "stage time cap"))
-    started = env.get("JOB_STARTED_AT")  # pipeline-refresh.yml: the steps before this script spend the job's 180 min
+        bounds.append(
+            (
+                stage // float(env.get("REPROCESS_STAGE_SECS_PER_COMPANY", "2.2"))
+                - others,
+                "stage time cap",
+            )
+        )
+    started = env.get(
+        "JOB_STARTED_AT"
+    )  # pipeline-refresh.yml: the steps before this script spend the job's 180 min
     if started:
         left = (
             int(env.get("REPROCESS_JOB_CAP_SECS", "10800"))
             - int((time.time() if now is None else now) - int(started))
             - int(env.get("REPROCESS_QUEUE_RESERVE_SECS", "300"))
         )
-        bounds.append((left // float(env.get("REPROCESS_SECS_PER_COMPANY", "9")) - others, "job time cap"))
+        bounds.append(
+            (
+                left // float(env.get("REPROCESS_SECS_PER_COMPANY", "9")) - others,
+                "job time cap",
+            )
+        )
     room, bound = min(bounds, key=lambda b: b[0])
     if room < min(floor, ceiling):
         return min(floor, ceiling), "floor UNNORMALIZED_FLOOR"
     return int(room), bound
 
 
-def pick(queue: list[str], cap: int, ranks: dict[str, int], day: date) -> tuple[list[str], list[str]]:
+def pick(
+    queue: list[str], cap: int, ranks: dict[str, int], day: date
+) -> tuple[list[str], list[str]]:
     """(taken by rank, taken by rotation)."""
     ordered = sorted(queue, key=lambda cik: (cik not in ranks, ranks.get(cik, 0), cik))
     if len(ordered) <= cap:
@@ -103,7 +132,9 @@ def pick(queue: list[str], cap: int, ranks: dict[str, int], day: date) -> tuple[
 
 
 def _queue(cur: Any) -> list[str]:
-    cur.execute(QUEUE_SQL, (list(SELECTABLE_STATUSES), list(PERIODIC_FORMS_ALL_ORDERED)))
+    cur.execute(
+        QUEUE_SQL, (list(SELECTABLE_STATUSES), list(PERIODIC_FORMS_ALL_ORDERED))
+    )
     return [r[0] for r in cur.fetchall()]
 
 
@@ -132,7 +163,11 @@ def select_for_run(cur: Any, others: list[str]) -> list[str]:
     selected = list(dict.fromkeys([*others, *taken]))
     state = os.environ.get("QUEUE_STATE_FILE")
     if state:
-        Path(state).write_text(json.dumps({"before": queue, "selected": selected, "cap": cap, "bound": bound}))
+        Path(state).write_text(
+            json.dumps(
+                {"before": queue, "selected": selected, "cap": cap, "bound": bound}
+            )
+        )
     return selected
 
 

@@ -21,7 +21,10 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.collector.retry import finish_run, start_or_resume_run
-from scrooner_pipeline.collector.storage import SupabaseStorageClient, strip_bucket_prefix
+from scrooner_pipeline.collector.storage import (
+    SupabaseStorageClient,
+    strip_bucket_prefix,
+)
 from scrooner_pipeline.common.periodic_forms import (
     PERIODIC_FORMS_ALL_ORDERED,
     periodic_gap_since,
@@ -93,9 +96,20 @@ def refetch_missing_submissions(
 ) -> dict:
     today = today or date.today()
     if max_requests is None:
-        max_requests = int(os.environ.get("SEC_LIVE_REFETCH_MAX_REQUESTS", DEFAULT_MAX_REQUESTS))
+        max_requests = int(
+            os.environ.get("SEC_LIVE_REFETCH_MAX_REQUESTS", DEFAULT_MAX_REQUESTS)
+        )
     stats = dict.fromkeys(
-        ("candidates", "already_held", "refetched", "live_also_lacks", "deferred_over_cap", "not_tried", "requests", "errors"),
+        (
+            "candidates",
+            "already_held",
+            "refetched",
+            "live_also_lacks",
+            "deferred_over_cap",
+            "not_tried",
+            "requests",
+            "errors",
+        ),
         0,
     )
     candidates = conn.execute(
@@ -113,19 +127,29 @@ def refetch_missing_submissions(
     if not candidates:
         conn.commit()
         return stats
-    stored = dict(conn.execute(STORED_BASE_SQL, ([c[0] for c in candidates],)).fetchall())
+    stored = dict(
+        conn.execute(STORED_BASE_SQL, ([c[0] for c in candidates],)).fetchall()
+    )
     conn.commit()
     ctx = None
-    with SupabaseStorageClient() as storage, SECClient(max_per_second=REQUESTS_PER_SECOND) as sec:
+    with (
+        SupabaseStorageClient() as storage,
+        SECClient(max_per_second=REQUESTS_PER_SECOND) as sec,
+    ):
+
         def get(url: str) -> bytes:
-            stats["requests"] += 1  # counted before the call: a failed request spends the cap too
+            stats["requests"] += (
+                1  # counted before the call: a failed request spends the cap too
+            )
             return sec.get(url).content
 
         for cik, accessions in candidates:
             wanted = set(accessions)
             try:
                 if cik in stored:
-                    wanted -= _accessions(storage.download(strip_bucket_prefix(stored[cik])))
+                    wanted -= _accessions(
+                        storage.download(strip_bucket_prefix(stored[cik]))
+                    )
                     if not wanted:
                         stats["already_held"] += 1
                         continue
@@ -133,18 +157,36 @@ def refetch_missing_submissions(
                     stats["not_tried"] += 1
                     continue
                 if ctx is None:
-                    ctx = start_or_resume_run(conn, job="submissions_live", force_fresh=True, run_type="incremental")
-                files, outcome = _fetch_complete(get, cik, wanted, max_requests - stats["requests"])
+                    ctx = start_or_resume_run(
+                        conn,
+                        job="submissions_live",
+                        force_fresh=True,
+                        run_type="incremental",
+                    )
+                files, outcome = _fetch_complete(
+                    get, cik, wanted, max_requests - stats["requests"]
+                )
                 stats[outcome] += 1
                 if files:
                     _store(conn, storage, cik, ctx.fetched_at, ctx.run_id, files)
             except Exception as exc:  # noqa: BLE001 -- one company never stops the rest; recorded as a dead letter
                 conn.rollback()
                 stats["errors"] += 1
-                logger.error("submissions_live.failed", cik=cik, error_type=type(exc).__name__, error=str(exc)[:500])
+                logger.error(
+                    "submissions_live.failed",
+                    cik=cik,
+                    error_type=type(exc).__name__,
+                    error=str(exc)[:500],
+                )
                 conn.execute(
                     "insert into raw.collector_errors (run_id, cik, source, error_type, message) values (%s, %s, %s, %s, %s)",
-                    (ctx.run_id if ctx else None, cik, "submissions_live", type(exc).__name__, str(exc)[:2000]),
+                    (
+                        ctx.run_id if ctx else None,
+                        cik,
+                        "submissions_live",
+                        type(exc).__name__,
+                        str(exc)[:2000],
+                    ),
                 )
                 conn.commit()
     if ctx is not None:
@@ -164,8 +206,20 @@ def _store(
     """All of one company's files, then their rows in one commit: a half-stored version is never visible."""
     rows = []
     for name, url, payload in files:
-        path = storage.upload(f"sec/submissions/{cik}/{fetched_at.isoformat()}/{name}", payload)
-        rows.append((cik, fetched_at, url, hashlib.sha256(payload).hexdigest(), path, 200, run_id))
+        path = storage.upload(
+            f"sec/submissions/{cik}/{fetched_at.isoformat()}/{name}", payload
+        )
+        rows.append(
+            (
+                cik,
+                fetched_at,
+                url,
+                hashlib.sha256(payload).hexdigest(),
+                path,
+                200,
+                run_id,
+            )
+        )
     with conn.cursor() as cur:
         cur.executemany(INSERT_SQL, rows)
     conn.commit()

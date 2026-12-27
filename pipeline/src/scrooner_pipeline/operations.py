@@ -382,7 +382,12 @@ def load_periodic_gaps(conn: psycopg.Connection, today: date) -> dict:
         }
         for kind, n, companies, oldest, examples in rows
     }
-    empty: dict[str, object] = {"filings": 0, "companies": 0, "oldest_filing_date": None, "examples": []}
+    empty: dict[str, object] = {
+        "filings": 0,
+        "companies": 0,
+        "oldest_filing_date": None,
+        "examples": [],
+    }
     return {
         "since": since.isoformat(),
         "true_misses": found.get("true_miss", empty),
@@ -449,7 +454,9 @@ def load_xbrl_gaps(
     with conn.cursor() as cur:
         cur.execute(f"set statement_timeout = '{PERIODIC_GAP_STATEMENT_TIMEOUT}'")
         try:
-            cur.execute(XBRL_GAP_CANDIDATES_SQL, {"forms": list(PERIODIC_FORMS_ALL_ORDERED)})
+            cur.execute(
+                XBRL_GAP_CANDIDATES_SQL, {"forms": list(PERIODIC_FORMS_ALL_ORDERED)}
+            )
             ciks = sorted(
                 (r[0] for r in cur.fetchall()),
                 key=lambda c: (c not in universe, universe.get(c, (0, ""))[0], c),
