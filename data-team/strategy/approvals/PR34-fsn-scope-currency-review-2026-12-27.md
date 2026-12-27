@@ -78,3 +78,12 @@ Dhairya's decisions in this head are noted:
 - retirement is dry-run only, and a real run is refused unless SCROONER_RETIREMENT_APPLY=1, which no workflow sets. A real run also writes core.company.status, a production write needing the founder's typed words.
 
 Required before any regenerated CSV lands: cohort.parse_ranks must accept more than 5,000 rows, because certification_count raises today and a regeneration gives 5,283. It needs a test.
+
+## PR 38 (coverage summary split by reason), head df52c93bf: PASS once Ruff format is fixed (approver, 2026-12-27)
+
+A report-only change. The hourly coverage summary groups launch counts by reason and adds the non-USD-reporter and unverified-currency columns. It fixes the merge header mismatch, and it carries the display contract test from condition 1 (preparer: mutations fail as expected). No display rows or certificate state change. Required checks pass; fix the advisory Ruff format job before merge, since it is cheap and keeps main formatted.
+
+Ruling on the reviewer and export readers (condition 1): apps/admin review (templates review/cell.html and review/company/cells.html via warehouse.py) and live_export.py read hide_class, so an unverified-currency company reads as non-USD there.
+- Reading the reason from the row's own reason field (evidence / null reason, `reporting_currency_unverified` → UNVERIFIED_LABEL) in those two places is ENOUGH. It does not block reviewers seeing those companies, and it does not wait for the CHECK migration.
+- It must land BEFORE the drain writes the MLGO, HOLO and SJ rows, because live_export is a reason code other systems read.
+- One test per reader: an unverified row shows the unverified label, and a no-USD row still shows non-USD. Each is mutation-checked.
