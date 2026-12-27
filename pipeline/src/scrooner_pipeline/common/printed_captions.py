@@ -2,7 +2,7 @@
 (data-team/tags/line_map/rules). FSN and the R viewer can carry only the element's label where the page prints another
 (FIBK: 'Payments for (Proceeds from) Productive Assets' for 'Capital expenditures, net of sales').
 
-printed_caption.csv holds reviewed rows; printed_caption_read.csv.gz, when fetched from Storage (caption_store.py), the
+printed_caption.csv (balance sheet) and printed_caption_cashflow.csv hold committed rows; printed_caption_read.csv.gz, when fetched from Storage (caption_store.py), the
 machine-read ones. A reviewed (accession, element) wins. A machine-read row counts only when its face row prints the
 line's own figure. Columns: accession cik tag printed_caption header row face_row source."""
 
@@ -24,14 +24,18 @@ _SCALES = (1, 1_000, 1_000_000)
 
 
 @lru_cache(maxsize=1)
-def _store() -> dict[tuple[str, str], list[tuple[str, str | None]]]:
-    """{(accession, element): [(caption, face row of a machine read, None when reviewed)]}."""
-    out: dict[tuple[str, str], list[tuple[str, str | None]]] = {}
-    with open(RULES / "printed_caption.csv", newline="") as fh:
-        for r in csv.DictReader(fh):
-            out.setdefault((r["accession"], r["tag"]), []).append(
-                (r["printed_caption"], None)
-            )
+def _store() -> dict[tuple[str, str], list[tuple[str, str, str | None]]]:
+    """{(accession, element): [(caption, heading above it, face row of a machine read, None when reviewed)]}."""
+    out: dict[tuple[str, str], list[tuple[str, str, str | None]]] = {}
+    for name in ("printed_caption.csv", "printed_caption_cashflow.csv"):
+        path = RULES / name
+        if not path.exists():
+            continue
+        with open(path, newline="") as fh:
+            for r in csv.DictReader(fh):
+                out.setdefault((r["accession"], r["tag"]), []).append(
+                    (r["printed_caption"], r.get("header") or "", None)
+                )
     read = RULES / "printed_caption_read.csv.gz"
     if not read.exists():
         return out
@@ -45,7 +49,7 @@ def _store() -> dict[tuple[str, str], list[tuple[str, str | None]]]:
         for r in csv.DictReader(fh):
             if (r["accession"], r["tag"]) not in reviewed:
                 out.setdefault((r["accession"], r["tag"]), []).append(
-                    (r["printed_caption"], r["face_row"])
+                    (r["printed_caption"], r.get("header") or "", r["face_row"])
                 )
     return out
 
@@ -61,12 +65,12 @@ def _prints(face_row: str, value: Decimal) -> bool:
     return False
 
 
-def read_captions(accession: str, tag: str, value: Decimal) -> list[str]:
-    """The captions the filing page prints for this line; [] when nobody has read it."""
+def read_captions(accession: str, tag: str, value: Decimal) -> list[tuple[str, str]]:
+    """(caption, heading above it) as the filing page prints this line; [] when nobody has read it."""
     return sorted(
         {
-            caption
-            for caption, face_row in _store().get((accession, tag), ())
+            (caption, heading)
+            for caption, heading, face_row in _store().get((accession, tag), ())
             if face_row is None or _prints(face_row, value)
         }
     )

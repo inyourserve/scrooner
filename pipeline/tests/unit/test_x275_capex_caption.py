@@ -91,11 +91,14 @@ def derived_on(monkeypatch, gate_on):
 
 
 def _filing(world, accession, lines, end, quarters):
-    """lines: (element, caption stored in FSN, value). Returns the cited fsn.value ids."""
+    """lines: (element, caption stored in FSN, value[, heading line above it]). Returns the cited fsn.value ids."""
     _, fsn = world.filing(accession)
     ids = []
-    for n, (tag, caption, value) in enumerate(lines, 1):
-        tag_id = world.line(fsn, tag, caption, n)
+    for n, (tag, caption, value, *heading) in enumerate(lines, 1):
+        if heading:
+            head = world.line(fsn, f"Heading{n}Abstract", heading[0], 10 * n - 1)
+            world.conn.execute("update fsn.tag set abstract=true where id=%s", (head,))
+        tag_id = world.line(fsn, tag, caption, 10 * n)
         if caption == STANDARD:
             world.conn.execute(
                 "update fsn.tag set tlabel=%s where id=%s", (STANDARD, tag_id)
@@ -323,9 +326,9 @@ def test_a_machine_read_row_counts_only_on_the_lines_own_figure(tmp_path, monkey
     printed_captions._store.cache_clear()
     try:
         read = printed_captions.read_captions
-        assert read("a-machine", "T", Decimal(9500000)) == ["Machine words"]
+        assert read("a-machine", "T", Decimal(9500000)) == [("Machine words", "h")]
         assert read("a-machine", "T", Decimal(9400000)) == []
-        assert read("a-reviewed", "T", Decimal(5)) == ["Reviewed words"]
+        assert read("a-reviewed", "T", Decimal(5)) == [("Reviewed words", "h")]
     finally:
         printed_captions._store.cache_clear()
 
@@ -380,3 +383,153 @@ def test_derived_needs_the_plain_sum_of_read_lines(world, capex_caption, served)
     )
     cell, stats = _gate(world, date(2022, 1, 1), date(2022, 12, 31), served, ids)
     assert cell is None and _reasons(stats) == [CAPEX_CAPTION_NOT_PURCHASE]
+
+
+@pytest.mark.parametrize(
+    "caption",
+    [
+        "Purchases of long-lived assets",
+        "Purchase of long-lived assets and intangibles",
+        "Payments for hotel investments",
+        "Investment in hotel, net",
+        "Improvements and additions to hotel properties",
+        "Purchases of hotel furniture and equipment",
+        "Capitalized software",
+        "Cash paid for licenses and capitalized software",
+        "Intangibles, including internally developed software costs",
+        "Acquisition of property and equipment",
+        # the singular is ordinary capex wording (Ambow), not the purchase of a hotel or of properties
+        "Prepayment for acquisition of property",
+    ],
+)
+def test_ruled_in(caption):
+    assert capex_type_caption(caption) is True
+
+
+@pytest.mark.parametrize(
+    "caption",
+    [
+        "Purchases of other assets",
+        "Purchase of other non-current assets",
+        "Acquisition of hotel properties and assets, net of cash and restricted cash acquired",
+        "Purchase of AC Hotel",
+        "Acquisition of hotel brand",
+        "Acquisition of properties",
+        "Acquisition of rental property",
+        "Purchases of investment properties",
+        "Capitalized patent costs",
+        "Acquisition of spectrum licenses",
+        "Purchases of intangible assets",
+    ],
+)
+def test_ruled_out(caption):
+    assert capex_type_caption(caption) is False
+
+
+@pytest.mark.parametrize(
+    "heading,meaning",
+    [
+        ("Premises and equipment:", True),
+        ("Rental equipment:", True),
+        ("Capital expenditures:", True),
+        ("Available-for-sale investment securities:", False),
+        ("Investments:", False),
+        ("Cash Flows from Investing Activities", None),
+        ("Loans held-for-investment:", False),
+        (None, None),
+    ],
+)
+def test_bare_purchases_takes_its_parent_heading(heading, meaning):
+    assert capex_type_caption("Purchases", heading) is meaning
+
+
+def _year(world, accession, tag, caption, value, heading=None):
+    line = (tag, caption, value) + ((heading,) if heading else ())
+    ids = _filing(world, accession, [line], date(2018, 12, 31), 4)
+    return _gate(world, date(2018, 1, 1), date(2018, 12, 31), value, ids)
+
+
+# East West Bancorp 10-K 0001069157-19-000016, statement of cash flows (USD thousands): 'Purchases' 13,787 under
+# 'Premises and equipment:' and 888,673 under 'Available-for-sale investment securities:'. FILING-CHECKED 2026-12-27.
+@pytest.mark.integration
+@pytest.mark.usefixtures("derived_on")
+def test_ewbc_bare_purchases_under_premises_and_equipment(world):
+    cell, stats = _year(
+        world,
+        "0001069157-19-000016",
+        PPE,
+        "Purchases",
+        13787000,
+        "Premises and equipment:",
+    )
+    assert cell["value"] == 13787000 and stats["blanks"] == []
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("derived_on")
+@pytest.mark.parametrize("heading", ["Available-for-sale investment securities:", None])
+def test_ewbc_bare_purchases_elsewhere_holds(world, heading):
+    cell, stats = _year(
+        world, "0001069157-19-000016", PPE, "Purchases", 888673000, heading
+    )
+    assert cell is None and _reasons(stats) == [CAPEX_CAPTION_NOT_PURCHASE]
+
+
+# Vistra 10-Q 0001692819-18-000022: 'Nuclear fuel purchases' (11), USD millions. FILING-CHECKED 2026-12-27.
+@pytest.mark.integration
+@pytest.mark.usefixtures("derived_on")
+@pytest.mark.parametrize("sic,served", [("4911", True), ("7372", False)])
+def test_nuclear_fuel_is_capex_for_a_utility(world, sic, served):
+    world.conn.execute(
+        "update core.company set sic_code=%s where id=%s", (sic, world.co)
+    )
+    cell, _ = _year(
+        world,
+        "0001692819-18-000022",
+        "PaymentsForProceedsFromNuclearFuel",
+        "Nuclear fuel purchases",
+        11000000,
+    )
+    assert (cell is not None) is served
+
+
+# Ashford Hospitality Trust 10-K 0001232582-23-000032 (USD thousands): 'Improvements and additions to hotel
+# properties' (103,751) is capex; 'Acquisition of hotel properties and assets, net of cash ...' (1,113, FY2020) is not.
+# FILING-CHECKED 2026-12-27.
+@pytest.mark.integration
+@pytest.mark.usefixtures("derived_on")
+def test_hotel_additions_serve_and_the_acquisition_is_dropped(world):
+    ids = _filing(
+        world,
+        "0001232582-23-000032",
+        [
+            (
+                IMPROVE,
+                "Improvements and additions to hotel properties",
+                103751000,
+            ),
+            (
+                PPE,
+                "Acquisition of hotel properties and assets, net of cash and restricted cash acquired",
+                1113000,
+            ),
+        ],
+        date(2022, 12, 31),
+        4,
+    )
+    cell, _ = _gate(world, date(2022, 1, 1), date(2022, 12, 31), 104864000, ids)
+    assert cell["value"] == 103751000 and cell["source_value_ids"] == ids[:1]
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("derived_on")
+def test_a_zero_line_never_holds_a_cell(world):
+    ids = _filing(
+        world,
+        "x275-zero",
+        [(IMPROVE, IMPROVE_CAPTION, 100), (PRODUCTIVE, STANDARD, 0)],
+        date(2022, 12, 31),
+        4,
+    )
+    cell, stats = _gate(world, date(2022, 1, 1), date(2022, 12, 31), 100, ids)
+    assert cell["value"] == 100 and stats["blanks"] == []

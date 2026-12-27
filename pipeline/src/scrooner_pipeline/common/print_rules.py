@@ -124,23 +124,74 @@ _ONLY_SOLD = re.compile(
 )
 
 
-def capex_type_caption(caption: str | None) -> bool:
-    """True when a printed caption is capex-type (X275): it names property, equipment, real estate, software,
-    development, construction, improvements or another PP&E-type asset, and is not a sale alone, lease financing or
-    money put into an entity or security. Judge only a PRINTED caption: an element's taxonomy label is no evidence."""
+# Dhairya's caption rulings (X275, 2026-12-27).
+_BARE_PURCHASES = re.compile(r"^\W*purchases?\W*$")
+_SECTION_WORDS = re.compile(
+    r"cash flows?( used in| from| provided by)?|investing activit\w+"
+)
+_HELD_ASSET = re.compile(r"\binvest(ment)?s?\b|securit(y|ies)")
+_NUCLEAR_FUEL = re.compile(r"\bnuclear fuel\b")
+# a hotel or a property bought whole is not capex; its improvements, furniture and equipment are
+_ACQUIRED_PROPERTY = re.compile(
+    r"\b(acquisitions?|acquire\w*|purchases?)\b[\w ,'-]{0,30}?\bhotels?\b|\b(hotel|property) acquisitions?\b|"
+    r"\bacquisitions? of (?:[\w-]+ ){0,2}?properties\b|"
+    r"\bacquisitions? of (hotel|investment|income[- ]producing|rental|operating) property\b|"
+    r"\bpurchases? of (investment|income[- ]producing|rental|operating) propert(y|ies)\b"
+)
+_NOT_THE_PROPERTY = re.compile(
+    r"equipment|furniture|fixtures|plant|software|improvement|renovat|addition|oil|gas"
+)
+_HOTEL_SPEND = re.compile(
+    r"\b(invest\w*|payments? for)\b[\w ,'-]*?\bhotels?\b|\bhotel investments?\b"
+)
+_INTANGIBLE = re.compile(
+    r"intangible|patent|trademark|licen[sc]|spectrum|\bcontent\b|film library"
+)
+# what keeps a line that also names an intangible: capitalized software, or a physical asset bought with it
+_SOFTWARE_OR_PHYSICAL = re.compile(
+    r"software|long[- ]lived|\btangible\b|\bfixed\b|propert|plant|equipment|premises|building|construction|real estate|\bland\b"
+)
+_MORE_ASSETS = re.compile(
+    r"real estate|\bpp ?& ?e\b|\btangible\b|\bfixed (and|&) intangible|long[- ]lived assets?"
+)
+
+
+def heading_is_capex(heading: str | None) -> bool | None:
+    """What a printed sub-heading of the investing section says about the lines under it: True a PP&E or capex group,
+    False an investments or securities group, None neither (the section heading itself)."""
+    text = _SECTION_WORDS.sub(" ", " ".join((heading or "").lower().split()))
+    asset = bool(_PPE_ASSET.search(text) or re.search(r"software|real estate", text))
+    held = bool(_HELD_ASSET.search(text))
+    return None if asset == held else asset
+
+
+def capex_type_caption(
+    caption: str | None, heading: str | None = None, utility: bool = False
+) -> bool | None:
+    """True when a printed caption is capex-type (X275): property, equipment, real estate, software, development,
+    construction, improvements, long-lived or another PP&E-type asset; hotel investments; nuclear fuel of a utility.
+    False: a sale alone, lease financing, money put into an entity or security, a hotel or property acquisition, an
+    intangible other than software. None: the words do not place the line (a bare 'Purchases' takes its printed
+    parent heading). Judge only a PRINTED caption: an element's taxonomy label is no evidence."""
     text = " ".join((caption or "").lower().split())
+    if _BARE_PURCHASES.search(text):
+        return heading_is_capex(heading)
     if _NOT_OWN_ASSET.search(text):
         return False
     # a line that names a purchase beside the sale is a net line: X272 judges it
     if _ONLY_SOLD.search(text) and not _PURCHASE.search(text):
         return False
+    if _ACQUIRED_PROPERTY.search(text) and not _NOT_THE_PROPERTY.search(text):
+        return False
+    if _INTANGIBLE.search(text) and not _SOFTWARE_OR_PHYSICAL.search(text):
+        return False
+    if _NUCLEAR_FUEL.search(text):
+        return True if utility else None
+    if _HOTEL_SPEND.search(text):
+        return True
     text = _NO_ASSET_WORDS.sub(" ", text)
     return bool(
-        names_capex_asset(text)
-        or _PPE_ASSET.search(text)
-        or re.search(
-            r"real estate|\bpp ?& ?e\b|\btangible\b|\bfixed (and|&) intangible", text
-        )
+        names_capex_asset(text) or _PPE_ASSET.search(text) or _MORE_ASSETS.search(text)
     )
 
 

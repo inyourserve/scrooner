@@ -7,6 +7,7 @@ work_dir/done/<accession>.json and never fetched again; a failed one is listed a
 recorded only when every investing-table row printing the line's figure has one caption; else the line stays unread.
 sec.gov only, one request in 2 seconds, inside the shared machine-wide budget (sec_pace.py)."""
 import csv
+import gzip
 import json
 import os
 import re
@@ -41,6 +42,8 @@ def tables_of(html):
                 continue
             if len(cells) == 1:
                 header = ' '.join(cells[0].split())
+                if 'activities' in face_dash.norm(header):   # a sub-heading below must not erase where the section starts
+                    rows.append((header, [], header, header))
                 continue
             figures = []
             for c in cells[1:]:
@@ -80,26 +83,65 @@ def documents(cik, accession, agent):
 def investing_tables(tables):
     """The table indexes that hold an investing section, by a row or a section header."""
     return [i for i, rows in enumerate(tables)
-            if any('investingactivities' in face_dash.norm(f'{c} {h}') for c, _, h, _ in rows)]
+            if any(w in face_dash.norm(f'{c} {h}') for c, _, h, _ in rows for w in ('investingactivities', 'investmentactivities'))]
+
+
+def section(rows):
+    """Row indexes from the investing heading to the financing heading ([] when the table has no investing mark)."""
+    marks = [face_dash.norm(f'{c} {h}') for c, _, h, _ in rows]
+    start = next((j for j, m in enumerate(marks) if 'investingactivities' in m or 'investmentactivities' in m), None)
+    if start is None:
+        return []
+    end = next((j for j in range(start + 1, len(rows)) if 'financingactivities' in face_dash.norm(rows[j][2])), len(rows))
+    return range(start, end)
 
 
 def read_line(docs, line):
-    """[row of HEADER cells after accession/cik/tag] for one line, or [] (not found, or two captions print the figure)."""
-    wanted = [abs(D(str(v))) for v in line['vals'] if D(str(v))]
+    """[caption, header, row id, row text, url] for one line, or [] (not found, or two captions print its figures).
+    Of the investing rows that print one of the line's figures, those that print the most of them count; a total or a
+    'net cash' row is never the line."""
+    wanted = {abs(D(str(v))) for v in line['vals'] if D(str(v))}
     for url, tables in docs:
-        hits = [(f'{i}:{j}', caption, header, text) for i in investing_tables(tables)
-                for j, (caption, figures, header, text) in enumerate(tables[i])
-                if any(abs(f) * s == v for f in figures for s in SCALES for v in wanted)]
+        hits = []
+        for i in investing_tables(tables):
+            for j, (caption, figures, header, text) in enumerate(tables[i]):
+                carried = {v for v in wanted for f in figures for s in SCALES if abs(D(str(f))) * s == v}
+                name = face_dash.norm(caption)
+                elsewhere = any(w in face_dash.norm(header) for w in ('operatingactivities', 'financingactivities'))
+                total = name.startswith(('total', 'netcash')) or 'investingactivities' in name
+                if carried and not total and not elsewhere:
+                    hits.append((len(carried), f'{i}:{j}', caption, header, text, j in section(tables[i])))
+        hits = [h for h in hits if h[5]] or hits
         if hits:
-            if len({face_dash.norm(h[1]) for h in hits}) != 1:
+            most = [h for h in hits if h[0] == max(x[0] for x in hits)]
+            # one caption; a bare 'Purchases' also needs one heading (elsewhere a column title can stand above)
+            names = {face_dash.norm(h[2]) for h in most}
+            if len(names) != 1 or (names <= {'purchases', 'purchase'} and len({face_dash.norm(h[3]) for h in most}) != 1):
                 return []
-            row, caption, header, text = hits[0]
+            _, row, caption, header, text, _ = most[0]
             return [caption, header, row, text, url]
     return []
 
 
-def read_filing(c, agent):
-    docs = [(url, tables_of(_fetch(url, agent))) for url in documents(c['cik'], c['a'], agent)]
+def keep_tables(path, docs, lines):
+    """The parsed tables that are investing tables or print one of the wanted figures; never the document."""
+    wanted = {abs(D(str(v))) for x in lines for v in x['vals'] if D(str(v))}
+    kept = []
+    for url, tables in docs:
+        inv = set(investing_tables(tables))
+        keep = [t if i in inv or any(abs(f) * s in wanted for _, fs, _, _ in t for f in fs for s in SCALES) else []
+                for i, t in enumerate(tables)]
+        kept.append([url, [[[c, [str(f) for f in fs], h, x] for c, fs, h, x in t] for t in keep]])
+    with gzip.open(path, 'wt') as fh:
+        json.dump(kept, fh)
+
+
+def cached_docs(path):
+    with gzip.open(path, 'rt') as fh:
+        return [(url, [[(c, [D(f) for f in fs], h, x) for c, fs, h, x in t] for t in tables]) for url, tables in json.load(fh)]
+
+
+def lines_of(docs, c):
     rows, unread = [], []
     for line in c['lines']:
         found = read_line(docs, line)
@@ -110,10 +152,21 @@ def read_filing(c, agent):
     return dict(rows=rows, unread=unread)
 
 
+def read_filing(c, agent, work):
+    """One filing's rows; fetched once, then re-read offline from its cached tables."""
+    table = os.path.join(work, 'tables', c['a'] + '.json.gz')
+    if os.path.exists(table):
+        return lines_of(cached_docs(table), c)
+    docs = [(url, tables_of(_fetch(url, agent))) for url in documents(c['cik'], c['a'], agent)]
+    keep_tables(table, docs, c['lines'])
+    return lines_of(docs, c)
+
+
 def main(held, out, work, max_hours=6.0):
     agent = os.environ['SEC_USER_AGENT']
     done = os.path.join(work, 'done')
     os.makedirs(done, exist_ok=True)
+    os.makedirs(os.path.join(work, 'tables'), exist_ok=True)
     with open(held) as fh:
         filings = json.load(fh)
     end, failed = time.monotonic() + float(max_hours) * 3600, 0
@@ -125,7 +178,7 @@ def main(held, out, work, max_hours=6.0):
             print('wall-clock cap; run again to continue', flush=True)
             break
         try:
-            result = read_filing(c, agent)
+            result = read_filing(c, agent, work)
         except urllib.error.HTTPError as e:
             if e.code in (403, 429):
                 raise SystemExit(f'SEC answered {e.code} on {c["a"]}; stopped') from e

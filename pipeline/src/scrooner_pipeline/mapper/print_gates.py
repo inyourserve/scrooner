@@ -404,27 +404,43 @@ def _capex_sources(conn, cells: list[dict]) -> list[list[dict]]:
     if not accessions:
         return [[] for _ in cells]
     captions: dict[tuple[str, str], set[str]] = defaultdict(set)
-    printed: dict[tuple[str, str], set[str]] = defaultdict(set)
-    for acc, tag, label, own_words in conn.execute(
+    printed: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
+    utility = {
+        a
+        for (a,) in conn.execute(
+            """
+            select g.accession_number from core.filing g join core.company c on c.id = g.company_id
+             where g.accession_number = any(%s) and c.sic_code >= '4900' and c.sic_code < '4950'
+            """,
+            (accessions,),
+        ).fetchall()
+    }
+    for acc, tag, label, own_words, heading in conn.execute(
         """
         select f.accession, t.tag, l.plabel,
-               t.custom or lower(btrim(l.plabel)) is distinct from lower(btrim(t.tlabel))
+               t.custom or lower(btrim(l.plabel)) is distinct from lower(btrim(t.tlabel)), h.plabel
           from fsn.filing f
           join fsn.line l on l.filing_id = f.id and l.stmt = 'CF' and not l.inpth
           join fsn.tag t on t.id = l.tag_id
+          left join lateral (
+               select a.plabel from fsn.line a join fsn.tag g on g.id = a.tag_id
+                where a.filing_id = l.filing_id and a.report = l.report and a.line < l.line and g.abstract
+                order by a.line desc limit 1) h on true
          where f.accession = any(%s) and t.tag = any(%s)
         """,
         (accessions, sorted({s[1] for row in sources for s in row})),
     ).fetchall():
         captions[(acc, tag)].add(label or "")
         if label and own_words:
-            printed[(acc, tag)].add(label)
+            printed[(acc, tag)].add((label, heading or ""))
     out = []
     for row in sources:
         items = []
         for acc, tag, value, end, qtrs, kind, source_id in row:
             face = sorted(captions.get((acc, tag), ()))
             seen = read_captions(acc, tag, value) or sorted(printed.get((acc, tag), ()))
+            # capex when any of its captions says so; not when one says not; else the words do not place it
+            says = {capex_type_caption(c, h, acc in utility) for c, h in seen}
             items.append(
                 {
                     "acc": acc,
@@ -435,7 +451,8 @@ def _capex_sources(conn, cells: list[dict]) -> list[list[dict]]:
                     "kind": kind,
                     "id": source_id,
                     "captions": face,
-                    "printed": seen,
+                    "printed": [c for c, _ in seen],
+                    "capex": True if True in says else False if False in says else None,
                     "unread": not seen and any(face),
                 }
             )
@@ -671,7 +688,7 @@ def _without_lines(
     legs = sorted({(x["end"], x["qtrs"]) for x in items})
     signs = period_signs(quarters, legs)
     kept = [x for x in items if x not in bad]
-    if signs is None or not kept or any(not x["printed"] for x in kept):
+    if signs is None or not kept or any(x["capex"] is not True for x in kept):
         return None
     sign = dict(zip(legs, signs))
 
@@ -707,13 +724,20 @@ def capex_caption_verdicts(
         return {}
     out: dict[int, tuple[str, dict | None, str]] = {}
     for i, items in enumerate(_capex_sources(conn, cells)):
-        bad = [
-            x
-            for x in items
-            if x["printed"] and not any(map(capex_type_caption, x["printed"]))
-        ]
+        # a zero line adds nothing, whatever it is called
+        judged = [x for x in items if x["value"] != 0] or items
+        bad = [x for x in judged if x["printed"] and x["capex"] is False]
         if not bad:
-            unread = [x for x in items if x["unread"]]
+            unplaced = [x for x in judged if x["printed"] and x["capex"] is None]
+            if unplaced:
+                out[i] = (
+                    f"the cash flow line of {unplaced[0]['acc']} reads '{unplaced[0]['printed'][0]}' under no heading "
+                    "that places it",
+                    None,
+                    "held",
+                )
+                continue
+            unread = [x for x in judged if x["unread"]]
             if unread:
                 out[i] = (
                     f"the printed caption of {unread[0]['tag']} in {unread[0]['acc']} has not been read",
