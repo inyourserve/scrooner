@@ -901,6 +901,7 @@ def net_change_gated(
             ]
         )
         badge = None
+        source = order[0]  # the filing whose column the figure is read from
         if best is None:
             # the latest column's balances tie nothing: an earlier filing that ties the same figure
             f, older = next(
@@ -935,7 +936,7 @@ def net_change_gated(
                 badge = EARLIER_BADGE
             else:
                 return Printed(None, code, None, None)
-            best = older
+            best, source = older, f
         else:
             for f in order[1:]:
                 older = _best(readings(cols[f], s, e, f))
@@ -948,7 +949,7 @@ def net_change_gated(
                 finer = _rounding(older.value) < _rounding(best.value)
                 if not finer or abs(older.value - best.value) * 2 > scale:
                     break  # restated since, or the same figure no finer
-                best = older
+                best, source = older, f
         backed = [
             (t, v)
             for column in cols.values()
@@ -976,7 +977,7 @@ def net_change_gated(
             if best.line not in lines:
                 return Printed(None, NOT_AUTHORITATIVE_CODE, None, None)
             if best.discontinued is None:
-                cite = face_fx(order[0], e).get(best.fx or Decimal(0))
+                cite = face_fx(source, e).get(best.fx or Decimal(0))
                 if best.fx is not None and best.fx not in fx and cite:
                     badge = badge or FSN_FX_BADGE + cite
                 elif best.fx is None or best.fx not in fx:

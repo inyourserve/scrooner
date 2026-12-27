@@ -1478,3 +1478,17 @@ def test_an_earlier_filing_is_no_fallback_when_the_latest_column_restated_its_se
              _row(TOT['cfo'], y, end, -755, 2), _row(TOT['cash_flow_investing'], y, end, 0, 2),
              _row(TOT['cash_flow_financing'], y, end, 0, 2), _row(_AC, o, o, 8000, 2), _row(_AC, end, end, 7169, 2)]
     assert derived_vintage.net_change(end, y, D(-2831), derived_vintage.Source(), facts, 'Q1')[0] is None
+
+
+def test_oss_as_core_holds_it_no_authoritative_fx_copy_the_exact_earlier_statement_prints_the_fx():
+    """Both OSS FX copies are non-authoritative in core.fact; 0000950170-24-034668 R7 prints 26,976."""
+    y, end, o = date(2023, 1, 1), date(2023, 12, 31), date(2022, 12, 31)
+    column = lambda f, fx: [_row(_EXCL_R, y, end, 909776, f), _row(_FX_R, y, end, fx, f, ok=False),
+                            _row(_AC, o, o, 3112196, f), _row(_AC, end, end, 4048948, f)]
+    facts = derived_vintage.CashFacts(column(1, 26976) + column(2, 26977))
+    facts.face_fx = {(1, end): {D(26976): 'R7.htm:30@0000950170-24-034668'}}
+    ask = lambda: derived_vintage.net_change(end, y, D(909776), derived_vintage.Source(), facts, 'FY')
+    assert ask() == (D(936752), derived_vintage.EARLIER_BADGE)
+    # without the statement's print of that FX figure it is not served
+    facts.face_fx = {(2, end): {D(26977): 'R7.htm:30@0000950170-25-041974'}}
+    assert ask()[0] is None
