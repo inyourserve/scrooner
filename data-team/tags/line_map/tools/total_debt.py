@@ -71,6 +71,17 @@ def _printed_captions():
 PRINTED_CAPTION = _printed_captions()
 
 
+def _payables_loans():
+    """{(accession, period_end, tag): the reviewed note reading of a loan inside a line whose printed caption is not a borrowing}
+    (rules/payables_loans.csv): verdict loan (amount), unsplit (a loan named with no amount) or none (a payable)."""
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'payables_loans.csv')
+    if not os.path.exists(p): return {}
+    with open(p) as fh: return {(r['accession'], r['period_end'], r['tag']): r for r in csv.DictReader(fh)}
+
+
+PAYABLES_LOANS = _payables_loans()
+
+
 def _interbank_lines():
     """{(accession, period_end, tag): amount} of face borrowings the note states are overnight interbank borrowings although the
     caption does not say so (rules/interbank_lines.csv, each quoted from the note: DCOM 'outstanding through the AFX')."""
@@ -393,6 +404,16 @@ def failed_sale_financing(lb):
 # both non-interest-bearing sponsor notes). Related-party trade payables, accruals and due-to balances with no note or loan stay out. The
 # line's own label decides, whatever the element; the total is badged with the line.
 RELATED_NOTE_LB = re.compile(r'(?i)\b(notes?|loans?)\b')
+PAYABLE_CAPTION_LB = re.compile(r'(?i)\b(payables?|due to|advances?|owed to)\b')
+NOT_PAYABLE_CAPTION_LB = re.compile(r'(?i)\b(notes?|loans?|borrowings?|debts?|receivables?|due from|advances to|interest|dividends?|income tax\w*)\b')
+
+
+def related_payable(l):
+    """A related-party line captioned as a payable or an advance: a loan inside it is read from the note (Dhairya 2026-12-27)."""
+    lb = FOOTNOTE_LB.sub(' ', NOTE_REF_LB.sub(' ', l['lb']))
+    return bool(RELATED_PARTY_LB.search(lb) and PAYABLE_CAPTION_LB.search(lb) and not NOT_PAYABLE_CAPTION_LB.search(lb))
+
+
 RELATED_PARTY_LB = re.compile(r'(?i)(?<!non)(?<!non-)\b(related[- ]part(y|ies)|affiliates?|stockholders?|shareholders?|officers?|directors?|sponsors?|founders?)\b')
 NOT_RELATED_NOTE_LB = re.compile(r'(?i)\b(receivables?|due from|accounts payable|accrued|interest (payable|expense|due|on)|operating|deferred|derivatives?|warrants?|commitments?|guarantee\w*)\b')
 NOT_RELATED_NOTE_TAG = re.compile(r'InterestPayable|Accrued|Receivable|AccountsPayable|OperatingLease')
@@ -1243,6 +1264,12 @@ def run(filings, vals, flloc):
                 nodes, covered = lease
                 with_facility |= covered   # the lease lines are inside the note's total: not unclaimed borrowings
                 note_badge.append('finance lease total from the lease note')
+            # a loan inside a line that is not captioned as borrowing (Dhairya 2026-12-27): the note's reading decides, not the caption
+            inside_lines = {f"BS R{l['rep']}:{l['ln']}": l for l in region if a_ln < l['ln'] < e_ln and not l['tag'].endswith(('Abstract', 'Member'))
+                            and (related_payable(l) or (f['a'], col, l['tag']) in PAYABLES_LOANS)
+                            and (l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag']))}
+            claimed_inside = {n[2]: n for n in nodes if n[2] in inside_lines}
+            nodes = [n for n in nodes if n[2] not in inside_lines]
             by_segment = {t.split('[')[0] for t, *_ in nodes if any('BusinessSegments=' in seg for _, seg, _ in dimensioned.get((t.split('[')[0], col), ()))}
             gated, unread, unsaid, interbank = face_gate(nodes, f['a'], {l['tag']: l['lb'] for l in lines}, by_segment, kind)
             # Dhairya 2026-12-27: until a filing's captions are read the column serves as main does. It holds only when a caption
@@ -1264,6 +1291,23 @@ def run(filings, vals, flloc):
             stated = [n for n in nodes if INTERBANK_LINES.get((f['a'], col, n[0])) == n[1]]
             nodes = [n for n in nodes if n not in stated]
             interbank += stated
+            unsplit = []
+            for loc_, l in inside_lines.items():
+                reading = PAYABLES_LOANS.get((f['a'], col, l['tag']))
+                with_facility.add(l['ln'])
+                if reading is None:   # not read: as the prior path has it, and listed
+                    if loc_ in claimed_inside and loc_ not in main_skips: nodes.append(claimed_inside[loc_])
+                    flags.append('related_payable_note_unread: ' + l['lb'].replace(';', ','))
+                elif reading['verdict'] == 'loan':
+                    nodes.append((l['tag'], D(reading['amount']), 'NOTE', f"a loan inside '{l['lb']}': {reading['cite']}".replace(';', ',')))
+                    note_badge.append(reading['wording'])
+                elif reading['verdict'] == 'unsplit':
+                    unsplit.append(l['lb'])
+            if unsplit:
+                out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
+                                tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
+                                flags='; '.join(flags + ['borrowing_inside_nonborrowing_line_unsplit: ' + ' | '.join(x.replace(';', ',') for x in unsplit)]), fl_loc=loc or ''))
+                continue
             total = sum((v for _, v, *_ in nodes), D(0))
             face_lb = {f"BS R{l['rep']}:{l['ln']}": l['lb'] for l, _ in cand}
             vie_locs = {f"BS R{l['rep']}:{l['ln']}" for l, _ in cand if l['ln'] in vie_section}

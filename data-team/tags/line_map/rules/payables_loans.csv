@@ -1,0 +1,8 @@
+cik,accession,period_end,tag,verdict,amount,wording,cite
+0001424657,0001213900-22-017203,2020-12-31,DueToRelatedPartiesCurrent,loan,355000,related-party loan within payables,"Note 7 page F-23: principal and interest due to Dinar Zuz LLC 355 (9% loan agreement); due to Next Communications 10 is a payable balance, not a loan"
+0001424657,0001213900-22-017203,2020-12-31,OtherLongTermDebtNoncurrent,loan,89000,government agency loan within other long term,"cash flow statement: proceeds from loans from a Government Agency 89 in 2020"
+0001424657,0001213900-22-017203,2021-12-31,OtherLongTermDebtNoncurrent,loan,89000,government agency loan within other long term,"balance sheet other long term 89; cash flow statement: proceeds from loans from a Government Agency 89 in 2020"
+0001424657,0001213900-21-017558,2020-12-31,DueToRelatedPartiesCurrent,loan,355000,related-party loan within payables,"Note 6 page F-26: principal and interest due to Dinar Zuz LLC 355 (9% loan agreement); due to Next Communications 10 is a payable balance, not a loan"
+0001424657,0001213900-21-017558,2020-12-31,OtherLongTermDebt,loan,89000,government agency loan within other long term,"cash flow statement: proceeds from loans from a Government Agency 89 in 2020"
+0001424657,0001213900-21-017558,2019-12-31,DueToRelatedPartiesCurrent,none,,,"Note 6 page F-26: 10 due to Next Communications is a payable balance with no loan wording"
+0001066923,0001213900-16-018959,2014-12-31,LongTermLoansPayable,loan,7959143,related-party loan within payables,"Note 11 page F-18: unsecured term loan of USD 8.0 million at 6% from SkyPeople International Holdings (the only long-term related-party loan)"

@@ -571,3 +571,57 @@ def test_two_different_figures_both_printed_on_one_row_hold(monkeypatch):
     node = lambda t, v: (t, D(v), 'BS R2:14', 'why')
     kept, _, unclear, _ = total_debt.face_gate([node('Current', 122000), node('Noncurrent', 31000)], 'a', {})
     assert not kept and unclear
+
+
+# Dhairya 2026-12-27: a loan the note itemizes inside a line that is not captioned as borrowing is debt
+@pytest.mark.parametrize(('name', 'end', 'total'), [
+    # 93 notes + 719 convertibles + 355 Dinar Zuz loan inside related parties' payables + 89 government loan inside other long term;
+    # the 10 due to Next Communications in the same payables line has no loan wording and stays out
+    ('CUEN20', '2020-12-31', '1256000'),
+    ('FTFT14', '2014-12-31', '62953622'),
+    ('CRBD25', '2025-12-31', '10906000000'), ('CRBD25', '2024-12-31', '12392000000'),
+])
+def test_a_loan_inside_a_payables_line_is_served_and_cited(name, end, total):
+    r = _columns(name)[end]
+    assert D(r['value']) == D(total), (r['value'], r['flags'], r['parts'])
+    if name != 'CRBD25':
+        assert 'includes related-party loan within payables' in badge_for('total_debt', 'general', {'decision': r['status'], 'flags': r['flags']}), r['flags']
+        assert 'a loan inside' in r['parts'] and 'page F-' in r['parts'], r['parts']
+
+
+def _cuen_reading(monkeypatch, verdict):
+    key = (FX['CUEN20']['a'], '2020-12-31', 'DueToRelatedPartiesCurrent')
+    if verdict is None:
+        monkeypatch.delitem(total_debt.PAYABLES_LOANS, key)
+    else:
+        monkeypatch.setitem(total_debt.PAYABLES_LOANS, key, dict(total_debt.PAYABLES_LOANS[key], verdict=verdict, amount=''))
+    return _columns('CUEN20')['2020-12-31']
+
+
+def test_a_payable_that_is_not_a_loan_stays_out_without_a_hold(monkeypatch):
+    r = _cuen_reading(monkeypatch, 'none')
+    assert D(r['value']) == D('901000') and 'unsplit' not in r['flags'] and 'within payables' not in r['flags'], (r['value'], r['flags'])
+
+
+def test_a_loan_named_without_an_amount_holds_the_column(monkeypatch):
+    r = _cuen_reading(monkeypatch, 'unsplit')
+    assert r['value'] == '' and 'borrowing_inside_nonborrowing_line_unsplit: Related parties payables' in r['flags'], (r['value'], r['flags'])
+
+
+def test_a_payables_line_whose_note_is_not_read_serves_as_before_and_is_listed(monkeypatch):
+    r = _cuen_reading(monkeypatch, None)
+    assert D(r['value']) == D('901000') and 'related_payable_note_unread: Related parties payables' in r['flags'], (r['value'], r['flags'])
+
+
+def test_an_unread_note_keeps_the_line_the_prior_path_claims(monkeypatch):
+    f = FX['FTFT14']
+    monkeypatch.delitem(total_debt.PAYABLES_LOANS, (f['a'], '2014-12-31', 'LongTermLoansPayable'))
+    r = _columns('FTFT14')['2014-12-31']
+    assert D(r['value']) == D('62953622') and 'related_payable_note_unread' in r['flags'], (r['value'], r['flags'])
+
+
+def test_a_read_loan_is_counted_once_when_the_caption_is_not_read(monkeypatch):
+    f = FX['FTFT14']
+    monkeypatch.setattr(total_debt, 'PRINTED_CAPTION', {k: v for k, v in total_debt.PRINTED_CAPTION.items() if k[0] != f['a']})
+    r = _columns('FTFT14')['2014-12-31']
+    assert D(r['value']) == D('62953622'), (r['value'], r['flags'], r['parts'])
