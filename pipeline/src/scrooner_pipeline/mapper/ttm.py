@@ -295,13 +295,14 @@ def _load_held_cells(
 def _load_copies(
     conn: psycopg.Connection, company_id: int, source_concept_id: int
 ) -> list[tuple]:
-    """(fact id, filing id, filing date, unit id, start, end, value, is_derived) of one tag, from the 10-K/10-Q family.
-    Non-authoritative copies are included on purpose: they are never a value here, only evidence that a figure was
-    restated."""
+    """(fact id, filing id, filing date, unit id, start, end, value, is_derived, is_authoritative) of one tag, from the
+    10-K/10-Q family. Non-authoritative copies are included on purpose: they are never an input (_printed_sources), only
+    evidence that a figure was restated."""
     with conn.cursor() as cur:
         cur.execute(
             """
-            select f.id, f.filing_id, fl.filing_date, f.unit_id, p.start_date, p.end_date, f.value, f.is_derived
+            select f.id, f.filing_id, fl.filing_date, f.unit_id, p.start_date, p.end_date, f.value, f.is_derived,
+                   f.is_authoritative
             from core.fact f
             join core.filing fl on fl.id = f.filing_id
             join core.period p on p.id = f.period_id
@@ -682,9 +683,9 @@ def _ttm_from_ytd(
 
 
 def _printed_sources(pieces: list[tuple], copies: list[tuple]) -> list[tuple]:
-    """The one 10-K/10-Q fact each piece was printed in, or [] when a piece is derived, built from several facts, or not
-    equal to its fact."""
-    printed = {row[0]: row for row in copies if not row[7]}
+    """The one authoritative 10-K/10-Q fact each piece was printed in, or [] when a piece is derived, built from several
+    facts, not equal to its fact, or rests on a non-authoritative fact (a hard filter)."""
+    printed = {row[0]: row for row in copies if row[8] and not row[7]}
     sources = []
     for value, fact_ids, _src in pieces:
         row = printed.get(fact_ids[0]) if len(fact_ids) == 1 else None
@@ -714,7 +715,7 @@ def _one_basis(sources: list[tuple], copies: list[tuple]) -> bool:
     if len({row[3] for row in sources}) != 1:
         return False
     prints, filings = [], {}
-    for fid, filing, filed, unit, start, end, value, derived in copies:
+    for fid, filing, filed, unit, start, end, value, derived, _auth in copies:
         if derived or unit != sources[0][3]:
             continue
         filings[filing] = fsn_select.Filing(

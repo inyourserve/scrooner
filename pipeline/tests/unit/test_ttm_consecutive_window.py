@@ -399,8 +399,8 @@ Q2_25, K_25, Q2_26 = (
 )
 
 
-def _copy(fact_id, filing, span, value, derived=False, unit=USD):
-    return (fact_id, *filing, unit, *span, D(value), derived)
+def _copy(fact_id, filing, span, value, derived=False, unit=USD, auth=True):
+    return (fact_id, *filing, unit, *span, D(value), derived, auth)
 
 
 # amounts are far above the $1 rounding slack of SAME_BASIS
@@ -500,9 +500,22 @@ def test_ytd_route_holds_when_an_input_has_no_served_value(on, absent):
 
 @pytest.mark.parametrize("row", [COPIES[0], COPIES[2], COPIES[4]], ids=lambda r: r[0])
 def test_ytd_route_holds_on_a_derived_input(on, row):
-    copies = [*(c for c in COPIES if c[0] != row[0]), (*row[:7], True)]
+    copies = [*(c for c in COPIES if c[0] != row[0]), (*row[:7], True, True)]
     # an equal printed copy in the same filing keeps the basis itself intact
     copies.append((90, *row[1:]))
+    assert ttm._ttm_sum(_route(copies), 2026, "Q2") == HELD
+
+
+@pytest.mark.parametrize("row", [COPIES[0], COPIES[2], COPIES[4]], ids=lambda r: r[0])
+def test_ytd_route_holds_on_a_non_authoritative_input(on, row):
+    copies = [*(c for c in COPIES if c[0] != row[0]), (*row[:8], False)]
+    # an equal authoritative copy exists, but it is not the fact the input rests on: no fallback
+    copies.append((90, *row[1:]))
+    assert ttm._ttm_sum(_route(copies), 2026, "Q2") == HELD
+
+
+def test_a_non_authoritative_copy_still_shows_a_restatement(on):
+    copies = _swap(_copy(32, Q2_26, YTD_25, "9000", auth=False))
     assert ttm._ttm_sum(_route(copies), 2026, "Q2") == HELD
 
 
