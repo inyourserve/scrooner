@@ -27,8 +27,14 @@ def test_separate_purchase_line_serves():
     assert r['status'] == 'mapped' and r['value'] == 900
 
 
-def test_purchase_amount_printed_apart_serves():
-    """SYNTHETIC note fact."""
-    r = _capex(_filing((PPE, 'Purchases of property and equipment, net of proceeds from sales', 700)),
-               {('PaymentsToAcquireProductiveAssets', 4): 1000})
-    assert r['status'] == 'mapped' and r['value'] == 1000 and '[NOTE]' in r['nodes']
+def test_a_note_fact_without_a_caption_is_not_a_purchase_amount():
+    """FSI-shaped: a note figure equal to the net line is no gross amount."""
+    r = _capex(_filing((PPE, 'Sale (purchase) of property and equipment', 101762)),
+               {('PaymentsToAcquireProductiveAssets', 4): 101762})
+    assert r['value'] is None and r['flags'] == 'capex_net_of_disposals'
+
+
+def test_an_element_label_is_not_a_printed_caption():
+    """RDN 0000890926-21-000092 prints 'Purchases of property and equipment'; FSN stores the element's label."""
+    r = _capex(_filing(('PaymentsForProceedsFromProductiveAssets', 'Payments for (Proceeds from) Productive Assets', 10594)))
+    assert r['flags'] != 'capex_net_of_disposals'

@@ -102,7 +102,8 @@ def _gate_capex_net(
     conn: psycopg.Connection, rows: list[dict], capex_concept_ids: set[int]
 ) -> int:
     """X272 on the companyfacts path: a capex row whose filing line nets property sales against purchases serves the
-    purchase amount the same filing prints apart, else is not written. In place; returns the number held."""
+    gross purchases the same filing prints, else is not written. A derived figure is not written here: these rows have
+    no derived marking. In place; returns the number held."""
     at = [
         i for i, r in enumerate(rows) if r["canonical_concept_id"] in capex_concept_ids
     ]
@@ -116,13 +117,15 @@ def _gate_capex_net(
         ).fetchall()
     }
     held = set()
-    for k, (_why, replacement) in print_gates.capex_net_verdicts(
+    for k, (_why, replacement, _how) in print_gates.capex_net_verdicts(
         conn, [rows[i] for i in at], periods
     ).items():
-        if replacement:
-            replacement = dict(replacement)
-            replacement.pop("value_source")
-            rows[at[k]].update(replacement)
+        if replacement and replacement.get("value_source") == "fsn_xbrl":
+            rows[at[k]].update(
+                value=replacement["value"],
+                source_fact_ids=[],
+                source_value_ids=replacement["source_value_ids"],
+            )
         else:
             held.add(at[k])
     rows[:] = [r for i, r in enumerate(rows) if i not in held]

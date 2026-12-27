@@ -18,7 +18,7 @@ import pytest
 from scrooner_pipeline.common.print_rules import (
     CAPEX_NET_OF_DISPOSALS,
     capex_net_of_disposals,
-    separate_purchase_amount,
+    caption_sales,
 )
 from scrooner_pipeline.mapper import cell_rules, resolve
 from scrooner_pipeline.mapper.concept_fallback import resolve_capex_with_software
@@ -65,11 +65,25 @@ def test_separate_captions(caption):
     assert not capex_net_of_disposals(caption)
 
 
-def test_a_purchase_amount_printed_apart():
-    one = (PRODUCTIVE, Decimal("500"), "Purchases of property and equipment")
-    assert separate_purchase_amount([one]) == (PRODUCTIVE, Decimal("500"))
-    assert separate_purchase_amount([(PRODUCTIVE, Decimal("500"), NXT_CAPTION)]) is None
-    assert separate_purchase_amount([one, (PPE, Decimal("400"), "")]) is None
+AXP_10Q = "Purchase of premises and equipment, net of sales: 2022, $1; 2021, $41"
+AXP_10K = (
+    "Purchase of premises and equipment, net of sales: 2022, $1; 2021, $88; 2020, $1"
+)
+
+
+def test_caption_sales_by_year():
+    assert caption_sales(AXP_10K, 2021) == (Decimal("88"), "")
+    assert caption_sales("Purchases, net of sales: 2023, $1; 2022, nil", 2022) == (
+        Decimal("0"),
+        "",
+    )
+    assert caption_sales(AXP_10K, 2019) is None
+    assert (
+        caption_sales(
+            "Capital expenditures, net of non-cash of $46 in fiscal 2013, 2012", 2013
+        )
+        is None
+    )
 
 
 def _lane_capex(*investing):
@@ -78,19 +92,42 @@ def _lane_capex(*investing):
     import cf_da_capex_variants as lane
 
     rows = [
-        ("NetCashProvidedByUsedInOperatingActivities", "Net cash used in operating activities", "-5464679"),
+        (
+            "NetCashProvidedByUsedInOperatingActivities",
+            "Net cash used in operating activities",
+            "-5464679",
+        ),
         *investing,
-        ("NetCashProvidedByUsedInInvestingActivities", "Net cash from investing activities", "3117858"),
+        (
+            "NetCashProvidedByUsedInInvestingActivities",
+            "Net cash from investing activities",
+            "3117858",
+        ),
     ]
     face = [
-        {"stmt": "CF", "report": 5, "line": i, "tag": t, "plabel": label, "negating": False, "custom": False}
+        {
+            "stmt": "CF",
+            "report": 5,
+            "line": i,
+            "tag": t,
+            "plabel": label,
+            "negating": False,
+            "custom": False,
+        }
         for i, (t, label, _) in enumerate(rows, 1)
     ]
     f = {
-        "adsh": "a", "ticker": "NXT", "cik": "1009922", "form": "10-K", "face": face, "cal": [],
+        "adsh": "a",
+        "ticker": "NXT",
+        "cik": "1009922",
+        "form": "10-K",
+        "face": face,
+        "cal": [],
         "values": {"20171231|4": {t: v for t, _, v in rows}},
     }
-    return next(c for c in lane.evaluate("1009922", "20171231", 4, f) if c["family"] == "capex")
+    return next(
+        c for c in lane.evaluate("1009922", "20171231", 4, f) if c["family"] == "capex"
+    )
 
 
 def test_quarter_lane_holds_the_net_line():
@@ -120,7 +157,9 @@ class _World:
             cik,
             cik,
         )
-        self.unit = self.one("insert into core.unit (unit_name) values ('USD_x272') returning id")
+        self.unit = self.one(
+            "insert into core.unit (unit_name) values ('USD_x272') returning id"
+        )
         self.capex = self.concept("capex")
         self.resolved = self.concept("capex_resolved")
 
@@ -133,7 +172,9 @@ class _World:
             "values (%s,'cash_flow','first_match') on conflict do nothing",
             (name,),
         )
-        return self.one("select id from analytics.canonical_concept where name=%s", name)
+        return self.one(
+            "select id from analytics.canonical_concept where name=%s", name
+        )
 
     def filing(self, accession):
         core = self.one(
@@ -189,7 +230,9 @@ class _World:
             "insert into core.concept (taxonomy, tag) values ('us-gaap',%s) on conflict do nothing",
             (tag,),
         )
-        concept = self.one("select id from core.concept where taxonomy='us-gaap' and tag=%s", tag)
+        concept = self.one(
+            "select id from core.concept where taxonomy='us-gaap' and tag=%s", tag
+        )
         if tag == PPE:
             self.conn.execute(
                 "insert into analytics.concept_mapping (canonical_concept_id, concept_id, priority, confidence) "
@@ -250,30 +293,16 @@ def test_separate_purchase_line_keeps_serving(world):
     core, fsn = world.filing("x272-separate")
     period = world.period(2017)
     world.line(fsn, PPE, "Purchases of property and equipment", 1)
-    world.line(fsn, "ProceedsFromSaleOfPropertyPlantAndEquipment", "Proceeds from sale of property and equipment", 2)
+    world.line(
+        fsn,
+        "ProceedsFromSaleOfPropertyPlantAndEquipment",
+        "Proceeds from sale of property and equipment",
+        2,
+    )
     world.fact(core, period, PPE, "900")
     served, stats = world.resolve()
     assert served == {date(2017, 12, 31): Decimal("900")}
     assert "capex_net_of_disposals" not in stats
-
-
-@pytest.mark.integration
-def test_note_purchase_amount_is_served_and_keeps_its_source(world):
-    """SYNTHETIC shape."""
-    core, fsn = world.filing("x272-note")
-    period = world.period(2017)
-    world.line(fsn, PPE, "Purchases of property and equipment, net of proceeds from sales", 1)
-    tag_id = world.line(fsn, PRODUCTIVE, "Purchases of property and equipment", 1, report=30, stmt="UN")
-    value_id = world.fsn_value(fsn, tag_id, "1000")
-    world.fact(core, period, PPE, "700")
-    served, _ = world.resolve()
-    assert served == {date(2017, 12, 31): Decimal("1000")}
-    resolve_capex_with_software(world.conn)
-    assert world.conn.execute(
-        "select f.value, f.source_value_ids from analytics.canonical_fact f "
-        "where f.company_id=%s and f.canonical_concept_id=%s",
-        (world.co, world.resolved),
-    ).fetchall() == [(Decimal("1000"), [value_id])]
 
 
 @pytest.mark.integration
@@ -305,3 +334,279 @@ def test_tag_map_write_point_holds_with_the_reason(world):
     assert cells == []
     assert [b["reason_code"] for b in stats["blanks"]] == [CAPEX_NET_OF_DISPOSALS]
     assert stats["capex_net_held"] == 1
+
+
+@pytest.mark.integration
+def test_element_label_is_not_a_caption_rdn(world):
+    """RDN 0000890926-21-000092: the page prints 'Purchases of property and equipment', FSN stores the element label."""
+    core, fsn = world.filing("0000890926-21-000092")
+    period = world.period(2017)
+    world.line(fsn, PPE, "Payments for (Proceeds from) Productive Assets", 1)
+    world.fact(core, period, PPE, "10594")
+    served, stats = world.resolve()
+    assert served == {date(2017, 12, 31): Decimal("10594")}
+    assert "capex_net_of_disposals" not in stats
+
+
+class _Capex:
+    """Filings of one company as FSN stores them, gated through the tag-map write point."""
+
+    def __init__(self, world, year=2022):
+        self.w, self.year = world, year
+
+    def filing(self, accession, fp, caption, values, fye="1231", tag=PPE):
+        """values: {(year, quarters): net}; returns the fsn filing id."""
+        _, fsn = self.w.filing(accession)
+        self.w.conn.execute(
+            "update fsn.filing set fp=%s, fye=%s where id=%s", (fp, fye, fsn)
+        )
+        tag_id = self.w.line(fsn, tag, caption, 2, report=8)
+        self.ids = {k: self.value(fsn, tag_id, k, v) for k, v in values.items()}
+        return fsn
+
+    def value(self, fsn, tag_id, key, value):
+        year, qtrs = key
+        month = 12 if qtrs == 4 else 3 * qtrs
+        end = date(year, month, 31 if month in (3, 12) else 30)
+        return self.w.one(
+            "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value, iprx, dcml) "
+            "values (%s,%s,%s,%s,%s,'USD',0,%s,0,-6) returning id",
+            fsn,
+            self.w.co,
+            tag_id,
+            end,
+            qtrs,
+            Decimal(value) * 10**6,
+        )
+
+    def other(
+        self, fsn, tag, caption, key, value, line=1, report=9, stmt="CF", inpth=True
+    ):
+        tag_id = self.w.line(fsn, tag, caption, line, report=report, stmt=stmt)
+        self.w.conn.execute(
+            "update fsn.line set inpth=%s where filing_id=%s and report=%s and line=%s",
+            (inpth, fsn, report, line),
+        )
+        return self.value(fsn, tag_id, key, value)
+
+    def gate(self, start, end, value, value_ids):
+        period = self.w.one(
+            "insert into core.period (company_id, start_date, end_date, period_type) values (%s,%s,%s,'duration') "
+            "returning id",
+            self.w.co,
+            start,
+            end,
+        )
+        cells = [
+            {
+                "canonical_concept_id": self.w.capex,
+                "period_id": period,
+                "value": Decimal(value) * 10**6,
+                "source_fact_ids": [],
+                "source_value_ids": value_ids,
+                "value_source": "fsn_xbrl",
+            }
+        ]
+        stats = {"held": [], "blanks": []}
+        for _ in range(
+            2
+        ):  # the write path runs the gate twice: the second pass changes nothing
+            apply_print_gates(
+                self.w.conn,
+                self.w.co,
+                cells,
+                stats,
+                {period: (start, end, "duration")},
+                {self.w.capex: ("capex", "cash_flow")},
+                lambda *_: "fy",
+                "t.r@1",
+            )
+        return (cells[0]["value"] / 10**6, cells[0]) if cells else (None, None)
+
+
+YEAR = (date(2022, 1, 1), date(2022, 12, 31))
+Q4 = (date(2022, 10, 1), date(2022, 12, 31))
+SALES = "ProceedsFromSaleOfPropertyPlantAndEquipment"
+
+
+@pytest.mark.integration
+def test_axp_year_and_derived_q4(world):
+    """Stored FSN figures of 0000004962-23-000006 (10-K) and 0000004962-22-000054 (10-Q, nine months)."""
+    c = _Capex(world)
+    c.filing("0000004962-23-000006", "FY", AXP_10K, {(2022, 4): 1855})
+    fy = c.ids[(2022, 4)]
+    c.filing("0000004962-22-000054", "Q3", AXP_10Q, {(2022, 3): 1342})
+    m9 = c.ids[(2022, 3)]
+    value, cell = c.gate(*YEAR, 1855, [fy])
+    assert value == 1856 and cell["value_source"] == "derived_not_printed"
+    assert "0000004962-23-000006 caption" in cell["serve_note"]
+    value, cell = c.gate(*Q4, 513, [fy, m9])  # (1855 + 1) - (1342 + 1), not 513 + 1
+    assert value == 513 and cell["value_source"] == "derived_quarter"
+    assert (
+        "0000004962-22-000054" in cell["serve_note"]
+        and "0000004962-23-000006" in cell["serve_note"]
+    )
+
+
+@pytest.mark.integration
+def test_quarter_takes_each_periods_own_sales(world):
+    c = _Capex(world)
+    c.filing(
+        "x-k", "FY", "Purchase of premises, net of sales: 2022, $10", {(2022, 4): 1855}
+    )
+    fy = c.ids[(2022, 4)]
+    c.filing(
+        "x-q", "Q3", "Purchase of premises, net of sales: 2022, $4", {(2022, 3): 1342}
+    )
+    assert c.gate(*Q4, 513, [fy, c.ids[(2022, 3)]])[0] == 519
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "nine_month_caption",
+    [
+        "Purchase of premises, net of sales",  # no amount: an annual amount is never added to a quarter
+        "Purchase of premises, net of sales: 2021, $4",  # a different year only
+    ],
+)
+def test_quarter_holds_when_one_input_has_no_sales(world, nine_month_caption):
+    c = _Capex(world)
+    c.filing("x-k", "FY", AXP_10K, {(2022, 4): 1855})
+    fy = c.ids[(2022, 4)]
+    c.filing("x-q", "Q3", nine_month_caption, {(2022, 3): 1342})
+    assert c.gate(*Q4, 513, [fy, c.ids[(2022, 3)]]) == (None, None)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "caption,net,fye",
+    [
+        (
+            "Purchase of premises, net of sales: 2021, $41",
+            700,
+            "1231",
+        ),  # a different year only
+        (
+            "Purchase of premises, net of sales: 2022, $(5)",
+            700,
+            "1231",
+        ),  # opposite sign
+        (
+            "Purchase of premises, net of sales: 2022, $5",
+            -700,
+            "1231",
+        ),  # an inflow larger than the sales
+        (
+            "Purchase of premises, net of sales: 2022, $5",
+            700,
+            "0630",
+        ),  # the year cannot be tied to the period
+    ],
+)
+def test_caption_amount_that_cannot_be_used_holds(world, caption, net, fye):
+    c = _Capex(world)
+    c.filing("x-k", "FY", caption, {(2022, 4): net}, fye=fye)
+    assert c.gate(*YEAR, net, [c.ids[(2022, 4)]]) == (None, None)
+
+
+@pytest.mark.integration
+def test_a_year_to_date_caption_amount_is_not_applied_to_another_length(world):
+    """A third-quarter report's caption states nine-month sales; its twelve-month column gets none of them."""
+    c = _Capex(world)
+    c.filing(
+        "x-q", "Q3", "Purchase of premises, net of sales: 2022, $5", {(2022, 4): 700}
+    )
+    assert c.gate(*YEAR, 700, [c.ids[(2022, 4)]]) == (None, None)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "tag,caption",
+    [
+        # OMER 0001285819-15-000003: a non-cash grant line, not a purchase
+        (
+            "ReductionX",
+            "Reduction of equipment cost basis due to assets purchased with grant funding",
+        ),
+        # FLG 0001193125-19-289779: a non-cash disclosure below the statement, not proceeds
+        ("NoncashX", "Dispositions of premises and equipment"),
+    ],
+)
+def test_a_supplemental_line_that_is_neither_purchases_nor_proceeds_holds(
+    world, tag, caption
+):
+    c = _Capex(world)
+    fsn = c.filing("x-k", "FY", "Purchases of property, net of sales", {(2022, 4): 700})
+    c.other(fsn, tag, caption, (2022, 4), 800)
+    assert c.gate(*YEAR, 700, [c.ids[(2022, 4)]]) == (None, None)
+
+
+@pytest.mark.integration
+def test_parenthetical_sale_proceeds_are_added(world):
+    c = _Capex(world)
+    fsn = c.filing("x-k", "FY", "Purchases of property, net of sales", {(2022, 4): 700})
+    c.other(fsn, SALES, "Sales of premises and equipment", (2022, 4), 30)
+    value, cell = c.gate(*YEAR, 700, [c.ids[(2022, 4)]])
+    assert value == 730 and "note 730" in cell["serve_note"]
+
+
+@pytest.mark.integration
+def test_printed_gross_purchases_are_served_and_cited(world):
+    c = _Capex(world)
+    fsn = c.filing("x-k", "FY", "Purchases of property, net of sales", {(2022, 4): 700})
+    gross = c.other(
+        fsn,
+        "ExpenditureX",
+        "Purchases of property and equipment",
+        (2022, 4),
+        760,
+        report=30,
+        stmt="UN",
+        inpth=False,
+    )
+    world.conn.execute(
+        "insert into fsn.report (filing_id, report, shortname) values (%s, 30, 'Property and Equipment')",
+        (fsn,),
+    )
+    value, cell = c.gate(*YEAR, 700, [c.ids[(2022, 4)]])
+    assert (
+        value == 760
+        and cell["source_value_ids"] == [gross]
+        and cell["value_source"] == "fsn_xbrl"
+    )
+
+
+@pytest.mark.integration
+def test_fsi_note_equal_to_the_net_line_with_a_gain_on_sale_holds(world):
+    """FSI nine months to 2016-09-30 (0001654954-17-010613): segment expenditures equal the net line."""
+    c = _Capex(world)
+    fsn = c.filing(
+        "0001654954-17-010613",
+        "Q3",
+        "Sale (purchase) of property and equipment",
+        {(2016, 3): 101762},
+    )
+    c.other(
+        fsn,
+        "GainOnSale",
+        "Gain on sale of equipment",
+        (2016, 3),
+        5,
+        report=4,
+        stmt="IS",
+        inpth=False,
+    )
+    c.other(
+        fsn,
+        "PaymentsToAcquireProductiveAssets",
+        "Purchases of property and equipment",
+        (2016, 3),
+        101762,
+        report=8,
+        line=3,
+        inpth=False,
+    )
+    assert c.gate(date(2016, 1, 1), date(2016, 9, 30), 101762, [c.ids[(2016, 3)]]) == (
+        None,
+        None,
+    )
