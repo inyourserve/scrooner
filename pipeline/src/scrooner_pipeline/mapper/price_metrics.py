@@ -402,7 +402,9 @@ def _usd_context(
     Price ratios of such a company use the USD price with USD-layer financials (decision 2026-12-25 rule 4)."""
     if not rcur.USD_LAYER_SERVES:
         return None
-    ccy = rcur.reporting_currencies(conn, [company_id]).get(company_id)
+    ccy = rcur.reporting_currencies(conn, [company_id], convertible_only=True).get(
+        company_id
+    )
     if not ccy:
         return None
     with conn.cursor() as cur:

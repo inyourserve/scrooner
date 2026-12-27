@@ -1648,8 +1648,11 @@ def build_rows(
     )
     attach_only_combined(rows, load_only_combined(tickers=tickers))
     attach_absent_in_own(rows, load_absent_in_own(tickers=tickers))
+    companies_of_rows = {r["company_id"] for r in rows}
     attach_non_usd(
-        rows, rcur.reporting_currencies(conn, {r["company_id"] for r in rows})
+        rows,
+        rcur.reporting_currencies(conn, companies_of_rows),
+        rcur.reporting_currencies(conn, companies_of_rows, convertible_only=True),
     )
     steps = load_resolver_steps(tickers=tickers)
     attach_redeemable_common(
@@ -3293,12 +3296,19 @@ def collapse_to_hidden_row(cells: list[dict[str, Any]]) -> None:
         c["hide_class"] = whole_row_hide_class(c.get("hide_class") or "")
 
 
-def attach_non_usd(rows: list[dict[str, Any]], currencies: Mapping[int, str]) -> None:
+def attach_non_usd(
+    rows: list[dict[str, Any]],
+    currencies: Mapping[int, str],
+    convertible: Collection[int] | None = None,
+) -> None:
     """Set `_non_usd` (the ISO currency) on every row of a company that reports in a non-USD currency, and `_native_currency` on
     every row (the filing's own currency, USD for a reporter not in `currencies`; carried to cell_display_state.reporting_currency,
-    migration 0150). Pure, in place."""
+    migration 0150). `convertible` (None: all of them): the companies of `currencies` whose values may be converted; the others
+    get `_usd_unproven` and stay hidden even once the USD layer serves. Pure, in place."""
     for r in rows:
         cur = currencies.get(r["company_id"])
+        if cur and convertible is not None and r["company_id"] not in convertible:
+            r["_usd_unproven"] = True
         r["_native_currency"] = cur or "USD"
         if cur:
             r["_non_usd"] = cur
@@ -3491,7 +3501,7 @@ def apply_display(rows: list[dict[str, Any]]) -> None:
         hc: str | None = None
         if (
             r.get("_non_usd")
-            and not rcur.USD_LAYER_SERVES
+            and (not rcur.USD_LAYER_SERVES or r.get("_usd_unproven"))
             and rcur.is_monetary_data_point(
                 r.get("data_point") or "", unit_class(r.get("data_point") or "")
             )
@@ -4316,6 +4326,7 @@ def apply_quarter_display(
     # non-USD reporters (ruling 2026-12-25): the FY rows carry `_non_usd`; the quarter (Q) and quarter-end instant (I) grains
     # take the same hide, so no grain serves a monetary cell of such a company
     non_usd = {f["company_id"]: f["_non_usd"] for f in fy_rows if f.get("_non_usd")}
+    unproven = {f["company_id"] for f in fy_rows if f.get("_usd_unproven")}
     for r in rows:
         r["_badge"], r["badge"], r["hide_class"] = None, "", ""
         r.setdefault("parts", "")
@@ -4323,7 +4334,9 @@ def apply_quarter_display(
         cur = r.get("_non_usd") or non_usd.get(r["company_id"])
         if (
             cur
-            and not rcur.USD_LAYER_SERVES  # the one switch, same as the FY grain (apply_display)
+            and (  # the one switch, same as the FY grain (apply_display)
+                not rcur.USD_LAYER_SERVES or r["company_id"] in unproven
+            )
             and rcur.is_monetary_data_point(
                 r.get("data_point") or "", unit_class(r.get("data_point") or "")
             )
