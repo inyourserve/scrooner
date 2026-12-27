@@ -1656,7 +1656,7 @@ def test_x274_one_vintage_reads_a_second_name_of_the_total_and_plain_cash_with_n
     (-139239, D(-139239)),   # the quarter's own printed line is the one-filing difference
     (4794, None),            # 1187 Q3 2025: the filer's own 3-month line says otherwise and does not tie: hold
 ])
-def test_x274_a_stated_period_takes_the_difference_only_where_its_own_flows_add_to_it(own, want):
+def test_x274_a_stated_period_takes_the_difference_only_where_its_own_column_allows_it(own, want):
     y, cut, start, end = date(2019, 1, 1), date(2019, 6, 30), date(2019, 7, 1), date(2019, 9, 30)
     facts = _col(y, cut, 1, [(_INCL_R, 63817)], 147832, 211649) + _col(y, end, 2, [(_INCL_R, -75422)], 147832, 72410)
     facts += _col(start, end, 2, [(_INCL_R, own)])
@@ -1671,3 +1671,12 @@ def test_x274_balances_stated_off_the_cash_flow_statement_tie_a_figure():
         return (_AC, day, day, D(value), filing, True, False, True, filing)
     facts = [_row(_INCL_R, y, end, 2329), balance(o, 11707, 2), balance(end, 14036, 3)]
     assert _x274_of(facts, y, end, 2329) == (D(2329), None)
+
+
+def test_x274_a_stray_figure_in_the_quarter_column_does_not_block_the_difference():
+    """W Q4 2019: the quarter column prints no total; its sections carry no FX, so they alone must not block the difference."""
+    y, cut, start, end = date(2019, 1, 1), date(2019, 9, 30), date(2019, 10, 1), date(2019, 12, 31)
+    facts = _col(y, cut, 1, [(_INCL_R, 445924)], 849461, 1295385) + _col(y, end, 2, [(_INCL_R, -266708)], 849461, 582753)
+    facts += _col(start, end, 2, [(TOT['cfo'], -36477), (TOT['cash_flow_investing'], -675826), (TOT['cash_flow_financing'], -207)])
+    got = derived_vintage._x274(facts, start, end, None, 'net_change_does_not_tie_cash_roll')
+    assert got[0] == D(-712632)

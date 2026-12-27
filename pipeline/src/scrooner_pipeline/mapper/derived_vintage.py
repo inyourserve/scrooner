@@ -1364,10 +1364,14 @@ class _Cash:
             t in c for c in self.columns.get((start, end), {}).values() for t in read
         )
 
-    def own_flows_add_to(self, value: Decimal, start: date, end: date) -> bool:
-        return any(
-            value in self._flows(c) for c in self.columns.get((start, end), {}).values()
-        )
+    def own_flows_allow(self, value: Decimal, start: date, end: date) -> bool:
+        """Where a filing prints a net change total for the period itself, that column's flows must add to value."""
+        printed = [
+            c
+            for c in self.columns.get((start, end), {}).values()
+            if any(t in c for t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS)
+        ]
+        return not printed or any(value in self._flows(c) for c in printed)
 
     def own_line(self, start: date, end: date) -> Decimal | None:
         """The latest column's net-change line, where it is exactly the change in that filing's own cash (TKLS Q2
@@ -1548,9 +1552,9 @@ def _x274(
     line = cash.own_line(start, end)
     if line is not None:
         return line, None
-    # a period a filing states itself takes the difference only where its own flows add to it too
+    # a period a filing states itself takes the difference only where its own column does not say otherwise
     pair = cash.one_vintage(start, end)
-    if pair is not None and cash.own_flows_add_to(pair[0], start, end):
+    if pair is not None and cash.own_flows_allow(pair[0], start, end):
         return pair
     return None, TIE_MISS_CODE if got is not None else badge
 
