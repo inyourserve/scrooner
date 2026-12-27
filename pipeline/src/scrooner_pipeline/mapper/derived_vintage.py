@@ -72,6 +72,7 @@ EXCLUDES_FX_BADGE = "perimeter:excludes FX effect"
 EARLIER_BADGE = (
     "as_printed:ties the cash of an earlier filing; the latest filing's balances do not"
 )
+FSN_FX_BADGE = "as_printed:FX as printed on the cash-flow statement, "  # + R<page>.htm:<line>@<accession>
 BRIDGE_BADGE = (
     "as_printed:ties cash through the printed held-for-sale or discontinued cash line"
 )
@@ -259,7 +260,17 @@ DISCONTINUED_PARTS = tuple(
     f"CashProvidedByUsedIn{k}ActivitiesDiscontinuedOperations"
     for k in ("Operating", "Investing", "Financing")
 )
-DISCONTINUED_TAGS = (DISCONTINUED_TOTAL, *DISCONTINUED_PARTS)
+# the discontinued operations' change in cash printed as its own line below the continuing one (THG)
+DISCONTINUED_CHANGE_TAGS = tuple(
+    f"CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecrease{k}ExchangeRateEffect"
+    "DisposalGroupIncludingDiscontinuedOperations"
+    for k in ("Including", "Excluding")
+)
+DISCONTINUED_TAGS = (
+    DISCONTINUED_TOTAL,
+    *DISCONTINUED_PARTS,
+    *DISCONTINUED_CHANGE_TAGS,
+)
 UNTIED_CODE = "net_change_does_not_tie_cash_roll"
 AMBIGUOUS_CODE = "ambiguous_element_values"
 
@@ -270,9 +281,12 @@ Column = dict[str, tuple[Decimal | None, bool, bool | None]]
 
 class CashFacts(list):
     """The fact rows of net_change_gated, with what only the statement's face says: fx_below, the (filing, element) of a
-    net-change line that the FX line is presented below (so the line stands before FX on that statement)."""
+    net-change line that the FX line is presented below (so the line stands before FX on that statement); face_fx,
+    (filing, value date) -> {FX figure: "R<page>.htm:<line>@<accession>"} of the FX lines on the statement (FSN values),
+    read where core.fact marks no copy authoritative."""
 
     fx_below: frozenset[tuple[int, str]] = frozenset()
+    face_fx: dict = {}
 
 
 class ColumnPrint(NamedTuple):
@@ -380,8 +394,11 @@ def _one_figure(
 
 
 def _discontinued(column: Column) -> tuple[Decimal, bool] | None:
-    """(discontinued operations' net cash, authoritative) of one column: the total element, else its three parts."""
+    """(discontinued operations' net cash, authoritative) of one column: the total element, else its three parts, else
+    the discontinued change-in-cash line."""
     tags = [DISCONTINUED_TOTAL] if DISCONTINUED_TOTAL in column else DISCONTINUED_PARTS
+    if not any(t in column for t in tags):
+        tags = [t for t in DISCONTINUED_CHANGE_TAGS if t in column][:1]
     found = [
         (v, column[t][1])
         for t in tags
@@ -570,6 +587,7 @@ def net_change_gated(
     and the second element is the hold code. facts: (tag, start, end, value, filing, is_authoritative, on_face,
     is_annual_filing, filed); on_face None: the filing's cash-flow statement is not loaded. A period that is not printed
     is the difference of two printed year-to-date figures. facts may be CashFacts, with fx_below."""
+    source_facts = facts
     fx_below: dict[int, set[str]] = {}
     for f, tag in getattr(facts, "fx_below", ()):
         fx_below.setdefault(f, set()).add(tag)
@@ -635,6 +653,14 @@ def net_change_gated(
         ]
         return [roll for roll, on_face in found if on_face], [roll for roll, _ in found]
 
+    def face_fx(f: int, e: date) -> dict[Decimal, str]:
+        """The FX figures filing f's cash-flow statement prints for the period ending e."""
+        found: dict[Decimal, str] = {}
+        for (g, day), figures in getattr(source_facts, "face_fx", {}).items():
+            if g == f and abs((day - e).days) <= 15:
+                found.update(figures)
+        return found
+
     def unsure_balance(s: date, e: date, f: int) -> bool:
         """A beginning or ending balance element of filing f holds figures none of which can be chosen."""
         days = (e, *(s - timedelta(days=back) for back in (1, 0, 2, 3)))
@@ -674,9 +700,36 @@ def net_change_gated(
         bridges += [disc[0]] if disc else []
         return any(value - bridge in rolls(s, e, f)[1] for bridge in bridges)
 
-    def stands(older: Proof, s: date, e: date, f: int, order: list[int]) -> bool:
+    def misprinted(g: int, day: date, right: Decimal) -> bool:
+        """The balance filing g states for day is a misprint of right: a column of g that opens on day does not add up
+        with its own figure, and adds up exactly with right (JFIL FY2016)."""
+        for (s2, e2), by_filing in columns.items():
+            column = by_filing.get(g)
+            if column is None or not 0 < (s2 - day).days <= 3:
+                continue
+            line = next(
+                (
+                    column[t][0]
+                    for t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS
+                    if t in column
+                ),
+                None,
+            )
+            change = _section_sum(column) if line is None else line
+            opening, closing = balances.get((g, day), {}), balances.get((g, e2), {})
+            if change is None:
+                continue
+            for t in CASH_BALANCE_TAGS:
+                if t in opening and t in closing:
+                    if not cell_rules.ties(change, closing[t][0] - opening[t][0]):
+                        if change == closing[t][0] - right:
+                            return True
+        return False
+
+    def stands(value: Decimal, s: date, e: date, f: int) -> bool:
         """The ending cash an earlier filing f ties to is its own balance-sheet cash (or a total that holds it and
-        restricted cash) and every later filing states it for that date."""
+        restricted cash), and every later filing states it for that date, unless that filing's figure is shown to be a
+        misprint by its own column opening on the date."""
         closing, opening = balances_of(s, e, f)
         carrying = closing.get("CashAndCashEquivalentsAtCarryingValue")
         ends = [
@@ -684,10 +737,13 @@ def net_change_gated(
             for t in closing
             if t in CASH_BALANCE_TAGS
             and t in opening
-            and cell_rules.ties(older.value, closing[t][0] - opening[t][0])
+            and cell_rules.ties(value, closing[t][0] - opening[t][0])
         ]
         later = [
-            {v for t, (v, _) in balances[(g, e)].items() if t in CASH_BALANCE_TAGS}
+            (
+                g,
+                {v for t, (v, _) in balances[(g, e)].items() if t in CASH_BALANCE_TAGS},
+            )
             for g, day in balances
             if day == e and filed[g] > filed[f]
         ]
@@ -697,7 +753,9 @@ def net_change_gated(
                 or end == carrying[0]
                 or ("RestrictedCash" in tag and end > carrying[0])
             )
-            and all(end in stated for stated in later if stated)
+            and all(
+                end in stated or misprinted(g, e, end) for g, stated in later if stated
+            )
             for tag, end in ends
         )
 
@@ -750,7 +808,7 @@ def net_change_gated(
                 return Printed(None, code, None, None)
             if ties_through_a_line(older.value, s, e, order[0]):
                 badge = BRIDGE_BADGE
-            elif stands(older, s, e, f, order):
+            elif stands(older.value, s, e, f):
                 badge = EARLIER_BADGE
             else:
                 return Printed(None, code, None, None)
@@ -787,7 +845,10 @@ def net_change_gated(
             if best.line not in lines:
                 return Printed(None, NOT_AUTHORITATIVE_CODE, None, None)
             if best.discontinued is None:
-                if best.fx is None or best.fx not in fx:
+                cite = face_fx(order[0], e).get(best.fx or Decimal(0))
+                if best.fx is not None and best.fx not in fx and cite:
+                    badge = badge or FSN_FX_BADGE + cite
+                elif best.fx is None or best.fx not in fx:
                     return Printed(None, FX_NOT_AUTHORITATIVE_CODE, None, None)
             elif best.fx is not None and best.fx not in fx:
                 return Printed(None, FX_NOT_AUTHORITATIVE_CODE, None, None)
@@ -917,11 +978,16 @@ def net_change_gated(
         for t, (v, ok, _) in column.items()
         if ok and v is not None and t.startswith(FX_PREFIX)
     }
-    for f, column in sorted(
+    ordered = sorted(
         columns.get((start, end), {}).items(),
         key=lambda kv: filed[kv[0]],
         reverse=True,
-    ):
+    )
+    printing_fx = next(
+        (f for f, column in ordered if any(t.startswith(FX_PREFIX) for t in column)),
+        None,
+    )
+    for index, (f, column) in enumerate(ordered):
         roll = rolls(start, end, f)[1]
         unsure = unsure_balance(start, end, f) or any(
             t.startswith(FX_PREFIX) for t in unclear.get((start, end, f), ())
@@ -936,6 +1002,11 @@ def net_change_gated(
             if t.startswith(FX_PREFIX) and v and v in column_fx:
                 if summed + v in roll:
                     return summed + v, None, True
+        # the latest print of the FX line, read from the statement where core.fact marks no copy authoritative (CCI)
+        if f == printing_fx:
+            for v, cite in face_fx(f, end).items():
+                if v and summed + v in roll:
+                    return summed + v, FSN_FX_BADGE + cite, True
         # sections of continuing operations only: the discontinued figure completes them (CCI FY2015)
         disc = _discontinued(column)
         if disc and disc[0] in {
@@ -951,6 +1022,19 @@ def net_change_gated(
             for v in [Decimal(0), *added]:
                 if summed + disc[0] + v in roll:
                     return summed + disc[0] + v, None, True
+        # an earlier filing's column that adds up, where the latest one does not (JFIL FY2016)
+        if not unsure:
+            for g, older in ordered[index + 1 :]:
+                if (
+                    summed in rolls(start, end, g)[1]
+                    and not any(
+                        t.startswith(FX_PREFIX) and v
+                        for c in (column, older)
+                        for t, (v, _, _) in c.items()
+                    )
+                    and stands(summed, start, end, g)
+                ):
+                    return summed, EARLIER_BADGE, True
         return None, AMBIGUOUS_CODE if unsure else UNTIED_CODE, True
     return summed, badge, False
 

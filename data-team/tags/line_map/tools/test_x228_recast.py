@@ -1332,3 +1332,55 @@ def test_a_roll_added_up_from_parts_is_matched_exactly():
     facts = [_row(_INCL_R, y, end, 7661000), _row(_AC, o, o, 12986000), _row('RestrictedCashAndCashEquivalents', o, o, 2192000),
              _row(_TOTAL_CASH, end, end, 22838000)]
     assert derived_vintage.net_change(end, y, D(7661000), derived_vintage.Source(), facts, 'FY')[0] is None
+
+
+# ---- tie verify 2: three right values the gate did not reach ----
+def test_thg_a_discontinued_change_line_completes_the_continuing_sections():
+    """THG FY2025, 0001193125-26-060983 R7 (millions): 687.1 continuing, 0.1 discontinued, cash 435.5 to 1,122.7."""
+    y, end, o = date(2025, 1, 1), date(2025, 12, 31), date(2024, 12, 31)
+    facts = [_row(TOT['cfo'], y, end, 687100000), _row(TOT['cash_flow_investing'], y, end, 0), _row(TOT['cash_flow_financing'], y, end, 0),
+             _row(derived_vintage.DISCONTINUED_CHANGE_TAGS[0], y, end, 100000), _row(_TOTAL_CASH, o, o, 435500000),
+             _row(_TOTAL_CASH, end, end, 1122700000)]
+    assert derived_vintage.net_change(end, y, D(687100000), derived_vintage.Source(), facts, 'FY') == (D(687200000), None)
+
+
+def test_cci_an_fx_line_without_an_authoritative_copy_is_read_from_the_statement():
+    """CCI FY2017, 0001051470-20-000077 R5 (millions): sections (258), FX 1, cash 697 to 440."""
+    y, end, o = date(2017, 1, 1), date(2017, 12, 31), date(2016, 12, 31)
+    rows = [_row(TOT['cfo'], y, end, -258000000), _row(TOT['cash_flow_investing'], y, end, 0),
+            _row(TOT['cash_flow_financing'], y, end, 0), _row(_FX_R, y, end, 1000000, ok=False),
+            _row(_AC, o, o, 697000000), _row(_AC, end, end, 440000000)]
+    facts = derived_vintage.CashFacts(rows)
+    ask = lambda: derived_vintage.net_change(end, y, D(-258000000), derived_vintage.Source(), facts, 'FY')
+    assert ask() == _UNTIED   # the non-authoritative core.fact copy is never the value
+    facts.face_fx = {(1, end): {D(1000000): 'R5.htm:40@acc'}}
+    assert ask() == (D(-257000000), derived_vintage.FSN_FX_BADGE + 'R5.htm:40@acc')
+    facts.face_fx = {(1, end): {D(2000000): 'R5.htm:40@acc'}}   # does not tie exactly
+    assert ask() == _UNTIED
+
+
+@pytest.mark.parametrize('misprint_column_adds_up,want', [(False, (D(0), 'earlier')), (True, _UNTIED)])
+def test_jfil_a_later_balance_that_breaks_its_own_column_does_not_block_the_original(misprint_column_adds_up, want):
+    """JFIL FY2016: original 10-K 0001477932-16-011114 R6 prints 4,998 to 4,998; 0001477932-17-002170 R6 misprints the
+    opening 4,988; 0001477932-18-002584 states 4,988 for 2016-02-29, and its own next column (-1,345 to 3,653) then
+    does not add."""
+    o0, y, end, y2, end2 = date(2015, 2, 28), date(2015, 3, 1), date(2016, 2, 29), date(2016, 3, 1), date(2017, 2, 28)
+    sections = lambda f: [_row(TOT['cfo'], y, end, -98445, f), _row(TOT['cash_flow_investing'], y, end, -25000, f),
+                          _row(TOT['cash_flow_financing'], y, end, 123445, f)]
+    facts = sections(1) + [_row(_AC, o0, o0, 4998, 1), _row(_AC, end, end, 4998, 1)]
+    facts += sections(2) + [_row(_AC, o0, o0, 4988, 2), _row(_AC, end, end, 4998, 2)]
+    change = -1335 if misprint_column_adds_up else -1345
+    facts += [_row(CHG, y2, end2, change, 3), _row(_AC, end, end, 4988, 3), _row(_AC, end2, end2, 3653, 3)]
+    got = derived_vintage.net_change(end, y, D(0), derived_vintage.Source(), facts, 'FY')
+    assert got == ((D(0), derived_vintage.EARLIER_BADGE) if want[1] == 'earlier' else want)
+
+
+def test_a_printed_line_takes_its_fx_from_the_statement_when_no_copy_is_authoritative():
+    """CCI's figures with a net-change line: (258) before FX, FX 1 read from R5 line 40, cash 697 to 440."""
+    y, end, o = date(2017, 1, 1), date(2017, 12, 31), date(2016, 12, 31)
+    facts = derived_vintage.CashFacts([_row(_EXCL_R, y, end, -258000000), _row(_FX_R, y, end, 1000000, ok=False),
+                                       _row(_AC, o, o, 697000000), _row(_AC, end, end, 440000000)])
+    ask = lambda: derived_vintage.net_change(end, y, D(-258000000), derived_vintage.Source(), facts, 'FY')
+    assert ask() == (None, 'printed_fx_not_authoritative')
+    facts.face_fx = {(1, end): {D(1000000): 'R5.htm:40@acc'}}
+    assert ask() == (D(-257000000), derived_vintage.FSN_FX_BADGE + 'R5.htm:40@acc')

@@ -466,6 +466,30 @@ def _cash_facts(conn: psycopg.Connection, company_id: int) -> list[tuple]:
         face, below = {}, {}
         for acc, tags, above_fx in cur.fetchall():
             face[acc], below[acc] = set(tags or ()), set(above_fx or ())
+        # an FX line with no authoritative core.fact copy: the value the statement itself prints (FSN)
+        unmarked = sorted(
+            {
+                row[6]
+                for row in found
+                if row[0].startswith(derived_vintage.FX_PREFIX) and not row[5]
+            }
+        )
+        printed_fx = []
+        if unmarked and currency == "USD":
+            cur.execute(
+                """
+                select x.accession, v.ddate, v.value, l.report, l.line
+                from fsn.filing x
+                join fsn.value v on v.filing_id = x.id and v.qtrs = 4 and v.dim_id = 0 and v.iprx = 0
+                    and v.coreg = '' and v.uom = 'USD'
+                join fsn.tag t on t.id = v.tag_id
+                join fsn.line l on l.filing_id = x.id and l.tag_id = v.tag_id and l.stmt = 'CF' and not l.inpth
+                where x.accession = any(%s) and t.tag like %s
+                order by x.accession, v.ddate, l.report, l.line
+                """,
+                (unmarked, f"{derived_vintage.FX_PREFIX}%"),
+            )
+            printed_fx = cur.fetchall()
     rows = [
         (*row[:6], row[0] in face[row[6]] if row[6] in face else None, *row[7:])
         for row in found
@@ -476,6 +500,12 @@ def _cash_facts(conn: psycopg.Connection, company_id: int) -> list[tuple]:
         for r in rows
         if r[11] or (r[1], r[2], r[4]) not in served
     )
+    filing_of = {row[6]: row[4] for row in found}
+    out.face_fx = {}
+    for acc, day, value, report, line in printed_fx:
+        out.face_fx.setdefault((filing_of[acc], day), {}).setdefault(
+            value, f"R{report}.htm:{line}@{acc}"
+        )
     out.fx_below = frozenset(
         (row[4], row[0]) for row in found if row[0] in below.get(row[6], ())
     )
@@ -719,7 +749,9 @@ def calculate_for_company(
                             f"{derived_vintage.NOT_VERIFIED}: {badge}",
                             None,
                         )
-                    elif badge and badge.startswith(derived_vintage.CITED_BADGE):
+                    elif badge and badge.startswith(
+                        (derived_vintage.CITED_BADGE, derived_vintage.FSN_FX_BADGE)
+                    ):
                         source_fact_ids = []  # the badge cites the FSN face line; no core.fact row is behind the figure
                 value, null_reason = derived_vintage.apply(
                     metric_name,
