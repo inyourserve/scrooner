@@ -440,6 +440,36 @@ def test_a_value_with_no_input_located_has_nothing_to_prove_it_on():
     assert report == {"no_input_face_clean": [1]}
 
 
+@pytest.mark.parametrize(
+    "foreign,held",
+    [
+        ((), {}),
+        (((date(2025, 9, 30), True, True),), {UNPROVEN: [1]}),  # inside the year read
+        (((date(2023, 9, 30), True, True),), {}),  # before it
+    ],
+    ids=["clean", "face", "older"],
+)
+def test_a_trailing_ratio_dated_as_of_its_run_is_proven_on_the_newest_inputs(
+    foreign, held
+):
+    rows = [(1, "price_to_book", date(2027, 6, 1), "TTM", None, None)]
+    inputs = [_input("stockholders_equity", "usd", end=date(2025, 12, 31))]
+    assert _guard(USD_CO, "USD", rows, inputs, foreign) == held
+
+
+def test_every_calculated_metric_of_amounts_has_inputs_the_trace_knows():
+    """A formula with a call reads nothing unless _TRACE says what: its values could then never be located."""
+    unknown = {
+        name
+        for name, m in usd_guard.get_registry().items()
+        if m.expression
+        and not m.expression.startswith("none")
+        and usd_guard.is_derived_from_amounts(name)
+        and not usd_guard._inputs(name)
+    }
+    assert unknown == set()
+
+
 def _fixture_set():
     ids = range(1, 8)
     sources = {
