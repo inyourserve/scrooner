@@ -111,6 +111,14 @@ _TITLE_OF_CLASS_RE = re.compile(
 )
 
 
+# a predecessor's Form 15 (core.company_history_source; core.filing keeps the filer through raw.sec_submissions) is
+# about the old registrant's securities, never the successor that holds its history
+_NOT_A_PREDECESSORS_FILING = """not exists (
+    select 1 from raw.sec_submissions s
+    join core.company_history_source h on h.source_cik = s.cik and h.relation = 'predecessor'
+    where s.id = f.raw_submission_id and h.company_id = f.company_id)"""
+
+
 def _is_common_stock_deregistration(
     sec: SECClient, cik: str, accession_number: str
 ) -> bool:
@@ -176,14 +184,6 @@ def _load_latest_filing_dates(
             (company_ids, sorted(QUALIFYING_FORMS)),
         )
         return dict(cur.fetchall())
-
-
-# a predecessor's Form 15 (core.company_history_source; core.filing keeps the filer through raw.sec_submissions) is
-# about the old registrant's securities, never the successor that holds its history
-_NOT_A_PREDECESSORS_FILING = """not exists (
-    select 1 from raw.sec_submissions s
-    join core.company_history_source h on h.source_cik = s.cik and h.relation = 'predecessor'
-    where s.id = f.raw_submission_id and h.company_id = f.company_id)"""
 
 
 def _load_latest_form15_dates(
