@@ -515,7 +515,8 @@ def test_ytd_route_holds_on_a_non_authoritative_input(on, row):
 
 
 def test_a_non_authoritative_copy_still_shows_a_restatement(on):
-    copies = _swap(_copy(32, Q2_26, YTD_25, "9000", auth=False))
+    may_10q = (54, date(2026, 5, 1))
+    copies = [*COPIES, _copy(33, may_10q, FY_25, "19000", auth=False)]
     assert ttm._ttm_sum(_route(copies), 2026, "Q2") == HELD
 
 
