@@ -108,3 +108,11 @@ class TestRateLimiterCrossProcess:
         earliest_start = min(before for before, _ in results)
         last_return = max(after for _, after in results)
         assert last_return - earliest_start >= 0.2 - 1e-3
+
+
+def test_a_client_can_take_less_than_the_shared_budget_but_never_more():
+    from scrooner_pipeline.common.sec_client import SECClient
+
+    with SECClient(max_per_second=0.5) as slow, SECClient(max_per_second=50) as fast, SECClient() as default:
+        assert slow._rate_limiter._min_interval == 2.0
+        assert fast._rate_limiter._min_interval == default._rate_limiter._min_interval

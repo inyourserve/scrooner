@@ -130,6 +130,15 @@ SUCCESSOR_NOTICE_FORMS = {"8-K12B", "8-K12B/A", "8-K12G3", "8-K12G3/A"}
 # a successor notice precedes the old entity's Form 15 (INR: 13 days)
 SUCCESSOR_NOTICE_WINDOW_DAYS = 90
 
+# Who the nightly reprocess works on (scripts/reprocess_recent_filers.sh, normalizer/reprocess_queue.py, the
+# operations gap alert): 'active', and a company with NO status yet (never computed -- it was skipped by every
+# selection, so it got no identity or facts, and no status either; 2026-12-27).
+SELECTABLE_STATUSES = ("active",)  # plus NULL
+# The others are not processed. A new report (or successor notice) sends them to identity + update-status, and
+# if that makes them 'active' the next night's selection takes them: 'delisted' has a confirmed Form 15, 'stale'
+# has nothing for 18 months or reports as a fund, 'unknown' has no qualifying report on record.
+RECHECK_STATUSES = ("delisted", "stale", "unknown")
+
 REGISTERED_FUND_REPORT_FORMS = {"N-CSR", "N-CSR/A", "N-CSRS", "N-CSRS/A"}
 
 _TAG_RE = re.compile(r"<[^>]+>")

@@ -41,9 +41,11 @@ class SECClient:
     "transient" instead of each keeping their own copy.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, max_per_second: float | None = None) -> None:
+        """`max_per_second` can only lower this client's rate (an agent or a background step taking less)."""
+        rate = min(settings.sec_max_requests_per_second, SEC_RATE_CEILING)
         self._rate_limiter = _RateLimiter(
-            min(settings.sec_max_requests_per_second, SEC_RATE_CEILING)
+            rate if max_per_second is None else min(rate, max_per_second)
         )
         self._client = httpx.Client(
             headers={

@@ -92,13 +92,14 @@ from scrooner_pipeline.common.config import settings
 from scrooner_pipeline.company_master.status import (
     DEREGISTRATION_FORMS,
     QUALIFYING_FORMS,
+    RECHECK_STATUSES,
     REGISTERED_FUND_REPORT_FORMS,
     SUCCESSOR_NOTICE_FORMS,
 )
 conn = psycopg.connect(settings.database_url)
 cur = conn.cursor()
-# Second and third branches (2026-12-27): a 'delisted' company is in no other
-# selection below (all require status='active'), so a later report or successor
+# Second and third branches (2026-12-27): a 'delisted', 'stale' or 'unknown' company is in no
+# other selection below (those take 'active' or no status), so a later report or successor
 # notice would never be looked at again; a fund report changes an active one.
 cur.execute(
     """
@@ -111,7 +112,7 @@ cur.execute(
     from raw.sec_filing_documents d
     join core.company c on c.cik = d.cik
     where d.filing_date >= current_date - make_interval(days => %(days)s)
-      and c.status = 'delisted'
+      and c.status = any(%(recheck)s)
       and d.form = any(%(resumed)s)
     union
     select d.cik
@@ -124,6 +125,7 @@ cur.execute(
         "days": int(os.environ["LOOKBACK_DAYS"]),
         "deregistration": list(DEREGISTRATION_FORMS),
         "resumed": list(QUALIFYING_FORMS | SUCCESSOR_NOTICE_FORMS),
+        "recheck": list(RECHECK_STATUSES),
         "fund": list(REGISTERED_FUND_REPORT_FORMS),
     },
 )
@@ -133,7 +135,7 @@ PY
 
 if [ -n "$DELISTING_CIKS" ]; then
   N_DELISTING=$(echo "$DELISTING_CIKS" | tr ',' '\n' | wc -l | tr -d ' ')
-  echo "reprocess_recent_filers: ${N_DELISTING} companies with a status-changing filing (Form 15 family, fund report, or a report/successor notice while delisted) in the last ${LOOKBACK_DAYS} days -- ensuring it's normalized before the status check"
+  echo "reprocess_recent_filers: ${N_DELISTING} companies with a status-changing filing (Form 15 family, fund report, or a report/successor notice while delisted, stale or unknown) in the last ${LOOKBACK_DAYS} days -- ensuring it's normalized before the status check"
   uv run scrooner-normalize identity --ciks "$DELISTING_CIKS"
 fi
 
@@ -175,10 +177,14 @@ fi
 # companies). The backlog branch below still catches any filing a failed night skipped, and the
 # Form 15 check keeps the full LOOKBACK_DAYS window.
 FILER_LOOKBACK_DAYS="${FILER_LOOKBACK_DAYS:-4}"
-CIKS=$(LOOKBACK_DAYS="$FILER_LOOKBACK_DAYS" uv run python3 - <<'PY'
+QUEUE_STATE=$(mktemp)
+CIKS=$(LOOKBACK_DAYS="$FILER_LOOKBACK_DAYS" QUEUE_STATE_FILE="$QUEUE_STATE" ELAPSED_SECS=$((SECONDS - SCRIPT_START)) uv run python3 - <<'PY'
 import os
 import psycopg
 from scrooner_pipeline.common.config import settings
+from scrooner_pipeline.common.periodic_forms import PERIODIC_FORMS_ALL_ORDERED
+from scrooner_pipeline.company_master.status import SELECTABLE_STATUSES
+from scrooner_pipeline.normalizer.reprocess_queue import select_for_run
 conn = psycopg.connect(settings.database_url)
 cur = conn.cursor()
 cur.execute("set statement_timeout = '300s'")
@@ -187,9 +193,9 @@ cur.execute(
     select distinct d.cik
     from raw.sec_filing_documents d
     join core.company c on c.cik = d.cik
-    where d.filing_date >= current_date - make_interval(days => %s)
-      and c.status = 'active'
-      and d.form in ('10-K', '10-K/A', '10-Q', '10-Q/A')
+    where d.filing_date >= current_date - make_interval(days => %(days)s)
+      and (c.status is null or c.status = any(%(selectable)s))
+      and d.form = any(%(periodic)s)
       -- Only filings with work left (2026-11-10). The window is counted in calendar days, so a
       -- Monday night re-selected every Thursday/Friday filer the Friday-Sunday runs had already
       -- done: run 42712874321 took 1,017 companies, of which about 73 percent already had their
@@ -207,11 +213,11 @@ cur.execute(
         or exists (
           select 1 from core.filing f join core.fact x on x.filing_id = f.id
           where f.accession_number = d.accession_number
-            and x.created_at >= now() - make_interval(hours => %s)
+            and x.created_at >= now() - make_interval(hours => %(hours)s)
         )
       )
     union
-    -- Backlog (added 2026-09-27): a company whose latest 10-K/10-Q has
+    -- Backlog (added 2026-09-27): a company whose latest periodic report has
     -- no core.fact rows yet, although a companyfacts payload fetched
     -- after it is already in raw. The lookback above only sees the last
     -- N days, so any cron outage longer than that lost filings for good:
@@ -225,41 +231,28 @@ cur.execute(
         select distinct on (f.company_id) f.company_id, c.cik, f.id as filing_id, f.filing_date
         from core.filing f
         join core.company c on c.id = f.company_id
-        where c.status = 'active'
-          and f.form in ('10-K', '10-K/A', '10-Q', '10-Q/A')
+        where (c.status is null or c.status = any(%(selectable)s))
+          and f.form = any(%(periodic)s)
           and f.filing_date >= current_date - 150
         order by f.company_id, f.filing_date desc
       ) lf
       where not exists (select 1 from core.fact x where x.filing_id = lf.filing_id)
         and (select max(r.fetched_at)::date from raw.sec_companyfacts r where r.cik = lf.cik) > lf.filing_date
       order by lf.filing_date desc
-      limit %s
+      limit %(backlog)s
     ) backlog
-    union
-    -- Indexed but never normalized (2026-12-25): a 10-K/10-Q in raw that has no core.filing row at all, with
-    -- no date window, so a normalizer outage of any length loses nothing (215 of 223 filings indexed
-    -- 2026-11-10 never reached core.filing behind the 4-day window). Bounded per run; the daily hash order
-    -- keeps companies whose filing can never be normalized from holding the same places every night.
-    select cik from (
-      select d.cik
-      from raw.sec_filing_documents d
-      join core.company c on c.cik = d.cik
-      where c.status = 'active'
-        and d.form in ('10-K', '10-K/A', '10-Q', '10-Q/A')
-        and not exists (select 1 from core.filing f where f.accession_number = d.accession_number)
-      group by d.cik
-      order by md5(d.cik || current_date::text)
-      limit %s
-    ) unnormalized
     """,
-    (
-        int(os.environ["LOOKBACK_DAYS"]),
-        int(os.environ.get("FACTS_RETRY_HOURS", "48")),
-        int(os.environ.get("BACKLOG_LIMIT", "150")),
-        int(os.environ.get("UNNORMALIZED_LIMIT", "100")),
-    ),
+    {
+        "days": int(os.environ["LOOKBACK_DAYS"]),
+        "hours": int(os.environ.get("FACTS_RETRY_HOURS", "48")),
+        "backlog": int(os.environ.get("BACKLOG_LIMIT", "150")),
+        "periodic": list(PERIODIC_FORMS_ALL_ORDERED),
+        "selectable": list(SELECTABLE_STATUSES),
+    },
 )
-print(','.join(r[0] for r in cur.fetchall()))
+# Indexed but never normalized (2026-12-25): a periodic report in raw with no core.filing row at all, with no date
+# window. How many are taken, in what order, and what is logged: normalizer/reprocess_queue.py.
+print(','.join(select_for_run(cur, [r[0] for r in cur.fetchall()])))
 PY
 )
 
@@ -282,7 +275,7 @@ if [ -z "$CIKS" ]; then
 fi
 
 N=$(echo "$CIKS" | tr ',' '\n' | wc -l | tr -d ' ')
-echo "reprocess_recent_filers: ${N} companies (a 10-K/10-Q filed in the last ${FILER_LOOKBACK_DAYS} days whose facts are missing or arrived in the last ${FACTS_RETRY_HOURS:-48}h, latest 10-K/10-Q without facts, or an indexed 10-K/10-Q absent from core.filing)"
+echo "reprocess_recent_filers: ${N} companies (a periodic report filed in the last ${FILER_LOOKBACK_DAYS} days whose facts are missing or arrived in the last ${FACTS_RETRY_HOURS:-48}h, latest periodic report without facts, or an indexed one absent from core.filing)"
 
 SHARDS="${REPROCESS_SHARDS:-4}"
 echo "reprocess_recent_filers: running each stage across up to ${SHARDS} parallel shards"
@@ -393,6 +386,13 @@ for ((i = 0; i < ${#STAGES[@]}; i++)); do
     fi
   fi
 done
+
+# Queue depth after the run: what is still missing from core.filing and why. Reporting only, never fails the run.
+QUEUE_STATE_FILE="$QUEUE_STATE" uv run python3 - <<'PY' || echo "reprocess_recent_filers: queue report failed" >&2
+from scrooner_pipeline.normalizer.reprocess_queue import report_after_run
+report_after_run()
+PY
+rm -f "$QUEUE_STATE"
 
 if [ -n "$FAILED_STAGES" ]; then
   echo "reprocess_recent_filers: FAILED stages:$FAILED_STAGES" >&2

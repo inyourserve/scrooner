@@ -25,6 +25,7 @@ from scrooner_pipeline.collector.storage import (
     strip_bucket_prefix,
 )
 from scrooner_pipeline.common.errors import log_error
+from scrooner_pipeline.common.periodic_forms import PERIODIC_FORMS_ALL
 from scrooner_pipeline.normalizer.predecessors import predecessor_routes
 from scrooner_pipeline.common.rule_flags import (
     RULE_SHARED_ACCESSION_PRIMARY,
@@ -72,15 +73,8 @@ logger = structlog.get_logger()
 # presence in core.filing is captured here -- Stage 5's actual document
 # parsing (exec comp, insider holdings from the proxy's own tables)
 # remains explicitly deferred, per doc 19.
-FORM_ALLOWLIST = {
-    "10-K",
-    "10-K/A",
-    "10-Q",
-    "10-Q/A",
-    "20-F",
-    "20-F/A",
-    "40-F",
-    "40-F/A",
+FORM_ALLOWLIST = PERIODIC_FORMS_ALL | {
+    # periodic reports (10-K/10-Q/20-F/40-F, transition 10-KT/10-QT, amendments): common/periodic_forms.py
     "8-K",
     "8-K/A",
     "15-12G",
@@ -159,7 +153,7 @@ def _parse_filings_block(block: dict) -> list[dict]:
     rows = []
     for i, accession_number in enumerate(accession_numbers):
         form = forms[i] if i < len(forms) else None
-        if not accession_number or form not in FORM_ALLOWLIST:
+        if not accession_number or form is None or form not in FORM_ALLOWLIST:
             continue
         item_value = items[i] if i < len(items) else ""
         rows.append(

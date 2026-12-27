@@ -76,6 +76,8 @@ jobs:
       ALPACA_API_SECRET: ${{ secrets.ALPACA_API_SECRET }}
     steps:
       - uses: actions/checkout@v4
+      # the reprocess sizes its never-normalized queue to what is left of this job's 180 minutes
+      - run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       # the reprocess's metric stages read the resolver files (mapper/derived_vintage): without them they hold
       - uses: ./.github/actions/handoff-hydrate
         with:
