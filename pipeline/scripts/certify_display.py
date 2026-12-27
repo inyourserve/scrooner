@@ -75,6 +75,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import draw_check as dck
 from scrooner_pipeline.certification import recheck as rc
+from scrooner_pipeline.mapper.top100_coverage import currency_hide_counts
 
 REPO = Path(__file__).resolve().parents[2]
 DEFAULT_REGISTRY = REPO / "data-team/strategy/approvals/registry.csv"
@@ -444,6 +445,10 @@ def self_check(cov_dir: Path, company_id: str, cik: str, source=None) -> int:
                     sum(1 for r in mine if r.get("display") == dc.HIDDEN_YEAR)
                 ),
                 pct_shown_values=f"{100 * vals / shown:.1f}" if shown else "",
+            )
+            # currency hides by reason, when the export carries the columns
+            s.update(
+                {k: str(v) for k, v in currency_hide_counts(mine).items() if k in s}
             )
             if opened or company or err:
                 s["gate_ready"] = "no"

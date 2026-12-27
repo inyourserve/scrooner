@@ -3,6 +3,7 @@ RCON print a USD convenience translation beside their CNY / INR statements; load
 have un-hidden them. Anchor units as core.fact holds them for the latest 20-F: CHNR 0001079973-25-000827, SIFY
 0001575872-25-000398, RCON 0001104659-25-099502."""
 
+import ast
 import os
 import subprocess
 import sys
@@ -304,3 +305,92 @@ def test_only_a_fact_presented_on_a_face_statement_can_hide(isolated_database_ur
         held = usd_guard.non_usd_companies(conn, ids.values())
         assert set(held) == set(want)
         assert rc.hold_reasons(conn, held) == want
+
+
+# ---- PR 34 approval conditions (2026-12-27): hide_class stays non_usd_reporting, so nothing may count or explain by it
+
+
+def test_the_summary_counts_an_unverified_company_under_its_own_reason(split):
+    rows = [
+        {
+            "company_id": cid,
+            "data_point": "revenue",
+            "class": "PROVEN",
+            "shown_value": "1",
+            "period_end": "2024-09-30",
+            "rank": 1,
+            "ticker": "X",
+            "fiscal_year": year,
+            "reason_code": "",
+            "reason": "",
+            "accession": "",
+            "r_page": "",
+            "evidence": "",
+        }
+        for cid, years in ((CECO, (2023, 2024)), (NOUSD, (2024,)))
+        for year in years
+    ]
+    t100.attach_non_usd(rows, {CECO: "EUR", NOUSD: "CAD"}, unverified={CECO})
+    t100.apply_display(rows)
+    assert {r["hide_class"] for r in rows} == {rc.NON_USD_REASON}
+    companies = [t100.Company(1, "CECO", CECO, ""), t100.Company(2, "NOUSD", NOUSD, "")]
+    got = {
+        s["company_id"]: (
+            s["hidden_non_usd_cells"],
+            s["hidden_currency_unverified_cells"],
+        )
+        for s in t100.summarize(rows, companies, {}, "x")
+    }
+    assert got == {CECO: (0, 2), NOUSD: (1, 0)}
+
+
+def test_a_hidden_row_is_explained_by_its_reason_never_by_the_hide_class():
+    """Display contract (cell_display_state.hide_class is non_usd_reporting for BOTH reasons): the reader that explains a
+    missing value maps each reason to its own label."""
+    unverified = missing_reasons.reason_entry("reporting_currency_unverified")
+    non_usd = missing_reasons.reason_entry("non_usd_reporting")
+    assert unverified["label"] == rc.UNVERIFIED_LABEL
+    assert non_usd["label"] == missing_reasons.NON_USD_LABEL
+    assert unverified["label"] != non_usd["label"]
+
+
+SRC = Path(rc.__file__).resolve().parents[1]
+CURRENCY_LABELS = {"NON_USD_LABEL", "UNVERIFIED_LABEL"}
+
+
+def _names(node):
+    """Identifiers and non-docstring string constants under `node`."""
+    docs = {
+        id(n.body[0].value)
+        for n in ast.walk(node)
+        if isinstance(n, (ast.FunctionDef, ast.ClassDef, ast.Module))
+        and n.body
+        and isinstance(n.body[0], ast.Expr)
+    }
+    for n in ast.walk(node):
+        if isinstance(n, ast.Name):
+            yield n.id
+        elif isinstance(n, ast.Attribute):
+            yield n.attr
+        elif isinstance(n, ast.Constant) and isinstance(n.value, str):
+            if id(n) not in docs:
+                yield n.value
+
+
+def test_no_module_renders_currency_text_from_the_hide_class():
+    """Guard: no function that uses a currency label looks at the hide class, and the user-facing screener package never
+    reads hide_class at all."""
+    offenders = []
+    for path in SRC.rglob("*.py"):
+        tree = ast.parse(path.read_text())
+        if "screener" in path.relative_to(SRC).parts:
+            if any("hide_class" in n or n == "HC_NON_USD" for n in _names(tree)):
+                offenders.append(f"{path.name}: screener reads the hide class")
+        for fn in ast.walk(tree):
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                used = set(_names(fn))
+                if used & CURRENCY_LABELS and (
+                    "HC_NON_USD" in used or any("hide_class" in n for n in used)
+                ):
+                    offenders.append(f"{path.name}:{fn.name}")
+    assert offenders == []

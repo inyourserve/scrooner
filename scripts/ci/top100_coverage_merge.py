@@ -17,7 +17,7 @@ date goes into the appended column yes_as_of. That covers companies outside the 
 merge (--company-ids) is not a run over the others and leaves their rows alone.
 
 Header columns must match between export and target; a mismatch is an error (exit 2), never a silent reshaping. The one
-exception is a header that only APPENDS listed columns (APPENDABLE: badge and sector, 2026-11-22; disagree_grid, the last summary column, 2026-12-25; yes_as_of, added here by the merge) to the other (an
+exception is headers that differ only by APPENDED listed columns (APPENDABLE: badge and sector, 2026-11-22; disagree_grid, the last summary column, 2026-12-25; yes_as_of, added here by the merge) to the other (an
 export written by newer code, or by older code still in flight): the longer header is kept and the rows without those columns carry them
 blank; the report names the columns.
 Summary rows stay sorted by rank. Exit 0 and a one-line report per file; nothing else is touched.
@@ -39,7 +39,14 @@ STALE_DATE = "yes_as_of"
 YES_COLUMNS = ("gate_ready", "verifier_certified")
 # columns a newer export may append (top100_coverage.CSV_COLUMNS, certify_display badge checks of 2026-11-22), and
 # STALE_DATE, which only the merge writes
-APPENDABLE = ("badge", "sector", "disagree_grid", STALE_DATE)
+APPENDABLE = (
+    "badge",
+    "sector",
+    "disagree_grid",
+    "hidden_non_usd_cells",
+    "hidden_currency_unverified_cells",
+    STALE_DATE,
+)
 
 
 def parse_ids(raw: str | None) -> set[str] | None:
@@ -142,27 +149,18 @@ def merge_file(
     if dst.exists():
         dh, drows = read_csv(dst)
         if dh != sh:
-            if (
-                len(sh) > len(dh)
-                and sh[: len(dh)] == dh
-                and set(sh[len(dh) :]) <= set(APPENDABLE)
-            ):
-                added, dh = (
-                    sh[len(dh) :],
-                    sh,
-                )  # the export appends columns: committed rows carry them blank
-            elif (
-                len(dh) > len(sh)
-                and dh[: len(sh)] == sh
-                and set(dh[len(sh) :]) <= set(APPENDABLE)
-            ):
-                added = dh[
-                    len(sh) :
-                ]  # an older export: its rows carry the committed file's newer columns blank
-            else:
+            # the two headers may differ only by appended columns, on either side or both (the committed summary already
+            # ends in yes_as_of, which no export writes, so a newer export's columns are not a plain suffix of it)
+            n = 0
+            while n < min(len(dh), len(sh)) and dh[n] == sh[n]:
+                n += 1
+            if not set(dh[n:]) | set(sh[n:]) <= set(APPENDABLE):
                 raise SystemExit(
                     f"header mismatch for {dst.name}: export {sh} vs committed {dh}"
                 )
+            new = [c for c in sh if c not in dh]
+            added = new or [c for c in dh if c not in sh]  # blank where absent
+            dh = [*dh, *new]
     else:
         dh, drows = sh, []
     out, replaced, kept = merge_rows(drows, srows, only, keep)
