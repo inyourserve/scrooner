@@ -35,6 +35,7 @@ import structlog
 
 from scrooner_pipeline.common.cell_store import finish_rule_run, start_rule_run
 from scrooner_pipeline.common.errors import safe_rollback
+from scrooner_pipeline.common.replace_guard import assert_replace_keeps
 from scrooner_pipeline.fsn_store.company_dir import NO_DIM, read
 
 logger = structlog.get_logger()
@@ -187,6 +188,40 @@ def _dir_cik(predecessors: Predecessors, cik: str) -> str:
     return next(iter(owners)) if len(owners) == 1 else cik
 
 
+def _replaced_by_full_load(
+    cur, predecessors: Predecessors, company_id: int, dir_cik: str, subs: dict
+) -> dict[str, date | None]:
+    """accession -> period of the stored filings of `company_id` that a full load of directory `dir_cik` deletes
+    to write again. A load owns what its directory carries, plus:
+    - the company's own directory: every filing whose filer is not a configured predecessor of the company;
+    - a predecessor's directory (the company was re-keyed away from dir_cik): the filings dir_cik filed for periods
+      inside its window for this company. Never the successor's.
+    An EDGAR-built filing the directory does not carry is never deleted (its FSN set has not arrived)."""
+    cur.execute("select cik from core.company where id = %s", (company_id,))
+    company_cik = cur.fetchone()[0]
+    cur.execute(
+        "select accession, cik, period, fsn_set from fsn.filing where company_id = %s",
+        (company_id,),
+    )
+    out = {}
+    for accession, filer, period, fsn_set in cur.fetchall():
+        if accession not in subs:
+            if fsn_set.startswith(EDGAR_SET_PREFIX):
+                continue
+            if dir_cik == company_cik:
+                if any(s == company_cik for s, _, _ in _windows(predecessors, filer)):
+                    continue
+            else:
+                month = f"{period:%Y%m}" if period else ""
+                if filer != dir_cik or not any(
+                    s == company_cik and month and f[:6] <= month <= t[:6]
+                    for s, f, t in _windows(predecessors, dir_cik)
+                ):
+                    continue
+        out[accession] = period
+    return out
+
+
 def load_company(
     conn: psycopg.Connection,
     company_dir: Path,
@@ -329,9 +364,21 @@ def load_company(
                     }
             else:
                 # EDGAR-built filings the directory does not carry stay (their FSN set has not arrived)
+                # ...and so does every filing this directory does not own (_replaced_by_full_load)
+                replaced = _replaced_by_full_load(
+                    cur, predecessors, company_id, cik, subs
+                )
+                assert_replace_keeps(
+                    "fsn_load",
+                    company_id,
+                    set(replaced),
+                    set(subs),
+                    set(),
+                    replaced.get,
+                )
                 cur.execute(
-                    "delete from fsn.filing where company_id = %s and (fsn_set not like 'edgar:%%' or accession = any(%s))",
-                    (company_id, list(subs)),
+                    "delete from fsn.filing where company_id = %s and accession = any(%s)",
+                    (company_id, list(replaced)),
                 )
                 counts["filings_deleted"] = cur.rowcount
                 cur.execute(

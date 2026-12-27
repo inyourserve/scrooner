@@ -9,6 +9,7 @@ from datetime import date
 import psycopg
 import pytest
 
+from scrooner_pipeline.common.replace_guard import ReplaceWouldDropCells
 from scrooner_pipeline.company_master import status as st
 from scrooner_pipeline.fsn_store import load
 from scrooner_pipeline.jobs.fsn import _db_predecessors
@@ -43,22 +44,50 @@ def _navient(conn) -> int:
     return cid
 
 
-def _rekey(conn, cid: int, tmp_path) -> None:
-    rekey.apply(
-        conn,
-        rekey.plan(conn, cid, NEW, "Navient Holdings, Inc.", *WINDOW, "8-K"),
-        tmp_path,
+UNIVERSE, SHARDS = rekey.COHORT_FILES
+
+
+def _tree(tmp_path, cid: int, universe=None, shards=None):
+    """A working tree holding the two cohort files; the company is in the universe under its old CIK."""
+    root = tmp_path / "repo"
+    head = "rank,company_id,cik,ticker,name\n"
+    mine = f"1,7,0000000007,AAA,A Co\r\n2,{cid},{OLD},NAVI,Navient LLC\r\n"
+    for name, body in (
+        (UNIVERSE, universe or mine),
+        (SHARDS, shards or "1,7,0000000007,AAA,A Co\n"),
+    ):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        rekey._write(root / name, head + body)
+    return root
+
+
+def _plan(conn, cid: int, root, new=NEW):
+    return rekey.plan(
+        conn, cid, new, "Navient Holdings, Inc.", *WINDOW, "8-K", repo_root=root
     )
+
+
+def _rekey(conn, cid: int, tmp_path) -> None:
+    root = _tree(tmp_path, cid)
+    rekey.apply(conn, _plan(conn, cid, root), tmp_path, root)
 
 
 @pytest.mark.integration
 def test_plan_writes_nothing_and_apply_keeps_the_company_id(conn, tmp_path):
     cid = _navient(conn)
-    report = rekey.plan(conn, cid, NEW, "Navient Holdings, Inc.", *WINDOW, "8-K")
+    root = _tree(tmp_path, cid)
+    before_files = [rekey._read(root / f) for f in rekey.COHORT_FILES]
+    report = _plan(conn, cid, root)
+    assert f"-2,{cid},{OLD},NAVI" in report["files_diff"]
+    assert f"+2,{cid},{NEW},NAVI" in report["files_diff"]
+    assert [rekey._read(root / f) for f in rekey.COHORT_FILES] == before_files
     assert report["rows_to_rekey"] == {"analytics.company_tag_map": 1}
     assert conn.execute("select cik from core.company").fetchall() == [(OLD,)]
     assert not conn.execute("select 1 from core.company_history_source").fetchall()
-    rekey.apply(conn, report, tmp_path)
+    rekey.apply(conn, report, tmp_path, root)
+    # only the company's CIK changed, line endings kept, and the old CIK is in neither file
+    assert rekey._read(root / UNIVERSE) == before_files[0].replace(OLD, NEW)
+    assert rekey._read(root / SHARDS) == before_files[1]
     assert conn.execute(
         "select id, cik, company_name from core.company"
     ).fetchall() == [(cid, NEW, "Navient Holdings, Inc.")]
@@ -75,10 +104,11 @@ def test_plan_writes_nothing_and_apply_keeps_the_company_id(conn, tmp_path):
 @pytest.mark.integration
 def test_refusals(conn, tmp_path):
     cid = _navient(conn)
-    args = ("Navient Holdings, Inc.", *WINDOW, "8-K")
+    root = _tree(tmp_path, cid)
+    args = ("Navient Holdings, Inc.", *WINDOW, "8-K", root)
     pending = rekey.plan(conn, cid, rekey.PENDING, *args)
     with pytest.raises(rekey.Refused, match="real CIK"):
-        rekey.apply(conn, pending, tmp_path)
+        rekey.apply(conn, pending, tmp_path, root)
     with pytest.raises(rekey.Refused, match="10 digits"):
         rekey.plan(conn, cid, "123", *args)
     other = conn.execute(
@@ -94,6 +124,149 @@ def test_refusals(conn, tmp_path):
     )
     with pytest.raises(rekey.Refused, match="already is a predecessor"):
         rekey.plan(conn, cid, "0008888888", *args)
+
+
+def _state(conn, root):
+    return (
+        conn.execute("select cik from core.company order by id").fetchall(),
+        conn.execute("select count(*) from core.company_history_source").fetchone()[0],
+        [rekey._read(root / f) for f in rekey.COHORT_FILES],
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "files, match",
+    [
+        # the old CIK would survive the rewrite, so a job run from this tree would still build its directory
+        ({"shards": f"9,8,{OLD},NAVI,Navient LLC\n"}, "still carries the old cik"),
+        ({"shards": "9,{cid},0000000009,NAVI,x\n"}, "is stale: company"),
+        ({"shards": f"9,8,{NEW},NAVI,x\n"}, "listed under company_id 8"),
+        ({"universe": "1,7,0000000007,AAA,A Co\n"}, "is not listed"),
+    ],
+)
+def test_apply_refuses_unless_the_old_cik_is_gone_from_the_cohort_files(
+    conn, tmp_path, files, match
+):
+    cid = _navient(conn)
+    report = _plan(conn, cid, _tree(tmp_path, cid))
+    stale = _tree(
+        tmp_path / "stale",
+        cid,
+        **{k: v.replace("{cid}", str(cid)) for k, v in files.items()},
+    )
+    before = _state(conn, stale)
+    with pytest.raises(rekey.Refused, match=match):
+        _plan(conn, cid, stale)
+    with pytest.raises(rekey.Refused, match=match):
+        rekey.apply(conn, report, tmp_path, stale)  # went stale after the dry run
+    assert _state(conn, stale) == before
+
+
+@pytest.mark.integration
+def test_apply_checks_what_is_on_disk_and_puts_the_files_back(
+    conn, tmp_path, monkeypatch
+):
+    cid = _navient(conn)
+    root = _tree(tmp_path, cid)
+    report = _plan(conn, cid, root)
+    before = _state(conn, root)
+    with monkeypatch.context() as m:
+        m.setattr(rekey, "_write", lambda path, text: None)  # the write does not take
+        with pytest.raises(rekey.Refused, match="still carries the old cik"):
+            rekey.apply(conn, report, tmp_path, root)
+    assert _state(conn, root) == before
+    conn.execute("update core.company set cik = '0000000001'")  # the database moved
+    with pytest.raises(rekey.Refused, match="changed since the plan"):
+        rekey.apply(conn, report, tmp_path, root)
+    assert _state(conn, root)[1:] == before[1:]
+    with pytest.raises(rekey.Refused, match="not found"):
+        _plan(conn, cid, tmp_path / "nowhere")
+
+
+def _stored(conn, cid: int, *rows) -> None:
+    for accession, cik, period in rows:
+        conn.execute(
+            "insert into fsn.filing (accession, company_id, cik, form, period, fsn_set) "
+            "values (%s, %s, %s, '10-Q', %s, 't')",
+            (accession, cid, cik, period),
+        )
+
+
+def _full_load(conn, directory):
+    return load.load_company(
+        conn,
+        directory,
+        loader_commit="c1",
+        force=True,
+        predecessors=_db_predecessors(conn),
+    )
+
+
+def _held(conn, cid: int) -> list[str]:
+    return [
+        a
+        for (a,) in conn.execute(
+            "select accession from fsn.filing where company_id = %s order by 1", (cid,)
+        )
+    ]
+
+
+@pytest.mark.integration
+def test_a_full_load_of_the_old_cik_directory_never_deletes_the_successors_filings(
+    conn, tmp_path
+):
+    cid = _navient(conn)
+    _rekey(conn, cid, tmp_path)
+    # the successor's own filings (one inside the predecessor window), and the predecessor's filings
+    _stored(
+        conn,
+        cid,
+        ("new-inside", NEW, "2026-09-30"),
+        ("new-after", NEW, "2026-12-31"),
+        ("old-later", OLD, "2026-12-31"),  # outside the window: not this load's either
+        (ACC, OLD, "2026-06-30"),
+    )
+    old_dir = _company_dir(tmp_path / "old", cik=OLD, period="20260630")
+    for _ in range(2):  # a repeated full reload replaces its own row, never twice
+        got = _full_load(conn, old_dir)
+        assert got["filings_deleted"] == 1
+        assert _held(conn, cid) == sorted([ACC, "new-after", "new-inside", "old-later"])
+    assert conn.execute(
+        "select count(*) from fsn.value v join fsn.filing f on f.id = v.filing_id "
+        "where f.accession = %s",
+        (ACC,),
+    ).fetchone()[0]
+
+
+@pytest.mark.integration
+def test_a_full_load_of_the_successors_directory_keeps_the_predecessors_filings(
+    conn, tmp_path
+):
+    cid = _navient(conn)
+    _rekey(conn, cid, tmp_path)
+    _stored(conn, cid, ("old-kept", OLD, "2015-12-31"), (ACC, NEW, "2026-12-31"))
+    got = _full_load(conn, _company_dir(tmp_path / "new", cik=NEW, period="20261231"))
+    assert got["filings_deleted"] == 1
+    assert _held(conn, cid) == sorted([ACC, "old-kept"])
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("filer", [OLD, NEW])
+def test_an_owned_filing_the_directory_no_longer_carries_stops_the_load(
+    conn, tmp_path, filer
+):
+    cid = _navient(conn)
+    _rekey(conn, cid, tmp_path)
+    _stored(conn, cid, ("gone", filer, "2015-12-31"), ("early", filer, "2014-03-31"))
+    directory = _company_dir(tmp_path / "d", cik=filer, period="20260630")
+    with pytest.raises(ReplaceWouldDropCells, match="2015-12-31:1"):
+        _full_load(conn, directory)
+    assert _held(conn, cid) == ["early", "gone"]
+    # a filing before the data window (2015) is not a loss
+    conn.execute("delete from fsn.filing where accession = 'gone'")
+    _full_load(conn, directory)
+    assert _held(conn, cid) == [ACC]
 
 
 @pytest.mark.integration
