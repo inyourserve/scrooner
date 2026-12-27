@@ -1748,6 +1748,8 @@ def test_x274_a_difference_from_a_superseded_fiscal_year_is_held():
     facts = _col(old_year, date(2017, 3, 31), 1, [(_INCL_R, -568858)], 810808, 241950)
     facts += _col(old_year, end, 2, [(_INCL_R, -777610)], 810808, 33198)
     assert derived_vintage._x274(facts, start, end, D(-208752), None) == (D(-208752), None)   # SMTI shape: one year
+    weeks = facts + _col(date(2016, 7, 3), end, 5, [(_INCL_R, -1)], 5, 4)   # a 52/53-week first day is no new calendar
+    assert derived_vintage._x274(weeks, start, end, D(-208752), None) == (D(-208752), None)
     facts += _col(new_year, end, 5, [(_INCL_R, 11171000)], 2250000, 13421000)
     assert derived_vintage._x274(facts, start, end, D(-208752), None) == (None, 'cash_roll_tie_miss')
 

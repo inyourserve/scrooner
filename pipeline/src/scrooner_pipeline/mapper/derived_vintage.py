@@ -1618,10 +1618,12 @@ class _Cash:
         if len(by_start) < 2:
             return False
         newest = max(by_start, key=by_start.__getitem__)
-        older = self.pair_values(start, end, lambda s: s != newest)
-        return value in older and value not in self.pair_values(
-            start, end, lambda s: s == newest
-        )
+
+        def same(s: date) -> bool:  # a 52/53-week year's first day moves by some days
+            return abs((s - newest).days) <= 20
+
+        older = self.pair_values(start, end, lambda s: not same(s))
+        return value in older and value not in self.pair_values(start, end, same)
 
     def pair_values(self, start: date, end: date, of) -> set[Decimal]:
         return {
