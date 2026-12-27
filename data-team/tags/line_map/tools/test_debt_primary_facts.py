@@ -452,7 +452,7 @@ def test_a_line_the_face_prints_as_a_borrowing_is_counted_whatever_its_label(nam
     assert D(r['value']) == D(total), (r['value'], r['flags'], r['parts'])
 
 
-@pytest.mark.parametrize(('caption', 'held'), [('Advances from FHLB and other term debt', False), ('Obligations under other financing', True)])
+@pytest.mark.parametrize(('caption', 'held'), [('Advances from FHLB and other term debt', False), ('Secured obligations', True)])
 def test_a_printed_borrowing_line_no_rule_places_is_counted_or_holds_the_column(monkeypatch, caption, held):
     key = (FX['BANR14']['a'], 'FederalHomeLoanBankBorrowingsFairValueDisclosure')
     before = _columns('BANR14')['2014-12-31']['value']
@@ -837,7 +837,7 @@ def test_verify_5_lease_controls(name, end, total):
     'Current asset retirement obligations 1 Note G', 'Performance bonds and guaranty fund contributions', 'Capital in excess of par value',
     'Retained earnings', 'Accumulated other comprehensive loss', 'Nonrecourse Financial Liabilities of Special Purpose Entities (Note 12)',
     'Deferred tax liabilities', 'Reserve for lending-related commitments', 'Fuel card obligation', 'Amounts due banks', 'Current maturities',
-    'New market tax credit obligation (a)', 'Collateralized financings', 'Debt restructuring fees',
+    'New market tax credit obligation (a)', 'Collateralized financings', 'Debt restructuring fees', 'Deferred financing costs',
 ])
 def test_a_machine_caption_without_borrowing_words_is_unread(caption):
     assert not total_debt.machine_usable(caption)
@@ -847,7 +847,7 @@ def test_a_machine_caption_without_borrowing_words_is_unread(caption):
     'Long-term debt', 'Rate Reduction Bonds', 'Surplus note', 'Lines of credit - related party', 'Finance leases', 'FHLB and other borrowed funds',
     'Finance short-term lease liabilities', 'Financing arrangement obligation', 'EQUIPMENT INSTALLMENT PLAN FINANCING FACILITY',
     'Convertible notes, net', 'Junior and other subordinated debentures, at amortized cost', 'Long-term obligations, less current portion',
-    'Current portion of lease liabilities',
+    'Current portion of lease liabilities', 'Asset-specific financings', 'Secured credit facility',
 ])
 def test_a_machine_caption_with_borrowing_words_is_read(caption):
     assert total_debt.machine_usable(caption)
@@ -976,7 +976,7 @@ COIN = json.load(open(os.path.join(HERE, 'fixture_debt_in_kind.json')))
 
 
 @pytest.mark.parametrize(('name', 'end', 'total'), [
-    ('COIN21', '2020-12-31', '0'), ('COIN21', '2021-12-31', '3384795000'), ('COIN22', '2022-12-31', '3393448000'),
+    ('COIN21', '2020-12-31', '0'), ('COIN22', '2022-12-31', '3413967000'),
     ('COIN23', '2023-12-31', '2979957000'), ('COIN24', '2024-12-31', '4234081000'),
 ])
 def test_crypto_borrowed_in_kind_is_not_debt_and_holds_nothing(monkeypatch, name, end, total):
@@ -984,6 +984,15 @@ def test_crypto_borrowed_in_kind_is_not_debt_and_holds_nothing(monkeypatch, name
     r = _read(monkeypatch, name)[end]
     assert r['value'] and D(r['value']) == D(total), (r['value'], r['flags'], r['parts'])
     assert 'crypto' not in (r['parts'] + r['flags']).lower(), (r['parts'], r['flags'])
+
+
+def test_coin_fy2021_names_a_short_term_borrowing_and_states_no_balance_so_it_holds(monkeypatch):
+    # 10-K FY2021: the $20.0 million short-term borrowing is in MD&A proceeds; its accrued expenses table lists no balance. The
+    # FY2022 10-K lists 20,060 for that date (the FY2022 column above counts it)
+    monkeypatch.setitem(FX, 'COIN21', COIN['COIN21'])
+    r = _read(monkeypatch, 'COIN21')['2021-12-31']
+    assert r['value'] == '' and r['flags'].endswith('borrowing_inside_nonborrowing_line_unsplit: Accrued expenses'), (r['value'], r['flags'])
+
 
 
 @pytest.mark.parametrize(('caption', 'found'), [('Crypto asset borrowings', False), ('Digital asset borrowings', False), ('Bitcoin-backed loan', True)])

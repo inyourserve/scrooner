@@ -66,3 +66,6 @@ accession,cik,column,period_end,tag,label,face_row,source
 0001558370-22-002397,0001804176,own,2021-12-31,ConvertibleDebt,Convertible debt,"Convertible debt | — | 49,528",https://www.sec.gov/Archives/edgar/data/1804176/000155837022002397/tmb-20211231x10k.htm
 0001558370-22-002397,0001804176,own,2021-12-31,LongTermLoansPayable,Loan payable,"Loan payable | — | 4,366",https://www.sec.gov/Archives/edgar/data/1804176/000155837022002397/tmb-20211231x10k.htm
 0001493152-25-024679,0001829311,own,2025-08-31,LoansPayableCurrent,Loans payable,"Loans payable | – | 1,625",https://www.sec.gov/Archives/edgar/data/1829311/000149315225024679/form10-k.htm
+0001493152-24-012028,0001981535,comparative,2022-12-31,LineOfCredit,Line of credit,"Line of credit | 6,345,978 | -",https://www.sec.gov/Archives/edgar/data/1981535/000149315224012028/form10-k.htm
+0001493152-24-012028,0001981535,comparative,2022-12-31,LinesOfCreditCurrent,Line of credit,"Line of credit | 6,345,978 | -",https://www.sec.gov/Archives/edgar/data/1981535/000149315224012028/form10-k.htm
+0001564590-22-013054,0000822370,comparative,2020-12-31,ConvertibleNotesPayableCurrent,Current portion of convertible notes payable,Current portion of convertible notes payable | - | -,https://www.sec.gov/Archives/edgar/data/822370/000156459022013054/emma-10k_20211231.htm

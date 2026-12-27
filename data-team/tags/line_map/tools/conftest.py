@@ -5,7 +5,7 @@ import pytest
 
 import total_debt
 
-CAPTION_TESTS = {'test_debt_primary_facts', 'test_face_dash'}
+CAPTION_TESTS = {'test_debt_primary_facts', 'test_face_dash', 'test_debt_x270_v6'}
 
 
 @pytest.fixture(autouse=True)
