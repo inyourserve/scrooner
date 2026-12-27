@@ -182,9 +182,10 @@ def test_the_stored_metric_values_are_blanked_with_the_companys_reason(split):
         rowcount = 1
 
         def execute(self, sql, params=None):
+            self.rows = []  # no stored value or input to read, no row returned
             if sql.lstrip().startswith("update analytics.metric_value"):
-                written.append((params[1], params[0]))
-            elif params and "ids" in params:
+                written.extend((cid, params[0]) for cid in params[1])
+            elif params and "ids" in params and "metric_value" not in sql:
                 super().execute(sql, params)
 
     class Conn(_Conn):

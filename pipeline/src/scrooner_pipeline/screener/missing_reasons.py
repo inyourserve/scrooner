@@ -26,6 +26,7 @@ from psycopg import sql
 
 from scrooner_pipeline.common import reporting_currency as rcur
 from scrooner_pipeline.common.reporting_currency import NON_USD_LABEL, NON_USD_REASON
+from scrooner_pipeline.common.usd_guard import HOLD_REASONS
 
 NOT_IN_TEMPLATE = "not_in_template"
 HISTORY_HORIZON = "history_horizon"
@@ -101,7 +102,9 @@ def reason_entry(code: str | None, bucket_name: str | None = None) -> dict:
         b = bucket_name or bucket(code)
         return {"code": code, "bucket": b, "label": rcur.UNVERIFIED_LABEL}
     b = bucket_name or bucket(code)
-    label = NON_USD_LABEL if code == NON_USD_REASON else BUCKET_LABELS[b]
+    label = {NON_USD_REASON: NON_USD_LABEL, **HOLD_REASONS}.get(code) or BUCKET_LABELS[
+        b
+    ]
     return {"code": code, "bucket": b, "label": label}
 
 

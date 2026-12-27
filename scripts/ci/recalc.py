@@ -22,6 +22,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -165,9 +166,11 @@ BEFORE_COLUMNS = (
 )
 
 
-def usd_guard_run(conn, ciks: list[str], write: bool, out: Path) -> list[dict]:
-    """usd_guard.enforce for each CIK, one transaction each: committed when `write`, else rolled back. The rows it is
-    about to blank are written to usd-guard-before.csv first; a count that differs from them aborts that company."""
+def usd_guard_run(
+    conn, ciks: list[str], write: bool, out: Path, batch_size: int = 50
+) -> list[dict]:
+    """usd_guard.enforce_many, one transaction per batch of companies: committed when `write`, else rolled back. The rows
+    it is about to blank are written to usd-guard-before.csv first; a count that differs from them aborts the batch."""
     from scrooner_pipeline.common import usd_guard
 
     found = dict(
@@ -180,48 +183,69 @@ def usd_guard_run(conn, ciks: list[str], write: bool, out: Path) -> list[dict]:
     if missing:
         raise ValueError(f"no core.company row for {missing}")
     timeout = str(statement_ms(os.environ["IN_STATEMENT_TIMEOUT"]))
-    neutral = sorted(usd_guard.currency_neutral_metrics())
+    cik_of = {cid: cik for cik, cid in found.items()}
     summary = []
     with open(out / "usd-guard-before.csv", "w", newline="") as fh:
         before = csv.writer(fh)
         before.writerow(BEFORE_COLUMNS)
-        for cik in ciks:
-            cid = found[cik]
+        for i in range(0, len(ciks), batch_size):
+            batch = [found[c] for c in ciks[i : i + batch_size]]
+            written: collections.Counter = collections.Counter()
+            started = time.monotonic()
+
+            def record(value_ids):
+                rows = conn.execute(
+                    "select v.company_id, v.id, d.metric_name, v.period_start, v.period_end, v.period_label, v.value,"
+                    " v.is_null_reason, v.badge, v.source_fact_ids from analytics.metric_value v"
+                    " join analytics.metric_definition d on d.id = v.metric_definition_id"
+                    " where v.id = any(%s) order by v.company_id, v.id",
+                    (value_ids,),
+                ).fetchall()
+                before.writerows((cik_of[r[0]], *r) for r in rows)
+                written.update(r[0] for r in rows)
+                fh.flush()
+
             try:
                 conn.execute(
                     "select set_config('statement_timeout', %s, true)", (timeout,)
                 )
-                currency = usd_guard.non_usd_companies(conn, [cid]).get(cid)
-                rows = conn.execute(
-                    "select v.id, d.metric_name, v.period_start, v.period_end, v.period_label, v.value,"
-                    " v.is_null_reason, v.badge, v.source_fact_ids from analytics.metric_value v"
-                    " join analytics.metric_definition d on d.id = v.metric_definition_id"
-                    " where v.company_id = %s and v.value is not null order by v.id",
-                    (cid,),
-                ).fetchall()
-                hit = [r for r in rows if currency and r[1] not in neutral]
-                before.writerows((cik, cid, *r) for r in hit)
-                fh.flush()
-                blanked = usd_guard.enforce(conn, cid)
-                if blanked != len(hit):
-                    raise ValueError(
-                        f"{cik}: the guard blanks {blanked} rows, expected {len(hit)}: rolled back"
-                    )
+                valued = dict(
+                    conn.execute(
+                        "select company_id, count(*) from analytics.metric_value"
+                        " where company_id = any(%s) and value is not null group by 1",
+                        (batch,),
+                    ).fetchall()
+                )
+                currency = usd_guard.non_usd_companies(conn, batch, chunk=batch_size)
+                blanked = usd_guard.enforce_many(
+                    conn, batch, batch_size=batch_size, before_write=record
+                )
+                for cid in batch:
+                    if blanked[cid] != written[cid]:
+                        raise ValueError(
+                            f"{cik_of[cid]}: the guard blanks {blanked[cid]} rows, expected {written[cid]}: rolled back"
+                        )
                 conn.commit() if write else conn.rollback()
             except BaseException:
                 conn.rollback()
                 raise
-            summary.append(
-                dict(
-                    cik=cik,
+            for cid in batch:
+                row = dict(
+                    cik=cik_of[cid],
                     company_id=cid,
-                    currency=currency or "USD",
-                    blanked=blanked,
-                    kept=len(rows) - blanked,
+                    currency=currency.get(cid, "USD"),
+                    blanked=blanked[cid],
+                    kept=valued.get(cid, 0) - blanked[cid],
                 )
-            )
+                summary.append(row)
+                print(
+                    f"{row['cik']} company_id={cid} currency={row['currency']} blanked={row['blanked']}"
+                    f" kept={row['kept']}",
+                    flush=True,
+                )
+            seconds = time.monotonic() - started
             print(
-                f"{cik} company_id={cid} currency={currency or 'USD'} blanked={blanked} kept={len(rows) - blanked}",
+                f"usd-guard batch: {len(batch)} companies in {seconds:.1f}s, {seconds / len(batch):.2f}s each",
                 flush=True,
             )
     _write_csv(out / "usd-guard.csv", summary, list(summary[0]))
