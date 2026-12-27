@@ -24,6 +24,7 @@ import psycopg
 
 from scrooner_pipeline.common import cell_store as cs
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
+from scrooner_pipeline.common.replace_guard import assert_replace_keeps
 from scrooner_pipeline.mapper import company_tag_map as ctm
 from scrooner_pipeline.mapper import dqc_checks as dqc
 from scrooner_pipeline.mapper import resolve as resolve_mod
@@ -329,12 +330,15 @@ def hold_dqc_cells(
     if not by_cell:
         return 0
     blanks: list[dict] = []
+    deleted: dict[tuple[int, int], date] = {}
     for (concept_id, period_id), hs in by_cell.items():
         h = hs[0]
-        conn.execute(
+        gone = conn.execute(
             "delete from analytics.canonical_fact where company_id = %s and canonical_concept_id = %s and period_id = %s",
             (cid, concept_id, period_id),
         )
+        if gone.rowcount:
+            deleted[(concept_id, period_id)] = h.period_end
         blanks.append(
             {
                 "canonical_concept_id": concept_id,
@@ -359,6 +363,18 @@ def hold_dqc_cells(
                 "grain": ctm._proof_grain(h.period_start, h.period_end, h.period_type),
             }
         )
+    spans = {
+        pid: (hs[0].period_start, hs[0].period_end, hs[0].period_type)
+        for (_, pid), hs in by_cell.items()
+    }
+    assert_replace_keeps(
+        "mapper.hold_dqc_cells",
+        cid,
+        deleted,
+        (),
+        ctm.hold_keys(blanks, [], spans),
+        deleted.__getitem__,
+    )
     held = set(by_cell)
     stats["cells"] = [
         c

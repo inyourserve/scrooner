@@ -80,6 +80,7 @@ defaults:
     shell: bash  # -eo pipefail, so a failing stage isn't hidden behind `| tail`
 
 env:
+  SCROONER_DRAIN_WINDOW: ${{ vars.SCROONER_DRAIN_WINDOW }}
   NORMALIZE_STAGES: ${{ inputs.normalize_stages }}
   RESOLVE_STAGES: ${{ inputs.resolve_stages }}
   POPULATION_STAGES: ${{ inputs.population_stages }}

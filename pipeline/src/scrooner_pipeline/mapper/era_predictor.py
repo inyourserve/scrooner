@@ -169,6 +169,16 @@ def _rej(d: dl.DocmapRow, pr: dict, why: str) -> dict[str, Any]:
     }
 
 
+def reason_ends_before(loaded_from: date, *, instant: bool) -> date:
+    """The day the "no filing" reason stops, from the earliest loaded predecessor report period: a 10-K prints two
+    prior years of durations and one prior year-end balance sheet."""
+    return date(
+        loaded_from.year - (1 if instant else 2),
+        loaded_from.month,
+        min(loaded_from.day, 28),
+    )
+
+
 def no_filing_rows(
     docrows: list[dl.DocmapRow],
     concept_statement: dict[str, str],
@@ -176,19 +186,26 @@ def no_filing_rows(
     cik: str,
     *,
     floor: date = era_extend.FLOOR,
+    loaded_from: date | None = None,
 ) -> list[dict]:
     """A company with no 10-K in the data window before its listing: every uncovered year of every template data
-    point is a reasoned blank, reason no_public_filing_for_period (the caller names the CIKs). Pure."""
+    point is a reasoned blank, reason no_public_filing_for_period (the caller names the CIKs). `loaded_from`: the
+    earliest loaded predecessor report period; the reason stops before it (reason_ends_before, by the concept's
+    statement: balance_sheet is instant, the others are durations). Pure."""
     out: list[dict] = []
     for d in docrows:
-        if d.era_from <= floor:
+        end = d.era_from
+        if loaded_from is not None:
+            instant = concept_statement[d.data_point] == "balance_sheet"
+            end = min(end, reason_ends_before(loaded_from, instant=instant))
+        if end <= floor:
             continue
         pd = replace(d, status="not_presented", parts=(), base_era=None, era_from=floor)
         (row,) = dl.table_rows(pd, cid, cik, concept_statement)
         out.append(
             {
                 **row,
-                "era_to": d.era_from - timedelta(days=1),
+                "era_to": end - timedelta(days=1),
                 "rule_id": era_extend.EXT_RULE_ID,
                 "decided_by": "era_extend",
                 "reason": "no 10-K was filed for the period (the company was not yet public)",

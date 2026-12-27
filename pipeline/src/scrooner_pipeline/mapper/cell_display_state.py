@@ -12,6 +12,10 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from scrooner_pipeline.common.replace_guard import (
+    ReplaceWouldDropCells,
+    assert_replace_keeps,
+)
 from scrooner_pipeline.common.cell_contract import base_name_sql
 from scrooner_pipeline.mapper import resolver_files as rf
 from scrooner_pipeline.mapper import top100_coverage as t100
@@ -368,6 +372,32 @@ def invalidate_function_exists(conn: Any) -> bool:
         return bool(cur.fetchone()[0])
 
 
+def _keeps_shown_cells(cur: Any, company_id: int, rows: list[tuple]) -> None:
+    """The served-cell side of the replace guard: every SHOWN cell stored now is in the new rows, shown again or with a
+    reason (evidence text or hide class). Keys are (data point, period end, grain)."""
+    cur.execute(
+        "select data_point, period_end, grain from analytics.cell_display_state "
+        "where company_id = %s and display = %s",
+        (company_id, t100.SHOWN_VALUE),
+    )
+    # the date arrives as a date from the table and as a date or ISO text from the rows: compared as text
+    old = {(d, str(e), g) for d, e, g in cur.fetchall()}
+    i_disp, i_hc, i_ev = (
+        COLUMNS.index("display"),
+        COLUMNS.index("hide_class"),
+        COLUMNS.index("evidence"),
+    )
+    shown = {(t[1], str(t[2]), t[3]) for t in rows if t[i_disp] == t100.SHOWN_VALUE}
+    held = {
+        (t[1], str(t[2]), t[3])
+        for t in rows
+        if t[i_disp] != t100.SHOWN_VALUE and (t[i_ev] or t[i_hc])
+    }
+    assert_replace_keeps(
+        "mapper.cell_display_state", company_id, old, shown, held, lambda key: key[1]
+    )
+
+
 def write_display_state(
     conn: Any,
     table_rows: list[tuple],
@@ -434,8 +464,14 @@ def write_display_state(
     written.quarters_skipped = skipped
     written.cert_invalidated = 0
     has_invalidate = invalidate_function_exists(conn)
+    aborted: list[str] = []
     for cid, rs in sorted(by_company.items()):
         with conn.transaction(), conn.cursor() as cur:
+            try:
+                _keeps_shown_cells(cur, cid, rs)
+            except ReplaceWouldDropCells as exc:
+                aborted.append(str(exc))
+                continue
             cur.execute(
                 "delete from analytics.cell_display_state where company_id = %s",
                 (cid,),
@@ -455,6 +491,8 @@ def write_display_state(
             with conn.transaction(), conn.cursor() as cur:
                 cur.execute(INVALIDATE_CERTS_SQL, (cid,))
                 written.cert_invalidated += cur.fetchone()[0] or 0
+    if aborted:  # every other company is written; the run still fails
+        raise ReplaceWouldDropCells("\n".join(aborted))
     return written
 
 

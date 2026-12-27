@@ -38,6 +38,10 @@ from typing import Any
 import psycopg
 
 from scrooner_pipeline.common import instance_facts
+from scrooner_pipeline.common.replace_guard import (
+    ReplaceWouldDropCells,
+    assert_replace_keeps,
+)
 from scrooner_pipeline.mapper import era_extend
 from scrooner_pipeline.mapper.company_tag_map import EXTRA_STMT, STATEMENT_CODE
 from scrooner_pipeline.mapper.company_tag_map_plan import (
@@ -942,6 +946,39 @@ select * from analytics.company_tag_map where company_id = any(%s)
 """
 
 
+def parse_no_filing(ciks: set[str] | None) -> dict[str, date | None]:
+    """`CIK` or `CIK:YYYY-MM-DD` -> {10-digit CIK: earliest loaded predecessor report period, None when none}."""
+    out: dict[str, date | None] = {}
+    for item in ciks or set():
+        cik, _, loaded = item.partition(":")
+        out[cik.zfill(10)] = date.fromisoformat(loaded) if loaded else None
+    return out
+
+
+def _keeps_no_filing_cells(
+    cid: int, old: list[dict], new: list[dict], period_ends: list[date]
+) -> None:
+    """The shared replace guard over the cells that carried the "no filing" reason: (concept, period end)."""
+    from scrooner_pipeline.mapper.era_predictor import NO_FILING_REASON
+
+    def cells(rows: list[dict]) -> set[tuple[int, date]]:
+        return {
+            (r["canonical_concept_id"] or r["parent_concept_id"], end)
+            for r in rows
+            for end in period_ends
+            if r["era_from"] <= end <= (r["era_to"] or date.max)
+        }
+
+    assert_replace_keeps(
+        "mapper.docmap_load.no_filing",
+        cid,
+        cells([r for r in old if r.get("reason_class") == NO_FILING_REASON]),
+        cells(new),
+        set(),
+        lambda key: key[1],
+    )
+
+
 def companies_by_ticker(conn: psycopg.Connection) -> dict[str, set[tuple[int, str]]]:
     """Upper-case ticker -> {(company id, cik)} from the primary ticker and every listing."""
     by_ticker: dict[str, set[tuple[int, str]]] = defaultdict(set)
@@ -1119,14 +1156,17 @@ def load(
     become era_extend@1 / tag_expert_predictor CANDIDATE slices (era_guard.hold_unproven decides them after the cell
     proof). predictor_concepts (base names, e.g. total_debt, interest_expense) reloads only those concepts: only their
     predictor and guard rows are replaced. no_filing_ciks: companies with no 10-K before their listing: the uncovered
-    years are reasoned blanks no_public_filing_for_period.
+    years are reasoned blanks no_public_filing_for_period. `CIK:YYYY-MM-DD` (earliest loaded predecessor report) ends
+    those blanks 2 years before it (balance sheet: 1) and lets extension and predictor work as for any company; a
+    company whose old reason period would be left with no row at all is blocked (nothing written).
     fixes: directory of reader fix files (<TICKER>-fixes-<date>.csv, one row per cell): each overrides the docmap, era
     extension, predictor and library rows of that one data point for that one fiscal year (the rows are split around it,
     the other years stay); rule company_tag_map.docmap_fix@1, decided_by reader_fix."""
     from scrooner_pipeline.mapper import era_predictor
 
     preds = era_predictor.read_predictions(predictor_eras) if predictor_eras else {}
-    no_filing = {c.zfill(10) for c in (no_filing_ciks or set())}
+    no_filing = parse_no_filing(no_filing_ciks)
+    never_filed = {c for c, loaded in no_filing.items() if loaded is None}
     files = latest_docmaps(paths)
     with conn.cursor() as cur:
         cur.execute("select name, id, statement from analytics.canonical_concept")
@@ -1323,7 +1363,7 @@ def load(
         # comparative-column extension: a year no row covers takes the next 10-K's prior-year column when that 10-K
         # prints the same tag(s) as the nearest covered year (predictor/guard rows are not evidence and do not cover)
         comp: list[dict] = []
-        if extend_eras and cik not in no_filing:
+        if extend_eras and cik not in never_filed:
             comp = comparative_rows(
                 conn,
                 cid,
@@ -1354,11 +1394,17 @@ def load(
         if preds or cik in no_filing:
             ticker = rows[0].ticker if rows else ""
             try:
+                reasons = []
                 if cik in no_filing:
-                    raw = era_predictor.no_filing_rows(
-                        rows, concept_statement, cid, cik
+                    reasons = era_predictor.no_filing_rows(
+                        rows,
+                        concept_statement,
+                        cid,
+                        cik,
+                        loaded_from=no_filing[cik],
                     )
-                else:
+                raw = []
+                if preds and cik not in never_filed:
                     raw, prejects = era_predictor.candidates(
                         ticker,
                         preds.get(ticker, {}),
@@ -1370,6 +1416,18 @@ def load(
                         concepts=predictor_concepts,
                     )
                     stats["rejects"] += prejects
+                # a reason row wins its years over a candidate
+                raw = reasons + [
+                    t
+                    for t in raw
+                    if not any(
+                        t.get("canonical_concept_id") == n.get("canonical_concept_id")
+                        and t.get("parent_concept_id") == n.get("parent_concept_id")
+                        and t["era_from"] <= (n["era_to"] or date.max)
+                        and n["era_from"] <= (t["era_to"] or date.max)
+                        for n in reasons
+                    )
+                ]
                 pnew = [normalize(t, {}, concept_ids, RULE_ID, warnings) for t in raw]
             except (ValueError, TypeError) as exc:
                 stats["blocked"][cik] = str(exc)
@@ -1442,6 +1500,16 @@ def load(
             plan.delete += de1
             pred_delete += de2
             new = new + fnew + x1 + x2
+        try:  # a cell that loses the "no filing" reason gets a value row or another reason row, never nothing
+            _keeps_no_filing_cells(
+                cid,
+                mine + pred_old,
+                kept + keep_pred + new + pnew,
+                period_ends.get(cid, []),
+            )
+        except ReplaceWouldDropCells as exc:
+            stats["blocked"][cik] = str(exc)
+            continue
         errors = check_overlaps(kept + keep_pred + new + pnew)
         if errors:
             stats["blocked"][cik] = "; ".join(errors[:3])

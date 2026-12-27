@@ -627,8 +627,24 @@ def test_no_line_to_serve_holds_with_its_reason(
         db = _Db(conn, "0000000001")
         _year(db, "0000000001-20-000001", element, expense, face, values)
         served, reasons, _ = _serve_from(db, element)
+        state = _one(
+            conn,
+            "select state from analytics.cell_blank_reason where company_id = %s and reason_code = %s",
+            db.co,
+            reason,
+        )
     assert not served
     assert reasons[date(2020, 2, 29)] == reason
+    # "no revenue line" is proven by the statement read: not presented; "not resolved" is a defect
+    assert state == ("not_presented" if reason == "no_revenue_line" else "defect")
+
+
+def test_a_gain_on_sale_of_assets_is_not_a_printed_revenue():
+    """Rise Gold 0001062993-25-011721 R4: no revenue line; the impairment line is tagged GainLossOnSalesOfAssets..."""
+    tag = "GainLossOnSalesOfAssetsAndAssetImpairmentCharges"
+    face = [("AccretionExpense", "Accretion expense"), (tag, "Impairment")]
+    values = [(tag, False, "", Decimal("-311530"), 1)]
+    assert printed_revenue(face, values)[0] == "no_revenue_line"
 
 
 def test_printed_revenue_of_a_bank_and_of_several_lines():

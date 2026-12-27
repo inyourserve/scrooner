@@ -51,6 +51,7 @@ from shared_accession_dryrun import phase_a, phase_b, phase_c  # noqa: E402
 
 from scrooner_pipeline.common.blocked_writes import fail_on_blocked_writes  # noqa: E402
 from scrooner_pipeline.db.connection import connect  # noqa: E402
+from scrooner_pipeline.common.replace_guard import refuse_in_drain_window  # noqa: E402
 from scrooner_pipeline.common.rule_flags import rule_enabled  # noqa: E402
 from scrooner_pipeline.normalizer import shared_accession as sa  # noqa: E402
 
@@ -508,6 +509,8 @@ def main() -> int:
     ap.add_argument("--yes-apply", action="store_true", help="required for apply")
     ap.add_argument("--statement-timeout", default="10min")
     args = ap.parse_args()
+    if args.mode in ("apply", "rollback"):
+        refuse_in_drain_window("scripts.shared_accession_apply")
 
     conn = connect(os.environ["DATABASE_URL"], connect_timeout=30)
     conn.execute(f"set statement_timeout = '{args.statement_timeout}'")
