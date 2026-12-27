@@ -16,13 +16,18 @@ A derived value (ratio or amount) with no source_fact_ids, or with an id that no
 to its inputs in analytics.canonical_fact (source_fact_ids, else source_value_ids; the base and `_resolved` rows together,
 which one a calculator read is not recorded) over the periods the formula reads (_TRACE), the USD price added for a price
 ratio. Two currencies seen: `mixed_currency_inputs`, also across the periods of a growth ratio. The trace fails (an input
-not found or without a source): `input_currency_unproven`. There is no exemption list. One case is proven without the
-trace: a USD reporter with no monetary unit other than the US dollar in any authoritative core.fact row, and no input in
-another currency in its whole canonical_fact. A non-USD reporter gets no such pass; its amounts with no second currency
-are left to the `non_usd_reporting` blank. Share and pure units carry no currency; only ISO 4217 codes are currencies.
+not found or without a source): `input_currency_unproven`. There is no exemption list. One case is proven without a
+complete trace: a USD reporter with no monetary unit other than the US dollar on the FACE statements (FSN presentation
+BS/IS/CF/CI/EQ, parenthetical excluded) of its filings, for the periods the metric reads. A foreign unit on a face, or in a
+filing whose structure the FSN store does not hold, breaks the proof; one only in a note or a subsidiary disclosure does
+not (counted per company). With no input of the value located at all there are no filings or periods to decide on: not
+proven. A non-USD reporter gets no such pass; its amounts with no second currency are left to the
+`non_usd_reporting` blank. Share and pure units carry no currency; only ISO 4217 codes are currencies.
 Not another currency: a fact with an equal USD copy in the same filing (a filer's unit-tag slip, UNM EPS "AUD"), and
 the unit "USN" (next-day US dollar, SMTK). For a non-USD reporter a copy in its reporting currency wins over the USD copy
 (NXT, CIK 1009922: Canadian-dollar statements also tagged USD).
+
+Every read is one query per batch of companies (`batch_size`).
 
 `enforce` is called by every writer of analytics.metric_value inside its own transaction, so a withheld value is never
 committed; it covers every stored row of the company, including rows a calculator keeps or does not rewrite. The screener applies
@@ -33,7 +38,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import date, timedelta
 from functools import lru_cache
 from typing import Any, NamedTuple
@@ -45,6 +50,7 @@ from scrooner_pipeline.common import reporting_currency as rcur
 from scrooner_pipeline.common.served_names import served_name
 from scrooner_pipeline.metrics import expr
 from scrooner_pipeline.metrics.registry import get_registry, load_registry
+from scrooner_pipeline.proof.fsn import STATEMENTS as FACE_STATEMENTS
 
 logger = structlog.get_logger()
 
@@ -118,58 +124,42 @@ cross join lateral unnest(cf.source_value_ids) s(value_id)
 join fsn.value f on f.id = s.value_id
 where cf.company_id = any(%(ids)s) and cc.name = any(%(names)s) and coalesce(cardinality(cf.source_fact_ids), 0) = 0
 """
-# per company with calculator inputs: does any of them name a source in a unit that is not US dollars, shares or pure?
-# Read from the company's few such facts, so a company with none costs no lookup per input.
-FOREIGN_SOURCE_SQL = """
-with other as materialized (
-    select array_agg(f.id) as ids from core.fact f
+# The companies' monetary facts in another currency (core.fact, plus the filer's own elements from fsn.value), by period
+# end: in a filing with a presentation structure or not, and on one of its face statements or not. A rate between two
+# currencies ('eur/usd') is not an amount. The unit ids as one array make it an index condition.
+FACE_SCOPE_SQL = """
+with facts as materialized (
+    select f.company_id, fl.accession_number as accession, c.tag, p.end_date
+    from core.fact f
+    join core.concept c on c.id = f.concept_id
+    join core.period p on p.id = f.period_id
+    join core.filing fl on fl.id = f.filing_id
     where f.company_id = any(%(ids)s)
-      -- the unit ids as one array: an index condition, so only the matching facts are read from the table
       and f.unit_id = any(array(
           select id from core.unit
-          where upper(split_part(unit_name, '/', 1)) ~ '^[A-Z]{3}$'
-            and upper(split_part(unit_name, '/', 1)) not in ('USD', 'USN')))
-)
-select cf.company_id,
-       bool_or(coalesce(cf.source_fact_ids && (select ids from other), false)
-               or (coalesce(cardinality(cf.source_fact_ids), 0) = 0 and exists (
-                       select 1 from fsn.value v where v.id = any(cf.source_value_ids) and v.uom ~ '^[A-Z]{3}(/|$)'
-                         and v.uom not like 'USD%%')))
-from analytics.canonical_fact cf
-where cf.company_id = any(%(ids)s)
-group by cf.company_id
-"""
-# every unit of every calculator input of the companies (USD reporters, so `non` is empty): the full reading, USD copies
-# included, for a company the query above flags
-ALL_INPUT_UNITS_SQL = f"""
-select distinct cf.company_id, u.unit_name, {_copies("cf.company_id")}
-from analytics.canonical_fact cf
-cross join lateral unnest(cf.source_fact_ids) s(fact_id)
-join core.fact f on f.id = s.fact_id
-join core.unit u on u.id = f.unit_id
-where cf.company_id = any(%(ids)s)
-union
-select distinct cf.company_id, f.uom,
-       case when f.uom like 'USD%%' then null else (
-           select string_agg(distinct split_part(lower(t.uom), '/', 1), ',') from fsn.value t
-           where t.filing_id = f.filing_id and t.tag_id = f.tag_id and t.ddate = f.ddate and t.qtrs = f.qtrs
-             and t.dim_id = f.dim_id and t.value = f.value) end
-from analytics.canonical_fact cf
-cross join lateral unnest(cf.source_value_ids) s(value_id)
-join fsn.value f on f.id = s.value_id
-where cf.company_id = any(%(ids)s) and coalesce(cardinality(cf.source_fact_ids), 0) = 0
-"""
-
-# the companies of `ids` with an authoritative fact in a currency other than the US dollar: one grouped read per batch.
-# The unit ids as one array make it an index condition, so only the foreign-unit facts are read from the table. A rate
-# between two currencies ('eur/usd') is not an amount and does not count.
-FOREIGN_AUTHORITATIVE_SQL = """
-select distinct f.company_id from core.fact f
-where f.company_id = any(%(ids)s) and f.is_authoritative
-  and f.unit_id = any(array(
-      select id from core.unit
-      where upper(split_part(unit_name, '/', 1)) = any(%(foreign)s)
-        and upper(split_part(unit_name, '/', 2)) <> all(%(currencies)s)))
+          where upper(split_part(unit_name, '/', 1)) = any(%(foreign)s)
+            and upper(split_part(unit_name, '/', 2)) <> all(%(currencies)s)))
+    union
+    select v.company_id, x.accession, t.tag, v.ddate
+    from fsn.value v
+    join fsn.filing x on x.id = v.filing_id
+    join fsn.tag t on t.id = v.tag_id
+    where v.company_id = any(%(ids)s) and v.dim_id = 0
+      and split_part(v.uom, '/', 1) = any(%(foreign)s) and split_part(v.uom, '/', 2) <> all(%(currencies)s)
+),
+face as materialized (
+    select distinct x.accession, t.tag
+    from fsn.filing x
+    join fsn.line l on l.filing_id = x.id and l.stmt = any(%(statements)s) and not l.inpth
+    join fsn.tag t on t.id = l.tag_id
+    where x.accession = any(array(select distinct accession from facts))
+),
+structured as (select distinct accession from face)
+select facts.company_id, facts.end_date, structured.accession is not null, face.tag is not null, count(*)
+from facts
+left join structured on structured.accession = facts.accession
+left join face on face.accession = facts.accession and face.tag = facts.tag
+group by 1, 2, 3, 4
 """
 
 # ISO 4217 codes (withdrawn ones filers still tag included, and "RMB"). Three letters alone do not make a currency:
@@ -189,6 +179,9 @@ USD_UNITS = ("USD", "USN")
 # USD although price-based: share count x USD price, no amount from the filing.
 USD_WITHOUT_FILING_AMOUNT = frozenset({"market_cap"})
 
+
+# companies per guard query
+BATCH_SIZE = 50
 
 _CURRENCY_BY_CONN: WeakKeyDictionary = WeakKeyDictionary()
 
@@ -405,9 +398,14 @@ def _rows(
 
 
 def _trace(
-    metric: str, end: date, label: str, inputs: dict[str, list[_Input]]
+    metric: str,
+    end: date,
+    label: str,
+    inputs: dict[str, list[_Input]],
+    ends: set[date],
 ) -> tuple[set[str], bool]:
-    """(currencies of the metric's inputs, whether every input was found and read)."""
+    """(currencies of the metric's inputs, whether every input was found and read). The period ends of the input rows
+    read are added to `ends`."""
     wanted = _TRACE_TTM.get(metric) if label == "TTM" else None
     wanted = wanted or _inputs(metric)
     found: set[str] = set()
@@ -417,6 +415,7 @@ def _trace(
         rows, there = _rows(rows, select, end, label)
         complete &= there and all(r.linked for r in rows)
         found.update(*(r.currencies for r in rows))
+        ends.update(r.end for r in rows)
     return found, complete
 
 
@@ -458,36 +457,52 @@ def _company_inputs(
     return out
 
 
-def _usd_only(conn: Any, ids: list[int]) -> set[int]:
-    """The companies of `ids` with no authoritative fact in another currency, and calculator inputs none of which is in
-    one."""
+# days either side of a period end that still name it (52/53-week calendars, FSN month-end rounding)
+_END_SLACK = timedelta(days=20)
+
+
+def _windows(
+    metric: str, end: date, label: str, input_ends: Iterable[date]
+) -> list[tuple[date, date]]:
+    """The period ends the metric reads: from its formula, plus the ends of the inputs found. A formula not known reads
+    every period to its own."""
+    wanted = _TRACE_TTM.get(metric) if label == "TTM" else None
+    wanted = wanted or _inputs(metric)
+    until = end + _END_SLACK
+    out = [(e - _END_SLACK, e + _END_SLACK) for e in {end, *input_ends}]
+    if not wanted:
+        out.append((date.min, until))
+    for select in {s for _, s in wanted}:
+        if select == "all":
+            out.append((date.min, until))
+        elif select == "latest":
+            out.append((end - timedelta(days=200), until))
+        elif select.startswith("q"):
+            # a trailing row is dated as of its run, up to a quarter and a filing lag after its newest quarter
+            out.append((end - timedelta(days=92 * int(select[1:]) + 110), until))
+        elif select.startswith("y"):
+            target = end - timedelta(days=round(365.25 * int(select[1:])))
+            out.append((target - _END_SLACK, target + _END_SLACK))
+    return out
+
+
+def _face_scope(conn: Any, ids: list[int]) -> dict[int, list[tuple[date, bool, int]]]:
+    """company_id -> (period end, breaks the proof, facts) of its monetary facts in another currency: it breaks the proof on
+    a face statement or in a filing with no structure to tell."""
     with conn.cursor() as cur:
         cur.execute(
-            FOREIGN_AUTHORITATIVE_SQL,
+            FACE_SCOPE_SQL,
             {
                 "ids": ids,
                 "foreign": sorted(CURRENCIES - set(USD_UNITS)),
                 "currencies": sorted(CURRENCIES),
+                "statements": list(FACE_STATEMENTS),
             },
         )
-        foreign = {row[0] for row in cur.fetchall()}
-    ids = [i for i in ids if i not in foreign]
-    if not ids:
-        return set()
-    with conn.cursor() as cur:
-        cur.execute(FOREIGN_SOURCE_SQL, {"ids": ids})
-        flagged = dict(cur.fetchall())
-    usd_only = {cid for cid, other in flagged.items() if not other}
-    suspects = sorted(set(flagged) - usd_only)
-    if not suspects:
-        return usd_only
-    found: dict[int, set[str]] = {}
-    with conn.cursor() as cur:
-        cur.execute(ALL_INPUT_UNITS_SQL, {"ids": suspects, "non": []})
-        for cid, unit, copies in cur.fetchall():
-            if code := fact_currency(unit, copies):
-                found.setdefault(cid, set()).add(code)
-    return usd_only | {cid for cid, codes in found.items() if codes == {"USD"}}
+        out: dict[int, list[tuple[date, bool, int]]] = {}
+        for cid, end, structured, face, n in cur.fetchall():
+            out.setdefault(cid, []).append((end, face or not structured, n))
+    return out
 
 
 def input_currency_holds(
@@ -495,11 +510,31 @@ def input_currency_holds(
     company_ids: Iterable[int],
     non_usd: dict[int, str],
     home_copy_wins: bool = True,
+    batch_size: int = BATCH_SIZE,
+    report: dict | None = None,
 ) -> list[Hold]:
     """The stored values to hold for the currency of their inputs. `non_usd`: non_usd_companies of `company_ids`; their
     amounts and price metrics with inputs of one currency are left to the `non_usd_reporting` blank. `home_copy_wins`
-    False reads every filing copy as before, the USD one winning (for the dry run's count). Read-only."""
+    False reads every filing copy as before, the USD one winning (for the dry run's count). `report`, when given, collects
+    "kept_by_proof" (value ids), "no_input_face_clean" (held only because no input was located) and "note_only" {company_id: facts in another currency outside the face statements, in the
+    periods a proof looked at}. Read-only."""
     ids = list(company_ids)
+    out: list[Hold] = []
+    for i in range(0, len(ids), batch_size):
+        out += _batch_holds(
+            conn, ids[i : i + batch_size], non_usd, home_copy_wins, report
+        )
+    return out
+
+
+def _batch_holds(
+    conn: Any,
+    ids: list[int],
+    non_usd: dict[int, str],
+    home_copy_wins: bool,
+    report: dict | None,
+) -> list[Hold]:
+    """One batch of companies: at most three reads (value sources, calculator inputs, facts in another currency)."""
     homes = non_usd if home_copy_wins else {}
     neutral = currency_neutral_metrics()
     values: dict[int, tuple[int, str, date, str]] = {}
@@ -532,10 +567,6 @@ def input_currency_holds(
             hold(value_id, FOREIGN_INPUT_REASON, found)
         elif value_id in broken and is_derived_from_amounts(metric):
             unlinked.append(value_id)
-    usd = sorted({values[v][0] for v in unlinked} - set(non_usd))
-    # a USD reporter with US dollar inputs only: nothing to trace, no second currency exists
-    usd_only = _usd_only(conn, usd) if usd else set()
-    unlinked = [v for v in unlinked if values[v][0] not in usd_only]
     if not unlinked:
         return holds
 
@@ -543,9 +574,11 @@ def input_currency_holds(
     inputs = _company_inputs(
         conn, sorted({values[v][0] for v in unlinked}), names, non_usd, homes
     )
+    unproven: list[tuple[int, set[str], set[date]]] = []
     for value_id in unlinked:
         cid, metric, end, label = values[value_id]
-        found, complete = _trace(metric, end, label, inputs.get(cid, {}))
+        ends: set[date] = set()
+        found, complete = _trace(metric, end, label, inputs.get(cid, {}), ends)
         found |= seen[value_id]
         # a non-USD reporter's amounts and price metrics are blanked anyway: only two filing currencies are said here
         blanked_anyway = cid in non_usd and metric not in neutral
@@ -556,9 +589,38 @@ def input_currency_holds(
         elif blanked_anyway:
             continue
         elif not complete:
+            unproven.append((value_id, found, ends))
+        elif metric not in neutral and found - {"USD"}:
+            hold(value_id, FOREIGN_INPUT_REASON, found)
+
+    usd = sorted({values[v][0] for v, _, _ in unproven} - set(non_usd))
+    foreign = _face_scope(conn, usd) if usd else {}
+    looked: dict[int, set[tuple[date, int]]] = {}
+    for value_id, found, ends in unproven:
+        cid, metric, end, label = values[value_id]
+        broke = cid in non_usd
+        if not broke:
+            windows = _windows(metric, end, label, ends)
+            for fact_end, breaks, n in foreign.get(cid, ()):
+                if any(lo <= fact_end <= hi for lo, hi in windows):
+                    if breaks:
+                        broke = True
+                    else:
+                        looked.setdefault(cid, set()).add((fact_end, n))
+        # no input located at all: no filings or periods to decide the proof on
+        if not broke and not ends and not seen[value_id]:
+            broke = True
+            if report is not None:
+                report.setdefault("no_input_face_clean", []).append(value_id)
+        if broke:
             hold(value_id, UNPROVEN_INPUTS_REASON, found)
         elif metric not in neutral and found - {"USD"}:
             hold(value_id, FOREIGN_INPUT_REASON, found)
+        elif report is not None:
+            report.setdefault("kept_by_proof", []).append(value_id)
+    if report is not None:
+        for cid, facts in looked.items():
+            report.setdefault("note_only", {})[cid] = sum(n for _, n in facts)
     return holds
 
 
@@ -589,44 +651,71 @@ def non_usd_companies(
 
 
 def enforce(conn: Any, company_id: int) -> int:
-    """Hold this company's stored metric values whose inputs' currency is mixed or unproven (HOLD_REASONS), and blank its
-    money and price-based values when it reports in a non-USD currency. Call inside the writer's transaction, before commit.
-    Returns the number of rows blanked."""
+    """enforce_many for one company. Call inside the writer's transaction, before commit. Returns the rows blanked."""
+    return enforce_many(conn, [company_id])[company_id]
+
+
+def enforce_many(
+    conn: Any,
+    company_ids: Iterable[int],
+    batch_size: int = BATCH_SIZE,
+    before_write: Callable[[list[int]], None] | None = None,
+) -> dict[int, int]:
+    """Hold these companies' stored metric values whose inputs' currency is mixed or unproven (HOLD_REASONS), and blank the
+    money and price-based values of those reporting in a non-USD currency. One query per step per batch of companies. Call
+    inside the writer's transaction, before commit. `before_write` gets the ids of the rows about to be blanked. Returns
+    company_id -> rows blanked."""
+    ids = list(company_ids)
     known = _CURRENCY_BY_CONN.setdefault(conn, {})
-    if (
-        company_id not in known
-    ):  # one lookup per company per connection, however many calculators run
-        known[company_id] = non_usd_companies(conn, [company_id]).get(company_id)
-    ccy = known[company_id]
-    holds = input_currency_holds(conn, [company_id], {company_id: ccy} if ccy else {})
-    blanked = len(holds)
-    with conn.cursor() as cur:
-        for reason in HOLD_REASONS:
-            held = [h.value_id for h in holds if h.reason == reason]
-            if held:
-                cur.execute(
-                    "update analytics.metric_value set value = null, is_null_reason = %s, source_fact_ids = null, "
-                    "badge = null where id = any(%s)",
-                    (reason, held),
+    # one lookup per company per connection, however many calculators run
+    missing = [c for c in ids if c not in known]
+    if missing:
+        found = non_usd_companies(conn, missing, chunk=batch_size)
+        known.update({c: found.get(c) for c in missing})
+    non_usd = {c: known[c] for c in ids if known[c]}
+    safe = sorted(currency_neutral_metrics())
+    blanked = dict.fromkeys(ids, 0)
+    for i in range(0, len(ids), batch_size):
+        batch = ids[i : i + batch_size]
+        holds = input_currency_holds(conn, batch, non_usd, batch_size=batch_size)
+        flagged = [c for c in batch if c in non_usd]
+        for hold in holds:
+            blanked[hold.company_id] += 1
+        with conn.cursor() as cur:
+            if before_write is not None:
+                rows = [h.value_id for h in holds]
+                if flagged:
+                    cur.execute(BLANKET_ROWS_SQL, (flagged, safe))
+                    rows += [r[0] for r in cur.fetchall() if r[0] not in set(rows)]
+                before_write(rows)
+            for reason in HOLD_REASONS:
+                held = [h.value_id for h in holds if h.reason == reason]
+                if held:
+                    cur.execute(
+                        "update analytics.metric_value set value = null, is_null_reason = %s, source_fact_ids = null, "
+                        "badge = null where id = any(%s)",
+                        (reason, held),
+                    )
+            if flagged:
+                cur.execute(BLANKET_UPDATE_SQL, (rcur.NON_USD_REASON, flagged, safe))
+                for (cid,) in cur.fetchall():
+                    blanked[cid] += 1
+        for cid in batch:
+            if blanked[cid]:
+                logger.info(
+                    "usd_guard.blanked",
+                    company_id=cid,
+                    currency=non_usd.get(cid),
+                    rows=blanked[cid],
+                    holds=dict(Counter(h.reason for h in holds if h.company_id == cid)),
                 )
-        if ccy:
-            cur.execute(
-                """
-                update analytics.metric_value v
-                set value = null, is_null_reason = %s, source_fact_ids = null, badge = null
-                where v.company_id = %s and v.value is not null
-                  and v.metric_definition_id in (
-                      select d.id from analytics.metric_definition d where d.metric_name <> all(%s))
-                """,
-                (rcur.NON_USD_REASON, company_id, sorted(currency_neutral_metrics())),
-            )
-            blanked += cur.rowcount
-    if blanked:
-        logger.info(
-            "usd_guard.blanked",
-            company_id=company_id,
-            currency=ccy,
-            rows=blanked,
-            holds=dict(Counter(h.reason for h in holds)),
-        )
     return blanked
+
+
+_BLANKET = """v.company_id = any(%s) and v.value is not null
+  and v.metric_definition_id in (select d.id from analytics.metric_definition d where d.metric_name <> all(%s))"""
+BLANKET_ROWS_SQL = f"select v.id from analytics.metric_value v where {_BLANKET}"
+BLANKET_UPDATE_SQL = (
+    "update analytics.metric_value v set value = null, is_null_reason = %s, source_fact_ids = null, badge = null "
+    f"where {_BLANKET} returning v.company_id"
+)

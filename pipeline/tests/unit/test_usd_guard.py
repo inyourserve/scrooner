@@ -46,29 +46,11 @@ class _Cursor:
             self.rows = [
                 (cid, *row) for cid in params["ids"] for row in c.sources.get(cid, [])
             ]
-        elif "select distinct f.company_id from core.fact f" in sql:
+        elif "with facts as materialized" in sql:
             self.rows = [
-                (cid,)
+                (cid, end, structured, face, 1)
                 for cid in params["ids"]
-                if any(
-                    u.partition("/")[0].upper() in params["foreign"]
-                    and u.partition("/")[2].upper() not in params["currencies"]
-                    for u in c.facts.get(cid, ())
-                )
-            ]
-        elif "with other as materialized" in sql:
-            self.rows = [
-                (cid, any(u and not u.startswith("usd") for r in rows for u in r[3:]))
-                for cid in params["ids"]
-                if (rows := c.inputs.get(cid))
-            ]
-        elif "select distinct cf.company_id, u.unit_name" in sql:
-            self.rows = [
-                (cid, *_unit(unit))
-                for cid in params["ids"]
-                for _, _, _, *units in c.inputs.get(cid, ())
-                for unit in units
-                if unit is not None
+                for end, structured, face in c.foreign.get(cid, ())
             ]
         elif "from analytics.canonical_fact" in sql:
             self.rows = [
@@ -80,8 +62,12 @@ class _Cursor:
             ]
         elif "from core.fact" in sql:
             self.rows = [(i, u) for i in params["ids"] for u in c.core.get(i, ())]
+        elif (
+            "update analytics.metric_value v set" in sql
+        ):  # the blanket: two rows a company
+            self.rows = [(i,) for i in params[1] for _ in range(2)]
         elif "update analytics.metric_value" in sql:
-            self.rows, self.rowcount = [], 2
+            self.rows = []
         elif "metric_name <> all(%s)" in sql:
             ids, safe = params
             self.rows = [(i,) for i in ids if METRICS[i] not in safe]
@@ -93,11 +79,12 @@ class _Cursor:
 
 
 class _Conn:
-    def __init__(self, fsn=None, core=None, sources=None, inputs=None, facts=None):
+    def __init__(self, fsn=None, core=None, sources=None, inputs=None, foreign=None):
         self.fsn, self.core, self.log = fsn or {}, core or {}, []
         self.sources = sources or {}
         self.inputs = inputs or {}
-        self.facts = facts or {}  # units of the authoritative core.fact rows
+        # (period end, filing structured, on a face statement) of each monetary fact in another currency
+        self.foreign = foreign or {}
 
     def cursor(self):
         return _Cursor(self)
@@ -131,7 +118,7 @@ def test_enforce_blanks_a_cad_company_and_leaves_usd_alone():
     assert conn.updates() == []
     usd_guard.enforce(conn, CAD_CO)
     ((reason, company_id, neutral),) = conn.updates()
-    assert (reason, company_id) == ("non_usd_reporting", CAD_CO)
+    assert (reason, company_id) == ("non_usd_reporting", [CAD_CO])
     assert "ebitda" not in neutral and "gross_margin" in neutral
 
 
@@ -334,12 +321,12 @@ def test_one_currency_is_not_mixed(company, currency, rows):
     assert _held(conn) == {}
 
 
-def _guard(company, currency, rows, inputs=(), facts=()):
+def _guard(company, currency, rows, inputs=(), foreign=()):
     conn = _Conn(
         fsn={company: currency},
         sources={company: rows},
         inputs={company: list(inputs)},
-        facts={company: list(facts)},
+        foreign={company: list(foreign)},
     )
     usd_guard.enforce(conn, company)
     return _held(conn)
@@ -395,14 +382,112 @@ def test_a_trailing_ratio_needs_four_quarters():
     assert _guard(CAD_CO, "CAD", rows, inputs[3:]) == {UNPROVEN: [1]}
 
 
-def test_a_usd_reporter_with_only_us_dollar_inputs_is_proven_without_the_trace():
-    inputs = [_input("cfo", "usd"), _input("capex", "usd")]  # no prior year
+# (period end, the filing has a presentation structure, the fact is on a face statement)
+FACE, NOTE, NO_STRUCTURE = (END, True, True), (END, True, False), (END, False, False)
+
+
+@pytest.mark.parametrize(
+    "foreign,held",
+    [
+        ((), {}),
+        ((NOTE,), {}),  # a note or a subsidiary disclosure
+        ((FACE,), {UNPROVEN: [1, 2]}),
+        ((NO_STRUCTURE,), {UNPROVEN: [1, 2]}),  # not told apart: no proof
+        ((NOTE, FACE), {UNPROVEN: [1, 2]}),
+        (((date(2016, 12, 31), True, True),), {}),  # a period neither metric reads
+        (
+            ((date(2024, 12, 31), True, True),),
+            {UNPROVEN: [1]},
+        ),  # the prior year: growth
+    ],
+    ids=["none", "note", "face", "no-structure", "both", "other-period", "prior-year"],
+)
+def test_the_proof_reads_the_face_of_the_periods_the_metric_reads(foreign, held):
+    # no prior year and no depreciation: neither trace is complete
+    inputs = [_input(name, "usd") for name in ("cfo", "capex", "operating_income")]
+    rows = _sources((1, "fcf_growth_yoy"), (2, "ebitda"))  # a ratio and an amount
+    assert _guard(USD_CO, "USD", rows, inputs, foreign) == held
+
+
+def test_note_only_facts_are_counted_by_company_and_the_proven_values_listed():
+    conn = _Conn(
+        sources={USD_CO: _sources((1, "fcf_growth_yoy"))},
+        inputs={USD_CO: [_input("cfo", "usd")]},
+        foreign={USD_CO: [NOTE, (date(2024, 12, 31), True, False)]},
+    )
+    report: dict = {}
+    assert usd_guard.input_currency_holds(conn, [USD_CO], {}, report=report) == []
+    assert report == {"kept_by_proof": [1], "note_only": {USD_CO: 2}}
+
+
+def test_a_non_usd_reporter_gets_no_proof():
     rows = _sources((1, "fcf_growth_yoy"))
-    assert _guard(USD_CO, "USD", rows, inputs) == {}
-    inputs.append(_input("accounts_payable", "eur"))  # any other currency ends it
-    assert _guard(USD_CO, "USD", rows, inputs) == {UNPROVEN: [1]}
-    inputs[-1] = _input("accounts_payable", "eur=")  # a unit-tag slip with a USD copy
-    assert _guard(USD_CO, "USD", rows, inputs) == {}
+    assert _guard(CAD_CO, "CAD", rows) == {UNPROVEN: [1]}
+
+
+def test_a_metric_of_unknown_formula_reads_every_period():
+    old = (date(2016, 12, 31), True, True)
+    rows = _sources((1, "not_a_metric", "usd", None))  # one source read, one gone
+    assert _guard(USD_CO, "USD", rows) == {}
+    assert _guard(USD_CO, "USD", rows, (), (old,)) == {UNPROVEN: [1]}
+
+
+def test_a_value_with_no_input_located_has_nothing_to_prove_it_on():
+    conn = _Conn(sources={USD_CO: _sources((1, "fcf_growth_yoy"))})
+    report: dict = {}
+    held = usd_guard.input_currency_holds(conn, [USD_CO], {}, report=report)
+    assert [h.reason for h in held] == [UNPROVEN]
+    assert report == {"no_input_face_clean": [1]}
+
+
+def _fixture_set():
+    ids = range(1, 8)
+    sources = {
+        1: _sources((11, "fcf_growth_yoy")),
+        2: _sources((21, "ebitda", "eur")),
+        3: _sources((31, "fcf_margin", "cad", "usd")),
+        4: _sources((41, "debt_to_ebitda")),
+        5: _sources((51, "roe")),
+        6: _sources((61, "fcf")),
+        7: _sources((71, "gross_margin", "cny")),
+    }
+    inputs = {4: [_input("total_debt", "usd")], 6: [_input("cfo", "usd")]}
+    foreign = {4: [FACE], 5: [NOTE], 6: [NO_STRUCTURE]}
+    return list(ids), dict(
+        sources=sources, inputs=inputs, foreign=foreign, fsn={3: "CAD"}
+    )
+
+
+@pytest.mark.parametrize("batch_size", [2, 3, 50])
+def test_a_batch_holds_what_one_company_at_a_time_holds(batch_size):
+    ids, data = _fixture_set()
+    non_usd = {3: "CAD"}
+    one, many = {}, {}
+    alone = [
+        hold
+        for cid in ids
+        for hold in usd_guard.input_currency_holds(
+            _Conn(**data), [cid], non_usd, batch_size=1, report=one
+        )
+    ]
+    conn = _Conn(**data)
+    batched = usd_guard.input_currency_holds(
+        conn, ids, non_usd, batch_size=batch_size, report=many
+    )
+    assert sorted(batched) == sorted(alone) and len(alone) > 3
+    assert {k: v if k == "note_only" else sorted(v) for k, v in many.items()} == {
+        k: v if k == "note_only" else sorted(v) for k, v in one.items()
+    }
+    # at most three reads a batch, however many companies are in it
+    assert len(conn.log) <= 3 * len(range(0, len(ids), batch_size))
+
+
+@pytest.mark.parametrize("batch_size", [1, 50])
+def test_enforce_many_blanks_what_enforce_blanks(batch_size):
+    ids, data = _fixture_set()
+    alone = {cid: usd_guard.enforce(_Conn(**data), cid) for cid in ids}
+    conn = _Conn(**data)
+    assert usd_guard.enforce_many(conn, ids, batch_size=batch_size) == alone
 
 
 def test_every_variant_of_an_input_counts():
@@ -427,7 +512,8 @@ def test_a_ratio_whose_trace_fails_is_held_as_unproven(company, currency):
     )
     inputs = [_input("net_income", "cad", end=date(2024, 12, 31))]
     inputs.append(_input("total_debt", "usd", end=date(2024, 12, 31)))
-    held = _guard(company, currency, rows, inputs)
+    face = (date(2024, 12, 31), True, True)  # the CAD net income of the prior year
+    held = _guard(company, currency, rows, inputs, (face,))
     assert held == {UNPROVEN: [1, 2]}
 
 
@@ -508,21 +594,6 @@ def test_a_source_id_that_names_no_fact_is_traced(prior, expected):
     assert _guard(CAD_CO, "CAD", rows, inputs) == expected
 
 
-@pytest.mark.parametrize(
-    "facts,held",
-    [
-        (("usd", "shares", "usd/shares", "bbl", "usd/bbl", "eur/usd", "usn"), {}),
-        (("usd", "eur"), {UNPROVEN: [1, 2]}),
-        (("usd", "cny/shares"), {UNPROVEN: [1, 2]}),
-    ],
-    ids=["dollars-only", "foreign-amount", "foreign-per-share"],
-)
-def test_a_foreign_unit_in_any_authoritative_fact_ends_the_company_proof(facts, held):
-    inputs = [_input("cfo", "usd"), _input("capex", "usd")]  # every input is USD
-    rows = _sources((1, "fcf_growth_yoy"), (2, "ebitda"))  # a ratio and an amount
-    assert _guard(USD_CO, "USD", rows, inputs, facts) == held
-
-
 def test_three_letters_alone_are_not_a_currency():
     assert usd_guard.fact_currency("bbl") is None
     assert usd_guard.fact_currency("day/shares") is None
@@ -551,8 +622,7 @@ def test_an_amount_without_lineage_takes_the_same_test(
     company, currency, units, expected
 ):
     inputs = [_input(name, unit) for name, unit in zip(("cfo", "capex"), units)]
-    facts = ("usd", "eur")  # no company proof
-    assert _guard(company, currency, _sources((1, "fcf")), inputs, facts) == expected
+    assert _guard(company, currency, _sources((1, "fcf")), inputs, (FACE,)) == expected
 
 
 def test_a_ttm_amount_is_traced_over_four_quarters():
@@ -566,8 +636,9 @@ def test_a_ttm_amount_is_traced_over_four_quarters():
         )
     ]
     rows = [(1, "ebitda", quarters[-1], "TTM", None, None)]
-    assert _guard(USD_CO, "USD", rows, inputs, ("eur",)) == {}
-    assert _guard(USD_CO, "USD", rows, inputs[2:], ("eur",)) == {UNPROVEN: [1]}
+    face = ((quarters[-1], True, True),)
+    assert _guard(USD_CO, "USD", rows, inputs, face) == {}
+    assert _guard(USD_CO, "USD", rows, inputs[2:], face) == {UNPROVEN: [1]}
 
 
 @pytest.mark.parametrize(
@@ -586,8 +657,6 @@ def test_a_reconciliation_gap_is_traced_over_two_balance_sheets(metric):
         _input(balance, "usd", end=date(2024, 12, 31)),
         _input(f"cf_{line}_change", "usd"),
     ]
-    assert _guard(USD_CO, "USD", _sources((1, metric)), inputs, ("eur",)) == {}
+    assert _guard(USD_CO, "USD", _sources((1, metric)), inputs, (FACE,)) == {}
     inputs[1] = _input(balance, "eur", end=date(2024, 12, 31))
-    assert _guard(USD_CO, "USD", _sources((1, metric)), inputs, ("eur",)) == {
-        MIXED: [1]
-    }
+    assert _guard(USD_CO, "USD", _sources((1, metric)), inputs, (FACE,)) == {MIXED: [1]}

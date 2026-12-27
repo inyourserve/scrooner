@@ -66,6 +66,18 @@ def _company(conn, cik: str, unit: str) -> int:
             "select %s, %s, %s, 1, array[id] from core.fact where company_id = %s",
             (cid, _input_concept(conn, name), period, cid),
         )
+    # one quarter of the other formulas' inputs: located, so the company's face facts decide what the trace cannot
+    quarter = one(
+        "insert into core.period (company_id, start_date, end_date, period_type, fiscal_year, fiscal_period) "
+        "values (%s, %s, %s, 'duration', 2025, 'Q4') returning id",
+        cid, date(2025, 10, 1), END,
+    )  # fmt: skip
+    for name in ("operating_income", "total_debt"):
+        conn.execute(
+            "insert into analytics.canonical_fact (company_id, canonical_concept_id, period_id, value, source_fact_ids) "
+            "select %s, %s, %s, 1, array[id] from core.fact where company_id = %s",
+            (cid, _input_concept(conn, name), quarter, cid),
+        )
     return cid
 
 
@@ -156,7 +168,8 @@ def test_mixed_and_unproven_holds_on_the_real_schema(isolated_database_url):
         ]
         # the CAD company's inputs: one CAD fact and one USD fact
         conn.execute(
-            "update analytics.canonical_fact set source_fact_ids = %s where company_id = %s",
+            "update analytics.canonical_fact set source_fact_ids = %s where company_id = %s "
+            "and period_id in (select id from core.period where fiscal_period = 'FY')",
             (facts, cad),
         )
         # gross_margin: two currencies cited; ev_ebitda (CAD company) is non_usd_reporting, not unproven
@@ -237,32 +250,119 @@ def test_recalc_usd_guard_rolls_back_a_dry_run_and_writes_only_the_listed_compan
             assert all(v is not None for v, _ in _values(conn, cid).values())
 
 
+def _fsn_filing(conn, accession, cid, tag, stmt, inpth=False):
+    filing = conn.execute(
+        "insert into fsn.filing (accession, company_id, cik, form, fsn_set) values (%s, %s, 'c', '10-K', 's') "
+        "on conflict (accession) do update set form = excluded.form returning id",
+        (accession, cid),
+    ).fetchone()[0]
+    tag_id = conn.execute(
+        "insert into fsn.tag (tag, version) values (%s, 'us-gaap/2025') "
+        "on conflict (tag, version) do update set tag = excluded.tag returning id",
+        (tag,),
+    ).fetchone()[0]
+    conn.execute(
+        "insert into fsn.line (filing_id, report, line, stmt, inpth, tag_id) values (%s, 1, "
+        "(select coalesce(max(line), 0) + 1 from fsn.line where filing_id = %s), %s, %s, %s)",
+        (filing, filing, stmt, inpth, tag_id),
+    )
+
+
+def _foreign_fact(conn, cid, unit):
+    unit_id = conn.execute(
+        "insert into core.unit (unit_name) values (%s) "
+        "on conflict (unit_name) do update set unit_name = excluded.unit_name returning id",
+        (unit,),
+    ).fetchone()[0]
+    conn.execute(
+        "insert into core.fact (company_id, concept_id, unit_id, period_id, filing_id, raw_object_id, value, "
+        "is_derived, is_authoritative) select company_id, concept_id, %s, period_id, filing_id, raw_object_id, 2, "
+        "false, false from core.fact where company_id = %s limit 1",
+        (unit_id, cid),
+    )
+
+
 @pytest.mark.parametrize(
-    "unit,authoritative,proven",
+    "unit,line,expected",
     [
-        ("eur", True, False),
-        ("cny/shares", True, False),
-        ("eur", False, True),
-        ("eur/usd", True, True),
-        ("bbl", True, True),
+        ("eur", ("BS", False), [True]),
+        ("cny/shares", ("IS", False), [True]),
+        ("eur", ("BS", True), [False]),  # parenthetical only: not the face
+        ("eur", ("UN", False), [False]),  # a note
+        ("eur", None, [True]),  # the filing has no structure
+        ("eur/usd", ("BS", False), []),
+        ("bbl", ("BS", False), []),
     ],
 )
-def test_the_company_proof_reads_authoritative_units(
-    isolated_database_url, unit, authoritative, proven
-):
+def test_the_face_read_on_the_real_schema(isolated_database_url, unit, line, expected):
     with psycopg.connect(isolated_database_url) as conn:
         _, _, usd = _build(conn)
-        unit_id = conn.execute(
-            "insert into core.unit (unit_name) values (%s) "
-            "on conflict (unit_name) do update set unit_name = excluded.unit_name returning id",
-            (unit,),
+        _foreign_fact(conn, usd, unit)
+        accession = conn.execute(
+            "select accession_number from core.filing where company_id = %s", (usd,)
         ).fetchone()[0]
-        # one more fact of the same company, not an input of any metric
-        conn.execute(
-            "insert into core.fact (company_id, concept_id, unit_id, period_id, filing_id, raw_object_id, value, "
-            "is_derived, is_authoritative) select company_id, concept_id, %s, period_id, filing_id, raw_object_id, 2, "
-            "false, %s from core.fact where company_id = %s limit 1",
-            (unit_id, authoritative, usd),
-        )
-        assert usd_guard._usd_only(conn, [usd]) == ({usd} if proven else set())
+        if line:
+            _fsn_filing(conn, accession, usd, "Assets", *line)
+            # a face line of another element: the filing is structured either way
+            _fsn_filing(conn, accession, usd, "Revenues", "IS")
+        got = usd_guard._face_scope(conn, [usd]).get(usd, [])
+        assert [breaks for _, breaks, _ in got] == expected
         conn.rollback()
+
+
+@pytest.mark.parametrize("batch_size", [1, 2, 50])
+def test_batches_hold_what_single_companies_hold_on_the_real_schema(
+    isolated_database_url, batch_size
+):
+    with psycopg.connect(isolated_database_url) as conn:
+        _, cad, usd = _build(conn)
+        other = _company(conn, "0990100004", "usd")
+        conn.execute(
+            "insert into analytics.metric_value (company_id, metric_definition_id, period_start, period_end, "
+            "period_label, value) select %s, metric_definition_id, period_start, period_end, period_label, value "
+            "from analytics.metric_value where company_id = %s",
+            (other, usd),
+        )
+        _foreign_fact(conn, other, "eur")  # no structure: breaks its proof
+        ids = [cad, usd, other]
+        non_usd = {cad: "CAD"}
+        alone = [
+            h
+            for cid in ids
+            for h in usd_guard.input_currency_holds(conn, [cid], non_usd, batch_size=1)
+        ]
+        batched = usd_guard.input_currency_holds(
+            conn, ids, non_usd, batch_size=batch_size
+        )
+        assert sorted(batched) == sorted(alone) and alone
+        singly = {cid: usd_guard.enforce(conn, cid) for cid in ids}
+        conn.rollback()
+    with psycopg.connect(isolated_database_url) as conn:
+        _, cad, usd = _build(conn)
+        other = _company(conn, "0990100004", "usd")
+        conn.execute(
+            "insert into analytics.metric_value (company_id, metric_definition_id, period_start, period_end, "
+            "period_label, value) select %s, metric_definition_id, period_start, period_end, period_label, value "
+            "from analytics.metric_value where company_id = %s",
+            (other, usd),
+        )
+        _foreign_fact(conn, other, "eur")
+        together = usd_guard.enforce_many(
+            conn, [cad, usd, other], batch_size=batch_size
+        )
+        assert [together[c] for c in (cad, usd, other)] == list(singly.values())
+        conn.rollback()
+
+
+def test_recalc_lists_the_held_rows_before_blanking_them(
+    isolated_database_url, tmp_path, monkeypatch
+):
+    """A held row of a USD reporter is in the before file, and does not abort the run."""
+    monkeypatch.setenv("IN_STATEMENT_TIMEOUT", "300s")
+    with psycopg.connect(isolated_database_url) as conn:
+        _, _, usd = _build(conn)
+        _foreign_fact(conn, usd, "eur")
+        conn.commit()
+        (row,) = recalc.usd_guard_run(conn, ["0990100002"], False, tmp_path)
+        lines = (tmp_path / "usd-guard-before.csv").read_text().splitlines()
+        assert row["blanked"] > 0 and len(lines) == row["blanked"] + 1
