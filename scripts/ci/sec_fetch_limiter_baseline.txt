@@ -1,0 +1,7 @@
+# Unshared sec.gov calls that existed when check_sec_fetch_limiter.py landed (2026-12-27): path count.
+# Do not add lines. Remove a line when its file is fixed.
+# Both tests are opt-in (live marker / SCROONER_LIVE_SEC=1); test_live_25.py paces itself at about 4 requests a second.
+# sec_rpages.py is a curl call in an old doc-tree tool.
+doc/data-moat/team/top1000/tools/sec_rpages.py 1
+pipeline/tests/live/test_sec_official.py 1
+pipeline/tests/verification/test_live_25.py 1
