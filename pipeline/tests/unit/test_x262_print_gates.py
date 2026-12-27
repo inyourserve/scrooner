@@ -26,6 +26,7 @@ from scrooner_pipeline.common.print_rules import (
     total_fails_footing,
 )
 from scrooner_pipeline.mapper import company_tag_map as ctm
+from scrooner_pipeline.mapper import derived_vintage
 from scrooner_pipeline.mapper import print_gates
 from scrooner_pipeline.mapper.print_gates import apply_print_gates
 from scrooner_pipeline.proof.prove import Claim, Shown, prove_cell
@@ -38,6 +39,7 @@ sys.path.insert(0, str(Path(__file__).parents[3] / "data-team/tags/line_map/tool
 def _no_committed_resolver_rows(monkeypatch, tmp_path):
     # the committed resolver files are not these tests' input (and are archived to Storage)
     monkeypatch.setenv("SCROONER_STRUCTURAL_RESOLVER", str(tmp_path))
+    monkeypatch.setattr(derived_vintage, "_source_path", lambda: tmp_path)
 
 
 def _load(name: str) -> dict:
