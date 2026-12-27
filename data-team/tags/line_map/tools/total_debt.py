@@ -1198,18 +1198,20 @@ def run(filings, vals, flloc):
                 ltd = vv[col].get('LongTermDebt'); face_ltd = sum((v for t, v, *_ in nodes if t.startswith('LongTermDebt')), D(0))
                 eq = next((t for t, v, *_ in nodes if v == fl), None)   # COF 2020/2024: 'Other borrowings' 75 / 29 = the note finance lease
                 in_total = set() if loc == 'out' else lease_in_debt_total(arcs, stated_total, nodes, 'FinanceLeaseLiability')
-                held = dp.note_lease_inside(
+                # a current portion alone inside a total does not place the lease (MERC: a note total of the non-current line)
+                if not in_total & {'FinanceLeaseLiability', 'FinanceLeaseLiabilityNoncurrent'}: in_total = set()
+                evidence = dict(
                     extensible_list=loc if loc in ('in', 'out') else None, calc_parents=pars, debt_lines=tags,
-                    debt_total=bool(in_total),
                     ltd_tie=ltd is not None and bool(face_ltd) and abs(face_ltd - ltd - fl) <= tol(face_ltd, ltd, fl),
                     equals_debt_line=eq is not None, debt_and_lease_total=any(dp.DEBT_AND_LEASE_TOTAL.match(t) for t in vv[col]),
                     company_extensible_list=co_loc.get(f['cik']) == {'in'})
+                # the earlier evidence stands where it already places the lease (HXL: under the claimed current debt line)
+                held = dp.note_lease_inside(**evidence) or dp.note_lease_inside(**evidence, debt_total=bool(in_total))
                 if held:
                     flags.append(dp.flag(held) + (f' ({eq})' if held == 'equals_debt_line' else ''))
                     # the debt total holds one part only (GOLF: non-current inside, the current part sits in accrued liabilities)
-                    if held == 'debt_total' and 'FinanceLeaseLiability' not in in_total and len(in_total) == 1:
-                        inner = next(iter(in_total))
-                        other = 'FinanceLeaseLiability' + ('Current' if inner.endswith('Noncurrent') else 'Noncurrent')
+                    if held == 'debt_total' and in_total == {'FinanceLeaseLiabilityNoncurrent'}:
+                        inner, other = 'FinanceLeaseLiabilityNoncurrent', 'FinanceLeaseLiabilityCurrent'
                         part = vv[col].get(other)
                         if part is None and vv[col].get(inner) is not None and fl >= vv[col][inner]: part = fl - vv[col][inner]
                         if part:

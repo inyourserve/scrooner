@@ -809,3 +809,13 @@ def test_an_equity_line_is_never_debt_even_when_its_label_names_debt():
     f['lines'] = f['lines'].replace('Stock payable', 'Debt conversion reserve')
     r = next(x for x in total_debt.run([f], [dict(cik=f['cik'], a=f['a'], p=f['p'], vals=f['vals'])], {}) if x['period_end'] == '2023-12-31')
     assert D(r['value']) == D('28484'), (r['value'], r['flags'], r['parts'])
+
+
+@pytest.mark.parametrize(('name', 'end', 'total'), [
+    ('MERC24', '2024-12-31', '1522200000'),   # only the current lease sits under the non-current note total: the lease is owed
+    ('HXL20', '2020-12-31', '926400000'),     # the current lease is inside the claimed current debt line: nothing added
+    ('BBY21', '2021-01-31', '1377000000'),    # LongTermDebt's calculation includes the finance lease
+])
+def test_verify_5_lease_controls(name, end, total):
+    r = _columns(name)[end]
+    assert D(r['value']) == D(total), (r['value'], r['flags'], r['parts'])
