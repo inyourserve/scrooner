@@ -1225,9 +1225,12 @@ _FX_LINE = re.compile(
 )
 
 
-def ties(a: Decimal, b: Decimal) -> bool:
-    unit = Decimal(10) ** min(min((_unit(v) for v in (a, b) if v), default=0), 6)
-    return abs(a - b) * 2 <= 3 * unit
+def ties(a: Decimal, b: Decimal, unit: Decimal | None = None) -> bool:
+    """Equal within rounding: at most one unit of the printed precision (independently rounded figures can miss by
+    that much, never by more). unit: the statement's, else the finer of the two figures'."""
+    if unit is None:
+        unit = Decimal(10) ** min(min((_unit(v) for v in (a, b) if v), default=0), 6)
+    return abs(a - b) <= unit
 
 
 def full_net_change(
