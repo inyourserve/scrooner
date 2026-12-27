@@ -63,6 +63,7 @@ HOLD_FLAGS: tuple[tuple[str, str], ...] = (
     ("overdraft_type_unknown", OVERDRAFT_UNKNOWN),
     ("debt_segment_split_untied", SEGMENT_SPLIT_UNTIED),
     ("face_caption_not_read", FACE_CAPTION_UNREAD),
+    ("caption_unread", FACE_CAPTION_UNREAD),
     ("face_caption_unclear", FACE_CAPTION_UNCLEAR),
 )
 

@@ -71,6 +71,37 @@ def _printed_captions():
 PRINTED_CAPTION = _printed_captions()
 
 
+def _standard_labels():
+    """{element: {us-gaap standard or terse label, every taxonomy year}} of the elements seen on balance sheets
+    (rules/usgaap_standard_labels.csv, from the FASB label linkbases by usgaap_labels.py)."""
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'usgaap_standard_labels.csv')
+    if not os.path.exists(p): return {}
+    out = collections.defaultdict(set)
+    with open(p) as fh:
+        for r in csv.DictReader(fh): out[r['element']].add(plain_title(r['label']))
+    return dict(out)
+
+
+def plain_title(label):
+    return ' '.join(label.split()).strip(' :').casefold()
+
+
+STANDARD_LABELS = _standard_labels()
+# Dhairya 2026-12-27: an R-page row title is a second caption source only when it is the filer's OWN preferred label (the company's
+# label linkbase), never the us-gaap standard or terse label. OFF until the verifier's 20-row test passes; if it fails it stays off
+# and only primary-document reads count. A primary-document read always takes precedence
+RPAGE_CAPTIONS = False
+
+
+def rpage_caption(accession, line, header):
+    """The caption row an R page gives for a balance sheet line, with its provenance, or None."""
+    standard = STANDARD_LABELS.get(line['tag'])
+    if not RPAGE_CAPTIONS or not line['lb'] or not (line['custom'] or (standard and plain_title(line['lb']) not in standard)):
+        return None   # an element whose standard label is not on file counts as standard: nothing is claimed on a guess
+    return dict(row=f"R{line['rep']}:{line['ln']}", printed_caption=line['lb'], header=header, source='r_page', accession=accession,
+                r_file=f"R{line['rep']}.htm", line=line['ln'], label_role=line['prole'])
+
+
 def _interbank_lines():
     """{(accession, period_end, tag): amount} of face borrowings the note states are overnight interbank borrowings although the
     caption does not say so (rules/interbank_lines.csv, each quoted from the note: DCOM 'outstanding through the AFX')."""
@@ -140,21 +171,25 @@ def row_figures(face_row):
     return out
 
 
-def face_gate(nodes, accession, labels, by_segment=()):
+def face_gate(nodes, accession, labels, by_segment=(), rpage=None):
     """ONE rule for every face claim (tag or caption): a face line counts only if its PRINTED caption is a borrowing caption,
     and each printed row counts once, at the figure it prints (EQIX FY2019 prints CapitalLeaseObligationsCurrent 77,844 on the
-    row FinanceLeaseLiabilityCurrent 70,795 is also claimed for). Returns (nodes kept, tags whose caption is unread, (tag, what is
-    unclear), excluded interbank nodes)."""
+    row FinanceLeaseLiabilityCurrent 70,795 is also claimed for). A line whose caption is unread is kept, as main counts it.
+    Returns (nodes kept, tags whose caption is unread, (tag, what is unclear), excluded interbank nodes)."""
     kept, unread, unclear, interbank, onrow = [], [], [], [], {}   # `kept` holds node ids; the nodes keep their order
+    seen = set()
     split = {n[0].split('[')[0] for n in nodes if '[' in n[0]} | set(by_segment)
     for n in nodes:
         t, v, loc_, _ = n
         if not loc_.startswith('BS R') or t.startswith('-') or not v:
             kept.append(id(n)); continue
         base = t.split('[')[0]
-        row = printed_row(accession, base, labels.get(base, ''), None if '[' in t else v)
+        row = printed_row(accession, base, labels.get(base, ''), None if '[' in t else v) or (rpage or {}).get(loc_)
         if row is None:
-            unread.append(base); continue
+            unread.append(base)
+            if (t, v) in seen:   # one balance claimed on two lines counts once: a departure from main, so the column holds
+                continue
+            seen.add((t, v)); kept.append(id(n)); continue
         caption = ' '.join(PARENS.sub(' ', row['printed_caption']).split()).strip(' :,*')
         if INTERBANK_CAPTION.match(caption):
             interbank.append(n); continue
@@ -726,7 +761,11 @@ def run(filings, vals, flloc):
         # utilities print a CAPITALIZATION section (equity, then long-term debt) before current liabilities (NEE): a standard
         # debt-role element after the first equity line is still debt; custom lines there are not taken (equity labels)
         region += [l for l in lines if l['ln'] >= e_ln and DEBT.match(l['tag']) and (not l['custom'] or LOANS_PAYABLE_LB.search(l['lb']))]
-        cand = []; cip_lines = []; holder_lines = []; payables = []; header = ''; vie_section = set(); unknown_od = []; od_payable = overdraft_in_payables(face(L, 'CF'))
+        rpage, over = {}, ''
+        for l in lines:
+            if l['tag'].endswith('Abstract'): over = l['lb']
+            elif row := rpage_caption(f['a'], l, over): rpage[f"BS R{l['rep']}:{l['ln']}"] = row
+        cand = []; cip_lines = []; holder_lines = []; payables = []; header = ''; vie_section = set(); unknown_od = []; unread_place = []; main_skips = set(); od_payable = overdraft_in_payables(face(L, 'CF'))
         for l in region:
             if l['tag'].endswith('Abstract'): header = l['lb']
             elif l['val'] is None and not l['custom']: pass
@@ -780,7 +819,12 @@ def run(filings, vals, flloc):
         for l in region:
             if (a_ln < l['ln'] < liab_ln and structural_borrowing(l) and l not in cip_lines and l not in payables and l not in holder_lines
                     and l not in unknown_od and l['ln'] not in {x['ln'] for x, _ in cand}):
-                cand.append((l, f"{BY_PLACE} ('{(printed_row(f['a'], l['tag'], l['lb'], l['val']) or {}).get('printed_caption', l['lb'])}')"))
+                row = printed_row(f['a'], l['tag'], l['lb'], l['val']) or rpage.get(f"BS R{l['rep']}:{l['ln']}")
+                if row is None:
+                    unread_place.append(l)   # main holds the column for such a line
+                else:
+                    cand.append((l, f"{BY_PLACE} ('{row['printed_caption']}')"))
+                    if not borrowing_caption(row['printed_caption']): main_skips.add(f"BS R{l['rep']}:{l['ln']}")
         for l in region:
             if (a_ln < l['ln'] < liab_ln and not l['tag'].endswith(('Abstract', 'Member')) and vie_debt(l['lb'])
                     and l not in cip_lines and not REPO.match(l['tag']) and l['tag'] not in {x['tag'] for x, _ in cand}):
@@ -1173,19 +1217,26 @@ def run(filings, vals, flloc):
                             and not NOT_BORROWING_TAG.search(l['tag']) and not REPO.match(l['tag']) and not AFFIL.match(l['tag'])):
                         nodes.append((l['tag'], v, f"BS R{l['rep']}:{l['ln']}", f"borrowing line beside the credit facility ('{l['lb']}')"))
                         with_facility.add(l['ln'])
-            claimed_nodes = nodes
             by_segment = {t.split('[')[0] for t, *_ in nodes if any('BusinessSegments=' in seg for _, seg, _ in dimensioned.get((t.split('[')[0], col), ()))}
-            nodes, unread, unsaid, interbank = face_gate(nodes, f['a'], {l['tag']: l['lb'] for l in lines}, by_segment)
-            if unsaid and not unread:
+            gated, unread, unsaid, interbank = face_gate(nodes, f['a'], {l['tag']: l['lb'] for l in lines}, by_segment, rpage)
+            # Dhairya 2026-12-27: until a filing's captions are read the column serves as main does. It holds only when a caption
+            # that was read makes the claim depart from main's and another line of the column is unread
+            on_main = [n for n in nodes if n[2] not in main_skips]   # main claims a line by place only on its borrowing caption
+            skipped = {n[0].split('[')[0] for n in nodes if n[2] in main_skips}
+            if unread and (interbank or any(t not in skipped for t, _ in unsaid) or [id(n) for n in gated if n[2] not in main_skips] != [id(n) for n in on_main]
+                           or any(n[2] in main_skips for n in gated)):
+                out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
+                                tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}' + (': printed caption not read]' if t.split('[')[0] in unread else ']') for t, v, loc_, why in nodes),
+                                r_pages='', value='', flags='caption_unread', fl_loc=loc or ''))
+                continue
+            if unsaid:
                 out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
                                 tags='+'.join(t for t, _ in unsaid), parts='; '.join(f"{t}: printed '{c}'" for t, c in unsaid),
                                 r_pages='', value='', flags='face_caption_unclear: ' + ' | '.join(c.replace(';', ',') for _, c in unsaid), fl_loc=loc or ''))
                 continue
-            if unread:
-                out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
-                                tags='+'.join(t for t, *_ in claimed_nodes), parts='; '.join(f'{t}={v} [{loc_} {why}: printed caption not read]' for t, v, loc_, why in claimed_nodes if t in unread or t.split('[')[0] in unread),
-                                r_pages='', value='', flags='face_caption_not_read', fl_loc=loc or ''))
-                continue
+            nodes = [(t, v, loc_, why + (f"; caption from R page {r['r_file']} row {r['line']}, label role {r['label_role']}, filing {r['accession']}"
+                                        if (r := rpage.get(loc_)) and printed_row(f['a'], t.split('[')[0], r['printed_caption'], v) is None else ''))
+                     for t, v, loc_, why in gated]
             stated = [n for n in nodes if INTERBANK_LINES.get((f['a'], col, n[0])) == n[1]]
             nodes = [n for n in nodes if n not in stated]
             interbank += stated
@@ -1235,6 +1286,12 @@ def run(filings, vals, flloc):
                 out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
                                 tags='+'.join(l['tag'] for l in unsure), parts='; '.join(f"{l['tag']} [BS R{l['rep']}:{l['ln']} '{l['lb']}': bank or book overdraft not stated]" for l in unsure),
                                 r_pages='', value='', flags='overdraft_type_unknown', fl_loc=loc or ''))
+                continue
+            unsure = [l for l in unread_place if value_at(l)]
+            if unsure:
+                out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
+                                tags='+'.join(l['tag'] for l in unsure), parts='; '.join(f"{l['tag']} [BS R{l['rep']}:{l['ln']} XBRL label '{l['lb']}': printed caption not read]" for l in unsure),
+                                r_pages='', value='', flags='face_caption_not_read', fl_loc=loc or ''))
                 continue
             if repo_comb:
                 out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',

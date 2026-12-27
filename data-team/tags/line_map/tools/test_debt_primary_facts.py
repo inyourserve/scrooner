@@ -403,13 +403,67 @@ def test_asb_fy2020_is_the_three_printed_lines():
 def test_a_line_whose_figure_the_face_does_not_print_holds(end):
     # ASB FY2021 filing: OtherLongTermDebt carries 1,870,371 (FHLB advances + other long-term funding); the face prints 249,324
     r = _columns('ASB21')[end]
-    assert r['value'] == '' and r['flags'] == 'face_caption_not_read', (r['value'], r['flags'])
+    assert r['value'] == '' and r['flags'] == 'caption_unread', (r['value'], r['flags'])
 
 
-def test_a_tag_claimed_line_whose_caption_was_not_read_holds(monkeypatch):
-    monkeypatch.setattr(total_debt, 'PRINTED_CAPTION', {})
+# Dhairya 2026-12-27: until a filing's captions are read the column serves as main does
+def test_a_tag_claimed_line_whose_caption_was_not_read_counts_as_on_main(monkeypatch):
+    key = (FX['CSGP20']['a'], 'DeferredGainOnSaleOfProperty')
+    monkeypatch.setattr(total_debt, 'PRINTED_CAPTION', {key: total_debt.PRINTED_CAPTION[key]})
     r = _columns('CSGP20')['2020-12-31']
-    assert r['value'] == '' and r['flags'] == 'face_caption_not_read', (r['value'], r['flags'])
+    assert D(r['value']) == D('1110938000'), (r['value'], r['flags'])
+
+
+def test_a_read_caption_that_departs_holds_while_another_line_is_unread(monkeypatch):
+    a = FX['ASB20']['a']
+    monkeypatch.setattr(total_debt, 'PRINTED_CAPTION', {(a, 'OtherShortTermBorrowings'): dict(row='9:9', printed_caption='Accrued insurance', header='')})
+    r = _columns('ASB20')['2020-12-31']
+    assert r['value'] == '' and r['flags'] == 'caption_unread', (r['value'], r['flags'], r['parts'])
+
+
+# DY with only the captions of the line main itself reads: dropping the accrued insurance line is what main does, not a departure
+def test_a_line_main_does_not_claim_by_place_is_no_departure(monkeypatch):
+    key = (FX['DY20']['a'], 'AccruedInsuranceNoncurrent')
+    monkeypatch.setattr(total_debt, 'PRINTED_CAPTION', {key: total_debt.PRINTED_CAPTION[key]})
+    r = _columns('DY20')['2020-01-31']
+    assert D(r['value']) == D('866901000'), (r['value'], r['flags'], r['parts'])
+
+
+# the re-read lost one caption main had read (LKFN FY2019 'Federal Home Loan Bank advances'); without it a served column blanks
+def test_a_caption_read_before_is_still_recorded():
+    assert ('0001104659-20-024065', 'FederalHomeLoanBankBorrowingsFairValueDisclosure') in total_debt.PRINTED_CAPTION
+
+
+def test_an_r_page_title_counts_only_as_the_filers_own_label_and_only_behind_the_flag(monkeypatch):
+    line = lambda lb, tag='LongTermDebtNoncurrent', custom=False: dict(tag=tag, lb=lb, custom=custom, rep=2, ln=27, prole='terseLabel')
+    assert total_debt.rpage_caption('a', line('Borrowings under the facility'), '') is None   # off until the verifier's test passes
+    monkeypatch.setattr(total_debt, 'RPAGE_CAPTIONS', True)
+    row = total_debt.rpage_caption('a', line('Borrowings under the facility'), 'Liabilities')
+    assert (row['accession'], row['r_file'], row['line'], row['label_role']) == ('a', 'R2.htm', 27, 'terseLabel')
+    assert total_debt.rpage_caption('a', line('Long-term Debt, Excluding Current Maturities'), '') is None   # the us-gaap label
+    assert total_debt.rpage_caption('a', line('Anything', tag='NoSuchElement'), '') is None
+    assert total_debt.rpage_caption('a', line('Term loan', tag='CustomLoan', custom=True), '')
+
+
+def test_an_r_page_caption_is_used_only_without_a_primary_read_and_says_where_it_came_from(monkeypatch):
+    monkeypatch.setattr(total_debt, 'RPAGE_CAPTIONS', True)
+    read = _columns('BANR19')['2019-12-31']
+    assert 'caption from R page' not in read['parts'], read['parts']
+    monkeypatch.setattr(total_debt, 'PRINTED_CAPTION', {})
+    r = _columns('BANR19')['2019-12-31']
+    assert D(r['value']) == D(read['value']), (r['value'], r['flags'])
+    assert 'caption from R page R' in r['parts'], r['parts']
+
+
+def test_the_gate_reads_an_r_page_row_only_where_no_primary_read_exists(monkeypatch):
+    nodes = [('Tag', D(5), 'BS R2:30', 'why')]
+    rpage = {'BS R2:30': dict(row='R2:30', printed_caption='Accrued insurance', header='')}
+    monkeypatch.setattr(total_debt, 'PRINTED_CAPTION', {})
+    kept, unread, _, _ = total_debt.face_gate(nodes, 'a', {}, rpage=rpage)
+    assert not kept and not unread
+    monkeypatch.setattr(total_debt, 'PRINTED_CAPTION', {('a', 'Tag'): dict(row='1:1', printed_caption='Term loan', header='')})
+    kept, unread, _, _ = total_debt.face_gate(nodes, 'a', {}, rpage=rpage)
+    assert kept == nodes and not unread
 
 
 def test_one_printed_row_counts_once_whatever_claims_it(monkeypatch):

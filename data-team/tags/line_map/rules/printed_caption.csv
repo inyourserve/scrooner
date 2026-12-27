@@ -3733,3 +3733,4 @@ accession,cik,tag,printed_caption,header,row,face_row,source
 0000885550-23-000110,0000885550,SecuredDebt,Secured financing,Liabilities:,7:14,"Secured financing | 4,034.2 | 3,756.4",https://www.sec.gov/Archives/edgar/data/885550/000088555023000110/cacc-20230930.htm
 0000885550-23-000110,0000885550,SeniorLongTermNotes,Senior notes,Liabilities:,7:15,Senior notes | 796.0 | 794.5,https://www.sec.gov/Archives/edgar/data/885550/000088555023000110/cacc-20230930.htm
 0000885550-23-000110,0000885550,OtherBorrowings,Mortgage note,Liabilities:,7:16,Mortgage note | 8.5 | 8.9,https://www.sec.gov/Archives/edgar/data/885550/000088555023000110/cacc-20230930.htm
+0001104659-20-024065,0000721994,FederalHomeLoanBankBorrowingsFairValueDisclosure,Federal Home Loan Bank advances,,main:1,"Federal Home Loan Bank advances | 170,000 | 170,000",https://www.sec.gov/Archives/edgar/data/721994/000110465920024065/lkfn-20191231x10k489b45.htm

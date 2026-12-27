@@ -1,6 +1,6 @@
 """The face gate reads the caption the 10-K prints (rules/printed_caption.csv). Many tests here build filings in code, or edit a
 real filing's lines, to test one claim rule: for those, a line with no recorded caption prints its own label. The tests of the
-gate itself (CAPTION_TESTS) get no stand-in, so an unread caption holds there."""
+gate itself (CAPTION_TESTS) get no stand-in, so a line with no recorded caption is unread there."""
 import pytest
 
 import total_debt
