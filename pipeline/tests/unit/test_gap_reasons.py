@@ -137,6 +137,8 @@ HOLDS = [
     ("caption_unread", gr.FACE_CAPTION_UNREAD),
     ("face_caption_unclear: Sundry", gr.FACE_CAPTION_UNCLEAR),
     ("unclaimed_borrowing_caption: Debt", gr.UNCLAIMED_BORROWING_CAPTION),
+    ("operating_lease_element_labelled_finance", gr.OPERATING_LEASE_LABELLED_FINANCE),
+    ("finance_lease_total_not_stated", gr.FINANCE_LEASE_TOTAL_NOT_STATED),
     ("borrowing_inside_nonborrowing_line_unsplit: Due to officer", gr.BORROWING_INSIDE_NONBORROWING_LINE),
 ]
 

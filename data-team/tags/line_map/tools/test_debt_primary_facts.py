@@ -424,7 +424,7 @@ def test_a_tag_claimed_line_whose_caption_was_not_read_counts_as_on_main(monkeyp
 
 def test_a_read_caption_that_departs_holds_while_another_line_is_unread(monkeypatch):
     a = FX['ASB20']['a']
-    monkeypatch.setattr(total_debt, 'PRINTED_CAPTION', {(a, 'OtherShortTermBorrowings'): dict(row='9:9', printed_caption='Accrued insurance', header='')})
+    monkeypatch.setattr(total_debt, 'PRINTED_CAPTION', {(a, 'OtherShortTermBorrowings'): dict(row='9:9', printed_caption='Deferred revenue', header='')})
     r = _columns('ASB20')['2020-12-31']
     assert r['value'] == '' and r['flags'] == 'caption_unread', (r['value'], r['flags'], r['parts'])
 
@@ -610,7 +610,7 @@ def test_a_loan_named_without_an_amount_holds_the_column(monkeypatch):
 
 def test_a_payables_line_whose_note_is_not_read_serves_as_before_and_is_listed(monkeypatch):
     r = _cuen_reading(monkeypatch, None)
-    assert D(r['value']) == D('901000') and 'related_payable_note_unread: Related parties payables' in r['flags'], (r['value'], r['flags'])
+    assert D(r['value']) == D('901000') and 'nonborrowing_line_note_unread: Related parties payables' in r['flags'], (r['value'], r['flags'])
 
 
 def test_an_unread_note_keeps_the_line_the_prior_path_claims(monkeypatch):
@@ -618,7 +618,7 @@ def test_an_unread_note_keeps_the_line_the_prior_path_claims(monkeypatch):
     monkeypatch.delitem(total_debt.PAYABLES_LOANS, (f['a'], '2014-12-31', 'LongTermLoansPayable'))
     monkeypatch.delitem(total_debt.PAYABLES_LOANS, (f['a'], '2014-12-31', 'AccruedLiabilitiesCurrent'))
     r = _columns('FTFT14')['2014-12-31']
-    assert D(r['value']) == D('62953622') and 'related_payable_note_unread' in r['flags'], (r['value'], r['flags'])
+    assert D(r['value']) == D('62953622') and 'nonborrowing_line_note_unread' in r['flags'], (r['value'], r['flags'])
 
 
 def test_a_read_loan_is_counted_once_when_the_caption_is_not_read(monkeypatch):
@@ -632,7 +632,7 @@ def test_a_read_loan_is_counted_once_when_the_caption_is_not_read(monkeypatch):
 @pytest.mark.parametrize(('end', 'total'), [('2017-06-30', '252398'), ('2016-06-30', '273496')])
 def test_a_non_interest_bearing_related_party_advance_stays_out(end, total):
     r = _columns('AOXY17')[end]
-    assert D(r['value']) == D(total) and 'related_payable' not in r['flags'] and 'unsplit' not in r['flags'], (r['value'], r['flags'])
+    assert D(r['value']) == D(total) and 'note_unread' not in r['flags'] and 'unsplit' not in r['flags'], (r['value'], r['flags'])
 
 
 # Dhairya 2026-12-27, three edge cases
@@ -666,3 +666,78 @@ def test_an_amount_cited_to_the_face_is_the_printed_balance(monkeypatch):
 def test_payable_on_demand_alone_is_not_a_loan(monkeypatch, basis, total):
     r = _reading(monkeypatch, 'AOXY17', '2017-06-30', 'DueToRelatedPartiesCurrent', verdict='loan', amount='96725', amount_source='face', basis=basis)
     assert D(r['value']) == D(total), (r['value'], r['flags'])
+
+
+# verify-4 (2026-12-27): a loan inside ANY non-borrowing caption; note-stated finance leases; overnight funds inside a line;
+# a premium-finance loan; an operating lease element labelled as a finance lease
+@pytest.mark.parametrize(('name', 'end', 'total'), [
+    ('TGLS18', '2018-12-31', '251415000'),   # 6% seller note inside 'Long Term Payable associated to GM&P acquisition'
+    ('TGLS18', '2017-12-31', '224258000'),   # the 29,000 is unpaid purchase price: no note, no rate
+    ('TGLS19', '2019-12-31', '268311000'), ('TGLS19', '2020-12-31', '224486000'),
+    ('CLF17', '2017-12-31', '2352000000'),   # 47.8 million of capital leases the note places in other liabilities
+    ('BSRR24', '2023-12-31', '315464000'),   # 130.0 million of overnight fed funds inside 'Other borrowings'
+    ('TGL25', '2024-06-30', '47452'),        # 'Insurance loan' 38,371
+    ('QLYS19', '2019-06-30', '858000'),      # operating element labelled finance: the note's finance total
+])
+def test_verify_4_cells(name, end, total):
+    r = _columns(name)[end]
+    assert r['value'] and D(r['value']) == D(total), (r['value'], r['flags'], r['parts'])
+
+
+def test_capital_leases_with_no_stated_total_hold_the_earlier_year():
+    r = _columns('CLF17')['2016-12-31']
+    assert r['value'] == '' and 'finance_lease_total_not_stated' in r['flags'], (r['value'], r['flags'])
+
+
+def test_an_overnight_part_is_badged():
+    r = _columns('BSRR24')['2023-12-31']
+    assert r['flags'] == 'derived:printed_debt_lines-repurchase_agreements (excludes overnight interbank borrowings)', r['flags']
+
+
+def _op(lb, value, facts, extra=()):
+    line = lambda n, tag, label, v: dict(ln=n, tag=tag, lb=label, val=D(v), custom=False)
+    region = [line(1, 'OperatingLeaseLiabilityCurrent', lb, value), *[line(*x) for x in extra]]
+    vals = dict(vals='~'.join(f'{t}|0|2020-12-31|{v}' for t, v in facts.items()))
+    return total_debt.operating_element_lines(region, vals, '2020-12-31')
+
+
+@pytest.mark.parametrize(('lb', 'value', 'facts', 'want'), [
+    ('Finance lease liability, current', 6826, {'FinanceLeaseLiability': 858}, {1: 'operating'}),
+    ('Capital lease obligations, current', 358, {'OperatingLeaseRightOfUseAsset': 360}, {1: 'operating'}),
+    ('Finance lease liability, current', 741, {'FinanceLeaseLiability': 741}, {}),   # the element is the mistake
+    ('Current capital lease obligation', 36, {}, {1: 'unknown'}),
+    ('Operating lease liabilities', 36, {}, {}),
+])
+def test_the_filings_facts_decide_an_operating_element_labelled_finance(lb, value, facts, want):
+    assert _op(lb, value, facts) == want
+
+
+def test_an_unproven_operating_element_line_holds():
+    f = dict(FX['QLYS19'])
+    f['vals'] = '~'.join(x for x in f['vals'].split('~') if not x.startswith(('FinanceLeaseLiability', 'OperatingLeaseRightOfUseAsset')))
+    r = _row_of(f, '2019-06-30')
+    assert r['value'] == '' and 'operating_lease_element_labelled_finance' in r['flags'], (r['value'], r['flags'], r['parts'])
+
+
+@pytest.mark.parametrize(('caption', 'yes'), [
+    ('Long Term Payable associated to GM&P acquisition', True), ('Other long-term liabilities', True), ('Accrued liabilities', True),
+    ('Due to related parties', True), ('Notes payable', False), ('Lease and other long-term liabilities', False),
+    ('Advances from Federal Home Loan Bank', False), ('Long-term debt', False),
+])
+def test_which_captions_are_not_borrowing_captions(caption, yes):
+    line = dict(tag='X', lb=caption)
+    assert total_debt.nonborrowing_caption('none', line, D(1)) is yes
+
+
+def test_an_unread_non_borrowing_caption_serves_the_prior_claim_and_is_listed(monkeypatch):
+    f = FX['TGLS18']
+    monkeypatch.delitem(total_debt.PAYABLES_LOANS, (f['a'], '2018-12-31', 'NotesPayableRelatedPartiesNoncurrent'))
+    r = _columns('TGLS18')['2018-12-31']
+    assert D(r['value']) == D('251415000') and 'nonborrowing_line_note_unread: Long Term Payable' in r['flags'], (r['value'], r['flags'])
+
+
+def test_an_unread_payable_outside_the_related_and_acquisition_captions_is_kept_too(monkeypatch):
+    f = FX['CLF17']
+    monkeypatch.delitem(total_debt.PAYABLES_LOANS, (f['a'], '2017-12-31', 'ShortTermNonBankLoansAndNotesPayable'))
+    r = _columns('CLF17')['2017-12-31']
+    assert D(r['value']) == D('2396200000') and 'nonborrowing_line_note_unread: Partnership distribution payable' in r['flags'], (r['value'], r['flags'])

@@ -56,6 +56,8 @@ UNCLAIMED_BORROWING_CAPTION = "gap_debt_unclaimed_borrowing_caption"
 BORROWING_INSIDE_NONBORROWING_LINE = (
     "gap_debt_borrowing_inside_nonborrowing_line_unsplit"
 )
+OPERATING_LEASE_LABELLED_FINANCE = "gap_debt_operating_lease_element_labelled_finance"
+FINANCE_LEASE_TOTAL_NOT_STATED = "gap_debt_finance_lease_total_not_stated"
 # resolver flag (its start) -> the code, for a row the resolver holds as `combined`
 HOLD_FLAGS: tuple[tuple[str, str], ...] = (
     ("debt_line_without_value", DEBT_LINE_VALUE_MISSING),
@@ -70,6 +72,8 @@ HOLD_FLAGS: tuple[tuple[str, str], ...] = (
     ("caption_unread", FACE_CAPTION_UNREAD),
     ("face_caption_unclear", FACE_CAPTION_UNCLEAR),
     ("unclaimed_borrowing_caption", UNCLAIMED_BORROWING_CAPTION),
+    ("operating_lease_element_labelled_finance", OPERATING_LEASE_LABELLED_FINANCE),
+    ("finance_lease_total_not_stated", FINANCE_LEASE_TOTAL_NOT_STATED),
     ("borrowing_inside_nonborrowing_line_unsplit", BORROWING_INSIDE_NONBORROWING_LINE),
 )
 
@@ -99,6 +103,8 @@ TEXT: dict[str, str] = {
     FACE_CAPTION_UNCLEAR: "the printed balance sheet caption of a line does not say whether it is a borrowing",
     UNCLAIMED_BORROWING_CAPTION: "a balance sheet line printed as a borrowing is not yet counted",
     BORROWING_INSIDE_NONBORROWING_LINE: "a loan sits inside a balance sheet line that is not debt, and the filing gives no amount for it",
+    OPERATING_LEASE_LABELLED_FINANCE: "a line tagged as an operating lease is labelled as a finance lease and the filing does not settle which",
+    FINANCE_LEASE_TOTAL_NOT_STATED: "the filing shows finance leases for this date but states no total",
     OVERDRAFT_UNKNOWN: "the filing does not say whether the overdraft is a bank borrowing or outstanding checks",
 }
 GAP_CODES = frozenset(TEXT) | {ERA_UNMAPPED, NO_DOCMAP}
