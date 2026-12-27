@@ -2161,15 +2161,20 @@ def assert_replace_keeps_periods(
     old_keys: set[tuple[int, int]],
     cells: list[dict],
     blanks: list[dict],
+    held: list[dict],
     periods: dict[int, tuple[date, date, str]],
 ) -> None:
     """A replace-style write never deletes a period it cannot rebuild (ruling 2026-12-27): for every company-period,
-    rows deleted minus rows rebuilt is 0. A reasoned blank is not a rebuilt row. Raises before anything is deleted,
-    so the company's transaction rolls back; the message and the log say which periods and why."""
+    rows deleted minus rows rebuilt is 0. A rebuilt row is a value, or a HELD row: a cell this run holds (X272 and
+    every other hold) AND writes the reason of. A hold with no reason row (year-to-date columns have no grain) and a
+    blank that no hold produced are not rebuilt rows. Raises before anything is deleted, so the company's
+    transaction rolls back; the message and the log say which periods and why."""
+    blanked = {(b.get("canonical_concept_id"), b.get("period_id")) for b in blanks}
+    held_rows = blanked & {(h["canonical_concept_id"], h["period_id"]) for h in held}
     lost = old_keys - {(c["canonical_concept_id"], c["period_id"]) for c in cells}
+    lost -= held_rows
     if not lost:
         return
-    blanked = {(b.get("canonical_concept_id"), b.get("period_id")) for b in blanks}
     by_end: dict[str, int] = defaultdict(int)
     for _, pid in lost:
         span = periods.get(pid)
@@ -2460,6 +2465,7 @@ def resolve_for_company(
             {(c, p) for c, p in cur.fetchall()},
             cells,
             stats["blanks"],
+            stats["held"],
             periods,
         )
         if (

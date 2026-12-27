@@ -109,3 +109,47 @@ def test_a_replace_write_never_deletes_a_period_it_cannot_rebuild(
         with pytest.raises(ctm.ReplaceWouldDropPeriods, match="2026-03-31:1"):
             c.resolve()
         assert c.served() == before
+
+
+def test_a_held_row_counts_only_when_the_hold_wrote_its_reason():
+    periods = {7: (FY_END, FY_END, "instant")}
+    old, row = {(1, 7)}, {"canonical_concept_id": 1, "period_id": 7}
+    ctm.assert_replace_keeps_periods(9, old, [], [row], [row], periods)
+    # held with no reason row (a year-to-date column), or a reason no hold produced: the row would just vanish
+    for blanks, held in (([], [row]), ([row], [])):
+        with pytest.raises(ctm.ReplaceWouldDropPeriods):
+            ctm.assert_replace_keeps_periods(9, old, [], blanks, held, periods)
+
+
+@pytest.mark.integration
+def test_a_period_x272_newly_holds_is_written_as_a_held_row(isolated_database_url):
+    tag = "PaymentsToAcquirePropertyPlantAndEquipment"
+    accession = "0000000990-26-000001"
+    with psycopg.connect(isolated_database_url) as conn:
+        db = _Db(conn, "0000000991")
+        capex = db.concept("capex", "cash_flow")
+        db.map_row(tag, "CF", capex, era=("2015-01-01", "2025-12-31"))
+        db.fact(tag, "2025-01-01", "2025-12-31", "900", accession, "10-K", "2026-02-15")
+        c = _Company.__new__(_Company)
+        c.db, c.conn, c.concept = db, conn, capex
+        c.resolve()
+        assert c.served() == {FY_END: Decimal(900)}
+        # the filing is now in the FSN store and its printed line nets sales against purchases
+        fid = db.fsn_filing(accession, "10-K", "2026-02-15")
+        conn.execute(
+            "insert into fsn.line (filing_id, report, line, stmt, inpth, tag_id, plabel) "
+            "values (%s,5,1,'CF',false,%s,%s)",
+            (
+                fid,
+                db.tag(tag),
+                "Purchases of property and equipment, net of proceeds from sales",
+            ),
+        )
+        db.value(fid, tag, "2025-12-31", 4, "900")
+        c.resolve()
+        assert c.served() == {}
+        assert conn.execute(
+            "select period_end, state, reason_code from analytics.cell_blank_reason "
+            "where company_id = %s and data_point_name = 'capex'",
+            (db.co,),
+        ).fetchall() == [(FY_END, "defect", "capex_net_of_disposals")]
