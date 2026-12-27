@@ -375,6 +375,7 @@ def load_company(
                     set(subs),
                     set(),
                     replaced.get,
+                    floor=None,  # a stored filing of any date is a loss
                 )
                 cur.execute(
                     "delete from fsn.filing where company_id = %s and accession = any(%s)",

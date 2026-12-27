@@ -260,11 +260,14 @@ def test_an_owned_filing_the_directory_no_longer_carries_stops_the_load(
     _rekey(conn, cid, tmp_path)
     _stored(conn, cid, ("gone", filer, "2015-12-31"), ("early", filer, "2014-03-31"))
     directory = _company_dir(tmp_path / "d", cik=filer, period="20260630")
-    with pytest.raises(ReplaceWouldDropCells, match="2015-12-31:1"):
+    with pytest.raises(ReplaceWouldDropCells, match="2015-12-31:1, 2014-03-31:1"):
         _full_load(conn, directory)
     assert _held(conn, cid) == ["early", "gone"]
-    # a filing before the data window (2015) is not a loss
+    # no date excuses a loss: the filing before the data window stops the load too
     conn.execute("delete from fsn.filing where accession = 'gone'")
+    with pytest.raises(ReplaceWouldDropCells, match="2014-03-31:1"):
+        _full_load(conn, directory)
+    conn.execute("delete from fsn.filing where accession = 'early'")
     _full_load(conn, directory)
     assert _held(conn, cid) == [ACC]
 
