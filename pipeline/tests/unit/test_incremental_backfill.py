@@ -18,6 +18,12 @@ from scrooner_pipeline.jobs import incremental
 CIK = "0000000041"
 
 
+@pytest.fixture(autouse=True)
+def _switches_on(monkeypatch):
+    for name in ("NIGHTLY_NEW_FORMS", "NIGHTLY_LIVE_REFETCH", "NIGHTLY_QUEUE_SCALING", "NIGHTLY_STATUS_NULL_INGEST"):
+        monkeypatch.setenv(name, "on")
+
+
 def _published(n: int) -> list[date]:
     days, d = [], date.today() - timedelta(days=1)
     while len(days) < n:
@@ -80,6 +86,12 @@ def run(isolated_database_url, monkeypatch):
         lambda conn, **kw: refreshed.append(kw["only_ciks"]) or {},
     )
     monkeypatch.setattr(incremental, "bootstrap_submissions", lambda conn, **kw: {})
+    # never the real live refetch here: it would call data.sec.gov (its own tests: test_submissions_live.py)
+    monkeypatch.setattr(
+        incremental,
+        "refetch_missing_submissions",
+        lambda conn, **kw: refreshed.append("live") or {},
+    )
 
     def indexed() -> list[date]:
         with psycopg.connect(isolated_database_url) as conn:
@@ -109,7 +121,7 @@ def test_missed_dates_are_processed_oldest_first_and_the_run_fails_while_any_rem
     out = _invoke("--max-dates", "3")
     assert indexed() == published[:3] + published[-1:]
     assert out.exit_code == 1 and "still not indexed" in out.output
-    assert refreshed[-1] == {CIK}
+    assert refreshed[-2:] == [{CIK}, "live"]  # the live refetch comes after the bulk refresh
 
     out = _invoke()
     assert indexed() == published
@@ -133,3 +145,12 @@ def test_a_date_is_not_indexed_until_its_filers_were_refreshed(run, monkeypatch)
     )
     out = _invoke("--max-dates", "2")
     assert "target_dates=['%s', '%s']" % (published[0], published[1]) in out.output
+
+
+@pytest.mark.integration
+def test_the_live_refetch_is_off_without_its_switch(run, monkeypatch):
+    published, indexed, refreshed = run
+    monkeypatch.setenv("NIGHTLY_LIVE_REFETCH", "off")
+    before = refreshed.count("live")
+    out = _invoke("--max-dates", "1")
+    assert refreshed.count("live") == before and "live refetch: off" in out.output

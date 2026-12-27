@@ -14,14 +14,21 @@ import csv
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Iterable
 from numbers import Number
 
 import psycopg
 
 from scrooner_pipeline.collector.logs import RunRecord, get_recent_runs
+from scrooner_pipeline.common.periodic_forms import (
+    PERIODIC_FORMS_ALL_ORDERED,
+    PERIODIC_GAP_MIN_AGE_DAYS,
+    periodic_gap_since,
+)
+from scrooner_pipeline.company_master.status import SELECTABLE_STATUSES
 from scrooner_pipeline.fsn_store import expectation
+from scrooner_pipeline.normalizer.reprocess_queue import RANKS_CSV
 
 
 @dataclass(frozen=True)
@@ -41,7 +48,8 @@ FRESHNESS_TARGETS = (
     ),
     FreshnessTarget(
         "sec_submissions",
-        "select max(fetched_at) from raw.sec_submissions",
+        # bulk rows only: a live per-company refetch (collector/submissions_live.py) must not hide a stopped bulk load
+        "select max(fetched_at) from raw.sec_submissions where source_url not like 'https://data.sec.gov/%'",
         "select count(*) from raw.sec_submissions",
         timedelta(days=7),
     ),
@@ -325,6 +333,190 @@ def load_fsn_freshness(
     }
 
 
+# Periodic reports SEC's daily index lists that never reached core.filing (bounds: common/periodic_forms.py).
+PERIODIC_GAP_SQL = """
+select case when c.id is null then 'no_company_row'
+            when c.status is not null and c.status <> all(%(selectable)s) then 'not_active'
+            else 'true_miss' end as kind,
+       count(*), count(distinct d.cik), min(d.filing_date),
+       (array_agg(d.cik || ':' || d.accession_number order by d.filing_date, d.cik, d.accession_number))[1:5]
+from raw.sec_filing_documents d
+left join core.company c on c.cik = d.cik
+where d.filing_date >= %(since)s and d.filing_date < %(before)s
+  and d.form = any(%(forms)s)
+  and not exists (select 1 from core.filing f where f.accession_number = d.accession_number)
+group by 1
+"""
+PERIODIC_GAP_STATEMENT_TIMEOUT = "120s"
+# Misses this check cannot see at all, so a zero does not speak for them.
+PERIODIC_GAP_NOT_COUNTABLE = (
+    "companies outside raw.company_universe (last collected 2026-08-13)",
+    "index dates never collected",
+)
+
+
+def load_periodic_gaps(conn: psycopg.Connection, today: date) -> dict:
+    """True misses (active companies) apart from the blind-spot items the nightly never selects."""
+    since = periodic_gap_since(today)
+    with conn.cursor() as cur:
+        cur.execute(f"set statement_timeout = '{PERIODIC_GAP_STATEMENT_TIMEOUT}'")
+        try:
+            cur.execute(
+                PERIODIC_GAP_SQL,
+                {
+                    "since": since,
+                    "before": today - timedelta(days=PERIODIC_GAP_MIN_AGE_DAYS),
+                    "forms": list(PERIODIC_FORMS_ALL_ORDERED),
+                    "selectable": list(SELECTABLE_STATUSES),
+                },
+            )
+            rows = cur.fetchall()
+        finally:
+            cur.execute("reset statement_timeout")
+    found = {
+        kind: {
+            "filings": n,
+            "companies": companies,
+            "oldest_filing_date": oldest.isoformat(),
+            "examples": examples,
+        }
+        for kind, n, companies, oldest, examples in rows
+    }
+    empty: dict[str, object] = {
+        "filings": 0,
+        "companies": 0,
+        "oldest_filing_date": None,
+        "examples": [],
+    }
+    return {
+        "since": since.isoformat(),
+        "true_misses": found.get("true_miss", empty),
+        "blind_spot_items": {
+            k: found.get(k, empty) for k in ("not_active", "no_company_row")
+        },
+        "not_countable": list(PERIODIC_GAP_NOT_COUNTABLE),
+    }
+
+
+def periodic_gap_alert(gaps: dict | None) -> str | None:
+    """Red on true misses only. No allow-list: it stays red until the nightly drains the queue."""
+    if not gaps or not gaps["true_misses"]["filings"]:
+        return None
+    miss = gaps["true_misses"]
+    other = gaps["blind_spot_items"]
+    return (
+        f"periodic_filings_not_normalized:{miss['filings']}:companies={miss['companies']}"
+        f":since={gaps['since']}:oldest={miss['oldest_filing_date']}"
+        f" | blind spots, not in this count: not active={other['not_active']['filings']}"
+        f", no core.company row={other['no_company_row']['filings']}"
+        f", older than {gaps['since']}, {', '.join(gaps['not_countable'])}"
+    )
+
+
+# Companies SEC lists XBRL periodic filings for that have no companyfacts payload at all (ARVANA and
+# micromobility.com, 2026-12-27: onboarding fetched submissions only). No stored table carries SEC's isXBRL flag
+# (core.filing and raw.sec_filing_documents do not), so it is read from the payload -- but only for the few
+# companies that have a periodic filing and no companyfacts row, never for every stored payload.
+XBRL_GAP_CANDIDATES_SQL = """
+select c.cik
+from core.company c
+where not exists (select 1 from raw.sec_companyfacts r where r.cik = c.cik)
+  and exists (select 1 from core.filing f where f.company_id = c.id and f.form = any(%(forms)s))
+"""
+XBRL_GAP_PAYLOAD_SQL = """
+select distinct on (cik) cik, storage_path
+from raw.sec_submissions
+where cik = any(%s) and storage_path like '%%/CIK' || cik || '.json'
+order by cik, fetched_at desc
+"""
+XBRL_GAP_MAX_PAYLOADS = 300  # one storage read each; universe rank order, anything beyond is reported and red
+
+
+def load_universe(path: Path = RANKS_CSV) -> dict[str, tuple[int, str]]:
+    """cik -> (rank, exclusion reason or "")."""
+    with path.open(newline="") as fh:
+        return {
+            r["cik"].zfill(10): (int(r["rank"]), (r.get("excluded") or "").strip())
+            for r in csv.DictReader(fh)
+        }
+
+
+def load_xbrl_gaps(
+    conn: psycopg.Connection,
+    load_payload: Callable[[str], dict] | None = None,
+    universe: dict[str, tuple[int, str]] | None = None,
+) -> dict:
+    """True misses (in the launch universe) apart from companies excluded from it or outside it. A company whose
+    filings are all isXBRL=0 is in neither: SEC has no data to fetch for it. Only filings.recent is read (at least
+    the last year or 1,000 filings)."""
+    if universe is None:
+        universe = load_universe()
+    with conn.cursor() as cur:
+        cur.execute(f"set statement_timeout = '{PERIODIC_GAP_STATEMENT_TIMEOUT}'")
+        try:
+            cur.execute(
+                XBRL_GAP_CANDIDATES_SQL, {"forms": list(PERIODIC_FORMS_ALL_ORDERED)}
+            )
+            ciks = sorted(
+                (r[0] for r in cur.fetchall()),
+                key=lambda c: (c not in universe, universe.get(c, (0, ""))[0], c),
+            )
+            checked = ciks[:XBRL_GAP_MAX_PAYLOADS]
+            paths: dict[str, str] = {}
+            if checked:
+                cur.execute(XBRL_GAP_PAYLOAD_SQL, (checked,))
+                paths = dict(cur.fetchall())
+        finally:
+            cur.execute("reset statement_timeout")
+    misses: list[str] = []
+    excluded: list[str] = []
+    unreadable: list[str] = []
+    for cik in checked:
+        try:
+            if load_payload is None:
+                load_payload = expectation.storage_loader()
+            payload = load_payload(paths[cik])
+            block = payload["filings"]["recent"]
+            flags = expectation.xbrl_flags(payload)
+            listed = any(
+                form in PERIODIC_FORMS_ALL_ORDERED and flags.get(accession) == 1
+                for accession, form in zip(block["accessionNumber"], block["form"])
+            )
+        except Exception:  # noqa: BLE001 -- includes a company with no stored payload: counted, never skipped
+            unreadable.append(cik)
+            continue
+        if not listed:
+            continue
+        row = universe.get(cik)
+        (misses if row and not row[1] else excluded).append(cik)
+
+    def top1000(found: list[str]) -> int:
+        return sum(1 for c in found if c in universe and universe[c][0] <= 1000)
+
+    return {
+        "true_misses": misses,
+        "excluded_from_universe": excluded,
+        "true_misses_top1000": top1000(misses),
+        "excluded_top1000": top1000(excluded),
+        "candidates": len(ciks),
+        "unreadable": unreadable,
+        "unchecked": len(ciks) - len(checked),
+    }
+
+
+def xbrl_gap_alert(gaps: dict | None) -> str | None:
+    if not gaps or not (gaps["true_misses"] or gaps["unreadable"] or gaps["unchecked"]):
+        return None
+    misses = gaps["true_misses"]
+    return (
+        f"xbrl_filer_without_companyfacts:{len(misses)}:top1000={gaps['true_misses_top1000']}"
+        f":ciks={','.join(misses[:10])}"
+        f" | listed apart, excluded from or outside the launch universe={len(gaps['excluded_from_universe'])}"
+        f" (top1000={gaps['excluded_top1000']}); could not be checked: unreadable payload={len(gaps['unreadable'])},"
+        f" over the read cap={gaps['unchecked']}"
+    )
+
+
 @dataclass(frozen=True)
 class FreshnessReading:
     source: str
@@ -360,6 +552,10 @@ class OperationalSnapshot:
     # FSN-vs-core.filing lag (load_fsn_freshness); alerts only when fsn_alert_enabled.
     fsn_freshness: dict | None = None
     fsn_alert_enabled: bool = False
+    # Indexed periodic reports absent from core.filing (load_periodic_gaps).
+    periodic_gaps: dict | None = None
+    # XBRL filers with no companyfacts payload (load_xbrl_gaps).
+    xbrl_gaps: dict | None = None
 
 
 def _scalar(conn: psycopg.Connection, sql: str):
@@ -375,6 +571,7 @@ def load_operational_snapshot(
     run_limit: int = 50,
     fsn_alert_enabled: bool = False,
     fsn_cohort_ids: list[int] | None = None,
+    load_payload: Callable[[str], dict] | None = None,
 ) -> OperationalSnapshot:
     generated_at = now or datetime.now(timezone.utc)
     freshness = tuple(
@@ -402,6 +599,8 @@ def load_operational_snapshot(
         expected_misses=expected_misses,
         fsn_freshness=load_fsn_freshness(conn, fsn_cohort_ids),
         fsn_alert_enabled=fsn_alert_enabled,
+        periodic_gaps=load_periodic_gaps(conn, generated_at.date()),
+        xbrl_gaps=load_xbrl_gaps(conn, load_payload),
     )
 
 
@@ -544,6 +743,10 @@ def evaluate_alerts(snapshot: OperationalSnapshot) -> list[str]:
             alerts.append(f"stuck_run:{run.id}:{run.job or 'unknown'}")
 
     alerts.extend(row_count_anomalies(snapshot.recent_runs, now=now))
+    if gap_alert := periodic_gap_alert(snapshot.periodic_gaps):
+        alerts.append(gap_alert)
+    if xbrl_alert := xbrl_gap_alert(snapshot.xbrl_gaps):
+        alerts.append(xbrl_alert)
     fsn = snapshot.fsn_freshness
     if snapshot.fsn_alert_enabled and fsn and fsn.get("companies_behind"):
         alerts.append(
@@ -576,6 +779,8 @@ def snapshot_as_dict(snapshot: OperationalSnapshot) -> dict:
         "dead_letters": snapshot.dead_letters,
         "expected_misses": snapshot.expected_misses,
         "fsn_freshness": snapshot.fsn_freshness,
+        "periodic_gaps": snapshot.periodic_gaps,
+        "xbrl_gaps": snapshot.xbrl_gaps,
         "recent_runs": [
             {
                 "run_id": run.id,

@@ -20,6 +20,8 @@ source of a statement value (data-team/34 I6; ledger 2026-10-18 AEMD, 2026-10-22
 JPM DEF 14A 0000019617-26-000096 R2: net income printed rounded to $0.1B).
 """
 
+from datetime import date, timedelta
+
 PERIODIC_FORMS_DOMESTIC = frozenset(
     {
         "10-K",
@@ -53,6 +55,17 @@ PERIODIC_FORMS_ALL_ORDERED = (
     "40-F",
     "40-F/A",
 )
+
+
+# Bounds of the "indexed but not in core.filing" checks (operations.py alert and collector/submissions_live.py).
+# A fixed floor alone grows without end, so it is also a rolling window: an older gap drops out of both checks.
+PERIODIC_GAP_FLOOR = date(2026, 9, 1)
+PERIODIC_GAP_WINDOW_DAYS = 180
+PERIODIC_GAP_MIN_AGE_DAYS = 3
+
+
+def periodic_gap_since(today: date) -> date:
+    return max(PERIODIC_GAP_FLOOR, today - timedelta(days=PERIODIC_GAP_WINDOW_DAYS))
 
 
 # Which periodic forms may WIN a conflict in Stage 2e-b (conflict_latest_filed),

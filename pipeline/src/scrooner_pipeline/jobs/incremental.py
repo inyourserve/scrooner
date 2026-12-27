@@ -32,6 +32,8 @@ from scrooner_pipeline.collector.retry import (
     start_or_resume_run,
 )
 from scrooner_pipeline.collector.submissions import bootstrap_submissions
+from scrooner_pipeline.collector.submissions_live import refetch_missing_submissions
+from scrooner_pipeline.common.nightly_switches import LIVE_REFETCH, switch_on
 from scrooner_pipeline.db.connection import get_connection
 
 app = typer.Typer()
@@ -246,6 +248,13 @@ def daily(
             if scheduled and explicit_ciks is None
             else []
         )
+    # After the bulk refresh, so a live payload is the newest version when the Normalizer's identity stage runs.
+    if switch_on(LIVE_REFETCH):
+        with get_connection() as conn:
+            live = refetch_missing_submissions(conn, only_ciks=explicit_ciks)
+        typer.echo(f"submissions live refetch: {live}")
+    else:
+        typer.echo(f"submissions live refetch: off ({LIVE_REFETCH})")
     if failed:
         typer.echo(f"incremental: FAILED dates: {'; '.join(failed)}", err=True)
     if missing:
