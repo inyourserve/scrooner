@@ -74,8 +74,10 @@ def test_excluded_companies_alone_are_not_red_and_an_unread_payload_is(world):
         raise RuntimeError("storage down")
 
     gaps = ops.load_xbrl_gaps(conn, broken, UNIVERSE)
-    assert len(gaps["unreadable"]) == 4
+    assert len(gaps["unreadable"]) == 4 and gaps["not_checked_in_launch_universe"] == 2
     assert "unreadable payload=4" in ops.xbrl_gap_alert(gaps)
+    # companies outside the launch universe that cannot be read are listed, not red
+    assert ops.xbrl_gap_alert(ops.load_xbrl_gaps(conn, broken, everything_excluded)) is None
 
 
 def test_the_read_cap_is_reported_and_red(world, monkeypatch):

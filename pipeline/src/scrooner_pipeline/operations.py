@@ -490,6 +490,9 @@ def load_xbrl_gaps(
         row = universe.get(cik)
         (misses if row and not row[1] else excluded).append(cik)
 
+    def launch(found: list[str]) -> list[str]:
+        return [c for c in found if c in universe and not universe[c][1]]
+
     def top1000(found: list[str]) -> int:
         return sum(1 for c in found if c in universe and universe[c][0] <= 1000)
 
@@ -501,11 +504,15 @@ def load_xbrl_gaps(
         "candidates": len(ciks),
         "unreadable": unreadable,
         "unchecked": len(ciks) - len(checked),
+        # what turns the alert red besides a miss: a launch-universe company that was not checked
+        "not_checked_in_launch_universe": len(
+            launch(unreadable) + launch(ciks[len(checked) :])
+        ),
     }
 
 
 def xbrl_gap_alert(gaps: dict | None) -> str | None:
-    if not gaps or not (gaps["true_misses"] or gaps["unreadable"] or gaps["unchecked"]):
+    if not gaps or not (gaps["true_misses"] or gaps["not_checked_in_launch_universe"]):
         return None
     misses = gaps["true_misses"]
     return (
@@ -514,6 +521,7 @@ def xbrl_gap_alert(gaps: dict | None) -> str | None:
         f" | listed apart, excluded from or outside the launch universe={len(gaps['excluded_from_universe'])}"
         f" (top1000={gaps['excluded_top1000']}); could not be checked: unreadable payload={len(gaps['unreadable'])},"
         f" over the read cap={gaps['unchecked']}"
+        f" (in the launch universe={gaps['not_checked_in_launch_universe']})"
     )
 
 
