@@ -40,6 +40,7 @@ from weakref import WeakKeyDictionary
 import structlog
 
 from scrooner_pipeline.common import reporting_currency as rcur
+from scrooner_pipeline.common.served_names import served_name
 from scrooner_pipeline.metrics import expr
 from scrooner_pipeline.metrics.registry import get_registry, load_registry
 
@@ -325,11 +326,14 @@ def _inputs(metric: str) -> tuple[tuple[str, str], ...]:
 
 
 def _concept_names(concepts: Iterable[str]) -> list[str]:
+    # the served name (common/served_names) and the base one: both can carry a currency the other does not
     return sorted(
-        f"{base}{suffix}"
-        for concept in concepts
-        for base in concept.split("|")
-        for suffix in ("", "_resolved", "_sanity_resolved")
+        {
+            variant
+            for concept in concepts
+            for base in concept.split("|")
+            for variant in (base, served_name(base), f"{base}_resolved")
+        }
     )
 
 
