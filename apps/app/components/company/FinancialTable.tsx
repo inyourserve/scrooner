@@ -40,11 +40,14 @@ function amount(value: string | null) {
 // walk-down, not a raw XBRL tag dump) always renders in full.
 const BADGE_LABELS: Record<string, string> = { restated: "Restated", combined: "Combined line", derived: "Calculated", perimeter: "Definition differs" };
 
+// The stored step name keeps the formula (provenance); the reader is told what it means for the figure.
+const BADGE_TEXT: Record<string, string> = { "derived:pretax−OI+IE−II (interest income split per note)": "perimeter:excludes interest income" };
+
 // A cell's badge: as_printed is the default and shows no marker; every other badge shows a
 // small marker with its text (badge vocabulary: cell_display_state_badge_kind_check).
 function badgeOf(badge: string | null): { short: string; title: string } | null {
   if (!badge || badge === "as_printed" || badge.startsWith("as_printed:")) return null;
-  const [kind, ...rest] = badge.split(":");
+  const [kind, ...rest] = (BADGE_TEXT[badge] ?? badge).split(":");
   const label = BADGE_LABELS[kind] ?? kind;
   const detail = rest.join(":").trim();
   return { short: label.charAt(0), title: detail ? `${label}: ${detail}` : label };

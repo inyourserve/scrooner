@@ -61,7 +61,7 @@ fl as (select id, cik, filer_cik, accession, period, fy, filed from company_fili
 ln as (select l.filing_id, l.stmt, l.report, l.line, l.inpth, t.tag, t.custom, l.negating, l.prole, replace(replace(coalesce(l.plabel,''),'|',' '),'~',' ') lb, l.tag_id
  from fsn.line l join fl on fl.id=l.filing_id join fsn.tag t on t.id=l.tag_id where l.stmt in ('BS','IS','CF') and not l.inpth),
 lv as (select ln.*, (select v.value from fsn.value v join fl f2 on f2.id=ln.filing_id where v.filing_id=ln.filing_id and v.tag_id=ln.tag_id and v.dim_id=0 and coalesce(v.coreg,'')='' and v.ddate=f2.period and v.qtrs=(case when ln.stmt='BS' then 0 else 4 end) limit 1) val from ln),
-ii as (select distinct a.filing_id, a.grp from fsn.calc_arc a join fl on fl.id=a.filing_id join fsn.tag ct on ct.id=a.child_tag_id where ct.tag ~ '(InterestIncome|InvestmentIncome)'),
+ii as (select distinct a.filing_id, a.grp from fsn.calc_arc a join fl on fl.id=a.filing_id join fsn.tag ct on ct.id=a.child_tag_id where ct.tag ~ '(InterestIncome|InvestmentIncome|InterestAndDividendIncome|DividendsAndInterest)'),
 ca as (select a.filing_id, a.grp, pt.tag p, ct.tag c, a.weight w from fsn.calc_arc a join fl on fl.id=a.filing_id join fsn.tag pt on pt.id=a.parent_tag_id join fsn.tag ct on ct.id=a.child_tag_id
  where exists (select 1 from ln where ln.filing_id=a.filing_id and ln.tag_id=a.parent_tag_id) )
 select fl.cik::text cik, fl.filer_cik::text fcik, fl.accession a, fl.period::text p, fl.filed::text fd, (select x.accepted::text from fsn.filing x where x.id=fl.id) acc,
