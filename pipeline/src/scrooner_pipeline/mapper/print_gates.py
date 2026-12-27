@@ -543,6 +543,12 @@ def _gross_of(item: dict, lines: list[tuple]) -> tuple[Decimal, str, int | None]
     return (gross, how, None) if gross > 0 and gross >= net else None
 
 
+# X272 landing ruling (coordinator, 2026-12-27): the rule merges hold-complete. A gross figure DERIVED from a net line is
+# not served until every lane can derive it (the FY resolver and the quarter lane only hold); until then this is off and
+# such a cell holds. A gross purchases figure the filing itself prints is not a derivation and is not affected.
+CAPEX_NET_SERVE_DERIVED = False
+
+
 def capex_net_verdicts(
     conn: psycopg.Connection, cells: list[dict], periods: dict
 ) -> dict[int, tuple[str, dict | None, str]]:
@@ -616,6 +622,8 @@ def capex_net_verdicts(
                 if len(items) == 2
                 else "derived_not_printed"
             }
+        if fields["value_source"] != "fsn_xbrl" and not CAPEX_NET_SERVE_DERIVED:
+            continue  # stays held
         out[i] = (why, {"value": gross, "serve_note": note, **fields}, how)
     return out
 

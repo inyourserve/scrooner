@@ -15,13 +15,15 @@ from pathlib import Path
 import psycopg
 import pytest
 
+from scrooner_pipeline.common import print_rules
 from scrooner_pipeline.common.print_rules import (
     CAPEX_NET_OF_DISPOSALS,
     capex_net_of_disposals,
     caption_sales,
 )
-from scrooner_pipeline.mapper import cell_rules, resolve
+from scrooner_pipeline.mapper import cell_rules, print_gates, resolve
 from scrooner_pipeline.mapper.concept_fallback import resolve_capex_with_software
+from scrooner_pipeline.mapper.derived_quarters import add_derived_quarters
 from scrooner_pipeline.mapper.print_gates import apply_print_gates
 
 PPE = "PaymentsToAcquirePropertyPlantAndEquipment"
@@ -348,6 +350,11 @@ def test_element_label_is_not_a_caption_rdn(world):
     assert "capex_net_of_disposals" not in stats
 
 
+@pytest.fixture
+def derived_on(monkeypatch):
+    monkeypatch.setattr(print_gates, "CAPEX_NET_SERVE_DERIVED", True)
+
+
 class _Capex:
     """Filings of one company as FSN stores them, gated through the tag-map write point."""
 
@@ -430,6 +437,7 @@ SALES = "ProceedsFromSaleOfPropertyPlantAndEquipment"
 
 
 @pytest.mark.integration
+@pytest.mark.usefixtures("derived_on")
 def test_axp_year_and_derived_q4(world):
     """Stored FSN figures of 0000004962-23-000006 (10-K) and 0000004962-22-000054 (10-Q, nine months)."""
     c = _Capex(world)
@@ -449,6 +457,7 @@ def test_axp_year_and_derived_q4(world):
 
 
 @pytest.mark.integration
+@pytest.mark.usefixtures("derived_on")
 def test_quarter_takes_each_periods_own_sales(world):
     c = _Capex(world)
     c.filing(
@@ -469,6 +478,7 @@ def test_quarter_takes_each_periods_own_sales(world):
         "Purchase of premises, net of sales: 2021, $4",  # a different year only
     ],
 )
+@pytest.mark.usefixtures("derived_on")
 def test_quarter_holds_when_one_input_has_no_sales(world, nine_month_caption):
     c = _Capex(world)
     c.filing("x-k", "FY", AXP_10K, {(2022, 4): 1855})
@@ -503,6 +513,7 @@ def test_quarter_holds_when_one_input_has_no_sales(world, nine_month_caption):
         ),  # the year cannot be tied to the period
     ],
 )
+@pytest.mark.usefixtures("derived_on")
 def test_caption_amount_that_cannot_be_used_holds(world, caption, net, fye):
     c = _Capex(world)
     c.filing("x-k", "FY", caption, {(2022, 4): net}, fye=fye)
@@ -510,6 +521,7 @@ def test_caption_amount_that_cannot_be_used_holds(world, caption, net, fye):
 
 
 @pytest.mark.integration
+@pytest.mark.usefixtures("derived_on")
 def test_a_year_to_date_caption_amount_is_not_applied_to_another_length(world):
     """A third-quarter report's caption states nine-month sales; its twelve-month column gets none of them."""
     c = _Capex(world)
@@ -532,6 +544,7 @@ def test_a_year_to_date_caption_amount_is_not_applied_to_another_length(world):
         ("NoncashX", "Dispositions of premises and equipment"),
     ],
 )
+@pytest.mark.usefixtures("derived_on")
 def test_a_supplemental_line_that_is_neither_purchases_nor_proceeds_holds(
     world, tag, caption
 ):
@@ -542,6 +555,7 @@ def test_a_supplemental_line_that_is_neither_purchases_nor_proceeds_holds(
 
 
 @pytest.mark.integration
+@pytest.mark.usefixtures("derived_on")
 def test_parenthetical_sale_proceeds_are_added(world):
     c = _Capex(world)
     fsn = c.filing("x-k", "FY", "Purchases of property, net of sales", {(2022, 4): 700})
@@ -577,6 +591,7 @@ def test_printed_gross_purchases_are_served_and_cited(world):
 
 
 @pytest.mark.integration
+@pytest.mark.usefixtures("derived_on")
 def test_fsi_note_equal_to_the_net_line_with_a_gain_on_sale_holds(world):
     """FSI nine months to 2016-09-30 (0001654954-17-010613): segment expenditures equal the net line."""
     c = _Capex(world)
@@ -610,3 +625,35 @@ def test_fsi_note_equal_to_the_net_line_with_a_gain_on_sale_holds(world):
         None,
         None,
     )
+
+
+@pytest.mark.integration
+def test_by_default_a_derived_gross_figure_is_held(world):
+    """Landing ruling: with the switch off the AXP year and fourth quarter hold, like the resolver lanes."""
+    assert print_gates.CAPEX_NET_SERVE_DERIVED is False
+    c = _Capex(world)
+    c.filing("0000004962-23-000006", "FY", AXP_10K, {(2022, 4): 1855})
+    fy = c.ids[(2022, 4)]
+    c.filing("0000004962-22-000054", "Q3", AXP_10Q, {(2022, 3): 1342})
+    assert c.gate(*YEAR, 1855, [fy]) == (None, None)
+    assert c.gate(*Q4, 513, [fy, c.ids[(2022, 3)]]) == (None, None)
+
+
+def test_a_quarter_with_a_held_input_carries_the_reason():
+    periods = {
+        1: (date(2022, 1, 1), date(2022, 9, 30), "duration"),
+        2: (date(2022, 1, 1), date(2022, 12, 31), "duration"),
+        3: (date(2022, 10, 1), date(2022, 12, 31), "duration"),
+    }
+    reason = print_rules.CAPEX_NET_OF_DISPOSALS
+    stats = {
+        "held": [
+            {"canonical_concept_id": 7, "period_id": p, "reason": reason}
+            for p in (1, 2)
+        ],
+        "blanks": [],
+    }
+    cells: list[dict] = []
+    add_derived_quarters(cells, stats, {7: ("capex", "cash_flow")}, periods)
+    assert not cells
+    assert [(b["period_id"], b["reason_code"]) for b in stats["blanks"]] == [(3, reason)]
