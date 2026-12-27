@@ -160,6 +160,7 @@ jobs:
           # issued in-session by db/connection.apply_session_timeout. Without it the pooler's 2 minutes apply, and
           # facts/dedupe for the largest filers (Citigroup, Duke) timed out into dead letters on 2026-12-24.
           PGOPTIONS: "-c statement_timeout=600000"
+          NIGHTLY_METRICS: ${{ vars.NIGHTLY_METRICS }}
         run: pipeline/scripts/reprocess_recent_filers.sh
 
   operational-gate:
@@ -334,4 +335,6 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --project pipeline --locked
       - name: Recompute valuations and rebuild the screener snapshot
+        env:
+          NIGHTLY_METRICS: ${{ vars.NIGHTLY_METRICS }}
         run: pipeline/scripts/refresh_valuations.sh
