@@ -50,6 +50,8 @@ VERDICT_SOURCES = (
 )
 
 PINNED_VERSION = "cell_proof_v21_2026-11-16"
+# 2026-12-27: re-pinned at the same floor; fsn_db.filing_currency calls convertible_currency, which is the old one-currency
+# rule that reporting_currency had before it became fail closed: the same filings are read in the same currency.
 # 2026-11-29: same floor; authority_skips sign_only (authority_copy_role v2: QCOM cf_inventory_change, DIS interest_expense); renamed_part_printed (rule component_sum_authority v3, resolver_beats_combined v5): an absent-part zero is vetoed when the column prints the line under a renamed component tag (IBM total_debt FY2019-21)
 # 2026-11-28: re-pinned at the same floor; common/authority.py reads face rows through the local FSN read cache (egress fix), same rows, no verdict change
 # 2026-11-22: re-pinned at the same floor; prove_component moved under rule component_parts (v2), no floor change
@@ -144,7 +146,7 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # (legacy_version 0: the rule-scoped re-prove selects exactly the segment claims).
 # 2026-12-26 (merge of main into the total_debt classes branch): main's tree (temporary equity, X244/X252, note_only_debt) plus
 # that branch's SEGMENT_AXES constant and segment_parts_tie call in _prove_cell; same floor, no rule version changed by the merge.
-PINNED_HASH = "a5fa9b14298d33bbd4ac0ee9d8758bdf88898164d297c40c9460590353d803e2"
+PINNED_HASH = "9fe14155112c27837a9b15ce37f106c6b496539bbaf31306c66c6b8ebbea758e"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "face_label_count": (

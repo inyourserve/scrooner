@@ -168,7 +168,7 @@ with facts as materialized (
 face as materialized (
     select distinct x.accession, t.tag
     from fsn.filing x
-    join fsn.line l on l.filing_id = x.id and l.stmt = any(%(statements)s) and not l.inpth
+    join fsn.line l on l.filing_id = x.id and __FACE__
     join fsn.tag t on t.id = l.tag_id
     where x.accession = any(array(select distinct accession from facts))
 ),
@@ -178,7 +178,7 @@ from facts
 left join structured on structured.accession = facts.accession
 left join face on face.accession = facts.accession and face.tag = facts.tag
 group by 1, 2, 3, 4
-"""
+""".replace("__FACE__", rcur.face_line_sql("l"))
 
 # the period ends of the companies' filings that print no US dollar at all: their tags cannot prove the input currency
 NO_USD_PRINTED_SQL = """
@@ -800,9 +800,13 @@ def enforce_many(
                         (reason, held),
                     )
             if flagged:
-                cur.execute(BLANKET_UPDATE_SQL, (rcur.NON_USD_REASON, flagged, safe))
-                for (cid,) in cur.fetchall():
-                    blanked[cid] += 1
+                # one UPDATE per reason the currency detector gives (non-USD, or not yet verified)
+                reasons = rcur.hold_reasons(conn, flagged)
+                for reason in sorted(set(reasons.values())):
+                    held = [c for c in flagged if reasons[c] == reason]
+                    cur.execute(BLANKET_UPDATE_SQL, (reason, held, safe))
+                    for (cid,) in cur.fetchall():
+                        blanked[cid] += 1
         for cid in batch:
             if blanked[cid]:
                 logger.info(
