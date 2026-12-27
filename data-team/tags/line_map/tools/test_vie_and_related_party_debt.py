@@ -80,7 +80,8 @@ def test_ilmn_build_to_suit_lease_liability_is_debt_and_badged():
     assert r['flags'] == 'perimeter:includes Build-to-suit lease liability'
 
 
-def test_the_same_line_labelled_a_plain_lease_liability_stays_out():
+def test_the_same_line_labelled_a_plain_lease_liability_stays_out(monkeypatch):
+    monkeypatch.setattr(total_debt, 'PRINTED_CAPTION', {})   # the face prints the edited label too
     lines = FX['ILMN']['lines'].replace('Build-to-suit lease liability', 'Lease liability')
     r = _col('ILMN', '2016-12-31', lines=lines)
     assert D(r['value']) == D('1049055000') and 'perimeter' not in r['flags']

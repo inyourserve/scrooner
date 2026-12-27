@@ -69,7 +69,7 @@ def test_holders_of_notes_outside_borrowings_is_held():
 
 
 @pytest.mark.parametrize('how', ['debt_calculation', 'debt_total', 'borrowings_caption'])
-def test_holders_of_notes_the_filer_classifies_as_debt_is_served(how):
+def test_holders_of_notes_the_filer_classifies_as_debt_is_served(how, monkeypatch):
     f = dict(FX['NOTES24'])
     if how == 'debt_calculation':
         f['calc'] += '~3|DebtAndCapitalLeaseObligations|PayableToHoldersOfStructureNotes|1'
@@ -77,5 +77,30 @@ def test_holders_of_notes_the_filer_classifies_as_debt_is_served(how):
         f['vals'] += '~LongTermDebt|0|2024-03-31|6139179.0000'
     else:
         f['lines'] = f['lines'].replace('BS|3|31|', 'BS|3|30|BorrowingsAbstract|0|0|terseLabel|Borrowings|~BS|3|31|')
+    # the face caption of the line, as CIK 1848275 prints it
+    monkeypatch.setitem(total_debt.PRINTED_CAPTION, (f['a'], 'PayableToHoldersOfStructureNotes'),
+                        dict(row='1:1', printed_caption='Payable to holders of structured notes', header=''))
     r = _row(f, 'comparative')
     assert r['value'] and D(r['value']) == D('6139179'), (r['value'], r['flags'], r['parts'])
+
+
+def _with_liability_line(tag, label):
+    """TTD FY2018 (a recorded printed dash on 'Debt, net') with every line number doubled and one more liability line with a figure."""
+    f = dict(FX['TTD18'])
+    rows = [x.split('|') for x in f['lines'].split('~')]
+    for x in rows: x[2] = str(int(x[2]) * 2)
+    n = next(int(x[2]) for x in rows if x[3] == 'LongTermLineOfCredit')
+    rows.append(['BS', '2', str(n + 1), tag, '1', '0', 'terseLabel', label, '39264000'])
+    f['lines'] = '~'.join('|'.join(x) for x in rows)
+    return f
+
+
+# DASH_BLOCKING_WORD_LB is wider than the overdraft pattern BORROWING_WORD_LB: one name defined twice had silently narrowed it
+@pytest.mark.parametrize('label', ['Installment bonds', 'Advances from members', 'Debentures held by trust'])
+def test_a_dash_beside_bonds_debentures_or_advances_stays_held(label):
+    assert _row(_with_liability_line('CustomThing', label))['value'] == ''
+
+
+def test_a_note_reference_in_a_caption_does_not_read_as_a_borrowing():
+    r = _row(_with_liability_line('CustomLeaseThing', 'Deferred compensation liabilities (Note 14)'))
+    assert r['value'] and D(r['value']) == 0, (r['value'], r['flags'])

@@ -54,22 +54,176 @@ def _printed_signs():
 PRINTED_SIGN = _printed_signs()
 
 
+PRINTED_NUMBER = re.compile(r'^\d{1,3}(,\d{3})*(\.\d+)?$|^\d+(\.\d+)?$')
+
+
 def _printed_captions():
-    """{(accession, tag): the caption the 10-K's primary document prints beside the line} (rules/printed_caption.csv, written
-    by face_caption.py; the XBRL label and the R viewer can say 'Long-term debt' where the face prints accrued insurance)."""
+    """{(accession, tag): the balance sheet rows the 10-K's primary document prints for the line} (rules/printed_caption.csv,
+    written by face_caption.py; the XBRL label and the R viewer can say 'Long-term debt' where the face prints accrued insurance)."""
     p = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'printed_caption.csv')
     if not os.path.exists(p): return {}
+    out = collections.defaultdict(list)
     with open(p) as fh:
-        return {(r['accession'], r['tag']): r['printed_caption'] for r in csv.DictReader(fh)}
+        for r in csv.DictReader(fh): out[r['accession'], r['tag']].append(r)
+    return dict(out)
 
 
 PRINTED_CAPTION = _printed_captions()
+
+
+def _payables_loans():
+    """{(accession, period_end, tag): the reviewed note reading of a loan inside a line whose printed caption is not a borrowing}
+    (rules/payables_loans.csv): verdict loan (amount), unsplit (a loan named with no amount) or none (a payable)."""
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'payables_loans.csv')
+    if not os.path.exists(p): return {}
+    with open(p) as fh: return {(r['accession'], r['period_end'], r['tag']): r for r in csv.DictReader(fh)}
+
+
+PAYABLES_LOANS = _payables_loans()
+# what makes an item a loan: the words loan / note / borrowing / credit facility, an interest rate, or a repayment term.
+# 'Payable on demand' alone is none of them (Dhairya 2026-12-27)
+LOAN_BASIS = {'loan_wording', 'rate', 'term'}
+BALANCE_SOURCES = {'face', 'note'}   # a period-end balance; a cash-flow amount is a movement, never the balance
+
+
+def loan_verdict(reading, face_value):
+    """'loan', 'unsplit' or 'none' for a reading: an item with no loan basis is a payable; a loan whose amount is not a
+    period-end balance of the face or a note has no amount."""
+    if reading['verdict'] == 'none' or not LOAN_BASIS & set(reading['basis'].split('+')):
+        return 'none'
+    if (reading['verdict'] != 'loan' or reading['amount_source'] not in BALANCE_SOURCES
+            or (reading['amount_source'] == 'face' and D(reading['amount']) != face_value)):
+        return 'unsplit'
+    return 'loan'
+
+
+def _interbank_lines():
+    """{(accession, period_end, tag): amount} of face borrowings the note states are overnight interbank borrowings although the
+    caption does not say so (rules/interbank_lines.csv, each quoted from the note: DCOM 'outstanding through the AFX')."""
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'interbank_lines.csv')
+    if not os.path.exists(p): return {}
+    with open(p) as fh:
+        return {(r['accession'], r['period_end'], r['tag']): D(r['amount']) for r in csv.DictReader(fh)}
+
+
+INTERBANK_LINES = _interbank_lines()
+# Dhairya 2026-12-27: overnight unsecured interbank borrowing is out of debt like fed funds, whatever the venue is called
+INTERBANK_CAPTION = re.compile(r'(?i)^(federal funds purchased|overnight( unsecured)? (interbank|bank[- ]to[- ]bank) (borrowings?|funds)|'
+                               r'(american financial exchange|afx)( \(afx\))?( overnight)? (borrowings?|funds))$')
+# what a printed balance sheet caption says when the line is a borrowing
+BORROWING_PRINT = re.compile(r'(?i)(debt|borrow|\bloans?\b|\bnotes?\b|credit (facilit|agreement|line)|lines? of credit|revolv|\badvances?\b|\bbonds?\b|'
+                             r'debenture|commercial paper|financing|\bfunding\b|(finance|capital(ized)?) lease|lease financ|obligations? under (capital|finance)|'
+                             r'mortgage|securiti[sz]ation|convertible|overdraft|warehouse|term (loan|facility)|\bfhlb\b|federal home loan|'
+                             r'trust preferred|preferred securities|subordinated|secured|long[- ]term obligations|royalt|future (revenue|royalt)|securities due within|'
+                             r'tower obligation|sale[- ]leaseback|revenue (participation|interest liabilit)|participations? sold|capital facility|collaterali[sz]ed|build[- ]to[- ]suit|'
+                             r'leases?[\w \-]{0,30}financ|financial leases?)')
+# under a borrowing header ('Long-term debt (Note 13)' over 'Automotive', 'Subordinated debt' over 'Principal amount $10,000') a
+# row is a borrowing unless its own words name another kind of line
+NOT_UNDER_DEBT_PRINT = re.compile(r'(?i)(liabilit|payable|accrued|deferred|revenue|insurance|receivable|deposit|equity|share|expense|asset|reserve|tax)')
+
+
+# what a caption says when the line is something else. A caption in neither list says nothing either way: the column holds, a line
+# is never dropped on a word the lists do not know
+OTHER_LINE_PRINT = re.compile(r'(?i)(accrued|insurance|payables?\b|deferred|\brevenue\b|^other( long[- ]?term| non[- ]?current| current)?$|'
+                              r'^(?!.*lease[\w ]{0,3}liabilit).*liabilit|lease and other)')
+
+
+def printed_other(caption):
+    return bool(OTHER_LINE_PRINT.search(' '.join(PARENS.sub(' ', NOTE_REF_LB.sub(' ', caption)).split()).strip(' :,*')))
+
+
+def printed_borrowing(caption, header=''):
+    lb = ' '.join(PARENS.sub(' ', NOTE_REF_LB.sub(' ', caption)).split()).strip(' :,-\u2013\u2014*')
+    if BORROWING_PRINT.search(lb): return True
+    return bool(BORROWING_PRINT.search(header) and not NOT_UNDER_DEBT_PRINT.search(lb))
+
+
+def printed_row(accession, tag, label, value):
+    """The face row recorded for the line that prints `value` (else its first row, which then fails the figure check), or None
+    (unread: the column holds). `label` is the XBRL label, never a substitute; the resolver's own tests replace this function to
+    say what their synthetic filings print."""
+    rows = PRINTED_CAPTION.get((accession, tag)) or []
+    if isinstance(rows, dict): rows = [rows]
+    if value is None: return rows[0] if rows else None   # a member part: its line's row, not a row that happens to print the part
+    return next((r for r in rows if carries(row_figures(r.get('face_row') or ''), value)), rows[0] if rows else None)
+
+
+SCALES = (1, 1000, 1000000)
+
+
+def carries(figures, value):
+    """A printed figure equals the value at one scale, or is its rounding to the printed unit (never for a small figure: a per
+    share 1.5 is not 1,500,000)."""
+    want = abs(D(value))
+    return bool(want) and any(f * s == want or (s > 1 and f >= 100 and abs(f * s - want) * 2 < s) for f in figures for s in SCALES)
+
+
+def row_figures(face_row):
+    out = []
+    for cell in face_row.split(' | '):
+        token = cell.replace('$', '').strip().rstrip(')').lstrip('(').strip()
+        if PRINTED_NUMBER.match(token): out.append(D(token.replace(',', '')))
+    return out
+
+
+def prints_dash(face_row, column):
+    """The row of a two-column balance sheet prints a dash in this column ('Financing lease liabilities | 38,689 | —')."""
+    cells = [c.replace('$', '').strip() for c in face_row.split(' | ')[1:]]
+    cells = [c for c in cells if c in DASHES or PRINTED_NUMBER.match(c.rstrip(')').lstrip('(').strip())]
+    return len(cells) == 2 and column in ('own', 'comparative') and cells[column == 'comparative'] in DASHES
+
+
+DASHES = ('—', '–', '-', '―')
+
+
+def face_gate(nodes, accession, labels, by_segment=(), column=None):
+    """ONE rule for every face claim (tag or caption): a face line counts only if its PRINTED caption is a borrowing caption,
+    and each printed row counts once, at the figure it prints (EQIX FY2019 prints CapitalLeaseObligationsCurrent 77,844 on the
+    row FinanceLeaseLiabilityCurrent 70,795 is also claimed for). A line whose caption is unread is kept, as main counts it.
+    Returns (nodes kept, tags whose caption is unread, (tag, what is unclear), excluded interbank nodes)."""
+    kept, unread, unclear, interbank, onrow = [], [], [], [], {}   # `kept` holds node ids; the nodes keep their order
+    seen = set()
+    split = {n[0].split('[')[0] for n in nodes if '[' in n[0]} | set(by_segment)
+    for n in nodes:
+        t, v, loc_, _ = n
+        if not loc_.startswith('BS R') or t.startswith('-') or not v:
+            kept.append(id(n)); continue
+        base = t.split('[')[0]
+        row = printed_row(accession, base, labels.get(base, ''), None if '[' in t else v)
+        if row is None:
+            unread.append(base)
+            if (t, v) in seen:   # one balance claimed on two lines counts once: a departure from main, so the column holds
+                continue
+            seen.add((t, v)); kept.append(id(n)); continue
+        caption = ' '.join(PARENS.sub(' ', row['printed_caption']).split()).strip(' :,*')
+        if INTERBANK_CAPTION.match(caption):
+            interbank.append(n); continue
+        if not printed_borrowing(row['printed_caption'], row.get('header') or ''):
+            if not printed_other(row['printed_caption']): unclear.append((base, row['printed_caption']))
+            continue
+        # a member column or note part of the line, and the consolidated figure of a line printed only by segment (Ford), add up
+        # to the printed figures rather than equal one of them
+        if base in split: kept.append(id(n))
+        else: onrow.setdefault(row['row'], []).append((n, row))
+    for claims in onrow.values():
+        # a stand-in row (tests) prints nothing to compare with
+        figures = row_figures(claims[0][1].get('face_row') or '')
+        printed = [n for n, _ in claims if not figures or carries(figures, n[1])]
+        if len({n[1] for n in printed}) == 1:
+            kept.append(id(printed[0]))
+        elif not printed and prints_dash(claims[0][1].get('face_row') or '', column):
+            continue   # the face prints a dash in this column: the tagged figure is not the line's (MRNA's ASC 842 adoption figure)
+        else:
+            unclear.append((claims[0][0][0], f"{claims[0][1]['printed_caption']}: the row does not print one figure for the claim"))
+    kept = [n for n in nodes if id(n) in set(kept)]
+    return kept, unread, unclear, interbank
 # a liability for notes the company issued and owes their holders ('Payable to holders of structured notes', CIK 1848275). Dhairya
 # 2026-12-27: follow the filer's own classification, never the label alone. It is debt only when a borrowings caption, a debt
 # calculation or the filer's own debt total includes it; otherwise (there the holders bear the portfolio losses) it is held
 HOLDERS_OF_NOTES_LB = re.compile(r'(?i)\bpayable to holders of [\w ]{0,30}notes\b')
-# any borrowing word on a liability line: beside one that prints a figure, a printed dash elsewhere is not zero debt
-BORROWING_WORD_LB = re.compile(r'(?i)\b(debt|borrow\w*|loans?|notes?|credit (facility|line)|lines? of credit|advances from|bonds?|debentures?)\b')
+# any borrowing word on a liability line: beside one that prints a figure, a printed dash elsewhere is not zero debt. Wider than
+# BORROWING_WORD_LB (overdraft captions): notes, bonds, debentures, advances from. Read with the '(Note 14)' references stripped
+DASH_BLOCKING_WORD_LB = re.compile(r'(?i)\b(debt|borrow\w*|loans?|notes?|credit (facility|line)|lines? of credit|advances from|bonds?|debentures?)\b')
 DEBT_PARENT = re.compile(r'Debt|Borrowing|NotesPayable|NotesAndLoans')
 MISUSED_DEBT_TAG = {'PrincipalAmountOutstandingOnLoansSecuritized'}   # X161: CPSS 'Securitization trust debt' 2,080,900 (filing 0001683168-17-000507, population audit 2026-12-21): the filer tags a face liability line with the securitized-loan principal element; the label states debt
 NOTDEBT = re.compile(r'(?i)interest payable|accrued interest|operating lease|FairValue|DebtInstrumentCarryingAmount')
@@ -89,6 +243,7 @@ SALE_WHY = 'sale of future revenue'
 # portion' 213,918): a secured borrowing in the filing's own words (other secured financings are IN). The element alone is not enough:
 # banks also put repurchase-like secured borrowings under it.
 SECURED_TRANSFER = re.compile(r'^TransfersAccountedForAsSecuredBorrowingsAssociatedLiabilit')
+
 
 
 def secured_securitization(l):
@@ -243,7 +398,20 @@ BTS_SLB_LB = re.compile(r'(?i)build[- ]to[- ]suit|sale[- ](and[- ])?lease[- ]?ba
 
 
 def bts_slb_debt(lb):
-    return bool(BTS_SLB_LB.search(lb)) and not NOT_FIN_OBL_LB.search(lb)
+    return bool(BTS_SLB_LB.search(lb)) and not NOT_FIN_OBL_LB.search(lb) or failed_sale_financing(lb)
+
+
+# Dhairya 2026-12-27: a failed sale of ANY asset accounted for as a financing is a financing obligation, IN total_debt and badged with
+# the line (VICI FY2017 'Deferred financing liability' 73,600: the failed sale of land). Not securities or client financing, supplier
+# finance, or a cost, fee or interest line
+FINANCING_LIABILITY_LB = re.compile(r'(?i)\bfinancing liabilit(y|ies)\b')
+NOT_FINANCING_LIABILITY_LB = re.compile(r'(?i)operating|\btotal\b|accrued|accounts payable|other (current |non-?current |long-term )?liabilit|interest|'
+                                        r'securit|repurchase|client|customer|supplier|supply chain|vendor|cost|fee|right[- ]of[- ]use')
+
+
+def failed_sale_financing(lb):
+    lb = NOTE_REF_LB.sub(' ', lb)
+    return bool(FINANCING_LIABILITY_LB.search(lb)) and not NOT_FINANCING_LIABILITY_LB.search(lb)
 
 
 # X239 (doc 02 perimeter; Dhairya ruling 2026-12-26): a related-party note or loan is debt whether or not it bears interest, SPAC sponsor
@@ -251,6 +419,31 @@ def bts_slb_debt(lb):
 # both non-interest-bearing sponsor notes). Related-party trade payables, accruals and due-to balances with no note or loan stay out. The
 # line's own label decides, whatever the element; the total is badged with the line.
 RELATED_NOTE_LB = re.compile(r'(?i)\b(notes?|loans?)\b')
+PAYABLE_CAPTION_LB = re.compile(r'(?i)\b(payables?|due to|advances?|owed to)\b')
+NOT_PAYABLE_CAPTION_LB = re.compile(r'(?i)\b(notes?|loans?|borrowings?|debts?|receivables?|due from|advances to|interest|dividends?|income tax\w*)\b')
+
+
+def related_payable(l):
+    """A related-party line captioned as a payable or an advance: a loan inside it is read from the note (Dhairya 2026-12-27)."""
+    lb = FOOTNOTE_LB.sub(' ', NOTE_REF_LB.sub(' ', l['lb']))
+    return bool(RELATED_PARTY_LB.search(lb) and PAYABLE_CAPTION_LB.search(lb) and not NOT_PAYABLE_CAPTION_LB.search(lb))
+
+
+# a face caption that does not say borrowing: payables, amounts due, advances, accrued and other liabilities (Dhairya 2026-12-27:
+# a loan inside ANY such line counts, on the same wording test)
+NONBORROWING_CAPTION = re.compile(r'(?i)(\bpayables?\b|\bdue to\b|\badvances?\b|\bowed to\b|\bliabilit\w+ (from|to|due to) (a )?related|\baccrued\b|\bother\b[\w ,\-]*\bliabilit|^\W*other long[- ]term\W*$)')
+NAMES_BORROWING = re.compile(r'(?i)\b(notes?|loans?|borrowings?|debts?|bonds?|debentures?|mortgages?|financ\w*|leases?|commercial paper|credit|facilit\w+|'
+                             r'securiti\w+|warehouse|fhlb\w*|federal home loan|subordinated|repurchase|royalt\w+)\b')
+ACQUISITION_PAYABLE = re.compile(r'(?i)\bpayables?\b.*\b(acquisition|acuiqisition|seller|purchase|consideration)\b|\b(acquisition|seller|purchase|consideration)\b.*\bpayables?\b')
+
+
+def nonborrowing_caption(accession, line, value):
+    """The line's printed caption (its label when unread) is a payable or other-liability caption that names no borrowing."""
+    row = printed_row(accession, line['tag'], line['lb'], value)
+    caption = ' '.join(PARENS.sub(' ', NOTE_REF_LB.sub(' ', row['printed_caption'] if row else line['lb'])).split()).strip(' :,*')
+    return bool(NONBORROWING_CAPTION.search(caption) and not NAMES_BORROWING.search(caption))
+
+
 RELATED_PARTY_LB = re.compile(r'(?i)(?<!non)(?<!non-)\b(related[- ]part(y|ies)|affiliates?|stockholders?|shareholders?|officers?|directors?|sponsors?|founders?)\b')
 NOT_RELATED_NOTE_LB = re.compile(r'(?i)\b(receivables?|due from|accounts payable|accrued|interest (payable|expense|due|on)|operating|deferred|derivatives?|warrants?|commitments?|guarantee\w*)\b')
 NOT_RELATED_NOTE_TAG = re.compile(r'InterestPayable|Accrued|Receivable|AccountsPayable|OperatingLease')
@@ -460,7 +653,39 @@ def custom_facility(l):
                 and not NOT_BORROWING_TAG.search(l['tag']) and not AFFIL.match(l['tag']) and not REPO.match(l['tag']))
 
 
+OPERATING_LEASE_ELEMENT = re.compile(r'^OperatingLeaseLiabilit(y|ies)(Current|Noncurrent)?$')
+NAMES_FINANCE_LEASE = re.compile(r'(?i)\b(financ\w*|capital)\b')
+OPERATING_AS_FINANCE = 'operating_lease_element_labelled_finance'
+
+
+def operating_element_lines(region, vals, period):
+    """{line number: 'operating' or 'unknown'} for the lines on the us-gaap operating lease liability element whose label names a
+    finance or capital lease. One rule for the class: the filing's own facts decide, never the label.
+    operating: the filing states a finance lease total the line is not part of (QLYS: total 858 beside a 6,826 line), or its
+    operating right-of-use asset equals the sum of the operating element lines (STERIS 155.2 = 35.8 + 119.6 million).
+    finance: the line is part of the stated finance lease total. unknown: neither is stated, and the column is held."""
+    ops = [l for l in region if not l['custom'] and OPERATING_LEASE_ELEMENT.match(l['tag']) and l['val']]
+    named = [l for l in ops if NAMES_FINANCE_LEASE.search(l['lb'])]
+    if not named:
+        return {}
+    fact = {x[0]: D(x[3]) for x in (r.split('|') for r in ((vals or {}).get('vals') or '').split('~')) if len(x) == 4 and x[2] == period}
+    total = fact.get('FinanceLeaseLiability')
+    on_face = sum((l['val'] for l in region if l['tag'].startswith('FinanceLeaseLiabilit') and l['val']), D(0))
+    rou = fact.get('OperatingLeaseRightOfUseAsset')
+    rou_ties = bool(rou) and abs(rou - sum(l['val'] for l in ops)) <= rou / 50
+    out = {}
+    for l in named:
+        if total is not None and on_face + l['val'] == total:
+            continue
+        out[l['ln']] = 'operating' if total is not None or rou_ties else 'unknown'
+    return out
+
+
+PV_MINIMUM_PAYMENTS = 'CapitalLeasesFutureMinimumPaymentsPresentValueOfNetMinimumPayments'
+LEASE_TOTAL_NOT_STATED = 'finance_lease_total_not_stated'   # doc 02 finance lease row (c)
 LOANS_PAYABLE_LB = re.compile(r'(?i)\bloans? payable\b')
+# a loan that pays insurance premiums is a borrowing (TGL 'Insurance loan' 38,371 thousand)
+PREMIUM_LOAN_LB = re.compile(r'(?i)\b(insurance (premium )?(finance |financing )?loans?|premium finance (loans?|notes?)|insurance premium financing)\b(?!.*receivable)')
 # 'Debt and other liabilities of CIP' (IVZ FY2024/25): only the debt part is IN, from the note's split for the same filing and date;
 # the whole line is never claimed; unsplit is held cip_combined_line_unsplit (doc 02, Dhairya ruling 2026-12-26).
 CIP_COMBINED_LB = re.compile(r'(?i)\bdebt\b[^,;]*\band other liabilit\w*[^,;]*\b(CIPs?\b|consolidated investment|consolidated variable|VIEs?\b|variable[- ]interest)')
@@ -613,7 +838,10 @@ def run(filings, vals, flloc):
         # utilities print a CAPITALIZATION section (equity, then long-term debt) before current liabilities (NEE): a standard
         # debt-role element after the first equity line is still debt; custom lines there are not taken (equity labels)
         region += [l for l in lines if l['ln'] >= e_ln and DEBT.match(l['tag']) and (not l['custom'] or LOANS_PAYABLE_LB.search(l['lb']))]
-        cand = []; cip_lines = []; holder_lines = []; payables = []; header = ''; vie_section = set(); unknown_od = []; unread = []; od_payable = overdraft_in_payables(face(L, 'CF'))
+        op_element = operating_element_lines(region, V.get(f['a']), f['p'])
+        unproven_lease = {l['ln'] for l in region if op_element.get(l['ln']) == 'unknown'}
+        region = [l for l in region if op_element.get(l['ln']) != 'operating']
+        cand = []; cip_lines = []; holder_lines = []; payables = []; header = ''; vie_section = set(); unknown_od = []; unread_place = []; main_skips = set(); od_payable = overdraft_in_payables(face(L, 'CF'))
         for l in region:
             if l['tag'].endswith('Abstract'): header = l['lb']
             elif l['val'] is None and not l['custom']: pass
@@ -650,6 +878,8 @@ def run(filings, vals, flloc):
                     cand.append((l, f"custom line, payable to holders of notes, inside the filer's debt calculation ('{l['lb']}')"))
                 else:
                     holder_lines.append(l)
+            elif l['custom'] and PREMIUM_LOAN_LB.search(l['lb']):
+                cand.append((l, f"custom line, an insurance premium finance loan ('{l['lb']}')"))
             elif l['custom'] and custom_convertible(l):
                 cand.append((l, 'custom line, convertible notes'))
             elif a_ln < l['ln'] < e_ln and l['custom'] and custom_facility(l):
@@ -658,6 +888,9 @@ def run(filings, vals, flloc):
                 cand.append((l, f"X239: note or loan of a related party ('{l['lb']}')"))
             elif FIN_OBL_LB.search(NOTE_REF_LB.sub(' ', l['lb'])) and not NOT_FIN_OBL_LB.search(l['lb']) and l['val'] is not None:
                 cand.append((l, f"D24: face liability line labelled as a finance/capital lease or financing obligation ('{l['lb']}')"))
+            elif failed_sale_financing(l['lb']) and l['val'] is not None:
+                cand.append((l, f"X270: a sale accounted for as a financing: financing liability ('{l['lb']}')"))
+                main_skips.add(f"BS R{l['rep']}:{l['ln']}")
             elif a_ln < l['ln'] < e_ln and l['val'] is not None and face_borrowing(l):
                 cand.append((l, f"{BY_LABEL} ('{l['lb']}')"))
             elif a_ln < l['ln'] < e_ln and l['val'] is not None and rollup_borrowing(l):
@@ -667,11 +900,22 @@ def run(filings, vals, flloc):
         for l in region:
             if (a_ln < l['ln'] < liab_ln and structural_borrowing(l) and l not in cip_lines and l not in payables and l not in holder_lines
                     and l not in unknown_od and l['ln'] not in {x['ln'] for x, _ in cand}):
-                printed = PRINTED_CAPTION.get((f['a'], l['tag']))
-                if printed is None:
-                    unread.append(l)
-                elif borrowing_caption(printed):
-                    cand.append((l, f"{BY_PLACE} ('{printed}')"))
+                row = printed_row(f['a'], l['tag'], l['lb'], l['val'])
+                if row is None:
+                    unread_place.append(l)   # main holds the column for such a line
+                else:
+                    cand.append((l, f"{BY_PLACE} ('{row['printed_caption']}')"))
+                    if not borrowing_caption(row['printed_caption']): main_skips.add(f"BS R{l['rep']}:{l['ln']}")
+        # X270 verify-2: a line the face PRINTS as a borrowing is claimed whatever its XBRL label says (Banner 'Advances from FHLB at
+        # fair value'). Only a read caption claims here; main does not make this claim
+        for l in region:
+            if (a_ln < l['ln'] < liab_ln and l['val'] is not None and l['prole'] != 'totalLabel' and not l['tag'].endswith(('Abstract', 'Member'))
+                    and not REPO.match(l['tag']) and l not in cip_lines and l not in payables and l not in holder_lines and l not in unknown_od
+                    and l['ln'] not in {x['ln'] for x, _ in cand}):
+                row = printed_row(f['a'], l['tag'], l['lb'], l['val'])
+                if row and borrowing_caption(AT_FAIR_VALUE.sub('', row['printed_caption'])):
+                    cand.append((l, f"{BY_PLACE} ('{row['printed_caption']}')"))
+                    main_skips.add(f"BS R{l['rep']}:{l['ln']}")
         for l in region:
             if (a_ln < l['ln'] < liab_ln and not l['tag'].endswith(('Abstract', 'Member')) and vie_debt(l['lb'])
                     and l not in cip_lines and not REPO.match(l['tag']) and l['tag'] not in {x['tag'] for x, _ in cand}):
@@ -908,6 +1152,11 @@ def run(filings, vals, flloc):
                 if cl is None and any(t in vv[col] or t in cap_und for t in ('CapitalLeaseObligationsCurrent', 'CapitalLeaseObligationsNoncurrent')):
                     cl = sum((vv[col].get(t, cap_und.get(t, D(0))) for t in ('CapitalLeaseObligationsCurrent', 'CapitalLeaseObligationsNoncurrent')), D(0))
                 pars = set().union(*[lease_parent.get(t, set()) for t in ('CapitalLeaseObligations', 'CapitalLeaseObligationsCurrent', 'CapitalLeaseObligationsNoncurrent')])
+                stated_outside = (f['a'], 'CapitalLeaseObligations') in LEASE_TEXT
+                if cl is None and stated_outside:   # the note states the total only as the present value of the minimum payments (CLF)
+                    cl = vv[col].get(PV_MINIMUM_PAYMENTS)
+                    if cl is None and vv[col].get('CapitalLeasedAssetsGross'):
+                        flags.append(LEASE_TOTAL_NOT_STATED)
                 # the elements the figure is cited under: the present-value parts when both are tagged or when the
                 # figure is their sum (no CapitalLeaseObligations total in the column), else the total. NVDA FY2018:
                 # only CapitalLeaseObligationsCurrent 5 is tagged; citing it as CapitalLeaseObligations named a fact
@@ -915,6 +1164,7 @@ def run(filings, vals, flloc):
                 cl_parts = (['CapitalLeaseObligationsCurrent', 'CapitalLeaseObligationsNoncurrent'] if both else
                             [] if (vv[col].get('CapitalLeaseObligations') or cap_und.get('CapitalLeaseObligations')) else
                             [t for t in ('CapitalLeaseObligationsCurrent', 'CapitalLeaseObligationsNoncurrent') if t in vv[col] or t in cap_und])
+                if stated_outside and cl is not None and cl == vv[col].get(PV_MINIMUM_PAYMENTS) and not cl_parts: cl_parts = [PV_MINIMUM_PAYMENTS]
                 if cap_loc:
                     # one figure per location member: Current + Noncurrent when tagged, else the total; duplicates once
                     bym = {}
@@ -955,6 +1205,13 @@ def run(filings, vals, flloc):
                         # no location evidence: TMUS, WFC, CVS and DIS keep capital leases inside their debt-note
                         # totals, so absence is not evidence for capital leases; a reader decides (D23 needs an exact tie)
                         flags.append(f'READER CHECK: capital lease {cl} in a note with no location member, calc arc, lease-named debt line or exact debt-note tie: not added')
+            if any(n[2] == f"BS R{l['rep']}:{l['ln']}" for n in nodes for l in region if l['ln'] in unproven_lease):
+                flags.append(OPERATING_AS_FINANCE)
+            if OPERATING_AS_FINANCE in flags or LEASE_TOTAL_NOT_STATED in flags:
+                out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
+                                tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='',
+                                value='', flags='; '.join(flags), fl_loc=loc or ''))
+                continue
             nodes += slb_current(nodes, (LEASES.get(f['a']) or {}), col)
             # Dhairya 2026-11-16 (AMZN): (a) the current portion of long-term debt is debt wherever it is printed: a claim of the
             # noncurrent element with no current debt part takes the note's LongTermDebtCurrent (AMZN prints it inside 'Accrued expenses
@@ -1004,7 +1261,7 @@ def run(filings, vals, flloc):
                 # (repos are never debt, D05, but a zero next to secured funding stays held: NBHC)
                 repo = any(REPO.match(l['tag']) and value_at(l) for l in region)
                 # nor beside a liability line that names borrowing and prints a figure no rule claimed (MannKind 'Midcap credit facility')
-                unclaimed = any(value_at(l) and BORROWING_WORD_LB.search(l['lb']) for l in region
+                unclaimed = any(value_at(l) and DASH_BLOCKING_WORD_LB.search(NOTE_REF_LB.sub(' ', l['lb'])) for l in region
                                 if a_ln < l['ln'] < liab_ln and l['ln'] not in considered and not l['tag'].endswith(('Abstract', 'Member')))
                 printed_dash = not repo and not unclaimed and all((f['a'], col, l['tag']) in PRINTED_DASH and not any(v for _, _, v in dimensioned.get((l['tag'], col), ()))
                                                 for l, _ in dashes)
@@ -1052,6 +1309,7 @@ def run(filings, vals, flloc):
             else:
                 royal_lines = []
             with_facility = set()   # this column only: `considered` is the filing's
+            face_line_labels = {f"BS R{l['rep']}:{l['ln']}": l['lb'] for l in lines}
             if any(FACILITY_WHY in why for _, _, _, why in nodes):
                 # a facility balance never stands alone beside other printed borrowings (MannKind FY2020 'Paycheck Protection Program
                 # loan', FY2021 'Promissory notes'): every other borrowing line of the liabilities section is debt with it
@@ -1064,6 +1322,79 @@ def run(filings, vals, flloc):
                             and not NOT_BORROWING_TAG.search(l['tag']) and not REPO.match(l['tag']) and not AFFIL.match(l['tag'])):
                         nodes.append((l['tag'], v, f"BS R{l['rep']}:{l['ln']}", f"borrowing line beside the credit facility ('{l['lb']}')"))
                         with_facility.add(l['ln'])
+            if kind == 'comparative':   # a line the filing prints only for the earlier year (pre-842 'Lease financing obligation')
+                held_by = descendants(arcs, {t.split('[')[0] for t, *_ in nodes}, onbs)
+                for l in region:
+                    v = vv[col].get(l['tag'])
+                    if (l['val'] is None and v and a_ln < l['ln'] < e_ln and l['ln'] not in considered and l['tag'] not in held_by
+                            and l['prole'] != 'totalLabel' and not l['tag'].endswith(('Abstract', 'Member')) and not REPO.match(l['tag'])
+                            and l['tag'] not in {t for t, *_ in nodes} and comparative_only_debt(f['a'], l, v)):
+                        nodes = nodes + [(l['tag'], v, f"BS R{l['rep']}:{l['ln']}", f"X270: a debt line the filing prints for the earlier year only ('{l['lb']}')")]
+                        main_skips.add(f"BS R{l['rep']}:{l['ln']}")
+                        with_facility.add(l['ln'])   # claimed here, so not an unclaimed borrowing below
+            # a member-only line whose figure a claimed consolidated line already holds is counted there (Corebridge: the debt total
+            # 12,392 includes the 1,938 of consolidated investment entities printed beside it)
+            inside_total = parts_inside_totals(nodes, f.get('facts') or '', col)
+            if inside_total:
+                note_badge += [face_line_labels.get(loc_, t) for t, _, loc_, _ in inside_total]
+                nodes = [n for n in nodes if n not in inside_total]
+            lease = lease_note_total(nodes, [l for l in region if a_ln < l['ln'] < e_ln], f['a'], vv[col].get('FinanceLeaseLiability'),
+                                     lambda l: l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag']))
+            if lease:
+                nodes, covered = lease
+                with_facility |= covered   # the lease lines are inside the note's total: not unclaimed borrowings
+                note_badge.append('finance lease total from the lease note')
+            # a loan inside a line that is not captioned as borrowing (Dhairya 2026-12-27): the note's reading decides, not the caption
+            by_main = {n[2] for n in nodes if n[2] not in main_skips and '[' not in n[0]}
+            inside_lines = {f"BS R{l['rep']}:{l['ln']}": l for l in region if a_ln < l['ln'] < e_ln and not l['tag'].endswith(('Abstract', 'Member'))
+                            and (v := l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag']))
+                            and (related_payable(l) or ACQUISITION_PAYABLE.search(l['lb']) or (f['a'], col, l['tag']) in PAYABLES_LOANS
+                                 or (f"BS R{l['rep']}:{l['ln']}" in by_main and nonborrowing_caption(f['a'], l, v)))}
+            claimed_inside = {n[2]: n for n in nodes if n[2] in inside_lines}
+            nodes = [n for n in nodes if n[2] not in inside_lines]
+            by_segment = {t.split('[')[0] for t, *_ in nodes if any('BusinessSegments=' in seg for _, seg, _ in dimensioned.get((t.split('[')[0], col), ()))}
+            gated, unread, unsaid, interbank = face_gate(nodes, f['a'], {l['tag']: l['lb'] for l in lines}, by_segment, kind)
+            # Dhairya 2026-12-27: until a filing's captions are read the column serves as main does. It holds only when a caption
+            # that was read makes the claim depart from main's and another line of the column is unread
+            on_main = [n for n in nodes if n[2] not in main_skips]   # main claims a line by place only on its borrowing caption
+            skipped = {n[0].split('[')[0] for n in nodes if n[2] in main_skips}
+            if unread and (interbank or any(t not in skipped for t, _ in unsaid) or [id(n) for n in gated if n[2] not in main_skips] != [id(n) for n in on_main]
+                           or any(n[2] in main_skips for n in gated)):
+                out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
+                                tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}' + (': printed caption not read]' if t.split('[')[0] in unread else ']') for t, v, loc_, why in nodes),
+                                r_pages='', value='', flags='caption_unread', fl_loc=loc or ''))
+                continue
+            if unsaid:
+                out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
+                                tags='+'.join(t for t, _ in unsaid), parts='; '.join(f"{t}: printed '{c}'" for t, c in unsaid),
+                                r_pages='', value='', flags='face_caption_unclear: ' + ' | '.join(c.replace(';', ',') for _, c in unsaid), fl_loc=loc or ''))
+                continue
+            nodes = gated
+            stated = [n for n in nodes if INTERBANK_LINES.get((f['a'], col, n[0])) == n[1]]
+            nodes = [n for n in nodes if n not in stated]
+            interbank += stated
+            # the filing states overnight interbank borrowing as a PART of a claimed line (BSRR 'Other borrowings' holds 130.0 million
+            # of fed funds, itemized in the MD&A): the part is taken out (D05)
+            interbank_part = [(t, -INTERBANK_LINES[f['a'], col, t], loc_, f"{EXCLUDED['fed']} inside the line, as the filing states")
+                              for t, v, loc_, _ in nodes if 0 < INTERBANK_LINES.get((f['a'], col, t), D(0)) < v]
+            unsplit = []
+            for loc_, l in inside_lines.items():
+                reading = PAYABLES_LOANS.get((f['a'], col, l['tag']))
+                with_facility.add(l['ln'])
+                verdict = reading and loan_verdict(reading, l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag']))
+                if reading is None:   # not read: as the prior path has it, and listed
+                    if loc_ in claimed_inside and loc_ not in main_skips: nodes.append(claimed_inside[loc_])
+                    flags.append('nonborrowing_line_note_unread: ' + l['lb'].replace(';', ','))
+                elif verdict == 'loan':
+                    nodes.append((l['tag'], D(reading['amount']), 'NOTE', f"a loan inside '{l['lb']}': {reading['cite']}".replace(';', ',')))
+                    note_badge.append(reading['wording'])
+                elif verdict == 'unsplit':
+                    unsplit.append(l['lb'])
+            if unsplit:
+                out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
+                                tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
+                                flags='; '.join(flags + ['borrowing_inside_nonborrowing_line_unsplit: ' + ' | '.join(x.replace(';', ',') for x in unsplit)]), fl_loc=loc or ''))
+                continue
             total = sum((v for _, v, *_ in nodes), D(0))
             face_lb = {f"BS R{l['rep']}:{l['ln']}": l['lb'] for l, _ in cand}
             vie_locs = {f"BS R{l['rep']}:{l['ln']}" for l, _ in cand if l['ln'] in vie_section}
@@ -1093,10 +1424,12 @@ def run(filings, vals, flloc):
                 why_left = 'unclaimed_debt_line_without_face_value'
             if not left and any(SALE_WHY in why for _, _, _, why in nodes):
                 left, why_left = debt_lines_left_out(left_lines, value_of, nodes, hidden, parents), 'debt_incomplete_beside_royalty_sale'
+            if not left:
+                left, why_left = unclaimed_borrowing_captions(left_lines, value_of, f['a']), 'unclaimed_borrowing_caption'
             if left:
                 out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
                                 tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
-                                flags='; '.join(flags + [why_left + ': ' + ' | '.join(left)]), fl_loc=loc or ''))
+                                flags='; '.join(flags + [why_left + ': ' + ' | '.join(x.replace(';', ',') for x in left)]), fl_loc=loc or ''))
                 continue
             # a claimed debt line with no value and no member parts is never dropped: the column is held (IONS FY2025 convertible notes
             # 1,319,325 thousand on an extract without `dims`)
@@ -1111,7 +1444,7 @@ def run(filings, vals, flloc):
                                 tags='+'.join(l['tag'] for l in unsure), parts='; '.join(f"{l['tag']} [BS R{l['rep']}:{l['ln']} '{l['lb']}': bank or book overdraft not stated]" for l in unsure),
                                 r_pages='', value='', flags='overdraft_type_unknown', fl_loc=loc or ''))
                 continue
-            unsure = [l for l in unread if value_at(l)]
+            unsure = [l for l in unread_place if value_at(l)]
             if unsure:
                 out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
                                 tags='+'.join(l['tag'] for l in unsure), parts='; '.join(f"{l['tag']} [BS R{l['rep']}:{l['ln']} XBRL label '{l['lb']}': printed caption not read]" for l in unsure),
@@ -1123,16 +1456,17 @@ def run(filings, vals, flloc):
                                 r_pages='', value='', flags='debt_incl_repos (ruling 2026-11-14 d)', fl_loc=loc or ''))
                 continue
             less, unclear = repo_parts(dimensioned, nodes, col, f['a'])
+            less += interbank_part
             if unclear:
                 out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
                                 tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
                                 flags='; '.join(flags + ['repos_inside_line_without_one_amount: ' + ' | '.join(unclear)]), fl_loc=loc or ''))
                 continue
-            if less:
+            if less or interbank:
                 nodes += less
                 total = sum((v for _, v, *_ in nodes), D(0))
                 named = [x for x in flags if x.startswith('perimeter:includes ')]
-                out_ = ' and '.join(w for w in EXCLUDED.values() if any(why.startswith(w) for *_, why in less))
+                out_ = ' and '.join(w for w in EXCLUDED.values() if any(why.startswith(w) for *_, why in less) or (w == EXCLUDED['fed'] and interbank))
                 flags = [x for x in flags if x not in named] + [REPO_NET_BADGE + out_ + ')' + (' and includes ' + named[0][len('perimeter:includes '):] if named else '')]
             out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col,
                             status=('component_sum' if len(nodes) > 1 or seg_columns else 'mapped') if nodes else 'not_presented',
@@ -1204,11 +1538,23 @@ def members_complete_liabilities(section, value_of, facts, presented, total, col
 # X270 (Ameriprise 'Short-term borrowings' holds $50M of repos; Peoples Bancorp the same): repos and fed funds purchased are never
 # debt (D05), also when only the debt note itemizes them inside a face borrowings line. The line less that component is served.
 REPO_NET_BADGE = 'derived:printed_debt_lines-repurchase_agreements (excludes '   # + what was taken out + ')'
-EXCLUDED = {'repo': 'repurchase agreements', 'fed': 'federal funds purchased'}   # Dhairya: fed funds are OUT like repos (D05)
+EXCLUDED = {'repo': 'repurchase agreements', 'fed': 'overnight interbank borrowings'}   # Dhairya: fed funds are OUT like repos (D05)
 REPO_MEMBER = re.compile(r'^(SecuritiesSoldUnderAgreementsToRepurchase\w*|SecuritiesSoldUnderRepurchaseAgreements|FinancialAssetsSoldUnderAgreementsToRepurchase|'
                          r'FinancialAssetsSoldUnderAgreementToRepurchase|RepurchaseAgreements?(Retail|Wholesale|Customer)?)$')   # warehouse repo lines are loans
 FEDFUNDS_MEMBER = re.compile(r'^FederalFundsPurchased\w*$')
 DEBT_TYPE_AXES = ('ShortTermDebtType', 'DebtInstrument')
+
+
+def _absent_components():
+    """{(accession, period_end, tag): amount} of a negative 'other' column of a borrowings breakdown where the same filing prints a
+    zero, or no, year-end balance for every excluded component it could hold (rules/absent_excluded_components.csv, each quoted)."""
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'absent_excluded_components.csv')
+    if not os.path.exists(p): return {}
+    with open(p) as fh:
+        return {(r['accession'], r['period_end'], r['tag']): D(r['amount']) for r in csv.DictReader(fh)}
+
+
+ABSENT_COMPONENTS = _absent_components()
 
 
 def repo_parts(dimensioned, nodes, col, accession):
@@ -1243,6 +1589,11 @@ def repo_parts(dimensioned, nodes, col, accession):
             unclear.append(t); continue
         # a balance cannot be negative: Peoples' 'Other (a)' prints (4) for fed funds, discount window advances AND debt issuance
         # costs, and the note splits none of it, so what is fed funds is not stated (PEBO FY2018)
+        # Dhairya 2026-12-27: an 'other' column is left in the line only when the excluded components are printed as zero (or not at
+        # all) at that date; then it is issuance cost alone (PEBO FY2018)
+        negative = [(k, x) for k, x in answers[0] if x < 0]
+        if negative and all(kind(d) == 'fed' and ABSENT_COMPONENTS.get((accession, col, base)) == x for d, x in negative):
+            answers[0] = {key: pairs for key, pairs in answers[0].items() if key[1] >= 0}
         if any(x < 0 for _, x in answers[0]):
             unclear.append(f'{t} (the column taken out prints a negative balance: it mixes other items and its fed funds amount is not stated)'); continue
         for (debt, x), pairs in sorted(answers[0].items()):
@@ -1265,8 +1616,89 @@ def borrowing_caption(caption):
     return bool(STRUCT_BORROWING_LB.match(lb))
 
 
+AT_FAIR_VALUE = re.compile(r'(?i),? at (estimated )?fair value')
+# printed captions that carry a borrowing word on a line that is not the filer's debt
+NOT_UNCLAIMED_PRINT = re.compile(r'(?i)customer|deposit|royalt|operating|supplier|client|securities|repurchase|overdraft|participations? sold')   # overdrafts have their own rule; ARI participations sold are not counted
+
+
+NOTE_NUMBER = re.compile(r'(?i)\bnotes? \d+\b')   # 'Asset retirement obligation  Note 8' is not a note payable
+
+
+def unclaimed_borrowing_captions(left_lines, value_of, accession):
+    """The printed captions of liabilities-section lines that say borrowing, carry a figure and that no rule claimed. A borrowing
+    line is never silently dropped: the column holds (Dhairya 2026-12-27). A line with no read caption is as on main."""
+    out = []
+    for l in left_lines:
+        v = value_of(l)
+        if not v or l['prole'] == 'totalLabel' or l['tag'].endswith(('Abstract', 'Member')) or REPO.match(l['tag']):
+            continue
+        row = printed_row(accession, l['tag'], l['lb'], v)
+        if not row:
+            continue
+        caption = ' '.join(PARENS.sub(' ', NOTE_NUMBER.sub(' ', NOTE_REF_LB.sub(' ', row['printed_caption']))).split()).strip(' :,*')
+        if (printed_borrowing(caption, row.get('header') or '') and not printed_other(caption) and not INTERBANK_CAPTION.match(caption)
+                and not NOT_BORROWING_LB.search(caption) and not NOT_UNCLAIMED_PRINT.search(caption)):
+            out.append(row['printed_caption'])
+    return out
+
+
+def comparative_only_debt(accession, line, value):
+    """A line with a figure only in the earlier column that is debt: a finance lease or financing obligation by label, or a printed
+    borrowing caption."""
+    lb = NOTE_REF_LB.sub(' ', line['lb'])
+    if (FIN_OBL_LB.search(lb) and not NOT_FIN_OBL_LB.search(line['lb'])) or failed_sale_financing(line['lb']):
+        return True
+    row = printed_row(accession, line['tag'], line['lb'], value)
+    return bool(row and borrowing_caption(AT_FAIR_VALUE.sub('', row['printed_caption'])))
+
+
+def parts_inside_totals(nodes, facts, col):
+    """The member-only nodes on the consolidation axis whose figure is the same member's figure of a claimed consolidated line:
+    the undimensioned value includes every consolidated entity, so adding the member again counts it twice."""
+    members = {}
+    for r in facts.split('~'):
+        p = r.split('|')
+        if len(p) == 6 and p[1] == col and not p[3] and CONSOLIDATION_MEMBER.match(p[4]):
+            members[p[0], p[4].rstrip(';')] = D(p[5])
+    plain = [t for t, _, loc_, _ in nodes if '[' not in t]
+    out = []
+    for n in nodes:
+        t, v, _, _ = n
+        base, _, body = t.partition('[')
+        if body and any(members.get((other, body.rstrip(']'))) == v for other in plain if other != base):
+            out.append(n)
+    return out
+
+
+CONSOLIDATION_MEMBER = re.compile(r'^ConsolidatedEntities=\w+;?$')
+# one face line for operating and finance leases together
+MIXED_LEASE_PRINT = re.compile(r'(?i)^(current (portion|maturities) of )?lease (liabilities|liability|obligations)(,? (current( portion)?|net of current portion))?$')
+
+
+def lease_note_total(nodes, region, accession, stated, value_of):
+    """(nodes, line numbers covered) where the face prints finance leases only inside lines that also hold operating leases (Watsco
+    'Current portion of lease liabilities', 'Total long-term obligations'): debt is then the finance lease total the filing states.
+    None unless every claimed node is such a mixed line, a sum of the lease lines, or a finance lease line."""
+    def mixed(n):
+        row = printed_row(accession, n[0], n[0], n[1])
+        return bool(row and MIXED_LEASE_PRINT.match(' '.join(PARENS.sub(' ', NOTE_REF_LB.sub(' ', row['printed_caption'])).split()).strip(' :,*')))
+
+    if not any(mixed(n) for n in nodes if '[' not in n[0]):
+        return None
+    operating = [l for l in region if l['tag'].startswith('OperatingLeaseLiabilit') and value_of(l)]
+    finance = [l for l in region if l['tag'].startswith('FinanceLeaseLiabilit')]
+    if stated is None or not operating:
+        return None
+    lease_sum = sum(value_of(l) for l in operating) + sum(value_of(l) or D(0) for l in finance)
+    if not all(mixed(n) or n[1] == lease_sum or n[0].startswith('FinanceLeaseLiabilit') for n in nodes):
+        return None
+    covered = {l['ln'] for l in operating + finance}
+    why = 'X270: the face prints finance leases inside lines that also hold operating leases; the finance lease total the filing states'
+    return [('FinanceLeaseLiability', stated, 'NOTE', why)], covered
+
+
 def structural_borrowing(l):
-    """A line whose XBRL label names a borrowing: the lines whose PRINTED caption is then read; the label alone claims nothing."""
+    """A line whose XBRL label names a borrowing; like every face claim it counts only by its printed caption (face_gate)."""
     return bool(borrowing_caption(l['lb']) and l['val'] is not None and l['prole'] != 'totalLabel'
                 and not l['tag'].endswith(('Abstract', 'Member')) and not REPO.match(l['tag']))
 
