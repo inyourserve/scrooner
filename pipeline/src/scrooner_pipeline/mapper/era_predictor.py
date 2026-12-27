@@ -176,19 +176,22 @@ def no_filing_rows(
     cik: str,
     *,
     floor: date = era_extend.FLOOR,
+    before: date | None = None,
 ) -> list[dict]:
     """A company with no 10-K in the data window before its listing: every uncovered year of every template data
-    point is a reasoned blank, reason no_public_filing_for_period (the caller names the CIKs). Pure."""
+    point is a reasoned blank, reason no_public_filing_for_period (the caller names the CIKs). `before`: the reason
+    stops there (later periods have stored predecessor filings, onboarding/no_filing). Pure."""
     out: list[dict] = []
     for d in docrows:
-        if d.era_from <= floor:
+        end = min(d.era_from, before or d.era_from)
+        if end <= floor:
             continue
         pd = replace(d, status="not_presented", parts=(), base_era=None, era_from=floor)
         (row,) = dl.table_rows(pd, cid, cik, concept_statement)
         out.append(
             {
                 **row,
-                "era_to": d.era_from - timedelta(days=1),
+                "era_to": end - timedelta(days=1),
                 "rule_id": era_extend.EXT_RULE_ID,
                 "decided_by": "era_extend",
                 "reason": "no 10-K was filed for the period (the company was not yet public)",

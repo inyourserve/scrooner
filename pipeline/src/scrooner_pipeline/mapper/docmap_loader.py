@@ -942,6 +942,15 @@ select * from analytics.company_tag_map where company_id = any(%s)
 """
 
 
+def parse_no_filing(ciks: set[str] | None) -> dict[str, date | None]:
+    """`CIK` or `CIK:YYYY-MM-DD` -> {10-digit CIK: day the no-filing reason stops before, None for no limit}."""
+    out: dict[str, date | None] = {}
+    for item in ciks or set():
+        cik, _, before = item.partition(":")
+        out[cik.zfill(10)] = date.fromisoformat(before) if before else None
+    return out
+
+
 def companies_by_ticker(conn: psycopg.Connection) -> dict[str, set[tuple[int, str]]]:
     """Upper-case ticker -> {(company id, cik)} from the primary ticker and every listing."""
     by_ticker: dict[str, set[tuple[int, str]]] = defaultdict(set)
@@ -1119,14 +1128,16 @@ def load(
     become era_extend@1 / tag_expert_predictor CANDIDATE slices (era_guard.hold_unproven decides them after the cell
     proof). predictor_concepts (base names, e.g. total_debt, interest_expense) reloads only those concepts: only their
     predictor and guard rows are replaced. no_filing_ciks: companies with no 10-K before their listing: the uncovered
-    years are reasoned blanks no_public_filing_for_period.
+    years are reasoned blanks no_public_filing_for_period. `CIK:YYYY-MM-DD` limits those blanks to before that day
+    (predecessor filings are stored from there on): extension and predictor work as for any company.
     fixes: directory of reader fix files (<TICKER>-fixes-<date>.csv, one row per cell): each overrides the docmap, era
     extension, predictor and library rows of that one data point for that one fiscal year (the rows are split around it,
     the other years stay); rule company_tag_map.docmap_fix@1, decided_by reader_fix."""
     from scrooner_pipeline.mapper import era_predictor
 
     preds = era_predictor.read_predictions(predictor_eras) if predictor_eras else {}
-    no_filing = {c.zfill(10) for c in (no_filing_ciks or set())}
+    no_filing = parse_no_filing(no_filing_ciks)
+    never_filed = {c for c, before in no_filing.items() if before is None}
     files = latest_docmaps(paths)
     with conn.cursor() as cur:
         cur.execute("select name, id, statement from analytics.canonical_concept")
@@ -1323,7 +1334,7 @@ def load(
         # comparative-column extension: a year no row covers takes the next 10-K's prior-year column when that 10-K
         # prints the same tag(s) as the nearest covered year (predictor/guard rows are not evidence and do not cover)
         comp: list[dict] = []
-        if extend_eras and cik not in no_filing:
+        if extend_eras and cik not in never_filed:
             comp = comparative_rows(
                 conn,
                 cid,
@@ -1354,11 +1365,13 @@ def load(
         if preds or cik in no_filing:
             ticker = rows[0].ticker if rows else ""
             try:
+                reasons = []
                 if cik in no_filing:
-                    raw = era_predictor.no_filing_rows(
-                        rows, concept_statement, cid, cik
+                    reasons = era_predictor.no_filing_rows(
+                        rows, concept_statement, cid, cik, before=no_filing[cik]
                     )
-                else:
+                raw = []
+                if preds and cik not in never_filed:
                     raw, prejects = era_predictor.candidates(
                         ticker,
                         preds.get(ticker, {}),
@@ -1370,6 +1383,18 @@ def load(
                         concepts=predictor_concepts,
                     )
                     stats["rejects"] += prejects
+                # a reason row wins its years over a candidate
+                raw = reasons + [
+                    t
+                    for t in raw
+                    if not any(
+                        t.get("canonical_concept_id") == n.get("canonical_concept_id")
+                        and t.get("parent_concept_id") == n.get("parent_concept_id")
+                        and t["era_from"] <= (n["era_to"] or date.max)
+                        and n["era_from"] <= (t["era_to"] or date.max)
+                        for n in reasons
+                    )
+                ]
                 pnew = [normalize(t, {}, concept_ids, RULE_ID, warnings) for t in raw]
             except (ValueError, TypeError) as exc:
                 stats["blocked"][cik] = str(exc)
