@@ -15,6 +15,7 @@ import csv
 from collections.abc import Sequence
 from pathlib import Path
 
+from scrooner_pipeline.common.hidden_reason import hidden_reason
 from scrooner_pipeline.certification.exception_queue import (
     NOT_QUARTER_CELL_SQL,
     ROOT,
@@ -75,7 +76,8 @@ def _class(display: str, badge: str, family: str, evidence: str, verdict: str) -
 
 def _reason_code(display: str, hide_class: str, evidence: str) -> str:
     if display in (t100.HIDDEN_ROW, t100.HIDDEN_YEAR):
-        return hide_class
+        # the row's own reason: both currency reasons share one hide class
+        return hidden_reason(hide_class, evidence)[0]
     head = evidence.split(": ", 1)[0]
     kind, _, code = head.partition(":")
     return code if kind in _CLASS_BY_KIND else ""

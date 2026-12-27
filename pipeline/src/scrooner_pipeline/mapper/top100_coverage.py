@@ -3829,9 +3829,7 @@ CURRENCY_HIDE_COLS = {
 
 def currency_hide_counts(rows: Collection[Mapping[str, Any]]) -> dict[str, int]:
     """Hidden annual cells per currency-hide reason (reason_code, never hide_class). Pure."""
-    held = Counter(
-        r.get("reason_code") for r in rows if r.get("display") == HIDDEN_ROW
-    )
+    held = Counter(r.get("reason_code") for r in rows if r.get("display") == HIDDEN_ROW)
     return {col: held[reason] for col, reason in CURRENCY_HIDE_COLS.items()}
 
 

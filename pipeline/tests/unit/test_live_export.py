@@ -170,3 +170,29 @@ def test_a_run_without_export_rows_keeps_the_previous_export_hits():
         ("P08", "previous:export")
     ]
     assert pd.run([], [], previous=[old]) == []  # an export with no hit clears it
+
+
+def test_a_hidden_currency_row_is_exported_under_its_own_reason(db):
+    from scrooner_pipeline.common import reporting_currency as rc
+
+    ids = []
+    for cik, ticker, evidence in (
+        ("0000000008", "UNV", rc.UNVERIFIED_LABEL),
+        ("0000000009", "CAD", f"{rc.NON_USD_LABEL}: CAD"),
+    ):
+        cid = db.execute(
+            "insert into core.company (cik, company_name, primary_ticker) values (%s, %s, %s) returning id",
+            (cik, ticker, ticker),
+        ).fetchone()[0]
+        ids.append(cid)
+        db.execute(
+            "insert into analytics.cell_display_state (company_id, data_point, period_end, grain, display, hide_class,"
+            " evidence) values (%s,'revenue','2020-12-31','FY','HIDDEN_ROW','non_usd_reporting',%s)",
+            (cid, evidence),
+        )
+    db.commit()
+    got = {r["ticker"]: (r["reason_code"], r["reason"]) for r in le.live_rows(db, ids)}
+    assert got == {
+        "UNV": (rc.UNVERIFIED_REASON, rc.UNVERIFIED_LABEL),
+        "CAD": (rc.NON_USD_REASON, f"{rc.NON_USD_LABEL}: CAD"),
+    }
