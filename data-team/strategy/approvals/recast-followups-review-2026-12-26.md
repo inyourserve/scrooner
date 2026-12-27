@@ -96,3 +96,13 @@ Condition before serve: quarters and Q4 are untested. Filing-check 5 quarter or 
 It serves only through the single recast gate (FSN 5-cell sample, then the drain).
 
 Verdict: PASS for merge.
+
+### Tie-tolerance quarter condition: MET (approver, 2026-12-27)
+
+The verifier ran both heads' production calculate path read-only, capturing rows before any write: fef5762fb (merged as 553488826) vs main 746166239 (`.runs/2026-12-27-recast-tie-quarter-verify.md`, local).
+- Scope: the 87 change-list companies plus 400 random ones (seed 20261227), 15,372 quarter and Q4 net_change_in_cash cells. 0 differ.
+- Control: the same harness finds exactly verify-2's 11 differing FY cells with the same values, so it does see the branch's changes. DBMM FY2016 is incomplete on both heads.
+
+The condition asked for quarter cells the change moves. It moves none in the companies where every FY difference lies, so the condition is met; there was nothing wrong to find. The full 5,114-company run is not required.
+
+Side issue on both heads (existing, not this change): SYNA Q4 FY2026 serves 37.7M ex-FX with the "excludes FX effect" badge, while FY less 9M is 38.1M FX-inclusive. The badge keeps it truthful, but the quarters do not sum to the FY on one basis. Routed to roll-extensions.
