@@ -144,7 +144,9 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # (legacy_version 0: the rule-scoped re-prove selects exactly the segment claims).
 # 2026-12-26 (merge of main into the total_debt classes branch): main's tree (temporary equity, X244/X252, note_only_debt) plus
 # that branch's SEGMENT_AXES constant and segment_parts_tie call in _prove_cell; same floor, no rule version changed by the merge.
-PINNED_HASH = "a5fa9b14298d33bbd4ac0ee9d8758bdf88898164d297c40c9460590353d803e2"
+# 2026-12-27 (X274): re-pinned at the same floor; prove.py gains the two call sites of the new rule revenue_caption
+# (legacy_version 0: only revenue cells are re-proved); a no-op for every other data point.
+PINNED_HASH = "9a0f68414497c63c7963b91c96bb5584520112b60d0545c1ade4e246c2696f15"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "face_label_count": (
@@ -190,6 +192,10 @@ RULE_PINS = {
     "component_part_not_presented": (
         1,
         "d82c18e71d271c08bf747ebdcaa6de1d0ccde3789e0c0c98e1b05c819ccaf9ce",
+    ),
+    "revenue_caption": (
+        1,
+        "441106d26d24bf321b93099e423906424faf4c4f6b208617deb053d5de272893",
     ),
     "role_label_fit": (
         1,
@@ -287,6 +293,7 @@ RULE_VERSIONS = {
     "quarter_from_ytd": 1,
     "computed_quarter_source": 1,
     "role_label_fit": 1,
+    "revenue_caption": 1,
     "independent_reading": 5,
     "claim": 1,
     "period_length": 1,

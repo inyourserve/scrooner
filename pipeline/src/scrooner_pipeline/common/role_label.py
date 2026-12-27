@@ -22,6 +22,27 @@ ROLES_CSV = (
 )
 
 
+# X274 (MPLX FY2017-21 'Income from operations' and MTD 'Gross profit' served as revenue): a caption that names a profit is
+# never revenue, whatever the element. Judged on the caption alone, because small filers tag a real 'Revenue' or 'Total
+# operating revenues' line GrossProfit (LUCD, NI). 'Total income' (funds) and 'Total operating income' (brokers) are kept.
+PROFIT_CAPTION = (
+    r"^(?!(total |net |gross |operating )*(revenues?|sales)\b)(?!.*\brevenues?\b)(?!total (operating )?income\b(?! before))"
+    r"(.*\b(income|earnings|profit|loss|margin)\b.*\b(before|from (continuing )?operations|from continuing|attributable to"
+    r"|allocated to|available to)\b"
+    r"|(consolidated )?net (income|loss|earnings|profit|decrease|increase)\b"
+    r"|(\w+ )?operating (income|profit|loss|earnings)\b(?!.*\bother\b)"
+    r"|gross (profit|margin)\b|(loss|losses)\b|from operations$"
+    r"|(equity in|equity loss|equity earnings)\b|.*\bequity (method )?investment"
+    r"|(limited|general) partner.*\binterest in\b|other comprehensive\b)"
+)
+
+
+def names_a_profit(label: str | None) -> bool:
+    """The caption names a profit (or another result), so the line is never revenue (X274). The resolver and the proof
+    both call this."""
+    return bool(re.search(PROFIT_CAPTION, norm_label(label)))
+
+
 def norm_label(label: str | None) -> str:
     """Same normalization as the resolver's (resolve_all.norm_label): parentheses out, lower case, letters, commas and & only."""
     s = re.sub(r"\(.*?\)", "", label or "").lower()

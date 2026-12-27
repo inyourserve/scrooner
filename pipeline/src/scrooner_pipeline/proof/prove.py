@@ -1911,7 +1911,7 @@ def _prove_cell(
             p.reason_text = f"every candidate {shown.data_point_name} line on the {stmt} is a component of another candidate"
         return p
     p.position_tag, p.fsn_line, p.fsn_label = line.tag, line.line, line.label
-    if _role_label_misfit(p, shown, line):
+    if _role_label_misfit(p, shown, line) or _revenue_is_a_profit_line(p, shown, line):
         return p
     if line.tag in shown.combined:
         p.verdict, p.reason_code = DISAGREE, "combined_line_shown_as_concept"
@@ -2097,6 +2097,23 @@ def _role_label_misfit(p: Any, shown: Shown, line: PreLine) -> bool:
     return True
 
 
+def _revenue_is_a_profit_line(p: Any, shown: Shown, line: PreLine) -> bool:
+    """X274 (rule revenue_caption): the line the revenue claim names is captioned as a profit (MPLX 'Income from operations').
+    The claim is the company's own map, so agreeing with it proves nothing; the filing's caption decides. The same function
+    the resolver calls (common/role_label.names_a_profit). Sets the DISAGREE verdict when it fires."""
+    if shown.data_point_name not in ("revenue_sanity_resolved", "revenue_resolved"):
+        return False
+    bad = role_label.names_a_profit(line.label)
+    p.checks["revenue_caption"] = {
+        "status": "fail" if bad else "pass",
+        "label": line.label,
+    }
+    if bad:
+        p.verdict, p.reason_code = DISAGREE, "revenue_is_a_profit_line"
+        p.reason_text = f"the filing captions the {line.tag} line '{line.label}': a profit, never revenue"
+    return bad
+
+
 def prove_quarter_from_ytd(
     shown: Shown,
     structure: FilingStructure,
@@ -2185,7 +2202,7 @@ def prove_derived(
             p.reason_text = "the standard line sits under a filer-extension total"
         return p
     p.position_tag, p.fsn_line, p.fsn_label = line.tag, line.line, line.label
-    if _role_label_misfit(p, shown, line):
+    if _role_label_misfit(p, shown, line) or _revenue_is_a_profit_line(p, shown, line):
         return p
     # 0114 allows slot_record / fsn_pre_calc / face_total: the inputs' line is located through the
     # filing's pre/calc structure; the derivation itself is recorded in checks["derivation"]

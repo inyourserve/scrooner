@@ -3481,6 +3481,8 @@ def derive_gross_profit(rows):
         if r['data_point'] != 'gross_profit' or r['status'] != 'not_presented' or (r.get('column') or 'own') != 'own': continue
         rev, cor = by.get((co(r), r['period_end'], 'revenue')), by.get((co(r), r['period_end'], 'cost_of_revenue'))
         if not (rev and cor and rev['status'] in ok_st and cor['status'] in ok_st and rev['value'] is not None and cor['value'] is not None): continue
+        ct = [t for t in (cor.get('tags') or '').split('+') if t]
+        if ct and all(_X151_DA.search(t) and 'Excluding' not in t for t in ct): continue   # X274: X151 rejects this cost of revenue later (MPLX: only its depreciation line)
         rc, cc = rev.get('column') or 'own', cor.get('column') or 'own'
         if rc == cc == 'own' and rev['accession'] == cor['accession'] == r['accession']:
             v = D(rev['value']) - D(cor['value']); src = None
@@ -3527,6 +3529,18 @@ def _label_rule():
     return registry.OTHER_BEYOND, registry.WITHIN
 OTHER_BEYOND, WITHIN = _label_rule()
 II_BEYOND_TAG = re.compile(r'^(InvestmentIncomeNet|InvestmentIncomeInterestAndDividend|InterestAndDividendIncome\w*|InvestmentIncomeNonoperating)$')
+def sales_lines_above(isf, ln, total):
+    """The revenue lines printed above 'Total revenues and other income' at line `ln` -> (lines with a value, whole). A line is
+    revenue by its caption or, for rent under a lease standard, by its element (MPLX 'Rental income' is
+    OperatingLeasesIncomeStatementLeaseRevenue). whole = no revenue line lacks a value, or the valued lines above add to the
+    total (X274: MPLX FY2023 served 636M, two lease lines, of 'Total revenues and other income' 11,281M)."""
+    above = [l for l in isf if l['ln'] < ln and not l['tag'].endswith(('Abstract', 'Axis', 'Domain', 'Member', 'LineItems', 'Table'))]
+    rv = [l for l in above if (re.search(r'(?i)sales|revenues?', l['lb'] or '') or re.search(r'LeaseRevenue|LeaseLeaseIncome|LeaseIncome', l['tag']))
+          and not re.search(r'(?i)other income|equity|gain|interest', l['lb'] or '') and not re.search(r'(?i)^total', l['lb'] or '')]
+    sl = [l for l in rv if l['val'] is not None]
+    valued = [l['val'] for l in above if l['val'] is not None]
+    whole = len(sl) == len(rv) or (total is not None and abs(sum(valued, D(0)) - D(total)) <= tol(D(total), *valued))
+    return sl, whole
 def apply_label_beyond(rows, filings, only=None):
     """Ruling 2026-11-14 (Dhairya; MSFT certified by Ritwik): a line whose label (or, for a note fact, whose element) names
     items beyond the data point is combined: 'Depreciation, amortization, and other' (D&A), 'Interest and dividends income' /
@@ -3572,8 +3586,12 @@ def apply_label_beyond(rows, filings, only=None):
             # ruling 3: the sales / operating-revenue lines printed above 'Total revenues and other income' are revenue
             L = cache.get(r['accession']) or parse(F[r['accession']])[0]
             isf = face(L, 'IS'); ln = int(m.group(3)) if m else 10 ** 6
-            sl = [l for l in isf if l['val'] is not None and l['ln'] < ln and re.search(r'(?i)sales|revenues?', l['lb'] or '')
-                  and not re.search(r'(?i)other income|equity|gain|interest', l['lb'] or '') and not re.search(r'(?i)^total', l['lb'] or '')]
+            sl, whole = sales_lines_above(isf, ln, r['value'])
+            if sl and not whole:
+                r.update(status='combined', value=None, why="the face prints 'Total revenues and other income' and at least one revenue line above it has no "
+                         "undimensioned value (it is filed by product or party): the lines that have one are only a part of revenue (X274)")
+                r['flags'] = ';'.join(x for x in (r.get('flags', ''), 'revenue_lines_incomplete') if x)
+                continue
             if sl:
                 r.update(status='mapped' if len(sl) == 1 else 'component_sum', value=sum(l['val'] for l in sl), tags='+'.join(l['tag'] for l in sl),
                          nodes='; '.join(f"{l['tag']}={l['val']} [R{l['rep']}.htm:{l['ln']}]" for l in sl),

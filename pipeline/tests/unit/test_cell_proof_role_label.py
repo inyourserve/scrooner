@@ -76,3 +76,26 @@ def test_resolver_and_proof_share_one_function(monkeypatch):
     cor = fx._cor(fx._run(fx.C_IS))
     assert cor["status"] != "mapped"
     assert resolve_all.fallback_label_misfit is not None
+
+
+@pytest.mark.unit
+def test_revenue_read_from_a_profit_line_does_not_prove():
+    """X274: MPLX FY2017-21 revenue was PROVEN on 'Income from operations': the claim comes from the company's own map."""
+    base = structure()
+    line = next(x for x in base.pre if x.tag.startswith("Revenue"))
+    value = next(
+        str(v.value)
+        for (t, _d, q), vs in base.num.items()
+        if t == line.tag and q == 4
+        for v in vs
+    )
+    cell = shown("revenue_sanity_resolved", value, "FY", tags=(line.tag,))
+
+    def proof(label: str):
+        s = structure()
+        s.pre = [replace(x, label=label) if x.tag == line.tag else x for x in s.pre]
+        return pv.prove_cell(cell, s, "2025q4")
+
+    assert proof("Net sales").verdict == pv.PROVEN
+    bad = proof("Income from operations")
+    assert (bad.verdict, bad.reason_code) == (pv.DISAGREE, "revenue_is_a_profit_line")
