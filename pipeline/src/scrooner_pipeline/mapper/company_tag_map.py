@@ -66,6 +66,7 @@ from scrooner_pipeline.common.polarity import apply_polarity, flip_note
 from scrooner_pipeline.common.tag_aliases import with_aliases
 from scrooner_pipeline.common import company_rules
 from scrooner_pipeline.common.company_rules import parse_cell_holds
+from scrooner_pipeline.common.era_tail import tail_bounds, tail_era_to
 from scrooner_pipeline.common.fsn_dates import era_holds, fsn_end_matches
 from scrooner_pipeline.common.rule_flags import ON, rule_mode
 from scrooner_pipeline.fsn_store.checks import tol_of
@@ -203,6 +204,8 @@ def _load_rows(conn: psycopg.Connection, company_id: int) -> list[MapRow]:
             """,
             (company_id,),
         )
+        found = cur.fetchall()
+        bounds = tail_bounds(conn, company_id)
         return [
             MapRow(
                 taxonomy=r[0],
@@ -213,7 +216,7 @@ def _load_rows(conn: psycopg.Connection, company_id: int) -> list[MapRow]:
                 parent_concept_id=r[5],
                 sign=r[6],
                 era_from=r[7],
-                era_to=r[8],
+                era_to=tail_era_to(r[3], r[7], r[8], bounds),
                 evidence_cal_parent=r[9],
                 reason=r[10],
                 rule_id=r[11],
@@ -227,7 +230,7 @@ def _load_rows(conn: psycopg.Connection, company_id: int) -> list[MapRow]:
                 evidence_adsh=r[19],
                 evidence_report=r[20],
             )
-            for r in cur.fetchall()
+            for r in found
         ]
 
 
@@ -2149,6 +2152,45 @@ def _hold_restated_q4(
     )
 
 
+class ReplaceWouldDropPeriods(RuntimeError):
+    """A replace-style write would delete canonical_fact rows it does not rebuild."""
+
+
+def assert_replace_keeps_periods(
+    company_id: int,
+    old_keys: set[tuple[int, int]],
+    cells: list[dict],
+    blanks: list[dict],
+    periods: dict[int, tuple[date, date, str]],
+) -> None:
+    """A replace-style write never deletes a period it cannot rebuild (ruling 2026-12-27): for every company-period,
+    rows deleted minus rows rebuilt is 0. A reasoned blank is not a rebuilt row. Raises before anything is deleted,
+    so the company's transaction rolls back; the message and the log say which periods and why."""
+    lost = old_keys - {(c["canonical_concept_id"], c["period_id"]) for c in cells}
+    if not lost:
+        return
+    blanked = {(b.get("canonical_concept_id"), b.get("period_id")) for b in blanks}
+    by_end: dict[str, int] = defaultdict(int)
+    for _, pid in lost:
+        span = periods.get(pid)
+        by_end[span[1].isoformat() if span else f"period_id={pid}"] += 1
+    newest = dict(sorted(by_end.items(), reverse=True))
+    n_periods = len({pid for _, pid in lost})
+    logger.error(
+        "company_tag_map.replace_would_drop_periods",
+        company_id=company_id,
+        rows_not_rebuilt=len(lost),
+        rows_with_reason=len(lost & blanked),
+        periods_affected=n_periods,
+        by_period_end=newest,
+    )
+    raise ReplaceWouldDropPeriods(
+        f"company {company_id}: {len(lost)} canonical_fact rows in {n_periods} periods would be deleted and not "
+        f"rebuilt ({len(lost & blanked)} with a reasoned blank, {len(lost - blanked)} with none); by period end: "
+        + ", ".join(f"{k}:{v}" for k, v in list(newest.items())[:12])
+    )
+
+
 def resolve_for_company(
     conn: psycopg.Connection,
     company_id: int,
@@ -2408,6 +2450,18 @@ def resolve_for_company(
             if b.get("canonical_concept_id") not in skip_concept_ids
         ]
     with conn.cursor() as cur:
+        cur.execute(
+            "select canonical_concept_id, period_id from analytics.canonical_fact "
+            "where company_id = %s and (%s::bigint[] is null or canonical_concept_id = any(%s::bigint[]))",
+            (company_id, *([sorted(targets) if skip_concept_ids else None] * 2)),
+        )
+        assert_replace_keeps_periods(
+            company_id,
+            {(c, p) for c, p in cur.fetchall()},
+            cells,
+            stats["blanks"],
+            periods,
+        )
         if (
             skip_concept_ids
         ):  # legacy scoped rewrite: only the targeted concepts are replaced
