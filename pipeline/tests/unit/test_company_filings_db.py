@@ -248,7 +248,7 @@ def test_fact_loader_asks_for_fact_bearing_filings_only():
             return _Cur()
 
     m._load_fact_vintages(_Conn(), 1, {("us-gaap", "Assets")}, latest_only=False)  # type: ignore[arg-type]
-    assert seen and HAS_FACT in seen[0]
+    assert seen and HAS_FACT in seen[-1]  # the fact read; the X269 column read goes first
 
 
 # ---- shell successor reports (Linde FY2017: 15 valued face lines against Praxair's 83) -----------------------------

@@ -48,7 +48,7 @@ from typing import Any
 import psycopg
 import structlog
 
-from scrooner_pipeline.common import company_rules, instance_facts, usd_guard
+from scrooner_pipeline.common import company_rules, instance_facts
 from scrooner_pipeline.common.authority import (
     FaceIndex,
     absent_part_is_zero,
@@ -458,7 +458,7 @@ def _reporting_prints(conn, company_id: int, rows: list[tuple]) -> list[tuple]:
     columns = [(i, (r[0], r[2], r[3]), r[-1]) for i, r in enumerate(rows)]
     if len({_cr.unit_currency(u) for _, _, u in columns} - {None}) < 2:
         return rows
-    currency = usd_guard.non_usd_companies(conn, [company_id]).get(company_id, "USD")
+    currency = _cr.resolver_currencies(conn, [company_id]).get(company_id, "USD")
     drop = _cr.foreign_columns(columns, currency)
     return [r for i, r in enumerate(rows) if i not in drop]
 

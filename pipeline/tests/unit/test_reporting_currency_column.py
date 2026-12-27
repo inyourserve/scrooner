@@ -315,3 +315,56 @@ def test_authority_inputs_keep_only_prints_in_the_cited_currency():
     copies, _siblings, fsn = cr.authority_inputs(C(), [{"source_fact_ids": [22]}])
     assert copies[22].currency == "USD"
     assert fsn[("acc", "Dps", end, 4)] == [(Decimal("3.59"), 2, 2)]
+
+
+@pytest.mark.parametrize(
+    "periods,code",
+    [
+        (
+            {"cny": 5, "usd": 2},
+            "CNY",
+        ),  # Scienjoy, MicroAlgo: RMB statements, US$ translation of the latest year
+        ({"usd": 5}, None),
+        ({"eur": 5}, None),  # Coda Octopus: a mistagged unit, no USD beside it
+        (
+            {"chf": 5, "usd": 5},
+            None,
+        ),  # a full second column is not a translation: USD wins
+        ({"usd": 5, "cad": 1}, None),
+    ],
+)
+def test_a_convenience_translation_does_not_make_a_usd_reporter(periods, code):
+    class C(_Conn):
+        def cursor(self):
+            outer = self
+
+            class K(_Cur):
+                def execute(self, sql, params=None):
+                    self.rows = (
+                        [(8, u, n) for u, n in periods.items()]
+                        if sql == cr.ANCHOR_PERIODS_SQL
+                        else []
+                    )
+
+            return K(outer)
+
+    assert cr.resolver_currencies(C(), [8]).get(8) == code
+    # the lines of an RMB statement company keep RMB
+    facts = [(1, 8, 5, 1, "cny"), (2, 8, 5, 1, "usd")]
+
+    class D(C):
+        def cursor(self):
+            inner, outer = C.cursor(self), self
+
+            class K(_Cur):
+                def execute(self, sql, params=None):
+                    if sql == cr.ANCHOR_PERIODS_SQL:
+                        inner.execute(sql, params)
+                        self.rows = inner.rows
+                    else:
+                        super().execute(sql, params)
+
+            return K(outer)
+
+    if set(periods) == {"cny", "usd"}:
+        assert cr.foreign_column_ids(D(facts), [8]) == [2]

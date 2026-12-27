@@ -78,6 +78,47 @@ def foreign_columns(
     return {ref for ref, line, c in cols if line in have and c not in (None, reporting)}
 
 
+ANCHOR_PERIODS_SQL = """
+select c.cid, u.unit_name, count(distinct f.period_id)
+from unnest(%(ids)s::bigint[]) as c(cid)
+cross join lateral (
+    select fl.id from core.filing fl where fl.company_id = c.cid and fl.form = any(%(forms)s)
+    order by fl.period_of_report desc nulls last, fl.filing_date desc nulls last limit 1
+) l
+cross join lateral (select * from core.fact x where x.filing_id = l.id offset 0) f
+join core.concept k on k.id = f.concept_id and k.tag = any(%(tags)s)
+join core.unit u on u.id = f.unit_id
+group by c.cid, u.unit_name
+"""
+
+
+def resolver_currencies(conn, company_ids: Iterable[int]) -> dict[int, str]:
+    """company_id -> the column a resolver keeps, for those where it is not USD: a non-USD reporter (common/usd_guard),
+    or one whose USD figures are a convenience translation beside its statement currency (printed statement currency
+    wins, X269)."""
+    ids = sorted(set(company_ids))
+    found = dict(usd_guard.non_usd_companies(conn, ids))
+    rest = [i for i in ids if i not in found]
+    periods: dict[int, dict[str, int]] = {}
+    with conn.cursor() as cur:
+        for i in range(0, len(rest), 5):
+            cur.execute(
+                ANCHOR_PERIODS_SQL,
+                {
+                    "ids": rest[i : i + 5],
+                    "forms": list(rcur.ANNUAL_FORMS),
+                    "tags": list(rcur.ANCHOR_TAGS),
+                },
+            )
+            for cid, unit, n in cur.fetchall():
+                periods.setdefault(cid, {})[unit] = n
+    for cid, by_unit in periods.items():
+        code = rcur.translated_statement_currency(by_unit)
+        if code:
+            found[cid] = code
+    return found
+
+
 def foreign_column_ids(
     conn,
     company_ids: Iterable[int] | None = None,
@@ -107,7 +148,7 @@ def foreign_column_ids(
     }
     if not dual:
         return []
-    currency = usd_guard.non_usd_companies(
+    currency = resolver_currencies(
         conn, dual
     )  # a non-USD reporter keeps its own currency, everyone else USD
     return sorted(
