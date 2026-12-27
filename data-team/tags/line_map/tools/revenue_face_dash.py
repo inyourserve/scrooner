@@ -99,9 +99,10 @@ def _dash_rows(rows, label, anchors):
     """The row text proving `label` prints a dash in the period's column of this table; '' when the table shows the column and
     the row does not print a dash there; None when the table does not say."""
     found = None
-    for at, (lb, tokens, text) in enumerate(rows):
-        if lb != face_dash.norm(label) or not tokens:
-            continue
+    # the first row of that caption: revenue stands at the top, a later 'Other income' is below the result (IOR)
+    first = [at for at, (lb, tokens, _) in enumerate(rows) if lb == face_dash.norm(label) and tokens][:1]
+    for at in first:
+        _, tokens, text = rows[at]
         columns = _columns(rows, len(tokens), anchors)
         if columns is not None:
             if not all(face_dash.DASH.match(tokens[i]) for i in columns):

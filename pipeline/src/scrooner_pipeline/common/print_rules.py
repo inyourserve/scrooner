@@ -330,6 +330,8 @@ def printed_revenue(
     they are never summed (tie or hold)."""
     face = [t for t, _ in lines]
     revenue_lines = revenue_lines_of(lines)
+    # a value under a Range member is a term of a contract (a minimum, a maximum), never a figure of the statement
+    values = [x for x in values if not (x[1] and "Range=" in x[2])]
     # a member row that holds only 0 (ABEO's sublicense member) says no more than an empty one
     values = [x for x in values if not (x[0] in revenue_lines and x[1] and x[3] == 0)]
     whole = {t: (v, i) for t, dim, _, v, i in values if not dim}
@@ -388,10 +390,19 @@ def printed_revenue(
     ):
         return NOT_RESOLVED, (), None, []
     if revenue_lines:
-        if set(revenue_lines) & valued:  # a figure under a member: not a blank line
-            return NOT_RESOLVED, (), None, []
-        if set(revenue_lines) <= dashed:
-            return "", ((revenue_lines[0], ""),), Decimal(0), []
+        filed = {t for t in revenue_lines if t in valued}
+        if any(t not in whole or whole[t][0] for t in filed):
+            return (
+                NOT_RESOLVED,
+                (),
+                None,
+                [],
+            )  # a figure under a member: not a blank line
+        if (
+            set(revenue_lines) - filed <= dashed
+        ):  # every line is a filed 0 or a printed dash
+            ids = [whole[t][1] for t in revenue_lines if t in filed]
+            return "", ((revenue_lines[0], ""),), Decimal(0), ids
         return REVENUE_LINE_UNVALUED, (), None, []
     return NO_REVENUE_LINE, (), None, []
 

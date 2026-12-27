@@ -149,6 +149,33 @@ def _printed_dashes() -> list[tuple[str, date, int, str]]:
 PRINTED_DASHES = _printed_dashes()
 
 
+def _face_failures() -> list[tuple[str, str, date, Decimal]]:
+    """Balance-sheet totals the PRINTED page does not add up to: (accession, element, date, total). Read from the filing's
+    primary document by data-team/tags/line_map/tools/face_footing.py."""
+    path = Path(__file__).parent.parent / "common" / "face_footing.csv"
+    with path.open(newline="") as fh:
+        return [
+            (
+                r["accession"],
+                r["tag"],
+                date.fromisoformat(r["period_end"]),
+                Decimal(r["total"]),
+            )
+            for r in csv.DictReader(fh)
+            if r["verdict"] == "fails"
+        ]
+
+
+FACE_FAILURES = _face_failures()
+
+
+def _printed_fails(accession: str, tag: str, ddate: date, total: Decimal) -> bool:
+    return any(
+        acc == accession and t == tag and value == total and fsn_end_matches(ddate, end)
+        for acc, t, end, value in FACE_FAILURES
+    )
+
+
 def _face_revenue(conn, filing_id: int, end: date, quarters: int) -> tuple:
     """printed_revenue of the filing's first income-statement report for one period."""
     rows = conn.execute(
@@ -161,6 +188,8 @@ def _face_revenue(conn, filing_id: int, end: date, quarters: int) -> tuple:
            and v.ddate between %s::date - 16 and %s::date + 16 and coalesce(v.coreg, '') = '' and v.value is not null
           left join fsn.dim d on d.id = v.dim_id
          where l.filing_id = %s and l.stmt = 'IS' and not l.inpth
+           -- a text or enumeration element (TypeOfRevenueExtensibleList) is never a line of the statement
+           and (t.abstract or coalesce(t.datatype, '') in ('', 'monetary'))
            and l.report = (select min(report) from fsn.line where filing_id = %s and stmt = 'IS' and not inpth)
          order by l.line
         """,
@@ -378,8 +407,12 @@ def _unfooted_totals(
         if column.get(tag) is None:
             continue
         held = {t: v for t, v in column.items() if v is not None}
-        if not ties_balance_identity(tag, total, held) and total_fails_footing(
-            total, above, children
+        # the XBRL lines failing to add up is only a screen: they leave lines out, swap columns and state other figures
+        # than the face (HRB, CPK, MSM). The total is held only when the printed page itself does not add up
+        if (
+            not ties_balance_identity(tag, total, held)
+            and total_fails_footing(total, above, children)
+            and _printed_fails(acc, tag, ddate, total)
         ):
             verdict[key] = (
                 f"the latest print of {tag}, {total} on the balance sheet of {acc}, does not tie to its own "

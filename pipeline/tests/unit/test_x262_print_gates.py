@@ -35,7 +35,17 @@ from scrooner_pipeline.proof.prove import Claim, Shown, prove_cell
 FIXTURES = Path(__file__).parents[1] / "fixtures/x262"
 sys.path.insert(0, str(Path(__file__).parents[3] / "data-team/tags/line_map/tools"))
 import face_dash  # noqa: E402
+import face_footing  # noqa: E402
 import revenue_face_dash  # noqa: E402
+
+
+_PRINTED_FAILS = print_gates._printed_fails
+
+
+@pytest.fixture(autouse=True)
+def _printed_page_does_not_add_up(monkeypatch):
+    # these tests are about the XBRL screen; the ones about the printed page restore the committed readings
+    monkeypatch.setattr(print_gates, "_printed_fails", lambda *a: True)
 
 
 @pytest.fixture(autouse=True)
@@ -1268,7 +1278,9 @@ def test_the_nvno_dash_is_read_over_the_empty_total_cell():
     assert (
         read(["Royalty income", "31,243", "$-"]) is None
     )  # the dash is the other year's
-    assert read(["Royalty income", "500", "31,243"]) is None  # a figure in the period, not a dash
+    assert (
+        read(["Royalty income", "500", "31,243"]) is None
+    )  # a figure in the period, not a dash
     assert read(["Royalty income", "-", "31,243"], total=("99,999",)) is None
     assert revenue_face_dash.evidence(
         _page(["Revenues:"], ["Royalty income", "$-", "31,243"], *rest),
@@ -1287,3 +1299,128 @@ def test_every_printed_nil_form_is_a_dash(token):
 @pytest.mark.parametrize("token", ["", "$", "0", "1-2", "n/a", "nil-rate"])
 def test_what_is_not_a_printed_nil(token):
     assert not face_dash.DASH.match(token)
+
+
+# Verify 3 (.runs/2026-12-27-x262-preserve-verify-3.md), filings read 2026-12-27
+
+
+@pytest.mark.integration
+def test_5773_is_held_only_on_the_printed_page(isolated_database_url, monkeypatch):
+    """Real reading of 0001493152-21-008929: the face does not add up. With no reading, the XBRL screen holds nothing."""
+    monkeypatch.setattr(print_gates, "_printed_fails", _PRINTED_FAILS)
+    test_5773_a_total_that_does_not_foot_is_held(isolated_database_url, "31560781")
+
+
+@pytest.mark.integration
+def test_the_xbrl_screen_alone_holds_nothing(isolated_database_url, monkeypatch):
+    monkeypatch.setattr(print_gates, "_printed_fails", _PRINTED_FAILS)
+    monkeypatch.setattr(print_gates, "FACE_FAILURES", [])
+    with pytest.raises(AssertionError, match="31560781"):
+        test_5773_a_total_that_does_not_foot_is_held(isolated_database_url, "31560781")
+
+
+def _balance(header, rows, total_label, total):
+    return _page([header], *rows, [total_label, total, "1"])
+
+
+@pytest.mark.parametrize(
+    "tag,header,label,total,figures",
+    [
+        # HRB 0001838862-21-000028: the XBRL swaps the income-tax-receivable columns
+        ("AssetsCurrent", "Current assets:", "Total current assets", "3,086,736",
+         ["2,661,914", "211,106", "133,197", "28,477", "52,042"]),
+        # CPK 0001628280-21-003104: the calc tree leaves cash out
+        ("AssetsCurrent", "Current Assets", "Total current assets", "134,826",
+         ["6,985", "50,899", "(1,337)", "20,846", "5,824", "6,067", "5,144", "3,541", "20,050", "13,928", "—", "2,879"]),
+        # MSM 0001003078-15-000017: the revolver is tagged 313,000 and printed 288,000
+        ("LiabilitiesCurrent", "Current Liabilities:", "Total current liabilities", "512,437",
+         ["288,000", "26,338", "117,276", "80,823"]),
+    ],
+    ids=["hrb", "cpk", "msm"],
+)  # fmt: skip
+def test_a_printed_balance_sheet_that_adds_up_is_not_a_failed_print(
+    tag, header, label, total, figures
+):
+    value = int(total.replace(",", "")) * 1000
+    rows = [[f"Line {n}", f, "1"] for n, f in enumerate(figures)]
+    page = _balance(header, rows, label, total)
+    assert face_footing.verdict(page, tag, label, value)[0] == "foots"
+    short = _balance(header, rows[1:], label, total)  # a line is missing
+    assert face_footing.verdict(short, tag, label, value)[0] == "fails"
+    assert face_footing.verdict(short, tag, "Another total", value)[0] == "unreadable"
+    blank_cell = _balance(
+        header, [["Line x", "5"], *rows[1:]], label, total
+    )  # which column is blank is not known
+    assert face_footing.verdict(blank_cell, tag, label, value)[0] == "unreadable"
+    for acc in ("0001838862-21-000028", "0001628280-21-003104", "0001003078-15-000017"):
+        assert not any(a == acc for a, *_ in print_gates.FACE_FAILURES)
+
+
+def test_a_printed_subtotal_is_not_counted_twice():
+    rows = [["Cash", "10", "1"], ["Gross receivables", "7", "1"], ["Allowance", "(2)", "1"],
+            ["Receivables, net", "5", "1"], ["Other", "3", "1"]]  # fmt: skip
+    page = _balance("Current assets:", rows, "Total current assets", "18")
+    assert (
+        face_footing.verdict(page, "AssetsCurrent", "Total current assets", 18)[0]
+        == "foots"
+    )
+
+
+# NGNE FY2019 10-K 0001193125-20-071545: 'Revenue (Note 9) $ —'; the XBRL holds only a contract's minimum and maximum
+_NGNE = ("RevenueFromContractWithCustomerExcludingAssessedTax", "Revenue (Note 9)")
+
+
+def test_a_contract_term_under_a_range_member_is_no_figure_of_the_statement():
+    values = [(_NGNE[0], True, "Range=Minimum;", Decimal(100000000), 1),
+              (_NGNE[0], True, "Range=Maximum;", Decimal(1000000000), 2)]  # fmt: skip
+    assert printed_revenue([_NGNE], values)[0] == "revenue_line_unvalued"
+    got = printed_revenue([_NGNE], values, dashed=frozenset({_NGNE[0]}))
+    assert (got[0], got[2]) == ("", Decimal(0))
+    assert (
+        "0001193125-20-071545",
+        date(2019, 12, 31),
+        4,
+        _NGNE[0],
+    ) in print_gates.PRINTED_DASHES
+
+
+def test_a_filed_zero_on_a_companys_revenue_line_is_served():
+    """PPCB FY June 2016 0001144204-16-125808 R4: 'Revenue $ 0' filed on RoyaltyRevenue."""
+    face = [("RoyaltyRevenue", "Revenue")]
+    got = printed_revenue(face, [("RoyaltyRevenue", False, "", Decimal(0), 7)])
+    assert got == ("", (("RoyaltyRevenue", ""),), Decimal(0), [7])
+    other = face + [("GrantRevenue", "Grant revenue")]
+    zero = [("RoyaltyRevenue", False, "", Decimal(0), 7)]
+    assert printed_revenue(other, zero)[0] == "revenue_line_unvalued"
+
+
+def test_the_dash_is_read_from_the_revenue_row_not_a_later_row_of_the_same_caption():
+    """IOR FY2021 0001387131-22-003959: 'Revenues: Other income $ —' and, below the result, 'Other income 1,179'."""
+    anchors = [dict(lb="Total operating expenses", value="1578", result=False),
+               dict(lb="Net operating loss", value="-1578", result=True)]  # fmt: skip
+    page = _page(["Revenues:"], ["Other income", "—", "—"], ["Total operating expenses", "1,578", "2,000"],
+                 ["Net operating loss", "(1,578", ")", "(2,000", ")"], ["Other income", "1,179", "900"])  # fmt: skip
+    assert revenue_face_dash.evidence(page, {"lb": "Other income"}, anchors)
+    assert (
+        "0001387131-22-003959",
+        date(2021, 12, 31),
+        4,
+        "Revenues",
+    ) in print_gates.PRINTED_DASHES
+
+
+@pytest.mark.integration
+def test_a_list_element_is_never_a_revenue_line(isolated_database_url):
+    """GYRE FY2019 0001564590-20-005546: 'Contract revenue $ —' beside TypeOfRevenueExtensibleList."""
+    element = "RevenueFromContractWithCustomerExcludingAssessedTax"
+    with psycopg.connect(isolated_database_url) as conn:
+        db = _Db(conn, "0001124105")
+        conn.execute(
+            "insert into fsn.tag (tag, version, datatype, abstract) values ('TypeOfRevenueExtensibleList','2020','extensibleList',false)"
+        )
+        _year(
+            db, "0001564590-20-005546", "OperatingExpenses", "57277000",
+            [(element, "Contract revenue"), ("TypeOfRevenueExtensibleList", "Type of Revenue [Extensible List]"), "OperatingExpenses"], end="2019-12-31",
+        )  # fmt: skip
+        served, reasons, _ = _serve_from(db, "OperatingExpenses")
+    assert served == {date(2019, 12, 31): 0}, reasons
