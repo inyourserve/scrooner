@@ -72,7 +72,7 @@ def _printed_captions():
         reviewed = set(out)
         with gzip.open(p, 'rt', newline='') as fh:
             for r in csv.DictReader(fh):
-                if (r['accession'], r['tag']) not in reviewed: out[r['accession'], r['tag']].append(r)
+                if (r['accession'], r['tag']) not in reviewed: out[r['accession'], r['tag']].append(dict(r, machine=True))
     return dict(out)
 
 
@@ -186,12 +186,33 @@ def printed_borrowing(caption, header=''):
     return bool(BORROWING_PRINT.search(header) and not NOT_UNDER_DEBT_PRINT.search(lb))
 
 
+# borrowing words a machine-read caption must itself carry (no header, no 'advance', 'obligation' or 'secured' on its own)
+MACHINE_BORROWING = re.compile(r'(?i)\b(debts?|borrowings?|borrowed (funds|money)|loans?|notes?|bonds?|debentures?|credit (facilit\w+|agreements?|lines?)|lines? of credit|'
+                               r'revolv\w+|commercial paper|mortgages?|(finance|capital(ized)?)\b[\w \-]{0,20}\bleases?|financ(e|ing) (obligations?|arrangements?|facilit\w+)|'
+                               r'advances from (the )?(federal|fhlb)|fhlb\w*|federal home loan|long[- ]term obligations|securiti[sz]ation|warehouse)\b')
+MACHINE_NOT_BORROWING = re.compile(r'(?i)^other (long[- ]?term|non[- ]?current) obligations$|\b(receivables?|allowance|loss(es)?|reserves?|commitments?|servicing|held for|'
+                                   r'policy loans|performance bonds|asset retirement|tax(es)?|deferred|revenue|unearned|accrued interest|interest payable|deposits?|customers?|in advance)\b')
+NOTE_REFERENCE = re.compile(r'\bNotes? ([A-Z]|\d+[A-Za-z]?)\b')   # 'Asset retirement obligations Note I'
+
+
+def machine_usable(caption):
+    """True when a machine-read caption is a borrowing caption read on its own words, or the one line for both kinds of lease.
+    A caption this does not know is unread: it never claims, drops or holds anything."""
+    lb = ' '.join(NOTE_REFERENCE.sub(' ', PARENS.sub(' ', NOTE_REF_LB.sub(' ', caption))).split()).strip(' :,-\u2013\u2014*')
+    if INTERBANK_CAPTION.match(lb) or MIXED_LEASE_PRINT.match(lb):
+        return True
+    return bool(MACHINE_BORROWING.search(lb) and not MACHINE_NOT_BORROWING.search(lb))
+
+
 def printed_row(accession, tag, label, value):
     """The face row recorded for the line that prints `value` (else its first row, which then fails the figure check), or None
     (unread: the column holds). `label` is the XBRL label, never a substitute; the resolver's own tests replace this function to
     say what their synthetic filings print."""
     rows = PRINTED_CAPTION.get((accession, tag)) or []
     if isinstance(rows, dict): rows = [rows]
+    if rows and rows[0].get('machine'):
+        # a machine-read row is evidence only when it says borrowing and prints the line's own figure; anything else is unread
+        rows = [r for r in rows if machine_usable(r['printed_caption']) and (value is None or carries(row_figures(r.get('face_row') or ''), value))]
     if value is None: return rows[0] if rows else None   # a member part: its line's row, not a row that happens to print the part
     return next((r for r in rows if carries(row_figures(r.get('face_row') or ''), value)), rows[0] if rows else None)
 
@@ -246,7 +267,7 @@ def face_gate(nodes, accession, labels, by_segment=(), column=None):
         caption = ' '.join(PARENS.sub(' ', row['printed_caption']).split()).strip(' :,*')
         if INTERBANK_CAPTION.match(caption):
             interbank.append(n); continue
-        if not printed_borrowing(row['printed_caption'], row.get('header') or ''):
+        if not row.get('machine') and not printed_borrowing(row['printed_caption'], row.get('header') or ''):
             if not printed_other(row['printed_caption']): unclear.append((base, row['printed_caption']))
             continue
         # a member column or note part of the line, and the consolidated figure of a line printed only by segment (Ford), add up

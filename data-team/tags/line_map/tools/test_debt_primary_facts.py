@@ -819,3 +819,52 @@ def test_an_equity_line_is_never_debt_even_when_its_label_names_debt():
 def test_verify_5_lease_controls(name, end, total):
     r = _columns(name)[end]
     assert D(r['value']) == D(total), (r['value'], r['flags'], r['parts'])
+
+
+# Machine-read captions (printed_caption_read.csv.gz): a caption is a borrowing only on its own borrowing words; anything else is
+# unread and never claims, drops or holds. Each of these blanked or cut a served value in the first import trial.
+@pytest.mark.parametrize('caption', [
+    'Advance billings', 'Advance billings on contracts ($361,701 and $263,393 related to VIEs)', 'Advance ticket sales',
+    'Unearned and advance premiums', 'Advance payments and unearned income', 'Advance on sale of investment', 'Contract advances',
+    'Contract advances and progress billings', 'Advance payments on long-term contracts, less costs incurred of $49,779',
+    'Advance payments and amounts in excess of costs incurred', 'Rent received in advance', 'Deferred revenue', 'Customer deposits',
+    'Other long-term obligations', 'Pension and postretirement benefit obligations', 'Asset retirement obligations Note I',
+    'Current asset retirement obligations 1 Note G', 'Performance bonds and guaranty fund contributions', 'Capital in excess of par value',
+    'Retained earnings', 'Accumulated other comprehensive loss', 'Nonrecourse Financial Liabilities of Special Purpose Entities (Note 12)',
+    'Deferred tax liabilities', 'Reserve for lending-related commitments', 'Fuel card obligation', 'Amounts due banks', 'Current maturities',
+    'New market tax credit obligation (a)', 'Collateralized financings',
+])
+def test_a_machine_caption_without_borrowing_words_is_unread(caption):
+    assert not total_debt.machine_usable(caption)
+
+
+@pytest.mark.parametrize('caption', [
+    'Long-term debt', 'Rate Reduction Bonds', 'Surplus note', 'Lines of credit - related party', 'Finance leases', 'FHLB and other borrowed funds',
+    'Finance short-term lease liabilities', 'Financing arrangement obligation', 'EQUIPMENT INSTALLMENT PLAN FINANCING FACILITY',
+    'Convertible notes, net', 'Junior and other subordinated debentures, at amortized cost', 'Long-term obligations, less current portion',
+    'Current portion of lease liabilities',
+])
+def test_a_machine_caption_with_borrowing_words_is_read(caption):
+    assert total_debt.machine_usable(caption)
+
+
+def _with_machine_row(monkeypatch, name, tag, caption, figure):
+    monkeypatch.setitem(total_debt.PRINTED_CAPTION, (FX[name]['a'], tag),
+                        [dict(printed_caption=caption, header='', row='0:0', face_row=f'{caption} | {figure}', machine=True)])
+    return _columns(name)['2016-12-31']
+
+
+def test_a_machine_caption_never_drops_a_claimed_line(monkeypatch):
+    r = _with_machine_row(monkeypatch, 'IP15', 'OtherLongTermDebtNoncurrent', 'Nonrecourse Financial Liabilities of Special Purpose Entities (Note 12)', '6,284')
+    assert D(r['value']) == D('17598000000'), (r['value'], r['flags'], r['parts'])
+
+
+@pytest.mark.parametrize(('caption', 'figure'), [('Advance billings', '449'), ('Rate Reduction Bonds', '999')])
+def test_an_unknown_caption_or_another_rows_figure_holds_nothing(monkeypatch, caption, figure):
+    r = _with_machine_row(monkeypatch, 'IP15', 'OtherLiabilitiesNoncurrent', caption, figure)
+    assert D(r['value']) == D('17598000000'), (r['value'], r['flags'])
+
+
+def test_a_machine_borrowing_caption_on_an_unclaimed_line_holds(monkeypatch):
+    r = _with_machine_row(monkeypatch, 'IP15', 'OtherLiabilitiesNoncurrent', 'Rate Reduction Bonds', '449')
+    assert r['value'] == '' and 'unclaimed_borrowing_caption: Rate Reduction Bonds' in r['flags'], (r['value'], r['flags'])
