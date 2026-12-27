@@ -53,6 +53,7 @@ def test_combined_captions(caption):
         "Capital expenditures, net",
         "Capital expenditures, net of flight equipment purchase deposit returns",
         "Purchases of property and equipment, net of trades",
+        "Purchases of property, plant and equipment, net of grant proceeds (see Note 7)",
         "Purchases of equipment held for sale",
         "Proceeds from sale of property acquired in foreclosure",
         "Proceeds from sales of acquired property and equipment",

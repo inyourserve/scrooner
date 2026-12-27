@@ -57,7 +57,7 @@ _NETTED = re.compile(r"\bnet of (the )?(proceeds|dispos|sales?\b)")
 # words that look like a disposal or a purchase and are neither
 _NOT_A_SIDE = re.compile(
     r"(held|available)[ -]for[ -](re)?sale|(for|to) (re)?sale\b|\bfor resale|to be sold|point[ -]of[ -]sale|sales[ -]type leases?|"
-    r"cost of sales|sales tax(es)?|sales (equipment|offices?|and marketing)|"
+    r"(government )?grants? proceeds|cost of sales|sales tax(es)?|sales (equipment|offices?|and marketing)|"
     r"(subject to|under|pending) (a )?sale[ -]?(and[ -])?lease[ -]?backs?|"
     r"proceeds (from|of) (the )?(\w+ )?(borrowings?|debt|loans?|notes?|issuance|financing|grants?)|"
     r"acquired (in|through|under|by|from)\b|\bof (previously |newly )?acquired|cash acquired"
