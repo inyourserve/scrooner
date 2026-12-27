@@ -130,6 +130,10 @@ def _derived_parts_cell(shown: Any) -> bool:
     return selects(shown)
 
 
+def _member_line(shown: Any) -> bool:
+    return bool(getattr(shown, "member_line", False))
+
+
 def _element_family_dp(shown: Any) -> bool:
     from scrooner_pipeline.proof.prove import ELEMENT_FAMILY
 
@@ -406,6 +410,16 @@ RULES: dict[str, Rule] = {
             note="v1 (2026-12-26): a sum of business-segment lines is PROVEN only when it ties to a printed total "
             "(PACCAR, Lennar face sections are served as derived, UNCHECKED)",
         ),
+        Rule(
+            "member_filed_revenue",
+            1,
+            legacy_version=0,
+            applies=_member_line,
+            owners=("proof/prove.py:member_filed_revenue",),
+            data_points=("revenue",),
+            note="v1 (2026-12-27, X262): revenue read from a face line filed under a dimension member is served as "
+            "derived with cited parts, UNCHECKED (AMH FY2021 and Q4 2021)",
+        ),
         # v22 (2026-11-16): the FIRST rule-scoped changes
         Rule(
             "component_sum_authority",
@@ -464,7 +478,7 @@ RULES: dict[str, Rule] = {
         ),
         Rule(
             "resolver_beats_combined",
-            7,
+            8,
             legacy_version=0,
             applies=_has_splits,
             owners=(
@@ -479,7 +493,8 @@ RULES: dict[str, Rule] = {
             "(2026-11-23, resolver .90): load_shown calls the authority_tag_sum and authority_copy_role helpers; the cells "
             "whose verdict can change are selected by those two rules. v4 (2026-11-28): load_shown applies rule "
             "authority_tag_sum only when the source tags sum to the shown value (authority_tag_sum v2 selects the cells). v5 (2026-11-29): load_shown vetoes an absent-part zero when the "
-            "column prints the part's line under a renamed component tag (component_sum_authority v3 selects the cells). v6 (2026-12-05): load_shown passes the period's NCI parts to authority_skips (authority_copy_role v3 selects the cells). v7 (2026-12-25): load_shown reads source fact periods and takes derived / accession from derived_and_source (computed_quarter_source v1 selects the cells)",
+            "column prints the part's line under a renamed component tag (component_sum_authority v3 selects the cells). v6 (2026-12-05): load_shown passes the period's NCI parts to authority_skips (authority_copy_role v3 selects the cells). v7 (2026-12-25): load_shown reads source fact periods and takes derived / accession from derived_and_source (computed_quarter_source v1 selects the cells). v8 (2026-12-27): load_shown marks member-filed revenue cells "
+            "(member_filed_revenue v1 selects them)",
         ),
         # close-out 2026-11-23 (resolver .90): cells decided by a filing read but left open by the proof
         Rule(

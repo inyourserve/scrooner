@@ -144,9 +144,15 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # (legacy_version 0: the rule-scoped re-prove selects exactly the segment claims).
 # 2026-12-26 (merge of main into the total_debt classes branch): main's tree (temporary equity, X244/X252, note_only_debt) plus
 # that branch's SEGMENT_AXES constant and segment_parts_tie call in _prove_cell; same floor, no rule version changed by the merge.
-PINNED_HASH = "a5fa9b14298d33bbd4ac0ee9d8758bdf88898164d297c40c9460590353d803e2"
+# 2026-12-27 (X262): re-pinned at the same floor; prove.py gains the call site of the new rule member_filed_revenue and
+# the Shown.member_line field. Only revenue cells citing a member-filed value select it (legacy_version 0).
+PINNED_HASH = "ba035d9c27b717d579f1095a26e3a9cb1a58de84699c6e5eb971b71cafcebbf7"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
+    "member_filed_revenue": (
+        1,
+        "fcad142f9a38ef826d43df2c380f3175a8e253083c01323679e6e20328d2cab0",
+    ),
     "face_label_count": (
         2,
         "61641688c995c04e42346474158ddaf383e0c8573dcb6809607a95755725928b",
@@ -228,8 +234,8 @@ RULE_PINS = {
         "749f4d585ca3f87988255c6e2fc9720f404403f8192015a983e7480ea6eef2f7",
     ),
     "resolver_beats_combined": (
-        7,
-        "0b7b97499dad3fbbc5b4e8bbef277ac703b058b6a02c37ad3e7fff23b5846afd",
+        8,
+        "d9480e9f371886100586c5748d05c800f9f1a0444bd3a656739598082fd23291",
     ),
     "authority_tag_sum": (
         2,
@@ -307,7 +313,7 @@ RULE_VERSIONS = {
     "perimeter": 3,
     "identities": 1,
     "component_sum_authority": 3,
-    "resolver_beats_combined": 7,
+    "resolver_beats_combined": 8,
     "authority_tag_sum": 2,
     "authority_copy_role": 3,
     "printed_zero_note": 1,
@@ -324,6 +330,7 @@ RULE_VERSIONS = {
     "omitted_lines": 1,
     "note_only_debt": 1,
     "segment_parts_tie": 1,
+    "member_filed_revenue": 1,
 }
 
 

@@ -1824,6 +1824,16 @@ def prove_debt_composition(
     return p
 
 
+def member_filed_revenue(shown: Shown, p: Proof) -> Proof:
+    """Rule member_filed_revenue (Dhairya ruling 2026-12-27, X262): revenue read from a face line the filer files under a
+    dimension member is served as derived with its cited parts. The verdict stays UNCHECKED, never PROVEN."""
+    p.reason_text = (
+        "derived: the revenue line is filed under a dimension member; "
+        "served with its cited parts, not proven"
+    )
+    return p
+
+
 def _prove_cell(
     shown: Shown,
     structure: FilingStructure | None,
@@ -1844,9 +1854,8 @@ def _prove_cell(
             "nothing to prove it against"
         )
         return p
-    if shown.member_line:  # verdict stays UNCHECKED
-        p.reason_text = "derived: the revenue line is filed under a dimension member; served with its cited parts, not proven"
-        return p
+    if shown.member_line:
+        return member_filed_revenue(shown, p)
     if shown.data_point_name == "shares_outstanding_resolved":
         cover = sorted(
             DEI_COVER_TAGS & {*shown.tags, *(shown.claim.tags if shown.claim else ())}
