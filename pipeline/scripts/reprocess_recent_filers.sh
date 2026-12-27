@@ -89,17 +89,43 @@ DELISTING_CIKS=$(LOOKBACK_DAYS="$LOOKBACK_DAYS" uv run python3 - <<'PY'
 import os
 import psycopg
 from scrooner_pipeline.common.config import settings
-from scrooner_pipeline.company_master.status import DEREGISTRATION_FORMS
+from scrooner_pipeline.company_master.status import (
+    DEREGISTRATION_FORMS,
+    QUALIFYING_FORMS,
+    REGISTERED_FUND_REPORT_FORMS,
+    SUCCESSOR_NOTICE_FORMS,
+)
 conn = psycopg.connect(settings.database_url)
 cur = conn.cursor()
+# Second and third branches (2026-12-27): a 'delisted' company is in no other
+# selection below (all require status='active'), so a later report or successor
+# notice would never be looked at again; a fund report changes an active one.
 cur.execute(
     """
-    select distinct d.cik
+    select d.cik
     from raw.sec_filing_documents d
-    where d.filing_date >= current_date - make_interval(days => %s)
-      and d.form = any(%s)
+    where d.filing_date >= current_date - make_interval(days => %(days)s)
+      and d.form = any(%(deregistration)s)
+    union
+    select d.cik
+    from raw.sec_filing_documents d
+    join core.company c on c.cik = d.cik
+    where d.filing_date >= current_date - make_interval(days => %(days)s)
+      and c.status = 'delisted'
+      and d.form = any(%(resumed)s)
+    union
+    select d.cik
+    from raw.sec_filing_documents d
+    join core.company c on c.cik = d.cik
+    where d.filing_date >= current_date - make_interval(days => %(days)s)
+      and d.form = any(%(fund)s)
     """,
-    (int(os.environ["LOOKBACK_DAYS"]), list(DEREGISTRATION_FORMS)),
+    {
+        "days": int(os.environ["LOOKBACK_DAYS"]),
+        "deregistration": list(DEREGISTRATION_FORMS),
+        "resumed": list(QUALIFYING_FORMS | SUCCESSOR_NOTICE_FORMS),
+        "fund": list(REGISTERED_FUND_REPORT_FORMS),
+    },
 )
 print(','.join(r[0] for r in cur.fetchall()))
 PY
@@ -107,7 +133,7 @@ PY
 
 if [ -n "$DELISTING_CIKS" ]; then
   N_DELISTING=$(echo "$DELISTING_CIKS" | tr ',' '\n' | wc -l | tr -d ' ')
-  echo "reprocess_recent_filers: ${N_DELISTING} companies with a Form 15-family filing in the last ${LOOKBACK_DAYS} days -- ensuring it's normalized before the status check"
+  echo "reprocess_recent_filers: ${N_DELISTING} companies with a status-changing filing (Form 15 family, fund report, or a report/successor notice while delisted) in the last ${LOOKBACK_DAYS} days -- ensuring it's normalized before the status check"
   uv run scrooner-normalize identity --ciks "$DELISTING_CIKS"
 fi
 

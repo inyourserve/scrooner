@@ -36,6 +36,27 @@ original "zero new fetch, form-type presence alone is enough" claim for
 this stage was wrong, corrected here with real evidence, not assumed
 away.
 
+Two more rules (2026-12-27), both read the collector's filing index
+(raw.sec_filing_documents) as well as core.filing:
+- A Form 15 is NOT a delisting when the same CIK filed an 8-K12B / 8-K12G3
+  (successor issuer) no earlier than SUCCESSOR_NOTICE_WINDOW_DAYS before it, or
+  a periodic report after it. Infinity Natural Resources (CIK 0002029118): a
+  holding-company reorganization, 8-K12B 2026-12-01, then a Form 15 on
+  2026-12-14 for the OLD entity's shares only. The notice comes before the Form
+  15, hence the backward window. core.filing does not keep 8-K12B
+  (normalizer.identity.FORM_ALLOWLIST), so the index is the only stored source.
+  The periodic half also needs the index: identity runs only for 'active'
+  companies, so core.filing can lag for one already flagged (Rhino Bitcoin:
+  Form 15 2026-02-12, 10-Q 2026-12-23).
+- A company whose newest N-CSR / N-CSRS is later than its newest 10-K/10-Q
+  family report now reports as a registered fund (Ellington Credit): never
+  'active'. The status column allows only the four values below, so it is
+  'stale' with a `registered_fund_report:` reason.
+
+Not modelled: a Form 15 filed days ago with nothing after it is 'delisted' at
+once, although the next report would not be due yet. There is no
+'recently deregistered, unconfirmed' state.
+
 Four states, deliberately not three:
 - delisted: a Form 15/15F-family filing exists in core.filing for this
   company AND its own cover page confirms the deregistered security is
@@ -103,6 +124,12 @@ DEREGISTRATION_FORMS = {
     "15F-12G",
     "15F-12G/A",
 }
+
+SUCCESSOR_NOTICE_FORMS = {"8-K12B", "8-K12B/A", "8-K12G3", "8-K12G3/A"}
+# a successor notice precedes the old entity's Form 15 (INR: 13 days)
+SUCCESSOR_NOTICE_WINDOW_DAYS = 90
+
+REGISTERED_FUND_REPORT_FORMS = {"N-CSR", "N-CSR/A", "N-CSRS", "N-CSRS/A"}
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _TITLE_OF_CLASS_RE = re.compile(
@@ -178,6 +205,28 @@ def _load_latest_filing_dates(
         return dict(cur.fetchall())
 
 
+def _load_latest_index_dates(
+    conn: psycopg.Connection, company_ids: list[int], forms: set[str]
+) -> dict[int, date]:
+    """Newest filing_date per company among `forms` in the collector's filing
+    index. The index is complete only from August 2026; core.filing drops the
+    successor and fund forms and lags for companies that are not 'active'."""
+    if not company_ids:
+        return {}
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select c.id, max(d.filing_date)
+            from core.company c
+            join raw.sec_filing_documents d on d.cik = c.cik
+            where c.id = any(%s) and d.form = any(%s) and d.filing_date is not null
+            group by c.id
+            """,
+            (company_ids, sorted(forms)),
+        )
+        return dict(cur.fetchall())
+
+
 def _load_latest_form15_dates(
     conn: psycopg.Connection, company_ids: list[int]
 ) -> dict[int, date | None]:
@@ -247,10 +296,17 @@ def _confirm_deregistered_company_ids(
 
 
 def compute_status(
-    latest_filing_date: date | None, as_of: date, is_deregistered: bool = False
+    latest_filing_date: date | None,
+    as_of: date,
+    is_deregistered: bool = False,
+    latest_fund_report_date: date | None = None,
 ) -> tuple[str, str]:
     if is_deregistered:
         return "delisted", "form_15_common_stock_confirmed"
+    if latest_fund_report_date is not None and (
+        latest_filing_date is None or latest_fund_report_date > latest_filing_date
+    ):
+        return "stale", f"registered_fund_report:{latest_fund_report_date.isoformat()}"
     if latest_filing_date is None:
         return "unknown", "no_qualifying_filing_on_record"
     age_days = (as_of - latest_filing_date).days
@@ -271,6 +327,18 @@ def _deregistration_overridden_by_later_filing(
     )
 
 
+def _deregistration_overridden_by_successor_notice(
+    successor_date: date | None, form15_date: date | None
+) -> bool:
+    """True when the same CIK filed a successor-issuer notice around or after the
+    newest Form 15: the Form 15 covers the predecessor's securities only."""
+    return (
+        successor_date is not None
+        and form15_date is not None
+        and successor_date >= form15_date - timedelta(days=SUCCESSOR_NOTICE_WINDOW_DAYS)
+    )
+
+
 def update_status(
     conn: psycopg.Connection, ciks: set[str], as_of: date | None = None
 ) -> dict:
@@ -283,6 +351,16 @@ def update_status(
 
     company_ids = list(company_id_by_cik.values())
     latest_by_company = _load_latest_filing_dates(conn, company_ids)
+    for cid, filed in _load_latest_index_dates(
+        conn, company_ids, QUALIFYING_FORMS
+    ).items():
+        latest_by_company[cid] = max(filed, latest_by_company.get(cid) or filed)
+    successor_by_company = _load_latest_index_dates(
+        conn, company_ids, SUCCESSOR_NOTICE_FORMS
+    )
+    fund_by_company = _load_latest_index_dates(
+        conn, company_ids, REGISTERED_FUND_REPORT_FORMS
+    )
     form15_by_company = _load_latest_form15_dates(conn, company_ids)
     candidates = _load_candidate_deregistrations(conn, company_ids)
     with SECClient() as sec:
@@ -297,6 +375,7 @@ def update_status(
         "delisted": 0,
         "no_company": 0,
         "delisting_signal_overridden_by_later_filing": 0,
+        "delisting_signal_overridden_by_successor_notice": 0,
     }
     for cik in sorted(ciks):
         stats["considered"] += 1
@@ -306,12 +385,25 @@ def update_status(
             continue
         latest = latest_by_company.get(company_id)
         is_deregistered = company_id in deregistered_company_ids
+        form15 = form15_by_company.get(company_id)
+        successor = successor_by_company.get(company_id)
+        successor_notice = None
         if is_deregistered and _deregistration_overridden_by_later_filing(
-            latest, form15_by_company.get(company_id)
+            latest, form15
         ):
             is_deregistered = False
             stats["delisting_signal_overridden_by_later_filing"] += 1
-        status, reason = compute_status(latest, as_of, is_deregistered)
+        elif is_deregistered and _deregistration_overridden_by_successor_notice(
+            successor, form15
+        ):
+            is_deregistered = False
+            successor_notice = successor
+            stats["delisting_signal_overridden_by_successor_notice"] += 1
+        status, reason = compute_status(
+            latest, as_of, is_deregistered, fund_by_company.get(company_id)
+        )
+        if successor_notice:
+            reason = f"successor_notice:{successor_notice.isoformat()};{reason}"
         stats[status] += 1
         rows.append(
             {
