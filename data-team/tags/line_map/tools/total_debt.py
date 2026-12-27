@@ -1110,7 +1110,8 @@ def run(filings, vals, flloc):
                 nodes += less
                 total = sum((v for _, v, *_ in nodes), D(0))
                 named = [x for x in flags if x.startswith('perimeter:includes ')]
-                flags = [x for x in flags if x not in named] + [REPO_NET_BADGE + (' and includes ' + named[0][len('perimeter:includes '):] if named else '')]
+                out_ = ' and '.join(w for w in EXCLUDED.values() if any(why.startswith(w) for *_, why in less))
+                flags = [x for x in flags if x not in named] + [REPO_NET_BADGE + out_ + ')' + (' and includes ' + named[0][len('perimeter:includes '):] if named else '')]
             out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col,
                             status=('component_sum' if len(nodes) > 1 or seg_columns else 'mapped') if nodes else 'not_presented',
                             tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes),
@@ -1180,7 +1181,8 @@ def members_complete_liabilities(section, value_of, facts, presented, total, col
 
 # X270 (Ameriprise 'Short-term borrowings' holds $50M of repos; Peoples Bancorp the same): repos and fed funds purchased are never
 # debt (D05), also when only the debt note itemizes them inside a face borrowings line. The line less that component is served.
-REPO_NET_BADGE = 'derived:printed_debt_lines-repurchase_agreements (excludes repurchase agreements)'
+REPO_NET_BADGE = 'derived:printed_debt_lines-repurchase_agreements (excludes '   # + what was taken out + ')'
+EXCLUDED = {'repo': 'repurchase agreements', 'fed': 'federal funds purchased'}   # Dhairya: fed funds are OUT like repos (D05)
 REPO_MEMBER = re.compile(r'^(SecuritiesSoldUnderAgreementsToRepurchase\w*|SecuritiesSoldUnderRepurchaseAgreements|FinancialAssetsSoldUnderAgreementsToRepurchase|'
                          r'FinancialAssetsSoldUnderAgreementToRepurchase|RepurchaseAgreements?(Retail|Wholesale|Customer)?)$')   # warehouse repo lines are loans
 FEDFUNDS_MEMBER = re.compile(r'^FederalFundsPurchased\w*$')
@@ -1219,7 +1221,7 @@ def repo_parts(dimensioned, nodes, col, accession):
             unclear.append(t); continue
         for (debt, x), pairs in sorted(answers[0].items()):
             less.append((f"{'-' if x > 0 else ''}{base}[{','.join(f'{a}={m}' for a, m in pairs)}]", -x, loc_,
-                         f'{"repurchase agreements" if kind(debt) == "repo" else "federal funds purchased and other"} the debt note itemizes inside the line'))
+                         f'{EXCLUDED[kind(debt)]} the debt note itemizes inside the line'))
     return less, unclear
 
 

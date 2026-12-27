@@ -235,7 +235,7 @@ def test_repos_inside_a_face_borrowings_line_are_taken_out(name, end, total, net
     r = _columns(name)[end]
     assert D(r['value']) == D(total), (r['value'], r['flags'], r['parts'])
     badge = badge_for('total_debt', 'broker_am', {'decision': r['status'], 'flags': r['flags']})
-    assert ('excludes repurchase agreements' in badge) is netted and 'consolidated variable interest entities' in badge, badge
+    assert ('(excludes repurchase agreements)' in badge) is netted and 'consolidated variable interest entities' in badge, badge
     assert ('=-50000000' in r['parts']) is netted
 
 
@@ -296,3 +296,28 @@ def test_a_borrowing_line_is_claimed_whatever_its_element():
 ])
 def test_borrowing_captions(lb, debt):
     assert total_debt.structural_borrowing(dict(lb=lb, val=D(1), prole='terseLabel', tag='CustomElement')) is debt
+
+
+# Dhairya: federal funds purchased are out of debt like repos (D05), and the badge says which was taken out
+@pytest.mark.parametrize(('name', 'end', 'excluded'), [
+    ('PEBO18', '2018-12-31', 'repurchase agreements and federal funds purchased'), ('PEBO18', '2017-12-31', 'repurchase agreements'),
+])
+def test_the_badge_names_what_was_taken_out(name, end, excluded):
+    r = _columns(name)[end]
+    badge = badge_for('total_debt', 'bank', {'decision': r['status'], 'flags': r['flags']})
+    assert badge == f'derived:printed_debt_lines-repurchase_agreements (excludes {excluded})', badge
+
+
+def test_federal_funds_alone_are_taken_out_and_named():
+    f = dict(FX['PEBO18'])
+    f['facts'] = '~'.join(x for x in f['facts'].split('~') if 'Repurchase' not in x or not x.startswith('ShortTermBorrowings|2018'))
+    f['facts'] += '~ShortTermBorrowings|2018-12-31|||ShortTermDebtType=RepurchaseAgreements;|0'
+    f['facts'] = f['facts'].replace('ShortTermDebtType=FederalHomeLoanBankAdvances;|305000000', 'ShortTermDebtType=FederalHomeLoanBankAdvances;|356202000')
+    r = _row_of(f, '2018-12-31')   # 356,202 FHLB - 4 'Other' = 356,198, no repos
+    assert r['flags'].startswith('derived:printed_debt_lines-repurchase_agreements (excludes federal funds purchased)'), (r['value'], r['flags'])
+
+
+def _row_of(f, end):
+    rows = total_debt.run([f], [dict(cik=f['cik'], a=f['a'], p=f['p'], vals=f['vals'])], {})
+    return next(r for r in rows if r['period_end'] == end)
+
