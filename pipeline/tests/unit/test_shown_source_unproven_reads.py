@@ -7,7 +7,7 @@ from decimal import Decimal
 import psycopg
 import pytest
 
-from scrooner_pipeline.common import rule_flags
+from scrooner_pipeline.common import rule_flags, usd_guard
 from scrooner_pipeline.mapper import (
     calculate,
     dividend_streak,
@@ -25,6 +25,12 @@ BS_END = date.today() - timedelta(30)
 def _flag_off(monkeypatch):
     monkeypatch.delenv(rule_flags.ENV_ENABLED, raising=False)
     monkeypatch.delenv(rule_flags.ENV_DRYRUN, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_currency_guard(monkeypatch):
+    """The source_fact_ids here name no core.fact row; the currency holds are tested in test_usd_guard.py."""
+    monkeypatch.setattr(usd_guard, "enforce", lambda conn, company_id: 0)
 
 
 def _on(monkeypatch):
@@ -204,9 +210,7 @@ def test_ev_without_cash_is_not_computed(make):
     for n, (m, start, end) in enumerate(
         (("Q1", 1, 3), ("Q2", 4, 6), ("Q3", 7, 9), ("Q4", 10, 12))
     ):
-        p = co.period(
-            m, date(2025, end, 28), date(2025, start, 1), "duration"
-        )
+        p = co.period(m, date(2025, end, 28), date(2025, start, 1), "duration")
         co.fact("revenue", p, 100 + n)
     co.fact("total_debt_resolved", co.period(), 200)
     concept_ids = {
