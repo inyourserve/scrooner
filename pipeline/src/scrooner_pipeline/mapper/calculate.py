@@ -512,22 +512,27 @@ def _cash_facts(conn: psycopg.Connection, company_id: int) -> list[tuple]:
         # the statement's own cash lines, whatever element they carry
         cur.execute(
             """
-            select x.accession, t.tag, v.ddate, v.value
+            select x.accession, t.tag, v.ddate, v.value, v.dim_id
             from fsn.filing x
             join fsn.line l on l.filing_id = x.id and l.stmt = 'CF' and not l.inpth
             join fsn.tag t on t.id = l.tag_id and t.iord = 'I'
-            join fsn.value v on v.filing_id = x.id and v.tag_id = l.tag_id and v.qtrs = 0 and v.dim_id = 0
-                and v.iprx = 0 and v.coreg = '' and v.uom = %s
+            join fsn.value v on v.filing_id = x.id and v.tag_id = l.tag_id and v.qtrs = 0
+                and (v.dim_id = 0 or t.tag = any(%s)) and v.iprx = 0 and v.coreg = '' and v.uom = %s
             where x.accession = any(%s) and v.value is not null
-            group by 1, 2, 3, 4
+            group by 1, 2, 3, 4, 5
             """,
-            (currency, sorted({row[6] for row in found})),
+            (
+                list(derived_vintage.CASH_BALANCE_TAGS),
+                currency,
+                sorted({row[6] for row in found}),
+            ),
         )
         by_accession: dict[str, dict[str, dict[date, set[Decimal]]]] = {}
-        for acc, tag, day, value in cur.fetchall():
-            by_accession.setdefault(acc, {}).setdefault(tag, {}).setdefault(
-                day, set()
-            ).add(value)
+        under_dimension: dict[str, dict[str, dict[date, set[Decimal]]]] = {}
+        for acc, tag, day, value, dim in cur.fetchall():
+            (under_dimension if dim else by_accession).setdefault(acc, {}).setdefault(
+                tag, {}
+            ).setdefault(day, set()).add(value)
         # a loaded statement with no such figure outside a dimension: read its cash and net change under one
         dimmed = sorted(
             {row[6] for row in found if row[6] in face and row[6] not in by_accession}
@@ -539,9 +544,9 @@ def _cash_facts(conn: psycopg.Connection, company_id: int) -> list[tuple]:
                 select x.accession, v.dim_id, t.tag, v.ddate, v.qtrs, v.value
                 from fsn.filing x
                 join fsn.line l on l.filing_id = x.id and l.stmt = 'CF' and not l.inpth
-                join fsn.tag t on t.id = l.tag_id and (t.iord = 'I' or t.tag = any(%s))
+                join fsn.tag t on t.id = l.tag_id and (t.iord = 'I' or t.tag = any(%s) or t.tag like %s)
                 join fsn.value v on v.filing_id = x.id and v.tag_id = l.tag_id and (v.dim_id <> 0 or t.tag = %s)
-                    and v.iprx = 0 and v.coreg = '' and v.uom = %s
+                    and v.iprx = 0 and v.coreg in ('', 'ParentCompany') and v.uom = %s
                 where x.accession = any(%s) and v.value is not null
                 group by 1, 2, 3, 4, 5, 6
                 """,
@@ -551,6 +556,7 @@ def _cash_facts(conn: psycopg.Connection, company_id: int) -> list[tuple]:
                         + derived_vintage.CONTINUING_CHANGE_TAGS
                         + (derived_vintage.UNNAMED_TOTAL_TAG,)
                     ),
+                    f"{derived_vintage.FX_PREFIX}%",
                     derived_vintage.UNNAMED_TOTAL_TAG,
                     currency,
                     dimmed,
@@ -572,9 +578,13 @@ def _cash_facts(conn: psycopg.Connection, company_id: int) -> list[tuple]:
     kept += derived_vintage.dimensioned_face(
         kept, [(filing_of[row[0]], *row[1:]) for row in dimensioned]
     )
+    dims_of = {
+        row[4]: under_dimension[row[6]] for row in found if row[6] in under_dimension
+    }
     out = derived_vintage.CashFacts(
-        kept + derived_vintage.statement_cash(kept, lines_of)
+        kept + derived_vintage.statement_cash(kept, lines_of, dims_of)
     )
+    out.accessions = {row[4]: row[6] for row in found}
     out.captions = {}
     for acc, tag, caption, report, line in printed_captions:
         out.captions.setdefault((filing_of[acc], tag), []).append(

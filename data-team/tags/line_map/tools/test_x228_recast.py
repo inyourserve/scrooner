@@ -1457,7 +1457,7 @@ def test_a_finer_sum_of_an_earlier_filing_replaces_the_print_only_when_it_ties_i
 
 
 @pytest.mark.parametrize('nine_months_end,want', [
-    (130000000, (D(20000000), None)),        # 50 less 30 is 150 less 130: exact
+    (130000000, (D(20000000), 'derived:fy-9m:original_basis (filing 2 less filing 1)')),   # 50 less 30 = 150 less 130
     (131000000, _MISS),                      # one unit off: a difference we take is never rounded onto the roll
     (125000000, _UNTIED),
 ])
@@ -1532,6 +1532,10 @@ def _col(start, end, filing, flows, begin=None, ending=None, tag=_AC):
     return rows + ([_row(tag, end, end, ending, filing)] if ending is not None else [])
 
 
+def _cite(kind='fy-9m', long=2, short=1, basis='original_basis'):
+    return f'derived:{kind}:{basis} (filing {long} less filing {short})'
+
+
 def _x274_of(facts, start, end, summed=0, label='FY'):
     return derived_vintage.net_change(end, start, D(summed), derived_vintage.Source(), facts, label)
 
@@ -1568,7 +1572,7 @@ def test_x274_a_quarter_is_the_longer_less_the_shorter_column_of_one_basis(
     short_tag = derived_vintage._TOTAL if full_tag.startswith(derived_vintage._TOTAL) and short_end != 54789 else _AC
     facts = _col(y, cut, 1, [(_INCL_R, short)], opening, short_end, short_tag)
     facts += _col(y, end, 2, [(_INCL_R, full)], opening, full_end, full_tag)
-    assert _x274_of(facts, start, end, quarter + 7, 'Q4') == (D(quarter), None)
+    assert _x274_of(facts, start, end, quarter + 7, 'Q4') == (D(quarter), _cite())
     # the longer column restated onto another opening (COIN Q4 2025): no one basis, held
     other = _col(y, cut, 1, [(_INCL_R, short)], opening, short_end, short_tag)
     other += _col(y, end, 2, [(_INCL_R, full)], opening + 1000, full_end + 1000, full_tag)
@@ -1580,7 +1584,7 @@ def test_x274_nbr_the_pair_of_one_vintage_replaces_the_mixed_difference():
     y, cut, start, end = date(2016, 1, 1), date(2016, 9, 30), date(2016, 10, 1), date(2016, 12, 31)
     facts = _col(y, cut, 1, [(_INCL_R, -77487)], 254530, 177043) + _col(y, end, 2, [(_INCL_R, 9563)], 254530, 264093)
     facts += _col(y, end, 3, [(_INCL_R, 9499)], 254530, 264029)
-    assert _x274_of(facts, start, end, 86986, 'Q4') == (D(87050), 'derived:fy-9m:original_basis')
+    assert _x274_of(facts, start, end, 86986, 'Q4') == (D(87050), _cite())
 
 
 def test_x274_lkq_a_printed_total_that_opens_on_cash_with_the_discontinued_part():
@@ -1646,7 +1650,7 @@ def test_x274_one_vintage_reads_a_second_name_of_the_total_and_plain_cash_with_n
     short = _col(y, cut, 1, [(_INCL_R, -16657)], 71446, 54789, short_tag)
     facts = short + _col(y, end, 2, [(_INCL_R, -19819)], 71446, 51627, full_tag)
     facts += _col(y, end, 3, [(_INCL_R, -19000)], 71446, 52446, full_tag)     # restated later
-    assert _x274_of(facts, start, end, -2343, 'Q4') == (D(-3162), 'derived:fy-9m:original_basis')
+    assert _x274_of(facts, start, end, -2343, 'Q4') == (D(-3162), _cite())
     if short_tag == _AC:      # the plain-cash column states restricted cash: another total, held or the later pair
         restricted = facts + [_row('RestrictedCash', cut, cut, 7169, 1)]
         assert _x274_of(restricted, start, end, -2343, 'Q4')[0] is None
@@ -1780,10 +1784,12 @@ def _omqs():
     return facts + [_row(_AC, o, o, 2349000, 1), _row(_AC, cut, cut, 679000, 1)]
 
 
-def test_x274_omqs_the_year_serves_its_printed_total_and_the_quarter_notes_the_filers_rounding():
+def test_x274_omqs_a_line_plus_fx_is_a_built_sum_so_the_year_takes_the_exact_section_build():
     y, start, end = date(2025, 1, 1), date(2025, 10, 1), date(2025, 12, 31)
-    assert derived_vintage._x274(_omqs(), y, end, None, 'cash_roll_tie_miss') == (D(-1671000), None)
-    assert derived_vintage._x274(_omqs(), start, end, D(0), None) == (D(0), derived_vintage.ROUNDING_NOTE)
+    # 2,720 before FX less 4,391 is -1,671, one unit off 2,349 -> 679; the sections plus FX are -1,670 exactly
+    assert derived_vintage._x274(_omqs(), y, end, D(-1671000), None) == (D(-1670000), None)
+    assert derived_vintage._x274(_omqs(), y, end, None, 'cash_roll_tie_miss') == (D(-1670000), None)
+    assert derived_vintage._x274(_omqs(), start, end, D(0), None) == (D(0), None)
 
 
 def test_x274_statement_lines_pair_an_opening_and_a_closing_under_two_elements_and_sum_a_total_printed_in_parts():
@@ -1875,3 +1881,94 @@ def test_x274_a_rounded_latest_quarter_column_shields_the_figure_from_the_fiscal
     facts += _col(date(2016, 4, 1), date(2016, 6, 30), 2, [(_INCL_R, 5329500)], 2643937, 7973437)
     facts += _col(start, end, 4, [(_INCL_R, -1800000)]) + _col(start, end, 5, [(_FX_R, -172635)])
     assert derived_vintage._Cash(facts).superseded_calendar(D(-1800873), start, end) is False
+
+
+# ---- verify-7: blank balances, the printed bridge line, a predecessor's closing cash, the citation of a derived quarter
+_V7_DISC = 'NetCashProvidedByUsedInDiscontinuedOperations'
+_V7_HFS = 'DisposalGroupIncludingDiscontinuedOperationCashAndCashEquivalents'
+
+
+def test_x274_a_balance_printed_blank_is_zero_where_the_columns_own_flows_prove_it():
+    y, end, o = date(2018, 1, 1), date(2018, 12, 31), date(2017, 12, 31)
+    # OLB FY2018: the registrant's column opens blank; a later filing states another entity's 580 for that date
+    olb = [_row(_INCL_R, y, end, 111586), _row(_AC, end, end, 111586), _row(_AC, o, o, 580, 2)]
+    assert _x274_of(olb, y, end, 111586) == (D(111586), None)
+    # HCIL FY2016: the column closes blank
+    hcil = [_row(_INCL_R, y, end, -178187), _row(_AC, o, o, 178187)]
+    assert _x274_of(hcil, y, end, -178187) == (D(-178187), None)
+    # flows that are not the ending cash leave the blank unproven
+    assert _x274_of([_row(_INCL_R, y, end, 111000)] + olb[1:], y, end, 111000)[0] is None
+
+
+def test_x274_a_column_with_no_change_and_no_cash_anywhere_ties_at_zero():
+    y, end = date(2023, 7, 1), date(2023, 9, 30)
+    am = [_row(t, y, end, v) for t, v in ((TOT['cfo'], 202437), (TOT['cash_flow_investing'], -45297),
+                                         (TOT['cash_flow_financing'], -157140))]
+    assert _x274_of(am, y, end, 0, 'Q3') == (D(0), None)
+    # cash stated for one of the dates by any filing: the blank is not zero
+    before = y - timedelta(days=1)
+    assert _x274_of(am + [_row(_AC, before, before, 500, 2)], y, end, 0, 'Q3')[0] is None
+
+
+@pytest.mark.parametrize('full,nine,quarter,opening,closing,element,bridge,caption', [
+    # CSL Q4 2023: 474.3 less the discontinued 5.6 is 576.7 less 108.0
+    (2055, -2688, 4743, 1080, 5767, _V7_DISC, 56, 'Less: change in cash of discontinued operations'),
+    # MCD Q4 2016: -869.3 with 174.0 set aside as held for sale is 1,223.4 less 2,266.7
+    (-62881, -54188, -8693, 22667, 12234, _V7_HFS, -1740, 'Cash balance of businesses held for sale'),
+])
+def test_x274_the_discontinued_or_held_for_sale_line_the_statement_prints_is_part_of_the_roll(
+        full, nine, quarter, opening, closing, element, bridge, caption):
+    y, start, end, cut = date(2023, 1, 1), date(2023, 10, 1), date(2023, 12, 31), date(2023, 9, 30)
+    facts = [_row(_INCL_R, y, end, full, 2), _row(_INCL_R, y, cut, nine, 1), _row(_INCL_R, start, end, quarter, 2),
+             _row(_AC, cut, cut, opening, 1), _row(_AC, end, end, closing, 2)]
+    facts.append(_row(element, start, end, bridge, 2) if element == _V7_DISC else _row(element, end, end, bridge, 2))
+    printed = derived_vintage.CashFacts(facts)
+    printed.captions = {(2, element): [(caption, 'R6.htm:40@0000000000-24-000058')]}
+    badge = f'{derived_vintage.BRIDGE_BADGE}: "{caption}" R6.htm:40@0000000000-24-000058'
+    assert _x274_of(printed, start, end, quarter, 'Q4') == (D(quarter), badge)
+    # the line stands only in a note: no line on the statement, held
+    note = derived_vintage.CashFacts(facts)
+    assert _x274_of(note, start, end, quarter, 'Q4')[0] is None
+
+
+def test_x274_a_predecessors_closing_cash_stated_under_a_dimension_ties_the_stub_quarter():
+    """INV: 14,130 ends 2024-10-01; the predecessor's closing 16,211 is stated under a dimension beside 45."""
+    y, mid, start, end, o = (date(2024, 1, 1), date(2024, 6, 30), date(2024, 7, 1), date(2024, 10, 1),
+                             date(2023, 12, 31))
+    facts = [_row(_INCL_R, y, end, 13636, 2), _row(_INCL_R, start, end, 14130, 2), _row(_INCL_R, y, mid, -494, 1),
+             _row(_AC, o, o, 2575, 2), _row(_AC, end, end, 45, 2), _row(_AC, o, o, 2575, 1), _row(_AC, mid, mid, 2081, 1)]
+    month = date(2024, 9, 30)
+    lines = {2: {_AC: {o: {D(2575)}, month: {D(45)}}}, 1: {_AC: {o: {D(2575)}, mid: {D(2081)}}}}
+    under = {2: {_AC: {month: {D(16211)}}}}
+    rows = derived_vintage.statement_cash(facts, lines, under)
+    assert _x274_of(facts + rows, start, end, 14130, 'Q3') == (D(14130), None)
+    assert _x274_of(facts + derived_vintage.statement_cash(facts, lines), start, end, 14130, 'Q3')[0] is None
+
+
+def test_x274_a_parent_statements_net_change_brings_its_fx_line():
+    """ARES Q1 2016: the parent's cash (121,483 to 109,934), its -11,549 and its FX -884 beside the funds' cash."""
+    y, end, o = date(2016, 1, 1), date(2016, 3, 31), date(2015, 12, 31)
+    facts = [_row(TOT['cfo'], y, end, -25248), _row(TOT['cash_flow_investing'], y, end, -2799),
+             _row(TOT['cash_flow_financing'], y, end, 17382)]
+    fx = 'EffectOfExchangeRateOnCashAndCashEquivalentsContinuingOperations'
+    rows = [(1, 205, derived_vintage.UNNAMED_TOTAL_TAG, end, 1, D(-11549)), (1, 205, fx, end, 1, D(-884)),
+            (1, 205, _AC, o, 0, D(121483)), (1, 205, _AC, end, 0, D(109934)),
+            (1, 117872, _AC, o, 0, D(159507)), (1, 117872, _AC, end, 0, D(123871))]
+    added = derived_vintage.dimensioned_face(facts, rows)
+    assert (fx, D(-884)) in {(r[0], r[3]) for r in added}
+    assert _x274_of(facts + added, y, end, -10665, 'Q1')[0] == D(-11549)
+
+
+@pytest.mark.parametrize('later,basis', [(False, 'original_basis'), (True, 'restated_basis')])
+def test_x274_a_derived_quarter_cites_both_filings_and_the_vintage_it_used(later, basis):
+    y, cut, start, end = date(2019, 1, 1), date(2019, 9, 30), date(2019, 10, 1), date(2019, 12, 31)
+    facts = _col(y, end, 3, [(_INCL_R, 9563)], 254530, 264093)
+    facts += _col(y, cut, 1, [(_INCL_R, -77487)], 254530, 177043)
+    if later:   # PAG: the nine months restated a year later; the year is filed on the restated basis
+        facts = _col(y, end, 3, [(_INCL_R, 9563)], 254000, 263563) + _col(y, cut, 1, [(_INCL_R, -77487)], 254530, 177043)
+        facts += _col(y, cut, 4, [(_INCL_R, -70000)], 254000, 184000)
+    out = derived_vintage.CashFacts(facts)
+    out.accessions = {1: '0000000001-19-000001', 3: '0000000001-20-000003', 4: '0000000001-20-000004'}
+    value, short = (D(79563), 4) if later else (D(87050), 1)
+    cite = f'derived:fy-9m:{basis} (0000000001-20-000003 less {out.accessions[short]})'
+    assert _x274_of(out, start, end, value, 'Q4') == (value, cite)
