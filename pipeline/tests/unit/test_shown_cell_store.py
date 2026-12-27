@@ -221,6 +221,9 @@ def test_writer_fills_the_store_in_the_company_transaction(db):
             ).fetchone()[0],
         }
     ]
+    # the writer is under test, not a replacement of the fixture's shown cells (the replace guard would refuse that)
+    c.execute("delete from analytics.cell_display_state where company_id = %s", (cid,))
+    c.commit()
     written = cds.write_display_state(
         c, cds.state_rows(rows, [], "r", "v"), with_badges=True
     )

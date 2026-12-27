@@ -32,6 +32,10 @@ concurrency:
   group: heavy-db-jobs
   cancel-in-progress: false
 
+# 'on' disables the canonical_fact writers that have no replace guard (common/replace_guard.py)
+env:
+  SCROONER_DRAIN_WINDOW: ${{ vars.SCROONER_DRAIN_WINDOW }}
+
 jobs:
   wait-for-fsn-write:
     # 2026-11-08: GitHub starts this schedule hours late, so it can land on an FSN production

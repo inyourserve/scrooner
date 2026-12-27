@@ -78,6 +78,7 @@ permissions:
 # heavy_job_guard.sh recalc-admit (FIFO by run id).
 
 env:
+  SCROONER_DRAIN_WINDOW: ${{ vars.SCROONER_DRAIN_WINDOW }}
   IN_TASK: ${{ inputs.task }}
   IN_MODE: ${{ inputs.mode }}
   IN_CONFIRM_WRITE: ${{ inputs.confirm_write }}

@@ -38,6 +38,7 @@ from typing import Any
 import psycopg
 import structlog
 
+from scrooner_pipeline.common.replace_guard import disabled_in_drain_window
 from scrooner_pipeline.common.errors import safe_rollback
 
 logger = structlog.get_logger()
@@ -178,6 +179,7 @@ def _load_facts(
         return {r[0]: (r[1], r[2]) for r in cur.fetchall()}
 
 
+@disabled_in_drain_window(int)
 def resolve_fallback_for_company(
     conn: psycopg.Connection,
     company_id: int,
@@ -410,6 +412,7 @@ def compute_total_debt(
     return None
 
 
+@disabled_in_drain_window(lambda: {"drain_window": True})
 def resolve_total_debt_components(
     conn: psycopg.Connection, ciks: set[str], chunk_size: int = 200
 ) -> dict:
@@ -507,6 +510,7 @@ def resolve_total_debt_components(
     return stats
 
 
+@disabled_in_drain_window(int)
 def resolve_arithmetic_fallback(
     conn: psycopg.Connection,
     resolved_id: int,
@@ -651,6 +655,7 @@ def resolve_all_arithmetic_fallbacks(conn: psycopg.Connection) -> dict:
 # larger (or the only one present) is the correct combination rule here --
 # unlike total_debt's two tag groups, which can be genuinely ADDITIVE
 # pieces of one total (see resolve_fallback_for_company's overlap_tag).
+@disabled_in_drain_window(int)
 def resolve_depreciation_and_amortization_max(conn: psycopg.Connection) -> int:
     resolved_id = _concept_id(conn, "depreciation_and_amortization_resolved")
     with conn.cursor() as cur:
@@ -709,6 +714,7 @@ def resolve_depreciation_and_amortization_max(conn: psycopg.Connection) -> int:
 # period this function left untouched (a genuine dedupe.py conflict on
 # the PP&E tag itself, unrelated to software), so running it after this
 # one is always safe.
+@disabled_in_drain_window(int)
 def resolve_capex_with_software(conn: psycopg.Connection) -> int:
     capex_id = _concept_id(conn, "capex")
     resolved_id = _concept_id(conn, "capex_resolved")
@@ -794,6 +800,7 @@ def _find_or_create_instant_period(
         return cur.fetchone()[0]
 
 
+@disabled_in_drain_window(lambda: {"drain_window": True})
 def resolve_employee_count_fallback(conn: psycopg.Connection, ciks: set[str]) -> dict:
     primary_id = _concept_id(conn, "employee_count")
     resolved_id = _concept_id(conn, "employee_count_resolved")

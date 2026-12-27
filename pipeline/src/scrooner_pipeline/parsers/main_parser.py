@@ -43,6 +43,7 @@ Usage:
 import psycopg
 import structlog
 
+from scrooner_pipeline.common.replace_guard import disabled_in_drain_window
 from scrooner_pipeline.common.errors import safe_rollback
 from scrooner_pipeline.common.value_owner import owned_company_ids
 from scrooner_pipeline.parsers import cost_of_revenue_parser, revenue_parser
@@ -103,6 +104,7 @@ def registry_summary(conn: psycopg.Connection) -> list[dict]:
         return [dict(zip(columns, row)) for row in cur.fetchall()]
 
 
+@disabled_in_drain_window(lambda: {"drain_window": True})
 def resolve_parser_results(conn: psycopg.Connection, concept_name: str) -> dict:
     """Merges analytics.concept_parser_result into the concept's own
     `*_sanity_resolved` display concept (FIXABLE_CONCEPTS, the same

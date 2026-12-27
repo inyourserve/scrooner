@@ -10,6 +10,10 @@ import psycopg
 import pytest
 
 from scrooner_pipeline.common.era_tail import tail_era_to
+from scrooner_pipeline.common.replace_guard import (
+    ReplaceWouldDropCells,
+    assert_replace_keeps,
+)
 from scrooner_pipeline.mapper import company_tag_map as ctm
 from scrooner_pipeline.mapper import derived_vintage
 from scrooner_pipeline.proof import shown
@@ -94,30 +98,127 @@ def test_the_quarter_filed_after_the_last_10k_is_written_and_claimed(
 
 
 @pytest.mark.integration
-def test_a_replace_write_never_deletes_a_period_it_cannot_rebuild(
+def test_an_old_row_with_no_rebuild_becomes_a_reasoned_hold(isolated_database_url):
+    """Dhairya 2026-12-27 guard ruling, within founder 11-04/11-11/11-16."""
+    with psycopg.connect(isolated_database_url) as conn:
+        c = _Company(conn)
+        c.resolve()
+        # the 10-Q's fact is gone: the rebuild cannot produce that quarter any more
+        conn.execute(
+            "delete from core.fact where company_id = %s and value = 110", (c.db.co,)
+        )
+        c.resolve()
+        assert c.served() == {FY_END: Decimal(400)}
+        assert conn.execute(
+            "select period_end, period_grain, state, reason_code from analytics.cell_blank_reason where company_id = %s",
+            (c.db.co,),
+        ).fetchall() == [(Q1_END, "Q", "defect", "old_value_not_rebuilt")]
+
+
+def test_a_deletion_with_neither_value_nor_hold_aborts():
+    """Dhairya 2026-12-27 guard ruling, within founder 11-04/11-11/11-16."""
+    end = {"a": FY_END, "b": Q1_END}.__getitem__
+    assert_replace_keeps("w", 9, {"a", "b"}, {"a"}, {"b"}, end)
+    with pytest.raises(ReplaceWouldDropCells, match="2026-03-31:1"):
+        assert_replace_keeps("w", 9, {"a", "b"}, {"a"}, set(), end)
+
+
+def test_only_a_reason_at_the_cells_own_grain_is_a_hold():
+    """A year-to-date cell is grain TP; a not_presented claim is not a hold until a print gate proves it; a
+    component shown inside a combined line the run writes is."""
+    periods = {7: (date(2026, 1, 1), date(2026, 6, 30), "duration")}
+    blank = {
+        "canonical_concept_id": 1,
+        "concept_name": "x",
+        "period_id": 7,
+        "state": "defect",
+        "reason_code": "c",
+        "grain": "TP",
+    }
+    assert ctm.hold_keys([blank], [], periods) == {(1, 7)}
+    for change in (
+        {"grain": "Q"},
+        {"reason_code": None},
+        {"state": "not_presented"},
+        {"state": "not_in_template"},
+    ):
+        assert ctm.hold_keys([{**blank, **change}], [], periods) == set()
+    proven = {**blank, "state": "not_presented", "print_proven": True}
+    assert ctm.hold_keys([proven], [], periods) == {(1, 7)}
+    line = {"period_id": 7, "components": ["x"]}
+    combined = {**blank, "state": "not_in_template"}
+    assert ctm.hold_keys([combined], [line], periods) == {(1, 7)}
+
+
+def test_a_row_before_the_data_window_is_not_a_loss():
+    end = {"a": date(2014, 12, 31), "b": "2015-01-01"}.__getitem__
+    assert_replace_keeps("w", 9, {"a"}, set(), set(), end)
+    with pytest.raises(ReplaceWouldDropCells):
+        assert_replace_keeps("w", 9, {"b"}, set(), set(), end)
+
+
+@pytest.mark.parametrize(
+    "reason,code",
+    [
+        ("latest print: the FY+1 10-K re-presents the year", "derived_vintage_conflict"),
+        ("the income statement prints no gross profit", "derived_value_not_rebuilt"),
+    ],
+)
+def test_a_derived_value_that_is_not_rebuilt_is_a_hold_not_a_new_not_presented(
+    reason, code
+):
+    span = (date(2019, 5, 1), date(2020, 4, 30), "duration")
+
+    def run(derived_old):
+        stats = {
+            "held": [],
+            "blanks": [
+                {
+                    "canonical_concept_id": 1,
+                    "period_id": 7,
+                    "state": "not_presented",
+                    "reason_code": "structural_not_presented",
+                    "reason": reason,
+                    "grain": "FY",
+                }
+            ],
+        }
+        ctm.hold_reasons_at_cell_grain(
+            stats, {(1, 7): span}, derived_old, [], {7: span}, {1: ("gp", "IS")}
+        )
+        return stats["blanks"][0], ctm.hold_keys(stats["blanks"], [], {7: span})
+
+    blank, held = run({(1, 7)})
+    assert (blank["state"], blank["reason_code"], held) == ("defect", code, {(1, 7)})
+    blank, held = run(set())  # a value the filing printed: not presented stays unproven
+    assert (blank["state"], held) == ("not_presented", set())
+
+
+@pytest.mark.integration
+def test_a_year_to_date_cell_that_cannot_be_rebuilt_gets_a_tp_reason_row(
     isolated_database_url,
 ):
     with psycopg.connect(isolated_database_url) as conn:
         c = _Company(conn)
-        c.resolve()
-        before = c.served()
-        # the 10-Q's fact is gone: the rebuild cannot produce that quarter any more, and nothing explains why
+        half = date(2026, 6, 30)
+        c.db.fact(
+            "Revenues", "2026-01-01", "2026-06-30", "230",
+            "0000000990-26-000004", "10-Q", "2026-08-01",
+        )  # fmt: skip
         conn.execute(
-            "delete from core.fact where company_id = %s and value = 110", (c.db.co,)
+            "update core.filing set period_of_report = %s where accession_number = '0000000990-26-000004'",
+            (half,),
         )
-        with pytest.raises(ctm.ReplaceWouldDropPeriods, match="2026-03-31:1"):
-            c.resolve()
-        assert c.served() == before
-
-
-def test_a_held_row_counts_only_when_the_hold_wrote_its_reason():
-    periods = {7: (FY_END, FY_END, "instant")}
-    old, row = {(1, 7)}, {"canonical_concept_id": 1, "period_id": 7}
-    ctm.assert_replace_keeps_periods(9, old, [], [row], [row], periods)
-    # held with no reason row (a year-to-date column), or a reason no hold produced: the row would just vanish
-    for blanks, held in (([], [row]), ([row], [])):
-        with pytest.raises(ctm.ReplaceWouldDropPeriods):
-            ctm.assert_replace_keeps_periods(9, old, [], blanks, held, periods)
+        c.resolve()
+        assert c.served()[half] == Decimal(230)
+        conn.execute(
+            "delete from core.fact where company_id = %s and value = 230", (c.db.co,)
+        )
+        c.resolve()
+        assert conn.execute(
+            "select period_grain, reason_code from analytics.cell_blank_reason where company_id = %s and period_end = %s",
+            (c.db.co, half),
+        ).fetchall() == [("TP", "old_value_not_rebuilt")]
 
 
 @pytest.mark.integration

@@ -191,7 +191,12 @@ def _printed_revenues(
         reasons = [f[0] for f in found if f[0]]
         signs = period_signs(quarters_of[i], list(periods))
         if reasons or signs is None or len({f[1] for f in found}) != 1:
-            why = NO_REVENUE_LINE if set(reasons) == {NO_REVENUE_LINE} else NOT_RESOLVED
+            # "no revenue line" is claimed only when EVERY cited period's statement prints none
+            why = (
+                NO_REVENUE_LINE
+                if len(reasons) == len(found) and set(reasons) == {NO_REVENUE_LINE}
+                else NOT_RESOLVED
+            )
             out[i] = (why, None, [])
             continue
         value = sum((k * f[2] for k, f in zip(signs, found)), Decimal(0))
@@ -694,6 +699,16 @@ def apply_print_gates(
         grain = grain_of(start, end, ptype)
         if grain is None:
             continue
+        # the statement was read and prints no revenue line: that is a proven "not presented", not a defect
+        status = (
+            {"state": "not_presented", "print_proven": True}
+            if reason == NO_REVENUE_LINE
+            else {
+                "state": "defect",
+                "defect_class": "guard_hidden",
+                "owner": "data_engineer_l1",
+            }
+        )
         stats["blanks"] = [
             b
             for b in stats["blanks"]
@@ -703,9 +718,7 @@ def apply_print_gates(
                 "canonical_concept_id": key[0],
                 "concept_name": concept_info[key[0]][0],
                 "period_id": key[1],
-                "state": "defect",
-                "defect_class": "guard_hidden",
-                "owner": "data_engineer_l1",
+                **status,
                 "reason_code": reason,
                 "reason": why,
                 "rule_id": rule_id,
