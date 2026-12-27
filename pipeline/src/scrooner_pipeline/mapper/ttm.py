@@ -28,19 +28,24 @@ available."
 """
 
 from collections import Counter
-from datetime import date, timedelta
+from collections.abc import Callable
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 import psycopg
 import structlog
 
-from scrooner_pipeline.common import usd_guard
+from scrooner_pipeline.common import display_gate, usd_guard
 from scrooner_pipeline.common.derivation_policy import (
     PER_SHARE_CANONICAL_CONCEPTS,
     PER_SHARE_NOT_DERIVED_REASON,
+    PERIODIC_FORMS_DOMESTIC,
     q4_per_share_reason,
 )
 from scrooner_pipeline.common.errors import log_error, safe_rollback
+from scrooner_pipeline.fsn_store import select as fsn_select
+from scrooner_pipeline.fsn_store.xbrl_fsn import round_month_end
+from scrooner_pipeline.mapper import ttm_guards
 from scrooner_pipeline.common.rule_flags import rule_enabled
 from scrooner_pipeline.mapper import shown_source
 
@@ -261,6 +266,52 @@ class FactsByPeriod(dict):
     alts: dict
     per_share: bool = False
     derived_keys: frozenset = frozenset()
+    # source concept id -> every periodic-form copy of that tag (_load_copies rows). Read only when ttm.consecutive_window@1
+    # is on and the YTD route is about to fill a missing quarter; without it the route is not allowed.
+    copies: Callable[[int], list[tuple]] | None = None
+    # (grain, period_end) of this concept's quarter and year cells that are held (_load_held_cells), same use
+    held_cells: Callable[[], set[tuple]] | None = None
+
+
+def _load_held_cells(
+    conn: psycopg.Connection, company_id: int, concept_id: int
+) -> set[tuple]:
+    """(grain, period_end) of the concept's Q and FY cells the display state does not show as a value (OPEN, HIDDEN_*, OUT:
+    common/display_gate.py). With serve.shown_cell_path@1 off such a cell can still have a canonical_fact row. A cell with
+    no display-state row is not held here, as in the metric gate; a 6- or 9-month span never has one."""
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""
+            select d.grain, d.period_end
+            from analytics.canonical_concept cc
+            join analytics.cell_display_state d on d.data_point = {display_gate.base_data_point_sql("cc.name")}
+            where cc.id = %s and d.company_id = %s and d.grain in ('Q', 'FY') and d.display <> %s
+            """,
+            (concept_id, company_id, display_gate.SHOWN_VALUE),
+        )
+        return set(cur.fetchall())
+
+
+def _load_copies(
+    conn: psycopg.Connection, company_id: int, source_concept_id: int
+) -> list[tuple]:
+    """(fact id, filing id, filing date, unit id, start, end, value, is_derived, is_authoritative) of one tag, from the
+    10-K/10-Q family. Non-authoritative copies are included on purpose: they are never an input (_printed_sources), only
+    evidence that a figure was restated."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select f.id, f.filing_id, fl.filing_date, f.unit_id, p.start_date, p.end_date, f.value, f.is_derived,
+                   f.is_authoritative
+            from core.fact f
+            join core.filing fl on fl.id = f.filing_id
+            join core.period p on p.id = f.period_id
+            where f.company_id = %s and f.concept_id = %s and fl.form = any(%s) and p.end_date > p.start_date
+            order by f.id
+            """,
+            (company_id, source_concept_id, sorted(PERIODIC_FORMS_DOMESTIC)),
+        )
+        return cur.fetchall()
 
 
 def _load_company_facts(
@@ -310,6 +361,8 @@ def _load_company_facts(
             for _fy, _fp, val, fids, start, end, src, _d in rows
             if (end - start).days >= YTD_MIN_SPAN_DAYS
         ]
+        out.copies = lambda src: _load_copies(conn, company_id, src)
+        out.held_cells = lambda: _load_held_cells(conn, company_id, concept_id)
     return out
 
 
@@ -558,9 +611,10 @@ def _one_value(candidates: list[tuple]) -> tuple | None:
     return candidates[0]
 
 
-def _ttm_from_ytd(
-    durations: list[tuple], anchor_end
-) -> tuple[Decimal | None, list[int]]:
+def _ytd_pieces(durations: list[tuple], anchor_end) -> list[tuple]:
+    """The route's inputs as (value, fact_ids, source_concept_id): [FY] at a Q4 anchor, else [YTD, prior FY, prior YTD];
+    [] when a piece is absent (held or not filed), ambiguous, or from another tag."""
+
     def near(a, b, days):
         return abs((a - b).days) <= days
 
@@ -578,14 +632,14 @@ def _ttm_from_ytd(
         ]
     )
     if fy_now is not None:
-        return fy_now[0], list(fy_now[1])
+        return [fy_now]
 
     prior = [fy for fy in full_years if fy[1] < anchor_end]
     if not prior:
-        return None, []
+        return []
     p_start, p_end = max(prior, key=lambda fy: fy[1])[:2]
     if (anchor_end - p_end).days > FULL_YEAR_SPAN_DAYS[1]:
-        return None, []
+        return []
     prior_fy = _one_value(
         [(v, f, t) for s, e, v, f, t in full_years if s == p_start and e == p_end]
     )
@@ -607,13 +661,111 @@ def _ttm_from_ytd(
         ]
     )
     if prior_fy is None or ytd is None or prior_ytd is None:
-        return None, []
+        return []
     if len({prior_fy[2], ytd[2], prior_ytd[2]}) != 1:
-        return None, []  # pieces from different XBRL tags don't subtract
-    return (
-        ytd[0] + prior_fy[0] - prior_ytd[0],
-        list(ytd[1]) + list(prior_fy[1]) + list(prior_ytd[1]),
+        return []  # pieces from different XBRL tags don't subtract
+    return [ytd, prior_fy, prior_ytd]
+
+
+def _ytd_total(pieces: list[tuple]) -> tuple[Decimal | None, list[int]]:
+    if not pieces:
+        return None, []
+    total = pieces[0][0]
+    if len(pieces) == 3:
+        total = total + pieces[1][0] - pieces[2][0]
+    return total, [f for p in pieces for f in p[1]]
+
+
+def _ttm_from_ytd(
+    durations: list[tuple], anchor_end
+) -> tuple[Decimal | None, list[int]]:
+    return _ytd_total(_ytd_pieces(durations, anchor_end))
+
+
+def _printed_sources(pieces: list[tuple], copies: list[tuple]) -> list[tuple]:
+    """The one authoritative 10-K/10-Q fact each piece was printed in, or [] when a piece is derived, built from several
+    facts, not equal to its fact, or rests on a non-authoritative fact (a hard filter)."""
+    printed = {row[0]: row for row in copies if row[8] and not row[7]}
+    sources = []
+    for value, fact_ids, _src in pieces:
+        row = printed.get(fact_ids[0]) if len(fact_ids) == 1 else None
+        if row is None or row[6] != value:
+            return []
+        sources.append(row)
+    return sources
+
+
+def _any_held(sources: list[tuple], held_cells: set[tuple]) -> bool:
+    for row in sources:
+        start, end = row[4], row[5]
+        days = (end - start).days + 1
+        grain = "Q" if days <= ttm_guards.QUARTER_MAX_DAYS else "FY"
+        if grain == "FY" and days < FULL_YEAR_SPAN_DAYS[0]:
+            continue  # a 6- or 9-month span is not a display cell
+        if any(
+            g == grain and abs((e - end).days) <= DATE_SLACK_DAYS for g, e in held_cells
+        ):
+            return True
+    return False
+
+
+def _one_basis(sources: list[tuple], copies: list[tuple]) -> bool:
+    """The filings the pieces were printed in are one basis: SAME_BASIS of the FSN store (fsn_store/select.py), i.e. no
+    filing between them restates the tag, and the later filing re-prints an earlier period (the witness)."""
+    if len({row[3] for row in sources}) != 1:
+        return False
+    prints, filings = [], {}
+    for fid, filing, filed, unit, start, end, value, derived, _auth in copies:
+        if derived or unit != sources[0][3]:
+            continue
+        filings[filing] = fsn_select.Filing(
+            filing, "", datetime.combine(filed, time.min), "", None, None, None
+        )
+        prints.append(
+            fsn_select.Print(
+                value_id=fid,
+                filing_id=filing,
+                tag="",
+                ddate=round_month_end(end),
+                qtrs=round((end - start).days / 91.3),
+                uom="",
+                value=value,
+                dcml=None,
+                stmt="",
+                face=True,
+            )
+        )
+    series = fsn_select._Series(prints, filings)
+    order = sorted({(row[2], row[1]) for row in sources})
+    return all(
+        series.same_basis(older[1], newer[1]) is None
+        for older, newer in zip(order, order[1:])
     )
+
+
+def _ytd_fill(by_period: dict, anchor_end) -> tuple[Decimal | None, list[int]]:
+    """Rule on, a quarter missing: the YTD route, only when every piece is printed, none is held and all are of one
+    vintage. Never for per-share values, and never when the evidence cannot be read."""
+    load_copies = getattr(by_period, "copies", None)
+    load_held = getattr(by_period, "held_cells", None)
+    if (
+        getattr(by_period, "per_share", False)
+        or load_copies is None
+        or load_held is None
+    ):
+        return None, []
+    pieces = _ytd_pieces(getattr(by_period, "durations", None) or [], anchor_end)
+    if not pieces or pieces[0][2] is None:
+        return None, []
+    copies = load_copies(pieces[0][2])
+    sources = _printed_sources(pieces, copies)
+    if (
+        not sources
+        or _any_held(sources, load_held())
+        or not _one_basis(sources, copies)
+    ):
+        return None, []
+    return _ytd_total(pieces)
 
 
 def _chain_hits(by_period: dict, needed: list[tuple[int, str]]) -> list | None:
@@ -642,9 +794,44 @@ def _chain_hits(by_period: dict, needed: list[tuple[int, str]]) -> list | None:
     return hits
 
 
+def _ttm_window(
+    by_period: dict, fiscal_year: int, fiscal_period: str
+) -> tuple[Decimal | None, list[int]]:
+    """ttm.consecutive_window@1 on: the four consecutive quarters ending at this quarter, by date, through the one shared
+    window (ttm_guards.contiguous_ttm_window). A held or missing quarter holds the TTM, unless the YTD route covers the same
+    twelve months with printed figures of one vintage (_ytd_fill)."""
+    anchor = by_period.get((fiscal_year, fiscal_period))
+    if anchor is None or len(anchor) < 4:  # an undated hit cannot prove a window
+        return None, []
+    hits = getattr(by_period, "alts", None) or {k: [v] for k, v in by_period.items()}
+    rows = [
+        ttm_guards.QuarterRow(v, start, end, fp, tuple(fids))
+        for (_fy, fp), cands in hits.items()
+        if fp in QUARTER_ORDER
+        for v, fids, start, end in cands
+        if end <= anchor[3]
+    ]
+    decision = ttm_guards.contiguous_ttm_window(rows, anchor[3])
+    if decision.failure in (ttm_guards.WINDOW_GAP, ttm_guards.WINDOW_TOO_FEW):
+        return _ytd_fill(by_period, anchor[3])
+    if not decision.ok:
+        return None, []
+    return decision.total, [f for r in reversed(decision.window) for f in r.fact_ids]
+
+
+def _no_ttm_reason(legacy: str, held: dict[str, dict]) -> str:
+    """Rule on: a TTM input (`held`: name -> its periods) that has quarters but no four consecutive ones names the rule."""
+    names = [n for n, p in held.items() if any(k[1] in QUARTER_ORDER for k in p)]
+    if names and ttm_guards.window_rule_on():
+        return ttm_guards.window_hold_reason(*names)
+    return legacy
+
+
 def _ttm_sum(
     by_period: dict, fiscal_year: int, fiscal_period: str
 ) -> tuple[Decimal | None, list[int]]:
+    if ttm_guards.window_rule_on():
+        return _ttm_window(by_period, fiscal_year, fiscal_period)
     needed = _trailing_quarters(fiscal_year, fiscal_period)
     total = Decimal(0)
     fact_ids: list[int] = []
@@ -761,7 +948,10 @@ def _compute_ttm_margins_for_company(
                     if ttm_numerator is None
                     else "revenue_sanity_resolved"
                 )
-                value, reason, fids = None, f"incomplete:{missing}", None
+                value, fids = None, None
+                reason = _no_ttm_reason(
+                    f"incomplete:{missing}", {missing: by_concept[missing]}
+                )
             elif ttm_revenue == 0:
                 value, reason, fids = None, "zero_denominator", None
             else:
@@ -920,7 +1110,14 @@ def _compute_ttm_returns_for_company(
                 missing.append("cash_and_equivalents")
             roic_value, roic_reason, roic_fids = (
                 None,
-                f"incomplete:{','.join(missing)}",
+                _no_ttm_reason(
+                    f"incomplete:{','.join(missing)}",
+                    {
+                        n.removeprefix("ttm_"): by_concept[n.removeprefix("ttm_")]
+                        for n in missing
+                        if n.startswith("ttm_")
+                    },
+                ),
                 None,
             )
         else:
@@ -966,7 +1163,10 @@ def _compute_ttm_returns_for_company(
         if ttm_net_income is None or equity_hit is None:
             roe_value = None
             roe_reason = (
-                "incomplete:ttm_net_income"
+                _no_ttm_reason(
+                    "incomplete:ttm_net_income",
+                    {"net_income": by_concept["net_income"]},
+                )
                 if ttm_net_income is None
                 else "incomplete:stockholders_equity"
             )
@@ -1002,7 +1202,10 @@ def _compute_ttm_returns_for_company(
         if ttm_net_income is None or assets_hit is None:
             roa_value = None
             roa_reason = (
-                "incomplete:ttm_net_income"
+                _no_ttm_reason(
+                    "incomplete:ttm_net_income",
+                    {"net_income": by_concept["net_income"]},
+                )
                 if ttm_net_income is None
                 else "incomplete:total_assets"
             )

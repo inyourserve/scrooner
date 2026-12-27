@@ -133,7 +133,7 @@ def test_expanded_shares_1y_ago_flag_on_reads_shown_and_unproven_is_null(monkeyp
     assert _shown_sql(conn.sql[1])
 
 
-QROW = (2024, "Q1", D("5"), [3], date(2024, 3, 31), False)
+QROW = (2024, "Q1", D("5"), [3], date(2024, 3, 31), False, date(2024, 1, 1))
 AROW = (2024, D("20"), [4], date(2024, 12, 31))
 
 
