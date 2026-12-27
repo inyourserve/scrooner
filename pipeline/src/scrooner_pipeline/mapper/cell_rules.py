@@ -20,6 +20,7 @@ from typing import Any, Callable, Iterable
 
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import tag_equivalence as teq
+from scrooner_pipeline.common.print_rules import CAPEX_NET_OF_DISPOSALS
 from scrooner_pipeline.metrics.registry import (  # noqa: F401 (the resolver reads them here)
     COMBINED_INTEREST_BADGE,
     EQUITY_METHOD_BADGE as EQUITY_METHOD_BADGE,
@@ -854,8 +855,17 @@ X253_REASONS = {
 X270_REASONS = {
     "operating_lease_element_labelled_finance": "lease classification unread"
 }
+# X272 (2026-12-27): capex net of disposals. The rule itself is common/print_rules.capex_net_of_disposals.
+X272_REASONS = {
+    CAPEX_NET_OF_DISPOSALS: "the filing prints property and equipment purchases only netted against sales, not as a separate purchase amount",
+}
 # every hold the display gate shows as not yet verified
-HELD_REASONS = {**X243_REASONS, **X253_REASONS, **X270_REASONS}
+HELD_REASONS = {
+    **X243_REASONS,
+    **X253_REASONS,
+    **X270_REASONS,
+    **X272_REASONS,
+}
 
 
 # X242: a cash-flow change line led by trade receivables stays the cf_ar_change line when the only other thing it names is

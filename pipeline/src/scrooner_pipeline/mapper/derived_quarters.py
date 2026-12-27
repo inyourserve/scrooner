@@ -18,6 +18,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any
 
+from scrooner_pipeline.common.print_rules import CAPEX_NET_OF_DISPOSALS
 from scrooner_pipeline.proof.prove import PER_SHARE, SHARE_COUNTS, never_derived
 
 LABEL = "derived_quarter"
@@ -122,12 +123,84 @@ def derive_quarters(
     return out
 
 
+def carry_capex_net_holds(
+    cells: list[dict],
+    stats: dict[str, Any],
+    concept_info: dict[int, tuple[str, str]],
+    periods: dict[int, tuple[date, date, str]],
+) -> None:
+    """X272: a quarter whose year-to-date input is held as net of disposals is held for the same reason, not left as
+    an unexplained blank."""
+    from scrooner_pipeline.mapper.company_tag_map import RULE_ID, _grain  # circular
+
+    by_dates = {(s, e): pid for pid, (s, e, t) in periods.items() if t != "instant"}
+    held = {(h["canonical_concept_id"], h["period_id"]) for h in stats["held"]}
+    served = {(c["canonical_concept_id"], c["period_id"]) for c in cells}
+    groups: dict[tuple[int, date], dict[str, tuple[int, bool]]] = defaultdict(dict)
+    net = {
+        (h["canonical_concept_id"], h["period_id"])
+        for h in stats["held"]
+        if h.get("reason") == CAPEX_NET_OF_DISPOSALS
+    }
+    for cid, pid in served | net:
+        if pid not in periods or periods[pid][2] == "instant":
+            continue
+        sp = _span(*periods[pid][:2])
+        if sp is not None:
+            groups[(cid, periods[pid][0])][sp] = (pid, (cid, pid) in net)
+    for (cid, _start), g in sorted(groups.items()):
+        for big, small in RULES:
+            a, b = g.get(big), g.get(small)
+            if a is None or b is None or not (a[1] or b[1]):
+                continue
+            a_end = periods[a[0]][1]
+            start = periods[b[0]][1] + timedelta(days=1)
+            target = by_dates.get((start, a_end))
+            if target is None or (cid, target) in served or (cid, target) in held:
+                continue
+            if _span(start, a_end) != "Q1":
+                continue
+            held.add((cid, target))
+            stats["held"].append(
+                {
+                    "canonical_concept_id": cid,
+                    "period_id": target,
+                    "reason": CAPEX_NET_OF_DISPOSALS,
+                }
+            )
+            grain = _grain(*periods[target])
+            if grain is None:
+                continue
+            stats["blanks"] = [
+                x
+                for x in stats["blanks"]
+                if (x.get("canonical_concept_id"), x.get("period_id")) != (cid, target)
+            ] + [
+                {
+                    "canonical_concept_id": cid,
+                    "concept_name": concept_info[cid][0],
+                    "period_id": target,
+                    "state": "defect",
+                    "defect_class": "guard_hidden",
+                    "owner": "data_engineer_l1",
+                    "reason_code": CAPEX_NET_OF_DISPOSALS,
+                    "reason": f"the quarter is {big} minus {small} and an input is held: "
+                    "property sales are netted against purchases",
+                    "rule_id": RULE_ID,
+                    "period_start": start,
+                    "period_end": a_end,
+                    "grain": grain,
+                }
+            ]
+
+
 def add_derived_quarters(
     cells: list[dict],
     stats: dict[str, Any],
     concept_info: dict[int, tuple[str, str]],
     periods: dict[int, tuple[date, date, str]],
 ) -> int:
+    carry_capex_net_holds(cells, stats, concept_info, periods)
     new = derive_quarters(cells, stats, concept_info, periods)
     if not new:
         return 0

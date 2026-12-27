@@ -29,7 +29,7 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.common.errors import log_error, safe_rollback
-from scrooner_pipeline.mapper import company_tag_map
+from scrooner_pipeline.mapper import company_tag_map, print_gates
 
 logger = structlog.get_logger()
 
@@ -98,11 +98,46 @@ def _load_facts(
         return cur.fetchall()
 
 
+def _gate_capex_net(
+    conn: psycopg.Connection, rows: list[dict], capex_concept_ids: set[int]
+) -> int:
+    """X272 on the companyfacts path: a capex row whose filing line nets property sales against purchases serves the
+    gross purchases the same filing prints, else is not written. A derived figure is not written here: these rows have
+    no derived marking. In place; returns the number held."""
+    at = [
+        i for i, r in enumerate(rows) if r["canonical_concept_id"] in capex_concept_ids
+    ]
+    if not at:
+        return 0
+    periods = {
+        i: (start, end, ptype)
+        for i, start, end, ptype in conn.execute(
+            "select id, start_date, end_date, period_type from core.period where id = any(%s)",
+            (sorted({rows[i]["period_id"] for i in at}),),
+        ).fetchall()
+    }
+    held = set()
+    for k, (_why, replacement, _how) in print_gates.capex_net_verdicts(
+        conn, [rows[i] for i in at], periods
+    ).items():
+        if replacement and replacement.get("value_source") == "fsn_xbrl":
+            rows[at[k]].update(
+                value=replacement["value"],
+                source_fact_ids=[],
+                source_value_ids=replacement["source_value_ids"],
+            )
+        else:
+            held.add(at[k])
+    rows[:] = [r for i, r in enumerate(rows) if i not in held]
+    return len(held)
+
+
 def resolve_for_company(
     conn: psycopg.Connection,
     company_id: int,
     mapping_index: dict[int, dict],
     managed_concept_ids: set[int],
+    capex_concept_ids: frozenset[int] | set[int] = frozenset(),
 ) -> dict:
     mapped_concept_ids = {
         concept_id
@@ -172,6 +207,10 @@ def resolve_for_company(
         if not concept_resolved_any:
             stats["unresolved_concepts"] += 1
 
+    held = _gate_capex_net(conn, rows, set(capex_concept_ids))
+    if held:
+        stats["capex_net_of_disposals"] = held
+
     # Delete-then-reinsert this company's rows entirely, rather than
     # upsert-only. Found live (Mapper Day 2): an upsert-only write left 3
     # stale Block rows in place after `OtherLongTermDebtNoncurrent` was
@@ -191,11 +230,11 @@ def resolve_for_company(
             cur.executemany(
                 """
                 insert into analytics.canonical_fact
-                    (company_id, canonical_concept_id, period_id, value, source_fact_ids)
+                    (company_id, canonical_concept_id, period_id, value, source_fact_ids, source_value_ids)
                 values
-                    (%(company_id)s, %(canonical_concept_id)s, %(period_id)s, %(value)s, %(source_fact_ids)s)
+                    (%(company_id)s, %(canonical_concept_id)s, %(period_id)s, %(value)s, %(source_fact_ids)s, %(source_value_ids)s)
                 """,
-                rows,
+                [{"source_value_ids": [], **r} for r in rows],
             )
         conn.commit()
     stats["resolved"] = len(rows)
@@ -206,6 +245,12 @@ def resolve_for_company(
 def resolve(conn: psycopg.Connection, ciks: set[str]) -> dict:
     mapping_index = _load_concept_mappings(conn)
     managed_concept_ids = _load_managed_concept_ids(conn)
+    with conn.cursor() as cur:
+        cur.execute(
+            "select id from analytics.canonical_concept where name = any(%s)",
+            (sorted(print_gates.CAPEX_CONCEPTS),),
+        )
+        capex_concept_ids = {r[0] for r in cur.fetchall()}
     with conn.cursor() as cur:
         cur.execute(
             "select cik, id from core.company where cik = any(%s)", (sorted(ciks),)
@@ -239,6 +284,7 @@ def resolve(conn: psycopg.Connection, ciks: set[str]) -> dict:
         "errored": 0,
         "resolved": 0,
         "unresolved_concepts": 0,
+        "capex_net_of_disposals": 0,
     }
     for cik in sorted(ciks):
         totals["considered"] += 1
@@ -255,7 +301,11 @@ def resolve(conn: psycopg.Connection, ciks: set[str]) -> dict:
                 stats.setdefault("unresolved_concepts", 0)
             else:
                 stats = resolve_for_company(
-                    conn, company_id, mapping_index, managed_concept_ids
+                    conn,
+                    company_id,
+                    mapping_index,
+                    managed_concept_ids,
+                    capex_concept_ids,
                 )
         except Exception as exc:
             totals["errored"] += 1
@@ -265,6 +315,7 @@ def resolve(conn: psycopg.Connection, ciks: set[str]) -> dict:
         totals["ok"] += 1
         totals["resolved"] += stats["resolved"]
         totals["unresolved_concepts"] += stats["unresolved_concepts"]
+        totals["capex_net_of_disposals"] += stats.get("capex_net_of_disposals", 0)
 
     if tag_map_run:
         from scrooner_pipeline.common import cell_store as cs
