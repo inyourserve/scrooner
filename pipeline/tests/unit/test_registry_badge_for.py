@@ -472,3 +472,21 @@ def test_inventory_header_sum_takes_the_registry_sum_step(sector):
     row = {"decision": "component_sum", "flags": "bs_family;face;header_sum",
            "nodes": "EnergyRelatedInventory=22979000000 [R5.htm:13]; InventoryPartsAndComponentsNetOfReserves=3323000000 [R5.htm:14]"}
     assert reg.badge_for("inventory", sector, row) == "derived:sum(printed inventory lines)"
+
+
+@pytest.mark.parametrize(
+    "excluded",
+    [
+        "repurchase agreements",
+        "overnight interbank borrowings",
+        "repurchase agreements and overnight interbank borrowings",
+    ],
+)
+@pytest.mark.parametrize("tail", ["", " and includes VIE borrowings"])
+def test_every_taken_out_badge_of_total_debt_is_a_registry_step(excluded, tail):
+    flag = (
+        f"derived:printed_debt_lines-repurchase_agreements (excludes {excluded}){tail}"
+    )
+    for sector in ("general", "bank", "lender", "insurer"):
+        row = {"decision": "component_sum", "flags": flag}
+        assert reg.badge_for("total_debt", sector, row) == flag, sector

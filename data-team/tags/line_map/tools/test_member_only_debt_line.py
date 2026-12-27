@@ -51,7 +51,8 @@ def test_two_presented_axes_that_disagree_take_nothing():
 def test_hov_net_of_debt_costs_is_not_a_debt_line():
     r = _col('HOV', '2017-10-31')
     assert 'LiabilitiesFromInventoryRealEstateNotOwned' not in r['tags']
-    assert 'LineOfCredit[BusinessSegments=Homebuilding]=52000000' in r['parts']
+    # X270: LongTermDebt is claimed at 1,609,509 and the face row prints 1,627,674: the figure is not printed, held
+    assert r['value'] == '' and r['flags'].startswith('face_caption_unclear: Notes payable and term loan'), (r['value'], r['flags'])
 
 
 def test_member_lines_above_total_liabilities_are_not_added():

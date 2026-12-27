@@ -44,7 +44,16 @@ class _Cursor:
             self.rows = [(i, c.fsn[i]) for i in params["ids"] if i in c.fsn]
         elif "unnest(v.source_fact_ids)" in sql:
             self.rows = [
-                (cid, *row) for cid in params["ids"] for row in c.sources.get(cid, [])
+                (cid, *row, *([None] if len(row) < 8 else []))
+                for cid in params["ids"]
+                for row in c.sources.get(cid, [])
+            ]
+        elif "select distinct f.company_id, p.end_date" in sql:
+            self.rows = [
+                (cid, END)
+                for cid in params["ids"]
+                if {a for (c_, _), a in c.filed.items() if c_ == cid}
+                & set(params["accessions"])
             ]
         elif "with facts as materialized" in sql:
             self.rows = [
@@ -54,7 +63,7 @@ class _Cursor:
             ]
         elif "from analytics.canonical_fact" in sql:
             self.rows = [
-                (cid, name, end, fp, n, *_unit(unit))
+                (cid, name, end, fp, n, *_unit(unit), c.filed.get((cid, name)))
                 for cid in params["ids"]
                 for n, (name, end, fp, *units) in enumerate(c.inputs.get(cid, ()))
                 for unit in units or [None]
@@ -85,6 +94,7 @@ class _Conn:
         self.inputs = inputs or {}
         # (period end, filing structured, on a face statement) of each monetary fact in another currency
         self.foreign = foreign or {}
+        self.filed = {}  # (company, input name) -> the accession its fact came from
 
     def cursor(self):
         return _Cursor(self)
@@ -692,6 +702,90 @@ def test_a_reconciliation_gap_is_traced_over_two_balance_sheets(metric):
     assert _guard(USD_CO, "USD", _sources((1, metric)), inputs, (FACE,)) == {}
     inputs[1] = _input(balance, "eur", end=date(2024, 12, 31))
     assert _guard(USD_CO, "USD", _sources((1, metric)), inputs, (FACE,)) == {MIXED: [1]}
+
+
+CONFLICT = usd_guard.UNIT_TAG_CONFLICT_REASON
+NXT_FILING, RECON_FILING = "0001654954-22-005703", "0001104659-21-139057"
+
+
+@pytest.fixture
+def shown(tmp_path, monkeypatch):
+    """NXT and Recon as read from the documents (test_read_currency); "synthetic-usd" is no filing, only the logic's
+    other side. UNM, LFWD, URG and SMTK are pending until their filings are read."""
+    path = tmp_path / "printed_currency.csv"
+    rows = [
+        (NXT_FILING, "established", "CAD"),
+        (RECON_FILING, "established", "CNY|USD"),
+        ("synthetic-usd", "established", "USD"),
+        ("vague", "ambiguous", "CAD"),
+    ]
+    path.write_text(
+        "accession,cik,status,printed\n"
+        + "".join(f"{a},1,{s},{p}\n" for a, s, p in rows)
+    )
+    monkeypatch.setattr(usd_guard.printed_currency, "PATH", path)
+    usd_guard.printed_currency.printed.cache_clear()
+    yield
+    usd_guard.printed_currency.printed.cache_clear()
+
+
+def _filed(accession, *units, metric="gross_margin"):
+    """A stored value whose source facts are in `units` in filing `accession`."""
+    return [(1, metric, END, "FY", *_unit(unit), accession) for unit in units]
+
+
+@pytest.mark.parametrize(
+    "accession,units,metric,expected",
+    [
+        # NXT: printed CAD. USD tags are wrong, alone or beside CAD, a ratio included
+        (NXT_FILING, ("usd", "cad"), "fcf_margin", {CONFLICT: [1]}),
+        (NXT_FILING, ("usd", "usd"), "pretax_margin", {CONFLICT: [1]}),
+        (NXT_FILING, ("usd",), "ebitda", {CONFLICT: [1]}),
+        # a USD tag with a CAD copy of the same figure is the CAD figure
+        (NXT_FILING, ("usd=cad", "cad"), "fcf_margin", {}),
+        # Recon prints both: a real mixed case
+        (RECON_FILING, ("cny", "usd"), "interest_coverage", {MIXED: [1]}),
+        # not established, or no filing read: the tags stand
+        ("vague", ("usd", "usd"), "fcf_margin", {}),
+        ("unread", ("usd", "usd"), "fcf_margin", {}),
+        ("synthetic-usd", ("aud=", "usd"), "diluted_eps", {}),
+        ("synthetic-usd", ("aud",), "diluted_eps", {CONFLICT: [1]}),
+        ("synthetic-usd", ("usn",), "pretax_margin", {}),
+    ],
+)
+def test_the_printed_currency_wins_over_the_tag(
+    shown, accession, units, metric, expected
+):
+    assert _guard(USD_CO, "USD", _filed(accession, *units, metric=metric)) == expected
+
+
+def test_a_traced_input_in_an_unprinted_unit_is_a_conflict(shown):
+    conn = _Conn(
+        fsn={CAD_CO: "CAD"},
+        sources={CAD_CO: _sources((1, "fcf_margin"))},  # no lineage: traced
+        inputs={
+            CAD_CO: [
+                _input("cfo", "usd"),
+                _input("capex", "cad"),
+                _input("revenue", "cad"),
+            ]
+        },
+    )
+    conn.filed = {(CAD_CO, "cfo"): NXT_FILING}
+    holds = usd_guard.input_currency_holds(conn, [CAD_CO], {CAD_CO: "CAD"})
+    assert [(h.value_id, h.reason) for h in holds] == [(1, CONFLICT)]
+
+
+def test_a_filing_that_prints_no_dollar_breaks_the_proof(shown):
+    conn = _Conn()
+    assert usd_guard._face_scope(conn, [USD_CO]) == {}
+    conn.filed = {(USD_CO, "cfo"): NXT_FILING}
+    assert usd_guard._face_scope(conn, [USD_CO]) == {USD_CO: [(END, True, 0)]}
+
+
+def test_the_conflict_reason_has_a_badge():
+    label = missing_reasons.reason_entry(CONFLICT)["label"]
+    assert label == usd_guard.HOLD_REASONS[CONFLICT]
 
 
 @pytest.mark.parametrize(

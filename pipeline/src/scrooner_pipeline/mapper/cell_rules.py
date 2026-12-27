@@ -851,12 +851,16 @@ X253_REASONS = {
     X253_INTEREST_NOT_PLACED: "the filing does not show whether this line holds the separately reported interest income",
     X253_ONLY_INTEREST_LINE: "the only other-income line in the filing is the one reported as interest income",
 }
+# X270 (Dhairya 2026-12-27): a total_debt cell held because a line on the operating lease element is labelled as a finance lease
+X270_REASONS = {
+    "operating_lease_element_labelled_finance": "lease classification unread"
+}
 # X272 (2026-12-27): capex net of disposals. The rule itself is common/print_rules.capex_net_of_disposals.
 X272_REASONS = {
     CAPEX_NET_OF_DISPOSALS: "the filing prints property and equipment purchases only netted against sales, not as a separate purchase amount",
 }
 # every hold the display gate shows as not yet verified
-HELD_REASONS = {**X243_REASONS, **X253_REASONS, **X272_REASONS}
+HELD_REASONS = {**X243_REASONS, **X253_REASONS, **X270_REASONS, **X272_REASONS}
 
 
 # X242: a cash-flow change line led by trade receivables stays the cf_ar_change line when the only other thing it names is

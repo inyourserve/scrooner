@@ -397,3 +397,35 @@ def test_recalc_lists_the_held_rows_before_blanking_them(
         (row,) = recalc.usd_guard_run(conn, ["0990100002"], False, tmp_path)
         lines = (tmp_path / "usd-guard-before.csv").read_text().splitlines()
         assert row["blanked"] > 0 and len(lines) == row["blanked"] + 1
+
+
+def test_the_printed_currency_is_checked_on_the_real_schema(
+    isolated_database_url, tmp_path, monkeypatch
+):
+    with psycopg.connect(isolated_database_url) as conn:
+        ids, _, usd = _build(conn)
+        accession, fact = conn.execute(
+            "select fl.accession_number, f.id from core.fact f join core.filing fl on fl.id = f.filing_id "
+            "where f.company_id = %s",
+            (usd,),
+        ).fetchone()
+        conn.execute(
+            "update analytics.metric_value set source_fact_ids = %s where company_id = %s and metric_definition_id <> %s",
+            ([fact], usd, ids["market_cap"]),
+        )
+        path = tmp_path / "printed_currency.csv"
+        path.write_text(
+            f"accession,cik,status,printed\n{accession},1,established,CAD\n"
+        )
+        monkeypatch.setattr(usd_guard.printed_currency, "PATH", path)
+        usd_guard.printed_currency.printed.cache_clear()
+        try:
+            assert usd_guard._face_scope(conn, [usd])[usd]
+            usd_guard.enforce(conn, usd)
+            got = _values(conn, usd)
+            for name in ("ebitda", "gross_margin", "ev_ebitda"):
+                assert got[name] == (None, usd_guard.UNIT_TAG_CONFLICT_REASON), name
+            assert got["market_cap"][0] == Decimal(7909000000)
+        finally:
+            usd_guard.printed_currency.printed.cache_clear()
+        conn.rollback()
