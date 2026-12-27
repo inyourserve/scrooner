@@ -190,15 +190,17 @@ def test_a_line_about_a_facility_is_not_a_drawn_balance(lb):
     assert not total_debt.custom_facility(dict(lb=lb, tag='CreditFacilityOther'))
 
 
-# the facility line must not turn a held column into a short value: FY2020 prints a PPP loan and notes beside the facility
-def test_a_facility_beside_an_unclaimed_borrowing_is_held_not_short():
-    for r in _columns('MNKD21').values():
-        assert r['value'] == '' and 'unclaimed_borrowing_beside_credit_facility' in r['flags'], (r['period_end'], r['value'], r['flags'])
+# the facility line never stands alone beside other borrowing lines: FY2021 and FY2020 are the verifier's filing-checked totals
+def test_borrowing_lines_beside_a_facility_are_claimed_with_it():
+    cols = _columns('MNKD21')
+    assert D(cols['2021-12-31']['value']) == D('381704000'), cols['2021-12-31']['parts']
+    assert D(cols['2020-12-31']['value']) == D('122235000'), cols['2020-12-31']['parts']
+
 
 
 # X270: printed consolidated totals that were held. Dominion FY2018 'Long-Term Debt' is blank beside co-registrant columns, its
 # block's claimed total ties; Ameriprise FY2017 prints member columns that complete total liabilities exactly.
-@pytest.mark.parametrize(('name', 'total'), [('D18', '35175000000'), ('AMP17', '5299000000')])
+@pytest.mark.parametrize(('name', 'total'), [('D18', '35175000000'), ('AMP17', '5249000000'), ('MNKD19', '118899000')])
 def test_the_printed_consolidated_total_is_served(name, total):
     r = _own(FX[name])
     assert r['value'] and D(r['value']) == D(total), (r['value'], r['flags'], r['parts'])
@@ -217,3 +219,47 @@ def test_member_columns_stay_held_when_they_do_not_complete_liabilities():
     assert key in f['facts']
     f['facts'] = f['facts'].replace(key, key[:-11] + '10302000000')
     assert _own(f)['value'] == ''
+
+
+# Ameriprise 'Short-term borrowings' holds $50M of repurchase agreements that only the debt note itemizes (R100 / R107): the line
+# less the repos is served, derived and badged; FY2019 has none. Verifier's filing-checked values.
+@pytest.mark.parametrize(('name', 'end', 'total', 'netted'), [
+    ('AMP17', '2017-12-31', '5249000000', True), ('AMP17', '2016-12-31', '5386000000', True),
+    ('AMP18', '2018-12-31', '4761000000', True), ('AMP18', '2017-12-31', '5247000000', True),
+    ('AMP19', '2019-12-31', '4926000000', False), ('AMP19', '2018-12-31', '4761000000', True),
+])
+def test_repos_inside_a_face_borrowings_line_are_taken_out(name, end, total, netted):
+    r = _columns(name)[end]
+    assert D(r['value']) == D(total), (r['value'], r['flags'], r['parts'])
+    badge = badge_for('total_debt', 'broker_am', {'decision': r['status'], 'flags': r['flags']})
+    assert ('excludes repurchase agreements' in badge) is netted and 'consolidated variable interest entities' in badge, badge
+    assert ('=-50000000' in r['parts']) is netted
+
+
+@pytest.mark.parametrize('how', ['two_amounts', 'more_than_the_line'])
+def test_repos_without_one_amount_hold_the_column(how):
+    f = dict(FX['AMP17'])
+    key = [x for x in f['facts'].split('~') if x.startswith('ShortTermBorrowings|2017-12-31') and 'Repurchase' in x][0]
+    if how == 'two_amounts':
+        f['facts'] += '~' + key.replace('50000000', '60000000')
+    else:
+        f['facts'] = f['facts'].replace(key, key.replace('50000000', '900000000'))
+    r = _own(f)
+    assert r['value'] == '' and 'repos_inside_line_without_one_amount' in r['flags'], (r['value'], r['flags'])
+
+
+def test_the_netted_parts_load_as_a_signed_member_claim():
+    from scrooner_pipeline.common.member_facts import split_member_part
+    r = _columns('AMP17')['2017-12-31']
+    netted = [split_member_part(t) for t in r['tags'].split('+') if 'SecuritiesSoldUnderAgreementsToRepurchase' in t]
+    assert [(x.sign, x.base) for x in netted] == [(-1, 'ShortTermBorrowings')], r['tags']
+    assert netted[0].segs == ('ConsolidatedEntities=ConsolidatedEntityExcludingVariableInterestEntitiesVIE;'
+                              'ShortTermDebtType=SecuritiesSoldUnderAgreementsToRepurchase;')
+
+
+# repos of another view (the parent company's own, a subsidiary legal entity) are not inside the consolidated line
+@pytest.mark.parametrize('seg', ['ConsolidatedEntities=ParentCompany', 'LegalEntity=SomeBankSubsidiary'])
+def test_repos_of_another_view_are_not_netted(seg):
+    f = dict(FX['AMP19'])
+    f['facts'] += f'~ShortTermBorrowings|2019-12-31|||{seg};ShortTermDebtType=SecuritiesSoldUnderAgreementsToRepurchase;|50000000.0000'
+    assert D(_own(f)['value']) == D('4926000000'), _own(f)['parts']

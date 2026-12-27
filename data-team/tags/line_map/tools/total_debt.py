@@ -1018,6 +1018,19 @@ def run(filings, vals, flloc):
                     note_badge.append(l['lb'])
             else:
                 royal_lines = []
+            with_facility = set()   # this column only: `considered` is the filing's
+            if any(FACILITY_WHY in why for _, _, _, why in nodes):
+                # a facility balance never stands alone beside other printed borrowings (MannKind FY2020 'Paycheck Protection Program
+                # loan', FY2021 'Promissory notes'): every other borrowing line of the liabilities section is debt with it
+                held_by = descendants(arcs, {t.split('[')[0] for t, *_ in nodes}, onbs)
+                for l in region:
+                    v = l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
+                    if (v and a_ln < l['ln'] < e_ln and l['ln'] not in considered and l['tag'] not in held_by and l['prole'] != 'totalLabel'
+                            and not l['tag'].endswith(('Abstract', 'Member')) and l['ln'] not in {x['ln'] for x, _ in royal_lines}
+                            and UNCLAIMED_BORROWING_LB.search(NOTE_REF_LB.sub(' ', l['lb'])) and not NOT_BORROWING_LB.search(l['lb'])
+                            and not NOT_BORROWING_TAG.search(l['tag']) and not REPO.match(l['tag']) and not AFFIL.match(l['tag'])):
+                        nodes.append((l['tag'], v, f"BS R{l['rep']}:{l['ln']}", f"borrowing line beside the credit facility ('{l['lb']}')"))
+                        with_facility.add(l['ln'])
             total = sum((v for _, v, *_ in nodes), D(0))
             face_lb = {f"BS R{l['rep']}:{l['ln']}": l['lb'] for l, _ in cand}
             vie_locs = {f"BS R{l['rep']}:{l['ln']}" for l, _ in cand if l['ln'] in vie_section}
@@ -1030,7 +1043,7 @@ def run(filings, vals, flloc):
             seg_badge = ['sum of segments of ' + ' + '.join(summed)] if summed else []
             if badged or cip_badge or seg_badge or note_badge: flags.append(vie_badge(badged + cip_badge + seg_badge + note_badge))
             inside = descendants(arcs, {t.split('[')[0] for t, *_ in nodes}, onbs)
-            left_lines = [l for l in region if a_ln < l['ln'] < liab_ln and l['ln'] not in considered and l['tag'] not in inside
+            left_lines = [l for l in region if a_ln < l['ln'] < liab_ln and l['ln'] not in considered and l['tag'] not in inside and l['ln'] not in with_facility
                           and l['ln'] not in {x['ln'] for x, _ in royal_lines}]
             value_of = lambda l: l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag'])
             # an intercompany balance with no consolidated figure is a subsidiary's own block, eliminated on consolidation (Omega
@@ -1045,12 +1058,6 @@ def run(filings, vals, flloc):
                 left = [l['lb'] for l in left_lines if not l['tag'].endswith(('Abstract', 'Member')) and value_of(l) is None
                         and hidden(l) and debt_captioned(l, parents)]
                 why_left = 'unclaimed_debt_line_without_face_value'
-            if not left and any(FACILITY_WHY in why for _, _, _, why in nodes):
-                # a claimed facility balance never stands alone for a column that prints another borrowing no rule claimed (MannKind
-                # FY2020 'Paycheck Protection Program loan', FY2021 'Promissory notes'): the sum would be short, so it is held
-                left = [l['lb'] for l in left_lines if value_of(l) and UNCLAIMED_BORROWING_LB.search(NOTE_REF_LB.sub(' ', l['lb'])) and not NOT_BORROWING_LB.search(l['lb'])
-                        and not NOT_BORROWING_TAG.search(l['tag']) and not l['tag'].endswith(('Abstract', 'Member'))]
-                why_left = 'unclaimed_borrowing_beside_credit_facility'
             if not left and any(SALE_WHY in why for _, _, _, why in nodes):
                 left, why_left = debt_lines_left_out(left_lines, value_of, nodes, hidden, parents), 'debt_incomplete_beside_royalty_sale'
             if left:
@@ -1076,6 +1083,17 @@ def run(filings, vals, flloc):
                                 tags='+'.join(l['tag'] for l in repo_comb), parts='; '.join(f"{l['tag']} [BS R{l['rep']}:{l['ln']} holds fed funds purchased / repos with other borrowings]" for l in repo_comb),
                                 r_pages='', value='', flags='debt_incl_repos (ruling 2026-11-14 d)', fl_loc=loc or ''))
                 continue
+            less, unclear = repo_parts(dimensioned, nodes, col)
+            if unclear:
+                out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
+                                tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
+                                flags='; '.join(flags + ['repos_inside_line_without_one_amount: ' + ' | '.join(unclear)]), fl_loc=loc or ''))
+                continue
+            if less:
+                nodes += less
+                total = sum((v for _, v, *_ in nodes), D(0))
+                named = [x for x in flags if x.startswith('perimeter:includes ')]
+                flags = [x for x in flags if x not in named] + [REPO_NET_BADGE + (' and includes ' + named[0][len('perimeter:includes '):] if named else '')]
             out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col,
                             status=('component_sum' if len(nodes) > 1 or seg_columns else 'mapped') if nodes else 'not_presented',
                             tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes),
@@ -1141,6 +1159,44 @@ def members_complete_liabilities(section, value_of, facts, presented, total, col
             v = sum((x for _, x in hit), D(0)); used = used or bool(hit)
         s += v
     return bool(used and total and s == total)
+
+
+# X270 (Ameriprise 'Short-term borrowings' holds $50M of repos; Peoples Bancorp the same): repos and fed funds purchased are never
+# debt (D05), also when only the debt note itemizes them inside a face borrowings line. The line less that component is served.
+REPO_NET_BADGE = 'derived:printed_debt_lines-repurchase_agreements (excludes repurchase agreements)'
+REPO_MEMBER = re.compile(r'^(SecuritiesSoldUnderAgreementsToRepurchase\w*|SecuritiesSoldUnderRepurchaseAgreements|FinancialAssetsSoldUnderAgreementsToRepurchase|'
+                         r'FinancialAssetsSoldUnderAgreementToRepurchase|RepurchaseAgreements?(Retail|Wholesale|Customer)?)$')   # warehouse repo lines are loans
+FEDFUNDS_MEMBER = re.compile(r'^FederalFundsPurchased\w*$')
+DEBT_TYPE_AXES = ('ShortTermDebtType', 'DebtInstrument')
+
+
+def repo_parts(dimensioned, nodes, col):
+    """(negative nodes for the repos / fed funds the filing itemizes inside claimed lines at `col`, the lines where it cannot be
+    told how much). A record counts when its only axes are the debt type and the consolidated view the line itself is read in."""
+    less, unclear = [], []
+    for t, v, loc_, _ in nodes:
+        base, _, body = t.partition('[')
+        if REPO.match(base) or 'Warehouse' in base: continue
+        mine = dict(p.split('=', 1) for p in body.rstrip(']').replace(',', ';').split(';') if '=' in p)
+        found = {}   # kind -> {value: (pairs)}
+        for coreg, seg, x in dimensioned.get((base, col), ()):
+            if coreg: continue
+            pairs = [tuple(p.split('=', 1)) for p in seg.split(';') if p]
+            kinds = {('repo' if REPO_MEMBER.match(m) else 'fed' if FEDFUNDS_MEMBER.match(m) else None) for a, m in pairs if a in DEBT_TYPE_AXES}
+            kinds.discard(None)
+            rest = [(a, m) for a, m in pairs if a not in DEBT_TYPE_AXES]
+            view = all(mine.get(a) == m or (a in ('ConsolidatedEntities', 'LegalEntity') and m.startswith('ConsolidatedEntit') and not mine) for a, m in rest)
+            if len(kinds) != 1 or not view or not x: continue
+            found.setdefault(kinds.pop(), {}).setdefault(x, []).append(pairs)
+        if not found: continue
+        if any(len(vals) != 1 for vals in found.values()) or sum((next(iter(vals)) for vals in found.values()), D(0)) > v:
+            unclear.append(t); continue
+        for kind_, vals in sorted(found.items()):
+            (x, at), = vals.items()
+            pairs = min(at, key=len)
+            less.append((f"-{base}[{','.join(f'{a}={m}' for a, m in pairs)}]", -x, loc_,
+                         f'{"repurchase agreements" if kind_ == "repo" else "federal funds purchased"} the debt note itemizes inside the line'))
+    return less, unclear
 
 
 def member_facts_of(raw):

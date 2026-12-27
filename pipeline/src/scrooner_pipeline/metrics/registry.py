@@ -567,6 +567,7 @@ class BadgeUndecided(RegistryError):
 
 # X218 (Dhairya ruling 2026-12-25): other_income_expense_net. A step only its own flag names (like the split step), and the
 # combined step's earlier label, which committed resolver rows and reviewed filing reads still carry.
+REPO_NET_PREFIX = "derived:printed_debt_lines-repurchase_agreements"
 INTEREST_SPLIT_BADGE = "derived:pretax−OI+IE−II (interest income split per note)"
 COMBINED_INTEREST_BADGE = "combined:includes interest income"
 BADGE_ALIASES = {"combined:interest income": COMBINED_INTEREST_BADGE}
@@ -746,6 +747,7 @@ def badge_for(
         if b.startswith("derived:")
         and not b.startswith(SPLIT_STEP_PREFIX)
         and b != INTEREST_SPLIT_BADGE
+        and not b.startswith(REPO_NET_PREFIX)
     ]
     where = f"{dp}/{sector} {decision} {sorted(flags)}"
     # the resolver names the step it took (resolver .89: flag `derived:<formula>` from this file's badges, e.g. opex
@@ -757,6 +759,13 @@ def badge_for(
     # a reader's badge label may carry a trailing note ('derived:<formula> (registry fallback 4; ...' cut at its first ';'): the
     # flag names the registry step it starts with (PM other_income_expense_net FY2015)
     flags = {_step_of(BADGE_ALIASES.get(f, f), d.badges) for f in flags}
+    netted = [f for f in flags if dp == "total_debt" and f.startswith(REPO_NET_PREFIX)]
+    if netted:
+        # X270: repos itemized inside a face borrowings line are taken out; the one badge says so, and names any perimeter
+        b = netted[0].replace("%3B", ";").replace("%2C", ",").replace("%25", "%")
+        if len(netted) != 1 or not badge_matches(b, d.badges):
+            raise BadgeUndecided(f"{where}: the repo-netting flag names no step")
+        return b
     perimeter = [
         "perimeter:"
         + f[len("perimeter:") :]
