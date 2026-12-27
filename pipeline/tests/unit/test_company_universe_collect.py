@@ -1,5 +1,5 @@
-"""Weekly company-universe refresh (doc 02, 2026-12-27): the payload is kept before anything is parsed, an empty list
-fails, and the freshness check goes red after 8 days. One shared SEC budget: the workflow keeps the database secret."""
+"""Weekly company-universe refresh (doc 02, 2026-12-27): no run without the history table, an empty or shrunk list
+writes nothing, and the freshness check goes red after 8 days. One shared SEC budget: the workflow keeps the database secret."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ class _Response:
         self.content = content
 
 
-def _wire(monkeypatch, content):
+def _wire(monkeypatch, content, previous=0):
     calls = []
 
     class Sec:
@@ -61,6 +61,8 @@ def _wire(monkeypatch, content):
             calls.append(("upload", path, body))
             return f"raw/{path}"
 
+    monkeypatch.setattr(universe, "require_history_table", lambda conn: None)
+    monkeypatch.setattr(universe, "last_list_cik_count", lambda conn: previous)
     monkeypatch.setattr(universe, "SECClient", Sec)
     monkeypatch.setattr(universe, "SupabaseStorageClient", Storage)
     monkeypatch.setattr(
@@ -88,12 +90,43 @@ def test_one_request_payload_kept_byte_for_byte_then_upserted(monkeypatch):
     ]
 
 
-def test_an_empty_list_fails_the_run_after_keeping_the_payload(monkeypatch):
-    calls = _wire(monkeypatch, b"{}")
+def _list(ciks, tickers_each=1):
+    entries = [
+        {"cik_str": cik, "ticker": f"T{cik}-{n}", "title": "X"}
+        for cik in range(1, ciks + 1)
+        for n in range(tickers_each)
+    ]
+    return json.dumps(dict(enumerate(entries))).encode()
 
-    with pytest.raises(ValueError, match="no entries"):
+
+@pytest.mark.parametrize(
+    ("fetched", "tickers_each", "previous"),
+    [
+        (0, 1, 0),  # empty, even on the first run
+        (96, 1, 100),
+        (96, 2, 100),  # CIKs are counted, not rows
+    ],
+)
+def test_an_empty_or_shrunk_list_writes_nothing(
+    monkeypatch, fetched, tickers_each, previous
+):
+    calls = _wire(monkeypatch, _list(fetched, tickers_each), previous)
+
+    with pytest.raises(
+        ValueError, match=f"has {fetched} distinct CIKs.*list had {previous}:"
+    ):
         universe.collect_company_universe(None)
-    assert [c[0] for c in calls] == ["get", "upload"]
+    assert [c[0] for c in calls] == ["get"]
+
+
+@pytest.mark.parametrize(("fetched", "previous"), [(97, 100), (110, 100), (5, 0)])
+def test_a_list_within_the_floor_or_the_first_one_is_written(
+    monkeypatch, fetched, previous
+):
+    calls = _wire(monkeypatch, _list(fetched), previous)
+
+    assert universe.collect_company_universe(None) == fetched
+    assert [c[0] for c in calls] == ["get", "upload", "upsert"]
 
 
 def test_weekly_workflow_runs_from_main_on_the_shared_sec_budget():

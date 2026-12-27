@@ -2,8 +2,10 @@
 and mirrors it into raw.company_universe, verbatim. No interpretation: see
 doc 08 for why this table has no exchange/status column.
 
-The table is current-state (upsert; a row SEC drops stays), so the payload itself
-is also kept in Storage, byte for byte: that is the history of the list.
+The table is the current view of the list (upsert; a row SEC drops stays). Nothing
+stored is lost: each row is copied to raw.company_universe_history before a run
+changes it, and every accepted payload is kept in Storage, byte for byte.
+A list much smaller than the last accepted one writes nothing.
 """
 
 import hashlib
@@ -19,6 +21,23 @@ from scrooner_pipeline.common.sec_client import SECClient
 logger = structlog.get_logger()
 
 COMPANY_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
+# A fetched list with over this percent fewer distinct CIKs than the last accepted one is taken as partial.
+UNIVERSE_MAX_SHRINK_PERCENT = 3
+# The last accepted list: one run upserts in one transaction, so its rows share the newest collected_at. Not the whole
+# table: rows SEC drops stay in it, so its count only grows.
+LAST_LIST_CIKS_SQL = """
+    select count(distinct cik) from raw.company_universe
+    where collected_at = (select max(collected_at) from raw.company_universe)
+"""
+# The stored version of every row this run is about to change, in one statement.
+KEEP_PRIOR_ROWS_SQL = """
+    insert into raw.company_universe_history (cik, ticker, company_name, collected_at)
+    select u.cik, u.ticker, u.company_name, u.collected_at
+    from raw.company_universe u
+    join unnest(%(ciks)s::text[], %(tickers)s::text[]) as k(cik, ticker)
+      on u.cik = k.cik and u.ticker = k.ticker
+    on conflict (cik, ticker, collected_at) do nothing
+"""
 
 
 def parse_company_tickers(content: bytes) -> list[dict]:
@@ -42,8 +61,48 @@ def parse_company_tickers(content: bytes) -> list[dict]:
     return rows
 
 
-def upsert_company_universe(conn: psycopg.Connection, rows: list[dict]) -> int:
+def require_history_table(conn: psycopg.Connection) -> None:
+    """Refuses to run on the old shape, where a refresh would overwrite rows for good."""
     with conn.cursor() as cur:
+        cur.execute("select to_regclass('raw.company_universe_history') is not null")
+        present = cur.fetchone()[0]
+    conn.commit()
+    if not present:
+        raise RuntimeError(
+            "raw.company_universe_history does not exist: migration 0159 is not applied. "
+            "Nothing was fetched or written."
+        )
+
+
+def last_list_cik_count(conn: psycopg.Connection) -> int:
+    """Distinct CIKs of the last accepted list; 0 before the first run."""
+    with conn.cursor() as cur:
+        cur.execute(LAST_LIST_CIKS_SQL)
+        count = cur.fetchone()[0]
+    conn.commit()  # or the upsert's now() would be this read's transaction start
+    return count
+
+
+def check_list_size(rows: list[dict], previous: int) -> None:
+    """Raises on an empty list, or one shrunk past the floor. No previous list: any non-empty one passes."""
+    fetched = len({row["cik"] for row in rows})
+    if not fetched or fetched * 100 < previous * (100 - UNIVERSE_MAX_SHRINK_PERCENT):
+        raise ValueError(
+            f"company_tickers.json has {fetched} distinct CIKs, the last accepted list had {previous}: empty or more "
+            f"than {UNIVERSE_MAX_SHRINK_PERCENT}% smaller. Nothing was written."
+        )
+
+
+def upsert_company_universe(conn: psycopg.Connection, rows: list[dict]) -> int:
+    """Keeps the stored rows, then upserts: one transaction, so both happen or neither."""
+    with conn.cursor() as cur:
+        cur.execute(
+            KEEP_PRIOR_ROWS_SQL,
+            {
+                "ciks": [row["cik"] for row in rows],
+                "tickers": [row["ticker"] for row in rows],
+            },
+        )
         cur.executemany(
             """
             insert into raw.company_universe (cik, ticker, company_name, collected_at)
@@ -59,20 +118,19 @@ def upsert_company_universe(conn: psycopg.Connection, rows: list[dict]) -> int:
 
 
 def collect_company_universe(conn: psycopg.Connection) -> int:
+    require_history_table(conn)
     with SECClient() as client:
         content = client.get(COMPANY_TICKERS_URL).content
-    # Stored before parsing, so even a payload we cannot read is kept. The same bytes on the same day land on the
-    # same object, so a re-run adds nothing.
+    rows = parse_company_tickers(content)
+    # Before any write: a partial list must not change rows or move collected_at (the freshness check reads it).
+    check_list_size(rows, last_list_cik_count(conn))
+    # The same bytes on the same day land on the same object, so a re-run adds nothing.
     sha256 = hashlib.sha256(content).hexdigest()
     day = datetime.now(timezone.utc).date().isoformat()
     with SupabaseStorageClient() as storage:
         storage_path = storage.upload(
             f"sec/company_universe/{day}/{sha256}.json", content
         )
-    rows = parse_company_tickers(content)
-    if not rows:
-        # No row would get a new collected_at; fail the run now rather than after 8 days.
-        raise ValueError(f"company_tickers.json has no entries ({storage_path})")
     count = upsert_company_universe(conn, rows)
     logger.info("company_universe.collected", rows=count, storage_path=storage_path)
     return count
