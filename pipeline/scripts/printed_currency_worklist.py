@@ -18,11 +18,11 @@ import json
 import random
 import sys
 import time
+from collections.abc import Callable
 from datetime import date, timedelta
 from pathlib import Path
 
 import psycopg
-
 from scrooner_pipeline.common import usd_guard
 from scrooner_pipeline.common.config import settings
 
@@ -45,12 +45,16 @@ select c.cik, f.company_id, f.accession_number, f.form, f.period_of_report, f.fi
 from core.filing f join core.company c on c.id = f.company_id
 where f.company_id = any(%s)
 """
+# the picked filings first (materialized): their facts through the filing_id index, not every fact of the companies
 UNITS_SQL = """
+with fl as materialized (
+    select id, accession_number from core.filing
+    where company_id = any(%(ids)s) and accession_number = any(%(accessions)s)
+)
 select fl.accession_number, split_part(u.unit_name, '/', 1), count(*)
-from core.fact f
-join core.filing fl on fl.id = f.filing_id
+from fl
+join core.fact f on f.filing_id = fl.id
 join core.unit u on u.id = f.unit_id
-where f.company_id = any(%(ids)s) and fl.accession_number = any(%(accessions)s)
 group by 1, 2
 """
 
@@ -70,9 +74,23 @@ def pick(filings: list[tuple], held_ends: set[date]) -> set[str]:
     return out
 
 
-def control_group(candidates: list[str], seed: int = SEED) -> list[str]:
-    ordered = sorted(candidates)
-    return sorted(random.Random(seed).sample(ordered, min(CONTROL_SIZE, len(ordered))))
+def control_group(
+    candidates: list[str],
+    has_foreign: Callable[[list[str]], set[str]],
+    seed: int = SEED,
+) -> list[str]:
+    """A seeded random sample of the candidates that have a foreign-currency fact: walk them in a seeded random order, a
+    batch at a time, and take the first ones found. No read of the whole population."""
+    order = sorted(candidates)
+    random.Random(seed).shuffle(order)
+    out: list[str] = []
+    for i in range(0, len(order), BATCH):
+        chunk = order[i : i + BATCH]
+        found = has_foreign(chunk)
+        out += [c for c in chunk if c in found]
+        if len(out) >= CONTROL_SIZE:
+            break
+    return sorted(out[:CONTROL_SIZE])
 
 
 def majority(counts: dict[str, int]) -> str | None:
@@ -120,14 +138,20 @@ def main(dryrun: str, out: str, seed: int = SEED) -> None:
     foreign = [r[0] for r in rows]
     conn, rows = _read(conn, "select id, cik from core.company order by id", None)
     cik_of = dict(rows)
-    ids = list(cik_of)
-    with_foreign: set[str] = set()
-    for i in range(0, len(ids), BATCH):
-        conn, rows = _read(conn, COMPANIES_SQL, (ids[i : i + BATCH], foreign))
-        with_foreign |= {cik_of[r[0]] for r in rows}
-        print(f"companies {min(i + BATCH, len(ids))}/{len(ids)}", flush=True)
-    others = [c for c in with_foreign if c not in set(non_usd) | set(held)]
-    control = control_group(others, seed)
+    id_of = {cik: cid for cid, cik in cik_of.items()}
+
+    def has_foreign(ciks: list[str]) -> set[str]:
+        nonlocal conn
+        conn, rows = _read(conn, COMPANIES_SQL, ([id_of[c] for c in ciks], foreign))
+        print(
+            f"control: {len(rows)} of {len(ciks)} have a foreign-currency fact",
+            flush=True,
+        )
+        return {cik_of[r[0]] for r in rows}
+
+    others = [c for c in cik_of.values() if c not in set(non_usd) | set(held)]
+    control = control_group(others, has_foreign, seed)
+    print(f"control CIKs {control}", flush=True)
 
     conn, rows = _read(
         conn,
@@ -135,7 +159,6 @@ def main(dryrun: str, out: str, seed: int = SEED) -> None:
         (pending,),
     )
     wanted = sorted({*non_usd, *held, *control, *(r[0] for r in rows)})
-    id_of = {cik: cid for cid, cik in cik_of.items()}
     conn, rows = _read(conn, FILINGS_SQL, ([id_of[c] for c in wanted if c in id_of],))
     filings: dict[str, list[tuple]] = collections.defaultdict(list)
     owner: dict[str, str] = {}

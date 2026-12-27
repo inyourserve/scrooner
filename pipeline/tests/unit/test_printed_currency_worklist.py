@@ -28,10 +28,20 @@ def test_the_latest_annual_report_and_the_filings_of_held_periods():
 
 
 def test_the_control_group_is_repeatable_from_its_seed():
-    ciks = [f"{i:010d}" for i in range(200)]
-    first = worklist.control_group(ciks, 7)
-    assert len(first) == 30 and first == worklist.control_group(ciks[::-1], 7)
-    assert first != worklist.control_group(ciks, 8)
+    ciks = [f"{i:010d}" for i in range(1000)]
+    foreign = set(ciks[::5])
+    asked: list[str] = []
+
+    def has_foreign(chunk):
+        asked.extend(chunk)
+        return foreign & set(chunk)
+
+    first = worklist.control_group(ciks, has_foreign, 7)
+    assert len(first) == 30 and set(first) <= foreign
+    assert len(asked) < len(ciks)  # stops once 30 are found
+    assert first == worklist.control_group(ciks[::-1], has_foreign, 7)
+    assert first != worklist.control_group(ciks, has_foreign, 8)
+    assert worklist.control_group(ciks[:20], has_foreign, 7) == sorted(ciks[:20:5])
 
 
 def test_the_unit_majority_counts_currencies_only():
