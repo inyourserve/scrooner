@@ -20,7 +20,7 @@ SHARDS_CSV = Path("doc/data-moat/team/top1000/shards.csv")
 
 @app.callback()
 def _root() -> None:
-    """Subcommands: shard, load, seed-rules, pilot, pilot-prod, done-gate, extract-sec, nightly."""
+    """Subcommands: shard, load, seed-rules, pilot, pilot-prod, done-gate, extract-sec, nightly, uncovered."""
 
 
 def _predecessors(spec: str) -> dict[str, str]:
@@ -964,7 +964,7 @@ def nightly_cmd(
     from datetime import date, timedelta
 
     from scrooner_pipeline.db.connection import get_connection
-    from scrooner_pipeline.fsn_store import edgar_fetch, increment
+    from scrooner_pipeline.fsn_store import edgar_fetch, increment, scope
 
     if ciks:
         cik_list = [c.strip().zfill(10) for c in ciks.split(",") if c.strip()]
@@ -981,6 +981,8 @@ def nightly_cmd(
             start = after_set
         if since:
             start = date.fromisoformat(since)
+        if not ciks:  # plus history-loaded companies outside the rank source
+            cik_list = scope.nightly_ciks(conn, cik_list)
         cands = increment.candidates(conn, cik_list, start)
     client = edgar_fetch.EdgarClient(os.environ.get("SEC_USER_AGENT", ""))
     fsn_set = f"{increment.EDGAR_SET_PREFIX}{today.isoformat()}"
@@ -1052,3 +1054,18 @@ def new_path_ciks_cmd(
     if out:
         Path(out).write_text(text)
     typer.echo(text)
+
+
+@app.command("uncovered")
+def uncovered_cmd(
+    out: str = typer.Option(..., help="Output file: one CIK per line."),
+) -> None:
+    """Active companies with periodic filings and no FSN filing at all, ranked or not (fsn_store/scope.py)."""
+    from scrooner_pipeline.db.connection import get_connection
+    from scrooner_pipeline.fsn_store import scope
+
+    with get_connection() as conn:
+        conn.execute("set transaction read only")
+        ciks = scope.uncovered_ciks(conn)
+    Path(out).write_text("".join(f"{c}\n" for c in ciks))
+    typer.echo(f"uncovered companies: {len(ciks)}")
