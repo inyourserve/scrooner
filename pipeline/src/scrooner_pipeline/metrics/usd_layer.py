@@ -10,6 +10,7 @@ computed on USD-LAYER inputs with the USD price. Share counts never convert. A p
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Mapping
@@ -65,6 +66,20 @@ def quarterly_to_usd(series: Any, ccy: str, table: fx.FxTable, unit_class: str):
         out.derived_keys = {
             k for k in getattr(series, "derived_keys", set()) if k in kept
         }
+    if hasattr(series, "rows"):
+        converted = (
+            (
+                key,
+                r,
+                _conv(
+                    r.value, ccy, unit_class, fx.DURATION, r.end, table, QUARTER_DAYS
+                ),
+            )
+            for key, r in series.rows
+        )
+        out.rows = [
+            (key, replace(r, value=usd)) for key, r, usd in converted if usd is not None
+        ]
     return out
 
 
