@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "new = ranks of universe_5000.csv not yet loaded; missing = missing accessions of loaded companies; uncovered = active companies with no FSN filing, ranked or not"
+        description: "new = ranks of universe_5000.csv not yet loaded; missing = missing accessions of loaded companies; uncovered = active companies with no FSN filing, ranked or not; gaps = single filings missing at held companies (insert-only)"
         default: "new"
       rank_from:
         description: "First universe_5000.csv rank (mode new)"
@@ -94,7 +94,7 @@ jobs:
           if [ "$GITHUB_REF" != "refs/heads/main" ] || [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
             echo "::error::runs only from workflow_dispatch on main"; exit 1
           fi
-          printf '%s' "$MODE" | grep -Eq '^(new|missing|uncovered)$' || { echo "::error::mode new, missing or uncovered"; exit 1; }
+          printf '%s' "$MODE" | grep -Eq '^(new|missing|uncovered|gaps)$' || { echo "::error::mode new, missing, uncovered or gaps"; exit 1; }
           for v in "$RANK_FROM" "$RANK_TO" "$SHARDS" "$MAX_DB_GB"; do printf '%s' "$v" | grep -Eq '^[0-9]{1,4}$' || { echo "::error::numeric inputs only"; exit 1; }; done
           [ "$SHARDS" -ge 1 ] && [ "$SHARDS" -le 4 ] || { echo "::error::shards 1-4"; exit 1; }
       - uses: actions/checkout@v4
@@ -133,6 +133,12 @@ jobs:
           set -eu
           uv sync --project pipeline --locked
           uv run --project pipeline scrooner-fsn uncovered --out uncovered.txt
+      - name: Held companies lacking single filings (mode gaps)
+        if: ${{ inputs.mode == 'gaps' }}
+        run: |
+          set -eu
+          uv sync --project pipeline --locked
+          uv run --project pipeline scrooner-fsn uncovered --gaps --out uncovered.txt
       - id: s
         run: |
           set -eu
@@ -155,7 +161,7 @@ jobs:
               print("periods=" + ",".join(sorted(periods)))
               print("shards=" + json.dumps([{"i": i, "ciks": ",".join(ciks[i::n])} for i in range(n)] if ciks else []))
               raise SystemExit(0)
-          if os.environ["MODE"] == "uncovered":
+          if os.environ["MODE"] in ("uncovered", "gaps"):
               ciks = [l.strip() for l in open("uncovered.txt") if l.strip()]
               n = max(1, min(int(os.environ["SHARDS"]), len(ciks)))
               print("todo=%d" % len(ciks))
@@ -226,13 +232,13 @@ jobs:
         if: ${{ !inputs.apply }}
         run: |
           mkdir -p out
-          if [ "$MODE" = missing ]; then F="--increment --bulk-missing"; else F=""; fi
+          if [ "$MODE" = missing ] || [ "$MODE" = gaps ]; then F="--increment --bulk-missing"; else F=""; fi
           uv run --project pipeline scrooner-fsn load --companies companies $F --dry-run --report out/load-plan.json
       - name: Load fsn.* (PRODUCTION WRITE, one transaction per company)
         if: ${{ inputs.apply }}
         run: |
           mkdir -p out
-          if [ "$MODE" = missing ]; then F="--increment --bulk-missing"; else F=""; fi
+          if [ "$MODE" = missing ] || [ "$MODE" = gaps ]; then F="--increment --bulk-missing"; else F=""; fi
           uv run --project pipeline scrooner-fsn load --companies companies $F --report out/load.json
       - name: Database size after
         if: always()

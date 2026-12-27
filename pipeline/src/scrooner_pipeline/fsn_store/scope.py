@@ -32,6 +32,42 @@ def uncovered_ciks(conn: Any) -> list[str]:
     return [r[0] for r in conn.execute(UNCOVERED_SQL, params).fetchall()]
 
 
+# Filing-level gaps: a company the store holds can still lack single filings, or nearly all of them (one co-registrant or
+# nightly filing takes it out of UNCOVERED_SQL). "Has core facts" is the XBRL test: a filing with none (pre-XBRL BDC and
+# first-time filers, amendments without financials) is in no SEC FSN set. An `exclude` window of
+# core.company_history_source is another entity's history and is absent on purpose; FSN rounds a period to a month end.
+GAP_FLOOR = "2015-01-01"
+
+GAP_SQL = """
+select c.cik, f.accession_number from core.filing f join core.company c on c.id = f.company_id
+where c.status = 'active' and f.form = any(%(forms)s) and f.period_of_report >= %(floor)s::date
+  and not exists (select 1 from fsn.filing x where x.accession = f.accession_number)
+  and (exists (select 1 from fsn.filing x where x.company_id = c.id)
+       or exists (select 1 from fsn.filing x where x.cik = c.cik))
+  and exists (select 1 from core.fact a where a.filing_id = f.id)
+  and not exists (select 1 from core.company_history_source h
+                  where h.company_id = c.id and h.relation = 'exclude'
+                    and (date_trunc('month', f.period_of_report + 15) - interval '1 day')::date
+                        between h.valid_from and h.valid_to)
+  and c.id = any(%(ids)s)
+order by 1, 2
+"""
+GAP_BATCH = 100  # companies per query: the whole population in one passes the pooler's statement cap
+
+
+def filing_gaps(conn: Any) -> list[tuple[str, str]]:
+    """(cik, accession) of periodic XBRL filings missing from the store at companies it already holds. Read-only."""
+    ids = [
+        r[0] for r in conn.execute("select id from core.company order by id").fetchall()
+    ]
+    params = {"forms": sorted(PERIODIC_FORMS), "floor": GAP_FLOOR}
+    out: list[tuple[str, str]] = []
+    for i in range(0, len(ids), GAP_BATCH):
+        batch = {**params, "ids": ids[i : i + GAP_BATCH]}
+        out += [tuple(r) for r in conn.execute(GAP_SQL, batch).fetchall()]
+    return sorted(out)
+
+
 def nightly_ciks(conn: Any, ranked: Iterable[str]) -> list[str]:
     """The rank source plus every company whose history is loaded (fsn.company_load, written only by a full load), so a
     company outside the ranks keeps getting its new filings. Not before its history: an increment alone would give it an

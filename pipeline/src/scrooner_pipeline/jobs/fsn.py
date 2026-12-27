@@ -1059,6 +1059,11 @@ def new_path_ciks_cmd(
 @app.command("uncovered")
 def uncovered_cmd(
     out: str = typer.Option(..., help="Output file: one CIK per line."),
+    gaps: bool = typer.Option(
+        False,
+        "--gaps",
+        help="Instead: companies the store holds that lack single periodic XBRL filings (insert-only load).",
+    ),
 ) -> None:
     """Active companies with periodic filings and no FSN filing at all, ranked or not (fsn_store/scope.py)."""
     from scrooner_pipeline.db.connection import get_connection
@@ -1066,6 +1071,11 @@ def uncovered_cmd(
 
     with get_connection() as conn:
         conn.execute("set transaction read only")
-        ciks = scope.uncovered_ciks(conn)
+        if gaps:
+            found = scope.filing_gaps(conn)
+            ciks = sorted({c for c, _ in found})
+            typer.echo(f"filing gaps: {len(found)} filings")
+        else:
+            ciks = scope.uncovered_ciks(conn)
     Path(out).write_text("".join(f"{c}\n" for c in ciks))
-    typer.echo(f"uncovered companies: {len(ciks)}")
+    typer.echo(f"{'gap' if gaps else 'uncovered'} companies: {len(ciks)}")

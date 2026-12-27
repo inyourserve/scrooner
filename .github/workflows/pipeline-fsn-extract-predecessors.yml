@@ -93,8 +93,10 @@ jobs:
           set -eu
           if [ "$RANKS" = "uncovered" ]; then
             uv run --project pipeline scrooner-fsn uncovered --out uncovered.txt
-            [ -s uncovered.txt ] || { echo "no uncovered company"; exit 0; }
-            CIKS=$(paste -sd, uncovered.txt)
+            uv run --project pipeline scrooner-fsn uncovered --gaps --out gaps.txt
+            sort -u uncovered.txt gaps.txt > both.txt
+            [ -s both.txt ] || { echo "no uncovered company"; exit 0; }
+            CIKS=$(paste -sd, both.txt)
           elif [ -n "$RANKS" ]; then
             printf '%s' "$RANKS" | grep -Eq '^[0-9]{1,4}-[0-9]{1,4}$' || { echo "::error::ranks FROM-TO"; exit 1; }
             CIKS=$(python3 -c "import csv,sys; lo,hi=map(int,sys.argv[1].split('-')); print(','.join(r['cik'].zfill(10) for r in csv.DictReader(open('doc/data-moat/team/top1000/universe_5000.csv')) if lo<=int(r['rank'])<=hi and not r['excluded']))" "$RANKS")
