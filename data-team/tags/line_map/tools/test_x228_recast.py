@@ -921,6 +921,7 @@ def test_post_an_excluding_fx_line_that_equals_the_cash_roll_is_the_whole_change
 # ---- the gate: a figure is served only when it equals ending less beginning cash (verify-3) ----
 _FXC = 'EffectOfExchangeRateOnCash'   # an FX element outside FX_TAGS
 _UNTIED = (None, 'net_change_does_not_tie_cash_roll')
+_MISS = (None, 'cash_roll_tie_miss')   # a sum we add up is within one unit of the roll: never served
 
 
 def _gate(lines, begin, end_cash, summed, start=date(2016, 1, 1), end=date(2016, 12, 31), older=()):
@@ -1035,7 +1036,7 @@ def test_qsr_a_built_up_figure_never_serves_when_the_column_prints_one():
     # the same column on the excluding-FX element: (171) is before FX, the change is (170)
     assert _gate([(_EXCL_R, -171000000), (_FX_R, 1000000)], 1334000000, 1164000000, -171000000) == (D(-170000000), None)
     # and a built-up figure one unit off never serves
-    assert _gate([(_INCL_R, -105000000), (_FX_R, 16000000)], 1334000000, 1246000000, -105000000) == _UNTIED
+    assert _gate([(_INCL_R, -105000000), (_FX_R, 16000000)], 1334000000, 1246000000, -105000000) == _MISS
 
 
 # ---- a line before FX is never the change beside an FX figure (tie verify) ----
@@ -1047,10 +1048,6 @@ def test_qsr_a_built_up_figure_never_serves_when_the_column_prints_one():
     # the generic element equal to its sections is that same line
     ([(CHG, -137000000), (_FX_R, -1000000), (TOT['cfo'], 105000000), (TOT['cash_flow_investing'], -1000000000),
       (TOT['cash_flow_financing'], 758000000)], 198000000, 60000000, -137000000, -138000000),
-    # line plus FX one unit from the roll still ties; the line two units off does not
-    ([(_EXCL_R, -137000000), (_FX_R, -1000000)], 198000000, 59000000, -137000000, -138000000),
-    # the line ties exactly and line plus FX one unit off: still never the line alone
-    ([(_EXCL_R, -137000000), (_FX_R, -1000000)], 198000000, 61000000, -137000000, -138000000),
     # KD FY2020 type: the including-FX line (13) stands one unit from the roll (12) with FX 1
     ([(_INCL_R, -13000000), (_FX_R, 1000000)], 50000000, 38000000, -14000000, -13000000),
     # POST type: the excluding-named line already includes FX (no sum with FX ties)
@@ -1091,6 +1088,69 @@ def test_sections_plus_fx_does_not_move_the_fx_into_a_line_that_does_not_tie_the
     lines = [(_EXCL_R, 99000000), (_FX_R, -1000000), (TOT['cfo'], 100000000), (TOT['cash_flow_investing'], 0),
              (TOT['cash_flow_financing'], 0)]
     assert _gate(lines, 100000000, 198000000, 100000000) == (D(98000000), None)
+
+
+@pytest.mark.parametrize('end_cash', [59000000, 61000000])
+def test_line_plus_fx_one_unit_from_the_roll_is_held_not_rounded_onto_it(end_cash):
+    """Line plus FX is (138), the roll (139) or (137): a sum we add up ties exactly or not at all, and the line before FX
+    never stands alone beside it (DBMM's shape)."""
+    assert _gate([(_EXCL_R, -137000000), (_FX_R, -1000000)], 198000000, end_cash, -137000000) == _MISS
+
+
+def test_oss_an_earlier_filing_that_ties_exactly_serves_when_the_latest_sum_misses_by_one():
+    """OSS FY2023: 0000950170-25-041974 R7 prints 909,776 before FX 26,977 (936,753); cash 3,112,196 to 4,048,948 is
+    936,752, which the original 10-K 0000950170-24-034668 R7 (FX 26,976) ties exactly."""
+    y, end, o = date(2023, 1, 1), date(2023, 12, 31), date(2022, 12, 31)
+    column = lambda f, fx: [_row(_EXCL_R, y, end, 909776, f), _row(_FX_R, y, end, fx, f), _row(_AC, o, o, 3112196, f),
+                            _row(_AC, end, end, 4048948, f)]
+    none = derived_vintage.Source()
+    ask = lambda facts: derived_vintage.net_change(end, y, D(909776), none, facts, 'FY')
+    assert ask(column(1, 26976) + column(2, 26977)) == (D(936752), derived_vintage.EARLIER_BADGE)
+    assert ask(column(2, 26977)) == _MISS   # no earlier print: held, never ending less beginning cash
+    # an earlier total that only rounds to the roll is not an exact print
+    near = [_row(_INCL_R, y, end, 936753, 1), _row(_AC, o, o, 3112196, 1), _row(_AC, end, end, 4048948, 1)]
+    assert ask(near + column(2, 26977)) == _MISS
+    # and it does not stand in the way of an exact print further back
+    exact = column(0, 26976)
+    assert ask(exact + near + column(2, 26977)) == (D(936752), derived_vintage.EARLIER_BADGE)
+
+
+@pytest.mark.parametrize('end_cash,want', [(4518, _MISS), (4519, (D(4519 - 27831), None))])
+def test_dbmm_the_same_rule_holds_a_misadded_statement(end_cash, want):
+    """DBMM FY2016 0001127475-18-000007 R6 (dollars): line (2,546), FX (20,766), cash 27,831 to 4,518 = (23,313)."""
+    y, end, o = date(2015, 9, 1), date(2016, 8, 31), date(2015, 8, 31)
+    facts = [_row(_EXCL_R, y, end, -2546), _row(_FX_R, y, end, -20766), _row(_AC, o, o, 27831), _row(_AC, end, end, end_cash)]
+    assert derived_vintage.net_change(end, y, D(-2546), derived_vintage.Source(), facts, 'FY') == want
+
+
+def test_qsr_the_printed_change_under_the_continuing_element_serves_on_an_exact_tie():
+    """QSR/QSP FY2025 0001618756-26-000017 R10: (105) with held-for-sale cash, less (66), is the printed (171);
+    cash 1,334 to 1,163."""
+    y, end, o = date(2025, 1, 1), date(2025, 12, 31), date(2024, 12, 31)
+    facts = [_row(_INCL_R, y, end, -105000000), _row(_FX_R, y, end, 16000000),
+             _row(derived_vintage.CONTINUING_CHANGE_TAGS[0], y, end, -171000000),
+             _row(derived_vintage.DISCONTINUED_CHANGE_TAGS[0], y, end, 66000000),
+             _row(_AC, o, o, 1334000000), _row(_AC, end, end, 1163000000)]
+    ask = lambda rows: derived_vintage.net_change(end, y, D(-40000000), derived_vintage.Source(), rows, 'FY')
+    assert ask(facts) == (D(-171000000), None)
+    # without the line that makes the column's total from it, a continuing-operations figure is no net change
+    assert ask([r for r in facts if r[0] != derived_vintage.DISCONTINUED_CHANGE_TAGS[0]])[0] is None
+    wrong = [r if r[0] != derived_vintage.DISCONTINUED_CHANGE_TAGS[0] else (*r[:3], D(50000000), *r[4:]) for r in facts]
+    assert ask(wrong)[0] is None
+    # one unit off the roll: held
+    assert ask([r if r[3] != D(1163000000) else (*r[:3], D(1162000000), *r[4:]) for r in facts])[0] is None
+
+
+def test_rei_a_stray_balance_superseded_by_a_later_annual_filing_does_not_block_the_original():
+    """REI FY2018: a 2021 10-Q states 10,004,622 for 2018-12-31; the 10-K filed after it states 3,363,726 again."""
+    y, end, o = date(2018, 1, 1), date(2018, 12, 31), date(2017, 12, 31)
+    line = -11642855
+    facts = [_row(_EXCL_R, y, end, line, 1), _row(_AC, o, o, 15006581, 1), _row(_AC, end, end, 3363726, 1),
+             _row(_EXCL_R, y, end, line, 2), _row(_AC, o, o, 3363726, 2), _row(_AC, end, end, 3363726, 2)]
+    stray = (_AC, end, end, D(10004622), 3, False, True, False, 3)
+    ask = lambda rows: derived_vintage.net_change(end, y, D(line), derived_vintage.Source(), rows, 'FY')
+    assert ask(facts + [stray]) == _UNTIED   # nothing later says otherwise
+    assert ask(facts + [stray, _row(_AC, end, end, 3363726, 4)]) == (D(line), derived_vintage.EARLIER_BADGE)
 
 
 def test_a_line_before_fx_that_only_rounds_to_the_roll_does_not_stand_alone():
@@ -1175,7 +1235,7 @@ def test_without_a_line_the_sum_of_the_sections_ties_exactly_or_not_at_all():
              (_BAL, end, end, D(144000000), 1, True, True, True, 1)]
     none = derived_vintage.Source()
     assert derived_vintage.net_change(end, y, D(44000000), none, facts, 'FY') == (D(44000000), None)
-    assert derived_vintage.net_change(end, y, D(43000000), none, facts, 'FY') == _UNTIED
+    assert derived_vintage.net_change(end, y, D(43000000), none, facts, 'FY') == _MISS
 
 
 def test_the_balances_set_the_printed_precision():
@@ -1322,8 +1382,12 @@ def test_a_figure_the_latest_column_ties_through_a_printed_line_is_badged_as_tha
     facts = [_row(CHG, y, end, want, 1), _row(_AC, o, o, older_begin, 1), _row(_AC, end, end, older_end, 1),
              _row(CHG, y, end, want, 2), _row(_AC, o, o, begin, 2), _row(_AC, end, end, close, 2)]
     facts += [_row(t, o if d == o else (y if t == _DISC else d), d, v, 2) for t, d, v in extra]
-    got = derived_vintage.net_change(end, y, D(want), derived_vintage.Source(), facts, 'FY')
-    assert got == (D(want), derived_vintage.BRIDGE_BADGE)
+    facts = derived_vintage.CashFacts(facts)
+    ask = lambda: derived_vintage.net_change(end, y, D(want), derived_vintage.Source(), facts, 'FY')
+    facts.captions = {(2, extra[0][0]): [('Less: cash of discontinued operations', 'R9.htm:52@acc')]}
+    assert ask() == (D(want), derived_vintage.BRIDGE_BADGE + ': "Less: cash of discontinued operations" R9.htm:52@acc')
+    facts.captions = {}   # a line it cannot name: the earlier filing's rules decide
+    assert ask()[1] != derived_vintage.BRIDGE_BADGE
 
 
 def test_a_roll_added_up_from_parts_is_matched_exactly():
@@ -1352,11 +1416,11 @@ def test_cci_an_fx_line_without_an_authoritative_copy_is_read_from_the_statement
             _row(_AC, o, o, 697000000), _row(_AC, end, end, 440000000)]
     facts = derived_vintage.CashFacts(rows)
     ask = lambda: derived_vintage.net_change(end, y, D(-258000000), derived_vintage.Source(), facts, 'FY')
-    assert ask() == _UNTIED   # the non-authoritative core.fact copy is never the value
+    assert ask() == _MISS   # the non-authoritative core.fact copy is never the value
     facts.face_fx = {(1, end): {D(1000000): 'R5.htm:40@acc'}}
     assert ask() == (D(-257000000), derived_vintage.FSN_FX_BADGE + 'R5.htm:40@acc')
     facts.face_fx = {(1, end): {D(2000000): 'R5.htm:40@acc'}}   # does not tie exactly
-    assert ask() == _UNTIED
+    assert ask() == _MISS
 
 
 @pytest.mark.parametrize('misprint_column_adds_up,want', [(False, (D(0), 'earlier')), (True, _UNTIED)])
@@ -1384,3 +1448,9 @@ def test_a_printed_line_takes_its_fx_from_the_statement_when_no_copy_is_authorit
     assert ask() == (None, 'printed_fx_not_authoritative')
     facts.face_fx = {(1, end): {D(1000000): 'R5.htm:40@acc'}}
     assert ask() == (D(-257000000), derived_vintage.FSN_FX_BADGE + 'R5.htm:40@acc')
+
+
+def test_a_finer_sum_of_an_earlier_filing_replaces_the_print_only_on_an_exact_tie_with_the_latest_column():
+    """An earlier filing's line plus FX (17,032)K is finer than the latest (17.0)M but is not its cash roll."""
+    older = [([(_EXCL_R, -17030000), (_FX_R, -2000)], 115917000, 98885000)]
+    assert _gate([(_INCL_R, -17000000)], 115900000, 98900000, -17000000, older=older) == (D(-17000000), None)

@@ -272,6 +272,14 @@ DISCONTINUED_TAGS = (
     *DISCONTINUED_CHANGE_TAGS,
 )
 UNTIED_CODE = "net_change_does_not_tie_cash_roll"
+# a sum we add up is one unit or less from the cash roll: not a tie (only a total the filer printed may round)
+TIE_MISS_CODE = "cash_roll_tie_miss"
+# the change before the cash set aside as held for sale, printed under a continuing-operations element (QSR FY2025)
+CONTINUING_CHANGE_TAGS = tuple(
+    f"CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecrease{k}ExchangeRateEffect"
+    "ContinuingOperations"
+    for k in ("Including", "Excluding")
+)
 AMBIGUOUS_CODE = "ambiguous_element_values"
 
 
@@ -287,6 +295,8 @@ class CashFacts(list):
 
     fx_below: frozenset[tuple[int, str]] = frozenset()
     face_fx: dict = {}
+    # (filing, element) -> [(caption, "R<page>.htm:<line>@<accession>")] of the held-for-sale and discontinued lines
+    captions: dict = {}
 
 
 class ColumnPrint(NamedTuple):
@@ -430,8 +440,8 @@ def _proofs(
     includes FX (or a column without an FX figure): the printed figure within rounding, else that figure plus an FX
     figure (one element, or all of them: continuing and discontinued) exactly. A line before FX beside a nonzero FX
     figure (the excluding-FX element; the generic element when it equals the column's sections): the line plus the FX
-    figure, within rounding; the line stands alone only when it ties exactly and no sum with FX ties, so the FX is
-    already inside it. A line that equals the sections plus the FX figure and ties the roll includes FX. fx_below: elements
+    figure, exactly; the line stands alone only when it ties exactly and no sum with FX comes within rounding, so the FX
+    is already inside it. A sum we add up is never rounded onto the roll. A line that equals the sections plus the FX figure and ties the roll includes FX. fx_below: elements
     whose line the statement presents above the FX line; one that equals the sections and misses the roll is before FX
     too, whatever its element says. exact_only: the roll itself is added up from parts, so nothing rounds onto it."""
     fx = [v for t, (v, _, _) in sorted(column.items()) if t.startswith(FX_PREFIX) and v]
@@ -479,10 +489,15 @@ def _proofs(
         summed_fx = [
             p
             for amount in fx
-            if (p := proof(line + amount, line, amount, not before_fx, not before_fx))
+            if (p := proof(line + amount, line, amount, not before_fx, True))
         ]
         found += summed_fx
-        if not (before_fx and summed_fx):
+        near = before_fx and any(
+            cell_rules.ties(line + amount, r, _scale([*figures, r]))
+            for amount in fx
+            for r in rolls
+        )
+        if not (near and not exact_only):
             alone = proof(line, line, None, False, before_fx)
             if alone:
                 found.append(alone)
@@ -566,6 +581,32 @@ def _discontinued_proofs(
     return found
 
 
+def _within_a_unit(value: Decimal, roll: Decimal, figures: list[Decimal]) -> bool:
+    """Within one printed unit of the roll without being it."""
+    return value != roll and cell_rules.ties(value, roll, _scale([*figures, roll]))
+
+
+def _continuing_proofs(column: Column, rolls: list[Decimal], face: bool) -> list[Proof]:
+    """The continuing-operations change the statement prints after setting aside held-for-sale cash: it is a printed
+    figure, taken only when it ties exactly and, with the discontinued change line, makes the column's other total."""
+    disc = [column[t][0] for t in DISCONTINUED_CHANGE_TAGS if t in column]
+    totals = [
+        column[t][0] for t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS if t in column
+    ]
+    found = []
+    for tag in CONTINUING_CHANGE_TAGS:
+        if tag not in column or (line := column[tag][0]) is None or line not in rolls:
+            continue
+        if any(
+            d is not None and total in (line + d, line - d)
+            for d in disc
+            for total in totals
+            if d
+        ):
+            found.append(Proof(line, line, None, False, Decimal(0), face))
+    return found
+
+
 def net_change_from_facts(
     facts: list[tuple], start: date, end: date, summed: Decimal
 ) -> tuple[Decimal | None, str | None]:
@@ -588,6 +629,7 @@ def net_change_gated(
     is_annual_filing, filed); on_face None: the filing's cash-flow statement is not loaded. A period that is not printed
     is the difference of two printed year-to-date figures. facts may be CashFacts, with fx_below."""
     source_facts = facts
+    annual_filings = {row[4] for row in facts if row[7]}
     fx_below: dict[int, set[str]] = {}
     for f, tag in getattr(facts, "fx_below", ()):
         fx_below.setdefault(f, set()).add(tag)
@@ -661,6 +703,22 @@ def net_change_gated(
                 found.update(figures)
         return found
 
+    def near_miss(column: Column, s: date, e: date, f: int) -> bool:
+        """A sum of the column's line and an FX figure comes within rounding of the roll without tying it."""
+        lines = [
+            v
+            for t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS
+            if t in column and (v := column[t][0]) is not None
+        ]
+        added = [v for t, (v, _, _) in column.items() if t.startswith(FX_PREFIX) and v]
+        figures = [v for v, _, _ in column.values() if v is not None]
+        return any(
+            _within_a_unit(line + amount, r, figures)
+            for line in lines
+            for amount in added
+            for r in rolls(s, e, f)[1]
+        )
+
     def unsure_balance(s: date, e: date, f: int) -> bool:
         """A beginning or ending balance element of filing f holds figures none of which can be chosen."""
         days = (e, *(s - timedelta(days=back) for back in (1, 0, 2, 3)))
@@ -679,6 +737,11 @@ def net_change_gated(
         )
         if plain:
             return plain
+        printed_continuing = _continuing_proofs(column, face, True) or (
+            _continuing_proofs(column, every, False)
+        )
+        if printed_continuing:
+            return printed_continuing
         parts = _composite_rolls(*balances_of(s, e, f))
         return (
             _proofs(column, parts, False, stated, below, exact_only=True)
@@ -687,7 +750,7 @@ def net_change_gated(
             or _discontinued_proofs(column, parts, False)
         )
 
-    def ties_through_a_line(value: Decimal, s: date, e: date, f: int) -> bool:
+    def ties_through_a_line(value: Decimal, s: date, e: date, f: int) -> str | None:
         """value is ending less beginning cash of filing f once the held-for-sale cash it prints at either end, or the
         discontinued operations' figure, is taken in."""
         closing, opening = balances_of(s, e, f)
@@ -696,9 +759,23 @@ def net_change_gated(
             for balance in (closing, opening)
         ]
         disc = _discontinued(columns[(s, e)][f])
-        bridges = [held[0] - held[1]] if any(held) else []
-        bridges += [disc[0]] if disc else []
-        return any(value - bridge in rolls(s, e, f)[1] for bridge in bridges)
+        tags = [
+            (HELD_FOR_SALE_PARTS, held[0] - held[1] if any(held) else None),
+            (DISCONTINUED_TAGS, disc[0] if disc else None),
+        ]
+        for names, bridge in tags:
+            if bridge is None or value - bridge not in rolls(s, e, f)[1]:
+                continue
+            shown = [
+                f'"{caption}" {cite}'
+                for t in names
+                for caption, cite in getattr(source_facts, "captions", {}).get(
+                    (f, t), ()
+                )
+            ]
+            if shown:  # a badge that cannot name the line is no proof
+                return "; ".join(shown)
+        return None
 
     def misprinted(g: int, day: date, right: Decimal) -> bool:
         """The balance filing g states for day is a misprint of right: a column of g that opens on day does not add up
@@ -726,6 +803,14 @@ def net_change_gated(
                             return True
         return False
 
+    def superseded(g: int, end: Decimal, later: list) -> bool:
+        """A later annual filing than g states the earlier ending again: g's figure is not the latest print (REI: a
+        10-Q's stray balance between 10-Ks that agree)."""
+        return any(
+            filed[h] > filed[g] and h in annual_filings and end in stated
+            for h, stated in later
+        )
+
     def stands(value: Decimal, s: date, e: date, f: int) -> bool:
         """The ending cash an earlier filing f ties to is its own balance-sheet cash (or a total that holds it and
         restricted cash), and every later filing states it for that date, unless that filing's figure is shown to be a
@@ -737,7 +822,7 @@ def net_change_gated(
             for t in closing
             if t in CASH_BALANCE_TAGS
             and t in opening
-            and cell_rules.ties(value, closing[t][0] - opening[t][0])
+            and value == closing[t][0] - opening[t][0]
         ]
         later = [
             (
@@ -754,7 +839,9 @@ def net_change_gated(
                 or ("RestrictedCash" in tag and end > carrying[0])
             )
             and all(
-                end in stated or misprinted(g, e, end) for g, stated in later if stated
+                end in stated or misprinted(g, e, end) or superseded(g, end, later)
+                for g, stated in later
+                if stated
             )
             for tag, end in ends
         )
@@ -787,7 +874,11 @@ def net_change_gated(
         if best is None:
             # the latest column's balances tie nothing: an earlier filing that ties the same figure
             f, older = next(
-                ((f, p) for f in order[1:] if (p := _best(readings(cols[f], s, e, f)))),
+                (
+                    (f, p)
+                    for f in order[1:]
+                    if (p := _best(readings(cols[f], s, e, f))) and not p.miss
+                ),
                 (order[0], None),
             )
             printed_now = [
@@ -802,12 +893,14 @@ def net_change_gated(
                 ]
             ]
             code = AMBIGUOUS_CODE if unsure else UNTIED_CODE
+            if not unsure and near_miss(latest, s, e, order[0]):
+                code = TIE_MISS_CODE
             if older is None or not any(
-                abs(older.value - v) * 2 <= scale for v in printed_now
+                cell_rules.ties(older.value, v, scale) for v in printed_now
             ):
                 return Printed(None, code, None, None)
-            if ties_through_a_line(older.value, s, e, order[0]):
-                badge = BRIDGE_BADGE
+            if through := ties_through_a_line(older.value, s, e, order[0]):
+                badge = f"{BRIDGE_BADGE}: {through}"
             elif stands(older.value, s, e, f):
                 badge = EARLIER_BADGE
             else:
@@ -818,6 +911,10 @@ def net_change_gated(
                 older = _best(readings(cols[f], s, e, f))
                 if older is None or older.value == best.value:
                     continue
+                if (older.fx is not None or older.discontinued is not None) and (
+                    older.value not in rolls(s, e, order[0])[1]
+                ):
+                    break  # a sum we add up serves only on an exact tie with the latest column
                 finer = _rounding(older.value) < _rounding(best.value)
                 if not finer or abs(older.value - best.value) * 2 > scale:
                     break  # restated since, or the same figure no finer
@@ -828,7 +925,11 @@ def net_change_gated(
             for t, (v, ok, _) in column.items()
             if ok and v is not None
         ]
-        lines = {v for t, v in backed if t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS}
+        lines = {
+            v
+            for t, v in backed
+            if t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS + CONTINUING_CHANGE_TAGS
+        }
         fx = {v for t, v in backed if t.startswith(FX_PREFIX)}
         if len(fx) > 1:  # continuing plus discontinued
             fx |= {
@@ -1022,20 +1123,32 @@ def net_change_gated(
             for v in [Decimal(0), *added]:
                 if summed + disc[0] + v in roll:
                     return summed + disc[0] + v, None, True
-        # an earlier filing's column that adds up, where the latest one does not (JFIL FY2016)
+        # an earlier filing's column that ties exactly, where the latest one does not (JFIL FY2016)
         if not unsure:
+            fx_now = [v for t, (v, _, _) in column.items() if t.startswith(FX_PREFIX)]
             for g, older in ordered[index + 1 :]:
-                if (
-                    summed in rolls(start, end, g)[1]
-                    and not any(
-                        t.startswith(FX_PREFIX) and v
-                        for c in (column, older)
-                        for t, (v, _, _) in c.items()
-                    )
-                    and stands(summed, start, end, g)
-                ):
-                    return summed, EARLIER_BADGE, True
-        return None, AMBIGUOUS_CODE if unsure else UNTIED_CODE, True
+                amounts = [
+                    v
+                    for t, (v, _, _) in older.items()
+                    if t.startswith(FX_PREFIX) and v and v in column_fx
+                ]
+                if not any(fx_now) and not amounts:
+                    amounts = [Decimal(0)]
+                for v in amounts:
+                    value = summed + v
+                    if value in rolls(start, end, g)[1] and stands(
+                        value, start, end, g
+                    ):
+                        return value, EARLIER_BADGE, True
+        if unsure:
+            return None, AMBIGUOUS_CODE, True
+        stated_figures = [v for v, _, _ in column.values() if v is not None]
+        near = any(
+            _within_a_unit(summed + v, r, stated_figures)
+            for v in [Decimal(0), *(v for v in fx_now if v)]
+            for r in roll
+        )
+        return None, TIE_MISS_CODE if near else UNTIED_CODE, True
     return summed, badge, False
 
 

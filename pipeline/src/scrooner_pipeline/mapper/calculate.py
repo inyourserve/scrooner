@@ -426,6 +426,7 @@ def _cash_facts(conn: psycopg.Connection, company_id: int) -> list[tuple]:
                     + derived_vintage.SECTION_TAGS
                     + derived_vintage.BALANCE_TAGS
                     + derived_vintage.DISCONTINUED_TAGS
+                    + derived_vintage.CONTINUING_CHANGE_TAGS
                 ),
                 f"{derived_vintage.FX_PREFIX}%",
             ),
@@ -490,6 +491,23 @@ def _cash_facts(conn: psycopg.Connection, company_id: int) -> list[tuple]:
                 (unmarked, f"{derived_vintage.FX_PREFIX}%"),
             )
             printed_fx = cur.fetchall()
+        # the captions of the lines a bridge badge names
+        lines = derived_vintage.HELD_FOR_SALE_PARTS + derived_vintage.DISCONTINUED_TAGS
+        captioned = sorted({row[6] for row in found if row[0] in lines})
+        printed_captions = []
+        if captioned:
+            cur.execute(
+                """
+                select x.accession, t.tag, l.plabel, l.report, l.line
+                from fsn.filing x
+                join fsn.line l on l.filing_id = x.id and l.stmt = 'CF' and not l.inpth
+                join fsn.tag t on t.id = l.tag_id
+                where x.accession = any(%s) and t.tag = any(%s)
+                order by x.accession, l.report, l.line
+                """,
+                (captioned, list(lines)),
+            )
+            printed_captions = cur.fetchall()
     rows = [
         (*row[:6], row[0] in face[row[6]] if row[6] in face else None, *row[7:])
         for row in found
@@ -501,6 +519,11 @@ def _cash_facts(conn: psycopg.Connection, company_id: int) -> list[tuple]:
         if r[11] or (r[1], r[2], r[4]) not in served
     )
     filing_of = {row[6]: row[4] for row in found}
+    out.captions = {}
+    for acc, tag, caption, report, line in printed_captions:
+        out.captions.setdefault((filing_of[acc], tag), []).append(
+            (caption, f"R{report}.htm:{line}@{acc}")
+        )
     out.face_fx = {}
     for acc, day, value, report, line in printed_fx:
         out.face_fx.setdefault((filing_of[acc], day), {}).setdefault(
