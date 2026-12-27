@@ -42,8 +42,9 @@ name: Resolver data refresh (new fix files or new extract -> resolver with curre
 #   last. All waits here share ONE budget of 150 min (job timeout 300). When it is spent and the extract is still unfinished,
 #   the run ends GREEN and dispatches itself again with the same scope and queue (`deferrals` + 1), which waits afresh. After
 #   4 deferrals in a row it stops, still green: the next orchestrator run or the extract's own completion picks the work up. While a run fetches SEC evidence it also dispatches the NEXT batch's extract (prefetch), so the next link finds
-#   it done. SEC: this runner takes 1 request/second (SCROONER_SEC_RUNNER_RPS, common/sec_rate.py), the orchestrator's ingest
-#   the other 1: 2/s in total. Pace: ~10 annual filings x 2 requests per new company = ~20 s each, ~150 companies an hour.
+#   it done. SEC: this runner takes 0.25 requests/second (SCROONER_SEC_RUNNER_RPS, a static share of the 0.8 reserve in
+#   common/sec_rate.py); database-connected jobs and developer machines share 1.2 through PgSecGate: 2/s in total.
+#   Pace: ~10 annual filings x 2 requests per new company = ~80 s each, ~45 companies an hour.
 on:
   push:
     branches: [main]
