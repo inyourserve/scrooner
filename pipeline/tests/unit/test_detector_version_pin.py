@@ -144,7 +144,7 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # (legacy_version 0: the rule-scoped re-prove selects exactly the segment claims).
 # 2026-12-26 (merge of main into the total_debt classes branch): main's tree (temporary equity, X244/X252, note_only_debt) plus
 # that branch's SEGMENT_AXES constant and segment_parts_tie call in _prove_cell; same floor, no rule version changed by the merge.
-PINNED_HASH = "a5fa9b14298d33bbd4ac0ee9d8758bdf88898164d297c40c9460590353d803e2"
+PINNED_HASH = "a8e1edba884f5ea404c3b1e9e733fc26dc6e28ee58af93210e3683a77acc7e2d"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "face_label_count": (
@@ -184,8 +184,8 @@ RULE_PINS = {
         "5353ccf7ebc629d4733cc03a3f4731764a9e2ae6a3196ef2af1f9b5e2e39a918",
     ),
     "perimeter": (
-        3,
-        "7e177e3fa2d7ff34d44edbf1f530362d4e0107f36d659a57131c8b48acff9e3a",
+        4,
+        "21cf3a8c00230a79e2fc6bdc6e6c569f9befd0292afb4c5ca0019f550df9bc11",
     ),
     "component_part_not_presented": (
         1,
@@ -304,7 +304,7 @@ RULE_VERSIONS = {
     "filer_xbrl_correction": 1,
     "quarantine_lifted": 1,
     "filer_calc_omits_face_line": 1,
-    "perimeter": 3,
+    "perimeter": 4,
     "identities": 1,
     "component_sum_authority": 3,
     "resolver_beats_combined": 7,
