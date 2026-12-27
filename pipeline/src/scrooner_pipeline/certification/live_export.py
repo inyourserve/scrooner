@@ -21,10 +21,11 @@ from scrooner_pipeline.certification.exception_queue import (
     STATEMENT_TIMEOUT_MS,
     _per_company_batch,
 )
+from scrooner_pipeline.common.hidden_reason import hidden_reason
 from scrooner_pipeline.mapper import top100_coverage as t100
-from scrooner_pipeline.orchestrator.cohort import rank_source_path
 from scrooner_pipeline.mapper.cell_display_state import OPEN_REASON_BY_CLASS
 from scrooner_pipeline.mapper.note_report_lookup import load_lookup
+from scrooner_pipeline.orchestrator.cohort import rank_source_path
 
 BATCH = 5  # every cell probes its latest proof: 50 companies in one statement passed the statement timeout (2026-12-25)
 SOURCE = "analytics.cell_display_state x latest analytics.cell_proof"
@@ -75,7 +76,8 @@ def _class(display: str, badge: str, family: str, evidence: str, verdict: str) -
 
 def _reason_code(display: str, hide_class: str, evidence: str) -> str:
     if display in (t100.HIDDEN_ROW, t100.HIDDEN_YEAR):
-        return hide_class
+        # the row's own reason: both currency reasons share one hide class
+        return hidden_reason(hide_class, evidence)[0]
     head = evidence.split(": ", 1)[0]
     kind, _, code = head.partition(":")
     return code if kind in _CLASS_BY_KIND else ""

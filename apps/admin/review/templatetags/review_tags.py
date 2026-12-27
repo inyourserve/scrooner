@@ -2,6 +2,8 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django import template
 
+from review.hidden_reason import hidden_reason
+
 register = template.Library()
 MILLION = Decimal(1_000_000)
 
@@ -66,6 +68,12 @@ def get(mapping, key):
 @register.filter
 def human(value):
     return str(value or "").replace("_", " ")
+
+
+@register.filter
+def hidden_label(cell):
+    """Why a hidden cell is hidden, from the row's own reason; never the hide_class name."""
+    return hidden_reason(cell.get("hide_class"), cell.get("evidence"))[1]
 
 
 @register.simple_tag

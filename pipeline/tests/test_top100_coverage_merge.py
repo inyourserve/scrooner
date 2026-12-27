@@ -569,3 +569,33 @@ def test_a_summary_with_disagree_grid_appended_merges_with_an_old_header_file(
     )
     assert merge.main(["--from", str(old), "--into", str(into), "--summary-only"]) == 0
     assert list(_read(into / merge.SUMMARY)[0]) == SH + ["disagree_grid"]
+
+
+def test_new_summary_columns_merge_into_a_committed_header_that_ends_in_yes_as_of(
+    tmp_path,
+):
+    """2026-12-27: the committed summary ends in yes_as_of (written by the merge only), so a newer export's appended
+    currency-reason columns are not a plain suffix of it."""
+    new = ["hidden_non_usd_cells", "hidden_currency_unverified_cells"]
+    into = tmp_path / "strategy"
+    _write(into / merge.FULL, FH, [])
+    _write(
+        into / merge.SUMMARY,
+        SH + ["yes_as_of"],
+        [{"rank": "1", "ticker": "NVDA", "company_id": "2733", "yes_as_of": "d"}],
+    )
+    src = tmp_path / "export"
+    _write(src / merge.FULL, FH, [])
+    _write(
+        src / merge.SUMMARY,
+        SH + new,
+        [{"rank": "2", "ticker": "AAPL", "company_id": "3", new[0]: "0", new[1]: "4"}],
+    )
+    args = ["--from", str(src), "--into", str(into), "--summary-only"]
+    assert merge.main([*args, "--company-ids", "3"]) == 0
+    got = _read(into / merge.SUMMARY)
+    assert list(got[0]) == SH + ["yes_as_of", *new]
+    assert [(r["company_id"], r["yes_as_of"], r[new[1]]) for r in got] == [
+        ("2733", "d", ""),
+        ("3", "", "4"),
+    ]

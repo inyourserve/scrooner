@@ -687,7 +687,7 @@ class Warehouse:
         return Query(
             f"""
             select d.company_id, d.data_point, d.period_end, d.grain, d.display, d.hide_class, d.evidence_accession,
-                   d.r_page, d.badge, cc.statement, sl.display_order, sl.display_label
+                   case when d.hide_class is not null then d.evidence end as evidence, d.r_page, d.badge, cc.statement, sl.display_order, sl.display_label
             from analytics.cell_display_state d
             join analytics.canonical_concept cc on cc.name = d.data_point
             {_LINE_META}

@@ -80,6 +80,11 @@ insert into analytics.cell_display_state (company_id, data_point, period_end, gr
     (3, 'accounts_payable', '{FY}', 'I', 'SHOWN_VALUE', '{ACC}', 'R2.htm', null),
     (3, 'cost_of_revenue', '{FY}', 'FY', 'HIDDEN_YEAR', '{ACC}', null, 'pre_filing'),
     (9, 'revenue', '{FY}', 'FY', 'OPEN', null, null, null);
+insert into analytics.cell_display_state (company_id, data_point, period_end, grain, display, hide_class, evidence) values
+    (9, 'cost_of_revenue', '{FY}', 'FY', 'HIDDEN_ROW', 'non_usd_reporting',
+     'Reporting currency not yet verified: a non-USD fact sits beside USD figures'),
+    (9, 'accounts_payable', '{FY}', 'I', 'HIDDEN_ROW', 'non_usd_reporting',
+     'Reported in a non-USD currency (V1 serves USD only): CAD');
 insert into analytics.cell_proof (id, company_id, data_point_name, period_grain, period_start, period_end, basis, shown_value,
     shown_tag, shown_accession, position_value, position_tag, position_accession, fsn_stmt, fsn_line, fsn_label, verdict, rule_id,
     detector_version, proved_at, checks) values
@@ -378,3 +383,28 @@ def test_bulk_positions_pick_the_same_proof_as_company_cells(wh):
     assert payable["position_value"] == Decimal("69860000000")
     for key, pos in positions.items():
         assert pos["shown_value"] == cells[key]["shown_value"]
+
+
+# ---- a hidden row is explained by its own reason, never by its hide_class (both currency reasons share one class) -----
+UNVERIFIED = "Reporting currency not yet verified: a non-USD fact sits beside USD figures"
+NON_USD = "Reported in a non-USD currency (V1 serves USD only): CAD"
+
+
+def test_company_cells_page_shows_each_hidden_rows_own_reason(wh):
+    from django.template.loader import render_to_string
+
+    hidden = {c["data_point"]: c for c in wh.company_cells(9) if c["display"] == "HIDDEN_ROW"}
+    for point, label, other in (("cost_of_revenue", UNVERIFIED, NON_USD), ("accounts_payable", NON_USD, UNVERIFIED)):
+        html = render_to_string("review/company/cells.html", {"grid": [], "blank_cells": [hidden[point]], "company_id": 9})
+        assert label in html and other not in html and "non usd reporting" not in html
+
+
+def test_cell_page_shows_the_hidden_rows_own_reason(wh):
+    from django.template.loader import render_to_string
+
+    for point, grain, label, other in (("cost_of_revenue", "FY", UNVERIFIED, NON_USD),
+                                       ("accounts_payable", "I", NON_USD, UNVERIFIED)):
+        cell = wh.cell(9, point, grain, FY)
+        html = render_to_string("review/cell.html", {"cell": cell, "served": False, "company_id": 9})
+        assert label in html and other not in html and "non usd reporting" not in html
+

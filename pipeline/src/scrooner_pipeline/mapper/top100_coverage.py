@@ -3819,6 +3819,20 @@ PAGELESS_COLS = [
 ]
 
 
+# Summary columns of the currency hides, BY REASON. Both reasons share the hide class non_usd_reporting (the table's CHECK),
+# so a count by hide_class would report an unverified company as a non-USD reporter (PR 34 approval, 2026-12-27).
+CURRENCY_HIDE_COLS = {
+    "hidden_non_usd_cells": rcur.NON_USD_REASON,
+    "hidden_currency_unverified_cells": rcur.UNVERIFIED_REASON,
+}
+
+
+def currency_hide_counts(rows: Collection[Mapping[str, Any]]) -> dict[str, int]:
+    """Hidden annual cells per currency-hide reason (reason_code, never hide_class). Pure."""
+    held = Counter(r.get("reason_code") for r in rows if r.get("display") == HIDDEN_ROW)
+    return {col: held[reason] for col, reason in CURRENCY_HIDE_COLS.items()}
+
+
 # the verifier's certificates (certify_display, one line per verdict, appended in order)
 def is_grid_disagree(r: Mapping[str, Any]) -> bool:
     """The headline DISAGREE cell (module docstring): class DISAGREE and a display a user could be shown
@@ -3859,6 +3873,9 @@ def summarize(
         }
     )
     seen_rows: set[tuple[Any, Any]] = set()
+    by_company: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for r in rows:
+        by_company[r["company_id"]].append(r)
     for r in rows:
         d = disp[r["company_id"]]
         d[r["display"]] += 1
@@ -3907,6 +3924,7 @@ def summarize(
                 else "",
                 "note": notes.get(c.company_id, ""),
                 "as_of": as_of,
+                **currency_hide_counts(by_company.get(c.company_id, [])),
             }
         )
     return out
@@ -4917,6 +4935,7 @@ def main(
         "as_of",
         # LAST: the summary merge only accepts appended columns (scripts/ci/top100_coverage_merge.py APPENDABLE)
         "disagree_grid",
+        *CURRENCY_HIDE_COLS,
     ]
     write_csv(out_dir / "top100-coverage-summary.csv", summary, scols)
     oq = open_rows(rows)
@@ -4935,6 +4954,13 @@ def main(
         f"hidden rows {sum(r['hidden_rows'] for r in summary)}, hidden years {sum(r['hidden_years'] for r in summary)}; "
         f"gate ready {sum(1 for r in summary if r['gate_ready'] == 'yes')}, "
         f"verifier certified {sum(1 for r in summary if r['verifier_certified'] == 'yes')}"
+    )
+    print(
+        "currency hides by reason (cells): "
+        + ", ".join(
+            f"{reason} {sum(r[col] for r in summary)}"
+            for col, reason in CURRENCY_HIDE_COLS.items()
+        )
     )
     print(
         f"proof_stale (verdict at an older rule version, not missing): {stale_summary(rows)}"
