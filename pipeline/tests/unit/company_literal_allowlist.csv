@@ -1,3 +1,4 @@
 path,literal,reason
 scripts/ci/recalc.py,1000,"MAX_CIKS: most companies one recalc dispatch takes, not a CIK"
 scripts/ci/recalc.py,1800,"MAX_STATEMENT_S: statement_timeout ceiling of 30 minutes in seconds, not a CIK"
+data-team/tags/line_map/tools/read_currency.py,COP,"ISO 4217 code of the Colombian peso in the printed-currency names, not the ticker"
