@@ -1076,6 +1076,7 @@ def uncovered_cmd(
             ciks = sorted({c for c, _ in found})
             typer.echo(f"filing gaps: {len(found)} filings")
         else:
-            ciks = scope.uncovered_ciks(conn)
+            ciks, skipped = scope.uncovered(conn)
+            typer.echo(f"skipped, excluded with no XBRL at SEC: {skipped}")
     Path(out).write_text("".join(f"{c}\n" for c in ciks))
     typer.echo(f"{'gap' if gaps else 'uncovered'} companies: {len(ciks)}")

@@ -795,7 +795,7 @@ def test_parse_ranks():
     assert cohort.parse_ranks("1-100") == (1, 100) and cohort.parse_ranks(
         "101-500"
     ) == (101, 500)
-    for bad in ("0-5", "5-1", "1-6000", "x", ""):
+    for bad in ("0-5", "5-1", f"1-{cohort.rank_bound() + 1}", "x", ""):
         with pytest.raises(ValueError):
             cohort.parse_ranks(bad)
 

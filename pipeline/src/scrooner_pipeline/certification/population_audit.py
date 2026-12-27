@@ -4,7 +4,7 @@ with display state, checked against the filing's own facts, giving a measured er
 Method (CERTIFICATION-METHOD-2026-11-16.md, "Automated draw checker" and the 2026-11-29 cohort amendment):
 - Frame: every analytics.cell_display_state row with display = SHOWN_VALUE and a recorded value. Shown rows without a
   value (written before the badge columns) are counted as a frame gap, never drawn.
-- Strata: rank band (universe_5000.csv: 1-100, 101-1000, 1001-5000, else unranked) x registry statement x badge class
+- Strata: rank band (universe_5000.csv: 1-100, 101-1000, 1001 to the list's last rank, else unranked) x registry statement x badge class
   (as_printed / combined / derived, from the badge prefix as display_cert.badge_class reads it).
 - Allocation: display_cert.allocate (one per non-empty stratum, the rest proportional by largest remainder), so the
   pooled sample is close to self-weighting; a stratum-weighted rate is reported beside the pooled one.
@@ -43,6 +43,7 @@ from pathlib import Path
 from scrooner_pipeline.certification import derived_complete as dcomp
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import draw_check as dck
+from scrooner_pipeline.orchestrator import cohort
 
 AUDIT_VERSION = "population_audit@2"  # @2: core.fact parts (completeness-checked), company stratum, shards
 BAR_UPPER_95 = (
@@ -52,7 +53,6 @@ Z_95_ONE_SIDED = 1.6448536269514722
 BANDS: tuple[tuple[int, int, str], ...] = (
     (1, 100, "r0001-0100"),
     (101, 1000, "r0101-1000"),
-    (1001, 5000, "r1001-5000"),
 )
 UNRANKED = "unranked"
 
@@ -104,9 +104,11 @@ left join analytics.canonical_fact cf on cf.id = s.canonical_fact_id
 """
 
 
-def rank_band(rank: int | None) -> str:
+def rank_band(rank: int | None, bound: int | None = None) -> str:
+    """`bound` is the rank source's last rank (cohort.rank_bound, read when not given): the last band ends there."""
     if rank is not None:
-        for lo, hi, name in BANDS:
+        bound = cohort.rank_bound() if bound is None else bound
+        for lo, hi, name in (*BANDS, (1001, bound, f"r1001-{bound:04d}")):
             if lo <= rank <= hi:
                 return name
     return UNRANKED
@@ -143,13 +145,14 @@ def build_frame(
     statements: Mapping[str, str],
 ) -> list[FrameKey]:
     """FRAME_SQL rows (company_id, data_point, period_end, grain, badge) -> sorted frame keys."""
+    bound = cohort.rank_bound()  # once: the rank source is a file read
     return sorted(
         FrameKey(
             int(cid),
             dp,
             str(pe)[:10],
             g,
-            rank_band(ranks.get(int(cid))),
+            rank_band(ranks.get(int(cid)), bound),
             statements.get(dp, "other"),
             badge_class_of(b),
         )

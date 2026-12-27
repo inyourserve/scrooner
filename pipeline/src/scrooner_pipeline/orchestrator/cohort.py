@@ -1,7 +1,7 @@
 """Rank set as an input (PIPELINE.md section 5 cohort ladder): which companies a run covers.
 
-`--ranks 1-100` (default), `101-500`, `1-5000`. Ranks 1..N of the rank source
-(doc/data-moat/team/top1000/universe_5000.csv, ranks 1-5,000; top100_coverage reads it through `--rank-source`, set by the flow from TOP100_RANK_SOURCE) come from that file;
+`--ranks 1-100` (default), `101-500`, `all`. Ranks 1..N of the rank source
+(doc/data-moat/team/top1000/universe_5000.csv; top100_coverage reads it through `--rank-source`, set by the flow from TOP100_RANK_SOURCE) come from that file;
 beyond it the order is market cap in the latest analytics.company_screening_snapshot dataset (DATA-INFERRED ranking,
 read-only). The cohort only decides WHICH companies are planned; every stage still takes a company id, so the rank set
 does not change a stage. top100_coverage takes any rank set (b2d3956f5, scrooner-f1) from the same rank source; a company
@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
-SUMMARY = "doc/data-moat/team/top1000/universe_5000.csv"  # rank source: ranks 1-5,000 (rank, company_id, cik, ticker); top100_coverage reads it through --rank-source
+SUMMARY = "doc/data-moat/team/top1000/universe_5000.csv"  # rank source (rank, company_id, cik, ticker); top100_coverage reads it through --rank-source
 
 
 def rank_source_path(root: Path = ROOT) -> Path:
@@ -25,6 +25,16 @@ def rank_source_path(root: Path = ROOT) -> Path:
     TOP100_RANK_SOURCE when a run gives its own universe file, else SUMMARY. A second default list here or in a caller
     made the export refuse companies the orchestrator had resolved, proven and certified (runs 51832376152, 51832930946)."""
     return Path(os.environ.get("TOP100_RANK_SOURCE") or root / SUMMARY)
+
+
+ALL_RANKS = "all"  # `--ranks all`: every rank of the rank source
+# stored name of that scope (the stale-proof watermark and rank_change event rows in ops.pipeline_event): a name kept so
+# a longer list does not start a new watermark and event set. Not a bound.
+ALL_RANKS_SCOPE = "1-5000"
+
+
+def scope_name(ranks: str) -> str:
+    return ALL_RANKS_SCOPE if ranks.strip() == ALL_RANKS else ranks
 
 
 @dataclass(frozen=True)
@@ -35,13 +45,22 @@ class Member:
     cik: str
 
 
-def parse_ranks(text: str) -> tuple[int, int]:
+def rank_bound(root: Path = ROOT) -> int:
+    """THE upper bound of a rank range, for every reader: the highest rank in the rank source. The list is the limit
+    (its size cap is soft, orchestrator/universe.WARN_SIZE), so never write a number here or in a caller."""
+    return max((int(r["rank"]) for r in _rank_rows(root)), default=0)
+
+
+def parse_ranks(text: str, root: Path = ROOT) -> tuple[int, int]:
+    bound = rank_bound(root)
+    if (text or "").strip() == ALL_RANKS:
+        text = f"1-{bound}"
     m = re.fullmatch(r"\s*(\d+)\s*-\s*(\d+)\s*", text or "")
     if not m:
         raise ValueError(f"ranks must look like 1-100, got {text!r}")
     lo, hi = int(m.group(1)), int(m.group(2))
-    if lo < 1 or hi < lo or hi > 5000:
-        raise ValueError(f"bad rank range {lo}-{hi} (1 <= lo <= hi <= 5000)")
+    if lo < 1 or hi < lo or hi > bound:
+        raise ValueError(f"bad rank range {lo}-{hi} (1 <= lo <= hi <= {bound})")
     return lo, hi
 
 
@@ -99,8 +118,26 @@ def retired(root: Path = ROOT) -> dict[str, str]:
     return out
 
 
+# the part of an `excluded` reason that says SEC has no structured data for the company: nothing to ingest. The other
+# reasons (delisted, no listed equity, wrong market cap, ...) say nothing about its filings.
+NO_SOURCE_DATA_REASON = "annual filings have no XBRL"
+
+
+def no_source_data_ciks(root: Path = ROOT) -> list[str]:
+    """CIKs (10 digits) excluded in the rank source because their filings carry no XBRL."""
+    return sorted(
+        {
+            r["cik"].strip().zfill(10)
+            for r in _rank_rows(root)
+            if excluded(r.get("excluded"))
+            and NO_SOURCE_DATA_REASON in r["excluded"]
+            and (r.get("cik") or "").strip().isdigit()
+        }
+    )
+
+
 def resolve(conn, ranks: str = "1-100", root: Path = ROOT) -> list[Member]:
-    lo, hi = parse_ranks(ranks)
+    lo, hi = parse_ranks(ranks, root)
     base = [m for m in summary_members(root) if lo <= m[0] <= hi]
     rows: list[tuple[int, str, int]] = list(base)
     top_file = max((m[0] for m in summary_members(root)), default=0)

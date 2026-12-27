@@ -97,7 +97,7 @@ def run(tmp_path):
                 "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
                 "REPO": "o/r",
                 "GITHUB_REPOSITORY": "o/r",
-                "RANKS": "1-5000",
+                "RANKS": "all",
                 "SHARDS_IN": "1",
                 "RESOLVER_BATCH": "1",
                 "SWEEP": "false",

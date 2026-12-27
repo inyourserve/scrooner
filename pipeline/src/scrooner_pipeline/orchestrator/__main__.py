@@ -288,7 +288,7 @@ def cmd_plan(a, conn) -> int:
     if getattr(a, "stale_proofs_full", False):
         # the one-off seed alone, for a quiet database: its events are planned by the next plan run
         seed = producers.stale_proofs_full(
-            conn, members, scope=a.ranks, write=not a.dry_run
+            conn, members, scope=cohort.scope_name(a.ranks), write=not a.dry_run
         )
         print(json.dumps({"ranks": a.ranks, "stale_proofs_full": seed}))
         return 0
@@ -338,7 +338,9 @@ def cmd_plan(a, conn) -> int:
         out["first_load_events"] = guarded_producer(
             "first_loads", lambda: producers.first_loads(conn, askable), conn
         )
-    out["rank_change_events"] = producers.rank_changes(conn, members, a.ranks)
+    out["rank_change_events"] = producers.rank_changes(
+        conn, members, cohort.scope_name(a.ranks)
+    )
     out["display_contract_events"] = guarded_producer(
         "display_contract",
         lambda: producers.display_contract_lag(conn, members),
@@ -359,7 +361,7 @@ def cmd_plan(a, conn) -> int:
         lambda: producers.stale_proofs(
             conn,
             members,
-            scope=a.ranks,
+            scope=cohort.scope_name(a.ranks),
             cap=getattr(a, "stale_cap", producers.STALE_RESOLVE_CAP),
             write=not a.dry_run,
         ),

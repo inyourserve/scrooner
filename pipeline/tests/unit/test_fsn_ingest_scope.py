@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 
 from scrooner_pipeline.fsn_store import scope, shard
 from scrooner_pipeline.jobs import fsn
+from scrooner_pipeline.orchestrator import cohort
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -194,3 +195,46 @@ def test_workflows_load_gaps_insert_only():
     assert (
         load.count(flags) == 2
     )  # dry run and write: a full load of a held company replaces its filings
+
+
+SABINE = "0000710752"  # Sabine Royalty Trust, company 1271 (excluded 5a49f8e35)
+
+
+@pytest.mark.parametrize(
+    ("reason", "listed"),
+    [
+        (
+            "excluded:no_statement_template_v1: royalty trust or closed-end fund, annual filings have no XBRL",
+            False,
+        ),
+        ("", True),
+        ("excluded:delisted_no_ticker: Form 15, no ticker in the rank source", True),
+    ],
+)
+def test_uncovered_skips_only_an_exclusion_for_no_xbrl(db, monkeypatch, tmp_path, reason, listed):
+    cid = db.execute(
+        "insert into core.company (cik, company_name, status) values (%s, 'Sabine', 'active') returning id",
+        (SABINE,),
+    ).fetchone()[0]
+    db.execute(
+        "insert into core.filing (company_id, accession_number, form, filing_date, period_of_report)"
+        " values (%s, 'sbr', '10-K', '2026-03-01', '2025-12-31')",
+        (cid,),
+    )
+    ranks = tmp_path / "ranks.csv"
+    ranks.write_text(f'rank,company_id,cik,ticker,excluded\n2113,{cid},{SABINE},SBR,"{reason}"\n')
+    monkeypatch.setenv("TOP100_RANK_SOURCE", str(ranks))
+    monkeypatch.setattr(
+        "scrooner_pipeline.db.connection.get_connection",
+        lambda: psycopg.connect(db.info.dsn),
+    )
+    out = tmp_path / "uncovered.txt"
+    res = CliRunner().invoke(fsn.app, ["uncovered", "--out", str(out)])
+    assert res.exit_code == 0, res.output
+    assert (SABINE in out.read_text().split()) is listed
+    assert f"no XBRL at SEC: {int(not listed)}" in res.output
+
+
+def test_the_committed_rank_source_records_sabine_as_having_no_xbrl(monkeypatch):
+    monkeypatch.delenv("TOP100_RANK_SOURCE", raising=False)
+    assert SABINE in cohort.no_source_data_ciks()

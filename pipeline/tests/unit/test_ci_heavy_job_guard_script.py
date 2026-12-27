@@ -236,9 +236,9 @@ def test_reprove_workflow_uses_the_planned_shard_count_for_the_modulus():
     assert "--shards ${{ needs.plan.outputs.shards }}" in text and "--shards 4 --wall-clock" not in text
 
 
-def test_scheduled_orchestrator_sweeps_5000_companies_with_at_most_4_shards_after_the_nightly():
+def test_scheduled_orchestrator_sweeps_the_whole_list_with_at_most_4_shards_after_the_nightly():
     text = (Path(__file__).parents[3] / ".github/workflows/pipeline-orchestrator.yml").read_text()
-    assert "(github.event_name != 'workflow_dispatch' && '1-5000')" in text
+    assert "(github.event_name != 'workflow_dispatch' && 'all')" in text
     assert "(github.event_name != 'workflow_dispatch' && '12')" in text  # up to 12 shards, admission-gated to 70 connections
     assert 'cron: "17 3 * * *"' in text  # after the nightly refresh (12:23Z nominal, observed ends up to 01:34Z)
     assert "pipeline-refresh.yml" in text.split("wait-for-idle", 1)[1].split("\n", 1)[0]  # never beside a running nightly

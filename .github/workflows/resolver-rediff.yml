@@ -10,7 +10,7 @@ name: Resolver re-diff (every file to the current rules from stored extracts)
 # pending run per group: check `gh run list` before dispatching, do not queue beside a pending heavy run.
 # It starts NO orchestrator: top100_changed.py ignores this workflow's commits ("resolver-rediff run"), so no canary, drain
 # or extract follows. Afterwards dispatch ONE pass deliberately, when the database is idle:
-#   gh workflow run pipeline-orchestrator.yml --ref main -f ranks=1-5000 -f shards=4
+#   gh workflow run pipeline-orchestrator.yml --ref main -f ranks=all -f shards=4
 on:
   workflow_dispatch:
     inputs:
