@@ -72,11 +72,14 @@ SCHEMA = f"""
 create schema {C}; create schema {A};
 create table {C}.company (id bigint primary key);
 create table {C}.filing (id bigint primary key, company_id bigint, accession_number text unique,
-                         form text, filing_date date);
-create table {C}.period (id bigint primary key, start_date date, end_date date);
+                         form text, filing_date date, period_of_report date);
+create table {C}.period (id bigint primary key, start_date date, end_date date, period_type text default 'duration');
+create table {C}.concept (id bigint primary key, tag text);
+create table {C}.fact_conflict_resolution (fact_id bigint primary key, rule text, resolved_at timestamptz);
 create table {C}.fact (
     id bigint primary key, company_id bigint, concept_id bigint, unit_id bigint, period_id bigint,
-    filing_id bigint, value numeric, is_derived boolean default false, is_authoritative boolean default true);
+    filing_id bigint, value numeric, is_derived boolean default false, is_authoritative boolean default true,
+    supersedes_fact_id bigint, created_at timestamptz default now());
 create table {A}.canonical_concept (id bigint primary key, name text);
 create table {A}.concept_mapping (concept_id bigint, canonical_concept_id bigint, priority int, confidence text);
 create table {A}.canonical_fact (
@@ -84,12 +87,13 @@ create table {A}.canonical_fact (
     period_id bigint, value numeric, source_fact_ids bigint[],
     unique (company_id, canonical_concept_id, period_id));
 insert into {C}.company values (1), (2);
-insert into {C}.filing values
+insert into {C}.filing (id, company_id, accession_number, form, filing_date) values
   (10, 1, '0001628280-26-008131', '10-K',   '2026-02-13'),
   (11, 1, '0000019617-26-000096', 'DEF 14A','2026-04-06'),
   (20, 2, '0000078128-26-000050', '10-K',   '2026-02-26'),
   (21, 2, '0001193125-26-124163', '8-K',    '2026-03-25');
-insert into {C}.period values (100, '2025-01-01', '2025-12-31'), (101, '2025-10-01', '2025-12-31');
+insert into {C}.period (id, start_date, end_date) values (100, '2025-01-01', '2025-12-31'), (101, '2025-10-01', '2025-12-31');
+insert into {C}.concept values (500, 'NetIncomeLoss'), (501, 'NetIncomeLoss'), (502, 'NetIncomeLossAvailableToCommonStockholdersBasic'), (600, 'NetCashProvidedByUsedInOperatingActivities');
 insert into {A}.canonical_concept values (1, 'net_income'), (2, 'net_income_resolved'), (3, 'cfo');
 insert into {A}.concept_mapping values (500, 1, 1, 'high');
 """
@@ -126,17 +130,23 @@ def auth(db):
 
 
 @pytest.mark.integration
-def test_flag_off_leaves_the_proxy_deauthorizing_the_10k(db):
-    dedupe.resolve_authoritative_for_company(_Conn(db), 1, periodic_only=False, matching_copies=False)
+def test_flag_off_a_later_proxy_copy_is_still_never_the_latest_print(db):
+    dedupe.resolve_authoritative_for_company(
+        _Conn(db), 1, periodic_only=False, matching_copies=False
+    )
     st = auth(db)
-    assert st[29697] is False and st[733850] is False
+    assert st[29697] is True and st[733850] is False
 
 
 @pytest.mark.integration
 def test_flag_on_repairs_jpm_fy_q4_and_wtrg(db):
     conn = _Conn(db)
-    s1 = dedupe.resolve_authoritative_for_company(conn, 1, periodic_only=True, matching_copies=False)
-    s2 = dedupe.resolve_authoritative_for_company(conn, 2, periodic_only=True, matching_copies=False)
+    s1 = dedupe.resolve_authoritative_for_company(
+        conn, 1, periodic_only=True, matching_copies=False
+    )
+    s2 = dedupe.resolve_authoritative_for_company(
+        conn, 2, periodic_only=True, matching_copies=False
+    )
     st = auth(db)
     assert st[29697] is True and st[733850] is False  # FY: 57,048M from the 10-K
     assert st[340478] is True and st[182608846] is False  # Q4: 13,025M, not 12,977M
@@ -146,7 +156,9 @@ def test_flag_on_repairs_jpm_fy_q4_and_wtrg(db):
     assert s2["non_periodic_demoted"] == 1
     # idempotent: second run writes nothing and changes nothing
     before = auth(db)
-    dedupe.resolve_authoritative_for_company(conn, 1, periodic_only=True, matching_copies=False)
+    dedupe.resolve_authoritative_for_company(
+        conn, 1, periodic_only=True, matching_copies=False
+    )
     assert auth(db) == before
 
 
@@ -164,7 +176,9 @@ def test_conflict_fill_loader_never_sees_the_proxy_copy(db):
     groups_off = cr._load_conflict_groups(conn, 1, periodic_only=False)
     assert [(g[0], g[1], list(g[3])) for g in groups_off] == [(1, 100, [29697, 733850])]
     # the old fill would take the highest fact_id = the rounded proxy copy
-    assert cr._safe_fill_value(list(groups_off[0][2]), list(groups_off[0][3]))[1] == 733850
+    assert (
+        cr._safe_fill_value(list(groups_off[0][2]), list(groups_off[0][3]))[1] == 733850
+    )
     # periodic-only: the group is just the 10-K copy, which is not a conflict at all
     assert cr._load_conflict_groups(conn, 1, periodic_only=True) == []
 
@@ -179,10 +193,10 @@ def test_conflict_fill_loader_flag_from_environment(db, monkeypatch):
 def test_repair_list_finds_stale_proxy_fills_and_purge_needs_a_backup(db, tmp_path):
     db.execute(
         f"insert into {A}.canonical_fact (company_id, canonical_concept_id, period_id, value, source_fact_ids) values "
-        "(1, 2, 100, 57000000000, array[733850]),"      # stale fill from the proxy copy (JPM net_income_resolved)
-        "(1, 1, 100, 57048000000, array[29697]),"        # good
-        "(1, 3, 100, 123, array[29697, 733850]),"        # combined value that used a proxy copy
-        "(2, 3, 100, 2059000000, array[5281882])"        # WTRG: 8-K only
+        "(1, 2, 100, 57000000000, array[733850]),"  # stale fill from the proxy copy (JPM net_income_resolved)
+        "(1, 1, 100, 57048000000, array[29697]),"  # good
+        "(1, 3, 100, 123, array[29697, 733850]),"  # combined value that used a proxy copy
+        "(2, 3, 100, 2059000000, array[5281882])"  # WTRG: 8-K only
     )
     db.commit()
     conn = _Conn(db)

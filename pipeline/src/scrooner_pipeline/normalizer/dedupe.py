@@ -15,6 +15,19 @@ expected EDGAR messiness, not a bug in extraction -- and too common to
 "flag" with just a log line, so the flagging mechanism has to be something
 actually queryable.
 
+Rulings of 2026-12-27 (Dhairya, with a filing read of 20 wrong flips), which replace "earliest filed wins" and, for
+filed periodic copies, "disagreeing copies have no authoritative row" below:
+- the LATEST print is authoritative (decision 12), whether the copies agree or not: the latest filing that prints the
+  column on its face (X87: common/authority.FaceIndex.eligible), an amendment standing in its ORIGINAL's place and any
+  later filing beating both (X233);
+- there is no separate precision rule: a later, coarser print wins. matching_copies.values_agree (equal, or within the
+  coarser copy's own XBRL decimals) says whether a later copy is the same figure;
+- a promotion recorded in core.fact_conflict_resolution is honoured (precision_* promotions and demotion markers are
+  not promotions), unless an amendment supersedes that copy or a later-placed filing that arrived after the promotion
+  prints another figure.
+No authoritative copy is left only where no filed copy is face-eligible and the copies differ, or where only derived
+rows differ.
+
 Rule, per doc 09's "deterministic when they agree, flag when they don't":
 
 - Singleton group (1 row): untouched, stays is_authoritative=true (the
@@ -64,12 +77,18 @@ the most precise copy (fewest trailing zeros, then earliest filed) wins.
 
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
 import psycopg
 import structlog
 
+from scrooner_pipeline.common.authority import (
+    FaceIndex,
+    face_column_eligible,
+    load_face_indexes,
+)
 from scrooner_pipeline.common.errors import log_error, safe_rollback
 from scrooner_pipeline.common.periodic_forms import PERIODIC_FORMS_ALL
 from scrooner_pipeline.common.rule_flags import (
@@ -80,14 +99,23 @@ from scrooner_pipeline.common.rule_flags import (
     rule_enabled,
 )
 from scrooner_pipeline.normalizer.authority_events import emit_authority_flips
-from scrooner_pipeline.normalizer.matching_copies import all_consistent, precision_rank
+from scrooner_pipeline.normalizer.conflict_latest_filed import (
+    DEMOTED_RULE,
+    _tag_map_dcml,
+)
+from scrooner_pipeline.normalizer.matching_copies import (
+    MAX_GROUP_SIZE,
+    all_consistent,
+    values_agree,
+)
 
 logger = structlog.get_logger()
 
 
 def _load_fact_rows(conn: psycopg.Connection, company_id: int) -> list[tuple]:
     """(fact_id, concept_id, unit_id, period_id, value, filing_date, filing_id,
-    form, is_authoritative, is_derived) for every fact belonging to this
+    form, is_authoritative, is_derived, period_of_report, accession, created_at, supersedes_fact_id, place_date,
+    end_date, period_type, start_date, tag) for every fact belonging to this
     company, pre-sorted so the first row in each (concept_id, unit_id,
     period_id) group is the earliest-filed (ties broken by fact_id, i.e.
     insertion order) -- makes "earliest wins" a matter of taking members[0],
@@ -96,15 +124,75 @@ def _load_fact_rows(conn: psycopg.Connection, company_id: int) -> list[tuple]:
         cur.execute(
             """
             select f.id, f.concept_id, f.unit_id, f.period_id, f.value, fl.filing_date, f.filing_id,
-                   fl.form, f.is_authoritative, f.is_derived
+                   fl.form, f.is_authoritative, f.is_derived,
+                   fl.period_of_report, fl.accession_number, f.created_at, f.supersedes_fact_id,
+                   coalesce((select min(o.filing_date) from core.filing o
+                             where right(fl.form, 2) = '/A' and o.company_id = fl.company_id
+                               and o.form = left(fl.form, -2) and o.period_of_report = fl.period_of_report),
+                            fl.filing_date),
+                   p.end_date, p.period_type, p.start_date, c.tag
             from core.fact f
             join core.filing fl on fl.id = f.filing_id
+            join core.period p on p.id = f.period_id
+            join core.concept c on c.id = f.concept_id
             where f.company_id = %s
             order by f.concept_id, f.unit_id, f.period_id, fl.filing_date, f.id
             """,
             (company_id,),
         )
         return cur.fetchall()
+
+
+def _load_promotions(conn: psycopg.Connection, company_id: int) -> dict[int, datetime]:
+    """fact id -> when it was promoted, for every promotion on record (demotion markers are not promotions)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select r.fact_id, r.resolved_at
+            from core.fact_conflict_resolution r
+            join core.fact f on f.id = r.fact_id
+            where f.company_id = %s and r.rule not like %s and r.rule not like 'precision%%'
+            """,
+            (company_id, DEMOTED_RULE + "%"),
+        )
+        return dict(cur.fetchall())
+
+
+def _load_faces(
+    conn: psycopg.Connection, company_id: int, rows: list[tuple]
+) -> FaceIndex | None:
+    """What the company's filings print on their face statements; read only when some group has two copies."""
+    if len({r[1:4] for r in rows}) == len(rows):
+        return None
+    return load_face_indexes(conn, [company_id])[company_id]
+
+
+def _load_dcml(conn: psycopg.Connection, rows: list[tuple]) -> dict[int, int]:
+    """fact id -> XBRL decimals its own filing printed, only for groups whose copies differ (equal copies need none)."""
+    values: dict[tuple, set] = {}
+    for r in rows:
+        values.setdefault(r[1:4], set()).add(r[4])
+    ids = [r[0] for r in rows if len(values[r[1:4]]) > 1]
+    if not ids:
+        return {}
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select f.id, fl.accession_number, c.tag, p.start_date, p.end_date, p.period_type
+            from core.fact f
+            join core.filing fl on fl.id = f.filing_id
+            join core.concept c on c.id = f.concept_id
+            join core.period p on p.id = f.period_id
+            where f.id = any(%s)
+            """,
+            (ids,),
+        )
+        keys = cur.fetchall()
+    # _tag_map_dcml reads fact id [0], accession [6], tag [11], start, end, period type [12:15]
+    return _tag_map_dcml(
+        conn,
+        [(k[0], *[None] * 5, k[1], *[None] * 4, k[2], *k[3:]) for k in keys],
+    )
 
 
 # Change classes reported by the population dry-run (collect_changes=True).
@@ -129,6 +217,23 @@ class _Member:
     is_auth: bool
     is_derived: bool
     periodic: bool
+    filing_date: date | None = None
+    period_of_report: date | None = None
+    accession: str = ""
+    created_at: datetime | None = None
+    supersedes: int | None = None
+    place_date: date | None = None
+    end_date: date | None = None
+    period_type: str | None = None
+    start_date: date | None = None
+    tag: str = ""
+
+    @property
+    def place(self) -> tuple[date, date]:
+        """X233: (the date whose place it takes, its own filing date). An amendment stands in its original's place
+        and beats only that original; any later filing beats both."""
+        own = self.filing_date or date.min
+        return (self.place_date or own, own)
 
 
 @dataclass
@@ -140,6 +245,102 @@ class AuthorityPlan:
     # (class, concept_id, unit_id, period_id, before_values, after_values, nonperiodic_forms)
     changes: list[tuple[Any, ...]] = field(default_factory=list)
     class_counts: Counter = field(default_factory=Counter)
+
+
+def _eligible(m: _Member, faces: FaceIndex | None) -> bool:
+    """A copy that may be the latest print: a periodic report that prints the column on its face (decision 12 / X87).
+    A row without its period (unit fixtures) is judged on the form alone."""
+    if (m.form or "") not in PERIODIC_FORMS_ALL:
+        return False
+    if m.end_date is None or m.period_type is None:
+        return True
+    if faces is None:
+        return face_column_eligible(
+            m.form or "", m.period_of_report, m.end_date, m.period_type
+        )
+    return faces.eligible(
+        m.form or "",
+        m.period_of_report,
+        m.accession,
+        m.tag,
+        m.start_date,
+        m.end_date,
+        m.period_type,
+    )
+
+
+def _latest(members: list[_Member]) -> _Member:
+    """The last in place order (X233); a tie goes to the lower accession (decision 12)."""
+    top = max(m.place for m in members)
+    return min(
+        (m for m in members if m.place == top),
+        key=lambda m: (m.accession, m.fact_id),
+    )
+
+
+def _latest_print(
+    members: list[_Member], agree: bool, faces: FaceIndex | None
+) -> _Member | None:
+    """The authoritative copy of a group with no standing promotion, or None. Filed copies come before derived ones;
+    derived rows that differ among themselves are never picked. With no eligible print, copies that are one figure
+    still have one (the latest), copies that differ have none."""
+    filed = [m for m in members if not m.is_derived]
+    if not filed and not agree:
+        return None
+    pool = filed or members
+    eligible = [m for m in pool if _eligible(m, faces)]
+    if eligible:
+        return _latest(eligible)
+    return _latest(pool) if agree else None
+
+
+def _agree(
+    members: list[_Member], dcml: dict[int, int], matching_copies: bool
+) -> tuple[bool, bool]:
+    """(the copies are one figure, only by rounding)."""
+    if len({m.value for m in members}) == 1:
+        return True, False
+    if len(members) <= MAX_GROUP_SIZE and all(
+        values_agree(a.value, dcml.get(a.fact_id), b.value, dcml.get(b.fact_id))
+        for i, a in enumerate(members)
+        for b in members[i + 1 :]
+    ):
+        return True, True
+    # dedupe.matching_copies@1 (flag): the inferred rounding, for copies that carry no decimals
+    if matching_copies and all_consistent([m.value for m in members]):
+        return True, True
+    return False, False
+
+
+def _standing_promotion(
+    members: list[_Member],
+    promoted: dict[int, datetime],
+    dcml: dict[int, int],
+    matching_copies: bool,
+) -> _Member | None:
+    """The copy a recorded promotion keeps authoritative, or None. It stands unless the copy is not a filed periodic
+    print, an amendment supersedes it, or a later-placed filing that arrived after the promotion prints another figure."""
+    mine = [
+        m
+        for m in members
+        if m.fact_id in promoted and not m.is_derived and m.form in PERIODIC_FORMS_ALL
+    ]
+    if not mine:
+        return None
+    pin = max(mine, key=lambda m: (promoted[m.fact_id], m.place))
+    if any(m.supersedes == pin.fact_id and m.place > pin.place for m in members):
+        return None
+    for m in members:
+        if (
+            m.form in PERIODIC_FORMS_ALL
+            and not m.is_derived
+            and m.place > pin.place
+            and m.created_at is not None
+            and m.created_at > promoted[pin.fact_id]
+            and not _agree([pin, m], dcml, matching_copies)[0]
+        ):
+            return None
+    return pin
 
 
 def _final_values(members: list[_Member], desired: dict[int, bool]) -> list[Decimal]:
@@ -155,9 +356,13 @@ def plan_authority(
     matching_copies: bool = False,
     collect_changes: bool = False,
     sign_only_copies: bool = False,
+    dcml: dict[int, int] | None = None,
+    promoted: dict[int, datetime] | None = None,
+    faces: FaceIndex | None = None,
 ) -> AuthorityPlan:
     """Pure: decide is_authoritative for every group of one company's facts.
     Flags off reproduces the pre-W3 behavior exactly (see module docstring)."""
+    dcml, promoted = dcml or {}, promoted or {}
     groups: dict[tuple, list[_Member]] = {}
     for row in rows:
         (
@@ -166,21 +371,32 @@ def plan_authority(
             unit_id,
             period_id,
             value,
-            _fd,
+            filing_date,
             _fid,
             form,
             is_auth,
             is_derived,
+            *extra,
         ) = row
         periodic = (
             (form is not None and form in PERIODIC_FORMS_ALL) if periodic_only else True
         )
         groups.setdefault((concept_id, unit_id, period_id), []).append(
-            _Member(fact_id, value, form, bool(is_auth), bool(is_derived), periodic)
+            _Member(
+                fact_id,
+                value,
+                form,
+                bool(is_auth),
+                bool(is_derived),
+                periodic,
+                filing_date,
+                *extra,
+            )
         )
 
     plan = AuthorityPlan()
     agreed = conflicts = non_periodic_demoted = shrunk_promoted = matching_resolved = 0
+    honoured = latest_print = 0
 
     for key, members in groups.items():
         periodic_members = [m for m in members if m.periodic]
@@ -192,7 +408,12 @@ def plan_authority(
             desired[m.fact_id] = False
         non_periodic_demoted += sum(1 for m in non_periodic if m.is_auth)
 
-        if len(periodic_members) == 1:
+        pin = _standing_promotion(members, promoted, dcml, matching_copies)
+        if pin is not None and len(members) > 1:
+            for m in members:
+                desired[m.fact_id] = m is pin
+            honoured += 1
+        elif len(periodic_members) == 1:
             if non_periodic:
                 lone = periodic_members[0]
                 desired[lone.fact_id] = True
@@ -200,43 +421,23 @@ def plan_authority(
             # else: singleton group, untouched (Stage 2d default stays)
         elif len(periodic_members) > 1:
             values = [m.value for m in periodic_members]
-            exact = len(set(values)) == 1
-            agree = exact
-            if not exact and matching_copies and all_consistent(values):
-                agree = True
-                matching_used = True
-            sign_only = (
-                not agree
-                and sign_only_copies
+            agree, matching_used = _agree(periodic_members, dcml, matching_copies)
+            # ruling 6 (rule dedupe.sign_only_copies@1): equal magnitudes with opposite signs are one figure stored
+            # under the element's two sign conventions
+            agree = agree or (
+                sign_only_copies
                 and len({abs(v) for v in values}) == 1
                 and values[0] != 0
             )
-            if sign_only:
-                # ruling 6 (rule dedupe.sign_only_copies@1): equal magnitudes with opposite signs are one figure
-                # stored under the element's two sign conventions; the latest filed copy is authoritative
-                winner = periodic_members[-1]
-                desired[winner.fact_id] = True
-                for m in periodic_members:
-                    if m is not winner:
-                        desired[m.fact_id] = False
-                agreed += 1
-            elif agree:
-                if exact:
-                    winner = periodic_members[0]  # earliest filed, by query order
-                else:
-                    winner = min(
-                        enumerate(periodic_members),
-                        key=lambda im: (precision_rank(im[1].value), im[0]),
-                    )[1]
-                desired[winner.fact_id] = True
-                for m in periodic_members:
-                    if m is not winner:
-                        desired[m.fact_id] = False
+            winner = _latest_print(periodic_members, agree, faces)
+            for m in periodic_members:
+                desired[m.fact_id] = m is winner
+            if agree:
                 agreed += 1
                 matching_resolved += matching_used
+            elif winner is not None:
+                latest_print += 1
             else:
-                for m in periodic_members:
-                    desired[m.fact_id] = False
                 conflicts += 1
 
         for m in members:
@@ -278,12 +479,14 @@ def plan_authority(
             )
 
     plan.stats = {
-        "duplicate_groups": agreed + conflicts,
+        "duplicate_groups": agreed + conflicts + latest_print,
         "agreed_duplicate_groups": agreed,
         "conflict_groups": conflicts,
         "non_periodic_demoted": non_periodic_demoted,
         "shrunk_group_promoted": shrunk_promoted,
         "matching_copy_groups": matching_resolved,
+        "promotions_honoured": honoured,
+        "latest_print_of_differing_copies": latest_print,
     }
     return plan
 
@@ -301,8 +504,14 @@ def resolve_authoritative_for_company(
         matching_copies = rule_enabled(RULE_MATCHING_COPIES)
     sign_only = rule_enabled(RULE_SIGN_ONLY_COPIES)
     rows = _load_fact_rows(conn, company_id)
+    dcml = _load_dcml(conn, rows)
+    promoted = _load_promotions(conn, company_id)
+    faces = _load_faces(conn, company_id, rows)
     plan = plan_authority(
         rows,
+        dcml=dcml,
+        promoted=promoted,
+        faces=faces,
         periodic_only=periodic_only,
         matching_copies=matching_copies,
         sign_only_copies=sign_only,
@@ -313,6 +522,9 @@ def resolve_authoritative_for_company(
             rows,
             periodic_only=periodic_only or rule_dry_run(RULE_PERIODIC_FORM_ONLY),
             matching_copies=matching_copies or rule_dry_run(RULE_MATCHING_COPIES),
+            dcml=dcml,
+            promoted=promoted,
+            faces=faces,
         )
         logger.info(
             "dedupe.dry_run",

@@ -1,5 +1,6 @@
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
@@ -19,7 +20,12 @@ class DedupeCursor:
 
     def execute(self, sql, params=()):
         normalized = " ".join(sql.split())
-        if normalized.startswith("select f.id"):
+        if (
+            "fact_conflict_resolution" in normalized
+            or "select f.id, fl.accession_number" in normalized
+        ):
+            self._rows = []  # no promotions, no decimals
+        elif normalized.startswith("select f.id"):
             company_id = params[0]
             self._rows = list(self.conn.rows_by_company[company_id])
         elif "set is_authoritative = true" in normalized:
@@ -29,7 +35,9 @@ class DedupeCursor:
             for fact_id in params[0]:
                 self.conn.authority[fact_id] = False
         elif "to_regclass" in normalized:
-            self._rows = [(False,)]  # the authority event's guard: no queue in this fake
+            self._rows = [
+                (False,)
+            ]  # the authority event's guard: no queue in this fake
         else:
             raise AssertionError(f"Unexpected SQL in dedupe test: {normalized}")
 
@@ -44,11 +52,12 @@ class DedupeConnection:
     def __init__(self, rows_by_company):
         self.rows_by_company = rows_by_company
         self.authority = {
-            row[0]: True
-            for rows in rows_by_company.values()
-            for row in rows
+            row[0]: True for rows in rows_by_company.values() for row in rows
         }
         self.commits = 0
+
+    def execute(self, sql, params=()):
+        return SimpleNamespace(fetchone=lambda: (None,))  # no fsn store, no tag map
 
     def cursor(self):
         return DedupeCursor(self)
@@ -57,12 +66,32 @@ class DedupeConnection:
         self.commits += 1
 
 
-def fact_row(fact_id, concept_id, value, filing_date, filing_id, form="10-K", is_auth=True, is_derived=False):
-    return (fact_id, concept_id, 1, 100, Decimal(value), filing_date, filing_id, form, is_auth, is_derived)
+def fact_row(
+    fact_id,
+    concept_id,
+    value,
+    filing_date,
+    filing_id,
+    form="10-K",
+    is_auth=True,
+    is_derived=False,
+):
+    return (
+        fact_id,
+        concept_id,
+        1,
+        100,
+        Decimal(value),
+        filing_date,
+        filing_id,
+        form,
+        is_auth,
+        is_derived,
+    )
 
 
 @pytest.mark.unit
-def test_dedupe_earliest_agreement_wins_and_conflicts_remain_unresolved():
+def test_dedupe_the_latest_print_wins_agreeing_or_not():
     conn = DedupeConnection(
         {
             1: [
@@ -78,14 +107,16 @@ def test_dedupe_earliest_agreement_wins_and_conflicts_remain_unresolved():
     stats = resolve_authoritative_for_company(conn, 1)
 
     assert stats == {
+        "promotions_honoured": 0,
         "duplicate_groups": 2,
         "agreed_duplicate_groups": 1,
-        "conflict_groups": 1,
+        "conflict_groups": 0,
+        "latest_print_of_differing_copies": 1,
         "non_periodic_demoted": 0,
         "shrunk_group_promoted": 0,
         "matching_copy_groups": 0,
     }
-    assert conn.authority == {1: True, 2: False, 3: False, 4: False, 5: True}
+    assert conn.authority == {1: False, 2: True, 3: False, 4: True, 5: True}
 
 
 @pytest.mark.unit
@@ -110,5 +141,6 @@ def test_dedupe_is_repeatable_and_scoped_to_one_company():
 
     assert second == first
     assert conn.authority == state_after_first
-    assert {fact_id: conn.authority[fact_id] for fact_id in (20, 21)} == company_two_before
-
+    assert {
+        fact_id: conn.authority[fact_id] for fact_id in (20, 21)
+    } == company_two_before

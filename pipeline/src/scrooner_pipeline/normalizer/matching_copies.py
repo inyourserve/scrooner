@@ -30,6 +30,7 @@ from decimal import Decimal
 MAX_ROUNDING_EXPONENT = 6
 MAX_RELATIVE_DIFF = Decimal("0.0005")
 MAX_GROUP_SIZE = 50  # pairwise check; a larger group stays a conflict
+XBRL_INF = 32767  # decimals='INF' as FSN stores it
 
 
 def _is_integral(v: Decimal) -> bool:
@@ -80,3 +81,24 @@ def all_consistent(values: Sequence[Decimal]) -> bool:
 def precision_rank(v: Decimal) -> int:
     """Smaller = more precise (fewer trailing zeros)."""
     return trailing_zeros(v) if _is_integral(v) else -1
+
+
+def values_agree(
+    a: Decimal, a_dcml: int | None, b: Decimal, b_dcml: int | None
+) -> bool:
+    """THE copy comparison (Dhairya 2026-12-27): two copies are one figure when they are equal, or apart by no more than
+    half a unit of the COARSER copy's own printed precision (its filing's XBRL decimals). Decimals missing, or not the
+    precision the value itself shows (the value is not a multiple of 10**-decimals), prove nothing: exact only. A coarse
+    print under two significant digits proves nothing either (cell_rules.is_coarser_print has the same guard)."""
+    if a == b:
+        return True
+    if a_dcml is None or b_dcml is None or (a > 0) != (b > 0):
+        return False
+    coarse, d = (a, a_dcml) if a_dcml <= b_dcml else (b, b_dcml)
+    for v, dv in ((a, a_dcml), (b, b_dcml)):
+        if -XBRL_INF < dv < XBRL_INF and v % (Decimal(1).scaleb(-dv)) != 0:
+            return False
+    if not -XBRL_INF < d < XBRL_INF:
+        return False
+    unit = Decimal(1).scaleb(-d)
+    return abs(coarse) >= unit * 10 and abs(a - b) <= unit / 2

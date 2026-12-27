@@ -33,6 +33,7 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.common.errors import log_error, safe_rollback
+from scrooner_pipeline.common.periodic_forms import PERIODIC_FORMS_ALL
 from scrooner_pipeline.normalizer.authority_events import emit_authority_flips
 
 logger = structlog.get_logger()
@@ -146,7 +147,23 @@ def supersede_facts_for_company(conn: psycopg.Connection, company_id: int) -> di
     with conn.cursor() as cur:
         cur.execute(
             """
-            select af.id, of.id
+            select af.id, of.id,
+                   exists (
+                       -- X233: any filing placed after the amendment beats it, so it is not promoted
+                       select 1 from core.fact x
+                       join core.filing xf on xf.id = x.filing_id
+                       join core.filing aff on aff.id = af.filing_id
+                       join core.filing off_ on off_.id = of.filing_id
+                       where x.company_id = af.company_id and x.concept_id = af.concept_id
+                         and x.unit_id = af.unit_id and x.period_id = af.period_id
+                         and not x.is_derived and xf.form = any(%s)
+                         and (coalesce((select min(o.filing_date) from core.filing o
+                                        where right(xf.form, 2) = '/A' and o.company_id = xf.company_id
+                                          and o.form = left(xf.form, -2)
+                                          and o.period_of_report = xf.period_of_report), xf.filing_date),
+                              xf.filing_date)
+                             > (least(off_.filing_date, aff.filing_date), aff.filing_date)
+                   )
             from unnest(%s::bigint[], %s::bigint[]) as pair(amend_filing_id, original_filing_id)
             join core.fact af on af.filing_id = pair.amend_filing_id
             join core.fact "of"
@@ -156,7 +173,7 @@ def supersede_facts_for_company(conn: psycopg.Connection, company_id: int) -> di
                and of.unit_id   = af.unit_id
                and of.period_id = af.period_id
             """,
-            (amend_filing_ids, original_filing_ids),
+            (list(PERIODIC_FORMS_ALL), amend_filing_ids, original_filing_ids),
         )
         matches = cur.fetchall()
 
@@ -166,22 +183,24 @@ def supersede_facts_for_company(conn: psycopg.Connection, company_id: int) -> di
 
     amend_fact_ids = [m[0] for m in matches]
     orig_fact_ids = [m[1] for m in matches]
+    promote = [not m[2] for m in matches]
 
     with conn.cursor() as cur:
         # only real changes queue a re-resolve: a re-run over pairs already superseded flips nothing
         cur.execute(
             "select id from core.fact where (id = any(%s::bigint[]) and not is_authoritative) "
             "or (id = any(%s::bigint[]) and is_authoritative)",
-            (amend_fact_ids, orig_fact_ids),
+            ([a for a, p in zip(amend_fact_ids, promote) if p], orig_fact_ids),
         )
         flipped = [r[0] for r in cur.fetchall()]
         cur.execute(
             """
-            update core.fact set is_authoritative = true, supersedes_fact_id = v.orig_id
-            from unnest(%s::bigint[], %s::bigint[]) as v(fact_id, orig_id)
+            update core.fact set is_authoritative = core.fact.is_authoritative or v.promote,
+                   supersedes_fact_id = v.orig_id
+            from unnest(%s::bigint[], %s::bigint[], %s::boolean[]) as v(fact_id, orig_id, promote)
             where core.fact.id = v.fact_id
             """,
-            (amend_fact_ids, orig_fact_ids),
+            (amend_fact_ids, orig_fact_ids, promote),
         )
         cur.execute(
             "update core.fact set is_authoritative = false where id = any(%s::bigint[])",

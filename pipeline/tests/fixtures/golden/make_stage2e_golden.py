@@ -8,6 +8,7 @@ current module with every flag OFF to reproduce them exactly.
   python tests/fixtures/golden/make_stage2e_golden.py /tmp/legacy_dedupe.py
 """
 
+from types import SimpleNamespace
 import hashlib
 import importlib.util
 import json
@@ -36,8 +37,25 @@ def corpus(seed: int = 42, companies: int = 40) -> dict[int, list[tuple]]:
                         g % 7,
                         1,
                         g,
-                        Decimal(rng.choice([100, 100, 101, 5000, 5000000, 5000100, 3372772000, 3372800000])),
-                        date(2020 + rng.randint(0, 5), 1 + rng.randint(0, 11), 1 + rng.randint(0, 27)),
+                        Decimal(
+                            rng.choice(
+                                [
+                                    100,
+                                    100,
+                                    101,
+                                    5000,
+                                    5000000,
+                                    5000100,
+                                    3372772000,
+                                    3372800000,
+                                ]
+                            )
+                        ),
+                        date(
+                            2020 + rng.randint(0, 5),
+                            1 + rng.randint(0, 11),
+                            1 + rng.randint(0, 27),
+                        ),
                         fid,
                         rng.choice(FORMS),
                         True,  # Stage 2d default
@@ -61,8 +79,12 @@ class Cur:
 
     def execute(self, sql, params=()):
         n = " ".join(sql.split())
-        if n.startswith("select f.id"):
-            self.rows = [r[:7] if self.conn.legacy else r for r in self.conn.data[params[0]]]
+        if "fact_conflict_resolution" in n or "select f.id, fl.accession_number" in n:
+            self.rows = []  # no promotions, no decimals
+        elif n.startswith("select f.id"):
+            self.rows = [
+                r[:7] if self.conn.legacy else r for r in self.conn.data[params[0]]
+            ]
         elif "set is_authoritative = true" in n:
             for f in params[0]:
                 self.conn.auth[f] = True
@@ -86,6 +108,9 @@ class Conn:
         self.data, self.legacy = data, legacy
         self.auth = {r[0]: True for rows in data.values() for r in rows}
 
+    def execute(self, sql, params=()):
+        return SimpleNamespace(fetchone=lambda: (None,))  # no fsn store, no tag map
+
     def cursor(self):
         return Cur(self)
 
@@ -99,8 +124,14 @@ def run(module, legacy: bool) -> dict:
     stats = {}
     for cid in data:
         s = module.resolve_authoritative_for_company(conn, cid)
-        stats[cid] = {k: s[k] for k in ("duplicate_groups", "agreed_duplicate_groups", "conflict_groups")}
-    return {"authority": {str(k): v for k, v in sorted(conn.auth.items())}, "stats": {str(k): v for k, v in stats.items()}}
+        stats[cid] = {
+            k: s[k]
+            for k in ("duplicate_groups", "agreed_duplicate_groups", "conflict_groups")
+        }
+    return {
+        "authority": {str(k): v for k, v in sorted(conn.auth.items())},
+        "stats": {str(k): v for k, v in stats.items()},
+    }
 
 
 if __name__ == "__main__":
@@ -110,5 +141,7 @@ if __name__ == "__main__":
     result = run(mod, legacy=True)
     blob = json.dumps(result, sort_keys=True)
     result["sha256"] = hashlib.sha256(blob.encode()).hexdigest()
-    Path(__file__).with_name("stage2e_flags_off.json").write_text(json.dumps(result, sort_keys=True))
+    Path(__file__).with_name("stage2e_flags_off.json").write_text(
+        json.dumps(result, sort_keys=True)
+    )
     print(len(result["authority"]), "facts", result["sha256"])

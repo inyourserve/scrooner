@@ -35,7 +35,8 @@ class RestatementCursor:
                 amend_ids, base_forms, alt_forms, periods, filing_dates
             ):
                 candidates = [
-                    f for f in self.conn.filings
+                    f
+                    for f in self.conn.filings
                     if f["company_id"] == company_id
                     and f["form"] in (base_form, alt_form)
                     and f["period"] == period
@@ -46,7 +47,9 @@ class RestatementCursor:
                 candidates.sort(key=lambda f: f["filing_date"], reverse=True)
                 out.append((amend_id, candidates[0]["id"]))
             self._rows = out
-        elif normalized.startswith("update core.filing set amends_filing_id = v.original_id"):
+        elif normalized.startswith(
+            "update core.filing set amends_filing_id = v.original_id"
+        ):
             amend_ids, original_ids = params
             for amend_id, original_id in zip(amend_ids, original_ids):
                 self._filing(amend_id)["amends_filing_id"] = original_id
@@ -59,9 +62,11 @@ class RestatementCursor:
                 if f["company_id"] == company_id and f["amends_filing_id"] is not None
             ]
         elif normalized.startswith("select af.id, of.id"):
-            amend_filing_ids, original_filing_ids = params
+            _periodic_forms, amend_filing_ids, original_filing_ids = params
             matches = []
-            for amendment_filing_id, original_filing_id in zip(amend_filing_ids, original_filing_ids):
+            for amendment_filing_id, original_filing_id in zip(
+                amend_filing_ids, original_filing_ids
+            ):
                 for amended in self.conn.facts:
                     if amended["filing_id"] != amendment_filing_id:
                         continue
@@ -70,22 +75,34 @@ class RestatementCursor:
                             continue
                         keys = ("company_id", "concept_id", "unit_id", "period_id")
                         if all(amended[k] == original[k] for k in keys):
-                            matches.append((amended["id"], original["id"]))
+                            matches.append((amended["id"], original["id"], False))
             self._rows = matches
-        elif normalized.startswith("update core.fact set is_authoritative = true, supersedes_fact_id = v.orig_id"):
-            amend_fact_ids, orig_fact_ids = params
-            for amend_fact_id, orig_fact_id in zip(amend_fact_ids, orig_fact_ids):
+        elif normalized.startswith(
+            "update core.fact set is_authoritative = core.fact.is_authoritative or v.promote"
+        ):
+            amend_fact_ids, orig_fact_ids, promote = params
+            for amend_fact_id, orig_fact_id, up in zip(
+                amend_fact_ids, orig_fact_ids, promote
+            ):
                 fact = self._fact(amend_fact_id)
-                fact["is_authoritative"] = True
+                fact["is_authoritative"] = fact.get("is_authoritative", True) or up
                 fact["supersedes_fact_id"] = orig_fact_id
             self._rows = []
         elif normalized.startswith("select id from core.fact where (id = any"):
             to_true, to_false = params
-            self._rows = [(i,) for i in to_true if not self._fact(i).get("is_authoritative", True)]
-            self._rows += [(i,) for i in to_false if self._fact(i).get("is_authoritative", True)]
+            self._rows = [
+                (i,) for i in to_true if not self._fact(i).get("is_authoritative", True)
+            ]
+            self._rows += [
+                (i,) for i in to_false if self._fact(i).get("is_authoritative", True)
+            ]
         elif "to_regclass" in normalized:
-            self._rows = [(False,)]  # the authority event's guard: no queue in this fake
-        elif normalized.startswith("update core.fact set is_authoritative = false where id = any"):
+            self._rows = [
+                (False,)
+            ]  # the authority event's guard: no queue in this fake
+        elif normalized.startswith(
+            "update core.fact set is_authoritative = false where id = any"
+        ):
             (orig_fact_ids,) = params
             for orig_fact_id in orig_fact_ids:
                 self._fact(orig_fact_id)["is_authoritative"] = False
@@ -123,21 +140,47 @@ class RestatementConnection:
 def test_formal_amendment_supersedes_matching_fact_without_deleting_history():
     filings = [
         {
-            "id": 10, "company_id": 1, "accession": "original", "form": "10-K",
-            "period": date(2024, 12, 31), "filing_date": date(2025, 2, 1),
-            "is_amendment": False, "amends_filing_id": None,
+            "id": 10,
+            "company_id": 1,
+            "accession": "original",
+            "form": "10-K",
+            "period": date(2024, 12, 31),
+            "filing_date": date(2025, 2, 1),
+            "is_amendment": False,
+            "amends_filing_id": None,
         },
         {
-            "id": 11, "company_id": 1, "accession": "amended", "form": "10-K/A",
-            "period": date(2024, 12, 31), "filing_date": date(2025, 3, 1),
-            "is_amendment": True, "amends_filing_id": None,
+            "id": 11,
+            "company_id": 1,
+            "accession": "amended",
+            "form": "10-K/A",
+            "period": date(2024, 12, 31),
+            "filing_date": date(2025, 3, 1),
+            "is_amendment": True,
+            "amends_filing_id": None,
         },
     ]
     facts = [
-        {"id": 100, "company_id": 1, "concept_id": 5, "unit_id": 1, "period_id": 7,
-         "filing_id": 10, "is_authoritative": True, "supersedes_fact_id": None},
-        {"id": 101, "company_id": 1, "concept_id": 5, "unit_id": 1, "period_id": 7,
-         "filing_id": 11, "is_authoritative": False, "supersedes_fact_id": None},
+        {
+            "id": 100,
+            "company_id": 1,
+            "concept_id": 5,
+            "unit_id": 1,
+            "period_id": 7,
+            "filing_id": 10,
+            "is_authoritative": True,
+            "supersedes_fact_id": None,
+        },
+        {
+            "id": 101,
+            "company_id": 1,
+            "concept_id": 5,
+            "unit_id": 1,
+            "period_id": 7,
+            "filing_id": 11,
+            "is_authoritative": False,
+            "supersedes_fact_id": None,
+        },
     ]
     conn = RestatementConnection(filings, facts)
 
@@ -154,9 +197,14 @@ def test_formal_amendment_supersedes_matching_fact_without_deleting_history():
 def test_unmatched_amendment_is_left_unlinked_instead_of_guessed():
     filings = [
         {
-            "id": 11, "company_id": 1, "accession": "orphan-amendment", "form": "10-K/A",
-            "period": date(2000, 12, 31), "filing_date": date(2001, 3, 1),
-            "is_amendment": True, "amends_filing_id": None,
+            "id": 11,
+            "company_id": 1,
+            "accession": "orphan-amendment",
+            "form": "10-K/A",
+            "period": date(2000, 12, 31),
+            "filing_date": date(2001, 3, 1),
+            "is_amendment": True,
+            "amends_filing_id": None,
         }
     ]
     conn = RestatementConnection(filings, [])
@@ -165,4 +213,3 @@ def test_unmatched_amendment_is_left_unlinked_instead_of_guessed():
 
     assert stats == {"linked": 0, "unmatched": 1}
     assert conn.filings[0]["amends_filing_id"] is None
-
