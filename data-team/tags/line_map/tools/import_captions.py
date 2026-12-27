@@ -4,18 +4,21 @@ reviewed rules/printed_caption.csv (a reviewed row always wins).
 
     python import_captions.py held.json[,held2.json] run_dir [run_dir ...] [--out FILE] [--write]
 
-Offline and repeatable: the rows are re-read with the CURRENT face_caption rules from the parsed tables each run_dir caches, so
+With --write the manifest (caption_store: Storage object, sha256, row count, read window) is written beside it; the rows
+stay out of git. Offline and repeatable: the rows are re-read with the CURRENT face_caption rules from the parsed tables each run_dir caches, so
 a reader started on older code does not fix the match. No network, no database. A reviewed (accession, tag) is left out; a
 read that says something else is printed. Provenance per row: accession, tag, table:row, the printed caption, the whole face
 row and the document URL. The output is sorted and byte-identical for the same input. Without --write nothing is changed."""
 import collections
 import csv
+import datetime
 import gzip
 import io
 import json
 import os
 import sys
 
+import caption_store
 import face_caption as fc
 
 HEAD = 'accession cik tag printed_caption header row face_row source'.split()
@@ -77,7 +80,11 @@ def read_csv(path):
 def main(argv):
     write = '--write' in argv
     argv = [a for a in argv if a != '--write']
-    out, reviewed = READ, REVIEWED
+    out, reviewed, manifest = READ, REVIEWED, caption_store.MANIFEST
+    if '--manifest' in argv:
+        i = argv.index('--manifest')
+        manifest = argv[i + 1]
+        del argv[i:i + 2]
     for flag in ('--out', '--reviewed'):
         if flag in argv:
             i = argv.index(flag)
@@ -102,6 +109,10 @@ def main(argv):
     if write:
         write_rows(out, merged)
         print('written', out)
+        read_at = sorted(os.path.getmtime(os.path.join(d, 'done', a)) for d in argv[1:] for a in os.listdir(os.path.join(d, 'done')))
+        utc = lambda t: datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
+        window = dict(filings_held=len(held), filings_read=done, read_from=utc(read_at[0]), read_to=utc(read_at[-1]))
+        caption_store.write_manifest(window, out, manifest)
     return new
 
 

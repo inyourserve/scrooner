@@ -61,3 +61,6 @@ data-team/strategy/top100-coverage.csv
 # (pipeline/src/scrooner_pipeline/common/handoff.py; `handoff.py hydrate` restores them)
 data-team/tags/line_map/resolver/
 data-team/strategy/open-shown/
+
+# machine-read caption rows: Supabase Storage, manifest committed (caption_store.py)
+data-team/tags/line_map/rules/printed_caption_read.csv.gz

@@ -12,6 +12,7 @@ from datetime import date
 sys.path.insert(0, '.')
 sys.path.insert(0, __import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), '..', '..', '..', '..', 'pipeline', 'src'))
 from scrooner_pipeline.common import debt_perimeter as dp   # ONE perimeter decision with the proof
+import caption_store
 from resolve import parse, face, children, tol
 DEBT = re.compile(r'^(ShortTermBorrowings|OtherShortTermBorrowings|CommercialPaper|DebtCurrent|LongTermDebtCurrent|LongTermDebtNoncurrent|LongTermDebt|'
                   r'LongTermDebtAndCapitalLeaseObligations\w*|DebtAndCapitalLeaseObligations|DebtCurrentAndFinanceLease\w*|LongTermDebtAndFinanceLease\w*|'
@@ -69,6 +70,8 @@ def _printed_captions():
     # the machine-read captions (import_captions.py, gzipped); a reviewed row above always wins
     p = os.path.join(rules, 'printed_caption_read.csv.gz')
     if os.path.exists(p):
+        published = caption_store.read_manifest()
+        if published: caption_store.verify(p, published)   # the rows come from Storage: only the published bytes are read
         reviewed = set(out)
         with gzip.open(p, 'rt', newline='') as fh:
             for r in csv.DictReader(fh):
@@ -1525,6 +1528,7 @@ def run(filings, vals, flloc):
             # FY2016 'Intercompany loans payable' of the operating partnership)
             left_lines = [l for l in left_lines if value_of(l) is not None or not re.search(r'(?i)inter-?company', l['tag'] + ' ' + l['lb'])]
             left, why_left = royalty_lines_left_out(left_lines, value_of, hidden), 'royalty_named_line_not_claimed'
+            new_badges = []
             parents = collections.defaultdict(set)
             for p, g in arcs.items():
                 for grp in g.values():
@@ -1541,9 +1545,30 @@ def run(filings, vals, flloc):
                 counted = {(t.split('[')[0], v) for t, v, *_ in nodes}
                 face_row_of = lambda tag, v: (printed_row(f['a'], tag, '', v) or {}).get('row')
                 counted_rows = {(r, v) for t, v in counted if (r := face_row_of(t, v))}
-                left, why_left = unclaimed_borrowing_captions([l for l in left_lines if (l['tag'], value_of(l)) not in counted
-                                                               and (face_row_of(l['tag'], value_of(l)), value_of(l)) not in counted_rows],
-                                                              value_of, f['a']), 'unclaimed_borrowing_caption'
+                found = unclaimed_borrowing_captions([l for l in left_lines if (l['tag'], value_of(l)) not in counted
+                                                      and (face_row_of(l['tag'], value_of(l)), value_of(l)) not in counted_rows],
+                                                     value_of, f['a'])
+                claimed, left = claim_borrowing_lines(found, value_of, nodes)
+                why_left = 'unclaimed_borrowing_caption'
+                for l, caption, header in claimed:
+                    t, v, loc_ = l['tag'], value_of(l), f"BS R{l['rep']}:{l['ln']}"
+                    part = INTERBANK_LINES.get((f['a'], col, t), D(0))
+                    if part == v: continue   # the whole line is overnight interbank borrowing, as the filing states
+                    nodes.append((t, v, loc_, f"face liability line whose printed caption says borrowing ('{caption}')".replace(';', ',')))
+                    face_lb[loc_] = caption
+                    if 0 < part < v:
+                        interbank_part.append((t, -part, loc_, f"{' and '.join(EXCLUDED[k] for k in sorted(INTERBANK_KINDS.get((f['a'], col, t)) or {'fed'}))} inside the line, as the filing states"))
+                    name = badge_name(l['lb'], t, kind)
+                    if not name and l['ln'] in vie_section: name = caption + ' of consolidated variable interest entities'
+                    if not name and CONSOLIDATED_HEADER.search(header): name = caption + ' of consolidated investment entities'
+                    if name: new_badges.append(name)
+                if any(SURPLUS_NOTE.search(t + ' ' + face_lb.get(loc_, '')) for t, _, loc_, _ in nodes if loc_.startswith('BS ')):
+                    new_badges.append('surplus notes')   # Dhairya 2026-12-27: a surplus note presented as a GAAP balance sheet liability is in
+                if new_badges:
+                    named = [x for x in flags if x.startswith('perimeter:includes ')]
+                    lines_named = [x for flag in named + [vie_badge(new_badges)] for x in flag[len('perimeter:includes '):].split(' + ')]
+                    flags = [x for x in flags if x not in named] + ['perimeter:includes ' + ' + '.join(dict.fromkeys(lines_named))]
+                total = sum((v for _, v, *_ in nodes), D(0))
             if left:
                 out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
                                 tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
@@ -1743,8 +1768,9 @@ NOTE_NUMBER = re.compile(r'(?i)\bnotes? \d+\b')   # 'Asset retirement obligation
 
 
 def unclaimed_borrowing_captions(left_lines, value_of, accession):
-    """The printed captions of liabilities-section lines that say borrowing, carry a figure and that no rule claimed. A borrowing
-    line is never silently dropped: the column holds (Dhairya 2026-12-27). A line with no read caption is as on main."""
+    """(line, printed caption, header) of the liabilities-section lines that say borrowing, carry a figure and that no rule
+    claimed. A borrowing line is never silently dropped (Dhairya 2026-12-27): claim_borrowing_lines counts it or the column
+    holds. A line with no read caption is as on main."""
     out = []
     for l in left_lines:
         v = value_of(l)
@@ -1756,8 +1782,41 @@ def unclaimed_borrowing_captions(left_lines, value_of, accession):
         caption = ' '.join(PARENS.sub(' ', NOTE_NUMBER.sub(' ', NOTE_REF_LB.sub(' ', row['printed_caption']))).split()).strip(' :,*')
         if (printed_borrowing(caption, row.get('header') or '') and not printed_other(caption) and not INTERBANK_CAPTION.match(caption)
                 and not NOT_BORROWING_LB.search(caption) and not NOT_UNCLAIMED_PRINT.search(caption)):
-            out.append(row['printed_caption'])
+            out.append((l, row['printed_caption'], row.get('header') or ''))
     return out
+
+
+# the captions that are a borrowing by their own words (the coordinator's list, 2026-12-27): anything looser ('long-term
+# obligations', 'financing arrangement obligation') stays held
+CLAIM_PRINT = re.compile(r'(?i)\b(notes?|bonds?|debentures?|borrowings?|borrowed (funds|money)|loans?|debt|commercial paper|mortgages?|'
+                         r'credit (facilit\w+|agreements?)|lines? of credit|revolv\w+|financing facilit\w+|fhlb\w*|federal home loan|'
+                         r'(finance|capital(ized)?) leases?)\b')
+LEASE_PRINT = re.compile(r'(?i)\b(finance|capital(ized)?) leases?\b')
+SURPLUS_NOTE = re.compile(r'(?i)surplus ?(notes?|debentures?)')
+CONSOLIDATED_HEADER = re.compile(r'(?i)consolidated (investment|variable interest) entit')
+
+
+def claim_borrowing_lines(found, value_of, nodes):
+    """(claimed [(line, caption, header)], held [caption]) of the unclaimed borrowing lines. A line is claimed by its printed
+    caption, once per printed figure. 'Long-term obligations' counts only where the element also says debt (KDP). A figure that is
+    the sum of the other lines is a total and is held; finance leases already counted from the lease note are left to it."""
+    noted = any(loc_ == 'NOTE' and re.search(r'FinanceLease|CapitalLease', t) for t, _, loc_, _ in nodes)
+    claimed, held, seen = [], [], set()
+    values = [v for _, v, *_ in nodes]
+    for l, caption, header in found:
+        v = value_of(l)
+        words = ' '.join(NOTE_REFERENCE.sub(' ', NOTE_NUMBER.sub(' ', PARENS.sub(' ', NOTE_REF_LB.sub(' ', caption)))).split())
+        says = CLAIM_PRINT.search(words) or (re.search(r'(?i)\blong[- ]term obligations\b', words) and re.search(r'(?i)debt', l['tag']))
+        if LEASE_PRINT.search(words) and not re.search(r'(?i)debt|borrow|\bloans?\b|\bnotes?\b', words) and noted:
+            continue
+        others = values + [value_of(x) for x, *_ in claimed]
+        if (not says or v < 0 or MACHINE_NOT_BORROWING.search(words) or re.match(r'(?i)total\b', words)
+                or (len(others) > 1 and v == sum(others, D(0)))):
+            held.append(caption)
+        elif (l['ln'], v) not in seen and (l['tag'], v) not in seen:
+            seen |= {(l['ln'], v), (l['tag'], v)}
+            claimed.append((l, caption, header))
+    return claimed, held
 
 
 def comparative_only_debt(accession, line, value):
@@ -2078,6 +2137,7 @@ def load_slb(root=None):
 def total_debt_all(filings, vals, tick, cache_dir=None):
     """total_debt rows for every filing (own and comparative column) from the standard extract (vals: standard_inputs.debt_vals) and the
     committed instance evidence; the former total_debt_all.csv."""
+    caption_store.require()
     rows = run(filings, vals, load_evidence(cache_dir=cache_dir))
     for r in rows: r['ticker'] = tick.get(r['cik'].zfill(10), '')
     return hold_later_royalty_years(rows)

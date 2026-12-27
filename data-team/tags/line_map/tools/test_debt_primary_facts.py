@@ -452,11 +452,16 @@ def test_a_line_the_face_prints_as_a_borrowing_is_counted_whatever_its_label(nam
     assert D(r['value']) == D(total), (r['value'], r['flags'], r['parts'])
 
 
-def test_a_printed_borrowing_line_no_rule_claims_holds_the_column(monkeypatch):
+@pytest.mark.parametrize(('caption', 'held'), [('Advances from FHLB and other term debt', False), ('Obligations under other financing', True)])
+def test_a_printed_borrowing_line_no_rule_places_is_counted_or_holds_the_column(monkeypatch, caption, held):
     key = (FX['BANR14']['a'], 'FederalHomeLoanBankBorrowingsFairValueDisclosure')
-    monkeypatch.setitem(total_debt.PRINTED_CAPTION, key, dict(row='9:9', printed_caption='Advances from FHLB and other term debt', header=''))
+    before = _columns('BANR14')['2014-12-31']['value']
+    monkeypatch.setitem(total_debt.PRINTED_CAPTION, key, dict(row='9:9', printed_caption=caption, header=''))
     r = _columns('BANR14')['2014-12-31']
-    assert r['value'] == '' and r['flags'].endswith('unclaimed_borrowing_caption: Advances from FHLB and other term debt'), (r['value'], r['flags'])
+    if held:
+        assert r['value'] == '' and r['flags'].endswith('unclaimed_borrowing_caption: ' + caption), (r['value'], r['flags'])
+    else:
+        assert before and r['value'] == before, (before, r['value'], r['flags'])
 
 
 def test_a_failed_sale_financing_liability_is_debt_and_named():
@@ -865,9 +870,14 @@ def test_an_unknown_caption_or_another_rows_figure_holds_nothing(monkeypatch, ca
     assert D(r['value']) == D('17598000000'), (r['value'], r['flags'])
 
 
-def test_a_machine_borrowing_caption_on_an_unclaimed_line_holds(monkeypatch):
+def test_a_machine_borrowing_caption_on_an_unclaimed_line_claims_it(monkeypatch):
     r = _with_machine_row(monkeypatch, 'IP15', 'OtherLiabilitiesNoncurrent', 'Rate Reduction Bonds', '449')
-    assert r['value'] == '' and 'unclaimed_borrowing_caption: Rate Reduction Bonds' in r['flags'], (r['value'], r['flags'])
+    assert D(r['value']) == D('18047000000'), (r['value'], r['flags'])
+
+
+def test_a_borrowing_line_with_a_loose_caption_holds(monkeypatch):
+    r = _with_machine_row(monkeypatch, 'IP15', 'OtherLiabilitiesNoncurrent', 'Long-term obligations', '449')
+    assert r['value'] == '' and 'unclaimed_borrowing_caption: Long-term obligations' in r['flags'], (r['value'], r['flags'])
 
 
 def test_a_line_already_counted_from_the_note_is_not_unclaimed(monkeypatch):
@@ -880,8 +890,8 @@ def test_a_line_already_counted_from_the_note_is_not_unclaimed(monkeypatch):
     assert before['value'] and r['value'] == before['value'], (before['value'], r['value'], r['flags'])
 
 
-@pytest.mark.parametrize(('row', 'held'), [('0:5', False), ('0:9', True)])
-def test_a_second_element_on_a_counted_row_is_not_unclaimed(monkeypatch, row, held):
+@pytest.mark.parametrize(('row', 'total'), [('0:5', '17598000000'), ('0:9', '23882000000')])
+def test_a_second_element_on_a_counted_row_is_not_counted_again(monkeypatch, row, total):
     # the same figure on the claimed line's own printed row is counted already; on another row it is another balance
     f = dict(FX['IP15'])
     f['lines'] = f['lines'].replace('OtherLiabilitiesNoncurrent|0|0|verboseLabel|Other Liabilities|449000000.0000',
@@ -890,4 +900,59 @@ def test_a_second_element_on_a_counted_row_is_not_unclaimed(monkeypatch, row, he
         monkeypatch.setitem(total_debt.PRINTED_CAPTION, (f['a'], tag),
                             [dict(printed_caption='Long-term debentures', header='', row=at, face_row='Long-term debentures | 6,284', machine=True)])
     r = next(x for x in total_debt.run([f], [dict(cik=f['cik'], a=f['a'], p=f['p'], vals=f['vals'])], {}) if x['period_end'] == '2016-12-31')
-    assert ('unclaimed_borrowing_caption' in r['flags']) is held, (r['value'], r['flags'])
+    assert D(r['value']) == D(total), (r['value'], r['flags'])
+
+
+# The borrowing lines no rule claimed, taken by their printed caption (FILING-CHECKED: the face rows stored with each fixture).
+def _read(monkeypatch, name):
+    for tag, rows in FX[name]['captions'].items():
+        key = (FX[name]['a'], tag)
+        if key not in total_debt.PRINTED_CAPTION or total_debt.PRINTED_CAPTION[key][0].get('machine'):
+            monkeypatch.setitem(total_debt.PRINTED_CAPTION, key, [dict(r, machine=True) for r in rows])
+    return _columns(name)
+
+
+@pytest.mark.parametrize(('name', 'end', 'total', 'line'), [
+    ('HOMB23', '2023-12-31', '1741134000', 'AdvancesFromFederalHomeLoanBanksAndOtherBorrowings=1301300000'),
+    ('ES25', '2025-12-31', '30196598000', 'RateReductionBonds=280862000'),
+    ('SSB19', '2019-12-31', '815936000', 'CorporateAndSubordinatedDebentures=115833000'),
+    ('HL24', '2024-12-31', '550713000', 'FinanceAndOperatingLeaseLiabilityCurrent=8169000'),
+])
+def test_an_unclaimed_borrowing_line_is_counted(monkeypatch, name, end, total, line):
+    r = _read(monkeypatch, name)[end]
+    assert D(r['value']) == D(total) and line in r['parts'], (r['value'], r['flags'], r['parts'])
+
+
+def test_one_printed_row_under_two_elements_is_counted_once(monkeypatch):
+    # SSB 2020 prints one row 'Corporate and subordinated debentures 390,179' tagged with two elements
+    r = _read(monkeypatch, 'SSB19')['2020-12-31']
+    assert D(r['value']) == D('390179000'), (r['value'], r['flags'], r['parts'])
+
+
+def test_an_insurers_surplus_note_on_the_balance_sheet_is_in_with_its_badge(monkeypatch):
+    r = _read(monkeypatch, 'PRI25')['2025-12-31']
+    assert D(r['value']) == D('1771435000') and 'perimeter:includes surplus notes' in r['flags'], (r['value'], r['flags'], r['parts'])
+
+
+def test_a_financing_arrangement_stays_held(monkeypatch):
+    r = _read(monkeypatch, 'MAC20')['2020-12-31']
+    assert r['value'] == '' and 'unclaimed_borrowing_caption: Financing arrangement obligation' in r['flags'], (r['value'], r['flags'])
+
+
+@pytest.mark.parametrize(('caption', 'tag', 'claimed'), [
+    ('Senior subordinated notes', 'X', True), ('Borrowed funds', 'X', True), ('Advances from FHLB', 'X', True),
+    ('Commercial paper', 'X', True), ('Revolving credit facility', 'X', True),
+    ('Long-term obligations', 'LongtermDebtExcludingRelatedParty', True), ('Long-term obligations', 'LongTermObligationsNoncurrent', False),
+    ('Financing arrangement obligation', 'X', False), ('Policy loans', 'X', False), ('Total notes and bonds', 'X', False),
+])
+def test_only_a_borrowing_word_claims_a_line(caption, tag, claimed):
+    line = dict(tag=tag, ln=1)
+    got, held = total_debt.claim_borrowing_lines([(line, caption, '')], lambda l: D(5), [])
+    assert (bool(got), bool(held)) == (claimed, not claimed)
+
+
+def test_a_figure_that_adds_the_other_lines_is_not_claimed_and_noted_leases_are_not_counted_twice():
+    nodes = [('A', D(3), 'BS R2:1', ''), ('B', D(4), 'BS R2:2', '')]
+    assert total_debt.claim_borrowing_lines([(dict(tag='X', ln=3), 'Notes payable', '')], lambda l: D(7), nodes) == ([], ['Notes payable'])
+    noted = [('FinanceLeaseLiability', D(2), 'NOTE', '')]
+    assert total_debt.claim_borrowing_lines([(dict(tag='X', ln=3), 'Finance leases', '')], lambda l: D(1), noted) == ([], [])

@@ -2,7 +2,11 @@
 import csv
 import gzip
 import json
+import pathlib
 
+import pytest
+
+import caption_store as cs
 import import_captions as ic
 
 
@@ -23,7 +27,8 @@ def setup(tmp_path):
 
 
 def run_import(held, run, out, *extra):
-    return ic.main([held, run, '--out', str(out), '--reviewed', str(out.parent / 'reviewed.csv'), *extra])
+    return ic.main([held, run, '--out', str(out), '--reviewed', str(out.parent / 'reviewed.csv'),
+                    '--manifest', str(out.parent / 'manifest.json'), *extra])
 
 
 def test_read_becomes_rows_with_provenance_and_is_repeatable(tmp_path, capsys):
@@ -48,3 +53,45 @@ def test_a_reviewed_row_wins(tmp_path, capsys):
     assert [r[2] for r in new] == ['LongTermDebtNoncurrent']
     assert [r['tag'] for r in csv.DictReader(gzip.open(out, 'rt'))] == ['LongTermDebtNoncurrent']
     assert "does not repeat 1 [('A', 'DebtCurrent')]" in capsys.readouterr().out
+
+
+def test_the_manifest_names_the_bytes_and_a_wrong_download_fails(tmp_path):
+    held, run, out = setup(tmp_path)
+    manifest, got = str(tmp_path / 'manifest.json'), str(tmp_path / 'got.csv.gz')
+    run_import(held, run, out, '--write')
+    m = cs.read_manifest(manifest)
+    assert m['rows'] == 2 and m['read_window']['filings_read'] == 1 and m['read_window']['filings_held'] == 2
+    assert m['object'] == f"captions/{m['sha256'][:12]}/out.csv.gz"
+    good = out.read_bytes()
+
+    def download(body):
+        return lambda _, dest: pathlib.Path(dest).write_bytes(body)
+
+    cs.fetch(got, manifest, download(good))
+    assert pathlib.Path(got).read_bytes() == good
+    with pytest.raises(cs.CaptionMismatch, match='sha256'):
+        cs.fetch(got, manifest, download(good + b'x'))
+    assert pathlib.Path(got).read_bytes() == good and not pathlib.Path(got + '.part').exists()   # the good copy is left
+    cs.require(got, manifest)
+    pathlib.Path(got).write_bytes(b'changed')
+    with pytest.raises(cs.CaptionMismatch):
+        cs.require(got, manifest)
+    with pytest.raises(cs.CaptionMismatch, match='missing'):
+        cs.require(str(tmp_path / 'absent.csv.gz'), manifest)
+    cs.require(str(tmp_path / 'absent.csv.gz'), str(tmp_path / 'no-manifest.json'))   # nothing published: nothing required
+
+
+def test_upload_sends_only_the_manifests_bytes_and_reads_them_back(tmp_path):
+    held, run, out = setup(tmp_path)
+    manifest, stored = str(tmp_path / 'manifest.json'), {}
+    run_import(held, run, out, '--write')
+    post = lambda m, body: stored.__setitem__(m['object'], body)
+    cs.upload(str(out), manifest, post, lambda m, dest: pathlib.Path(dest).write_bytes(stored[m['object']]))
+    assert list(stored.values()) == [out.read_bytes()]
+    with pytest.raises(cs.CaptionMismatch):   # what Storage holds is not what was sent
+        cs.upload(str(out), manifest, post, lambda m, dest: pathlib.Path(dest).write_bytes(b'other'))
+    out.write_bytes(b'not the read')
+    stored.clear()
+    with pytest.raises(cs.CaptionMismatch):
+        cs.upload(str(out), manifest, post, None)
+    assert not stored
