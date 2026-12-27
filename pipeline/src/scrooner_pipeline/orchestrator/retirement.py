@@ -167,7 +167,7 @@ def _mark_rank_row(path: Path, company_id: int, note: str) -> None:
     text = path.read_bytes()
     with path.open(newline="", encoding="utf-8") as fh:
         reader = csv.DictReader(fh)
-        rows, fields = list(reader), reader.fieldnames
+        rows, fields = list(reader), list(reader.fieldnames or ())
     for r in rows:
         if r["company_id"] == str(company_id):
             r["excluded"] = note
