@@ -38,21 +38,24 @@ def uncovered_ciks(conn: Any) -> list[str]:
 # core.company_history_source is another entity's history and is absent on purpose; FSN rounds a period to a month end.
 GAP_FLOOR = "2015-01-01"
 
+# `offset 0`: the fact test stays a probe per missing filing. Flattened, the planner joins core.fact and times out.
 GAP_SQL = """
-select c.cik, f.accession_number from core.filing f join core.company c on c.id = f.company_id
-where c.status = 'active' and f.form = any(%(forms)s) and f.period_of_report >= %(floor)s::date
-  and not exists (select 1 from fsn.filing x where x.accession = f.accession_number)
-  and (exists (select 1 from fsn.filing x where x.company_id = c.id)
-       or exists (select 1 from fsn.filing x where x.cik = c.cik))
-  and exists (select 1 from core.fact a where a.filing_id = f.id)
-  and not exists (select 1 from core.company_history_source h
-                  where h.company_id = c.id and h.relation = 'exclude'
-                    and (date_trunc('month', f.period_of_report + 15) - interval '1 day')::date
-                        between h.valid_from and h.valid_to)
-  and c.id = any(%(ids)s)
+select m.cik, m.accession_number from (
+  select c.cik, f.accession_number, f.id from core.filing f join core.company c on c.id = f.company_id
+  where c.id = any(%(ids)s) and c.status = 'active' and f.form = any(%(forms)s)
+    and f.period_of_report >= %(floor)s::date
+    and not exists (select 1 from fsn.filing x where x.accession = f.accession_number)
+    and (exists (select 1 from fsn.filing x where x.company_id = c.id)
+         or exists (select 1 from fsn.filing x where x.cik = c.cik))
+    and not exists (select 1 from core.company_history_source h
+                    where h.company_id = c.id and h.relation = 'exclude'
+                      and (date_trunc('month', f.period_of_report + 15) - interval '1 day')::date
+                          between h.valid_from and h.valid_to)
+  offset 0) m
+where exists (select 1 from core.fact a where a.filing_id = m.id limit 1)
 order by 1, 2
 """
-GAP_BATCH = 100  # companies per query: the whole population in one passes the pooler's statement cap
+GAP_BATCH = 25  # companies per query: 100 passed a 25 s statement cap
 
 
 def filing_gaps(conn: Any) -> list[tuple[str, str]]:
