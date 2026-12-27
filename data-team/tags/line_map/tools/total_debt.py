@@ -1537,8 +1537,13 @@ def run(filings, vals, flloc):
                 left, why_left = debt_lines_left_out(left_lines, value_of, nodes, hidden, parents), 'debt_incomplete_beside_royalty_sale'
             if not left:
                 # a line whose balance a note reading already counts is not left out (BJ 'Current portion of long-term debt')
+                # nor is a second element on a counted line's own printed row (SSB custom debentures element beside OtherBorrowings)
                 counted = {(t.split('[')[0], v) for t, v, *_ in nodes}
-                left, why_left = unclaimed_borrowing_captions([l for l in left_lines if (l['tag'], value_of(l)) not in counted], value_of, f['a']), 'unclaimed_borrowing_caption'
+                face_row_of = lambda tag, v: (printed_row(f['a'], tag, '', v) or {}).get('row')
+                counted_rows = {(r, v) for t, v in counted if (r := face_row_of(t, v))}
+                left, why_left = unclaimed_borrowing_captions([l for l in left_lines if (l['tag'], value_of(l)) not in counted
+                                                               and (face_row_of(l['tag'], value_of(l)), value_of(l)) not in counted_rows],
+                                                              value_of, f['a']), 'unclaimed_borrowing_caption'
             if left:
                 out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
                                 tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',

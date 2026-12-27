@@ -878,3 +878,16 @@ def test_a_line_already_counted_from_the_note_is_not_unclaimed(monkeypatch):
                               face_row='Current portion of long-term debt | 343,377 | 254,377', machine=True)])
     r = _columns('BJ20')[end]
     assert before['value'] and r['value'] == before['value'], (before['value'], r['value'], r['flags'])
+
+
+@pytest.mark.parametrize(('row', 'held'), [('0:5', False), ('0:9', True)])
+def test_a_second_element_on_a_counted_row_is_not_unclaimed(monkeypatch, row, held):
+    # the same figure on the claimed line's own printed row is counted already; on another row it is another balance
+    f = dict(FX['IP15'])
+    f['lines'] = f['lines'].replace('OtherLiabilitiesNoncurrent|0|0|verboseLabel|Other Liabilities|449000000.0000',
+                                    'OtherLiabilitiesNoncurrent|0|0|verboseLabel|Other Liabilities|6284000000.0000')
+    for tag, at in (('OtherLongTermDebtNoncurrent', '0:5'), ('OtherLiabilitiesNoncurrent', row)):
+        monkeypatch.setitem(total_debt.PRINTED_CAPTION, (f['a'], tag),
+                            [dict(printed_caption='Long-term debentures', header='', row=at, face_row='Long-term debentures | 6,284', machine=True)])
+    r = next(x for x in total_debt.run([f], [dict(cik=f['cik'], a=f['a'], p=f['p'], vals=f['vals'])], {}) if x['period_end'] == '2016-12-31')
+    assert ('unclaimed_borrowing_caption' in r['flags']) is held, (r['value'], r['flags'])
