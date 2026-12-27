@@ -2,10 +2,12 @@ accession,cik,period_end,quarters,tag,label,face_row,source
 0000721748-15-000827,0001230524,2015-07-31,4,SalesRevenueNet,Net sales,Net sales | — | —,https://www.sec.gov/Archives/edgar/data/1230524/000072174815000827/cetc10k111615.htm
 0000914139-21-000006,0000914139,2020-12-31,4,Revenues,Product revenue,Product revenue | - | 74,https://www.sec.gov/Archives/edgar/data/914139/000091413921000006/prkr-20201231x10k.htm
 0000950170-22-003369,0001807120,2021-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Grant revenue,Grant revenue | — | 226,https://www.sec.gov/Archives/edgar/data/1807120/000095017022003369/dsgn-20211231.htm
+0000950170-22-005045,0001160308,2021-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Milestone revenue,Milestone revenue | — | 257,https://www.sec.gov/Archives/edgar/data/1160308/000095017022005045/svra-20211231.htm
 0000950170-23-005186,0001593899,2022-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Collaboration revenue,"Collaboration revenue | — | 351,367 | 48,633",https://www.sec.gov/Archives/edgar/data/1593899/000095017023005186/avir-20221231.htm
 0000950170-23-010297,0001226616,2022-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenues,"Revenues | — | 4,037,500",https://www.sec.gov/Archives/edgar/data/1226616/000095017023010297/mnov-20221231.htm
 0000950170-24-025428,0001671584,2023-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Royalty revenue,"Royalty revenue | — | 3,114",https://www.sec.gov/Archives/edgar/data/1671584/000095017024025428/apvo-20231231.htm
 0000950170-24-028941,0001907108,2023-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Total revenue,Total revenue | — | 654 | (654,https://www.sec.gov/Archives/edgar/data/1907108/000095017024028941/lxeo-20231231.htm
+0000950170-24-030508,0001707502,2023-12-31,4,Revenues,Collaboration revenue - related party,"Collaboration revenue - related party | — | 8,094 | (8,094 | (100 | )%",https://www.sec.gov/Archives/edgar/data/1707502/000095017024030508/sldb-20231231.htm
 0000950170-24-037637,0001841387,2023-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,"Research and development service revenue, related party","Research and development service revenue, related party | — | 125",https://www.sec.gov/Archives/edgar/data/1841387/000095017024037637/cadl-20231231.htm
 0000950170-25-023301,0001226616,2024-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenues,"Revenues | — | 1,000,000",https://www.sec.gov/Archives/edgar/data/1226616/000095017025023301/mnov-20241231.htm
 0001010549-18-000094,0001437517,2017-12-31,4,ContractsRevenue,Consulting revenue,"Consulting revenue | — | 3,900",https://www.sec.gov/Archives/edgar/data/1437517/000101054918000094/act10k123117.htm
@@ -57,10 +59,12 @@ accession,cik,period_end,quarters,tag,label,face_row,source
 0001079973-23-000131,0001031093,2021-10-31,4,Revenues,REVENUES,REVENUES | — | —,https://www.sec.gov/Archives/edgar/data/1031093/000107997323000131/svbl-20221031.htm
 0001079973-24-000143,0001031093,2022-10-31,4,Revenues,REVENUES,REVENUES | — | —,https://www.sec.gov/Archives/edgar/data/1031093/000107997324000143/svbl-20231031.htm
 0001079973-25-001516,0000875729,2025-06-30,4,RevenueFromContractWithCustomerIncludingAssessedTax,Revenue,Revenue | — | —,https://www.sec.gov/Archives/edgar/data/875729/000107997325001516/bion_10k-063025.htm
+0001079973-26-000401,0001843714,2025-12-31,4,Revenues,"Revenue ($0 and $1,300 from related parties, respectively)","Revenue ($0 and $1,300 from related parties, respectively) | — | 3,876 | (3,876 | (100",https://www.sec.gov/Archives/edgar/data/1843714/000107997326000401/zpat_10k-123125.htm
 0001079973-26-001301,0000875729,2026-06-30,4,RevenueFromContractWithCustomerIncludingAssessedTax,Revenue,Revenue | — | —,https://www.sec.gov/Archives/edgar/data/875729/000107997326001301/bion_10k-063026.htm
+0001091818-19-000215,0001444839,2018-12-31,4,SaleOfEquipment,Sale of Equipment,"Sale of Equipment | $ — | $ 239,000",https://www.sec.gov/Archives/edgar/data/1444839/000109181819000215/brvo08302019form10kdec2018.htm
 0001091818-19-000215,0001444839,2018-12-31,4,SalesRevenueGoodsRelatedPartiesNet,Sale of Equipment - Related Parties,"Sale of Equipment - Related Parties | — | 1,428,500",https://www.sec.gov/Archives/edgar/data/1444839/000109181819000215/brvo08302019form10kdec2018.htm
+0001091818-19-000215,0001444839,2018-12-31,4,MachineIncome,Machine Income,"Machine Income | — | 148,478",https://www.sec.gov/Archives/edgar/data/1444839/000109181819000215/brvo08302019form10kdec2018.htm
 0001091818-19-000215,0001444839,2018-12-31,4,Revenues,Total Revenue,"Total Revenue | — | 1,815,978",https://www.sec.gov/Archives/edgar/data/1444839/000109181819000215/brvo08302019form10kdec2018.htm
-0001091818-19-000215,0001444839,2018-12-31,4,SalesCommissions,Commissions,"Commissions | — | 187,150",https://www.sec.gov/Archives/edgar/data/1444839/000109181819000215/brvo08302019form10kdec2018.htm
 0001091818-19-000345,0001619096,2018-07-31,4,Revenues,Sales,"Sales | - | - | 223,910",https://www.sec.gov/Archives/edgar/data/1619096/000109181819000345/sntw12272019form10ka2019.htm
 0001091818-21-000016,0001310488,2020-12-31,4,Revenues,Sales,"Sales | $ — | $ 17,775",https://www.sec.gov/Archives/edgar/data/1310488/000109181821000016/bfnh01222021form10kdec2020.htm
 0001091818-21-000152,0001619096,2021-09-30,4,Revenues,Revenue,Revenue | - | - | -,https://www.sec.gov/Archives/edgar/data/1619096/000109181821000152/sntw10k0921.htm
@@ -93,6 +97,7 @@ accession,cik,period_end,quarters,tag,label,face_row,source
 0001171843-17-001555,0001359931,2016-12-31,4,Revenues,Revenue,"Revenue | - | - | 2,948",https://www.sec.gov/Archives/edgar/data/1359931/000117184317001555/f10k_031417p.htm
 0001171843-19-007635,0001071840,2019-08-31,4,Revenues,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1071840/000117184319007635/f10k_111819.htm
 0001171843-20-007829,0001071840,2020-08-31,4,Revenues,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1071840/000117184320007829/f10k_110920.htm
+0001171843-23-005488,0001071840,2021-08-31,4,Revenues,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1071840/000117184323005488/f10k_083023.htm
 0001171843-23-007232,0001071840,2022-08-31,4,Revenues,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1071840/000117184323007232/f10k_112123.htm
 0001171843-25-007295,0001071840,2025-08-31,4,Revenues,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1071840/000117184325007295/f10k_111325.htm
 0001171843-26-007802,0001071840,2026-08-31,4,Revenues,Revenue,Revenue | — | —,https://www.sec.gov/Archives/edgar/data/1071840/000117184326007802/f10k_113026.htm
@@ -104,6 +109,8 @@ accession,cik,period_end,quarters,tag,label,face_row,source
 0001193125-20-058863,0001107421,2019-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Collaboration revenue,"Collaboration revenue | — | 146 | 6,389 | 6,861 | 4,332",https://www.sec.gov/Archives/edgar/data/1107421/000119312520058863/d861766d10k.htm
 0001193125-22-086775,0001576885,2021-12-31,4,GrantAndOtherRevenue,Grant and other revenue,"Grant and other revenue | — | 1,436 | (1,436",https://www.sec.gov/Archives/edgar/data/1576885/000119312522086775/d298784d10k.htm
 0001193125-23-060052,0001157601,2021-12-31,1,Revenues,Total revenues,Total revenues | — | — | — | —,https://www.sec.gov/Archives/edgar/data/1157601/000119312523060052/d468763d10ka.htm
+0001193125-26-122778,0001842295,2025-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,License revenue,"License revenue | — | 167,500",https://www.sec.gov/Archives/edgar/data/1842295/000119312526122778/maze-20251231.htm
+0001193125-26-124143,0001746466,2025-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue,"Revenue | - | 41,095",https://www.sec.gov/Archives/edgar/data/1746466/000119312526124143/eq-20251231.htm
 0001199835-20-000202,0001703625,2020-04-30,4,Revenues,REVENUES,"REVENUES | - | 14,150",https://www.sec.gov/Archives/edgar/data/1703625/000119983520000202/form10-k.htm
 0001199835-22-000183,0001393772,2021-12-31,4,Revenues,REVENUE,REVENUE | - | -,https://www.sec.gov/Archives/edgar/data/1393772/000119983522000183/weed-10k.htm
 0001206774-16-005418,0001549145,2015-12-31,4,Revenues,Revenues,Revenues | - | -,https://www.sec.gov/Archives/edgar/data/1549145/000120677416005418/alliancebioenergy_10k.htm
@@ -126,7 +133,6 @@ accession,cik,period_end,quarters,tag,label,face_row,source
 0001213900-18-003216,0001371128,2016-12-31,4,Revenues,REVENUE,REVENUE | - | -,https://www.sec.gov/Archives/edgar/data/1371128/000121390018003216/f10k2017a1_biosolarinc.htm
 0001213900-18-003216,0001371128,2017-12-31,4,Revenues,REVENUE,REVENUE | - | -,https://www.sec.gov/Archives/edgar/data/1371128/000121390018003216/f10k2017a1_biosolarinc.htm
 0001213900-18-012992,0001481028,2018-06-30,4,Revenues,REVENUE,REVENUE | - | -,https://www.sec.gov/Archives/edgar/data/1481028/000121390018012992/f10k2018_hypersolarinc.htm
-0001213900-18-013238,0001553643,2018-06-30,4,LossOnSalesTypeLeaseOfFixedAssets,Loss on sales-type lease of fixed assets,"Loss on sales-type lease of fixed assets | - | (96,403",https://www.sec.gov/Archives/edgar/data/1553643/000121390018013238/f10k2018_relmadatherapeutics.htm
 0001213900-18-017214,0001506251,2018-09-30,4,Revenues,Revenues,Revenues | - | -,https://www.sec.gov/Archives/edgar/data/1506251/000121390018017214/f10k2018_citiuspharma.htm
 0001213900-19-004269,0001388320,2018-12-31,4,Revenues,Revenue,Revenue | - | - | -,https://www.sec.gov/Archives/edgar/data/1388320/000121390019004269/f10k2018_actiniumpharma.htm
 0001213900-19-004620,0001371128,2018-12-31,4,Revenues,REVENUE,REVENUE | - | -,https://www.sec.gov/Archives/edgar/data/1371128/000121390019004620/f10k2018_biosolarinc.htm
@@ -156,6 +162,7 @@ accession,cik,period_end,quarters,tag,label,face_row,source
 0001213900-21-019297,0001388320,2019-12-31,4,Revenues,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1388320/000121390021019297/f10k2020_actiniumpharma.htm
 0001213900-21-019297,0001388320,2020-12-31,4,Revenues,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1388320/000121390021019297/f10k2020_actiniumpharma.htm
 0001213900-21-021778,0000721693,2020-12-31,4,OperatingLeasesIncomeStatementContingentRevenue,Contingent rental income,"Contingent rental income | - | 697,028",https://www.sec.gov/Archives/edgar/data/721693/000121390021021778/f10k2020_chinarecycling.htm
+0001213900-21-021778,0000721693,2020-12-31,4,InterestAndFeeIncomeLoansAndLeases,Interest income on sales-type leases,"Interest income on sales-type leases | - | 170,403",https://www.sec.gov/Archives/edgar/data/721693/000121390021021778/f10k2020_chinarecycling.htm
 0001213900-21-021778,0000721693,2020-12-31,4,Revenues,Total operating income,"Total operating income | - | 867,431",https://www.sec.gov/Archives/edgar/data/721693/000121390021021778/f10k2020_chinarecycling.htm
 0001213900-21-047343,0001558740,2020-05-31,4,Revenues,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1558740/000121390021047343/f10k2021_zyroxmining.htm
 0001213900-21-050052,0001487718,2020-12-31,4,Revenues,Revenue,"Revenue | - | 80,233",https://www.sec.gov/Archives/edgar/data/1487718/000121390021050052/f10k2020_boxscorebrands.htm
@@ -169,9 +176,9 @@ accession,cik,period_end,quarters,tag,label,face_row,source
 0001213900-22-016284,0001832483,2021-12-31,4,Revenues,Revenue,Revenue | — | —,https://www.sec.gov/Archives/edgar/data/1832483/000121390022016284/f10k2021_patriciaacq.htm
 0001213900-22-016299,0000879911,2021-12-31,4,RevenueFromContractWithCustomerIncludingAssessedTax,Revenue,"Revenue | - | 175,920",https://www.sec.gov/Archives/edgar/data/879911/000121390022016299/f10k2021_appliedenerge.htm
 0001213900-22-016727,0001591913,2021-12-31,4,Revenues,Net Revenue,Net Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1591913/000121390022016727/f10k2021_innovativepay.htm
-0001213900-22-027311,0001860657,2020-12-31,4,ProceedsFromSalesOfIP,Gain from the sale of IP,"Gain from the sale of IP | 1,005 | —",https://www.sec.gov/Archives/edgar/data/1860657/000121390022027311/f10k2021_allaritytherap.htm
 0001213900-22-054262,0001676163,2020-12-31,4,Revenues,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1676163/000121390022054262/f10k2020_avramedical.htm
 0001213900-22-055680,0000721693,2021-12-31,4,OperatingLeasesIncomeStatementContingentRevenues,Contingent rental income,Contingent rental income | - | -,https://www.sec.gov/Archives/edgar/data/721693/000121390022055680/f10k2021_smartpowerr.htm
+0001213900-22-055680,0000721693,2021-12-31,4,InterestAndFeeIncomeLoansAndLeases,Interest income on sales-type leases,Interest income on sales-type leases | - | -,https://www.sec.gov/Archives/edgar/data/721693/000121390022055680/f10k2021_smartpowerr.htm
 0001213900-22-055680,0000721693,2021-12-31,4,Revenues,Total operating income,Total operating income | - | -,https://www.sec.gov/Archives/edgar/data/721693/000121390022055680/f10k2021_smartpowerr.htm
 0001213900-22-059543,0001828805,2022-06-30,4,Revenues,Revenue,Revenue | - | - | -,https://www.sec.gov/Archives/edgar/data/1828805/000121390022059543/f10k2022_aelumainc.htm
 0001213900-22-062803,0001481028,2022-06-30,4,Revenues,REVENUE,REVENUE | - | -,https://www.sec.gov/Archives/edgar/data/1481028/000121390022062803/f10k2022_sunhydrogen.htm
@@ -184,16 +191,20 @@ accession,cik,period_end,quarters,tag,label,face_row,source
 0001213900-23-025583,0001918080,2022-12-31,4,Revenues,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1918080/000121390023025583/f10k2022_aspen1acq.htm
 0001213900-23-030263,0000773717,2022-12-31,4,Revenues,Revenues,Revenues | --- | ---,https://www.sec.gov/Archives/edgar/data/773717/000121390023030263/f10k2022_americanclean.htm
 0001213900-23-037363,0000721693,2022-12-31,4,OperatingLeasesIncomeStatementContingentRevenues,Contingent rental income,Contingent rental income | - | -,https://www.sec.gov/Archives/edgar/data/721693/000121390023037363/f10k2022_smartpowerr.htm
+0001213900-23-037363,0000721693,2022-12-31,4,InterestAndFeeIncomeLoansAndLeases,Interest income on sales-type leases,Interest income on sales-type leases | - | -,https://www.sec.gov/Archives/edgar/data/721693/000121390023037363/f10k2022_smartpowerr.htm
+0001213900-23-037363,0000721693,2022-12-31,4,OtherOperatingIncomeExpenseNet,Total operating income,Total operating income | - | -,https://www.sec.gov/Archives/edgar/data/721693/000121390023037363/f10k2022_smartpowerr.htm
 0001213900-23-081088,0001481028,2023-06-30,4,Revenues,REVENUE,REVENUE | - | -,https://www.sec.gov/Archives/edgar/data/1481028/000121390023081088/f10k2023_sunhydrogen.htm
 0001213900-23-099889,0001506251,2023-09-30,4,Revenues,Revenues,Revenues | — | —,https://www.sec.gov/Archives/edgar/data/1506251/000121390023099889/f10k2023_citiuspharma.htm
 0001213900-24-021585,0001410098,2023-12-31,4,Revenues,Net sales,"Net sales | - | 65,408",https://www.sec.gov/Archives/edgar/data/1410098/000121390024021585/ea0201177-10k_cormedix.htm
 0001213900-24-027305,0001704287,2023-12-31,4,Revenues,Revenue,"Revenue | - | 249,040",https://www.sec.gov/Archives/edgar/data/1704287/000121390024027305/ea0202261-10k_bluejay.htm
 0001213900-24-028655,0001918102,2023-12-31,4,Revenues,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1918102/000121390024028655/ea0202061-10k_surfside.htm
 0001213900-24-028664,0001918080,2023-12-31,4,Revenues,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1918080/000121390024028664/ea0202050-10k_aspen1.htm
+0001213900-24-031988,0000721693,2023-12-31,4,RentalIncomeNonoperating,Contingent rental income,Contingent rental income | - | -,https://www.sec.gov/Archives/edgar/data/721693/000121390024031988/ea0202643-10k_smart.htm
+0001213900-24-031988,0000721693,2023-12-31,4,InterestAndFeeIncomeLoansAndLeases,Interest income on sales-type leases,Interest income on sales-type leases | - | -,https://www.sec.gov/Archives/edgar/data/721693/000121390024031988/ea0202643-10k_smart.htm
+0001213900-24-031988,0000721693,2023-12-31,4,OtherOperatingIncomeExpenseNet,Total operating income,Total operating income | - | -,https://www.sec.gov/Archives/edgar/data/721693/000121390024031988/ea0202643-10k_smart.htm
 0001213900-24-083387,0001481028,2024-06-30,4,Revenues,REVENUE,REVENUE | - | -,https://www.sec.gov/Archives/edgar/data/1481028/000121390024083387/ea0215762-10k_sunhydro.htm
 0001213900-24-113149,0001506251,2024-09-30,4,Revenues,Revenues,Revenues | — | —,https://www.sec.gov/Archives/edgar/data/1506251/000121390024113149/ea0225656-10k_citius.htm
 0001213900-24-113150,0001851484,2024-09-30,4,Revenues,Revenues,Revenues | — | —,https://www.sec.gov/Archives/edgar/data/1851484/000121390024113150/ea0225372-10k_citius.htm
-0001213900-25-022387,0001869105,2023-12-31,4,InvestmentBankingRevenue,Interest earned on bank deposits,"Interest earned on bank deposits | 6,182 | —",https://www.sec.gov/Archives/edgar/data/1869105/000121390025022387/ea0233379-10k_helix2.htm
 0001213900-25-025828,0001766140,2024-12-31,4,Revenues,Licensing revenues,Licensing revenues: | 675 | - | (675 | (100 | )%,https://www.sec.gov/Archives/edgar/data/1766140/000121390025025828/ea0235049-10k_unicycive.htm
 0001213900-25-026371,0001388320,2024-12-31,4,Revenues,Total revenue,Total revenue | - | 81 | (81,https://www.sec.gov/Archives/edgar/data/1388320/000121390025026371/ea0232395-10k_actinium.htm
 0001213900-25-026455,0001591913,2024-12-31,4,Revenues,Net Revenue,Net Revenue | - | 410,https://www.sec.gov/Archives/edgar/data/1591913/000121390025026455/ea0235199-10k_innova.htm
@@ -215,6 +226,7 @@ accession,cik,period_end,quarters,tag,label,face_row,source
 0001213900-26-048438,0000819926,2023-06-30,1,Revenues,REVENUES,REVENUES | - | - | - | -,https://www.sec.gov/Archives/edgar/data/819926/000121390026048438/ea0277655-10q_sharing.htm
 0001213900-26-048440,0000819926,2023-09-30,1,Revenues,REVENUES,REVENUES | - | - | - | -,https://www.sec.gov/Archives/edgar/data/819926/000121390026048440/ea0277693-10q_sharing.htm
 0001213900-26-048440,0000819926,2023-09-30,3,Revenues,REVENUES,REVENUES | - | - | - | -,https://www.sec.gov/Archives/edgar/data/819926/000121390026048440/ea0277693-10q_sharing.htm
+0001213900-26-048442,0000819926,2022-12-31,4,Revenues,REVENUES,REVENUES | - | -,https://www.sec.gov/Archives/edgar/data/819926/000121390026048442/ea0279349-10k_sharing.htm
 0001213900-26-048442,0000819926,2023-12-31,4,Revenues,REVENUES,REVENUES | - | -,https://www.sec.gov/Archives/edgar/data/819926/000121390026048442/ea0279349-10k_sharing.htm
 0001213900-26-051995,0000819926,2024-03-31,1,Revenues,REVENUES,REVENUES | - | -,https://www.sec.gov/Archives/edgar/data/819926/000121390026051995/ea0279350-10q_sharing.htm
 0001213900-26-051996,0000819926,2024-06-30,1,Revenues,REVENUES,REVENUES | - | - | - | -,https://www.sec.gov/Archives/edgar/data/819926/000121390026051996/ea0279353-10q_sharing.htm
@@ -239,6 +251,7 @@ accession,cik,period_end,quarters,tag,label,face_row,source
 0001387131-21-003965,0000949961,2019-12-31,4,Revenues,Revenue from operations,Revenue from operations | — | — | —,https://www.sec.gov/Archives/edgar/data/949961/000138713121003965/iot-10k_123120.htm
 0001387131-21-003965,0000949961,2020-12-31,4,Revenues,Revenue from operations,Revenue from operations | — | — | —,https://www.sec.gov/Archives/edgar/data/949961/000138713121003965/iot-10k_123120.htm
 0001387131-23-003916,0000949961,2022-12-31,4,Revenues,Other income,"Other income | — | 1,179 | 1,550",https://www.sec.gov/Archives/edgar/data/949961/000138713123003916/iot-10k_123122.htm
+0001410578-22-000428,0001586554,2021-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,REVENUE,"REVENUE | — | 30,000",https://www.sec.gov/Archives/edgar/data/1586554/000141057822000428/tmb-20211231x10k.htm
 0001437749-17-004317,0001434647,2016-12-31,4,SalesRevenueNet,Revenue,Revenue | — | — | —,https://www.sec.gov/Archives/edgar/data/1434647/000143774917004317/kmph20161231_10k.htm
 0001437749-18-005932,0001434647,2015-12-31,4,SalesRevenueNet,Revenue,Revenue | — | — | —,https://www.sec.gov/Archives/edgar/data/1434647/000143774918005932/kmph20171231_10k.htm
 0001437749-18-005932,0001434647,2017-12-31,4,SalesRevenueNet,Revenue,Revenue | — | — | —,https://www.sec.gov/Archives/edgar/data/1434647/000143774918005932/kmph20171231_10k.htm
@@ -313,7 +326,6 @@ accession,cik,period_end,quarters,tag,label,face_row,source
 0001493152-18-011500,0000820771,2018-04-30,4,Revenues,Film production revenues,"Film production revenues | — | 250,000",https://www.sec.gov/Archives/edgar/data/820771/000149315218011500/form10-k.htm
 0001493152-18-012383,0001082733,2018-06-30,4,RevenueFromContractWithCustomerExcludingAssessedTax,Net revenues,Net revenues | - | -,https://www.sec.gov/Archives/edgar/data/1082733/000149315218012383/form10-k.htm
 0001493152-19-003838,0001449349,2018-12-31,4,Revenues,"Consulting revenues, net","Consulting revenues, net | - | 4,054",https://www.sec.gov/Archives/edgar/data/1449349/000149315219003838/form10-k.htm
-0001493152-19-003838,0001449349,2018-12-31,4,GainsLossesOnSalesOfAssets,Gain on sale of assets,"Gain on sale of assets | - | 2,800",https://www.sec.gov/Archives/edgar/data/1449349/000149315219003838/form10-k.htm
 0001493152-19-003870,0001335105,2018-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenues,Revenues | — | —,https://www.sec.gov/Archives/edgar/data/1335105/000149315219003870/form10-k.htm
 0001493152-19-004064,0000856984,2017-12-31,4,Revenues,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/856984/000149315219004064/form10-k.htm
 0001493152-19-004200,0001311673,2018-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,REVENUES,REVENUES | — | —,https://www.sec.gov/Archives/edgar/data/1311673/000149315219004200/form10-k.htm
@@ -345,6 +357,7 @@ accession,cik,period_end,quarters,tag,label,face_row,source
 0001493152-21-005910,0001413119,2020-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1413119/000149315221005910/form10-k.htm
 0001493152-21-006002,0001624326,2020-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue,Revenue | — | —,https://www.sec.gov/Archives/edgar/data/1624326/000149315221006002/form10-k.htm
 0001493152-21-007520,0000847942,2020-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenues,Revenues | - | -,https://www.sec.gov/Archives/edgar/data/847942/000149315221007520/from10-k.htm
+0001493152-21-007526,0001661053,2020-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Total Revenues,"Royalty income | - | 31,243",https://www.sec.gov/Archives/edgar/data/1661053/000149315221007526/form10-k.htm
 0001493152-21-007532,0001799788,2019-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue,Revenue | — | —,https://www.sec.gov/Archives/edgar/data/1799788/000149315221007532/form10-k.htm
 0001493152-21-007532,0001799788,2020-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue,Revenue | — | —,https://www.sec.gov/Archives/edgar/data/1799788/000149315221007532/form10-k.htm
 0001493152-21-008654,0001506983,2020-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenues,Revenues | - | 208,https://www.sec.gov/Archives/edgar/data/1506983/000149315221008654/form10-k.htm
@@ -377,6 +390,7 @@ accession,cik,period_end,quarters,tag,label,face_row,source
 0001493152-22-010079,0001836295,2020-12-31,4,RevenueFromContractWithCustomerIncludingAssessedTax,Revenues,Revenues | - | -,https://www.sec.gov/Archives/edgar/data/1836295/000149315222010079/form10-k.htm
 0001493152-22-014647,0001371128,2020-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,REVENUE,REVENUE | - | -,https://www.sec.gov/Archives/edgar/data/1371128/000149315222014647/form10-ka.htm
 0001493152-22-014647,0001371128,2021-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,REVENUE,REVENUE | - | -,https://www.sec.gov/Archives/edgar/data/1371128/000149315222014647/form10-ka.htm
+0001493152-22-018006,0001641631,2022-03-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,License revenue,License revenue | - | 873,https://www.sec.gov/Archives/edgar/data/1641631/000149315222018006/form10-k.htm
 0001493152-22-027033,0001517681,2022-06-30,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1517681/000149315222027033/form10-k.htm
 0001493152-22-030675,0001021917,2021-06-30,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1021917/000149315222030675/form10-k.htm
 0001493152-22-036631,0001492617,2022-09-30,4,Revenues,REVENUE,REVENUE | - | -,https://www.sec.gov/Archives/edgar/data/1492617/000149315222036631/form10-k.htm
@@ -395,7 +409,6 @@ accession,cik,period_end,quarters,tag,label,face_row,source
 0001493152-23-010295,0001737995,2021-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,"Revenue, net","Revenue, net | - | -",https://www.sec.gov/Archives/edgar/data/1737995/000149315223010295/form10-k.htm
 0001493152-23-010295,0001737995,2022-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,"Revenue, net","Revenue, net | - | -",https://www.sec.gov/Archives/edgar/data/1737995/000149315223010295/form10-k.htm
 0001493152-23-010383,0001042418,2022-12-31,4,Revenues,Revenues:,Revenues: | - | -,https://www.sec.gov/Archives/edgar/data/1042418/000149315223010383/form10-k.htm
-0001493152-23-010383,0001042418,2022-12-31,4,GainLossOnSalesOfLoansNet,Gain on loan forgiveness,"Gain on loan forgiveness | - | 41,600",https://www.sec.gov/Archives/edgar/data/1042418/000149315223010383/form10-k.htm
 0001493152-23-010384,0001321834,2022-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Product Revenue,Product Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1321834/000149315223010384/form10-k.htm
 0001493152-23-012132,0001695473,2022-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Total revenue,"Total revenue | - | 12,630",https://www.sec.gov/Archives/edgar/data/1695473/000149315223012132/form10-k.htm
 0001493152-23-012181,0001645155,2022-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1645155/000149315223012181/form10-k.htm
@@ -449,6 +462,7 @@ accession,cik,period_end,quarters,tag,label,face_row,source
 0001493152-25-010367,0001829247,2024-12-31,4,Revenues,Total revenue,"Total revenue | - | 65,000",https://www.sec.gov/Archives/edgar/data/1829247/000149315225010367/form10-k.htm
 0001493152-25-010389,0001174940,2024-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Grant revenue,"Grant revenue | - | 37,653 | (37,653 | -100 | %",https://www.sec.gov/Archives/edgar/data/1174940/000149315225010389/form10-k.htm
 0001493152-25-010854,0001549145,2024-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1549145/000149315225010854/form10-k.htm
+0001493152-25-010978,0000318306,2024-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,License and other revenues,"License and other revenues | — | 3,500 | (3,500 | (100 | )%",https://www.sec.gov/Archives/edgar/data/318306/000149315225010978/form10-k.htm
 0001493152-26-001845,0000715446,2025-10-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/715446/000149315226001845/form10-k.htm
 0001493152-26-001994,0001492617,2025-09-30,4,RevenueFromContractWithCustomerExcludingAssessedTax,"REVENUE, NET","REVENUE, NET | - | -",https://www.sec.gov/Archives/edgar/data/1492617/000149315226001994/form10-k.htm
 0001493152-26-002451,0001502966,2025-09-30,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenues,Revenues | - | -,https://www.sec.gov/Archives/edgar/data/1502966/000149315226002451/form10-k.htm
@@ -479,9 +493,11 @@ accession,cik,period_end,quarters,tag,label,face_row,source
 0001493152-26-016638,0001836295,2025-12-31,4,RevenueFromContractWithCustomerIncludingAssessedTax,Revenues,Revenues | - | -,https://www.sec.gov/Archives/edgar/data/1836295/000149315226016638/form10-k.htm
 0001493152-26-016659,0001178697,2025-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Net revenues,Net revenues | — | —,https://www.sec.gov/Archives/edgar/data/1178697/000149315226016659/form10-k.htm
 0001493152-26-016872,0001321834,2025-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Product Revenue,Product Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1321834/000149315226016872/form10-k.htm
+0001493152-26-020105,0000847942,2025-12-31,4,InterestIncomeOperating,Interest Income,"Interest Income | - | 43,671",https://www.sec.gov/Archives/edgar/data/847942/000149315226020105/form10-ka.htm
 0001493152-26-020105,0000847942,2025-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Total revenues,"Total revenues | - | 43,671",https://www.sec.gov/Archives/edgar/data/847942/000149315226020105/form10-ka.htm
 0001493152-26-026651,0001799788,2024-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue,Revenue | — | —,https://www.sec.gov/Archives/edgar/data/1799788/000149315226026651/form10-k.htm
 0001493152-26-026651,0001799788,2025-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue,Revenue | — | —,https://www.sec.gov/Archives/edgar/data/1799788/000149315226026651/form10-k.htm
+0001493152-26-028902,0001574235,2025-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenues,"Revenues | - | 7,806",https://www.sec.gov/Archives/edgar/data/1574235/000149315226028902/form10-ka.htm
 0001493152-26-031046,0001171838,2026-03-31,4,RevenueFromContractWithCustomerIncludingAssessedTax,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1171838/000149315226031046/form10-k.htm
 0001493152-26-033203,0001011060,2026-03-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue,"Revenue | — | 5,000",https://www.sec.gov/Archives/edgar/data/1011060/000149315226033203/form10-k.htm
 0001493152-26-035188,0000027093,2026-04-30,4,RevenueFromContractWithCustomerExcludingAssessedTax,Net revenues,Net revenues | - | -,https://www.sec.gov/Archives/edgar/data/27093/000149315226035188/form10-k.htm
@@ -539,19 +555,25 @@ accession,cik,period_end,quarters,tag,label,face_row,source
 0001558370-20-002077,0001130166,2019-12-31,4,RevenueFromContractWithCustomerIncludingAssessedTax,Total revenues,Total revenues | 150 | —,https://www.sec.gov/Archives/edgar/data/1130166/000155837020002077/cycc-20191231x10k.htm
 0001558370-20-014540,0001649989,2020-09-30,4,Revenues,Collaboration revenues,"Collaboration revenues | — | 8,146,123 | (8,146,123)",https://www.sec.gov/Archives/edgar/data/1649989/000155837020014540/otlk-20200930x10k.htm
 0001558370-22-002334,0001211583,2021-12-31,4,Revenues,Revenue,Revenue | — | 170,https://www.sec.gov/Archives/edgar/data/1211583/000155837022002334/fencf-20211231x10k.htm
+0001558370-22-002824,0001661059,2021-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue from former research and development arrangement,"Revenue from former research and development arrangement | — | 22,378",https://www.sec.gov/Archives/edgar/data/1661059/000155837022002824/nxtc-20211231x10k.htm
 0001558370-22-003885,0001818844,2020-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue,Revenue | — | —,https://www.sec.gov/Archives/edgar/data/1818844/000155837022003885/tmb-20211231x10k.htm
 0001558370-22-003885,0001818844,2021-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue,Revenue | — | —,https://www.sec.gov/Archives/edgar/data/1818844/000155837022003885/tmb-20211231x10k.htm
 0001558370-24-003540,0001727196,2023-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue,"Revenue | — | 33,193",https://www.sec.gov/Archives/edgar/data/1727196/000155837024003540/srrk-20231231x10k.htm
 0001558370-25-000948,0001253689,2024-12-31,4,RevenueFromContractWithCustomerIncludingAssessedTax,Revenue from collaboration and license agreements.,"Revenue from collaboration and license agreements | — | 10,000",https://www.sec.gov/Archives/edgar/data/1253689/000155837025000948/glyc-20241231x10k.htm
 0001558370-25-002747,0001400118,2024-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,License revenue,"License revenue | — | 2,000",https://www.sec.gov/Archives/edgar/data/1400118/000155837025002747/sgmt-20241231x10k.htm
+0001558370-25-003823,0001819411,2024-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Collaboration revenues,"Collaboration revenues | — | 55,180 | (55,180)",https://www.sec.gov/Archives/edgar/data/1819411/000155837025003823/ganx-20241231x10k.htm
+0001558370-25-003823,0001819411,2024-12-31,4,Revenues,Total revenues,"Total revenues | — | 55,180 | (55,180)",https://www.sec.gov/Archives/edgar/data/1819411/000155837025003823/ganx-20241231x10k.htm
 0001558891-15-000101,0001584480,2015-05-31,4,Revenues,Revenue,Revenue | — | —,https://www.sec.gov/Archives/edgar/data/1584480/000155889115000101/uppe-20150531_10k.htm
 0001558891-16-000191,0001630212,2015-12-31,4,Revenues,Revenues,Revenues | — | —,https://www.sec.gov/Archives/edgar/data/1630212/000155889116000191/glbl-20151231_10k.htm
 0001558891-16-000237,0001584480,2016-05-31,4,Revenues,Revenue,Revenue | — | —,https://www.sec.gov/Archives/edgar/data/1584480/000155889116000237/ursl-20160531_10k.htm
 0001558891-17-000041,0001584480,2017-05-31,4,Revenues,Revenue,Revenue | — | —,https://www.sec.gov/Archives/edgar/data/1584480/000155889117000041/ursl-20170531_10k.htm
+0001564590-16-014403,0001401914,2015-12-31,4,Revenues,Revenue,Revenue | — | 80 | 6 | 625,https://www.sec.gov/Archives/edgar/data/1401914/000156459016014403/ceru-10k_20151231.htm
 0001564590-20-005546,0001124105,2019-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Contract revenue,Contract revenue | — | 6 | (6 | (100 | )%,https://www.sec.gov/Archives/edgar/data/1124105/000156459020005546/cbio-10k_20191231.htm
 0001564590-20-008951,0001680581,2018-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Collaboration revenue,Collaboration revenue | — | —,https://www.sec.gov/Archives/edgar/data/1680581/000156459020008951/fulc-10k_20191231.htm
 0001564590-21-005652,0001754068,2020-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue,Revenue | — | 165,https://www.sec.gov/Archives/edgar/data/1754068/000156459021005652/alvr-10k_20201231.htm
 0001564590-21-009041,0001328598,2020-12-31,4,Revenues,Total Income,Total Income | — | —,https://www.sec.gov/Archives/edgar/data/1328598/000156459021009041/fxe-10k_20201231.htm
+0001564590-21-015517,0001787400,2020-12-31,4,RevenueFromContractWithCustomerExcludingAssessedTax,Collaboration revenue,Collaboration revenue | — | 115 | (115,https://www.sec.gov/Archives/edgar/data/1787400/000156459021015517/nktx-10k_20201231.htm
+0001564590-22-006708,0001095981,2021-12-31,4,GovernmentContractsAndOther,Government contracts and other,Government contracts and other | — | 303,https://www.sec.gov/Archives/edgar/data/1095981/000156459022006708/pstv-10k_20211231.htm
 0001564590-22-006814,0001353611,2021-12-31,4,Revenues,Total Income,"Total Income | — | 105,533",https://www.sec.gov/Archives/edgar/data/1353611/000156459022006814/fxb-10k_20211231.htm
 0001564590-22-006824,0001328598,2021-12-31,4,Revenues,Total Income,Total Income | — | —,https://www.sec.gov/Archives/edgar/data/1328598/000156459022006824/fxe-10k_20211231.htm
 0001564590-22-007853,0001598646,2021-12-31,4,RevenueFromCollaborativeArrangementExcludingRevenueFromContractWithCustomer,Collaborative revenue,"Collaborative revenue | — | 41,175,600",https://www.sec.gov/Archives/edgar/data/1598646/000156459022007853/nerv-10k_20211231.htm
@@ -562,7 +584,6 @@ accession,cik,period_end,quarters,tag,label,face_row,source
 0001575705-22-000382,0001497649,2021-09-30,4,Revenues,Revenue,Revenue | — | —,https://www.sec.gov/Archives/edgar/data/1497649/000157570522000382/gstx_10k.htm
 0001594062-18-000193,0001490873,2018-01-31,4,Revenues,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1490873/000159406218000193/form10k.htm
 0001594062-19-000057,0001490873,2019-01-31,4,Revenues,Revenue,Revenue | - | -,https://www.sec.gov/Archives/edgar/data/1490873/000159406219000057/form10k.htm
-0001603978-26-000029,0001603978,2025-12-31,4,GainLossOnSalesOfAssetsAndAssetImpairmentCharges,"Asset impairment, net","Asset impairment, net | — | 190,732",https://www.sec.gov/Archives/edgar/data/1603978/000160397826000029/aqb-20251231x10k.htm
 0001615774-17-001151,0001488039,2016-12-31,4,SalesRevenueGoodsNet,Product sales,"Product sales | - | 132,411",https://www.sec.gov/Archives/edgar/data/1488039/000161577417001151/s105604_10ka.htm
 0001615774-17-001151,0001488039,2016-12-31,4,SalesRevenueNet,Total revenue,"Total revenue | - | 1,758",https://www.sec.gov/Archives/edgar/data/1488039/000161577417001151/s105604_10ka.htm
 0001615774-18-002200,0001676163,2016-12-31,4,SalesRevenueNet,REVENUES,REVENUES | — | —,https://www.sec.gov/Archives/edgar/data/1676163/000161577418002200/s109414_10k.htm

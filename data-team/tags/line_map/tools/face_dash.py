@@ -18,7 +18,8 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sec_pace  # noqa: E402
 
-DASH = re.compile(r'^[\u2012\u2013\u2014\u2015-]{1,3}$')
+# every printed nil form: a figure-dash, en, em, bar, minus or hyphen, with or without its '$', or the word 'nil'
+DASH = re.compile(r'^(\$\s*)?([\u2012\u2013\u2014\u2015\u2212-]{1,3}|nil)$', re.I)
 NUMBER = re.compile(r'^\(?\d{1,3}(,\d{3})*(\.\d+)?\)?$|^\(?\d+(\.\d+)?\)?$')
 
 

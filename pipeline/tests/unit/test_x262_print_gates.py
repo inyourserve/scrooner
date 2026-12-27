@@ -22,6 +22,7 @@ from scrooner_pipeline.common.print_rules import (
     period_signs,
     printed_revenue,
     revenue_from_expense,
+    revenue_lines_of,
     ties_balance_identity,
     total_fails_footing,
 )
@@ -33,6 +34,7 @@ from scrooner_pipeline.proof.prove import Claim, Shown, prove_cell
 
 FIXTURES = Path(__file__).parents[1] / "fixtures/x262"
 sys.path.insert(0, str(Path(__file__).parents[3] / "data-team/tags/line_map/tools"))
+import face_dash  # noqa: E402
 import revenue_face_dash  # noqa: E402
 
 
@@ -486,9 +488,10 @@ def _year(
     `values` are the FSN values (tag, segments, value), segments '' for the face column."""
     fid = db.fsn_filing(accession, "10-K", "2020-06-01")
     for n, tag in enumerate(face, 10):
+        tag, label = tag if isinstance(tag, tuple) else (tag, None)
         db.conn.execute(
-            "insert into fsn.line (filing_id, report, line, stmt, tag_id) values (%s,4,%s,'IS',%s)",
-            (fid, n, db.tag(tag)),
+            "insert into fsn.line (filing_id, report, line, stmt, tag_id, plabel) values (%s,4,%s,'IS',%s,%s)",
+            (fid, n, db.tag(tag), label),
         )
     # the filing holds the expense element too, as every real one does
     for n, (tag, segments, stated) in enumerate([(element, "", expense), *values]):
@@ -617,7 +620,7 @@ _HELD = [
      ["MortgageBankingMember", _RFCC, "NoninterestExpense"],
      [(_RFCC, "ProductOrService=MortgageBanking;", "21343000")], "revenue_printed_not_resolved"),
     # NVR: homebuilding revenue is a company element under a member
-    ("nvr", "InterestExpense", "5918000", ["HomebuildingMember", "HomeBuildingRevenue", "InterestExpense"],
+    ("nvr", "InterestExpense", "5918000", ["HomebuildingMember", ("HomeBuildingRevenue", "Revenues"), "InterestExpense"],
      [("HomeBuildingRevenue", "BusinessSegments=Homebuilding;", "941538000")], "revenue_printed_not_resolved"),
 ]  # fmt: skip
 
@@ -1164,3 +1167,123 @@ def test_the_dash_is_read_in_the_periods_column_of_the_face(revenue, rest, dashe
     anchors = _ANCHORS + [dict(lb="Other income", value="2500", result=False)]
     got = revenue_face_dash.evidence(_page(revenue, *rest), {"lb": "Revenue"}, anchors)
     assert bool(got) is dashed, got
+
+
+_EXP = [
+    ("SellingAndMarketingExpense", "Sales and marketing"),
+    ("ResearchAndDevelopmentExpense", "R&D"),
+]
+
+
+def test_a_gain_or_loss_element_is_no_revenue_line_whatever_its_name_says():
+    """AQB FY2024 10-K 0001603978-26-000029 R4: 'Asset impairment, net' is tagged GainLossOnSalesOfAssets..."""
+    face = [
+        ("CostsAndExpensesAbstract", "Costs and expenses"),
+        *_EXP,
+        ("GainLossOnSalesOfAssetsAndAssetImpairmentCharges", "Asset impairment, net"),
+        ("CostsAndExpenses", "Total costs and expenses"),
+    ]
+    values = [
+        (
+            "GainLossOnSalesOfAssetsAndAssetImpairmentCharges",
+            False,
+            "",
+            Decimal(-190732),
+            1,
+        )
+    ]
+    assert printed_revenue(face, values)[0] == "no_revenue_line"
+    assert revenue_lines_of(face) == []
+
+
+def test_a_revenue_line_is_found_by_caption_and_place_not_by_element_name():
+    face = [
+        ("RevenuesAbstract", "Revenues:"),
+        ("RentalIncomeNet", "Rental income"),  # under the revenue header
+        ("GainLossOnSaleOfThings", "Net result of disposals"),
+        ("DisposalThing", "Gain on disposal"),
+        ("CostsAndExpensesAbstract", "Costs and expenses"),
+        (
+            "SalesforceThing",
+            "Field support",
+        ),  # a name that says sales, a caption that does not
+        ("OperatingIncomeLoss", "Operating loss"),
+        (
+            "SublicenseRevenue",
+            "Total revenue share of joint venture",
+        ),  # below the result
+    ]
+    assert revenue_lines_of(face) == ["RentalIncomeNet"]
+
+
+# ABEO FY2024 10-K 0001493152-25-010978: 'License and other revenues $ -'; the total is filed empty, a member holds 0
+_ABEO = (
+    "RevenueFromContractWithCustomerExcludingAssessedTax",
+    "License and other revenues",
+)
+_MEMBER = "ProductOrService=License;TypeOfArrangement=Sublicense;"
+
+
+@pytest.mark.parametrize(
+    "member,dashed,reason,value",
+    [
+        ("0", True, "", Decimal(0)),
+        ("0", False, "revenue_line_unvalued", None),
+        ("5000", True, "revenue_printed_not_resolved", None),
+    ],
+)
+def test_a_member_row_of_zero_is_no_member_value(member, dashed, reason, value):
+    values = [(_ABEO[0], True, _MEMBER, Decimal(member), 1)]
+    got = printed_revenue(
+        [_ABEO], values, dashed=frozenset({_ABEO[0]} if dashed else ())
+    )
+    assert (got[0], got[2]) == (reason, value)
+    assert print_gates.PRINTED_DASHES  # the ABEO filing is in the committed evidence
+    assert (
+        "0001493152-25-010978",
+        date(2024, 12, 31),
+        4,
+        _ABEO[0],
+    ) in print_gates.PRINTED_DASHES
+
+
+def test_the_nvno_dash_is_read_over_the_empty_total_cell():
+    """NVNO FY2020 10-K 0001493152-21-007526: 'Royalty income $- / $31,243', 'Total Revenues [blank] / 31,243'."""
+    anchors = [
+        dict(lb="Selling, general and administrative", value="4882877", result=False),
+        dict(lb="Loss from Operations", value="-9000000", result=True),
+    ]
+    rest = (
+        ["Selling, general and administrative", "4,882,877", "4,000,000"],
+        ["Loss from Operations", "(9,000,000", ")", "(8,000,000", ")"],
+    )
+
+    def read(member_row, total=("31,243",)):
+        page = _page(["Revenues:"], member_row, ["Total Revenues", "", *total], *rest)
+        return revenue_face_dash.evidence(page, {"lb": "Total Revenues"}, anchors)
+
+    assert read(["Royalty income", "$-", "$31,243"])
+    assert read(["Royalty income", "$ -", "31,243"])
+    assert read(["Royalty income", "nil", "31,243"])
+    assert (
+        read(["Royalty income", "31,243", "$-"]) is None
+    )  # the dash is the other year's
+    assert read(["Royalty income", "500", "31,243"]) is None  # a figure in the period, not a dash
+    assert read(["Royalty income", "-", "31,243"], total=("99,999",)) is None
+    assert revenue_face_dash.evidence(
+        _page(["Revenues:"], ["Royalty income", "$-", "31,243"], *rest),
+        {"lb": "Royalty income"},
+        anchors,
+    )
+
+
+@pytest.mark.parametrize(
+    "token", ["—", "–", "-", "$ -", "$-", "nil", "Nil", "−", "$ —"]
+)
+def test_every_printed_nil_form_is_a_dash(token):
+    assert face_dash.DASH.match(token)
+
+
+@pytest.mark.parametrize("token", ["", "$", "0", "1-2", "n/a", "nil-rate"])
+def test_what_is_not_a_printed_nil(token):
+    assert not face_dash.DASH.match(token)

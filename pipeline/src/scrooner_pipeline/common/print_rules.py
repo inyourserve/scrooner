@@ -75,15 +75,19 @@ REVENUE_ELEMENTS = (
     "HealthCareOrganizationRevenue",
 )
 _BANK_PARTS = ("InterestIncomeExpenseNet", "NoninterestIncome")
-_NAMED_REVENUE = re.compile(
-    r"^(?!CostOf)(?!.*(Cost|Expense|Deferred|Abstract))\w*(Revenue|Sales)"
-)
 NOT_RESOLVED = "revenue_printed_not_resolved"
-_REVENUE_LABEL = re.compile(
-    r"^\s*(total\s+)?(net\s+)?(operating\s+)?(revenues?|sales)\b", re.I
+# captions, never element names, say that a line no standard revenue element names is revenue
+_REVENUE_CAPTION = re.compile(r"\b(revenues?|sales)\b(?!-type)", re.I)
+_NOT_REVENUE_CAPTION = re.compile(
+    r"cost|expense|marketing|deferred|\bgain|\bloss|proceeds|discontinued", re.I
 )
-_NOT_A_REVENUE_LABEL = re.compile(r"cost|expense|marketing|deferred", re.I)
-
+_NOT_A_LINE_OF_REVENUE = re.compile(
+    r"^(GainLoss|Gains?|Loss|Proceeds|Deferred|IncreaseDecrease)"
+)
+# only ever a reason to HOLD, never to call a line revenue: another element that may be revenue forbids serving a part
+_MAY_BE_REVENUE = re.compile(
+    r"^(?!CostOf|GainLoss)(?!.*(Cost|Expense|Deferred|Abstract))\w*(Revenue|Sales)"
+)
 
 # a printed result that a whole-company revenue less a printed expense line must equal
 _RESULTS = (
@@ -114,15 +118,35 @@ def _is_statement_total(
     )
 
 
-def _revenue_line(tag: str, label: str) -> bool:
-    """A face line that is a revenue line, by its element or by what it is called (headers are not lines)."""
-    if _HEADER.search(tag) or _EXPENSE_ELEMENT.search(tag):
-        return False
-    return (
-        tag in REVENUE_ELEMENTS
-        or bool(_NAMED_REVENUE.search(tag))
-        or bool(_REVENUE_LABEL.search(label) and not _NOT_A_REVENUE_LABEL.search(label))
-    )
+def revenue_lines_of(lines: list[tuple[str, str]]) -> list[str]:
+    """The revenue lines of an income statement, by structure: a standard revenue element; else, above the statement's
+    first result, a line whose caption says revenue or sales, or a line standing under a header whose caption does. An
+    expense line or a result ends that section. An element's name alone never makes a line revenue (AQB's
+    GainLossOnSalesOfAssets is an impairment)."""
+    out: list[str] = []
+    section = closed = False
+    for tag, label in lines:
+        caption = bool(_REVENUE_CAPTION.search(label)) and not (
+            _NOT_REVENUE_CAPTION.search(label)
+        )
+        if _HEADER.search(tag):
+            if not tag.endswith(("Member", "Axis", "Domain", "Table", "LineItems")):
+                section = caption
+            continue
+        if tag in _EXPENSE_TOTALS or _EXPENSE_ELEMENT.search(tag):
+            section = False
+            continue
+        if tag in _CLOSING:
+            section, closed = False, True
+            continue
+        if tag in REVENUE_ELEMENTS or (
+            not closed
+            and (caption or section)
+            and not _NOT_A_LINE_OF_REVENUE.search(tag)
+            and not _NOT_REVENUE_CAPTION.search(label)
+        ):
+            out.append(tag)
+    return list(dict.fromkeys(out))
 
 
 # the results a whole statement closes on, for a member line that the filer's calc adds straight into one of them
@@ -189,13 +213,17 @@ def printed_revenue(
     filer's calc (`arcs`) closes a printed result. Face segment lines cannot be told from note splits in the store, so
     they are never summed (tie or hold)."""
     face = [t for t, _ in lines]
+    revenue_lines = revenue_lines_of(lines)
+    # a member row that holds only 0 (ABEO's sublicense member) says no more than an empty one
+    values = [x for x in values if not (x[0] in revenue_lines and x[1] and x[3] == 0)]
     whole = {t: (v, i) for t, dim, _, v, i in values if not dim}
     printed = [t for t in REVENUE_ELEMENTS if t in face and t in whole]
-    named = {t for t, _, _, v, _ in values if v and _NAMED_REVENUE.search(t)}
+    named = {t for t, _, _, v, _ in values if v and t in revenue_lines}
+    veto = named | {t for t, _, _, v, _ in values if v and _MAY_BE_REVENUE.search(t)}
     if printed:
         tag = printed[0]
         value = whole[tag][0]
-        other = {t for t in named if t in whole and whole[t][0] != value}
+        other = {t for t in veto if t in whole and whole[t][0] != value}
         if tag == "Revenues" or (
             len({whole[t][0] for t in printed}) == 1 and not other
         ):
@@ -215,9 +243,6 @@ def printed_revenue(
             ) or members == [member]
             if column and _is_statement_total(v, segments, values):
                 return "", ((tag, segments),), v, [i]
-    revenue_lines = list(
-        dict.fromkeys(t for t, label in lines if _revenue_line(t, label))
-    )
     valued = {t for t, *_ in values}
     if len(revenue_lines) == 1 and (tag := revenue_lines[0]) not in whole:
         under = {
@@ -230,7 +255,7 @@ def printed_revenue(
             if _calc_closes(tag, v, whole, arcs or {}):
                 return "", ((tag, segments),), v, [i]
     bank = _bank_parts(lines, whole)
-    if bank and not any(t in whole for t in named):
+    if bank and not any(t in whole for t in veto):
         return (
             "",
             tuple((t, "") for t in ("InterestIncomeExpenseNet", "NoninterestIncome")),

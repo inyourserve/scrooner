@@ -33,7 +33,7 @@ def tables(html):
         for r in t:
             r = [c.replace('\u200b', '').strip() for c in r]
             cells = [c for c in r if c and c not in ('$', ')', '(')]
-            if len(cells) >= 2:
+            if cells:   # a header row ('Revenues:') has no value cell and bounds a block
                 tokens = [c.replace('$', '').strip() for c in cells[1:]]
                 rows.append((face_dash.norm(cells[0]), tokens, ' | '.join(cells)))
         out.append(rows)
@@ -45,34 +45,72 @@ def _number(token):
     return D(bare.replace(',', '')) if face_dash.NUMBER.match(bare) else None
 
 
+def _columns(rows, n, anchors):
+    """The period's column(s) among n value columns, by the figures the table prints for the period; None when it does not say."""
+    for scale in SCALES:
+        columns, matched, result = set(range(n)), 0, False
+        for a in anchors:
+            value = abs(D(a['value']))
+            hits = {
+                i
+                for lb, t, _ in rows
+                if lb == face_dash.norm(a['lb']) and len(t) == n
+                for i, x in enumerate(t)
+                if (v := _number(x)) is not None and v * scale == value
+            }
+            if hits:
+                columns &= hits
+                matched += 1
+                result = result or a['result']
+        if matched >= max(2, FACE_SHARE * len(anchors)) and result and columns:
+            return columns
+    return None
+
+
+def _dash_block(rows, at, anchors):
+    """A total whose own cell for the period is left empty (NVNO 'Total Revenues'), over a block of rows that each print a
+    dash there ('Royalty income $-'). The block runs up to its header row; the total's printed figures must be the block's
+    sums in the other columns, which fixes the empty cell as the period's."""
+    total = rows[at][1]
+    block = []
+    for _lb, tokens, text in reversed(rows[:at]):
+        if not tokens:
+            break
+        block.append((tokens, text))
+    if not block or len({len(t) for t, _ in block}) != 1:
+        return None
+    n = len(block[0][0])
+    columns = _columns(rows, n, anchors)
+    if columns is None or len(columns) != 1 or len(total) != n - 1:
+        return None
+    (period,) = columns
+    if not all(face_dash.DASH.match(t[period]) for t, _ in block):
+        return ''
+    others = [i for i in range(n) if i != period]
+    for i, shown in zip(others, total):
+        parts = [D(0) if face_dash.DASH.match(t[i]) else _number(t[i]) for t, _ in block]
+        figure = D(0) if face_dash.DASH.match(shown) else _number(shown)
+        if figure is None or any(p is None for p in parts) or sum(parts) != figure:
+            return None
+    return ' / '.join(text for _, text in reversed(block))
+
+
 def _dash_rows(rows, label, anchors):
     """The row text proving `label` prints a dash in the period's column of this table; '' when the table shows the column and
     the row does not print a dash there; None when the table does not say."""
-    mine = [(t, text) for lb, t, text in rows if lb == face_dash.norm(label)]
-    if not mine:
-        return None
     found = None
-    for tokens, text in mine:
-        n = len(tokens)
-        for scale in SCALES:
-            columns, matched, result = set(range(n)), 0, False
-            for a in anchors:
-                value = abs(D(a['value']))
-                hits = {
-                    i
-                    for lb, t, _ in rows
-                    if lb == face_dash.norm(a['lb']) and len(t) == n
-                    for i, x in enumerate(t)
-                    if (v := _number(x)) is not None and v * scale == value
-                }
-                if hits:
-                    columns &= hits
-                    matched += 1
-                    result = result or a['result']
-            if matched >= max(2, FACE_SHARE * len(anchors)) and result and columns:
-                if not all(face_dash.DASH.match(tokens[i]) for i in columns):
-                    return ''
-                found = text
+    for at, (lb, tokens, text) in enumerate(rows):
+        if lb != face_dash.norm(label) or not tokens:
+            continue
+        columns = _columns(rows, len(tokens), anchors)
+        if columns is not None:
+            if not all(face_dash.DASH.match(tokens[i]) for i in columns):
+                return ''
+            found = text
+        elif (block := _dash_block(rows, at, anchors)) is not None:
+            if not block:
+                return ''
+            found = block
     return found
 
 
