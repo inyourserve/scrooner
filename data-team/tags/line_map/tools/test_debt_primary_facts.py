@@ -152,7 +152,8 @@ def test_nbhc_zero_beside_repos_is_derived_and_badged():
     ('|Securities sold under agreements to repurchase|', '|Securities sold under agreements to repurchase and other borrowings|'),
 ])
 def test_nbhc_shape_without_structural_proof_stays_held(old, new, monkeypatch):
-    monkeypatch.setitem(total_debt.PRINTED_CAPTION, (FX['NBHC20']['a'], 'OtherLiabilities'), dict(row='9:9', printed_caption='Other borrowings', header=''))
+    if old == '|Other liabilities|':
+        monkeypatch.setitem(total_debt.PRINTED_CAPTION, (FX['NBHC20']['a'], 'OtherLiabilities'), dict(row='9:9', printed_caption='Other borrowings', header=''))
     r = _nbhc(old, new)
     if 'borrowings|' in new and old == '|Other liabilities|':   # a line captioned 'Other borrowings' is itself debt now: never 0
         assert r['value'] == '140130000.0000', (r['value'], r['flags'])
@@ -278,15 +279,22 @@ def test_repos_are_netted_only_when_the_note_parts_add_to_the_line(end, total):
     assert D(r['value']) == D(total), (r['value'], r['flags'], r['parts'])
 
 
-# Note 8: 'Other short-term borrowings consist primarily of federal funds purchased and advances from the Federal Reserve Discount
-# Window. ... also includes the unamortized debt issuance costs': the column prints (4) and no split, so the cell is held
-def test_a_negative_column_of_mixed_items_holds_the_cell():
-    r = _columns('PEBO18')['2018-12-31']
-    assert r['value'] == '' and 'its fed funds amount is not stated' in r['flags'], (r['value'], r['flags'])
-
-
 def test_repos_stay_held_when_the_parts_do_not_add_to_the_line(monkeypatch):
     monkeypatch.setattr(total_debt, 'PRINTED_SIGN', {})   # the XBRL sign alone gives 356,206 against the face 356,198
+    r = _columns('PEBO18')['2018-12-31']
+    assert r['value'] == '' and 'repos_inside_line_without_one_amount' in r['flags'], (r['value'], r['flags'])
+
+
+# PEBO FY2018: Note 8's 'Other (4)' could hold federal funds or Discount Window advances; the MD&A itemizes the short-term borrowings
+# with neither, so it is issuance cost alone (Dhairya 2026-12-27): 465,842 less repurchase agreements 51,202
+def test_an_other_column_is_issuance_cost_where_the_excluded_components_are_not_outstanding():
+    r = _columns('PEBO18')['2018-12-31']
+    assert D(r['value']) == D('414640000'), (r['value'], r['flags'])
+    _assert_badge(r, 'repurchase agreements')
+
+
+def test_an_other_column_without_that_evidence_holds(monkeypatch):
+    monkeypatch.setattr(total_debt, 'ABSENT_COMPONENTS', {})
     r = _columns('PEBO18')['2018-12-31']
     assert r['value'] == '' and 'repos_inside_line_without_one_amount' in r['flags'], (r['value'], r['flags'])
 
@@ -434,36 +442,43 @@ def test_a_caption_read_before_is_still_recorded():
     assert ('0001104659-20-024065', 'FederalHomeLoanBankBorrowingsFairValueDisclosure') in total_debt.PRINTED_CAPTION
 
 
-def test_an_r_page_title_counts_only_as_the_filers_own_label_and_only_behind_the_flag(monkeypatch):
-    line = lambda lb, tag='LongTermDebtNoncurrent', custom=False: dict(tag=tag, lb=lb, custom=custom, rep=2, ln=27, prole='terseLabel')
-    assert total_debt.rpage_caption('a', line('Borrowings under the facility'), '') is None   # off until the verifier's test passes
-    monkeypatch.setattr(total_debt, 'RPAGE_CAPTIONS', True)
-    row = total_debt.rpage_caption('a', line('Borrowings under the facility'), 'Liabilities')
-    assert (row['accession'], row['r_file'], row['line'], row['label_role']) == ('a', 'R2.htm', 27, 'terseLabel')
-    assert total_debt.rpage_caption('a', line('Long-term Debt, Excluding Current Maturities'), '') is None   # the us-gaap label
-    assert total_debt.rpage_caption('a', line('Anything', tag='NoSuchElement'), '') is None
-    assert total_debt.rpage_caption('a', line('Term loan', tag='CustomLoan', custom=True), '')
+# Banner 'Advances from FHLB at fair value', tagged FederalHomeLoanBankBorrowingsFairValueDisclosure, was dropped without a word
+@pytest.mark.parametrize(('name', 'end', 'total'), [
+    ('BANR14', '2013-12-31', '101178000'), ('BANR14', '2014-12-31', '110251000'), ('BANR15', '2015-12-31', '225861000'),
+    ('BANR16', '2016-12-31', '149416000'), ('BANR17', '2017-12-31', '98909000'),
+])
+def test_a_line_the_face_prints_as_a_borrowing_is_counted_whatever_its_label(name, end, total):
+    r = _columns(name)[end]
+    assert D(r['value']) == D(total), (r['value'], r['flags'], r['parts'])
 
 
-def test_an_r_page_caption_is_used_only_without_a_primary_read_and_says_where_it_came_from(monkeypatch):
-    monkeypatch.setattr(total_debt, 'RPAGE_CAPTIONS', True)
-    read = _columns('BANR19')['2019-12-31']
-    assert 'caption from R page' not in read['parts'], read['parts']
-    monkeypatch.setattr(total_debt, 'PRINTED_CAPTION', {})
-    r = _columns('BANR19')['2019-12-31']
-    assert D(r['value']) == D(read['value']), (r['value'], r['flags'])
-    assert 'caption from R page R' in r['parts'], r['parts']
+def test_a_printed_borrowing_line_no_rule_claims_holds_the_column(monkeypatch):
+    key = (FX['BANR14']['a'], 'FederalHomeLoanBankBorrowingsFairValueDisclosure')
+    monkeypatch.setitem(total_debt.PRINTED_CAPTION, key, dict(row='9:9', printed_caption='Advances from FHLB and other term debt', header=''))
+    r = _columns('BANR14')['2014-12-31']
+    assert r['value'] == '' and r['flags'].endswith('unclaimed_borrowing_caption: Advances from FHLB and other term debt'), (r['value'], r['flags'])
 
 
-def test_the_gate_reads_an_r_page_row_only_where_no_primary_read_exists(monkeypatch):
-    nodes = [('Tag', D(5), 'BS R2:30', 'why')]
-    rpage = {'BS R2:30': dict(row='R2:30', printed_caption='Accrued insurance', header='')}
-    monkeypatch.setattr(total_debt, 'PRINTED_CAPTION', {})
-    kept, unread, _, _ = total_debt.face_gate(nodes, 'a', {}, rpage=rpage)
-    assert not kept and not unread
-    monkeypatch.setattr(total_debt, 'PRINTED_CAPTION', {('a', 'Tag'): dict(row='1:1', printed_caption='Term loan', header='')})
-    kept, unread, _, _ = total_debt.face_gate(nodes, 'a', {}, rpage=rpage)
-    assert kept == nodes and not unread
+def test_a_failed_sale_financing_liability_is_debt_and_named():
+    r = _columns('VICI17')['2017-12-31']   # 'Debt, net' 4,785,756 + 'Deferred financing liability' 73,600 (failed sale of land)
+    assert D(r['value']) == D('4859356000'), (r['value'], r['flags'])
+    assert r['flags'] == 'perimeter:includes Deferred financing liability', r['flags']
+
+
+@pytest.mark.parametrize(('lb', 'debt'), [
+    ('Deferred financing liability', True), ('Financing liabilities', True), ('Deferred financing costs', False),
+    ('Client financing liabilities', False), ('Securities financing liabilities', False), ('Operating and financing liabilities', False),
+])
+def test_which_financing_liabilities_are_a_sale_accounted_for_as_financing(lb, debt):
+    assert total_debt.failed_sale_financing(lb) is debt
+
+
+def test_selected_financial_data_is_never_the_balance_sheet():
+    face = '<table><tr><td>Long-term debt</td><td>2,867</td></tr><tr><td>Total liabilities</td><td>9,000</td></tr><tr><td>Total assets</td><td>9,500</td></tr></table>'
+    selected = ('<table><tr><td>Net income</td><td>2,098</td></tr><tr><td>Long-term debt (1)</td><td>2,867</td></tr>'
+                '<tr><td>Total liabilities</td><td>9,000</td></tr><tr><td>Total assets</td><td>9,500</td></tr></table>')
+    values = ['2867000000', '9000000000', '9500000000']
+    assert face_caption.balance_sheet(face_caption.tables_of(selected + face), values) == [1]
 
 
 def test_one_printed_row_counts_once_whatever_claims_it(monkeypatch):

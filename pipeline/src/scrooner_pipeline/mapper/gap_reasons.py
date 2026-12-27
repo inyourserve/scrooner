@@ -52,6 +52,7 @@ OVERDRAFT_UNKNOWN = "gap_overdraft_type_unknown"
 SEGMENT_SPLIT_UNTIED = "gap_debt_segment_split_untied"
 FACE_CAPTION_UNREAD = "gap_debt_face_caption_not_read"
 FACE_CAPTION_UNCLEAR = "gap_debt_face_caption_unclear"
+UNCLAIMED_BORROWING_CAPTION = "gap_debt_unclaimed_borrowing_caption"
 # resolver flag (its start) -> the code, for a row the resolver holds as `combined`
 HOLD_FLAGS: tuple[tuple[str, str], ...] = (
     ("debt_line_without_value", DEBT_LINE_VALUE_MISSING),
@@ -65,6 +66,7 @@ HOLD_FLAGS: tuple[tuple[str, str], ...] = (
     ("face_caption_not_read", FACE_CAPTION_UNREAD),
     ("caption_unread", FACE_CAPTION_UNREAD),
     ("face_caption_unclear", FACE_CAPTION_UNCLEAR),
+    ("unclaimed_borrowing_caption", UNCLAIMED_BORROWING_CAPTION),
 )
 
 # code -> what the reason text says
@@ -91,6 +93,7 @@ TEXT: dict[str, str] = {
     SEGMENT_SPLIT_UNTIED: "a debt line is printed by segment only and the segments do not tie to a printed total",
     FACE_CAPTION_UNREAD: "the printed balance sheet caption of a line that may be debt has not been read",
     FACE_CAPTION_UNCLEAR: "the printed balance sheet caption of a line does not say whether it is a borrowing",
+    UNCLAIMED_BORROWING_CAPTION: "a balance sheet line printed as a borrowing is not yet counted",
     OVERDRAFT_UNKNOWN: "the filing does not say whether the overdraft is a bank borrowing or outstanding checks",
 }
 GAP_CODES = frozenset(TEXT) | {ERA_UNMAPPED, NO_DOCMAP}

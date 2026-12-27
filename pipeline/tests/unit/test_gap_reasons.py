@@ -136,6 +136,7 @@ HOLDS = [
     ("face_caption_not_read", gr.FACE_CAPTION_UNREAD),
     ("caption_unread", gr.FACE_CAPTION_UNREAD),
     ("face_caption_unclear: Sundry", gr.FACE_CAPTION_UNCLEAR),
+    ("unclaimed_borrowing_caption: Debt", gr.UNCLAIMED_BORROWING_CAPTION),
 ]
 
 

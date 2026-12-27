@@ -57,12 +57,25 @@ def tables_of(html):
     return out
 
 
+# a selected financial data table repeats balance sheet figures beside income statement ones (AMP, ED); the face prints neither
+INCOME_ROWS = ('netincome', 'netearnings', 'totalrevenue', 'totalnetrevenue', 'netrevenue', 'operatingrevenue', 'totaloperatingrevenue')
+PER_SHARE_ROWS = ('earningspershare', 'incomepershare', 'dividendspershare', 'dividendsdeclaredpershare', 'dividendspercommonshare')
+
+
+def not_the_face(rows):
+    names = [face_dash.norm(c) for c, _, _, _ in rows]
+    return (any(n.startswith(INCOME_ROWS) or any(p in n for p in PER_SHARE_ROWS) for n in names)
+            or any('balancesheetdata' in face_dash.norm(h) or face_dash.norm(h).startswith('selected') for _, _, h, _ in rows))
+
+
 def balance_sheet(tables, values):
     """The table indexes that are the face: the one printing the most of the filing's balance sheet figures, and tables within
     three of it that print a third as many (assets and liabilities on separate pages: ED)."""
     wanted = {abs(D(v)) for v in values if D(v)}
 
     def score(rows):
+        if not_the_face(rows):
+            return 0
         printed = {f * s for _, figures, _, _ in rows for f in figures for s in SCALES}
         return len(wanted & printed)
 
@@ -73,7 +86,7 @@ def balance_sheet(tables, values):
     face = {i for i, rows in enumerate(tables) if any(face_dash.norm(c).startswith(('totalliabilities', 'totalassets')) for c, _, _, _ in rows)}
     best = max(range(len(tables)), key=lambda i: (scores[i], i in face))
     # and any other statement that totals liabilities and prints as many (a prior year on its own statement)
-    return [i for i in range(len(tables)) if i == best or (scores[i] >= max(3, scores[best] // 3) and (
+    return [i for i in range(len(tables)) if not not_the_face(tables[i]) and (i == best or scores[i] >= max(3, scores[best] // 3) and (
         abs(i - best) <= 3 or any(face_dash.norm(c).startswith('totalliabilities') for c, _, _, _ in tables[i])))]
 
 
@@ -104,7 +117,7 @@ def printed_lines(docs, values, line):
         for url, tables, _ in docs:
             chosen = balance_sheet(tables, values)
             # not on the face: a prior year on its own statement (EFC), any table that totals liabilities
-            found = printed_line(tables, chosen, wanted) or printed_line(tables, [i for i, rows in enumerate(tables) if i not in chosen and any(
+            found = printed_line(tables, chosen, wanted) or printed_line(tables, [i for i, rows in enumerate(tables) if i not in chosen and not not_the_face(rows) and any(
                 face_dash.norm(c).startswith('totalliabilities') for c, _, _, _ in rows)], wanted)
             if found:
                 figures = total_debt.row_figures(found[3])

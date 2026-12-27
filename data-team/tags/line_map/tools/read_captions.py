@@ -22,7 +22,7 @@ def shard(filings, spec):
     i, n = map(int, spec.split('/'))
     if not 1 <= i <= n:
         raise SystemExit(f'shard {spec}: i runs from 1 to N')
-    return sorted(filings, key=lambda c: c['a'])[i - 1::n]
+    return filings[i - 1::n]   # the list's own order, so the filings listed first are read first in every shard
 
 
 def read_one(c, agent, cache):
