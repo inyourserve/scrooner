@@ -100,3 +100,26 @@ Diff vs b1fba1206, read by the approver: 3 files, +39 -1.
 - Two cell.hold rows with reason `not_debt_pending_x270`: CIK 1848275 total_debt 2025-03-31 and 2026-03-31 (a customer payable, not debt; doc 02 l.235), and MannKind total_debt FY2022 (short of the 39,264K Midcap facility).
 - The hold-reason regex now allows digits.
 - A mutation-checked test asserts the holds. CI green.
+
+## X270 debt follow-ups: head 6eafb6a82 (approver, 2026-12-27): PASS for merge, two serve conditions
+
+work/de/x270-debt-followups, stacked on X265. CI green, mypy clean.
+
+What it changes:
+- CIK 1848275: customer payables are no longer debt. 2025-03-31 goes blank with its reason; 2026-03-31 serves 637,755 (face promissory notes only). This replaces the not_debt_pending_x270 hold.
+- MannKind FY2019-22 includes the Midcap loan.
+- Dominion FY2018 35,175M.
+- Repo netting: when the debt note itemizes repos inside a face borrowings line and the signed parts sum to the line, the line less repos serves DERIVED, badged "excludes repurchase agreements"; otherwise it holds. Covers Ameriprise, Peoples and Dime.
+- Face borrowing lines are claimed by place and caption, never rejected for their tag. Covers Banner FY2019 569,304K vs main 237,778K, Lincoln short- plus long-term, and VICI FY2017.
+
+Evidence:
+- verify-1 and verify-2 wrongs fixed; verify-3: every changed cell RIGHT, regressions identical, no new zeros.
+- Approver run of the debt placement, primary facts, face dash and royalty tests plus test_cell_hold_not_debt_x270: 115 passed.
+
+Ruling on the open point: Peoples FY2018 "Other (4)", federal funds purchased, is not debt under the standing ruling (total_debt.py REPO, Dhairya 2026-11-14 d: FederalFundsPurchased, repos and securities loaned are secured funding, never debt). 414,644K is right; 414,640K would be wrong.
+
+Serve conditions:
+1. Claiming face lines by place and caption widens what counts as debt. Post the population diff (cells changed, blank→value, value→blank, →0, by company) with a blank and zero stratum. Have a verifier read 10 caption-claimed cells at companies outside the fixtures, including at least 3 non-bank captions, for a false claim (a non-debt line read as borrowings). More than 1 wrong stops the serve.
+2. Read the untested years: the other Lincoln, VICI and Banner years, and Dime FY2024's 50,000 other borrowings, at 1 cell each.
+
+Verdict: PASS for merge. Serve after conditions 1 and 2.
