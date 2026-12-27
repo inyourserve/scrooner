@@ -769,3 +769,24 @@ def test_a_zero_source_is_still_a_located_input():
     report: dict = {}
     assert usd_guard.input_currency_holds(conn, [USD_CO], {}, report=report) == []
     assert report == {"kept_by_proof": [1]}
+
+
+def test_the_face_proof_uses_the_one_face_statement_predicate():
+    assert usd_guard.rcur.face_line_sql("l") in usd_guard.FACE_SCOPE_SQL
+
+
+def test_the_blanket_writes_one_update_per_hold_reason(monkeypatch):
+    reasons = {CAD_CO: "non_usd_reporting", 9: "reporting_currency_unverified"}
+    monkeypatch.setattr(
+        usd_guard.rcur, "hold_reasons", lambda conn, ids: {c: reasons[c] for c in ids}
+    )
+    conn = _Conn(fsn={CAD_CO: "CAD", 9: "CAD"})
+    assert usd_guard.enforce_many(conn, [CAD_CO, 9]) == {CAD_CO: 2, 9: 2}
+    assert [p[:2] for p in conn.updates()] == [
+        ("non_usd_reporting", [CAD_CO]),
+        ("reporting_currency_unverified", [9]),
+    ]
+
+
+def test_the_face_proof_uses_the_one_face_statement_predicate():
+    assert usd_guard.rcur.face_line_sql("l") in usd_guard.FACE_SCOPE_SQL

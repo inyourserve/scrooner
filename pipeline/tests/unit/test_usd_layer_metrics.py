@@ -68,7 +68,7 @@ def test_usd_context_is_off_while_the_switch_is_off(monkeypatch):
 
 def test_usd_context_reads_currency_and_rates_when_serving(monkeypatch):
     monkeypatch.setattr(rcur, "USD_LAYER_SERVES", True)
-    monkeypatch.setattr(rcur, "reporting_currencies", lambda conn, ids: {1: "EUR"})
+    monkeypatch.setattr(rcur, "reporting_currencies", lambda conn, ids, **kw: {1: "EUR"})
 
     class Cur:
         def __enter__(self):
@@ -89,5 +89,5 @@ def test_usd_context_reads_currency_and_rates_when_serving(monkeypatch):
 
     ccy, table = pm._usd_context(Conn(), 1)
     assert ccy == "EUR" and fx.instant_rate(table, "EUR", date(2025, 12, 31))[0] == D("1.1")
-    monkeypatch.setattr(rcur, "reporting_currencies", lambda conn, ids: {})
+    monkeypatch.setattr(rcur, "reporting_currencies", lambda conn, ids, **kw: {})
     assert pm._usd_context(Conn(), 1) is None  # a USD reporter: unchanged path
