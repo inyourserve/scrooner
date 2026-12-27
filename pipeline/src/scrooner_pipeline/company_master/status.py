@@ -111,6 +111,14 @@ _TITLE_OF_CLASS_RE = re.compile(
 )
 
 
+# a predecessor's Form 15 (core.company_history_source; core.filing keeps the filer through raw.sec_submissions) is
+# about the old registrant's securities, never the successor that holds its history
+_NOT_A_PREDECESSORS_FILING = """not exists (
+    select 1 from raw.sec_submissions s
+    join core.company_history_source h on h.source_cik = s.cik and h.relation = 'predecessor'
+    where s.id = f.raw_submission_id and h.company_id = f.company_id)"""
+
+
 def _is_common_stock_deregistration(
     sec: SECClient, cik: str, accession_number: str
 ) -> bool:
@@ -195,11 +203,12 @@ def _load_latest_form15_dates(
         return {}
     with conn.cursor() as cur:
         cur.execute(
-            """
-            select company_id, max(filing_date)
-            from core.filing
-            where company_id = any(%s) and form = any(%s) and filing_date is not null
-            group by company_id
+            f"""
+            select f.company_id, max(f.filing_date)
+            from core.filing f
+            where f.company_id = any(%s) and f.form = any(%s) and f.filing_date is not null
+              and {_NOT_A_PREDECESSORS_FILING}
+            group by f.company_id
             """,
             (company_ids, sorted(DEREGISTRATION_FORMS)),
         )
@@ -216,10 +225,11 @@ def _load_candidate_deregistrations(
         return {}
     with conn.cursor() as cur:
         cur.execute(
-            """
+            f"""
             select f.company_id, c.cik, f.accession_number
             from core.filing f join core.company c on c.id = f.company_id
             where f.company_id = any(%s) and f.form = any(%s)
+              and {_NOT_A_PREDECESSORS_FILING}
             """,
             (company_ids, sorted(DEREGISTRATION_FORMS)),
         )

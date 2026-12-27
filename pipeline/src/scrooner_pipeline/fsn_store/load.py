@@ -35,6 +35,7 @@ import structlog
 
 from scrooner_pipeline.common.cell_store import finish_rule_run, start_rule_run
 from scrooner_pipeline.common.errors import safe_rollback
+from scrooner_pipeline.common.replace_guard import assert_replace_keeps
 from scrooner_pipeline.fsn_store.company_dir import NO_DIM, read
 
 logger = structlog.get_logger()
@@ -145,10 +146,80 @@ def history_owner(predecessors: Predecessors, cik: str, period: str) -> str | No
     return next(iter(owners), None)
 
 
+def after_predecessor_windows(
+    predecessors: Predecessors, sub: dict[str, str], own_company_ciks: set[str]
+) -> bool:
+    """True for a predecessor's own filing whose period no window holds: a registrant that lives on as a subsidiary
+    after a reorganisation (Navient LLC) files for itself, and that never loads under the successor. Compared by month
+    (FSN rounds periods to month end). Not true when the successor is a co-registrant of the filing, when the filer
+    has a company row of its own, or when the filer has no predecessor window at all."""
+    cik = sub["cik"].zfill(10)
+    windows = _windows(predecessors, cik)
+    if not windows or cik in own_company_ciks:
+        return False
+    also = {c.zfill(10) for c in (sub.get("aciks") or "").split()}
+    month = (sub.get("period") or "").strip()[:6]
+    return not any(
+        s in also or (month and f[:6] <= month <= t[:6]) for s, f, t in windows
+    )
+
+
+def drop_after_windows(
+    conn: psycopg.Connection, predecessors: Predecessors, subs: dict[str, dict]
+) -> int:
+    """Removes from `subs` (accession -> sub row) the filings of after_predecessor_windows; returns how many."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "select cik from core.company where cik = any(%s)",
+            (sorted({r["cik"].zfill(10) for r in subs.values()}),),
+        )
+        own = {r[0] for r in cur.fetchall()}
+    dropped = [
+        a for a, r in subs.items() if after_predecessor_windows(predecessors, r, own)
+    ]
+    for a in dropped:
+        del subs[a]
+    return len(dropped)
+
+
 def _dir_cik(predecessors: Predecessors, cik: str) -> str:
     """The company a directory belongs to: its own cik, or the one successor of a predecessor cik."""
     owners = {s for s, _, _ in _windows(predecessors, cik)}
     return next(iter(owners)) if len(owners) == 1 else cik
+
+
+def _replaced_by_full_load(
+    cur, predecessors: Predecessors, company_id: int, dir_cik: str, subs: dict
+) -> dict[str, date | None]:
+    """accession -> period of the stored filings of `company_id` that a full load of directory `dir_cik` deletes
+    to write again. A load owns what its directory carries, plus:
+    - the company's own directory: every filing whose filer is not a configured predecessor of the company;
+    - a predecessor's directory (the company was re-keyed away from dir_cik): the filings dir_cik filed for periods
+      inside its window for this company. Never the successor's.
+    An EDGAR-built filing the directory does not carry is never deleted (its FSN set has not arrived)."""
+    cur.execute("select cik from core.company where id = %s", (company_id,))
+    company_cik = cur.fetchone()[0]
+    cur.execute(
+        "select accession, cik, period, fsn_set from fsn.filing where company_id = %s",
+        (company_id,),
+    )
+    out = {}
+    for accession, filer, period, fsn_set in cur.fetchall():
+        if accession not in subs:
+            if fsn_set.startswith(EDGAR_SET_PREFIX):
+                continue
+            if dir_cik == company_cik:
+                if any(s == company_cik for s, _, _ in _windows(predecessors, filer)):
+                    continue
+            else:
+                month = f"{period:%Y%m}" if period else ""
+                if filer != dir_cik or not any(
+                    s == company_cik and month and f[:6] <= month <= t[:6]
+                    for s, f, t in _windows(predecessors, dir_cik)
+                ):
+                    continue
+        out[accession] = period
+    return out
 
 
 def load_company(
@@ -192,6 +263,13 @@ def load_company(
         )
         return {"cik": cik, "company_id": company_id, "skipped": True}
     counts: dict[str, int] = defaultdict(int)
+    subs = {r["adsh"]: r for r in data["sub"]}
+    if dropped := drop_after_windows(conn, predecessors, subs):
+        counts["outside_predecessor_window"] = dropped
+        if not subs:
+            # nothing of this directory belongs here: delete nothing either
+            logger.warning("fsn_load.all_outside_predecessor_window", cik=cik, **counts)
+            return {"cik": cik, "company_id": company_id, "skipped": True, **counts}
     with conn.transaction():
         with conn.cursor() as cur:
             cur.execute(f"set local statement_timeout = '{STATEMENT_TIMEOUT}'")
@@ -242,7 +320,6 @@ def load_company(
             )
             dim_id = {h: i for i, h in cur.fetchall()}
             # --- filings: delete this company's own, insert all (others only if absent) ---
-            subs = {r["adsh"]: r for r in data["sub"]}
             acc_sha = m.get("accession_sha256") or {}
             if increment:
                 if not bulk_missing and any(
@@ -287,9 +364,22 @@ def load_company(
                     }
             else:
                 # EDGAR-built filings the directory does not carry stay (their FSN set has not arrived)
+                # ...and so does every filing this directory does not own (_replaced_by_full_load)
+                replaced = _replaced_by_full_load(
+                    cur, predecessors, company_id, cik, subs
+                )
+                assert_replace_keeps(
+                    "fsn_load",
+                    company_id,
+                    set(replaced),
+                    set(subs),
+                    set(),
+                    replaced.get,
+                    floor=None,  # a stored filing of any date is a loss
+                )
                 cur.execute(
-                    "delete from fsn.filing where company_id = %s and (fsn_set not like 'edgar:%%' or accession = any(%s))",
-                    (company_id, list(subs)),
+                    "delete from fsn.filing where company_id = %s and accession = any(%s)",
+                    (company_id, list(replaced)),
                 )
                 counts["filings_deleted"] = cur.rowcount
                 cur.execute(
@@ -697,6 +787,9 @@ def plan(
                 totals["errors"] += 1
                 continue
             subs = {r["adsh"]: r for r in data["sub"]}
+            totals["outside_predecessor_window"] += drop_after_windows(
+                conn, predecessors, subs
+            )
             acc_sha = m.get("accession_sha256") or {}
             held = {
                 a: (fs, sha)

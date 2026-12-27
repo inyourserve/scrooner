@@ -22,7 +22,9 @@ def _zst(path: Path, header: list[str], rows: list[list[str]]) -> None:
     )
 
 
-def _company_dir(tmp_path: Path, cik: str = "0000789019") -> Path:
+def _company_dir(
+    tmp_path: Path, cik: str = "0000789019", period: str = "20260630", aciks: str = ""
+) -> Path:
     d = tmp_path / "companies" / cik
     d.mkdir(parents=True)
     _zst(
@@ -47,14 +49,14 @@ def _company_dir(tmp_path: Path, cik: str = "0000789019") -> Path:
                 ACC,
                 cik.lstrip("0"),
                 "10-K",
-                "20260630",
+                period,
                 "2026",
                 "FY",
                 "0630",
                 "20260729",
                 "2026-07-29 16:05:00.0",
                 "0",
-                "",
+                aciks,
             ]
         ],
     )
