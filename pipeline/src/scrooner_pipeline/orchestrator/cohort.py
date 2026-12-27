@@ -1,9 +1,8 @@
 """Rank set as an input (PIPELINE.md section 5 cohort ladder): which companies a run covers.
 
 `--ranks 1-100` (default), `101-500`, `all`. Ranks 1..N of the rank source
-(doc/data-moat/team/top1000/universe_5000.csv; top100_coverage reads it through `--rank-source`, set by the flow from TOP100_RANK_SOURCE) come from that file;
-beyond it the order is market cap in the latest analytics.company_screening_snapshot dataset (DATA-INFERRED ranking,
-read-only). The cohort only decides WHICH companies are planned; every stage still takes a company id, so the rank set
+(doc/data-moat/team/top1000/universe_5000.csv; top100_coverage reads it through `--rank-source`, set by the flow from TOP100_RANK_SOURCE) come from that file
+and nowhere else: its exclusions are authoritative. The cohort only decides WHICH companies are planned; every stage still takes a company id, so the rank set
 does not change a stage. top100_coverage takes any rank set (b2d3956f5, scrooner-f1) from the same rank source; a company
 outside it fails fast with a named dead letter (`cohort_unsupported`) instead of exporting nothing.
 """
@@ -28,8 +27,9 @@ def rank_source_path(root: Path = ROOT) -> Path:
 
 
 ALL_RANKS = "all"  # `--ranks all`: every rank of the rank source
-# stored name of that scope (the stale-proof watermark and rank_change event rows in ops.pipeline_event): a name kept so
-# a longer list does not start a new watermark and event set. Not a bound.
+# STABLE KEY, a label and not a bound: the stored name of that scope (the stale-proof watermark and rank_change event rows
+# in ops.pipeline_event), kept so a longer list does not start a new watermark and event set. Never read it as a rank range
+# and never print it: reports show the `--ranks` text as given ("all").
 ALL_RANKS_SCOPE = "1-5000"
 
 
@@ -138,24 +138,9 @@ def no_source_data_ciks(root: Path = ROOT) -> list[str]:
 
 def resolve(conn, ranks: str = "1-100", root: Path = ROOT) -> list[Member]:
     lo, hi = parse_ranks(ranks, root)
-    base = [m for m in summary_members(root) if lo <= m[0] <= hi]
-    rows: list[tuple[int, str, int]] = list(base)
-    top_file = max((m[0] for m in summary_members(root)), default=0)
-    if hi > top_file:
-        have = {m[2] for m in summary_members(root)}
-        conn.execute("set statement_timeout = '60s'")
-        extra = conn.execute(
-            """select s.company_id, s.ticker from analytics.company_screening_snapshot s
-               where s.dataset_version = (select max(dataset_version) from analytics.company_screening_snapshot)
-                 and s.market_cap is not null order by s.market_cap desc, s.company_id"""
-        ).fetchall()
-        r = top_file
-        for cid, tk in extra:
-            if cid in have:
-                continue
-            r += 1
-            if lo <= r <= hi:
-                rows.append((r, tk or "", int(cid)))
+    # an excluded row's rank stays empty: the rank source is the only source of rank slots. A fill from the screening
+    # snapshot handed the slots of excluded tail rows back to excluded companies
+    rows = [m for m in summary_members(root) if lo <= m[0] <= hi]
     ids = [r[2] for r in rows]
     ciks = dict(
         conn.execute(
@@ -203,10 +188,7 @@ def certification_count(conn, root: Path = ROOT) -> dict[str, int]:
 
     from .certify_status import REGISTRY
 
-    # the rank source only: a range past its last planned rank is filled from the screening snapshot, which would
-    # bring excluded companies back into the count
-    top = max((m[0] for m in summary_members(root)), default=1)
-    members = resolve(conn, f"1-{top}", root)
+    members = resolve(conn, ALL_RANKS, root)
     launch = launch_members(conn, members)
     states = company_states(
         conn, {m.company_id: m.ticker for m in launch}, root / REGISTRY

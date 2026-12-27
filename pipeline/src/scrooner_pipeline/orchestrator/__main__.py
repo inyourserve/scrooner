@@ -280,6 +280,7 @@ def guarded_producer(name: str, run, conn):
 
 def cmd_plan(a, conn) -> int:
     members = cohort.resolve(conn, a.ranks)
+    # cohort.scope_name(a.ranks) is the STABLE KEY of stored rows (a label, not a bound); output keeps a.ranks
     queue_sync = (
         None if a.dry_run else sync_exception_queue(conn)
     )  # every plan run, tickers runs included

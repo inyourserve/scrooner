@@ -29,8 +29,7 @@ def universe(tmp_path, monkeypatch):
 
 
 class Companies:
-    """core.company for cohort.resolve; any other query would be the snapshot fill, which a rank inside the list never
-    needs."""
+    """core.company for cohort.resolve; it may ask nothing else."""
 
     def execute(self, sql, params=None):
         assert "from core.company" in sql, sql
@@ -110,3 +109,36 @@ def test_population_audit_ranks_every_row(universe):
     ranks = {cid: r for r, _t, cid in cohort.summary_members()}
     frame = pa.build_frame([(SIZE, "revenue", "2025-12-31", "FY", "")], ranks, {})
     assert frame[0].band == f"r1001-{SIZE}"
+
+
+class Snapshot(Companies):
+    """Companies, plus a screening snapshot that lists the excluded ones first by market cap."""
+
+    def __init__(self, ids):
+        self.ids = ids
+
+    def execute(self, sql, params=None):
+        if "from core.company" in sql:
+            return super().execute(sql, params)
+        self.rows = [(i, f"T{i}") for i in self.ids]
+        return self
+
+
+@pytest.mark.parametrize("ranks", ["all", f"1-{SIZE}", f"5001-{SIZE}"])
+def test_resolve_never_fills_a_slot_left_by_excluded_tail_rows_with_an_excluded_company_from_the_snapshot(
+    universe, ranks
+):
+    tail = range(SIZE - 2, SIZE + 1)
+    path = universe / cohort.SUMMARY
+    lines = path.read_text().splitlines()
+    for i in tail:
+        lines[i] = f"{i},{i},{i:010d},T{i},excluded:delisted_no_ticker: Form 15"
+    path.write_text("\n".join(lines) + "\n")
+    members = cohort.resolve(Snapshot(list(tail)), ranks)
+    assert not {m.company_id for m in members} & set(tail)
+    assert max(m.rank for m in members) == SIZE - 3  # the excluded ranks stay empty
+
+
+def test_the_stored_scope_name_is_never_shown_by_the_workflows():
+    for name in ("pipeline-orchestrator.yml", "pipeline-orchestrator-reprove.yml"):
+        assert cohort.ALL_RANKS_SCOPE not in (WORKFLOWS / name).read_text(), name

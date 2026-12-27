@@ -2751,7 +2751,10 @@ def test_a_timed_out_producer_never_keeps_resolved_items_blocked(
     monkeypatch.setattr(producers, "resolver_ready", lambda members: {"111"})
     monkeypatch.setattr(producers, "seed_templates", lambda *a, **k: {})
     monkeypatch.setattr(producers, "proof_rule_versions", lambda conn: (0, {}, set()))
-    monkeypatch.setattr(producers, "rank_changes", lambda *a, **k: 0)
+    stored = []
+    monkeypatch.setattr(
+        producers, "rank_changes", lambda c, m, scope: stored.append(scope) or 0
+    )
     monkeypatch.setattr(producers, "resolver_missing", lambda *a, **k: [])
     monkeypatch.setattr(producers, "resolver_waiting", lambda *a, **k: set())
     monkeypatch.setattr(producers, "resolver_dispatch", lambda *a, **k: ("", ""))
@@ -2765,7 +2768,7 @@ def test_a_timed_out_producer_never_keeps_resolved_items_blocked(
     )
     monkeypatch.setattr(versions, "current", lambda *a, **k: {})
     a = argparse.Namespace(
-        ranks="1-5000",
+        ranks="all",
         tickers="",
         label="manual",
         shards=1,
@@ -2776,8 +2779,11 @@ def test_a_timed_out_producer_never_keeps_resolved_items_blocked(
         canary_label="",
     )
     assert cli.cmd_plan(a, lake) == 0
-    out = json.loads(capsys.readouterr().out)
-    assert out["unblocked_resolver"] == 1
+    printed = capsys.readouterr().out
+    # the stored key goes to the rows; the report (the workflow's step summary) shows the ranks as given
+    assert stored == [cohort.ALL_RANKS_SCOPE] and cohort.ALL_RANKS_SCOPE not in printed
+    out = json.loads(printed)
+    assert out["ranks"] == "all" and out["unblocked_resolver"] == 1
     assert "QueryCanceled" in out["new_filing_events"]["error"]
     assert lake.execute("select status from ops.work_item").fetchone() == ("pending",)
 
