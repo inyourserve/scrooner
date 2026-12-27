@@ -13,6 +13,15 @@ def test_an_x253_hold_is_shown_as_not_yet_verified(code):
     assert cell["reason"].startswith("not yet verified:") and code in cell["reason"]
 
 
+def test_the_lease_classification_hold_carries_its_badge():
+    cell = {"_x243_hold": "operating_lease_element_labelled_finance", "class": "VALUE"}
+    top100_coverage.hold_x243(cell)
+    assert cell["class"] == "HELD"
+    assert cell["reason"] == (
+        "not yet verified: lease classification unread (operating_lease_element_labelled_finance)"
+    )
+
+
 def test_the_latest_print_hold_is_read_from_the_resolver_rows(tmp_path, monkeypatch):
     rows = [
         dict(

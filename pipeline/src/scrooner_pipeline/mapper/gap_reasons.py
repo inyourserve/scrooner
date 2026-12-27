@@ -103,7 +103,7 @@ TEXT: dict[str, str] = {
     FACE_CAPTION_UNCLEAR: "the printed balance sheet caption of a line does not say whether it is a borrowing",
     UNCLAIMED_BORROWING_CAPTION: "a balance sheet line printed as a borrowing is not yet counted",
     BORROWING_INSIDE_NONBORROWING_LINE: "a loan sits inside a balance sheet line that is not debt, and the filing gives no amount for it",
-    OPERATING_LEASE_LABELLED_FINANCE: "a line tagged as an operating lease is labelled as a finance lease and the filing does not settle which",
+    OPERATING_LEASE_LABELLED_FINANCE: "not yet verified: lease classification unread",
     FINANCE_LEASE_TOTAL_NOT_STATED: "the filing shows finance leases for this date but states no total",
     OVERDRAFT_UNKNOWN: "the filing does not say whether the overdraft is a bank borrowing or outstanding checks",
 }
