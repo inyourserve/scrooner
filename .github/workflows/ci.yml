@@ -274,6 +274,9 @@ jobs:
           BEFORE: ${{ github.event.before }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: python scripts/ci/check_large_files.py
+      # metrics/registry/data_points.csv is the one template source. Here, not in the python job: this job always runs.
+      - name: Docmap template points are in the data-point registry
+        run: python3 scripts/ci/check_docmap_template_subset.py
       - name: Check local documentation links
         run: python scripts/check_docs.py
       - name: Check common secret patterns
