@@ -12,11 +12,12 @@ from collections.abc import Iterable
 from typing import Any
 
 from scrooner_pipeline.fsn_store.company_dir import PERIODIC_FORMS
+from scrooner_pipeline.orchestrator.cohort import no_source_data_ciks
 
 PERIOD_FLOOR = "2014-01-01"
 
 UNCOVERED_SQL = """
-select c.cik from core.company c
+select c.cik, c.cik = any(%(no_source)s::text[]) from core.company c
 where c.status = 'active'
   and exists (select 1 from core.filing f where f.company_id = c.id and f.form = any(%(forms)s)
               and f.period_of_report >= %(floor)s::date)
@@ -26,10 +27,22 @@ order by c.cik
 """
 
 
+def uncovered(conn: Any) -> tuple[list[str], int]:
+    """(CIKs, skipped): active companies with periodic filings and not one fsn.filing row, ranked or not, less the
+    `skipped` ones the rank source excludes because SEC has no XBRL for them (cohort.no_source_data_ciks): the store can
+    never hold those, so they would keep the list from ever reaching zero. Read-only."""
+    params = {
+        "forms": sorted(PERIODIC_FORMS),
+        "floor": PERIOD_FLOOR,
+        "no_source": no_source_data_ciks(),
+    }
+    rows = conn.execute(UNCOVERED_SQL, params).fetchall()
+    ciks = [cik for cik, skip in rows if not skip]
+    return ciks, len(rows) - len(ciks)
+
+
 def uncovered_ciks(conn: Any) -> list[str]:
-    """Active companies with periodic filings and not one fsn.filing row, ranked or not. Read-only."""
-    params = {"forms": sorted(PERIODIC_FORMS), "floor": PERIOD_FLOOR}
-    return [r[0] for r in conn.execute(UNCOVERED_SQL, params).fetchall()]
+    return uncovered(conn)[0]
 
 
 # Filing-level gaps: a company the store holds can still lack single filings, or nearly all of them (one co-registrant or

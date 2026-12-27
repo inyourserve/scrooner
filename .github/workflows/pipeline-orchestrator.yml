@@ -33,7 +33,7 @@ on:
   workflow_dispatch:
     inputs:
       ranks:
-        description: "Rank set, e.g. 1-100 (default) or 101-500. any range of universe_5000.csv"
+        description: "Rank set, e.g. 1-100 (default) or 101-500: any range of universe_5000.csv, or all"
         default: "1-100"
       shards:
         description: "Worker shards, 1..20"
@@ -69,8 +69,8 @@ permissions:
 # top100-flow / the refresh it waits too (guard step below).
 
 env:
-  # scheduled and push runs sweep ranks 1-5,000 (universe_5000.csv) with up to 12 shards (each starts only if total connections stay <= 70); a dispatch keeps its own inputs (default 1-100, 8)
-  RANKS: ${{ inputs.ranks || (github.event_name != 'workflow_dispatch' && '1-5000') || '1-100' }}
+  # scheduled and push runs sweep all ranks of universe_5000.csv (`all`: cohort.rank_bound reads the last rank) with up to 12 shards (each starts only if total connections stay <= 70); a dispatch keeps its own inputs (default 1-100, 8)
+  RANKS: ${{ inputs.ranks || (github.event_name != 'workflow_dispatch' && 'all') || '1-100' }}
   SHARDS_IN: ${{ inputs.shards || (github.event_name != 'workflow_dispatch' && '12') || '8' }}
   SWEEP: ${{ github.event_name == 'schedule' && 'true' || 'false' }}
   # first batch of the resolver backlog; resolver-data-refresh drains the rest itself (its `queue`, one batch per run)
@@ -99,7 +99,7 @@ jobs:
       - name: Validate inputs
         run: |
           set -eu
-          printf '%s' "$RANKS" | grep -Eq '^[0-9]{1,4}-[0-9]{1,4}$' || { echo "::error::ranks must look like 1-100"; exit 1; }
+          printf '%s' "$RANKS" | grep -Eq '^([0-9]+-[0-9]+|all)$' || { echo "::error::ranks must look like 1-100 or all"; exit 1; }
           case "$SHARDS_IN" in ''|*[!0-9]*) echo "::error::shards must be a number"; exit 1;; esac
           [ "$SHARDS_IN" -ge 1 ] && [ "$SHARDS_IN" -le 20 ] || { echo "::error::shards must be 1..20"; exit 1; }
           case "$WALL" in ''|*[!0-9]*) echo "::error::wall_clock_minutes must be a number"; exit 1;; esac
@@ -231,7 +231,7 @@ jobs:
           echo "resolver_queue=$(echo "$OUT" | jq -r '.resolver_queue // ""')" >> "$GITHUB_OUTPUT"
           { echo '### Orchestrator plan'; echo '```json'; echo "$OUT" | jq .; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           # only a full plan that succeeded moves the rule-change base
-          if [ -z "$TICKERS" ] && [ -z "$DRY" ] && [ "$RANKS" = "1-5000" ]; then
+          if [ -z "$TICKERS" ] && [ -z "$DRY" ] && [ "$RANKS" = "all" ]; then
             echo "$HEAD" > rules-base.txt
             echo "full_plan=true" >> "$GITHUB_OUTPUT"
           fi

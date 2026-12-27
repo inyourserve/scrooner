@@ -47,8 +47,8 @@ def _frame(n_years: int = 10) -> list[pa.FrameKey]:
 def test_rank_band_edges() -> None:
     assert pa.rank_band(1) == pa.rank_band(100) == "r0001-0100"
     assert pa.rank_band(101) == pa.rank_band(1000) == "r0101-1000"
-    assert pa.rank_band(1001) == pa.rank_band(5000) == "r1001-5000"
-    assert pa.rank_band(5001) == pa.rank_band(None) == pa.UNRANKED
+    assert pa.rank_band(1001, 5000) == pa.rank_band(5000, 5000) == "r1001-5000"
+    assert pa.rank_band(5001, 5000) == pa.rank_band(None) == pa.UNRANKED
 
 
 def test_badge_class() -> None:
