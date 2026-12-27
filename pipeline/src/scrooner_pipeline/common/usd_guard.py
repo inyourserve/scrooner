@@ -27,6 +27,10 @@ Not another currency: a fact with an equal USD copy in the same filing (a filer'
 the unit "USN" (next-day US dollar, SMTK). For a non-USD reporter a copy in its reporting currency wins over the USD copy
 (NXT, CIK 1009922: Canadian-dollar statements also tagged USD).
 
+Two rules on what counts, toward "mixed" and toward the proof. A zero-valued fact carries no currency (Ambow FY2017: a
+zero capex fact tagged in CNY and USD). Only facts of the periods the formula reads count (Scienjoy: the profit streak
+reads fiscal years, all in CNY; the pre-merger SPAC's quarters are in USD).
+
 Every read is one query per batch of companies (`batch_size`).
 
 `enforce` is called by every writer of analytics.metric_value inside its own transaction, so a withheld value is never
@@ -92,7 +96,7 @@ def _copies(company: str) -> str:
 # one row per source fact of each stored value of the companies (source_fact_ids are core.fact ids): its unit and the
 # currencies of its copies. A value without a resolvable source fact gives one row with a null unit.
 SOURCE_UNITS_SQL = f"""
-select v.company_id, v.id, d.metric_name, v.period_end, v.period_label, u.unit_name, {_copies("v.company_id")}
+select v.company_id, v.id, d.metric_name, v.period_end, v.period_label, u.unit_name, {_copies("v.company_id")}, f.value = 0
 from analytics.metric_value v
 join analytics.metric_definition d on d.id = v.metric_definition_id
 left join lateral unnest(v.source_fact_ids) s(fact_id) on true
@@ -103,7 +107,7 @@ where v.company_id = any(%(ids)s) and v.value is not null
 # one row per source of each calculator input (analytics.canonical_fact): core.fact, else fsn.value. A row without a
 # resolvable source gives one row with a null unit.
 INPUT_UNITS_SQL = f"""
-select cf.company_id, cc.name, p.end_date, p.fiscal_period, cf.id, u.unit_name, {_copies("cf.company_id")}
+select cf.company_id, cc.name, p.end_date, p.fiscal_period, cf.id, u.unit_name, {_copies("cf.company_id")}, f.value = 0
 from analytics.canonical_fact cf
 join analytics.canonical_concept cc on cc.id = cf.canonical_concept_id
 join core.period p on p.id = cf.period_id
@@ -116,7 +120,7 @@ select cf.company_id, cc.name, p.end_date, p.fiscal_period, cf.id, f.uom,
        case when f.uom like 'USD%%' and not (cf.company_id = any(%(non)s::bigint[])) then null else (
            select string_agg(distinct split_part(lower(t.uom), '/', 1), ',') from fsn.value t
            where t.filing_id = f.filing_id and t.tag_id = f.tag_id and t.ddate = f.ddate and t.qtrs = f.qtrs
-             and t.dim_id = f.dim_id and t.value = f.value) end
+             and t.dim_id = f.dim_id and t.value = f.value) end, f.value = 0
 from analytics.canonical_fact cf
 join analytics.canonical_concept cc on cc.id = cf.canonical_concept_id
 join core.period p on p.id = cf.period_id
@@ -134,7 +138,7 @@ with facts as materialized (
     join core.concept c on c.id = f.concept_id
     join core.period p on p.id = f.period_id
     join core.filing fl on fl.id = f.filing_id
-    where f.company_id = any(%(ids)s)
+    where f.company_id = any(%(ids)s) and f.value <> 0
       and f.unit_id = any(array(
           select id from core.unit
           where upper(split_part(unit_name, '/', 1)) = any(%(foreign)s)
@@ -144,7 +148,7 @@ with facts as materialized (
     from fsn.value v
     join fsn.filing x on x.id = v.filing_id
     join fsn.tag t on t.id = v.tag_id
-    where v.company_id = any(%(ids)s) and v.dim_id = 0
+    where v.company_id = any(%(ids)s) and v.dim_id = 0 and v.value <> 0
       and split_part(v.uom, '/', 1) = any(%(foreign)s) and split_part(v.uom, '/', 2) <> all(%(currencies)s)
 ),
 face as materialized (
@@ -217,13 +221,17 @@ group by c.cid, u.unit_name
 
 
 def fact_currency(
-    unit: str | None, copies: str | None = None, home: str | None = None
+    unit: str | None,
+    copies: str | None = None,
+    home: str | None = None,
+    zero: bool | None = False,
 ) -> str | None:
-    """The currency of one input fact: its unit ('CNY/shares' is CNY), None for shares, pure and no unit. `copies`: the
+    """The currency of one input fact: its unit ('CNY/shares' is CNY), None for shares, pure, no unit and a zero value
+    (zero is the same amount in every currency, so a zero tagged in a second one mixes nothing). `copies`: the
     currencies of the equal-valued copies in the same filing; `home`: a non-USD reporter's reporting currency. A copy in
     `home` wins, else a US dollar copy, and "USN" is USD."""
     code = rcur.currency_of_uom((unit or "").split("/")[0])
-    if code is None or code not in CURRENCIES:
+    if zero or code is None or code not in CURRENCIES:
         return None
     seen = {code, *(c.upper() for c in (copies or "").split(",") if c)}
     if home and home in seen:
@@ -264,8 +272,9 @@ _SCORE = (
     "total_debt",
 )
 # metric -> (input concept, periods read) for the formulas that read more than the row's own period.
-# qN: the last N quarters to the row's end; latest: the newest row to it; all: every row to it; yN: the row of the same kind
-# (that quarter, else the fiscal year) ending N years before it. "a|b": either concept.
+# qN: the last N quarters to the row's end; latest: the newest row to it; fy: every fiscal-year row to it (the streak
+# calculators load FY rows only); period: the row of its own end, of its own kind when there is one; yN: the row of the same
+# kind (that quarter, else the fiscal year) ending N years before it. "a|b": either concept.
 _TRACE: dict[str, tuple[tuple[str, str], ...]] = {
     **{
         f"{metric}_{suffix}": _at("y0", *concepts) + _at(f"y{years}", *concepts)
@@ -311,12 +320,12 @@ _TRACE: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "fcf_gt_net_income": _at("period", "net_income", *_FCF),
     "zero_debt": _at("period", "total_debt"),
-    "profitable_streak_years": _at("all", "net_income"),
+    "profitable_streak_years": _at("fy", "net_income"),
     "margin_expanding_3yr": _at("y0", *_MARGIN)
     + _at("y1", *_MARGIN)
     + _at("y2", *_MARGIN),
     "piotroski_f_score": _at("y0", *_SCORE) + _at("y1", *_SCORE),
-    "dividend_growth_streak_years": _at("all", "dividends_per_share"),
+    "dividend_growth_streak_years": _at("fy", "dividends_per_share"),
     **{
         f"{line}_change_reconciliation_gap": _at("y0", balance, f"cf_{line}_change")
         + _at("y1", balance)
@@ -376,14 +385,16 @@ class _Input(NamedTuple):
 def _rows(
     rows: list[_Input], select: str, end: date, label: str
 ) -> tuple[list[_Input], bool]:
-    """The input rows a selector reads, and whether they are all there."""
+    """The input rows a selector reads, and whether they are all there. A row of a period the formula does not read
+    (an interim row beside a fiscal-year one) says nothing about its inputs."""
     upto = sorted((r for r in rows if r.end <= end), key=lambda r: r.end)
     if select == "period":
         found = [r for r in rows if r.end == end]
+        found = [r for r in found if r.fiscal_period == label] or found
     elif select == "latest":
         found = [r for r in upto if r.end == upto[-1].end]
-    elif select == "all":
-        found = upto
+    elif select == "fy":
+        found = [r for r in upto if r.fiscal_period == "FY"]
     elif select.startswith("q"):
         ends = sorted({r.end for r in upto if r.fiscal_period.startswith("Q")})
         ends = ends[-int(select[1:]) :]
@@ -446,11 +457,11 @@ def _company_inputs(
             INPUT_UNITS_SQL, {"ids": ids, "names": names, "non": sorted(non_usd)}
         )
         merged: dict[tuple, list] = {}
-        for cid, name, end, fp, _, unit, copies in cur.fetchall():
+        for cid, name, end, fp, _, unit, copies, zero in cur.fetchall():
             row = merged.setdefault((cid, _base(name), end, fp or ""), [set(), False])
             if unit is not None:
                 row[1] = True
-                if code := fact_currency(unit, copies, homes.get(cid)):
+                if code := fact_currency(unit, copies, homes.get(cid), zero):
                     row[0].add(code)
     out: dict[int, dict[str, list[_Input]]] = {}
     for (cid, base, end, fp), (found, linked) in merged.items():
@@ -476,9 +487,8 @@ def _windows(
     if not wanted:
         out.append((date.min, until))
     for select in {s for _, s in wanted}:
-        if select == "all":
-            out.append((date.min, until))
-        elif select == "latest":
+        # "fy" adds nothing: the windows are the ends of the fiscal-year inputs found, never an interim period's
+        if select == "latest":
             out.append((end - timedelta(days=200), until))
         elif select.startswith("q"):
             # a trailing row is dated as of its run, up to a quarter and a filing lag after its newest quarter
@@ -561,12 +571,12 @@ def _batch_holds(
     broken: set[int] = set()  # no source_fact_ids, or one that names no core.fact row
     with conn.cursor() as cur:
         cur.execute(SOURCE_UNITS_SQL, {"ids": ids, "non": sorted(non_usd)})
-        for cid, value_id, metric, end, label, unit, copies in cur.fetchall():
+        for cid, value_id, metric, end, label, unit, copies, zero in cur.fetchall():
             values[value_id] = (cid, metric, end, label)
             found = seen.setdefault(value_id, set())
             if unit is None:
                 broken.add(value_id)
-            elif code := fact_currency(unit, copies, homes.get(cid)):
+            elif code := fact_currency(unit, copies, homes.get(cid), zero):
                 found.add(code)
 
     holds: list[Hold] = []
