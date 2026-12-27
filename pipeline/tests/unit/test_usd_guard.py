@@ -46,6 +46,14 @@ class _Cursor:
             self.rows = [
                 (cid, *row) for cid in params["ids"] for row in c.sources.get(cid, [])
             ]
+        elif "select distinct cf.company_id, u.unit_name" in sql:
+            self.rows = [
+                (cid, *_unit(unit))
+                for cid in params["ids"]
+                for _, _, _, *units in c.inputs.get(cid, ())
+                for unit in units
+                if unit is not None
+            ]
         elif "from analytics.canonical_fact" in sql:
             self.rows = [
                 (cid, name, end, fp, n, *_unit(unit))
@@ -365,9 +373,29 @@ def test_a_trailing_ratio_needs_four_quarters():
     rows = _sources((1, "share_repurchases_pct_fcf"))
     assert _guard(CAD_CO, "CAD", rows, inputs) == {}
     inputs.append(_input("revenue", "cad", end=quarters[-1], fp="Q4"))
-    assert _guard(CAD_CO, "CAD", rows, inputs[3:]) == {}  # one currency company-wide
-    mixed = inputs[3:] + [_input("cfo", "usd", end=date(2015, 12, 31))]
-    assert _guard(CAD_CO, "CAD", rows, mixed) == {UNPROVEN: [1]}
+    # a quarter short: unproven, a non-USD reporter gets no company-wide pass
+    assert _guard(CAD_CO, "CAD", rows, inputs[3:]) == {UNPROVEN: [1]}
+
+
+def test_a_usd_reporter_with_only_us_dollar_inputs_is_proven_without_the_trace():
+    inputs = [_input("cfo", "usd"), _input("capex", "usd")]  # no prior year
+    rows = _sources((1, "fcf_growth_yoy"))
+    assert _guard(USD_CO, "USD", rows, inputs) == {}
+    inputs.append(_input("accounts_payable", "eur"))  # any other currency ends it
+    assert _guard(USD_CO, "USD", rows, inputs) == {UNPROVEN: [1]}
+
+
+def test_every_variant_of_an_input_counts():
+    """Recon FY2017: cfo is CNY, cfo_resolved a USD figure; which one the ratio read is not recorded."""
+    inputs = [
+        _input("cfo", "cny"),
+        _input("cfo_resolved", "usd"),
+        _input("capex", "usd"),
+        _input("cfo", "usd", end=date(2024, 12, 31)),
+        _input("capex", "usd", end=date(2024, 12, 31)),
+    ]
+    rows = _sources((1, "fcf_growth_yoy"))
+    assert _guard(CAD_CO, "CNY", rows, inputs) == {MIXED: [1]}
 
 
 @pytest.mark.parametrize("company,currency", [(USD_CO, "USD"), (CAD_CO, "CAD")])

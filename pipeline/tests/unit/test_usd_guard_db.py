@@ -165,12 +165,8 @@ def test_mixed_and_unproven_holds_on_the_real_schema(isolated_database_url):
             "and metric_definition_id = %s",
             (facts, usd, ids["gross_margin"]),
         )
-        # gross_margin cites two currencies; ev_ebitda's quarters cannot be traced
-        assert usd_guard.enforce(conn, usd) == 2
-        assert _values(conn, usd)["ev_ebitda"] == (
-            None,
-            usd_guard.UNPROVEN_INPUTS_REASON,
-        )
+        # only the mixed ratio: ev_ebitda's quarters cannot be traced, but every input of this USD reporter is USD
+        assert usd_guard.enforce(conn, usd) == 1
         assert _values(conn, usd)["gross_margin"] == (
             None,
             usd_guard.MIXED_INPUTS_REASON,
