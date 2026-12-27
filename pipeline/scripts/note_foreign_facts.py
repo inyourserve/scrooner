@@ -27,33 +27,34 @@ CURRENCIES = frozenset(
     "PKR PLN PYG QAR RON RUB RWF SAR SEK SGD THB TND TRY TTD TWD TZS UAH UGX UYU VND XAF XOF ZAR ZMW".split()
 )
 HEADER = ("company_id", "cik", "ticker", "currency", "facts", "hidden_as_non_usd")
-CHUNK = 5  # core.fact of 40 large companies ran past a 25 s statement cap
+CHUNK = 20
 
+# Unit ids, not a unit-name join: the (company_id, concept_id, unit_id, ...) index then drops USD facts without
+# reading the table. The join read every fact of each company and did not finish.
+UNITS_SQL = "select id, unit_name from core.unit where upper(split_part(unit_name, '/', 1)) = any(%s)"
+ANCHORS_SQL = "select id from core.concept where tag = any(%s)"
 FACTS_SQL = """
-select f.company_id, u.unit_name, count(*)
-from core.fact f
-join core.unit u on u.id = f.unit_id
-join core.concept c on c.id = f.concept_id
-where f.company_id = any(%s) and f.is_authoritative and upper(split_part(u.unit_name, '/', 1)) = any(%s)
-  and c.tag <> all(%s)
+select company_id, unit_id, count(*)
+from core.fact
+where company_id = any(%s) and unit_id = any(%s) and concept_id <> all(%s) and is_authoritative
 group by 1, 2
 """
 
 
-def _facts(conn: Any, ids: list[int], anchors: list[str], unread: list[int]) -> list:
+def _facts(
+    conn: Any, ids: list[int], units: list[int], anchors: list[int], unread: list[int]
+) -> list:
     """One batch; a batch past the statement cap is halved, and a company that still is goes to `unread`."""
     try:
         with conn.transaction():
-            return conn.execute(
-                FACTS_SQL, (ids, sorted(CURRENCIES), anchors)
-            ).fetchall()
+            return conn.execute(FACTS_SQL, (ids, units, anchors)).fetchall()
     except psycopg.errors.QueryCanceled:
         if len(ids) == 1:
             unread.append(ids[0])
             return []
         half = len(ids) // 2
-        return _facts(conn, ids[:half], anchors, unread) + _facts(
-            conn, ids[half:], anchors, unread
+        return _facts(conn, ids[:half], units, anchors, unread) + _facts(
+            conn, ids[half:], units, anchors, unread
         )
 
 
@@ -67,9 +68,14 @@ def report(
     unread = [] if unread is None else unread
     ids = sorted(set(company_ids))
     counts: dict[tuple[int, str], int] = {}
-    anchors = list(usd_guard.CORE_ANCHOR_TAGS)
+    names = dict(conn.execute(UNITS_SQL, (sorted(CURRENCIES),)).fetchall())
+    units = sorted(names)
+    tags = list(usd_guard.CORE_ANCHOR_TAGS)
+    anchors = [r[0] for r in conn.execute(ANCHORS_SQL, (tags,)).fetchall()]
     for i in range(0, len(ids), chunk):
-        for cid, unit, n in _facts(conn, ids[i : i + chunk], anchors, unread):
+        batch = ids[i : i + chunk]
+        for cid, unit_id, n in _facts(conn, batch, units, anchors, unread):
+            unit = names[unit_id]
             key = (cid, rcur.currency_of_uom(unit.split("/")[0]) or unit)
             counts[key] = counts.get(key, 0) + n
     found = sorted({cid for cid, _ in counts})

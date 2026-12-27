@@ -86,8 +86,8 @@ def test_a_batch_past_the_cap_is_split_and_the_unreadable_company_is_named():
             ids = params[0]
             if 2 in ids:
                 raise psycopg.errors.QueryCanceled()
-            return SimpleNamespace(fetchall=lambda: [(i, "eur", 1) for i in ids])
+            return SimpleNamespace(fetchall=lambda: [(i, 7, 1) for i in ids])
 
     unread: list[int] = []
-    got = script._facts(Conn(), [1, 2, 3, 4], [], unread)
+    got = script._facts(Conn(), [1, 2, 3, 4], [], [], unread)
     assert ([r[0] for r in got], unread) == ([1, 3, 4], [2])
