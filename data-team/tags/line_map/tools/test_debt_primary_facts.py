@@ -625,3 +625,10 @@ def test_a_read_loan_is_counted_once_when_the_caption_is_not_read(monkeypatch):
     monkeypatch.setattr(total_debt, 'PRINTED_CAPTION', {k: v for k, v in total_debt.PRINTED_CAPTION.items() if k[0] != f['a']})
     r = _columns('FTFT14')['2014-12-31']
     assert D(r['value']) == D('62953622'), (r['value'], r['flags'], r['parts'])
+
+
+# Advanced Oxygen: advances from the chief executive's company, non-interest bearing, payable on demand, never called a loan
+@pytest.mark.parametrize(('end', 'total'), [('2017-06-30', '252398'), ('2016-06-30', '273496')])
+def test_a_non_interest_bearing_related_party_advance_stays_out(end, total):
+    r = _columns('AOXY17')[end]
+    assert D(r['value']) == D(total) and 'related_payable' not in r['flags'] and 'unsplit' not in r['flags'], (r['value'], r['flags'])
