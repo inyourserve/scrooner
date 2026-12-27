@@ -50,6 +50,8 @@ VERDICT_SOURCES = (
 )
 
 PINNED_VERSION = "cell_proof_v21_2026-11-16"
+# 2026-12-27: re-pinned at the same floor; fsn_db.filing_currency calls convertible_currency, which is the old one-currency
+# rule that reporting_currency had before it became fail closed: the same filings are read in the same currency.
 # 2026-11-29: same floor; authority_skips sign_only (authority_copy_role v2: QCOM cf_inventory_change, DIS interest_expense); renamed_part_printed (rule component_sum_authority v3, resolver_beats_combined v5): an absent-part zero is vetoed when the column prints the line under a renamed component tag (IBM total_debt FY2019-21)
 # 2026-11-28: re-pinned at the same floor; common/authority.py reads face rows through the local FSN read cache (egress fix), same rows, no verdict change
 # 2026-11-22: re-pinned at the same floor; prove_component moved under rule component_parts (v2), no floor change
@@ -147,7 +149,8 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # 2026-12-27: re-pinned at the same floor; proof/shown.py load_map_rows / load_combined carry a map era that holds the
 # last annual period end to the later 10-Q period ends (common/era_tail, the mapper's own rule). It gives claims to the
 # quarters filed after the last 10-K; a cell inside a map era keeps its claim.
-PINNED_HASH = "da324a48fb85a300ec1cb464f6d0179fafbdf01593152ebfe196c14ba64d6176"
+# (merged with main's foreign-facts tree; hash of the merged tree)
+PINNED_HASH = "1d2f4631ac9032fce2e41b8842a087d14105bff45766c6085d9aad9c28bb7026"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "face_label_count": (

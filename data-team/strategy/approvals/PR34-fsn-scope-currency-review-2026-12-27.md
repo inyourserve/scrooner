@@ -45,3 +45,45 @@ The retirement certificate step must not reuse the regression path:
 - The loud-failure-not-crash case for a certified company ABSENT from the CSV: sticky membership makes absence possible only through retirement, so (b) is sufficient.
 
 Before any real run: check the 70 "delisted" members against SEC (status unverified), and claim a migration number for core.company.retired_at / retired_reason in doc 53.
+
+## Post-merge (a60ea2949): the hide class stays non_usd_reporting. Ruling: option (a) satisfies the condition (approver, 2026-12-27)
+
+The finding: the distinct reason `reporting_currency_unverified` and its label are produced (evidence text, metric_value.is_null_reason through usd_guard). But cell_display_state.hide_class stays `non_usd_reporting`, because the table's CHECK limits hide_class to six values.
+
+Why (a) satisfies the condition:
+- The condition was about the DISPLAYED reason. A hidden row is not displayed and carries no badge.
+- The user-facing reader that explains a missing value, screener/missing_reasons.reason_entry, maps `reporting_currency_unverified` to its own UNVERIFIED_LABEL (checked on main), not the non-USD label.
+- After the face-only fix, the affected companies (MLGO, HOLO, SJ; CHNR, SIFY and RCON once in FSN) DO print non-USD figures on their face statements, so grouping them under the non_usd_reporting class is not false. The false-reason risk for US 10-K filers (CECO, PTN) is gone.
+
+Conditions:
+1. Any new reader that explains a hidden row (an export, a coverage label shown to users, the company page if it ever lists hidden rows) uses the evidence or null reason, not the hide_class name. Add that to the display contract test.
+2. The class migration (adding `reporting_currency_unverified` to the CHECK) is a pre-launch follow-up, not a drain gate. It needs a number claimed in doc 53 and the founder's typed words to apply.
+
+Noted: a dry rebuild of MLGO, HOLO and SJ hides 71 of their 125 shown cells. 42 stay shown (share counts, not money) and 12 turn OPEN for unrelated proof reasons. It lands with the drain.
+
+## PR 36 head f3d16a4ac (approver, 2026-12-27): the certificate-step changes are MET, PASS for merge
+
+The approver read the named hunks:
+- recheck.invalidate_cells is the one withdrawal write; withdraw_certificates calls it with recheck_regression exactly as before (refactor only).
+- recheck.certified_tickers skips a ticker retired on or after its latest verdict, through the ledger. A later verdict re-includes it.
+- registry_check.RETIRED_REASON = 'company_retired', reported WITHDRAWN.
+- retirement.retire invalidates with 'company_retired' and opens its own queue row (family cert_withdrawal:company_retired). It writes no regression file and no registry row (RETIRED is removed).
+- Preparer: tests (a) and (b) present, 12 mutations caught. CI green.
+
+Explicit ruling on "valid cells without a PASS row are now withdrawn, not refused": ACCEPTED, scoped to retirement only. In retire(), every valid cell of the retiring company is invalidated whatever the registry says. A company leaving the universe must keep no valid certificate cell, and refusing would leave orphan valid cells (registry_check NOT_PASS) behind a retired company. The general certification path is unchanged: withdraw_certificates still requires its standing regression row. If this ever spreads beyond retirement, it comes back for review.
+
+Dhairya's decisions in this head are noted:
+- the 5,000 cap is soft (warns above 5,500; never drops a non-retired member);
+- the retired_at / retired_reason migration is deferred, named as the switch-on step;
+- retirement is dry-run only, and a real run is refused unless SCROONER_RETIREMENT_APPLY=1, which no workflow sets. A real run also writes core.company.status, a production write needing the founder's typed words.
+
+Required before any regenerated CSV lands: cohort.parse_ranks must accept more than 5,000 rows, because certification_count raises today and a regeneration gives 5,283. It needs a test.
+
+## PR 38 (coverage summary split by reason), head df52c93bf: PASS once Ruff format is fixed (approver, 2026-12-27)
+
+A report-only change. The hourly coverage summary groups launch counts by reason and adds the non-USD-reporter and unverified-currency columns. It fixes the merge header mismatch, and it carries the display contract test from condition 1 (preparer: mutations fail as expected). No display rows or certificate state change. Required checks pass; fix the advisory Ruff format job before merge, since it is cheap and keeps main formatted.
+
+Ruling on the reviewer and export readers (condition 1): apps/admin review (templates review/cell.html and review/company/cells.html via warehouse.py) and live_export.py read hide_class, so an unverified-currency company reads as non-USD there.
+- Reading the reason from the row's own reason field (evidence / null reason, `reporting_currency_unverified` → UNVERIFIED_LABEL) in those two places is ENOUGH. It does not block reviewers seeing those companies, and it does not wait for the CHECK migration.
+- It must land BEFORE the drain writes the MLGO, HOLO and SJ rows, because live_export is a reason code other systems read.
+- One test per reader: an unverified row shows the unverified label, and a no-USD row still shows non-USD. Each is mutation-checked.

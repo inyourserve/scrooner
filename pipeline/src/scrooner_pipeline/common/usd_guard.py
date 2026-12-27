@@ -138,7 +138,11 @@ def enforce(conn: Any, company_id: int) -> int:
               and v.metric_definition_id in (
                   select d.id from analytics.metric_definition d where d.metric_name <> all(%s))
             """,
-            (rcur.NON_USD_REASON, company_id, sorted(currency_neutral_metrics())),
+            (
+                rcur.hold_reasons(conn, [company_id])[company_id],
+                company_id,
+                sorted(currency_neutral_metrics()),
+            ),
         )
         blanked = cur.rowcount
     logger.info("usd_guard.blanked", company_id=company_id, currency=ccy, rows=blanked)

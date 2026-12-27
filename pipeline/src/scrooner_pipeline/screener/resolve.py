@@ -48,7 +48,7 @@ from scrooner_pipeline.common.sector_applicability import (
     load_bank_company_ids,
 )
 from scrooner_pipeline.common import staleness, usd_guard
-from scrooner_pipeline.common.reporting_currency import NON_USD_REASON
+from scrooner_pipeline.common import reporting_currency as rcur
 
 logger = structlog.get_logger()
 
@@ -166,11 +166,12 @@ def _suppress_non_usd(
         if mid in withheld and data["value"] is not None
     }
     non_usd = usd_guard.non_usd_companies(conn, valued)
+    reasons = rcur.hold_reasons(conn, non_usd)
     hidden = 0
     for (cid, mid), data in result.items():
         if cid in non_usd and mid in withheld and data["value"] is not None:
             data["value"] = None
-            data["is_null_reason"] = NON_USD_REASON
+            data["is_null_reason"] = reasons[cid]
             hidden += 1
     return hidden
 

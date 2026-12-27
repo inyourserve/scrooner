@@ -232,6 +232,22 @@ class Result:
     )
 
 
+# companies that left the universe (written only by orchestrator/retirement.py)
+RETIREMENT_LEDGER = "doc/data-moat/team/top1000/retired.csv"
+
+
+def certified_tickers(registry: Path, ledger: Path) -> list[str]:
+    """The tickers to re-check: dc.certified_tickers less the companies retired on or after their latest verdict. A later
+    verdict is a new one (a ticker can be reused). The registry keeps the PASS: only the approver writes it."""
+    retired = {r["ticker"]: r["retired_on"] for r in dc._read_rows(ledger)}
+    dated = {r["ticker"]: r["date"] for r in dc.latest_rows(dc._read_rows(registry))}
+    return [
+        t
+        for t in dc.certified_tickers(registry)
+        if t not in retired or dated[t] > retired[t]
+    ]
+
+
 def company_ids(summary_csv: Path, tickers: list[str]) -> dict[str, int]:
     """ticker -> core.company id from the committed coverage summary. A certified ticker not in it
     is an error (it cannot be re-checked), never a silent skip."""
@@ -351,11 +367,12 @@ def recheck(
     today: str,
     reads_dir: Path | None = None,
     root: Path = eq.ROOT,
+    ledger: Path | None = None,
 ) -> list[Result]:
     """Re-check every certified ticker. ciks: ticker -> CIK; source_for(ticker) -> fact source. The certificate JSONs
     are beside the registry (certificates/); their coverage_path is relative to root."""
     rows = {r["ticker"]: r for r in dc.latest_rows(dc._read_rows(registry))}
-    tickers = dc.certified_tickers(registry)
+    tickers = certified_tickers(registry, ledger or root / RETIREMENT_LEDGER)
     files = split_export(export_csv, tickers, work_dir)
     out: list[Result] = []
     for t in tickers:
@@ -424,6 +441,16 @@ where c.id = d.company_id and upper(c.primary_ticker) = %s and d.sample_hash = %
 """
 
 
+def invalidate_cells(cur, reason: str, selection: str, params: tuple) -> int:
+    """THE certificate withdrawal write: stamp the cells `selection` (a from/where over alias d) picks."""
+    cur.execute(
+        "update analytics.display_cell_certificate x set invalidated_at = now(), invalidated_reason = %s "
+        f"where x.id in (select d.id {selection})",
+        (reason, *params),
+    )
+    return cur.rowcount
+
+
 def withdraw_certificates(
     conn, tickers: list[str], apply: bool, root: Path = eq.ROOT
 ) -> dict[str, int]:
@@ -454,12 +481,12 @@ def withdraw_certificates(
                 )
                 params = (*key, *(list(col) for col in zip(*plan[2], strict=True)))
             if apply:
-                cur.execute(
-                    "update analytics.display_cell_certificate x set invalidated_at = now(), invalidated_reason = %s "
-                    f"where x.id in (select d.id {_VALID_CELLS}{only})",
-                    (registry_check.WITHDRAWN_REASON, *params),
+                out[t] = invalidate_cells(
+                    cur,
+                    registry_check.WITHDRAWN_REASON,
+                    f"{_VALID_CELLS}{only}",
+                    params,
                 )
-                out[t] = cur.rowcount
             else:
                 cur.execute(f"select count(*) {_VALID_CELLS}{only}", params)
                 out[t] = cur.fetchone()[0]
