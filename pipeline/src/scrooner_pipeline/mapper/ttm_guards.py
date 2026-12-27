@@ -136,8 +136,9 @@ def contiguous_ttm_window(
     With `current_end`, the most recent row must end at that quarter.
 
     Walks backwards from the newest row. A row with the same period as one
-    already taken is a duplicate: equal values are collapsed, different values
-    make the window ambiguous (never pick one).
+    already taken (dates within the slack: a 52/53-week filer's quarter is often
+    stored once from Sep 28 and once from Oct 1) is a duplicate: equal values are
+    collapsed, different values make the window ambiguous (never pick one).
     """
     ordered = sorted(rows, key=lambda r: (r.end, r.start), reverse=True)
     if not ordered:
@@ -157,7 +158,10 @@ def contiguous_ttm_window(
     for row in ordered:
         if window:
             prev = window[-1]
-            if row.start == prev.start and row.end == prev.end:
+            if (
+                abs((row.start - prev.start).days) <= ADJACENT_SLACK_DAYS
+                and abs((row.end - prev.end).days) <= ADJACENT_SLACK_DAYS
+            ):
                 if row.value != prev.value:
                     return WindowDecision(
                         False,

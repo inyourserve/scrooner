@@ -113,6 +113,17 @@ def test_53_week_year_and_16_week_quarter_are_consecutive():
     ).ok
 
 
+def test_one_quarter_stored_under_two_start_dates_is_one_quarter():
+    """52/53-week filer: the quarter to Dec 27 is stored from Sep 28 and from Oct 1."""
+    rows = _rows()
+    twin = QuarterRow(D("5"), rows[2].start - timedelta(days=3), rows[2].end, "Q4")
+    d = ttm_guards.contiguous_ttm_window([*rows, twin], date(2026, 6, 30))
+    assert d.ok and d.total == D("20")
+    other = QuarterRow(D("6"), twin.start, twin.end, "Q4")
+    d = ttm_guards.contiguous_ttm_window([*rows, other], date(2026, 6, 30))
+    assert not d.ok and d.failure == ttm_guards.WINDOW_DUPLICATE
+
+
 def test_a_fiscal_year_change_stub_is_not_a_quarter():
     stub = [
         QuarterRow(D("5"), date(2026, 5, 1), date(2026, 7, 31), "Q1"),
