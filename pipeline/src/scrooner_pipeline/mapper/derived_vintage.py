@@ -21,7 +21,8 @@ when it equals ending less beginning cash. A printed figure that includes FX (or
 figure) comes first when it ties exactly, then within one unit of the column's precision; only when no printed figure
 ties at all a built-up one (the line plus an FX figure) that ties exactly. A line before FX beside a nonzero FX figure is
 never the change: line plus FX is, within one unit (the line alone only when it ties exactly and no sum with FX ties).
-The excluding-FX element is such a line, and the generic element when it equals its column's sections. A sum of sections
+The excluding-FX element is such a line, and the generic element when it equals its column's sections, unless the
+line is the sections plus the FX figure and ties the roll (filer's element wrong). A sum of sections
 is built up: exact only.
 One element holding several figures in one column (same filing, period): the figure a resolver face line states, else the
 one the latest filing holding that element states alone, else none: a cell that needs it is held
@@ -354,7 +355,7 @@ def _proofs(
     figure (one element, or all of them: continuing and discontinued) exactly. A line before FX beside a nonzero FX
     figure (the excluding-FX element; the generic element when it equals the column's sections): the line plus the FX
     figure, within rounding; the line stands alone only when it ties exactly and no sum with FX ties, so the FX is
-    already inside it."""
+    already inside it. A line that equals the sections plus the FX figure and ties the roll includes FX."""
     fx = [v for t, (v, _, _) in sorted(column.items()) if t.startswith(FX_PREFIX) and v]
     if len(fx) > 1:
         fx.append(sum(fx, Decimal(0)))
@@ -380,8 +381,17 @@ def _proofs(
     for tag in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS:
         if tag not in column or (line := column[tag][0]) is None:
             continue
-        before_fx = bool(fx) and (
-            tag in EXCLUDING_FX_TAGS or (tag == _CASH and line == sections)
+        # a line that is the sections plus the FX figure and ties the roll holds the FX, whatever its element says
+        holds_fx = (
+            sections is not None
+            and line != sections
+            and line - sections in fx
+            and line in rolls
+        )
+        before_fx = (
+            bool(fx)
+            and not holds_fx
+            and (tag in EXCLUDING_FX_TAGS or (tag == _CASH and line == sections))
         )
         summed_fx = [
             p

@@ -1060,6 +1060,21 @@ def test_a_line_before_fx_is_never_served_alone_beside_an_fx_figure(lines, begin
     assert _gate(lines, begin, end_cash, summed) == (D(want), None)
 
 
+def test_an_excluding_element_that_is_the_sections_plus_fx_includes_fx():
+    """RMR FY2017, 0001644378-19-000036 R6 (thousands): sections 42,808, FX (1), the excluding-named line 42,807,
+    cash 65,833 to 108,640."""
+    lines = [(_EXCL_R, 42807000), (_FX_R, -1000), (TOT['cfo'], 125936000), (TOT['cash_flow_investing'], -12829000),
+             (TOT['cash_flow_financing'], -70299000)]
+    assert _gate(lines, 65833000, 108640000, 42808000) == (D(42807000), None)
+
+
+def test_sections_plus_fx_does_not_move_the_fx_into_a_line_that_does_not_tie_the_roll():
+    """A before-FX line (99) that is the sections (100) plus FX (1) by rounding only: the roll is (98), line plus FX."""
+    lines = [(_EXCL_R, 99000000), (_FX_R, -1000000), (TOT['cfo'], 100000000), (TOT['cash_flow_investing'], 0),
+             (TOT['cash_flow_financing'], 0)]
+    assert _gate(lines, 100000000, 198000000, 100000000) == (D(98000000), None)
+
+
 def test_a_line_before_fx_that_only_rounds_to_the_roll_does_not_stand_alone():
     """(137) before FX (5), roll (138): line plus FX is (142), and the line by itself only rounds to the roll."""
     assert _gate([(_EXCL_R, -137000000), (_FX_R, -5000000)], 198000000, 60000000, -137000000) == _UNTIED
