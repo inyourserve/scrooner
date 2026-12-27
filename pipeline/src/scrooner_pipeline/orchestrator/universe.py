@@ -3,11 +3,12 @@
 periodic reports. Counting only 10-K and 10-Q left every 20-F and 40-F filer at zero, so it was never ranked at all.
 
 Membership is STICKY (ruling 2026-12-27): every member of the previous file stays, whatever its market cap or filing count
-today, unless it is in the retirement ledger (orchestrator/retirement.py, the one way out). The size limit applies to
-newcomers only: they take the slots retirements free. A member without a market cap today is ordered by its last known one.
+today, unless it is in the retirement ledger (orchestrator/retirement.py, the one way out). The size cap is SOFT
+(2026-12-27): the list grows and an add is never blocked; above WARN_SIZE rows the generator warns. A member without a
+market cap today is ordered by its last known one.
 
 Order: (1) the ranked rows of shards.csv; (2) companies with a market_cap value that are in fsn.company_load or have a periodic
-report since 2015, largest first; (3) everyone else with a periodic report since 2015, most reports first; cut at 5,000.
+report since 2015, largest first; (3) everyone else with a periodic report since 2015, most reports first.
 `excluded` and `flags` are carried over from the previous file: both hold decisions made by hand since it was built.
 
 6-K is NOT counted: core.filing holds no 6-K row, so a 6-K with financial statements cannot be told from any other.
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import csv
 import re
+import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
@@ -26,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 
-SIZE = 5000
+WARN_SIZE = 5500  # a warning, never a cut
 SINCE = "2015-01-01"
 PERIODIC_REPORTS = ("10-K", "10-KT", "10-Q", "10-QT", "20-F", "40-F")
 HEADER = "rank,company_id,cik,ticker,name,rank_basis,mcap_bn,excluded,flags".split(",")
@@ -63,11 +65,10 @@ def rank_universe(
     report_counts: Mapping[int, int],
     loaded: Iterable[int],
     previous: Iterable[Mapping[str, str]] = (),
-    size: int = SIZE,
     retired: Iterable[int] = (),
 ) -> list[dict[str, Any]]:
     """Pure. market_caps: company_id -> (latest market cap, its period end). Returns every non-retired member of
-    `previous`, plus newcomers up to `size` rows in all."""
+    `previous`, plus every eligible newcomer."""
     gone = set(retired)
     before = {
         int(r["company_id"]): r for r in previous if int(r["company_id"]) not in gone
@@ -143,11 +144,7 @@ def rank_universe(
         ),
         key=lambda c: (-report_counts.get(c, 0), c),
     )
-    free = max(0, size - len(used | set(before)))
-    let_in = set([c for c in capped + tail if c not in before][:free])
     for cid in capped + tail:
-        if cid not in before and cid not in let_in:
-            continue
         old = before.get(cid, {})
         c = companies.get(cid) or Company(
             cid, old.get("cik", ""), old.get("ticker", ""), old.get("name", "")
@@ -245,6 +242,11 @@ def main(argv: list[str] | None = None) -> None:
         w.writeheader()
         w.writerows(rows)
     print(f"{len(rows)} rows -> {a.out}")
+    if len(rows) > WARN_SIZE:
+        print(
+            f"WARNING: the list has {len(rows)} rows, above {WARN_SIZE}",
+            file=sys.stderr,
+        )
 
 
 if __name__ == "__main__":

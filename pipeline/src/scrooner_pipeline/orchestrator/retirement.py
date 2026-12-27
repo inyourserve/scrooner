@@ -4,28 +4,31 @@ a missing market cap never does. A company is eligible when it is no longer an a
 periodic report for 15 months. A raw Form 15 or Form 25 is not used (each also covers single debt or preferred classes),
 and nothing stored says a company was acquired.
 
-`retire` does, for one company: (a) withdraws its certificate with certification/recheck.withdraw_certificates and records
-the registry verdict RETIRED, so the weekly re-check no longer exports it; (b) closes its queued work items and open dead
-letters (planner.retire_excluded); (c) sets core.company.status, the only inactive marker there is, writes the retirement
-ledger beside the rank source and marks its row `excluded`. No served row is deleted or blanked.
+`retire` does, for one company: (a) withdraws every valid certificate cell as `company_retired` (not a regression: no
+regression file) and opens the CERT_WITHDRAWAL queue row `cert_withdrawal:company_retired`, which cites the ledger row;
+(b) closes its queued work items and open dead letters (planner.retire_excluded); (c) sets core.company.status, the only
+inactive marker there is, writes the retirement ledger beside the rank source and marks its row `excluded`. The registry
+is not written (it holds the approver's verdicts): the weekly re-check skips the company through the ledger. No served row
+is deleted or blanked.
+
+DRY RUN ONLY until after launch: a real run is refused unless SCROONER_RETIREMENT_APPLY=1, which nothing sets. The
+migration adding core.company retired_at / retired_reason is the step that turns retirement on.
 
   python -m scrooner_pipeline.orchestrator.retirement                      # list who is eligible (read-only)
   python -m scrooner_pipeline.orchestrator.retirement --cik 0000000000     # what retiring them would do (writes nothing)
-  ... --cik 0000000000 --apply --approver NAME    # PRODUCTION WRITE: needs the founder's typed words; in no workflow
+  ... --cik 0000000000 --apply --approver NAME    # PRODUCTION WRITE: founder's typed words + the switch
 """
 
 from __future__ import annotations
 
 import csv
-import shutil
-import tempfile
+import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import exception_queue as eq
 from scrooner_pipeline.certification import recheck as rc
 from scrooner_pipeline.certification import registry_check
@@ -34,7 +37,9 @@ from . import planner
 from .universe import read_csv, retired_ids
 
 RANK_SOURCE = "doc/data-moat/team/top1000/universe_5000.csv"
-LEDGER = "doc/data-moat/team/top1000/retired.csv"
+LEDGER = rc.RETIREMENT_LEDGER
+APPLY_SWITCH = "SCROONER_RETIREMENT_APPLY"
+JUDGE = "retirement_v1"
 LEDGER_HEADER = "company_id,cik,ticker,reason,evidence,retired_on,approver".split(",")
 QUIET_MONTHS = 15
 # an amendment is a filing too: a company that still amends is left in (membership errs towards staying)
@@ -119,48 +124,38 @@ def eligible(
         ).fetchall():
             found = verdict(status, status_as_of, latest.get(cid), as_of)
             if found:
-                tk = (who[cid].get("ticker") or ticker or "").strip().upper()
+                # primary_ticker first: the registry and the certificates are keyed by it
+                tk = (ticker or who[cid].get("ticker") or "").strip().upper()
                 out.append(Candidate(cid, cik, tk, *found))
     return out
 
 
-def _withdraw(
-    conn: Any, c: Candidate, sha: str, as_of: date, apply: bool, root: Path
-) -> int:
-    """Certification withdrawal through the existing function, which reads a regression file for the ticker: write one in
-    its format (scope company) and call it. Dry run: on a copy of the approvals files. Commits (apply) or rolls back."""
-    with tempfile.TemporaryDirectory() as tmp:
-        base = root if apply else Path(tmp)
-        if not apply:
-            (base / eq.REGISTRY).parent.mkdir(parents=True)
-            shutil.copy(root / eq.REGISTRY, base / eq.REGISTRY)
-            if (root / eq.REGRESSIONS).is_dir():
-                shutil.copytree(root / eq.REGRESSIONS, base / eq.REGRESSIONS)
-        entry = base / eq.REGRESSIONS / f"{c.ticker}-{as_of.isoformat()}.md"
-        if entry.exists():
-            raise Refused(f"{entry.name} already exists: retry on another day")
-        entry.parent.mkdir(parents=True, exist_ok=True)
-        entry.write_text(
-            "\n".join(
-                [
-                    f"# Certificate withdrawn: {c.ticker} retired, {as_of}",
-                    "",
-                    f"Written by orchestrator/retirement.py, not by the weekly re-check: {c.evidence}.",
-                    "",
-                    f"- certified coverage sha256: `{sha}`",
-                    "- current coverage sha256: `none (company retired)`",
-                    "- withdrawal scope: `company`",
-                    f"- withdrawal reason: `company_retired` ({c.reason})",
-                    "",
-                ]
-            ),
-            encoding="utf-8",
-        )
-        try:
-            return rc.withdraw_certificates(conn, [c.ticker], apply, base)[c.ticker]
-        except BaseException:
-            entry.unlink(missing_ok=True)
-            raise
+def _switched_off() -> str | None:
+    if os.environ.get(APPLY_SWITCH) == "1":
+        return None
+    return f"retirement is dry-run only: a real run needs {APPLY_SWITCH}=1 (not before launch)"
+
+
+def _queue_row(
+    c: Candidate, company_id: int, cells: int, sha: str, as_of: date
+) -> eq.Row:
+    cited = f"{LEDGER}#company_id={company_id}"
+    return eq.Row(
+        idempotency_key=f"CERT_WITHDRAWAL|{c.ticker}|{registry_check.RETIRED_REASON}|{sha}",
+        kind="CENSUS_FAIL",
+        cell_key=f"{c.ticker}|{registry_check.RETIRED_REASON}",
+        root_cause_family=f"cert_withdrawal:{registry_check.RETIRED_REASON}",
+        cells_affected=cells,
+        owner_lane="approver",
+        ticker=c.ticker,
+        cik=c.cik,
+        company_id=company_id,
+        detail=f"company retired {as_of} ({c.reason}: {c.evidence}): {cells} certified cell(s) withdrawn; ledger {cited}",
+        source_sha=sha,
+        source_path=LEDGER,
+        evidence_locator=cited,
+        judge_version=JUDGE,
+    )
 
 
 def _mark_rank_row(path: Path, company_id: int, note: str) -> None:
@@ -189,7 +184,9 @@ def retire(
     approver: str = "",
 ) -> dict[str, Any]:
     """Retire one member, or (apply False) say what that would do. `conn` must not be autocommit: the database part is one
-    transaction. Files (regression entry, registry, ledger, rank row) are written for the caller to commit."""
+    transaction. Files (ledger, rank row) are written for the caller to commit."""
+    if apply and (off := _switched_off()):
+        raise Refused(off)
     if apply and not approver.strip():
         raise Refused("--apply needs --approver")
     if conn.autocommit:
@@ -205,18 +202,6 @@ def retire(
         )
     c = found[0]
     reason = f"retired: {c.reason} ({c.evidence})"
-
-    registry = root / eq.REGISTRY
-    row = registry_check.latest_registry(dc._read_rows(registry)).get(c.ticker)
-    certified = bool(row) and row["verdict"].strip().upper() == "PASS"
-    valid = conn.execute(
-        "select count(*) from analytics.display_cell_certificate where company_id = %s and invalidated_at is null",
-        (company_id,),
-    ).fetchone()[0]
-    if valid and not certified:
-        raise Refused(
-            f"{c.ticker}: {valid} valid certificate cells but no PASS registry row: withdraw_certificates needs one"
-        )
     counts = {
         status: n
         for status, n in conn.execute(
@@ -235,7 +220,6 @@ def retire(
         "company_id": company_id,
         "ticker": c.ticker,
         "reason": reason,
-        "certified": certified,
         "work_items_closed": sum(counts.values()),
         "dead_letters_resolved": letters,
         "company_status": new_status,
@@ -249,17 +233,21 @@ def retire(
                 "update core.company set status = %s, status_as_of = %s, status_reason = %s where id = %s",
                 (new_status, as_of, reason[:200], company_id),
             )
-        if (
-            certified
-        ):  # last: it ends the transaction (commit, or rollback in a dry run)
-            report["certificate_cells_withdrawn"] = _withdraw(
-                conn,
-                c,
-                row["coverage_sha256"].strip(),
-                as_of,
-                apply,
-                root,
+        with conn.cursor() as cur:
+            newest = cur.execute(
+                "select sample_hash from analytics.display_cell_certificate where company_id = %s"
+                " and invalidated_at is null order by certified_at desc, id desc limit 1",
+                (company_id,),
+            ).fetchone()
+            cells = rc.invalidate_cells(
+                cur,
+                registry_check.RETIRED_REASON,
+                "from analytics.display_cell_certificate d where d.company_id = %s and d.invalidated_at is null",
+                (company_id,),
             )
+        report["certificate_cells_withdrawn"] = cells
+        if cells:  # load ends the transaction: commit, or rollback in a dry run
+            eq.load(conn, [_queue_row(c, company_id, cells, newest[0], as_of)], apply)
         elif apply:
             conn.commit()
         else:
@@ -268,16 +256,6 @@ def retire(
         conn.rollback()
         raise
     if apply:
-        if certified:
-            dc.record_verdict(
-                registry,
-                {
-                    **row,
-                    "date": as_of.isoformat(),
-                    "verdict": "RETIRED",
-                    "approver": approver,
-                },
-            )
         fresh = not ledger.exists()
         with ledger.open("a", newline="", encoding="utf-8") as fh:
             w = csv.DictWriter(fh, LEDGER_HEADER, lineterminator="\n")
@@ -326,6 +304,8 @@ def main(argv: list[str] | None = None) -> None:
     a = ap.parse_args(argv)
     if a.apply and not a.cik:
         ap.error("--apply needs --cik: there is no bulk retirement")
+    if a.apply and (off := _switched_off()):
+        ap.error(off)
     with get_connection() as conn:
         conn.execute("set statement_timeout = '25s'")
         if not a.apply:

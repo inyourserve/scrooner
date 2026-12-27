@@ -9,7 +9,8 @@ Mismatch kinds:
   NOT_PASS         valid DB certificate, but the latest registry row is not PASS (FAIL / withdrawn)
   NO_REGISTRY      valid DB certificate, no registry row at all
   NOT_LOADED       latest registry row is PASS, but no valid DB certificate
-  WITHDRAWN        NOT_LOADED because the weekly re-check withdrew that certificate (recheck.withdraw_certificates).
+  WITHDRAWN        NOT_LOADED because the weekly re-check withdrew that certificate (recheck.withdraw_certificates), or
+                   because the company was retired (orchestrator/retirement.py).
                    Reported, never a failure and never reloaded: the approver records the next verdict
   STALE_CELLS      a valid certificate cell whose analytics.display_cell_certificate_status is stale_display or stale_accession,
                    or whose live served value differs from its certified shown_value (stale_value; the view has no value branch)
@@ -40,11 +41,12 @@ group by 1
 
 # invalidated_reason of a certificate the weekly re-check withdrew (recheck.withdraw_certificates)
 WITHDRAWN_REASON = "recheck_regression"
+RETIRED_REASON = "company_retired"  # orchestrator/retirement.py
 WITHDRAWN_SQL = """
 select distinct upper(c.primary_ticker), d.sample_hash
 from analytics.display_cell_certificate d
 join core.company c on c.id = d.company_id
-where d.invalidated_reason = %s
+where d.invalidated_reason = any(%s)
 """
 
 # Statuses of analytics.display_cell_certificate_status that mean "certified cell no longer matches the live display".
@@ -211,10 +213,10 @@ def read_db(conn, rollback: bool = True) -> dict[str, list[str]]:
 
 
 def read_withdrawn(conn, rollback: bool = True) -> set[tuple[str, str]]:
-    """(ticker, sample_hash) of every certificate the weekly re-check withdrew."""
+    """(ticker, sample_hash) of every certificate withdrawn by the weekly re-check or by a retirement."""
     with conn.cursor() as cur:
         cur.execute("set local statement_timeout = 60000")
-        cur.execute(WITHDRAWN_SQL, (WITHDRAWN_REASON,))
+        cur.execute(WITHDRAWN_SQL, ([WITHDRAWN_REASON, RETIRED_REASON],))
         res = {(t, h) for t, h in cur.fetchall()}
     if rollback:
         conn.rollback()

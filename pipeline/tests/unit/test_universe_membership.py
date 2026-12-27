@@ -2,6 +2,9 @@
 
 import csv
 import hashlib
+import os
+import subprocess
+import sys
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -9,8 +12,8 @@ from pathlib import Path
 import psycopg
 import pytest
 from scrooner_pipeline.certification import display_cert as dc
+from scrooner_pipeline.certification import recheck as rc
 from scrooner_pipeline.certification import registry_check
-from scrooner_pipeline.mapper import top100_coverage as t100
 from scrooner_pipeline.orchestrator import retirement, universe
 
 TODAY = date(2026, 12, 27)
@@ -22,9 +25,9 @@ def prev(cid, mcap="1.000", excluded=""):
             "mcap_bn": mcap, "excluded": excluded, "flags": ""}  # fmt: skip
 
 
-def rank(previous, caps=None, counts=None, companies=CO, size=5000, retired=()):
+def rank(previous, caps=None, counts=None, companies=CO, retired=()):
     return universe.rank_universe(
-        [], companies, caps or {}, counts or {}, [], previous, size, retired
+        [], companies, caps or {}, counts or {}, [], previous, retired
     )
 
 
@@ -34,22 +37,45 @@ def test_a_member_without_a_market_cap_keeps_membership_and_place():
         [prev(1, "5.000"), prev(2, "")],
         caps={3: (Decimal(10**9), TODAY)},
         counts={3: 40, 4: 30},
-        size=2,
     )
-    assert [r["company_id"] for r in rows] == [1, 2]
+    assert [r["company_id"] for r in rows] == [1, 3, 4, 2]  # 2 stays, last
     assert rows[0]["mcap_bn"] == "5.000"  # its last known one, so it keeps its place
     assert "previous one kept" in rows[0]["rank_basis"]
 
 
-def test_newcomers_take_only_the_free_slots_and_a_retired_company_stays_out():
-    previous = [prev(1), prev(2)]
-    caps = {i: (Decimal(i * 10**9), TODAY) for i in (1, 2, 3, 4)}
-    counts = {i: 1 for i in caps}
-    full = rank(previous, caps, counts, size=2)
-    assert {r["company_id"] for r in full} == {1, 2}
-    freed = rank(previous, caps, counts, size=2, retired={2})
-    assert {r["company_id"] for r in freed} == {1, 4}
-    assert universe.dropped_members(previous, freed, {2}) == []
+def test_a_newcomer_is_added_beyond_five_thousand_and_a_retired_company_stays_out():
+    previous = [prev(i) for i in range(1, 5001)]
+    rows = rank(
+        previous,
+        counts={5001: 1},
+        companies={5001: universe.Company(5001, "c", "NEW", "New")},
+    )
+    assert len(rows) == 5001 and rows[-1]["company_id"] == 5001
+    assert universe.dropped_members(previous, rows, set()) == []
+    assert [r["company_id"] for r in rank([prev(1), prev(2)], retired={2})] == [1]
+
+
+@pytest.mark.parametrize("size,warns", [(5500, False), (5501, True)])
+def test_the_generator_warns_above_the_soft_cap_and_still_writes(
+    monkeypatch, tmp_path, capsys, size, warns
+):
+    companies = {
+        i: universe.Company(i, f"c{i}", f"T{i}", "x") for i in range(1, size + 1)
+    }
+    inputs = {
+        "companies": companies,
+        "market_caps": {},
+        "report_counts": dict.fromkeys(companies, 1),
+        "loaded": [],
+    }
+    args = generator(monkeypatch, tmp_path, inputs)
+    universe.main(args)
+    got = capsys.readouterr()
+    assert (
+        len(universe.read_csv(tmp_path / "out.csv")) == size
+        and f"{size} rows" in got.out
+    )
+    assert ("WARNING" in got.err) is warns
 
 
 def test_a_member_gone_from_the_company_master_is_carried():
@@ -57,7 +83,8 @@ def test_a_member_gone_from_the_company_master_is_carried():
     assert [(r["company_id"], r["ticker"]) for r in rows] == [(9, "T9")]
 
 
-def test_the_generator_refuses_to_drop_a_member(monkeypatch, tmp_path):
+def generator(monkeypatch, tmp_path, inputs):
+    """universe.main's arguments, with previous members 1 and 2, no database and no shards."""
     for name, rows in (("previous", [prev(1), prev(2)]), ("shards", [])):
         with (tmp_path / f"{name}.csv").open("w", newline="") as fh:
             w = csv.DictWriter(fh, ["rank", *prev(1)])
@@ -77,18 +104,22 @@ def test_the_generator_refuses_to_drop_a_member(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "scrooner_pipeline.db.connection.get_connection", lambda: Conn()
     )
-    monkeypatch.setattr(universe, "read_inputs", lambda conn: {})
+    monkeypatch.setattr(universe, "read_inputs", lambda conn: inputs)
+    args = ["--out", str(tmp_path / "out.csv"), "--retired", str(tmp_path / "none.csv")]
+    args += ["--shards", str(tmp_path / "shards.csv")]
+    return [*args, "--previous", str(tmp_path / "previous.csv")]
+
+
+def test_the_generator_refuses_to_drop_a_member(monkeypatch, tmp_path):
+    args = generator(monkeypatch, tmp_path, {})
     monkeypatch.setattr(
         universe, "rank_universe", lambda *a, **k: [{"company_id": 1}]
     )  # whatever the ranking does, the file must not lose T2
-    out = tmp_path / "out.csv"
-    args = ["--out", str(out), "--retired", str(tmp_path / "none.csv")]
-    args += ["--shards", str(tmp_path / "shards.csv")]
     with pytest.raises(SystemExit) as stop:
-        universe.main([*args, "--previous", str(tmp_path / "previous.csv")])
-    assert "T2 (2)" in str(stop.value) and not out.exists()
+        universe.main(args)
+    assert "T2 (2)" in str(stop.value) and not (tmp_path / "out.csv").exists()
     with pytest.raises(SystemExit, match="not found"):
-        universe.main([*args, "--previous", str(tmp_path / "absent.csv")])
+        universe.main([*args[:-1], str(tmp_path / "absent.csv")])
 
 
 @pytest.mark.parametrize(
@@ -180,17 +211,25 @@ def state(conn, ids):
     return got
 
 
-def recheck_export_accepts_the_certified(root, registry, leaver_id) -> None:
-    """What certified-recheck-weekly.yml does: export the ids of the certified companies from the rank source, here the one
-    regenerated without the retired company."""
-    ids = [leaver_id] if "LEAVER" in dc.certified_tickers(registry) else []
-    ranks = root / "regenerated.csv"
-    rows = [r for r in universe.read_csv(root / retirement.RANK_SOURCE) if r["ticker"] == "LIVE"]  # fmt: skip
-    with ranks.open("w", newline="") as fh:
-        w = csv.DictWriter(fh, list(rows[0]))
-        w.writeheader()
-        w.writerows(rows)
-    t100.select_companies(t100.universe(ranks, company_ids=ids), ids or None)
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "recheck_certified.py"
+
+
+def weekly(root, registry, *extra):
+    """recheck_certified.py as certified-recheck-weekly.yml runs it. The summary has no row for LEAVER: it is what a list
+    regenerated without the retired company gives."""
+    summary = root / "summary.csv"
+    summary.write_text("ticker,company_id\nLIVE,1\n")
+    args = [sys.executable, str(SCRIPT), "--registry", str(registry), "--summary", str(summary),
+            "--ledger", str(root / retirement.LEDGER), *extra]  # fmt: skip
+    env = {**os.environ, "SEC_USER_AGENT": "x", "SUPABASE_URL": "http://x", "SUPABASE_SERVICE_ROLE_KEY": "x",
+           "DATABASE_URL": "postgresql://unused@127.0.0.1:9/unused"}  # fmt: skip
+    return subprocess.run(args, capture_output=True, text=True, env=env, timeout=120)
+
+
+def rows(conn, sql):
+    got = conn.execute(sql).fetchall()
+    conn.rollback()
+    return got
 
 
 def test_a_dry_run_says_what_and_writes_nothing(world):
@@ -198,7 +237,7 @@ def test_a_dry_run_says_what_and_writes_nothing(world):
     before = (state(conn, ids), registry.read_text())
     ranks = (root / retirement.RANK_SOURCE).read_text()
     out = retirement.retire(conn, ids["LEAVER"], as_of=TODAY, root=root)
-    assert (out["certified"], out["certificate_cells_withdrawn"]) == (True, 1)
+    assert out["certificate_cells_withdrawn"] == 1
     assert (out["work_items_closed"], out["company_status"]) == (1, "stale")
     assert (state(conn, ids), registry.read_text()) == before
     assert (root / retirement.RANK_SOURCE).read_text() == ranks
@@ -207,21 +246,41 @@ def test_a_dry_run_says_what_and_writes_nothing(world):
     assert conn.execute("select count(*) from ops.exception_queue").fetchone()[0] == 0
 
 
-def test_retirement_is_one_step_and_the_recheck_survives_it(world):
+def test_retiring_a_certified_company_is_not_a_regression(world, monkeypatch):
     conn, root, ids, registry = world
-    with pytest.raises(SystemExit, match="not in"):  # a certified leaver, today
-        recheck_export_accepts_the_certified(root, registry, ids["LEAVER"])
+    monkeypatch.setenv(retirement.APPLY_SWITCH, "1")
+    before = registry.read_text()
+    history = dc.history_path(registry).read_text()
     retirement.retire(
         conn, ids["LEAVER"], as_of=TODAY, root=root, apply=True, approver="Founder"
     )
-    recheck_export_accepts_the_certified(root, registry, ids["LEAVER"])
     got = state(conn, ids)
     assert (got["cells"], got["company"]) == (0, "stale")
     assert got["work"][0] in ("refused", "dead")  # planner.closed_status
     assert "retired: no_periodic_report" in got["work"][1]
-    assert dc.certified_tickers(registry) == []
-    assert dc.registry_problems(registry) == []
-    assert registry_check.check(conn, registry, with_stale=False) == []
+    assert rows(
+        conn, "select invalidated_reason from analytics.display_cell_certificate"
+    ) == [("company_retired",)]
+    [(kind, family, lane, cells, locator)] = rows(
+        conn,
+        "select kind, root_cause_family, owner_lane, cells_affected, evidence_locator from ops.exception_queue",
+    )
+    assert (kind, family, lane, cells) == (
+        "CENSUS_FAIL",
+        "cert_withdrawal:company_retired",
+        "approver",
+        1,
+    )
+    assert locator == f"{retirement.LEDGER}#company_id={ids['LEAVER']}"
+    assert not (registry.parent / "regressions").exists()
+    assert (registry.read_text(), dc.history_path(registry).read_text()) == (
+        before,
+        history,
+    )
+    kinds = [
+        (t, k) for t, k, _ in registry_check.check(conn, registry, with_stale=False)
+    ]
+    assert kinds == [("LEAVER", "WITHDRAWN")]
     assert universe.retired_ids(root / retirement.LEDGER) == {ids["LEAVER"]}
     marked = universe.read_csv(root / retirement.RANK_SOURCE)[1]["excluded"]
     assert marked == "retired: no_periodic_report 2026-12-27"
@@ -229,7 +288,63 @@ def test_retirement_is_one_step_and_the_recheck_survives_it(world):
         retirement.retire(conn, ids["LEAVER"], as_of=TODAY, root=root)
 
 
-def test_an_active_filer_cannot_be_retired_and_apply_needs_a_name(world):
+def test_the_weekly_recheck_skips_a_retired_company(world, monkeypatch, tmp_path):
+    conn, root, ids, registry = world
+    crash = weekly(
+        root, registry, "--list-ids"
+    )  # a certified company absent from the list, not retired
+    assert crash.returncode != 0 and "LEAVER" in crash.stderr
+    monkeypatch.setenv(retirement.APPLY_SWITCH, "1")
+    retirement.retire(
+        conn, ids["LEAVER"], as_of=TODAY, root=root, apply=True, approver="Founder"
+    )
+    listed = weekly(root, registry, "--list-ids")
+    assert (listed.returncode, listed.stdout.strip()) == (0, ""), listed.stderr
+    export = root / "export.csv"
+    export.write_text("ticker,data_point\n")
+    run = weekly(root, registry, "--coverage", str(export), "--live")
+    assert run.returncode == 0 and "nothing to re-check" in run.stdout, run.stderr
+    out = rc.recheck(registry, export, {}, lambda _t: None, tmp_path / "work", tmp_path / "reg", "2026-12-28",
+                     root=root)  # fmt: skip
+    assert out == [] and not (tmp_path / "reg").exists()
+    # a verdict recorded after the retirement is a new one (the ticker can be another company's by then)
+    row = dc._read_rows(registry)[0]
+    dc.record_verdict(registry, {**row, "date": "2027-03-01"})
+    assert rc.certified_tickers(registry, root / retirement.LEDGER) == ["LEAVER"]
+
+
+def test_a_real_run_is_refused_unless_the_switch_is_set(world, monkeypatch):
+    conn, root, ids, _ = world
+    monkeypatch.delenv(retirement.APPLY_SWITCH, raising=False)
+    with pytest.raises(retirement.Refused, match="dry-run only"):
+        retirement.retire(
+            conn, ids["LEAVER"], as_of=TODAY, root=root, apply=True, approver="Founder"
+        )
+
+    def no_connection():
+        raise AssertionError("refused before any connection")
+
+    monkeypatch.setattr("scrooner_pipeline.db.connection.get_connection", no_connection)
+    argv = [
+        "--cik",
+        "0000000002",
+        "--apply",
+        "--approver",
+        "Founder",
+        "--root",
+        str(root),
+    ]
+    for value in (None, "0", "true"):
+        if value:
+            monkeypatch.setenv(retirement.APPLY_SWITCH, value)
+        with pytest.raises(SystemExit) as stop:
+            retirement.main(argv)
+        assert stop.value.code == 2
+    assert not (root / retirement.LEDGER).exists()
+
+
+def test_an_active_filer_cannot_be_retired_and_apply_needs_a_name(world, monkeypatch):
+    monkeypatch.setenv(retirement.APPLY_SWITCH, "1")
     conn, root, ids, _ = world
     with pytest.raises(retirement.Refused, match="active filer"):
         retirement.retire(conn, ids["LIVE"], as_of=TODAY, root=root)
@@ -244,10 +359,13 @@ def test_a_stalled_ingest_retires_nobody(world):
         retirement.eligible(conn, [{"company_id": str(ids["LIVE"])}], date(2029, 1, 1))
 
 
-def test_no_workflow_runs_it():
-    flows = Path(__file__).resolve().parents[3] / ".github" / "workflows"
-    assert not [
-        p.name
-        for p in flows.glob("*.yml")
-        if "orchestrator.retirement" in p.read_text()
-    ]
+def test_no_workflow_or_script_runs_it_or_sets_the_switch():
+    repo = Path(__file__).resolve().parents[3]
+    files = [*(repo / ".github").rglob("*.y*ml"), *(repo / "scripts").rglob("*.sh")]
+    assert files
+    for p in files:
+        text = p.read_text()
+        assert (
+            "orchestrator.retirement" not in text
+            and retirement.APPLY_SWITCH not in text
+        ), p.name
