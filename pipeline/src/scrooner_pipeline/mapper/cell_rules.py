@@ -21,6 +21,7 @@ from typing import Any, Callable, Iterable
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import tag_equivalence as teq
 from scrooner_pipeline.common import reporting_currency as rcur
+from scrooner_pipeline.common import usd_guard
 from scrooner_pipeline.common.print_rules import CAPEX_NET_OF_DISPOSALS
 from scrooner_pipeline.metrics.registry import (  # noqa: F401 (the resolver reads them here)
     COMBINED_INTEREST_BADGE,
@@ -77,18 +78,6 @@ def foreign_columns(
     return {ref for ref, line, c in cols if line in have and c not in (None, reporting)}
 
 
-def company_currencies(conn, company_ids: Iterable[int]) -> dict[int, str]:
-    """company_id -> reporting currency (common/reporting_currency): a non-USD reporter keeps its own, everyone else is
-    USD. A company with no anchor in the FSN store is read from its core.fact anchors."""
-    ids = sorted(set(company_ids))
-    in_fsn = rcur.reporting_currencies(conn, ids, with_units=True)
-    found = dict(rcur.reporting_currencies(conn, [i for i in ids if i in in_fsn]))
-    found.update(
-        rcur.core_reporting_currencies(conn, [i for i in ids if i not in in_fsn])
-    )
-    return {i: found.get(i) or "USD" for i in ids}
-
-
 def foreign_column_ids(
     conn,
     company_ids: Iterable[int] | None = None,
@@ -118,9 +107,13 @@ def foreign_column_ids(
     }
     if not dual:
         return []
-    currency = company_currencies(conn, dual)
+    currency = usd_guard.non_usd_companies(
+        conn, dual
+    )  # a non-USD reporter keeps its own currency, everyone else USD
     return sorted(
-        i for c, cols in dual.items() for i in foreign_columns(cols, currency[c])
+        i
+        for c, cols in dual.items()
+        for i in foreign_columns(cols, currency.get(c, "USD"))
     )
 
 

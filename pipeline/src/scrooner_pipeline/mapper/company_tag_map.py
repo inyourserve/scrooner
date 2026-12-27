@@ -43,32 +43,30 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
-
 from typing import Any
 
 import psycopg
 import structlog
 
-from scrooner_pipeline.common.company_filings import HAS_FACT, core_filings_cte
+from scrooner_pipeline.common import company_rules, instance_facts, usd_guard
 from scrooner_pipeline.common.authority import (
     FaceIndex,
-    face_column_eligible,
     absent_part_is_zero,
+    face_column_eligible,
+    latest_complete_filing,
     load_calc_parents,
     load_calc_ties,
     load_face_indexes,
-    latest_complete_filing,
 )
-from scrooner_pipeline.common import instance_facts
-from scrooner_pipeline.mapper.print_gates import apply_print_gates
-from scrooner_pipeline.mapper.per_share_scale import scale_error_cell_indexes
-from scrooner_pipeline.common.polarity import apply_polarity, flip_note
-from scrooner_pipeline.common.tag_aliases import with_aliases
-from scrooner_pipeline.common import company_rules
+from scrooner_pipeline.common.company_filings import HAS_FACT, core_filings_cte
 from scrooner_pipeline.common.company_rules import parse_cell_holds
 from scrooner_pipeline.common.fsn_dates import era_holds, fsn_end_matches
+from scrooner_pipeline.common.polarity import apply_polarity, flip_note
 from scrooner_pipeline.common.rule_flags import ON, rule_mode
+from scrooner_pipeline.common.tag_aliases import with_aliases
 from scrooner_pipeline.fsn_store.checks import tol_of
+from scrooner_pipeline.mapper.per_share_scale import scale_error_cell_indexes
+from scrooner_pipeline.mapper.print_gates import apply_print_gates
 from scrooner_pipeline.proof.prove import DETECTOR_VERSION
 from scrooner_pipeline.proof.rules import row_holds_disagree
 
@@ -460,9 +458,8 @@ def _reporting_prints(conn, company_id: int, rows: list[tuple]) -> list[tuple]:
     columns = [(i, (r[0], r[2], r[3]), r[-1]) for i, r in enumerate(rows)]
     if len({_cr.unit_currency(u) for _, _, u in columns} - {None}) < 2:
         return rows
-    drop = _cr.foreign_columns(
-        columns, _cr.company_currencies(conn, [company_id])[company_id]
-    )
+    currency = usd_guard.non_usd_companies(conn, [company_id]).get(company_id, "USD")
+    drop = _cr.foreign_columns(columns, currency)
     return [r for i, r in enumerate(rows) if i not in drop]
 
 

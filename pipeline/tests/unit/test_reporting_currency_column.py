@@ -5,16 +5,13 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-from scrooner_pipeline.common import reporting_currency as rcur
+from scrooner_pipeline.common import usd_guard
 from scrooner_pipeline.mapper import cell_rules as cr
 from scrooner_pipeline.mapper import company_tag_map as ctm
 from scrooner_pipeline.mapper import concept_fallback as cf
 from scrooner_pipeline.mapper import resolve
 
 pytestmark = pytest.mark.unit
-CORE_CURRENCIES = (
-    rcur.core_reporting_currencies
-)  # the real one; the fixture below replaces it
 
 # (fact id, company, concept, period, unit) as core.fact + core.unit return them
 TRUSTS = [
@@ -82,18 +79,12 @@ class _Conn:
 
 @pytest.fixture(autouse=True)
 def currencies(monkeypatch):
-    """Company 6 reports in CAD; every other company has USD anchors (not flagged)."""
-    fsn = {6: "CAD"}
+    """Company 6 reports in CAD; every other company has USD anchors (not flagged). The shared read is common/usd_guard."""
     monkeypatch.setattr(
-        rcur,
-        "reporting_currencies",
-        lambda _c, ids, with_units=False, chunk=40: (
-            {i: {fsn.get(i, "USD")} for i in ids}
-            if with_units
-            else {i: fsn[i] for i in ids if i in fsn}
-        ),
+        usd_guard,
+        "non_usd_companies",
+        lambda _c, ids, chunk=40: {i: "CAD" for i in ids if i == 6},
     )
-    monkeypatch.setattr(rcur, "core_reporting_currencies", lambda _c, ids: {})
 
 
 @pytest.mark.parametrize(
@@ -129,14 +120,6 @@ def test_a_line_without_a_reporting_currency_column_and_non_money_units_are_left
     )
 
 
-def test_the_company_without_fsn_anchors_is_read_from_core_fact(monkeypatch):
-    monkeypatch.setattr(
-        rcur, "reporting_currencies", lambda _c, ids, with_units=False, chunk=40: {}
-    )
-    monkeypatch.setattr(rcur, "core_reporting_currencies", lambda _c, ids: {6: "CAD"})
-    assert cr.foreign_column_ids(_Conn(CAD_FILER), [6]) == [41]
-
-
 def test_no_scope_reads_nothing():
     conn = _Conn(CHUBB)
     assert (
@@ -144,23 +127,6 @@ def test_no_scope_reads_nothing():
         and cr.foreign_column_ids(conn) == []
         and conn.executed == []
     )
-
-
-def test_core_anchor_fallback_applies_the_corroboration_rule():
-    class C(_Conn):
-        def cursor(self):
-            outer = self
-
-            class K(_Cur):
-                def execute(self, sql, params=None):
-                    annual = params["forms"] == list(rcur.ANNUAL_FORMS)
-                    self.rows = [(6, "cad"), (7, "eur")] + (
-                        [] if annual else [(7, "usd")]
-                    )
-
-            return K(outer)
-
-    assert CORE_CURRENCIES(C(), [6, 7]) == {6: "CAD"}
 
 
 def _param_after(sql, params, clause):
