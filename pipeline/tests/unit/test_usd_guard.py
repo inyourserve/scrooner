@@ -761,3 +761,11 @@ def test_a_fiscal_year_ratio_reads_the_row_of_its_own_kind():
     # a balance with no row of the value's kind is still read
     inputs = [_input("total_debt", "eur", fp="Q4")]
     assert _guard(USD_CO, "USD", _sources((1, "zero_debt")), inputs) == {}
+
+
+def test_a_zero_source_is_still_a_located_input():
+    """Hongchang (CIK 1086303) eps growth: one cited fact gone, the others zero. Zero has no currency, but it was read."""
+    conn = _Conn(sources={USD_CO: _sources((1, "eps_growth_5y_cagr", "0:usd", None))})
+    report: dict = {}
+    assert usd_guard.input_currency_holds(conn, [USD_CO], {}, report=report) == []
+    assert report == {"kept_by_proof": [1]}

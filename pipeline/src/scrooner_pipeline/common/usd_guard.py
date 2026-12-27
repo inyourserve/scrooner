@@ -569,6 +569,9 @@ def _batch_holds(
     values: dict[int, tuple[int, str, date, str]] = {}
     seen: dict[int, set[str]] = {}
     broken: set[int] = set()  # no source_fact_ids, or one that names no core.fact row
+    read: set[int] = (
+        set()
+    )  # at least one source fact was read (a zero one carries no currency)
     with conn.cursor() as cur:
         cur.execute(SOURCE_UNITS_SQL, {"ids": ids, "non": sorted(non_usd)})
         for cid, value_id, metric, end, label, unit, copies, zero in cur.fetchall():
@@ -576,7 +579,9 @@ def _batch_holds(
             found = seen.setdefault(value_id, set())
             if unit is None:
                 broken.add(value_id)
-            elif code := fact_currency(unit, copies, homes.get(cid), zero):
+                continue
+            read.add(value_id)
+            if code := fact_currency(unit, copies, homes.get(cid), zero):
                 found.add(code)
 
     holds: list[Hold] = []
@@ -643,7 +648,7 @@ def _batch_holds(
                     else:
                         looked.setdefault(cid, set()).add((fact_end, n))
         # no input located at all: no filings or periods to decide the proof on
-        if not broke and not ends and not seen[value_id]:
+        if not broke and not ends and value_id not in read:
             broke = True
             if report is not None:
                 report.setdefault("no_input_face_clean", []).append(value_id)
