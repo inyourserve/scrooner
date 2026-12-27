@@ -140,8 +140,18 @@ jobs:
         run: uv run pytest tests
       - name: Compile Python sources
         run: uv run --project pipeline python -m compileall -q pipeline/src apps/backend
+      # F811 (2026-12-27): a merge left two top-level `_column` functions in resolve_all.py and the second silently
+      # replaced the first; only the resolver tests saw it. F82 includes F821 (undefined name). Lists every path the
+      # pipeline runs. The --config matters: by default ruff skips F811 for names with a leading underscore, `_column`
+      # included. F811 still misses a redefinition when module-level code used the first name in between.
+      # check_dup_module_names.py covers what F811 cannot: a module-level name assigned twice (BORROWING_WORD_LB,
+      # 2026-12-27). Both commands read the same path list.
       - name: Required correctness lint
-        run: uvx ruff check --select E9,F63,F7,F82 pipeline/src apps/backend
+        run: |
+          paths="pipeline/src pipeline/scripts apps/backend scripts .github/scripts
+                 data-team/tags/line_map/tools data-team/tags/library data-team/tags/exam/tools"
+          uvx ruff check --select E9,F63,F7,F82,F811 --config 'lint.dummy-variable-rgx="^_$"' $paths
+          python3 scripts/ci/check_dup_module_names.py $paths
 
   # The Django cockpit and Reviewer Desk (apps/admin). Desk data uses the test SQLite `default`; the warehouse queries
   # run as real SQL in tests/test_review_warehouse_pg.py, which creates a throwaway database next to

@@ -134,3 +134,17 @@ Merge is held. The new head must:
 - identify Peoples' "Other (4)" from the note text, or hold it. Fed funds stay non-debt under 2026-11-14 d.
 
 Then the approver re-reviews, and serve condition 1's 10-cell caption sample runs on the new head.
+
+### X270 re-review: head e89d5078c (approver, 2026-12-27): PASS for merge, serve after the running verifier
+
+CI green. Branch-only commits since the withdrawn 6eafb6a82 (the rest is main): ec9686a68, 32722d2c4, e89d5078c.
+- A face line is claimed by place only when the primary document's printed caption (rules/printed_caption.csv, 42 read by face_caption.py) is a borrowing caption. An unread caption holds (`face_caption_not_read`); the XBRL label is never used. DY (4) and HALO (2) are no longer claimed.
+- PEBO FY2018 is HELD: Note 8's "Other" mixes federal funds, discount-window advances and debt costs with no split of the (4).
+- Federal funds purchased are out of total_debt even when nested in borrowings. The badge names both exclusions. Doc 02 row 3d1504d32 (Dhairya, 2026-12-27) matches the standing 2026-11-14 d ruling.
+- Approver run of the debt primary-facts, placement and face-dash tests: 111 passed. Mutations:
+  - the XBRL label used as the caption: caught (7);
+  - an unread caption claimed instead of held: caught (1).
+
+Population diff: 69 rows at 9 companies. 60 changed (21 bank, 39 non-bank), 9 newly served (non-bank), 0 served→blank, 0 →0. The earlier file had missed VICI FY2017.
+
+Serve gate (condition 1 and 2 as before): the verifier already running on this head must read 10 caption-claimed cells outside the fixtures (at least 3 non-bank), the other Lincoln, VICI and Banner years, and Dime FY2024's 50,000. More than 1 wrong stops the serve. Given 39 non-bank changes, at least 5 of the 10 are non-bank.
