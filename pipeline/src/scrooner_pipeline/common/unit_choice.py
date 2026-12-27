@@ -138,7 +138,7 @@ join core.unit u on u.id = f.unit_id
 """
 
 
-COMPANY_CHUNK = 250
+COMPANY_CHUNK = 25
 
 
 def foreign_column_ids(
