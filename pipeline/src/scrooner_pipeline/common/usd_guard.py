@@ -23,6 +23,11 @@ filing whose structure the FSN store does not hold, breaks the proof; one only i
 not (counted per company). With no input of the value located at all there are no filings or periods to decide on: not
 proven. A non-USD reporter gets no such pass; its amounts with no second currency are left to the
 `non_usd_reporting` blank. Share and pure units carry no currency; only ISO 4217 codes are currencies.
+The printed currency wins over the tag (common/printed_currency, per filing): an input whose unit its filing does not print,
+with no copy in a printed one, holds the value with `unit_tag_conflict` (NXT FY2021: printed CAD, tagged USD), before any
+other reason. It never serves as USD. Where the printed currency is not established the tags stand; the unit majority is
+not used.
+
 Not another currency: a fact with an equal USD copy in the same filing (a filer's unit-tag slip, UNM EPS "AUD"), and
 the unit "USN" (next-day US dollar, SMTK). For a non-USD reporter a copy in its reporting currency wins over the USD copy
 (NXT, CIK 1009922: Canadian-dollar statements also tagged USD).
@@ -46,6 +51,7 @@ from weakref import WeakKeyDictionary
 
 import structlog
 
+from scrooner_pipeline.common import printed_currency
 from scrooner_pipeline.common import reporting_currency as rcur
 from scrooner_pipeline.common.served_names import served_name
 from scrooner_pipeline.metrics import expr
@@ -57,11 +63,13 @@ logger = structlog.get_logger()
 FOREIGN_INPUT_REASON = "not yet verified: printed_currency_mismatch"
 MIXED_INPUTS_REASON = "not yet verified: mixed_currency_inputs"
 UNPROVEN_INPUTS_REASON = "not yet verified: input_currency_unproven"
+UNIT_TAG_CONFLICT_REASON = "not yet verified: unit_tag_conflict"
 # registry of this guard's holds on metric_value: stored reason -> badge text
 HOLD_REASONS = {
     FOREIGN_INPUT_REASON: "not yet verified: input in another currency",
     MIXED_INPUTS_REASON: "not yet verified: input currencies are mixed",
     UNPROVEN_INPUTS_REASON: "not yet verified: input currency not proven",
+    UNIT_TAG_CONFLICT_REASON: "not yet verified: filing unit tag disagrees with the printed currency",
 }
 # metrics whose inputs are share counts only (13F holdings, share counts): no currency to prove
 CURRENCY_FREE_METRICS = frozenset(
@@ -92,36 +100,42 @@ def _copies(company: str) -> str:
 # one row per source fact of each stored value of the companies (source_fact_ids are core.fact ids): its unit and the
 # currencies of its copies. A value without a resolvable source fact gives one row with a null unit.
 SOURCE_UNITS_SQL = f"""
-select v.company_id, v.id, d.metric_name, v.period_end, v.period_label, u.unit_name, {_copies("v.company_id")}
+select v.company_id, v.id, d.metric_name, v.period_end, v.period_label, u.unit_name, {_copies("v.company_id")},
+       fl.accession_number
 from analytics.metric_value v
 join analytics.metric_definition d on d.id = v.metric_definition_id
 left join lateral unnest(v.source_fact_ids) s(fact_id) on true
 left join core.fact f on f.id = s.fact_id
 left join core.unit u on u.id = f.unit_id
+left join core.filing fl on fl.id = f.filing_id
 where v.company_id = any(%(ids)s) and v.value is not null
 """
 # one row per source of each calculator input (analytics.canonical_fact): core.fact, else fsn.value. A row without a
 # resolvable source gives one row with a null unit.
 INPUT_UNITS_SQL = f"""
-select cf.company_id, cc.name, p.end_date, p.fiscal_period, cf.id, u.unit_name, {_copies("cf.company_id")}
+select cf.company_id, cc.name, p.end_date, p.fiscal_period, cf.id, u.unit_name, {_copies("cf.company_id")},
+       fl.accession_number
 from analytics.canonical_fact cf
 join analytics.canonical_concept cc on cc.id = cf.canonical_concept_id
 join core.period p on p.id = cf.period_id
 left join lateral unnest(cf.source_fact_ids) s(fact_id) on true
 left join core.fact f on f.id = s.fact_id
 left join core.unit u on u.id = f.unit_id
+left join core.filing fl on fl.id = f.filing_id
 where cf.company_id = any(%(ids)s) and cc.name = any(%(names)s)
 union all
 select cf.company_id, cc.name, p.end_date, p.fiscal_period, cf.id, f.uom,
        case when f.uom like 'USD%%' and not (cf.company_id = any(%(non)s::bigint[])) then null else (
            select string_agg(distinct split_part(lower(t.uom), '/', 1), ',') from fsn.value t
            where t.filing_id = f.filing_id and t.tag_id = f.tag_id and t.ddate = f.ddate and t.qtrs = f.qtrs
-             and t.dim_id = f.dim_id and t.value = f.value) end
+             and t.dim_id = f.dim_id and t.value = f.value) end,
+       ff.accession
 from analytics.canonical_fact cf
 join analytics.canonical_concept cc on cc.id = cf.canonical_concept_id
 join core.period p on p.id = cf.period_id
 cross join lateral unnest(cf.source_value_ids) s(value_id)
 join fsn.value f on f.id = s.value_id
+join fsn.filing ff on ff.id = f.filing_id
 where cf.company_id = any(%(ids)s) and cc.name = any(%(names)s) and coalesce(cardinality(cf.source_fact_ids), 0) = 0
 """
 # The companies' monetary facts in another currency (core.fact, plus the filer's own elements from fsn.value), by period
@@ -160,6 +174,15 @@ from facts
 left join structured on structured.accession = facts.accession
 left join face on face.accession = facts.accession and face.tag = facts.tag
 group by 1, 2, 3, 4
+"""
+
+# the period ends of the companies' filings that print no US dollar at all: their tags cannot prove the input currency
+NO_USD_PRINTED_SQL = """
+select distinct f.company_id, p.end_date
+from core.fact f
+join core.filing fl on fl.id = f.filing_id
+join core.period p on p.id = f.period_id
+where f.company_id = any(%(ids)s) and fl.accession_number = any(%(accessions)s)
 """
 
 # ISO 4217 codes (withdrawn ones filers still tag included, and "RMB"). Three letters alone do not make a currency:
@@ -234,6 +257,14 @@ def fact_currency(
 @lru_cache(maxsize=1)
 def _price_metrics() -> frozenset[str]:
     return frozenset(m.metric_id for m in get_registry().values() if m.requires_price)
+
+
+def input_currency(
+    unit: str | None, copies: str | None, home: str | None, accession: str | None
+) -> str | None:
+    """fact_currency, checked against what the fact's filing prints ("!USD": tagged USD, not printed)."""
+    code = fact_currency(unit, copies, home)
+    return code and printed_currency.reconcile(code, copies, accession)
 
 
 def is_derived_from_amounts(metric: str) -> bool:
@@ -443,11 +474,11 @@ def _company_inputs(
             INPUT_UNITS_SQL, {"ids": ids, "names": names, "non": sorted(non_usd)}
         )
         merged: dict[tuple, list] = {}
-        for cid, name, end, fp, _, unit, copies in cur.fetchall():
+        for cid, name, end, fp, _, unit, copies, accession in cur.fetchall():
             row = merged.setdefault((cid, _base(name), end, fp or ""), [set(), False])
             if unit is not None:
                 row[1] = True
-                if code := fact_currency(unit, copies, homes.get(cid)):
+                if code := input_currency(unit, copies, homes.get(cid), accession):
                     row[0].add(code)
     out: dict[int, dict[str, list[_Input]]] = {}
     for (cid, base, end, fp), (found, linked) in merged.items():
@@ -502,6 +533,14 @@ def _face_scope(conn: Any, ids: list[int]) -> dict[int, list[tuple[date, bool, i
         out: dict[int, list[tuple[date, bool, int]]] = {}
         for cid, end, structured, face, n in cur.fetchall():
             out.setdefault(cid, []).append((end, face or not structured, n))
+    accessions = sorted(
+        a for a, shown in printed_currency.printed().items() if "USD" not in shown
+    )
+    if accessions:
+        with conn.cursor() as cur:
+            cur.execute(NO_USD_PRINTED_SQL, {"ids": ids, "accessions": accessions})
+            for cid, end in cur.fetchall():
+                out.setdefault(cid, []).append((end, True, 0))
     return out
 
 
@@ -534,7 +573,7 @@ def _batch_holds(
     home_copy_wins: bool,
     report: dict | None,
 ) -> list[Hold]:
-    """One batch of companies: at most three reads (value sources, calculator inputs, facts in another currency)."""
+    """One batch of companies: at most four reads (value sources, calculator inputs, facts in another currency, filings printing no dollar)."""
     homes = non_usd if home_copy_wins else {}
     neutral = currency_neutral_metrics()
     values: dict[int, tuple[int, str, date, str]] = {}
@@ -542,12 +581,21 @@ def _batch_holds(
     broken: set[int] = set()  # no source_fact_ids, or one that names no core.fact row
     with conn.cursor() as cur:
         cur.execute(SOURCE_UNITS_SQL, {"ids": ids, "non": sorted(non_usd)})
-        for cid, value_id, metric, end, label, unit, copies in cur.fetchall():
+        for (
+            cid,
+            value_id,
+            metric,
+            end,
+            label,
+            unit,
+            copies,
+            accession,
+        ) in cur.fetchall():
             values[value_id] = (cid, metric, end, label)
             found = seen.setdefault(value_id, set())
             if unit is None:
                 broken.add(value_id)
-            elif code := fact_currency(unit, copies, homes.get(cid)):
+            elif code := input_currency(unit, copies, homes.get(cid), accession):
                 found.add(code)
 
     holds: list[Hold] = []
@@ -561,7 +609,9 @@ def _batch_holds(
     unlinked = []
     for value_id, (cid, metric, _, _) in values.items():
         found = seen[value_id]
-        if len(found) > 1:
+        if _conflicted(found):
+            hold(value_id, UNIT_TAG_CONFLICT_REASON, found)
+        elif len(found) > 1:
             hold(value_id, MIXED_INPUTS_REASON, found)
         elif cid not in non_usd and metric not in neutral and found - {"USD"}:
             hold(value_id, FOREIGN_INPUT_REASON, found)
@@ -584,7 +634,9 @@ def _batch_holds(
         blanked_anyway = cid in non_usd and metric not in neutral
         if metric in _price_metrics() and not blanked_anyway:
             found |= {"USD"}
-        if len(found) > 1:
+        if _conflicted(found):
+            hold(value_id, UNIT_TAG_CONFLICT_REASON, found)
+        elif len(found) > 1:
             hold(value_id, MIXED_INPUTS_REASON, found)
         elif blanked_anyway:
             continue
@@ -622,6 +674,10 @@ def _batch_holds(
         for cid, facts in looked.items():
             report.setdefault("note_only", {})[cid] = sum(n for _, n in facts)
     return holds
+
+
+def _conflicted(currencies: set[str]) -> bool:
+    return any(code.startswith("!") for code in currencies)
 
 
 def non_usd_companies(
