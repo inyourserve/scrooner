@@ -103,7 +103,9 @@ def _gate_capex_net(
 ) -> int:
     """X272 on the companyfacts path: a capex row whose filing line nets property sales against purchases serves the
     purchase amount the same filing prints apart, else is not written. In place; returns the number held."""
-    at = [i for i, r in enumerate(rows) if r["canonical_concept_id"] in capex_concept_ids]
+    at = [
+        i for i, r in enumerate(rows) if r["canonical_concept_id"] in capex_concept_ids
+    ]
     if not at:
         return 0
     periods = {

@@ -417,7 +417,10 @@ def capex_net_verdicts(
           join fsn.line l on l.filing_id = f.id and l.tag_id + 0 = t.id
          where f.accession = any(%s)
         """,
-        (list(CAPEX_PURCHASE_ELEMENTS), sorted({k[0] for v in hit.values() for k in v})),
+        (
+            list(CAPEX_PURCHASE_ELEMENTS),
+            sorted({k[0] for v in hit.values() for k in v}),
+        ),
     ).fetchall():
         printed[acc].append((tag, value_id, value, ddate, qtrs, label or ""))
     out: dict[int, tuple[str, dict | None]] = {}

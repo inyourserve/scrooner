@@ -51,7 +51,9 @@ _PPE_ASSET = re.compile(
 _PURCHASE = re.compile(
     r"purchas|acqui(re|red|res|ring|sition)|addition|expenditure|invest(ment|ments|ed|ing)? in\b|payments? (for|to)\b"
 )
-_DISPOSAL = re.compile(r"\bsales?\b|\bsold\b|dispos(al|als|ed|ition|itions)\b|divest|\bproceeds\b")
+_DISPOSAL = re.compile(
+    r"\bsales?\b|\bsold\b|dispos(al|als|ed|ition|itions)\b|divest|\bproceeds\b"
+)
 # 'Premises and equipment, net of disposals' names no purchase, but netting a disposal off says there is one
 _NETTED = re.compile(r"\bnet of (the )?(proceeds|dispos|sales?\b)")
 # words that look like a disposal or a purchase and are neither
