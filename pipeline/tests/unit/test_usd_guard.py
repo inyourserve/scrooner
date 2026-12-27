@@ -724,7 +724,9 @@ def _scienjoy(*more):
     ]
 
 
-@pytest.mark.parametrize("metric", ["profitable_streak_years", "dividend_growth_streak_years"])
+@pytest.mark.parametrize(
+    "metric", ["profitable_streak_years", "dividend_growth_streak_years"]
+)
 def test_interim_rows_a_streak_never_reads_do_not_count(metric):
     name = "net_income" if metric.startswith("profit") else "dividends_per_share"
     inputs = [(name, *row[1:]) for row in _scienjoy()]

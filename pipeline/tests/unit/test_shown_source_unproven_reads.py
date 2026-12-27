@@ -210,9 +210,7 @@ def test_ev_without_cash_is_not_computed(make):
     for n, (m, start, end) in enumerate(
         (("Q1", 1, 3), ("Q2", 4, 6), ("Q3", 7, 9), ("Q4", 10, 12))
     ):
-        p = co.period(
-            m, date(2025, end, 28), date(2025, start, 1), "duration"
-        )
+        p = co.period(m, date(2025, end, 28), date(2025, start, 1), "duration")
         co.fact("revenue", p, 100 + n)
     co.fact("total_debt_resolved", co.period(), 200)
     concept_ids = {
