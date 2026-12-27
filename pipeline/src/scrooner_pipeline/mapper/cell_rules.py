@@ -11,6 +11,8 @@ Pure apart from the source's reads; Decimal end to end.
 
 from __future__ import annotations
 
+from collections.abc import Set as AbstractSet
+
 import re
 from dataclasses import dataclass
 from decimal import Decimal
@@ -1173,43 +1175,201 @@ def section_print_is_complete(
     total, cont, disc = SECTION_TOTALS[dp]
     if total in face_lines or disc in face_lines or cont not in face_lines:
         return False
-    change = next(
-        (
-            t
-            for t in face_lines
-            if t.startswith("Cash")
-            and "PeriodIncreaseDecrease" in t
-            and "Discontinued" not in t
-            and t in values
-        ),
-        None,
+    return cash_tie(values, face_lines) is not None
+
+
+def _fx_lines(
+    values: dict[str, Decimal], face_lines: dict[str, tuple[int, int]]
+) -> list[str]:
+    fx = [
+        t for t in face_lines if t.startswith("EffectOfExchangeRateOn") and t in values
+    ]
+    whole = [
+        t
+        for t in fx
+        if not t.endswith(("ContinuingOperations", "DiscontinuedOperations"))
+    ]
+    return whole or fx
+
+
+def net_change_line(
+    values: dict[str, Decimal],
+    face_lines: dict[str, tuple[int, int]],
+    calc_children: AbstractSet[tuple[str, str]] = frozenset(),
+) -> tuple[str, bool] | None:
+    """(the statement's net-change-in-cash line, whether it includes FX). Chosen by structure: not an
+    excluding-FX subtotal, then the calc parent, then the last such line before the cash roll. A line is
+    excluding FX when its name says so, or when an FX line is printed after it and the calc does not add FX into it."""
+    named = [
+        t
+        for t in face_lines
+        if t.startswith("Cash")
+        and "PeriodIncreaseDecrease" in t
+        and "Discontinued" not in t
+        and t in values
+    ]
+    parts = ("ContinuingOperations", "DisposalGroup", "HeldforSale", "HeldForSale")
+    candidates = [t for t in named if not any(p in t for p in parts)] or named
+    if not candidates:
+        return None
+    parents = {
+        p
+        for p, c in calc_children
+        if c in candidates or c.startswith("EffectOfExchangeRateOn")
+    }
+
+    def rank(t: str):
+        return (
+            "ExcludingExchangeRateEffect" not in t and "BeforeEffect" not in t,
+            t in parents,
+            face_lines[t],
+        )
+
+    line = max(candidates, key=rank)
+    if "IncludingExchangeRateEffect" in line:
+        return line, True
+    if "ExcludingExchangeRateEffect" in line or "BeforeEffect" in line:
+        return line, False
+    later = any(
+        face_lines[t][0] == face_lines[line][0]
+        and face_lines[t][1] > face_lines[line][1]
+        and (line, t) not in calc_children
+        for t in _fx_lines(values, face_lines)
     )
-    if change is None:
-        return False
-    parts = []
+    return line, not later
+
+
+# a face line naming the exchange-rate effect, us-gaap or the filer's own element
+_FX_LINE = re.compile(
+    r"^(Effect|Impact)[A-Za-z]*?(ExchangeRate|ForeignExchange|ForeignCurrency|CurrencyExchange|CurrencyTranslation)"
+)
+
+
+def ties(a: Decimal, b: Decimal) -> bool:
+    unit = Decimal(10) ** min(min((_unit(v) for v in (a, b) if v), default=0), 6)
+    return abs(a - b) * 2 <= 3 * unit
+
+
+def full_net_change(
+    excluding_fx: Decimal,
+    fx_printed: bool,
+    fx: Decimal | None,
+    rolls: Iterable[Decimal] = (),
+    section_sums: Iterable[Decimal] = (),
+) -> Decimal | None:
+    """One column's net change including FX, from its excluding-FX line. No FX line printed in the column: that line is
+    the whole change (filers tag it with the excluding element all the same). An FX line printed: the column's own
+    figures say whether the line already holds it (POST FY2017). rolls: ending less beginning cash; section_sums: what
+    the three sections (with any other line above the net change) add to. The line ties a roll, or sections plus FX:
+    it is the whole change. Line plus FX ties a roll, or the line ties the sections: FX is added. None when FX cannot
+    be added from the column, or neither or both readings tie."""
+    if not fx_printed:
+        return excluding_fx
+    if fx is None:
+        return None
+    full = excluding_fx + fx
+    if ties(excluding_fx, full):
+        return full
+    rolls, sums = list(rolls), list(section_sums)
+    holds_fx = any(ties(r, excluding_fx) for r in rolls) or any(
+        ties(s + fx, excluding_fx) for s in sums
+    )
+    before_fx = any(ties(r, full) for r in rolls) or any(
+        ties(s, excluding_fx) for s in sums
+    )
+    if holds_fx == before_fx:
+        return None
+    return excluding_fx if holds_fx else full
+
+
+def printed_net_change(
+    values: dict[str, Decimal],
+    face_lines: dict[str, tuple[int, int]],
+    calc_children: AbstractSet[tuple[str, str]] = frozenset(),
+) -> Decimal | None:
+    """The net change including FX that one column prints: its including-FX line, else its excluding-FX line, plus
+    its FX line when the column prints one. None when it has no net-change line or its FX line cannot be added."""
+    found = net_change_line(values, face_lines, calc_children)
+    if found is None:
+        return None
+    line, includes_fx = found
+    if includes_fx:
+        return values[line]
+    fx = _fx_lines(values, face_lines)
+    printed = any(values.get(t) for t in face_lines if _FX_LINE.match(t))
+    parts = section_parts(values, face_lines, line)
+    return full_net_change(
+        values[line],
+        printed,
+        sum((values[t] for t in fx), Decimal(0)) if fx else None,
+        section_sums=[]
+        if parts is None
+        else [sum(parts[0], Decimal(0)), sum(parts[0] + parts[1], Decimal(0))],
+    )
+
+
+def section_parts(
+    values: dict[str, Decimal], face_lines: dict[str, tuple[int, int]], change: str
+) -> tuple[list[Decimal], list[Decimal]] | None:
+    """(the three section totals of one column, the other lines printed on the same statement between the last section
+    total and the net-change line). None: a section is missing."""
+    parts, used = [], []
     for t, c, d in SECTION_TOTALS.values():
         if t in face_lines and t in values:
             parts.append(values[t])
+            used.append(t)
         elif c in face_lines and c in values:
             parts.append(values[c])
+            used.append(c)
             if d in face_lines and d in values:
                 parts.append(values[d])
+                used.append(d)
         else:
-            return False
-    if "ExcludingExchangeRateEffect" not in change:
-        fx = [
-            t
-            for t in face_lines
-            if t.startswith("EffectOfExchangeRateOn") and t in values
-        ]
-        whole = [
-            t
-            for t in fx
-            if not t.endswith(("ContinuingOperations", "DiscontinuedOperations"))
-        ]
-        parts += [values[t] for t in (whole or fx)]
-    unit = Decimal(10) ** min(_unit(v) for v in [*parts, values[change]] if v)
-    return abs(sum(parts) - values[change]) * 2 <= unit * len(parts)
+            return None
+    report = face_lines[change][0]
+    last = max(
+        (face_lines[t][1] for t in used if face_lines[t][0] == report), default=None
+    )
+    between = [
+        values[t]
+        for t, (rep, line) in face_lines.items()
+        if last is not None
+        and rep == report
+        and last < line < face_lines[change][1]
+        and t in values
+        and t not in used
+        and not t.startswith("EffectOfExchangeRateOn")
+    ]
+    return parts, between
+
+
+def cash_tie(
+    values: dict[str, Decimal],
+    face_lines: dict[str, tuple[int, int]],
+    calc_children: AbstractSet[tuple[str, str]] = frozenset(),
+) -> Decimal | None:
+    """The printed net change in cash of one column, when that column ties to it: the three section totals, FX, and any
+    other line printed on the same cash-flow statement between the last section total and the net-change line (ruling
+    2026-12-26, DBRG FY2015 "Cash held by investment entities consolidated"). values: element -> the column's one value
+    for the year. None: no net-change line, a section missing, or no tie."""
+    found = net_change_line(values, face_lines, calc_children)
+    if found is None:
+        return None
+    change, includes_fx = found
+    found_parts = section_parts(values, face_lines, change)
+    if found_parts is None:
+        return None
+    parts, between = found_parts
+    if includes_fx:
+        parts += [values[t] for t in _fx_lines(values, face_lines)]
+    for extra in ([], between) if between else ([],):
+        printed = [v for v in [*parts, *extra, values[change]] if v]
+        unit = Decimal(10) ** min((_unit(v) for v in printed), default=0)
+        if abs(sum(parts) + sum(extra) - values[change]) * 2 <= unit * (
+            len(parts) + len(extra)
+        ):
+            return values[change]
+    return None
 
 
 def section_sum_is_printed(dp: str, nodes: str | None) -> bool:
@@ -1244,6 +1404,28 @@ def finest_print(values: Iterable[Decimal]) -> Decimal | None:
         if _unit(v) <= _unit(fine) or abs(v - fine) * 2 > Decimal(10) ** _unit(v):
             return None
     return fine
+
+
+def latest_finest_print(prints: list[tuple]) -> tuple | None:
+    """The print that states a figure (decision 12 with ruling 15). prints: (value, any, column values), latest first. The
+    latest print, else an older finer print of the same figure; a different older figure ends the search (the figure was
+    restated since). X230: a coarser figure on a statement that prints as finely is a restatement, not a rounding."""
+
+    def rounded(of: Decimal, value: Decimal, column: list[Decimal]) -> bool:
+        return value == of or (
+            finest_print([of, value]) == of
+            and not printed_at_statement_scale(column, of)
+        )
+
+    best = None
+    for p in prints:
+        if best is None:
+            best = p
+        elif p[0] != best[0] and rounded(p[0], best[0], best[2]):
+            best = p
+        elif not rounded(best[0], p[0], p[2]):
+            break
+    return best
 
 
 def printed_at_statement_scale(

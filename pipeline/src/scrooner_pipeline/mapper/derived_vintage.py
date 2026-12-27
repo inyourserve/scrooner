@@ -1,0 +1,686 @@
+"""Derived cash-flow cells follow their inputs' source columns (Ritwik 2026-12-26). The resolver reads the filings and
+writes flags on the input cells (resolve_all.apply_derived_holds); this module reads them for the metric stages and the
+quarter rules:
+  derived_hold:<metric>:<code>          the metric is not verified for that year: no value, with the reason
+  restated_year=<own print>             the year's figure is not the own filing's print (empty: no own print), so a Q4
+                                        cut from it and the own-year 9M mixes vintages
+  printed_net_change=<value>|<sum>|<R page:line@accession>
+                                        net_change_in_cash is the figure on that FSN face line, given the sections sum
+                                        to <sum>; the served row cites the line and no core.fact row
+  printed_net_change_hold=<code>        the year's latest eligible face print states another figure: held
+Without resolver files nothing can be checked: every such cell is held (fail closed).
+
+net_change_in_cash always includes the FX effect: the column's printed line, else the line in core.fact of the LATEST
+filing that prints one (decision 12; never an older figure instead). Its line is the including-FX element, else the
+excluding-FX element, which without an FX line in that column IS the full change (the ASU 2016-18 element is named so).
+The figure needs an authoritative copy, else the cell is held. The sum of the sections is served only when no filing
+prints a line, badged when an FX line is printed.
+
+The gate: where the latest column that prints the year also prints beginning and ending cash, a figure is served only
+when it equals ending less beginning cash (the line alone, or the line plus an FX figure of that column; the tie picks,
+never the element name or the precision). Nothing ties: held net_change_does_not_tie_cash_roll. An older finer figure
+replaces it only when that figure ties its own column and rounds to the latest print at that statement's scale. Without
+the two balances the rules above apply.
+Non-authoritative facts are never a value: they only show that a line was printed. A fact counts only when its filing's
+cash-flow statement presents the element (FSN face): an FX or net-change fact that stands in a note or nowhere on the
+statement is neither a value nor a printed line. A year's figure is read from annual filings, never from a 10-Q's alone.
+"""
+
+from __future__ import annotations
+
+import csv
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from decimal import Decimal
+from functools import lru_cache
+from pathlib import Path
+from typing import NamedTuple
+
+from scrooner_pipeline.mapper import cell_rules
+from scrooner_pipeline.mapper import resolver_files as rf
+
+NOT_VERIFIED = "not yet verified"
+HOLD_FLAG = "derived_hold:"
+PRINTED_FLAG = "printed_net_change="
+PRINTED_HOLD_FLAG = "printed_net_change_hold="
+CITED_BADGE = "as_printed:net change as printed, "  # + R<page>.htm:<line>@<accession>
+NOT_AUTHORITATIVE_CODE = "printed_line_not_authoritative"
+FX_NOT_AUTHORITATIVE_CODE = "printed_fx_not_authoritative"
+FX_UNVERIFIED_CODE = "printed_fx_unverified"  # the filing's face is not loaded
+CURRENCY_CODE = "printed_currency_mismatch"
+FULL_YEAR_DAYS = 350
+RESTATED_FLAG = "restated_year="
+MISSING_CODE = "resolver_files_missing"
+MIXED_CODE = "mixed_vintage_inputs"
+EXCLUDES_FX_BADGE = "perimeter:excludes FX effect"
+RULE_ID = "serve.source_vintage@1"
+# the metrics and the data points these rules cover (resolve_all.DERIVED_INPUTS)
+METRIC_INPUTS = {
+    "net_change_in_cash": ("cfo", "cash_flow_investing", "cash_flow_financing"),
+    "fcf": ("cfo", "capex"),
+    "fcf_margin": ("cfo", "capex", "revenue"),
+    "fcf_gt_net_income": ("cfo", "capex", "net_income"),
+    "ocf_to_net_income": ("cfo", "net_income"),
+    "capex_pct_revenue": ("capex", "revenue"),
+}
+# a cash-flow Q4 is always FY less nine months; an income-statement Q4 may be printed
+ALWAYS_SUBTRACTED = frozenset(
+    {"cfo", "cash_flow_investing", "cash_flow_financing", "capex"}
+)
+Q4_DATA_POINTS = ALWAYS_SUBTRACTED | {"revenue", "net_income"}
+
+
+def base_name(concept: str) -> str:
+    for suffix in ("_sanity_resolved", "_resolved"):
+        if concept.endswith(suffix):
+            return concept[: -len(suffix)]
+    return concept
+
+
+@dataclass
+class Source:
+    """One company's resolver flags. missing: the resolver files could not be found."""
+
+    holds: dict = field(default_factory=dict)  # (metric, period_end) -> code
+    printed: dict = field(default_factory=dict)  # period_end -> (value, sum, line)
+    printed_hold: dict = field(default_factory=dict)  # period_end -> code
+    restated: dict = field(
+        default_factory=dict
+    )  # (data point, period_end) -> own print
+    missing: bool = False
+
+
+def _near(end: date, other: date) -> bool:
+    return abs((other - end).days) <= 7
+
+
+def _rounding(value: Decimal) -> Decimal:
+    """The coarsest unit (up to millions) the figure can have been rounded to."""
+    unit = Decimal(1)
+    while value and unit < 10**6 and value % (unit * 10) == 0:
+        unit *= 10
+    return unit
+
+
+def from_rows(rows: Iterable[dict]) -> Source:
+    out = Source()
+    for r in rows:
+        flags = r.get("flags") or ""
+        if not any(
+            f in flags
+            for f in (HOLD_FLAG, PRINTED_FLAG, PRINTED_HOLD_FLAG, RESTATED_FLAG)
+        ):
+            continue
+        end = date.fromisoformat(r["period_end"])
+        for f in flags.split(";"):
+            if f.startswith(HOLD_FLAG):
+                _, metric, code = f.split(":")
+                out.holds[(metric, end)] = code
+            elif f.startswith(PRINTED_FLAG):
+                value, total, line = f[len(PRINTED_FLAG) :].split("|")
+                out.printed[end] = (Decimal(value), Decimal(total), line)
+            elif f.startswith(PRINTED_HOLD_FLAG):
+                out.printed_hold[end] = f[len(PRINTED_HOLD_FLAG) :]
+            elif f.startswith(RESTATED_FLAG):
+                own = f[len(RESTATED_FLAG) :]
+                out.restated[(r["data_point"], end)] = Decimal(own) if own else None
+    return out
+
+
+@lru_cache(maxsize=1)
+def _source_path() -> Path | None:
+    return rf.resolver_source()
+
+
+def load(cik: str) -> Source:
+    """The committed resolver rows of one company."""
+    src = _source_path()
+    if src is None:
+        return Source(missing=True)
+    cik = str(cik).zfill(10)
+    paths = rf.files_for(src, [cik])
+    found: list[dict] = []
+    for p in [src] if paths is None else paths:
+        with p.open(newline="") as fh:
+            found += [r for r in csv.DictReader(fh) if r["cik"].zfill(10) == cik]
+    return from_rows(found)
+
+
+def year_is_restated(
+    source: Source, data_point: str, end: date, fy_value: Decimal | None
+) -> bool:
+    """The served year figure is not the own filing's print: a quarter cut from it and the own nine months mixes
+    vintages. fy_value None: the year figure is not served, so its vintage cannot be checked."""
+    for (dp, year_end), own in source.restated.items():
+        if dp != data_point or not _near(year_end, end):
+            continue
+        if own is None or fy_value is None:
+            return True
+        return abs(fy_value - own) * 2 > _rounding(own)
+    return False
+
+
+def apply(
+    metric: str,
+    end: date,
+    value: Decimal | None,
+    reason: str | None,
+    source: Source,
+    fiscal_period: str = "FY",
+    fy_values: dict[str, Decimal] | None = None,
+) -> tuple[Decimal | None, str | None]:
+    """One FY or Q4 metric cell after the source-column hold rules. fy_values: data point -> served FY figure."""
+    if metric not in METRIC_INPUTS or fiscal_period not in ("FY", "Q4"):
+        return value, reason
+    if source.missing:
+        return None, f"{NOT_VERIFIED}: {MISSING_CODE}"
+    code = next(
+        (c for (m, e), c in source.holds.items() if m == metric and _near(e, end)), None
+    )
+    if code is not None:
+        return None, f"{NOT_VERIFIED}: {code}"
+    if fiscal_period == "Q4" and any(
+        year_is_restated(source, dp, end, (fy_values or {}).get(dp))
+        for dp in METRIC_INPUTS[metric]
+    ):
+        return None, f"{NOT_VERIFIED}: {MIXED_CODE}"
+    return value, reason
+
+
+# ---- net change in cash ----
+_CASH = "CashAndCashEquivalentsPeriodIncreaseDecrease"
+_RESTRICTED = "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecrease"
+INCLUDING_FX_TAGS = (
+    f"{_RESTRICTED}IncludingExchangeRateEffect",
+    _CASH,
+    "CashPeriodIncreaseDecrease",
+)
+EXCLUDING_FX_TAGS = (
+    f"{_RESTRICTED}ExcludingExchangeRateEffect",
+    f"{_CASH}BeforeEffectOfExchangeRate",
+    f"{_CASH}ExcludingExchangeRateEffect",
+)
+FX_TAGS = (
+    "EffectOfExchangeRateOnCashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+    "EffectOfExchangeRateOnCashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsIncludingDisposalGroupAndDiscontinuedOperations",
+    "EffectOfExchangeRateOnCashAndCashEquivalents",
+)
+FX_PREFIX = "EffectOfExchangeRateOn"  # every element of the FX line starts so
+NET_CHANGE_TAGS = INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS + FX_TAGS
+SECTION_TAGS = tuple(t for names in cell_rules.SECTION_TOTALS.values() for t in names)
+# the statement's beginning and ending balance, one element per perimeter
+CASH_BALANCE_TAGS = (
+    "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+    "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsIncludingDisposalGroupAndDiscontinuedOperations",
+    "CashAndCashEquivalentsAtCarryingValue",
+    "CashAndCashEquivalentsAtCarryingValueIncludingDiscontinuedOperations",
+    "CashAndDueFromBanks",
+    "Cash",
+)
+UNTIED_CODE = "net_change_does_not_tie_cash_roll"
+
+
+# tag -> (value, authoritative, on_face) of one filing's column; value None: another currency than the served one
+Column = dict[str, tuple[Decimal | None, bool, bool | None]]
+
+
+class ColumnPrint(NamedTuple):
+    line: str
+    value: (
+        Decimal | None
+    )  # net change including FX; None: the column's figure cannot be read
+    backed: bool  # every fact used is authoritative
+    fx: tuple[Decimal, bool] | None  # its FX figure, authoritative
+
+
+class Printed(NamedTuple):
+    value: Decimal | None
+    code: str | None
+    line: str | None
+    fx: tuple[Decimal, bool] | None
+
+
+def _section_sum(column: Column) -> Decimal | None:
+    total = Decimal(0)
+    for whole, continuing, discontinued in cell_rules.SECTION_TOTALS.values():
+        found = [column[t][0] for t in (whole,) if t in column] or [
+            column[t][0] for t in (continuing, discontinued) if t in column
+        ]
+        values = [v for v in found if v is not None]
+        if not found or len(values) != len(found):
+            return None
+        total += sum(values, Decimal(0))
+    return total
+
+
+def _column_print(
+    column: Column,
+    authoritative_fx: set[Decimal],
+    rolls: list[Decimal],
+    summed: Decimal | None,
+) -> ColumnPrint | None:
+    """What one filing's column prints for a period. authoritative_fx: the FX amounts of the period that have an
+    authoritative copy in any filing (the same check as the line's). rolls: ending less beginning cash of this filing;
+    summed: the served sections, read only when the column states none. None: no net-change line. Value None: another currency; or an FX
+    fact beside an excluding-FX line and the face is not loaded to say whether it is printed."""
+    line = next((t for t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS if t in column), None)
+    if line is None:
+        return None
+    value, ok, _ = column[line]
+    if value is None:
+        return ColumnPrint(line, None, False, None)
+    found = {
+        t: (v, auth, face)
+        for t, (v, auth, face) in column.items()
+        if t.startswith(FX_PREFIX) and v
+    }
+    fx_tag = min(
+        found,
+        key=lambda t: (FX_TAGS.index(t) if t in FX_TAGS else len(FX_TAGS), t),
+        default=None,
+    )
+    fx: tuple[Decimal, bool] | None = None
+    unverified = False
+    if fx_tag is not None:
+        amount, _, face = found[fx_tag]
+        fx, unverified = (amount, amount in authoritative_fx), face is None
+    own = _section_sum(column)
+    sums = [s for s in (summed if own is None else own,) if s is not None]
+    if line in INCLUDING_FX_TAGS:
+        # a filer's subtotal before FX under the generic element: added only when the column's figures say so
+        if line == _CASH and fx and fx_tag in FX_TAGS and not unverified:
+            total = cell_rules.full_net_change(value, True, fx[0], rolls, sums)
+            if total is not None and not cell_rules.ties(total, value):
+                return ColumnPrint(line, total, ok and fx[1], fx)
+        return ColumnPrint(line, value, ok, None if unverified else fx)
+    if unverified:
+        return ColumnPrint(line, None, False, None)
+    if fx is not None and fx_tag not in FX_TAGS:  # an FX line of a part only
+        return ColumnPrint(line, value, False, fx)
+    total = cell_rules.full_net_change(
+        value, fx is not None, None if fx is None else fx[0], rolls, sums
+    )
+    if total is None:
+        return ColumnPrint(line, None, False, fx)
+    return ColumnPrint(line, total, ok and (total == value or fx is None or fx[1]), fx)
+
+
+def _scale(values: Iterable[Decimal]) -> Decimal:
+    """The unit a statement prints in: the finest rounding among its money figures (up to millions)."""
+    return min(
+        (
+            _rounding(v)
+            for v in values
+            if v and v == v.to_integral_value() and abs(v) >= 1000
+        ),
+        default=Decimal(1),
+    )
+
+
+class Proof(NamedTuple):
+    value: Decimal
+    line: Decimal  # the figure the net-change element holds
+    fx: Decimal | None  # the FX figure added to it
+    miss: Decimal  # distance from the cash roll
+
+
+def _proofs(column: Column, rolls: list[Decimal]) -> list[Proof]:
+    """Every reading of one column that equals ending less beginning cash: each net-change element, alone or plus an FX
+    figure of the column (one element, or all of them: continuing and discontinued)."""
+    lines = [
+        v
+        for t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS
+        if t in column and (v := column[t][0]) is not None
+    ]
+    fx = [v for t, (v, _, _) in sorted(column.items()) if t.startswith(FX_PREFIX) and v]
+    if len(fx) > 1:
+        fx.append(sum(fx, Decimal(0)))
+    found = []
+    for line in lines:
+        for amount in [None, *fx]:
+            value = line if amount is None else line + amount
+            misses = [abs(value - r) for r in rolls if cell_rules.ties(value, r)]
+            if misses:
+                found.append(Proof(value, line, amount, min(misses)))
+    return found
+
+
+def _best(proofs: list[Proof]) -> Proof | None:
+    """The reading closest to the roll. None: none ties, or two readings that differ from each other both do."""
+    if not proofs:
+        return None
+    best = min(proofs, key=lambda p: (p.miss, p.fx is not None))
+    return best if all(cell_rules.ties(p.value, best.value) for p in proofs) else None
+
+
+def net_change_from_facts(
+    facts: list[tuple], start: date, end: date, summed: Decimal
+) -> tuple[Decimal | None, str | None]:
+    """net_change_gated without the gate flag."""
+    value, badge, _ = net_change_gated(facts, start, end, summed)
+    return value, badge
+
+
+def net_change_gated(
+    facts: list[tuple],
+    start: date,
+    end: date,
+    summed: Decimal,
+    cited: frozenset[Decimal] = frozenset(),
+) -> tuple[Decimal | None, str | None, bool]:
+    """(value, badge, gated: the cash roll decided). cited: the figures a resolver face line states for start..end. (value, badge) for start..end from the filings' facts. value None: a printed line exists that cannot be used,
+    and the second element is the hold code. facts: (tag, start, end, value, filing, is_authoritative, on_face,
+    is_annual_filing, filed); on_face None: the filing's cash-flow statement is not loaded. A period that is not printed
+    is the difference of two printed year-to-date figures."""
+    balances: dict[tuple[int, date], dict[str, tuple[Decimal, bool]]] = {}
+    for tag, _, e, v, f, _, face, *_ in facts:
+        if tag in CASH_BALANCE_TAGS and v is not None:
+            balances.setdefault((f, e), {})[tag] = (v, face is True)
+    facts = [r for r in facts if r[6] is not False and r[0] not in CASH_BALANCE_TAGS]
+    annual = {row[:4] for row in facts if row[7]}
+    columns: dict[tuple[date, date], dict[int, Column]] = {}
+    filed: dict[int, tuple] = {}
+    for tag, s, e, v, f, ok, face, is_annual, when in facts:
+        if (e - s).days >= FULL_YEAR_DAYS and not is_annual:
+            if (tag, s, e, v) not in annual:
+                continue
+        columns.setdefault((s, e), {}).setdefault(f, {})[tag] = (v, ok, face)
+        filed[f] = (when, f)
+
+    def rolls(s: date, e: date, f: int) -> tuple[list[Decimal], list[Decimal]]:
+        """Ending less beginning cash of filing f, per balance element: (from the balances its cash-flow statement
+        presents, from every balance it states). A reading is tried against the first, then the second."""
+        closing = balances.get((f, e), {})
+        opening: dict[str, tuple[Decimal, bool]] = {}
+        for back in (1, 0, 2, 3):  # the day before the period starts (52-week filers)
+            for tag, v in balances.get((f, s - timedelta(days=back)), {}).items():
+                opening.setdefault(tag, v)
+        found = [
+            (closing[t][0] - opening[t][0], closing[t][1] and opening[t][1])
+            for t in closing
+            if t in opening
+        ]
+        return [roll for roll, on_face in found if on_face], [roll for roll, _ in found]
+
+    def readings(column: Column, s: date, e: date, f: int) -> list[Proof]:
+        face, every = rolls(s, e, f)
+        return _proofs(column, face) or _proofs(column, every)
+
+    def proven(s: date, e: date, order: list[int]) -> Printed | None:
+        """The gate. order: the filings that print s..e, latest first. None: the latest column has no cash roll, or it
+        states the period only in another currency (the rules without the gate decide)."""
+        cols = columns[(s, e)]
+        latest = cols[order[0]]
+        roll = rolls(s, e, order[0])[1]
+        stated = [t for t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS if t in latest]
+        if not roll or all(latest[t][0] is None for t in stated):
+            return None
+        best = _best(readings(latest, s, e, order[0]))
+        if best is None:
+            return Printed(None, UNTIED_CODE, None, None)
+        opening = s - timedelta(days=1)
+        scale = _scale(
+            [v for v, _, _ in latest.values() if v is not None]
+            + [
+                v
+                for day in (opening, e)
+                for v, _ in balances.get((order[0], day), {}).values()
+            ]
+        )
+        for f in order[1:]:
+            older = _best(readings(cols[f], s, e, f))
+            if older is None or older.value == best.value:
+                continue
+            finer = _rounding(older.value) < _rounding(best.value)
+            if not finer or abs(older.value - best.value) * 2 > scale:
+                break  # restated since, or the same figure no finer
+            best = older
+        backed = [
+            (t, v)
+            for column in cols.values()
+            for t, (v, ok, _) in column.items()
+            if ok and v is not None
+        ]
+        lines = {v for t, v in backed if t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS}
+        fx = {v for t, v in backed if t.startswith(FX_PREFIX)}
+        if len(fx) > 1:  # continuing plus discontinued
+            fx |= {
+                sum(
+                    (v for t, (v, ok, _) in c.items() if t.startswith(FX_PREFIX) and v),
+                    Decimal(0),
+                )
+                for c in cols.values()
+            }
+        # a figure that ties needs no authoritative line of its own when the authoritative sections add to it (BRT
+        # FY2022) or a cited face line states it
+        held_elsewhere = (s, e) == (start, end) and best.value in cited | {summed}
+        if best.value not in lines and not held_elsewhere:
+            if best.line not in lines:
+                return Printed(None, NOT_AUTHORITATIVE_CODE, None, None)
+            if best.fx is None or best.fx not in fx:
+                return Printed(None, FX_NOT_AUTHORITATIVE_CODE, None, None)
+        return Printed(best.value, None, None, None)
+
+    def printed(s: date, e: date) -> Printed | None:
+        """The latest print of s..e; None: no filing prints a line."""
+        prints: list[tuple[Decimal | None, ColumnPrint, list[Decimal]]] = []
+        filings: list[int] = []
+        authoritative_fx = {
+            v
+            for column in columns.get((s, e), {}).values()
+            for t, (v, ok, _) in column.items()
+            if ok and v is not None and t.startswith(FX_PREFIX)
+        }
+        for f, column in sorted(
+            columns.get((s, e), {}).items(), key=lambda kv: filed[kv[0]], reverse=True
+        ):
+            face, every = rolls(s, e, f)
+            hit = _column_print(
+                column,
+                authoritative_fx,
+                face or every,
+                summed if (s, e) == (start, end) else None,
+            )
+            if hit is not None:
+                filings.append(f)
+                values = [v for v, _, _ in column.values() if v is not None]
+                prints.append((hit.value, hit, values))
+        if not prints:
+            return None
+        gate = proven(s, e, filings)
+        if gate is not None:
+            gates.add((s, e))
+            return gate
+        if prints[0][0] is None:
+            column = columns[(s, e)][filings[0]]
+            if column[prints[0][1].line][0] is None:
+                code = CURRENCY_CODE
+            elif prints[0][1].fx is None:
+                code = FX_UNVERIFIED_CODE
+            else:
+                code = UNTIED_CODE
+            return Printed(None, code, None, None)
+        best = cell_rules.latest_finest_print([p for p in prints if p[0] is not None])
+        assert best is not None
+        value, chosen, _ = best
+        if not any(p[0] == value and p[1].backed for p in prints):
+            # the line has an authoritative copy and the FX figure added to it has none
+            if (
+                chosen.line == _CASH
+                and chosen.fx is not None
+                and not chosen.fx[1]
+                and any(
+                    c.get(_CASH, (None, False))[1] for c in columns[(s, e)].values()
+                )
+            ):
+                return Printed(None, FX_NOT_AUTHORITATIVE_CODE, None, None)
+            if chosen.line not in EXCLUDING_FX_TAGS or chosen.fx is None:
+                return Printed(None, NOT_AUTHORITATIVE_CODE, None, None)
+            if any(t in c for t in INCLUDING_FX_TAGS for c in columns[(s, e)].values()):
+                return Printed(None, FX_NOT_AUTHORITATIVE_CODE, None, None)
+            return None  # an FX line is printed and cannot be added, and no line includes it: the badged sum
+        return Printed(value, None, chosen.line, chosen.fx)
+
+    gates: set[tuple[date, date]] = set()
+    hit = printed(start, end)
+    gated = (start, end) in gates
+    if hit is None:
+        for s in sorted({s for s, e in columns if e == end and s < start}):
+            prior = (s, start - timedelta(days=1))
+            if prior in columns:
+                year, nine = printed(s, end), printed(*prior)
+                if year is None or nine is None:
+                    continue
+                if year.value is None or nine.value is None:
+                    hit = Printed(None, year.code or nine.code, None, None)
+                else:
+                    hit = Printed(year.value - nine.value, None, None, None)
+                gated = (s, end) in gates and prior in gates
+                break
+    if hit is not None:
+        if hit.value is None:
+            return None, hit.code, gated
+        return hit.value, None, gated
+    shown = any(
+        row[3] and row[0].startswith(FX_PREFIX) and row[2] == end for row in facts
+    )
+    badge = EXCLUDES_FX_BADGE if shown else None
+    # no filing prints a line: the sum passes the same gate, against the latest filing that states the period's column
+    # and both balances (a later 10-Q's opening and closing balance is no column of the year)
+    column_fx = {
+        v
+        for column in columns.get((start, end), {}).values()
+        for t, (v, ok, _) in column.items()
+        if ok and v is not None and t.startswith(FX_PREFIX)
+    }
+    for f, column in sorted(
+        columns.get((start, end), {}).items(),
+        key=lambda kv: filed[kv[0]],
+        reverse=True,
+    ):
+        roll = rolls(start, end, f)[1]
+        if not roll:
+            continue
+        if any(cell_rules.ties(summed, r) for r in roll):
+            return summed, badge, True
+        for t, (v, _, _) in column.items():
+            if t.startswith(FX_PREFIX) and v and v in column_fx:
+                if any(cell_rules.ties(summed + v, r) for r in roll):
+                    return summed + v, None, True
+        return None, UNTIED_CODE, True
+    return summed, badge, False
+
+
+def net_change(
+    end: date,
+    start: date,
+    summed: Decimal,
+    source: Source,
+    facts: list[tuple],
+    fiscal_period: str,
+) -> tuple[Decimal | None, str | None]:
+    """(value, badge) of a net_change_in_cash cell whose three sections sum to `summed`; value None: held, the second
+    element the hold code. The resolver's printed line is the filing's own face figure; it stands when its sections are
+    the served ones, each rounded at most to the unit of the served sum. Its badge cites the FSN face line."""
+    cited = frozenset(
+        v
+        for year_end, (v, _, _) in source.printed.items()
+        if fiscal_period == "FY" and _near(year_end, end)
+    )
+    got, badge, gated = net_change_gated(facts, start, end, summed, cited)
+    if gated:  # the cash roll decides; the resolver's face line is cited where it states that figure
+        if fiscal_period == "FY" and got is not None:
+            for year_end, (shown, _, line) in source.printed.items():
+                if _near(year_end, end) and shown == got:
+                    return got, CITED_BADGE + line
+        return got, badge
+    if (
+        badge == CURRENCY_CODE
+    ):  # a face line of another currency is no US dollar figure, cited or not
+        return got, badge
+    if fiscal_period == "FY":
+        for year_end, code in source.printed_hold.items():
+            if _near(year_end, end):
+                return None, code
+        for year_end, (value, sections, line) in source.printed.items():
+            if _near(year_end, end) and abs(sections - summed) * 2 <= 3 * _rounding(
+                summed
+            ):
+                return value, CITED_BADGE + line
+    return got, badge
+
+
+# ---- quarters ----
+def apply_q4_holds(
+    cells: list[dict],
+    stats: dict,
+    source: Source,
+    periods: dict[int, tuple[date, date, str]],
+    concept_info: dict[int, tuple[str, str]],
+    subtracted_fact_ids: set[int],
+) -> int:
+    """Drop (with a reason) every Q4 that is a subtraction from a restated year. Returns the number held."""
+
+    def span(c: dict) -> int:
+        start, end, kind = periods[c["period_id"]]
+        return 0 if kind == "instant" else (end - start).days
+
+    years = {
+        (c["canonical_concept_id"], periods[c["period_id"]][1]): c["value"]
+        for c in cells
+        if 350 <= span(c) <= 380
+    }
+    year_ends = {
+        e
+        for b, e, kind in periods.values()
+        if kind != "instant" and 350 <= (e - b).days <= 380
+    }
+    keep: list[dict] = []
+    held = 0
+    for c in cells:
+        cid, pid = c["canonical_concept_id"], c["period_id"]
+        start, end, _ = periods[pid]
+        name = concept_info[cid][0]
+        dp = base_name(name)
+        is_q4 = dp in Q4_DATA_POINTS and 80 <= span(c) <= 100 and end in year_ends
+        subtracted = (
+            dp in ALWAYS_SUBTRACTED
+            or c.get("_derived_quarter")
+            or bool(subtracted_fact_ids & set(c.get("source_fact_ids") or ()))
+        )
+        code = None
+        if is_q4 and subtracted:
+            if source.missing:
+                code = MISSING_CODE
+            elif year_is_restated(source, dp, end, years.get((cid, end))):
+                code = MIXED_CODE
+        if code is None:
+            keep.append(c)
+            continue
+        held += 1
+        stats["held"].append(
+            {"canonical_concept_id": cid, "period_id": pid, "reason": code}
+        )
+        stats["blanks"] = [
+            b
+            for b in stats["blanks"]
+            if (b.get("canonical_concept_id"), b.get("period_id")) != (cid, pid)
+        ] + [
+            {
+                "canonical_concept_id": cid,
+                "concept_name": name,
+                "period_id": pid,
+                "state": "defect",
+                "defect_class": "guard_hidden",
+                "owner": "data_engineer_l1",
+                "reason_code": code,
+                "reason": f"{NOT_VERIFIED}: the fourth quarter would subtract nine months from another vintage of the year ({code})",
+                "rule_id": RULE_ID,
+                "period_start": start,
+                "period_end": end,
+                "grain": "Q",
+            }
+        ]
+    cells[:] = keep
+    return held

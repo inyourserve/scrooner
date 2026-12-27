@@ -69,9 +69,11 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.common import usd_guard
+from scrooner_pipeline.common.authority import face_column_eligible
 from scrooner_pipeline.common.errors import log_error, safe_rollback
+from scrooner_pipeline.common.periodic_forms import ANNUAL_FORMS_ALL
 from scrooner_pipeline.mapper.served_inputs import metrics_to_keep
-from scrooner_pipeline.mapper import bs_anchor, rule_flags
+from scrooner_pipeline.mapper import bs_anchor, derived_vintage, rule_flags
 from scrooner_pipeline.mapper.rule_flags import DECISIONS, GuardDecision
 from scrooner_pipeline.common.rule_flags import rule_enabled
 from scrooner_pipeline.mapper import quick_ratio_evidence, shown_inputs, shown_source
@@ -386,6 +388,94 @@ def _record_w10_dry_run(
     )
 
 
+def _source_holds(conn: psycopg.Connection, company_id: int) -> derived_vintage.Source:
+    with conn.cursor() as cur:
+        cur.execute("select cik from core.company where id = %s", (company_id,))
+        row = cur.fetchone()
+    return derived_vintage.load(row[0]) if row else derived_vintage.Source()
+
+
+def _cash_facts(conn: psycopg.Connection, company_id: int) -> list[tuple]:
+    """Every net-change and FX fact in the company's reporting currency: (tag, start, end, value, filing,
+    is_authoritative, on_face, is_annual_filing, filing_date). The non-authoritative ones are never a value
+    (derived_vintage): they show what was printed. on_face: the filing's cash-flow statement presents the element (FSN),
+    None when that statement is not loaded. Only filings inside the authority window of the period (doc 02) count.
+    A column that prints the period only in another currency than the served one keeps its line with no value (it is
+    still the latest print): a convenience translation beside it is read, a CNY figure is never served as USD."""
+    currency = usd_guard.non_usd_companies(conn, [company_id]).get(company_id, "USD")
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select c.tag, p.start_date, p.end_date, f.value, f.filing_id, f.is_authoritative,
+                   fl.accession_number, fl.form = any(%s), fl.filing_date, fl.form, fl.period_of_report,
+                   upper(u.unit_name) = any(%s)
+            from core.fact f
+            join core.concept c on c.id = f.concept_id
+            join core.period p on p.id = f.period_id
+            join core.unit u on u.id = f.unit_id
+            join core.filing fl on fl.id = f.filing_id
+            where f.company_id = %s and c.taxonomy = 'us-gaap' and (c.tag = any(%s) or c.tag like %s)
+              and p.start_date is not null and f.value is not null
+            """,
+            (
+                list(ANNUAL_FORMS_ALL),
+                list(usd_guard.USD_UNITS) if currency == "USD" else [currency],
+                company_id,
+                list(
+                    derived_vintage.NET_CHANGE_TAGS
+                    + derived_vintage.SECTION_TAGS
+                    + derived_vintage.CASH_BALANCE_TAGS
+                ),
+                f"{derived_vintage.FX_PREFIX}%",
+            ),
+        )
+        found = [
+            row
+            for row in cur.fetchall()
+            # a balance is only the column's own evidence: an older column's opening balance falls outside the window
+            if row[0] in derived_vintage.CASH_BALANCE_TAGS
+            or face_column_eligible(row[9], row[10], row[2], "duration")
+        ]
+        if not found:
+            return []
+        # one read for all the filings: the elements each cash-flow statement presents (no row: not loaded)
+        cur.execute(
+            """
+            select x.accession, array_agg(distinct t.tag) filter (where not l.inpth)
+            from fsn.filing x
+            join fsn.line l on l.filing_id = x.id and l.stmt = 'CF'
+            join fsn.tag t on t.id = l.tag_id
+            where x.accession = any(%s)
+            group by x.accession
+            """,
+            (sorted({row[6] for row in found}),),
+        )
+        face = {acc: set(tags or ()) for acc, tags in cur.fetchall()}
+    rows = [
+        (*row[:6], row[0] in face[row[6]] if row[6] in face else None, *row[7:])
+        for row in found
+    ]
+    served = {(r[1], r[2], r[4]) for r in rows if r[11]}
+    return [
+        r[:9] if r[11] else (*r[:3], None, r[4], False, *r[6:9])
+        for r in rows
+        if r[11] or (r[1], r[2], r[4]) not in served
+    ]
+
+
+def _year_values(facts: dict, inputs: list, end) -> dict[str, Decimal]:
+    """data point -> the served FY figure of the year ending `end`."""
+    out = {}
+    for name, concept_id, _role, _is_instant in inputs:
+        for period_id, (value, _ids) in (
+            facts["by_period_id"].get(concept_id, {}).items()
+        ):
+            start, stop, label = facts["periods"][period_id]
+            if label == "FY" and stop == end:
+                out[derived_vintage.base_name(name)] = value
+    return out
+
+
 def calculate_for_company(
     conn: psycopg.Connection, company_id: int, targets: list[dict]
 ) -> dict:
@@ -401,6 +491,8 @@ def calculate_for_company(
 
     stats = {"computed": 0, "null": 0}
     rows: list[dict] = []
+    source_holds: derived_vintage.Source | None = None
+    cash_facts: list | None = None
     inventory_rule_on = rule_enabled(quick_ratio_evidence.RULE_ID)
     inventory_ctx: quick_ratio_evidence.Context | None = None
 
@@ -577,6 +669,34 @@ def calculate_for_company(
                 )
                 if materials_reason is not None:
                     value, null_reason = None, materials_reason
+            badge = None
+            if metric_name in derived_vintage.METRIC_INPUTS:
+                if source_holds is None:
+                    source_holds = _source_holds(conn, company_id)
+                if metric_name == "net_change_in_cash" and value is not None:
+                    if cash_facts is None:
+                        cash_facts = _cash_facts(conn, company_id)
+                    value, badge = derived_vintage.net_change(
+                        end, start, value, source_holds, cash_facts, fiscal_period
+                    )
+                    if value is None:
+                        null_reason, badge = (
+                            f"{derived_vintage.NOT_VERIFIED}: {badge}",
+                            None,
+                        )
+                    elif badge and badge.startswith(derived_vintage.CITED_BADGE):
+                        source_fact_ids = []  # the badge cites the FSN face line; no core.fact row is behind the figure
+                value, null_reason = derived_vintage.apply(
+                    metric_name,
+                    end,
+                    value,
+                    null_reason,
+                    source_holds,
+                    fiscal_period,
+                    _year_values(facts, inputs, end),
+                )
+                if value is None:
+                    badge = None
             rows.append(
                 {
                     "company_id": company_id,
@@ -587,6 +707,7 @@ def calculate_for_company(
                     "value": value,
                     "is_null_reason": null_reason,
                     "source_fact_ids": source_fact_ids or None,
+                    "badge": badge,
                 }
             )
             metric_period_ids.append(period_id)
@@ -627,10 +748,10 @@ def calculate_for_company(
                 """
                 insert into analytics.metric_value
                     (company_id, metric_definition_id, period_start, period_end, period_label,
-                     value, is_null_reason, source_fact_ids)
+                     value, is_null_reason, source_fact_ids, badge)
                 values
                     (%(company_id)s, %(metric_definition_id)s, %(period_start)s, %(period_end)s, %(period_label)s,
-                     %(value)s, %(is_null_reason)s, %(source_fact_ids)s)
+                     %(value)s, %(is_null_reason)s, %(source_fact_ids)s, %(badge)s)
                 """,
                 rows,
             )

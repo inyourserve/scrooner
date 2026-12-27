@@ -110,6 +110,53 @@ def test_cad_company_has_no_money_metric(isolated_database_url):
         conn.rollback()
 
 
+def test_a_usd_reporters_value_from_a_cny_fact_is_held(isolated_database_url):
+    with psycopg.connect(isolated_database_url) as conn:
+        ids, _, usd = _build(conn)
+        cny = _company(conn, "0990100004", "cny")
+        fact = conn.execute(
+            "select id from core.fact where company_id = %s", (cny,)
+        ).fetchone()[0]
+        conn.execute(
+            "update analytics.metric_value set source_fact_ids = %s where company_id = %s",
+            ([fact], usd),
+        )
+        assert usd_guard.enforce(conn, usd) == 2
+        got = _values(conn, usd)
+        for name in ("ebitda", "ev_ebitda"):
+            assert got[name] == (None, usd_guard.FOREIGN_INPUT_REASON), name
+        assert got["gross_margin"][0] == Decimal(7909000000)
+        conn.rollback()
+
+
+@pytest.mark.parametrize(
+    "unit,twin,held", [("aud", True, 0), ("usn", False, 0), ("cny", False, 2)]
+)
+def test_a_usd_copy_in_the_same_filing_or_the_usn_unit_counts_as_usd(
+    isolated_database_url, unit, twin, held
+):
+    with psycopg.connect(isolated_database_url) as conn:
+        ids, _, usd = _build(conn)
+        other = _company(conn, "0990100005", unit)
+        fact = conn.execute(
+            "select id from core.fact where company_id = %s", (other,)
+        ).fetchone()[0]
+        if twin:  # the same element, period, filing and figure in US dollars
+            conn.execute(
+                "insert into core.fact (company_id, concept_id, unit_id, period_id, filing_id, raw_object_id, value, "
+                "is_derived, is_authoritative) select company_id, concept_id, "
+                "(select id from core.unit where unit_name = 'usd'), period_id, filing_id, raw_object_id, value, "
+                "false, false from core.fact where id = %s",
+                (fact,),
+            )
+        conn.execute(
+            "update analytics.metric_value set source_fact_ids = %s where company_id = %s",
+            ([fact], usd),
+        )
+        assert usd_guard.enforce(conn, usd) == held
+        conn.rollback()
+
+
 def test_recalc_usd_guard_rolls_back_a_dry_run_and_writes_only_the_listed_company(
     isolated_database_url, tmp_path, monkeypatch
 ):

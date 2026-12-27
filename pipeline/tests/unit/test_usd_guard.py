@@ -40,6 +40,8 @@ class _Cursor:
             in sql
         ):
             self.rows = [(i, c.fsn[i]) for i in params["ids"] if i in c.fsn]
+        elif "unnest(v.source_fact_ids)" in sql:
+            self.rows = c.sources.get(params[0], [])
         elif "from core.fact" in sql:
             self.rows = [(i, u) for i in params["ids"] for u in c.core.get(i, ())]
         elif "update analytics.metric_value" in sql:
@@ -55,8 +57,9 @@ class _Cursor:
 
 
 class _Conn:
-    def __init__(self, fsn=None, core=None):
+    def __init__(self, fsn=None, core=None, sources=None):
         self.fsn, self.core, self.log = fsn or {}, core or {}, []
+        self.sources = sources or {}
 
     def cursor(self):
         return _Cursor(self)
@@ -92,6 +95,68 @@ def test_enforce_blanks_a_cad_company_and_leaves_usd_alone():
     ((reason, company_id, neutral),) = conn.updates()
     assert (reason, company_id) == ("non_usd_reporting", CAD_CO)
     assert "ebitda" not in neutral and "gross_margin" in neutral
+
+
+def _sources(*values):
+    """Rows of SOURCE_UNITS_SQL: a unit ending "=" has an equal USD copy in the same filing."""
+    return [
+        (value_id, metric, unit.rstrip("="), unit.endswith("="))
+        for value_id, metric, *units in values
+        for unit in units
+    ]
+
+
+def test_a_usd_reporters_value_from_another_currency_is_held():
+    """MLGO FY2021: cfo/cfi/cff only in CNY, capex in USD, the company read as a USD reporter."""
+    rows = _sources(
+        (1, "ebitda", "cny"),  # an amount in another currency
+        (2, "ev_ebitda", "cny", "usd"),
+        (3, "gross_margin", "cny"),  # one currency over itself: a ratio stands
+        (4, "gross_margin", "cny", "usd"),  # a ratio that mixes two
+        (5, "ebitda", "usd"),
+        (6, "gross_margin", "cny/shares", "cny"),
+        (7, "ebitda", "usd", "shares"),
+    )
+    conn = _Conn(fsn={USD_CO: "USD"}, sources={USD_CO: rows})
+    assert usd_guard.enforce(conn, USD_CO) == 3
+    ((reason, held),) = conn.updates()
+    assert reason == "not yet verified: printed_currency_mismatch"
+    assert held == [1, 2, 4]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        # UNM 10-Q 0000005513-23-000126: EPS 1.19 / 1.18 tagged AUD/shares, the same figures in USD/shares
+        [(1, "ebitda", "aud/shares="), (2, "gross_margin", "aud/shares=", "usd")],
+        # LFWD 10-K 0001178913-24-000730: EPS (0.27) tagged ILS/shares beside USD/shares
+        [(1, "ebitda", "ils/shares="), (2, "gross_margin", "ils/shares=", "usd")],
+        # URG 10-K 0001558370-20-001802: equity 51,847,000 tagged CAD in the equity statement, USD on the balance sheet
+        [(1, "ebitda", "cad="), (2, "gross_margin", "cad=", "usd")],
+        # SMTK 10-K/A 0001558370-22-013870: pretax loss (17,126,000) tagged USN, with and without a USD copy
+        [(1, "ebitda", "usn="), (2, "gross_margin", "usn", "usd"), (3, "ebitda", "usn")],
+    ],
+    ids=["UNM", "LFWD", "URG", "SMTK"],
+)
+def test_a_unit_tag_slip_on_a_us_dollar_amount_is_served(rows):
+    conn = _Conn(fsn={USD_CO: "USD"}, sources={USD_CO: _sources(*rows)})
+    assert usd_guard.enforce(conn, USD_CO) == 0
+    assert not conn.updates()
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        (1, "fcf", "cny", "usd"),  # MLGO FY2025: a mixed subtraction
+        (1, "ebitda", "eur"),  # FOCL FY2023
+        (1, "net_change_in_cash", "cny"),  # MLGO FY2021
+        (1, "net_change_in_cash", "cny", "usd="),  # SJ: no equal USD copy of the CNY figure
+    ],
+    ids=["MLGO-FY25", "FOCL", "MLGO-FY21", "SJ"],
+)
+def test_a_figure_in_another_currency_stays_held(row):
+    conn = _Conn(fsn={USD_CO: "USD"}, sources={USD_CO: _sources(row)})
+    assert usd_guard.enforce(conn, USD_CO) == 1
 
 
 @pytest.mark.parametrize(
