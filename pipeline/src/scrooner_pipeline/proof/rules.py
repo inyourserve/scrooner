@@ -244,6 +244,16 @@ RULES: dict[str, Rule] = {
             "(roles.csv fallback_label / fallback_label_not, common/role_label.py, the resolver's function); "
             "a tag match alone never proves",
         ),
+        Rule(
+            "revenue_caption",
+            1,
+            legacy_version=0,
+            check_keys=("revenue_caption",),
+            owners=("proof/prove.py:_revenue_is_a_profit_line",),
+            data_points=("revenue",),
+            note="v1 (X274, MPLX revenue FY2017-21 PROVEN on 'Income from operations'): a revenue line whose own caption "
+            "names a profit is refused. The claim comes from the company's own map, so the map cannot contradict itself",
+        ),
         Rule("quarantine_lifted", 1, check_keys=("quarantine_lifted",)),
         Rule(
             "filer_calc_omits_face_line",

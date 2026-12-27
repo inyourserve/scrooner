@@ -4,6 +4,7 @@ A tag is only a hint that ranks nodes already holding a role; position on the fa
 import json, re, sys, csv, collections
 from decimal import Decimal as D
 from scrooner_pipeline.common.print_rules import revenue_from_expense
+from scrooner_pipeline.common.role_label import names_a_profit
 
 def parse(f):
     L = []
@@ -155,6 +156,28 @@ def net_of_excise(is_, rev):
                 and abs(net['val'] - (rev['val'] - taxes)) <= tol(net['val'], rev['val'])):
             return net
     return None
+
+
+def revenue_above_profit(is_, iby, kids, line):
+    """X274: `line` names a profit (MPLX 'Income from operations', MTD 'Gross profit'), chosen because it is the one +1 child of
+    pretax income or the first line with a value. The revenue is the line the filer's calc starts that profit from, else, under a
+    gross profit only, the one revenue-captioned line with a value above it (or the one of them that is a total). Anything less
+    certain returns None: PCAR prints truck and finance revenues apart, and neither alone is the company's revenue."""
+    cur, seen = line, set()
+    while cur['tag'] not in seen:
+        seen.add(cur['tag'])
+        plus = [iby[c] for c, w in kids(cur['tag']) if w > 0 and (re.search(r'(?i)\brevenues?\b', iby[c]['lb'])
+                or not re.search(r'(?i)equity|other income|nonoperating|gain', c + ' ' + iby[c]['lb']))]
+        if len(plus) != 1: break
+        cur = plus[0]
+        if not names_a_profit(cur['lb']):
+            return cur if re.search(r'(?i)revenue|sales', cur['tag'] + ' ' + cur['lb']) else None
+    if not GROSS_LINE.search(line['lb'] or ''): return None
+    above = [l for l in is_ if l['ln'] < line['ln'] and re.search(r'(?i)\b(revenues?|sales)\b', l['lb'] or '')
+             and not re.search(r'(?i)cost|expense|\b(of|from) (total )?(revenues?|sales)\b', l['lb'] or '') and 'Abstract' not in l['tag'] and not l['tag'].endswith('Member')]
+    totals = [l for l in above if re.match(r'(?i)(total|net) ', l['lb'] or '')]
+    pick = totals if len(totals) == 1 else above
+    return pick[0] if len(pick) == 1 and pick[0]['val'] is not None else None
 
 
 def resolve(f):
@@ -354,6 +377,9 @@ def resolve(f):
             up = [(p, w) for p, w in parents.get(rev['tag'], []) if w > 0 and iby[p]['ln'] > rev['ln'] and not any(w2 < 0 and re.search(r'(?i)cost|expense', c2 + iby[c2]['lb']) for c2, w2 in kids(p))]
             if not up: break
             rev = iby[up[0][0]]
+    # X274: a line whose caption names a profit is never revenue
+    held = None
+    if rev is not None and names_a_profit(rev['lb']): held, rev = rev, revenue_above_profit(is_, iby, kids, rev)
     # filing without a calc arc for the top line: the first printed total that equals the sum of the lines above it
     if rev is not None and not parents.get(rev['tag']) and not kids(rev['tag']):
         acc = D(0); seen_lines = [l for l in is_ if l['val'] is not None and l['ln'] >= rev['ln']]
@@ -398,10 +424,13 @@ def resolve(f):
         net = net_of_excise(is_, rev)
         if net is not None: gross, rev = rev, net
     # X262: whichever path chose the line, revenue is never an expense element or a line the calc adds into an expense total
+    if rev is not None and names_a_profit(rev['lb']): held, rev = rev, None   # X274, after the climbs
     if rev is not None and revenue_from_expense(rev['tag'], {(p, c): w for p, grps in arcs.items() for ch in grps.values() for c, w in ch}):
         rev = None
     if rev is None and bank_parts:
         put('revenue', 'component_sum', [dict(node(n, ''), st='IS') for n in bank_parts], sum(n['val'] for n in bank_parts), 'bank IS without a revenue total: net interest income + noninterest income')
+    if rev is None and not bank_parts and held is not None:   # open, with the reason; the statement's other blanks keep theirs
+        put('revenue', 'combined', [], None, f"the only line in the revenue place is '{held['lb']}', a profit line, and no single revenue line above it can be identified (X274)")
     if rev is not None:
         put('revenue', 'mapped', [dict(node(rev, ''), st='IS')], rev['val'], (f"X227: net of the excise taxes printed under line {gross['ln']}; " if gross else '') + f"IS line {rev['ln']}: top line" + next((f", +1 child of {p['tag']}" for p in (gp, oi) if p is not None and (rev['tag'], 1) in [(c, 1) for c, w in kids(p['tag']) if w > 0]), ''))
     if oi is not None:
